@@ -496,22 +496,8 @@ fn pre_edit_warning(
     let me = ctx.pane.as_deref();
     for path in paths {
         let norm = presence::normalize_touch_path(path, cwd);
-        let touch_msg =
-            presence::touched_by_other(&ctx.dir, &key, me, &norm, ctx.now).map(|other| {
-                let who = space
-                    .panes
-                    .iter()
-                    .find(|p| p.pane == other.pane)
-                    .and_then(|p| p.agent.clone())
-                    .unwrap_or_else(|| "another agent".to_string());
-                format!(
-                    "{} (terminal {}) wrote {} {} ago",
-                    presence::plain(&who),
-                    presence::plain(&other.pane),
-                    presence::plain(path),
-                    presence::age((ctx.now - other.at).max(0) as u64),
-                )
-            });
+        let touch_msg = presence::touched_by_other(&ctx.dir, &key, me, &norm, ctx.now)
+            .map(|other| presence::describe_touch(space, &other, path, ctx.now));
         let claim_msg = space_claims::claimed_by_other(&ctx.dir, &key, me, &norm, ctx.now).map(
             |(claim, claimed_path)| {
                 let label = presence::plain(&claim.label);
@@ -531,7 +517,7 @@ fn pre_edit_warning(
                 "Heads up: {c} in this space. Check with them before changing it, keep the edit small, and tell the person if the two changes collide."
             ),
             (None, Some(t)) => format!(
-                "Heads up: {t} in this space. Read the file again before you change it, keep the edit small, and tell the person if the two changes collide."
+                "Heads up: {t}. Read the file again before you change it, keep the edit small, and tell the person if the two changes collide."
             ),
             (None, None) => continue,
         });

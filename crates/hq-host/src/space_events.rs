@@ -259,14 +259,25 @@ pub fn format_event(event: &Event) -> String {
             other_pane,
             other_agent,
             paths,
-        } => format!(
-            "overlap: {} {} and {} {} on {}",
-            presence::plain(agent),
-            presence::plain(pane),
-            presence::plain(other_agent),
-            presence::plain(other_pane),
-            format_paths(paths),
-        ),
+        } => {
+            if other_pane == presence::UNATTRIBUTED_PANE {
+                format!(
+                    "overlap: {} {} and an agent in this space on {}",
+                    presence::plain(agent),
+                    presence::plain(pane),
+                    format_paths(paths),
+                )
+            } else {
+                format!(
+                    "overlap: {} {} and {} {} on {}",
+                    presence::plain(agent),
+                    presence::plain(pane),
+                    presence::plain(other_agent),
+                    presence::plain(other_pane),
+                    format_paths(paths),
+                )
+            }
+        }
     }
 }
 

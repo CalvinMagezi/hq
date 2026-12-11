@@ -30,6 +30,7 @@ pub mod context_gateway;
 pub mod convert;
 pub mod copilot_credits;
 pub mod deliver;
+pub mod desk_cap;
 pub mod desktop_mod;
 pub mod device_actions;
 pub mod e2e;

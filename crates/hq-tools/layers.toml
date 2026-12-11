@@ -42,6 +42,7 @@ copilot_credits = 1
 external_runner = 1
 gws = 1
 harness_chunk = 1
+desk_cap = 1
 harness_usage = 1
 harness_usage_collect = 1
 model_control = 1

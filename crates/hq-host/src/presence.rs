@@ -8,8 +8,9 @@
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 /// The note about a space is called stale when it is older than this, in seconds. The app rewrites
 /// it at least this often while it runs.
@@ -125,6 +126,60 @@ pub fn repo_key(folder: &Path) -> Option<String> {
 /// Current branch name of `folder`, or `None` when detached or not a git repository.
 pub fn git_branch(folder: &Path) -> Option<String> {
     git_stdout(folder, &["symbolic-ref", "--short", "HEAD"])
+}
+
+/// Parses `git status --porcelain -z` output into repo-relative changed paths.
+fn parse_porcelain_z(bytes: &[u8]) -> BTreeSet<String> {
+    let mut paths = BTreeSet::new();
+    let mut iter = bytes.split(|&b| b == 0);
+    while let Some(part) = iter.next() {
+        if part.len() < 4 || part[2] != b' ' {
+            continue;
+        }
+        let xy = &part[..2];
+        let path = String::from_utf8_lossy(&part[3..]).replace('\\', "/");
+        if !path.is_empty() {
+            paths.insert(path);
+        }
+        // Renames and copies carry the original path as a second NUL-terminated field.
+        if matches!(xy[0], b'R' | b'C') || matches!(xy[1], b'R' | b'C') {
+            let _ = iter.next();
+        }
+    }
+    paths
+}
+
+/// Repo-relative paths currently dirty in `folder` via `git status --porcelain -z`, or `None`
+/// when `folder` is not a git repository or git fails.
+pub fn git_dirty_paths(folder: &Path) -> Option<BTreeSet<String>> {
+    if !folder.is_dir() {
+        return None;
+    }
+    // Pin repository-configurable hooks and monitors off before querying untrusted folders.
+    let output = Command::new(git_program())
+        .arg("--no-pager")
+        .arg("-C")
+        .arg(folder)
+        .args([
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "protocol.allow=never",
+            "status",
+            "--porcelain",
+            "-z",
+        ])
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    Some(parse_porcelain_z(&output.stdout))
 }
 
 fn git_toplevel(dir: &Path) -> Option<PathBuf> {
@@ -255,6 +310,14 @@ pub fn read_all(dir: &Path) -> Vec<Presence> {
 pub const TOUCH_WITHIN_SECS: i64 = 600;
 /// Most lines the list of touched files keeps; past twice this it is cut back to this many.
 const TOUCH_KEEP: usize = 200;
+/// Synthetic pane id recorded when more than one agent shares a folder and host-side git status
+/// cannot tell which one edited a file. Parentheses cannot collide with a real pane id.
+pub const UNATTRIBUTED_PANE: &str = "(unattributed)";
+
+/// True when `touch` was recorded without attributing it to a single pane.
+pub fn is_unattributed(touch: &Touch) -> bool {
+    touch.pane == UNATTRIBUTED_PANE
+}
 
 /// A file an agent in the space wrote, as its hook saw it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -294,7 +357,19 @@ pub fn record_touch(dir: &Path, key: &str, touch: &Touch) -> std::io::Result<()>
     Ok(())
 }
 
+/// All touches for `key` still within [`TOUCH_WITHIN_SECS`] of `now`.
+pub fn recent_touches(dir: &Path, key: &str, now: i64) -> Vec<Touch> {
+    let Ok(text) = std::fs::read_to_string(touch_file(dir, key)) else {
+        return Vec::new();
+    };
+    text.lines()
+        .filter_map(|l| serde_json::from_str::<Touch>(l).ok())
+        .filter(|t| now - t.at <= TOUCH_WITHIN_SECS)
+        .collect()
+}
+
 /// The other agent that wrote `path` most recently and is still within [`TOUCH_WITHIN_SECS`].
+/// Also returns unattributed touches recorded by host-side git polling in a shared folder.
 pub fn touched_by_other(
     dir: &Path,
     key: &str,
@@ -302,14 +377,35 @@ pub fn touched_by_other(
     path: &str,
     now: i64,
 ) -> Option<Touch> {
-    let text = std::fs::read_to_string(touch_file(dir, key)).ok()?;
     let target = normalize_touch_path(path, None);
-    text.lines()
-        .filter_map(|l| serde_json::from_str::<Touch>(l).ok())
-        .filter(|t| {
-            t.path == target && Some(t.pane.as_str()) != me && now - t.at <= TOUCH_WITHIN_SECS
-        })
+    recent_touches(dir, key, now)
+        .into_iter()
+        .filter(|t| t.path == target && Some(t.pane.as_str()) != me)
         .max_by_key(|t| t.at)
+}
+
+/// Short phrase describing another agent's recent touch for pre-edit warnings. Unattributed
+/// touches omit any agent or pane name.
+pub fn describe_touch(space: &Presence, touch: &Touch, path: &str, now: i64) -> String {
+    let when = age((now - touch.at).max(0) as u64);
+    if is_unattributed(touch) {
+        return format!(
+            "{} was changed by an agent in this space {when} ago",
+            plain(path),
+        );
+    }
+    let who = space
+        .panes
+        .iter()
+        .find(|p| p.pane == touch.pane)
+        .and_then(|p| p.agent.clone())
+        .unwrap_or_else(|| "another agent".to_string());
+    format!(
+        "{} (terminal {}) wrote {} {when} ago in this space",
+        plain(&who),
+        plain(&touch.pane),
+        plain(path),
+    )
 }
 
 /// The space a caller belongs to: the one that lists its pane, else the one whose folder holds
@@ -685,5 +781,66 @@ mod tests {
         assert!(dir.path().join("r-live.cursor/t1").exists());
         assert!(!dir.path().join("r-gone.events.jsonl").exists());
         assert!(!dir.path().join("r-gone.cursor").exists());
+    }
+
+    #[test]
+    fn unattributed_touch_warns_hooked_agents_without_naming_a_pane() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = space(
+            "s1",
+            "/w/example-app",
+            vec![
+                pane("t1", Some("claude"), "working", "/w/example-app"),
+                pane("t2", Some("copilot"), "working", "/w/example-app"),
+            ],
+        );
+        record_touch(
+            dir.path(),
+            "s1",
+            &Touch {
+                pane: UNATTRIBUTED_PANE.into(),
+                path: "src/lib.rs".into(),
+                at: 900,
+            },
+        )
+        .unwrap();
+        let seen = touched_by_other(dir.path(), "s1", Some("t1"), "src/lib.rs", 1020).unwrap();
+        assert!(is_unattributed(&seen));
+        let msg = describe_touch(&s, &seen, "src/lib.rs", 1020);
+        assert!(msg.contains("changed by an agent in this space"), "{msg}");
+        assert!(msg.contains("2 min ago"), "{msg}");
+        assert!(!msg.contains(UNATTRIBUTED_PANE), "{msg}");
+        assert!(!msg.contains("terminal"), "{msg}");
+        assert!(!msg.contains("copilot"), "{msg}");
+    }
+
+    #[test]
+    fn git_dirty_paths_reads_modified_untracked_and_renamed_paths() {
+        let parsed = parse_porcelain_z(b" M src/a.rs\0R  src/new.rs\0src/old.rs\0?? notes.txt\0");
+        assert_eq!(
+            parsed,
+            BTreeSet::from([
+                "notes.txt".to_string(),
+                "src/a.rs".to_string(),
+                "src/new.rs".to_string(),
+            ])
+        );
+
+        let Some((root, main, _wt)) = init_repo_with_worktree() else {
+            return;
+        };
+        assert_eq!(git_dirty_paths(&main), Some(BTreeSet::new()));
+        std::fs::write(main.join("src/lib.rs"), "pub fn b() {}\n").unwrap();
+        std::fs::write(main.join("added.txt"), "hi\n").unwrap();
+        assert_eq!(
+            git_dirty_paths(&main),
+            Some(BTreeSet::from([
+                "added.txt".to_string(),
+                "src/lib.rs".to_string(),
+            ]))
+        );
+        let plain = root.path().join("not-a-repo");
+        std::fs::create_dir_all(&plain).unwrap();
+        assert_eq!(git_dirty_paths(&plain), None);
     }
 }
