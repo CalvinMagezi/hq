@@ -1,0 +1,1 @@
+**Prompt-time space awareness for Claude Code.** Added the `hq space hook prompt` event (`UserPromptSubmit`) so a working Claude Code pane hears when another agent joins or leaves the same repository on its next prompt as one line of context. The desktop awareness switch now manages all four Claude Code hook events and upgrades earlier three-hook installs cleanly.
