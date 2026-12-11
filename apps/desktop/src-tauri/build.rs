@@ -52,6 +52,7 @@ const COMMANDS: &[&str] = &[
     "workspace_sidebar",
     "workspace_current",
     "hub_read",
+    "hub_ask",
     "mods_view",
     "mods_set",
     "update_status",

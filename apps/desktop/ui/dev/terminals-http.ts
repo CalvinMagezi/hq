@@ -50,6 +50,7 @@ const backend: Backend = {
   },
   onWaiting: async () => () => undefined,
   hubRead: async () => Promise.reject(new Error('the dev bridge does not read HQ')),
+  hubAsk: async () => Promise.reject(new Error('the dev bridge cannot ask HQ')),
 }
 
 startPage(backend)
