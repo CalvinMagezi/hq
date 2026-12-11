@@ -692,6 +692,10 @@ async fn dispatch_task(
             if let Err(e) = tasks_periodic::run_host_jobs(db).await {
                 tracing::warn!(error = %e, "host-jobs failed");
             }
+            // And reads the CI of pull requests a chat asked to watch (`pr_watch`).
+            if let Err(e) = tasks_periodic::run_pr_watch(db).await {
+                tracing::warn!(error = %e, "pr-watch failed");
+            }
             // And asks the hosts what their desktop apps show, for an agent left waiting.
             if let Err(e) = tasks_periodic::run_desk_waits(db).await {
                 tracing::warn!(error = %e, "desk-waits failed");

@@ -30,6 +30,7 @@ object AlertPoster {
     const val NEEDS = "needs"
     const val UPDATES = "updates"
     const val APP_UPDATES = "app_updates"
+    const val APP_BACK = "app_updates_back"
     const val DOWNLOADS = "downloads"
     const val HUB = "hub_min"
 
@@ -55,7 +56,7 @@ object AlertPoster {
     private val answeredAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
     @Volatile private var appContext: Context? = null
 
-    /** The five channels, made once at the hub's start; names come from the string catalogue. */
+    /** The channels, made once at the hub's start; names come from the string catalogue. */
     @JvmStatic
     fun channels(c: Context): List<NotificationChannel> {
         appContext = c.applicationContext
@@ -65,6 +66,7 @@ object AlertPoster {
             channel(NEEDS, R.string.channel_needs_name, R.string.channel_needs_description, NotificationManager.IMPORTANCE_HIGH),
             channel(UPDATES, R.string.channel_updates_name, R.string.channel_updates_description, NotificationManager.IMPORTANCE_DEFAULT, silent = true),
             channel(APP_UPDATES, R.string.channel_app_updates_name, R.string.channel_app_updates_description, NotificationManager.IMPORTANCE_LOW),
+            channel(APP_BACK, R.string.channel_app_back_name, R.string.channel_app_back_description, NotificationManager.IMPORTANCE_HIGH, silent = true),
             channel(DOWNLOADS, R.string.channel_downloads_name, R.string.channel_downloads_description, NotificationManager.IMPORTANCE_LOW),
             channel(HUB, R.string.channel_hub_name, R.string.channel_hub_description, NotificationManager.IMPORTANCE_MIN),
         )

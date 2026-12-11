@@ -21,6 +21,7 @@ pub mod menu;
 pub mod mods;
 pub mod pairing;
 pub mod plain;
+pub mod port_holder;
 pub mod proxy;
 pub mod qr;
 pub mod rename;

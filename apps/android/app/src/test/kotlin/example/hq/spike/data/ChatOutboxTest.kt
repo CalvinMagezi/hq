@@ -40,6 +40,18 @@ class ChatOutboxTest {
     }
 
     @Test
+    fun aMessageFromAnotherAppStaysMarkedAfterTheAppStartsAgain() {
+        val f = File(dir.root, "chat_outbox.json")
+        box(f).add(entry("s").copy(shared = "Chrome"))
+        box(f).add(entry("u").copy(shared = ""))
+        box(f).add(entry("t"))
+        val again = box(f).all().associateBy { it.clientId }
+        assertEquals("Chrome", again.getValue("s").shared)
+        assertEquals("", again.getValue("u").shared)
+        assertNull(again.getValue("t").shared)
+    }
+
+    @Test
     fun theTopicAMessageWasWrittenInsideSurvivesARestart() {
         val f = File(dir.root, "chat_outbox.json")
         box(f).add(entry("a").copy(topic = "t1"))

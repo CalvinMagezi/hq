@@ -143,6 +143,8 @@ internal fun UpdatePage(ui: SettingsUi, actions: SettingsActions) {
     val facts = ui.updateFacts
     val m = waitingManifest(state)
     var sheet by remember { mutableStateOf(false) }
+    // The install ends with HQ shutting for a few seconds, so it says so first.
+    var closing by remember { mutableStateOf(false) }
     Page {
         if (state is UpdateState.NeedsNewerAndroid) { TooOld(state, facts); return@Page }
         Facts(
@@ -188,8 +190,7 @@ internal fun UpdatePage(ui: SettingsUi, actions: SettingsActions) {
             Text(UpdateLogic.wordsFor(context, state), style = HqType.BodySm, color = if (state is UpdateState.Problem) Mts.Amber else Mts.InkMuted, modifier = Modifier.padding(start = 20.dp, top = 8.dp, end = 20.dp))
             if (label != null) Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 CardButton(label, true) {
-                    if (!facts.canInstall) sheet = true
-                    actions.onInstallUpdate(m)
+                    if (!facts.canInstall) { sheet = true; actions.onInstallUpdate(m) } else closing = true
                 }
                 CardButton(stringResource(R.string.upd_not_now), false) { actions.onUpdateNotNow(); actions.onBack() }
             }
@@ -205,6 +206,20 @@ internal fun UpdatePage(ui: SettingsUi, actions: SettingsActions) {
         Text(stringResource(R.string.upd_footnote), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(start = 20.dp, top = 8.dp, end = 20.dp))
     }
     if (sheet) InstallPermissionSheet { sheet = false }
+    if (closing && m != null) InstallClosesDialog(onGo = { closing = false; actions.onInstallUpdate(m) }, onClose = { closing = false })
+}
+
+/** Said before an install the owner started with HQ open: Android closes the app while it replaces it, and a notice is the way back. */
+@Composable
+private fun InstallClosesDialog(onGo: () -> Unit, onClose: () -> Unit) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(stringResource(R.string.upd_close_title), style = HqType.BodyBold, color = Mts.Ink) },
+        text = { Text(stringResource(R.string.upd_close_body), style = HqType.BodySm, color = Mts.Ink) },
+        confirmButton = { androidx.compose.material3.TextButton(onGo, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.upd_close_go), style = HqType.BodyBold, color = Mts.BrandBlue) } },
+        dismissButton = { androidx.compose.material3.TextButton(onClose, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.upd_not_now), style = HqType.BodyBold, color = Mts.InkMuted) } },
+        containerColor = Mts.Surface100,
+    )
 }
 
 /** "See what's new": the list this build carries, again, with each release under its own build. Not there while HQ has no list. */
