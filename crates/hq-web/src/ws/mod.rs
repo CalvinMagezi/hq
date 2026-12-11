@@ -22,9 +22,9 @@ mod record;
 mod request;
 #[cfg(test)]
 mod screen_tests;
-mod steer;
 #[cfg(test)]
 mod shared_tests;
+mod steer;
 #[cfg(test)]
 mod topic_tests;
 use record::{SharedRecord, TurnRecord};
