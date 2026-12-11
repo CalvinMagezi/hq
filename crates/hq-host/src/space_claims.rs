@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 pub const CLAIM_TTL_SECS: i64 = 30 * 60;
 /// Maximum number of paths or globs stored in one claim.
 pub const MAX_CLAIM_PATHS: usize = 20;
+/// Longest path or glob kept in a claim, in characters: a path is agent-written text other agents read.
+pub const MAX_CLAIM_PATH_CHARS: usize = 200;
 /// Maximum number of overlapping paths carried in one overlap event.
 pub const MAX_OVERLAP_PATHS: usize = 10;
 
@@ -62,7 +64,11 @@ fn clean_slashes(path: &str) -> String {
 /// Normalises one claim path: globs are kept as written (with slashes normalised), and plain paths
 /// are normalised repository-relative like touches.
 pub fn normalize_claim_path(path: &str, cwd: Option<&Path>) -> String {
-    let clean: String = path.chars().filter(|c| !c.is_control()).collect();
+    let clean: String = path
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_CLAIM_PATH_CHARS)
+        .collect();
     let trimmed = clean.trim();
     if trimmed.is_empty() {
         return String::new();

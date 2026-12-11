@@ -209,6 +209,7 @@ fn format_paths(paths: &[String]) -> String {
         .iter()
         .map(|p| p.chars().filter(|c| !c.is_control()).collect::<String>())
         .filter(|p| !p.is_empty())
+        .map(|p| format!("`{}`", p.replace('`', "'")))
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -554,12 +555,12 @@ mod tests {
         let claim_text = format_event(&all[0].event);
         assert_eq!(
             claim_text,
-            "claude t1 claimed src/auth/** (\"sessionrefresh\")"
+            "claude t1 claimed `src/auth/**` (\"sessionrefresh\")"
         );
         let overlap_text = format_event(&all[1].event);
         assert_eq!(
             overlap_text,
-            "overlap: claude t1 and codex t2 on src/auth/login.rs"
+            "overlap: claude t1 and codex t2 on `src/auth/login.rs`"
         );
 
         // Claimant t1 does not see its own Claimed event, but does see the Overlap it caused.
