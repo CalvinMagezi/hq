@@ -9,6 +9,15 @@ use std::path::PathBuf;
 /// How many recent events `hq space` prints.
 const RECENT_EVENTS: usize = 5;
 
+const EVENT_SESSION_START: &str = "session-start";
+const EVENT_PROMPT: &str = "prompt";
+const EVENT_PRE_EDIT: &str = "pre-edit";
+const EVENT_POST_EDIT: &str = "post-edit";
+
+const HOOK_SESSION_START: &str = "SessionStart";
+const HOOK_USER_PROMPT_SUBMIT: &str = "UserPromptSubmit";
+const HOOK_PRE_TOOL_USE: &str = "PreToolUse";
+
 /// Where the app keeps its notes: what its terminals were told, else the usual place.
 fn notes_dir() -> PathBuf {
     match std::env::var_os("HQ_PRESENCE_DIR") {
@@ -201,8 +210,60 @@ fn context_reply(event: &str, text: &str) -> String {
     .to_string()
 }
 
-/// What to print for one hook event, or nothing. `event` is `session-start`, `pre-edit` or
-/// `post-edit`; `input` is the JSON Claude Code sends on stdin. A hook only informs: it never
+fn prompt_reply(space: &presence::Presence, ctx: &HookContext) -> Option<String> {
+    let pane = ctx.pane.as_deref()?;
+    let key = presence::scope_key(space);
+    let cursor = space_events::read_cursor(&ctx.dir, &key, pane);
+    let unseen = space_events::unseen(&ctx.dir, &key, Some(pane), cursor);
+    let newest = unseen.iter().map(|e| e.seq).max()?;
+    let reply = space_events::fold(&unseen, ctx.now)
+        .map(|line| context_reply(HOOK_USER_PROMPT_SUBMIT, &line));
+    // Advance only after the reply is built; a write failure stays silent so hooks never block a prompt.
+    let _ = space_events::write_cursor(&ctx.dir, &key, pane, newest);
+    reply
+}
+
+fn session_start_reply(space: &presence::Presence, ctx: &HookContext) -> Option<String> {
+    let me = ctx.pane.as_deref();
+    let roster =
+        (!presence::others(space, me).is_empty()).then(|| presence::describe(space, me, ctx.now));
+    let Some(pane) = me else {
+        return roster.map(|text| context_reply(HOOK_SESSION_START, &text));
+    };
+
+    let key = presence::scope_key(space);
+    if !space_events::cursor_path(&ctx.dir, &key, pane).exists() {
+        // Seed a brand new pane at the log head so first contact never replays backlog.
+        let head = space_events::read_recent(&ctx.dir, &key, 1)
+            .last()
+            .map_or(0, |e| e.seq);
+        let reply = roster.map(|text| context_reply(HOOK_SESSION_START, &text));
+        let _ = space_events::write_cursor(&ctx.dir, &key, pane, head);
+        return reply;
+    }
+
+    let cursor = space_events::read_cursor(&ctx.dir, &key, pane);
+    let unseen = space_events::unseen(&ctx.dir, &key, Some(pane), cursor);
+    let newest = unseen.iter().map(|e| e.seq).max();
+    let folded = space_events::fold(&unseen, ctx.now);
+    let text = match (roster, folded) {
+        (Some(mut r), Some(line)) => {
+            r.push_str(&line);
+            Some(r)
+        }
+        (Some(r), None) => Some(r),
+        (None, Some(line)) => Some(line),
+        (None, None) => None,
+    };
+    let reply = text.map(|t| context_reply(HOOK_SESSION_START, &t));
+    if let Some(seq) = newest {
+        let _ = space_events::write_cursor(&ctx.dir, &key, pane, seq);
+    }
+    reply
+}
+
+/// What to print for one hook event, or nothing. `event` is `session-start`, `prompt`, `pre-edit`
+/// or `post-edit`; `input` is the JSON Claude Code sends on stdin. A hook only informs: it never
 /// refuses a tool and every problem is silence.
 pub fn hook_reply(event: &str, input: &str, ctx: &HookContext) -> Option<String> {
     let input: serde_json::Value = serde_json::from_str(input).unwrap_or_default();
@@ -213,18 +274,10 @@ pub fn hook_reply(event: &str, input: &str, ctx: &HookContext) -> Option<String>
         .or_else(|| ctx.cwd.clone());
     let all = presence::read_all(&ctx.dir);
     let space = presence::find(&all, ctx.pane.as_deref(), cwd.as_deref())?;
-    let me = ctx.pane.as_deref();
     match event {
-        "session-start" => {
-            if presence::others(&space, me).is_empty() {
-                return None;
-            }
-            Some(context_reply(
-                "SessionStart",
-                &presence::describe(&space, me, ctx.now),
-            ))
-        }
-        "pre-edit" | "post-edit" => {
+        EVENT_SESSION_START => session_start_reply(&space, ctx),
+        EVENT_PROMPT => prompt_reply(&space, ctx),
+        EVENT_PRE_EDIT | EVENT_POST_EDIT => {
             let tool = input.get("tool_input")?;
             let path = tool
                 .get("file_path")
@@ -232,7 +285,7 @@ pub fn hook_reply(event: &str, input: &str, ctx: &HookContext) -> Option<String>
                 .as_str()?;
             let key = presence::scope_key(&space);
             let norm = presence::normalize_touch_path(path, cwd.as_deref());
-            if event == "post-edit" {
+            if event == EVENT_POST_EDIT {
                 let _ = presence::record_touch(
                     &ctx.dir,
                     &key,
@@ -296,7 +349,7 @@ fn pre_edit_reply(
         ),
         (None, None) => return None,
     };
-    Some(context_reply("PreToolUse", &text))
+    Some(context_reply(HOOK_PRE_TOOL_USE, &text))
 }
 
 /// `hq space hook <event>`: reads the hook input from stdin and prints the reply, if any.
@@ -535,5 +588,113 @@ mod tests {
         assert_eq!(j[0]["agent"], "codex");
         assert_eq!(j[0]["minutes_left"], 10);
         assert_eq!(j[0]["label"], "session refresh");
+    }
+
+    #[test]
+    fn prompt_hook_reports_unseen_join_once_and_ignores_own_events() {
+        let (_d, ctx) = setup(vec![pane("t1", Some("claude")), pane("t2", Some("codex"))]);
+
+        // Own events never produce output.
+        space_events::append(
+            &ctx.dir,
+            "s1",
+            1005,
+            &[space_events::Event::Joined {
+                pane: "t1".into(),
+                agent: "claude".into(),
+                folder: "/w".into(),
+                branch: Some("main".into()),
+            }],
+        )
+        .unwrap();
+        assert!(hook_reply("prompt", "{}", &ctx).is_none());
+
+        // Another agent joining produces one line on the next prompt, then silence after.
+        space_events::append(
+            &ctx.dir,
+            "s1",
+            1008,
+            &[space_events::Event::Joined {
+                pane: "t2".into(),
+                agent: "codex".into(),
+                folder: "/w".into(),
+                branch: Some("main".into()),
+            }],
+        )
+        .unwrap();
+        let reply = hook_reply("prompt", "{}", &ctx).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&reply).unwrap();
+        assert_eq!(v["hookSpecificOutput"]["hookEventName"], "UserPromptSubmit");
+        let text = v["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap();
+        assert!(!text.contains('\n'));
+        assert!(text.contains("codex") && text.contains("t2"));
+
+        assert!(hook_reply("prompt", "{}", &ctx).is_none());
+
+        let no_pane = HookContext {
+            pane: None,
+            cwd: Some("/w".into()),
+            ..ctx
+        };
+        assert!(hook_reply("prompt", "{}", &no_pane).is_none());
+    }
+
+    #[test]
+    fn first_session_start_seeds_cursor_without_backlog_and_resume_appends_unseen() {
+        let (_d, ctx) = setup(vec![pane("t1", Some("claude")), pane("t2", Some("codex"))]);
+        space_events::append(
+            &ctx.dir,
+            "s1",
+            900,
+            &[
+                space_events::Event::Joined {
+                    pane: "t3".into(),
+                    agent: "gemini".into(),
+                    folder: "/w".into(),
+                    branch: Some("dev".into()),
+                },
+                space_events::Event::Left {
+                    pane: "t4".into(),
+                    agent: "codex".into(),
+                },
+            ],
+        )
+        .unwrap();
+
+        let first = hook_reply("session-start", "{}", &ctx).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&first).unwrap();
+        assert_eq!(v["hookSpecificOutput"]["hookEventName"], "SessionStart");
+        let text = v["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap();
+        assert!(text.contains("codex t2"));
+        assert!(!text.contains("HQ space:"));
+        assert!(!text.contains("t3"));
+        assert_eq!(space_events::read_cursor(&ctx.dir, "s1", "t1"), 2);
+        assert!(hook_reply("prompt", "{}", &ctx).is_none());
+
+        space_events::append(
+            &ctx.dir,
+            "s1",
+            1009,
+            &[space_events::Event::Joined {
+                pane: "t5".into(),
+                agent: "gemini".into(),
+                folder: "/w".into(),
+                branch: Some("feat".into()),
+            }],
+        )
+        .unwrap();
+        let resumed = hook_reply("session-start", "{}", &ctx).unwrap();
+        let v2: serde_json::Value = serde_json::from_str(&resumed).unwrap();
+        let text2 = v2["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap();
+        assert!(text2.contains("codex t2"));
+        assert!(text2.contains("HQ space: gemini (pane t5) joined on branch feat"));
+        assert_eq!(space_events::read_cursor(&ctx.dir, "s1", "t1"), 3);
+        assert!(hook_reply("prompt", "{}", &ctx).is_none());
     }
 }
