@@ -30,6 +30,22 @@ pub fn for_call(tool: &str, args: &Value) -> Option<String> {
     }
 }
 
+/// The few facts an approval card shows in full, so the owner can answer from the card: label and
+/// value pairs read from the bound arguments only, never from words a model wrote. `None` for a
+/// tool with none, whose card keeps the description and needs it short enough to read whole.
+pub fn summary(tool: &str, args: &Value) -> Option<Value> {
+    let rows = match tool {
+        crate::host_run::TOOL => crate::host_run::summary(args),
+        crate::config_edit::CONFIG_TOOL => crate::config_edit::summary(args),
+        _ => None,
+    }?;
+    Some(Value::Array(
+        rows.into_iter()
+            .map(|(label, value)| serde_json::json!({ "label": label, "value": value }))
+            .collect(),
+    ))
+}
+
 /// The headline of an approval request: what the call does in a few plain words, so a list of
 /// requests tells them apart without opening each one. `None` for a tool with no sentence here, which
 /// the apps word themselves. The name of a computer in it is kept only when it is a plain label.
@@ -166,6 +182,54 @@ pub fn stored_note(stored: &str) -> String {
         "It would type this prompt, taken from the task as it stands now:\n\n{stored}\n\nIf the \
          task's text changes before the call runs, it needs a new approval."
     )
+}
+
+#[cfg(test)]
+mod summary_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_command_summary_shows_the_whole_command_quoted() {
+        let args =
+            json!({"host": "laptop", "cwd": "/w", "argv": ["sh", "-c", "rm -rf x; echo hi"]});
+        let rows = summary("host_run", &args).unwrap();
+        assert_eq!(rows[2]["label"], "Command");
+        assert_eq!(rows[2]["value"], "$ sh -c 'rm -rf x; echo hi'");
+        assert_eq!(rows.as_array().unwrap().len(), 3);
+        let bg =
+            json!({"host": "laptop", "cwd": "/w", "argv": ["cargo", "test"], "background": true});
+        assert_eq!(summary("host_run", &bg).unwrap()[3]["label"], "Runs");
+    }
+
+    #[test]
+    fn a_setting_summary_names_the_key_and_new_value() {
+        let key = crate::config_edit::KEYS[0];
+        let value = match key.ty {
+            crate::config_edit::Ty::Bool => json!(true),
+            crate::config_edit::Ty::Choice(o) => json!(o[0]),
+            crate::config_edit::Ty::Int(min, _) => json!(min),
+            crate::config_edit::Ty::List(_) => json!(["example.com"]),
+        };
+        let args = json!({"action": "set", "key": key.path, "value": value});
+        let rows = summary("config_edit", &args).unwrap();
+        assert_eq!(rows[0]["value"], key.path);
+        assert_eq!(rows[1]["label"], "New value");
+    }
+
+    #[test]
+    fn no_summary_for_other_tools_or_broken_args() {
+        assert!(summary("web_fetch", &json!({"url": "https://a.example"})).is_none());
+        assert!(summary("host_run", &json!({"host": "laptop", "cwd": "/w"})).is_none());
+        assert!(
+            summary(
+                "host_run",
+                &json!({"host": "laptop", "cwd": "/w", "argv": []})
+            )
+            .is_none()
+        );
+        assert!(summary("config_edit", &json!({"key": "not.a.key", "value": 1})).is_none());
+    }
 }
 
 #[cfg(test)]

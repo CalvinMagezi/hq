@@ -249,14 +249,30 @@ fun SignOutAsk(ui: InboxUi, actions: InboxActions) {
  * Inbox, so the owner answers where they asked. Answering here answers the Inbox item.
  */
 @Composable
-fun ChatNeeds(cards: List<InboxCard>, ui: InboxUi, actions: InboxActions, layerOpen: Boolean = example.hq.spike.ui.shell.LocalNeedsLayerOpen.current) {
-    if (cards.isEmpty()) return
+fun ChatNeeds(cards: List<InboxCard>, ui: InboxUi, actions: InboxActions, layerOpen: Boolean = example.hq.spike.ui.shell.LocalNeedsLayerOpen.current, resolved: List<Resolved> = emptyList()) {
+    if (cards.isEmpty() && resolved.isEmpty()) return
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (r in resolved) ResolvedStub(r)
         // While Needs you is open it holds the live buttons, so the thread keeps a stub: one answer to a request on the screen, never two.
         if (!layerOpen) Text(stringResource(R.string.chat_needs_ok_title), style = SmallText, color = Mts.InkMuted)
         for (card in cards) {
             if (layerOpen) WaitingStub(card) else NeedCard(card, ui.answering[card.id], ui.offline, actions, onTakeLook = { actions.onDetails(it) }, starters = ui.sandboxStarters)
         }
+    }
+}
+
+/** A request answered from this chat a moment ago: its title and the answer, where its card was. */
+@Composable
+private fun ResolvedStub(r: Resolved) {
+    val shape = RoundedCornerShape(12.dp)
+    val outcome = stringResource(if (r.allowed) R.string.chat_approval_approved else R.string.chat_approval_denied)
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape).border(1.dp, Mts.Hairline, shape).padding(horizontal = 16.dp, vertical = 8.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(r.card.title, style = HqType.BodySm, color = Mts.InkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text(outcome, style = HqType.BodySmBold, color = Mts.Ink)
     }
 }
 
@@ -286,9 +302,34 @@ internal fun MessageQuoteBox(quote: MessageQuote, modifier: Modifier = Modifier)
     }
 }
 
-/** The requests in [needs] that came from the chat [threadId]; none while the chat has no id yet. */
-fun needsOfChat(needs: List<InboxCard>, threadId: String?): List<InboxCard> =
-    if (threadId == null) emptyList() else needs.filter { it.kind == CardKind.Approval && it.threadId == threadId }
+/** The facts of an approval, each whole: what the owner answers from the card. */
+@Composable
+internal fun SummaryBox(rows: List<example.hq.spike.data.HqClient.SummaryRow>) {
+    val shape = RoundedCornerShape(12.dp)
+    Column(Modifier.fillMaxWidth().clip(shape).background(Mts.Surface000).border(1.dp, Mts.Hairline, shape).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (row in rows) {
+            Text(row.label, style = SmallText, color = Mts.InkMuted)
+            Text(row.value, style = HqType.BodySm.copy(fontFamily = FontFamily.Monospace), color = Mts.Ink)
+        }
+    }
+}
+
+/**
+ * The requests in [needs] that came from the chat [threadId]: its approvals, and the access requests of the helpers it watches
+ * ([sessionIds]). None while the chat has no id yet.
+ */
+fun needsOfChat(needs: List<InboxCard>, threadId: String?, sessionIds: Set<String> = emptySet()): List<InboxCard> =
+    if (threadId == null) emptyList() else needs.filter { ofChat(it, threadId, sessionIds) }
+
+/** The answers given a moment ago to requests of the chat [threadId], shown in place of their cards. */
+fun resolvedOfChat(resolved: List<Resolved>, threadId: String?, sessionIds: Set<String> = emptySet()): List<Resolved> =
+    if (threadId == null) emptyList() else resolved.filter { ofChat(it.card, threadId, sessionIds) }
+
+private fun ofChat(card: InboxCard, threadId: String, sessionIds: Set<String>): Boolean = when (card.kind) {
+    CardKind.Approval -> card.threadId == threadId
+    CardKind.SandboxGrant -> card.sandboxGrant?.sessionId?.let { it in sessionIds } == true
+    else -> false
+}
 
 @Composable
 private fun NeedCard(card: InboxCard, answer: Answer?, offline: Boolean, actions: InboxActions, onTakeLook: (InboxCard) -> Unit, starters: List<SandboxGrantProfile> = emptyList()) {
@@ -311,6 +352,8 @@ private fun NeedCard(card: InboxCard, answer: Answer?, offline: Boolean, actions
             SandboxGrantBody(card.sandboxGrant)
         } else if (card.sends != null) {
             MessageQuoteBox(card.sends)
+        } else if (card.summary.isNotEmpty()) {
+            SummaryBox(card.summary)
         } else {
             Text(if (card.kind == CardKind.SignIn) signInBody(card) else card.body, style = HqType.BodySm.copy(fontSize = 15.sp, lineHeight = 22.sp), color = Mts.Ink, maxLines = BODY_LINES, overflow = TextOverflow.Ellipsis)
         }
@@ -479,6 +522,8 @@ private fun AnswerRow(card: InboxCard, answer: Answer?, offline: Boolean, action
             PrimaryButton(card.allowLabel.ifBlank { "Take a look" }, Modifier.weight(1f)) { onTakeLook(card) }
         }
     }
+    // The whole request (HQ's words and the exact call) stays one tap away from a card answered inline.
+    if (card.kind == CardKind.Approval && card.canAllow && !onDetailsPage) TextButton(stringResource(R.string.approval_details), enabled = !sending) { actions.onDetails(card) }
     }
 }
 

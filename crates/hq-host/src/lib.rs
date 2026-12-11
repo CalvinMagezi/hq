@@ -9,6 +9,7 @@
 mod file_facts;
 mod names;
 pub mod presence;
+pub mod space_events;
 #[cfg(unix)]
 mod spawn_params;
 mod turn_record;
@@ -147,8 +148,8 @@ pub use gate::{
 };
 #[cfg(unix)]
 pub use hooks::{
-    claude_mcp_config, claude_settings, report_params, session_mcp_env, session_mcp_flags,
-    write_claude_mcp_config, write_claude_settings, write_mcp_config,
+    claude_mcp_config, claude_mcp_config_path, claude_settings, report_params, session_mcp_env,
+    session_mcp_flags, write_claude_mcp_config, write_claude_settings, write_mcp_config,
 };
 #[cfg(unix)]
 pub use host::{
@@ -200,7 +201,9 @@ pub use worktree::{
     remove as remove_worktree, status as worktree_status,
 };
 #[cfg(unix)]
-pub use worktree_copy::INCLUDE_FILE as WORKTREE_INCLUDE_FILE;
+pub use worktree_copy::{
+    DEFAULT_INCLUDE_FILE as DEFAULT_WORKTREE_INCLUDE_FILE, INCLUDE_FILE as WORKTREE_INCLUDE_FILE,
+};
 
 /// Set to `1` in the environment of `hq host serve` to keep it from opening the TCP gate the
 /// config names. The desktop app's own terminal host sets it: the gate belongs to the machine's
