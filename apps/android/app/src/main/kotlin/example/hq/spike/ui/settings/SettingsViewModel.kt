@@ -124,6 +124,8 @@ data class SettingsUi(
     val wifiFree: Int = 0,
     val wifiPaid: Int = 0,
     val askAnyNetwork: Boolean = false,
+    /** The owner's switch for an update that installs by itself while HQ is away. */
+    val autoUpdate: Boolean = true,
     val unfinishedBytes: Long = 0,
     val dlUndo: DlUndo? = null,
     /** Bytes the speech model takes on this phone, or -1 when it is not downloaded; and the delete question. */
@@ -239,6 +241,7 @@ class SettingsActions(
     val onUpdatePageOpened: () -> Unit = {},
     val onUpdateNotNow: () -> Unit = {},
     val onAskAnyNetwork: (Boolean) -> Unit = {},
+    val onAutoUpdate: (Boolean) -> Unit = {},
     val onForgetWifi: () -> Unit = {},
     val onRemoveUnfinished: () -> Unit = {},
     val onDlUndo: () -> Unit = {},
@@ -327,6 +330,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         onUpdatePageOpened = { viewModelScope.launch(Dispatchers.IO) { Updater.pageOpened(ctx()); _state.update { it.withDownloadFacts() } } },
         onUpdateNotNow = { viewModelScope.launch(Dispatchers.IO) { Updater.notNow(ctx()) } },
         onAskAnyNetwork = { on -> example.hq.spike.download.Downloads.setAskAnyNetwork(ctx(), on); _state.update { it.copy(askAnyNetwork = on) } },
+        onAutoUpdate = { on -> Updater.setAuto(ctx(), on); _state.update { it.copy(autoUpdate = on) } },
         onForgetWifi = {
             forgotten = example.hq.spike.download.PaidWifi(example.hq.spike.download.PrefsAnswers(ctx())).forget()
             _state.update { it.withDownloadFacts().copy(dlUndo = DlUndo.Forget) }
@@ -381,7 +385,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         val wifi = example.hq.spike.download.PaidWifi(example.hq.spike.download.PrefsAnswers(c))
         return copy(
             updateFacts = Updater.facts(c), wifiFree = wifi.free(), wifiPaid = wifi.paid(),
-            askAnyNetwork = example.hq.spike.download.Downloads.askAnyNetwork(c), unfinishedBytes = example.hq.spike.download.Downloads.unfinishedBytes(c),
+            autoUpdate = Updater.autoOn(c), askAnyNetwork = example.hq.spike.download.Downloads.askAnyNetwork(c), unfinishedBytes = example.hq.spike.download.Downloads.unfinishedBytes(c),
             speechBytes = example.hq.spike.voice.VoiceModels(c).let { if (it.ready()) it.onPhoneBytes() else -1L },
         )
     }

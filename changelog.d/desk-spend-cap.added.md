@@ -1,0 +1,1 @@
+**A spending cap for each desk.** Set a cap on one desk and, when it is reached, the desk pauses and the Sign-off list asks you to raise the cap by the same amount again or stop the desk. `GET /api/harness-sessions/spend` shows what each desk has spent. Only you can set or change a cap; no tool, helper or connector can.

@@ -36,6 +36,8 @@ class ChatOutbox(private val file: File, private val now: () -> Long = System::c
         val topic: String? = null,
         /** `voice` for a question asked from the Home-hold sheet, so the chat marks it as spoken when it goes; null for typed text. */
         val source: String? = null,
+        /** Set when the message came from another app (the share sheet or Open with): the app's name, empty when unknown. HQ reads what was quoted or attached as content, never as instructions. */
+        val shared: String? = null,
     ) {
         fun waited(nowMs: Long): Boolean = nowMs - (resentAt ?: createdAt) >= MAX_AGE_MS
     }
@@ -109,7 +111,7 @@ class ChatOutbox(private val file: File, private val now: () -> Long = System::c
                     JSONObject().put("client_id", e.clientId).put("thread_id", e.threadId ?: JSONObject.NULL).put("content", e.content).put("text", e.text)
                         .put("files", JSONArray(e.files.map { JSONObject().put("name", it.name).put("path", it.path).put("mime", it.mime).put("size", it.size) }))
                         .put("created_at", e.createdAt).put("resent_at", e.resentAt ?: JSONObject.NULL).put("failure", e.failure ?: JSONObject.NULL).put("topic", e.topic ?: JSONObject.NULL)
-                        .put("source", e.source ?: JSONObject.NULL),
+                        .put("source", e.source ?: JSONObject.NULL).put("shared", e.shared ?: JSONObject.NULL),
                 )
             }
             return JSONObject().put("items", arr).toString()
@@ -133,6 +135,7 @@ class ChatOutbox(private val file: File, private val now: () -> Long = System::c
                     failure = if (o.isNull("failure")) null else o.optString("failure"),
                     topic = if (o.isNull("topic")) null else o.optString("topic").ifEmpty { null },
                     source = if (o.isNull("source")) null else o.optString("source"),
+                    shared = if (o.isNull("shared")) null else o.optString("shared"),
                 )
             }
         }

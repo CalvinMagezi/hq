@@ -13,7 +13,6 @@ git
 github
 memory
 quality
-scheduling
 session
 system
 terminal

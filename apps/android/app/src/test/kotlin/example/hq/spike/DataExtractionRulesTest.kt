@@ -28,6 +28,16 @@ class DataExtractionRulesTest {
         )
     }
 
+    @Test fun openWithHqOffersDocumentsFromContentAddressesOnly() {
+        val manifest = File("src/main/AndroidManifest.xml").readText()
+        val view = manifest.substringAfter("android:label=\"@string/open_with_label\"").substringBefore("</intent-filter>")
+        assertTrue(view.contains("android.intent.action.VIEW"))
+        assertTrue(view.contains("android:scheme=\"content\""))
+        assertTrue(view.contains("application/pdf"))
+        // No http scheme (a web link to a PDF stays in the browser) and no picture, audio or video types.
+        assertTrue(!view.contains("\"http") && !view.contains("image/") && !view.contains("audio/") && !view.contains("video/"))
+    }
+
     @Test fun theManifestPointsAtTheRulesAndTurnsOldBackupOff() {
         val manifest = File("src/main/AndroidManifest.xml").readText()
         assertTrue(manifest.contains("@xml/data_extraction_rules"))

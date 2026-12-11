@@ -1,0 +1,1 @@
+**New desk dialog in the desktop app.** Pressing Cmd T or clicking `+` on a floor row opens a local New desk dialog that picks from installed coding agents, prefills a safe `hq/<slug>` branch from the job text, creates a git worktree beside the repository, and opens a new tab running that agent in the worktree.
