@@ -3,8 +3,11 @@
 //! the note the app keeps for each space (`hq_host::presence`); nothing is sent anywhere.
 
 use anyhow::Result;
-use hq_host::presence;
+use hq_host::{presence, space_events};
 use std::path::PathBuf;
+
+/// How many recent events `hq space` prints.
+const RECENT_EVENTS: usize = 5;
 
 /// Where the app keeps its notes: what its terminals were told, else the usual place.
 fn notes_dir() -> PathBuf {
@@ -22,8 +25,24 @@ fn now() -> i64 {
         .map_or(0, |d| d.as_secs() as i64)
 }
 
+fn format_recent_events(events: &[space_events::Entry], now: i64) -> String {
+    if events.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("Recent events:\n");
+    for entry in events.iter().rev() {
+        let age = presence::age((now - entry.at).max(0) as u64);
+        out.push_str(&format!(
+            "- {} ({age} ago)\n",
+            space_events::format_event(&entry.event)
+        ));
+    }
+    out
+}
+
 pub fn run(json: bool) -> Result<()> {
-    let all = presence::read_all(&notes_dir());
+    let dir = notes_dir();
+    let all = presence::read_all(&dir);
     let pane = std::env::var("HQ_PANE").ok();
     let cwd = std::env::current_dir().ok();
     let Some(space) = presence::find(&all, pane.as_deref(), cwd.as_deref()) else {
@@ -36,12 +55,17 @@ pub fn run(json: bool) -> Result<()> {
         }
         return Ok(());
     };
+    let key = presence::scope_key(&space);
+    let recent = space_events::read_recent(&dir, &key, RECENT_EVENTS);
     if json {
         let mut value = serde_json::to_value(&space)?;
         value["you"] = serde_json::json!(pane);
+        value["events"] = serde_json::to_value(&recent)?;
         println!("{}", serde_json::to_string_pretty(&value)?);
     } else {
-        print!("{}", presence::describe(&space, pane.as_deref(), now()));
+        let current = now();
+        print!("{}", presence::describe(&space, pane.as_deref(), current));
+        print!("{}", format_recent_events(&recent, current));
     }
     Ok(())
 }
@@ -90,19 +114,21 @@ pub fn hook_reply(event: &str, input: &str, ctx: &HookContext) -> Option<String>
                 .get("file_path")
                 .or_else(|| tool.get("notebook_path"))?
                 .as_str()?;
+            let key = presence::scope_key(&space);
+            let norm = presence::normalize_touch_path(path, cwd.as_deref());
             if event == "post-edit" {
                 let _ = presence::record_touch(
                     &ctx.dir,
-                    &space.space,
+                    &key,
                     &presence::Touch {
                         pane: ctx.pane.clone()?,
-                        path: path.to_string(),
+                        path: norm,
                         at: ctx.now,
                     },
                 );
                 return None;
             }
-            let other = presence::touched_by_other(&ctx.dir, &space.space, me, path, ctx.now)?;
+            let other = presence::touched_by_other(&ctx.dir, &key, me, &norm, ctx.now)?;
             let who = space
                 .panes
                 .iter()
@@ -167,6 +193,7 @@ mod tests {
                 space: "s1".into(),
                 name: "w".into(),
                 folder: "/w".into(),
+                repo: None,
                 updated: 1000,
                 panes,
             },
@@ -235,5 +262,34 @@ mod tests {
             ..ctx
         };
         assert!(hook_reply("session-start", "{}", &outside).is_none());
+    }
+
+    #[test]
+    fn recent_events_render_newest_first() {
+        let events = vec![
+            space_events::Entry {
+                seq: 1,
+                at: 900,
+                event: space_events::Event::Left {
+                    pane: "t2".into(),
+                    agent: "claude".into(),
+                },
+            },
+            space_events::Entry {
+                seq: 2,
+                at: 1000,
+                event: space_events::Event::Joined {
+                    pane: "t4".into(),
+                    agent: "codex".into(),
+                    folder: "/w/example-app".into(),
+                    branch: Some("main".into()),
+                },
+            },
+        ];
+        let text = format_recent_events(&events, 1020);
+        let joined_pos = text.find("codex (pane t4) joined on branch main").unwrap();
+        let left_pos = text.find("claude t2 left").unwrap();
+        assert!(joined_pos < left_pos);
+        assert!(format_recent_events(&[], 1020).is_empty());
     }
 }
