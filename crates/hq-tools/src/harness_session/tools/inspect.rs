@@ -29,6 +29,7 @@ impl HqTool for HarnessSessionListTool {
             "properties": {
                 "status": { "type": "string", "description": "Optional filter: running, exited, stopped, orphaned" },
                 "task_id": { "type": "string", "description": "Only the sessions of this HQ task (id or display id); ignores status" },
+                "include_desktop": { "type": "boolean", "description": "Default false. When true, also lists the agents the owner runs by hand in desktop app panes, which HQ does not supervise." },
                 "worktree_status": { "type": "boolean", "description": "Default false. When true, each running session with a worktree also reports worktree_status (changed files, ahead and behind its start), one host call each." }
             }
         })
@@ -49,6 +50,10 @@ impl HqTool for HarnessSessionListTool {
             .get("worktree_status")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        let with_desktop = args
+            .get("include_desktop")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let db = self.db.clone();
         tokio::task::spawn_blocking(move || {
             // A claude.ai connection sees only the sessions it may drive; the owner's stay theirs.
@@ -56,7 +61,13 @@ impl HqTool for HarnessSessionListTool {
                 crate::harness_session::connector_may_drive(&db, &args, &r.id).is_ok()
             };
             if task.is_empty() {
-                crate::harness_session::list_with(&db, status, with_worktrees, &keep)
+                crate::harness_session::list_including(
+                    &db,
+                    status,
+                    with_worktrees,
+                    with_desktop,
+                    &keep,
+                )
             } else {
                 crate::harness_session::list_for_task(&db, &task, &keep)
             }

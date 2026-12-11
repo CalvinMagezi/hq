@@ -1,9 +1,10 @@
-//! The switch that lets Claude Code hear about the other agents in its space. It adds three hooks
+//! The switch that lets Claude Code hear about the other agents in its space. It adds four hooks
 //! to Claude Code's own settings file (`~/.claude/settings.json`) that run `hq space hook ...`:
-//! one tells a session that starts beside other agents who they are, the other two note which
-//! files an agent writes and warn the next agent about to edit the same file. Nothing here runs
-//! unless the person turns the switch on; turning it off takes exactly these entries out again.
-//! Other settings, and other hooks, are never touched, and a file that does not parse is left alone.
+//! one tells a session that starts beside other agents who they are, one reports joins and leaves
+//! on the next prompt, and the other two note which files an agent writes and warn the next agent
+//! about to edit the same file. Nothing here runs unless the person turns the switch on; turning it
+//! off takes exactly these entries out again. Other settings, and other hooks, are never touched,
+//! and a file that does not parse is left alone.
 
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
@@ -13,6 +14,13 @@ use std::path::{Path, PathBuf};
 /// What identifies a hook entry as ours when it is read back.
 const MARK: &str = " space hook ";
 const EDIT_TOOLS: &str = "Edit|Write|MultiEdit|NotebookEdit";
+const HOOK_TIMEOUT_SECS: u32 = 5;
+const EVENTS: [&str; 4] = [
+    "SessionStart",
+    "UserPromptSubmit",
+    "PreToolUse",
+    "PostToolUse",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AwarenessView {
@@ -63,29 +71,41 @@ fn is_ours(entry: &Value) -> bool {
         })
 }
 
-/// The three events with our entry for each.
-fn ours(hq: &Path) -> [(&'static str, Value); 3] {
+/// The managed events with our entry for each.
+fn ours(hq: &Path) -> [(&'static str, Value); 4] {
     let run = |event: &str| format!("{} space hook {event}", quote(hq));
     [
         (
             "SessionStart",
-            entry(Some("startup|resume"), run("session-start"), 5),
+            entry(
+                Some("startup|resume"),
+                run("session-start"),
+                HOOK_TIMEOUT_SECS,
+            ),
         ),
-        ("PreToolUse", entry(Some(EDIT_TOOLS), run("pre-edit"), 5)),
-        ("PostToolUse", entry(Some(EDIT_TOOLS), run("post-edit"), 5)),
+        (
+            "UserPromptSubmit",
+            entry(None, run("prompt"), HOOK_TIMEOUT_SECS),
+        ),
+        (
+            "PreToolUse",
+            entry(Some(EDIT_TOOLS), run("pre-edit"), HOOK_TIMEOUT_SECS),
+        ),
+        (
+            "PostToolUse",
+            entry(Some(EDIT_TOOLS), run("post-edit"), HOOK_TIMEOUT_SECS),
+        ),
     ]
 }
 
-/// Whether all three of our entries are in `settings`.
+/// Whether all managed entries are in `settings`.
 pub fn is_on(settings: &Value) -> bool {
-    ["SessionStart", "PreToolUse", "PostToolUse"]
-        .iter()
-        .all(|ev| {
-            settings
-                .pointer(&format!("/hooks/{ev}"))
-                .and_then(Value::as_array)
-                .is_some_and(|list| list.iter().any(is_ours))
-        })
+    EVENTS.iter().all(|ev| {
+        settings
+            .pointer(&format!("/hooks/{ev}"))
+            .and_then(Value::as_array)
+            .is_some_and(|list| list.iter().any(is_ours))
+    })
 }
 
 /// `settings` with our entries in place of any of ours that were there, everything else as it was.
@@ -116,18 +136,20 @@ pub fn turned_off(settings: &Value) -> Result<Value> {
     let Some(root) = next.as_object_mut() else {
         bail!("the settings file is not a JSON object");
     };
-    if let Some(hooks) = root.get_mut("hooks").and_then(Value::as_object_mut) {
-        for event in ["SessionStart", "PreToolUse", "PostToolUse"] {
-            if let Some(list) = hooks.get_mut(event).and_then(Value::as_array_mut) {
-                list.retain(|e| !is_ours(e));
-                if list.is_empty() {
-                    hooks.remove(event);
-                }
-            }
+    let Some(hooks) = root.get_mut("hooks").and_then(Value::as_object_mut) else {
+        return Ok(next);
+    };
+    for event in EVENTS {
+        let Some(list) = hooks.get_mut(event).and_then(Value::as_array_mut) else {
+            continue;
+        };
+        list.retain(|e| !is_ours(e));
+        if list.is_empty() {
+            hooks.remove(event);
         }
-        if hooks.is_empty() {
-            root.remove("hooks");
-        }
+    }
+    if hooks.is_empty() {
+        root.remove("hooks");
     }
     Ok(next)
 }
@@ -199,6 +221,7 @@ mod tests {
             "model": "opus",
             "hooks": {
                 "PreToolUse": [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "audit.sh" }] }],
+                "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "tag-prompt.sh" }] }],
                 "Stop": [{ "hooks": [{ "type": "command", "command": "ding" }] }]
             }
         })
@@ -216,11 +239,44 @@ mod tests {
             on["hooks"]["PreToolUse"][0]["hooks"][0]["command"],
             "audit.sh"
         );
+        assert_eq!(on["hooks"]["UserPromptSubmit"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            on["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"],
+            "tag-prompt.sh"
+        );
+        assert!(on["hooks"]["UserPromptSubmit"][1].get("matcher").is_none());
+        assert_eq!(
+            on["hooks"]["UserPromptSubmit"][1]["hooks"][0]["command"],
+            "'/Applications/Agent HQ/hq' space hook prompt"
+        );
         let command = on["hooks"]["PostToolUse"][0]["hooks"][0]["command"]
             .as_str()
             .unwrap();
         assert_eq!(command, "'/Applications/Agent HQ/hq' space hook post-edit");
         assert_eq!(turned_off(&on).unwrap(), theirs());
+    }
+
+    #[test]
+    fn existing_three_event_install_upgrades_cleanly_when_turned_on() {
+        let mut legacy = turned_on(&theirs(), Path::new(HQ)).unwrap();
+        legacy["hooks"]["UserPromptSubmit"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|e| !is_ours(e));
+        assert!(!is_on(&legacy));
+
+        let upgraded = turned_on(&legacy, Path::new(HQ)).unwrap();
+        assert!(is_on(&upgraded));
+        for event in EVENTS {
+            let ours_count = upgraded["hooks"][event]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|e| is_ours(e))
+                .count();
+            assert_eq!(ours_count, 1, "expected one managed hook for {event}");
+        }
+        assert_eq!(turned_off(&upgraded).unwrap(), theirs());
     }
 
     #[test]

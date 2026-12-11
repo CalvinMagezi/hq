@@ -121,16 +121,17 @@ class VoiceSheetTest {
 
     @Test fun theHeardWordsWaitInAFieldAndSendGoesOutAsTheyAre() {
         var sent = ""
-        rule.setContent { HqTheme { VoiceSheet(VoiceState(VoicePhase.Checking, heard = "Ask about Bit tensor"), DlState.Ready, item, {}, { null }, {}, {}, onSend = { sent = it }) } }
+        rule.setContent { HqTheme { VoiceSheet(VoiceState(VoicePhase.Checking, draft = "Ask about Bit tensor"), DlState.Ready, item, {}, { null }, {}, {}, onSend = { sent = it }) } }
         rule.onNodeWithText("Check your words").assertIsDisplayed()
-        rule.onNodeWithText("Say again").assertIsDisplayed()
+        rule.onNodeWithText("Say more").assertIsDisplayed()
+        rule.onNodeWithText("Start over").assertIsDisplayed()
         rule.onNodeWithText("Send").performClick()
         assertEquals("Ask about Bit tensor", sent)
     }
 
     @Test fun aMisheardNameCanBeFixedBeforeItGoes() {
         var sent = ""
-        rule.setContent { HqTheme { VoiceSheet(VoiceState(VoicePhase.Checking, heard = "Ask about Bit tensor"), DlState.Ready, item, {}, { null }, {}, {}, onSend = { sent = it }) } }
+        rule.setContent { HqTheme { VoiceSheet(VoiceState(VoicePhase.Checking, draft = "Ask about Bit tensor"), DlState.Ready, item, {}, { null }, {}, {}, onSend = { sent = it }) } }
         rule.onNodeWithText("Ask about Bit tensor").performTextReplacement("Ask about Bittensor")
         rule.onNodeWithText("Send").performClick()
         assertEquals("Ask about Bittensor", sent)
@@ -140,5 +141,56 @@ class VoiceSheetTest {
         show(VoicePhase.Idle)
         rule.onNodeWithText("Or type your question").assertIsDisplayed()
         rule.onNodeWithText("Send").assertIsNotEnabled()
+    }
+
+    @Test fun theMicAddsToTheWordsAndStartOverThrowsThemAway() {
+        var mic = 0
+        var over = 0
+        rule.setContent { HqTheme { VoiceSheet(VoiceState(VoicePhase.Checking, draft = "I wanted us to see whether you are able to"), DlState.Ready, item, {}, { null }, { mic++ }, {}, onStartOver = { over++ }) } }
+        rule.onNodeWithText("Say more").performClick()
+        assertEquals(1, mic)
+        assertEquals(0, over)
+        rule.onNodeWithText("Start over").performClick()
+        assertEquals(1, over)
+    }
+
+    @Test fun undoShowsOnlyWhileThereIsADictatedPieceToTakeBack() {
+        var undone = 0
+        rule.setContent { HqTheme { VoiceSheet(VoiceState(VoicePhase.Checking, draft = "a b", canUndo = true), DlState.Ready, item, {}, { null }, {}, {}, onUndo = { undone++ }) } }
+        rule.onNodeWithText("Undo").performClick()
+        assertEquals(1, undone)
+    }
+
+    @Test fun withNothingToTakeBackThereIsNoUndo() {
+        rule.setContent { HqTheme { VoiceSheet(VoiceState(VoicePhase.Checking, draft = "a b"), DlState.Ready, item, {}, { null }, {}, {}) } }
+        rule.onAllNodesWithText("Undo").assertCountEquals(0)
+    }
+
+    @Test fun anEmptyBoxHasNoStartOverAndTheMicSaysAsk() {
+        show(VoicePhase.Idle)
+        rule.onAllNodesWithText("Start over").assertCountEquals(0)
+        rule.onNodeWithText("Ask").assertIsDisplayed()
+    }
+
+    @Test fun whileListeningTheWordsShowInTheBoxAndTouchingThemEndsListening() {
+        var mic = 0
+        rule.setContent { HqTheme { VoiceSheet(VoiceState(VoicePhase.Listening, draft = "I wanted us to see"), DlState.Ready, item, {}, { null }, { mic++ }, {}) } }
+        rule.onNodeWithText("Listening").assertIsDisplayed()
+        rule.onNodeWithText("Send").assertIsNotEnabled()
+        rule.onNodeWithText("I wanted us to see").performClick()
+        assertEquals(1, mic)
+    }
+
+    @Test fun editsAreReportedWithTheCursorSoDictationKnowsWhereToGo() {
+        var seen = ""
+        rule.setContent { HqTheme { VoiceSheet(VoiceState(VoicePhase.Checking, draft = "Ask about Bit tensor"), DlState.Ready, item, {}, { null }, {}, {}, onEdit = { text, _, _ -> seen = text }) } }
+        rule.onNodeWithText("Ask about Bit tensor").performTextReplacement("Ask about Bittensor")
+        assertEquals("Ask about Bittensor", seen)
+    }
+
+    @Test fun wordsThatCameBackAreSaidSoAndWaitInTheBox() {
+        rule.setContent { HqTheme { VoiceSheet(VoiceState(VoicePhase.Checking, draft = "half a thought", restored = true), DlState.Ready, item, {}, { null }, {}, {}) } }
+        rule.onNodeWithText("Your unsent words are back.").assertIsDisplayed()
+        rule.onNodeWithText("half a thought").assertIsDisplayed()
     }
 }

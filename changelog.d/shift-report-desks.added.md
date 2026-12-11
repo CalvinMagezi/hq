@@ -1,0 +1,1 @@
+**Shift report covers desks.** `GET /api/verification/briefing` now includes a `desks` summary alongside tasks, listing harness sessions that finished or failed since `since` and running sessions waiting on the owner, each capped at 20 with full totals.

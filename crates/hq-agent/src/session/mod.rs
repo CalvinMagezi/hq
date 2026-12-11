@@ -603,15 +603,23 @@ impl AgentSession {
         &self.run_id
     }
 
-    /// Inject a steering message (appears as a system-like user message).
+    /// Inject a message the owner sent while the reply was running, as the newest user turn, and say
+    /// so on the event stream so a screen can show that HQ now has it. The model is told to keep the
+    /// work already done unless the message says to undo it: a correction is not a restart.
     pub fn steer(&mut self, message: &str) {
         self.push_message(ChatMessage {
             image_parts: Vec::new(),
             role: hq_core::types::MessageRole::User,
-            content: format!("[STEERING] {}", message),
+            content: format!(
+                "[STEERING] The owner sent this while you were working: {message}\n\
+                 Take it into account from this step on. Keep the work already done unless it says to undo it, and carry on."
+            ),
             tool_calls: Vec::new(),
             tool_call_id: None,
             reasoning_content: None,
+        });
+        self.emit(hq_core::types::SessionEvent::Steered {
+            text: message.to_string(),
         });
     }
 

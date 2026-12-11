@@ -156,6 +156,7 @@ mod tests {
             space: space.into(),
             name: format!("{space}\u{7}"),
             folder: "/Users/alice/code/app".into(),
+            repo: None,
             updated,
             panes,
         }
