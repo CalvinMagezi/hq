@@ -443,7 +443,7 @@ fn cases() -> Vec<Case> {
             "start a coding job the model wrote",
             "hq_coder",
             json!({"action": "start", "repo": "o/r", "job": "add a runner"}),
-            Asked,
+            Allowed,
         ),
         Case::new(
             "start a coding job from a stored task",

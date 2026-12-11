@@ -180,6 +180,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         when (event) {
             // A message that waited on the phone stays in the outbox, which keeps HQ's reason or sends it after the reply.
             is ChatEvent.Rejected -> if (event.clientId in pending && outbox.all().none { it.clientId == event.clientId }) rejectSend(event.clientId!!, event.reason)
+            // HQ has a message sent mid-reply: it left the outbox, so the waiting copy is drawn as HQ's now. Its id stays pending
+            // until HQ's saved copy arrives, either as SteerApplied or, when the reply ended first, as the start of its own reply.
+            is ChatEvent.SteerAccepted -> event.clientId?.let { cid -> outbox.remove(cid); mergeQueued() }
+            is ChatEvent.SteerApplied -> event.clientId?.let { cid -> pending -= cid; sentContexts.remove(cid); sentFiles.remove(cid); sentMarks.remove(cid) }
             is ChatEvent.TurnStart -> {
                 event.clientId?.let { cid ->
                     pending -= cid

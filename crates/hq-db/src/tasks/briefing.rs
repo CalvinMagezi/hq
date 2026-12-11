@@ -9,6 +9,7 @@
 use super::verification::{LEVEL_OWNER, VERDICT_PASS};
 use super::waits::{WAIT_BUDGET, WAIT_OWNER, WAIT_VERIFIER, WAIT_WORKER, WaitingItem};
 use super::*;
+use crate::harness_sessions_registry::{DeskShift, desks_for_shift};
 use hq_core::config::{VerificationConfig, VerificationMode};
 use std::collections::BTreeMap;
 
@@ -229,6 +230,8 @@ pub struct Briefing {
     pub audit_pool: i64,
     pub open_audits: i64,
     pub health: QueueHealth,
+    /// Harness sessions (desks) finished or failed since `since`, plus any waiting now.
+    pub desks: DeskShift,
 }
 
 /// Builds the briefing for what happened since `since` (UTC `YYYY-MM-DD HH:MM:SS`).
@@ -386,6 +389,7 @@ pub fn briefing(conn: &Connection, cfg: &VerificationConfig, since: &str) -> Res
         [],
         |r| r.get(0),
     )?;
+    let desks = desks_for_shift(conn, since)?;
     Ok(Briefing {
         since: since.to_string(),
         mode: cfg.mode,
@@ -400,6 +404,7 @@ pub fn briefing(conn: &Connection, cfg: &VerificationConfig, since: &str) -> Res
         audit_pool,
         open_audits,
         health,
+        desks,
     })
 }
 
