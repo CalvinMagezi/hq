@@ -1,0 +1,1 @@
+**Coming back to the chat no longer slides it to the bottom.** After you had sent a message once, returning to Chat from another tab, or turning the phone, jumped the conversation to the newest message as if you had just sent it. It now does that only when you send something while looking at the chat.

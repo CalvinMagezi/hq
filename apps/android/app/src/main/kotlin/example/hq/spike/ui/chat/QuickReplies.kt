@@ -50,6 +50,12 @@ object QuickReplies {
         val at = Instants.parse(card.createdAt)?.toEpochMilli() ?: return null
         return if (nowMs - at > MAX_AGE_MS) null else State.Open(card.quickReplies)
     }
+
+    /** True while the newest message is a question card whose buttons are still waiting for an answer. */
+    fun asking(messages: List<UiMessage>, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val last = messages.lastOrNull() ?: return false
+        return stateOf(messages, last, nowMs) is State.Open
+    }
 }
 
 private val ButtonShape = RoundedCornerShape(20.dp)

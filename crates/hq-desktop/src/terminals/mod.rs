@@ -5,6 +5,7 @@
 pub mod app;
 pub mod batch;
 pub mod chooser;
+pub mod desk;
 pub mod git;
 pub mod handover;
 pub mod lanes;
@@ -19,5 +20,6 @@ pub mod procs;
 pub mod reveal;
 pub mod session;
 pub mod store;
+pub mod unhooked;
 pub mod watch;
 pub mod wire;
