@@ -103,7 +103,7 @@ jobs:
           [IO.File]::WriteAllText("dist\$name.zip.sha256", "$hash  $name.zip`n")
           "name=$name" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding ascii
 
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hq-lite-windows-x86_64
           path: |
@@ -138,7 +138,7 @@ jobs:
           dir=$(bash scripts/release/install-tools.sh "$RUNNER_TEMP/tools")
           echo "$dir" >> "$GITHUB_PATH"
 
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: hq-lite-windows-x86_64
           path: lite
@@ -162,7 +162,7 @@ jobs:
           bash scripts/release/sign.sh "lite/$z.sha256"
           minisign -V -p release/minisign.pub -m "lite/$z.sha256" -x "lite/$z.sha256.minisig"
 
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hq-lite-windows-x86_64-signature
           path: lite/*.minisig
@@ -184,11 +184,11 @@ jobs:
       TAG: ${{ inputs.release_tag }}
       WANT_SHA: ${{ github.event.workflow_run.head_sha }}
     steps:
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: hq-lite-windows-x86_64
           path: lite
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: hq-lite-windows-x86_64-signature
           path: lite

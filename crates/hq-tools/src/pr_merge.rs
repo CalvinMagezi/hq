@@ -167,7 +167,7 @@ fn requests(args: &Value) -> Result<Vec<Req>> {
     Ok(out)
 }
 
-fn plain_host(args: &Value) -> Result<Option<String>> {
+pub(crate) fn plain_host(args: &Value) -> Result<Option<String>> {
     let host = arg_str(args, "host");
     let host = host.trim();
     if host.is_empty() {
@@ -270,7 +270,7 @@ impl PrMergeTool {
 
 /// The computer that last ran a helper in a worktree of this repository, so a merge goes where
 /// the GitHub login that opened the pull request lives.
-fn host_of_repo(db: &Database, repo: &str) -> Option<String> {
+pub(crate) fn host_of_repo(db: &Database, repo: &str) -> Option<String> {
     let name = repo.rsplit('/').next()?.to_ascii_lowercase();
     let needle = format!("/worktrees/{name}/");
     let rows = db
@@ -413,7 +413,7 @@ impl HqTool for PrMergeTool {
     }
 
     fn description(&self) -> &str {
-        "Merge pull requests the owner names. Two steps. First action check with prs: [\"<owner>/<repo>#<n>\" or the pull request address, ...]: HQ reads each one and reports which are ready (open, not a draft, mergeable, every check passed) and which are not and why; nothing merges. Then action merge with prs: [{pr, sha}] for the ready ones, using the sha check reported: the owner gets ONE approval card listing every pull request with its branch, commit and passing checks, and HQ squash-merges them only after they approve. Never merges by itself, never forces. Say what a refusal means in plain words. Optional host: the computer to use (default: the one that worked on that repository)."
+        "Merge pull requests the owner names. Two steps. First action check with prs: [\"<owner>/<repo>#<n>\" or the pull request address, ...]: HQ reads each one and reports which are ready (open, not a draft, mergeable, every check passed) and which are not and why; nothing merges. Then action merge with prs: [{pr, sha}] for the ready ones, using the sha check reported: the owner gets ONE approval card listing every pull request with its branch, commit and passing checks, and HQ squash-merges them only after they approve. Never merges by itself, never forces. Say what a refusal means in plain words. If a pull request is refused only because its checks are still running, do not check again in a loop: call pr_watch, which returns at once and pings the owner when CI settles. Optional host: the computer to use (default: the one that worked on that repository)."
     }
 
     fn parameters(&self) -> Value {
