@@ -158,6 +158,9 @@
     <string name="new_signin_title">A new sign-in to your HQ</string>
     <string name="new_signin_body">%1$s signed in with a one-time code at %2$s.</string>
     <string name="new_signin_advice">If it was not you, sign it out now. Then make a new code only on your own device.</string>
+    <string name="desk_cap_raise">Raise the cap</string>
+    <string name="desk_cap_stop">Stop the desk</string>
+    <string name="pairing_open_desktop">Open the desktop app</string>
     <string name="new_signin_unknown">A new device</string>
     <string name="new_signin_today">%1$s today</string>
     <string name="new_signin_day">%1$s on %2$s</string>

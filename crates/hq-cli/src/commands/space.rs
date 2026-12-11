@@ -2,8 +2,8 @@
 //! terminals runs it before editing, so two agents in one folder do not undo each other. It reads
 //! the note the app keeps for each space (`hq_host::presence`); nothing is sent anywhere.
 
-use anyhow::Result;
-use hq_host::{presence, space_events};
+use anyhow::{Result, bail};
+use hq_host::{presence, space_claims, space_events};
 use std::path::PathBuf;
 
 /// How many recent events `hq space` prints.
@@ -45,6 +45,46 @@ fn now() -> i64 {
         .map_or(0, |d| d.as_secs() as i64)
 }
 
+fn minutes_left(expires: i64, now: i64) -> i64 {
+    ((expires - now).max(0) + 59) / 60
+}
+
+fn format_claims(claims: &[space_claims::Claim], now: i64) -> String {
+    if claims.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("Claims:\n");
+    for claim in claims {
+        let mins = minutes_left(claim.expires, now);
+        let label = presence::plain(&claim.label);
+        out.push_str(&format!(
+            "- {} {} ({mins} min left): {} ({label:?})\n",
+            presence::plain(&claim.agent),
+            presence::plain(&claim.pane),
+            claim.paths.join(", "),
+        ));
+    }
+    out
+}
+
+fn claims_json(claims: &[space_claims::Claim], now: i64) -> serde_json::Value {
+    let items: Vec<serde_json::Value> = claims
+        .iter()
+        .map(|c| {
+            serde_json::json!({
+                "pane": c.pane,
+                "agent": c.agent,
+                "paths": c.paths,
+                "label": c.label,
+                "at": c.at,
+                "expires": c.expires,
+                "minutes_left": minutes_left(c.expires, now),
+            })
+        })
+        .collect();
+    serde_json::Value::Array(items)
+}
+
 fn format_recent_events(events: &[space_events::Entry], now: i64) -> String {
     if events.is_empty() {
         return String::new();
@@ -75,17 +115,93 @@ pub fn run(json: bool) -> Result<()> {
         }
         return Ok(());
     };
+    let current = now();
     let key = presence::scope_key(&space);
     let recent = space_events::read_recent(&dir, &key, RECENT_EVENTS);
+    let claims = space_claims::read_live(&dir, &key, current);
     if json {
         let mut value = serde_json::to_value(&space)?;
         value["you"] = serde_json::json!(pane);
+        value["claims"] = claims_json(&claims, current);
         value["events"] = serde_json::to_value(&recent)?;
         println!("{}", serde_json::to_string_pretty(&value)?);
     } else {
-        let current = now();
         print!("{}", presence::describe(&space, pane.as_deref(), current));
+        print!("{}", format_claims(&claims, current));
         print!("{}", format_recent_events(&recent, current));
+    }
+    Ok(())
+}
+
+fn require_pane_and_space() -> Result<(PathBuf, String, Option<PathBuf>, presence::Presence)> {
+    let pane = std::env::var("HQ_PANE")
+        .ok()
+        .filter(|p| !p.trim().is_empty())
+        .ok_or_else(|| {
+            anyhow::anyhow!("HQ_PANE is not set; run this from a pane inside the HQ desktop app.")
+        })?;
+    let dir = notes_dir();
+    let cwd = std::env::current_dir().ok();
+    let all = presence::read_all(&dir);
+    let Some(space) = presence::find(&all, Some(&pane), cwd.as_deref()) else {
+        bail!("This folder is not in a space of the HQ desktop app.");
+    };
+    Ok((dir, pane, cwd, space))
+}
+
+/// `hq space claim <paths...> --label <text>`: declares the area this pane is about to change.
+pub fn run_claim(paths: &[String], label: &str) -> Result<()> {
+    let (dir, pane, cwd, space) = require_pane_and_space()?;
+    let agent = space
+        .panes
+        .iter()
+        .find(|p| p.pane == pane)
+        .and_then(|p| p.agent.clone())
+        .unwrap_or_else(|| "agent".to_string());
+    let sanitized = space_claims::sanitize_paths(paths, cwd.as_deref());
+    if sanitized.is_empty() {
+        bail!("No valid paths to claim.");
+    }
+    let current = now();
+    let key = presence::scope_key(&space);
+    let claim = space_claims::Claim {
+        pane: pane.clone(),
+        agent,
+        paths: sanitized,
+        label: label.to_string(),
+        at: current,
+        expires: current + space_claims::CLAIM_TTL_SECS,
+    };
+    let result = space_claims::record_claim(&dir, &key, claim, cwd.as_deref(), current)?;
+    let mins = minutes_left(result.claim.expires, current);
+    let clean_label = presence::plain(&result.claim.label);
+    println!(
+        "Claimed {} ({clean_label:?}) for {} {} ({mins} min).",
+        result.claim.paths.join(", "),
+        presence::plain(&result.claim.agent),
+        presence::plain(&result.claim.pane),
+    );
+    for ov in &result.overlaps {
+        let other_label = presence::plain(&ov.claim.label);
+        println!(
+            "Overlap with {} {} ({other_label:?}) on: {}",
+            presence::plain(&ov.claim.agent),
+            presence::plain(&ov.claim.pane),
+            ov.paths.join(", "),
+        );
+    }
+    Ok(())
+}
+
+/// `hq space unclaim`: removes this pane's active claim.
+pub fn run_unclaim() -> Result<()> {
+    let (dir, pane, _cwd, space) = require_pane_and_space()?;
+    let key = presence::scope_key(&space);
+    let removed = space_claims::remove_claim(&dir, &key, &pane, now())?;
+    if removed {
+        println!("Removed claim for pane {}.", presence::plain(&pane));
+    } else {
+        println!("No active claim for pane {}.", presence::plain(&pane));
     }
     Ok(())
 }
@@ -380,22 +496,31 @@ fn pre_edit_warning(
     let me = ctx.pane.as_deref();
     for path in paths {
         let norm = presence::normalize_touch_path(path, cwd);
-        let Some(other) = presence::touched_by_other(&ctx.dir, &key, me, &norm, ctx.now) else {
-            continue;
-        };
-        let who = space
-            .panes
-            .iter()
-            .find(|p| p.pane == other.pane)
-            .and_then(|p| p.agent.clone())
-            .unwrap_or_else(|| "another agent".to_string());
-        return Some(format!(
-            "Heads up: {} (terminal {}) in this space wrote {} {} ago. Read the file again before you change it, keep the edit small, and tell the person if the two changes collide.",
-            presence::plain(&who),
-            presence::plain(&other.pane),
-            presence::plain(path),
-            presence::age((ctx.now - other.at).max(0) as u64),
-        ));
+        let touch_msg = presence::touched_by_other(&ctx.dir, &key, me, &norm, ctx.now)
+            .map(|other| presence::describe_touch(space, &other, path, ctx.now));
+        let claim_msg = space_claims::claimed_by_other(&ctx.dir, &key, me, &norm, ctx.now).map(
+            |(claim, claimed_path)| {
+                let label = presence::plain(&claim.label);
+                format!(
+                    "{} (terminal {}) claimed {} ({label:?})",
+                    presence::plain(&claim.agent),
+                    presence::plain(&claim.pane),
+                    presence::plain(&claimed_path),
+                )
+            },
+        );
+        return Some(match (claim_msg, touch_msg) {
+            (Some(c), Some(t)) => format!(
+                "Heads up: {c}; {t}. Read the file again before you change it, keep the edit small, and tell the person if the two changes collide."
+            ),
+            (Some(c), None) => format!(
+                "Heads up: {c} in this space. Check with them before changing it, keep the edit small, and tell the person if the two changes collide."
+            ),
+            (None, Some(t)) => format!(
+                "Heads up: {t}. Read the file again before you change it, keep the edit small, and tell the person if the two changes collide."
+            ),
+            (None, None) => continue,
+        });
     }
     None
 }
@@ -603,6 +728,101 @@ mod tests {
         let left_pos = text.find("claude t2 left").unwrap();
         assert!(joined_pos < left_pos);
         assert!(format_recent_events(&[], 1020).is_empty());
+    }
+
+    #[test]
+    fn pre_edit_warns_on_other_claim_stays_silent_on_unclaimed_and_own_claim() {
+        let (_d, mut ctx) = setup(vec![pane("t1", Some("claude")), pane("t2", Some("codex"))]);
+        space_claims::record_claim(
+            &ctx.dir,
+            "s1",
+            space_claims::Claim {
+                pane: "t2".into(),
+                agent: "codex".into(),
+                paths: vec!["/w/src/auth/**".into()],
+                label: "session refresh".into(),
+                at: 1000,
+                expires: 1000 + space_claims::CLAIM_TTL_SECS,
+            },
+            None,
+            1000,
+        )
+        .unwrap();
+
+        // t1 editing a path inside t2's claim gets a warning with pane, agent, quoted label, path.
+        let reply = hook_reply("pre-edit", &edit("/w/src/auth/login.rs"), &ctx).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&reply).unwrap();
+        assert_eq!(v["hookSpecificOutput"]["hookEventName"], "PreToolUse");
+        assert!(v["hookSpecificOutput"].get("permissionDecision").is_none());
+        let text = v["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap();
+        assert!(!text.contains('\n'));
+        assert!(text.contains("codex"));
+        assert!(text.contains("t2"));
+        assert!(text.contains("\"session refresh\""));
+        assert!(text.contains("/w/src/auth/**"));
+
+        // Unclaimed path stays silent.
+        assert!(hook_reply("pre-edit", &edit("/w/src/other.rs"), &ctx).is_none());
+
+        // Own claim stays silent.
+        ctx.pane = Some("t2".into());
+        assert!(hook_reply("pre-edit", &edit("/w/src/auth/login.rs"), &ctx).is_none());
+    }
+
+    #[test]
+    fn pre_edit_combines_claim_and_touch_warnings_into_one_line() {
+        let (_d, mut ctx) = setup(vec![pane("t1", Some("claude")), pane("t2", Some("codex"))]);
+        space_claims::record_claim(
+            &ctx.dir,
+            "s1",
+            space_claims::Claim {
+                pane: "t2".into(),
+                agent: "codex".into(),
+                paths: vec!["/w/src/auth/**".into()],
+                label: "token refactor".into(),
+                at: 900,
+                expires: 900 + space_claims::CLAIM_TTL_SECS,
+            },
+            None,
+            900,
+        )
+        .unwrap();
+        ctx.pane = Some("t2".into());
+        ctx.now = 950;
+        assert!(hook_reply("post-edit", &edit("/w/src/auth/login.rs"), &ctx).is_none());
+
+        ctx.pane = Some("t1".into());
+        ctx.now = 1070;
+        let reply = hook_reply("pre-edit", &edit("/w/src/auth/login.rs"), &ctx).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&reply).unwrap();
+        let text = v["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap();
+        assert!(!text.contains('\n'));
+        assert!(text.contains("\"token refactor\""));
+        assert!(text.contains("wrote /w/src/auth/login.rs 2 min ago"));
+        assert!(v["hookSpecificOutput"].get("permissionDecision").is_none());
+    }
+
+    #[test]
+    fn format_claims_and_json_show_quoted_label_and_minutes_left() {
+        let claims = vec![space_claims::Claim {
+            pane: "t2".into(),
+            agent: "codex".into(),
+            paths: vec!["src/auth/**".into()],
+            label: "session refresh".into(),
+            at: 1000,
+            expires: 1000 + 600,
+        }];
+        let text = format_claims(&claims, 1000);
+        assert!(text.contains("codex t2 (10 min left): src/auth/** (\"session refresh\")"));
+        let j = claims_json(&claims, 1000);
+        assert_eq!(j[0]["pane"], "t2");
+        assert_eq!(j[0]["agent"], "codex");
+        assert_eq!(j[0]["minutes_left"], 10);
+        assert_eq!(j[0]["label"], "session refresh");
     }
 
     #[test]

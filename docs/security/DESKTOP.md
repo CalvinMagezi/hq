@@ -309,5 +309,11 @@ the shift report, which machines are awake). It reads them through one command, 
 - Redirects are not followed, proxies are not used, a read times out after 5 seconds, and an answer over
   2 MB is refused.
 - The token never reaches the page. The page gets HQ's JSON for that one read.
+
+## 13. Pairing requests in the Sign-off list
+
+- The desktop may tell HQ that a device waits for its six digits with `POST /api/desktop/pairing-pending`, an owner-authenticated route that takes only `{name, expires_at}` (Unix seconds, within 15 minutes; the name is 1 to 64 printable characters; any other field is refused). A new call replaces the earlier pending item.
+- The item informs and nothing more. Its only answer is Clear; its one button opens `hq-desktop://pairing`, the desktop app's pairing screen. The notification route refuses every other action on it, and no route in HQ completes or approves a pairing: the digits are compared in the desktop app (section 5).
+- Guards: `only_dismiss_is_allowed_on_a_pairing_item` and `a_new_request_replaces_the_old_and_shows_only_a_link_and_dismiss` in `crates/hq-web/src/pairing_pending.rs`.
 - The Building window (the bundled control page) may call it too, to show whether each paired computer is
   awake, asleep or offline. It is the only command both windows share, which `shell_config` checks.

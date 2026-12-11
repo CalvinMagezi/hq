@@ -288,6 +288,14 @@ impl Sessions {
         Ok(())
     }
 
+    /// Pastes `text` and presses Enter in a pane via the host's `agent.prompt` call, which also
+    /// refuses if the pane is waiting at a dialog.
+    pub fn prompt(&self, pane: &str, text: &str) -> Result<(), SessionError> {
+        let mut client = Client::connect(&self.dir)?;
+        client.call("agent.prompt", json!({ "name": pane, "text": text }))?;
+        Ok(())
+    }
+
     /// The process id of the host at this folder, when it answers.
     pub fn host_pid(&self) -> Option<u32> {
         let mut client = Client::connect(&self.dir).ok()?;

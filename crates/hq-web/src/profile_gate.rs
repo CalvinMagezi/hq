@@ -156,6 +156,9 @@ mod tests {
     fn lite_refuses_sessions_chat_settings_and_everything_unlisted() {
         for (method, path) in [
             (Method::GET, "/api/harness-sessions"),
+            (Method::GET, "/api/harness-sessions/spend"),
+            (Method::PUT, "/api/harness-sessions/x/cap"),
+            (Method::POST, "/api/desktop/pairing-pending"),
             (Method::POST, "/api/harness-sessions"),
             (Method::POST, "/api/harness-sessions/x/send"),
             (Method::GET, "/api/harness-sessions/x/screen/stream"),
@@ -253,6 +256,7 @@ mod tests {
 
         for (method, path) in [
             ("GET", "/api/harness-sessions"),
+            ("GET", "/api/harness-sessions/spend"),
             ("GET", "/api/workbench/hosts"),
             ("GET", "/api/setup/status"),
             ("GET", "/api/capabilities"),
