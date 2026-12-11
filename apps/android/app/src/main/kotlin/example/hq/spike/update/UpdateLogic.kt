@@ -33,6 +33,8 @@ data class Switches(
     val taskOutbox: Boolean = true,
     val startCoverRemoval: Boolean = true,
     val saveCopy: Boolean = true,
+    /** Whether a checked update may install by itself while the owner is away; the owner's own switch must be on as well. */
+    val autoInstall: Boolean = true,
 ) {
     fun lockScreenAssistAllowed(model: String): Boolean = lockScreenAssistant && lockScreenAssistOffModels.none { it.equals(model, true) }
 }
@@ -153,6 +155,7 @@ object UpdateLogic {
                 taskOutbox = sw?.optBoolean("taskOutbox", true) ?: true,
                 startCoverRemoval = sw?.optBoolean("startCoverRemoval", true) ?: true,
                 saveCopy = sw?.optBoolean("saveCopy", true) ?: true,
+                autoInstall = sw?.optBoolean("autoInstall", true) ?: true,
             ),
         )
         manifest.takeIf { valid(it) }
@@ -239,6 +242,42 @@ object UpdateLogic {
      */
     fun foregroundDue(lastCheckMs: Long, nowMs: Long): Boolean =
         lastCheckMs > 0 && (nowMs < lastCheckMs || nowMs - lastCheckMs >= FOREGROUND_CHECK_MS)
+
+    /** How long the app must be out of sight before an update installs by itself: long enough that "I just switched apps" never counts. */
+    const val AUTO_AWAY_MS = 10L * 60 * 1000
+
+    /** At least this long between two installs that went through by themselves, so a day of merged builds is not a day of restarts. An urgent build skips it. */
+    const val AUTO_GAP_MS = 6L * 60 * 60 * 1000
+
+    /** Why an update that could install by itself is not installing yet. */
+    enum class AutoWait { Off, InUse, JustLeft, TooSoon }
+
+    /**
+     * Whether a checked update may install by itself right now, or what it waits for. [hiddenSince] is when the screen left sight;
+     * [lastAutoAt] is when the last self-made install started (0 for none). A clock that moved back never blocks.
+     */
+    fun autoWait(allowed: Boolean, visible: Boolean, hiddenSince: Long, now: Long, lastAutoAt: Long, urgent: Boolean): AutoWait? = when {
+        !allowed -> AutoWait.Off
+        visible -> AutoWait.InUse
+        hiddenSince in 1..now && now - hiddenSince < AUTO_AWAY_MS -> AutoWait.JustLeft
+        !urgent && lastAutoAt in 1..now && now - lastAutoAt < AUTO_GAP_MS -> AutoWait.TooSoon
+        else -> null
+    }
+
+    /** The come-back pop-up is for an install that began with the owner in the app this recently. */
+    const val REOPEN_WINDOW_MS = 15L * 60 * 1000
+
+    fun reopenDue(openAt: Long, now: Long): Boolean = openAt > 0 && now >= openAt && now - openAt <= REOPEN_WINDOW_MS
+
+    /** How long to wait before asking [autoWait] again; 0 when there is nothing to wait for. */
+    fun autoRetryIn(wait: AutoWait?, hiddenSince: Long, now: Long, lastAutoAt: Long): Long = when (wait) {
+        AutoWait.JustLeft -> (hiddenSince + AUTO_AWAY_MS - now).coerceAtLeast(1_000)
+        AutoWait.TooSoon -> (lastAutoAt + AUTO_GAP_MS - now).coerceAtLeast(1_000)
+        else -> 0
+    }
+
+    /** A download by itself only where it costs the owner nothing: a network known to be free. */
+    fun autoDownloadOk(net: example.hq.spike.download.NetKind): Boolean = net == example.hq.spike.download.NetKind.Free
 
     /** The Android release name for an API level, because owners know "Android 10", not "29". */
     fun androidName(sdk: Int): String = androidNumber(sdk)?.let { "Android $it" } ?: "a newer Android"

@@ -505,6 +505,7 @@ pub fn create_host_tools_with_extras(db: Arc<Database>) -> Vec<Box<dyn HqTool>> 
         crate::host_run::HostRunTool::new().with_db(db.clone()),
     ));
     tools.push(Box::new(crate::my_tool::MyTool::new(db.clone())));
-    tools.push(Box::new(crate::pr_merge::PrMergeTool::new(db)));
+    tools.push(Box::new(crate::pr_merge::PrMergeTool::new(db.clone())));
+    tools.push(Box::new(crate::pr_watch::PrWatchTool::new(db)));
     tools
 }

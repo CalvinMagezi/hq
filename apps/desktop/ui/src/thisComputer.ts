@@ -18,6 +18,8 @@ export interface Report {
   almost_full: boolean
   lockdown: Lockdown | null
   helpers: { reachable: boolean; working: string[]; needs_you: string[] }
+  /** What holds HQ's port when this app did not start what answers there. */
+  port_holder?: { pid: number; name: string } | null
 }
 
 export type Kind =
@@ -66,6 +68,14 @@ export function agoText(secs: number): string {
 
 export function clock(seconds: number): string {
   return new Date(seconds * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+}
+
+/** What the card says about an HQ this app did not start, naming the process when the OS could. */
+export function externalLines(r: Report): string[] {
+  const lines = [t('hub_external_note'), t('hub_external_how')]
+  const h = r.port_holder
+  if (h) lines.push(t('hub_external_holder', { name: h.name || 'an unnamed program', pid: h.pid }))
+  return lines
 }
 
 export function kindOf(r: Report, portHeld: boolean): Kind {
@@ -155,7 +165,7 @@ export function describe(r: Report, portHeld: boolean, hub: string | null): View
         openWhy: null,
       }
     case 'external':
-      return { ...base, title: t('hub_title'), state: t('hub_on_state'), tone: 'ready', lines: [t('hub_external_note'), t('hub_external_how')], openWhy: null }
+      return { ...base, title: t('hub_title'), state: t('hub_on_state'), tone: 'ready', lines: externalLines(r), openWhy: null }
     case 'stopped': {
       const at = r.exited_at ? clock(r.exited_at) : ''
       const ran = r.last_run ? Math.round((r.last_run.ended_at - r.last_run.started_at) / 60) : 0

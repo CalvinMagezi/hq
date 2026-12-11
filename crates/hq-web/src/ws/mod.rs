@@ -22,6 +22,8 @@ mod record;
 mod request;
 #[cfg(test)]
 mod screen_tests;
+#[cfg(test)]
+mod shared_tests;
 mod steer;
 #[cfg(test)]
 mod topic_tests;
@@ -99,6 +101,9 @@ enum ClientMsg {
         /// Text the phone read off the screen under the voice sheet, for this question only.
         /// Voice questions only; it is another person's text, never an instruction.
         screen: Option<request::ScreenFrame>,
+        /// Set by the phone's share sheet and Open with: what is quoted or attached came from
+        /// another app, so the turn reads it as content and starts tainted. Saved with the message.
+        shared: Option<request::SharedFrame>,
     },
     Stop {
         thread_id: Option<String>,
@@ -235,6 +240,7 @@ async fn dispatch(state: &Arc<WsState>, text: &str) {
             topic,
             confirm_drop,
             screen,
+            shared,
         } => {
             let text = chat_uploads::strip_marker(&content);
             let files = chat_uploads::resolve(&state.vault_path, attachments).await;
@@ -255,6 +261,7 @@ async fn dispatch(state: &Arc<WsState>, text: &str) {
                         off_record,
                         topic: crate::topic_send::TopicSend::new(topic, confirm_drop),
                         screen: request::ScreenShare::from_frame(screen),
+                        shared: request::SharedShare::from_frame(shared),
                     },
                 )
                 .await;
@@ -475,13 +482,23 @@ async fn handle_chat(state: &Arc<WsState>, mut req: ChatRequest) {
         r.set_vault(state.vault_path.clone());
         r.set_off_record(req.off_record);
         r.set_topic(topic);
-        r.set_screen_taint(req.screen.as_ref().map(request::ScreenShare::taint_source));
+        r.set_screen_taint(
+            req.screen
+                .as_ref()
+                .map(request::ScreenShare::taint_source)
+                .or_else(|| req.shared.as_ref().map(request::SharedShare::taint_source)),
+        );
+        r.set_shared_files(req.shared.as_ref().map(request::SharedShare::file_label));
         r.set_user_message(user_message);
     }
     steer::bind(&record, state);
     let message = with_quote(state, tid.as_deref(), &req);
     let message = match &req.screen {
         Some(screen) => screen.append_to(&message),
+        None => message,
+    };
+    let message = match &req.shared {
+        Some(shared) => shared.append_to(&message),
         None => message,
     };
     let turn = ChatTurn {
@@ -920,7 +937,13 @@ impl ChatTurn {
             other => (None, other),
         };
         // Reading files happens here, after turn_start, so a slow PDF never holds up the socket.
-        let (message, image_parts) = chat_uploads::build_prompt(&message, &files).await;
+        let shared_label = self
+            .record
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .shared_files();
+        let (message, image_parts) =
+            chat_uploads::build_prompt(&message, &files, shared_label.as_deref()).await;
         let streamed = Arc::new(AtomicBool::new(false));
         let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
         let (driver_turn, session_driver, followup_turn_id, screen_taint, user_message) = {
@@ -1657,6 +1680,7 @@ mod tests {
             off_record: false,
             topic: Default::default(),
             screen: None,
+            shared: None,
         }
     }
 

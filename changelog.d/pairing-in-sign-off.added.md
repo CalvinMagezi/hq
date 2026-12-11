@@ -1,0 +1,1 @@
+**Pairing requests show in Sign-off.** When a device waits to pair with the desktop app, the Sign-off list says so and offers one button that opens the desktop app, where the six digits are typed. A pairing can never be approved from the web or the phone.
