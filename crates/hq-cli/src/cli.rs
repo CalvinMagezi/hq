@@ -54,6 +54,17 @@ pub enum SpaceCommand {
         #[arg(long, default_value = "claude")]
         agent: String,
     },
+    /// Declare the paths or globs this pane is about to change (advisory, expires in 30 minutes)
+    Claim {
+        /// One or more file paths, directories or globs
+        #[arg(required = true)]
+        paths: Vec<String>,
+        /// Short note describing the work (max 80 chars)
+        #[arg(long)]
+        label: String,
+    },
+    /// Remove this pane's active claim
+    Unclaim,
     /// Ask HQ who else is in this space, as this pane (an agent run by hand in a desktop terminal
     /// proves itself with the pane's own token; nothing is typed or configured)
     Status,

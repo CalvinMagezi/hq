@@ -460,7 +460,10 @@ impl App {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs() as i64);
         let layout = self.layout.lock().unwrap().clone();
-        self.presence.update(&layout, &by_pane, now);
+        self.presence
+            .update_with_typer(&layout, &by_pane, now, |pane, line| {
+                self.sessions.prompt(pane, line).is_ok()
+            });
     }
 
     /// The helpers HQ runs on this machine, those that need the person first. The ones that

@@ -328,6 +328,14 @@ pub(crate) async fn dispatch(command: Commands, config: &HqConfig) -> Result<()>
             ..
         } => commands::space::run_hook(&event, &agent),
         Commands::Space {
+            command: Some(crate::cli::SpaceCommand::Claim { paths, label }),
+            ..
+        } => commands::space::run_claim(&paths, &label),
+        Commands::Space {
+            command: Some(crate::cli::SpaceCommand::Unclaim),
+            ..
+        } => commands::space::run_unclaim(),
+        Commands::Space {
             json,
             command: Some(crate::cli::SpaceCommand::Status),
         } => commands::space::run_status(json).await,
