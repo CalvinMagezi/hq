@@ -35,6 +35,9 @@ pub const UNREACHABLE_BEFORE_SETTLE: u8 = 30;
 
 /// Where a pane's credentials go. The real one writes the terminals host's run directory.
 pub trait Delivery {
+    /// Whether `put` can store anything at all. Without HQ's MCP address it cannot, and minting a
+    /// secret that nobody can receive would only make a new one every tick.
+    fn can_deliver(&self) -> bool;
     fn present(&self, pane: &str) -> bool;
     fn put(&self, pane: &str, token: &str);
     fn remove(&self, pane: &str);
@@ -49,6 +52,9 @@ pub struct RunDirDelivery {
 }
 
 impl Delivery for RunDirDelivery {
+    fn can_deliver(&self) -> bool {
+        self.url.is_some()
+    }
     fn present(&self, pane: &str) -> bool {
         hq_host::claude_mcp_config_path(&self.dir, pane).is_some()
     }
@@ -167,6 +173,15 @@ pub fn reconcile(
 }
 
 fn give_identity(db: &Database, id: &str, pane: &str, delivery: &dyn Delivery) -> Result<()> {
+    if !delivery.can_deliver() {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| {
+            tracing::debug!(
+                "desktop-adopt: no MCP address is configured, so panes get rows but no identity"
+            );
+        });
+        return Ok(());
+    }
     let sid = id.to_string();
     let token = db.with_conn(move |c| hq_db::session_tokens::mint(c, &sid))?;
     delivery.put(pane, &token);
@@ -233,6 +248,9 @@ mod tests {
     struct Fake(RefCell<BTreeMap<String, String>>);
 
     impl Delivery for Fake {
+        fn can_deliver(&self) -> bool {
+            true
+        }
         fn present(&self, pane: &str) -> bool {
             self.0.borrow().contains_key(pane)
         }
@@ -292,6 +310,83 @@ mod tests {
             .with_conn(|c| hq_db::session_tokens::session_for_token(c, &token))
             .unwrap();
         assert_eq!(who.as_deref(), Some(rows[0].id.as_str()));
+    }
+
+    struct NoAddress;
+
+    impl Delivery for NoAddress {
+        fn can_deliver(&self) -> bool {
+            false
+        }
+        fn present(&self, _: &str) -> bool {
+            false
+        }
+        fn put(&self, _: &str, _: &str) {}
+        fn remove(&self, _: &str) {}
+    }
+
+    #[test]
+    fn with_no_mcp_address_a_pane_gets_a_row_and_no_secret_minted_on_any_tick() {
+        let db = Database::open_memory().unwrap();
+        let mut misses = Misses::default();
+        let panes = [pane("t1", "claude", false)];
+        for _ in 0..3 {
+            reconcile(&db, HOST, Ok(&panes), &NoAddress, &mut misses).unwrap();
+        }
+        let id = running_desktop(&db)[0].id.clone();
+        let standing = db
+            .with_conn(|c| hq_db::session_tokens::standing(c, &id))
+            .unwrap();
+        assert!(standing.is_none(), "no secret was minted");
+        assert_eq!(running_desktop(&db).len(), 1);
+    }
+
+    #[test]
+    fn a_desktop_row_cannot_be_stopped_typed_into_resumed_or_steered() {
+        use super::super::{answer::Answerer, control};
+        let db = Arc::new(Database::open_memory().unwrap());
+        sweep_with(
+            &db,
+            &[pane("t1", "claude", false)],
+            &Fake::default(),
+            &mut Misses::default(),
+        );
+        let id = running_desktop(&db)[0].id.clone();
+        let refused = |r: anyhow::Result<serde_json::Value>, what: &str| {
+            let e = r.expect_err(what).to_string();
+            // The refusal comes before any host is looked up (a test never reaches a real one).
+            assert!(
+                e.contains("does not control agents the owner runs by hand"),
+                "{what}: {e}"
+            );
+        };
+        refused(control::stop(&db, &id), "stop");
+        refused(control::send(&db, &id, "hi", None, Answerer::Owner), "send");
+        refused(
+            control::send_keys(&db, &id, &["Enter".into()], None, Answerer::Owner),
+            "send_keys",
+        );
+        refused(
+            control::set_goal(
+                &db,
+                &id,
+                super::super::GoalText {
+                    goal: Some("g"),
+                    done_criteria: None,
+                },
+                "owner",
+            ),
+            "set_goal",
+        );
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        refused(rt.block_on(control::resume(&db, &id, None)), "resume");
+        refused(
+            control::link_with(&db, &id, "t-1", None, false, None),
+            "link",
+        );
+        assert_eq!(running_desktop(&db).len(), 1, "nothing was ended");
     }
 
     #[test]
