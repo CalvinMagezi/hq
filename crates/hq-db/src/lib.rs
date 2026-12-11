@@ -16,6 +16,7 @@ pub mod coder_jobs;
 pub mod context_audit;
 pub mod context_grants;
 pub mod copilot_usage_samples;
+pub mod desk_caps;
 pub mod desk_waits;
 pub mod dialog_alerts;
 pub mod fetch_sites;
