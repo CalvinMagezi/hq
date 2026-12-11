@@ -9,6 +9,7 @@
 mod file_facts;
 mod names;
 pub mod presence;
+pub mod space_events;
 #[cfg(unix)]
 mod spawn_params;
 mod turn_record;

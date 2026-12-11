@@ -68,7 +68,22 @@ data class VoiceState(
     val picture: String? = null,
     /** HQ needs more than a quick look, so the sheet hands the owner to the chat by itself instead of asking them to close it and open it. */
     val handover: Boolean = false,
+    /** The words in the box: what was heard, typed, or both, while they wait to be sent. Empty once they are sent. */
+    val draft: String = "",
+    /** Where the cursor goes when the box is filled from outside (dictation, Undo, a restore). */
+    val cursor: Int = 0,
+    /** Goes up each time the session itself changes [draft], so the box takes the new words; typing never moves it. */
+    val rev: Int = 0,
+    /** The last words dictated can be taken back. */
+    val canUndo: Boolean = false,
+    /** The words were left unsent last time and have come back; the sheet says so until the next edit. */
+    val restored: Boolean = false,
 )
+
+/** What listens: the phone's own recogniser in the app, a script in tests. [onRecording] fires when the microphone is really open. */
+fun interface Hearer {
+    suspend fun hear(stop: AtomicBoolean, onRecording: () -> Unit, onPartial: (String) -> Unit, onLoad: (Ears.Load) -> Unit): String
+}
 
 /**
  * One open voice sheet: hear, ask, show the answer as it arrives, then wait for the next tap. A tap while HQ is
@@ -89,10 +104,14 @@ class VoiceSession(
     private val pump: () -> Unit = { HqServices.get(app).chatSender.pump() },
     /** Does a note, a task or a reminder with no model, for when HQ cannot answer ([LocalVerbs]). */
     private val local: suspend (LocalVerb) -> LocalOutcome = { LocalVerbRunner(app, HqServices.get(app).client, example.hq.spike.capture.Outbox.of(app)).run(it) },
+    /** The words not yet sent, kept across a closed sheet. */
+    private val drafts: VoiceDraft = VoiceDraft.of(app, scope),
+    /** Patient: a pause to think does not end the request, because the words wait on the sheet to be checked and sent. */
+    private val hearer: Hearer = Hearer { stop, rec, part, load -> VoiceEngines.ears(app).hear(stop, patient = true, onRecording = rec, onPartial = part, onLoad = load) },
+    private val modelReady: () -> Boolean = { VoiceModels(app).ready() },
 ) {
     private val models = VoiceModels(app)
     private val words = Words.of(app)
-    private val ears = VoiceEngines.ears(app)
     private val client = HqServices.get(app).client
     private val turn = VoiceTurn(
         connection.events, connection.connected, { content, thread, clientId, screen -> connection.sendChat(content, thread, clientId, source = StoredMessage.SPOKEN, screen = screen) },
@@ -102,6 +121,12 @@ class VoiceSession(
     )
     private val _state = MutableStateFlow(VoiceState())
     val state: StateFlow<VoiceState> = _state
+
+    /** The box's selection, as the owner last left it: dictation goes at its start, over it when a stretch is selected. */
+    private var selStart = 0
+    private var selEnd = 0
+    /** The pieces dictated into this box, for Undo. */
+    private val dictated = DictationLog()
 
     private var threadId: String? = null
     /** The chat the questions of this sheet go to once it is known; found once, on the first question. */
@@ -169,7 +194,7 @@ class VoiceSession(
         VoicePhase.MicNeeded, VoicePhase.MicBlocked -> listen()
         VoicePhase.Listening -> hearing.set(true)
         VoicePhase.ModelReady -> listen()
-        // Say it again: the words on the sheet are dropped and the microphone opens.
+        // Say more: the microphone opens and what is heard goes into the box at the cursor; nothing already there is dropped.
         VoicePhase.Checking -> listen()
         VoicePhase.Thinking, VoicePhase.LookingUp, VoicePhase.Answering -> stop()
         VoicePhase.Stopped -> listen()
@@ -177,10 +202,66 @@ class VoiceSession(
         VoicePhase.WaitingForHq -> Unit
     }
 
-    /** Don't send: the question is dropped, the words stay on the sheet and nothing was sent. */
+    /** Don't send: the question is dropped and its words go back in the box, to fix or send, as nothing was sent. */
     fun dontSend() {
         job?.cancel()
         _state.update { it.copy(phase = VoicePhase.Idle, problem = null) }
+        val back = _state.value.heard
+        if (back.isNotBlank()) fill(back, back.length, VoicePhase.Checking)
+    }
+
+    /** Puts [text] in the box from outside: the box takes it (the revision moves), the cursor goes to [cursor], and Undo starts afresh. */
+    private fun fill(text: String, cursor: Int, phase: VoicePhase? = null, restored: Boolean = false) {
+        selStart = cursor
+        selEnd = cursor
+        dictated.clear()
+        _state.update { it.copy(phase = phase ?: it.phase, draft = text, cursor = cursor, rev = it.rev + 1, canUndo = false, restored = restored) }
+        // A restore is not a change: the saved copy keeps its own date, so old words still go stale.
+        if (!restored) drafts.save(text)
+    }
+
+    /** The owner typed, deleted or moved the cursor in the box. A change of words is kept for later; a move only remembers where dictation goes. */
+    fun edit(text: String, start: Int, end: Int) {
+        selStart = minOf(start, end).coerceIn(0, text.length)
+        selEnd = maxOf(start, end).coerceIn(selStart, text.length)
+        if (text == _state.value.draft) return
+        dictated.matches(text)
+        _state.update { it.copy(draft = text, canUndo = dictated.canUndo, restored = false) }
+        drafts.save(text)
+    }
+
+    /** Takes back the last words dictated, leaving the box as it was before them, if the box has not been changed since. */
+    fun undo() {
+        val piece = dictated.undo(_state.value.draft)
+        if (piece == null) return _state.update { it.copy(canUndo = false) }
+        selStart = piece.baseCursor
+        selEnd = piece.baseCursor
+        _state.update { it.copy(draft = piece.base, cursor = piece.baseCursor, rev = it.rev + 1, canUndo = dictated.canUndo, problem = null, restored = false) }
+        drafts.save(piece.base)
+    }
+
+    /** Throws the words away and listens afresh: what Say again used to do. */
+    fun startOver() {
+        job?.cancel()
+        hearing.set(true)
+        dictated.clear()
+        selStart = 0
+        selEnd = 0
+        drafts.clear()
+        _state.update { it.copy(draft = "", cursor = 0, rev = it.rev + 1, canUndo = false, restored = false, problem = null) }
+        listen()
+    }
+
+    /**
+     * The sheet opened with words left from before: they come back in the box and nothing listens over them, so the owner
+     * chooses to carry on, send or start over. False when there is nothing to bring back (or something is already on the sheet).
+     */
+    fun restore(): Boolean {
+        val now = _state.value
+        if (now.phase != VoicePhase.Idle || now.draft.isNotBlank()) return false
+        val back = drafts.load() ?: return false
+        fill(back, back.length, VoicePhase.Checking, restored = true)
+        return true
     }
 
     /** Send again: the words that were heard go out once more, as a new request. */
@@ -232,11 +313,15 @@ class VoiceSession(
         syncOffer()
     }
 
-    fun refuse(problem: String) = _state.update { it.copy(phase = VoicePhase.Idle, problem = problem) }
+    /** Words already in the box stay there for another go (the phase is Checking, not a bare Idle). */
+    fun refuse(problem: String) = _state.update { it.copy(phase = if (it.draft.isBlank()) VoicePhase.Idle else VoicePhase.Checking, problem = problem) }
 
     /** The sheet left the screen: stop hearing, and stop HQ's answer if one is running. */
     fun quiet() {
         pause.release()
+        // Words on the sheet, including a half-heard piece, wait for the next time it opens.
+        _state.value.draft.takeIf { it.isNotBlank() }?.let(drafts::save)
+        drafts.flush()
         // The page's words and its picture were only ever held for this sheet.
         ScreenContexts.clearText()
         ScreenContexts.clearPicture()
@@ -256,6 +341,7 @@ class VoiceSession(
         pause.release()
         job?.cancel()
         hearing.set(true)
+        drafts.flush()
     }
 
     /** What this press showed, unless the owner took the chip off. A new press brings a new context, which puts the chip back. */
@@ -317,39 +403,65 @@ class VoiceSession(
     }
 
     private suspend fun hearThenAsk() {
-        if (!models.ready()) {
-            _state.update { VoiceState(waitingPhase(engine().state.value)) }
+        if (!modelReady()) {
+            _state.update { VoiceState(waitingPhase(engine().state.value), draft = it.draft, cursor = it.cursor, rev = it.rev) }
             return
         }
         if (MicAsk.onCall(app.getSystemService(android.media.AudioManager::class.java)?.mode ?: 0)) return refuse(words.s(R.string.voice_on_call))
         // The video behind the sheet pauses, so the microphone hears the owner and not it. It plays again when the sheet closes.
         pause.hold()
+        // Words already in the box stay: what is heard goes in at the cursor, over a selected stretch if there is one.
+        val box = _state.value.draft
+        val more = box.isNotBlank()
+        val from = if (more) selStart.coerceIn(0, box.length) else 0
+        val to = if (more) selEnd.coerceIn(from, box.length) else box.length
+        val head = box.removeRange(from, to)
         val hint = ScreenContexts.systemOff && ScreenHint.due(app).also { due -> if (due) ScreenHint.markShown(app) }
-        _state.update { VoiceState(VoicePhase.Preparing, silent = it.silent, threadId = it.threadId, screen = screenNow()?.chip(), screenHint = hint, picture = pictureNow()?.app) }
+        _state.update { VoiceState(VoicePhase.Preparing, silent = it.silent, threadId = it.threadId, screen = screenNow()?.chip(), screenHint = hint, picture = pictureNow()?.app, draft = box, cursor = from, rev = it.rev + 1, canUndo = false) }
         syncOffer()
         _state.update { it.copy(heard = "", problem = null, needsOk = false, cold = false, slowLoad = false) }
         val stop = AtomicBoolean(false).also { hearing = it }
-        val said = ears.hear(
+        val said = hearer.hear(
             stop,
             onRecording = { _state.update { it.copy(phase = VoicePhase.Listening) } },
-            onPartial = { partial -> _state.update { it.copy(heard = partial, cold = false, slowLoad = false) } },
+            // The live words show in the box where they will land; each partial replaces the last, never adds to it.
+            onPartial = { partial ->
+                val live = Dictation.splice(head, from, partial)
+                _state.update { it.copy(draft = live.text, cursor = live.cursor, rev = it.rev + 1, cold = false, slowLoad = false) }
+            },
             onLoad = { load -> _state.update { it.copy(cold = load != Ears.Load.Ready, slowLoad = load == Ears.Load.Slow) } },
         ).trim()
         _state.update { it.copy(cold = false, slowLoad = false) }
         if (said.isEmpty()) {
+            if (more) {
+                // Nothing new was heard: the words that were there stay exactly as they were, and one tap tries again.
+                selStart = to
+                selEnd = to
+                _state.update { it.copy(phase = VoicePhase.Checking, draft = box, cursor = to, rev = it.rev + 1, canUndo = dictated.canUndo, problem = words.s(R.string.voice_nothing_heard)) }
+                return
+            }
             val silent = _state.value.silent + 1
-            _state.update { it.copy(silent = silent) }
+            _state.update { it.copy(silent = silent, draft = "", cursor = 0, rev = it.rev + 1) }
             return refuse(MicAsk.silenceLine(silent, android.os.Build.VERSION.SDK_INT).let { VoiceWords.silence(words, it) })
         }
-        // The words wait on the sheet: the owner reads them, fixes a misheard name if need be, and sends.
-        _state.update { it.copy(silent = 0, phase = VoicePhase.Checking, heard = Invocation.strip(said)) }
+        // The words wait on the sheet: the owner reads them, fixes a misheard name if need be, adds more, and sends.
+        val heard = if (more) said else Invocation.strip(said)
+        val joined = Dictation.splice(head, from, heard)
+        selStart = joined.cursor
+        selEnd = joined.cursor
+        if (more) dictated.add(Spliced(joined.text, joined.cursor, box, to)) else dictated.clear()
+        _state.update { it.copy(silent = 0, phase = VoicePhase.Checking, draft = joined.text, cursor = joined.cursor, rev = it.rev + 1, canUndo = dictated.canUndo, restored = false) }
+        drafts.save(joined.text)
     }
 
     /** Sends the words on the sheet, as heard and maybe corrected, or typed with no microphone at all. */
     fun send(text: String) {
         val question = text.trim()
         if (question.isEmpty()) return
-        _state.update { it.copy(heard = question, problem = null) }
+        // The words stay saved until HQ has taken them, so a question that never got through is not lost with the sheet.
+        drafts.save(question)
+        dictated.clear()
+        _state.update { it.copy(heard = question, draft = "", cursor = 0, rev = it.rev + 1, canUndo = false, restored = false, problem = null) }
         run { ask(question) }
     }
 
@@ -425,6 +537,7 @@ class VoiceSession(
         val outcome = local(verb)
         if (outcome == LocalOutcome.Failed) return false
         val line = localLine(verb, outcome == LocalOutcome.Kept, at, zone)
+        drafts.clear()
         _state.update { it.copy(phase = VoicePhase.Idle, problem = null, reply = line, needsOk = false, queued = false) }
         return true
     }
@@ -451,6 +564,7 @@ class VoiceSession(
         val text = ScreenContextRules.withReference(question, screenNow())
         val entry = example.hq.spike.data.ChatOutbox.Entry(VoiceTurn.newClientId(), where, text, text, emptyList(), now(), source = StoredMessage.SPOKEN)
         if (outbox.add(entry) != example.hq.spike.data.ChatOutbox.Added.Ok) return false
+        drafts.clear()
         // The outbox is a file on the phone, and the screen's words are never written to it: they were left behind.
         _state.update { it.copy(phase = VoicePhase.Idle, problem = null, queued = true, threadId = where ?: it.threadId, textLeftOut = shared != null || pictureHeld) }
         shared = null
@@ -469,7 +583,7 @@ class VoiceSession(
 
     internal fun onOutput(out: TurnOutput) {
         when (out) {
-            is TurnOutput.Thread -> { threadId = out.id; if (out.id != target) example.hq.spike.ui.chat.SpokenThreads.mark(app, out.id); _state.update { it.copy(threadId = out.id) } }
+            is TurnOutput.Thread -> { drafts.clear(); threadId = out.id; if (out.id != target) example.hq.spike.ui.chat.SpokenThreads.mark(app, out.id); _state.update { it.copy(threadId = out.id) } }
             is TurnOutput.Text -> _state.update { it.copy(phase = VoicePhase.Answering, reply = it.reply + out.chunk) }
             is TurnOutput.Failed -> {
                 if (out.reason == VoiceTurn.BUSY) busyRefused = true

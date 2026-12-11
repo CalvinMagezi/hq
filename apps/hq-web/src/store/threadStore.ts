@@ -87,6 +87,8 @@ export interface ThreadMessage {
   recordedVia?: RecordedVia
   /** The message this one answers, by id. */
   replyTo?: string
+  /** Sent while HQ was working: `waiting` until HQ takes it into the reply at its next step, then `used` until that reply ends. */
+  steering?: 'waiting' | 'used'
   /** Starred by the owner: on the Shelf's Saved list. */
   starred?: boolean
   /** Sent off the record (or HQ's reply to one): never in memory, summaries, search or the Shelf. */
@@ -169,7 +171,7 @@ interface ThreadState {
    */
   finalizeTurn: (threadId: string, opts: { messageId?: string; seen: boolean; stopped?: boolean }) => string | null
   /** The server saved a user message: swap it in for the local copy with `clientId`, or add it (another device sent it). */
-  confirmUserMessage: (threadId: string, message: ThreadMessage, clientId?: string) => void
+  confirmUserMessage: (threadId: string, message: ThreadMessage, clientId?: string, steering?: 'used') => void
 }
 
 function finishSteps(steps: ToolStep[]): ToolStep[] {
@@ -420,12 +422,12 @@ export const useThreadStore = create<ThreadState>()(
           }))
           return turn.content
         },
-        confirmUserMessage: (threadId, message, clientId) =>
+        confirmUserMessage: (threadId, message, clientId, steering) =>
           set((s) => {
             const list = s.threadMessages[threadId] ?? []
             if (list.some((m) => m.messageId === message.messageId)) return {}
             const local = clientId ? list.findIndex((m) => m.messageId === clientId) : -1
-            const next = local >= 0 ? list.map((m, i) => (i === local ? { ...m, messageId: message.messageId } : m)) : [...list, message]
+            const next = local >= 0 ? list.map((m, i) => (i === local ? { ...m, messageId: message.messageId, steering } : m)) : [...list, { ...message, steering }]
             const preview = message.content.length > 80 ? `${message.content.slice(0, 80)}...` : message.content
             const threads = s.threads.map((t) =>
               t.threadId === threadId
