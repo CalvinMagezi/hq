@@ -95,6 +95,8 @@ pub(super) struct TurnRecord {
     /// Settings cards this reply asked for (`settings_show`), by id, in order. Saved as
     /// `meta.settings_cards`; the app asks the server for each card's rows when it draws it.
     settings_cards: Vec<String>,
+    /// Where messages the owner sends while this reply runs are taken in (`steer`).
+    steer: Arc<super::steer::SteerPort>,
 }
 
 /// Wall-clock start of a reply (milliseconds since the epoch), taken when its record is made.
@@ -278,6 +280,11 @@ impl TurnRecord {
 
     pub(super) fn is_driver_turn(&self) -> bool {
         self.driver.is_some()
+    }
+
+    /// The reply's steer port, shared with whatever hands it messages.
+    pub(super) fn steer_port(&self) -> Arc<super::steer::SteerPort> {
+        self.steer.clone()
     }
 
     pub(super) fn observe(&mut self, event: &SessionEvent) {

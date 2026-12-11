@@ -968,12 +968,55 @@ fn agents_cannot_crowd_the_operator_out() {
     std::thread::sleep(Duration::from_millis(200));
     let first = Client::connect_pane(dir, &token).unwrap();
     let second = Client::connect_pane(dir, &token).unwrap();
-    let third = Client::connect_pane(dir, &token);
-    let mut third = third.expect("hello itself succeeds");
-    let refused = third
-        .call("agent.report", json!({ "event": "Stop" }))
-        .is_err();
+    // The host may drop the over-cap connection during hello or right after it; either refuses it.
+    let refused = match Client::connect_pane(dir, &token) {
+        Err(_) => true,
+        Ok(mut third) => third
+            .call("agent.report", json!({ "event": "Stop" }))
+            .is_err(),
+    };
     assert!(refused, "a third pane connection should be dropped");
     drop((first, second));
     host.client().call("host.status", json!({})).unwrap();
+}
+
+#[test]
+fn a_pane_fetches_its_own_session_credentials_and_cannot_claim_another_panes() {
+    let host = Running::start();
+    let mut op = host.client();
+    let (token, dir) = spawn_reporter(&mut op, "mine");
+    let (_other, _) = spawn_reporter(&mut op, "theirs");
+    for (name, secret) in [("mine", "hqs_mine"), ("theirs", "hqs_theirs")] {
+        op.call(
+            "agent.mcp_config",
+            json!({"name": name, "agent": "claude", "url": "http://hq.example/mcp", "token": secret}),
+        )
+        .unwrap();
+    }
+    let mut pane = Client::connect_pane(std::path::Path::new(&dir), &token).unwrap();
+
+    let own = pane.call("agent.session_credentials", json!({})).unwrap();
+    assert_eq!(own["token"], "hqs_mine");
+    assert_eq!(own["url"], "http://hq.example/mcp");
+    let named_self = pane
+        .call("agent.session_credentials", json!({ "name": "mine" }))
+        .unwrap();
+    assert_eq!(named_self["token"], "hqs_mine");
+
+    let err = pane
+        .call("agent.session_credentials", json!({ "name": "theirs" }))
+        .unwrap_err();
+    assert_eq!(err.code(), Some("forbidden"));
+}
+
+#[test]
+fn a_pane_with_no_stored_identity_gets_not_found() {
+    let host = Running::start();
+    let mut op = host.client();
+    let (token, dir) = spawn_reporter(&mut op, "bare");
+    let mut pane = Client::connect_pane(std::path::Path::new(&dir), &token).unwrap();
+    let err = pane
+        .call("agent.session_credentials", json!({}))
+        .unwrap_err();
+    assert_eq!(err.code(), Some("not_found"));
 }

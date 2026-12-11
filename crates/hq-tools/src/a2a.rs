@@ -21,6 +21,7 @@ use hq_tool_api::util::arg_str;
 
 use crate::session_policy::{DELEGATION_LOCK, RATE_WINDOW_MINUTES, check_tree_limits};
 
+mod space;
 mod tree;
 
 /// Longest message body, in characters.
@@ -55,7 +56,8 @@ pub fn create_a2a_tools(db: Arc<Database>) -> Vec<Box<dyn HqTool>> {
     vec![
         Box::new(AgentMessageSendTool { db: db.clone() }),
         Box::new(AgentDelegateTool { db: db.clone() }),
-        Box::new(TeamRosterTool { db }),
+        Box::new(TeamRosterTool { db: db.clone() }),
+        Box::new(space::SpaceStatusTool { db }),
     ]
 }
 

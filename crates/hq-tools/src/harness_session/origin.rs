@@ -224,7 +224,7 @@ pub fn reserve_send(
     if db.with_conn(|c| registry::reserve_nudge(c, session_id, &chat.thread, keys, limit))? {
         return Ok(true);
     }
-    let row = get_row(db, session_id)?;
+    let row = get_row_to_act(db, session_id)?;
     if row.owner_thread.as_deref() != Some(chat.thread.as_str()) || !row.drive {
         bail!(
             "Drive is off for session {session_id}, so HQ sends it nothing. Tell the user what you found instead."
