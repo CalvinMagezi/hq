@@ -4,6 +4,7 @@
 
 use crate::workspace::TERMINALS;
 use hq_desktop::Desktop;
+use hq_desktop::deskbar;
 use hq_desktop::menu::{Action, find, name, sections};
 use hq_desktop::terminals::menu as terminals;
 use hq_desktop::view_menu;
@@ -42,6 +43,13 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
                 "Versions on This Mac…",
                 true,
                 None::<&str>,
+            )?,
+            &MenuItem::with_id(
+                app,
+                deskbar::MENU_ID,
+                deskbar::MENU_LABEL,
+                true,
+                Some(deskbar::MENU_ACCELERATOR),
             )?,
             &PredefinedMenuItem::separator(app)?,
             &PredefinedMenuItem::services(app, None)?,
@@ -195,6 +203,10 @@ pub fn handle(app: &AppHandle, event: MenuEvent) {
     }
     if id == VERSIONS_ID {
         let _ = app.emit_to(TERMINALS, "update-versions", ());
+        return;
+    }
+    if id == deskbar::MENU_ID {
+        tauri::async_runtime::spawn(crate::deskbar::toggle(app.clone()));
         return;
     }
     if id == terminals::SHOW_ID {

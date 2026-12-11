@@ -923,6 +923,18 @@ impl Desktop {
         let Some(path) = window::main_path_allowed(path) else {
             bail!("that page cannot be opened from here");
         };
+        self.page_url(&path).await
+    }
+
+    /// The desk bar's address (`deskbar::PATH`): the same proxy and the same sign-in as the main
+    /// window gets, for the one page the bar may show.
+    pub async fn desk_bar_url(&self) -> Result<String> {
+        self.page_url(crate::deskbar::PATH).await
+    }
+
+    /// The proxy's address at `path`, with the sign-in only for a server that proved it is HQ.
+    /// The callers check the path first.
+    async fn page_url(&self, path: &str) -> Result<String> {
         let origin = self.proxy_origin().await?;
         let local_token = self.local_token();
         let proven = match local_token {
@@ -935,7 +947,7 @@ impl Desktop {
                 "the server on HQ's port did not prove it is HQ; opening the window without a sign-in"
             );
         }
-        Ok(window_url(&origin, &path, local_token, proven))
+        Ok(window_url(&origin, path, local_token, proven))
     }
 
     /// Runs once when the app opens: starts the host only if the person's setting says so.

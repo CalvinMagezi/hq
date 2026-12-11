@@ -329,3 +329,35 @@ capped at 64 KB for the whole request) to `POST /api/desks/ask` and shows the te
 - The desktop may tell HQ that a device waits for its six digits with `POST /api/desktop/pairing-pending`, an owner-authenticated route that takes only `{name, expires_at}` (Unix seconds, within 15 minutes; the name is 1 to 64 printable characters; any other field is refused). A new call replaces the earlier pending item.
 - The item informs and nothing more. Its only answer is Clear; its one button opens `hq-desktop://pairing`, the desktop app's pairing screen. The notification route refuses every other action on it, and no route in HQ completes or approves a pairing: the digits are compared in the desktop app (section 5).
 - Guards: `only_dismiss_is_allowed_on_a_pairing_item` and `a_new_request_replaces_the_old_and_shows_only_a_link_and_dismiss` in `crates/hq-web/src/pairing_pending.rs`.
+
+## 14. The desk bar
+
+A 680 by 190 panel on the screen with the mouse, over other apps, summoned with Option-Space or the
+App menu's Show desk bar. It shows the oldest request that waits for you, a line of what it wants, the
+safe answer and the other one, and a box that sends a message to HQ's chat.
+
+- **The hotkey reads nothing else.** It is registered with Carbon's `RegisterEventHotKey`
+  (`apps/desktop/src-tauri/src/deskbar.rs`), which the system delivers only when exactly that
+  combination is pressed and only to this app. There is no event tap, no key monitor and no
+  Accessibility permission to grant, and the app never sees another key you type in another program.
+  If another program holds Option-Space the registration fails, a line is printed, and the menu item
+  still works (while HQ is in front).
+- **One page, the same way in.** The window is an `External` web view of the loopback proxy at `/bar`
+  and nowhere else (`hq_desktop::deskbar::navigation_allowed`: the proxy's origin and exactly that path;
+  any other page, a lookalike origin, a new window and a download are refused). It is signed in the same
+  way as the main window's web view, by `Desktop::desk_bar_url`, which adds the `#token=` fragment only for a
+  server that has just proved it is HQ. It gets no token the main window's web view does not get, and no
+  new credential path: the page uses the web app's own approvals and chat requests.
+- **It can call nothing in the app.** No capability file names the window and it adds no command
+  (`tests/shell_config.rs`). The only thing the page can ask for is to be hidden: it moves to
+  `hq-desktop://deskbar-hide`, which the shell never follows, and hides the window. Nothing about what
+  was answered or typed goes with it.
+- **Enter takes only the safe answer.** Enter on the request is Decline, exactly as on the chat's approval
+  card (`approvalKeyAction`); allowing takes a click or Cmd or Ctrl Enter. Enter in the message box
+  sends the message and never answers a request.
+- **The bar never approves pairing.** It leads only with a plain approval of a tool call. A request
+  that only the owner may decide (`owner_only`: a pairing, a sign-in, a connector, a block that would
+  lose work), a sandbox grant and an agent's dialog never appear in it; they wait in Needs you.
+- **Corners and focus.** The panel is rounded by clipping its content layer (a transparent window would
+  need `macOSPrivateApi`, which stays off). Losing the keyboard, which a click outside does, hides it.
+

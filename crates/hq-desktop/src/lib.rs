@@ -11,6 +11,7 @@ pub mod awareness;
 pub mod bridge_holder;
 pub mod chooser;
 pub mod claude;
+pub mod deskbar;
 pub mod desktop;
 pub mod downloads;
 pub mod gone_page;

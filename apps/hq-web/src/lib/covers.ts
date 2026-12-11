@@ -1,5 +1,5 @@
-// Places drawn without the shell: one main action each, returning to the start place (web wave 4, 02).
-const COVERS = ['/setup', '/connect', '/signin']
+// Places drawn without the shell: one main action each, returning to the start place (web wave 4, 02). /bar is the desktop app's desk bar.
+const COVERS = ['/setup', '/connect', '/signin', '/bar']
 
 export function isCover(pathname: string): boolean {
   return COVERS.some((c) => pathname === c || pathname.startsWith(`${c}/`))
