@@ -2162,6 +2162,7 @@ name = "hq-host"
 version = "0.9.1"
 dependencies = [
  "chrono",
+ "glob",
  "hq-acp",
  "hq-core",
  "hq-mods",

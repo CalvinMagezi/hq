@@ -183,6 +183,9 @@ class ShellActivity : ComponentActivity() {
     /** The app lock covers everything until the PIN is typed (data/AppLock.kt). */
     private var locked by mutableStateOf(false)
     private var stoppedAt: Long? = null
+
+    /** The place the shell shows, for [example.hq.spike.ui.shell.ResumePoint] to write down when the screen leaves sight. */
+    @Volatile private var lastPlace: Place = Place.Chat
     private var awayMinutes = AppLock.DEFAULT_AWAY_MINUTES
     private var lockHandler: (() -> Unit)? = null
 
@@ -293,6 +296,7 @@ class ShellActivity : ComponentActivity() {
         stoppedAt = System.currentTimeMillis()
         AppLock.leftAt = stoppedAt
         chat.left()
+        example.hq.spike.ui.shell.ResumePoint.keep(this, lastPlace)
         Thread { example.hq.spike.update.Updater.leftApp(applicationContext) }.start()
         super.onStop()
     }
@@ -493,7 +497,10 @@ class ShellActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
-        val start = placeOf(intent) ?: if (debugExtra(intent, "fixture")?.startsWith("n-") == true) Place.Notes else if (debugExtra(intent, "fixture")?.startsWith("i-") == true) Place.Inbox else if (debugExtra(intent, "fixture")?.startsWith("t-") == true) Place.Tasks else if (debugExtra(intent, "fixture")?.startsWith("h-") == true) Place.Helpers else Place.Chat
+        // The first start after an update that closed the app opens where the owner was; a link, a notice tap or a rotation never does.
+        val resume = if (savedInstanceState == null && debugExtra(intent, "fixture") == null && linkOf(intent) == null) example.hq.spike.ui.shell.ResumePoint.take(this) else null
+        resume?.anchor?.let(chat::resumeAt)
+        val start = placeOf(intent) ?: resume?.place ?: if (debugExtra(intent, "fixture")?.startsWith("n-") == true) Place.Notes else if (debugExtra(intent, "fixture")?.startsWith("i-") == true) Place.Inbox else if (debugExtra(intent, "fixture")?.startsWith("t-") == true) Place.Tasks else if (debugExtra(intent, "fixture")?.startsWith("h-") == true) Place.Helpers else Place.Chat
         val badge = if (debuggable()) intent.getIntExtra("badge", 0) else 0
         val fixtureName = debugExtra(intent, "fixture")
         // A rotation or a restore runs onCreate again with the launch intent; the link was applied the first time.
@@ -676,6 +683,7 @@ class ShellActivity : ComponentActivity() {
                 ) { place ->
                     // The Needs-you layer is drawn over the Chat, so it neither changes the place the shell is in nor whether the thread is on screen.
                     if (place != Place.Inbox) currentPlace = place
+                    if (place != Place.Inbox) lastPlace = place
                     if (place != Place.Inbox) LaunchedEffect(place) { example.hq.spike.update.AppVisibility.inChat = place == Place.Chat; if (place == Place.Chat) example.hq.spike.ui.chat.clearReplyNotice(this@ShellActivity) }
                     when (place) {
                         Place.Chat -> ChatScreen(chatState, chat.actions, status = shown, onStartHq = ::tryStartAgain, onAiKeys = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Keys) }, onSignIn = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Notifications) }, needs = { ChatNeeds(chatNeeds, inboxState, inbox.actions, resolved = chatResolved) }, hasNeeds = hasChatNeeds || chatResolved.isNotEmpty(), onVoice = ::speakToHq,

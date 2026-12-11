@@ -31,7 +31,7 @@ there and is the only navigation: HQ's web app shows no rail or bottom bar of it
 (the shell hides them, `ONE_NAVIGATION_SCRIPT` in `crates/hq-desktop/src/window.rs`; the page's own
 header, with Search, the balance and the gear that leads to Settings, stays). A signal bar runs across the
 top of the window: how many desks are working, how many things wait for you (click it for Sign-off) and the
-clock. The left column, the spine, has three parts:
+clock (click it for the Shift report). The left column, the spine, has three parts:
 
 | Part | What it holds |
 |---|---|
@@ -53,6 +53,12 @@ it was started for when that was said, its folder, and how long it has been in t
 colour alone. Clicking a row goes to the terminal, or opens the helper's live view where Take over lives.
 With nothing running it says so calmly. It reads only what the terminal host already reports, so HQ's task
 list (who works on which task) stays in Tasks.
+
+**Shift report** is a stage view drawn by the Terminals page (not a sidebar room) that summarizes what
+finished, failed or waited while you were away, along with desk spend when known. It opens automatically
+once when the window returns to the front after 30 minutes or more away, or at any time via Shift Cmd Y or
+by clicking the clock in the signal bar. Open jumps to a desk's local pane (or Map if it ran elsewhere),
+Answer opens Sign-off, and Esc or Cmd Esc leaves the view.
 
 **Test lab** is a room drawn by the Terminals page. A browser lane is one file,
 `~/.hq/desktop/lanes/<id>.json`, which whatever runs the lane writes atomically (write a temporary file, rename
@@ -126,6 +132,7 @@ missing note changes nothing) and a Mac host with this build.
 | Shift Cmd R, Alt Cmd R | Rename the terminal, or the space (also a double-click on its name). Empty goes back to the automatic name |
 | Option Cmd 1, 2, 3 | Vault, HQ, Sign-off |
 | Option Cmd 0 | Go to HQ, or back to where you were |
+| Shift Cmd Y | Open the Shift report (also clicking the clock in the signal bar). Esc or Cmd Esc leaves it |
 | Option Space | Show or hide the desk bar from any app: a small panel with the oldest request waiting for you (Enter takes the safe answer, Decline), and a box that sends a message to HQ's chat. Tab moves to the box, Esc or a click outside hides it. Also App menu, Show desk bar. See "The desk bar" in `docs/security/DESKTOP.md` |
 | Cmd Esc | Step out of the terminal you are in to HQ; whatever runs there keeps running. Plain Esc always goes to the terminal |
 | Cmd N | A new space: type a folder (`~` works, Tab completes), Enter |
@@ -144,6 +151,8 @@ missing note changes nothing) and a Mac host with this build.
 
 Cmd W closes the pane while the terminals are showing, and the HQ view otherwise. Every key lives in the menu bar (`crates/hq-desktop/src/terminals/menu.rs`),
 so a key is changed in one place.
+
+Closing a pane that runs an agent opens the **End desk** dialog first, keeping the agent alive until you confirm. The dialog looks at the desk's git folder (`git status` and `git diff --numstat`) and lists up to six uncommitted tracked or untracked files with their added and removed line counts (plus a count of any remaining files, or a note when the folder is clean or cannot be read), so you can see what stays on disk before stopping the agent.
 
 Every pane is a login shell (`$SHELL -l`, so your profile runs) in the pane's folder, kept by a
 **host of its own** (`hq host serve --dir ~/.hq/desktop/terminals --allow-unsandboxed`) that the app
