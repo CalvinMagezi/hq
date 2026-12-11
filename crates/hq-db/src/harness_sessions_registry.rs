@@ -279,50 +279,7 @@ pub fn list(
     status: Option<&str>,
     limit: usize,
 ) -> Result<Vec<HarnessSessionRow>> {
-    list_filtered(conn, status, limit, false)
-}
-
-/// [`list`], desktop rows included.
-pub fn list_with_desktop(
-    conn: &Connection,
-    status: Option<&str>,
-    limit: usize,
-) -> Result<Vec<HarnessSessionRow>> {
-    list_filtered(conn, status, limit, true)
-}
-
-fn list_filtered(
-    conn: &Connection,
-    status: Option<&str>,
-    limit: usize,
-    desktop: bool,
-) -> Result<Vec<HarnessSessionRow>> {
-    let keep = if desktop { "1 = 1" } else { SUPERVISED };
-    let (sql, has_status) = match status {
-        Some(_) => (
-            format!(
-                "SELECT {COLS} FROM harness_sessions WHERE status = ?1 AND {keep} ORDER BY created_at DESC LIMIT ?2"
-            ),
-            true,
-        ),
-        None => (
-            format!(
-                "SELECT {COLS} FROM harness_sessions WHERE {keep} ORDER BY created_at DESC LIMIT ?1"
-            ),
-            false,
-        ),
-    };
-    let mut stmt = conn.prepare(&sql)?;
-    let rows = if has_status {
-        stmt.query_map(params![status.unwrap(), limit as i64], row_to_session)?
-            .filter_map(|r| r.ok())
-            .collect()
-    } else {
-        stmt.query_map(params![limit as i64], row_to_session)?
-            .filter_map(|r| r.ok())
-            .collect()
-    };
-    Ok(rows)
+    desktop::list_filtered(conn, status, limit, false)
 }
 
 /// How many sessions are in each status, counted by the database. A caller that reads the newest

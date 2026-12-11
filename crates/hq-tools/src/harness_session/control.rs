@@ -520,10 +520,11 @@ pub fn set_goal(
     if text.goal.is_none() && text.done_criteria.is_none() {
         bail!("pass `goal`, `done_criteria`, or both");
     }
+    refuse_desktop(db, session_id)?;
     let update = db
         .with_conn(|c| registry::set_goal(c, session_id, text.goal, text.done_criteria, actor))?
         .ok_or_else(|| anyhow::anyhow!("no harness session '{session_id}'"))?;
-    let row = get_row_to_act(db, session_id)?;
+    let row = get_row(db, session_id)?;
     let mut report = json!({
         "session_id": session_id,
         "goal": row.goal,

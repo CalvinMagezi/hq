@@ -12,6 +12,9 @@ use std::sync::Arc;
 use crate::harness_session::caller_session;
 use hq_tool_api::registry::HqTool;
 
+/// Recent join and leave events returned with the roster, matching `hq space`.
+const RECENT_EVENTS: usize = 5;
+
 pub struct SpaceStatusTool {
     pub db: Arc<Database>,
 }
@@ -32,7 +35,7 @@ impl HqTool for SpaceStatusTool {
         "space_status"
     }
     fn description(&self) -> &str {
-        "Who else is working in your space (the desktop app's folder group your terminal pane belongs to): each other pane with an agent, its kind, folder, state and title. Read-only. For a session HQ proved is a desktop pane."
+        "Who else is working in your space (the desktop app's folder group, or the same git repository, your terminal pane belongs to): each other pane with an agent, its kind, folder, state and title, plus the latest join and leave events. Read-only. For a session HQ proved is a desktop pane."
     }
     fn parameters(&self) -> Value {
         json!({ "type": "object", "properties": {} })
@@ -82,8 +85,11 @@ pub(super) fn status_for(row: &registry::HarnessSessionRow, dir: &std::path::Pat
             })
         })
         .collect();
+    let events =
+        hq_host::space_events::read_recent(dir, &presence::scope_key(&space), RECENT_EVENTS);
     json!({
         "you": you,
+        "events": events,
         "space": { "name": presence::plain(&space.name), "folder": presence::plain(&space.folder), "updated": space.updated },
         "others": others,
     })
@@ -124,6 +130,7 @@ mod tests {
         hq_host::presence::write(
             dir.path(),
             &Presence {
+                repo: None,
                 space: "s1".into(),
                 name: "example-app".into(),
                 folder: "/work/example-app".into(),
