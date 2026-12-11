@@ -31,18 +31,49 @@ pub enum Event {
         pane: String,
         agent: String,
     },
+    Claimed {
+        pane: String,
+        agent: String,
+        paths: Vec<String>,
+        label: String,
+    },
+    Overlap {
+        pane: String,
+        agent: String,
+        other_pane: String,
+        other_agent: String,
+        paths: Vec<String>,
+    },
 }
 
 impl Event {
     pub fn pane(&self) -> &str {
         match self {
-            Event::Joined { pane, .. } | Event::Left { pane, .. } => pane,
+            Event::Joined { pane, .. }
+            | Event::Left { pane, .. }
+            | Event::Claimed { pane, .. }
+            | Event::Overlap { pane, .. } => pane,
         }
     }
 
     pub fn agent(&self) -> &str {
         match self {
-            Event::Joined { agent, .. } | Event::Left { agent, .. } => agent,
+            Event::Joined { agent, .. }
+            | Event::Left { agent, .. }
+            | Event::Claimed { agent, .. }
+            | Event::Overlap { agent, .. } => agent,
+        }
+    }
+
+    /// Whether `reader_pane` should see this event. Overlaps stay visible to both sides, including
+    /// the claimant that triggered them.
+    pub fn visible_to(&self, reader_pane: Option<&str>) -> bool {
+        let Some(me) = reader_pane else {
+            return true;
+        };
+        match self {
+            Event::Overlap { .. } => true,
+            _ => self.pane() != me,
         }
     }
 }
@@ -165,12 +196,21 @@ fn trim_if_needed(file: &Path) -> std::io::Result<()> {
     std::fs::write(file, keep)
 }
 
-/// Returns events after `cursor` for `key`, excluding the reader's own pane.
+/// Returns events after `cursor` for `key`, hiding the reader's own non-overlap events.
 pub fn unseen(dir: &Path, key: &str, reader_pane: Option<&str>, cursor: u64) -> Vec<Entry> {
     read_all(dir, key)
         .into_iter()
-        .filter(|e| e.seq > cursor && reader_pane.is_none_or(|me| e.event.pane() != me))
+        .filter(|e| e.seq > cursor && e.event.visible_to(reader_pane))
         .collect()
+}
+
+fn format_paths(paths: &[String]) -> String {
+    paths
+        .iter()
+        .map(|p| p.chars().filter(|c| !c.is_control()).collect::<String>())
+        .filter(|p| !p.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Formats one event as a short sanitised phrase with no terminal titles.
@@ -196,6 +236,55 @@ pub fn format_event(event: &Event) -> String {
         Event::Left { pane, agent } => {
             format!("{} {} left", presence::plain(agent), presence::plain(pane))
         }
+        Event::Claimed {
+            pane,
+            agent,
+            paths,
+            label,
+        } => {
+            let agent = presence::plain(agent);
+            let pane = presence::plain(pane);
+            let paths = format_paths(paths);
+            let label = presence::plain(label);
+            if label.is_empty() {
+                format!("{agent} {pane} claimed {paths}")
+            } else {
+                format!("{agent} {pane} claimed {paths} ({label:?})")
+            }
+        }
+        Event::Overlap {
+            pane,
+            agent,
+            other_pane,
+            other_agent,
+            paths,
+        } => format!(
+            "overlap: {} {} and {} {} on {}",
+            presence::plain(agent),
+            presence::plain(pane),
+            presence::plain(other_agent),
+            presence::plain(other_pane),
+            format_paths(paths),
+        ),
+    }
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum FoldKey<'a> {
+    Presence(&'a str, &'a str),
+    Claim(&'a str, &'a str),
+    Overlap(&'a str, &'a str),
+}
+
+fn fold_key(event: &Event) -> FoldKey<'_> {
+    match event {
+        Event::Joined { pane, agent, .. } | Event::Left { pane, agent } => {
+            FoldKey::Presence(pane, agent)
+        }
+        Event::Claimed { pane, agent, .. } => FoldKey::Claim(pane, agent),
+        Event::Overlap {
+            pane, other_pane, ..
+        } => FoldKey::Overlap(pane, other_pane),
     }
 }
 
@@ -208,10 +297,9 @@ pub fn fold(events: &[Entry], _now: i64) -> Option<String> {
     let mut ordered: Vec<&Entry> = events.iter().collect();
     ordered.sort_by_key(|e| e.seq);
 
-    // Key by (pane, agent) so a kind change in one pane keeps both the leave and the new join.
-    let mut net: BTreeMap<(&str, &str), &Entry> = BTreeMap::new();
+    let mut net: BTreeMap<FoldKey<'_>, &Entry> = BTreeMap::new();
     for entry in ordered {
-        let key = (entry.event.pane(), entry.event.agent());
+        let key = fold_key(&entry.event);
         match (net.get(&key).map(|e| &e.event), &entry.event) {
             (Some(Event::Joined { .. }), Event::Left { .. }) => {
                 net.remove(&key);
@@ -434,5 +522,53 @@ mod tests {
         assert!(capped.ends_with(FOLD_SUFFIX));
         // Newest event appears first.
         assert!(capped.contains("pane-30"));
+    }
+
+    #[test]
+    fn claimed_and_overlap_events_serialize_format_and_stay_visible_to_both_sides() {
+        let dir = tempfile::tempdir().unwrap();
+        append(
+            dir.path(),
+            "r-1",
+            100,
+            &[
+                Event::Claimed {
+                    pane: "t1".into(),
+                    agent: "claude".into(),
+                    paths: vec!["src/auth/**".into()],
+                    label: "session\nrefresh".into(),
+                },
+                Event::Overlap {
+                    pane: "t1".into(),
+                    agent: "claude".into(),
+                    other_pane: "t2".into(),
+                    other_agent: "codex".into(),
+                    paths: vec!["src/auth/login.rs".into()],
+                },
+            ],
+        )
+        .unwrap();
+
+        let all = read_all(dir.path(), "r-1");
+        assert_eq!(all.len(), 2);
+        let claim_text = format_event(&all[0].event);
+        assert_eq!(
+            claim_text,
+            "claude t1 claimed src/auth/** (\"sessionrefresh\")"
+        );
+        let overlap_text = format_event(&all[1].event);
+        assert_eq!(
+            overlap_text,
+            "overlap: claude t1 and codex t2 on src/auth/login.rs"
+        );
+
+        // Claimant t1 does not see its own Claimed event, but does see the Overlap it caused.
+        let t1_seen = unseen(dir.path(), "r-1", Some("t1"), 0);
+        assert_eq!(t1_seen.len(), 1);
+        assert!(matches!(t1_seen[0].event, Event::Overlap { .. }));
+
+        // Other pane t2 sees both Claimed and Overlap.
+        let t2_seen = unseen(dir.path(), "r-1", Some("t2"), 0);
+        assert_eq!(t2_seen.len(), 2);
     }
 }

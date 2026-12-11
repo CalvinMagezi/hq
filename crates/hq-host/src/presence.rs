@@ -212,7 +212,8 @@ pub fn remove_except(dir: &Path, keep: &[String]) {
     for entry in entries.flatten() {
         let path = entry.path();
         let Some(key) = path.file_name().and_then(|n| n.to_str()).and_then(|n| {
-            n.strip_suffix(".json")
+            n.strip_suffix(".claims.json")
+                .or_else(|| n.strip_suffix(".json"))
                 .or_else(|| n.strip_suffix(".touch.jsonl"))
                 .or_else(|| n.strip_suffix(".events.jsonl"))
                 .or_else(|| n.strip_suffix(".cursor"))
@@ -236,7 +237,14 @@ pub fn read_all(dir: &Path) -> Vec<Presence> {
     };
     let mut all: Vec<Presence> = entries
         .flatten()
-        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .filter(|e| {
+            let p = e.path();
+            p.extension().is_some_and(|x| x == "json")
+                && !p
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.ends_with(".claims.json"))
+        })
         .filter_map(|e| serde_json::from_slice(&std::fs::read(e.path()).ok()?).ok())
         .collect();
     all.sort_by(|a, b| a.space.cmp(&b.space));

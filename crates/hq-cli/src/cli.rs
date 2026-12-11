@@ -51,6 +51,17 @@ pub enum SpaceCommand {
         /// session-start, pre-edit or post-edit
         event: String,
     },
+    /// Declare the paths or globs this pane is about to change (advisory, expires in 30 minutes)
+    Claim {
+        /// One or more file paths, directories or globs
+        #[arg(required = true)]
+        paths: Vec<String>,
+        /// Short note describing the work (max 80 chars)
+        #[arg(long)]
+        label: String,
+    },
+    /// Remove this pane's active claim
+    Unclaim,
 }
 
 /// `hq env` subcommands.
