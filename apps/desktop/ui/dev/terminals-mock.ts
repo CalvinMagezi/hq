@@ -100,7 +100,30 @@ const paneHandlers = new Set<(e: PaneEvent) => void>()
 const commandHandlers = new Set<(c: string) => void>()
 const views = new Set<(v: string) => void>()
 let current = 'terminals'
-const HUB_SAMPLES: Record<HubRead['kind'], unknown> = { inbox: [], desks: [], desk_spend: [], shift: {}, hosts: [] }
+const HUB_SAMPLES: Record<HubRead['kind'], unknown> = {
+  inbox: [],
+  desks: [],
+  desk_spend: {
+    sessions: [
+      { session_id: 'p1', spent_usd: 1.15, cap_usd: 5.0, paused: false },
+      { session_id: 'p3', spent_usd: 0.55, cap_usd: 5.0, paused: false },
+    ],
+  },
+  shift: {
+    desks: {
+      finished: [
+        { session_id: 'p1', label: 'Docs sweep', harness: 'claude', task_display_id: 'T-42', status: 'done', ended_at: '2026-12-10T05:12:00Z' },
+        { session_id: 's-remote-1', label: 'Fix login tests', harness: 'codex', task_display_id: 'T-38', status: 'done', ended_at: '2026-12-10T06:05:00Z' },
+      ],
+      finished_total: 2,
+      failed: [{ session_id: 's-remote-2', label: 'Nightly build', harness: 'codex', task_display_id: 'T-51', status: 'failed', ended_at: '2026-12-10T06:30:00Z' }],
+      failed_total: 1,
+      waiting: [{ session_id: 'p3', label: 'Package release', harness: 'claude', task_display_id: 'T-54', status: 'waiting', waiting_since: '2026-12-10T04:46:00Z' }],
+      waiting_total: 1,
+    },
+  },
+  hosts: [],
+}
 
 const backend: Backend = {
   start: async () => undefined,
@@ -162,6 +185,9 @@ const backend: Backend = {
 }
 
 startPage(backend)
+if (new URLSearchParams(location.search).has('shift')) {
+  document.getElementById('clock')?.click()
+}
 
 if (STATE === 'find') {
   setTimeout(() => {

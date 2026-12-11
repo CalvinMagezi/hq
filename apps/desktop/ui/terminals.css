@@ -195,7 +195,8 @@ button:focus-visible, [role="button"]:focus-visible, [role="tab"]:focus-visible,
 .tab:hover .close { opacity: 1; }
 #add-tab { position: sticky; right: 0; flex: none; z-index: 1; background: var(--side); width: 34px; color: var(--dim); font-size: 16px; }
 #add-tab:hover { color: var(--ink); }
-#clock { color: var(--brand); font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
+#clock { color: var(--brand); font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; padding: 2px 6px; border-radius: 6px; }
+#clock:hover { background: var(--hover); }
 
 #stage { position: relative; flex: 1 1 0; min-height: 0; background: var(--bg); }
 .pane { position: absolute; padding: 0; display: flex; flex-direction: column; }
@@ -393,6 +394,30 @@ button:focus-visible, [role="button"]:focus-visible, [role="tab"]:focus-visible,
 #app.rail #fleet-view .name, #app.rail #tests-view .lane-main .name { display: block; }
 #app.rail #fleet-view .stack, #app.rail #tests-view .lane-main .stack { display: flex; }
 
+/* Shift report: stage view opened after being away, from Shift Cmd Y, or from the clock. */
+#shift-view { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; overflow: auto; background: var(--bg); -webkit-user-select: text; user-select: text; }
+#shift-view .shift-head { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 24px; border-bottom: 1px solid var(--hair); flex: none; }
+#shift-view .shift-head-text { min-width: 0; }
+#shift-view .shift-head-text b { display: block; font-size: 16px; line-height: 22px; font-weight: 700; color: var(--ink); }
+#shift-view .shift-head-text span { display: block; font-size: 12px; line-height: 16px; color: var(--dim); }
+#shift-view .shift-body { max-width: 780px; width: 100%; margin: 0 auto; padding: 24px 32px; display: flex; flex-direction: column; gap: 16px; }
+#shift-view .shift-headline { margin: 0; font-size: 32px; line-height: 38px; font-weight: 700; color: var(--ink); }
+#shift-view .shift-headline em { font-style: normal; color: var(--sky); }
+#shift-view .shift-cards { display: flex; flex-direction: column; gap: 16px; }
+#shift-view .shift-card { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 12px; background: var(--bg); border: 1px solid var(--hair); }
+#shift-view .shift-ico { flex: none; display: inline-flex; align-items: center; justify-content: center; }
+#shift-view .shift-ico.done { color: var(--brand); }
+#shift-view .shift-ico.failed { color: var(--danger); }
+#shift-view .shift-ico.waiting { color: var(--warn); }
+#shift-view .shift-meta { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+#shift-view .shift-meta b { font-size: 14px; line-height: 20px; font-weight: 700; color: var(--ink); }
+#shift-view .shift-sub { font-size: 12px; line-height: 16px; color: var(--dim); }
+#shift-view .shift-btn { display: inline-flex; align-items: center; justify-content: center; height: 30px; padding: 0 12px; border-radius: 9999px; font-size: 12px; font-weight: 700; white-space: nowrap; flex: none; background: transparent; color: var(--ink); border: 1px solid var(--line-strong); }
+#shift-view .shift-btn:hover { background: var(--hover); }
+#shift-view .shift-btn.primary { background: var(--brand); border-color: var(--brand); color: var(--on-color); }
+#shift-view .shift-btn.primary:hover { filter: brightness(1.08); }
+#shift-view .shift-foot { margin: 0; font-size: 12px; line-height: 16px; color: var(--dim); }
+#shift-view .shift-empty { margin: 0; font-size: 15px; line-height: 22px; color: var(--muted); }
 /* New desk button on each floor row. */
 .row .add-desk { flex: none; width: 18px; height: 18px; border-radius: 4px; color: var(--dim); display: inline-flex; align-items: center; justify-content: center; opacity: 0.65; }
 .row:hover .add-desk, .row.on .add-desk, .row .add-desk:focus-visible { opacity: 1; }
