@@ -75,6 +75,7 @@ const STATUS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// What this pane is given to call HQ with: asked of the host with the pane's own token, which the
 /// host accepts for this pane's own identity and nothing else.
+#[cfg(unix)]
 fn pane_credentials() -> Result<(String, String)> {
     let token = std::env::var(hq_host::PANE_TOKEN_ENV).ok();
     let dir = std::env::var_os(hq_host::RUN_DIR_ENV).map(PathBuf::from);
@@ -91,6 +92,11 @@ fn pane_credentials() -> Result<(String, String)> {
         (Some(url), Some(token)) => Ok((url, token)),
         _ => anyhow::bail!("the host gave no credentials for this pane"),
     }
+}
+
+#[cfg(not(unix))]
+fn pane_credentials() -> Result<(String, String)> {
+    anyhow::bail!("desktop app terminal panes run on macOS and Linux only")
 }
 
 /// `hq space status`: the `space_status` tool, called as this pane. HQ attests the caller from the

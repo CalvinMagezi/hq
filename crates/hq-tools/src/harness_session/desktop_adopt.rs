@@ -51,6 +51,8 @@ pub struct RunDirDelivery {
     pub url: Option<String>,
 }
 
+// The host's run-directory helpers are unix-only; elsewhere a pane gets a row but no secret.
+#[cfg(unix)]
 impl Delivery for RunDirDelivery {
     fn can_deliver(&self) -> bool {
         self.url.is_some()
@@ -69,6 +71,18 @@ impl Delivery for RunDirDelivery {
             let _ = std::fs::remove_file(path);
         }
     }
+}
+
+#[cfg(not(unix))]
+impl Delivery for RunDirDelivery {
+    fn can_deliver(&self) -> bool {
+        false
+    }
+    fn present(&self, _pane: &str) -> bool {
+        false
+    }
+    fn put(&self, _pane: &str, _token: &str) {}
+    fn remove(&self, _pane: &str) {}
 }
 
 /// How many sweeps in a row each row (or the host, under `""`) has been missing.
