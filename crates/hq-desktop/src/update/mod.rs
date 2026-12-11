@@ -140,6 +140,8 @@ pub struct Status {
     pub checked_at: Option<i64>,
     /// Set on the first start after an update, until the window has shown it.
     pub updated: Option<Updated>,
+    /// The owner chose to install once no desk or helper is working.
+    pub when_idle: bool,
 }
 
 /// What a tap did, for the line the window shows before it reopens.
@@ -157,6 +159,8 @@ pub struct Applied {
 pub enum Tapped {
     /// Helpers are working and a tap would restart them: ask once more first.
     HelpersWorking { count: u64 },
+    /// Helpers are working and the owner chose to wait: it installs once none is.
+    Waiting { count: u64 },
     /// Installed; the caller reopens the app and quits.
     Reopening {
         version: String,
@@ -169,6 +173,7 @@ struct State {
     error: Option<String>,
     checked_at: Option<i64>,
     updated: Option<Updated>,
+    when_idle: bool,
 }
 
 pub struct Updater {
@@ -205,6 +210,7 @@ impl Updater {
                 error: None,
                 checked_at: None,
                 updated,
+                when_idle: false,
             }),
             kick: tokio::sync::Notify::new(),
         }
@@ -218,7 +224,13 @@ impl Updater {
             error: s.error.clone(),
             checked_at: s.checked_at,
             updated: s.updated.clone(),
+            when_idle: s.when_idle,
         }
+    }
+
+    /// Turns "install when idle" on or off. Off is also what a finished install leaves.
+    pub fn set_when_idle(&self, on: bool) {
+        self.state.lock().unwrap().when_idle = on;
     }
 
     /// The live bundle this app replaces, when it updates itself at all.
@@ -430,11 +442,40 @@ impl Updater {
         if !force && working > 0 {
             return Ok(Tapped::HelpersWorking { count: working });
         }
+        self.set_when_idle(false);
         let applied = self.apply(configured, current_uid())?;
         Ok(Tapped::Reopening {
             version: applied.version,
             failed: applied.failed,
         })
+    }
+
+    /// "Install when they finish": installs now when nothing is working, else waits and says how
+    /// many are working. Blocking.
+    #[cfg(unix)]
+    pub fn tap_when_idle(
+        &self,
+        configured: Option<&Path>,
+        helper_host: &Path,
+    ) -> Result<Tapped, String> {
+        match self.tap(configured, helper_host, false)? {
+            Tapped::HelpersWorking { count } => {
+                self.set_when_idle(true);
+                Ok(Tapped::Waiting { count })
+            }
+            done => Ok(done),
+        }
+    }
+
+    /// Whether a waiting install can go ahead now: the owner asked for it, an update is staged,
+    /// and nothing in either host is working.
+    pub fn due_when_idle(&self, helper_host: &Path) -> bool {
+        let s = self.state.lock().unwrap();
+        if !s.when_idle || !matches!(s.phase, Phase::Ready { .. }) {
+            return false;
+        }
+        drop(s);
+        due(&[Some(helper_host), self.opts.idle_host_dir.as_deref()])
     }
 
     /// Moves each idle host that runs an older `hq` onto the installed one.
@@ -520,6 +561,16 @@ impl Updater {
             };
         }
     }
+}
+
+/// Nothing is working in any host that answers. A host that does not answer has nothing to cut short.
+fn due(hosts: &[Option<&Path>]) -> bool {
+    hosts
+        .iter()
+        .flatten()
+        .filter_map(|d| helpers_working(d))
+        .sum::<u64>()
+        == 0
 }
 
 /// What the host at `dir` says about itself, when it answers.

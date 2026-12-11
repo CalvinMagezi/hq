@@ -2,10 +2,13 @@ package example.hq.spike.update
 
 import android.app.Notification
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import example.hq.spike.AlertPoster
 import example.hq.spike.HubService
 import example.hq.spike.R
+import example.hq.spike.ShellActivity
 import example.hq.spike.download.DownloadWords
 import example.hq.spike.ui.shell.Words
 
@@ -17,6 +20,7 @@ object UpdateNotices {
     private const val DAY_MS = 24L * 60 * 60 * 1000
     private const val REMIND_MS = 7 * DAY_MS
     private const val ID = 7_950
+    private const val BACK_SHOWN_MS = 10L * 60 * 1000
 
     /** Whether to post now: the first time a version is seen, then once a week, and an urgent one once a day. [firstAt] and [lastAt] are 0 until posted. */
     fun due(firstAt: Long, lastAt: Long, now: Long, urgent: Boolean): Kind? = when {
@@ -41,9 +45,20 @@ object UpdateNotices {
         post(c, w.s(R.string.upd_n_downloaded_title, m.version), w.s(R.string.upd_n_downloaded_body), w.s(R.string.upd_n_install))
     }
 
-    fun installed(c: Context, version: String) {
+    /**
+     * The update went through. A quiet notice when the app was away; when it was open Android closed it under the owner's thumb,
+     * so the notice pops up on its own channel and one tap opens the app again.
+     */
+    fun installed(c: Context, version: String, comeBack: Boolean = false) {
         val w = Words.of(c)
-        post(c, w.s(R.string.upd_n_installed_title, version), w.s(R.string.upd_n_installed_body))
+        if (!comeBack) { post(c, w.s(R.string.upd_n_installed_title, version), w.s(R.string.upd_n_installed_body)); return }
+        val back = PendingIntent.getActivity(
+            c, ID, Intent(c, ShellActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val b = Notification.Builder(c, AlertPoster.APP_BACK).setSmallIcon(HubService.statIcon(c)).setContentTitle(w.s(R.string.upd_n_installed_title, version)).setContentText(w.s(R.string.upd_n_back_body))
+            .setContentIntent(back).setAutoCancel(true).setTimeoutAfter(BACK_SHOWN_MS)
+        c.getSystemService(NotificationManager::class.java)?.notify(ID, b.build())
     }
 
     fun withdrawn(c: Context, version: String) {

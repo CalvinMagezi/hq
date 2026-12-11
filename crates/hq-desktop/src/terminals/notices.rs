@@ -331,6 +331,7 @@ mod tests {
             panes,
             helpers: Vec::new(),
             lanes: Vec::new(),
+            agents: Vec::new(),
             home: PathBuf::from("/tmp/hq-test-home"),
         };
         (view, ids)

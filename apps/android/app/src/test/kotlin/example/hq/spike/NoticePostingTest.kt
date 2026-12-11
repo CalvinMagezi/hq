@@ -228,13 +228,15 @@ class NoticePostingTest {
         assertEquals(listOf("Open"), buttons(n))
     }
 
-    @Test fun theFiveChannelsAreMadeOnceWithTheBoardsImportance() {
+    @Test fun theChannelsAreMadeOnceWithTheBoardsImportance() {
         val ch = AlertPoster.channels(c).associateBy { it.id }
-        assertEquals(listOf("needs", "updates", "app_updates", "downloads", "hub_min"), AlertPoster.channels(c).map { it.id })
+        assertEquals(listOf("needs", "updates", "app_updates", "app_updates_back", "downloads", "hub_min"), AlertPoster.channels(c).map { it.id })
         assertEquals(NotificationManager.IMPORTANCE_HIGH, ch.getValue("needs").importance)
         assertEquals(NotificationManager.IMPORTANCE_DEFAULT, ch.getValue("updates").importance)
         assertEquals(null, ch.getValue("updates").sound)
         assertEquals(NotificationManager.IMPORTANCE_LOW, ch.getValue("app_updates").importance)
+        assertEquals(NotificationManager.IMPORTANCE_HIGH, ch.getValue("app_updates_back").importance)
+        assertEquals(null, ch.getValue("app_updates_back").sound)
         assertEquals(NotificationManager.IMPORTANCE_LOW, ch.getValue("downloads").importance)
         assertEquals(NotificationManager.IMPORTANCE_MIN, ch.getValue("hub_min").importance)
         assertEquals("HQ is running", ch.getValue("hub_min").name.toString())

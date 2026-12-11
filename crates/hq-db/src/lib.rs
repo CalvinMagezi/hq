@@ -55,6 +55,7 @@ pub mod owner_decisions;
 pub mod owner_folder_grants;
 pub mod owner_prefs;
 pub mod pool;
+pub mod pr_watches;
 pub mod provenance;
 pub mod push_subscriptions;
 pub mod reminders;

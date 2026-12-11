@@ -29,6 +29,7 @@ fn request(tid: &str, text: &str, client_id: &str) -> ChatRequest {
         off_record: false,
         topic: Default::default(),
         screen: None,
+        shared: None,
     }
 }
 

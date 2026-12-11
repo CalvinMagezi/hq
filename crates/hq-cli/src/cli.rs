@@ -48,8 +48,11 @@ pub(crate) struct Cli {
 pub enum SpaceCommand {
     /// Answer one hook event of a coding agent (used by the agent's own settings, not typed by hand)
     Hook {
-        /// session-start, prompt, pre-edit or post-edit
+        /// session-start, prompt, pre-edit or post-edit (or an agent's native hook event name)
         event: String,
+        /// Which coding agent invoked this hook: claude (default), codex or antigravity
+        #[arg(long, default_value = "claude")]
+        agent: String,
     },
     /// Declare the paths or globs this pane is about to change (advisory, expires in 30 minutes)
     Claim {

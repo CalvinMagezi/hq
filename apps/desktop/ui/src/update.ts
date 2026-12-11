@@ -15,6 +15,8 @@ export type Status = Phase & {
   error: string | null
   checked_at: number | null
   updated: { from: string; to: string; changed?: string[]; failed?: string[] } | null
+  /** The owner chose to install once no desk or helper is working. */
+  when_idle?: boolean
 }
 
 export interface VersionLine {
@@ -40,13 +42,16 @@ export interface Versions {
 
 export type Tapped =
   | { outcome: 'helpers_working'; count: number }
+  | { outcome: 'waiting'; count: number }
   | { outcome: 'reopening'; version: string; failed: string[] }
 
 export interface UpdateBackend {
   status(): Promise<Status>
   check(): Promise<void>
   seen(): Promise<void>
-  apply(force: boolean): Promise<Tapped>
+  apply(force: boolean, whenIdle?: boolean): Promise<Tapped>
+  /** Stops waiting to install once desks are idle. */
+  cancelIdle(): Promise<void>
   versions(): Promise<Versions>
   /** Ends the terminal host (the window has asked first); resolves to how many terminals it held. */
   restartHost(): Promise<Moved>
@@ -62,7 +67,7 @@ export interface Pill {
   text: string
   title: string
   kind: 'ready' | 'busy' | 'note' | 'warn'
-  action: 'apply' | 'apply_anyway' | 'seen' | 'versions' | 'none'
+  action: 'apply' | 'apply_anyway' | 'when_idle' | 'cancel_idle' | 'seen' | 'versions' | 'none'
 }
 
 /** `0.9.1-main.1003` to `main.1003`. */
@@ -139,13 +144,16 @@ export function pillFor(s: Status, local: Local): Pill | null {
   if (local.tapping) return { text: 'Updating…', title: 'Installing, then the app reopens', kind: 'busy', action: 'none' }
   if (s.phase === 'ready') {
     const v = short(s.version)
+    if (s.when_idle) {
+      return { text: `${v} installs when every session finishes`, title: 'Click to stop waiting', kind: 'note', action: 'cancel_idle' }
+    }
     if (local.helpers) {
       const who = local.helpers === 1 ? '1 session is' : `${local.helpers} sessions are`
       return {
-        text: `${who} working · Update anyway`,
-        title: `Updating restarts the helper host and the terminal host; the helpers and every agent in a terminal resume where they left off.`,
+        text: `${who} working · Install when they finish`,
+        title: `Waits until nothing is working, then installs and reopens. Update now restarts the helper host and the terminal host instead; every agent resumes where it left off.`,
         kind: 'warn',
-        action: 'apply_anyway',
+        action: 'when_idle',
       }
     }
     const err = local.tapError ?? s.error
@@ -192,6 +200,14 @@ export function startUpdateControl(doc: Document, backend: UpdateBackend): void 
   el.id = 'update'
   el.hidden = true
   side.insertBefore(el, doc.getElementById('side-foot'))
+  // While sessions are working the pill offers to wait; this is the way to go ahead now instead.
+  const now = doc.createElement('button')
+  now.type = 'button'
+  now.id = 'update-now'
+  now.className = 'update-note'
+  now.textContent = 'Update now'
+  now.hidden = true
+  side.insertBefore(now, doc.getElementById('side-foot'))
   const panel = doc.createElement('div')
   panel.id = 'update-versions'
   panel.hidden = true
@@ -211,6 +227,7 @@ export function startUpdateControl(doc: Document, backend: UpdateBackend): void 
     el.title = pill.title
     el.className = `update-${pill.kind}`
     el.disabled = pill.action === 'none'
+    now.hidden = pill.action !== 'when_idle'
   }
 
   const paintVersions = () => {
@@ -360,12 +377,28 @@ export function startUpdateControl(doc: Document, backend: UpdateBackend): void 
       paintVersions()
       return refresh()
     }
-    if (pill.action !== 'apply' && pill.action !== 'apply_anyway') return
+    if (pill.action === 'cancel_idle') {
+      await backend.cancelIdle().catch(() => {})
+      return refresh()
+    }
+    await tap(pill.action)
+  })
+
+  now.addEventListener('click', () => void tap('apply_anyway'))
+
+  async function tap(action: Pill['action']): Promise<void> {
+    if (action !== 'apply' && action !== 'apply_anyway' && action !== 'when_idle') return
     local.tapping = true
     local.tapError = null
     paint()
     try {
-      const r = await backend.apply(pill.action === 'apply_anyway')
+      const r = await backend.apply(action === 'apply_anyway', action === 'when_idle')
+      if (r.outcome === 'waiting') {
+        local.tapping = false
+        local.helpers = null
+        await refresh()
+        return
+      }
       if (r.outcome === 'helpers_working') {
         local.tapping = false
         local.helpers = r.count
@@ -381,7 +414,7 @@ export function startUpdateControl(doc: Document, backend: UpdateBackend): void 
       local.tapError = String(e)
     }
     paint()
-  })
+  }
 
   backend.onCheck(() => {
     local.upToDate = false

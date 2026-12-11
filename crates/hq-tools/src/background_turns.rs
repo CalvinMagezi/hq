@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 const RESULT_EXCERPT_CHARS: usize = 600;
 
-const NO_ORIGIN: &str = "watches need a chat origin: this session was not started from a Telegram or Discord chat, so there is nowhere to deliver firings. To be reminded at a time, use remind_create; to have the model do something on a schedule from here, use routine";
+const NO_ORIGIN: &str = "watches need a chat origin: this session was not started from a Telegram or Discord chat, so there is nowhere to deliver firings. To watch the CI of pull requests from here, use pr_watch (it returns at once and pings when they settle); to be reminded at a time, use remind_create; to have the model do something on a schedule from here, use routine";
 
 /// `background_turn_status`. With a chat `origin` it finds only that chat's turns; with none
 /// (the web app, the CLI, an MCP client, all the owner's own) it looks across every chat.
@@ -170,7 +170,7 @@ impl HqTool for WatchCreateTool {
         "watch_create"
     }
     fn description(&self) -> &str {
-        "Re-run a prompt in this chat on an interval until a condition holds or the watch expires, e.g. \"check every 10 minutes whether the deploy is green\". Each firing is a full agent turn whose reply is delivered here only when it changes; a firing that confirms the condition replies with WATCH_DONE, which stops the watch. Interval is clamped to 5-1440 minutes, duration to 1-8760 hours (default 720). Only works from a Telegram or Discord chat. For \"remind me at 4pm\" use remind_create instead: it works from every chat and costs no model call. For a prompt on a clock schedule from the phone or web chat use routine."
+        "Re-run a prompt in this chat on an interval until a condition holds or the watch expires, e.g. \"check every 10 minutes whether the deploy is green\". Each firing is a full agent turn whose reply is delivered here only when it changes; a firing that confirms the condition replies with WATCH_DONE, which stops the watch. Interval is clamped to 5-1440 minutes, duration to 1-8760 hours (default 720). Only works from a Telegram or Discord chat. For \"remind me at 4pm\" use remind_create instead: it works from every chat and costs no model call. To watch pull request CI from the phone or web chat use pr_watch. For a prompt on a clock schedule from the phone or web chat use routine."
     }
     fn parameters(&self) -> Value {
         json!({
