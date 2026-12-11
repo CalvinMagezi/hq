@@ -424,6 +424,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     if (command === 'new_space') return openNewSpace()
     if (command === 'toggle_sidebar') return setSide(side.toggled(sidebar))
     if (command === 'show_hq') return void goTo(spine.hqToggle(where(), beforeHq))
+    if (command === 'step_out') return void goTo(spine.HQ.view)
     if (!space || !tab) return
     const pane = tab.focus
     const go = (a: Action) => void act(a)

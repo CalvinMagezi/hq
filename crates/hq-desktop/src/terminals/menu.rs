@@ -26,13 +26,18 @@ pub enum Command {
     ToggleSidebar,
     /// Goes to HQ, or back to where the person was when they are already with HQ.
     ShowHq,
+    /// Leaves the desk the person is at for HQ's conversation; the desk keeps working.
+    StepOut,
 }
 
 impl Command {
     /// Whether the command is about the window itself, so it is done where the person is without
     /// bringing the terminals in front first.
     pub fn stays_in_view(self) -> bool {
-        matches!(self, Command::ToggleSidebar | Command::ShowHq)
+        matches!(
+            self,
+            Command::ToggleSidebar | Command::ShowHq | Command::StepOut
+        )
     }
 
     /// What the window is sent: `new_tab`, `tab:4`, `split_right` and so on.
@@ -54,6 +59,7 @@ impl Command {
             Command::RenameSpace => "rename_space".into(),
             Command::ToggleSidebar => "toggle_sidebar".into(),
             Command::ShowHq => "show_hq".into(),
+            Command::StepOut => "step_out".into(),
         }
     }
 }
@@ -148,6 +154,12 @@ pub fn items() -> Vec<Item> {
             "Go to HQ",
             "Alt+CmdOrCtrl+0",
             Command::ShowHq,
+        ),
+        item(
+            "term-step-out",
+            "Step Out to HQ",
+            "CmdOrCtrl+Escape",
+            Command::StepOut,
         ),
         item(
             "term-prev-pane",
@@ -258,6 +270,8 @@ mod tests {
     fn a_command_is_named_the_way_the_window_reads_it() {
         assert_eq!(Command::Tab(4).name(), "tab:4");
         assert_eq!(Command::SplitDown.name(), "split_down");
+        assert_eq!(Command::StepOut.name(), "step_out");
+        assert!(Command::StepOut.stays_in_view());
         assert_eq!(find("term-new-tab").unwrap().command, Command::NewTab);
         assert_eq!(for_hub_item("close"), Some(Command::ClosePane));
         assert_eq!(for_hub_item("reload"), None);

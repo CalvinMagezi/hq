@@ -1,7 +1,7 @@
 // A dev-only entry: the Terminals page against fixed sample data, so it can be opened and screenshotted
 // in an ordinary browser with no Rust side running. Never bundled into the app. Build and serve with
 // `bun run dev:mock` from apps/desktop, then open http://localhost:5180/terminals-mock.html.
-import type { Backend } from '../src/terminals/api'
+import type { Backend, HubRead } from '../src/terminals/api'
 import { startPage } from '../src/terminals/page'
 import type { PaneInfo, View } from '../src/terminals/types'
 
@@ -40,6 +40,8 @@ const VIEW: View = {
 
 const views = new Set<(v: string) => void>()
 let current = 'terminals'
+const HUB_SAMPLES: Record<HubRead['kind'], unknown> = { inbox: [], desks: [], desk_spend: [], shift: {}, hosts: [] }
+
 const backend: Backend = {
   start: async () => undefined,
   view: async () => VIEW,
@@ -67,6 +69,8 @@ const backend: Backend = {
     views.add(handler)
     return () => views.delete(handler)
   },
+  // Sample answers for hub_read; each feature that reads HQ adds its own shape here.
+  hubRead: async (what) => HUB_SAMPLES[what.kind],
   onWaiting: async (handler) => {
     handler(3)
     return () => undefined
