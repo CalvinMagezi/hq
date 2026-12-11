@@ -201,6 +201,13 @@
   tools: [pr_merge]
   needs: [model, helpers]
 
+- id: watch-ci
+  group: work
+  says: Watch CI and ping you when it settles
+  example: Watch CI and ping me when green
+  tools: [pr_watch]
+  needs: [model, helpers]
+
 - id: update-computer
   group: work
   says: Update HQ on a connected computer

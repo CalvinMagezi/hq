@@ -293,6 +293,7 @@ class ShellActivity : ComponentActivity() {
         stoppedAt = System.currentTimeMillis()
         AppLock.leftAt = stoppedAt
         chat.left()
+        Thread { example.hq.spike.update.Updater.leftApp(applicationContext) }.start()
         super.onStop()
     }
 

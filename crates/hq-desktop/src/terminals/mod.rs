@@ -5,6 +5,7 @@
 pub mod app;
 pub mod batch;
 pub mod chooser;
+pub mod desk;
 pub mod git;
 pub mod handover;
 pub mod lanes;

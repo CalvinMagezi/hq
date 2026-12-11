@@ -87,6 +87,7 @@ host_update = 15
 desktop_mod = 15
 e2e = 15
 pr_merge = 15
+pr_watch = 15
 skill_edit = 15
 skill_manage_tool = 16
 vault_reorg = 17
