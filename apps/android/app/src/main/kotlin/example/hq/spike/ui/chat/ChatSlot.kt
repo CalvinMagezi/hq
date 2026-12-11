@@ -15,9 +15,14 @@ enum class OfferResult { Later, NotNow }
 enum class SendKey { Voice, Send, Stop, StopAndSend }
 
 object ChatSlot {
-    /** Approval wins over a server offer, that over a client-side ask, that over what HQ says is pending. Never two. */
-    fun pick(hasApproval: Boolean, offered: Offer?, result: OfferResult?, localOffer: LocalOffer? = null, hasNow: Boolean = false): SlotItem = when {
+    /**
+     * Approval wins over a server offer, that over a client-side ask, that over what HQ says is pending. Never two.
+     * While the newest reply is a question waiting on its buttons ([asking]) nothing but an approval takes the slot: two questions at once
+     * leave the person guessing which one to answer, and the offer is not lost, it is simply not drawn yet.
+     */
+    fun pick(hasApproval: Boolean, offered: Offer?, result: OfferResult?, localOffer: LocalOffer? = null, hasNow: Boolean = false, asking: Boolean = false): SlotItem = when {
         hasApproval -> SlotItem.Approval
+        asking -> SlotItem.None
         offered != null || result != null -> SlotItem.Offer
         localOffer != null -> SlotItem.LocalOffer
         hasNow -> SlotItem.Now

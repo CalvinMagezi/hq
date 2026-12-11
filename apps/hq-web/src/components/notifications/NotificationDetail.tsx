@@ -23,6 +23,7 @@ import { toastAlert, toastNotice } from '~/lib/toast'
 import { downloadVaultFile } from '~/lib/vaultApi'
 import { DialogAnswer, openDialog } from './DialogAnswer'
 import { SignInActions, SignInBody } from './SignInItem'
+import { SignOffActions, signOffKind } from './SignOffItem'
 
 const WHEN_FORMAT: Intl.DateTimeFormatOptions = { dateStyle: 'medium', timeStyle: 'short' }
 
@@ -105,8 +106,9 @@ export function NotificationDetail({ notification, onAction, onAnswered, loading
   const busy = loadingAction !== null
   // What the footer offers: a dialog and a sign-in have their own answers; a plain request is allowed or declined; an update is cleared.
   const plainBody = signInId ? <SignInBody device={device} createdAt={n.created_at} /> : <p className="hq-inbox-text">{n.description}</p>
+  const signOff = signOffKind(n)
   const askable = !dialog && !signInId && !isSandboxGrant && approvable
-  const clearable = !dialog && !signInId && !isSandboxGrant && !approvable
+  const clearable = !dialog && !signInId && !isSandboxGrant && !approvable && !signOff
   // A reminder's ping carries `snooze`: only HQ's own reminders do.
   const isReminder = clearable && n.actions.includes('snooze')
   const act = async (action: string, opts?: NotificationActionOpts) => {
@@ -232,6 +234,7 @@ export function NotificationDetail({ notification, onAction, onAnswered, loading
               }}
             />
           )}
+          {signOff && <SignOffActions notification={n} kind={signOff} busy={busy} onAction={(a) => void act(a)} />}
           {isSandboxGrant && parsedGrant && (
             <div className="w-full">
               <SandboxGrantActions
