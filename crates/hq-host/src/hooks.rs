@@ -155,6 +155,13 @@ fn session_endpoint(dir: &Path, name: &str) -> Option<(String, String)> {
     Some((url, token))
 }
 
+/// The address and secret stored for `name`, or `None` when the name is not valid or nothing was
+/// written. Reached only through a pane's own token (`agent.session_credentials`).
+pub fn pane_credentials(dir: &Path, name: &str) -> Option<(String, String)> {
+    check_name(name).ok()?;
+    session_endpoint(dir, name)
+}
+
 /// The file that says `name` runs isolated (see [`crate::isolation`]). It lives beside the MCP
 /// config and goes with it, so a restart isolates the agent again without HQ saying so.
 fn isolate_file(dir: &Path, name: &str) -> PathBuf {

@@ -542,6 +542,8 @@ textarea.a-input{min-height:96px;resize:vertical}
 
 /* The new look: the Updates and Done switch, the Access tiles, the exact request under a fold. */
 .hq-approval-call{margin-top:8px}
+.hq-approval-summary{display:grid;gap:6px;margin:4px 0 0}
+.hq-approval-summary dd{margin:0}
 .hq-approval-call summary{cursor:pointer;color:var(--ink-muted);font:600 13px/20px var(--font-sans)}
 .hq-seg{display:flex;gap:2px;margin:8px 16px;padding:2px;border-radius:var(--radius-pill);background:var(--surface-200)}
 .hq-seg-opt{flex:1 1 0;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:0 12px;border-radius:var(--radius-pill);font:700 14px/20px var(--font-sans);color:var(--ink-muted)}

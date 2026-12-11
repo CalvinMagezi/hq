@@ -968,6 +968,13 @@ impl Host {
             .is_some_and(|dir| crate::hooks::is_isolated(dir, name))
     }
 
+    /// The HQ address and session secret stored for `name` (see `hooks::session_endpoint`), for the
+    /// pane that holds `name`'s own token to fetch. `None` when nothing was stored.
+    pub fn session_credentials(&self, name: &str) -> Option<(String, String)> {
+        let dir = lock(&self.run_dir).clone()?;
+        crate::hooks::pane_credentials(&dir, name)
+    }
+
     /// Deletes the hook and MCP config files written for `name`. The MCP file
     /// holds the agent's HQ token, so it must not outlive the agent.
     fn forget_files(&self, name: &str) {

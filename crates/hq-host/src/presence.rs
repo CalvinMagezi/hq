@@ -7,12 +7,16 @@
 //! stripped of control characters and cut short, and printed as data.
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 /// The note about a space is called stale when it is older than this, in seconds. The app rewrites
 /// it at least this often while it runs.
 pub const STALE_SECS: i64 = 30;
 const MAX_TITLE: usize = 80;
+/// Bytes of SHA-256 kept in a repository scope key (16 hex chars).
+const REPO_HASH_BYTES: usize = 8;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PanePresence {
@@ -36,9 +40,152 @@ pub struct Presence {
     pub space: String,
     pub name: String,
     pub folder: String,
+    /// Canonical path of `git rev-parse --git-common-dir` for `folder`, when it is a git
+    /// repository. Joins worktrees and the main checkout into one scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
     /// When the app wrote it, in seconds since 1970.
     pub updated: i64,
     pub panes: Vec<PanePresence>,
+}
+
+/// Short filesystem-safe key for a canonical repository path.
+pub fn repo_hash(repo: &str) -> String {
+    let digest = Sha256::digest(repo.as_bytes());
+    let mut out = String::with_capacity(2 + REPO_HASH_BYTES * 2);
+    out.push_str("r-");
+    for byte in &digest[..REPO_HASH_BYTES] {
+        use std::fmt::Write;
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}
+
+/// Scope key for shared logs (touches, events, cursors): a short hash of the repository key when
+/// the space is in a git repository, else the space id.
+pub fn scope_key(space: &Presence) -> String {
+    match space.repo.as_deref() {
+        Some(repo) if !repo.is_empty() => repo_hash(repo),
+        _ => space.space.clone(),
+    }
+}
+
+fn git_program() -> &'static Path {
+    #[cfg(unix)]
+    {
+        crate::host_git::program()
+    }
+    #[cfg(not(unix))]
+    {
+        Path::new("git")
+    }
+}
+
+fn git_stdout(dir: &Path, args: &[&str]) -> Option<String> {
+    if !dir.is_dir() {
+        return None;
+    }
+    // Pin repository-configurable hooks and monitors off before querying untrusted folders.
+    let output = Command::new(git_program())
+        .arg("--no-pager")
+        .arg("-C")
+        .arg(dir)
+        .args([
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "protocol.allow=never",
+        ])
+        .args(args)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if text.is_empty() { None } else { Some(text) }
+}
+
+/// Canonical path of `git rev-parse --git-common-dir` for `folder`, or `None` when `folder` is not
+/// inside a git repository.
+pub fn repo_key(folder: &Path) -> Option<String> {
+    let raw = git_stdout(folder, &["rev-parse", "--git-common-dir"])?;
+    let path = PathBuf::from(raw);
+    let joined = if path.is_absolute() {
+        path
+    } else {
+        folder.join(path)
+    };
+    let canonical = std::fs::canonicalize(&joined).unwrap_or(joined);
+    Some(canonical.to_string_lossy().into_owned())
+}
+
+/// Current branch name of `folder`, or `None` when detached or not a git repository.
+pub fn git_branch(folder: &Path) -> Option<String> {
+    git_stdout(folder, &["symbolic-ref", "--short", "HEAD"])
+}
+
+fn git_toplevel(dir: &Path) -> Option<PathBuf> {
+    let raw = git_stdout(dir, &["rev-parse", "--show-toplevel"])?;
+    let path = PathBuf::from(raw);
+    Some(std::fs::canonicalize(&path).unwrap_or(path))
+}
+
+fn canonicalize_best_effort(path: &Path) -> PathBuf {
+    if let Ok(c) = std::fs::canonicalize(path) {
+        return c;
+    }
+    let mut tail = Vec::new();
+    let mut cur = path;
+    while let Some(name) = cur.file_name() {
+        tail.push(name.to_os_string());
+        let Some(parent) = cur.parent() else {
+            return path.to_path_buf();
+        };
+        cur = parent;
+        if let Ok(mut base) = std::fs::canonicalize(cur) {
+            for part in tail.into_iter().rev() {
+                base.push(part);
+            }
+            return base;
+        }
+    }
+    path.to_path_buf()
+}
+
+fn nearest_existing_dir(path: &Path) -> Option<&Path> {
+    let mut cur = Some(path);
+    while let Some(p) = cur {
+        if p.is_dir() {
+            return Some(p);
+        }
+        cur = p.parent();
+    }
+    None
+}
+
+/// Normalises a touched file path to be repository-relative when it lies inside a git checkout, so
+/// a worktree path and a main-checkout path to the same file match.
+pub fn normalize_touch_path(path: &str, cwd: Option<&Path>) -> String {
+    let raw = Path::new(path);
+    let full = if raw.is_absolute() {
+        raw.to_path_buf()
+    } else if let Some(base) = cwd {
+        base.join(raw)
+    } else {
+        return path.replace('\\', "/");
+    };
+    let probe_dir = nearest_existing_dir(&full).or(cwd);
+    let Some(toplevel) = probe_dir.and_then(git_toplevel) else {
+        return path.to_string();
+    };
+    let canonical = canonicalize_best_effort(&full);
+    match canonical.strip_prefix(&toplevel) {
+        Ok(rel) => rel.to_string_lossy().replace('\\', "/"),
+        Err(_) => path.to_string(),
+    }
 }
 
 pub fn file_for(dir: &Path, space: &str) -> PathBuf {
@@ -57,20 +204,27 @@ pub fn write(dir: &Path, presence: &Presence) -> std::io::Result<()> {
     std::fs::rename(&tmp, target)
 }
 
-/// Removes the notes of spaces that are gone.
+/// Removes the notes, logs and cursors of spaces or repositories that are gone.
 pub fn remove_except(dir: &Path, keep: &[String]) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        let Some(space) = path.file_name().and_then(|n| n.to_str()).and_then(|n| {
+        let Some(key) = path.file_name().and_then(|n| n.to_str()).and_then(|n| {
             n.strip_suffix(".json")
                 .or_else(|| n.strip_suffix(".touch.jsonl"))
+                .or_else(|| n.strip_suffix(".events.jsonl"))
+                .or_else(|| n.strip_suffix(".cursor"))
         }) else {
             continue;
         };
-        if !keep.iter().any(|k| k == space) {
+        if keep.iter().any(|k| k == key) {
+            continue;
+        }
+        if path.is_dir() {
+            let _ = std::fs::remove_dir_all(&path);
+        } else {
             let _ = std::fs::remove_file(&path);
         }
     }
@@ -107,11 +261,16 @@ fn touch_file(dir: &Path, space: &str) -> PathBuf {
 }
 
 /// Notes that `pane` wrote `path`. The list is short-lived data: it is cut back when it grows.
-pub fn record_touch(dir: &Path, space: &str, touch: &Touch) -> std::io::Result<()> {
+pub fn record_touch(dir: &Path, key: &str, touch: &Touch) -> std::io::Result<()> {
     use std::io::Write;
     std::fs::create_dir_all(dir)?;
-    let file = touch_file(dir, space);
-    let mut line = serde_json::to_string(touch).map_err(std::io::Error::other)?;
+    let normalized = Touch {
+        pane: touch.pane.clone(),
+        path: normalize_touch_path(&touch.path, None),
+        at: touch.at,
+    };
+    let file = touch_file(dir, key);
+    let mut line = serde_json::to_string(&normalized).map_err(std::io::Error::other)?;
     line.push('\n');
     std::fs::OpenOptions::new()
         .create(true)
@@ -130,22 +289,23 @@ pub fn record_touch(dir: &Path, space: &str, touch: &Touch) -> std::io::Result<(
 /// The other agent that wrote `path` most recently and is still within [`TOUCH_WITHIN_SECS`].
 pub fn touched_by_other(
     dir: &Path,
-    space: &str,
+    key: &str,
     me: Option<&str>,
     path: &str,
     now: i64,
 ) -> Option<Touch> {
-    let text = std::fs::read_to_string(touch_file(dir, space)).ok()?;
+    let text = std::fs::read_to_string(touch_file(dir, key)).ok()?;
+    let target = normalize_touch_path(path, None);
     text.lines()
         .filter_map(|l| serde_json::from_str::<Touch>(l).ok())
         .filter(|t| {
-            t.path == path && Some(t.pane.as_str()) != me && now - t.at <= TOUCH_WITHIN_SECS
+            t.path == target && Some(t.pane.as_str()) != me && now - t.at <= TOUCH_WITHIN_SECS
         })
         .max_by_key(|t| t.at)
 }
 
 /// The space a caller belongs to: the one that lists its pane, else the one whose folder holds
-/// `cwd` (the deepest, when spaces nest).
+/// `cwd` (the deepest, when spaces nest), else one sharing `cwd`'s git repository key.
 pub fn find(all: &[Presence], pane: Option<&str>, cwd: Option<&Path>) -> Option<Presence> {
     if let Some(pane) = pane.filter(|p| !p.is_empty())
         && let Some(p) = all.iter().find(|p| p.panes.iter().any(|x| x.pane == pane))
@@ -153,9 +313,19 @@ pub fn find(all: &[Presence], pane: Option<&str>, cwd: Option<&Path>) -> Option<
         return Some(p.clone());
     }
     let cwd = cwd?;
-    all.iter()
+    if let Some(prefix) = all
+        .iter()
         .filter(|p| cwd.starts_with(&p.folder))
         .max_by_key(|p| p.folder.len())
+    {
+        return Some(prefix.clone());
+    }
+    if !all.iter().any(|p| p.repo.is_some()) {
+        return None;
+    }
+    let key = repo_key(cwd)?;
+    all.iter()
+        .find(|p| p.repo.as_deref() == Some(key.as_str()))
         .cloned()
 }
 
@@ -245,6 +415,7 @@ mod tests {
             space: id.into(),
             name: id.into(),
             folder: folder.into(),
+            repo: None,
             updated: 1000,
             panes,
         }
@@ -365,5 +536,146 @@ mod tests {
         let p = space("s1", "/w", vec![]);
         assert!(describe(&p, None, 1000 + STALE_SECS + 1).contains("may be out of date"));
         assert!(!describe(&p, None, 1000 + STALE_SECS).contains("out of date"));
+    }
+
+    #[test]
+    fn old_note_without_repo_still_parses() {
+        let raw =
+            r#"{"space":"s1","name":"example","folder":"/w/example-app","updated":100,"panes":[]}"#;
+        let parsed: Presence = serde_json::from_str(raw).unwrap();
+        assert_eq!(parsed.repo, None);
+        assert_eq!(scope_key(&parsed), "s1");
+    }
+
+    fn has_git() -> bool {
+        Command::new(git_program())
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+    }
+
+    fn init_repo_with_worktree() -> Option<(tempfile::TempDir, PathBuf, PathBuf)> {
+        if !has_git() {
+            return None;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let main = root.path().join("example-app");
+        let wt = root.path().join("wt-worker");
+        std::fs::create_dir_all(main.join("src")).unwrap();
+        std::fs::write(main.join("src/lib.rs"), "pub fn a() {}\n").unwrap();
+        let run = |dir: &Path, args: &[&str]| {
+            let status = Command::new(git_program())
+                .arg("-C")
+                .arg(dir)
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?} failed");
+        };
+        run(&main, &["init", "-b", "main"]);
+        run(&main, &["config", "user.email", "dev@example.com"]);
+        run(&main, &["config", "user.name", "Dev"]);
+        run(&main, &["add", "."]);
+        run(&main, &["commit", "-m", "init"]);
+        run(
+            &main,
+            &["worktree", "add", "-b", "wt-1", wt.to_str().unwrap()],
+        );
+        Some((root, main, wt))
+    }
+
+    #[test]
+    fn repo_key_matches_main_checkout_and_worktree() {
+        let Some((root, main, wt)) = init_repo_with_worktree() else {
+            return;
+        };
+        let main_key = repo_key(&main).unwrap();
+        let wt_key = repo_key(&wt).unwrap();
+        assert_eq!(main_key, wt_key);
+        assert_eq!(repo_key(&wt.join("src")).unwrap(), main_key);
+        let plain_dir = root.path().join("not-a-repo");
+        std::fs::create_dir_all(&plain_dir).unwrap();
+        assert!(repo_key(&plain_dir).is_none());
+    }
+
+    #[test]
+    fn find_matches_by_repo_key_across_worktrees() {
+        let Some((_root, main, wt)) = init_repo_with_worktree() else {
+            return;
+        };
+        let key = repo_key(&main).unwrap();
+        let mut s = space(
+            "s1",
+            main.to_str().unwrap(),
+            vec![pane(
+                "t1",
+                Some("claude"),
+                "working",
+                main.to_str().unwrap(),
+            )],
+        );
+        s.repo = Some(key);
+        let all = vec![s];
+        // A worker in a separate worktree has no matching pane and no folder prefix, so it matches by repo key.
+        assert_eq!(find(&all, Some("t9"), Some(&wt)).unwrap().space, "s1");
+        assert_eq!(find(&all, None, Some(&wt.join("src"))).unwrap().space, "s1");
+    }
+
+    #[test]
+    fn touches_match_repo_relative_across_worktree_and_main_checkout() {
+        let Some((_root, main, wt)) = init_repo_with_worktree() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = space("s1", main.to_str().unwrap(), vec![]);
+        s.repo = repo_key(&main);
+        let key = scope_key(&s);
+        assert!(key.starts_with("r-"));
+
+        let wt_file = wt.join("src/lib.rs");
+        let main_file = main.join("src/lib.rs");
+        record_touch(
+            dir.path(),
+            &key,
+            &Touch {
+                pane: "t2".into(),
+                path: wt_file.to_string_lossy().into_owned(),
+                at: 500,
+            },
+        )
+        .unwrap();
+        let seen = touched_by_other(
+            dir.path(),
+            &key,
+            Some("t1"),
+            &main_file.to_string_lossy(),
+            520,
+        )
+        .unwrap();
+        assert_eq!(seen.pane, "t2");
+        assert_eq!(seen.path, "src/lib.rs");
+
+        // A file that does not exist yet also normalises cleanly.
+        let new_wt = normalize_touch_path(&wt.join("src/new_mod.rs").to_string_lossy(), None);
+        let new_main = normalize_touch_path(&main.join("src/new_mod.rs").to_string_lossy(), None);
+        assert_eq!(new_wt, "src/new_mod.rs");
+        assert_eq!(new_main, "src/new_mod.rs");
+    }
+
+    #[test]
+    fn remove_except_handles_events_and_cursor_dirs() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("r-live.events.jsonl"), "{}\n").unwrap();
+        std::fs::create_dir_all(dir.path().join("r-live.cursor")).unwrap();
+        std::fs::write(dir.path().join("r-live.cursor/t1"), "5").unwrap();
+        std::fs::write(dir.path().join("r-gone.events.jsonl"), "{}\n").unwrap();
+        std::fs::create_dir_all(dir.path().join("r-gone.cursor")).unwrap();
+        std::fs::write(dir.path().join("r-gone.cursor/t1"), "5").unwrap();
+
+        remove_except(dir.path(), &["r-live".to_string()]);
+        assert!(dir.path().join("r-live.events.jsonl").exists());
+        assert!(dir.path().join("r-live.cursor/t1").exists());
+        assert!(!dir.path().join("r-gone.events.jsonl").exists());
+        assert!(!dir.path().join("r-gone.cursor").exists());
     }
 }

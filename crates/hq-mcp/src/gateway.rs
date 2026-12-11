@@ -186,6 +186,11 @@ pub const SESSION_ALLOWLIST: &[&str] = &[
     "context_note_write",
 ];
 
+/// What an agent the owner runs by hand in a desktop pane may call with the session secret HQ gave
+/// its pane: look at the roster and at its space. Nothing that starts, messages, writes or
+/// reads the vault: that agent is the owner's own shell, not a helper HQ launched and bounded.
+pub const DESKTOP_SESSION_ALLOWLIST: &[&str] = &["team_roster", "space_status"];
+
 /// Build the two MCP `Tool` definitions for the gateway.
 ///
 /// Accepts the registry so the discover tool description includes the real category list.
@@ -1170,11 +1175,27 @@ mod tests {
         assert!(!text.contains("harness_session_spawn") && !text.contains("task_delete"));
     }
 
+    #[test]
+    fn a_desktop_pane_reaches_the_roster_and_its_space_and_nothing_that_acts() {
+        assert_eq!(DESKTOP_SESSION_ALLOWLIST, ["team_roster", "space_status"]);
+        for name in [
+            "agent_message_send",
+            "agent_delegate",
+            "task_comment_add",
+            "harness_session_spawn",
+            "command_request",
+            "context_note_write",
+        ] {
+            assert!(!DESKTOP_SESSION_ALLOWLIST.contains(&name), "{name}");
+        }
+    }
+
     /// `mark_scope` tells the scopes apart by the content of their lists, so two scopes that
     /// ever had the same list would both be marked.
     #[test]
     fn the_scope_allowlists_are_all_different() {
-        let lists: [(&str, &[&str]); 4] = [
+        let lists: [(&str, &[&str]); 5] = [
+            ("desktop", DESKTOP_SESSION_ALLOWLIST),
             ("spark", SPARK_READONLY_ALLOWLIST),
             ("handoff", HANDOFF_ALLOWLIST),
             ("tasks", TASKS_ALLOWLIST),

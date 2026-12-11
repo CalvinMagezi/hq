@@ -60,6 +60,7 @@ fn every_listed_key_is_a_real_setting_of_the_type_it_says() {
                 assert!(options.contains(&at.as_str().unwrap()), "{}", k.path)
             }
             Ty::Int(..) => assert!(at.is_i64() || at.is_u64(), "{}", k.path),
+            Ty::List(_) => assert!(at.is_array(), "{}", k.path),
         }
     }
 }
@@ -296,4 +297,216 @@ fn the_owner_can_switch_on_the_stable_prompt_from_the_chat() {
     assert_eq!(out["now"], json!(true));
     let config = HqConfig::load_from_path(&path).unwrap();
     assert!(config.context_fold.stable_prompt);
+}
+
+/// `readable` and `agent_readable` can lift credential hiding, `writable` and `loopback_ports`
+/// widen a strict helper: none of them, nor any other host setting, may join the list.
+#[test]
+fn the_only_host_settings_the_chat_may_change_are_the_five_sandbox_ones() {
+    let host: Vec<&str> = KEYS
+        .iter()
+        .map(|k| k.path)
+        .filter(|p| p.starts_with("agent_host"))
+        .collect();
+    assert_eq!(
+        host,
+        [
+            "agent_host.sandbox.mode",
+            "agent_host.sandbox.profile",
+            "agent_host.sandbox.hide_credentials",
+            "agent_host.sandbox.strict_paths",
+            "agent_host.sandbox.allow_domains",
+        ]
+    );
+}
+
+#[test]
+fn get_shows_the_sandbox_settings_with_their_values() {
+    let (_dir, path) = file_with(
+        "agent_host:\n  sandbox:\n    profile: strict\n    allow_domains:\n      - pub.dev\n",
+    );
+    let out = run_config(&path, &json!({"action": "get"})).unwrap();
+    let list = out["settings"].as_array().unwrap();
+    let value = |key: &str| {
+        list.iter()
+            .find(|s| s["key"] == key)
+            .unwrap_or_else(|| panic!("{key} missing"))
+            .clone()
+    };
+    assert_eq!(
+        value("agent_host.sandbox.profile")["value"],
+        json!("strict")
+    );
+    assert_eq!(
+        value("agent_host.sandbox.hide_credentials")["value"],
+        json!(true)
+    );
+    assert_eq!(value("agent_host.sandbox.strict_paths")["value"], json!([]));
+    assert_eq!(
+        value("agent_host.sandbox.allow_domains")["value"],
+        json!(["pub.dev"])
+    );
+    assert!(
+        value("agent_host.sandbox.mode")["what"]
+            .as_str()
+            .unwrap()
+            .contains("strongly recommended")
+    );
+}
+
+#[test]
+fn the_profile_changes_with_the_owners_yes_and_the_reply_says_when_it_applies() {
+    let before =
+        "# mine\nagent_host:\n  default_host: native\n  sandbox:\n    profile: strict # tight\n";
+    let (_dir, path) = file_with(before);
+    let out = set(&path, "agent_host.sandbox.profile", json!("open")).unwrap();
+    assert_eq!(
+        (out["was"].clone(), out["now"].clone()),
+        (json!("strict"), json!("open"))
+    );
+    assert!(out["note"].as_str().unwrap().contains("no restart"));
+    let backup = out["backup"].as_str().unwrap();
+    assert_eq!(std::fs::read_to_string(backup).unwrap(), before);
+    let cfg = HqConfig::load_from_path(&path).unwrap();
+    assert_eq!(
+        cfg.agent_host.sandbox.profile,
+        hq_core::config::SandboxProfile::Open
+    );
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .starts_with("# mine\n")
+    );
+}
+
+#[test]
+fn a_bad_sandbox_value_is_refused_before_anything_is_written() {
+    let before = "agent_host:\n  sandbox:\n    profile: strict\n";
+    let (_dir, path) = file_with(before);
+    for (key, value) in [
+        ("agent_host.sandbox.profile", json!("wide")),
+        ("agent_host.sandbox.mode", json!("container")),
+        ("agent_host.sandbox.hide_credentials", json!("no")),
+        ("agent_host.sandbox.allow_domains", json!("pub.dev")),
+        (
+            "agent_host.sandbox.allow_domains",
+            json!(["https://pub.dev"]),
+        ),
+        ("agent_host.sandbox.allow_domains", json!(["pub.dev/x"])),
+        ("agent_host.sandbox.allow_domains", json!(["pub.dev:0"])),
+        ("agent_host.sandbox.allow_domains", json!([7])),
+        ("agent_host.sandbox.strict_paths", json!(["clients"])),
+        ("agent_host.sandbox.strict_paths", json!(["~/a\nb"])),
+        (
+            "agent_host.sandbox.strict_paths",
+            json!(vec!["/x"; LIST_MAX_ITEMS + 1]),
+        ),
+    ] {
+        assert!(set(&path, key, value.clone()).is_err(), "{key} = {value}");
+    }
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    assert!(backups(&path).is_empty());
+}
+
+#[test]
+fn a_list_replaces_block_and_flow_lists_and_fills_a_missing_section() {
+    let cases = [
+        (
+            "agent_host:\n  sandbox:\n    allow_domains:\n      - a.dev\n      # old\n      - b.dev\n    profile: strict\n",
+            true,
+        ),
+        (
+            "agent_host:\n  sandbox:\n    allow_domains:\n    - a.dev\n    - b.dev\n    profile: strict\n",
+            true,
+        ),
+        (
+            "agent_host:\n  sandbox:\n    allow_domains: [a.dev]\n    profile: strict\n",
+            true,
+        ),
+        (
+            "agent_host:\n  sandbox:\n    allow_domains:\n    profile: strict\n",
+            true,
+        ),
+        ("agent_host:\n  sandbox:\n    profile: strict\n", true),
+        ("agent_host:\n  default_host: native\n", false),
+        ("", false),
+    ];
+    for (before, strict) in cases {
+        let (_dir, path) = file_with(before);
+        set(
+            &path,
+            "agent_host.sandbox.allow_domains",
+            json!(["pub.dev", "*.example.com:8443", "pub.dev"]),
+        )
+        .unwrap_or_else(|e| panic!("{before:?}: {e}"));
+        let cfg = HqConfig::load_from_path(&path).unwrap().agent_host.sandbox;
+        assert_eq!(
+            cfg.allow_domains,
+            ["pub.dev", "*.example.com:8443"],
+            "{before:?}"
+        );
+        assert_eq!(
+            cfg.profile == hq_core::config::SandboxProfile::Strict,
+            strict,
+            "{before:?}"
+        );
+        set(
+            &path,
+            "agent_host.sandbox.strict_paths",
+            json!(["~/clients/*", "/srv/a b#c"]),
+        )
+        .unwrap();
+        let cfg = HqConfig::load_from_path(&path).unwrap().agent_host.sandbox;
+        assert_eq!(cfg.strict_paths, ["~/clients/*", "/srv/a b#c"]);
+        set(&path, "agent_host.sandbox.allow_domains", json!([])).unwrap();
+        let cfg = HqConfig::load_from_path(&path).unwrap().agent_host.sandbox;
+        assert!(cfg.allow_domains.is_empty());
+    }
+}
+
+#[test]
+fn a_config_that_fails_to_reload_after_the_swap_is_put_back_as_it_was() {
+    let before = "# keep me\nagent_host:\n  sandbox:\n    profile: strict\n";
+    let (_dir, path) = file_with(before);
+    let live = path.clone();
+    let err = commit_with(&path, "agent_host:\n  sandbox:\n    profile: open\n", |p| {
+        if p == live {
+            anyhow::bail!("simulated reload failure")
+        }
+        Ok(())
+    })
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("the old one is back"), "{err}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+}
+
+#[test]
+fn the_card_warns_about_every_change_that_loosens_the_sandbox() {
+    let card = |key: &str, value: Value| {
+        describe_config(&json!({"action": "set", "key": key, "value": value})).unwrap()
+    };
+    let none = card("agent_host.sandbox.mode", json!("none"));
+    assert!(
+        none.contains("WARNING") && none.contains("to none"),
+        "{none}"
+    );
+    assert!(card("agent_host.sandbox.profile", json!("open")).contains("loosens"));
+    assert!(card("agent_host.sandbox.hide_credentials", json!(false)).contains("ssh keys"));
+    let domains = card("agent_host.sandbox.allow_domains", json!(["pub.dev"]));
+    assert!(
+        domains.contains("[\"pub.dev\"]") && domains.contains("reach"),
+        "{domains}"
+    );
+    for (key, value) in [
+        ("agent_host.sandbox.mode", json!("process")),
+        ("agent_host.sandbox.profile", json!("strict")),
+        ("agent_host.sandbox.hide_credentials", json!(true)),
+    ] {
+        let text = card(key, value);
+        assert!(
+            !text.contains("loosens") && !text.contains("WARNING"),
+            "{text}"
+        );
+    }
 }

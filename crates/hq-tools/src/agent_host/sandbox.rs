@@ -90,7 +90,7 @@ pub(super) fn plan(cfg: &AgentHostConfig) -> Value {
 /// `plan` with a session's grants added: more writable and readable paths, loopback ports and
 /// proxy rules. A plan with no sandbox (`mode: none`) is returned as it was, and nothing is ever
 /// removed, so a grant can only widen what the owner's config already allows.
-pub(super) fn extend_plan(
+pub(crate) fn extend_plan(
     mut plan: Value,
     grants: &hq_core::grants::SandboxDelta,
     kind: &str,
@@ -251,7 +251,7 @@ pub(super) fn full_plan() -> Value {
 }
 
 /// The plan a launch under `strict_paths` gets: the same allowlist, always the strict profile.
-pub(super) fn strict_plan(cfg: &AgentHostConfig) -> Value {
+pub(crate) fn strict_plan(cfg: &AgentHostConfig) -> Value {
     let mut strict = cfg.clone();
     strict.sandbox.mode = SandboxMode::Process;
     strict.sandbox.profile = SandboxProfile::Strict;
@@ -301,6 +301,27 @@ mod tests {
 
     fn cfg() -> AgentHostConfig {
         AgentHostConfig::default()
+    }
+
+    /// A change the owner approved through `config_edit` reaches the next launch's plan: `host()`
+    /// loads the config file on every call, so nothing needs a restart.
+    #[test]
+    fn a_profile_changed_from_chat_is_the_next_plans_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yaml");
+        std::fs::write(&path, "agent_host:\n  sandbox:\n    profile: strict\n").unwrap();
+        let load = || {
+            hq_core::config::HqConfig::load_from_path(&path)
+                .unwrap()
+                .agent_host
+        };
+        assert_eq!(plan(&load())["profile"], "strict");
+        let key = crate::config_edit::key("agent_host.sandbox.profile").unwrap();
+        crate::config_edit::write_key(&path, key, &json!("open")).unwrap();
+        assert_eq!(plan(&load())["profile"], "open");
+        let key = crate::config_edit::key("agent_host.sandbox.mode").unwrap();
+        crate::config_edit::write_key(&path, key, &json!("none")).unwrap();
+        assert_eq!(plan(&load())["mode"], "none");
     }
 
     #[test]
