@@ -39,6 +39,7 @@ import { visibleOnly } from '../visible'
 import * as recent from './recent'
 import { reorderable } from './reorder'
 import * as side from './sidebar'
+import { spendBySession, spendLabel, type DeskSpend } from './spend'
 import { activeSpace, activeTab, around, layoutOf, panesOf, ratioAt, tabForNumber, type Divider } from './tree'
 import type { Action, BrowserLane, ModAction, ModsView, Space, Tab, View } from './types'
 
@@ -54,6 +55,8 @@ const POLL_MS = 1500
 const SUGGEST_MS = 120
 /** One look in this many also reads the mods folder. */
 const MODS_EVERY = 4
+/** Desk spend is read from HQ every this many looks (about 30 s): money moves slowly. */
+const SPEND_EVERY = 20
 /** Terminals of other tabs kept attached and out of sight. Each holds its scrollback in memory. */
 const KEEP_HIDDEN = 8
 
@@ -908,7 +911,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const state = needWords(r.need)
     row.title = [`${agentLook(r.agent).name}: ${r.label}`, `${state}, started ${elapsed(r.secs)} ago`, r.harness ? `Runs on: ${r.harness}` : '', r.purpose ? `For: ${r.purpose}` : '', r.cwd].filter(Boolean).join('\n')
     row.setAttribute('aria-label', `${agentLook(r.agent).name}: ${r.label}. ${state}, started ${elapsed(r.secs)} ago`)
-    row.append(agentMark(r.agent, true), h(doc, 'span', 'name', r.label), h(doc, 'span', 'age', [r.harness, elapsed(r.secs)].filter(Boolean).join(' · ')), stateMark(r.need))
+    row.append(agentMark(r.agent, true), h(doc, 'span', 'name', r.label), h(doc, 'span', 'age', [r.harness, spendLabel(spend.get(r.name)), elapsed(r.secs)].filter(Boolean).join(' · ')), stateMark(r.need))
     return row
   }
 
@@ -1414,6 +1417,14 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   // The mods folder changes when the owner asks HQ for one, not every second, so it is read on
   // every fourth look (and at once after a press in the mods panel, which answers with its own view).
   let looks = 0
+  /** Spend per desk HQ started; stays empty when this HQ cannot be read (a paired hub, or HQ is down). */
+  let spend = new Map<string, DeskSpend>()
+  async function readSpend(): Promise<void> {
+    const next = spendBySession(await backend.hubRead({ kind: 'desk_spend' }).catch(() => null))
+    if (JSON.stringify([...next]) === JSON.stringify([...spend])) return
+    spend = next
+    if (view) drawHelpers(view)
+  }
   async function refresh(): Promise<void> {
     if (busy || stopped) return
     busy = true
@@ -1423,6 +1434,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       const from = shown
       const next = await backend.view()
       if (shown === from) show(next)
+      if (looks % SPEND_EVERY === 0) void readSpend()
       if (looks++ % MODS_EVERY === 0) showMods(await backend.mods())
     } catch (e) {
       footEl.textContent = plainError(e)
