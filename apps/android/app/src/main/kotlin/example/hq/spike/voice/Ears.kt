@@ -43,15 +43,16 @@ class Ears(app: Context) {
     /**
      * Listens until a pause ends the request, [stop] is set, or the time limit; returns what was said. Each caller
      * owns its [stop] flag, so ending one request never ends another. With [wait] false a busy microphone throws
-     * [Busy] at once instead of queueing.
+     * [Busy] at once instead of queueing. With [patient] true a short pause does not end the request: it ends after
+     * [PATIENT_PAUSE_MS] with no new words, or when [stop] is set, so a person who stops to think is not cut off.
      */
     // Every caller holds the microphone permission: the voice screen asks for it, and Android checks dictation callers.
     @SuppressLint("MissingPermission")
-    suspend fun hear(stop: AtomicBoolean, wait: Boolean = true, onRecording: () -> Unit, onPartial: (String) -> Unit, onLoad: (Load) -> Unit = {}): String =
+    suspend fun hear(stop: AtomicBoolean, wait: Boolean = true, patient: Boolean = false, onRecording: () -> Unit, onPartial: (String) -> Unit, onLoad: (Load) -> Unit = {}): String =
         withContext(Dispatchers.IO) {
             if (wait) micLock.lock() else if (!micLock.tryLock()) throw Busy()
             try {
-                hearLocked(stop, onRecording, onPartial, onLoad) { isActive }
+                hearLocked(stop, patient, onRecording, onPartial, onLoad) { isActive }
             } finally {
                 micLock.unlock()
             }
@@ -61,7 +62,7 @@ class Ears(app: Context) {
     enum class Load { Waiting, Slow, Ready }
 
     /** [onRecording] fires once the microphone really records; opening it takes up to a second on a budget phone. */
-    private fun hearLocked(stop: AtomicBoolean, onRecording: () -> Unit, onPartial: (String) -> Unit, onLoad: (Load) -> Unit, active: () -> Boolean): String {
+    private fun hearLocked(stop: AtomicBoolean, patient: Boolean, onRecording: () -> Unit, onPartial: (String) -> Unit, onLoad: (Load) -> Unit, active: () -> Boolean): String {
         val loader = if (recognizer == null) Thread({ runCatching { synchronized(prepareLock) { if (recognizer == null) recognizer = OnlineRecognizer(null, config(models.stt)) } } }, "ears-load").also { it.start() } else null
         val minBuffer = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuffer, BUFFER_BYTES))
@@ -80,7 +81,10 @@ class Ears(app: Context) {
             var announced = false
             var slow = false
             var shown = ""
-            while (active() && !stop.get() && SystemClock.elapsedRealtime() - started < LONGEST_REQUEST_MS) {
+            var streamAt = 0L
+            var changedAt = 0L
+            val longest = if (patient) LONGEST_PATIENT_MS else LONGEST_REQUEST_MS
+            while (active() && !stop.get() && SystemClock.elapsedRealtime() - started < longest) {
                 val engine = recognizer
                 if (engine == null) {
                     if (loader != null && !loader.isAlive) throw IllegalStateException("recogniser did not load")
@@ -90,6 +94,8 @@ class Ears(app: Context) {
                 } else {
                     val st = stream ?: engine.createStream().also { s ->
                         stream = s
+                        streamAt = SystemClock.elapsedRealtime()
+                        changedAt = streamAt
                         backlog.drain().forEach { piece -> s.acceptWaveform(FloatArray(piece.size) { piece[it] / PCM_SCALE }, RATE) }
                         if (announced) onLoad(Load.Ready)
                     }
@@ -98,9 +104,15 @@ class Ears(app: Context) {
                     val text = engine.getResult(st).text
                     if (text != shown) {
                         shown = text
-                        onPartial(readable(text))
+                        changedAt = SystemClock.elapsedRealtime()
+                        onPartial(readable(text, !patient))
                     }
-                    if (engine.isEndpoint(st)) break
+                    if (patient) {
+                        // Our own pause rule instead of the engine's: nothing said for a while ends it, a pause after words waits longer.
+                        val quiet = SystemClock.elapsedRealtime() - changedAt
+                        if (text.isBlank() && SystemClock.elapsedRealtime() - streamAt > NOTHING_SAID_MS) break
+                        if (text.isNotBlank() && quiet > PATIENT_PAUSE_MS) break
+                    } else if (engine.isEndpoint(st)) break
                 }
                 n = mic.read(chunk, 0, chunk.size)
                 if (n < 0) throw IOException("microphone read failed ($n)")
@@ -111,7 +123,7 @@ class Ears(app: Context) {
             if (engine == null || st == null) "" else {
                 st.inputFinished()
                 while (engine.isReady(st)) engine.decode(st)
-                readable(engine.getResult(st).text)
+                readable(engine.getResult(st).text, !patient)
             }
         } finally {
             runCatching { mic.stop() }
@@ -133,6 +145,11 @@ class Ears(app: Context) {
         /** Three seconds of 16-bit audio, so a slow decode never makes Android drop what was said meanwhile. */
         const val BUFFER_BYTES = RATE * 2 * 3
         const val LONGEST_REQUEST_MS = 30_000L
+        /** A person who is composing a message talks for longer, with pauses; a minute per tap, then one tap carries on. */
+        const val LONGEST_PATIENT_MS = 60_000L
+        /** With nobody speaking after the words, this long ends a patient request. The engine's own rule is one second. */
+        const val PATIENT_PAUSE_MS = 2_000L
+        const val NOTHING_SAID_MS = 5_000L
         /** Past this the label falls back to Getting ready and the oldest audio is dropped. */
         const val SLOW_LOAD_MS = 2_500L
         const val BACKLOG_CHUNKS = 30
@@ -165,11 +182,14 @@ class Ears(app: Context) {
             decodingMethod = "greedy_search",
         )
 
-        /** Text from a model that writes all capitals is lowered; a model that writes proper case keeps its names. */
-        fun readable(text: String): String {
+        /**
+         * Text from a model that writes all capitals is lowered; a model that writes proper case keeps its names. The first letter
+         * is made a capital unless [capital] is false: the voice sheet splices words into what is already written and decides that itself.
+         */
+        fun readable(text: String, capital: Boolean = true): String {
             val trimmed = text.trim()
             val cased = if (trimmed.any { it.isLowerCase() }) trimmed else trimmed.lowercase()
-            return cased.replaceFirstChar { it.titlecase() }
+            return if (capital) cased.replaceFirstChar { it.titlecase() } else cased
         }
     }
 }
