@@ -135,6 +135,7 @@ object PhoneWords {
         AlertPoster.NEEDS -> R.string.channel_needs_line
         AlertPoster.UPDATES -> R.string.channel_updates_line
         AlertPoster.APP_UPDATES -> R.string.channel_app_updates_line
+        AlertPoster.APP_BACK -> R.string.channel_app_back_line
         AlertPoster.DOWNLOADS -> R.string.channel_downloads_line
         else -> R.string.channel_hub_line
     }
@@ -144,6 +145,7 @@ object PhoneWords {
         AlertPoster.NEEDS -> R.string.channel_needs_name
         AlertPoster.UPDATES -> R.string.channel_updates_name
         AlertPoster.APP_UPDATES -> R.string.channel_app_updates_name
+        AlertPoster.APP_BACK -> R.string.channel_app_back_name
         AlertPoster.DOWNLOADS -> R.string.channel_downloads_name
         else -> R.string.channel_hub_name
     }

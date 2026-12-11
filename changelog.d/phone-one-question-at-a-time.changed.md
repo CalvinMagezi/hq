@@ -1,0 +1,1 @@
+**One question at a time under a reply.** A reply that asks you something with answer buttons now keeps every other offer, ask and "needs you" pill out of the way until you have answered it. With the keyboard up, the "needs you" pills and the topic fold suggestion step aside too, so a small screen keeps room for the chat.

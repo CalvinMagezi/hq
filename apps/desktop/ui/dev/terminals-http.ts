@@ -48,6 +48,7 @@ const backend: Backend = {
     return () => views.delete(handler)
   },
   onWaiting: async () => () => undefined,
+  hubRead: async () => Promise.reject(new Error('the dev bridge does not read HQ')),
 }
 
 startPage(backend)

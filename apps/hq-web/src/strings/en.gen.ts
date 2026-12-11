@@ -879,6 +879,7 @@ export const en = {
   hub_stopped_at: "Stopped at: {step}",
   hub_external_note: "HQ was started outside HQ Hub, for example in a terminal or as a service. HQ Hub won't stop it.",
   hub_external_how: "To stop it, stop it where it was started.",
+  hub_external_holder: "It runs as {name}, process {pid}. In Activity Monitor, search for that number to see where it came from.",
   hub_not_found_title: "Couldn't find HQ on this computer",
   hub_not_found_state: "Not found",
   hub_not_found_note: "HQ Hub runs the HQ program, and it isn't in any place HQ Hub looks. Choose it, or install HQ first.",

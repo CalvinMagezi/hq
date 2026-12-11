@@ -38,6 +38,17 @@ class ChatFrameTest {
         assertEquals(true, inTopic.getBoolean("confirm_drop"))
     }
 
+    @Test fun theSharedMarkGoesOnlyForAnotherAppsContentAndNamesItsApp() {
+        val plain = ChatConnection.chatFrame("hi", "t1", "c1", null, emptyList(), null)
+        assertFalse(plain.has("shared"))
+        val named = ChatConnection.chatFrame("hi", "t1", "c1", null, emptyList(), null, shared = "Chrome")
+        assertEquals("Chrome", named.getJSONObject("shared").getString("app"))
+        // An app that could not be named still marks the message; it just names no one.
+        val unnamed = ChatConnection.chatFrame("hi", "t1", "c1", null, emptyList(), null, shared = "")
+        assertEquals(true, unnamed.has("shared"))
+        assertFalse(unnamed.getJSONObject("shared").has("app"))
+    }
+
     @Test fun screenTextGoesOnlyWhenSharedAndNamesItsApp() {
         val plain = ChatConnection.chatFrame("hi", "t1", "c1", null, emptyList(), "voice")
         assertFalse(plain.has("screen"))

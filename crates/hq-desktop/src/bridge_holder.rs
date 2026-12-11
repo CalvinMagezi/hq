@@ -111,32 +111,15 @@ impl Processes for SystemProcesses {
 
     fn listens_on(&self, pid: u32, addr: SocketAddr) -> bool {
         const LSOF: &str = "/usr/sbin/lsof";
-        const POLL: Duration = Duration::from_millis(20);
-        let child = std::process::Command::new(LSOF)
-            .args(["-a", "-nP", "-p", &pid.to_string()])
+        let mut cmd = std::process::Command::new(LSOF);
+        cmd.args(["-a", "-nP", "-p", &pid.to_string()])
             .arg(format!("-iTCP@{addr}"))
-            .args(["-sTCP:LISTEN", "-Fn"])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
-            .spawn();
-        let Ok(mut child) = child else { return false };
-        let deadline = Instant::now() + LOOKUP_LIMIT;
-        while matches!(child.try_wait(), Ok(None)) {
-            if Instant::now() > deadline {
-                let _ = child.kill();
-                let _ = child.wait();
-                return false;
-            }
-            std::thread::sleep(POLL);
-        }
-        let Ok(out) = child.wait_with_output() else {
+            .args(["-sTCP:LISTEN", "-Fn"]);
+        let Some(out) = crate::port_holder::run_bounded(cmd, LOOKUP_LIMIT) else {
             return false;
         };
         let wanted = format!("n{addr}");
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .any(|line| line == wanted)
+        out.lines().any(|line| line == wanted)
     }
 }
 
