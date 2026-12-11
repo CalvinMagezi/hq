@@ -1,6 +1,7 @@
 import type { KeyboardEvent, ReactNode } from 'react'
 import { t } from '~/strings'
 import { approvalMessage } from '~/lib/approvalMessage'
+import type { ApprovalSummaryRow } from '~/lib/notificationsApi'
 
 const QUOTE_LIMIT = 600
 const MAC_PLATFORM = /mac|iphone|ipad|ipod/i
@@ -93,6 +94,8 @@ export interface ApprovalCardProps {
   /** The arguments, or the command text when the request is a shell command. */
   args?: Record<string, unknown> | null
   command?: string | null
+  /** The few facts shown in full in place of the raw call, which then sits under Details. */
+  summary?: ApprovalSummaryRow[] | null
   /** What the quote is headed with, for example approval_quote_chat. */
   quoteTitle: string
   /** HQ's own explanation, always below the quote and marked as HQ's words. */
@@ -118,14 +121,23 @@ export function ApprovalCard(p: ApprovalCardProps) {
   const allowHint = allowKeyHint()
   // The card quotes the message when the request is about sending words; the tool call itself sits under "Show the exact request".
   const message = p.command ? null : approvalMessage(p.args)
-  const call = (
-    <blockquote className="a-quote" data-testid="approval-quote">
+  const quote = (text: string, testId: string, more: boolean) => (
+    <blockquote className="a-quote" data-testid={testId}>
       {p.tool && <code data-testid="approval-tool">{p.tool}</code>}
-      {shown && <pre className="whitespace-pre-wrap break-words">{shown}</pre>}
-      {!p.tool && !shown && <span>{t('approval_not_read')}</span>}
-      {cut && <small>{t('approval_more')}</small>}
+      {text && <pre className="whitespace-pre-wrap break-words">{text}</pre>}
+      {!p.tool && !text && <span>{t('approval_not_read')}</span>}
+      {more && <small>{t('approval_more')}</small>}
     </blockquote>
   )
+  const call = quote(shown, 'approval-quote', cut)
+  // The whole call, never cut: what Details opens.
+  const details = (
+    <details className="hq-approval-call" data-testid="approval-details">
+      <summary>{t('approval_details')}</summary>
+      {quote(raw, 'approval-full', false)}
+    </details>
+  )
+  const summary = p.summary?.length ? p.summary : null
   return (
     <section
       className="a-card is-approval"
@@ -140,7 +152,23 @@ export function ApprovalCard(p: ApprovalCardProps) {
         })
       }
     >
-      {message ? (
+      {summary && (
+        <>
+          <p className="text-xs font-semibold">{p.quoteTitle}</p>
+          <dl className="hq-approval-summary" data-testid="approval-summary">
+            {summary.map((row) => (
+              <div key={row.label}>
+                <dt className="text-xs a-muted">{row.label}</dt>
+                <dd className="text-xs">
+                  <code className="whitespace-pre-wrap break-words">{row.value}</code>
+                </dd>
+              </div>
+            ))}
+          </dl>
+          {details}
+        </>
+      )}
+      {!summary && (message ? (
         <>
           <p className="text-xs font-semibold">{t('approval_quote_send')}</p>
           <blockquote className="a-quote" data-testid="approval-message">
@@ -158,8 +186,9 @@ export function ApprovalCard(p: ApprovalCardProps) {
         <>
           <p className="text-xs font-semibold">{p.quoteTitle}</p>
           {call}
+          {cut && details}
         </>
-      )}
+      ))}
       {p.inWords && (
         <>
           <p className="text-xs font-semibold">{t('approval_in_words')}</p>

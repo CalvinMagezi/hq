@@ -30,6 +30,7 @@ dialog.hq-sheet.hq-chats-sheet{top:120px;max-height:none}
 .hq-thread-scroll{position:absolute;inset:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column}
 /* Messages sit at the bottom of a short chat, as the board draws it. */
 .hq-thread{margin-top:auto;padding-top:16px;padding-bottom:16px;display:flex;flex-direction:column;gap:12px}
+.hq-steer-line{margin:-6px 0 0;padding:0 4px;text-align:right;font-size:12px;color:var(--hq-muted,#6b7280)}
 .hq-thread-older{display:flex;justify-content:center}
 .hq-thread-latest-row{flex:none;display:flex;justify-content:flex-end;padding:4px 8px}
 .hq-thread-latest{min-width:44px;min-height:44px}

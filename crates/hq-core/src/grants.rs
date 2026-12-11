@@ -276,12 +276,20 @@ pub fn starter_profile(name: &str) -> Option<GrantProfile> {
                 "checkpoint-api.hashicorp.com",
             ]),
         }),
+        // Dev servers and test runners (Next.js Turbopack, Vite, Vitest) talk to their own
+        // workers on random local ports, and `next/font/google` fetches fonts at build time.
+        // The protected local ports stay closed either way.
         "node-build" => Some(GrantProfile {
             writable: Vec::new(),
             readable: Vec::new(),
             loopback_ports: Vec::new(),
-            loopback_ephemeral: false,
-            egress: list(&["registry.npmjs.org", "registry.yarnpkg.com"]),
+            loopback_ephemeral: true,
+            egress: list(&[
+                "registry.npmjs.org",
+                "registry.yarnpkg.com",
+                "fonts.googleapis.com",
+                "fonts.gstatic.com",
+            ]),
         }),
         "rust-build" => Some(GrantProfile {
             writable: Vec::new(),
@@ -694,6 +702,39 @@ mod tests {
 
     fn run(capability: Capability, resource: &str, profile: Option<GrantProfile>) -> Decision {
         classify(&req(capability, resource), &ctx(profile))
+    }
+
+    #[test]
+    fn node_build_covers_web_builds_and_keeps_protected_ports_closed() {
+        let p = starter_profile("node-build").expect("node-build");
+        for host in [
+            "registry.npmjs.org",
+            "registry.yarnpkg.com",
+            "fonts.googleapis.com",
+            "fonts.gstatic.com",
+        ] {
+            assert!(p.egress.iter().any(|e| e == host), "{host} missing");
+        }
+        assert!(p.loopback_ephemeral);
+        assert!(
+            p.loopback_ports
+                .iter()
+                .all(|port| !PROTECTED_LOCAL_PORTS.contains(port))
+        );
+        let (lo, _) = EPHEMERAL_RANGE;
+        assert!(PROTECTED_LOCAL_PORTS.iter().all(|port| *port < lo));
+        // The profile approves "any local port" but never names a protected one.
+        let ctx = ctx(Some(p.resolved(Path::new("/home/user"))));
+        assert!(matches!(
+            classify(&req(Capability::Loopback, EPHEMERAL_PORTS), &ctx),
+            Decision::Approve(d) if d.loopback_ephemeral
+        ));
+        for port in PROTECTED_LOCAL_PORTS {
+            assert!(matches!(
+                classify(&req(Capability::Loopback, &port.to_string()), &ctx),
+                Decision::Ask(_)
+            ));
+        }
     }
 
     #[test]

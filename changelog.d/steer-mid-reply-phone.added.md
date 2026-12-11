@@ -1,0 +1,1 @@
+**The phone sends a message into a reply HQ is still writing.** A plain message typed while HQ works no longer waits in "Waiting to send". It goes at once, the bubble says "HQ has this. It will use it at its next step." and then "HQ is using this now.", and the reply carries on. A message with files, or one HQ cannot steer, still waits for the reply to end.

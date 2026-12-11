@@ -84,6 +84,8 @@ data class InboxCard(
     val fromHelper: Boolean = false,
     /** A vault file this item hands over, as a path from the vault root. Opened through [InboxActions.onOpenFile]. */
     val file: String? = null,
+    /** For an approval: the facts HQ read from the call it binds (computer, folder, command), shown whole so the card can be answered. */
+    val summary: List<HqClient.SummaryRow> = emptyList(),
 ) {
     /** The file's name, for the button. */
     val fileName: String? get() = file?.substringAfterLast('/')?.ifBlank { null }
@@ -176,7 +178,11 @@ object InboxWords {
                 val (quote, rest) = splitQuote(item.description)
                 val full = Plain.strip(rest.trim())
                 val body = if (full.length > APPROVAL_BODY) full.take(APPROVAL_BODY).trimEnd() + "…" else full
-                InboxCard(item.id, CardKind.Approval, Plain.strip(item.title.trim()), body, whereOf(item, null), item.createdAt, CardIcon.Info, null, full.length <= APPROVAL_BODY, "Allow", item.link, askedBy(item, null), item.state, fullBody = full, loses = item.approval?.loses == true, verb = item.approval?.verb, tool = item.approval?.tool?.ifBlank { null }, toolArgs = item.approval?.args?.ifBlank { null }, site = item.approval?.site, pattern = item.approval?.pattern, quote = quote, threadId = item.approval?.threadId, sends = MessageQuotes.of(item.approval?.tool, item.approval?.args))
+                val summary = item.approval?.summary.orEmpty()
+                // Answered from the card only when the card shows what is decided in full: HQ's summary of the call, or a body short enough
+                // to read whole. A chat that had read outside text keeps its warning in view, so that request opens its details first.
+                val inline = (summary.isNotEmpty() && item.approval?.tainted != true) || full.length <= APPROVAL_BODY
+                InboxCard(item.id, CardKind.Approval, Plain.strip(item.title.trim()), body, whereOf(item, null), item.createdAt, CardIcon.Info, null, inline, "Allow", item.link, askedBy(item, null), item.state, fullBody = full, loses = item.approval?.loses == true, verb = item.approval?.verb, tool = item.approval?.tool?.ifBlank { null }, toolArgs = item.approval?.args?.ifBlank { null }, site = item.approval?.site, pattern = item.approval?.pattern, quote = quote, threadId = item.approval?.threadId, sends = MessageQuotes.of(item.approval?.tool, item.approval?.args), summary = summary)
             }
             else -> InboxCard(item.id, CardKind.Update, Plain.strip(item.title.trim()), Plain.strip(item.description.trim()), whereOf(item, null), item.createdAt, updateIcon(item), null, false, "", item.link, askedBy(item, null), item.state)
         }

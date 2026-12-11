@@ -19,7 +19,7 @@ mod native;
 #[cfg(unix)]
 pub mod pairing;
 // Builds on the SSH transport, which is Unix-only.
-mod sandbox;
+pub(crate) mod sandbox;
 #[cfg(all(unix, any(test, feature = "test-support")))]
 pub mod scripted;
 pub mod tools;

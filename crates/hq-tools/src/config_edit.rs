@@ -5,7 +5,8 @@
 //!
 //! 1. **Only listed keys.** [`KEYS`] names every key the chat may set, with its type and range.
 //!    Nothing under `governance`, no token or key, no origin list, no connector, no skill setting
-//!    is in it, and a test fails if one is added. A key that is not listed cannot be set, whatever
+//!    is in it, and a test fails if one is added. The few `agent_host.sandbox` keys are the one
+//!    exception that can loosen what helpers reach; their card says so in words. A key that is not listed cannot be set, whatever
 //!    the model says; the owner edits the file for it.
 //! 2. **Only after the owner approved this exact call.** The approval layer sets the secret in
 //!    [`crate::owner_attestation`] once the owner says yes; without it nothing is written.
@@ -38,6 +39,9 @@ pub const MCP_REMOVE_TOOL: &str = "remote_mcp_remove";
 
 /// How many `<file>.bak-<time>` copies are kept.
 const BACKUPS_KEPT: usize = 5;
+/// Most entries a list setting may hold, and the longest one.
+const LIST_MAX_ITEMS: usize = 64;
+const LIST_ITEM_MAX_CHARS: usize = 512;
 
 /// What a key accepts.
 #[derive(Debug, Clone, Copy)]
@@ -45,6 +49,16 @@ pub enum Ty {
     Bool,
     Choice(&'static [&'static str]),
     Int(i64, i64),
+    List(ListKind),
+}
+
+/// What each entry of a list setting must be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListKind {
+    /// A host for the sandbox's egress allowlist (`name`, `*.name`, `name:port`).
+    Domain,
+    /// An absolute path or one under home (`~/...`), globs allowed.
+    Path,
 }
 
 /// One setting the chat may change.
@@ -56,7 +70,10 @@ pub struct Key {
 }
 
 /// Every key the chat may set. Add a row only for a setting that cannot widen what HQ may do,
-/// reveal a secret or send the owner's words to a new place.
+/// reveal a secret or send the owner's words to a new place. The `agent_host.sandbox` rows are
+/// the exception the owner asked for (changing a phone's helper sandbox without a cable): they can
+/// loosen what helpers reach, so [`describe_config`] warns about each loosening on the card, and
+/// a test keeps every other `agent_host` key (`readable`, `agent_readable`, ...) out.
 pub const KEYS: &[Key] = &[
     Key {
         path: "daemon.memory_recall",
@@ -143,6 +160,31 @@ pub const KEYS: &[Key] = &[
         ty: Ty::Bool,
         what: "firing the reminders the owner set",
     },
+    Key {
+        path: "agent_host.sandbox.mode",
+        ty: Ty::Choice(&["process", "none"]),
+        what: "whether coding helpers run in a sandbox at all (process, strongly recommended; none: no confinement)",
+    },
+    Key {
+        path: "agent_host.sandbox.profile",
+        ty: Ty::Choice(&["open", "strict"]),
+        what: "how tightly the sandbox holds coding helpers (open: the machine minus HQ's own files; strict: listed reads and writes, network only to allow_domains)",
+    },
+    Key {
+        path: "agent_host.sandbox.hide_credentials",
+        ty: Ty::Bool,
+        what: "keep ssh, cloud, gh and other credential folders out of coding helpers' reach under the open profile",
+    },
+    Key {
+        path: "agent_host.sandbox.strict_paths",
+        ty: Ty::List(ListKind::Path),
+        what: "folders whose helpers always run strict, whatever the profile says (paths or globs such as ~/clients/*)",
+    },
+    Key {
+        path: "agent_host.sandbox.allow_domains",
+        ty: Ty::List(ListKind::Domain),
+        what: "hosts a strict-sandboxed helper may reach besides the model API and HQ (name, *.name or name:port)",
+    },
 ];
 
 /// The key named `path`, if the chat may set it.
@@ -172,6 +214,57 @@ fn typed(key: &Key, value: &Value) -> Result<(String, serde_yaml::Value)> {
             Some(n) if (min..=max).contains(&n) => Ok((n.to_string(), n.into())),
             _ => bail!("{} is a whole number from {min} to {max}", key.path),
         },
+        Ty::List(kind) => typed_list(key, kind, value),
+    }
+}
+
+/// A list of strings, each checked, rendered as one flow line of JSON strings (valid YAML that
+/// survives `*`, `#`, `:` and the rest inside a path).
+fn typed_list(key: &Key, kind: ListKind, value: &Value) -> Result<(String, serde_yaml::Value)> {
+    let Some(items) = value.as_array() else {
+        bail!("{} is a list of strings", key.path);
+    };
+    if items.len() > LIST_MAX_ITEMS {
+        bail!("{} holds at most {LIST_MAX_ITEMS} entries", key.path);
+    }
+    let mut out: Vec<String> = Vec::new();
+    for item in items {
+        let Some(s) = item.as_str().map(str::trim) else {
+            bail!("{} is a list of strings", key.path);
+        };
+        if let Err(why) = check_item(kind, s) {
+            bail!("{}: `{s}` {why}", key.path);
+        }
+        if !out.iter().any(|o| o == s) {
+            out.push(s.to_string());
+        }
+    }
+    let rendered = format!(
+        "[{}]",
+        out.iter()
+            .map(|s| serde_json::to_string(s).unwrap_or_default())
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let yaml = serde_yaml::Value::Sequence(out.into_iter().map(Into::into).collect());
+    Ok((rendered, yaml))
+}
+
+fn check_item(kind: ListKind, s: &str) -> std::result::Result<(), &'static str> {
+    if s.is_empty() || s.chars().count() > LIST_ITEM_MAX_CHARS {
+        return Err("is empty or too long");
+    }
+    if s.chars().any(char::is_control) {
+        return Err("holds a control character");
+    }
+    match kind {
+        ListKind::Domain if !hq_core::config::valid_allow_domain(s) => {
+            Err("is not a host name (name, *.name or name:port, no scheme or path)")
+        }
+        ListKind::Path if !(s.starts_with('/') || s.starts_with("~/")) => {
+            Err("is not an absolute path or one under ~/")
+        }
+        _ => Ok(()),
     }
 }
 
@@ -238,12 +331,17 @@ fn backups(path: &Path) -> Vec<(u128, PathBuf)> {
 /// Replace the config file with `text`, keeping the old one, and put the old one back if the new
 /// one does not load. Nothing is touched when `text` does not load as a config.
 pub fn commit(path: &Path, text: &str) -> Result<Committed> {
+    commit_with(path, text, |p| HqConfig::load_from_path(p).map(drop))
+}
+
+/// [`commit`] with the load check passed in, so a test can make the reload after the swap fail.
+fn commit_with(path: &Path, text: &str, load: impl Fn(&Path) -> Result<()>) -> Result<Committed> {
     if let Some(parent) = path.parent() {
         hq_core::fs_private::create_private_dir_all(parent)?;
     }
     let side = sibling(path, &format!(".check-{}", std::process::id()));
     hq_core::fs_private::write_private(&side, text)?;
-    let loads = HqConfig::load_from_path(&side);
+    let loads = load(&side);
     let _ = std::fs::remove_file(&side);
     if let Err(e) = loads {
         bail!("the edit would leave a config that does not load ({e}), so nothing was written");
@@ -261,7 +359,7 @@ pub fn commit(path: &Path, text: &str) -> Result<Committed> {
     hq_core::fs_private::write_private(&staged, text)?;
     std::fs::rename(&staged, path)?;
 
-    if let Err(e) = HqConfig::load_from_path(path) {
+    if let Err(e) = load(path) {
         match &backup {
             Some(b) => {
                 let _ = std::fs::copy(b, path);
@@ -343,6 +441,8 @@ fn run_config(path: &Path, args: &Value) -> Result<Value> {
                         Ty::Bool => json!("true or false"),
                         Ty::Choice(o) => json!(o),
                         Ty::Int(a, b) => json!(format!("whole number {a} to {b}")),
+                        Ty::List(ListKind::Domain) => json!("list of host names (name, *.name or name:port)"),
+                        Ty::List(ListKind::Path) => json!("list of absolute or ~/ paths, globs allowed"),
                     };
                     json!({"key": k.path, "value": current(path, k.path), "accepts": ty, "what": k.what})
                 })
@@ -361,7 +461,7 @@ fn run_config(path: &Path, args: &Value) -> Result<Value> {
                 "was": before,
                 "now": now,
                 "backup": done.backup.map(|b| b.display().to_string()),
-                "note": "The daemon reloads the config file by itself."
+                "note": reload_note(key)
             }))
         }
         Some(other) => bail!("unknown action: {other}"),
@@ -391,6 +491,43 @@ pub fn read_key(key: &Key) -> Value {
     current(&HqConfig::config_file_path(), key.path)
 }
 
+/// When a change takes effect, in the owner's words.
+fn reload_note(key: &Key) -> &'static str {
+    if key.path.starts_with(SANDBOX_PREFIX) {
+        "Helpers started or resumed from now on get the new sandbox: every launch reads the config \
+         file again, with no restart. Helpers already running keep the sandbox they started with \
+         until they are stopped and resumed."
+    } else {
+        "The daemon reloads the config file by itself."
+    }
+}
+
+const SANDBOX_PREFIX: &str = "agent_host.sandbox.";
+
+/// A plain warning for a sandbox change that loosens what helpers reach, for the card.
+fn sandbox_warning(key: &Key, rendered: &str) -> Option<&'static str> {
+    match (key.path, rendered) {
+        ("agent_host.sandbox.mode", "none") => Some(
+            "WARNING: this turns the sandbox off. Helpers would run with no confinement at all: \
+             they could read HQ's own host token, every credential on the machine and reach any \
+             network. Keep `process` unless you are certain.",
+        ),
+        ("agent_host.sandbox.profile", "open") => Some(
+            "This loosens every helper started from now on: they can read and write the whole \
+             machine and reach any network, only HQ's own files stay out of reach.",
+        ),
+        ("agent_host.sandbox.hide_credentials", "false") => Some(
+            "This loosens every helper started from now on: under the open profile they can read \
+             your ssh keys, cloud and gh logins, and anything they read they can send anywhere.",
+        ),
+        ("agent_host.sandbox.allow_domains", _) => Some(
+            "Strict-sandboxed helpers will be able to reach exactly the hosts listed, besides the \
+             model API and HQ.",
+        ),
+        _ => None,
+    }
+}
+
 fn requested(args: &Value) -> Result<(&'static Key, Value)> {
     let name = args
         .get("key")
@@ -410,15 +547,31 @@ fn requested(args: &Value) -> Result<(&'static Key, Value)> {
 }
 
 /// What a `config_edit` call would do, for the owner's approval card.
+/// The setting and its new value, for an approval card. The value it has now is in the request's
+/// description, read when the request was made.
+pub fn summary(args: &Value) -> Option<Vec<(&'static str, String)>> {
+    let (key, value) = requested(args).ok()?;
+    let (rendered, _) = typed(key, &value).ok()?;
+    Some(vec![
+        ("Setting", key.path.to_string()),
+        ("New value", rendered),
+    ])
+}
+
 pub fn describe_config(args: &Value) -> Option<String> {
     let (key, value) = requested(args).ok()?;
     let (rendered, _) = typed(key, &value).ok()?;
     let was = show(&current(&HqConfig::config_file_path(), key.path));
-    Some(format!(
+    let mut text = format!(
         "If approved, it changes `{}` ({}) from {was} to {rendered} in the config file. The old \
          file is kept as a backup.",
         key.path, key.what
-    ))
+    );
+    if let Some(warning) = sandbox_warning(key, &rendered) {
+        text.push(' ');
+        text.push_str(warning);
+    }
+    Some(text)
 }
 
 // ----- remote MCP servers -----
