@@ -4,6 +4,8 @@ import example.hq.spike.ui.shell.AttentionKind
 import example.hq.spike.ui.shell.AttentionOrInline
 import example.hq.spike.ui.shell.SnackbarRow
 import example.hq.spike.ui.shell.rememberAttentionKey
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -71,6 +73,7 @@ import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.shell.LocalGoTo
 import example.hq.spike.ui.shell.Place
 import example.hq.spike.ui.theme.HqType
+import example.hq.spike.ui.theme.Motion
 import example.hq.spike.ui.theme.Mts
 import kotlinx.coroutines.delay
 
@@ -121,15 +124,18 @@ fun ChatScreen(
                 // Picking messages: the bar takes the place of the box until the owner folds, moves or cancels.
                 if (pick.mode == PickMode.Fold) FoldBar(pick, actions.topicEdits) else MoveBar(pick, actions.topicEdits)
             } else {
-                when (slot) {
-                    SlotItem.Approval -> needs()
-                    SlotItem.Offer -> OfferSlot(state, actions)
-                    SlotItem.LocalOffer -> state.localOffer?.let { LocalOfferSlot(it) { accepted -> actions.onLocalOfferAnswer(it.kind, accepted) } }
-                    SlotItem.Now -> NowSlot(now, actions.onNowPick, actions.onNowAnswer)
-                    SlotItem.None -> {}
+                // The slot grows and shrinks over a moment: typing the first letter puts "what needs you now" away, and the chat above must not hop for it.
+                Column(Modifier.animateContentSize(tween(Motion.FAST_MS, easing = Motion.Enter))) {
+                    when (slot) {
+                        SlotItem.Approval -> needs()
+                        SlotItem.Offer -> OfferSlot(state, actions)
+                        SlotItem.LocalOffer -> state.localOffer?.let { LocalOfferSlot(it) { accepted -> actions.onLocalOfferAnswer(it.kind, accepted) } }
+                        SlotItem.Now -> NowSlot(now, actions.onNowPick, actions.onNowAnswer)
+                        SlotItem.None -> {}
+                    }
+                    // HQ's offer to fold the last stretch into a topic: only while nothing else wants the slot, and not beside a question.
+                    if (slot == SlotItem.None && !asking && !typing) TopicsSuggestion.offer(state)?.let { FoldSuggestionView(it, actions.topicEdits) }
                 }
-                // HQ's offer to fold the last stretch into a topic: only while nothing else wants the slot, and not beside a question.
-                if (slot == SlotItem.None && !asking && !typing) TopicsSuggestion.offer(state)?.let { FoldSuggestionView(it, actions.topicEdits) }
                 problemBar?.let { ProblemBarView(it, onSignIn) }
                 Composer(state, actions, onVoice)
             }
@@ -310,10 +316,13 @@ private fun Conversation(state: ChatUiState, actions: ChatActions) {
             if (shown != null) ScrolledBackLabel(remember(shown) { TopicWords.longDate(shown) }, Modifier.align(Alignment.TopCenter).padding(top = 6.dp))
         }
         }
-        if (state.hasNewer || away) {
-            Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
-                if (state.hasNewer) LatestPill(Modifier, R.string.chat_back_to_latest, actions.onToLatest)
-                else LatestPill(Modifier, R.string.chat_latest) { scope.launch { list.animateScrollToItem(0) } }
+        // The row opens and closes over a moment: it takes room from the list, and a snap of its whole height in the middle of a scroll reads as a hitch.
+        Box(Modifier.fillMaxWidth().animateContentSize(tween(Motion.FAST_MS, easing = Motion.Enter)), contentAlignment = Alignment.Center) {
+            if (state.hasNewer || away) {
+                Box(Modifier.padding(vertical = 4.dp)) {
+                    if (state.hasNewer) LatestPill(Modifier, R.string.chat_back_to_latest, actions.onToLatest)
+                    else LatestPill(Modifier, R.string.chat_latest) { scope.launch { list.animateScrollToItem(0) } }
+                }
             }
         }
     }

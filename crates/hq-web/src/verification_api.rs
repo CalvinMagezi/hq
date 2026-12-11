@@ -774,4 +774,89 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "no veto window is open");
     }
+
+    #[tokio::test]
+    async fn briefing_includes_desks_finished_failed_and_waiting_since() {
+        use hq_db::harness_sessions_registry as reg;
+
+        let (state, _vault) = state(None);
+        state
+            .db
+            .with_conn(|c| {
+                let place = |name: &'static str| reg::Placement {
+                    host: "local",
+                    agent_name: name,
+                    workspace_id: "w1",
+                    pane_id: "w1:p1",
+                };
+                for (id, harness, label, mission) in [
+                    ("hs-fin", "claude-code", "Ship fix", Some("tk-a")),
+                    ("hs-fail", "codex", "Broken build", None),
+                    ("hs-wait", "claude-code", "Needs approval", Some("tk-a")),
+                    ("hs-old", "claude-code", "Yesterday", None),
+                ] {
+                    reg::insert(
+                        c,
+                        &reg::NewSession {
+                            id,
+                            harness,
+                            label,
+                            cwd: "/work",
+                            mission_id: mission,
+                            placement: place(id),
+                            purpose: None,
+                        },
+                    )?;
+                }
+                reg::set_status(c, "hs-fin", reg::STATUS_STOPPED)?;
+                reg::record_event(c, "hs-fin", "stopped", "hq", None)?;
+
+                reg::set_status(c, "hs-fail", reg::STATUS_EXITED)?;
+                reg::record_event(c, "hs-fail", "exited", "supervisor", Some(r#"{"exit_code":1}"#))?;
+
+                reg::set_seen(c, "hs-wait", "blocked")?;
+                reg::record_event(c, "hs-wait", "blocked", "supervisor", None)?;
+
+                reg::set_status(c, "hs-old", reg::STATUS_STOPPED)?;
+                c.execute(
+                    "UPDATE harness_sessions SET updated_at = '2026-01-01 00:00:00' WHERE id = 'hs-old'",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+
+        let app = crate::create_router(state);
+        let (status, b) = call(
+            &app,
+            "GET",
+            "/api/verification/briefing?since=2026-06-01",
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{b}");
+        assert_eq!(b["completed_total"], 0);
+        assert_eq!(b["desks"]["finished_total"], 1);
+        assert_eq!(b["desks"]["finished"][0]["session_id"], "hs-fin");
+        assert_eq!(b["desks"]["finished"][0]["task_display_id"], "WRK-001");
+        assert!(
+            b["desks"]["finished"][0]["ended_at"]
+                .as_str()
+                .is_some_and(|s| s.ends_with('Z')),
+            "{b}"
+        );
+        assert_eq!(b["desks"]["failed_total"], 1);
+        assert_eq!(b["desks"]["failed"][0]["session_id"], "hs-fail");
+        assert_eq!(b["desks"]["failed"][0]["status"], "exited");
+        assert_eq!(b["desks"]["waiting_total"], 1);
+        assert_eq!(b["desks"]["waiting"][0]["session_id"], "hs-wait");
+        assert_eq!(b["desks"]["waiting"][0]["status"], "blocked");
+        assert!(
+            b["desks"]["waiting"][0]["waiting_since"]
+                .as_str()
+                .is_some_and(|s| s.ends_with('Z')),
+            "{b}"
+        );
+    }
 }

@@ -140,6 +140,7 @@ mod tests {
 
     fn pane(id: &str, agent: Option<&str>, state: &str, title: &str) -> PanePresence {
         PanePresence {
+            asks: None,
             pane: id.into(),
             tab: "t1".into(),
             cwd: "/Users/alice/code/app/src".into(),
@@ -155,6 +156,7 @@ mod tests {
             space: space.into(),
             name: format!("{space}\u{7}"),
             folder: "/Users/alice/code/app".into(),
+            repo: None,
             updated,
             panes,
         }

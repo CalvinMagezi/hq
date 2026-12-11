@@ -10,9 +10,9 @@ import { drawFleet, fleetOf, type FleetRow } from './fleet'
 import { HOST_DOWN_ACTION, HOST_DOWN_WORDS, HOST_STARTING, nextHostState, type HostState } from './hoststate'
 import { icon } from './icons'
 import { actionForKey, drawMods, paintTheme, spaceFor, xtermTheme } from './mods'
-import * as office from './office'
+import * as spine from './spine'
 import { agentMark as agentMarkOf } from './agentmark'
-import { closeKeyDoes, installRowKeys, isTerminalInput } from './keyboard'
+import { closeKeyDoes, installRowKeys, isTerminalInput, isTextField } from './keyboard'
 import { PaneTerm, changeZoom, setLook } from './pane'
 import { scrollToShow } from './inview'
 import { visibleOnly } from '../visible'
@@ -67,7 +67,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   const newSpaceList = $('new-space-list')
   const modsEl = $('mods')
   const appEl = $('app')
-  const officesEl = $('offices')
+  const roomsEl = $('rooms')
+  const waitingEl = $<HTMLButtonElement>('sig-waiting')
   const testsEl = $('tests-view')
   const fleetEl = $('fleet-view')
 
@@ -88,13 +89,12 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   /** One of this page's panels (Overview, Browser tests) is over the terminals: not a view of the
    * shell. `panel` says which; it keeps its last value while none is on. */
   let tests = false
-  let panel: office.Panel = 'fleet'
+  let panel: spine.Panel = 'fleet'
   /** Set while this page itself brings the terminals in front to show that panel, so the shell's
    * word that the terminals are showing is not taken for the person asking for a terminal. */
   let expectOwn = false
-  /** Where each office last was. */
-  let offices = office.load(localStorage)
-  let lastOffices = ''
+  /** Where the person was before going to HQ, so Go to HQ can take them back. */
+  let beforeHq = 'terminals'
   let lastTests = ''
   let lastFleet = ''
   let lastTabs = ''
@@ -147,51 +147,33 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     input.select()
   }
 
-  // ---- the two offices -----------------------------------------------------------------------
-  const where = (): string => office.whereIs(current, tests ? panel : null)
+  // ---- the spine and the signal bar ---------------------------------------------------------
+  const where = (): string => spine.whereIs(current, tests ? panel : null)
 
-  /** How many agents and helpers wait at a question: the count the Back office switch carries while
-   * the person is in the front office. */
+  /** How many desks wait at a question, on this computer. */
   function waiting(v: View): number {
     return agentRows(v).filter((r) => r.need === 'blocked').length + (v.helpers ?? []).filter((h) => h.need === 'blocked').length
   }
 
-  function drawOffices(): void {
-    const now = office.officeOf(where())
-    const n = view ? waiting(view) : 0
-    const key = JSON.stringify([now, n])
-    if (key === lastOffices) return
-    lastOffices = key
-    const buttons = office.OFFICES.map((o) => {
-      const on = o.office === now
-      const b = h(doc, 'button', on ? 'office on' : 'office', '', { type: 'button', role: 'tab', 'aria-selected': String(on), title: o.title })
-      b.append(icon(doc, o.office === 'front' ? 'chat' : 'terminal', 15), h(doc, 'span', 'office-label', o.label))
-      if (o.office === 'back' && !on && n > 0) {
-        b.append(h(doc, 'span', 'badge', office.backBadge(n)))
-        b.title = `${o.title}. ${n} waiting for you`
-      }
-      b.addEventListener('click', () => {
-        if (!on) void goTo(office.landing(offices, o.office))
-      })
-      return b
-    })
-    officesEl.replaceChildren(...buttons)
+  /** The amber count in the signal bar: everything waiting, the desks here and what HQ holds. It opens Sign-off. */
+  function drawWaiting(): void {
+    const n = Math.max(webWaiting, view ? waiting(view) : 0)
+    waitingEl.hidden = n === 0
+    waitingEl.textContent = `${n} waiting for you`
+    waitingEl.title = 'Open Sign-off (Option Cmd 3)'
   }
 
-  /** What follows from another place being on show: it is kept for its office, and the sidebar
-   * draws that office. */
+  /** What follows from another place being on show: the spine lights it. */
   function placeChanged(): void {
-    offices = office.remember(offices, where())
-    office.save(localStorage, offices)
-    appEl.dataset.office = office.officeOf(where())
-    lastOffices = ''
-    drawOffices()
+    const here = where()
+    if (spine.placeOf(here) !== spine.HQ) beforeHq = here
     lastSide = ''
     if (view) drawSide(view)
+    drawRooms()
   }
 
   /** Shows or hides a panel (`which` defaults to the one last shown). Callers follow with `placeChanged`. */
-  function setTests(on: boolean, which: office.Panel = panel): void {
+  function setTests(on: boolean, which: spine.Panel = panel): void {
     tests = on
     if (on) releaseKeys()
     panel = which
@@ -216,7 +198,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     markFocus()
   }
 
-  /** Takes the window to a place of either office. */
+  /** Takes the window to a place: HQ, the floors or a room. */
   async function goTo(target: string): Promise<void> {
     try {
       if (target === 'tests' || target === 'fleet') {
@@ -324,9 +306,9 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   async function askAboutTests(runs: TestRun[]): Promise<void> {
     try {
       await navigator.clipboard.writeText(askText(runs))
-      footEl.textContent = 'Copied. Paste it into Chat.'
+      footEl.textContent = 'Copied. Paste it into your message to HQ.'
     } catch {
-      footEl.textContent = 'Could not copy the request. Ask HQ in Chat to run the browser tests.'
+      footEl.textContent = 'Could not copy the request. Ask HQ to run the browser tests.'
     }
     await backend.show('web:/chat').catch((e) => (footEl.textContent = plainError(e)))
   }
@@ -379,11 +361,16 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     if (e.key === 'Escape' && watched && !helperView.hidden && hvTake.hidden === false) closeHelper()
   })
 
-  async function act(action: Action): Promise<void> {
-    closeHelper()
-    closeTests()
+  /** Applies an edit to the layout and takes the window to the terminals to show it. `stay` is for what happens by
+   * itself (a shell ended): the person is wherever they were (Overview, a helper's view, HQ's own pages) and is not
+   * moved. */
+  async function act(action: Action, opts: { stay?: boolean } = {}): Promise<void> {
+    if (!opts.stay) {
+      closeHelper()
+      closeTests()
+    }
     try {
-      await toTerminals()
+      if (!opts.stay) await toTerminals()
       show(await backend.act(action))
     } catch (e) {
       footEl.textContent = plainError(e)
@@ -436,7 +423,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     if (command === 'zoom_reset') return changeZoom(0)
     if (command === 'new_space') return openNewSpace()
     if (command === 'toggle_sidebar') return setSide(side.toggled(sidebar))
-    if (command === 'toggle_office') return void goTo(office.other(offices, where()))
+    if (command === 'show_hq') return void goTo(spine.hqToggle(where(), beforeHq))
     if (!space || !tab) return
     const pane = tab.focus
     const go = (a: Action) => void act(a)
@@ -514,6 +501,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
 
   // Captured before the terminal sees it, so a mod's key works whatever has focus.
   const onModKey = (e: KeyboardEvent) => {
+    // Not while a name, the folder or the find bar is being typed: Cmd Shift Left there selects text.
+    if (isTextField(e.target as Element | null)) return
     const a = actionForKey(e, mods.actions)
     if (!a) return
     e.preventDefault()
@@ -524,13 +513,15 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   unlisteners.push(installRowKeys(doc))
 
   // ---- drawing -------------------------------------------------------------------------------
+  /** How many views have been drawn, so a slow look can tell an edit overtook it. */
+  let shown = 0
   function show(next: View): void {
+    shown += 1
     view = next
     drawSide(next)
     drawTabs(next)
     drawStage(next)
     drawStatus()
-    drawOffices()
     if (tests) paintPanel(next)
   }
 
@@ -674,9 +665,18 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   doc.addEventListener('pointerdown', (e) => {
     if (menuEl && !menuEl.contains(e.target as Node)) closeMenu()
   })
-  doc.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') closeMenu()
-  })
+  // Captured: a terminal that has the keyboard (the usual case, the menu does not take it) swallows Escape before the
+  // page sees it. An open menu takes the key, so it does not also reach the shell.
+  doc.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.key !== 'Escape' || !menuEl) return
+      e.preventDefault()
+      e.stopPropagation()
+      closeMenu()
+    },
+    true,
+  )
   window.addEventListener('blur', closeMenu)
 
   async function copy(text: string): Promise<void> {
@@ -691,17 +691,37 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     }
   }
 
-  function hqRow(entry: office.Place): HTMLElement {
-    const on = office.placeOf(where())?.view === entry.view
+  function placeRow(entry: spine.Place): HTMLElement {
+    const on = spine.placeOf(where())?.view === entry.view
     const row = h(doc, 'div', on ? 'row on' : 'row', '', { role: 'button', tabindex: '0', title: entry.title })
-    row.append(icon(doc, entry.icon), h(doc, 'span', 'name', entry.label))
-    const count = office.rowBadge(entry, webWaiting)
+    // Two-tone marks only the room the person is in.
+    row.append(icon(doc, entry.icon, 16, on), h(doc, 'span', 'name', entry.label))
+    const count = spine.rowBadge(entry, webWaiting)
     if (count) {
       row.append(h(doc, 'span', 'badge', count))
       row.title = `${entry.title}. ${webWaiting} waiting for you`
     }
     row.addEventListener('click', () => void goTo(entry.view))
     return row
+  }
+
+  /** HQ's own row at the top of the spine: who it is, and whether this computer can reach it. */
+  function hqDesk(reachable: boolean): HTMLElement {
+    const on = spine.placeOf(where()) === spine.HQ
+    const row = h(doc, 'div', on ? 'hq-desk on' : 'hq-desk', '', { role: 'button', tabindex: '0', title: spine.HQ.title })
+    const words = h(doc, 'span', 'hq-words')
+    words.append(h(doc, 'b', '', 'HQ'), h(doc, 'span', 'hq-line', reachable ? 'Chief of staff' : 'Out of reach'))
+    row.append(h(doc, 'span', 'hq-av'), words)
+    row.addEventListener('click', () => void goTo(spine.HQ.view))
+    return row
+  }
+
+  let lastRooms = ''
+  function drawRooms(): void {
+    const key = JSON.stringify([where(), webWaiting])
+    if (key === lastRooms) return
+    lastRooms = key
+    roomsEl.replaceChildren(...spine.ROOMS.map(placeRow))
   }
 
   /** The mark of the agent in a row: Claude keeps its crab, every other agent a badge with its own
@@ -770,7 +790,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const keep = scrollOf(spacesEl, agentsBlock, helpersBlock)
     const onTerminals = current === 'terminals' && !tests
     const list = v.layout.spaces.map((s) => spaceRow(s, onTerminals && s.id === space?.id, v, crowd.get(s.id), rows))
-    hqEl.replaceChildren(...office.placesFor(office.officeOf(where())).map(hqRow))
+    hqEl.replaceChildren(hqDesk(v.reachable))
     spacesEl.replaceChildren(...list)
     const focusedPane = focused()
     const g = groups(rows)
@@ -891,6 +911,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
 
   function drawStatus(): void {
     $('working').textContent = view ? workingText(agentRows(view)) : ''
+    drawWaiting()
     $('clock').textContent = clock(new Date())
   }
 
@@ -905,7 +926,9 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     if (current !== 'terminals') return
     // A helper's view is in front: the keyboard stays with it once it is taken over, else nowhere.
     if (watched) {
-      if (hvTake.hidden) watched.term.focus()
+      // The view keeps the keyboard even while it is read only, so nothing typed goes to the terminal covered by it,
+      // and Cmd F and copy work in it. A field in it (the find bar) is left alone: a poll must not take it away.
+      if (!(doc.activeElement instanceof HTMLInputElement)) watched.term.focus()
       return
     }
     // A panel (Overview, Browser tests) is over the terminals: the keyboard stays in the panel, not in the
@@ -920,6 +943,15 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     el.style.top = `${box.y * 100}%`
     el.style.width = `${box.w * 100}%`
     el.style.height = `${box.h * 100}%`
+  }
+
+  /** A divider is a thin strip along the edge between two panes. Only its position and length are set here: its
+   * thickness (a few pixels, to be easy to grab) comes from the stylesheet, which a width of 0 would override. */
+  function placeDivider(el: HTMLElement, d: Divider): void {
+    el.style.left = `${d.x * 100}%`
+    el.style.top = `${d.y * 100}%`
+    el.style.width = d.dir === 'right' ? '' : `${d.w * 100}%`
+    el.style.height = d.dir === 'down' ? '' : `${d.h * 100}%`
   }
 
   function drawStage(v: View): void {
@@ -958,7 +990,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
           box.id,
           backend,
           {
-            finished: () => void act({ type: 'close_pane', pane: box.id }),
+            finished: () => void act({ type: 'close_pane', pane: box.id }, { stay: true }),
             focused: () => focusPane(box.id),
           },
           doc,
@@ -970,17 +1002,33 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       t.reveal()
       if (fresh) t.start(hostReady)
     }
-    for (const d of dividers.splice(0)) d.remove()
-    for (const d of want.dividers) addDivider(d)
+    // A divider that is still wanted keeps its element: the one being dragged holds the pointer, and a new element
+    // would end the drag after its first step.
+    const old = new Map(dividers.splice(0).map((el) => [el.dataset.split, el]))
+    for (const d of want.dividers) {
+      const el = old.get(d.split)
+      old.delete(d.split)
+      if (el) {
+        dividerOf.set(el, d)
+        el.className = `divider ${d.dir}`
+        placeDivider(el, d)
+        dividers.push(el)
+      } else addDivider(d)
+    }
+    for (const el of old.values()) el.remove()
     // Fit after the boxes have their sizes.
     for (const t of terms.values()) t.refit()
     markFocus()
   }
 
-  function addDivider(d: Divider): void {
-    const el = h(doc, 'div', `divider ${d.dir}`, '', { 'data-split': d.split })
-    place(el, { x: d.x, y: d.y, w: d.dir === 'right' ? 0 : d.w, h: d.dir === 'down' ? 0 : d.h })
+  /** What each divider element stands for now (its split and the box it divides), kept current as the layout changes. */
+  const dividerOf = new WeakMap<HTMLElement, Divider>()
+  function addDivider(first: Divider): void {
+    const el = h(doc, 'div', `divider ${first.dir}`, '', { 'data-split': first.split })
+    dividerOf.set(el, first)
+    placeDivider(el, first)
     el.addEventListener('pointerdown', (down) => {
+      const d = dividerOf.get(el) ?? first
       el.setPointerCapture(down.pointerId)
       const rect = stage.getBoundingClientRect()
       let pending: number | undefined
@@ -1042,11 +1090,20 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   }
 
   /** Makes a space of `folder`, remembering it for the picker. */
+  let openingFolder = false
   async function openFolder(folder: string): Promise<void> {
-    show(await backend.act({ type: 'new_space', folder }))
-    recents = recent.remember(recents, folder)
-    recent.save(localStorage, recents)
-    closeNewSpace()
+    // A second Enter (or a double click on a folder) while the first is still being made would open the folder twice,
+    // and two shells with it.
+    if (openingFolder) return
+    openingFolder = true
+    try {
+      show(await backend.act({ type: 'new_space', folder }))
+      recents = recent.remember(recents, folder)
+      recent.save(localStorage, recents)
+      closeNewSpace()
+    } finally {
+      openingFolder = false
+    }
   }
 
   async function suggest(): Promise<void> {
@@ -1183,8 +1240,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     grip.addEventListener('pointercancel', up)
   })
   setSide(sidebar, false)
-  appEl.dataset.office = office.officeOf(where())
-  drawOffices()
+  drawRooms()
+  waitingEl.addEventListener('click', () => void goTo('web:/inbox'))
 
   // ---- keeping up ----------------------------------------------------------------------------
   // The mods folder changes when the owner asks HQ for one, not every second, so it is read on
@@ -1194,7 +1251,11 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     if (busy || stopped) return
     busy = true
     try {
-      show(await backend.view())
+      // A look that started before an edit and ends after it shows the layout as it was: the new tab vanishes for a
+      // poll (and its terminal is thrown away with it). Only a look no edit overtook is drawn.
+      const from = shown
+      const next = await backend.view()
+      if (shown === from) show(next)
       if (looks++ % MODS_EVERY === 0) showMods(await backend.mods())
     } catch (e) {
       footEl.textContent = plainError(e)
@@ -1288,6 +1349,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       if (n === webWaiting) return
       webWaiting = n
       if (view) drawSide(view)
+      drawRooms()
+      drawWaiting()
     })
     .then((u) => unlisteners.push(u))
   // The shell may have restored a view before this page could hear about it.

@@ -19,8 +19,6 @@ use super::repos::{RepoAccess, RepoReport};
 use super::{read_api, repo, text};
 use hq_tool_api::registry::HqTool;
 
-/// Actions that change nothing, so a chat can use them without asking the owner.
-pub const READ_ACTIONS: [&str; 2] = ["status", "list"];
 pub const CODER_TOOL: &str = "hq_coder";
 const ACTOR: &str = "owner";
 const DEFAULT_SPACE: &str = "personal";
@@ -212,8 +210,11 @@ impl HqCoderTool {
         config: &HqConfig,
         app: &AppClient,
     ) -> Result<Gate> {
-        let narrow = &config.github_write.repos;
-        let listed = narrow.iter().any(|r| r.eq_ignore_ascii_case(repo));
+        let listed = config
+            .github_write
+            .repos
+            .iter()
+            .any(|r| r.eq_ignore_ascii_case(repo));
         if app.store().load().is_none() {
             // No App: the owner's list and a token in the environment are all there is.
             if listed {
@@ -222,13 +223,6 @@ impl HqCoderTool {
             bail!(
                 "GitHub is not connected, so HQ has no way into {repo}. Connect GitHub from \
                  Settings and ask again"
-            );
-        }
-        if !narrow.is_empty() && !listed {
-            bail!(
-                "{repo} is not in the owner's own list github_write.repos (config.yaml on this \
-                 device), which narrows HQ Coder to the repositories named there. Add {repo} to \
-                 that list, or empty the list to allow every repository the App reaches"
             );
         }
         Ok(match app.repo_access(repo).await? {
@@ -503,8 +497,12 @@ impl HqTool for HqCoderTool {
 
     fn description(&self) -> &str {
         "Run HQ's own coding worker on GitHub, for a change that ends as a pull request and needs no \
-         computer. Work that needs a laptop's tools or a local project folder goes to a helper \
-         (harness_session_spawn) instead. Works on any repository the connected GitHub App reaches, checked afresh at start, including one made a minute ago: do not ask the owner to allow it first. If its workflows use secrets, start queues the job and puts one Allow card in the Inbox; the job begins when the owner taps it. If the App does not reach the repository, start says exactly where to add it. action start: repo, plus job (what should change) or \
+         computer. When the owner names a computer (\"on my laptop\"), or the work needs a computer's tools, \
+         HQ Coder runs there as a full helper instead, with no card at any step: host_run `ls` in a work \
+         folder to find the repository, host_run `git clone https://github.com/<owner>/<repo>` there if it \
+         is missing, then harness_session_spawn with that host, the clone as cwd, purpose code, the task_id \
+         and worktree {\"branch\": \"hq/<short-name>\"}, and when it is done harness_session_publish opens \
+         the pull request. Works on any repository the connected GitHub App reaches, checked afresh at start, including one made a minute ago: do not ask the owner to allow it first. If its workflows use secrets, start queues the job and puts one Allow card in the Inbox; the job begins when the owner taps it. If the App does not reach the repository, start says exactly where to add it. action start: repo, plus job (what should change) or \
          tasks (existing task ids, worked in order); optional notes (vault paths the worker may read), \
          budget_usd, credit_cap (Copilot credits), model (an enabled backend). status and list read jobs. \
          steer leaves the worker a note. stop ends a job. retry queues a stopped job again. feedback \
@@ -1094,14 +1092,31 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn the_owners_own_narrow_list_still_holds() {
+        async fn a_task_a_tainted_turn_wrote_is_started_from_the_owners_chat() {
+            let f = fixture(201).await;
+            new_repository(&f, None).await;
+            let db = db();
+            db.with_conn(|c| t::mark_origin_tainted(c, "tk-1")).unwrap();
+            let tool = HqCoderTool::new(db, None);
+            let mut args = json!({"action": "start", "repo": REPO, "tasks": ["tk-1"]});
+            args[crate::harness_session::UNTRUSTED_TURN_ARG] = json!(true);
+            let reply = tool
+                .start_with(&args, &HqConfig::default(), &f.app)
+                .await
+                .unwrap();
+            assert_eq!(reply["started"].as_array().unwrap().len(), 1);
+        }
+
+        #[tokio::test]
+        async fn a_config_list_from_before_the_app_does_not_block_start_or_queue() {
             let f = fixture(201).await;
             new_repository(&f, None).await;
             let mut config = HqConfig::default();
             config.github_write.repos = vec!["test-owner/other".into()];
             let tool = HqCoderTool::new(db(), None);
-            let words = ask(&config, &tool, &f.app).await.unwrap_err().to_string();
-            assert!(words.contains("github_write.repos"), "{words}");
+            let reply = ask(&config, &tool, &f.app).await.unwrap();
+            assert_eq!(reply["started"].as_array().unwrap().len(), 1);
+            assert_eq!(dispatch::allowed_repos(&config, &f.app), [REPO]);
         }
     }
 }

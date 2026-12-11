@@ -27,6 +27,8 @@ pub const LOGIN_RULE: &str = "login";
 
 /// The inbox answers that widen access beyond the one request.
 pub const ALLOW_TASK: &str = "allow_task";
+/// The plain answer: this one session only.
+pub const APPROVE: &str = "approve";
 pub const ALLOW_REPO: &str = "allow_repo";
 pub const ALLOW_STARTER: &str = "allow_starter";
 /// Remember one saved login (exactly the folder asked for) for this repository for a work day.
@@ -133,6 +135,12 @@ fn plan(grant: &Grant, action: &str, starter: Option<&str>) -> Result<Plan> {
                 .iter()
                 .map(|x| (Capability::Loopback, x.to_string())),
         );
+        if p.loopback_ephemeral {
+            items.push((
+                Capability::Loopback,
+                hq_core::grants::EPHEMERAL_PORTS.to_string(),
+            ));
+        }
         items.extend(p.egress.iter().map(|x| {
             let r = normalize(&GrantRequest {
                 capability: Capability::Egress,
@@ -222,6 +230,22 @@ pub fn apply_answer(
         }
     }
     Ok(added)
+}
+
+/// The answer a card should put first for a waiting request: `allow_repo` for anything that is
+/// not a saved login, so one tap teaches HQ about the repository for good, and the one-session
+/// `approve` for a login (which can never be allowed for a repository) or a request with no known
+/// repository. `None` once the request is answered.
+pub fn suggested_action(grant: &Grant) -> Option<&'static str> {
+    if grant.state != store::PENDING {
+        return None;
+    }
+    let login = hq_core::grants::names_a_credential_dir(&grant.resource);
+    Some(if login || grant.repo.trim().is_empty() {
+        APPROVE
+    } else {
+        ALLOW_REPO
+    })
 }
 
 /// The starter set a pending request falls inside, so the first card can offer it. Reads the home
@@ -409,6 +433,48 @@ mod tests {
         assert!(
             rules.iter().all(|r| r.expires_at.is_some()),
             "rules lapse unless renewed"
+        );
+    }
+
+    #[test]
+    fn a_waiting_request_suggests_the_repository_unless_it_is_a_login() {
+        let db = Database::open_memory().unwrap();
+        let first = |cap: &str, resource: &str, repo: &str| {
+            let (id, _) = pending(&db, Some("t1"), repo, cap, resource);
+            suggested_action(&store::get(&db, &id).unwrap().unwrap())
+        };
+        assert_eq!(
+            first("egress", "registry.npmjs.org:443", "/repo"),
+            Some(ALLOW_REPO)
+        );
+        assert_eq!(first("loopback", "ephemeral", "/repo"), Some(ALLOW_REPO));
+        assert_eq!(first("fs_read", "/home/u/.azure", "/repo"), Some(APPROVE));
+        assert_eq!(first("egress", "pub.dev:443", ""), Some(APPROVE));
+        let (id, _) = pending(&db, Some("t1"), "/repo", "fs_write", "/repo/y");
+        store::revoke(&db, &id, 5).unwrap();
+        assert_eq!(
+            suggested_action(&store::get(&db, &id).unwrap().unwrap()),
+            None
+        );
+    }
+
+    #[test]
+    fn the_node_starter_leaves_a_rule_for_any_local_port() {
+        let db = Database::open_memory().unwrap();
+        let (_, item) = pending(&db, Some("t1"), "/repo", "egress", "registry.npmjs.org:443");
+        let n = apply_answer(&db, &item, ALLOW_STARTER, Some("node-build"), 5).unwrap();
+        let p = starter_profile("node-build").unwrap();
+        assert_eq!(n, p.egress.len() + 1);
+        let rules = store::rules_for(&db, &["repo:/repo".into()], 10).unwrap();
+        assert!(
+            rules
+                .iter()
+                .any(|r| r.capability == "loopback" && r.resource == "ephemeral")
+        );
+        assert!(
+            rules
+                .iter()
+                .any(|r| r.capability == "egress" && r.resource == "fonts.gstatic.com:443")
         );
     }
 

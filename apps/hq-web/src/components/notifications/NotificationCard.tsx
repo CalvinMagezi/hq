@@ -138,6 +138,7 @@ export function NotificationCard({ notification, selected, onAction, onAnswered,
       answer = (
         <ApprovalCard
           quoteTitle={t('approval_quote_inbox')}
+          summary={notification.metadata.approval?.summary}
           tool={notification.metadata.approval?.tool}
           args={notification.metadata.approval?.args}
           inWords={notification.description}

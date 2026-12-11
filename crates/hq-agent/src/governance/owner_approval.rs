@@ -91,19 +91,19 @@ const APPROVAL_WAIT: Duration = if cfg!(test) {
 } else {
     Duration::from_secs(60)
 };
-const APPROVAL_POLL: Duration = if cfg!(test) {
+pub(super) const APPROVAL_POLL: Duration = if cfg!(test) {
     Duration::from_millis(50)
 } else {
     Duration::from_secs(1)
 };
 /// How long a request, and the owner's answer to it, lasts.
-const APPROVAL_TTL_HOURS: i64 = 24;
+pub(super) const APPROVAL_TTL_HOURS: i64 = 24;
 /// Requests one chat may have waiting at once, so a looping model cannot flood the inbox.
-const MAX_WAITING_APPROVALS: i64 = 5;
+pub(super) const MAX_WAITING_APPROVALS: i64 = 5;
 /// Only requests from the last few hours count toward that cap. There is one long chat that never
 /// ends, so five cards left unanswered over a day would otherwise stop every later ask in it; a
 /// loop floods in seconds, and an owner who has been away for hours has not looped.
-const WAITING_COUNT_HOURS: i64 = 3;
+pub(super) const WAITING_COUNT_HOURS: i64 = 3;
 /// A waiting card this old gives way to a new one when the chat is at the cap.
 const STALE_CARD_MINUTES: i64 = 10;
 /// Approval scopes of web chats read `web:<thread>`; a session's `owner_thread` is the bare thread.
@@ -157,12 +157,10 @@ pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
     if tool == hq_tools::e2e::TOOL {
         return hq_tools::e2e::changes_computer(args);
     }
+    // Starting, steering or stopping a coding job is the owner's own request in their own chat,
+    // like starting a helper. Only a budget, which spends money, waits for a yes.
     if tool == hq_tools::github::coder::CODER_TOOL {
-        let action = args
-            .get("action")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        return !hq_tools::github::coder::READ_ACTIONS.contains(&action);
+        return args.get("action").and_then(Value::as_str) == Some("budget");
     }
     if tool == hq_tool_api::office::OFFICE_TOOL {
         let action = args
@@ -220,7 +218,7 @@ pub const STREAK_WINDOW_SECS: i64 = 30 * 60;
 /// Where a session asks the owner. Set only on sessions the owner drives from a chat; every
 /// other session (sub-agents of unattended work, daemon tasks, watches) has none and never asks.
 pub struct OwnerApproval {
-    db: Arc<Database>,
+    pub(super) db: Arc<Database>,
     /// Which chat the approvals belong to, set by the runtime and never by the model.
     scope: String,
     /// The owner's question when it was asked by voice, quoted at the top of each request.
@@ -397,7 +395,7 @@ impl OwnerApproval {
         })
     }
 
-    fn prefix(&self) -> String {
+    pub(super) fn prefix(&self) -> String {
         owner_approval_prefix(&self.scope)
     }
 
@@ -572,7 +570,8 @@ impl OwnerApproval {
         let mut item = ValueItem::new(
             SOURCE,
             ValueKind::ActionNeeded,
-            format!("HQ wants to run {tool}"),
+            hq_tools::approval_note::title_for(tool, &held)
+                .unwrap_or_else(|| format!("HQ wants to run {tool}")),
             format!(
                 "{}Your chat with HQ asks to run {tool} with exactly these arguments:\n\n{shown}\n\n\
                  {note}Approve to let it run once. Dismiss to refuse.",

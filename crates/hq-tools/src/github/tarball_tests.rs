@@ -704,3 +704,32 @@ async fn fetch_a_real_public_repo() {
     assert!(fetched.base.files.iter().any(|f| f.path == "README.md"));
     assert!(dest.join("packages/botany_core/pubspec.yaml").is_file());
 }
+
+/// Diagnostic, not a gate: how long unpacking a real repository tarball takes, and what it writes.
+/// Run it with the archive from `gh api repos/<owner>/<repo>/tarball > repo.tgz`:
+/// `HQ_TARBALL_BENCH=/path/repo.tgz cargo test --release -p hq-tools --lib tarball_bench -- --ignored --nocapture`.
+/// Release matters: the phone build is optimised, and a debug build is 10 to 50 times slower here.
+#[test]
+#[ignore = "needs a real tarball named in HQ_TARBALL_BENCH"]
+fn tarball_bench_times_a_real_unpack() {
+    let path = std::env::var("HQ_TARBALL_BENCH").expect("HQ_TARBALL_BENCH names a .tgz");
+    let compressed = fs::metadata(&path).unwrap().len();
+    let root = tempfile::tempdir().unwrap();
+    let dest = root.path().join("checkout");
+    fs::create_dir(&dest).unwrap();
+    let started = std::time::Instant::now();
+    let reader = flate2::read::GzDecoder::new(io::BufReader::new(fs::File::open(&path).unwrap()));
+    let unpacked = unpack(reader, &dest, Limits::default(), &AtomicBool::new(false)).unwrap();
+    let took = started.elapsed();
+    let bytes: u64 = unpacked.files.iter().map(|f| f.size).sum();
+    println!(
+        "unpack: {:.2} s for {} files, {:.1} MB written from a {:.1} MB download, {} skipped",
+        took.as_secs_f64(),
+        unpacked.files.len(),
+        bytes as f64 / 1e6,
+        compressed as f64 / 1e6,
+        unpacked.skipped.len()
+    );
+    let map = crate::github::areas::describe(&unpacked.files);
+    println!("reading map ({} bytes): {map}", map.to_string().len());
+}

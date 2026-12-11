@@ -7,12 +7,14 @@
 //! The cached markdown is what goes in prompts. `system_info` re-probes live
 //! when an agent needs to confirm something before relying on it.
 
+mod bin_dirs;
 mod cache;
 mod probe;
 mod render;
 #[cfg(test)]
 mod tests;
 
+pub use bin_dirs::{HOME_BIN_DIRS, home_bin_dirs};
 pub use cache::{load_cached, load_cached_profile, refresh};
 pub use probe::{probe_machine, probe_machine_fast, which_binary};
 pub use render::render_markdown;

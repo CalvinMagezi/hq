@@ -108,7 +108,7 @@ export function tableBlock(token: { header: any[]; rows: any[][] }, inline: (tok
     const align = (cell: any) => (cell.align ? ` align="${cell.align}"` : '')
     const head = token.header.map((cell: any) => `<th scope="col"${align(cell)}>${inline(cell.tokens)}</th>`).join('')
     const rows = token.rows.map((row: any[]) => `<tr>${row.map((cell: any) => `<td${align(cell)}>${inline(cell.tokens)}</td>`).join('')}</tr>`).join('')
-    const size = escapeHtml(t('chat_table_size', { rows: token.rows.length, cols: token.header.length }))
+    const size = escapeHtml([tn('chat_table_rows', token.rows.length), tn('chat_table_cols', token.header.length)].join(' · '))
     const bar =
         `<div class="hq-blk-h"><span>${size}</span>` +
         `<button type="button" class="a-ib sm" data-table-copy aria-label="${escapeHtml(t('chat_table_copy'))}"><span class="hq-ic hq-ic-copy" aria-hidden="true"></span></button>` +

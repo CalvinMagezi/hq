@@ -728,6 +728,59 @@ async fn a_connection_cannot_flood_the_owner_with_requests() {
     assert!(text_of(&refused).contains("already waiting"), "{refused}");
 }
 
+/// A connection that kept asking while the owner was away is not stuck behind its old cards: once
+/// they are minutes old, a new one replaces the oldest.
+#[tokio::test]
+async fn a_stale_connector_card_gives_way_to_a_new_one() {
+    let (app, state, _vault) = app_and_db();
+    let token = full_access(&app).await;
+    for i in 0..super::guard::MAX_WAITING_APPROVALS {
+        let call = call_with(
+            "vault_delete",
+            json!({ "path": format!("skills/{i}/SKILL.md") }),
+        );
+        send(&app, mcp(&token, call)).await;
+    }
+    let old = (chrono::Utc::now()
+        - chrono::Duration::minutes(super::guard::STALE_CARD_MINUTES + 5))
+    .to_rfc3339();
+    let first: String = state
+        .db
+        .with_conn(|c| {
+            let id: String = c.query_row(
+                "SELECT id FROM value_items WHERE dedup_key LIKE 'connector:%' ORDER BY created_at, rowid LIMIT 1",
+                [],
+                |r| r.get(0),
+            )?;
+            c.execute(
+                &format!("UPDATE value_items SET created_at = '{old}' WHERE id = '{id}'"),
+                [],
+            )?;
+            Ok(id)
+        })
+        .unwrap();
+    let (_, _, r) = send(
+        &app,
+        mcp(
+            &token,
+            call_with("vault_delete", json!({"path": "skills/x/SKILL.md"})),
+        ),
+    )
+    .await;
+    assert!(text_of(&r).contains("Waiting"), "{r}");
+    let state_of: String = state
+        .db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT state FROM value_items WHERE id = ?1",
+                [&first],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(state_of, "expired");
+}
+
 #[tokio::test]
 async fn task_writes_never_wait_for_approval_on_any_grant() {
     let (app, state, _vault) = app_and_db();

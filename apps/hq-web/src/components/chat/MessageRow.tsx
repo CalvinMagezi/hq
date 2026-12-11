@@ -1,4 +1,5 @@
 import { memo } from 'react'
+import { t } from '~/strings'
 import type { ThreadMessage } from '~/store/threadStore'
 import type { MadeNote } from '~/lib/replySources'
 import type { QuickState } from '~/lib/quickReplies'
@@ -108,6 +109,11 @@ export const MessageRow = memo(function MessageRow({ m, quoted, quick, picking, 
           onMakeTask={can.makeTask ? () => acts.makeTask(m) : undefined}
           onFold={can.fold ? () => acts.fold(m.messageId) : undefined}
         />
+        {m.steering && (
+          <p className="hq-steer-line" role="status">
+            {t(m.steering === 'waiting' ? 'chat_steer_waiting' : 'chat_steer_used')}
+          </p>
+        )}
       </PickRow>
     </StreamErrorBoundary>
   )

@@ -98,8 +98,8 @@ pub fn main_path_allowed(path: &str) -> Option<String> {
 }
 
 /// What the desktop shell adds to every page of HQ's web app it shows, before the page runs: the
-/// web app's own side rail and bottom bar are hidden. The window's sidebar is the one navigation
-/// (front office: Chat, Needs you, Notes and topics; back office: the workbench), so a second set of
+/// web app's own side rail and bottom bar are hidden. The window's spine is the one navigation
+/// (HQ, the floors and the rooms), so a second set of
 /// Vault and Chat links under it only contradicted it. The page's own header stays: its title, the
 /// connection line, Search, the balance and the gear that leads to Settings (which the gear shows from
 /// 360 px up here, since the rail that held it is gone; below that the "more" menu holds Settings and
@@ -117,6 +117,7 @@ sheet.replaceSync('.a-rail, .a-nav { display: none !important; } \
 .a-clock { display: none !important; } \
 @container app (max-width: 359px) { .a-top-gear { display: none !important; } }'); \
 document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]; \
+document.documentElement.dataset.hqShell = 'desktop'; \
 } catch (e) {} })();";
 
 /// The script that takes a window already showing HQ to `path` without loading it again, so a
@@ -497,6 +498,9 @@ mod tests {
         for hidden in [".a-rail", ".a-nav", ".a-top-gear", ".a-clock"] {
             assert!(ONE_NAVIGATION_SCRIPT.contains(hidden));
         }
+        // The page is told it is in the app, which the What's new list reads to put Desktop first.
+        assert!(ONE_NAVIGATION_SCRIPT.contains("dataset.hqShell = 'desktop'"));
+        assert!(web("src/lib/whatsNew.ts").contains("dataset.hqShell === 'desktop'"));
         // The header is kept and nothing leaves the page.
         assert!(!ONE_NAVIGATION_SCRIPT.contains(".a-top {"));
         for out in ["fetch", "XMLHttpRequest", "http", "invoke", "__TAURI"] {

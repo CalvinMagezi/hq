@@ -265,7 +265,7 @@ pub fn link(conn: &Connection, session_id: &str, id_or_display_id: &str) -> Resu
 
 /// Whether the session does the task's own work (see `Purpose::does_the_tasks_work`).
 /// A purpose this build does not know is treated as work, the historical meaning.
-fn does_the_tasks_work(session: &HarnessSessionRow) -> bool {
+pub(super) fn does_the_tasks_work(session: &HarnessSessionRow) -> bool {
     Purpose::parse(&session.purpose).map_or(true, Purpose::does_the_tasks_work)
 }
 

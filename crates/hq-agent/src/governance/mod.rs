@@ -36,6 +36,7 @@ pub mod folder_scope;
 mod governed_tool;
 mod injection;
 mod owner_approval;
+mod owner_ask;
 mod paths;
 pub(crate) mod secrets;
 pub mod seen_urls;
@@ -48,6 +49,7 @@ pub use owner_approval::{
     AskedBecause, FolderCover, OwnerApproval, STREAK_NUDGE_AT, STREAK_TOOLS, STREAK_WINDOW_SECS,
     Zone, approval_scope, needs_owner, owner_approval_prefix, zone_of,
 };
+pub use owner_ask::{OWNER_ASK_TOOL, OwnerAskTool};
 pub use paths::system_temp_paths;
 use paths::{expand_with_canonical_forms, sensitive_denied_paths};
 pub use secrets::{SecretTier, always_denied_roots, classify_path};

@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 /// With a connected GitHub App the repositories are the ones the person picked on GitHub, and
-/// `repos` only narrows them. Without an App, an empty list refuses every call. The list is the
+/// `repos` is not read. Without an App, it is the allowlist, and an empty list refuses every call. The list is the
 /// owner's alone; `config_edit` has no such key and agents cannot write the config file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GithubWriteConfig {

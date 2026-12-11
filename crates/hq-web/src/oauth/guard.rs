@@ -39,6 +39,11 @@ pub(crate) const SOURCE: &str = "mcp-connector";
 pub(crate) const MAX_WAITING_APPROVALS: i64 = 5;
 /// How long an approval request, and a decline, lasts.
 const APPROVAL_TTL_HOURS: i64 = 24;
+/// Only requests from the last few hours count toward the cap: a card left over a day by an owner
+/// who was away is not a loop.
+const WAITING_COUNT_HOURS: i64 = 3;
+/// At the cap, a waiting card this old gives way to a new one.
+pub(crate) const STALE_CARD_MINUTES: i64 = 10;
 /// Gateway markers start with this; a caller's copy never counts toward the arguments' hash.
 const MARKER_PREFIX: &str = hq_core::approval_key::RUNTIME_ARG_PREFIX;
 
@@ -347,9 +352,20 @@ fn ask_owner(
     prefix: &str,
     stored: Option<&str>,
 ) -> Result<(), Stop> {
-    let waiting =
-        value_items::count_waiting_with_prefix(&state.db, prefix).map_err(|_| lookup_failed())?;
-    if waiting >= MAX_WAITING_APPROVALS {
+    // Like the chat's own cards (`owner_approval`): only the last few hours count, and at the cap
+    // a card left waiting over ten minutes gives way to the new one. A tight loop still stops.
+    let since = chrono::Utc::now() - chrono::Duration::hours(WAITING_COUNT_HOURS);
+    let waiting = value_items::count_waiting_since_with_prefix(&state.db, prefix, since)
+        .map_err(|_| lookup_failed())?;
+    let replaced = waiting >= MAX_WAITING_APPROVALS
+        && value_items::retire_oldest_waiting_since_with_prefix(
+            &state.db,
+            prefix,
+            since,
+            chrono::Utc::now() - chrono::Duration::minutes(STALE_CARD_MINUTES),
+        )
+        .map_err(|_| lookup_failed())?;
+    if waiting >= MAX_WAITING_APPROVALS && !replaced {
         return Err(Stop {
             outcome: "refused",
             is_error: true,

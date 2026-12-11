@@ -144,6 +144,14 @@ impl HqTool for ReportDoneTool {
                 store_done_report(c, &row.id, &told.report)?;
                 Ok(link)
             })?;
+            // The report is on the task as a comment; the record carries it, labelled as the
+            // helper's, with the commit and files HQ can read for itself.
+            super::finish_record::write(
+                &db,
+                &row,
+                super::finish_record::When::Reported,
+                &Default::default(),
+            );
             Ok(json!({
                 "recorded": "done",
                 "task": link.as_ref().map(|l| l.display_id.clone()),

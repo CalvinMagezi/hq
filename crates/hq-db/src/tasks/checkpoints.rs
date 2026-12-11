@@ -192,6 +192,28 @@ pub fn latest_checkpoint(conn: &Connection, task_ref: &str) -> Result<Option<Tas
         .optional()?)
 }
 
+/// The newest checkpoint on a task that `actor` did not write: what a lease holder or the verifier
+/// last said, which an automatic record by `actor` must not bury.
+pub fn latest_checkpoint_not_by(
+    conn: &Connection,
+    task_ref: &str,
+    actor: &str,
+) -> Result<Option<TaskCheckpoint>> {
+    let Some(task) = get_task(conn, task_ref)? else {
+        return Ok(None);
+    };
+    Ok(conn
+        .query_row(
+            &format!(
+                "SELECT {CHECKPOINT_COLS} FROM task_checkpoints \
+                 WHERE task_id = ?1 AND actor != ?2 ORDER BY id DESC LIMIT 1"
+            ),
+            params![task.id, actor],
+            row_to_checkpoint,
+        )
+        .optional()?)
+}
+
 /// A task's checkpoints, newest first.
 #[cfg(test)]
 pub fn list_checkpoints(

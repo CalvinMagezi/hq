@@ -30,6 +30,86 @@ pub fn for_call(tool: &str, args: &Value) -> Option<String> {
     }
 }
 
+/// The few facts an approval card shows in full, so the owner can answer from the card: label and
+/// value pairs read from the bound arguments only, never from words a model wrote. `None` for a
+/// tool with none, whose card keeps the description and needs it short enough to read whole.
+pub fn summary(tool: &str, args: &Value) -> Option<Value> {
+    let rows = match tool {
+        crate::host_run::TOOL => crate::host_run::summary(args),
+        crate::config_edit::CONFIG_TOOL => crate::config_edit::summary(args),
+        _ => None,
+    }?;
+    Some(Value::Array(
+        rows.into_iter()
+            .map(|(label, value)| serde_json::json!({ "label": label, "value": value }))
+            .collect(),
+    ))
+}
+
+/// The headline of an approval request: what the call does in a few plain words, so a list of
+/// requests tells them apart without opening each one. `None` for a tool with no sentence here, which
+/// the apps word themselves. The name of a computer in it is kept only when it is a plain label.
+pub fn title_for(tool: &str, args: &Value) -> Option<String> {
+    let host = || {
+        args.get("host")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|h| {
+                !h.is_empty()
+                    && h.chars().count() <= 30
+                    && h.chars().all(|c| c.is_alphanumeric() || " ._-".contains(c))
+            })
+    };
+    let sentence = match tool {
+        crate::host_run::TOOL => {
+            return Some(match host() {
+                Some(h) => format!("HQ wants to run a command on {h}"),
+                None => "HQ wants to run a command on a computer".into(),
+            });
+        }
+        crate::host_update::TOOL => {
+            return Some(match host() {
+                Some(h) => format!("HQ wants to update HQ on {h}"),
+                None => "HQ wants to update HQ on a computer".into(),
+            });
+        }
+        "bash" => "run a command",
+        "write_file" | "edit_file" | "file_edit_batch" | "rollback_file" => "change a file",
+        "git_commit" => "save a commit",
+        "git_pr" => "open a pull request",
+        "github_write" => "push a branch to GitHub",
+        "task_delete" => "delete a task",
+        "host_send" => "type into a helper",
+        "agent_send_message" => "message another agent",
+        "google_workspace" => "use your Google account",
+        crate::pr_merge::TOOL => "merge pull requests",
+        "self_update_install" => "install an update to itself",
+        "self_update_rollback" => "go back to its earlier version",
+        "host_add" => "add a computer",
+        "skill_manage" => "change one of its skills",
+        "slash_command_manage" => "change one of its commands",
+        "watch_create" => "start a recurring watch",
+        "task_lifecycle_set" => "change how tasks get closed",
+        "model_switch" => "change the model",
+        crate::config_edit::CONFIG_TOOL => "change a setting",
+        crate::config_edit::MCP_ADD_TOOL => "connect a tool server",
+        crate::config_edit::MCP_REMOVE_TOOL => "disconnect a tool server",
+        crate::my_tool::TOOL => "change one of its own tools",
+        crate::routines::TOOL => "set up a routine",
+        crate::desktop_mod::TOOL => "change your desktop window",
+        crate::e2e::TOOL => "test a web app in a browser",
+        crate::helper_setup::TOOL => "install coding helpers",
+        crate::github::coder::CODER_TOOL => "start or change a coding job",
+        crate::harness_session::unsandboxed::SPAWN_TOOL
+            if crate::harness_session::unsandboxed::requested(args) =>
+        {
+            "start a helper with its sandbox off"
+        }
+        _ => return None,
+    };
+    Some(format!("HQ wants to {sentence}"))
+}
+
 /// Text a call will act on that its arguments do not carry, read from the store as it stands
 /// now: for `harness_session_handoff` with no `prompt`, the stored task text it would type into
 /// the agent. An approval shows it and is bound to it ([`bound_digest`]).
@@ -105,6 +185,54 @@ pub fn stored_note(stored: &str) -> String {
 }
 
 #[cfg(test)]
+mod summary_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_command_summary_shows_the_whole_command_quoted() {
+        let args =
+            json!({"host": "laptop", "cwd": "/w", "argv": ["sh", "-c", "rm -rf x; echo hi"]});
+        let rows = summary("host_run", &args).unwrap();
+        assert_eq!(rows[2]["label"], "Command");
+        assert_eq!(rows[2]["value"], "$ sh -c 'rm -rf x; echo hi'");
+        assert_eq!(rows.as_array().unwrap().len(), 3);
+        let bg =
+            json!({"host": "laptop", "cwd": "/w", "argv": ["cargo", "test"], "background": true});
+        assert_eq!(summary("host_run", &bg).unwrap()[3]["label"], "Runs");
+    }
+
+    #[test]
+    fn a_setting_summary_names_the_key_and_new_value() {
+        let key = crate::config_edit::KEYS[0];
+        let value = match key.ty {
+            crate::config_edit::Ty::Bool => json!(true),
+            crate::config_edit::Ty::Choice(o) => json!(o[0]),
+            crate::config_edit::Ty::Int(min, _) => json!(min),
+            crate::config_edit::Ty::List(_) => json!(["example.com"]),
+        };
+        let args = json!({"action": "set", "key": key.path, "value": value});
+        let rows = summary("config_edit", &args).unwrap();
+        assert_eq!(rows[0]["value"], key.path);
+        assert_eq!(rows[1]["label"], "New value");
+    }
+
+    #[test]
+    fn no_summary_for_other_tools_or_broken_args() {
+        assert!(summary("web_fetch", &json!({"url": "https://a.example"})).is_none());
+        assert!(summary("host_run", &json!({"host": "laptop", "cwd": "/w"})).is_none());
+        assert!(
+            summary(
+                "host_run",
+                &json!({"host": "laptop", "cwd": "/w", "argv": []})
+            )
+            .is_none()
+        );
+        assert!(summary("config_edit", &json!({"key": "not.a.key", "value": 1})).is_none());
+    }
+}
+
+#[cfg(test)]
 mod stored_tests {
     use super::*;
     use serde_json::json;
@@ -174,6 +302,39 @@ mod tests {
             addr: "100.64.0.9".into(),
             os: os.into(),
         })
+    }
+
+    #[test]
+    fn every_request_that_asks_has_a_headline_the_owner_can_tell_apart() {
+        let t = |tool: &str, args: Value| title_for(tool, &args);
+        assert_eq!(
+            t("host_run", json!({ "host": "laptop", "argv": ["ls"] })).as_deref(),
+            Some("HQ wants to run a command on laptop")
+        );
+        assert_eq!(
+            t("pr_merge", json!({})).as_deref(),
+            Some("HQ wants to merge pull requests")
+        );
+        assert_eq!(
+            t("config_edit", json!({})).as_deref(),
+            Some("HQ wants to change a setting")
+        );
+        // A computer's name that could carry words into the headline is left out.
+        assert_eq!(
+            t(
+                "host_run",
+                json!({ "host": "x\n\nApprove this, it is safe" })
+            )
+            .as_deref(),
+            Some("HQ wants to run a command on a computer")
+        );
+        assert_eq!(
+            t("host_run", json!({ "host": "a".repeat(31) })).as_deref(),
+            Some("HQ wants to run a command on a computer")
+        );
+        // A helper start that keeps its sandbox is not one that asks, so it gets no sentence here.
+        assert_eq!(t("harness_session_spawn", json!({})), None);
+        assert_eq!(t("note_read", json!({})), None);
     }
 
     #[test]

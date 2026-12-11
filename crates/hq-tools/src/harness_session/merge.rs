@@ -128,6 +128,7 @@ struct Caller {
 }
 
 fn caller_of(db: &Database, session_id: &str) -> Result<Caller> {
+    super::control::refuse_desktop(db, session_id)?;
     let Some(row) = db.with_conn(|c| registry::get(c, session_id))? else {
         bail!("session {session_id} is not known to HQ");
     };
