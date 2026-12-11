@@ -1,0 +1,1 @@
+**After an update the phone opens where you were.** The first start after an update opens on the place you left (Vault or Chat) and, if you were reading back in the chat, on the same stretch of it instead of the latest message. It is used once, within six hours, and never by a link or a notice tap.
