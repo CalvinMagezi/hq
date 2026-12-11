@@ -2,6 +2,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { t, type StringKey } from '../../../../hq-web/src/strings'
 import { forwardNote, forwardTitle, offeredWords } from '../services'
+import { hostStateWords, type HostRow } from './hostState'
 import { $, button, clock, confirmDialog, copy, el, guarded, show, toast, unchanged } from './dom'
 
 interface Qr {
@@ -74,6 +75,11 @@ const outcomes = new Map<number, string>()
 let justPaired = ''
 let knownPeers: string[] | undefined
 let openStaffTab: () => void = () => {}
+// What the hosts list last said about each computer, by the name it was paired under.
+let hostRows = new Map<string, HostRow>()
+let shownPeers: Peer[] = []
+let hostsAsked = 0
+const MS_PER_SECOND = 1000
 
 function drawQr(canvas: HTMLCanvasElement, qr: Qr) {
   const cells = qr.size + QR_QUIET_CELLS * 2
@@ -174,9 +180,12 @@ function peerRow(peer: Peer): HTMLElement {
     ? t('dev_row_never', { id: peer.short_id })
     : t('dev_row', { id: peer.short_id, seen: clock(peer.last_seen_at) })
   label.append(el('b', peer.name), el('span', subtitle))
+  const known = hostRows.get(peer.name)
+  const words = known ? hostStateWords(known.state, known.last_seen, Math.floor(Date.now() / MS_PER_SECOND)) : null
   const remove = button(t('dev_remove'), () => void guarded('devices-error', () => revokePeer(peer)))
   remove.className = 'a-btn compact quiet'
-  item.append(label, remove)
+  if (words) item.append(label, el('span', words.text, `a-state ${words.tone}`), remove)
+  else item.append(label, remove)
   return item
 }
 
@@ -186,9 +195,11 @@ function renderPeers(peers: Peer[]) {
     if (fresh) justPaired = t('dev_just_paired', { name: fresh.name, id: fresh.short_id })
   }
   knownPeers = peers.map((p) => p.id)
+  shownPeers = peers
   $('just-paired').textContent = justPaired
   show('just-paired', justPaired !== '')
-  if (unchanged('peers', peers.map((p) => [p.id, p.name, p.last_seen_at !== null]))) return
+  const states = peers.map((p) => [p.id, p.name, p.last_seen_at !== null, hostRows.get(p.name)?.state, hostRows.get(p.name)?.last_seen])
+  if (unchanged('peers', states)) return
   $('peers').replaceChildren(...peers.map(peerRow))
   $('peers-empty').hidden = peers.length > 0
 }
@@ -242,6 +253,20 @@ function labelDevices() {
   for (const [id, key] of Object.entries(text)) $(id).textContent = t(key)
 }
 
+// The hosts probe can take seconds (a sleeping computer times out), so it never holds the list:
+// the peers draw at once and are redrawn when the states arrive. Only the newest answer counts.
+async function refreshHostStates() {
+  const asked = ++hostsAsked
+  try {
+    const answer = await invoke<{ hosts?: HostRow[] }>('hub_read', { what: { kind: 'hosts' } })
+    if (asked !== hostsAsked) return
+    hostRows = new Map((answer.hosts ?? []).map((h) => [h.host, h]))
+    renderPeers(shownPeers)
+  } catch {
+    // HQ not answering leaves the peers as they were: no state is better than a wrong one.
+  }
+}
+
 export async function refreshDevices() {
   const state = await invoke<Pairing>('pairing_snapshot')
   $('devices-off').hidden = state.running
@@ -258,6 +283,7 @@ export async function refreshDevices() {
   renderPending(state.pending)
   renderPeers(state.peers)
   if (state.peers_error) $('devices-error').textContent = state.peers_error
+  void refreshHostStates()
 }
 
 function renderShare(share: Share) {

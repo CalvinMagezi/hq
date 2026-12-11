@@ -3419,4 +3419,13 @@ export const en = {
   deskbar_send_failed: "HQ could not be reached. Your message is still here.",
   approval_kbd_allow_mac: "⌘↵",
   approval_kbd_allow_other: "Ctrl+↵",
+  host_state_here: "This computer",
+  host_state_awake: "Awake",
+  host_state_asleep: "Asleep (seen {ago})",
+  host_state_offline: "Offline (last seen {ago})",
+  host_state_offline_never: "Offline (never seen)",
+  host_ago_now: "just now",
+  host_ago_minutes: "{n} min ago",
+  host_ago_hours: "{n}h ago",
+  host_ago_days: {"one":"{n} day ago","other":"{n} days ago"},
 } as const

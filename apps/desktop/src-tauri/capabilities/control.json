@@ -36,6 +36,7 @@
     "allow-notices-status",
     "allow-notices-set",
     "allow-notices-open-settings",
+    "allow-hub-read",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
   ],

@@ -5868,4 +5868,16 @@
     <string name="deskbar_send_failed">HQ could not be reached. Your message is still here.</string>
     <string name="approval_kbd_allow_mac">⌘↵</string>
     <string name="approval_kbd_allow_other">Ctrl+↵</string>
+    <string name="host_state_here">This computer</string>
+    <string name="host_state_awake">Awake</string>
+    <string name="host_state_asleep">Asleep (seen %1$s)</string>
+    <string name="host_state_offline">Offline (last seen %1$s)</string>
+    <string name="host_state_offline_never">Offline (never seen)</string>
+    <string name="host_ago_now">just now</string>
+    <string name="host_ago_minutes">%1$s min ago</string>
+    <string name="host_ago_hours">%1$sh ago</string>
+    <plurals name="host_ago_days">
+        <item quantity="one">%1$s day ago</item>
+        <item quantity="other">%1$s days ago</item>
+    </plurals>
 </resources>

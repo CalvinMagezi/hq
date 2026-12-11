@@ -309,6 +309,8 @@ the shift report, which machines are awake). It reads them through one command, 
 - Redirects are not followed, proxies are not used, a read times out after 5 seconds, and an answer over
   2 MB is refused.
 - The token never reaches the page. The page gets HQ's JSON for that one read.
+- The Building window (the bundled control page) may call it too, to show whether each paired computer is
+  awake, asleep or offline. It is the only command both windows share, which `shell_config` checks.
 
 ### Asking HQ about a desk
 
