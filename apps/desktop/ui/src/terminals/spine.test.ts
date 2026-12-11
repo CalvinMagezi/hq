@@ -24,6 +24,7 @@ describe('the spine', () => {
   test('a panel counts as on show only while it covers the terminals', () => {
     expect(whereIs('terminals', 'tests')).toBe('tests')
     expect(whereIs('terminals', 'fleet')).toBe('fleet')
+    expect(whereIs('terminals', 'shift')).toBe('shift')
     expect(whereIs('terminals', null)).toBe('terminals')
     expect(whereIs('web:/chat', 'tests')).toBe('web:/chat')
   })

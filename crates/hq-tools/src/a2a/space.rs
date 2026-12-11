@@ -20,7 +20,7 @@ pub struct SpaceStatusTool {
 }
 
 /// Where the desktop app writes its space notes (`HQ_PRESENCE_DIR` overrides it, as for `hq space`).
-fn notes_dir() -> PathBuf {
+pub(super) fn notes_dir() -> PathBuf {
     match std::env::var_os("HQ_PRESENCE_DIR") {
         Some(dir) if !dir.is_empty() => dir.into(),
         _ => hq_core::config::HqConfig::hq_dir()
