@@ -51,6 +51,9 @@ pub enum SpaceCommand {
         /// session-start, prompt, pre-edit or post-edit
         event: String,
     },
+    /// Ask HQ who else is in this space, as this pane (an agent run by hand in a desktop terminal
+    /// proves itself with the pane's own token; nothing is typed or configured)
+    Status,
 }
 
 /// `hq env` subcommands.
