@@ -209,6 +209,7 @@ mod summary_tests {
             crate::config_edit::Ty::Bool => json!(true),
             crate::config_edit::Ty::Choice(o) => json!(o[0]),
             crate::config_edit::Ty::Int(min, _) => json!(min),
+            crate::config_edit::Ty::List(_) => json!(["example.com"]),
         };
         let args = json!({"action": "set", "key": key.path, "value": value});
         let rows = summary("config_edit", &args).unwrap();
