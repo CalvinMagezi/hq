@@ -2886,7 +2886,11 @@
     <string name="voice_local_reminder_later">HQ could not answer, so I set your reminder directly for %1$s at %2$s: %3$s</string>
     <string name="voice_queued_line">HQ is busy with something else. Your question is waiting in the chat and goes as soon as it is free.</string>
     <string name="voice_checking">Check your words</string>
-    <string name="voice_act_again">Say again</string>
+    <string name="voice_act_more">Say more</string>
+    <string name="voice_start_over">Start over</string>
+    <string name="voice_undo">Undo</string>
+    <string name="voice_undo_cd">Take back the words you last said</string>
+    <string name="voice_draft_back">Your unsent words are back.</string>
     <string name="voice_act_send">Send</string>
     <string name="voice_type_hint">Or type your question</string>
     <string name="voice_stopped">Stopped</string>
