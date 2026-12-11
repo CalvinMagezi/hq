@@ -324,9 +324,9 @@ pub(crate) async fn dispatch(command: Commands, config: &HqConfig) -> Result<()>
         Commands::Follow { target } => commands::logs::run(&target, 30, true, false),
         Commands::Ps => commands::ps::run(config).await,
         Commands::Space {
-            command: Some(crate::cli::SpaceCommand::Hook { event }),
+            command: Some(crate::cli::SpaceCommand::Hook { event, agent }),
             ..
-        } => commands::space::run_hook(&event),
+        } => commands::space::run_hook(&event, &agent),
         Commands::Space {
             json,
             command: Some(crate::cli::SpaceCommand::Status),

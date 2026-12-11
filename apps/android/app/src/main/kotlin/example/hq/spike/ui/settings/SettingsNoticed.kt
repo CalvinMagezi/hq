@@ -236,5 +236,13 @@ internal fun UpdateGroup(ui: SettingsUi, actions: SettingsActions, checkRow: Boo
             }
             Text(stringResource(if (ui.updateMain) R.string.settings_update_toggle_on else R.string.settings_update_toggle_off), style = HqType.BodySmBold, color = Mts.Ink)
         }
+        Divider()
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Switch) { actions.onAutoUpdate(!ui.autoUpdate) }.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                Text(stringResource(R.string.upd_auto_title), style = HqType.BodyBold, color = Mts.Ink)
+                Text(stringResource(R.string.upd_auto_sub), style = HqType.BodySm, color = Mts.InkMuted)
+            }
+            Text(stringResource(if (ui.autoUpdate) R.string.settings_update_toggle_on else R.string.settings_update_toggle_off), style = HqType.BodySmBold, color = Mts.Ink)
+        }
     }
 }

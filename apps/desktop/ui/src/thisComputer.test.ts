@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { agoText, describe as view, kindOf, lockdownWho, stopIsRisky, type Report } from './thisComputer'
+import { agoText, describe as view, externalLines, kindOf, lockdownWho, stopIsRisky, type Report } from './thisComputer'
 
 const base: Report = {
   state: 'stopped',
@@ -86,5 +86,14 @@ describe('words that were written but not shown', () => {
     expect(agoText(3 * 3600)).toBe('3 h ago')
     expect(agoText(86400)).toBe('yesterday')
     expect(agoText(3 * 86400)).toBe('3 days ago')
+  })
+})
+
+describe('an HQ this app did not start', () => {
+  test('names the process holding the port when the OS said which', () => {
+    const lines = externalLines({ ...base, state: 'external', port_holder: { pid: 4321, name: 'hq' } })
+    expect(lines.at(-1)).toContain('process 4321')
+    expect(lines.at(-1)).toContain('hq')
+    expect(externalLines({ ...base, state: 'external' })).toHaveLength(2)
   })
 })
