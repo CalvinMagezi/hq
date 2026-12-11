@@ -89,6 +89,8 @@ agents as Needs you, Working and Idle with how long each has been in that state.
 right says how many are working and shows the clock. **Window, Terminals** (Shift Cmd T) brings the
 terminals back in front of an HQ view.
 
+**New desk.** Pressing Cmd T or clicking `+` on any floor row opens the New desk dialog over the stage. It lists the coding agents installed on this computer (from `crates/hq-desktop/src/helpers.rs`), takes the job text, and prefills an editable `hq/<slug>` branch name. Submitting validates the branch name, creates a local git worktree from the floor's current HEAD under `<repo>/../.hq-desks/<repo-name>/<branch>` (refusing if that folder already exists), and opens a new tab in that worktree running the chosen agent with the job text passed directly in `argv` with no shell interpolation. Everything stays local to this computer with no call to the HQ server.
+
 **Notices.** When an agent in one of your terminals stops to ask you something, or finishes after at
 least fifteen seconds of work, and you are not looking at that pane, macOS shows a notice ("Claude
 needs you", "in hq"). It names the agent and the space, never anything the agent printed, is posted as HQ
@@ -124,6 +126,7 @@ missing note changes nothing) and a Mac host with this build.
 | Shift Cmd R, Alt Cmd R | Rename the terminal, or the space (also a double-click on its name). Empty goes back to the automatic name |
 | Option Cmd 1, 2, 3 | Vault, HQ, Sign-off |
 | Option Cmd 0 | Go to HQ, or back to where you were |
+| Cmd Esc | Step out of the terminal you are in to HQ; whatever runs there keeps running. Plain Esc always goes to the terminal |
 | Cmd N | A new space: type a folder (`~` works, Tab completes), Enter |
 | Cmd B | Fold the sidebar to a column of icons, or open it again. Dragging its right edge also resizes it (double-click the edge for the usual width); the width is remembered |
 | Cmd D, Shift Cmd D | Split right, split down |
@@ -534,7 +537,9 @@ shell cannot move from one process to another, so the update moves the *conversa
 If the app is quit or crashes between 2 and 3, the next start finds the plan and finishes. A pane that
 opens while the host is down (the old "host unreachable: No such file" error) starts the host again
 itself and attaches. A turn in the middle of an answer is cut short, which is why the Update tap asks
-once more when terminal agents or helpers are working. The line the sidebar shows after the update says
+once more when terminal agents or helpers are working: **Install when they finish** waits (the sidebar
+says so, and a click stops the wait) and installs the first time nothing is working, looked at every 15
+seconds; **Update now** goes ahead at once. The line the sidebar shows after the update says
 how many terminals are back and how many agents resumed, and lists any that could not be.
 
 #### Everything in step

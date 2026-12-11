@@ -17,6 +17,17 @@ const EVENT_POST_EDIT: &str = "post-edit";
 const HOOK_SESSION_START: &str = "SessionStart";
 const HOOK_USER_PROMPT_SUBMIT: &str = "UserPromptSubmit";
 const HOOK_PRE_TOOL_USE: &str = "PreToolUse";
+const HOOK_POST_TOOL_USE: &str = "PostToolUse";
+const HOOK_PRE_INVOCATION: &str = "PreInvocation";
+/// What Antigravity reads as "nothing to add"; its output is parsed strictly, so silence is `{}`.
+const ANTIGRAVITY_EMPTY_REPLY: &str = "{}";
+
+const PATCH_PATH_PREFIXES: [&str; 4] = [
+    "*** Update File: ",
+    "*** Add File: ",
+    "*** Delete File: ",
+    "*** Move to: ",
+];
 
 /// Where the app keeps its notes: what its terminals were told, else the usual place.
 fn notes_dir() -> PathBuf {
@@ -282,6 +293,63 @@ pub struct HookContext {
     pub now: i64,
 }
 
+/// Which coding agent invoked `hq space hook`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HookAgent {
+    Claude,
+    Codex,
+    Antigravity,
+}
+
+impl HookAgent {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "claude" => Some(Self::Claude),
+            "codex" => Some(Self::Codex),
+            "antigravity" | "agy" => Some(Self::Antigravity),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HookEvent {
+    SessionStart,
+    Prompt,
+    PreEdit,
+    PostEdit,
+}
+
+impl HookEvent {
+    fn parse(agent: HookAgent, raw: &str) -> Option<Self> {
+        // Antigravity denies an edit when a PreToolUse hook answers without a decision (checked
+        // with agy 1.5.29), and a decision would override the person's permissions, so it gets no
+        // pre-edit hook at all.
+        if agent == HookAgent::Antigravity {
+            return match raw {
+                EVENT_SESSION_START | HOOK_SESSION_START => Some(Self::SessionStart),
+                EVENT_PROMPT | HOOK_PRE_INVOCATION => Some(Self::Prompt),
+                EVENT_POST_EDIT | HOOK_POST_TOOL_USE => Some(Self::PostEdit),
+                _ => None,
+            };
+        }
+        match raw {
+            EVENT_SESSION_START => return Some(Self::SessionStart),
+            EVENT_PROMPT => return Some(Self::Prompt),
+            EVENT_PRE_EDIT => return Some(Self::PreEdit),
+            EVENT_POST_EDIT => return Some(Self::PostEdit),
+            _ => {}
+        }
+        match (agent, raw) {
+            (HookAgent::Claude | HookAgent::Codex, HOOK_SESSION_START) => Some(Self::SessionStart),
+            (HookAgent::Claude | HookAgent::Codex, HOOK_USER_PROMPT_SUBMIT) => Some(Self::Prompt),
+            (HookAgent::Claude | HookAgent::Codex, HOOK_PRE_TOOL_USE) => Some(Self::PreEdit),
+            (HookAgent::Claude | HookAgent::Codex, HOOK_POST_TOOL_USE) => Some(Self::PostEdit),
+            _ => None,
+        }
+    }
+}
+
 fn context_reply(event: &str, text: &str) -> String {
     serde_json::json!({
         "hookSpecificOutput": { "hookEventName": event, "additionalContext": text }
@@ -289,25 +357,104 @@ fn context_reply(event: &str, text: &str) -> String {
     .to_string()
 }
 
-fn prompt_reply(space: &presence::Presence, ctx: &HookContext) -> Option<String> {
+fn format_reply(agent: HookAgent, event: HookEvent, text: &str) -> Option<String> {
+    match (agent, event) {
+        (HookAgent::Claude | HookAgent::Codex, HookEvent::SessionStart) => {
+            Some(context_reply(HOOK_SESSION_START, text))
+        }
+        (HookAgent::Claude | HookAgent::Codex, HookEvent::Prompt) => {
+            Some(context_reply(HOOK_USER_PROMPT_SUBMIT, text))
+        }
+        (HookAgent::Claude | HookAgent::Codex, HookEvent::PreEdit) => {
+            Some(context_reply(HOOK_PRE_TOOL_USE, text))
+        }
+        (HookAgent::Antigravity, HookEvent::SessionStart | HookEvent::Prompt) => Some(
+            serde_json::json!({
+                "injectSteps": [{ "systemMessage": { "systemMessage": text } }]
+            })
+            .to_string(),
+        ),
+        (HookAgent::Antigravity, HookEvent::PreEdit) | (_, HookEvent::PostEdit) => None,
+    }
+}
+
+fn patch_paths(patch: &str) -> Vec<String> {
+    let mut paths = Vec::new();
+    for line in patch.lines() {
+        let Some(path) = PATCH_PATH_PREFIXES
+            .iter()
+            .find_map(|prefix| line.strip_prefix(prefix))
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+        else {
+            continue;
+        };
+        if !paths.iter().any(|seen| seen == path) {
+            paths.push(path.to_string());
+        }
+    }
+    paths
+}
+
+fn extract_edit_paths(agent: HookAgent, input: &serde_json::Value) -> Vec<String> {
+    if agent == HookAgent::Antigravity {
+        return input
+            .pointer("/toolCall/args/Path")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(|s| vec![s.to_string()])
+            .unwrap_or_default();
+    }
+    let Some(tool) = input.get("tool_input") else {
+        return Vec::new();
+    };
+    match agent {
+        HookAgent::Claude => tool
+            .get("file_path")
+            .or_else(|| tool.get("notebook_path"))
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(|s| vec![s.to_string()])
+            .unwrap_or_default(),
+        HookAgent::Antigravity => Vec::new(),
+        HookAgent::Codex => {
+            if let Some(raw) = tool.as_str() {
+                return patch_paths(raw);
+            }
+            if let Some(path) = tool
+                .get("file_path")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            {
+                return vec![path.to_string()];
+            }
+            ["input", "patch", "command"]
+                .iter()
+                .find_map(|key| tool.get(*key).and_then(|v| v.as_str()))
+                .map(patch_paths)
+                .unwrap_or_default()
+        }
+    }
+}
+
+fn prompt_text(space: &presence::Presence, ctx: &HookContext) -> Option<String> {
     let pane = ctx.pane.as_deref()?;
     let key = presence::scope_key(space);
     let cursor = space_events::read_cursor(&ctx.dir, &key, pane);
     let unseen = space_events::unseen(&ctx.dir, &key, Some(pane), cursor);
     let newest = unseen.iter().map(|e| e.seq).max()?;
-    let reply = space_events::fold(&unseen, ctx.now)
-        .map(|line| context_reply(HOOK_USER_PROMPT_SUBMIT, &line));
+    let reply = space_events::fold(&unseen, ctx.now);
     // Advance only after the reply is built; a write failure stays silent so hooks never block a prompt.
     let _ = space_events::write_cursor(&ctx.dir, &key, pane, newest);
     reply
 }
 
-fn session_start_reply(space: &presence::Presence, ctx: &HookContext) -> Option<String> {
+fn session_start_text(space: &presence::Presence, ctx: &HookContext) -> Option<String> {
     let me = ctx.pane.as_deref();
     let roster =
         (!presence::others(space, me).is_empty()).then(|| presence::describe(space, me, ctx.now));
     let Some(pane) = me else {
-        return roster.map(|text| context_reply(HOOK_SESSION_START, &text));
+        return roster;
     };
 
     let key = presence::scope_key(space);
@@ -316,9 +463,8 @@ fn session_start_reply(space: &presence::Presence, ctx: &HookContext) -> Option<
         let head = space_events::read_recent(&ctx.dir, &key, 1)
             .last()
             .map_or(0, |e| e.seq);
-        let reply = roster.map(|text| context_reply(HOOK_SESSION_START, &text));
         let _ = space_events::write_cursor(&ctx.dir, &key, pane, head);
-        return reply;
+        return roster;
     }
 
     let cursor = space_events::read_cursor(&ctx.dir, &key, pane);
@@ -334,17 +480,81 @@ fn session_start_reply(space: &presence::Presence, ctx: &HookContext) -> Option<
         (None, Some(line)) => Some(line),
         (None, None) => None,
     };
-    let reply = text.map(|t| context_reply(HOOK_SESSION_START, &t));
     if let Some(seq) = newest {
         let _ = space_events::write_cursor(&ctx.dir, &key, pane, seq);
     }
-    reply
+    text
 }
 
-/// What to print for one hook event, or nothing. `event` is `session-start`, `prompt`, `pre-edit`
-/// or `post-edit`; `input` is the JSON Claude Code sends on stdin. A hook only informs: it never
-/// refuses a tool and every problem is silence.
+fn pre_edit_warning(
+    space: &presence::Presence,
+    ctx: &HookContext,
+    paths: &[String],
+    cwd: Option<&std::path::Path>,
+) -> Option<String> {
+    let key = presence::scope_key(space);
+    let me = ctx.pane.as_deref();
+    for path in paths {
+        let norm = presence::normalize_touch_path(path, cwd);
+        let touch_msg =
+            presence::touched_by_other(&ctx.dir, &key, me, &norm, ctx.now).map(|other| {
+                let who = space
+                    .panes
+                    .iter()
+                    .find(|p| p.pane == other.pane)
+                    .and_then(|p| p.agent.clone())
+                    .unwrap_or_else(|| "another agent".to_string());
+                format!(
+                    "{} (terminal {}) wrote {} {} ago",
+                    presence::plain(&who),
+                    presence::plain(&other.pane),
+                    presence::plain(path),
+                    presence::age((ctx.now - other.at).max(0) as u64),
+                )
+            });
+        let claim_msg = space_claims::claimed_by_other(&ctx.dir, &key, me, &norm, ctx.now).map(
+            |(claim, claimed_path)| {
+                let label = presence::plain(&claim.label);
+                format!(
+                    "{} (terminal {}) claimed {} ({label:?})",
+                    presence::plain(&claim.agent),
+                    presence::plain(&claim.pane),
+                    presence::plain(&claimed_path),
+                )
+            },
+        );
+        return Some(match (claim_msg, touch_msg) {
+            (Some(c), Some(t)) => format!(
+                "Heads up: {c}; {t}. Read the file again before you change it, keep the edit small, and tell the person if the two changes collide."
+            ),
+            (Some(c), None) => format!(
+                "Heads up: {c} in this space. Check with them before changing it, keep the edit small, and tell the person if the two changes collide."
+            ),
+            (None, Some(t)) => format!(
+                "Heads up: {t} in this space. Read the file again before you change it, keep the edit small, and tell the person if the two changes collide."
+            ),
+            (None, None) => continue,
+        });
+    }
+    None
+}
+
+/// What to print for one Claude hook event, or nothing. Kept for existing tests.
+#[cfg(test)]
 pub fn hook_reply(event: &str, input: &str, ctx: &HookContext) -> Option<String> {
+    hook_reply_for(HookAgent::Claude, event, input, ctx)
+}
+
+/// What to print for one hook event of `agent`, or nothing. `event` is `session-start`, `prompt`,
+/// `pre-edit`, `post-edit`, or `agent`'s native event name; `input` is the JSON sent on stdin. A
+/// hook only informs: it never refuses a tool and every problem is silence.
+pub fn hook_reply_for(
+    agent: HookAgent,
+    event: &str,
+    input: &str,
+    ctx: &HookContext,
+) -> Option<String> {
+    let mapped = HookEvent::parse(agent, event)?;
     let input: serde_json::Value = serde_json::from_str(input).unwrap_or_default();
     let cwd = input
         .get("cwd")
@@ -353,86 +563,42 @@ pub fn hook_reply(event: &str, input: &str, ctx: &HookContext) -> Option<String>
         .or_else(|| ctx.cwd.clone());
     let all = presence::read_all(&ctx.dir);
     let space = presence::find(&all, ctx.pane.as_deref(), cwd.as_deref())?;
-    match event {
-        EVENT_SESSION_START => session_start_reply(&space, ctx),
-        EVENT_PROMPT => prompt_reply(&space, ctx),
-        EVENT_PRE_EDIT | EVENT_POST_EDIT => {
-            let tool = input.get("tool_input")?;
-            let path = tool
-                .get("file_path")
-                .or_else(|| tool.get("notebook_path"))?
-                .as_str()?;
+    match mapped {
+        HookEvent::SessionStart => {
+            session_start_text(&space, ctx).and_then(|t| format_reply(agent, mapped, &t))
+        }
+        HookEvent::Prompt => prompt_text(&space, ctx).and_then(|t| format_reply(agent, mapped, &t)),
+        HookEvent::PostEdit => {
+            let pane = ctx.pane.as_ref()?;
             let key = presence::scope_key(&space);
-            let norm = presence::normalize_touch_path(path, cwd.as_deref());
-            if event == EVENT_POST_EDIT {
+            for path in extract_edit_paths(agent, &input) {
+                let norm = presence::normalize_touch_path(&path, cwd.as_deref());
                 let _ = presence::record_touch(
                     &ctx.dir,
                     &key,
                     &presence::Touch {
-                        pane: ctx.pane.clone()?,
+                        pane: pane.clone(),
                         path: norm,
                         at: ctx.now,
                     },
                 );
-                return None;
             }
-            pre_edit_reply(&space, &key, path, &norm, ctx)
+            None
         }
-        _ => None,
+        HookEvent::PreEdit => {
+            let paths = extract_edit_paths(agent, &input);
+            pre_edit_warning(&space, ctx, &paths, cwd.as_deref())
+                .and_then(|t| format_reply(agent, mapped, &t))
+        }
     }
 }
 
-fn pre_edit_reply(
-    space: &presence::Presence,
-    key: &str,
-    path: &str,
-    norm: &str,
-    ctx: &HookContext,
-) -> Option<String> {
-    let me = ctx.pane.as_deref();
-    let touch_msg = presence::touched_by_other(&ctx.dir, key, me, norm, ctx.now).map(|other| {
-        let who = space
-            .panes
-            .iter()
-            .find(|p| p.pane == other.pane)
-            .and_then(|p| p.agent.clone())
-            .unwrap_or_else(|| "another agent".to_string());
-        format!(
-            "{} (terminal {}) wrote {} {} ago",
-            presence::plain(&who),
-            presence::plain(&other.pane),
-            presence::plain(path),
-            presence::age((ctx.now - other.at).max(0) as u64),
-        )
-    });
-    let claim_msg = space_claims::claimed_by_other(&ctx.dir, key, me, norm, ctx.now).map(
-        |(claim, claimed_path)| {
-            let label = presence::plain(&claim.label);
-            format!(
-                "{} (terminal {}) claimed {} ({label:?})",
-                presence::plain(&claim.agent),
-                presence::plain(&claim.pane),
-                presence::plain(&claimed_path),
-            )
-        },
-    );
-    let text = match (claim_msg, touch_msg) {
-        (Some(c), Some(t)) => format!(
-            "Heads up: {c}; {t}. Read the file again before you change it, keep the edit small, and tell the person if the two changes collide."
-        ),
-        (Some(c), None) => format!(
-            "Heads up: {c} in this space. Check with them before changing it, keep the edit small, and tell the person if the two changes collide."
-        ),
-        (None, Some(t)) => format!(
-            "Heads up: {t} in this space. Read the file again before you change it, keep the edit small, and tell the person if the two changes collide."
-        ),
-        (None, None) => return None,
+/// `hq space hook [--agent claude|codex|antigravity] <event>`: reads the hook input from stdin and
+/// prints the reply, if any.
+pub fn run_hook(event: &str, agent: &str) -> Result<()> {
+    let Some(agent) = HookAgent::parse(agent) else {
+        return Ok(());
     };
-    Some(context_reply(HOOK_PRE_TOOL_USE, &text))
-}
-
-/// `hq space hook <event>`: reads the hook input from stdin and prints the reply, if any.
-pub fn run_hook(event: &str) -> Result<()> {
     use std::io::Read;
     let mut input = String::new();
     let _ = std::io::stdin().read_to_string(&mut input);
@@ -442,8 +608,12 @@ pub fn run_hook(event: &str) -> Result<()> {
         cwd: std::env::current_dir().ok(),
         now: now(),
     };
-    if let Some(reply) = hook_reply(event, &input, &ctx) {
-        println!("{reply}");
+    match hook_reply_for(agent, event, &input, &ctx) {
+        Some(reply) => println!("{reply}"),
+        None if agent == HookAgent::Antigravity && HookEvent::parse(agent, event).is_some() => {
+            println!("{ANTIGRAVITY_EMPTY_REPLY}")
+        }
+        None => {}
     }
     Ok(())
 }
@@ -775,5 +945,143 @@ mod tests {
         assert!(text2.contains("HQ space: gemini (pane t5) joined on branch feat"));
         assert_eq!(space_events::read_cursor(&ctx.dir, "s1", "t1"), 3);
         assert!(hook_reply("prompt", "{}", &ctx).is_none());
+    }
+
+    #[test]
+    fn codex_hooks_cover_session_start_prompt_and_multi_file_apply_patch() {
+        let (_d, mut ctx) = setup(vec![pane("t1", Some("codex")), pane("t2", Some("claude"))]);
+
+        let start =
+            hook_reply_for(HookAgent::Codex, "SessionStart", r#"{"cwd":"/w"}"#, &ctx).unwrap();
+        let sv: serde_json::Value = serde_json::from_str(&start).unwrap();
+        assert_eq!(sv["hookSpecificOutput"]["hookEventName"], "SessionStart");
+        assert!(
+            sv["hookSpecificOutput"]["additionalContext"]
+                .as_str()
+                .unwrap()
+                .contains("claude t2")
+        );
+
+        space_events::append(
+            &ctx.dir,
+            "s1",
+            1008,
+            &[space_events::Event::Joined {
+                pane: "t3".into(),
+                agent: "gemini".into(),
+                folder: "/w".into(),
+                branch: Some("main".into()),
+            }],
+        )
+        .unwrap();
+        let prompt = hook_reply_for(HookAgent::Codex, "UserPromptSubmit", "{}", &ctx).unwrap();
+        let pv: serde_json::Value = serde_json::from_str(&prompt).unwrap();
+        assert_eq!(
+            pv["hookSpecificOutput"]["hookEventName"],
+            "UserPromptSubmit"
+        );
+        assert!(
+            pv["hookSpecificOutput"]["additionalContext"]
+                .as_str()
+                .unwrap()
+                .contains("gemini")
+        );
+
+        // t2 writes src/second.rs via apply_patch, then t1 patches two files where the second collides.
+        let patch_t2 = serde_json::json!({
+            "cwd": "/w",
+            "tool_name": "apply_patch",
+            "tool_input": {
+                "input": "*** Begin Patch\n*** Update File: src/second.rs\n@@\n-a\n+b\n*** End Patch"
+            }
+        })
+        .to_string();
+        ctx.pane = Some("t2".into());
+        ctx.now = 950;
+        assert!(hook_reply_for(HookAgent::Codex, "PostToolUse", &patch_t2, &ctx).is_none());
+
+        let patch_t1 = serde_json::json!({
+            "cwd": "/w",
+            "tool_name": "apply_patch",
+            "tool_input": {
+                "input": "*** Begin Patch\n*** Update File: src/first.rs\n@@\n-x\n+y\n*** Update File: src/second.rs\n@@\n-b\n+c\n*** End Patch"
+            }
+        })
+        .to_string();
+        ctx.pane = Some("t1".into());
+        ctx.now = 1010;
+        let pre = hook_reply_for(HookAgent::Codex, "PreToolUse", &patch_t1, &ctx).unwrap();
+        let ev: serde_json::Value = serde_json::from_str(&pre).unwrap();
+        assert_eq!(ev["hookSpecificOutput"]["hookEventName"], "PreToolUse");
+        let msg = ev["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap();
+        assert!(msg.contains("claude") && msg.contains("src/second.rs"));
+        assert!(ev.get("decision").is_none());
+    }
+
+    #[test]
+    fn antigravity_hooks_inject_steps_record_edits_and_never_answer_pre_edit() {
+        let (_d, mut ctx) = setup(vec![
+            pane("t1", Some("antigravity")),
+            pane("t2", Some("claude")),
+        ]);
+        let injected = |reply: &str| -> String {
+            let v: serde_json::Value = serde_json::from_str(reply).unwrap();
+            v["injectSteps"][0]["systemMessage"]["systemMessage"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+
+        let start = hook_reply_for(
+            HookAgent::Antigravity,
+            "SessionStart",
+            r#"{"cwd":"/w"}"#,
+            &ctx,
+        )
+        .unwrap();
+        assert!(injected(&start).contains("claude t2"));
+
+        space_events::append(
+            &ctx.dir,
+            "s1",
+            1008,
+            &[space_events::Event::Joined {
+                pane: "t3".into(),
+                agent: "codex".into(),
+                folder: "/w".into(),
+                branch: Some("main".into()),
+            }],
+        )
+        .unwrap();
+        let prompt = hook_reply_for(HookAgent::Antigravity, "PreInvocation", "{}", &ctx).unwrap();
+        assert!(injected(&prompt).contains("codex"));
+        assert!(hook_reply_for(HookAgent::Antigravity, "PreInvocation", "{}", &ctx).is_none());
+
+        // agy's real PostToolUse shape: the edited file is toolCall.args.Path.
+        let edit = serde_json::json!({
+            "cwd": "/w",
+            "hookEventName": "PostToolUse",
+            "toolCall": { "id": "c1", "name": "edit_file",
+                "args": { "Path": "/w/src/lib.rs", "Target": "a", "Replacement": "b" } }
+        })
+        .to_string();
+        ctx.now = 950;
+        assert!(hook_reply_for(HookAgent::Antigravity, "PostToolUse", &edit, &ctx).is_none());
+
+        ctx.pane = Some("t2".into());
+        ctx.now = 1010;
+        let claude_pre = serde_json::json!({
+            "cwd": "/w", "tool_input": { "file_path": "/w/src/lib.rs" }
+        })
+        .to_string();
+        let warn = hook_reply("pre-edit", &claude_pre, &ctx).unwrap();
+        assert!(warn.contains("antigravity") && warn.contains("/w/src/lib.rs"));
+
+        for event in ["PreToolUse", "pre-edit"] {
+            assert!(HookEvent::parse(HookAgent::Antigravity, event).is_none());
+            assert!(hook_reply_for(HookAgent::Antigravity, event, &edit, &ctx).is_none());
+        }
     }
 }
