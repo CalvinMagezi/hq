@@ -13,6 +13,7 @@ import { FindBar } from './find'
 import { addJumpButton } from './jump'
 import { closesEndedPane } from './keyboard'
 import { macKeyAction } from './keys'
+import { screenText } from './askhq'
 import { reopenDelay } from './retry'
 import { clampStep, loadStep, saveStep, zoomKey } from './zoom'
 import type { PaneEvent } from './types'
@@ -82,6 +83,8 @@ export interface PaneHooks {
   finished(): void
   /** The pane was clicked or typed in. */
   focused(): void
+  /** The Ask HQ button was pressed. */
+  ask?(): void
 }
 
 export class PaneTerm {
@@ -167,6 +170,17 @@ export class PaneTerm {
     this.find = new FindBar(doc, this.head ?? this.el, this.term)
     this.term.loadAddon(this.find.addon)
     addJumpButton(doc, this.el, this.term)
+    const ask = doc.createElement('button')
+    ask.type = 'button'
+    ask.className = 'pane-ask'
+    ask.textContent = 'Ask HQ'
+    ask.title = 'Ask HQ about this desk (Shift Cmd A)'
+    ask.addEventListener('mousedown', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+    })
+    ask.addEventListener('click', () => this.hooks.ask?.())
+    this.el.append(ask)
     this.term.attachCustomKeyEventHandler((e) => {
       // A helper's view is read only and holds the keyboard; Escape is the page's way out of it (xterm would swallow it).
       if (this.watching && e.key === 'Escape') return false
@@ -176,6 +190,8 @@ export class PaneTerm {
       }
       if (e.type === 'keydown' && e.metaKey && !e.altKey && !e.ctrlKey) {
         const k = e.key.toLowerCase()
+        // The page opens the Ask HQ panel for it; the terminal must not type it.
+        if (k === 'a' && e.shiftKey) return false
         if (k === 'f' && !e.shiftKey) {
           e.preventDefault()
           this.find.open()
@@ -375,6 +391,11 @@ export class PaneTerm {
         this.sending = false
       }
     })()
+  }
+
+  /** What this pane shows now, for Ask HQ: the visible rows and the recent scrollback. */
+  screenText(): string {
+    return screenText(this.term.buffer.active)
   }
 
   focus(): void {

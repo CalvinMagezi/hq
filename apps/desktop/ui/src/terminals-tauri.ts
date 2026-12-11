@@ -32,5 +32,6 @@ export const tauriBackend: Backend = {
   onCommand: (handler) => listen<string>('terminals-command', (e) => handler(e.payload)),
   onView: (handler) => listen<string>('view-changed', (e) => handler(e.payload)),
   hubRead: (what) => invoke('hub_read', { what }),
+  hubAsk: (question, screen, label) => invoke('hub_ask', { question, screen, label }),
   onWaiting: (handler) => listen<number>('web-waiting', (e) => handler(Number(e.payload) || 0)),
 }

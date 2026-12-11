@@ -15,6 +15,13 @@ const READ_TIMEOUT: Duration = Duration::from_secs(5);
 /// A larger answer is refused instead of held in memory: every route here lists a page of rows.
 const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 
+/// A desk question can take a whole model turn, so it waits far longer than a read.
+const ASK_TIMEOUT: Duration = Duration::from_secs(90);
+/// The most a question, a screen and a label may add up to; the server trims the screen further.
+const MAX_ASK_REQUEST_BYTES: usize = 64 * 1024;
+/// The one route the window may write to.
+const ASK_PATH: &str = "/api/desks/ask";
+
 /// One read the window may ask for. The page names it; the path is decided here.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -83,6 +90,55 @@ pub async fn read(upstream: SocketAddr, token: &str, what: &HubRead) -> Result<s
     serde_json::from_slice(&body).context("HQ's answer was not JSON")
 }
 
+/// Asks HQ one question about a desk, with the desk's visible text. The only write the window
+/// makes: it goes to [`ASK_PATH`] and nowhere else, and HQ never types anything into the desk.
+/// `token` must already be proven to belong to the server at `upstream`.
+pub async fn ask(
+    upstream: SocketAddr,
+    token: &str,
+    question: &str,
+    screen: &str,
+    label: &str,
+) -> Result<String> {
+    let body = serde_json::to_vec(&serde_json::json!({
+        "question": question, "screen": screen, "label": label,
+    }))?;
+    if body.len() > MAX_ASK_REQUEST_BYTES {
+        bail!("that question and screen are too large to send");
+    }
+    let client = reqwest::Client::builder()
+        .timeout(ASK_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .build()
+        .context("could not make the HTTP client")?;
+    let mut answer = client
+        .post(format!("http://{upstream}{ASK_PATH}"))
+        .bearer_auth(token)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(body)
+        .send()
+        .await
+        .context("HQ did not answer")?;
+    let status = answer.status();
+    let mut bytes = Vec::new();
+    while let Some(chunk) = answer.chunk().await.context("HQ's answer broke off")? {
+        if bytes.len() + chunk.len() > MAX_BODY_BYTES {
+            bail!("HQ's answer was too large");
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
+    if !status.is_success() {
+        let why = json["error"].as_str().unwrap_or("it could not answer");
+        bail!("HQ answered {status}: {why}");
+    }
+    json["answer"]
+        .as_str()
+        .map(str::to_string)
+        .context("HQ's answer had no text")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,6 +173,35 @@ mod tests {
             let p = r.path();
             assert!(p.starts_with("/api/") && !p.contains(".."), "{p}");
         }
+    }
+
+    #[tokio::test]
+    async fn an_ask_posts_only_to_the_desk_route_and_returns_the_answer() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let seen = tokio::spawn(async move {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 8192];
+            let n = s.read(&mut buf).await.unwrap();
+            let reply = r#"{"answer":"All good."}"#;
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{reply}",
+                reply.len()
+            );
+            s.write_all(head.as_bytes()).await.unwrap();
+            String::from_utf8_lossy(&buf[..n]).to_string()
+        });
+        let got = ask(addr, "tok", "Is it stuck?", "$ ls", "api")
+            .await
+            .unwrap();
+        assert_eq!(got, "All good.");
+        let request = seen.await.unwrap();
+        assert!(request.starts_with("POST /api/desks/ask "), "{request}");
+        assert!(request.to_lowercase().contains("bearer tok"));
+        let big = "x".repeat(MAX_ASK_REQUEST_BYTES);
+        let err = ask(addr, "tok", "q", &big, "api").await.unwrap_err();
+        assert!(format!("{err:#}").contains("too large"));
     }
 
     #[tokio::test]

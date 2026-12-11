@@ -4,6 +4,7 @@ import { plainError } from '../plainError'
 import type { Backend } from './api'
 import { crowded } from './crowd'
 import { agentLook, needWords } from './agents'
+import { createAskPanel } from './askhq'
 import { agentRows, agentsText, branchTip, listsKey, clock, distance, untilNextMinute, spaceNeed, dotColor, elapsed, folderName, groups, helperGroups, initial, shellQuote, spaceTitle, tabLabel, tabNeed, wholePath, workingText, type AgentRow, type HelperRow } from './format'
 import { askText, drawTests, testRuns, type TestRun } from './browsertests'
 import { drawFleet, fleetOf, type FleetRow } from './fleet'
@@ -47,6 +48,8 @@ function scrollOf(...els: HTMLElement[]): () => void {
   return () => els.forEach((el, i) => (el.scrollTop = at[i]))
 }
 
+/** The longest desk name HQ accepts. */
+const ASK_LABEL_CHARS = 80
 const POLL_MS = 1500
 const SUGGEST_MS = 120
 /** One look in this many also reads the mods folder. */
@@ -441,6 +444,25 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       footEl.textContent = plainError(e)
     }
   }
+
+  // Ask HQ: a panel docked right of the floor. It sends the pane's own text with a question; nothing is typed into the desk.
+  const askPanel = createAskPanel(doc, backend, plainError)
+  appEl.append(askPanel.el)
+  function paneLabel(id: string): string {
+    const tab = view?.layout.spaces.flatMap((s) => s.tabs).find((t) => panesOf(t.root).includes(id))
+    return (tab ? tabLabel(tab, view?.panes[id]) : id).slice(0, ASK_LABEL_CHARS)
+  }
+  function openAsk(pane: string | undefined): void {
+    const t = pane ? terms.get(pane) : undefined
+    if (pane && t) askPanel.open(paneLabel(pane), () => t.screenText())
+  }
+  const onAskKey = (e: KeyboardEvent) => {
+    if (!e.metaKey || !e.shiftKey || e.altKey || e.ctrlKey || e.key.toLowerCase() !== 'a' || current !== 'terminals') return
+    e.preventDefault()
+    openAsk(focused())
+  }
+  doc.addEventListener('keydown', onAskKey)
+  unlisteners.push(() => doc.removeEventListener('keydown', onAskKey))
 
   const focused = (): string | undefined => activeTab(activeSpace(view?.layout ?? { spaces: [] }))?.focus
 
@@ -1129,6 +1151,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
           {
             finished: () => void act({ type: 'close_pane', pane: box.id }, { stay: true }),
             focused: () => focusPane(box.id),
+            ask: () => openAsk(box.id),
           },
           doc,
         )
