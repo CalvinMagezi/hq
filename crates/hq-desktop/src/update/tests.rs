@@ -382,3 +382,30 @@ fn only_a_stale_empty_host_is_moved_to_the_new_build() {
     assert!(!j(serde_json::json!({"binary_stale": false, "agents": 0})));
     assert!(!j(serde_json::json!({"agents": 0})));
 }
+
+#[tokio::test]
+async fn install_when_idle_waits_for_a_staged_update_and_is_shown() {
+    let w = world();
+    let s = Signer::new(3);
+    let u = updater(
+        &w,
+        &s,
+        Build::new(Some("0.9.1-main.1000"), None),
+        net(HashMap::new()),
+        String::new(),
+    );
+    let nobody = w.home.join("no-host-here");
+    assert!(!u.status().when_idle);
+    u.set_when_idle(true);
+    assert!(u.status().when_idle);
+    // Nothing is staged, so there is nothing to install yet even with no desk working.
+    assert!(!u.due_when_idle(&nobody));
+    u.set_when_idle(false);
+    assert!(!u.status().when_idle);
+}
+
+#[test]
+fn a_host_that_does_not_answer_has_nothing_working() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(due(&[Some(&dir.path().join("gone")), None]));
+}

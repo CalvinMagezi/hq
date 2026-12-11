@@ -9,6 +9,8 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const GIT_TIMEOUT: Duration = Duration::from_secs(3);
+/// A checkout of a large repository takes a while; killing git halfway leaves a broken worktree.
+const WORKTREE_TIMEOUT: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_millis(10);
 /// Most uncommitted paths reported for one desk, keeping the dialog fast in large repos.
 pub const MAX_CHANGES: usize = 200;
@@ -95,6 +97,53 @@ pub fn read(folder: &Path) -> GitInfo {
         info.gone = gone;
     }
     info
+}
+
+/// Creates a new git worktree on a new branch `branch` from `folder`'s current HEAD at `path`.
+/// Uses argv directly so branch names and paths never touch a shell.
+pub fn add_worktree(folder: &Path, branch: &str, path: &Path) -> Result<(), String> {
+    let mut child = Command::new("git")
+        .arg("-C")
+        .arg(folder)
+        .args(["worktree", "add", "-b", branch])
+        .arg(path)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("could not run git: {e}"))?;
+    wait_worktree(&mut child)
+}
+
+fn wait_worktree(child: &mut std::process::Child) -> Result<(), String> {
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(_)) => return Err(read_stderr(child)),
+            Ok(None) if started.elapsed() < WORKTREE_TIMEOUT => std::thread::sleep(POLL),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("git took too long to create the worktree".to_string());
+            }
+        }
+    }
+}
+
+fn read_stderr(child: &mut std::process::Child) -> String {
+    let mut err = String::new();
+    if let Some(mut pipe) = child.stderr.take() {
+        let _ = pipe.read_to_string(&mut err);
+    }
+    let first = err.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+    let cleaned = first.trim().trim_start_matches("fatal: ").trim();
+    if cleaned.is_empty() {
+        "git could not create the worktree".to_string()
+    } else {
+        cleaned.to_string()
+    }
 }
 
 /// `origin/main<TAB>ahead 2, behind 3` (either part may be missing, and `gone` replaces both).

@@ -14,6 +14,7 @@ import * as spine from './spine'
 import { agentMark as agentMarkOf } from './agentmark'
 import { endDeskCopy, floorLine, paneHeaderData } from './desk'
 import { EndDeskDialog } from './enddialog'
+import { openNewDesk } from './newdesk'
 import { closeKeyDoes, installRowKeys, isTerminalInput, isTextField } from './keyboard'
 import { PaneTerm, changeZoom, setLook } from './pane'
 import { scrollToShow } from './inview'
@@ -424,6 +425,23 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     void act({ type: 'close_pane', pane })
   }
 
+  function openDesk(target: Space): void {
+    openNewDesk(doc, {
+      host: stage,
+      space: target,
+      branch: view?.git[target.id]?.branch ?? null,
+      agents: view?.agents ?? [],
+      submit: async (action) => {
+        const next = await backend.act(action)
+        closeHelper()
+        closeTests()
+        await toTerminals()
+        show(next)
+      },
+      onClose: () => markFocus(),
+    })
+  }
+
   function run(command: string): void {
     const layout = view?.layout
     const space = layout && activeSpace(layout)
@@ -439,7 +457,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     if (!space || !tab) return
     const pane = tab.focus
     const go = (a: Action) => void act(a)
-    if (command === 'new_tab') return go({ type: 'new_tab', space: space.id })
+    if (command === 'new_tab') return openDesk(space)
     if (command === 'rename_tab') {
       tabsEl.querySelector<HTMLElement>('.tab.on .label')?.dispatchEvent(new MouseEvent('dblclick'))
       return
@@ -594,6 +612,13 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       mark.append(need === 'working' ? h(doc, 'span', 'spin') : h(doc, 'span', 'alert', '!'))
       row.append(mark)
     }
+    const addDesk = h(doc, 'button', 'add-desk', '', { type: 'button', title: 'New desk on this floor', 'aria-label': `New desk on ${title}` })
+    addDesk.append(icon(doc, 'plus', 11))
+    addDesk.addEventListener('click', (e) => {
+      e.stopPropagation()
+      openDesk(space)
+    })
+    row.append(addDesk)
     const close = h(doc, 'button', 'close', '', { title: 'Close space', 'aria-label': 'Close space' })
     close.append(icon(doc, 'close', 11))
     guardedClose(close, here, () => void act({ type: 'close_space', space: space.id }))
@@ -978,8 +1003,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     // A panel (Overview, Browser tests) or the end-desk modal is over the terminals: the keyboard
     // stays there, not in the terminal hidden beneath it.
     if (tests || endDialog.isOpen) return
-    // Not while a field (the new space folder, a name being typed) has the keyboard.
-    if (tab && !(doc.activeElement instanceof HTMLInputElement)) terms.get(tab.focus)?.focus()
+    // Not while a field (the new space folder, a name being typed, or the New desk modal) has the keyboard.
+    if (tab && !(doc.activeElement instanceof HTMLInputElement) && !doc.querySelector('.nd-backdrop')) terms.get(tab.focus)?.focus()
   }
 
   function place(el: HTMLElement, box: { x: number; y: number; w: number; h: number }): void {

@@ -26,6 +26,13 @@ class ChatSlotTest {
         assertEquals(SlotItem.None, ChatSlot.pick(hasApproval = false, offered = null, result = null))
     }
 
+    @Test fun aQuestionWithButtonsKeepsEveryOfferAndPillOutOfTheSlotButAnApproval() {
+        val local = LocalOffer(LocalOfferKind.Repo, "Connect GitHub?", "Yes", "Not now")
+        assertEquals(SlotItem.None, ChatSlot.pick(hasApproval = false, offered = offer, result = null, localOffer = local, hasNow = true, asking = true))
+        assertEquals(SlotItem.None, ChatSlot.pick(hasApproval = false, offered = null, result = OfferResult.Later, asking = true))
+        assertEquals(SlotItem.Approval, ChatSlot.pick(hasApproval = true, offered = offer, result = null, asking = true))
+    }
+
     @Test fun yesNotNowLaterAreOfferedAndLaterHidesOnceUsedOrUnsupported() {
         assertEquals(listOf(OfferAnswer.Yes, OfferAnswer.NotNow, OfferAnswer.Later), ChatSlot.answers(offer, laterSupported = true))
         assertEquals(listOf(OfferAnswer.Yes, OfferAnswer.NotNow), ChatSlot.answers(offer.copy(laterUsed = true), laterSupported = true))

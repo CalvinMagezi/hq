@@ -51,9 +51,9 @@ const VIEW: View = {
     ],
   },
   git: {
-    [`${HOME}/code/project-one`]: { branch: 'main', ahead: 0, behind: 3, upstream: 'origin/main' },
-    [`${HOME}/code/project-two`]: { branch: 'release/1.4', ahead: 1, behind: 0 },
-    [`${HOME}/code/project-three`]: { branch: 'develop', ahead: 0, behind: 0 },
+    s1: { branch: 'main', ahead: 0, behind: 3, upstream: 'origin/main' },
+    s2: { branch: 'release/1.4', ahead: 1, behind: 0 },
+    s3: { branch: 'develop', ahead: 0, behind: 0 },
   },
   panes: {
     p1: pane('Fix login', 'claude', 'working', 'Fix login', `${HOME}/code/project-one`, 720),
@@ -63,6 +63,11 @@ const VIEW: View = {
   },
   helpers: [pane('Review PR 212', 'claude', 'working', 'Two findings so far', `${HOME}/code/project-one`, 2460)],
   lanes: [],
+  agents: [
+    { id: 'claude-code', name: 'Claude Code' },
+    { id: 'codex', name: 'Codex' },
+    { id: 'antigravity', name: 'Antigravity' },
+  ],
 }
 
 const SAMPLE_OUTPUT: Record<string, string> = {
@@ -100,7 +105,19 @@ const HUB_SAMPLES: Record<HubRead['kind'], unknown> = { inbox: [], desks: [], de
 const backend: Backend = {
   start: async () => undefined,
   view: async () => VIEW,
-  act: async () => VIEW,
+  act: async (action) => {
+    if (action.type === 'new_desk') {
+      const space = VIEW.layout.spaces.find((s) => s.id === action.space)
+      if (space) {
+        const id = `t${space.tabs.length + 10}`
+        const paneId = `p${space.tabs.length + 10}`
+        space.tabs.push({ id, name: action.job.slice(0, 40), focus: paneId, root: { kind: 'pane', id: paneId, folder: `${space.folder}/.hq-desks/${action.branch}` } })
+        space.active_tab = id
+        VIEW.layout.active = space.id
+      }
+    }
+    return VIEW
+  },
   open: async (id) => {
     const sample = SAMPLE_OUTPUT[id]
     if (!sample) return
@@ -161,4 +178,19 @@ if (STATE === 'find') {
 
 if (STATE === 'end' || PARAMS.has('enddesk')) {
   setTimeout(() => commandHandlers.forEach((h) => h('close_pane')), 300)
+}
+
+// `?newdesk` opens the New desk modal on load so it can be inspected or screenshotted directly.
+const params = new URLSearchParams(window.location.search)
+if (params.has('newdesk')) {
+  setTimeout(() => {
+    document.querySelector<HTMLButtonElement>('.row .add-desk')?.click()
+    if (params.get('newdesk') === 'filled') {
+      const area = document.querySelector<HTMLTextAreaElement>('.nd-textarea')
+      if (area) {
+        area.value = 'Make the login page keep the next value when it is empty'
+        area.dispatchEvent(new Event('input', { bubbles: true }))
+      }
+    }
+  }, 150)
 }

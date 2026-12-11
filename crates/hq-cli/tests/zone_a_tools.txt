@@ -10,6 +10,7 @@
 # report_done records the caller's own finished report and moves only its own task from in progress to ready for review; harness_session_keep sets one flag that stops HQ closing a finished helper, as harness_session_stop is the opposite flag, and closing is reversible.
 # identity_note adds one short plain sentence to HQ's own identity note, which the owner can read with its history. It is refused to a session that has read outside text or runs unattended (governance::tainted_calls::identity_refusal), to helpers and outside callers (in the tool), and cannot touch the owner's sections or SOUL.md. A card per line would defeat the point.
 # Add a line only after deciding the tool needs no approval.
+# pr_watch only reads pull request checks through the owner's computer and posts one chat line and one notification when they settle: no model call, at most 10 watches, closed to unattended turns (`requires_live_user_turn`), and the text it writes carries only repository names and numbers.
 agent_delegate
 agent_message_send
 agent_read_inbox
@@ -56,6 +57,7 @@ office_edit
 office_export
 office_file
 office_open
+pr_watch
 remind_cancel
 remind_create
 remind_update

@@ -71,6 +71,11 @@ export interface PaneInfo {
   meta?: Record<string, string>
 }
 
+export interface InstalledAgent {
+  id: string
+  name: string
+}
+
 export interface View {
   layout: Layout
   git: Record<string, GitInfo>
@@ -80,6 +85,8 @@ export interface View {
   helpers?: PaneInfo[]
   /** Browser lanes on this computer, newest first (`hq_desktop::terminals::lanes`). Absent from an older shell. */
   lanes?: BrowserLane[]
+  /** Coding helpers found installed on this computer (`hq_desktop::helpers::SPECS`). */
+  agents?: InstalledAgent[]
   home: string
 }
 
@@ -109,6 +116,7 @@ export interface BrowserLane {
 export type Action =
   | { type: 'new_space'; folder: string }
   | { type: 'new_tab'; space: string }
+  | { type: 'new_desk'; space: string; agent: string; job: string; branch: string }
   | { type: 'split'; pane: string; dir: Dir }
   | { type: 'close_pane'; pane: string }
   | { type: 'close_tab'; tab: string }
