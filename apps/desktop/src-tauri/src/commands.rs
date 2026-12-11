@@ -280,8 +280,11 @@ fn awareness_set(
     on: bool,
     agent: Option<hq_desktop::awareness::AgentKind>,
 ) -> Reply<()> {
-    app.set_awareness(agent.unwrap_or(hq_desktop::awareness::AgentKind::Claude), on)
-        .map_err(shown)
+    app.set_awareness(
+        agent.unwrap_or(hq_desktop::awareness::AgentKind::Claude),
+        on,
+    )
+    .map_err(shown)
 }
 
 /// Lends this computer's model to its hubs, or stops at once.
