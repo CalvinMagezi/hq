@@ -179,3 +179,42 @@ test('another tab marking a chat private shows on this one, and opening it again
   handleChatEvent({ type: 'thread_private', thread_id: 't', private: 'yes' })
   expect(useThreadStore.getState().threads[0].private).toBe(false)
 })
+
+test('a message sent while HQ works shows as waiting, then as used, and the reply keeps streaming', () => {
+  handleChatEvent({ type: 'turn_start', thread_id: 't' })
+  handleChatEvent({ type: 'text_delta', thread_id: 't', content: 'Looking in the ' })
+  handleChatEvent({ type: 'steer_accepted', thread_id: 't', client_id: 'local-9', content: 'use the other folder' })
+  let list = useThreadStore.getState().threadMessages.t
+  expect(list.at(-1)).toMatchObject({ messageId: 'local-9', role: 'user', content: 'use the other folder', steering: 'waiting' })
+  // Another repeat of the same frame (a resend) adds nothing.
+  handleChatEvent({ type: 'steer_accepted', thread_id: 't', client_id: 'local-9', content: 'use the other folder' })
+  expect(useThreadStore.getState().threadMessages.t.filter((m) => m.messageId === 'local-9')).toHaveLength(1)
+
+  handleChatEvent({
+    type: 'steer_applied',
+    thread_id: 't',
+    client_id: 'local-9',
+    user_message: { message_id: 'm9', thread_id: 't', role: 'user', content: 'use the other folder', created_at: '2026-12-11T06:00:00Z' },
+  })
+  list = useThreadStore.getState().threadMessages.t
+  expect(list.filter((m) => m.messageId === 'local-9')).toHaveLength(0)
+  expect(list.at(-1)).toMatchObject({ messageId: 'm9', content: 'use the other folder', steering: 'used' })
+  // The reply was not restarted: what it wrote is still there and still live.
+  expect(live('t').content).toBe('Looking in the ')
+
+  handleChatEvent({ type: 'turn_end', thread_id: 't', message_id: 'm10' })
+})
+
+test('a waiting message that the reply never took is swapped for the saved copy when its own reply starts', () => {
+  handleChatEvent({ type: 'steer_accepted', thread_id: 't2', client_id: 'local-5', content: 'one more thing' })
+  handleChatEvent({
+    type: 'turn_start',
+    thread_id: 't2',
+    client_id: 'local-5',
+    user_message: { message_id: 'm5', thread_id: 't2', role: 'user', content: 'one more thing', created_at: '2026-12-11T06:00:00Z' },
+  })
+  const mine = useThreadStore.getState().threadMessages.t2
+  expect(mine).toHaveLength(1)
+  expect(mine[0].messageId).toBe('m5')
+  expect(mine[0].steering).toBeUndefined()
+})

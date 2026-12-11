@@ -36,6 +36,8 @@ export const en = {
   outbox_line_next_window: "Saved in HQ Hub. It is next.",
   outbox_sending: "Sending {n} of {m}",
   outbox_line_behind_reply: "HQ is finishing a reply. This one is next.",
+  chat_steer_waiting: "HQ has this. It will use it at its next step.",
+  chat_steer_used: "HQ is using this now.",
   outbox_send_now: "Send now",
   outbox_remove: "Remove",
   outbox_shared_send: "Send turns on when HQ is back. Your text stays in the box.",
