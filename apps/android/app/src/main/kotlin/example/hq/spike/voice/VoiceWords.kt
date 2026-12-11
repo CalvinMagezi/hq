@@ -34,11 +34,17 @@ object VoiceWords {
         },
     )
 
+    /** The round button's word: with words already in the box a tap adds to them, so it says so. */
+    fun action(w: Words, state: VoiceState): String =
+        if (state.draft.isNotBlank() && state.phase in ADDING) w.s(R.string.voice_act_more) else action(w, state.phase)
+
+    private val ADDING = setOf(VoicePhase.Checking, VoicePhase.Idle)
+
     fun action(w: Words, phase: VoicePhase): String = w.s(
         when (phase) {
             VoicePhase.Preparing, VoicePhase.NeedsModel, VoicePhase.Downloading -> R.string.voice_act_wait
             VoicePhase.Listening -> R.string.voice_act_done
-            VoicePhase.Checking -> R.string.voice_act_again
+            VoicePhase.Checking -> R.string.voice_act_more
             VoicePhase.Thinking, VoicePhase.LookingUp, VoicePhase.Answering -> R.string.voice_act_stop
             VoicePhase.Idle, VoicePhase.ModelReady -> R.string.voice_act_ask
             VoicePhase.MicNeeded -> R.string.voice_mic_allow_cd

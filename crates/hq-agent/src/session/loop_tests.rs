@@ -464,6 +464,7 @@ fn event_names(events: &[SessionEvent]) -> Vec<&'static str> {
             SessionEvent::StepCredits { .. } => "step_credits",
             SessionEvent::Timing(_) => "timing",
             SessionEvent::Recalled { .. } => "recalled",
+            SessionEvent::Steered { .. } => "steered",
         })
         .collect()
 }
@@ -895,6 +896,38 @@ async fn steer_mid_stream_aborts_cleanly_without_a_truncation_error() {
     assert_eq!(output.steered.as_deref(), Some("actually, do this instead"));
     assert!(output.error.is_none(), "got error: {:?}", output.error);
     assert_eq!(output.content, "partial");
+}
+
+#[tokio::test]
+async fn a_steer_waiting_at_a_step_boundary_reaches_the_model_and_says_so() {
+    let provider = Arc::new(MockProvider::new(
+        vec![BufferedReply::Complete("on it".to_string())],
+        vec![],
+    ));
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let mut agent = session(provider.clone(), vec![]);
+    let sink = events.clone();
+    agent.on_event(move |event| sink.lock().unwrap().push(event));
+    *agent.steer_handle().lock().unwrap() = Some("use the other folder".to_string());
+
+    let done = agent.prompt("start").await.unwrap();
+
+    assert_eq!(done.text(), "on it");
+    let steered: Vec<String> = events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|e| match e {
+            SessionEvent::Steered { text } => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(steered, ["use the other folder"]);
+    let requests = provider.requests.lock().unwrap();
+    let last = requests[0].messages.last().unwrap();
+    assert!(last.content.contains("use the other folder"));
+    // A correction is not a restart: the model is told to keep what is done.
+    assert!(last.content.contains("Keep the work already done"));
 }
 
 #[tokio::test]

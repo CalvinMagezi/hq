@@ -18,6 +18,7 @@ class ChatOutboxSenderTest {
     private fun add(id: String, thread: String? = "t1") = box.add(ChatOutbox.Entry(id, thread, id, id, emptyList(), clock))
     private fun started(id: String, thread: String = "t1") = sender.onEvent(ChatEvent.TurnStart(thread, id, null))
     private fun ended(thread: String = "t1") = sender.onEvent(ChatEvent.TurnEnd(thread, "r", false))
+    private fun taken(id: String, thread: String = "t1") = sender.onEvent(ChatEvent.SteerAccepted(thread, id, id))
 
     @Test
     fun nothingGoesWhileOfflineAndEverythingGoesInOrderWhenBack() {
@@ -27,22 +28,45 @@ class ChatOutboxSenderTest {
         sender.setReady(true)
         assertEquals(listOf("a"), sent)
         started("a")
-        assertEquals("b waits for a's reply", listOf("a"), sent)
+        assertEquals("a's reply is running, so b goes into it", listOf("a", "b"), sent)
+        taken("b")
         ended()
-        assertEquals(listOf("a", "b"), sent)
-        started("b"); ended()
         assertTrue(box.all().isEmpty())
     }
 
     @Test
-    fun aMessageBehindARunningReplyGoesWhenTheReplyEnds() {
+    fun aPlainMessageGoesIntoARunningReplyAtOnceAndLeavesTheOutboxWhenHqHasIt() {
         sender.setReady(true)
         sender.onEvent(ChatEvent.TurnStart("t1", "typed-earlier", null))
         add("next")
         sender.pump()
-        assertTrue(sent.isEmpty())
-        ended()
         assertEquals(listOf("next"), sent)
+        taken("next")
+        assertTrue(box.all().isEmpty())
+    }
+
+    @Test
+    fun aMessageWithFilesStillWaitsForTheReplyToEnd() {
+        sender.setReady(true)
+        sender.onEvent(ChatEvent.TurnStart("t1", "typed-earlier", null))
+        box.add(ChatOutbox.Entry("pic", "t1", "pic", "pic", listOf(example.hq.spike.ui.chat.blocks.Attachment("a.png", "/a.png", "image/png", 3L)), clock))
+        add("after")
+        sender.pump()
+        assertTrue("the plain one does not overtake the one with a file", sent.isEmpty())
+        ended()
+        assertEquals(listOf("pic"), sent)
+    }
+
+    @Test
+    fun aReplyHqCannotSteerKeepsItsChatWaitingForTheEnd() {
+        add("a"); add("b")
+        sender.setReady(true)
+        assertEquals(listOf("a"), sent)
+        sender.onEvent(ChatEvent.Rejected("a", "t1", "busy", running = true))
+        sender.pump()
+        assertEquals("no loop of resends against a reply that will not take them", listOf("a"), sent)
+        ended()
+        assertEquals(listOf("a", "a"), sent)
     }
 
     @Test
@@ -51,7 +75,9 @@ class ChatOutboxSenderTest {
         sender.onEvent(ChatEvent.TurnStart("t1", "x", null))
         add("in-t1", "t1"); add("in-t2", "t2")
         sender.pump()
-        assertEquals(listOf("in-t2"), sent)
+        assertEquals(listOf("in-t1"), sent)
+        taken("in-t1")
+        assertEquals(listOf("in-t1", "in-t2"), sent)
     }
 
     @Test
