@@ -33,6 +33,7 @@ import kotlinx.coroutines.launch
 import example.hq.spike.data.suiteAddPeerSink
 import example.hq.spike.data.suiteCheckSink
 import example.hq.spike.data.suiteSinks
+import example.hq.spike.ui.theme.HqKeyboard
 
 /**
  * Cold storage on the Backup page: the sinks that keep sealed originals away from this phone, whether each answers now, a way to
@@ -87,8 +88,8 @@ internal fun ColdStorageCard() {
             title = { Text(stringResource(R.string.cold_add_title), style = HqType.BodyBold, color = Mts.Ink) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(name, { name = it.lowercase(); failed = false }, label = { Text(stringResource(R.string.cold_name)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(addr, { addr = it; failed = false }, label = { Text(stringResource(R.string.cold_addr)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(name, { name = it.lowercase(); failed = false }, label = { Text(stringResource(R.string.cold_name)) }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = HqKeyboard.Plain)
+                    OutlinedTextField(addr, { addr = it; failed = false }, label = { Text(stringResource(R.string.cold_addr)) }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = HqKeyboard.Address)
                     Text(stringResource(R.string.cold_addr_hint), style = HqType.Caption, color = Mts.InkMuted)
                     if (failed) Text(stringResource(R.string.cold_failed), style = HqType.BodySm, color = Mts.InkMuted)
                 }
@@ -136,7 +137,7 @@ internal fun ColdStorageCard() {
             title = { Text(stringResource(R.string.cold_check_title, sink.id), style = HqType.BodyBold, color = Mts.Ink) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(code, { code = it.uppercase(); failed = false }, label = { Text(stringResource(R.string.cold_code_label)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(code, { code = it.uppercase(); failed = false }, label = { Text(stringResource(R.string.cold_code_label)) }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = HqKeyboard.Code)
                     if (failed) Text(stringResource(R.string.cold_check_failed), style = HqType.BodySm, color = Mts.InkMuted)
                 }
             },

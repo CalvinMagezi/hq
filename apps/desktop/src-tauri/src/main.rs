@@ -6,14 +6,16 @@
 
 mod commands;
 mod menu;
+mod mod_commands;
 #[cfg(target_os = "macos")]
 mod native;
 mod notify;
 mod terminal_commands;
+mod update_commands;
 mod workspace;
 
 use hq_core::config::HqConfig;
-use hq_desktop::terminals::app::App as Terminals;
+use hq_desktop::terminals::app::{Action, App as Terminals};
 use hq_desktop::terminals::wire::wire;
 use hq_desktop::{Desktop, DesktopInit};
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -29,6 +31,26 @@ const CLOSED: u8 = 2;
 /// Where pane output is sent. Set once the app exists; the terminals are made before it does.
 static APP_HANDLE: OnceLock<tauri::AppHandle> = OnceLock::new();
 
+/// Finishes a terminal-host move an earlier run began, or moves a host that is still on the old
+/// build right after an update. The gate is taken here, before the window opens its panes, and
+/// released when the move is over.
+fn start_handover(
+    terminals: &Arc<Terminals>,
+    desktop: &Arc<hq_desktop::Desktop>,
+    updater: &Arc<hq_desktop::update::Updater>,
+) {
+    let guard = terminals.begin_move();
+    let (terminals, program, updater) = (terminals.clone(), desktop.program(), updater.clone());
+    std::thread::spawn(move || {
+        let after_update = updater.status().updated.is_some();
+        let moved = terminals.startup_handover(&program, after_update, updater.build());
+        drop(guard);
+        if let Some(m) = moved {
+            updater.add_notes(m.summary(), m.failed);
+        }
+    });
+}
+
 /// The terminal logic, which sends each pane's output to the Terminals window.
 fn open_terminals() -> Arc<Terminals> {
     let home = std::env::var_os("HOME")
@@ -42,7 +64,30 @@ fn open_terminals() -> Arc<Terminals> {
     // A flood of output (a build, a long diff) reaches the window in few large events, not
     // thousands of small ones; a typed key's echo is never held.
     let sink = hq_desktop::terminals::batch::batched(sink);
-    Arc::new(Terminals::new(home.join(".hq").join("desktop"), home, sink))
+    // The same folder `native_host_dir` refuses to follow, so the two cannot disagree.
+    let desktop_dir = hq_core::config::HqConfig::hq_dir().join("desktop");
+    Arc::new(Terminals::new(desktop_dir, home, sink))
+}
+
+/// The app's own updates (`hq_desktop::update`): checks the signed release channel in the
+/// background and stages a newer build, so the Update control installs it with one tap.
+fn open_updater(desktop: &Desktop) -> Arc<hq_desktop::update::Updater> {
+    use hq_desktop::update::{Options, Updater, fetch::Http, files::System};
+    let home = std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_default();
+    let opts = Options::for_app(
+        home,
+        std::env::current_exe().ok(),
+        desktop.release_repo(),
+        option_env!("HQ_BUILD_VERSION"),
+        option_env!("HQ_GIT_SHA"),
+    );
+    let fetch: Arc<dyn hq_desktop::update::fetch::Fetch> = match Http::new() {
+        Ok(http) => Arc::new(http),
+        Err(e) => fatal(&format!("could not set up downloads: {e}")),
+    };
+    Arc::new(Updater::new(opts, fetch, Arc::new(System)))
 }
 
 /// What the control window reads when it loads: a problem found while opening the app or a link.
@@ -52,6 +97,10 @@ pub struct Startup {
 
 /// Tells the person why the app cannot open. A double-clicked app has no terminal to print to.
 fn fatal(message: &str) -> ! {
+    let message = format!(
+        "{}. Quit HQ and open it again. If this keeps happening, restart your Mac.",
+        hq_desktop::plain::words(message).trim_end_matches('.')
+    );
     eprintln!("{message}");
     let escaped = message.replace('\\', "\\\\").replace('"', "\\\"");
     let _ = std::process::Command::new("osascript")
@@ -69,7 +118,8 @@ fn open_desktop() -> (Arc<Desktop>, Startup) {
         Err(e) => (
             HqConfig::default(),
             Some(format!(
-                "Could not read the HQ config, using defaults: {e:#}"
+                "Could not read the HQ config, using defaults: {}",
+                hq_desktop::plain::words(&format!("{e:#}"))
             )),
         ),
     };
@@ -97,6 +147,15 @@ fn main() {
         .init();
     let (desktop, startup) = open_desktop();
     let terminals = open_terminals();
+    let mods = Arc::new(hq_desktop::mods::Mods::new(
+        &std::env::var_os("HOME")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_default()
+            .join(".hq")
+            .join("desktop"),
+    ));
+    let updater = open_updater(&desktop);
+    let updater_for_setup = updater.clone();
     let for_setup = desktop.clone();
     let terminals_for_setup = terminals.clone();
     let phase = Arc::new(AtomicU8::new(RUNNING));
@@ -104,6 +163,8 @@ fn main() {
     let app = tauri::Builder::default()
         .manage(desktop.clone())
         .manage(terminals.clone())
+        .manage(mods)
+        .manage(updater.clone())
         .manage(startup)
         .manage(workspace::Current::default())
         .manage(workspace::Sidebar::default())
@@ -114,16 +175,24 @@ fn main() {
             let _ = APP_HANDLE.set(app.handle().clone());
             // The person's terminals come back where they left them. A first start, with no
             // terminal yet, opens on the control page, where this computer is set up.
+            // Right after an update the terminal host may still be the old build: the panes wait
+            // (the gate) while it is moved and each agent that was running is resumed.
+            start_handover(&terminals_for_setup, &for_setup, &updater_for_setup);
             workspace::build(app.handle())?;
             notify::watch(app.handle().clone(), terminals_for_setup.clone());
-            if !terminals_for_setup.has_spaces() {
+            tauri::async_runtime::spawn(updater_for_setup.clone().run_forever());
+            // Otherwise the page that was in front when the app last closed comes back (Chat,
+            // Needs you, Notes), so a relaunch after an update lands where you were.
+            let first = if terminals_for_setup.has_spaces() {
+                workspace::saved_view()
+            } else {
+                Some(hq_desktop::workspace::View::Hub)
+            };
+            if let Some(view) = first {
                 let (handle, desktop) = (app.handle().clone(), for_setup.clone());
                 tauri::async_runtime::spawn(async move {
-                    if let Err(e) =
-                        workspace::show_view(&handle, &desktop, hq_desktop::workspace::View::Hub)
-                            .await
-                    {
-                        eprintln!("could not open the control page: {e}");
+                    if let Err(e) = workspace::show_view(&handle, &desktop, view).await {
+                        eprintln!("could not open the page shown last: {e}");
                     }
                 });
             }
@@ -177,7 +246,22 @@ fn main() {
             label,
             event: tauri::WindowEvent::Resized(_) | tauri::WindowEvent::ScaleFactorChanged { .. },
             ..
-        } if label == workspace::WINDOW => workspace::lay_out(app),
+        } if label == workspace::WINDOW => {
+            workspace::lay_out(app);
+            workspace::remember_place(app);
+        }
+        RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::Moved(_),
+            ..
+        } if label == workspace::WINDOW => workspace::remember_place(app),
+        // Coming back to the app (Cmd Tab, a click on the Dock, a Space switch) leaves the keyboard
+        // with no web view in a window that holds several. Give it back to the one in front.
+        RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::Focused(true),
+            ..
+        } if label == workspace::WINDOW => workspace::refocus(app),
         // The Dock icon brings the window back after it was closed; the app (and the phone's link
         // to it) kept running meanwhile.
         #[cfg(target_os = "macos")]
@@ -215,9 +299,26 @@ fn main() {
     });
 }
 
-/// Opens the page a link names. Anything else only brings the app forward, and no link starts the
-/// host or switches pairing on. When the page cannot open, the Hub window says why.
+/// Shows the terminal pane a link names. A pane that has gone leaves the terminals as they were.
+async fn show_pane(app: &tauri::AppHandle, desktop: &Desktop, pane: &str) {
+    let action = Action::Focus {
+        pane: pane.to_string(),
+    };
+    if let Err(e) = app.state::<Arc<Terminals>>().act(action) {
+        eprintln!("link: could not show that pane: {e}");
+    }
+    if let Err(e) = workspace::show_view(app, desktop, hq_desktop::workspace::View::Terminals).await
+    {
+        eprintln!("link: could not show the terminals: {e}");
+    }
+}
+
+/// Opens the page or pane a link names. Anything else only brings the app forward, and no link
+/// starts the host or switches pairing on. When the page cannot open, the Hub window says why.
 async fn open_link(app: tauri::AppHandle, desktop: Arc<Desktop>, url: tauri::Url) {
+    if let Some(pane) = hq_desktop::window::link_pane(url.as_str()) {
+        return show_pane(&app, &desktop, pane).await;
+    }
     let Some(path) = hq_desktop::window::link_path(url.as_str()) else {
         if let Err(e) = workspace::build(&app) {
             eprintln!("link: could not bring the app forward: {e}");

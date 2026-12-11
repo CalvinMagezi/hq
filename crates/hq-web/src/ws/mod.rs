@@ -22,10 +22,11 @@ mod record;
 mod request;
 #[cfg(test)]
 mod screen_tests;
+mod steer;
 #[cfg(test)]
 mod topic_tests;
 use record::{SharedRecord, TurnRecord};
-use request::{ChatRequest, app_via, spoken_source, stored_text, user_meta};
+use request::{ChatRequest, app_via, spoken_source, stored_text};
 
 pub(crate) use ask::{WebAskRunner, reconcile_asks_after_restart};
 
@@ -334,6 +335,7 @@ pub(crate) async fn stop_chat_turn(state: &Arc<WsState>, thread_id: &str) {
     if let Some(slot) = slot {
         slot.abort.abort();
         message_id = save_reply(&state.db, thread_id, &slot.record, None, true);
+        steer::keep_unapplied(&slot.record);
         info!(thread_id, "chat turn stopped by user");
     }
     state.broadcast(
@@ -420,7 +422,12 @@ async fn handle_chat(state: &Arc<WsState>, mut req: ChatRequest) {
     let mut turns = state.active_chat_turns.write().await;
     if let Some(t) = req.thread_id.clone() {
         let t = &t;
-        if turns.contains_key(t) {
+        if let Some(slot) = turns.get(t) {
+            // A plain message steers the running reply; anything else waits for it to end.
+            match steer::try_steer(state, slot, req) {
+                Ok(()) => return,
+                Err(back) => req = *back,
+            }
             reject(state, t, req.client_id.as_deref(), BUSY_REASON, true);
             return;
         }
@@ -471,6 +478,7 @@ async fn handle_chat(state: &Arc<WsState>, mut req: ChatRequest) {
         r.set_screen_taint(req.screen.as_ref().map(request::ScreenShare::taint_source));
         r.set_user_message(user_message);
     }
+    steer::bind(&record, state);
     let message = with_quote(state, tid.as_deref(), &req);
     let message = match &req.screen {
         Some(screen) => screen.append_to(&message),
@@ -605,42 +613,7 @@ fn open_thread(
     };
     let user_clean = hq_agent::threads::strip_hq_context(message);
     let metas: Vec<ChatAttachment> = files.iter().map(|f| f.meta.clone()).collect();
-    let stored = stored_text(req);
-    let meta = user_meta(req);
-    let saved = db
-        .with_conn(|conn| {
-            hq_db::chat::add_message_marked(
-                conn,
-                t,
-                "user",
-                &stored,
-                meta.as_ref(),
-                Some(req.via),
-                &hq_db::chat::Marks {
-                    reply_to: req.reply_to.clone(),
-                    off_record: req.off_record,
-                    starred_at: None,
-                },
-            )
-        })
-        .ok();
-    if let Some(id) = claimed {
-        use hq_db::client_ids::{KIND_MESSAGE, record, release};
-        let noted = db.with_conn(|conn| match &saved {
-            Some(m) => record(conn, KIND_MESSAGE, id, &m.message_id),
-            // Not saved: give the id back so the outbox's next send is not taken for a repeat.
-            None => release(conn, KIND_MESSAGE, id),
-        });
-        if let Err(e) = noted {
-            tracing::warn!("chat: could not note the client id: {e:#}");
-        }
-    }
-    let topic = saved.as_ref().and_then(|m| {
-        crate::topic_send::file_sent(state, &m.message_id, &req.topic, req.reply_to.as_deref())
-    });
-    if let Some(m) = saved.as_ref() {
-        crate::topic_send::route_sent(state, t, &m.message_id, &req.text, topic.as_deref());
-    }
+    let (saved, topic) = steer::save_user_message(state, req, claimed);
     // Ack before the first token. Carrying the saved message lets every other
     // tab show the question, and the sender swap its local copy for this one;
     // `replace_from` tells the other tabs which messages an edit replaced.
@@ -777,6 +750,7 @@ pub(crate) async fn start_driver_turn(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .set_vault(state.vault_path.clone());
+    steer::bind(&record, state);
     state.broadcast(&json!({"type": "turn_start", "thread_id": thread_id}).to_string());
     let turn = ChatTurn {
         db: state.db.clone(),
@@ -990,6 +964,7 @@ impl ChatTurn {
             on_child_completion: Some(self.child_sink()),
             on_event: Some(self.event_sink(streamed.clone())),
             on_progress: Some(self.progress_sink()),
+            on_steer: Some(steer::inbox_hook(&self.record)),
             timeout: Some(std::time::Duration::from_secs(match &self.ask {
                 Some(_) => config
                     .chat_turn_timeout_secs
@@ -1069,7 +1044,7 @@ impl ChatTurn {
                 (!r.success).then(|| ask::failure_reason(&r.text)),
             ),
             Err(e) => {
-                self.send(json!({"type": "error", "thread_id": self.tid, "content": format!("Session error: {e}")}));
+                self.send(json!({"type": "error", "thread_id": self.tid, "content": hq_agent::failure_words::plain(&format!("{e:#}"), false)}));
                 (
                     String::new(),
                     Some(ask::failure_reason(&format!("Session error: {e}"))),
@@ -1208,6 +1183,9 @@ impl ChatTurn {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .observe(&event);
+            if let SessionEvent::Steered { text } = &event {
+                steer::applied(&record, text);
+            }
             // A delegation names its runs: the step carries them structured, and each gets its
             // own start (and end, when it already settled) so the client need not read text.
             let runs = match &event {
@@ -1359,10 +1337,13 @@ impl ChatTurn {
         }));
         let Some(t) = &self.tid else { return };
         let mut guard = self.turns.write().await;
-        if guard.get(t).is_some_and(|slot| slot.abort.id() == task_id) {
-            guard.remove(t);
-        }
+        let removed = guard.get(t).is_some_and(|slot| slot.abort.id() == task_id)
+            && guard.remove(t).is_some();
         drop(guard);
+        // A message the reply never took is sent again, so a reply answers it.
+        if removed {
+            steer::requeue_unapplied(&self.record);
+        }
         // After the slot is gone, so a wake the driver skipped for this turn finds the chat free.
         crate::session_driver::turn_ended();
         // A new chat's first reply is done: HQ names it, unless the owner turned that off or an ask is running.

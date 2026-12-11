@@ -25,6 +25,8 @@ const CHAT_EVENTS = new Set([
   'step_credits',
   'chat_rejected',
   'chat_duplicate',
+  'steer_accepted',
+  'steer_applied',
   'relay_message',
   'stream_lag',
   'reply_so_far',
@@ -198,6 +200,30 @@ function applyEvent(type: string, msg: ChatEvent, tid: string) {
         finishTurn(tid, str(msg.message_id), false)
       }
       break
+    case 'steer_accepted': {
+      // A message sent while HQ works: HQ holds it and uses it at its next step. It shows now, marked as waiting.
+      const clientId = str(msg.client_id)
+      if (!clientId) break
+      const list = store.threadMessages[tid] ?? []
+      if (list.some((m) => m.messageId === clientId)) store.patchMessage(tid, clientId, { steering: 'waiting' })
+      else
+        store.appendMessage(tid, {
+          messageId: clientId,
+          threadId: tid,
+          role: 'user',
+          content: str(msg.content) ?? '',
+          createdAt: Date.now(),
+          recordedVia: toRecordedVia(str(msg.recorded_via)),
+          steering: 'waiting',
+        })
+      break
+    }
+    case 'steer_applied': {
+      // HQ took it into the reply it is writing: the saved copy replaces the waiting one, and the reply goes on streaming.
+      const saved = msg.user_message as ApiMessage | undefined
+      if (saved) store.confirmUserMessage(tid, toThreadMessage({ ...saved, recorded_via: saved.recorded_via ?? str(msg.recorded_via) }), str(msg.client_id), 'used')
+      break
+    }
     case 'chat_duplicate':
       // HQ already had this message (a resend from the outbox): show its saved copy, not a second one.
       void loadMessages(tid).catch(() => {})

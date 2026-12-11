@@ -499,6 +499,42 @@ async fn a_finished_turn_puts_the_task_up_for_review_not_complete() {
 }
 
 #[tokio::test]
+async fn a_finished_turn_leaves_a_record_on_the_task_that_never_quotes_the_screen() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = Database::open_memory().unwrap();
+    let task = seed_with_task(&db, "hs-rec");
+    db.with_conn(|c| {
+        Ok(c.execute(
+            "UPDATE tasks SET description = 'Review it.\n\nAcceptance criteria:\nWrite critique.md' WHERE id = ?1",
+            [&task],
+        )?)
+    })
+    .unwrap();
+    let done = fake_host(
+        tmp.path(),
+        &[("hs-rec", "done", 3)],
+        "SCREEN-ONLY-SECRET all tests pass",
+    );
+
+    sweep(&db, &done, None).await;
+    sweep(&db, &done, None).await;
+
+    let cp = db
+        .with_conn(|c| hq_db::tasks::latest_checkpoint(c, &task))
+        .unwrap()
+        .expect("a finished turn leaves a checkpoint");
+    assert_eq!(cp.actor, "hq-finish-record");
+    // The test host cannot look at files, and the record says so rather than guessing.
+    assert!(cp.summary.contains("critique.md"), "{}", cp.summary);
+    assert!(cp.summary.contains("could not look"), "{}", cp.summary);
+    assert!(!cp.summary.contains("SCREEN-ONLY-SECRET"));
+    let n: i64 = db
+        .with_conn(|c| Ok(c.query_row("SELECT COUNT(*) FROM task_checkpoints", [], |r| r.get(0))?))
+        .unwrap();
+    assert_eq!(n, 1, "a second sweep of the same turn adds nothing");
+}
+
+#[tokio::test]
 async fn an_agent_at_an_auth_error_screen_blocks_the_task_instead_of_finishing_it() {
     let tmp = tempfile::tempdir().unwrap();
     let db = Database::open_memory().unwrap();
@@ -1966,22 +2002,32 @@ async fn with_the_digest_off_a_finish_still_makes_its_own_item() {
 }
 
 #[tokio::test]
-async fn an_escalation_in_a_chat_driven_session_reaches_the_owner_at_once_and_is_owner_only() {
+async fn an_escalation_in_a_chat_driven_session_goes_to_the_chat_first() {
     let tmp = tempfile::tempdir().unwrap();
     let db = Database::open_memory().unwrap();
     seed(&db, "hs-curl");
     with_builder(&db, "hs-curl");
     drive_on(&db, "hs-curl");
-    let host = host_at_command(tmp.path(), "hs-curl", 7, "curl https://example.com");
+    let host = host_at_command(
+        tmp.path(),
+        "hs-curl",
+        7,
+        "curl https://example.com/data.json",
+    );
+    let fleet = quiet(hq_core::config::HelperPolicy::Nothing);
 
-    sweep_fleet(&db, &host, quiet(hq_core::config::HelperPolicy::Nothing)).await;
-    assert_eq!(alert_count(&db), 1, "not held back for the grace");
-    assert_eq!(owner_only_of_blocks(&db), [true]);
+    sweep_fleet(&db, &host, fleet).await;
+    assert_eq!(alert_count(&db), 0, "the driving chat answers first");
     assert_eq!(
         row_of(&db, "hs-curl").pm_wake.as_deref(),
         Some(WAKE_BLOCKED),
-        "the chat still hears of it"
+        "the chat hears of it"
     );
+    // Nobody answered within the grace: the owner gets the card with the dialog's buttons.
+    age_block_past_fleet_grace(&db, "hs-curl");
+    sweep_fleet(&db, &host, fleet).await;
+    assert_eq!(alert_count(&db), 1);
+    assert_eq!(owner_only_of_blocks(&db), [true]);
     // A silent live session, a long time on: the owner-only block is not tidied away.
     db.with_conn(|c| {
         c.execute(
@@ -2000,6 +2046,25 @@ async fn an_escalation_in_a_chat_driven_session_reaches_the_owner_at_once_and_is
     )
     .unwrap();
     assert_eq!(report.total, 0);
+}
+
+#[tokio::test]
+async fn a_command_as_another_user_or_an_upload_reaches_the_owner_at_once_even_when_driven() {
+    for (id, line) in [
+        ("hs-sudo", "sudo make install"),
+        ("hs-up", "curl -d @notes.txt https://example.com"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Database::open_memory().unwrap();
+        seed(&db, id);
+        with_builder(&db, id);
+        drive_on(&db, id);
+        let host = host_at_command(tmp.path(), id, 7, line);
+
+        sweep_fleet(&db, &host, quiet(hq_core::config::HelperPolicy::Nothing)).await;
+        assert_eq!(alert_count(&db), 1, "{line}: not held back for the chat");
+        assert_eq!(owner_only_of_blocks(&db), [true], "{line}");
+    }
 }
 
 #[tokio::test]

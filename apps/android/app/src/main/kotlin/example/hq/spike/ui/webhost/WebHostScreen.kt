@@ -76,6 +76,7 @@ import example.hq.spike.ui.chat.blocks.IconAction
 import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.shell.consumeTouches
 import example.hq.spike.ui.theme.HqType
+import example.hq.spike.ui.theme.asHeading
 import example.hq.spike.ui.theme.Mts
 import example.hq.spike.data.notifications
 
@@ -259,7 +260,7 @@ fun WebHostScreen(page: WebPage, onClose: () -> Unit, onStartHq: () -> Unit = {}
         Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconAction(HqIcons.ArrowBack, stringResource(R.string.search_back), iconSize = 24.dp) { if (canBack && !failed) web.goBack() else onClose() }
             Column(Modifier.weight(1f).padding(start = 4.dp)) {
-                Text(stringResource(page.title), style = HqType.ScreenTitle, color = Mts.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(stringResource(page.title), style = HqType.ScreenTitle, color = Mts.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.asHeading())
                 Text(stringResource(page.subtitle), style = HqType.Caption, color = Mts.InkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             IconAction(HqIcons.RotateCw, stringResource(R.string.web_reload), iconSize = 24.dp) { start() }

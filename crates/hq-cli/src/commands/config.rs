@@ -140,39 +140,7 @@ fn get_config_value(config: &HqConfig, key: &str) -> String {
 }
 
 fn set_config(key: &str, value: &str) -> Result<()> {
-    let config_path = HqConfig::config_file_path();
-    let mut content = if config_path.exists() {
-        std::fs::read_to_string(&config_path)?
-    } else {
-        String::new()
-    };
-
-    // Simple YAML key-value replacement or append
-    let pattern = format!("{}: ", key);
-    let new_line = format!("{}: \"{}\"", key, value);
-
-    if let Some(pos) = content.find(&pattern) {
-        // Replace existing line
-        let line_end = content[pos..]
-            .find('\n')
-            .map(|i| pos + i)
-            .unwrap_or(content.len());
-        content.replace_range(pos..line_end, &new_line);
-    } else {
-        // Append
-        if !content.ends_with('\n') && !content.is_empty() {
-            content.push('\n');
-        }
-        content.push_str(&new_line);
-        content.push('\n');
-    }
-
-    if let Some(parent) = config_path.parent() {
-        hq_core::fs_private::create_private_dir_all(parent)?;
-    }
-    hq_core::fs_private::write_private(&config_path, content)?;
-
-    Ok(())
+    HqConfig::set_key(key, value)
 }
 
 #[cfg(test)]

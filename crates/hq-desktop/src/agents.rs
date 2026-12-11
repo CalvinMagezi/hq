@@ -4,6 +4,7 @@
 
 use serde::Serialize;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
@@ -44,6 +45,11 @@ pub struct AgentView {
     /// Seconds in the state shown in `need`. The host does not say, so this is 0 here and the
     /// Terminals window, which keeps watching, fills it in.
     pub since_secs: u64,
+    /// What the starter said about it (`spawned_by_kind`, `spawned_by`, `purpose`, `label`), when
+    /// the host keeps such a note. Empty for an agent nobody described. Shown, never acted on.
+    pub meta: BTreeMap<String, String>,
+    /// What a blocked agent's dialog is about (`command`, `edit`, `question`), never its text.
+    pub asks: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -100,6 +106,19 @@ fn view(entry: &Value) -> Option<AgentView> {
             .and_then(Value::as_u64)
             .and_then(|p| u32::try_from(p).ok()),
         since_secs: 0,
+        asks: entry
+            .pointer("/pending/kind")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        meta: entry
+            .get("meta")
+            .and_then(Value::as_object)
+            .map(|m| {
+                m.iter()
+                    .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+                    .collect()
+            })
+            .unwrap_or_default(),
     })
 }
 
@@ -126,6 +145,38 @@ mod tests {
 
     fn entry(name: &str, status: &str, state: Option<&str>, done: bool) -> Value {
         json!({ "name": name, "status": status, "state": state, "done": done, "quiet_ms": 61_500 })
+    }
+
+    #[test]
+    fn a_blocked_agent_says_what_its_dialog_is_about() {
+        let mut asking = entry("t1", "running", Some("blocked"), false);
+        asking["pending"] = json!({ "kind": "command", "command": "rm -rf build" });
+        let listed = from_list(&json!({ "agents": [asking] }));
+        assert_eq!(listed[0].asks.as_deref(), Some("command"));
+    }
+
+    #[test]
+    fn what_the_starter_said_comes_along_and_only_text_is_kept() {
+        let reply = json!({ "agents": [
+            { "name": "h1", "meta": { "spawned_by_kind": "ask", "purpose": "review", "n": 3 } },
+            { "name": "h2" },
+        ]});
+        let found = from_list(&reply);
+        let h1 = found.iter().find(|a| a.name == "h1").unwrap();
+        assert_eq!(
+            h1.meta.get("spawned_by_kind").map(String::as_str),
+            Some("ask")
+        );
+        assert_eq!(h1.meta.get("purpose").map(String::as_str), Some("review"));
+        assert!(!h1.meta.contains_key("n"));
+        assert!(
+            found
+                .iter()
+                .find(|a| a.name == "h2")
+                .unwrap()
+                .meta
+                .is_empty()
+        );
     }
 
     #[test]

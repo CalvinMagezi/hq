@@ -1,0 +1,1 @@
+**Helpers start when the desktop app started the host.** An app opened from the Dock started the helper host with only the system's short PATH, so a sandboxed helper could not find `claude` or `codex` installed under the home folder and ended with `execvp() of 'claude' failed`. The host now also gets the folders a shell profile usually adds.

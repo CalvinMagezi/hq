@@ -134,6 +134,7 @@ fn review_request<'a>(
     cwd: &'a std::path::Path,
 ) -> SpawnRequest<'a> {
     SpawnRequest {
+        origin: None,
         host: None,
         harness: lane,
         prompt: Some(prompt),

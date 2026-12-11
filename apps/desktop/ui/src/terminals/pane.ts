@@ -1,30 +1,72 @@
 // One terminal on screen: an xterm bound to one pane of the host. The host keeps the screen, so
 // this object can be thrown away and made again at any time and the pane looks the same.
+import { plainError } from '../plainError'
 import { FitAddon } from '@xterm/addon-fit'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
+import { WebLinksAddon } from '@xterm/addon-web-links'
 import { WebglAddon } from '@xterm/addon-webgl'
-import { Terminal } from '@xterm/xterm'
+import { type ITheme, Terminal } from '@xterm/xterm'
 import type { Backend } from './api'
+import { FindBar } from './find'
+import { addJumpButton } from './jump'
+import { closesEndedPane } from './keyboard'
+import { macKeyAction } from './keys'
+import { reopenDelay } from './retry'
+import { clampStep, loadStep, saveStep, zoomKey } from './zoom'
 import type { PaneEvent } from './types'
 
-const THEME = {
-  background: '#17181b',
+// The stage's own surface, so a terminal has no seam against the window around it (terminals.css --bg).
+const THEME: ITheme = {
+  background: '#231f20',
   foreground: '#e6e6e7',
-  cursor: '#e6e6e7',
-  selectionBackground: '#33405e',
-  black: '#2a2c31',
-  brightBlack: '#6b6c70',
+  cursor: '#ffffff',
+  selectionBackground: '#1f4a63',
+  black: '#322e2f',
+  brightBlack: '#8a8687',
 }
 
 /** Option+Enter, which Claude Code and most shells take as a new line; Shift+Enter is sent as it. */
 const FONT_SIZE = 13
+
+/** How terminals look: the built-in look, or the one a desktop mod turned on. New terminals start with it. */
+export interface Look {
+  theme: ITheme
+  fontSize?: number
+}
+let look: Required<Look> = { theme: THEME, fontSize: FONT_SIZE }
+
+/** Sets the look for every terminal made from now on; `null` goes back to the built-in one. Call
+ * `applyLook` on the terminals already open. */
+export function setLook(next: Look | null): void {
+  look = { theme: next?.theme ?? THEME, fontSize: next?.fontSize ?? FONT_SIZE }
+}
+/** Steps added to the font size by Cmd + and Cmd -, for every terminal. */
+let zoom = typeof localStorage === 'undefined' ? 0 : loadStep(localStorage)
+const live = new Set<PaneTerm>()
+
+/** The size a terminal draws at now. */
+function size(): number {
+  return look.fontSize + zoom
+}
+
+/** Changes the text size of every terminal: `1` larger, `-1` smaller, `0` back to normal. */
+export function changeZoom(by: 1 | -1 | 0): void {
+  const next = by === 0 ? 0 : clampStep(zoom + by)
+  if (next === zoom) return
+  zoom = next
+  if (typeof localStorage !== 'undefined') saveStep(localStorage, zoom)
+  for (const t of live) t.applyLook()
+}
+
 /** xterm.js queues what it is given and throws away everything past 50 MB. Well before that, the pane stops
  * feeding it, waits for it to catch up, and paints again from the host's own copy of the pane (its screen
  * and its last rows), which is what the person would have been left with. */
 const CATCH_UP_BYTES = 12 * 1024 * 1024
+/** A terminal out of sight that is sent more than this stops listening: parsing a build log nobody is watching
+ * costs a core. Its shell and the host's copy go on, and showing it again paints that copy. */
+const HIDDEN_LIMIT_BYTES = 4 * 1024 * 1024
 const NEWLINE = '\x1b\r'
-const REOPEN_AFTER_MS = 500
-const REOPEN_LIMIT = 3
+const REOPEN_LIMIT = 5
 
 function bytes(base64: string | undefined): Uint8Array {
   const raw = atob(base64 ?? '')
@@ -45,6 +87,7 @@ export class PaneTerm {
   private readonly inner: HTMLDivElement
   private readonly term: Terminal
   private readonly fit = new FitAddon()
+  private readonly find: FindBar
   private disposed = false
   private ended = false
   private reopens = 0
@@ -62,36 +105,85 @@ export class PaneTerm {
   /** Bytes given to xterm that it has not parsed yet. */
   private queued = 0
   private catchingUp = false
+  /** Output received while out of sight, and whether the pane stopped listening because of it. */
+  private hiddenBytes = 0
+  private stale = false
   private glRetries = 0
+  /** Looking at a pane somebody else drives (a helper): it keeps its own size, takes no typing, and
+   * its end is shown rather than closing the view. `takeOver` ends the watching. */
+  private watching: boolean
 
   constructor(
     readonly id: string,
     private readonly backend: Backend,
     private readonly hooks: PaneHooks,
     doc: Document,
+    options: { watching?: boolean } = {},
   ) {
+    this.watching = options.watching ?? false
     this.el = doc.createElement('div')
-    this.el.className = 'pane'
+    this.el.className = this.watching ? 'pane watching' : 'pane'
     this.el.dataset.pane = id
     this.inner = doc.createElement('div')
     this.inner.className = 'pane-term'
     this.el.append(this.inner)
     this.term = new Terminal({
       fontFamily: "'JetBrains Mono', 'SF Mono', Menlo, Monaco, monospace",
-      fontSize: FONT_SIZE,
+      fontSize: size(),
       lineHeight: 1.15,
       scrollback: 5000,
       cursorBlink: false,
       macOptionIsMeta: true,
       allowProposedApi: true,
-      theme: THEME,
+      theme: look.theme,
+      disableStdin: this.watching,
     })
     this.term.loadAddon(this.fit)
     this.term.loadAddon(new Unicode11Addon())
     this.term.unicode.activeVersion = '11'
+    // Cmd click opens a web link in the browser. The text is a program's output, so the app checks it
+    // again (http and https only) and a plain click does nothing, as in Terminal and Ghostty.
+    this.term.loadAddon(
+      new WebLinksAddon((event, uri) => {
+        if (event.metaKey) void this.backend.openUrl(uri).catch((e) => this.say(String(e)))
+      }),
+    )
+    this.find = new FindBar(doc, this.el, this.term)
+    this.term.loadAddon(this.find.addon)
+    addJumpButton(doc, this.el, this.term)
     this.term.attachCustomKeyEventHandler((e) => {
-      if (this.ended && e.type === 'keydown') {
+      // A helper's view is read only and holds the keyboard; Escape is the page's way out of it (xterm would swallow it).
+      if (this.watching && e.key === 'Escape') return false
+      if (this.ended && e.type === 'keydown' && closesEndedPane(e)) {
         this.hooks.finished()
+        return false
+      }
+      if (e.type === 'keydown' && e.metaKey && !e.altKey && !e.ctrlKey) {
+        const k = e.key.toLowerCase()
+        if (k === 'f' && !e.shiftKey) {
+          e.preventDefault()
+          this.find.open()
+          return false
+        }
+        if (k === 'g') {
+          e.preventDefault()
+          this.find.step(!e.shiftKey)
+          return false
+        }
+      }
+      const by = zoomKey(e)
+      if (by !== null) {
+        e.preventDefault()
+        changeZoom(by)
+        return false
+      }
+      const action = macKeyAction(e)
+      if (action) {
+        // Mac editing keys (Cmd and Option with the arrows, Cmd Backspace, Cmd K): see keys.ts.
+        e.preventDefault()
+        if ('clear' in action) this.term.clear()
+        else if ('scroll' in action) action.scroll === 'bottom' ? this.term.scrollToBottom() : this.term.scrollToTop()
+        else this.send(action.send)
         return false
       }
       if (e.key === 'Enter' && e.shiftKey && !e.metaKey && !e.ctrlKey) {
@@ -110,6 +202,7 @@ export class PaneTerm {
     this.term.onData((data) => this.send(data))
     this.term.onResize(() => this.sendSize())
     this.el.addEventListener('mousedown', () => this.hooks.focused())
+    live.add(this)
   }
 
   /** Puts the terminal on the page and connects it to its pane, once `ready` (the host is up).
@@ -159,6 +252,7 @@ export class PaneTerm {
   hide(): void {
     if (this.hidden || this.disposed) return
     this.hidden = true
+    this.hiddenBytes = 0
     this.el.style.display = 'none'
     this.gl?.dispose()
     this.gl = undefined
@@ -172,6 +266,13 @@ export class PaneTerm {
     this.el.style.display = ''
     this.drawFast()
     this.refit()
+    if (this.stale) {
+      // It stopped listening while hidden: paint the host's copy, as after a flood.
+      this.stale = false
+      this.term.reset()
+      void this.connect()
+      return
+    }
     this.term.refresh(0, this.term.rows - 1)
   }
 
@@ -179,7 +280,9 @@ export class PaneTerm {
     this.opened = false
     const size = `${this.term.rows}x${this.term.cols}`
     try {
-      await this.backend.open(this.id, this.term.rows, this.term.cols)
+      // 0 by 0 asks the app to attach without resizing the pane.
+      if (this.watching) await this.backend.open(this.id, 0, 0)
+      else await this.backend.open(this.id, this.term.rows, this.term.cols)
       this.opened = true
       this.lastSize = size
       if (this.typed) {
@@ -190,13 +293,15 @@ export class PaneTerm {
       // The box may have settled on another size while the host was answering.
       if (`${this.term.rows}x${this.term.cols}` !== size) this.sendSize()
     } catch (e) {
-      this.say(String(e))
+      // The host may be starting again (after an update, or a wake from sleep): try again, a few times, instead of
+      // leaving a blank terminal that takes keys and sends them nowhere. `reconnect` says why when it gives up.
+      this.reconnect(plainError(e))
     }
   }
 
   /** Fits the terminal to its box. The host is told by `onResize` when the size changed. */
   refit(): void {
-    if (this.disposed || this.el.clientWidth === 0 || this.el.clientHeight === 0) return
+    if (this.watching || this.disposed || this.el.clientWidth === 0 || this.el.clientHeight === 0) return
     try {
       this.fit.fit()
     } catch {
@@ -215,6 +320,7 @@ export class PaneTerm {
   }
 
   private send(data: string): void {
+    if (this.watching) return
     if (!this.opened) {
       // A fresh pane takes keys before its shell is attached; keep them rather than drop them.
       if (this.typed.length < 65536) this.typed += data
@@ -247,6 +353,43 @@ export class PaneTerm {
     this.term.focus()
   }
 
+  /** What is selected in the terminal, for its right-click menu. */
+  selection(): string {
+    return this.term.getSelection()
+  }
+
+  selectAll(): void {
+    this.term.selectAll()
+  }
+
+  clearScrollback(): void {
+    this.term.clear()
+  }
+
+  openFind(): void {
+    this.find.open()
+  }
+
+  /** Paints the current look (a mod turned on or off) and fits the box to the new cell size. */
+  applyLook(): void {
+    if (this.disposed) return
+    this.term.options.theme = look.theme
+    if (this.term.options.fontSize !== size()) {
+      this.term.options.fontSize = size()
+      this.refit()
+    }
+  }
+
+  /** Types text as if the owner typed it, for a mod's button. Kept until the shell is attached. */
+  typeIn(text: string): void {
+    if (!this.disposed) this.send(text)
+  }
+
+  /** Pastes as if it were pasted by hand (bracketed when the program asked for it). */
+  paste(text: string): void {
+    this.term.paste(text)
+  }
+
   /** What the host sent for this pane. */
   handle(event: PaneEvent): void {
     if (this.disposed) return
@@ -256,13 +399,18 @@ export class PaneTerm {
         this.reopens = 0
         this.gaveUp = false
         this.note?.remove()
+        // A watched pane is drawn at the size it has, so what it shows lines up as it does there.
+        if (this.watching && event.kind === 'screen' && event.rows && event.cols) this.term.resize(event.cols, event.rows)
         this.term.write(bytes(event.data))
         break
       case 'out':
-        this.feed(bytes(event.data))
+        if (!this.stale) this.feed(bytes(event.data))
         break
       case 'exit':
-        if ((event.code ?? 0) === 0) {
+        if (this.watching) {
+          this.ended = true
+          this.say(`Ended with code ${event.code ?? 0}.`)
+        } else if ((event.code ?? 0) === 0) {
           this.hooks.finished()
         } else {
           this.ended = true
@@ -270,7 +418,7 @@ export class PaneTerm {
         }
         break
       case 'closed':
-        if (!this.ended && !this.catchingUp) this.reconnect(event.reason ?? '')
+        if (!this.ended && !this.catchingUp && !this.stale) this.reconnect(event.reason ?? '')
         break
     }
   }
@@ -279,6 +427,11 @@ export class PaneTerm {
    * (a `cat` of a huge file) ends in `catchUp`, not in lost or garbled text. */
   private feed(data: Uint8Array): void {
     if (this.catchingUp) return
+    if (this.hidden && (this.hiddenBytes += data.length) > HIDDEN_LIMIT_BYTES) {
+      this.stale = true
+      void this.backend.detach(this.id).catch(() => undefined)
+      return
+    }
     this.queued += data.length
     this.term.write(data, () => {
       this.queued -= data.length
@@ -303,6 +456,19 @@ export class PaneTerm {
     settle()
   }
 
+  /** Stops watching and drives the pane: fits it to the box and attaches again at that size. The
+   * host then paints it for the new size. */
+  takeOver(): void {
+    if (!this.watching || this.disposed) return
+    this.watching = false
+    this.term.options.disableStdin = false
+    this.el.classList.remove('watching')
+    this.term.reset()
+    this.refit()
+    this.lastSize = ''
+    void this.connect().then(() => this.term.focus())
+  }
+
   /** The computer woke or the window came back: a pane that gave up on its view tries again. */
   wake(): void {
     if (this.disposed || this.ended || !this.gaveUp) return
@@ -324,7 +490,7 @@ export class PaneTerm {
       if (this.disposed || this.ended) return
       this.term.reset()
       void this.connect()
-    }, REOPEN_AFTER_MS)
+    }, reopenDelay(this.reopens))
   }
 
   private say(text: string): void {
@@ -339,6 +505,7 @@ export class PaneTerm {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    live.delete(this)
     clearTimeout(this.sizeTimer)
     void this.backend.detach(this.id).catch(() => undefined)
     this.term.dispose()

@@ -46,6 +46,7 @@ import example.hq.spike.ui.inbox.InboxCard
 import example.hq.spike.ui.inbox.AllowedPage
 import example.hq.spike.ui.inbox.ChatNeeds
 import example.hq.spike.ui.inbox.needsOfChat
+import example.hq.spike.ui.inbox.resolvedOfChat
 import example.hq.spike.ui.inbox.InboxDetails
 import example.hq.spike.ui.inbox.InboxScreen
 import example.hq.spike.ui.inbox.SignOutAsk
@@ -197,6 +198,7 @@ class ShellActivity : ComponentActivity() {
             val status = runCatching { client.lockStatus() }.getOrNull() ?: return@launch
             AppLock.rememberSet(this@ShellActivity, status.set)
             awayMinutes = status.awayMinutes
+            AppLock.awayMinutes = status.awayMinutes
             // The recents screen keeps a picture of the last chat; with a lock it shows nothing.
             if (android.os.Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!status.set)
             if (status.set && !status.unlocked) {
@@ -282,12 +284,14 @@ class ShellActivity : ComponentActivity() {
         example.hq.spike.update.AppVisibility.visible = true
         if (AppLock.wasSet(this) && AppLock.awayTooLong(stoppedAt, System.currentTimeMillis(), awayMinutes)) lockNow()
         stoppedAt = null
+        AppLock.leftAt = null
         chat.returned()
     }
 
     override fun onStop() {
         example.hq.spike.update.AppVisibility.visible = false
         stoppedAt = System.currentTimeMillis()
+        AppLock.leftAt = stoppedAt
         chat.left()
         super.onStop()
     }
@@ -295,6 +299,8 @@ class ShellActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         rereadNotifications()
+        // Coming back to the chat by any door (the icon, a widget, Recents) answers the reply notice that was waiting.
+        if (example.hq.spike.update.AppVisibility.inChat) example.hq.spike.ui.chat.clearReplyNotice(this)
         chat.checkAssistantOffer()
         Thread { example.hq.spike.update.Updater.onForeground(applicationContext) }.start()
         val origin = inAndroidSettings ?: return
@@ -456,6 +462,11 @@ class ShellActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         web?.let { outState.putString(STATE_WEB, it.slug) }
+        // Sheets the owner opened by hand, and the way back to a search, stay put when the phone turns or the app is restored.
+        outState.putBoolean(STATE_RESUME_SEARCH, resumeSearch)
+        outState.putBoolean(STATE_CONNECTION, connectionOpen)
+        outState.putBoolean(STATE_USAGE, usageOpen)
+        outState.putBoolean(STATE_UPGRADER, upgraderOpen)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -469,10 +480,14 @@ class ShellActivity : ComponentActivity() {
         window.decorView.post { example.hq.spike.safe.CrashMarker.drawn(filesDir) }
         // A rotation keeps the web page open; it loads again from its start.
         web = WebPage.fromSlug(savedInstanceState?.getString(STATE_WEB))
+        resumeSearch = savedInstanceState?.getBoolean(STATE_RESUME_SEARCH) == true
+        connectionOpen = savedInstanceState?.getBoolean(STATE_CONNECTION) == true
+        usageOpen = savedInstanceState?.getBoolean(STATE_USAGE) == true
         if (debugExtra(intent, "fixture") == null) firstRunStep = decideFirstRun()
         HqServices.ensureHubRunning(this)
         notifFacts = NotifAccess.read(this)
-        if (debugExtra(intent, "fixture") == null && savedInstanceState == null) decideUpgrader()
+        // The upgrader is asked once and marked shown when it opens, so a turn of the phone must not lose it.
+        if (debugExtra(intent, "fixture") == null && savedInstanceState == null) decideUpgrader() else upgraderOpen = savedInstanceState?.getBoolean(STATE_UPGRADER) == true
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
@@ -555,9 +570,12 @@ class ShellActivity : ComponentActivity() {
                     inbox.refreshNow()
                     return@LaunchedEffect
                 }
-                while (true) {
-                    delay(CHAT_NEEDS_POLL_MS)
-                    inbox.refreshNow()
+                // Only while the app is in front: a long reply run with the screen off is asked about when the owner looks, and by the alert watch.
+                lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                    while (true) {
+                        delay(CHAT_NEEDS_POLL_MS)
+                        inbox.refreshNow()
+                    }
                 }
             }
             // The quiet dot on Vault: HQ is asked now and then whether it filed something while the owner was elsewhere.
@@ -573,6 +591,8 @@ class ShellActivity : ComponentActivity() {
             }
             val savedAt = remember(status) { StartRules.lastAnswer(this@ShellActivity).takeIf { it > 0 } }
             val uiScope = androidx.compose.runtime.rememberCoroutineScope()
+            // What changed in this build (docs/WHATS_NEW.md): shown once after an update, and again from Settings, Update.
+            val whatsNew = example.hq.spike.ui.shell.rememberWhatsNew(ready = fixture == null && shown is Connection.Connected && !locked)
             val atTop: (Place) -> Unit = { place ->
                 if (shown !is Connection.Connected) connectionOpen = true
                 else uiScope.launch {
@@ -587,7 +607,13 @@ class ShellActivity : ComponentActivity() {
             }
             val notifUi = notifFacts?.let { NotifUi(it, ::turnOnNotifications) }
             var currentPlace by remember { mutableStateOf(start) }
-            val hasChatNeeds = needsOfChat(inboxState.shownNeeds, chatState.threadId).isNotEmpty()
+            val watchedSessions = chatState.sessions.sessions.map { it.id }.toSet()
+            val chatResolved = resolvedOfChat(inboxState.resolved, chatState.threadId, watchedSessions)
+            // An answered card leaves at once, before the list catches up, so it cannot be answered twice or sit under its own outcome.
+            // ponytail: a refresh slower than RESOLVED_SHOW_MS shows the card again until it lands; the server's 409 covers a second tap.
+            val answeredIds = chatResolved.map { it.card.id }.toSet()
+            val chatNeeds = needsOfChat(inboxState.shownNeeds, chatState.threadId, watchedSessions).filter { it.id !in answeredIds }
+            val hasChatNeeds = chatNeeds.isNotEmpty()
             val blockedByOtherSlot = example.hq.spike.ui.chat.LaterAskDecider.blockedByOtherSlot(
                 connected = shown is Connection.Connected,
                 hasChatNeeds = hasChatNeeds,
@@ -610,7 +636,7 @@ class ShellActivity : ComponentActivity() {
                     postReplyNotifOpen = true
                 }
             }
-            HqTheme { CompositionLocalProvider(example.hq.spike.ui.usage.LocalBalance provides (if (shown !is Connection.Connected) null else balance), example.hq.spike.ui.usage.LocalModel provides (if (shown !is Connection.Connected) null else activeModel), example.hq.spike.ui.usage.LocalOnBalance provides { target -> settings.actions.onOpen(); settings.actions.onPage(if (target == ChipTarget.Spending) SettingsPage.Spending else SettingsPage.Keys) }, LocalOpenWeb provides { page -> web = page }, LocalNotif provides notifUi, example.hq.spike.ui.shell.LocalReselectAtTop provides atTop) {
+            HqTheme { CompositionLocalProvider(example.hq.spike.ui.shell.LocalWhatsNew provides whatsNew.doc, example.hq.spike.ui.usage.LocalBalance provides (if (shown !is Connection.Connected) null else balance), example.hq.spike.ui.usage.LocalModel provides (if (shown !is Connection.Connected) null else activeModel), example.hq.spike.ui.usage.LocalOnBalance provides { target -> settings.actions.onOpen(); settings.actions.onPage(if (target == ChipTarget.Spending) SettingsPage.Spending else SettingsPage.Keys) }, LocalOpenWeb provides { page -> web = page }, LocalNotif provides notifUi, example.hq.spike.ui.shell.LocalReselectAtTop provides atTop) {
                 if (firstRunUi.step != null) FirstRunHost(firstRunUi, firstRun.actions)
                 else if (startup == Startup.Starting) StartingScreen(((status as? Connection.Starting)?.step ?: 0) + 1, (status as? Connection.Starting)?.seconds ?: 12) { openCapture() }
                 else HqShell(
@@ -645,13 +671,13 @@ class ShellActivity : ComponentActivity() {
                     },
                     request = requested, onRequestHandled = { requested = null },
                     aboveBar = { place -> if (place != Place.Tasks) tasksState.line?.let { Snack(it, tasks.actions, Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp)) } },
-                    overlay = { ShellOverlays(chatState, notesState, inboxState, tasksState, helpersState); if (connectionOpen) ConnectionHost(shown, freeBytes); if (usageOpen && usageDetail != null) UsageSheet(usageDetail, onSpending = { openSpending() }, onService = { openAiService() }, onClose = { usageOpen = false }); if (upgraderOpen || postReplyNotifOpen) NotifUpgraderSheet(onAllow = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this); turnOnNotifications(NotifOrigin.Later) }, onClose = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this) }); CompositionLocalProvider(example.hq.spike.ui.shell.LocalCoversBar provides true) { SettingsHost(settingsState, settings.actions, onTopicsChanged = chat::reloadOpen); SearchHost(searchState, shown); if (tasksState.away.open) AwayHost(tasksState); web?.let { page -> WebHostScreen(page, onClose = { web = null }, onStartHq = ::tryStartAgain, onNotes = { web = null; requested = Place.Notes }) } } },
+                    overlay = { ShellOverlays(chatState, notesState, inboxState, tasksState, helpersState); if (!locked) example.hq.spike.ui.shell.WhatsNewPopupHost(whatsNew); if (connectionOpen) ConnectionHost(shown, freeBytes); if (usageOpen && usageDetail != null) UsageSheet(usageDetail, onSpending = { openSpending() }, onService = { openAiService() }, onClose = { usageOpen = false }); if (upgraderOpen || postReplyNotifOpen) NotifUpgraderSheet(onAllow = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this); turnOnNotifications(NotifOrigin.Later) }, onClose = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this) }); CompositionLocalProvider(example.hq.spike.ui.shell.LocalCoversBar provides true) { SettingsHost(settingsState, settings.actions, onTopicsChanged = chat::reloadOpen); SearchHost(searchState, shown); if (tasksState.away.open) AwayHost(tasksState); web?.let { page -> WebHostScreen(page, onClose = { web = null }, onStartHq = ::tryStartAgain, onNotes = { web = null; requested = Place.Notes }) } } },
                 ) { place ->
                     // The Needs-you layer is drawn over the Chat, so it neither changes the place the shell is in nor whether the thread is on screen.
                     if (place != Place.Inbox) currentPlace = place
-                    if (place != Place.Inbox) LaunchedEffect(place) { example.hq.spike.update.AppVisibility.inChat = place == Place.Chat }
+                    if (place != Place.Inbox) LaunchedEffect(place) { example.hq.spike.update.AppVisibility.inChat = place == Place.Chat; if (place == Place.Chat) example.hq.spike.ui.chat.clearReplyNotice(this@ShellActivity) }
                     when (place) {
-                        Place.Chat -> ChatScreen(chatState, chat.actions, status = shown, onStartHq = ::tryStartAgain, onAiKeys = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Keys) }, onSignIn = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Notifications) }, needs = { ChatNeeds(needsOfChat(inboxState.shownNeeds, chatState.threadId), inboxState, inbox.actions) }, hasNeeds = needsOfChat(inboxState.shownNeeds, chatState.threadId).isNotEmpty(), onVoice = ::speakToHq,
+                        Place.Chat -> ChatScreen(chatState, chat.actions, status = shown, onStartHq = ::tryStartAgain, onAiKeys = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Keys) }, onSignIn = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Notifications) }, needs = { ChatNeeds(chatNeeds, inboxState, inbox.actions, resolved = chatResolved) }, hasNeeds = hasChatNeeds || chatResolved.isNotEmpty(), onVoice = ::speakToHq,
                             away = { example.hq.spike.ui.inbox.AwayCard(inboxState, inbox.actions, onSeeAll = { inbox.actions.onTab(example.hq.spike.ui.inbox.InboxTab.Updates); requested = Place.Inbox }) })
                         Place.Notes -> NotesPlace(notesState)
                         Place.Inbox -> InboxPlace(inboxState, chatState, tasksState)
@@ -743,6 +769,7 @@ class ShellActivity : ComponentActivity() {
                 onStartHq = { search.actions.onClose(); tryStartAgain() },
             ),
             stopped = shown is Connection.Stopped,
+            scrollAt = search.scrollAt,
         )
     }
 
@@ -772,6 +799,8 @@ class ShellActivity : ComponentActivity() {
         val go = LocalGoTo.current
         // The Tasks and Helpers panes open a task or take drive switches in place; the doors lead to the whole screens, which stay as they were.
         val doors = example.hq.spike.ui.inbox.WorkDoors(onTasks = { go(Place.Tasks) }, onHelpers = { go(Place.Helpers) })
+        // The sheet opens on Needs each time, not on the tab it was left on.
+        example.hq.spike.ui.inbox.NeedsTabOnClose { inbox.actions.onTab(example.hq.spike.ui.inbox.InboxTab.Needs) }
         InboxScreen(
             inboxState, inbox.actions, onTakeLook = { card -> openFromInbox(card, go) },
             onSeeAllowed = {
@@ -779,7 +808,7 @@ class ShellActivity : ComponentActivity() {
                 settings.actions.onOpen()
                 example.hq.spike.ui.settings.SettingsRoutes.stack("access")?.forEach(settings.actions.onPage)
             },
-            tasksPane = { example.hq.spike.ui.inbox.TasksPane(tasksState, tasks.actions.onOpen, doors) },
+            tasksPane = { example.hq.spike.ui.inbox.TasksPane(tasksState, tasks.actions.onOpen, doors, tasks.actions.onRefresh) },
             helpersPane = { example.hq.spike.ui.inbox.HelpersPane(chatState.sessions, chat.actions, doors) },
         )
     }
@@ -841,6 +870,10 @@ class ShellActivity : ComponentActivity() {
         const val CHAT_NEEDS_POLL_MS = 4_000L
         const val VAULT_DOT_POLL_MS = 120_000L
         const val STATE_WEB = "web"
+        const val STATE_RESUME_SEARCH = "resume_search"
+        const val STATE_CONNECTION = "connection_open"
+        const val STATE_USAGE = "usage_open"
+        const val STATE_UPGRADER = "upgrader_open"
         const val MODE_FILE_MAX = 64L
         const val TAIL_BYTES = 16_384L
         const val UNSAVED_WORK = "Finish or discard what you are writing first"

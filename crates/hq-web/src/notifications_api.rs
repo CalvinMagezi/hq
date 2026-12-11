@@ -56,7 +56,7 @@ pub(crate) struct NotificationMetadata {
     pub(crate) sign_in: Option<serde_json::Value>,
 }
 
-/// The approval columns of a joined row: `{tool, args, loses, verb}`, the verb from the tool.
+/// The approval columns of a joined row: `{tool, args, loses, verb, summary, tainted}`, the verb from the tool.
 fn approval_from_row(row: &rusqlite::Row) -> rusqlite::Result<Option<serde_json::Value>> {
     let Some(tool) = row.get::<_, Option<String>>(19)? else {
         return Ok(None);
@@ -84,6 +84,9 @@ fn approval_from_row(row: &rusqlite::Row) -> rusqlite::Result<Option<serde_json:
         .then(|| hq_tools::host_run::workspace_kind(&args))
         .flatten()
         .map(|k| serde_json::json!({ "label": k.label, "runs_code": k.runs_project_code }));
+    let summary = hq_tools::approval_note::summary(&tool, &args);
+    // The chat had read outside text when it asked: the apps then keep the card's full words in view before Allow.
+    let tainted = row.get::<_, Option<bool>>(24)?.unwrap_or(false);
     Ok(Some(serde_json::json!({
         "scope": scope,
         "folder": folder,
@@ -95,6 +98,8 @@ fn approval_from_row(row: &rusqlite::Row) -> rusqlite::Result<Option<serde_json:
         "thread_id": thread_id,
         "site": site,
         "consequence": consequence,
+        "summary": summary,
+        "tainted": tainted,
     })))
 }
 
@@ -195,7 +200,7 @@ pub(crate) struct NotificationActionResponse {
 /// Each item with the dialog it is about, when it is a blocked session's alert (`dialog_alerts`).
 const VALUE_ITEM_COLUMNS: &str = "SELECT v.id, v.source_task, v.kind, v.title, v.body, v.artifact_path, v.score, v.state, v.created_at, v.link, \
      d.session_id, d.pending_seq, d.kind, d.question, d.command, d.options, d.approve_option, d.answered_at IS NOT NULL, \
-     v.dedup_key, o.tool, o.args, v.read_at IS NOT NULL, v.owner_only, v.expired_reason \
+     v.dedup_key, o.tool, o.args, v.read_at IS NOT NULL, v.owner_only, v.expired_reason, o.tainted \
      FROM value_items v LEFT JOIN dialog_alerts d ON d.item_id = v.id \
      LEFT JOIN owner_approvals o ON o.item_id = v.id";
 
@@ -679,8 +684,8 @@ fn note_helper_offer_answer(
     Ok(())
 }
 
-/// The owner allowing HQ Coder's first task from the Inbox. Only this route, which needs the
-/// owner's sign-in, can give that yes; no tool can.
+/// The owner allowing HQ Coder's first task, or one repository, from the Inbox. Only this route,
+/// which needs the owner's sign-in, can give that yes; no tool can.
 fn note_first_task_answer(
     db: &hq_db::Database,
     val_id: &str,
@@ -699,6 +704,15 @@ fn note_first_task_answer(
     })?;
     if key.as_deref() == Some(FIRST_TASK_KEY) {
         hq_tools::github::app::AppClient::standard()?.confirm_first_task()?;
+        kick();
+    }
+    // A repository card from `hq_coder`: the yes confirms that repository, and the queue wakes so
+    // the job the owner asked for starts without another message.
+    if let Some(repo) = key
+        .as_deref()
+        .and_then(hq_tools::github::dispatch::repo_of_allow_key)
+    {
+        hq_tools::github::app::AppClient::standard()?.confirm_repository(repo)?;
         kick();
     }
     Ok(())

@@ -84,7 +84,6 @@ fn anything_else_keeps_its_card() {
         &["git", "-c", "core.pager=sh", "status"],
         &["cat"],
         &["cat", "-"],
-        &["cat", "-n", "a"],
         &["cat", "/etc/passwd"],
         &["cat", "../secret"],
         &["cat", "~/notes"],
@@ -213,4 +212,265 @@ fn secret_names() {
             assert!(!sensitive_name(name), "{name}");
         }
     }
+}
+
+#[test]
+fn the_wider_set_of_looks() {
+    for (argv, want) in [
+        (&["pwd"][..], Kind::Static),
+        (&["whoami"], Kind::Static),
+        (&["uname", "-a"], Kind::Static),
+        (&["tail", "-n", "40", "CHANGELOG.md"], Kind::Reads),
+        (&["wc", "-l", "src/main.rs"], Kind::Reads),
+        (&["stat", "Cargo.toml"], Kind::Reads),
+        (&["du", "-sh", "target"], Kind::Reads),
+        (&["tree", "-L", "2", "crates"], Kind::Reads),
+        (&["rg", "host_run", "crates"], Kind::Reads),
+        (&["rg", "-n", "-i", "fn main", "src"], Kind::Reads),
+        (&["rg", "--files", "crates/hq-agent"], Kind::Reads),
+        (&["rg", "-t", "rust", "-C", "3", "probe"], Kind::Reads),
+        (&["grep", "-rn", "probe", "src"], Kind::Reads),
+        (&["grep", "-il", "token", "docs"], Kind::Reads),
+        (&["git", "show", "HEAD", "--stat"], Kind::Reads),
+        (&["git", "branch"], Kind::Reads),
+        (&["git", "branch", "-a"], Kind::Reads),
+        (&["git", "branch", "--show-current"], Kind::Reads),
+        (&["git", "remote", "-v"], Kind::Reads),
+        (&["git", "tag", "-l"], Kind::Reads),
+        (&["git", "stash", "list"], Kind::Reads),
+        (&["git", "worktree", "list"], Kind::Reads),
+        (&["git", "rev-parse", "--abbrev-ref", "HEAD"], Kind::Reads),
+        (&["git", "rev-list", "--count", "main..HEAD"], Kind::Reads),
+        (&["git", "ls-files", "crates"], Kind::Reads),
+        (&["git", "blame", "src/main.rs"], Kind::Reads),
+        (&["git", "grep", "-n", "probe", "src"], Kind::Reads),
+    ] {
+        assert_eq!(kind(argv), Some(want), "{argv:?}");
+    }
+}
+
+#[test]
+fn a_look_that_could_run_a_program_write_or_leave_is_not_one() {
+    for argv in [
+        // Another program, a pattern file, unzipping, hidden and ignored files.
+        &["rg", "--pre", "sh", "x"][..],
+        &["rg", "--pre=sh", "x"],
+        &["rg", "-z", "x"],
+        &["rg", "-u", "x"],
+        &["rg", "--hidden", "x"],
+        &["rg", "-f", "patterns", "."],
+        &["rg", "--hostname-bin", "sh", "x"],
+        &["rg", "x", "../other"],
+        &["rg", "x", "/etc"],
+        &["rg"],
+        &["grep", "-R", "x", "."],
+        &["grep", "--include=*.rs", "x"],
+        &["grep", "-f", "patterns", "x"],
+        &["grep", "-rn"],
+        // Writes, follows, other programs.
+        &["tail", "-f", "log"],
+        &["tail", "-n", "5", "../x"],
+        &["tree", "-o", "out.txt"],
+        &["du", "-sh", "/"],
+        &["wc", "-l", "/etc/passwd"],
+        &["stat", "-f", "%z", "x"],
+        &["date", "-s", "2020-01-01"],
+        &["uname", "-a", "-b"],
+        // Git that writes, edits, or names a program.
+        &["git", "branch", "-d", "x"],
+        &["git", "branch", "newname"],
+        &["git", "tag", "v1"],
+        &["git", "remote", "add", "x", "https://example.com/x.git"],
+        &["git", "stash", "drop"],
+        &["git", "worktree", "add", "../x"],
+        &["git", "show", "--output=x"],
+        &["git", "blame", "-L", "1,5", "x"],
+        &["git", "grep", "-O", "sh", "x"],
+        &["git", "ls-files", "--", "../x"],
+        &["git", "config", "--get", "remote.origin.url"],
+    ] {
+        assert_eq!(kind(argv), None, "{argv:?}");
+    }
+}
+
+#[test]
+fn a_folder_that_belongs_to_the_computer_or_holds_mail_is_no_place_to_look() {
+    for cwd in [
+        "/etc/ssh",
+        "/var/log",
+        "/usr/local/bin",
+        "/private/etc",
+        "/Users/alice/Library/Mail",
+        "/Users/alice/Library/Keychains",
+        "/Applications/Foo.app",
+    ] {
+        assert_eq!(classify(&call(cwd, &["ls"])), None, "{cwd}");
+    }
+    assert_eq!(
+        classify(&call("/Users/alice/Documents/HQ", &["ls", "-la"])),
+        Some(Kind::Reads)
+    );
+}
+
+#[test]
+fn a_search_never_reads_files_that_hold_logins_and_a_pattern_is_not_a_path() {
+    let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let rg = safe_argv(&args(&["rg", "token", "src"]));
+    assert_eq!(rg[..2], ["rg", "--no-config"]);
+    assert!(rg.contains(&"--glob=!.env*".to_string()));
+    assert!(rg.contains(&"--glob=!.ssh".to_string()));
+    assert_eq!(rg[rg.len() - 2..], ["token", "src"]);
+    let grep = safe_argv(&args(&["grep", "-rn", "token", "."]));
+    assert!(grep.contains(&"--exclude=.env*".to_string()));
+    assert!(grep.contains(&"--exclude-dir=.git".to_string()));
+    // Only the folders and files are judged as paths, never the pattern or a switch's value.
+    assert_eq!(
+        file_words(&args(&["rg", "-C", "3", "password", "src", "docs"])),
+        ["src", "docs"]
+    );
+    assert_eq!(file_words(&args(&["rg", "--files", "crates"])), ["crates"]);
+    assert_eq!(
+        file_words(&args(&["cat", "a.md", "b.md"])),
+        ["a.md", "b.md"]
+    );
+    assert_eq!(
+        file_words(&args(&["grep", "-rn", "secret"])),
+        Vec::<&str>::new()
+    );
+}
+
+#[test]
+fn the_everyday_looks_that_used_to_ask() {
+    for (argv, want) in [
+        (&["df", "-h"][..], Kind::Static),
+        (&["uptime"], Kind::Static),
+        (&["cat", "-n", "src/main.rs"], Kind::Reads),
+        (&["ls", "-lhR", "src"], Kind::Reads),
+        (&["ls", "-ld", "src"], Kind::Reads),
+        (&["find", ".", "-name", "*.rs"], Kind::Reads),
+        (
+            &["find", "crates", "-maxdepth", "2", "-type", "d"],
+            Kind::Reads,
+        ),
+        (&["find", "-type", "f", "-iname", "readme*"], Kind::Reads),
+        (
+            &["find", "src", "docs", "-not", "-path", "*/target/*"],
+            Kind::Reads,
+        ),
+        (&["diff", "-u", "a.txt", "b.txt"], Kind::Reads),
+        (
+            &["git", "--no-pager", "log", "--oneline", "-5"],
+            Kind::Reads,
+        ),
+        (&["git", "status", "-uno"], Kind::Reads),
+        (
+            &["git", "log", "--all", "--oneline", "--graph"],
+            Kind::Reads,
+        ),
+        (
+            &["git", "log", "--pretty=format:%h %an %s", "-20"],
+            Kind::Reads,
+        ),
+        (&["git", "log", "--format=%H", "-n", "1"], Kind::Reads),
+        (
+            &["git", "log", "--since=2.weeks.ago", "--author=alice"],
+            Kind::Reads,
+        ),
+        (&["git", "log", "--grep=probe", "--date=short"], Kind::Reads),
+        (
+            &["git", "diff", "-w", "--diff-filter=AM", "main...HEAD"],
+            Kind::Reads,
+        ),
+        (&["git", "diff", "--numstat", "HEAD~3"], Kind::Reads),
+        (&["git", "show", "HEAD:src/main.rs"], Kind::Reads),
+    ] {
+        assert_eq!(kind(argv), Some(want), "{argv:?}");
+    }
+}
+
+#[test]
+fn the_wider_everyday_looks_still_cannot_run_write_or_leave() {
+    for argv in [
+        &["find", ".", "-exec", "rm", "{}", ";"][..],
+        &["find", ".", "-name", "x", "-delete"],
+        &["find", ".", "-ok", "sh", ";"],
+        &["find", ".", "-fprint", "out.txt"],
+        &["find", "-L", "."],
+        &["find", "..", "-name", "x"],
+        &["find", "/", "-name", "x"],
+        &["find", ".", "-name", "../x"],
+        &["find", ".", "-maxdepth", "99"],
+        &["find", ".", "-type", "x"],
+        &["find", ".ssh", "-name", "id_rsa"],
+        &["diff", "a"],
+        &["diff", "a", "b", "c"],
+        &["diff", "a", "/etc/passwd"],
+        &["diff", "--to-file=x", "a", "b"],
+        &["df", "/"],
+        &["df", "-h", "-x"],
+        &["id", "-u", "root"],
+        &["git", "log", "--pretty=format:$(id)`x`"],
+        &["git", "log", "--format="],
+        &["git", "log", "--since=1;rm"],
+        &["git", "log", "--output=x"],
+        &["git", "--no-pager", "push"],
+        &["git", "--no-pager", "-c", "core.pager=sh", "log"],
+        &["git", "--paginate", "log"],
+        &["git", "show", "HEAD:.env"],
+        &["git", "show", "HEAD:../x"],
+        &["git", "show", "HEAD:/etc/passwd"],
+        &["git", "diff", "--diff-filter=;"],
+        &["git", "diff", "--diff-filter="],
+        &["git", "status", "--untracked-files=../x"],
+    ] {
+        assert_eq!(kind(argv), None, "{argv:?}");
+    }
+}
+
+#[test]
+fn walking_everything_under_the_home_folder_itself_asks() {
+    for argv in [
+        &["find", ".", "-name", "*.eml"][..],
+        &["rg", "invoice"],
+        &["grep", "-rn", "invoice", "."],
+        &["tree", "-L", "2"],
+        &["du", "-sh", "."],
+        &["ls", "-R"],
+    ] {
+        assert_eq!(classify(&call("/Users/alice", argv)), None, "{argv:?}");
+        assert!(
+            classify(&call("/Users/alice/notes", argv)).is_some(),
+            "{argv:?}"
+        );
+    }
+    // A look at one level is fine in the home folder.
+    assert_eq!(
+        classify(&call("/Users/alice", &["ls", "-la"])),
+        Some(Kind::Reads)
+    );
+}
+
+#[test]
+fn find_names_only_folders_to_confine() {
+    let words = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let argv = words(&["find", "crates", "docs", "-name", "*.rs", "-type", "f"]);
+    assert_eq!(file_words(&argv), ["crates", "docs"]);
+    assert!(reads_files(&call("/Users/alice/p", &["find", "."])));
+    assert!(reads_files(&call("/Users/alice/p", &["diff", "a", "b"])));
+}
+
+#[test]
+fn a_program_that_asked_for_no_pager_runs_without_it() {
+    let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let out = safe_argv(&args(&["git", "--no-pager", "log", "-3"]));
+    assert!(!out.contains(&"--no-pager".to_string()), "{out:?}");
+    assert_eq!(out.last().map(String::as_str), Some("-3"));
+    assert!(
+        out.iter().any(|w| w == "core.hooksPath=/dev/null"),
+        "{out:?}"
+    );
+    assert_eq!(
+        out[out.iter().position(|w| w == "log").unwrap() - 1],
+        "--no-optional-locks"
+    );
 }

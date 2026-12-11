@@ -2,6 +2,7 @@
 // Open without a sign-in, so it also tells a signed-out browser which HQ's saved copy is its own.
 
 import { noteHqId } from './savedCopy'
+import { takeEarlyHello } from './earlyHello'
 
 export interface StartStep {
   /** 1-based. */
@@ -50,7 +51,9 @@ export function isHello(v: unknown): v is Hello {
 /** One hello. Resolves null when HQ did not answer with one (down, a proxy page, a timeout). */
 export async function fetchHello(signal?: AbortSignal): Promise<Hello | null> {
   try {
-    const res = await fetch(HELLO_URL, { signal, cache: 'no-store' })
+    // The page's own first hello left from its head and may be answered already; one that failed is asked again.
+    const early = signal?.aborted ? null : takeEarlyHello()
+    const res = (await early?.catch(() => null)) ?? (await fetch(HELLO_URL, { signal, cache: 'no-store' }))
     const mark = res.headers.get(UPSTREAM_GONE.header)
     youStopped = mark === YOU_STOPPED
     upstreamGone = mark === UPSTREAM_GONE.value || youStopped

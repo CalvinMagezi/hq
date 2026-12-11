@@ -38,6 +38,13 @@ class SearchScreenTest {
         assertEquals(SearchScope.Tasks, scope)
     }
 
+    @Test fun aSearchBroughtBackStartsWhereTheListWasLeftNotAtTheTop() {
+        val notes = (0 until 30).map { SearchHit("Notebooks/Projects/N$it.md", "Note $it", "Projects", "") }
+        rule.setContent { HqTheme { SearchScreen(SearchUi(open = true, query = "note", scope = SearchScope.Notes, notes = notes), SearchActions(), SearchGoes({}, {}, {}, {}, {}, {}), stopped = false, scrollAt = 25 to 0) } }
+        rule.onNodeWithText("Note 27").assertIsDisplayed()
+        rule.onNodeWithText("Note 0").assertDoesNotExist()
+    }
+
     @Test fun theFieldNamesWhereItLooks() {
         show(SearchUi(open = true, scope = SearchScope.Notes))
         rule.onNodeWithText("Search the Vault").assertExists()

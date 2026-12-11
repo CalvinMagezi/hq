@@ -48,9 +48,12 @@ pub(crate) struct Cli {
 pub enum SpaceCommand {
     /// Answer one hook event of a coding agent (used by the agent's own settings, not typed by hand)
     Hook {
-        /// session-start, pre-edit or post-edit
+        /// session-start, prompt, pre-edit or post-edit
         event: String,
     },
+    /// Ask HQ who else is in this space, as this pane (an agent run by hand in a desktop terminal
+    /// proves itself with the pane's own token; nothing is typed or configured)
+    Status,
 }
 
 /// `hq env` subcommands.
@@ -282,6 +285,14 @@ pub(crate) enum Commands {
         /// Self-update run id to apply
         #[arg(long)]
         run_id: i64,
+    },
+
+    /// Internal: the Ekyuma browser-engine worker (JSON lines on stdin and stdout), started by a host
+    #[command(name = "e2e-worker", hide = true)]
+    E2eWorker {
+        /// `--max-cpu-secs N`, `--max-memory-mb N` (Linux only) or `--version`
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
     },
 
     /// Internal: pre/post-restart broadcast, called by the deploy tooling

@@ -8,6 +8,9 @@ import example.hq.spike.ui.chat.blocks.Attachments
 
 enum class Speaker { User, Reply }
 
+/** A message sent while HQ was working: HQ holds it, then uses it in the reply it is writing. */
+enum class Steer { Waiting, Used }
+
 data class UiMessage(
     val id: String,
     val speaker: Speaker,
@@ -45,6 +48,8 @@ data class UiMessage(
     val work: WorkMeta = WorkMeta(),
     /** The topic a waiting message was written in, so it is sent into it and drawn on its page. */
     val topic: String? = null,
+    /** Sent while HQ was working: [Steer.Waiting] until HQ takes it into the reply at its next step, then [Steer.Used] until that reply ends. */
+    val steer: Steer? = null,
 ) {
     companion object {
         /** A saved message: the attachment marker the server appends is split off into [files]. */
@@ -106,6 +111,8 @@ data class ChatUiState(
     val draft: String = "",
     /** Goes up each time a link asks for the composer (hq://chat?compose=1); the field takes focus and the keyboard on every change. */
     val focusDraft: Int = 0,
+    /** The [focusDraft] the composer has already acted on, so a count left over from before does not open the keyboard each time the box comes back on screen. */
+    val focusServed: Int = 0,
     /** Goes up each time a message is sent from the composer, so the field clears focus and hides the keyboard. */
     val composerSent: Int = 0,
     /** Goes up each time a message is sent, so the conversation scrolls back to the newest item. */
@@ -161,10 +168,6 @@ data class ChatUiState(
     val replyCompletedInSession: Boolean = false,
     /** The agent sessions this chat watches, and whether their sheet is open. */
     val sessions: SessionsUi = SessionsUi(),
-    /** Reply id of a turn that ended in this session; follow-up chips show only for this id. */
-    val finishedReplyId: String? = null,
-    /** Reply id whose follow-up chips were dismissed by typing; keeps them hidden even if the draft is cleared. */
-    val dismissedFollowUpId: String? = null,
     /** Topics: the mixed list of the main chat, and the topic open as a page. Empty and null while topics are off. */
     val topics: TopicsUi = TopicsUi(),
 ) {

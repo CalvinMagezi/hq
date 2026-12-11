@@ -273,6 +273,39 @@ fn claims_are_per_platform_and_skip_old_backlog() {
 }
 
 #[test]
+fn any_due_says_what_claim_due_would_find_without_claiming() {
+    let c = conn();
+    assert!(
+        !any_due(&c, "web", 120).unwrap(),
+        "an empty table has nothing due"
+    );
+    insert_run(&c, &new_run("run-qqqqqq", "t1"), 100).unwrap();
+    settle(
+        &c,
+        "run-qqqqqq",
+        &settlement(EXEC_COMPLETED, ACCEPT_UNVERIFIED, "ok"),
+        110,
+        true,
+    )
+    .unwrap();
+    assert!(any_due(&c, "web", 120).unwrap());
+    // Asking claims nothing: the same question twice, then the real claim still wins.
+    assert!(any_due(&c, "web", 120).unwrap());
+    assert!(
+        !any_due(&c, "telegram", 120).unwrap(),
+        "another platform's events are not ours"
+    );
+    assert!(
+        !any_due(&c, "web", 110 + MAX_EVENT_AGE_SECS + 1).unwrap(),
+        "old backlog is skipped"
+    );
+    assert_eq!(claim_due(&c, "a", "web", 120, 10).unwrap().len(), 1);
+    // Claimed and not yet stale: nothing due until the claim lapses.
+    assert!(!any_due(&c, "web", 120 + CLAIM_TTL_SECS - 1).unwrap());
+    assert!(any_due(&c, "web", 120 + CLAIM_TTL_SECS).unwrap());
+}
+
+#[test]
 fn restart_after_delivery_ack_does_not_redeliver() {
     let c = conn();
     insert_run(&c, &new_run("run-llllll", "t1"), 100).unwrap();

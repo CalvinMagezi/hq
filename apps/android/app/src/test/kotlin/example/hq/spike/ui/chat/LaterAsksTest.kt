@@ -90,11 +90,11 @@ class LaterAsksTest {
         assertTrue(LaterAsksPrefs.voiceTurnDone(context))
     }
 
-    @Test fun aLocalOfferOutranksFollowUpChipsAndNeverTheOtherWayAround() {
+    @Test fun aLocalOfferOutranksWhatIsPendingAndAnApprovalOutranksBoth() {
         val local = LocalOffer(LocalOfferKind.Repo, "Connect GitHub?", "Yes", "Not now")
-        assertEquals(SlotItem.LocalOffer, ChatSlot.pick(false, null, null, hasChips = true, localOffer = local))
-        assertEquals(SlotItem.Chips, ChatSlot.pick(false, null, null, hasChips = true, localOffer = null))
-        assertEquals(SlotItem.Approval, ChatSlot.pick(true, null, null, hasChips = true, localOffer = local))
+        assertEquals(SlotItem.LocalOffer, ChatSlot.pick(false, null, null, localOffer = local, hasNow = true))
+        assertEquals(SlotItem.Now, ChatSlot.pick(false, null, null, localOffer = null, hasNow = true))
+        assertEquals(SlotItem.Approval, ChatSlot.pick(true, null, null, localOffer = local, hasNow = true))
     }
 
     @Test fun chatSlotRanksApprovalOverServerOfferOverLocalOffer() {

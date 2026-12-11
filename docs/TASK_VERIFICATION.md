@@ -40,6 +40,7 @@ in_progress --release / update--> ready_for_review     ("verification queued", n
 - A task that comes back arrives with `resume`: the findings, in a checkpoint, from `task_next`. After
   `max_attempts` returns (3) it goes to you once instead of bouncing again.
 - `task_get` shows `waiting_for`: `worker`, `ci`, `verifier`, `budget` or `owner`. Only `owner` is waiting on you.
+- `task_get` also shows `related_work` for a task that is still open: other tasks in the same initiative with nearly the same title, and pull requests or commits that other tasks linked after this one was created and that name most of the same words. These are pointers to look at, with the words they share. They change nothing and add no link, so a wrong one costs only a look.
 - Turning enforcement on does not bulk-process old work. Tasks that entered review before enforcement began are the
   legacy backlog: the live queue leaves them alone, they say so in `waiting_for`, and a sweep (below) handles them.
 
@@ -77,7 +78,9 @@ A sweep can be applied only while `mode` is `enforce`; in `shadow` it can be pla
 
 `hq verify briefing` (and the card at the top of the tasks page and on the home screen) is exception first: what needs
 you; then what HQ verified and completed, one line per initiative and never a pass at a time; what failed and was sent
-back without you; tier 2 tasks inside their veto window; and the audit prompt. Past `owner_queue_alert` items waiting
+back without you; tier 2 tasks inside their veto window; and the audit prompt. The `GET /api/verification/briefing`
+response also carries `desks`: harness sessions that finished or failed since `since`, plus running sessions waiting on
+you, each capped at 20 with a total count. Past `owner_queue_alert` items waiting
 on you it stops listing and offers one decision for the biggest group ("40 of 47 were submitted before verification was
 enforced: plan a sweep"), because a long flat list is the bottleneck this exists to remove.
 

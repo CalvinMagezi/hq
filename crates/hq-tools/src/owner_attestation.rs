@@ -39,4 +39,6 @@ pub const ATTESTED_TOOLS: &[&str] = &[
     "pr_merge",
     "my_tool",
     "routine",
+    "desktop_mod",
+    "e2e",
 ];

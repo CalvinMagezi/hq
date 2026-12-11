@@ -39,6 +39,8 @@ interface Props {
   /** The next send goes off the record. */
   offRecord?: boolean
   onToggleOffRecord?: () => void
+  /** The desk tray sits flush on top, so the composer squares its top corners. */
+  hasTray?: boolean
 }
 
 /** Message input with attachments, and the send/stop button. */
@@ -60,7 +62,7 @@ export function sendState({ connected, running, canQueue, plain, blocked, hasCon
 }
 
 export const ChatComposer = forwardRef<HTMLTextAreaElement, Props>(function ChatComposer(
-  { value, onChange, onSend, onStop, onEditLast, running, attachments, onAddFiles, onRemoveAttachment, onRetryAttachment, connected, canQueue = false, hasKeptFiles = false, replyTo, onCancelReply, offRecord = false, onToggleOffRecord },
+  { value, onChange, onSend, onStop, onEditLast, running, attachments, onAddFiles, onRemoveAttachment, onRetryAttachment, connected, canQueue = false, hasKeptFiles = false, replyTo, onCancelReply, offRecord = false, onToggleOffRecord, hasTray = false },
   ref,
 ) {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -85,10 +87,15 @@ export const ChatComposer = forwardRef<HTMLTextAreaElement, Props>(function Chat
     requestAnimationFrame(() => textareaRef.current?.setSelectionRange(out.caret, out.caret))
   }
 
+  const lastLength = useRef(0)
   useLayoutEffect(() => {
     const el = textareaRef.current
     if (!el) return
-    el.style.height = 'auto'
+    // Growing (the usual keystroke): the content can only have got taller, so the box is not reset first.
+    // The reset makes the whole page measure its layout again on every key; it is kept for text that got shorter.
+    const grew = value.length >= lastLength.current
+    lastLength.current = value.length
+    if (!grew || !el.style.height) el.style.height = 'auto'
     el.style.height = `${Math.min(el.scrollHeight, MAX_INPUT_HEIGHT_PX)}px`
   }, [value])
 
@@ -203,7 +210,7 @@ export const ChatComposer = forwardRef<HTMLTextAreaElement, Props>(function Chat
         </p>
       )}
 
-      <div className="a-comp" data-off-record={offRecord || undefined}>
+      <div className="a-comp" data-off-record={offRecord || undefined} data-tray={hasTray || undefined}>
       <div className="a-comp-in">
         <input
           ref={fileInputRef}

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBars
@@ -36,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -72,7 +75,9 @@ import example.hq.spike.data.Connection
 import example.hq.spike.data.ConnectionTone
 import example.hq.spike.data.ConnectionWords
 import example.hq.spike.ui.theme.HqType
+import example.hq.spike.ui.theme.asHeading
 import example.hq.spike.ui.theme.Mts
+import example.hq.spike.ui.theme.sideSafe
 
 /**
  * Every place the shell can show. Two are on the bar, left to right: Vault and Chat. Inbox ("Needs you") is a layer over the
@@ -162,7 +167,7 @@ fun HqShell(
     val bus = remember { ReselectBus() }
     val wordsOf = rememberWords()
     CompositionLocalProvider(LocalGoTo provides { current = it }, LocalReselect provides bus.taps, LocalOpenSearch provides onOpenSearch, LocalAttention provides attention, LocalNeedsLayerOpen provides (current == Place.Inbox)) {
-        Box(Modifier.fillMaxSize().background(Mts.Surface000)) {
+        Box(Modifier.fillMaxSize().background(Mts.Surface000).sideSafe()) {
             Column(Modifier.fillMaxSize().statusBarsPadding()) {
                 TopBar(
                     title = if (head == Place.Chat) stringResource(R.string.chat_head_title) else head.label,
@@ -180,7 +185,20 @@ fun HqShell(
                 strip(current)
                 BannerSlot(attention)
                 Box(Modifier.weight(1f).fillMaxWidth().imePadding()) { content(head); aboveBar(head) }
-                if (!WindowInsets.isImeVisible) BottomBar(head, ChatHead.tabCount(current, needs), notesDot) { if (it == current) bus.tap(it) else current = it }
+                // The bar slides under the keyboard as it rises and comes back as it falls, so the message box never hops by the bar's height at either end.
+                val density = LocalDensity.current
+                val barPx = with(density) { (SlimBarHeight + SlimBarLine).toPx() } + WindowInsets.navigationBars.getBottom(density)
+                val ime = WindowInsets.ime
+                val keyboardCoversBar by remember(barPx) { derivedStateOf { ImeBar.covers(barPx, ime.getBottom(density)) } }
+                if (!keyboardCoversBar) {
+                    Box(Modifier.layout { measurable, constraints ->
+                        val placeable = measurable.measure(constraints)
+                        val height = ImeBar.height(placeable.height, ime.getBottom(this))
+                        layout(placeable.width, height) { placeable.place(0, 0) }
+                    }.clipToBounds()) {
+                        BottomBar(head, ChatHead.tabCount(current, needs), notesDot) { if (it == current) bus.tap(it) else current = it }
+                    }
+                }
             }
             if (current == Place.Inbox) NeedsLayer(onClose = { current = Place.Chat }) { content(Place.Inbox) }
             if (moreShown) {
@@ -234,7 +252,7 @@ fun TopBar(
             .then(if (openWords == null) Modifier else Modifier.clearAndSetSemantics { contentDescription = openWords })
         TitleAndStatus(
             open, stacked = stackStatus,
-            title = { Text(title, style = HqType.ScreenTitle, color = Mts.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            title = { Text(title, style = HqType.ScreenTitle, color = Mts.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.asHeading()) },
             status = {
                 // The word says what HQ is doing, so it is read out when it changes; the dot alone would say nothing.
                 Row(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -149,7 +149,7 @@ impl HqTool for HostAgentsTool {
         "host_agents"
     }
     fn description(&self) -> &str {
-        "List coding agents the host sees on a host (default: every host), with live status (idle, working, blocked, done), working directory and pane title. Includes agents a person started by hand; `hq_session_id` is set only for sessions HQ launched. Use host_read to look at one."
+        "List coding agents the host sees on a host (default: every host), with live status (idle, working, blocked, done), working directory and pane title. Includes agents a person started by hand; `hq_session_id` is set only for sessions HQ launched. Use host_read to look at one. Write `<host>:desk` (for example `mac:desk`) to list what runs in the desktop app's own terminals on that computer: the owner's shells and agents, not HQ's helpers."
     }
     fn parameters(&self) -> Value {
         json!({
@@ -228,7 +228,7 @@ impl HqTool for HostReadTool {
         "host_read"
     }
     fn description(&self) -> &str {
-        "Read recent terminal output of any agent the host shows on a host, by agent name or pane id from host_agents. Read-only; does not disturb the agent."
+        "Read recent terminal output of any agent the host shows on a host, by agent name or pane id from host_agents. Read-only; does not disturb the agent. Works on the desktop app's terminals as `<host>:desk`. Pass `target: \"all\"` to check in on every agent on the host at once: each one's state and its last few lines (a short tail, up to 12 agents)."
     }
     fn parameters(&self) -> Value {
         json!({
@@ -257,10 +257,51 @@ impl HqTool for HostReadTool {
             .clamp(1, MAX_READ_LINES);
         let h = host(Some(host_arg.as_str()).filter(|s| !s.is_empty()))?;
         let name = h.name().to_string();
+        if target == "all" {
+            let tail = args
+                .get("lines")
+                .and_then(Value::as_u64)
+                .map_or(CHECK_IN_LINES, |n| n as usize)
+                .clamp(1, MAX_CHECK_IN_LINES);
+            return blocking(move || check_in(h.as_ref(), tail)).await?;
+        }
         let t = target.clone();
         let text = blocking(move || h.read(&t, lines)).await??;
         Ok(json!({ "host": name, "target": target, "output": text }))
     }
+}
+
+/// Lines of each agent's screen a check-in carries when the caller does not say.
+const CHECK_IN_LINES: usize = 15;
+const MAX_CHECK_IN_LINES: usize = 40;
+/// Most agents one check-in reads, so a crowded desk stays a short reply.
+const MAX_CHECK_IN_AGENTS: usize = 12;
+
+/// Every agent on `h` with its state and the end of its screen: the one call behind "check in on
+/// my terminals". An agent whose screen cannot be read says so in its own row.
+fn check_in(h: &dyn HostBackend, tail: usize) -> Result<Value> {
+    let agents = h.agents()?;
+    let total = agents.len();
+    let rows: Vec<Value> = agents
+        .iter()
+        .take(MAX_CHECK_IN_AGENTS)
+        .map(|a| {
+            let output = h.read(&a.pane_id, tail);
+            json!({
+                "target": a.pane_id,
+                "agent": a.kind,
+                "status": a.status,
+                "cwd": a.cwd,
+                "output": output.as_deref().unwrap_or_default(),
+                "read_error": output.as_ref().err().map(|e| e.to_string()),
+            })
+        })
+        .collect();
+    Ok(json!({
+        "host": h.name(),
+        "agents": rows,
+        "not_shown": total.saturating_sub(rows.len()),
+    }))
 }
 
 pub struct HostSendTool;
@@ -271,7 +312,7 @@ impl HqTool for HostSendTool {
         "host_send"
     }
     fn description(&self) -> &str {
-        "Prompt or steer an existing agent on a host, including one a person started by hand (pane id or agent name from host_agents). Pass `text` to submit a prompt or `keys` to press logical keys (enter, esc, down, ctrl+c); exactly one. Text is refused while the agent is blocked at a dialog; the screen comes back so you can answer it with keys. For sessions HQ launched, prefer harness_session_send."
+        "Prompt or steer an existing agent on a host, including one a person started by hand (pane id or agent name from host_agents). Pass `text` to submit a prompt or `keys` to press logical keys (enter, esc, down, ctrl+c); exactly one. Text is refused while the agent is blocked at a dialog; the screen comes back so you can answer it with keys. For sessions HQ launched, prefer harness_session_send. On `<host>:desk` it types into the owner's own terminals: do it only when the owner asked, press ctrl+c to interrupt, and say when you stop so they take back over."
     }
     fn parameters(&self) -> Value {
         json!({
@@ -445,4 +486,47 @@ pub fn create_host_tools(db: Arc<Database>) -> Vec<Box<dyn HqTool>> {
         Box::new(HostReadTool),
         Box::new(HostSendTool),
     ]
+}
+
+#[cfg(all(test, unix))]
+mod check_in_tests {
+    use super::*;
+    use crate::agent_host::NativeBackend;
+    use hq_host::{Host as RealHost, Server, SpawnSpec};
+
+    #[test]
+    fn a_check_in_reads_every_agent_and_says_how_many_it_left_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("run");
+        let host = Arc::new(RealHost::new().with_state_dir(&dir));
+        let server = Server::bind(&dir, host.clone()).unwrap();
+        let stop = server.stop_handle();
+        let thread = std::thread::spawn(move || server.serve());
+        for i in 0..(MAX_CHECK_IN_AGENTS + 2) {
+            host.spawn(SpawnSpec::new(
+                format!("t{i}"),
+                vec!["sh".into(), "-c".into(), format!("echo pane-{i}; sleep 30")],
+                std::env::temp_dir(),
+            ))
+            .unwrap();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        let backend = NativeBackend::new(&dir);
+        let seen = check_in(&backend, 5).unwrap();
+        assert_eq!(
+            seen["agents"].as_array().unwrap().len(),
+            MAX_CHECK_IN_AGENTS
+        );
+        assert_eq!(seen["not_shown"], 2);
+        let all = seen["agents"].as_array().unwrap();
+        assert!(
+            all.iter()
+                .any(|a| a["output"].as_str().unwrap_or_default().contains("pane-")),
+            "{seen}"
+        );
+        assert!(all.iter().all(|a| a["read_error"].is_null()), "{seen}");
+        stop.stop();
+        let _ = thread.join();
+        host.shutdown();
+    }
 }

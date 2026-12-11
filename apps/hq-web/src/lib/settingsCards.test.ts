@@ -29,8 +29,14 @@ describe('settings cards', () => {
     expect(c?.rows.map((r) => r.key)).toEqual(['topics.enabled', 'topics.route', 'topics.fold_after_minutes'])
     expect(c?.rows[1].control).toEqual({ type: 'choice', options: [{ value: 'off', label: 'Off' }, { value: 'shadow', label: 'shadow' }] })
     expect(toCard({ ...card, id: 'Not An Id' })).toBeNull()
-    expect(toCard({ ...card, rows: [] })).toBeNull()
+    expect(toCard({ ...card, rows: [], note: undefined })).toBeNull()
     expect(toCard(null)).toBeNull()
+  })
+
+  test('a card with no rows but a note is still a card: no spending limit is set', () => {
+    const c = toCard({ id: 'spending', title: 'Spending limits', rows: [], note: 'No limit is set.', more: 'hq://settings/spending' })
+    expect(c?.rows).toEqual([])
+    expect(c?.note).toBe('No limit is set.')
   })
 
   test('an applied answer carries the card, the line and the undo', () => {

@@ -18,7 +18,6 @@ const NO_ASK_DENIED_TOOLS: &[&str] = &[
     "harness_session_resume",
     "agent_delegate",
     "harness_session_send",
-    "harness_session_publish",
 ];
 
 /// Bytes of path, query and fragment a tainted `web_fetch` may carry unasked. Ordinary page
@@ -79,32 +78,53 @@ pub(super) fn always_ask_reason(tool: &str, args: &Value) -> Option<String> {
     hq_tools::device_actions::always_ask_reason(tool, args)
 }
 
-/// Whether this is a read-only look on a computer (`host_run`'s probe shapes) that may run with no
-/// card. Never on a turn with nobody to ask. A look at a program's own words (`which`, `--version`,
-/// `--help`) also runs once the chat read outside text: there is one long chat, so one web page in
-/// the last few messages would otherwise put a card in front of every `which`. It cannot carry
-/// anything out (no URL, no file, no program that runs another) and its output stays clean. A look
-/// at files, history or GitHub (text other people wrote) still needs a chat that read none, with
-/// one exception: a chat whose only outside text came from an earlier local look (`ls`, `cat`,
-/// `git log` in a project folder, `SOFT_SOURCE`) may make another local look. That cannot carry
-/// anything out, and anything else that read outside text (a web page, mail, an approved command)
-/// makes the chat hard tainted again.
+/// Whether this is a look at files, history or GitHub on a computer (`host_run`'s read shapes)
+/// that runs with no card. Only a turn with nobody to ask never runs one. What the chat read
+/// earlier does not matter: there is one long chat, so a web page in the last few messages (or any
+/// command the owner approved, whose output counts as outside text) would otherwise put a card in
+/// front of every `ls` and `git status`. A read shape has no way to carry anything out: no network,
+/// no write, no program that runs another, nothing outside the project folders (`probe.rs`), and
+/// what it prints is taken in as outside text (softly for a local look, `SOFT_SOURCE`, and hard
+/// for GitHub text), which keeps every tool that can send something out behind its own card.
 pub(super) fn host_probe_unasked(tool: &str, args: &Value, taint: &TaintTracker) -> bool {
+    tool == hq_tools::host_run::TOOL
+        && !taint.is_unattended()
+        && hq_tools::host_run::runs_unasked(
+            args,
+            hq_tools::host_run::RunSetting {
+                attended: true,
+                work_folder: false,
+            },
+        )
+}
+
+/// Whether this is a command that works inside a project (git, building, testing) in one of the
+/// owner's work folders, which runs with no card on a turn with someone to ask. Taint does not
+/// matter here either: the shapes name only a remote that is already configured and paths inside
+/// the project, and anything that can carry something out (a URL, a shell, an install, a delete, a
+/// push, a pull request) is not one. A folder outside the work folders asks as it always did, and the
+/// owner may allow a kind there for the chat. `agent_host.host_run_unasked_in_work_folders: false`
+/// turns this off.
+pub(super) fn host_workspace_unasked(tool: &str, args: &Value, taint: &TaintTracker) -> bool {
     if tool != hq_tools::host_run::TOOL || taint.is_unattended() {
         return false;
     }
-    match hq_tools::host_run::read_only_probe(args) {
-        Some(hq_tools::host_run::ProbeKind::Static) => true,
-        Some(hq_tools::host_run::ProbeKind::Reads) => {
-            !taint.is_tainted()
-                || (!taint.is_hard_tainted() && hq_tools::host_run::local_look(args))
-        }
-        None => false,
-    }
+    let cfg = hq_core::config::HqConfig::load().map(|c| c.agent_host).ok();
+    let (on, roots) = cfg
+        .map(|c| (c.host_run_unasked_in_work_folders, c.host_run_work_roots))
+        .unwrap_or((true, Vec::new()));
+    let cwd = args.get("cwd").and_then(Value::as_str).unwrap_or_default();
+    on && hq_tools::host_run::runs_unasked(
+        args,
+        hq_tools::host_run::RunSetting {
+            attended: true,
+            work_folder: hq_tools::host_run::is_work_folder(cwd, &roots),
+        },
+    )
 }
 
-/// A probe that must ask after all: the same shape, but it reads text other people wrote in a chat
-/// that read outside text, or nobody is here. It then goes to the owner like any other command.
+/// A probe that must ask after all: the same shape, but nobody is here to ask (such a turn never
+/// runs it). What the chat read earlier no longer matters.
 pub(super) fn host_probe_asks(tool: &str, args: &Value, taint: &TaintTracker) -> bool {
     tool == hq_tools::host_run::TOOL
         && hq_tools::host_run::read_only_probe(args).is_some()
@@ -136,12 +156,6 @@ pub(super) fn tainted_reason_for(
     }
     match tool {
         "harness_session_send" => Some("would type into a running coding agent".into()),
-        "harness_session_publish" => {
-            Some("would push a helper's branch and open a pull request".into())
-        }
-        hq_tools::github::coder::CODER_TOOL if coder_write(args) => {
-            Some("would start or steer a coding job".into())
-        }
         // A tool the owner allowed to read or write folders may carry what the injected text
         // chose in its input; one with no folders can only turn input into output.
         hq_tools::my_tool::TOOL if hq_tools::my_tool::run_touches_folders(args) => {
@@ -179,12 +193,29 @@ pub(super) fn topic_refusal(tool: &str, args: &Value, taint: &TaintTracker) -> O
     })
 }
 
-fn coder_write(args: &Value) -> bool {
+/// A coding job call that carries words the model wrote, or spends money. Only an unattended
+/// session is refused these ([`unasked_denial_for`]); the owner's own chat starts a job freely.
+fn coder_brief(args: &Value) -> bool {
+    const BRIEF_ARGS: [&str; 3] = ["job", "text", "notes"];
     let action = args
         .get("action")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    !hq_tools::github::coder::READ_ACTIONS.contains(&action)
+    let worded = |key: &str| match args.get(key) {
+        Some(Value::String(s)) => !s.trim().is_empty(),
+        Some(Value::Array(a)) => !a.is_empty(),
+        _ => false,
+    };
+    action == "budget" || BRIEF_ARGS.iter().any(|k| worded(k))
+}
+
+/// An unattended session starting or retrying a coding job, which the owner's chat may do freely.
+fn coder_unattended_start(args: &Value, taint: &TaintTracker) -> bool {
+    taint.is_unattended()
+        && matches!(
+            args.get("action").and_then(Value::as_str),
+            Some("start" | "retry")
+        )
 }
 
 fn data_bytes(url: &url::Url) -> usize {
@@ -318,7 +349,8 @@ pub(super) fn unasked_denial_for(
         return None;
     }
     let hands_work_over = NO_ASK_DENIED_TOOLS.contains(&tool)
-        || (tool == hq_tools::github::coder::CODER_TOOL && coder_write(args));
+        || (tool == hq_tools::github::coder::CODER_TOOL
+            && (coder_brief(args) || coder_unattended_start(args, taint)));
     let why = if hands_work_over {
         Some("would hand work to another agent".to_string())
     } else if taint.is_unattended() {
@@ -540,11 +572,21 @@ mod tests {
     }
 
     #[test]
-    fn a_tainted_session_needs_the_owner_to_start_a_job_but_not_to_read_one() {
+    fn a_tainted_owner_chat_starts_a_coding_job_but_an_unattended_turn_never_does() {
         let taint = tainted();
         let start = json!({"action": "start", "repo": "o/r", "job": "x"});
-        assert!(tainted_reason("hq_coder", &start, &taint).is_some());
+        assert_eq!(tainted_reason("hq_coder", &start, &taint), None);
+        let stored = json!({"action": "start", "repo": "o/r", "tasks": ["EKYUMA-4"]});
+        assert_eq!(tainted_reason("hq_coder", &stored, &taint), None);
+        assert_eq!(unasked_denial("hq_coder", &stored, &taint, false), None);
+        let budget = json!({"action": "budget", "task": "EKYUMA-4", "usd": 5});
+        assert!(unasked_denial("hq_coder", &budget, &taint, true).is_some());
+        taint.set_unattended();
         assert!(unasked_denial("hq_coder", &start, &taint, true).is_some());
+        assert!(unasked_denial("hq_coder", &stored, &taint, false).is_some());
+        let taint = tainted();
+        let stop = json!({"action": "stop", "task": "EKYUMA-4"});
+        assert_eq!(tainted_reason("hq_coder", &stop, &taint), None);
         let list = json!({"action": "list"});
         assert_eq!(tainted_reason("hq_coder", &list, &taint), None);
         assert_eq!(unasked_denial("hq_coder", &list, &taint, false), None);
@@ -609,7 +651,6 @@ mod tests {
             "harness_session_handoff",
             "harness_session_resume",
             "agent_delegate",
-            "harness_session_publish",
         ] {
             assert!(
                 unasked_denial(tool, &json!({}), &taint, true).is_some(),

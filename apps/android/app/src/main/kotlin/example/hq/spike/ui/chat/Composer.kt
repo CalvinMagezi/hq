@@ -41,6 +41,8 @@ import example.hq.spike.R
 import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
+import example.hq.spike.ui.theme.HqKeyboard
+import example.hq.spike.ui.theme.rememberFieldText
 
 private val FieldShape = RoundedCornerShape(24.dp)
 private val ChipShape = RoundedCornerShape(12.dp)
@@ -75,12 +77,12 @@ private fun ItemChips(state: ChatUiState, actions: ChatActions) {
 @Composable
 private fun Chip(icon: ImageVector, label: String, removeLabel: String, onRemove: () -> Unit) {
     Row(
-        Modifier.heightIn(min = 36.dp).widthIn(max = 220.dp).clip(CircleShape).background(Mts.Surface200).border(1.dp, Mts.Hairline, CircleShape).padding(start = 12.dp),
+        Modifier.heightIn(min = 48.dp).widthIn(max = 220.dp).clip(CircleShape).background(Mts.Surface200).border(1.dp, Mts.Hairline, CircleShape).padding(start = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, null, Modifier.size(16.dp), tint = Mts.Ink)
         Text(label, style = HqType.ToolLine, color = Mts.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-        Box(Modifier.size(36.dp).clickable(role = Role.Button, onClickLabel = removeLabel, onClick = onRemove).semantics { contentDescription = removeLabel }, contentAlignment = Alignment.Center) {
+        Box(Modifier.size(48.dp).clickable(role = Role.Button, onClickLabel = removeLabel, onClick = onRemove).semantics { contentDescription = removeLabel }, contentAlignment = Alignment.Center) {
             Icon(HqIcons.Close, null, Modifier.size(16.dp), tint = Mts.Ink)
         }
     }
@@ -98,7 +100,7 @@ private fun FileChips(files: List<PendingFile>, actions: ChatActions) {
             Row(
                 Modifier.heightIn(min = 48.dp).widthIn(max = 200.dp).clip(ChipShape).background(Mts.Surface100).border(1.dp, if (failed) Mts.DangerText else Mts.Hairline, ChipShape)
                     .then(if (file.retryable) Modifier.clickable(role = Role.Button, onClickLabel = "Try uploading ${file.name} again") { actions.onRetryFile(file.id) } else Modifier)
-                    .padding(start = 8.dp, top = 4.dp, bottom = 4.dp),
+                    .padding(start = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(32.dp).background(Mts.Surface200, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
@@ -111,7 +113,7 @@ private fun FileChips(files: List<PendingFile>, actions: ChatActions) {
                         if (file.retryable) Text(stringResource(R.string.chat_retry), style = HqType.NavLabel, color = Mts.Ink)
                     }
                 }
-                Box(Modifier.size(36.dp).clickable(role = Role.Button, onClickLabel = "Remove ${file.name}") { actions.onRemoveFile(file.id) }.semantics { contentDescription = "Remove ${file.name}" }, contentAlignment = Alignment.Center) {
+                Box(Modifier.size(48.dp).clickable(role = Role.Button, onClickLabel = "Remove ${file.name}") { actions.onRemoveFile(file.id) }.semantics { contentDescription = "Remove ${file.name}" }, contentAlignment = Alignment.Center) {
                     Icon(HqIcons.Close, null, Modifier.size(20.dp), tint = Mts.Ink)
                 }
             }
@@ -148,10 +150,18 @@ private fun MessageRow(state: ChatUiState, actions: ChatActions, onVoice: () -> 
         val focus = remember { androidx.compose.ui.focus.FocusRequester() }
         val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
         val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
-        LaunchedEffect(state.focusDraft) { if (state.focusDraft > 0) { focus.requestFocus(); keyboard?.show() } }
-        LaunchedEffect(state.composerSent) { if (state.composerSent > 0) { focusManager.clearFocus(); keyboard?.hide() } }
+        // Each cue acts once. The box leaves the screen with the Vault tab or a topic page and comes back; counts left over from earlier must not
+        // open the keyboard again, or close it on a person who just tapped the box.
+        LaunchedEffect(state.focusDraft) {
+            if (ComposerCues.focusDue(state.focusDraft, state.focusServed)) { actions.onFocusServed(); focus.requestFocus(); keyboard?.show() }
+        }
+        val sentWhenShown = remember { state.composerSent }
+        LaunchedEffect(state.composerSent) {
+            if (ComposerCues.sentSince(sentWhenShown, state.composerSent)) { focusManager.clearFocus(); keyboard?.hide() }
+        }
+        val field = rememberFieldText(state.draft, actions.onDraft)
         BasicTextField(
-            value = state.draft, onValueChange = actions.onDraft, textStyle = HqType.Body.copy(color = Mts.Ink),
+            value = field.value, onValueChange = field.onChange, textStyle = HqType.Body.copy(color = Mts.Ink),
             cursorBrush = SolidColor(Mts.Ink), maxLines = MAX_LINES,
             modifier = Modifier.weight(1f).focusRequester(focus).heightIn(min = 48.dp).clip(FieldShape).background(Mts.Surface100)
                 .border(1.dp, Mts.Line, FieldShape).padding(horizontal = 16.dp, vertical = 11.dp),
@@ -161,6 +171,7 @@ private fun MessageRow(state: ChatUiState, actions: ChatActions, onVoice: () -> 
                     inner()
                 }
             },
+            keyboardOptions = HqKeyboard.Sentences,
         )
         // Off the record sits by the send button; an edit keeps the edited message's marks, so it is not offered then.
         if (state.editing == null) OffRecordToggle(state.offRecord, actions.onToggleOffRecord)

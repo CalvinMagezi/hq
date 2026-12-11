@@ -5,9 +5,13 @@
 //! own commands, and the web app may only show the proxy's origin and can call nothing.
 
 use hq_desktop::Desktop;
+use hq_desktop::window_place::{self as place, Place, Rect};
 use hq_desktop::workspace::{self as model, View};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use tauri::webview::{DownloadEvent, NewWindowResponse, Webview, WebviewBuilder};
+use std::time::Duration;
+use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, Webview, WebviewBuilder};
 use tauri::window::WindowBuilder;
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl, Window};
 
@@ -63,11 +67,22 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
     if let Some(window) = window(app) {
         return bring_forward(&window);
     }
-    let window = WindowBuilder::new(app, WINDOW)
+    // It opens where it was: size, place, full screen or zoomed (`window_place`).
+    let saved = place::load(&place_file());
+    let builder = WindowBuilder::new(app, WINDOW)
         .title(model::TITLE)
-        .inner_size(SIZE.0, SIZE.1)
-        .min_inner_size(MIN.0, MIN.1)
-        .build()?;
+        .min_inner_size(MIN.0, MIN.1);
+    let builder = match saved.frame.and_then(|f| place::fit(f, &screens(app), MIN)) {
+        Some(r) => builder.inner_size(r.w, r.h).position(r.x, r.y),
+        None => builder.inner_size(SIZE.0, SIZE.1).center(),
+    };
+    let window = builder.build()?;
+    if saved.maximized {
+        let _ = window.maximize();
+    }
+    if saved.fullscreen {
+        let _ = window.set_fullscreen(true);
+    }
     let size = logical_size(&window)?;
     window.add_child(
         WebviewBuilder::new(TERMINALS, WebviewUrl::App("terminals.html".into()))
@@ -138,13 +153,117 @@ pub async fn show_view(app: &AppHandle, desktop: &Desktop, view: View) -> Result
             reveal(app, CONTROL, MAIN);
         }
         View::Web(path) => {
-            show_main_page(app, &window, desktop, path).await?;
-            reveal(app, MAIN, CONTROL);
+            // A view just made is still blank; it reveals itself once its page has loaded.
+            if show_main_page(app, &window, desktop, path).await? == MainView::Ready {
+                reveal(app, MAIN, CONTROL);
+            }
         }
     }
     *app.state::<Current>().0.lock().unwrap() = view.clone();
     let _ = app.emit_to(TERMINALS, "view-changed", view.name());
+    remember_view(&view);
     Ok(())
+}
+
+/// `~/.hq/desktop/window.json`.
+fn place_file() -> PathBuf {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    place::path(&home.join(".hq").join("desktop"))
+}
+
+/// The screens attached now, in logical pixels.
+fn screens(app: &AppHandle) -> Vec<Rect> {
+    app.available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|m| {
+            let scale = m.scale_factor();
+            let at = m.position().to_logical::<f64>(scale);
+            let size = m.size().to_logical::<f64>(scale);
+            Rect {
+                x: at.x,
+                y: at.y,
+                w: size.width,
+                h: size.height,
+            }
+        })
+        .collect()
+}
+
+fn update_place(change: impl FnOnce(&mut Place)) {
+    let file = place_file();
+    let mut saved = place::load(&file);
+    change(&mut saved);
+    if let Err(e) = place::save(&file, &saved) {
+        eprintln!("could not keep the window's place: {e}");
+    }
+}
+
+fn remember_view(view: &View) {
+    let name = view.name();
+    update_place(|p| p.view = Some(name));
+}
+
+/// The page that covered the stage when the app last closed, when it was not the Terminals page.
+pub fn saved_view() -> Option<View> {
+    let name = place::load(&place_file()).view?;
+    View::parse(&name).filter(|v| *v != View::Terminals)
+}
+
+/// Bumped by every move or resize, so only the last of a drag is written.
+static PLACE_CHANGES: AtomicU64 = AtomicU64::new(0);
+
+/// Keeps the window's place, half a second after it stops moving. Full screen and zoom are kept
+/// as flags; the frame stays the last ordinary one, so leaving full screen goes back there.
+pub fn remember_place(app: &AppHandle) {
+    let n = PLACE_CHANGES.fetch_add(1, Ordering::SeqCst) + 1;
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        if PLACE_CHANGES.load(Ordering::SeqCst) != n {
+            return;
+        }
+        let Some(w) = window(&app) else { return };
+        if w.is_minimized().unwrap_or(false) {
+            return;
+        }
+        let fullscreen = w.is_fullscreen().unwrap_or(false);
+        let maximized = w.is_maximized().unwrap_or(false);
+        let frame = (!fullscreen && !maximized)
+            .then(|| {
+                let scale = w.scale_factor().ok()?;
+                let at = w.outer_position().ok()?.to_logical::<f64>(scale);
+                let size = w.inner_size().ok()?.to_logical::<f64>(scale);
+                Some(Rect {
+                    x: at.x,
+                    y: at.y,
+                    w: size.width,
+                    h: size.height,
+                })
+            })
+            .flatten();
+        update_place(|p| {
+            p.fullscreen = fullscreen;
+            p.maximized = maximized;
+            if frame.is_some() {
+                p.frame = frame;
+            }
+        });
+    });
+}
+
+/// Gives the keyboard to the view that is in front, for when the window becomes active again.
+pub fn refocus(app: &AppHandle) {
+    let label = match current(app) {
+        View::Terminals => TERMINALS,
+        View::Hub => CONTROL,
+        View::Web(_) => MAIN,
+    };
+    if let Some(view) = app.get_webview(label) {
+        let _ = view.set_focus();
+    }
 }
 
 /// Shows `label` over the stage, hides `other`, and gives the keyboard to what is shown.
@@ -172,11 +291,49 @@ fn build_control(app: &AppHandle, window: &Window) -> tauri::Result<()> {
     Ok(())
 }
 
+/// The page zoom the HQ web view is kept at, from the saved place.
+pub fn main_zoom() -> f64 {
+    place::load(&place_file())
+        .zoom
+        .map_or(1.0, hq_desktop::view_menu::clean_zoom)
+}
+
+/// Zooms the HQ web view one step (or back to actual size) and keeps it for the next start.
+pub fn zoom_main(app: &AppHandle, command: hq_desktop::view_menu::Command) {
+    let Some(next) = hq_desktop::view_menu::zoom_for(command, main_zoom()) else {
+        return;
+    };
+    if let Some(view) = app.get_webview(MAIN)
+        && view.set_zoom(next).is_ok()
+    {
+        update_place(|p| p.zoom = (next != 1.0).then_some(next));
+    }
+}
+
 /// Shows HQ's web app at one page, or brings its view forward and takes it there.
 pub async fn show_main(app: &AppHandle, desktop: &Desktop, path: &str) -> Result<(), String> {
     let path =
         hq_desktop::window::main_path_allowed(path).ok_or("that page is not one HQ opens")?;
     show_view(app, desktop, View::Web(path)).await
+}
+
+/// The web page moved by itself to `path`'s place: the stage still shows the web view, so only what
+/// the shell says is in front changes, and the sidebar is told. Nothing moves and nothing is kept
+/// for the next start (that is for a place the person chose). Does nothing when the web view is not
+/// the one in front, or the page is still inside the place the shell last named.
+fn follow_page(app: &AppHandle, path: &str) {
+    {
+        let current = app.state::<Current>();
+        let mut shown = current.0.lock().unwrap();
+        let View::Web(now) = &*shown else {
+            return;
+        };
+        if hq_desktop::window::same_page(now, path) {
+            return;
+        }
+        *shown = View::Web(path.to_string());
+    }
+    let _ = app.emit_to(TERMINALS, "view-changed", format!("web:{path}"));
 }
 
 /// Takes the web view to `path` inside the page it already shows. False when it shows anything
@@ -189,44 +346,94 @@ fn move_within(view: &Webview, origin: &str, path: &str) -> bool {
         && hq_desktop::window::move_script(path).is_some_and(|script| view.eval(script).is_ok())
 }
 
+#[derive(PartialEq)]
+enum MainView {
+    Ready,
+    Loading,
+}
+
 async fn show_main_page(
     app: &AppHandle,
     window: &Window,
     desktop: &Desktop,
     path: &str,
-) -> Result<(), String> {
-    let origin = desktop.proxy_origin().await.map_err(|e| format!("{e:#}"))?;
+) -> Result<MainView, String> {
+    let origin = desktop
+        .proxy_origin()
+        .await
+        .map_err(|e| hq_desktop::plain::words(&format!("{e:#}")))?;
     if let Some(view) = overlay(app, MAIN) {
         if path != "/" && !move_within(&view, &origin, path) {
             let url = desktop
                 .main_window_url_at(path)
                 .await
-                .map_err(|e| format!("{e:#}"))?;
+                .map_err(|e| hq_desktop::plain::words(&format!("{e:#}")))?;
             let parsed: tauri::Url = url
                 .parse()
                 .map_err(|_| "the proxy address is not a URL".to_string())?;
             view.navigate(parsed).map_err(|e| e.to_string())?;
         }
-        return Ok(());
+        return Ok(MainView::Ready);
     }
     let url = desktop
         .main_window_url_at(path)
         .await
-        .map_err(|e| format!("{e:#}"))?;
+        .map_err(|e| hq_desktop::plain::words(&format!("{e:#}")))?;
     let parsed: tauri::Url = url
         .parse()
         .map_err(|_| "the proxy address is not a URL".to_string())?;
     let download_origin = origin.clone();
     let pending = Arc::new(hq_desktop::downloads::PendingDownloads::default());
+    let saved_files = pending.clone();
     let size = logical_size(window).map_err(|e| e.to_string())?;
     let r = model::stage(sidebar(app), size.width, size.height);
-    window
+    let loaded = app.clone();
+    let view = window
         .add_child(
             WebviewBuilder::new(MAIN, WebviewUrl::External(parsed))
+                // The web app leads its title with how many things wait for the person, "(3) Chat
+                // · HQ"; the Dock icon adds that to the terminals waiting.
+                .on_document_title_changed(|webview, title| {
+                    crate::notify::web_waiting(
+                        webview.app_handle(),
+                        hq_desktop::window::title_waiting(&title),
+                    );
+                    // The page also moves by itself (the gear, a link inside a note): the sidebar
+                    // follows what the title says is in front.
+                    if let Some(path) = hq_desktop::window::title_page(&title) {
+                        follow_page(webview.app_handle(), path);
+                    }
+                })
+                // The window's sidebar is the one navigation: hide the page's own rail and bottom bar.
+                .initialization_script(hq_desktop::window::ONE_NAVIGATION_SCRIPT)
+                .on_page_load(move |_, payload| {
+                    let finished = payload.event() == PageLoadEvent::Finished;
+                    // A new page in this view starts at actual size on some systems.
+                    if finished && let Some(v) = loaded.get_webview(MAIN) {
+                        let _ = v.set_zoom(main_zoom());
+                    }
+                    if finished && matches!(current(&loaded), View::Web(_)) {
+                        reveal(&loaded, MAIN, CONTROL);
+                    }
+                })
                 .on_navigation(move |url| {
+                    // The page asks to open or show a file it downloaded by moving the window to
+                    // `hq-desktop://open?path=...`. The move is never followed, and only a file
+                    // this shell saved is touched.
+                    if let Some((action, path)) =
+                        hq_desktop::downloads::parse_file_action(url.as_str())
+                    {
+                        if saved_files.is_saved(&path) {
+                            open_saved_file(action, &path);
+                        }
+                        return false;
+                    }
                     hq_desktop::window::navigation_allowed(url.as_str(), &origin)
                 })
                 .on_new_window(|_, _| NewWindowResponse::Deny)
+                // A file dropped on the chat reaches the page as a normal browser drop, so it can
+                // attach to the message. With the shell's own handler on, the drop was swallowed.
+                .disable_drag_drop_handler()
                 // The page's own files (a blob it made, or something the proxy served) go to
                 // Downloads and the page is told how it ended. The page learns it through a DOM
                 // event the shell evaluates, not through a command: this view still cannot call the
@@ -257,6 +464,9 @@ async fn show_main_page(
                     }
                     DownloadEvent::Finished { url, path, success } => {
                         let path = pending.resolve(url.as_str(), path);
+                        if let (true, Some(saved)) = (success, path.as_deref()) {
+                            pending.mark_saved(saved);
+                        }
                         let script =
                             hq_desktop::downloads::finished_script(path.as_deref(), success);
                         let _ = webview.eval(script);
@@ -268,5 +478,21 @@ async fn show_main_page(
             LogicalSize::new(r.w, r.h),
         )
         .map_err(|e| e.to_string())?;
-    Ok(())
+    view.hide().map_err(|e| e.to_string())?;
+    Ok(MainView::Loading)
+}
+
+/// Hands a file the shell saved to the system: Finder shows it, or the program for its kind opens
+/// it. Only macOS has `open`; elsewhere this does nothing.
+fn open_saved_file(action: hq_desktop::downloads::FileAction, path: &std::path::Path) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open")
+            .args(hq_desktop::downloads::open_args(action, path))
+            .spawn();
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (action, path);
+    }
 }

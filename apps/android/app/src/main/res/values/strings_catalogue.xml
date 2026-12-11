@@ -42,6 +42,8 @@
     <string name="outbox_line_next_window">Saved in HQ Hub. It is next.</string>
     <string name="outbox_sending">Sending %1$s of %2$s</string>
     <string name="outbox_line_behind_reply">HQ is finishing a reply. This one is next.</string>
+    <string name="chat_steer_waiting">HQ has this. It will use it at its next step.</string>
+    <string name="chat_steer_used">HQ is using this now.</string>
     <string name="outbox_send_now">Send now</string>
     <string name="outbox_remove">Remove</string>
     <string name="outbox_shared_send">Send turns on when HQ is back. Your text stays in the box.</string>
@@ -879,6 +881,7 @@
     <string name="inbox_details">Details</string>
     <string name="inbox_clear">Clear</string>
     <string name="inbox_no_updates">No updates.</string>
+    <string name="inbox_tab_offline_line">HQ has not answered yet, so this list cannot be shown.</string>
     <string name="inbox_clear_all_updates">Clear all updates</string>
     <string name="inbox_nothing_decided_yet">Nothing decided yet.</string>
     <string name="inbox_you_re_all_caught">You\'re all caught up</string>
@@ -2170,7 +2173,14 @@
     <string name="gs_done">Done</string>
     <string name="gs_mark_done">Mark done</string>
     <string name="chat_group_today">Today</string>
-    <string name="chat_table_size">%1$s rows · %2$s columns</string>
+    <plurals name="chat_table_rows">
+        <item quantity="one">%1$s row</item>
+        <item quantity="other">%1$s rows</item>
+    </plurals>
+    <plurals name="chat_table_cols">
+        <item quantity="one">%1$s column</item>
+        <item quantity="other">%1$s columns</item>
+    </plurals>
     <string name="chat_table_copy">Copy table</string>
     <string name="chat_table_expand">Expand table</string>
     <string name="chat_table_copied">Table copied</string>
@@ -2244,6 +2254,12 @@
     <string name="office_preview_failed">This file cannot be previewed here. You can still download it.</string>
     <string name="office_preview_left_out">Left out of this preview</string>
     <string name="office_preview_download">Download</string>
+    <string name="pages_see">See the pages</string>
+    <string name="pages_hide">Hide the pages</string>
+    <string name="pages_loading">Drawing the pages</string>
+    <string name="pages_failed">The pages could not be drawn. The note is still here.</string>
+    <string name="pages_alt">Page %1$s of %2$s</string>
+    <string name="pages_caption">Drawn by HQ as a close look. Word, Excel and PowerPoint draw it a little differently.</string>
     <string name="chat_pane_toggle">Work pane</string>
     <string name="chat_pane_tabs">Work pane tabs</string>
     <string name="chat_pane_helpers">Helpers</string>
@@ -2458,6 +2474,7 @@
     <string name="fail_finish_reply_no_reply">Couldn\'t finish this reply. HQ didn\'t answer in time. Try again.</string>
     <string name="chat_banner_starting">HQ is starting. What you send waits here until HQ is up.</string>
     <string name="chat_banner_reconnecting">Reconnecting. The reply goes on when the link is back.</string>
+    <string name="chat_banner_reconnecting_idle">Reconnecting. What you send waits here until the link is back.</string>
     <string name="chat_banner_unreachable">Your HQ can\'t be reached. What you send waits here until it is back.</string>
     <string name="chat_banner_offline">You\'re offline. What you send waits here until you\'re back online.</string>
     <string name="chat_banner_ai_down">The AI service isn\'t answering. HQ is fine. Vault and tasks work.</string>
@@ -2539,6 +2556,10 @@
     <string name="chat_off_record_off">Send off the record</string>
     <string name="chat_off_record_label">Off the record</string>
     <string name="chat_off_record_waits">Off-the-record messages send only while HQ is reachable</string>
+    <string name="chat_reply_waits">A reply goes only when HQ is reachable and idle</string>
+    <string name="chat_regenerate_waits">Run it again once HQ is reachable</string>
+    <string name="chat_stop_failed">Could not reach HQ to stop this reply</string>
+    <string name="chat_picker_failed">Could not search just now. Check the connection.</string>
     <string name="chat_acted_for_you">HQ acted for you</string>
     <string name="chat_via_mcp">via %1$s</string>
     <string name="chat_via_mcp_title">Asked through HQ\'s connector by an outside app</string>
@@ -2715,6 +2736,8 @@
     <string name="note_export_busy">Exporting…</string>
     <string name="note_export_done">%1$s is in your downloads</string>
     <string name="note_export_saved">Saved to Downloads: %1$s</string>
+    <string name="file_show_in_finder">Show in Finder</string>
+    <string name="file_open_it">Open</string>
     <string name="note_export_save_failed">Couldn\'t save %1$s to Downloads. Check that you can write there and try again.</string>
     <string name="note_export_save_failed_unnamed">Couldn\'t save the file to Downloads. Check that you can write there and try again.</string>
     <string name="note_export_shared_done">%1$s is ready to share</string>
@@ -2865,7 +2888,11 @@
     <string name="voice_local_reminder_later">HQ could not answer, so I set your reminder directly for %1$s at %2$s: %3$s</string>
     <string name="voice_queued_line">HQ is busy with something else. Your question is waiting in the chat and goes as soon as it is free.</string>
     <string name="voice_checking">Check your words</string>
-    <string name="voice_act_again">Say again</string>
+    <string name="voice_act_more">Say more</string>
+    <string name="voice_start_over">Start over</string>
+    <string name="voice_undo">Undo</string>
+    <string name="voice_undo_cd">Take back the words you last said</string>
+    <string name="voice_draft_back">Your unsent words are back.</string>
     <string name="voice_act_send">Send</string>
     <string name="voice_type_hint">Or type your question</string>
     <string name="voice_stopped">Stopped</string>
@@ -3710,6 +3737,7 @@
     <string name="helpers_empty_needs">Nothing is waiting for your OK.</string>
     <string name="helpers_empty_working">No helper is working right now.</string>
     <string name="helpers_empty_finished">No finished helpers.</string>
+    <string name="helpers_offline_line">HQ has not answered yet, so your helpers cannot be shown.</string>
     <string name="helpers_hide_finished">Hide finished</string>
     <string name="helpers_show_finished">Show finished</string>
     <string name="helpers_agent_where">%1$s · on %2$s</string>
@@ -3751,6 +3779,7 @@
     <string name="tasks_status_ready">Ready to check</string>
     <string name="tasks_status_complete">Done</string>
     <string name="tasks_empty_active">No open tasks.</string>
+    <string name="tasks_offline_line">HQ has not answered yet, so your tasks cannot be shown.</string>
     <string name="tasks_empty_stuck">Nothing is stuck.</string>
     <string name="tasks_empty_review">Nothing is waiting to be checked.</string>
     <string name="tasks_empty_done">Nothing is done yet.</string>
@@ -4348,7 +4377,6 @@
     <string name="inbox_refresh_feed">Refresh the list</string>
     <string name="inbox_none_found">Nothing here</string>
     <string name="inbox_d_open">Open</string>
-    <string name="inbox_d_score">Weight</string>
     <string name="ver_updates_title">Updates</string>
     <string name="ver_updates_body">HQ installs signed releases on its own.</string>
     <string name="ver_updates_value">By itself</string>
@@ -4707,6 +4735,7 @@
     <string name="vault_still_reading">Still reading your notes</string>
     <string name="vault_getting_notes">Getting your notes…</string>
     <string name="vault_offline_line">HQ is not running. Your notes will load when it starts.</string>
+    <string name="notes_folder_offline_line">HQ has not answered yet, so this folder cannot be shown.</string>
     <string name="vault_error_line">HQ did not answer as expected.</string>
     <string name="trash_restored_vault">Restored to Vault</string>
     <string name="vault_camera_denied">HQ needs the camera to take a photo. You can allow it in the phone\'s settings.</string>
@@ -4913,15 +4942,6 @@
     <string name="chat_wait_next">Waiting to send. It is next.</string>
     <string name="chat_outbox_full">100 messages are already waiting to send.</string>
     <string name="chat_try_again">Try again</string>
-    <string name="chat_chip_note_1">Summarise what you saved</string>
-    <string name="chat_chip_note_2">Link to related notes</string>
-    <string name="chat_chip_note_3">Make a task from this</string>
-    <string name="chat_chip_task_1">Show my tasks for today</string>
-    <string name="chat_chip_task_2">Break into smaller steps</string>
-    <string name="chat_chip_task_3">What else needs me\?</string>
-    <string name="chat_chip_search_1">Summarise the key points</string>
-    <string name="chat_chip_search_2">Save this as a note</string>
-    <string name="chat_chip_search_3">What should I do next\?</string>
     <string name="chat_ask_calendar">HQ needs calendar access to check or add events on your phone.</string>
     <string name="chat_ask_calendar_allow">Allow</string>
     <string name="chat_ask_calendar_blocked">Calendar access is off, turn it on in app settings.</string>
@@ -4938,6 +4958,7 @@
     <string name="share_send">Send to chat</string>
     <string name="share_sending">Sending</string>
     <string name="share_uploading">Uploading</string>
+    <string name="share_fix_files">Retry or remove the files that failed</string>
     <string name="share_question_hint_files">Ask something about this (optional)</string>
     <string name="share_question_hint_selection">What do you want to know\? (optional)</string>
     <string name="share_default_files">Have a look at this.</string>
@@ -5473,6 +5494,9 @@
     <string name="chat_pane_tasks_all">All tasks</string>
     <string name="approval_quote_send">What HQ will send</string>
     <string name="approval_show_call">Show the exact request</string>
+    <string name="approval_details">Details</string>
+    <string name="chat_approval_approved">Approved</string>
+    <string name="chat_approval_denied">Denied</string>
     <string name="chat_stub_open">Open %1$s in Needs you</string>
     <string name="chat_ctx_seconds_done">%1$s s</string>
     <string name="work_row_title">Helper log · %1$s</string>
@@ -5796,4 +5820,24 @@
     <string name="vault_area_source_task">From a task</string>
     <string name="vault_area_source_folder">From a folder</string>
     <string name="vault_area_source_owner">Added by you</string>
+    <string name="wn_title">What\'s new</string>
+    <string name="wn_updated">HQ is now on build %1$s.</string>
+    <string name="wn_group_phone">Phone</string>
+    <string name="wn_group_desktop">Desktop</string>
+    <string name="wn_group_engine">Browser engine</string>
+    <string name="wn_group_hq">HQ</string>
+    <string name="wn_more">And %1$s more. They are under Settings, Install and version.</string>
+    <string name="wn_got_it">Got it</string>
+    <string name="wn_release_line">Build %1$s, %2$s</string>
+    <string name="wn_row_title">What\'s new</string>
+    <string name="wn_row_body">What each recent update changed.</string>
+    <string name="wn_row_act">See what\'s new</string>
+    <string name="wn_row_none">This build has no list of changes.</string>
+    <string name="chat_desks_header">At their desks</string>
+    <string name="chat_desks_more_waiting">%1$s more waiting</string>
+    <string name="chat_desks_more_working">%1$s more working</string>
+    <string name="chat_desks_more">%1$s more</string>
+    <string name="approval_kbd_safe">Enter</string>
+    <string name="approval_kbd_allow_mac">⌘↵</string>
+    <string name="approval_kbd_allow_other">Ctrl+↵</string>
 </resources>

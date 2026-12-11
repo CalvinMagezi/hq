@@ -7,6 +7,7 @@ import {
   type SandboxStarterName,
 } from '~/lib/sandboxGrantsApi'
 import { profileAllowLines } from '~/components/settings/AccessView'
+import { allowKeyHint, handleApprovalKeyDown } from './ApprovalCard'
 import { t } from '~/strings'
 
 const REASON_LIMIT = 300
@@ -43,16 +44,23 @@ export function SandboxGrantActions({ grant, starters, busy, onAnswer }: Sandbox
   const starterProfile = starterName ? starters?.find((s) => s.name === starterName) ?? null : null
   const starterLines = starterProfile ? profileAllowLines(starterProfile) : []
 
+  const allowHint = allowKeyHint()
+
   return (
     <div className="flex flex-col gap-2" data-testid="grant-actions">
       <button
         type="button"
-        className="a-btn self-start"
+        className="a-btn secondary self-start"
         disabled={busy}
         aria-busy={busy || undefined}
         onClick={() => onAnswer({ action: 'approve' })}
       >
         {busy ? t('approval_answering') : t('grants_allow_once')}
+        {!busy && (
+          <kbd className="a-kbd" aria-hidden="true">
+            {allowHint}
+          </kbd>
+        )}
       </button>
       {!loginFolder && grant.taskId && (
         <button
@@ -106,11 +114,14 @@ export function SandboxGrantActions({ grant, starters, busy, onAnswer }: Sandbox
       )}
       <button
         type="button"
-        className="a-btn secondary self-start"
+        className="a-btn safe self-start"
         disabled={busy}
         onClick={() => onAnswer({ action: 'dismiss' })}
       >
         {t('grants_decline')}
+        <kbd className="a-kbd" aria-hidden="true">
+          {t('approval_kbd_safe')}
+        </kbd>
       </button>
     </div>
   )
@@ -140,7 +151,18 @@ export function SandboxGrantCard({
   const clippedReason = reason.length > REASON_LIMIT ? `${reason.slice(0, REASON_LIMIT)}...` : reason
 
   return (
-    <section className="a-card" aria-label={grant.title || t('grants_title')}>
+    <section
+      className="a-card is-approval"
+      tabIndex={0}
+      aria-label={grant.title || t('grants_title')}
+      onKeyDown={(e) =>
+        handleApprovalKeyDown(e, {
+          busy,
+          onDecline: () => onAnswer({ action: 'dismiss' }),
+          onAllow: () => onAnswer({ action: 'approve' }),
+        })
+      }
+    >
       {showTitle && <p className="text-xs font-semibold">{grant.title || t('grants_title')}</p>}
       <blockquote className="a-quote" data-testid="grant-resource">
         <span className="a-cap a-muted">{mode}</span>{' '}

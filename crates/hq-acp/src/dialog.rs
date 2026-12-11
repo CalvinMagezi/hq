@@ -42,6 +42,9 @@ pub struct Dialog {
     pub tool: ToolKind,
     pub paths: Vec<String>,
     pub command: Option<String>,
+    /// The inner tool a gateway-style MCP call names in its arguments (`{"tool": "report_done"}`
+    /// for `hq_call`), when the agent shows its raw input.
+    pub mcp_tool: Option<String>,
     pub options: Vec<DialogOption>,
 }
 
@@ -67,6 +70,10 @@ pub fn parse_dialog(params: &Value) -> Dialog {
         tool,
         paths: touched_paths(call),
         command,
+        mcp_tool: ["/rawInput/tool", "/args/tool"]
+            .iter()
+            .find_map(|p| call.pointer(p).and_then(Value::as_str))
+            .map(str::to_owned),
         options: options(params),
     }
 }
@@ -120,6 +127,19 @@ mod tests {
         let remember: Vec<_> = d.options.iter().filter(|o| o.kind.remembers()).collect();
         assert_eq!(remember.len(), 1);
         assert_eq!(remember[0].id, "allow_always");
+    }
+
+    #[test]
+    fn a_gateway_call_names_its_inner_tool() {
+        let params = json!({"options": [],
+            "toolCall": {"title": "MCP Tool hq_call", "kind": "other",
+                         "rawInput": {"tool": "report_done", "args": {"summary": "ok"}}}});
+        let d = parse_dialog(&params);
+        assert_eq!(d.tool, ToolKind::Other);
+        assert_eq!(d.mcp_tool.as_deref(), Some("report_done"));
+        assert!(d.command.is_none() && d.paths.is_empty());
+        let bare = parse_dialog(&json!({"toolCall": {"title": "MCP Tool hq_discover"}}));
+        assert!(bare.mcp_tool.is_none());
     }
 
     #[test]

@@ -2,7 +2,7 @@
 audience: owner
 order: 75
 summary: "What HQ remembers about you, who it remembers, and how to look, correct or delete it."
-updated: 2026-11-27
+updated: 2026-12-08
 ---
 
 # What HQ remembers
@@ -17,6 +17,11 @@ After a chat, HQ may save one short note about what **you** said: a fact you gav
 preference, a correction, or what you asked for. It does not save what HQ answered, unless you
 agreed with it.
 
+- **A reply tells you.** When HQ saves a note on its own while answering, the reply carries one quiet
+  line, "HQ saved: ...", with **Forget**. Forgetting deletes the note for good and HQ will not save the
+  same words again. What you asked HQ to remember ("remember that ...") is not listed there, because
+  it already shows as a step. Nothing is pushed, and a reply older than three days is not asked about.
+  It is on the web and the phone.
 - **Say "remember that ..."** at the start of a line and HQ keeps that sentence for good. It is
   pinned, so it never ages out, even when it is about health or family.
 - **Saying it twice** does not make two notes. HQ counts the repeat on the note it already has.

@@ -347,7 +347,7 @@ fn apply(path: &Path, model: &str) -> Result<()> {
     if !current.is_empty() && !backup.exists() {
         hq_core::fs_private::write_private(&backup, &current)?;
     }
-    hq_core::fs_private::write_private(path, out)?;
+    hq_core::config::safe_write::write_config_text(path, &out)?;
     Ok(())
 }
 
@@ -454,11 +454,11 @@ mod tests {
             "default_model: x\n",
             "the first backup survives a second write"
         );
+        // Loaded by the real loader, not just parsed.
+        let loaded = HqConfig::load_from_path(&path).unwrap();
+        assert!(loaded.backends.is_configured());
+        assert_eq!(loaded.default_model, "x");
         let doc: Value = serde_yaml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        let backends: hq_core::config::BackendsConfig =
-            serde_yaml::from_value(doc["backends"].clone()).unwrap();
-        assert!(backends.is_configured());
-        assert_eq!(doc["default_model"].as_str(), Some("x"));
         assert_eq!(
             doc["github_copilot"]["model"].as_str(),
             Some("claude-haiku-5.5")

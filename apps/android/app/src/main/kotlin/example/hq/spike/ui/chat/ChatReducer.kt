@@ -7,14 +7,56 @@ object ChatReducer {
     /** The server's newest page in place, keeping older pages already loaded when they join up, so a reload never moves someone reading them. */
     fun mergeLatest(current: List<UiMessage>, latest: List<UiMessage>, pageWasFull: Boolean): List<UiMessage> {
         val join = if (pageWasFull && latest.isNotEmpty()) current.indexOfFirst { it.id == latest.first().id } else -1
-        return if (join > 0) current.take(join) + latest else latest
+        return keepSame(current, if (join > 0) current.take(join) + latest else latest)
+    }
+
+    /**
+     * [next] with every message that equals the one already held under its id replaced by that very object, and the held list itself when
+     * nothing changed. A reload after each reply otherwise makes a new object of every message, and the screen draws them all again.
+     */
+    fun keepSame(held: List<UiMessage>, next: List<UiMessage>): List<UiMessage> {
+        if (held.isEmpty()) return next
+        val byId = HashMap<String, UiMessage>(held.size * 2)
+        for (m in held) byId[m.id] = m
+        var changed = held.size != next.size
+        val out = ArrayList<UiMessage>(next.size)
+        for (m in next) {
+            val old = byId[m.id]
+            if (old != null && old == m) out += old else { out += m; changed = true }
+        }
+        return if (changed) out else held
     }
 
     fun apply(state: ChatUiState, event: ChatEvent, pendingClientIds: Set<String>): ChatUiState = when (event) {
         is ChatEvent.TurnStart -> turnStart(state, event, pendingClientIds)
         is ChatEvent.Titled -> if (event.threadId == state.threadId) state.copy(title = event.title) else state
+        is ChatEvent.SteerAccepted -> steerAccepted(state, event)
+        is ChatEvent.SteerApplied -> steerApplied(state, event)
         is ChatEvent.Starred -> if (event.threadId == state.threadId) state.copy(messages = state.messages.map { if (it.id == event.messageId) it.copy(starred = event.starredAt != null) else it }) else state
         else -> if (event.threadOf() != null && event.threadOf() == state.threadId) reply(state, event) else state
+    }
+
+    /** HQ holds a message sent while it works: this phone's copy (or another device's, added here) says so. The reply is untouched. */
+    private fun steerAccepted(state: ChatUiState, e: ChatEvent.SteerAccepted): ChatUiState {
+        if (e.threadId == null || e.threadId != state.threadId || e.clientId == null) return state
+        val mine = state.messages.any { it.id == e.clientId }
+        val messages = if (mine) state.messages.map { if (it.id == e.clientId) it.copy(steer = Steer.Waiting, queued = false) else it }
+        else state.messages + UiMessage(e.clientId, Speaker.User, e.content, steer = Steer.Waiting)
+        return state.copy(messages = messages)
+    }
+
+    /** HQ used it in the reply it is writing: the saved copy replaces the waiting one, and the live reply goes on as it was. */
+    private fun steerApplied(state: ChatUiState, e: ChatEvent.SteerApplied): ChatUiState {
+        val saved = e.userMessage ?: return state
+        if (e.threadId == null || e.threadId != state.threadId) return state
+        val copy = UiMessage.saved(saved.id, Speaker.User, saved.content, marks = Marks(saved.replyTo, saved.starredAt != null, saved.offRecord)).copy(steer = Steer.Used)
+        val held = state.messages.any { it.id == e.clientId }
+        val messages = when {
+            held -> state.messages.map { if (it.id == e.clientId) copy else it }.distinctBy { it.id }
+            state.messages.none { it.id == saved.id } -> state.messages + copy
+            else -> state.messages
+        }
+        return state.copy(messages = messages)
     }
 
     private fun turnStart(state: ChatUiState, e: ChatEvent.TurnStart, pending: Set<String>): ChatUiState {
@@ -31,7 +73,7 @@ object ChatReducer {
             saved != null && base.none { it.id == saved.id } -> base + saved
             else -> base
         }
-        return state.copy(threadId = e.threadId, messages = messages, live = LiveReply(), failed = false, finishedReplyId = null, replyCompletedInSession = false)
+        return state.copy(threadId = e.threadId, messages = messages, live = LiveReply(), failed = false, replyCompletedInSession = false)
     }
 
     private fun reply(state: ChatUiState, event: ChatEvent): ChatUiState {
@@ -63,7 +105,6 @@ object ChatReducer {
             live = null,
             messages = if (added) state.messages + message else state.messages,
             failed = state.failed || (empty && !e.stopped),
-            finishedReplyId = if (added) message.id else state.finishedReplyId,
             replyCompletedInSession = state.replyCompletedInSession || (!empty && !e.stopped),
         )
     }

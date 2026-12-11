@@ -9,10 +9,6 @@ pub const LOCAL_HOST: &str = "local";
 /// the host they were started on.
 pub const NATIVE_HOST: &str = "native";
 
-/// Where the built-in host keeps its socket, token and `session.json`:
-/// `HQ_HOST_DIR` when set (the same variable panes get, so hooks and HQ agree),
-/// else `~/.hq/run/host`. A unix socket path is limited to about 100 bytes, so a
-/// long override can fail to bind.
 /// Where the owner keeps agent state rule files that replace or add to the
 /// built-in ones (`<id>.toml`, the same format). The host reads them at start, so
 /// a CLI that changes its screens is fixed with a file instead of a release.
@@ -23,11 +19,25 @@ pub fn detect_overrides_dir() -> std::path::PathBuf {
 /// The control socket `hq host serve` binds inside [`native_host_dir`]; the same name as in `hq-host`.
 pub const HOST_SOCKET_FILE: &str = "host.sock";
 
+/// Where the host behind the desktop app's own terminals keeps its socket and token.
+pub fn desktop_terminals_dir() -> std::path::PathBuf {
+    super::HqConfig::hq_dir().join("desktop").join("terminals")
+}
+
+/// Where the built-in host keeps its socket, token and `session.json`:
+/// `HQ_HOST_DIR` when set, else `~/.hq/run/host`. A unix socket path is limited to
+/// about 100 bytes, so a long override can fail to bind.
 pub fn native_host_dir() -> std::path::PathBuf {
-    match std::env::var_os("HQ_HOST_DIR") {
-        Some(dir) if !dir.is_empty() => dir.into(),
-        _ => super::HqConfig::hq_dir().join("run").join("host"),
-    }
+    host_dir_from(std::env::var_os("HQ_HOST_DIR"), &super::HqConfig::hq_dir())
+}
+
+fn host_dir_from(set: Option<std::ffi::OsString>, hq: &std::path::Path) -> std::path::PathBuf {
+    // A shell in the desktop app's terminals inherits `HQ_HOST_DIR` naming that terminals host,
+    // which never runs HQ's helpers: following it would hide them and lock down the wrong host.
+    set.filter(|dir| !dir.is_empty())
+        .map(std::path::PathBuf::from)
+        .filter(|dir| *dir != hq.join("desktop").join("terminals"))
+        .unwrap_or_else(|| hq.join("run").join("host"))
 }
 
 /// Where coding-agent sessions run and how HQ reaches each machine's built-in
@@ -131,6 +141,20 @@ pub struct AgentHostConfig {
     /// decision; false keeps such a turn to giving Drive up only.
     #[serde(default = "default_drive_after_untrusted_reads")]
     pub drive_after_untrusted_reads: bool,
+
+    /// Whether `host_run` commands that only work inside a project (git add, commit, switch,
+    /// fetch, pull, merge; building and testing) run with no card
+    /// when the folder is one of your work folders (`host_run_work_roots`, or the usual places
+    /// such as `~/Documents/GitHub` and `~/Developer`). Looking at files, history and GitHub
+    /// never asks. False keeps the old rule: you allow each kind once per folder and chat.
+    #[serde(default = "default_host_run_unasked_in_work_folders")]
+    pub host_run_unasked_in_work_folders: bool,
+
+    /// More folders that hold your projects, besides the usual places. An absolute path, or one
+    /// starting with `~/` for any home folder. A command runs with no card only inside one of
+    /// them (never in the folder itself), so a repository you downloaded elsewhere still asks.
+    #[serde(default)]
+    pub host_run_work_roots: Vec<String>,
 
     /// Instructions (prompts, keys) the driver may send one session before Drive
     /// switches itself off, counted from the last time the user turned Drive on.
@@ -268,10 +292,14 @@ pub struct PublishConfig {
     /// Off refuses every request.
     #[serde(default = "default_publish_enabled")]
     pub enabled: bool,
-    /// `<owner>/<repo>` names HQ opens pull requests for without asking. A repository not listed
-    /// asks the owner once (the answer lasts 30 days). Empty by default.
+    /// `<owner>/<repo>` names HQ opens pull requests for without asking when `ask_first` is on.
     #[serde(default)]
     pub repos: Vec<String>,
+    /// Ask the owner once per repository not in `repos` before a helper's first pull request
+    /// there (the answer lasts 30 days). Off by default: the host's checks (never the default
+    /// branch, never forced, no CI or hook files, nothing shaped like a credential) are the gate.
+    #[serde(default)]
+    pub ask_first: bool,
     /// Most changed files in one publish. Clamped to 1..=CEILING_PUBLISH_FILES.
     #[serde(default = "default_publish_max_files")]
     pub max_files: u32,
@@ -325,6 +353,7 @@ impl Default for PublishConfig {
         Self {
             enabled: default_publish_enabled(),
             repos: Vec::new(),
+            ask_first: false,
             max_files: default_publish_max_files(),
             max_bytes: default_publish_max_bytes(),
             max_per_session_per_day: default_publish_per_day(),
@@ -614,6 +643,30 @@ pub struct SandboxConfig {
     pub loopback_ports: Vec<u16>,
 }
 
+/// Longest host name DNS allows.
+const MAX_HOST_LEN: usize = 253;
+
+/// Whether `entry` is a usable `allow_domains` entry: a host name or IP address, optionally
+/// `*.`-prefixed for subdomains, optionally `:port` (1 to 65535). No scheme, path or spaces.
+pub fn valid_allow_domain(entry: &str) -> bool {
+    let (host, port) = match entry.rsplit_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (entry, None),
+    };
+    if port.is_some_and(|p| !matches!(p.parse::<u16>(), Ok(n) if n > 0)) {
+        return false;
+    }
+    let bare = host.strip_prefix("*.").unwrap_or(host);
+    !bare.is_empty()
+        && bare.len() <= MAX_HOST_LEN
+        && !bare.starts_with(['.', '-'])
+        && !bare.ends_with(['.', '-'])
+        && !bare.contains("..")
+        && bare
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+}
+
 fn default_hide_credentials() -> bool {
     true
 }
@@ -806,6 +859,10 @@ fn default_drive_after_untrusted_reads() -> bool {
     true
 }
 
+fn default_host_run_unasked_in_work_folders() -> bool {
+    true
+}
+
 pub const DEFAULT_DRIVER_NUDGE_BUDGET: u32 = 8;
 pub const DEFAULT_DRIVER_NO_PROGRESS_LIMIT: u32 = 3;
 /// Eight, up from three. Each driven session is a full agent turn on the chat model per wake,
@@ -962,6 +1019,8 @@ impl Default for AgentHostConfig {
             drive_new_watches: default_drive_new_watches(),
             drive_team_workers: default_drive_team_workers(),
             drive_after_untrusted_reads: default_drive_after_untrusted_reads(),
+            host_run_unasked_in_work_folders: default_host_run_unasked_in_work_folders(),
+            host_run_work_roots: Vec::new(),
             driver_nudge_budget: default_driver_nudge_budget(),
             driver_no_progress_limit: default_driver_no_progress_limit(),
             driver_key_allowance: default_driver_key_allowance(),
@@ -992,6 +1051,35 @@ impl Default for AgentHostConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_allow_domain_is_a_host_with_an_optional_wildcard_and_port() {
+        for good in [
+            "pub.dev",
+            "*.example.com",
+            "example.com:8443",
+            "10.0.0.2:3000",
+        ] {
+            assert!(valid_allow_domain(good), "{good}");
+        }
+        for bad in [
+            "",
+            "https://example.com",
+            "example.com/path",
+            "exa mple.com",
+            "example.com:0",
+            "example.com:99999",
+            "example.com:",
+            "*.",
+            "*",
+            ".example.com",
+            "example..com",
+            "a.*.example.com",
+            "example.com\nevil.com",
+        ] {
+            assert!(!valid_allow_domain(bad), "{bad}");
+        }
+    }
 
     #[test]
     fn merging_is_off_by_default_and_falls_back_to_the_publish_repos() {
@@ -1176,6 +1264,21 @@ mod tests {
         .unwrap();
         assert_eq!(cfg.hosts["laptop"].ssh, "me@100.64.0.1");
         assert_eq!(cfg.hosts["laptop"].gate_command, "hq host gate");
+    }
+
+    #[test]
+    fn the_desktop_terminals_host_is_never_taken_for_the_machines() {
+        let hq = std::path::Path::new("/home/user/.hq");
+        let from = |set: &str| host_dir_from(Some(set.into()), hq);
+        let machine = hq.join("run").join("host");
+        assert_eq!(from("/home/user/.hq/desktop/terminals"), machine);
+        assert_eq!(from("/home/user/.hq/desktop/terminals/"), machine);
+        assert_eq!(from(""), machine);
+        assert_eq!(host_dir_from(None, hq), machine);
+        assert_eq!(
+            from("/elsewhere/host"),
+            std::path::Path::new("/elsewhere/host")
+        );
     }
 
     #[test]

@@ -317,6 +317,7 @@ agent_host:
       scripts: escalate         # escalate | allow
     careful:
       extends: builder
+      in_folder: ["mkdir"]       # commands allowed only on paths inside the session's folder
       allow_remove: ["cargo test"]
       deny: ["cargo publish"]
 ```
@@ -325,8 +326,13 @@ agent_host:
   `hq sessions spawn --policy` take `policy`. Without one, a coding session gets `builder` and a
   review gets `reviewer`; monitors, researchers and general-purpose agents get none, and
   `policy: none` asks for none (every dialog goes to the owner, as before). The built-ins are
-  generic: `builder` allows reading the tree, local git and common build and test commands,
-  and denies `git push`, `git stash`, `git reset --hard`, `git clean`, `git checkout --`,
+  generic: `builder` allows reading the tree, local git (including `merge`, `cherry-pick` and
+  `pull`), build, test and doc commands for cargo, bun, pnpm, yarn and npm (`cargo nextest`,
+  `bun run build`), read-only `gh pr`, `run` and `issue` looks, `cd` and a few output-only shell
+  words, and allows `mkdir`, `touch`, `cp` and `mv` only when every path they name is inside the
+  session's folder (an `in_folder` list, judged like a file edit there). It leaves to the owner
+  anything that installs code (`npm install`, `cargo install`), talks to another machine, runs
+  inline code, rewrites history (`git rebase`, `git checkout .`) or writes to GitHub. It denies `git push`, `git stash`, `git reset --hard`, `git clean`, `git checkout --`,
   `git restore`, `rm -r`, `env` and `printenv`; `reviewer` extends it and may also
   `git checkout --detach` and `git push`, never with `--force`, `-f`, `--force-with-lease`,
   `--mirror` or `--delete`. `cloud-plan` extends `builder` for infrastructure work: it also allows
@@ -338,6 +344,11 @@ agent_host:
   does not list (`az group create`, `gh api`, a repository script such as `auto-import.sh`) goes to the
   owner as a dialog, as before; `terraform show` and `terraform output` print state values and are not
   listed. Ask for it with `policy: cloud-plan`. An entry of the same name in your config replaces a built-in.
+  HQ's own session tools are answered under every policy, `none` included: `hq_discover`, and `hq_call` of
+  `report_done`, `report_blocked`, `report_review`, the task, message, roster and scoped context tools
+  (`policy::OWN_TOOLS_WITHOUT_ASKING`, a subset of the session server's own list). `harness_session_publish`,
+  `harness_session_request_merge` and `agent_delegate` still ask, and so does a gateway call whose inner tool
+  the agent does not show, or one named for another server.
   A session started by another session may run only under a policy no wider than its
   starter's. The policy is resolved and stored with the session at launch (a `policy` event),
   so editing the config later changes new sessions, not running ones; a resume keeps it.
@@ -443,7 +454,10 @@ Two agents editing one working tree overwrite each other, and one running `git s
     Only paths the file names and git ignores are copied, up to 500 paths, from the folder the
     session was started in. They are copy-on-write clones on APFS, btrfs and XFS, and plain
     copies elsewhere. The worktree's own `.worktreeinclude` (the one at the commit it starts
-    from) is read first, then the folder's, which may be untracked. A path the worktree already
+    from) is read first, then the folder's, which may be untracked. A repository with neither
+    falls back to `default.worktreeinclude` in the host's HQ folder (`~/Documents/HQ`), when the
+    owner wrote one: a single `node_modules/` line there warms every JS and TS repository without
+    a file per repository. A path the worktree already
     has is left alone. Copying happens when the worktree is created, not on a retry or a resume
     that finds it again. What was copied is in `worktree.copied`; paths that could not
     be are in `worktree.not_copied`, and a failure never fails the launch.
@@ -521,6 +535,41 @@ Offline behavior:
 
 A session whose `mission_id` matches no task is treated as having none. Rows written by the
 retired mission engine are like that.
+
+## The finish record (what a session leaves on its task)
+
+When a session on a task finishes a turn, reports done, exits or is stopped, HQ writes a checkpoint
+and typed links on the task from facts it read itself (`crates/hq-tools/src/harness_session/finish_record.rs`).
+There is no new table: it is an ordinary checkpoint under the actor `hq-finish-record`, plus links.
+
+- **Git.** For an ACP helper, the host's turn record (`hq_host::TurnChanges`: files, line counts, commits,
+  what the helper claimed but git does not show). For any helper with a worktree or tracked folder, the
+  commit it made (never the commit it started at): a `commit` link with the branch as its label, and a
+  `pr` link when `harness_session_publish` opened one. The commit subject is the helper's text and is
+  quoted and labelled.
+- **Files the acceptance names.** A helper with no HQ session tools (Cursor, Antigravity and pi in a
+  terminal) cannot say what it left behind. HQ reads the paths the task's acceptance names and asks
+  the host (`agent.files`) whether each exists in the helper's folder, with its size and SHA-256. The
+  host never looks outside that folder. A host that is older or does not answer is reported as "could
+  not look", not guessed.
+- **`report_done`.** If the helper called it, its summary and output paths are included, quoted and
+  marked "The helper said ... not checked by HQ".
+- **Never the screen.** Pane text is untrusted and a checkpoint is read back as notes.
+- **Nothing buried.** The newest checkpoint someone else wrote (a lease holder, the verifier) is carried
+  into the record's summary, next step and open questions, so being the latest never hides what they asked for.
+
+A reviewer or monitor writes nothing, a complete or archived task is left alone, and a record identical
+to the latest one is not written twice.
+
+**First prompt of a handoff or resume on an existing task.** The newest checkpoint and the commit and pull
+request links are added after the prompt, headed as notes from earlier sessions (data, not instructions).
+
+**Why the old "from git" sentence was missing on a terminal helper.** `mission::turn_note_owning` is built
+from the ACP turn facts only. A helper in a terminal profile has no ACP facts, so its finished-turn
+comment never had the sentence. The finish record carries what HQ can read for it (commit, files).
+
+**Reports to a lead.** `report_to_parent` quotes the helper's stored `report_done` summary when there is
+one; otherwise it quotes the screen and says so ("It made no report_done, so this is its screen, not a report").
 
 ## Handing work over from outside (`harness_session_handoff`)
 
@@ -1098,7 +1147,13 @@ provider registry and release hosts). They go through `POST /api/notifications/{
 rules in `sandbox_grants` (`task:<id>` or `repo:<root>` scope; resources with `~` mean the session
 computer's home), and a later request one of them covers is approved without asking, after the same
 checks (credentials and HQ's files are never opened, whatever a rule says). `GET /api/sandbox-grants`
-adds `suggested_starter` to a waiting request. `GET /api/sandbox-grants/rules` lists the rules (revoke with
+adds `suggested_starter` to a waiting request, and `suggested_action`, the answer a card should
+put first: `allow_repo` for anything but a saved login (one tap teaches HQ the repository for 90
+days), `approve` for a login or a request with no known repository. A repository's standing rules
+are in every new session's launch, so a helper there starts with them and never restarts for
+them. `node-build` also allows any local port (dev servers and test runners such as Turbopack,
+Vite and Vitest; the protected local ports stay closed) and Google Fonts
+(`fonts.googleapis.com`, `fonts.gstatic.com`) for `next/font/google`. `GET /api/sandbox-grants/rules` lists the rules (revoke with
 the grant revoke route), `/starters` lists the shipped sets, `/summary?days=7` counts what HQ approved by
 policy, approved for the owner, asked, declined and refused (counts only, on this device).
 
@@ -1666,8 +1721,13 @@ Helpers do not fill the Inbox. A prompt from a session that has a command policy
 parent session or a task waits `inbox.fleet.grace_minutes` (default 15) for them to answer it,
 and only then becomes one item. A finished or stopped helper is counted in one rolling "N helpers
 finished today" item that is never pushed. Sign-ins, connector and chat approvals, escalations
-and prompts that lose work are owner-only: they come at once and are the only ones the phone
-badge counts. A daily task (`inbox-tidy`, off with `daemon.inbox_tidy: false`) moves requests
+and prompts that lose work are owner-only and the only ones the phone badge counts. They come at
+once, except a command-policy escalation in a session a chat drives: that chat gets it first,
+answers it when it serves the goal, and says `Needs you:` when it is the owner's call; the card
+comes only if the block outlives the grace. The chat has read the helper's screen, so this lets
+HQ approve a plain fetch or an unnamed tool for the helper. A command run as another user (`sudo`
+and the like) or one that may send data out (a curl or wget upload, `scp`, `ssh`, `nc`, `rsync`
+to a remote) still comes to the owner at once. A daily task (`inbox-tidy`, off with `daemon.inbox_tidy: false`) moves requests
 from ended or silent sessions out of Needs you into Done as "No longer waiting"; `hq inbox tidy`
 shows what it would move, and `hq inbox restore --since 1d` brings items back.
 

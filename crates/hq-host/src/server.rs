@@ -9,6 +9,7 @@ use crate::host::{Host, McpEndpoint, PaneInfo, PaneStatus, ReadSource, SpawnSpec
 use crate::proto::{ErrorBody, MAX_LINE_BYTES, PROTOCOL_VERSION, Request, Response};
 use crate::spawn_params::McpParams;
 use crate::token;
+use pane_token::confine_to_pane;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::cell::Cell;
@@ -20,6 +21,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
+
+mod desk_arm;
+mod pane_token;
+mod wait;
 
 const SOCKET_FILE: &str = "host.sock";
 /// The socket sandboxed agents get: pane tokens only, with its own connection
@@ -62,8 +67,8 @@ pub fn running_build() -> crate::update::Build {
         git_sha: BUILD_SHA.get().cloned().unwrap_or_default(),
     }
 }
-/// The accept loop checks the stop flag this often.
-const ACCEPT_POLL: Duration = Duration::from_millis(50);
+/// The longest a quiet host sleeps before it looks at its stop flag.
+const ACCEPT_POLL: Duration = Duration::from_millis(250);
 /// After an unexpected accept error (out of descriptors, say) wait before retrying.
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(200);
 /// Most text one `agent.read` returns. JSON escaping can double newlines and
@@ -270,7 +275,7 @@ impl Server {
                 }
             }
             if idle {
-                std::thread::sleep(ACCEPT_POLL);
+                wait::for_callers(&self.listener, &self.agent_listener, ACCEPT_POLL);
             }
         }
         // Stop the agents but leave them listed for the next start.
@@ -729,6 +734,7 @@ impl Conn {
                 Ok(json!({}))
             }
             "events.poll" => self.poll_events(&params),
+            m if m.starts_with("desktop.") || m.starts_with("e2e.") => self.desk_arm(m, &params),
             m if m.starts_with("agent.") => self.agent_call(m, &params),
             other => Err(body("unknown_method", format!("no method {other:?}"))),
         }
@@ -873,6 +879,19 @@ impl Conn {
                     p.session_id,
                 ))
             }
+            "agent.session_credentials" => {
+                let p: CredentialsParams = parse(params)?;
+                let name = p.name.ok_or_else(|| {
+                    body("invalid_params", "agent.session_credentials needs a name")
+                })?;
+                match host.session_credentials(&name) {
+                    Some((url, token)) => Ok(json!({ "url": url, "token": token })),
+                    None => Err(body(
+                        "not_found",
+                        "HQ has not given this pane an identity yet",
+                    )),
+                }
+            }
             "agent.awaiting" => {
                 let list: Vec<Value> = host
                     .awaiting()
@@ -910,12 +929,8 @@ impl Conn {
                     "pending": info.pending.as_deref().map(|d| dialog_json(d, true)),
                 }))
             }
-            // The commit the agent's folder is at, so HQ can tell a reviewer what to check out.
-            "agent.head" => {
-                let p: Named = parse(params)?;
-                let info = host.info(&p.name).map_err(host_err)?;
-                Ok(json!({ "head": crate::worktree::head(&info.cwd) }))
-            }
+            "agent.head" => crate::files::serve_head(params, |n| host.info(n).map(|i| i.cwd)),
+            "agent.files" => crate::files::serve(params, |n| host.info(n).map(|i| i.cwd)),
             "agent.answer" => {
                 let p: AnswerParams = parse(params)?;
                 let choice = match (p.option, p.decline) {
@@ -1234,28 +1249,10 @@ struct ReportParams {
     session_id: Option<String>,
 }
 
-/// A pane's token reaches `agent.report` for its own agent and nothing else:
-/// the name is filled in from the token, and naming another agent is refused.
-fn confine_to_pane(own: &str, method: &str, params: &mut Value) -> Result<(), ErrorBody> {
-    if method != "agent.report" {
-        return Err(body(
-            "forbidden",
-            "a pane token may only call agent.report for its own agent",
-        ));
-    }
-    let Some(obj) = params.as_object_mut() else {
-        return Err(body("invalid_params", "params must be an object"));
-    };
-    match obj.get("name").and_then(Value::as_str) {
-        Some(other) if other != own => Err(body(
-            "forbidden",
-            "a pane token may only report on its own agent",
-        )),
-        _ => {
-            obj.insert("name".into(), Value::String(own.to_string()));
-            Ok(())
-        }
-    }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CredentialsParams {
+    name: Option<String>,
 }
 
 #[derive(Deserialize)]

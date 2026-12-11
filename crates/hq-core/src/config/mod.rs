@@ -27,6 +27,7 @@ mod quota;
 pub mod recovery;
 mod relay;
 mod reminders;
+pub mod safe_write;
 mod self_tools;
 mod self_update;
 mod skills;
@@ -44,8 +45,8 @@ pub use agent_host::{
     AgentHostConfig, HOST_SOCKET_FILE, HarnessProfileConfig, HostTransport, KeepAwake, LOCAL_HOST,
     MAX_LAUNCH_BOUND_SECS, MIN_LAUNCH_BOUND_SECS, MergeConfig, NATIVE_HOST, PublishConfig,
     QuotaCommandConfig, RemoteHostConfig, SandboxConfig, SandboxMode, SandboxProfile,
-    SpawnLimitsConfig, TEAM_MAX_LIVE_CHILDREN_CEILING, TeamsConfig, detect_overrides_dir,
-    native_host_dir,
+    SpawnLimitsConfig, TEAM_MAX_LIVE_CHILDREN_CEILING, TeamsConfig, desktop_terminals_dir,
+    detect_overrides_dir, native_host_dir, valid_allow_domain,
 };
 pub use agent_routing::RoutingConfig;
 pub use backends::{
@@ -901,7 +902,7 @@ impl HqConfig {
         let mut doc = serde_yaml::to_value(&updated)?;
         topics::drop_default_values(&mut doc);
         let yaml = serde_yaml::to_string(&doc)?;
-        crate::fs_private::write_private(config_path, yaml)?;
+        safe_write::write_config_text(config_path, &yaml)?;
         Ok(updated)
     }
 
@@ -1069,10 +1070,7 @@ impl HqConfig {
             content.push('\n');
         }
 
-        if let Some(parent) = config_path.parent() {
-            crate::fs_private::create_private_dir_all(parent)?;
-        }
-        crate::fs_private::write_private(&config_path, content)?;
+        safe_write::write_config_text(&config_path, &content)?;
         Ok(())
     }
 

@@ -1,5 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { GithubPage } from '~/routes/settings'
+import { GithubPage } from '~/components/settings/SettingsPages'
 
 export const Route = createFileRoute('/settings/github')({
   component: GithubPage,

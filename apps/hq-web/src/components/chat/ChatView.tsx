@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ArrowLeft, Lock, PanelRight, Paperclip, PencilLine, Search, X } from 'lucide-react'
 import { useHQStore } from '~/store/hqStore'
-import { useThreadStore, useLiveTurn, type ThreadMessage } from '~/store/threadStore'
+import { useThreadStore, useLiveRunning, useLiveSteps, type ThreadMessage } from '~/store/threadStore'
 import { useWS } from '~/context/WebSocketContext'
 import { t, tn } from '~/strings'
 import { useSharedConnection } from '~/lib/connection'
@@ -13,6 +13,7 @@ import { NextSteps } from './NextSteps'
 import { ChatFind } from './ChatFind'
 import { Panes } from '../ui/Panes'
 import { ChatComposer } from './ChatComposer'
+import { DeskTray } from './DeskTray'
 import { MessageList } from './MessageList'
 import { OutboxGroup } from './OutboxGroup'
 import { useChatOutbox } from './useChatOutbox'
@@ -35,6 +36,7 @@ import { paneShowsRequests } from '~/lib/workPane'
 import { useQuery } from '@tanstack/react-query'
 import { fetchSettings } from '~/lib/settingsApi'
 import { FOCUS_DELAY_MS, type Editing } from './chatViewTypes'
+import { caretToEndOfKeptDraft } from './caret'
 import { useAwayCard } from './useAwayCard'
 import { sessionWorkInfo } from '~/lib/workRows'
 import { TopicsUiContext } from './TopicsContext'
@@ -52,6 +54,11 @@ import { useChatPane } from './useChatPane'
 import { useChatSend } from './useChatSend'
 import { useChatPicks } from './useChatPicks'
 import { useChatActions } from './useChatActions'
+import { usePolled } from '~/components/sessions/usePolled'
+import { globalSessionsApi } from '~/lib/sessionsApi'
+
+const DESK_POLL_MS = 10_000
+const DESK_EVENTS = ['helpers:change', 'sessions:sync'] as const
 
 interface Props {
   /** Only the visible instance loads data, takes a pending draft and grabs focus. */
@@ -74,10 +81,12 @@ export function ChatView({ active, threadId, openTopic }: Props) {
   const activeThreadId = useThreadStore((s) => s.activeThreadId)
   const setActiveThread = useThreadStore((s) => s.setActiveThread)
   const messages = useThreadStore((s) => (activeThreadId ? s.threadMessages[activeThreadId] : undefined)) ?? []
-  const liveTurn = useLiveTurn(activeThreadId)
+  // Whether a reply is streaming, not the reply: this page must not redraw on every token.
+  const liveTurn = useLiveRunning(activeThreadId)
+  const liveSteps = useLiveSteps(activeThreadId)
   const { send, connected } = useWS()
   const connState = useSharedConnection()
-  const banner = bannerKey(connState, isSharedComputer())
+  const banner = bannerKey(connState, isSharedComputer(), liveTurn)
   const inHub = useInHub()
   const savedLine = savedBannerLine(connState, isSharedComputer(), inHub, messages.reduce<number | null>((m, x) => (m === null || x.createdAt > m ? x.createdAt : m), null))
   const outboxChat = useChatOutbox(activeThreadId)
@@ -100,13 +109,20 @@ export function ChatView({ active, threadId, openTopic }: Props) {
   const [offRecord, setOffRecord] = useState(false)
   const sessionsOpen = pane.open && pane.tab === 'helpers'
   const watched = useThreadSessions(activeThreadId, active, sessionsOpen)
+  const desks = usePolled('chat-desks', () => globalSessionsApi.list({ status: 'running' }), DESK_POLL_MS, active, true, DESK_EVENTS)
+  const runningDesks = useMemo(() => (desks.data ?? []).filter((s) => s.status === 'running' && !s.archived), [desks.data])
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const draft = useDraft(activeThreadId)
   const { attachments, addFiles } = draft
   const input = draft.text
   const drop = useFileDrop(addFiles)
 
-  const focusInput = () => setTimeout(() => inputRef.current?.focus({ preventScroll: true }), FOCUS_DELAY_MS)
+  // A draft kept from before (another place, a reload) opens with the caret at its start: put it at the end.
+  const focusInput = () =>
+    setTimeout(() => {
+      inputRef.current?.focus({ preventScroll: true })
+      caretToEndOfKeptDraft(inputRef.current)
+    }, FOCUS_DELAY_MS)
 
   useChatOpen(active, threadId, activeThreadId, focusInput)
 
@@ -172,10 +188,10 @@ export function ChatView({ active, threadId, openTopic }: Props) {
     focusInput,
   })
 
-  const allAssistantSteps = [
-    ...messages.flatMap((m) => (m.role === 'assistant' ? (m.toolSteps ?? []) : [])),
-    ...(liveTurn?.toolSteps ?? []),
-  ]
+  const allAssistantSteps = useMemo(
+    () => [...messages.flatMap((m) => (m.role === 'assistant' ? (m.toolSteps ?? []) : [])), ...(liveSteps ?? [])],
+    [messages, liveSteps],
+  )
   const { runs: helperRuns } = useThreadHelperRuns(activeThreadId, connected)
   const chatHelpers = resolveChatHelpers(helperRuns, allAssistantSteps)
   const runningHelpersCount = countRunningHelpers(chatHelpers)
@@ -359,26 +375,30 @@ export function ChatView({ active, threadId, openTopic }: Props) {
         <FoldBar picking={topics.fold} messages={topics.list ? lookupMessages(topics.list.feed.items, topics.list.tail) : messages} onDone={() => void topics.refresh()} />
       )}
       {!topics.fold.active && (
-      <ChatComposer
-        ref={inputRef}
-        value={input}
-        onChange={draft.setText}
-        onSend={(content) => void handleSend(content)}
-        onStop={handleStop}
-        onEditLast={editLast}
-        running={!!liveTurn}
-        canQueue={outboxChat.enabled && !!activeThreadId && !editing && !replyTo && !offRecord}
-        replyTo={replyTo ? { role: replyTo.role, text: replyTo.content } : null}
-        onCancelReply={() => setReplyTo(null)}
-        offRecord={offRecord}
-        onToggleOffRecord={() => setOffRecord(!offRecord)}
-        attachments={attachments}
-        onAddFiles={addFiles}
-        onRemoveAttachment={draft.removeAttachment}
-        onRetryAttachment={draft.retryAttachment}
-        connected={connected}
-        hasKeptFiles={(editing?.attachments.length ?? 0) > 0}
-      />
+        <>
+          <DeskTray sessions={runningDesks} />
+          <ChatComposer
+            ref={inputRef}
+            value={input}
+            onChange={draft.setText}
+            onSend={(content) => void handleSend(content)}
+            onStop={handleStop}
+            onEditLast={editLast}
+            running={!!liveTurn}
+            canQueue={outboxChat.enabled && !!activeThreadId && !editing && !replyTo && !offRecord}
+            replyTo={replyTo ? { role: replyTo.role, text: replyTo.content } : null}
+            onCancelReply={() => setReplyTo(null)}
+            offRecord={offRecord}
+            onToggleOffRecord={() => setOffRecord(!offRecord)}
+            attachments={attachments}
+            onAddFiles={addFiles}
+            onRemoveAttachment={draft.removeAttachment}
+            onRetryAttachment={draft.retryAttachment}
+            connected={connected}
+            hasKeptFiles={(editing?.attachments.length ?? 0) > 0}
+            hasTray={runningDesks.length > 0}
+          />
+        </>
       )}
     </div>
   )

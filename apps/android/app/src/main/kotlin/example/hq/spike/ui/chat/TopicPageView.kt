@@ -131,7 +131,7 @@ private fun TopicHeader(page: TopicPage, onBack: () -> Unit, onFix: () -> Unit) 
 @Composable
 private fun TopicMessages(state: ChatUiState, page: TopicPage, actions: ChatActions, blocks: BlockActions) {
     val shown = remember(state.messages, page.messages, page.afterId) { page.messages + TopicPages.tail(state.messages, page) }
-    val view = remember(state, shown) { state.copy(messages = shown) }
+    val view = remember(shown, state.editing, state.offline, state.running) { MessageContext(shown, state.editing, state.offline, state.running) }
     val newestFirst = remember(shown) { WorkRows.build(shown).asReversed() }
     val movePick = state.topics.pick?.takeIf { it.mode == PickMode.Move }
     val opened = remember { mutableStateMapOf<String, Boolean>() }

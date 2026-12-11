@@ -36,7 +36,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import example.hq.spike.ui.shell.Haptic
+import example.hq.spike.ui.shell.rememberHaptic
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -62,10 +71,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import example.hq.spike.data.AppLock
 import example.hq.spike.data.HqServices
 import example.hq.spike.ui.theme.HqTheme
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
+import example.hq.spike.ui.theme.HqKeyboard
 
 /**
  * The sheet holding Home opens. It hears one request, shows the reply as it arrives, and listens again
@@ -117,7 +128,7 @@ class VoiceActivity : ComponentActivity() {
                     if (state.handover && chat != null) openChat(chat)
                 }
                 val item = remember { VoiceModels(applicationContext).item() }
-                if (unlocked.value) VoiceSheet(state, downloads[item.id] ?: DlState.Ready, item, onOp = { op -> session.engine().perform(op) }, engine = { Downloads.get(item.id) }, onMic = ::micPressed, onClose = ::finish, onSettings = ::openAppInfo, onOpenChat = ::openChat, onType = ::typeInstead, onDontSend = session::dontSend, onSendAgain = session::sendAgain, onDropScreen = session::dropScreen, onShareText = session::shareText, onDropText = session::dropText, onScreenHint = ::openAssistSettings, onSend = session::send, onDropPicture = session::dropPicture)
+                if (unlocked.value) VoiceSheet(state, downloads[item.id] ?: DlState.Ready, item, onOp = { op -> session.engine().perform(op) }, engine = { Downloads.get(item.id) }, onMic = ::micPressed, onClose = ::finish, onSettings = ::openAppInfo, onOpenChat = ::openChat, onType = ::typeInstead, onDontSend = session::dontSend, onSendAgain = session::sendAgain, onDropScreen = session::dropScreen, onShareText = session::shareText, onDropText = session::dropText, onScreenHint = ::openAssistSettings, onSend = session::send, onDropPicture = session::dropPicture, onEdit = session::edit, onUndo = session::undo, onStartOver = session::startOver)
             }
         }
         askOnResume = true
@@ -138,7 +149,8 @@ class VoiceActivity : ComponentActivity() {
         }
         if (!askOnResume || dismissing) return
         askOnResume = false
-        unlockThen { micPressed() }
+        // Words left unsent come back and wait; only an empty sheet listens at once.
+        unlockThen { if (!session.restore()) micPressed() }
     }
 
     override fun onStop() {
@@ -202,6 +214,7 @@ class VoiceActivity : ComponentActivity() {
     private fun unlockThen(then: () -> Unit) {
         val keyguard = getSystemService(KeyguardManager::class.java)
         if (!keyguard.isKeyguardLocked) {
+            if (!appLockAllows()) return toLock()
             unlocked.value = true
             return then()
         }
@@ -211,6 +224,7 @@ class VoiceActivity : ComponentActivity() {
             override fun onDismissSucceeded() {
                 dismissing = false
                 Counters.get(this@VoiceActivity).bump(Counter.LockedUnlocked)
+                if (!appLockAllows()) return toLock()
                 unlocked.value = true
                 then()
             }
@@ -219,6 +233,16 @@ class VoiceActivity : ComponentActivity() {
 
             override fun onDismissError() = gaveUp()
         })
+    }
+
+    /** The sheet shows HQ's replies, so with a PIN set it opens only under a live unlock, like every other screen of the app. */
+    private fun appLockAllows(): Boolean =
+        AppLock.mayOpenSheet(AppLock.wasSet(this), AppLock.token != null, AppLock.leftAt, System.currentTimeMillis(), AppLock.awayMinutes)
+
+    /** The PIN is asked for in the app: the sheet steps aside and the shell shows the lock. The microphone was never opened. */
+    private fun toLock() {
+        startActivity(Intent(this, example.hq.spike.ShellActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        finish()
     }
 
     private fun gaveUp() {
@@ -236,18 +260,28 @@ class VoiceActivity : ComponentActivity() {
 
 /** The sheet. While there is no model on the phone the shared download row and its asks sit where the round button does. */
 @Composable
-internal fun VoiceSheet(state: VoiceState, dl: DlState, item: Item, onOp: (Op) -> Unit, engine: () -> LargeDownload?, onMic: () -> Unit, onClose: () -> Unit, onSettings: () -> Unit = {}, onOpenChat: (String) -> Unit = {}, onType: () -> Unit = {}, onDontSend: () -> Unit = {}, onSendAgain: () -> Unit = {}, onDropScreen: () -> Unit = {}, onShareText: () -> Unit = {}, onDropText: () -> Unit = {}, onScreenHint: () -> Unit = {}, onSend: (String) -> Unit = {}, onDropPicture: () -> Unit = {}) {
+internal fun VoiceSheet(state: VoiceState, dl: DlState, item: Item, onOp: (Op) -> Unit, engine: () -> LargeDownload?, onMic: () -> Unit, onClose: () -> Unit, onSettings: () -> Unit = {}, onOpenChat: (String) -> Unit = {}, onType: () -> Unit = {}, onDontSend: () -> Unit = {}, onSendAgain: () -> Unit = {}, onDropScreen: () -> Unit = {}, onShareText: () -> Unit = {}, onDropText: () -> Unit = {}, onScreenHint: () -> Unit = {}, onSend: (String) -> Unit = {}, onDropPicture: () -> Unit = {}, onEdit: (String, Int, Int) -> Unit = { _, _, _ -> }, onUndo: () -> Unit = {}, onStartOver: () -> Unit = {}) {
     val w = rememberWords()
+    val haptic = rememberHaptic()
+    val undoCd = w.s(R.string.voice_undo_cd)
+    // A tick when the microphone is really open (opening takes up to a second), and a firmer one when the words land in the box.
+    var lastPhase by remember { mutableStateOf(state.phase) }
+    LaunchedEffect(state.phase) {
+        if (state.phase == VoicePhase.Listening) haptic(Haptic.Tick)
+        if (lastPhase == VoicePhase.Listening && state.phase == VoicePhase.Checking) haptic(Haptic.Confirm)
+        lastPhase = state.phase
+    }
     val needsModel = state.phase == VoicePhase.NeedsModel || state.phase == VoicePhase.Downloading
-    Box(Modifier.fillMaxSize().background(Mts.Surface000.copy(alpha = SCRIM_ALPHA)).clickable(onClick = onClose), contentAlignment = Alignment.BottomCenter) {
+    // While words wait to be checked or sent, a tap outside must not drop the sheet; Back still closes it, and the words are kept.
+    Box(Modifier.fillMaxSize().background(Mts.Surface000.copy(alpha = SCRIM_ALPHA)).clickable(onClick = { if (state.phase != VoicePhase.Checking && state.draft.isBlank()) onClose() }), contentAlignment = Alignment.BottomCenter) {
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = SHEET_RADIUS.dp, topEnd = SHEET_RADIUS.dp)).background(Mts.Surface100)
                 .clickable(enabled = false, onClick = {}).imePadding().navigationBarsPadding().padding(SHEET_PADDING.dp),
             verticalArrangement = Arrangement.spacedBy(GAP.dp),
         ) {
-            Text(VoiceWords.label(w, state), style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.semantics { heading() })
+            Text(VoiceWords.label(w, state), style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.semantics { heading(); liveRegion = LiveRegionMode.Polite })
             VoiceWords.body(w, state.phase, dl)?.let { Text(it, style = HqType.BodySm, color = Mts.Ink) }
-            if (state.heard.isNotBlank() && state.phase != VoicePhase.Checking) Text(state.heard, style = HqType.BodyBold, color = Mts.Ink)
+            if (state.heard.isNotBlank() && state.phase !in COMPOSING) Text(state.heard, style = HqType.BodyBold, color = Mts.Ink)
             state.screen?.let { ScreenChip(it, w.s(R.string.voice_screen_drop), onDropScreen) }
             state.picture?.let { app -> ScreenChip(if (app.isBlank()) w.s(R.string.voice_picture) else w.s(R.string.voice_picture_app, app), w.s(R.string.voice_picture_drop), onDropPicture) }
             state.textOffer?.takeIf { !needsModel && state.phase !in WORKING_PHASES && state.phase != VoicePhase.WaitingForHq }?.let { offer ->
@@ -278,22 +312,34 @@ internal fun VoiceSheet(state: VoiceState, dl: DlState, item: Item, onOp: (Op) -
                 DownloadDialogs(item, dl, engine)
                 if (state.phase == VoicePhase.NeedsModel) TextButton(onClose, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.confirm_not_now), style = HqType.BodyBold, color = Mts.InkMuted) }
             } else {
-                if (state.phase in TYPING_PHASES) TypeBox(state, w.s(R.string.voice_type_hint), w.s(R.string.voice_act_send), onSend)
+                if (state.restored && state.phase == VoicePhase.Checking) Text(w.s(R.string.voice_draft_back), style = HqType.BodySm, color = Mts.InkMuted)
+                if (state.phase in TYPING_PHASES || state.phase in LISTENING_PHASES) TypeBox(state, w.s(R.string.voice_type_hint), w.s(R.string.voice_act_send), onSend, onEdit, onMic)
                 if (state.phase == VoicePhase.MicBlocked) {
                     SheetButton(w.s(R.string.assist_open_android), onClick = onSettings)
                     SheetButton(w.s(R.string.voice_ask_again), onClick = onMic)
                 } else {
                     val chat = state.threadId?.takeIf { state.phase != VoicePhase.Idle || state.reply.isNotBlank() || state.afterClose || state.queued }
                     val stack = androidx.compose.ui.platform.LocalDensity.current.fontScale >= STACK_FONT_SCALE
+                    // Words in the box: Undo takes back the last thing said, the round button adds more, Start over begins again.
+                    val composing = state.draft.isNotBlank() && (state.phase == VoicePhase.Checking || state.phase == VoicePhase.Idle)
                     if (state.phase == VoicePhase.WaitingForHq) {
                         SheetButton(w.s(R.string.voice_dont_send), onClick = onDontSend)
+                    } else if (composing) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(GAP.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                                if (state.canUndo) TextButton(onUndo, Modifier.heightIn(min = 48.dp).semantics { contentDescription = undoCd }) { Text(w.s(R.string.voice_undo), style = HqType.BodyBold, color = Mts.Ink) }
+                            }
+                            MicButton(w, state, onMic)
+                            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { SheetButton(w.s(R.string.voice_start_over), Modifier, onStartOver) }
+                        }
+                        chat?.let { id -> SheetButton(w.s(R.string.voice_open_chat)) { onOpenChat(id) } }
                     } else if (chat != null && !stack) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(GAP.dp), verticalAlignment = Alignment.CenterVertically) {
-                            MicButton(w, state.phase, onMic)
+                            MicButton(w, state, onMic)
                             SheetButton(w.s(R.string.voice_open_chat), Modifier.weight(1f)) { onOpenChat(chat) }
                         }
                     } else {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { MicButton(w, state.phase, onMic) }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { MicButton(w, state, onMic) }
                         chat?.let { SheetButton(w.s(R.string.voice_open_chat)) { onOpenChat(it) } }
                     }
                     if (state.phase == VoicePhase.Idle && state.problem != null && state.heard.isNotBlank()) SheetButton(w.s(R.string.voice_send_again), onClick = onSendAgain)
@@ -315,22 +361,30 @@ private fun Problem(text: String) {
 }
 
 /**
- * The question as words: filled with what the microphone heard so a misheard name can be fixed before it goes, empty
- * for a question typed with no microphone. Send is on the keyboard's action key too.
+ * The question as words, one box for all of it: what the microphone heard, what was typed, and what was added after. The cursor is
+ * where the next thing said will go, so a misheard name can be fixed or a forgotten sentence put in the middle. While the
+ * microphone is open the words show here as they come and cannot be edited; touching them says that is enough and ends listening.
+ * Send is on the keyboard's action key too.
  */
 @Composable
-private fun TypeBox(state: VoiceState, hint: String, send: String, onSend: (String) -> Unit) {
-    var text by androidx.compose.runtime.remember(state.phase, state.heard) { androidx.compose.runtime.mutableStateOf(if (state.phase == VoicePhase.Checking) state.heard else "") }
+private fun TypeBox(state: VoiceState, hint: String, send: String, onSend: (String) -> Unit, onEdit: (String, Int, Int) -> Unit, onDone: () -> Unit) {
+    val live = state.phase in LISTENING_PHASES
+    // The box takes words from outside only when the revision moves; what is typed stays in the field's own value.
+    var field by remember(state.rev) { mutableStateOf(TextFieldValue(state.draft, TextRange(state.cursor.coerceIn(0, state.draft.length)))) }
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Mts.Surface200), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 12.dp)) {
-            if (text.isEmpty()) Text(hint, style = HqType.Body, color = Mts.InkMuted)
-            androidx.compose.foundation.text.BasicTextField(
-                text, { text = it }, Modifier.fillMaxWidth(), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = androidx.compose.ui.graphics.SolidColor(Mts.Ink),
-                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Send, capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences),
-                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = { onSend(text) }),
-            )
+            if (live) {
+                Text(state.draft, style = HqType.Body, color = Mts.Ink, modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onDone))
+            } else {
+                if (field.text.isEmpty()) Text(hint, style = HqType.Body, color = Mts.InkMuted)
+                androidx.compose.foundation.text.BasicTextField(
+                    field, { field = it; onEdit(it.text, it.selection.start, it.selection.end) }, Modifier.fillMaxWidth(), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = androidx.compose.ui.graphics.SolidColor(Mts.Ink),
+                    keyboardOptions = HqKeyboard.Sentences.copy(imeAction = androidx.compose.ui.text.input.ImeAction.Send),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = { onSend(field.text) }),
+                )
+            }
         }
-        TextButton({ onSend(text) }, Modifier.heightIn(min = 48.dp), enabled = text.isNotBlank()) { Text(send, style = HqType.BodyBold, color = Mts.Ink) }
+        TextButton({ onSend(field.text) }, Modifier.heightIn(min = 48.dp), enabled = !live && field.text.isNotBlank()) { Text(send, style = HqType.BodyBold, color = Mts.Ink) }
     }
 }
 
@@ -351,9 +405,9 @@ private fun SheetButton(label: String, modifier: Modifier = Modifier.fillMaxWidt
 }
 
 @Composable
-private fun MicButton(w: Words, phase: VoicePhase, onMic: () -> Unit) {
-    val live = phase == VoicePhase.Listening
-    val action = VoiceWords.action(w, phase)
+private fun MicButton(w: Words, state: VoiceState, onMic: () -> Unit) {
+    val live = state.phase == VoicePhase.Listening
+    val action = VoiceWords.action(w, state)
     Box(
         Modifier.size(MIC_SIZE.dp).clip(CircleShape).background(if (live) Mts.BrandBlue else Mts.Surface200)
             .clickable(role = Role.Button, onClickLabel = action, onClick = onMic),
@@ -364,6 +418,10 @@ private fun MicButton(w: Words, phase: VoicePhase, onMic: () -> Unit) {
 }
 
 private val TYPING_PHASES = setOf(VoicePhase.Idle, VoicePhase.ModelReady, VoicePhase.Stopped, VoicePhase.Checking, VoicePhase.MicNeeded, VoicePhase.MicBlocked)
+/** The microphone is opening or open: the words show in the box as they come, and touching them says that is enough. */
+private val LISTENING_PHASES = setOf(VoicePhase.Preparing, VoicePhase.Listening)
+/** Phases where the words live in the box, not in a line above it. */
+private val COMPOSING = setOf(VoicePhase.Checking) + LISTENING_PHASES
 private const val STACK_FONT_SCALE = 1.5f
 private val WORKING_PHASES = setOf(VoicePhase.Thinking, VoicePhase.LookingUp, VoicePhase.Answering)
 private const val SCREEN_ON_MS = 30_000L

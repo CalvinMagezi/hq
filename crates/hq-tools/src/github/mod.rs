@@ -17,6 +17,7 @@ use std::time::Duration;
 use hq_tool_api::registry::HqTool;
 
 pub mod app;
+mod areas;
 mod changes;
 pub mod coder;
 pub mod dispatch;
@@ -300,8 +301,8 @@ async fn http_get_as(
     Ok(cap_to(body, max_chars))
 }
 
-/// The read tools, plus `github_write`, which refuses every call until the owner lists
-/// repositories in `github_write.repos`.
+/// The read tools, plus `github_write`: with a GitHub App it publishes to the repositories the
+/// owner picked on GitHub, without one only to those listed in `github_write.repos`.
 pub fn create_github_tools(write_repos: &[String]) -> Vec<Box<dyn HqTool>> {
     vec![
         Box::new(GithubReadTool),
@@ -652,8 +653,9 @@ fn cached_reply(dest: &Path, records: &Path, method: CloneMethod) -> Result<Opti
         return Ok(Some(json!({ "path": path, "cached": true })));
     }
     if let Some(base) = tarball::load_base(records) {
-        let reply =
+        let mut reply =
             json!({ "path": path, "cached": true, "via": "tarball", "commit": base.commit });
+        add_reading_map(&mut reply, &base);
         return Ok(Some(reply));
     }
     std::fs::remove_dir_all(dest).with_context(|| format!("could not clear {path}"))?;
@@ -666,7 +668,7 @@ fn tarball_reply(path: &str, fetched: &tarball::Fetched) -> Value {
         .iter()
         .take(tarball::SKIPPED_SHOWN)
         .collect();
-    json!({
+    let mut reply = json!({
         "path": path,
         "cached": false,
         "via": "tarball",
@@ -674,7 +676,16 @@ fn tarball_reply(path: &str, fetched: &tarball::Fetched) -> Value {
         "files": fetched.base.files.len(),
         "skipped_count": fetched.skipped.len(),
         "skipped": shown,
-    })
+    });
+    add_reading_map(&mut reply, &fetched.base);
+    reply
+}
+
+/// What a reader needs to split the checkout and to cite it: the readable size by area, and the
+/// address of a line at this very commit.
+fn add_reading_map(reply: &mut Value, base: &tarball::Base) {
+    reply["permalink_base"] = json!(areas::permalink_base(&base.repo, &base.commit));
+    reply["reading"] = areas::describe(&base.files);
 }
 
 /// Where this tool keeps what it knows about each checkout (its base commit, the commits
@@ -745,7 +756,16 @@ impl HqTool for GithubCloneTool {
          searched with grep and read_file. Without git or gh installed it downloads the default branch's tarball \
          instead (no history, links and .git entries left out); github_write can publish changes made in such a \
          checkout. An existing checkout is reused as it is, edits included; pass refresh: true to discard it and \
-         fetch the default branch again, as at the start of a new task."
+         fetch the default branch again, as at the start of a new task. The reply maps what is worth reading by \
+         folder (`reading`) and gives `permalink_base` for links to exact lines. To read a repository through \
+         with helpers and file a note, call load_skill repo-analysis first."
+    }
+
+    /// Read by the phone's per-turn hint ranker: the words a person uses to ask for a read-through.
+    fn search_hint(&self) -> Option<&str> {
+        Some(
+            "Clone a GitHub repo to read through it: analyse a repo, review the codebase, audit the code, understand a project, no git needed",
+        )
     }
 
     fn category(&self) -> &str {

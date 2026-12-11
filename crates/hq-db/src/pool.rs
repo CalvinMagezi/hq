@@ -175,9 +175,13 @@ impl Database {
         let manager = SqliteConnectionManager::file(db_path);
         let pool = Pool::builder()
             .max_size(8) // 8 connections: ample for daemon + CLI + web
-            // No min_idle: eagerly opening idle connections created a burst of
-            // simultaneous attempts at cold start — exactly when the DB is most
-            // contended. Connections are opened lazily on demand instead.
+            // Keep one idle connection and open the rest on demand. Leaving `min_idle` unset does
+            // not mean "none": r2d2 then keeps `max_size` connections, so every open of the
+            // database (and several code paths open it per call) built eight connections at once,
+            // each with its own page cache and a 64 MB map of the file, at cold start, exactly when
+            // the database is most contended. Extra connections are closed again after the pool's
+            // idle timeout.
+            .min_idle(Some(0))
             .connection_timeout(std::time::Duration::from_secs(60))
             .build(manager)?;
 
@@ -355,5 +359,70 @@ mod open_existing_tests {
             .unwrap();
         assert_eq!(migrated, 0);
         assert!(crate::web_auth::is_revoked(&db, "operator-env-token").is_err());
+    }
+}
+
+#[cfg(test)]
+mod idle_connection_tests {
+    use super::*;
+
+    /// Mutation: `min_idle(Some(0))` removed. r2d2 then keeps `max_size` connections open, so every
+    /// `Database::open` (several call sites open one per call) made eight connections, each with
+    /// its own page cache and a 64 MB map of the file, and kept them for ten idle minutes.
+    #[test]
+    fn opening_the_database_does_not_open_a_full_pool() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let db = Database::open(&dir.path().join("vault.db")).unwrap();
+        db.with_conn(|c| Ok(c.execute_batch("SELECT 1")?)).unwrap();
+        let state = db.pool.state();
+        assert!(
+            state.connections <= 1,
+            "a freshly opened database holds {} connections",
+            state.connections
+        );
+    }
+
+    /// Mutation: `min_idle(Some(0))` becomes `Some(1)`. A reserve connection is replaced on a
+    /// background thread as soon as it is taken, and that connect raced with the first
+    /// read-then-write transaction after an open ("database is locked", code 517; the backup
+    /// roundtrip test for topics failed about one run in twelve). Nothing may open a connection
+    /// behind the caller's back: after the work is done the pool holds only what was asked for.
+    #[test]
+    fn nothing_connects_behind_the_callers_back() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let db = Database::open(&dir.path().join("vault.db")).unwrap();
+        db.with_conn(|c| Ok(c.execute_batch("SELECT 1")?)).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert_eq!(
+            db.pool.state().connections,
+            1,
+            "a background connect opened a second connection"
+        );
+    }
+
+    /// The other half of the same change: a burst still gets its parallel connections, up to the
+    /// pool's size, because they are opened on demand.
+    #[test]
+    fn a_burst_of_readers_still_opens_what_it_needs() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let db = Database::open(&dir.path().join("vault.db")).unwrap();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(4));
+        let handles: Vec<_> = (0..4)
+            .map(|_| {
+                let db = db.clone();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    db.with_conn(|c| {
+                        // All four hold a connection at the same moment, so the pool must give four.
+                        barrier.wait();
+                        Ok(c.execute_batch("SELECT 1")?)
+                    })
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap().unwrap();
+        }
+        assert!(db.pool.state().connections >= 4);
     }
 }

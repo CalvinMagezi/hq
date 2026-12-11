@@ -1,7 +1,7 @@
 ---
 name: edge-coding-worker
 description: Do a small coding task on a GitHub repository without git, from a phone or any machine. Fetch the repository, have a coding sub-agent edit it, publish the change as an hq/ branch and a pull request, read CI, and fix until CI passes. Use when asked to work a coding task on a repository the owner picked for HQ's GitHub App or listed in github_write.repos, or an HQ task tagged edge-task.
-hints: [edge-task, edge-worker, github_write, github_clone]
+hints: [edge-task, edge-worker, github_write]
 provenance:
   mintedBy: hq
 ---
@@ -23,5 +23,7 @@ You drive, a sub-agent edits, CI tests, and a person merges. Never merge yoursel
    - A formatter or linter cannot run here, so pass its complaint on exactly: the child has to make the change the tool asked for by hand.
 6. **Fix and push again.** Spawn a fresh child as in step 3 with the failing lines in `context`, then publish again to the same branch (step 4). After two failed fixes, move to the task's next worker model, if it names one. After four failed fixes in all, stop: release the task as `blocked`, with the pull request link and the last error.
 7. **Hand over.** When CI passes, release the task as `ready_for_review`, with the pull request link in the `summary`.
+
+**Never stop quietly, and never stop for a check CI will do.** You cannot run a test suite, a formatter or a corpus here, and that is not a reason to hold back: publish the change and let CI be the check (step 5). Say in the pull request body what CI verifies and what only a computer with the repository could. If the task names a choice the owner has to make, do the part that does not depend on it, then release as `blocked` with the one question. Whatever stops you, call `task_release` before the reply ends, with `blocked`, the pull request link if there is one, and what the owner can do next. A reply that ends with the task still in progress and no release is a fault. Do not point the owner to a laptop or to a setting somewhere else.
 
 Never merge, never copy anything from outside the checkout into the repository (github_write refuses what looks private anyway), and keep one task to one pull request.

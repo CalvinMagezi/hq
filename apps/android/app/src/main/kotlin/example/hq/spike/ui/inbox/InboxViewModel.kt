@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import example.hq.spike.NotifAccess
 import example.hq.spike.R
 import example.hq.spike.data.HqServices
+import example.hq.spike.data.pollWhileShown
 import example.hq.spike.data.StoredMessage
 import example.hq.spike.voice.VoiceTurn
 import example.hq.spike.ui.shell.ClientRestore
@@ -16,7 +17,6 @@ import example.hq.spike.data.HqUnavailable
 import example.hq.spike.ui.helpers.AnswerCheck
 import example.hq.spike.ui.helpers.HelperWords
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -73,6 +73,8 @@ data class InboxUi(
     val banner: InboxBanner? = null,
     /** An approval that was just allowed: the page that says what happens next and offers Keep going. */
     val allowed: Allowed? = null,
+    /** Requests answered a moment ago, which their chat shows with the answer in place of the card. */
+    val resolved: List<Resolved> = emptyList(),
     /** A new sign-in the owner asked to sign out: the red question shows until they answer it. */
     val askSignOut: InboxCard? = null,
     val signingOut: Boolean = false,
@@ -95,6 +97,9 @@ data class InboxUi(
     /** What the bar counts: the requests whose topic the owner has not silenced. */
     val badge: Int get() = ownerOnlyCount ?: shownNeeds.count { !it.silenced }
 
+    /** HQ did not answer and nothing was ever read, so an empty Updates or Done tab would read as "nothing happened". */
+    val unanswered: Boolean get() = loaded && offline && needs.isEmpty() && updates.isEmpty() && done.isEmpty()
+
     /** The tab holds the catch-up card: more than a few helper requests, and the owner has not waved it off. */
     val catchUp: Boolean get() = !catchUpDismissed && NeedsLayout.catchUp(shownNeeds)
 }
@@ -102,7 +107,13 @@ data class InboxUi(
 /** A voice approval just allowed: [at] is the time it was allowed, [sent] after Keep going has been sent. */
 data class Allowed(val card: InboxCard, val at: String, val sent: Boolean = false)
 
+/** A request answered a moment ago; its chat shows the answer where the card was, for [RESOLVED_SHOW_MS]. */
+data class Resolved(val card: InboxCard, val allowed: Boolean)
+
+const val RESOLVED_SHOW_MS = 4_000L
+
 class InboxActions(
+    val onRefresh: () -> Unit = {},
     val onTab: (InboxTab) -> Unit = {},
     val onAllow: (InboxCard) -> Unit = {},
     val onAllowSite: (InboxCard) -> Unit = {},
@@ -153,7 +164,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
     private val bringing = BringBackGuard()
 
     val actions = InboxActions(
-        onTab = ::selectTab, onAllow = { answer(it, allow = true) }, onAllowSite = { answer(it, allow = true, action = "approve_site") }, onAllowPattern = { answer(it, allow = true, action = "approve_pattern") }, onNotNow = { answer(it, allow = false) },
+        onRefresh = { viewModelScope.launch { refresh() } }, onTab = ::selectTab, onAllow = { answer(it, allow = true) }, onAllowSite = { answer(it, allow = true, action = "approve_site") }, onAllowPattern = { answer(it, allow = true, action = "approve_pattern") }, onNotNow = { answer(it, allow = false) },
         onSandboxGrantAnswer = ::answerSandboxGrant,
         onDetails = { c -> _state.update { it.copy(details = c) } }, onClear = { clear(listOf(it)) },
         onClearAll = { clear(_state.value.shownUpdates) }, onUndo = ::undo, onDismissLine = { queue.latest()?.let { queue.expire(it) }; _state.update { it.copy(line = null) } },
@@ -166,12 +177,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
     )
 
     init {
-        viewModelScope.launch {
-            while (true) {
-                if (!frozen) refresh()
-                delay(POLL_MS)
-            }
-        }
+        viewModelScope.launch { pollWhileShown(POLL_MS) { if (!frozen) refresh() } }
     }
 
     /** Reads the inbox now rather than at the next poll: a chat that waits for an answer shows its request at once. */
@@ -327,6 +333,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
                         line = InboxLine(if (choice.isAllow) "Allowed." else "Not now. Nothing was done."),
                     )
                 }
+                showResolved(card, choice.isAllow)
                 refresh()
             } catch (e: HqUnavailable) {
                 when {
@@ -366,6 +373,16 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Shows the answer where the card was for a moment, so answering from a chat is seen to have worked. */
+    private fun showResolved(card: InboxCard, allowed: Boolean) {
+        val entry = Resolved(card, allowed)
+        _state.update { it.copy(resolved = it.resolved.filter { r -> r.card.id != card.id } + entry) }
+        viewModelScope.launch {
+            kotlinx.coroutines.delay(RESOLVED_SHOW_MS)
+            _state.update { it.copy(resolved = it.resolved - entry) }
+        }
+    }
+
     private fun answer(card: InboxCard, allow: Boolean, action: String? = null) {
         if (_state.value.answering[card.id] == Answer.Sending) return
         _state.update { it.copy(answering = it.answering + (card.id to Answer.Sending)) }
@@ -388,6 +405,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
                         allowed = if (spoken) Allowed(card, InboxWords.clock(java.time.OffsetDateTime.now().toString())) else it.allowed,
                     )
                 }
+                if (card.kind == CardKind.Approval || card.kind == CardKind.SandboxGrant) showResolved(card, allow)
                 refresh()
             } catch (e: HqUnavailable) {
                 if (e.message?.contains("HTTP 409") == true) {

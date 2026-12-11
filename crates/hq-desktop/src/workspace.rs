@@ -13,6 +13,8 @@ pub const SIDEBAR_MIN: f64 = 180.0;
 pub const SIDEBAR_MAX: f64 = 420.0;
 /// The width of the collapsed sidebar, which keeps only icons. `RAIL` in `sidebar.ts` says the same.
 pub const RAIL: f64 = 52.0;
+/// The height of the signal bar across the top of the window. `#signal` in `terminals.css` says the same.
+pub const SIGNAL: f64 = 48.0;
 
 /// A width the page asked for, made into one the layout can use: the rail, or between the open
 /// sidebar's limits. Anything that is not a number is the default.
@@ -76,9 +78,9 @@ pub struct Rect {
 pub fn stage(side: f64, width: f64, height: f64) -> Rect {
     Rect {
         x: side.min(width),
-        y: 0.0,
+        y: SIGNAL.min(height),
         w: (width - side).max(1.0),
-        h: height.max(1.0),
+        h: (height - SIGNAL).max(1.0),
     }
 }
 
@@ -115,14 +117,14 @@ mod tests {
     }
 
     #[test]
-    fn the_stage_is_what_is_right_of_the_sidebar_and_never_empty() {
+    fn the_stage_is_what_is_right_of_the_sidebar_and_below_the_signal_bar_and_never_empty() {
         assert_eq!(
             stage(SIDEBAR, 1280.0, 800.0),
             Rect {
                 x: SIDEBAR,
-                y: 0.0,
+                y: SIGNAL,
                 w: 1280.0 - SIDEBAR,
-                h: 800.0
+                h: 800.0 - SIGNAL
             }
         );
         assert_eq!(stage(RAIL, 1000.0, 600.0).x, RAIL);
@@ -169,5 +171,32 @@ mod tests {
         assert_eq!(clamp_sidebar(100.0), SIDEBAR_MIN);
         assert_eq!(clamp_sidebar(300.4), 300.0);
         assert_eq!(clamp_sidebar(9000.0), SIDEBAR_MAX);
+    }
+
+    #[test]
+    fn every_place_of_the_spine_is_a_view_the_shell_shows() {
+        let ts = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../apps/desktop/ui/src/terminals/spine.ts"),
+        )
+        .unwrap();
+        let mut seen = 0;
+        for line in ts
+            .lines()
+            .filter(|l| l.trim_start().starts_with("{ view: '"))
+        {
+            let view = line.split('\'').nth(1).unwrap();
+            seen += 1;
+            // `fleet` and `tests` are panels of the Terminals page itself, never asked of the shell.
+            if view == "tests" || view == "fleet" {
+                continue;
+            }
+            assert_eq!(
+                View::parse(view).map(|v| v.name()).as_deref(),
+                Some(view),
+                "spine.ts lists {view}, which the shell does not show"
+            );
+        }
+        assert_eq!(seen, 8, "spine.ts lists a different number of places");
     }
 }

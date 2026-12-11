@@ -30,6 +30,7 @@ dialog.hq-sheet.hq-chats-sheet{top:120px;max-height:none}
 .hq-thread-scroll{position:absolute;inset:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column}
 /* Messages sit at the bottom of a short chat, as the board draws it. */
 .hq-thread{margin-top:auto;padding-top:16px;padding-bottom:16px;display:flex;flex-direction:column;gap:12px}
+.hq-steer-line{margin:-6px 0 0;padding:0 4px;text-align:right;font-size:12px;color:var(--hq-muted,#6b7280)}
 .hq-thread-older{display:flex;justify-content:center}
 .hq-thread-latest-row{flex:none;display:flex;justify-content:flex-end;padding:4px 8px}
 .hq-thread-latest{min-width:44px;min-height:44px}
@@ -126,6 +127,8 @@ dialog.hq-sheet.hq-chats-sheet{top:120px;max-height:none}
 .hq-trig-main b,.hq-trig-main span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hq-trig-none{padding:12px 16px;margin:0}
 .hq-trig-keys{padding:8px 16px 0;margin:0}
+.hq-made-thumb{display:block;line-height:0}
+.hq-made-thumb img{display:block;max-width:100%;max-height:260px;margin:0 auto;object-fit:contain;border:1px solid var(--line);border-radius:var(--radius-md);background:#fff}
 .hq-made-col{flex-direction:column;align-items:stretch;gap:8px}
 .hq-made-row{display:flex;align-items:center;gap:12px}
 .hq-made-preview{overflow-x:auto}
@@ -315,3 +318,31 @@ dialog.hq-sheet.a-sheet.hq-table-full .a-scroll-x{overflow:auto;max-height:calc(
 .hq-pick .hq-msg-actions{display:none}
 .hq-find-topic{display:flex;flex-direction:column;gap:8px;padding:12px 0;border-bottom:1px solid var(--line)}
 .hq-scrolled{position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:2;padding:4px 12px;border-radius:999px;background:var(--surface-100);border:1px solid var(--line);pointer-events:none}
+
+/* Desk tray: running coding sessions sitting flush on top of the composer. */
+.hq-desk-wrap{flex:none;padding:0 8px}
+.hq-desk-tray{width:100%;max-width:760px;margin:0 auto;background:var(--surface-100);border:1px solid var(--hairline);border-bottom:0;border-radius:var(--radius-md) var(--radius-md) 0 0;overflow:hidden}
+.hq-desk-head{padding:8px 12px 4px;margin:0;font-size:11px;line-height:14px}
+.hq-desk-list{margin:0;padding:0;list-style:none}
+.hq-desk-row{display:flex;align-items:center;gap:8px;min-height:36px;padding:6px 12px;color:var(--ink);text-decoration:none}
+.hq-desk-row:hover{background:var(--surface-200)}
+.hq-desk-bar{width:4px;height:20px;border-radius:2px;flex:none}
+.hq-desk-bar.is-working{background:var(--brand-blue)}
+.hq-desk-bar.is-waiting{background:var(--warn)}
+.hq-desk-bar.is-done{background:var(--brand-green)}
+.hq-desk-bar.is-quiet{background:transparent;border:1.5px dashed var(--line)}
+.hq-desk-agent{flex:none;white-space:nowrap}
+.hq-desk-label{flex:0 1 auto;min-width:0;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hq-desk-status{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hq-desk-age{flex:none;white-space:nowrap;font-variant-numeric:tabular-nums}
+.hq-desk-more{display:block;padding:4px 12px 8px 24px;text-decoration:none}
+.hq-desk-more:hover{color:var(--ink)}
+.a-comp[data-tray]{border-top:0;padding-top:0}
+.a-comp[data-tray] .a-comp-field{border-top-left-radius:0;border-top-right-radius:0}
+@container app (min-width:1024px){
+  .hq-desk-wrap{padding:0 16px}
+  .a-comp[data-tray] .a-comp-in{padding:8px;background:var(--surface-100);border:1px solid var(--hairline);border-radius:0 0 var(--radius-md) var(--radius-md)}
+}
+@container app (max-width:1023px){
+  .a-comp[data-tray]{margin:0 8px 8px;padding:8px;background:var(--surface-100);border:1px solid var(--hairline);border-radius:0 0 var(--radius-md) var(--radius-md)}
+}

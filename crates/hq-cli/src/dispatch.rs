@@ -52,6 +52,7 @@ pub(crate) fn lite_rule(command: &Commands) -> LiteRule {
         | Commands::Host { .. }
         | Commands::Quota { .. }
         | Commands::SelfApply { .. }
+        | Commands::E2eWorker { .. }
         | Commands::Agents { .. }
         | Commands::Models { .. }
         | Commands::Github(_) => LiteRule::NotInLite,
@@ -243,6 +244,7 @@ pub(crate) async fn dispatch(command: Commands, config: &HqConfig) -> Result<()>
         }
         Commands::Update(_)
         | Commands::UpdateDb { .. }
+        | Commands::E2eWorker { .. }
         | Commands::Net { .. }
         | Commands::Edge { .. } => {
             unreachable!("handled before config load")
@@ -325,6 +327,10 @@ pub(crate) async fn dispatch(command: Commands, config: &HqConfig) -> Result<()>
             command: Some(crate::cli::SpaceCommand::Hook { event }),
             ..
         } => commands::space::run_hook(&event),
+        Commands::Space {
+            json,
+            command: Some(crate::cli::SpaceCommand::Status),
+        } => commands::space::run_status(json).await,
         Commands::Space { json, .. } => commands::space::run(json),
 
         // Vault Operations

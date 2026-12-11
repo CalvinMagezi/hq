@@ -33,6 +33,8 @@ const EXEC_DEFAULT_SECS: u64 = 120;
 /// Time on top of a command's own limit for the host to start it and answer.
 const EXEC_SLACK: Duration = Duration::from_secs(20);
 const DEFAULT_COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
+/// One browser lane call: the host lets a lane take 60 s to answer.
+const LANE_CALL_TIMEOUT: Duration = Duration::from_secs(70);
 const DEFAULT_LAUNCH_BOUND: Duration = Duration::from_secs(60);
 /// Silence after the first output that counts as "finished drawing".
 const DRAWN_QUIET_MS: u64 = 600;
@@ -58,6 +60,9 @@ pub struct NativeBackend {
     lift: Option<(Value, Value)>,
     /// Sent with every `agent.spawn`: the host stops an agent idle this long.
     idle_ttl_secs: Option<u64>,
+    /// Set for the desktop app's own terminals on this host: its name (`<host>:desk`), and every
+    /// call goes to the host as one `desktop.term`, which forwards it to the terminals' host.
+    desk_name: Option<String>,
 }
 
 /// How HQ reaches the host.
@@ -170,7 +175,16 @@ impl NativeBackend {
             strict: None,
             lift: None,
             idle_ttl_secs: None,
+            desk_name: None,
         }
+    }
+
+    /// This host's view of the desktop app's own terminals, named `name`. Looking and typing work
+    /// as on any host (`host_agents`, `host_read`, `host_send`); the host refuses what would start,
+    /// stop or remove a terminal (`desk_term` in `hq-host`).
+    pub fn into_desk(mut self, name: &str) -> Self {
+        self.desk_name = Some(name.to_string());
+        self
     }
 
     pub fn with_idle_ttl(mut self, secs: Option<u64>) -> Self {
@@ -247,6 +261,9 @@ impl NativeBackend {
     }
 
     fn host_name(&self) -> &str {
+        if let Some(name) = &self.desk_name {
+            return name;
+        }
         match &self.link {
             Link::Local(_) => HOST_NAME,
             Link::Remote { name, .. } => name,
@@ -269,7 +286,15 @@ impl NativeBackend {
                 message: "this is a test and that host is a real machine's: give the test a host directory of its own or a scripted host".into(),
             });
         }
-        match &self.link {
+        let (method, params) = if self.desk_name.is_some() {
+            (
+                "desktop.term",
+                json!({ "method": method, "params": params }),
+            )
+        } else {
+            (method, params)
+        };
+        let reply = match &self.link {
             Link::Local(dir) => {
                 let mut client = Client::connect(dir).map_err(|e| self.error(e))?;
                 client.set_timeout(Some(timeout));
@@ -280,6 +305,21 @@ impl NativeBackend {
                 transport,
                 ssh_program,
             } => self.call_remote(transport, ssh_program, name, method, params, timeout),
+        };
+        match (&self.desk_name, reply) {
+            (Some(name), Err(AgentHostError::Api { code, .. }))
+                if code == "unknown_method" || code == "gate_denied" =>
+            {
+                Err(AgentHostError::Api {
+                    code: "host_too_old".into(),
+                    message: format!(
+                        "the host on {} is older than looking into the desktop app's terminals; \
+                         update it (host_update) and try again",
+                        name.trim_end_matches(super::DESK_SUFFIX)
+                    ),
+                })
+            }
+            (_, reply) => reply,
         }
     }
 
@@ -704,16 +744,22 @@ impl HostBackend for NativeBackend {
             .iter()
             .map(|(k, v)| (k.clone(), Value::String(v.clone())))
             .collect();
+        let meta: serde_json::Map<String, Value> = run
+            .meta
+            .iter()
+            .map(|(k, v)| (k.clone(), Value::String(v.clone())))
+            .collect();
         // No agent kind, so the host reads no state from it; the sandbox is the one every
-        // agent on this host starts under.
-        self.call(
-            "agent.spawn",
-            json!({
-                "name": run.name, "argv": run.argv, "cwd": SETUP_CWD, "agent": null,
-                "env": env, "sandbox": self.sandbox,
-            }),
-        )
-        .map(|_| ())
+        // agent on this host starts under. `meta` is left out when empty, for older hosts.
+        let mut params = json!({
+            "name": run.name, "argv": run.argv,
+            "cwd": run.cwd.as_deref().unwrap_or(SETUP_CWD), "agent": null,
+            "env": env, "sandbox": self.sandbox,
+        });
+        if !meta.is_empty() {
+            params["meta"] = Value::Object(meta);
+        }
+        self.call("agent.spawn", params).map(|_| ())
     }
 
     fn realpaths(&self, paths: &[String]) -> Option<super::backend::RealPaths> {
@@ -743,6 +789,45 @@ impl HostBackend for NativeBackend {
 
     fn workspace(&self) -> Result<Value, AgentHostError> {
         self.call("host.workspace", json!({}))
+    }
+
+    fn desk(&self) -> Result<Value, AgentHostError> {
+        self.call("desktop.look", json!({}))
+    }
+
+    fn desk_mod(&self, method: &str, params: &Value) -> Result<Value, AgentHostError> {
+        // Only the mod methods: this is not a way to call any other host method by name.
+        if !matches!(
+            method,
+            "desktop.mod_list"
+                | "desktop.mod_put"
+                | "desktop.mod_set"
+                | "desktop.mod_undo"
+                | "desktop.mod_remove"
+        ) {
+            return Err(AgentHostError::Api {
+                code: "unsupported".into(),
+                message: format!("{method} is not a desktop mod method"),
+            });
+        }
+        self.call(method, params.clone())
+    }
+
+    fn lane(&self, method: &str, params: &Value) -> Result<Value, AgentHostError> {
+        // Only the four lane methods: this is not a way to call any other host method by name.
+        if !matches!(method, "e2e.open" | "e2e.call" | "e2e.close" | "e2e.list") {
+            return Err(AgentHostError::Api {
+                code: "unsupported".into(),
+                message: format!("{method} is not a browser lane method"),
+            });
+        }
+        // A page can be slow: the host gives a lane 60 s to answer, so wait a little longer.
+        let within = if method == "e2e.list" {
+            self.command_timeout
+        } else {
+            LANE_CALL_TIMEOUT
+        };
+        self.call_within(method, params.clone(), within)
     }
 
     fn lockdown(&self, reason: &str) -> Result<Value, AgentHostError> {
@@ -1171,6 +1256,16 @@ impl HostBackend for NativeBackend {
         let v = self.call("agent.head", json!({ "name": target }))?;
         serde_json::from_value(v.get("head").cloned().unwrap_or(Value::Null))
             .map_err(|e| bad_reply("agent.head", e))
+    }
+
+    fn files(
+        &self,
+        target: &str,
+        paths: &[String],
+    ) -> Result<Vec<hq_host::FileFact>, AgentHostError> {
+        let v = self.call("agent.files", json!({ "name": target, "paths": paths }))?;
+        serde_json::from_value(v.get("files").cloned().unwrap_or(Value::Null))
+            .map_err(|e| bad_reply("agent.files", e))
     }
 
     fn awaiting(&self) -> Result<Vec<AwaitingAgent>, AgentHostError> {

@@ -103,6 +103,15 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
         }
     }
 
+    /** The list of changes this build carries, from the open `/whats-new.json` of the web build; null when HQ has none, does not answer, or answers with its own page. */
+    suspend fun whatsNew(): WhatsNewDoc? = withContext(Dispatchers.IO) {
+        try {
+            http.newCall(Request.Builder().url("$base/whats-new.json").header("Cache-Control", "no-cache").build()).execute().use { r -> if (r.isSuccessful) WhatsNewDoc.parse(r.body?.string().orEmpty()) else null }
+        } catch (e: IOException) {
+            null
+        }
+    }
+
     suspend fun threads(limit: Int = THREAD_PAGE): ThreadList = send(authed("/api/threads?limit=$limit").build()) { body ->
         val o = JSONObject(body)
         ThreadList(
@@ -202,7 +211,10 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
     )
 
     /** What HQ says an approval is about: [tool] and [args] verbatim, [loses] and [verb] (one of [LOSING_VERBS]) decided by HQ, never by the card's words. */
-    data class ApprovalFacts(val tool: String, val args: String, val loses: Boolean, val verb: String?, val threadId: String? = null, val site: String? = null, val pattern: String? = null)
+    data class ApprovalFacts(val tool: String, val args: String, val loses: Boolean, val verb: String?, val threadId: String? = null, val site: String? = null, val pattern: String? = null, val summary: List<SummaryRow> = emptyList(), val tainted: Boolean = false)
+
+    /** One fact an approval card shows in full ("Command", "$ git push"), read by HQ from the call it binds. */
+    data class SummaryRow(val label: String, val value: String)
 
     /**
      * The dialog a helper's alert is about. [approveLabel] names the one answer a button may give (a plain yes, once),
@@ -594,7 +606,14 @@ internal fun siteApprovals(item: JSONObject, meta: JSONObject?): Int? {
 internal fun approvalFacts(meta: JSONObject?): HqClient.ApprovalFacts? {
     val a = meta?.optJSONObject("approval") ?: return null
     val args = if (a.isNull("args")) "" else a.opt("args")?.let { if (it is String) it else it.toString() }.orEmpty()
-    return HqClient.ApprovalFacts(a.optString("tool", ""), args, a.optBoolean("loses", false), losingVerb(a), a.optString("thread_id", "").ifBlank { null }, if (a.isNull("site")) null else a.optString("site", "").ifBlank { null }, a.optJSONObject("pattern")?.optString("label", "")?.ifBlank { null })
+    return HqClient.ApprovalFacts(a.optString("tool", ""), args, a.optBoolean("loses", false), losingVerb(a), a.optString("thread_id", "").ifBlank { null }, if (a.isNull("site")) null else a.optString("site", "").ifBlank { null }, a.optJSONObject("pattern")?.optString("label", "")?.ifBlank { null }, summaryRows(a.optJSONArray("summary")), a.optBoolean("tainted", false))
+}
+
+/** The rows of an approval's summary; a row with no label or no value is left out, and an older HQ sends none. */
+internal fun summaryRows(rows: JSONArray?): List<HqClient.SummaryRow> = rows.objects().mapNotNull { r ->
+    val label = r.optString("label", "").trim()
+    val value = if (r.isNull("value")) "" else r.optString("value", "")
+    if (label.isEmpty() || value.isBlank()) null else HqClient.SummaryRow(label, value)
 }
 
 internal fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).map { getJSONObject(it) }

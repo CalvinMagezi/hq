@@ -1,6 +1,6 @@
 import type { ChangedNotes } from '~/lib/turnUndo'
 import { create } from 'zustand'
-import { createJSONStorage, persist } from 'zustand/middleware'
+import { createJSONStorage, persist, type PersistStorage } from 'zustand/middleware'
 import { idbStateStorage } from '~/lib/offlineCache'
 import type { ChatAttachment } from '~/lib/chatUploads'
 import type { DriverMeta } from '~/lib/sessionsApi'
@@ -87,6 +87,8 @@ export interface ThreadMessage {
   recordedVia?: RecordedVia
   /** The message this one answers, by id. */
   replyTo?: string
+  /** Sent while HQ was working: `waiting` until HQ takes it into the reply at its next step, then `used` until that reply ends. */
+  steering?: 'waiting' | 'used'
   /** Starred by the owner: on the Shelf's Saved list. */
   starred?: boolean
   /** Sent off the record (or HQ's reply to one): never in memory, summaries, search or the Shelf. */
@@ -169,7 +171,7 @@ interface ThreadState {
    */
   finalizeTurn: (threadId: string, opts: { messageId?: string; seen: boolean; stopped?: boolean }) => string | null
   /** The server saved a user message: swap it in for the local copy with `clientId`, or add it (another device sent it). */
-  confirmUserMessage: (threadId: string, message: ThreadMessage, clientId?: string) => void
+  confirmUserMessage: (threadId: string, message: ThreadMessage, clientId?: string, steering?: 'used') => void
 }
 
 function finishSteps(steps: ToolStep[]): ToolStep[] {
@@ -197,6 +199,44 @@ function sortThreads(threads: Thread[]): Thread[] {
     }
     return b.threadId.localeCompare(a.threadId)
   })
+}
+
+type Saved = Pick<ThreadState, 'threads' | 'activeThreadId' | 'threadMessages'>
+
+/** Whether two saved copies hold the very same chats and messages (compared by identity, not by text). */
+export function sameSaved(a: Saved, b: Saved): boolean {
+  if (a.activeThreadId !== b.activeThreadId || a.threads.length !== b.threads.length) return false
+  if (a.threads.some((t, i) => t !== b.threads[i])) return false
+  const keys = Object.keys(a.threadMessages)
+  if (keys.length !== Object.keys(b.threadMessages).length) return false
+  return keys.every((k) => {
+    const x = a.threadMessages[k]
+    const y = b.threadMessages[k]
+    return !!y && x.length === y.length && x.every((m, i) => m === y[i])
+  })
+}
+
+/**
+ * The store writes itself to IndexedDB on every change, and a streaming reply changes it about every
+ * 60 ms. Nothing that is kept moves while one streams, so a write that would save the same chats and
+ * messages is skipped: no serialising the saved chats, no database write, per token.
+ */
+function savedOnChange(): PersistStorage<Saved> | undefined {
+  const base = createJSONStorage<Saved>(() => idbStateStorage)
+  if (!base) return undefined
+  let last: Saved | null = null
+  return {
+    getItem: (name) => base.getItem(name),
+    setItem: (name, value) => {
+      if (last && sameSaved(last, value.state)) return
+      last = value.state
+      return base.setItem(name, value)
+    },
+    removeItem: (name) => {
+      last = null
+      return base.removeItem(name)
+    },
+  }
 }
 
 export const useThreadStore = create<ThreadState>()(
@@ -382,12 +422,12 @@ export const useThreadStore = create<ThreadState>()(
           }))
           return turn.content
         },
-        confirmUserMessage: (threadId, message, clientId) =>
+        confirmUserMessage: (threadId, message, clientId, steering) =>
           set((s) => {
             const list = s.threadMessages[threadId] ?? []
             if (list.some((m) => m.messageId === message.messageId)) return {}
             const local = clientId ? list.findIndex((m) => m.messageId === clientId) : -1
-            const next = local >= 0 ? list.map((m, i) => (i === local ? { ...m, messageId: message.messageId } : m)) : [...list, message]
+            const next = local >= 0 ? list.map((m, i) => (i === local ? { ...m, messageId: message.messageId, steering } : m)) : [...list, { ...message, steering }]
             const preview = message.content.length > 80 ? `${message.content.slice(0, 80)}...` : message.content
             const threads = s.threads.map((t) =>
               t.threadId === threadId
@@ -407,7 +447,7 @@ export const useThreadStore = create<ThreadState>()(
     },
     {
       name: 'hq-thread-store',
-      storage: createJSONStorage(() => idbStateStorage),
+      storage: savedOnChange(),
       partialize: (s) => {
         const sorted = sortThreads(s.threads)
         const recent = sorted.slice(0, SAVED_THREADS)
@@ -432,6 +472,17 @@ export const useThreadStore = create<ThreadState>()(
   )
 )
 
-/** The in-flight turn for one chat, or undefined when it is idle. */
+/** The in-flight turn for one chat, or undefined when it is idle. It changes on every streamed token. */
 export const useLiveTurn = (threadId: string | null | undefined) =>
   useThreadStore((s) => (threadId ? s.live[threadId] : undefined))
+
+// What the rest of a chat page needs to know about a streaming reply changes far less often than its text.
+// Reading these instead of `useLiveTurn` keeps the message list and the composer from redrawing per token.
+
+/** Whether a reply is streaming into this chat. Flips when it starts and when it ends. */
+export const useLiveRunning = (threadId: string | null | undefined): boolean =>
+  useThreadStore((s) => (threadId ? s.live[threadId] !== undefined : false))
+
+/** The streaming reply's tool steps; the same array until a step starts, ends or reports. */
+export const useLiveSteps = (threadId: string | null | undefined): ToolStep[] | undefined =>
+  useThreadStore((s) => (threadId ? s.live[threadId]?.toolSteps : undefined))

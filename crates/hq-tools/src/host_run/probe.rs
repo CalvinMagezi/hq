@@ -183,11 +183,35 @@ pub fn inside_path(w: &str) -> bool {
         && w.split('/').all(|c| c != ".." && !sensitive_name(c))
 }
 
-/// The folder the command runs in, as written: absolute, no `..`, nothing secret-shaped.
+/// Top folders that belong to the computer, not to the owner's work.
+const SYSTEM_TOP: &[&str] = &[
+    "etc",
+    "var",
+    "usr",
+    "bin",
+    "sbin",
+    "System",
+    "Library",
+    "dev",
+    "proc",
+    "sys",
+    "root",
+    "boot",
+    "private",
+    "Applications",
+    "cores",
+    "Volumes",
+];
+
+/// The folder the command runs in, as written: absolute, no `..`, nothing secret-shaped, not one
+/// of the computer's own folders, and not the home `Library` (mail, keychains, app data).
 pub fn plain_cwd(cwd: &str) -> bool {
+    let parts: Vec<&str> = cwd.split('/').filter(|c| !c.is_empty()).collect();
     cwd.starts_with('/')
         && cwd.split('/').all(|c| c != ".." && !sensitive_name(c))
-        && cwd.split('/').filter(|c| !c.is_empty()).count() >= 2
+        && parts.len() >= 2
+        && !SYSTEM_TOP.contains(&parts[0])
+        && !parts.contains(&"Library")
 }
 
 fn number(w: &str, max: u32) -> bool {
@@ -213,15 +237,48 @@ pub fn classify(args: &Value) -> Option<Kind> {
     }
     // Which shape first, then the folder: only a file read cares where it runs.
     let kind = match prog {
+        "pwd" | "whoami" | "hostname" | "date" | "df" | "uptime" | "arch" | "sw_vers" | "id"
+            if argv.len() == 1 =>
+        {
+            Some(Kind::Static)
+        }
+        // `df -h`: how full the disks are.
+        "df" => (argv.len() <= 3
+            && argv[1..]
+                .iter()
+                .all(|w| matches!(*w, "-h" | "-k" | "-H" | "-g" | "-m" | "-T" | "-i" | "-l")))
+        .then_some(Kind::Static),
+        "uname" => (argv.len() <= 2
+            && argv[1..]
+                .iter()
+                .all(|w| matches!(*w, "-a" | "-s" | "-m" | "-r")))
+        .then_some(Kind::Static),
+        "wc" => counting(&argv[1..]).then_some(Kind::Reads),
+        "tail" => head(&argv[1..]).then_some(Kind::Reads),
+        "stat" | "file" => (argv.len() >= 2
+            && argv.len() <= 1 + MAX_PATHS
+            && argv[1..].iter().all(|w| inside_path(w)))
+        .then_some(Kind::Reads),
+        "du" => sizes(&argv[1..]).then_some(Kind::Reads),
+        "tree" => tree(&argv[1..]).then_some(Kind::Reads),
+        "grep" => search(&argv[1..], false).then_some(Kind::Reads),
+        "rg" => search(&argv[1..], true).then_some(Kind::Reads),
         "which" => (argv.len() >= 2
             && argv.len() <= 1 + MAX_PATHS
             && argv[1..].iter().all(|w| program_name(w)))
         .then_some(Kind::Static),
         "ls" => ls(&argv[1..]).then_some(Kind::Reads),
-        "cat" => (argv.len() >= 2
-            && argv.len() <= 1 + MAX_PATHS
-            && argv[1..].iter().all(|w| inside_path(w)))
-        .then_some(Kind::Reads),
+        "cat" => {
+            let files = if argv.get(1) == Some(&"-n") {
+                &argv[2..]
+            } else {
+                &argv[1..]
+            };
+            (!files.is_empty() && files.len() <= MAX_PATHS && files.iter().all(|w| inside_path(w)))
+                .then_some(Kind::Reads)
+        }
+        "find" => finding(&argv[1..]).then_some(Kind::Reads),
+        "diff" => comparing(&argv[1..]).then_some(Kind::Reads),
         "head" => head(&argv[1..]).then_some(Kind::Reads),
         "git" => git(&argv[1..]),
         "gh" => gh(&argv[1..]),
@@ -230,8 +287,31 @@ pub fn classify(args: &Value) -> Option<Kind> {
     .or_else(|| informational(&argv));
     match kind {
         Some(Kind::Reads) if !plain_cwd(cwd_of(args)) => None,
+        // A search that walks everything under the folder is not a look at one project when the
+        // folder is the home folder itself: mail, messages and app data sit below it.
+        Some(Kind::Reads) if walks_down(&argv) && at_home(cwd_of(args)) => None,
         other => other,
     }
+}
+
+/// Whether the command reads every file below the folder it runs in.
+fn walks_down(argv: &[&str]) -> bool {
+    match argv[0] {
+        "find" | "rg" | "tree" | "du" => true,
+        "grep" => argv[1..]
+            .iter()
+            .any(|w| w.starts_with('-') && !w.starts_with("--") && w.contains('r')),
+        "ls" => argv[1..]
+            .iter()
+            .any(|w| w.starts_with('-') && !w.starts_with("--") && w.contains('R')),
+        _ => false,
+    }
+}
+
+/// The home folder itself (`/Users/<name>` or `/home/<name>`), not a folder in it.
+fn at_home(cwd: &str) -> bool {
+    let parts: Vec<&str> = cwd.split('/').filter(|c| !c.is_empty()).collect();
+    parts.len() == 2 && matches!(parts[0], "Users" | "home")
 }
 
 /// `<prog> --version` and `<prog> [sub [sub]] --help`.
@@ -259,7 +339,7 @@ fn ls(rest: &[&str]) -> bool {
     let mut paths = 0;
     for w in rest {
         if let Some(flags) = w.strip_prefix('-') {
-            if flags.is_empty() || !flags.chars().all(|c| "lahAtSrF1".contains(c)) {
+            if flags.is_empty() || !flags.chars().all(|c| "lahAtSrF1dRpiGn".contains(c)) {
                 return false;
             }
         } else if inside_path(w) {
@@ -269,6 +349,67 @@ fn ls(rest: &[&str]) -> bool {
         }
     }
     paths <= MAX_PATHS
+}
+
+/// A glob for `find -name`: letters, digits and the marks a file name pattern uses.
+fn glob(w: &str) -> bool {
+    !w.is_empty()
+        && w.len() <= 80
+        && !w.contains("..")
+        && w.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-*?[]/".contains(c))
+}
+
+/// `find [path ...] [-maxdepth n] [-mindepth n] [-type f|d|l] [-name|-iname|-path|-ipath glob]
+/// [-not]`: listing files under the folder. Nothing that runs a program, writes, deletes or
+/// follows a link out (`-exec`, `-ok`, `-delete`, `-fprint`, `-L`).
+fn finding(rest: &[&str]) -> bool {
+    let at = rest
+        .iter()
+        .position(|w| w.starts_with('-') || *w == "!")
+        .unwrap_or(rest.len());
+    let (paths, tests) = rest.split_at(at);
+    if paths.len() > MAX_PATHS || !paths.iter().all(|w| inside_path(w)) {
+        return false;
+    }
+    let mut i = 0;
+    while i < tests.len() {
+        match tests[i] {
+            "-not" | "!" => {}
+            "-maxdepth" | "-mindepth" => {
+                i += 1;
+                if !tests.get(i).is_some_and(|n| number(n, 12)) {
+                    return false;
+                }
+            }
+            "-type" => {
+                i += 1;
+                if !matches!(tests.get(i), Some(&("f" | "d" | "l"))) {
+                    return false;
+                }
+            }
+            "-name" | "-iname" | "-path" | "-ipath" => {
+                i += 1;
+                if !tests.get(i).is_some_and(|g| glob(g)) {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+        i += 1;
+    }
+    true
+}
+
+/// `diff [-u] [-q] [-r] [-w] [-b] a b`: two files or folders inside the folder.
+fn comparing(rest: &[&str]) -> bool {
+    let flags = rest.iter().take_while(|w| w.starts_with('-')).count();
+    let files = &rest[flags..];
+    rest[..flags]
+        .iter()
+        .all(|w| w.len() > 1 && w[1..].chars().all(|c| "uqrwbB".contains(c)))
+        && files.len() == 2
+        && files.iter().all(|w| inside_path(w))
 }
 
 fn head(rest: &[&str]) -> bool {
@@ -288,18 +429,142 @@ fn head(rest: &[&str]) -> bool {
     !files.is_empty() && files.len() <= MAX_PATHS && files.iter().all(|w| inside_path(w))
 }
 
+/// `wc -l file ...`: counting lines, words or bytes of files inside the folder.
+fn counting(rest: &[&str]) -> bool {
+    let flags = rest.iter().take_while(|w| w.starts_with('-')).count();
+    let files = &rest[flags..];
+    rest[..flags]
+        .iter()
+        .all(|w| w.len() > 1 && w[1..].chars().all(|c| "lwcm".contains(c)))
+        && !files.is_empty()
+        && files.len() <= MAX_PATHS
+        && files.iter().all(|w| inside_path(w))
+}
+
+/// `du -sh path ...`: how big something inside the folder is.
+fn sizes(rest: &[&str]) -> bool {
+    let flags = rest.iter().take_while(|w| w.starts_with('-')).count();
+    rest[..flags]
+        .iter()
+        .all(|w| w.len() > 1 && w[1..].chars().all(|c| "shkmc".contains(c)))
+        && rest[flags..].len() <= MAX_PATHS
+        && rest[flags..].iter().all(|w| inside_path(w))
+}
+
+/// `tree [-d] [-L n] [path]`: the shape of a folder.
+fn tree(rest: &[&str]) -> bool {
+    let mut i = 0;
+    let mut paths = 0;
+    while i < rest.len() {
+        match rest[i] {
+            "-d" | "--dirsfirst" => {}
+            "-L" => {
+                i += 1;
+                if !rest.get(i).is_some_and(|n| number(n, 8)) {
+                    return false;
+                }
+            }
+            w if inside_path(w) => paths += 1,
+            _ => return false,
+        }
+        i += 1;
+    }
+    paths <= MAX_PATHS
+}
+
+/// Words that name a file holding logins or keys, which a search never reads into.
+const SEARCH_SKIPS: &[&str] = &[
+    ".env*",
+    "*.pem",
+    "*.key",
+    "*.p12",
+    "*.pfx",
+    "*.kdbx",
+    "id_rsa*",
+    "id_ed25519*",
+    "id_ecdsa*",
+    "*secret*",
+    "*token*",
+    "*password*",
+    "*credential*",
+    ".netrc",
+    ".npmrc",
+    ".pypirc",
+];
+const SEARCH_SKIP_DIRS: &[&str] = &[
+    ".git", ".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure",
+];
+
+/// `grep` and `rg` (ripgrep) looking for one pattern in files inside the folder. Only plain
+/// switches: nothing that runs a program (`rg --pre`), reads a pattern file, unzips with another
+/// program or reaches hidden and ignored files (`-u`, `--hidden`); `safe_argv` adds the skips.
+fn search(rest: &[&str], ripgrep: bool) -> bool {
+    let switches = if ripgrep {
+        "nilcwFvsSHhI1"
+    } else {
+        "rnilLcwFEvHhsIxq"
+    };
+    let (mut i, mut pattern, mut paths, mut files_mode) = (0, false, 0, false);
+    while i < rest.len() {
+        let w = rest[i];
+        if ripgrep && w == "--files" {
+            files_mode = true;
+        } else if ripgrep
+            && matches!(
+                w,
+                "--no-heading"
+                    | "--line-number"
+                    | "--ignore-case"
+                    | "--files-with-matches"
+                    | "--count"
+                    | "--fixed-strings"
+                    | "--word-regexp"
+            )
+        {
+            // a plain switch
+        } else if ripgrep && matches!(w, "-A" | "-B" | "-C" | "-m") {
+            i += 1;
+            if !rest.get(i).is_some_and(|n| number(n, 200)) {
+                return false;
+            }
+        } else if ripgrep && w == "-t" {
+            i += 1;
+            if !rest.get(i).is_some_and(|t| subcommand(t)) {
+                return false;
+            }
+        } else if let Some(letters) = w.strip_prefix('-') {
+            if letters.is_empty() || !letters.chars().all(|c| switches.contains(c)) {
+                return false;
+            }
+        } else if !pattern && !files_mode {
+            if w.is_empty() || w.chars().count() > 200 || w.chars().any(char::is_control) {
+                return false;
+            }
+            pattern = true;
+        } else if inside_path(w) {
+            paths += 1;
+        } else {
+            return false;
+        }
+        i += 1;
+    }
+    (pattern || files_mode) && paths <= MAX_PATHS
+}
+
 /// `git status`, `git log`, `git diff` in their plain forms. A flag that writes a file, opens an
 /// editor or runs a program is not on the list.
 /// Checks the flag at `rest[0]`; steps the index past a value word it takes.
 type FlagCheck = fn(&[&str], &mut usize) -> bool;
 
 fn git(rest: &[&str]) -> Option<Kind> {
+    // `git --no-pager log` is how a program asks for plain output; `safe_argv` drops the word.
+    let rest = rest.strip_prefix(&["--no-pager"]).unwrap_or(rest);
     let (sub, rest) = rest.split_first()?;
     let (flags_ok, takes_revs, takes_paths): (FlagCheck, bool, bool) = match *sub {
         "status" => (status_flag, false, false),
-        "log" => (log_flag, true, true),
+        "log" | "show" => (log_flag, true, true),
         "diff" => (diff_flag, true, true),
-        _ => return None,
+        _ => return git_listing(sub, rest),
     };
     let mut i = 0;
     let (mut revs, mut after_dashes) = (0, false);
@@ -315,7 +580,7 @@ fn git(rest: &[&str]) -> Option<Kind> {
             if !flags_ok(&rest[i..], &mut i) {
                 return None;
             }
-        } else if takes_revs && revs < 2 && revision(w) {
+        } else if takes_revs && revs < 2 && (revision(w) || revision_path(w)) {
             revs += 1;
         } else {
             return None;
@@ -323,6 +588,97 @@ fn git(rest: &[&str]) -> Option<Kind> {
         i += 1;
     }
     Some(Kind::Reads)
+}
+
+/// `HEAD:src/lib.rs`: a file as it was in a revision, with the path inside the folder.
+fn revision_path(w: &str) -> bool {
+    w.split_once(':')
+        .is_some_and(|(rev, path)| revision(rev) && inside_path(path))
+}
+
+/// Free text of a search flag (`--author=`, `--grep=`): printable, short, and a single word of the
+/// command, so it can never become another flag.
+fn search_text(v: &str) -> bool {
+    !v.is_empty() && v.chars().count() <= 80 && !v.chars().any(char::is_control)
+}
+
+/// A log format: a name (`oneline`) or `format:` with placeholders. Nothing here runs anything.
+fn log_format(v: &str) -> bool {
+    !v.is_empty()
+        && v.len() <= 120
+        && v.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "%:,|-_ .()/[]<>".contains(c))
+}
+
+/// A date for `--since=` and `--until=`: `2.weeks.ago`, `2026-12-01`, `yesterday`.
+fn log_date(v: &str) -> bool {
+    !v.is_empty()
+        && v.len() <= 40
+        && v.chars()
+            .all(|c| c.is_ascii_alphanumeric() || " .-_:".contains(c))
+}
+
+/// The read-only git commands with a fixed shape: listings of branches, remotes, tags, files and
+/// stashes, who changed a line, and a revision's name. Nothing that writes, and no word that is
+/// not a switch from the list, a revision or a path inside the folder.
+fn git_listing(sub: &str, rest: &[&str]) -> Option<Kind> {
+    let only = |allowed: &[&str]| rest.iter().all(|w| allowed.contains(w));
+    let ok = match sub {
+        "branch" => only(&[
+            "-a",
+            "-r",
+            "-v",
+            "-vv",
+            "--show-current",
+            "--list",
+            "--merged",
+            "--no-merged",
+        ]),
+        "remote" => matches!(rest, [] | ["-v"]),
+        "tag" => matches!(rest, [] | ["-l"] | ["--list"]),
+        "stash" => rest == ["list"],
+        "worktree" => rest == ["list"],
+        "rev-parse" => {
+            rest.len() <= 3
+                && rest.iter().all(|w| {
+                    matches!(
+                        *w,
+                        "--show-toplevel"
+                            | "--abbrev-ref"
+                            | "--short"
+                            | "--git-dir"
+                            | "--is-inside-work-tree"
+                    ) || revision(w)
+                })
+        }
+        "rev-list" => match rest {
+            ["--count", rev] => revision(rev),
+            _ => false,
+        },
+        "ls-files" => rest.iter().all(|w| {
+            matches!(
+                *w,
+                "-m" | "-o" | "-s" | "--others" | "--modified" | "--exclude-standard"
+            ) || inside_path(w)
+        }),
+        "blame" => match rest {
+            [path] | ["-w", path] => inside_path(path),
+            _ => false,
+        },
+        "grep" => {
+            let flags = rest.iter().take_while(|w| w.starts_with('-')).count();
+            rest[..flags]
+                .iter()
+                .all(|w| w.len() > 1 && w[1..].chars().all(|c| "nilcwFEvI".contains(c)))
+                && rest.get(flags).is_some_and(|p| {
+                    !p.is_empty() && p.chars().count() <= 200 && !p.chars().any(char::is_control)
+                })
+                && rest[flags + 1..].len() <= MAX_PATHS
+                && rest[flags + 1..].iter().all(|w| inside_path(w))
+        }
+        _ => false,
+    };
+    ok.then_some(Kind::Reads)
 }
 
 /// Each `*_flag` checks the flag at `rest[0]` and, when it takes a value word, steps `i` past it.
@@ -336,6 +692,12 @@ fn status_flag(rest: &[&str], _i: &mut usize) -> bool {
             | "--porcelain"
             | "--porcelain=v1"
             | "--porcelain=v2"
+            | "-uno"
+            | "-unormal"
+            | "-uall"
+            | "--untracked-files=no"
+            | "--untracked-files=normal"
+            | "--untracked-files=all"
     )
 }
 
@@ -357,8 +719,33 @@ fn log_flag(rest: &[&str], i: &mut usize) -> bool {
             | "--patch"
             | "--no-ext-diff"
             | "--no-textconv"
+            | "--all"
+            | "--branches"
+            | "--remotes"
+            | "--tags"
+            | "--reverse"
+            | "--abbrev-commit"
+            | "--follow"
+            | "--merges"
+            | "--color=never"
+            | "--summary"
+            | "--numstat"
     ) {
         return true;
+    }
+    if let Some((flag, value)) = w.split_once('=') {
+        match flag {
+            "--pretty" | "--format" => return log_format(value),
+            "--since" | "--until" | "--after" | "--before" => return log_date(value),
+            "--author" | "--committer" | "--grep" => return search_text(value),
+            "--date" => {
+                return matches!(
+                    value,
+                    "short" | "relative" | "iso" | "local" | "human" | "default" | "iso-strict"
+                );
+            }
+            _ => {}
+        }
     }
     if w == "-n" {
         let ok = rest.get(1).is_some_and(|n| number(n, MAX_LOG_COUNT));
@@ -386,11 +773,22 @@ fn diff_flag(rest: &[&str], _i: &mut usize) -> bool {
             | "--cached"
             | "--staged"
             | "--no-color"
+            | "--color=never"
             | "-p"
             | "--patch"
             | "--no-ext-diff"
             | "--no-textconv"
-    ) || w
+            | "-w"
+            | "-b"
+            | "--ignore-all-space"
+            | "--ignore-space-change"
+            | "--numstat"
+            | "--summary"
+            | "--no-renames"
+            | "--minimal"
+    ) || w.strip_prefix("--diff-filter=").is_some_and(|f| {
+        !f.is_empty() && f.len() <= 8 && f.chars().all(|c| "ACDMRTUXBacdmrtuxb".contains(c))
+    }) || w
         .strip_prefix("--unified=")
         .or_else(|| w.strip_prefix("-U"))
         .is_some_and(|n| n.parse::<u32>().is_ok_and(|n| n <= 20))
@@ -456,14 +854,61 @@ fn gh(rest: &[&str]) -> Option<Kind> {
 
 /// Whether the command reads files from the folder (so the tool checks the real paths first).
 pub fn reads_files(args: &Value) -> bool {
-    matches!(words(args).as_deref(), Some([p, ..]) if ["ls", "cat", "head"].contains(p))
+    matches!(
+        words(args).as_deref(),
+        Some([p, ..]) if ["ls", "cat", "head", "tail", "wc", "stat", "file", "du", "tree", "grep", "rg", "find", "diff"]
+            .contains(p)
+    )
+}
+
+/// The words of a file-reading probe that name files or folders, for the check of where they
+/// really lead: every word that is not a switch, except a search's pattern and the values of its
+/// switches (a pattern such as `token` is not a path, and must not be judged as one).
+pub fn file_words(argv: &[String]) -> Vec<&str> {
+    if argv.first().map(String::as_str) == Some("find") {
+        // The folders to look in come first; after the first test come patterns, not paths.
+        return argv
+            .iter()
+            .skip(1)
+            .map(String::as_str)
+            .take_while(|w| !w.starts_with('-') && *w != "!")
+            .collect();
+    }
+    let search = matches!(argv.first().map(String::as_str), Some("grep" | "rg"));
+    let files_mode = argv.iter().any(|w| w == "--files");
+    let (mut out, mut pattern_seen, mut skip) = (Vec::new(), files_mode, false);
+    for w in argv.iter().skip(1).map(String::as_str) {
+        if skip {
+            skip = false;
+        } else if search && matches!(w, "-A" | "-B" | "-C" | "-m" | "-t") {
+            skip = true;
+        } else if w.starts_with('-') {
+            // a switch
+        } else if search && !pattern_seen {
+            pattern_seen = true;
+        } else {
+            out.push(w);
+        }
+    }
+    out
 }
 
 /// The command a probe actually runs: the same words, with `git` told not to run anything the
 /// repository's own config names (a file watcher, hooks, external diff or text converters).
 pub fn safe_argv(argv: &[String]) -> Vec<String> {
+    match argv.first().map(String::as_str) {
+        Some("rg") => return search_argv(argv, true),
+        Some("grep") => return search_argv(argv, false),
+        _ => {}
+    }
     if argv.first().map(String::as_str) != Some("git") || argv.len() < 2 {
         return argv.to_vec();
+    }
+    if argv[1] == "--no-pager" {
+        let rest: Vec<String> = std::iter::once(argv[0].clone())
+            .chain(argv[2..].iter().cloned())
+            .collect();
+        return safe_argv(&rest);
     }
     let mut out: Vec<String> = [
         "git",
@@ -480,6 +925,27 @@ pub fn safe_argv(argv: &[String]) -> Vec<String> {
         out.extend(["--no-ext-diff", "--no-textconv"].map(String::from));
     }
     out.extend(argv[2..].iter().cloned());
+    out
+}
+
+/// A search with the skips of [`SEARCH_SKIPS`] put in front, so a recursive search never reads a
+/// file that holds logins or keys, and `rg` ignores its own config file (which could name a
+/// program to run on every file).
+fn search_argv(argv: &[String], ripgrep: bool) -> Vec<String> {
+    let mut out = vec![argv[0].clone()];
+    if ripgrep {
+        out.push("--no-config".into());
+        out.extend(SEARCH_SKIPS.iter().map(|g| format!("--glob=!{g}")));
+        out.extend(SEARCH_SKIP_DIRS.iter().map(|g| format!("--glob=!{g}")));
+    } else {
+        out.extend(SEARCH_SKIPS.iter().map(|g| format!("--exclude={g}")));
+        out.extend(
+            SEARCH_SKIP_DIRS
+                .iter()
+                .map(|g| format!("--exclude-dir={g}")),
+        );
+    }
+    out.extend(argv[1..].iter().cloned());
     out
 }
 

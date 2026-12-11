@@ -24,13 +24,15 @@ pub enum Command {
     RenameTab,
     RenameSpace,
     ToggleSidebar,
+    /// Goes to HQ, or back to where the person was when they are already with HQ.
+    ShowHq,
 }
 
 impl Command {
     /// Whether the command is about the window itself, so it is done where the person is without
     /// bringing the terminals in front first.
     pub fn stays_in_view(self) -> bool {
-        matches!(self, Command::ToggleSidebar)
+        matches!(self, Command::ToggleSidebar | Command::ShowHq)
     }
 
     /// What the window is sent: `new_tab`, `tab:4`, `split_right` and so on.
@@ -51,6 +53,7 @@ impl Command {
             Command::RenameTab => "rename_tab".into(),
             Command::RenameSpace => "rename_space".into(),
             Command::ToggleSidebar => "toggle_sidebar".into(),
+            Command::ShowHq => "show_hq".into(),
         }
     }
 }
@@ -139,6 +142,12 @@ pub fn items() -> Vec<Item> {
             "Toggle Sidebar",
             "CmdOrCtrl+B",
             Command::ToggleSidebar,
+        ),
+        item(
+            "term-show-hq",
+            "Go to HQ",
+            "Alt+CmdOrCtrl+0",
+            Command::ShowHq,
         ),
         item(
             "term-prev-pane",

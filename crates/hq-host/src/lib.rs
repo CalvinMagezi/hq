@@ -6,11 +6,14 @@
 // The host runs coding agents in terminals and talks over Unix sockets, so it exists on Unix
 // only. On other platforms (HQ Lite on Windows) the crate keeps just the small pure helpers other
 // crates call, and the rest is a plain "not available" at their call sites.
+mod file_facts;
 mod names;
 pub mod presence;
+pub mod space_events;
 #[cfg(unix)]
 mod spawn_params;
 mod turn_record;
+pub use file_facts::{FileFact, FileState, MAX_HASHED_BYTES, MAX_PATHS as MAX_FILE_FACT_PATHS};
 pub use names::check_folder_name;
 pub use session_mcp::{
     OPENCODE_CONFIG_ENV, SESSION_MCP_SERVER, SESSION_TOKEN_ENV, SessionMcp, codex_flags,
@@ -31,7 +34,17 @@ mod client;
 #[cfg(unix)]
 mod cloud_login;
 #[cfg(unix)]
+mod desk;
+#[cfg(unix)]
+mod desk_mods;
+#[cfg(unix)]
+mod desk_term;
+#[cfg(unix)]
 mod detect;
+#[cfg(unix)]
+mod e2e_lanes;
+#[cfg(unix)]
+pub use e2e_lanes::Lanes;
 #[cfg(unix)]
 mod egress;
 #[cfg(unix)]
@@ -46,6 +59,8 @@ mod events;
 mod exe_stamp;
 #[cfg(unix)]
 mod exec;
+#[cfg(unix)]
+mod files;
 #[cfg(unix)]
 mod gate;
 #[cfg(unix)]
@@ -133,8 +148,8 @@ pub use gate::{
 };
 #[cfg(unix)]
 pub use hooks::{
-    claude_mcp_config, claude_settings, report_params, session_mcp_env, session_mcp_flags,
-    write_claude_mcp_config, write_claude_settings, write_mcp_config,
+    claude_mcp_config, claude_mcp_config_path, claude_settings, report_params, session_mcp_env,
+    session_mcp_flags, write_claude_mcp_config, write_claude_settings, write_mcp_config,
 };
 #[cfg(unix)]
 pub use host::{
@@ -186,7 +201,9 @@ pub use worktree::{
     remove as remove_worktree, status as worktree_status,
 };
 #[cfg(unix)]
-pub use worktree_copy::INCLUDE_FILE as WORKTREE_INCLUDE_FILE;
+pub use worktree_copy::{
+    DEFAULT_INCLUDE_FILE as DEFAULT_WORKTREE_INCLUDE_FILE, INCLUDE_FILE as WORKTREE_INCLUDE_FILE,
+};
 
 /// Set to `1` in the environment of `hq host serve` to keep it from opening the TCP gate the
 /// config names. The desktop app's own terminal host sets it: the gate belongs to the machine's

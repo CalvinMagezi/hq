@@ -176,7 +176,8 @@ fn each_window_has_its_own_capability_and_the_two_grant_exactly_the_app_commands
     for folded in ["claude_status", "claude_change"] {
         assert!(!control.contains(folded), "{folded} was folded away");
     }
-    // The Terminals window can run shells, so it gets no command that is not about them.
+    // The Terminals window can run shells, so it gets no command that is not about them, except
+    // the Update control in its sidebar (which takes no input but a second tap).
     assert_eq!(
         terminals,
         BTreeSet::from(
@@ -190,8 +191,19 @@ fn each_window_has_its_own_capability_and_the_two_grant_exactly_the_app_commands
                 "terminal_detach",
                 "terminals_complete",
                 "terminals_choose_folder",
+                "terminals_reveal",
+                "terminals_open_url",
                 "workspace_show",
                 "workspace_sidebar",
+                "workspace_current",
+                "mods_view",
+                "mods_set",
+                "update_status",
+                "update_check",
+                "update_seen",
+                "update_apply",
+                "update_versions",
+                "update_restart_host",
             ]
             .map(String::from)
         )
@@ -223,12 +235,16 @@ fn each_window_has_its_own_capability_and_the_two_grant_exactly_the_app_commands
         .map(|s| s.rsplit("::").next().unwrap().to_owned())
         .collect();
     assert_eq!(in_handler, all, "the handler and the capabilities disagree");
-    // Each command lives where its window's list says it does.
-    let terminal_source = read(&shell().join("src-tauri/src/terminal_commands.rs"));
+    // Each command lives where its window's list says it does: the Terminals window's in
+    // terminal_commands.rs, its desktop mods in mod_commands.rs and the Update control in
+    // update_commands.rs.
+    let terminal_source = read(&shell().join("src-tauri/src/terminal_commands.rs"))
+        + &read(&shell().join("src-tauri/src/mod_commands.rs"))
+        + &read(&shell().join("src-tauri/src/update_commands.rs"));
     for command in &terminals {
         assert!(
             terminal_source.contains(&format!("pub async fn {command}(")),
-            "{command} is not in terminal_commands.rs"
+            "{command} is not in terminal_commands.rs, mod_commands.rs or update_commands.rs"
         );
     }
 }
@@ -248,6 +264,7 @@ fn the_shell_has_no_plugin_and_so_no_login_item_shell_access_or_updater() {
         read(&shell().join("src-tauri/src/main.rs")),
         read(&shell().join("src-tauri/src/commands.rs")),
         read(&shell().join("src-tauri/src/terminal_commands.rs")),
+        read(&shell().join("src-tauri/src/update_commands.rs")),
     ]
     .join("\n");
     for needle in ["LaunchAgents", "SMAppService", "launchctl", "Login Items"] {
@@ -272,6 +289,11 @@ fn the_one_window_and_its_three_web_views_are_made_in_code_each_with_a_navigatio
     // Only the web app is External, and it is the only one with downloads and no capability.
     assert_eq!(workspace.matches("WebviewUrl::External").count(), 1);
     assert_eq!(workspace.matches("WebviewUrl::App").count(), 2);
+    // Only the HQ web app lets the page see a file dropped on it (to attach it to a message). The
+    // Terminals page keeps the shell's handler, which hands it the dropped paths.
+    assert_eq!(workspace.matches(".disable_drag_drop_handler()").count(), 1);
+    let web_app = workspace.split("WebviewUrl::External").nth(1).unwrap();
+    assert!(web_app.contains(".disable_drag_drop_handler()"));
 }
 
 #[test]
@@ -297,11 +319,25 @@ fn the_control_window_loads_nothing_from_outside() {
             "an inline or foreign script: <script{head}>"
         );
     }
-    let ts = read(&ui.join("src/main.ts"));
-    assert!(
-        !ts.contains("innerHTML") && !ts.contains("insertAdjacentHTML") && !ts.contains("eval(")
-    );
-    assert!(!ts.contains("fetch(") && !ts.contains("XMLHttpRequest") && !ts.contains("WebSocket"));
+    let mut sources = vec![read(&ui.join("src/main.ts"))];
+    for entry in std::fs::read_dir(ui.join("src/hub")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|e| e == "ts")
+            && !path.to_string_lossy().ends_with(".test.ts")
+        {
+            sources.push(read(&path));
+        }
+    }
+    for ts in sources {
+        assert!(
+            !ts.contains("innerHTML")
+                && !ts.contains("insertAdjacentHTML")
+                && !ts.contains("eval(")
+        );
+        assert!(
+            !ts.contains("fetch(") && !ts.contains("XMLHttpRequest") && !ts.contains("WebSocket")
+        );
+    }
 }
 
 #[test]
@@ -332,6 +368,8 @@ fn the_terminals_window_loads_nothing_from_outside_and_builds_no_markup_from_tex
     let mut sources = vec![
         read(&ui.join("src/terminals.ts")),
         read(&ui.join("src/terminals-tauri.ts")),
+        read(&ui.join("src/update.ts")),
+        read(&ui.join("src/update-tauri.ts")),
     ];
     for entry in std::fs::read_dir(ui.join("src/terminals")).unwrap() {
         let path = entry.unwrap().path();
@@ -373,16 +411,17 @@ fn the_app_is_named_agenthq_and_the_window_and_pages_carry_their_titles() {
     assert!(workspace.contains("model::TITLE"));
     assert_eq!(hq_desktop::workspace::TITLE, "AgentHQ");
     let html = read(&shell().join("ui/index.html"));
-    assert!(html.contains("<title>HQ Hub</title>"));
+    assert!(html.contains("<title>Building</title>"));
 }
 
 #[test]
-fn the_control_window_has_the_three_tabs_and_the_new_commands_are_granted() {
+fn the_control_window_has_the_four_tabs_and_the_new_commands_are_granted() {
     let html = read(&shell().join("ui/index.html"));
     for tab in [
         "data-tab=\"computer\"",
         "data-tab=\"devices\"",
         "data-tab=\"helpers\"",
+        "data-tab=\"rules\"",
     ] {
         assert!(html.contains(tab), "{tab}");
     }
