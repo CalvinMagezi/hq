@@ -9,6 +9,7 @@
 mod file_facts;
 mod names;
 pub mod presence;
+pub mod space_events;
 #[cfg(unix)]
 mod spawn_params;
 mod turn_record;
@@ -147,8 +148,8 @@ pub use gate::{
 };
 #[cfg(unix)]
 pub use hooks::{
-    claude_mcp_config, claude_settings, report_params, session_mcp_env, session_mcp_flags,
-    write_claude_mcp_config, write_claude_settings, write_mcp_config,
+    claude_mcp_config, claude_mcp_config_path, claude_settings, report_params, session_mcp_env,
+    session_mcp_flags, write_claude_mcp_config, write_claude_settings, write_mcp_config,
 };
 #[cfg(unix)]
 pub use host::{

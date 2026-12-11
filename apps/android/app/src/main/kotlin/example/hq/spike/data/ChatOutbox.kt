@@ -157,6 +157,9 @@ class ChatOutboxSender(
     /** Chats with a reply running, and when this phone learnt it; a stamp past [BUSY_RECHECK_MS] is asked about again. */
     private val busy = mutableMapOf<String, Long>()
 
+    /** Chats whose running reply would not take a message into it (an older HQ, or a reply that cannot be steered); they wait for its end. */
+    private val held = mutableMapOf<String, Long>()
+
     @Synchronized fun setReady(r: Boolean) {
         ready = r
         // The answer to a message in flight may be lost with the link; it goes again, and HQ drops it if it already has it.
@@ -175,7 +178,14 @@ class ChatOutboxSender(
                 }
                 if (e.clientId != null && e.clientId == inFlight) inFlight = null
             }
-            is ChatEvent.TurnEnd -> e.threadId?.let { busy.remove(it) }
+            is ChatEvent.SteerAccepted -> {
+                // HQ has it and the running reply will use it: it is no longer waiting here.
+                e.threadId?.let { busy[it] = now() }
+                val mine = e.clientId?.let { cid -> box.all().firstOrNull { it.clientId == cid } }
+                if (mine != null) box.remove(mine.clientId)
+                if (e.clientId != null && e.clientId == inFlight) inFlight = null
+            }
+            is ChatEvent.TurnEnd -> e.threadId?.let { busy.remove(it); held.remove(it) }
             is ChatEvent.Duplicate -> {
                 // HQ already has it: the copy in the chat is the saved one.
                 if (e.clientId != null && box.all().any { it.clientId == e.clientId }) box.remove(e.clientId)
@@ -184,12 +194,12 @@ class ChatOutboxSender(
             is ChatEvent.Rejected -> {
                 val mine = e.clientId?.let { cid -> box.all().firstOrNull { it.clientId == cid } }
                 if (mine != null) {
-                    if (e.running) (e.threadId ?: mine.threadId)?.let { busy[it] = now() } else box.fail(mine.clientId, e.reason)
+                    if (e.running) (e.threadId ?: mine.threadId)?.let { busy[it] = now(); held[it] = now() } else box.fail(mine.clientId, e.reason)
                 }
                 if (e.clientId != null && e.clientId == inFlight) inFlight = null
             }
             // A turn_end may be among the frames lost: the next send finds out from HQ.
-            is ChatEvent.Lagged -> busy.clear()
+            is ChatEvent.Lagged -> { busy.clear(); held.clear() }
             else -> {}
         }
         pump()
@@ -213,7 +223,7 @@ class ChatOutboxSender(
     @Synchronized fun pump() {
         if (!ready || inFlight != null || now() < retryAt) return
         val t = now()
-        val next = next(box.all(), busy, t) ?: return
+        val next = next(box.all(), busy, t, held) ?: return
         inFlight = next.clientId
         sentAt = t
         if (!send(next)) {
@@ -230,16 +240,19 @@ class ChatOutboxSender(
         const val BUSY_RECHECK_MS = 60_000L
 
         /**
-         * The next message to send: the oldest one not refused, not held for 24 hours, and not in a chat with a reply running.
+         * The next message to send: the oldest one not refused and not held for 24 hours. In a chat with a reply running only plain
+         * words go, because HQ takes those into the running reply; a message with files, or one in a chat whose reply HQ said it
+         * cannot steer ([held]), waits for the reply to end.
          * Messages of a new chat wait behind the first one, which makes the chat; and in any chat, order is kept, so a message
          * never overtakes an older one in the same chat.
          */
-        fun next(entries: List<ChatOutbox.Entry>, busy: Map<String, Long>, nowMs: Long): ChatOutbox.Entry? {
+        fun next(entries: List<ChatOutbox.Entry>, busy: Map<String, Long>, nowMs: Long, held: Map<String, Long> = emptyMap()): ChatOutbox.Entry? {
             val blocked = HashSet<String?>()
             for (e in entries) {
                 val chatBusy = e.threadId != null && busy[e.threadId]?.let { nowMs - it < BUSY_RECHECK_MS } == true
+                val steers = e.files.isEmpty() && !(e.threadId != null && held[e.threadId]?.let { nowMs - it < BUSY_RECHECK_MS } == true)
                 val stuck = e.failure != null || e.waited(nowMs)
-                if (e.threadId !in blocked && !chatBusy && !stuck) return e
+                if (e.threadId !in blocked && (!chatBusy || steers) && !stuck) return e
                 // Whatever holds this one back holds back the later ones in its chat.
                 blocked += e.threadId
             }
