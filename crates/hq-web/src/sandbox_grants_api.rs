@@ -33,6 +33,9 @@ fn with_suggestions(grants: Vec<store::Grant>) -> Vec<serde_json::Value> {
             let starter = hq_tools::harness_session::sandbox_access::suggested_starter(&g);
             let mut v = serde_json::to_value(&g).unwrap_or_default();
             v["suggested_starter"] = json!(starter);
+            v["suggested_action"] = json!(
+                hq_tools::harness_session::sandbox_access::suggested_action(&g)
+            );
             v
         })
         .collect()
@@ -103,6 +106,7 @@ pub(crate) async fn starters_handler() -> Response {
                 "writable": p.writable,
                 "readable": p.readable,
                 "loopback_ports": p.loopback_ports,
+                "loopback_ephemeral": p.loopback_ephemeral,
                 "egress": p.egress,
             }))
         })

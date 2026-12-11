@@ -235,6 +235,9 @@ async fn handle_mcp(
         (Some(crate::auth::ApiIdentity::Handoff), _) => Some(hq_mcp::gateway::HANDOFF_ALLOWLIST),
         (Some(crate::auth::ApiIdentity::Presence), _) => Some(hq_mcp::gateway::PRESENCE_ALLOWLIST),
         (None, Some(g)) => grant_allowlist(g.grant_scope),
+        (None, None) if session_is_desktop(state, session.as_deref()) => {
+            Some(hq_mcp::gateway::DESKTOP_SESSION_ALLOWLIST)
+        }
         (None, None) => Some(hq_mcp::gateway::SESSION_ALLOWLIST),
     };
 
@@ -302,6 +305,22 @@ pub(crate) fn session_for_secret(state: &WsState, secret: &str) -> Option<String
         .with_conn(|c| hq_db::session_tokens::session_for_token(c, secret))
         .ok()
         .flatten()
+}
+
+/// Whether the proven session is an agent the owner runs by hand in a desktop pane, which gets
+/// a read-only subset of what a launched helper may call. A lookup that fails counts as desktop:
+/// the narrower list is the safe one.
+fn session_is_desktop(state: &WsState, session: Option<&str>) -> bool {
+    let Some(id) = session else { return false };
+    let id = id.to_string();
+    match state
+        .db
+        .with_conn(|c| hq_db::harness_sessions_registry::get(c, &id))
+    {
+        Ok(Some(row)) => row.origin == hq_db::harness_sessions_registry::ORIGIN_DESKTOP,
+        Ok(None) => false,
+        Err(_) => true,
+    }
 }
 
 /// The live connector grant an access token belongs to. A disabled connector honours none,
@@ -854,7 +873,14 @@ mod tests {
 
     /// An app whose database holds one running session and its token.
     fn session_app() -> (axum::Router, String) {
+        session_app_as(false)
+    }
+
+    /// `session_app`, the session being an agent the owner runs by hand in a desktop pane when
+    /// `desktop`.
+    fn session_app_as(desktop: bool) -> (axum::Router, String) {
         let mut registry = ToolRegistry::new();
+        registry.register(Box::new(Fake("team_roster", "agent-comm")));
         registry.register(Box::new(WhoAmI));
         registry.register(Box::new(Fake("vault_search", "vault")));
         registry.register(Box::new(Fake("config_edit", "config")));
@@ -882,6 +908,13 @@ mod tests {
                         purpose: None,
                     },
                 )?;
+                if desktop {
+                    hq_db::harness_sessions_registry::set_origin(
+                        c,
+                        "hs-agent",
+                        hq_db::harness_sessions_registry::ORIGIN_DESKTOP,
+                    )?;
+                }
                 hq_db::session_tokens::mint(c, "hs-agent")
             })
             .unwrap();
@@ -923,6 +956,25 @@ mod tests {
             let denied = rpc(&app, Some(&token), call_with(tool, json!({}))).await;
             assert!(denied.get("error").is_some(), "{tool}: {denied}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_desktop_panes_session_reaches_the_roster_and_nothing_a_helper_may_write() {
+        let (app, token) = session_app_as(true);
+        let roster = rpc(&app, Some(&token), call_with("team_roster", json!({}))).await;
+        assert!(roster.get("error").is_none(), "{roster}");
+        // `task_get` is open to a launched helper and closed to a desktop pane.
+        let denied = rpc(&app, Some(&token), call_with("task_get", json!({}))).await;
+        assert!(denied.get("error").is_some(), "{denied}");
+        // The same token shape on a launched session still works.
+        let (helper, helper_token) = session_app_as(false);
+        let ok = rpc(
+            &helper,
+            Some(&helper_token),
+            call_with("task_get", json!({})),
+        )
+        .await;
+        assert!(ok.get("error").is_none(), "{ok}");
     }
 
     #[tokio::test]

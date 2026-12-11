@@ -625,6 +625,8 @@ async fn launch_with(
         (Some(p), Some(n)) if !p.trim().is_empty() => Some(format!("{p}\n\n{n}")),
         (p, _) => p,
     };
+    let prompt =
+        super::helper_guide::with_browser_note(prompt, !l.resuming && l.one_shot.is_none());
     // A session started or resumed on a task that earlier sessions worked on is told where they
     // left it: the newest checkpoint and the commits and pull requests linked to the task.
     let prompt = match (prompt, l.mission_id) {

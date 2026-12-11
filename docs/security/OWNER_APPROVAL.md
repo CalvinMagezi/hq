@@ -204,6 +204,20 @@ card, and can list and stop each allowed folder in the chat's details.
   write it, so a helper session's prompts never count; "Allow all" and a decline never change it.
   It is display only: the apps offer "Allow all for this site" once it reaches two, but the
   server accepts `approve_site` at any count.
+- `summary`: for `host_run` (computer, folder, the whole command as `shown_command` quotes it, and
+  whether it runs in the background) and `config_edit` (the setting and its new value), a list of
+  `{label, value}` rows built by `hq_tools::approval_note::summary` from the bound arguments only,
+  never from words a model wrote, and never cut. Absent for every other tool and from an older HQ.
+- `tainted`: the chat had read outside text when it asked (`owner_approvals.tainted`).
+
+How the apps answer from a card in a chat or the Inbox: the card shows Decline and Allow when it
+shows the decided call in full, which is either the `summary` rows or a description short enough
+to read whole; Details opens the whole request (HQ's words and the exact arguments). The phone keeps
+a long request whose chat was `tainted` Details-first, so the warning in its words is read before
+Allow; the web card shows those words under the summary. An answer is the same
+`POST /api/notifications/{id}/action` as the Inbox, bound to the same digest: the card adds no
+route and no shortcut. The answered card stays in the chat for a moment with "Approved" or
+"Denied", and the Needs you count is refreshed from the same response.
 
 ## Zones
 

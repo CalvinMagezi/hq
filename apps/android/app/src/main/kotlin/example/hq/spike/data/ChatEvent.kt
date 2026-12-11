@@ -20,6 +20,12 @@ sealed interface ChatEvent {
     data class Rejected(val clientId: String?, val threadId: String?, val reason: String, val running: Boolean) : ChatEvent
     data class Titled(val threadId: String, val title: String) : ChatEvent
 
+    /** A message sent while HQ was working: HQ holds it and will use it at its next step. [content] is what was said. */
+    data class SteerAccepted(val threadId: String?, val clientId: String?, val content: String) : ChatEvent
+
+    /** HQ took the message into the reply it is writing; [userMessage] is the saved copy. The reply is not restarted. */
+    data class SteerApplied(val threadId: String?, val clientId: String?, val userMessage: StoredMessage?) : ChatEvent
+
     /** HQ already has a message with this client id (a resend whose first answer was lost): no second copy, no second reply. */
     data class Duplicate(val clientId: String?, val threadId: String?, val messageId: String?) : ChatEvent
     /** The owner starred a message or took the star off, here or on another device; [starredAt] is null when it is off. */
@@ -57,6 +63,8 @@ sealed interface ChatEvent {
                 "reply_notice" -> ReplyNotice(thread, o.optInt("count", 1).coerceAtLeast(1), o.optBoolean("needs", false))
                 "error" -> Failed(thread, o.optString("content"))
                 "chat_rejected" -> Rejected(o.optStringOrNull("client_id"), thread, o.optString("reason"), o.optBoolean("running", false))
+                "steer_accepted" -> SteerAccepted(thread, o.optStringOrNull("client_id"), o.optString("content"))
+                "steer_applied" -> SteerApplied(thread, o.optStringOrNull("client_id"), o.optJSONObject("user_message")?.let(StoredMessage::from))
                 "chat_duplicate" -> Duplicate(o.optStringOrNull("client_id"), thread, o.optStringOrNull("message_id"))
                 "thread_title" -> thread?.let { Titled(it, o.optString("title")) }
                 "sessions:sync" -> SessionsChanged(thread)

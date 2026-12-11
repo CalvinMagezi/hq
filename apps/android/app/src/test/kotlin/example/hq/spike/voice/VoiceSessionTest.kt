@@ -294,4 +294,141 @@ class VoiceSessionTest {
         ScreenContexts.begin(off = true)
         assertNull(ScreenContexts.latestText())
     }
+
+    // Dictation into the box: a scripted recogniser stands in for the phone's.
+
+    private val saved = HashMap<String, String>()
+    private val draftStore = object : example.hq.spike.ui.chat.DraftStore {
+        override fun get(key: String) = saved[key].orEmpty()
+        override fun put(key: String, text: String) { saved[key] = text }
+        override fun remove(key: String) { saved.remove(key) }
+    }
+
+    /** What the scripted recogniser does: show these partials, run [peek], then hand back [said]. */
+    private class Script(var said: String = "", var partials: List<String> = emptyList(), var peek: () -> Unit = {})
+
+    private fun voice(script: Script) = VoiceSession(
+        app, scope, HqServices.get(app).connection, MutableStateFlow<Connection>(Connection.Connected), handoff,
+        drafts = VoiceDraft(draftStore, scope),
+        hearer = Hearer { _, recording, partial, _ -> recording(); script.partials.forEach(partial); script.peek(); script.said },
+        modelReady = { true },
+    )
+
+    @Test fun wordsHeardFromAnEmptyBoxWaitThereCapitalisedAndWithoutTheGreeting() {
+        val v = voice(Script("hey hq what is due today"))
+        v.micPressed()
+        val s = v.state.value
+        assertEquals(VoicePhase.Checking, s.phase)
+        assertEquals("What is due today", s.draft)
+        assertFalse(s.canUndo)
+    }
+
+    @Test fun sayMoreAddsAtTheEndAndKeepsEverythingAlreadyThere() {
+        val script = Script("continue with the plan")
+        val v = voice(script)
+        val before = "I wanted us to see whether you are able to"
+        v.edit(before, before.length, before.length)
+        v.micPressed()
+        val s = v.state.value
+        assertEquals(VoicePhase.Checking, s.phase)
+        assertEquals("$before continue with the plan", s.draft)
+        assertTrue(s.canUndo)
+    }
+
+    @Test fun sayMoreGoesWhereTheCursorIs() {
+        val v = voice(Script("and Mary"))
+        v.edit("Call John about the invoice", 9, 9)
+        v.micPressed()
+        assertEquals("Call John and Mary about the invoice", v.state.value.draft)
+    }
+
+    @Test fun aSelectedStretchIsReplacedByWhatIsSaid() {
+        val v = voice(Script("Bittensor"))
+        v.edit("Ask about Bit tensor today", 10, 20)
+        v.micPressed()
+        assertEquals("Ask about Bittensor today", v.state.value.draft)
+        v.undo()
+        assertEquals("Ask about Bit tensor today", v.state.value.draft)
+    }
+
+    @Test fun whileListeningTheWordsShowLiveInTheBoxWhereTheyWillLand() {
+        val script = Script("hello there")
+        val v = voice(script)
+        var live = ""
+        var phase: VoicePhase? = null
+        script.partials = listOf("hello", "hello there")
+        script.peek = { live = v.state.value.draft; phase = v.state.value.phase }
+        v.micPressed()
+        assertEquals("Hello there", live)
+        assertEquals(VoicePhase.Listening, phase)
+    }
+
+    @Test fun silenceWhileAddingKeepsTheWordsAndSaysSoInsteadOfDroppingThem() {
+        val v = voice(Script(""))
+        v.edit("half a thought", 14, 14)
+        v.micPressed()
+        val s = v.state.value
+        assertEquals(VoicePhase.Checking, s.phase)
+        assertEquals("half a thought", s.draft)
+        assertEquals(say(R.string.voice_nothing_heard), s.problem)
+    }
+
+    @Test fun silenceFromAnEmptyBoxIsTheOldRefusal() {
+        val v = voice(Script(""))
+        v.micPressed()
+        val s = v.state.value
+        assertEquals(VoicePhase.Idle, s.phase)
+        assertEquals("", s.draft)
+        assertEquals(1, s.silent)
+    }
+
+    @Test fun undoTakesBackOnlyWhatWasLastSaidAndTypingEndsIt() {
+        val script = Script("two")
+        val v = voice(script)
+        v.edit("one", 3, 3)
+        v.micPressed()
+        assertEquals("one two", v.state.value.draft)
+        v.undo()
+        assertEquals("one", v.state.value.draft)
+        assertFalse(v.state.value.canUndo)
+        v.micPressed()
+        v.edit("one two!", 8, 8)
+        assertFalse(v.state.value.canUndo)
+        v.undo()
+        assertEquals("one two!", v.state.value.draft)
+    }
+
+    @Test fun startOverThrowsTheWordsAwayAndListensAfresh() {
+        val v = voice(Script("new words"))
+        v.edit("old words", 9, 9)
+        v.startOver()
+        assertEquals("New words", v.state.value.draft)
+        assertEquals(VoicePhase.Checking, v.state.value.phase)
+    }
+
+    @Test fun aRefusalKeepsTheWordsInTheBoxForAnotherGo() {
+        val v = voice(Script())
+        v.edit("keep me", 7, 7)
+        v.refuse("Nope.")
+        assertEquals(VoicePhase.Checking, v.state.value.phase)
+        assertEquals("keep me", v.state.value.draft)
+        assertEquals("Nope.", v.state.value.problem)
+    }
+
+    @Test fun wordsLeftUnsentComeBackWhenTheSheetOpensAgainAndNothingListens() {
+        val first = voice(Script())
+        first.edit("half a thought", 14, 14)
+        first.quiet()
+        val next = voice(Script("must not be heard"))
+        assertTrue(next.restore())
+        val s = next.state.value
+        assertEquals(VoicePhase.Checking, s.phase)
+        assertEquals("half a thought", s.draft)
+        assertTrue(s.restored)
+        assertFalse(next.restore())
+    }
+
+    @Test fun aSheetWithNothingLeftOverDoesNotRestoreAnything() {
+        assertFalse(voice(Script()).restore())
+    }
 }
