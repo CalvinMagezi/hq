@@ -1,7 +1,7 @@
 # Space awareness W4: an identity for a desktop agent pane
 
-Status: proposed (2026-12-11), phase 1 of workstream W4 in `docs/plans/space-awareness.md`. Design
-only, no code. It depends on no other workstream and touches neither `presence.rs` nor `space_events.rs`.
+Status: built (2026-12-11), workstream W4 in `docs/plans/space-awareness.md`. Phase 1 design, then
+the review changes recorded in section 5. It depends on no other workstream and touches neither `presence.rs` nor `space_events.rs`.
 
 ## The gap
 
@@ -57,11 +57,13 @@ token, a named other pane is refused. It returns the HQ MCP address and the sess
 daemon stored for that pane's row.
 
 The secret is the existing kind: the daemon mints it with `session_tokens::mint` when it creates the
-row, hands it to the host for that pane name (the host already stores a per-name MCP file in its run
-directory, `hooks::write_mcp_config`, and serves it only to that name), and the gateway resolves it
-with `session_for_token` and sets `_hq_caller_session` itself. The model never names a session. This
-is why not a bare pane token to the gateway: the gateway cannot verify `HQ_HOST_TOKEN`, only the host
-can, and teaching the gateway the host's secrets would widen both.
+row and writes it into the terminals host's own run directory, in the per-name file the host already
+reads (`hooks::write_mcp_config`, `pane_credentials`). The host serves that file only to that name's
+pane token. The gateway resolves the secret with `session_for_token` and sets `_hq_caller_session`
+itself, so the model never names a session. This is why not a bare pane token to the gateway: the
+gateway cannot verify `HQ_HOST_TOKEN`, only the host can, and teaching the gateway the host's secrets
+would widen both. A desktop session also gets a narrower tool list than a launched helper: the roster
+and `space_status`, nothing that starts, messages or writes.
 
 What an already-running agent can use. The agent started with no `--mcp-config`, so launch flags are
 gone and are not coming back.
@@ -102,36 +104,49 @@ A row for a desktop pane carries no authority a launch row has: no task, no pare
 `authorize_with` still needs a shared task or team, so before W5 it can be seen in `team_roster` but
 cannot message anyone outside its own (empty) team.
 
-## 4. The smallest slice
+## 4. The slice as built
 
 Goal: a desktop agent pane appears in `team_roster` and calls `space_status` with an attested
 identity. Read-only, no messaging.
 
 | File | Change |
 |------|--------|
-| `crates/hq-db/src/harness_sessions_registry.rs` | `ORIGIN_DESKTOP`; `find_running_by_placement`; `settle_desktop_missing(live)`; a partial unique index on running desktop placement (migration in the crate's usual place) |
-| `crates/hq-tools/src/harness_session/desktop_adopt.rs` (new) | The reconciler: `reconcile(db, listed_panes)` creates, settles and mints or revokes. Pure over its input, so tests need no host |
-| `crates/hq-tools/src/agent_host/native.rs` | Call `reconcile` from the existing host poll with `agent.list` output; hand credentials to the host (a new `agent.set_session_credentials`, gate-allowlisted as owner-only like `agent.set_detect`) |
-| `crates/hq-host/src/server.rs`, `hooks.rs` | Pane-token method `agent.session_credentials` through `confine_to_pane`; reuse `write_mcp_config` and `session_endpoint` to store and read the per-pane file |
-| `crates/hq-tools/src/space_status.rs` (new), registered in `hq-mcp/src/registry.rs` | Read-only tool: the caller's space from presence, attributed to `_hq_caller_session`. Without a caller it refuses |
-| `crates/hq-cli/src/commands/space.rs`, `host.rs` | `hq space status` fetches credentials with `HQ_HOST_TOKEN` and calls the tool; quiet and a no-op outside a host pane |
-| `changelog.d/desktop-pane-identity.added.md`, `docs/techdebt/` if a shortcut is left | Required by repo rules |
+| `crates/hq-db/sql/201_desktop_session_rows.sql` | Partial unique index: one running `desktop` row per `(host, agent_name)` |
+| `crates/hq-db/src/harness_sessions_registry/desktop.rs` (new) | `adopt`, `settle_desktop`, `running_desktop`, `Adopted` |
+| `crates/hq-db/src/harness_sessions_registry.rs`, `settle.rs`, `slots.rs` | `ORIGIN_DESKTOP`; `list` and `list_running` leave desktop rows out (`list_with_desktop` asks for them); the caps, Drive, check-in, settle and observer queries exclude them; `set_drive`, `set_owner`, `watch_from_chat` refuse them |
+| `crates/hq-tools/src/harness_session/desktop_adopt.rs` (new) | `reconcile` (pure over the host's list) and `sweep` (the real terminals host) |
+| `crates/hq-tools/src/a2a/space.rs` (new) | The `space_status` tool, registered with the a2a tools |
+| `crates/hq-tools/src/harness_session/control.rs`, `tools/inspect.rs` | `harness_session_list` takes `include_desktop` |
+| `crates/hq-host/src/server.rs`, `host/mod.rs`, `hooks.rs`, `lib.rs` | Pane-token method `agent.session_credentials`, confined to the pane's own name |
+| `crates/hq-mcp/src/gateway.rs`, `crates/hq-web/src/mcp_http.rs` | `DESKTOP_SESSION_ALLOWLIST` (`team_roster`, `space_status`) for a session whose row is `desktop` |
+| `crates/hq-cli/src/commands/space.rs`, `cli.rs`, `dispatch.rs`, `session_supervisor.rs` | `hq space status`; the sweep runs in the supervisor tick |
+| `crates/hq-cli/tests/space_status.rs`, `hq-host/tests/socket.rs`, unit tests in the files above | Proof, below |
 
-Tests that prove it:
+Tests: one running row per pane and none on a second sweep or a daemon restart; a kind change ends
+the old row and secret; a pane missing once keeps its row, missing twice loses it; an exited pane
+settles at once; an unreachable host settles nothing until 30 sweeps; an HQ-launched placement is
+never adopted; a pane token fetches its own credentials and `name: <other pane>` is `forbidden`
+(`socket.rs`); the gateway gives a desktop session the two-tool list and a launched helper its own;
+one test per supervision guard (listings, caps, Drive and watching, driver check-ins and settle,
+awaiting decision, observers) in `desktop.rs`; `hq space status` end to end against a pane.
 
-1. `reconcile` creates one running `desktop` row for a listed claude pane, and a second sweep over the
-   same list creates none (no duplicates). Daemon restart is the same test with a fresh `reconcile`.
-2. A kind change in the list settles the old row, revokes its secret, and creates a new one.
-3. A pane that disappears is settled only on the second missing sweep; an unreachable host (a failed
-   listing, not an empty one) settles nothing.
-4. An HQ-launched placement is never adopted a second time.
-5. Host: `agent.session_credentials` with pane A's token returns A's credentials; naming pane B in
-   the params is refused (`forbidden`), and a token for no pane gets nothing. This is the test that a
-   caller cannot claim another pane.
-6. Gateway: a call with pane A's secret and `_hq_caller_session: "<B>"` in the arguments reaches
-   `space_status` as A (the key is overwritten, extending the existing stripping test).
-7. `team_roster` called by a desktop session lists that session as `you`, harness and origin shown.
-8. After settle, the old secret no longer resolves.
+## 5. Decisions made in review and during the build
 
-Open before phase 2: whether the daemon's host poll already runs on a timer (`native.rs`, `agent.list`),
-and where the index migration belongs.
+- The sweep rides the supervisor tick (`run_session_supervisor`), which already polls hosts on a
+  timer. No new task. It runs after the sweep, so a slow terminals host never delays an alert.
+- The desktop app's panes live in a host of their own (`~/.hq/desktop/terminals`), not HQ's
+  machine host. The sweep lists it as `native:desk` through the existing `desktop.term` bridge, and
+  that name is the row's `host`, so a message to the row can reach its pane later.
+- Credentials are written by the daemon into that host's run directory (`mcp/<pane>.json`, 0600,
+  `hq_host::write_mcp_config`), not sent over a new write call: `desktop.term` stays look and type
+  only. This works for the desktop on the same computer as the daemon. A desk on a paired remote
+  computer gets no row from this slice.
+- Desktop rows are invisible to supervision: no Drive, no wakes, no alerts, no caps, not listed by
+  default, never an observer, not touched by stop-everything. Settling them is this sweep's job only.
+- The migration is `201` (`scripts/next-migration-number.sh`); a branch that lands first may take it.
+
+## 6. Left for later
+
+- A native MCP tool in an already-running agent needs the agent restarted with launch flags.
+- Messaging out of a desktop pane (`authorize_with`) waits for W5's repository relation.
+- A desktop on a paired remote computer.

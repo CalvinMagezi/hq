@@ -97,6 +97,12 @@ pub const ORIGIN_ASK: &str = "ask";
 pub const ORIGIN_CONNECTOR: &str = "connector";
 /// Started by the stack dispatcher for a task assigned to a specialist.
 pub const ORIGIN_STACK: &str = "stack";
+/// An agent the owner runs by hand in a desktop app pane. HQ did not start it and does not
+/// supervise it: the row exists so the roster and agent messaging can see it. Every loop that
+/// would act on a running row leaves these out (`SUPERVISED`), and Drive cannot be turned on.
+pub const ORIGIN_DESKTOP: &str = "desktop";
+/// SQL that keeps desktop rows out of anything HQ supervises, counts or lists by default.
+pub(crate) const SUPERVISED: &str = "origin <> 'desktop'";
 
 /// The default purpose: code or repository changes, what every session was
 /// before purposes existed.
@@ -108,10 +114,12 @@ pub const MAX_OBSERVED: usize = 10;
 
 const COLS: &str = "id, harness, label, host, agent_name, workspace_id, pane_id, cwd, status, resume_token, mission_id, created_at, updated_at, owner_thread, drive, pm_wake, last_driven_at, last_agent_status, last_seen_at, goal, done_criteria, nudges_sent, last_wake_nudges, no_progress_streak, progress_mark, drive_off_reason, keys_sent, origin, dismissals, last_dismiss_tail, parent_session_id, spawn_depth, purpose, model";
 
+mod desktop;
 mod resume;
 pub mod settle;
 pub mod shift;
 mod slots;
+pub use desktop::*;
 pub use resume::{restore_drive_lost_to_exit, restore_lost_drives};
 pub use shift::{DESK_SHIFT_LIMIT, DeskItem, DeskRecord, DeskShift, desks_for_shift, desks_since};
 pub use slots::*;
@@ -263,21 +271,44 @@ pub fn get(conn: &Connection, id: &str) -> Result<Option<HarnessSessionRow>> {
         .optional()?)
 }
 
-/// List sessions, optionally filtered by status. Newest first.
+/// List sessions HQ supervises, optionally filtered by status. Newest first. Desktop rows
+/// (`ORIGIN_DESKTOP`) are left out: every loop and default view reads through here, and none of them
+/// may act on an agent the owner runs by hand. Use [`list_with_desktop`] to ask for them.
 pub fn list(
     conn: &Connection,
     status: Option<&str>,
     limit: usize,
 ) -> Result<Vec<HarnessSessionRow>> {
+    list_filtered(conn, status, limit, false)
+}
+
+/// [`list`], desktop rows included.
+pub fn list_with_desktop(
+    conn: &Connection,
+    status: Option<&str>,
+    limit: usize,
+) -> Result<Vec<HarnessSessionRow>> {
+    list_filtered(conn, status, limit, true)
+}
+
+fn list_filtered(
+    conn: &Connection,
+    status: Option<&str>,
+    limit: usize,
+    desktop: bool,
+) -> Result<Vec<HarnessSessionRow>> {
+    let keep = if desktop { "1 = 1" } else { SUPERVISED };
     let (sql, has_status) = match status {
         Some(_) => (
             format!(
-                "SELECT {COLS} FROM harness_sessions WHERE status = ?1 ORDER BY created_at DESC LIMIT ?2"
+                "SELECT {COLS} FROM harness_sessions WHERE status = ?1 AND {keep} ORDER BY created_at DESC LIMIT ?2"
             ),
             true,
         ),
         None => (
-            format!("SELECT {COLS} FROM harness_sessions ORDER BY created_at DESC LIMIT ?1"),
+            format!(
+                "SELECT {COLS} FROM harness_sessions WHERE {keep} ORDER BY created_at DESC LIMIT ?1"
+            ),
             false,
         ),
     };
@@ -338,7 +369,7 @@ pub fn set_owner(conn: &Connection, id: &str, thread: Option<&str>) -> Result<bo
         "UPDATE harness_sessions SET owner_thread = ?1,
              drive = CASE WHEN ?1 IS NULL THEN 0 ELSE drive END,
              pm_wake = CASE WHEN ?1 IS NULL THEN NULL ELSE pm_wake END
-         WHERE id = ?2",
+         WHERE id = ?2 AND (origin <> 'desktop' OR ?1 IS NULL)",
         params![thread, id],
     )?;
     if n == 1 {
@@ -356,7 +387,7 @@ pub fn watch_from_chat(conn: &Connection, id: &str, thread: &str, drive_new: boo
         "UPDATE harness_sessions SET
              drive = CASE WHEN owner_thread = ?1 THEN drive WHEN owner_thread IS NULL THEN ?2 ELSE 0 END,
              owner_thread = ?1
-         WHERE id = ?3",
+         WHERE id = ?3 AND origin <> 'desktop'",
         params![thread, drive_new, id],
     )?;
     if n == 1 {
@@ -369,7 +400,7 @@ pub fn watch_from_chat(conn: &Connection, id: &str, thread: &str, drive_new: boo
 pub fn set_drive(conn: &Connection, id: &str, drive: bool) -> Result<bool> {
     let n = conn.execute(
         "UPDATE harness_sessions SET drive = ?1, drive_off_reason = NULL
-         WHERE id = ?2 AND owner_thread IS NOT NULL",
+         WHERE id = ?2 AND owner_thread IS NOT NULL AND origin <> 'desktop'",
         params![drive, id],
     )?;
     if n == 1 {
@@ -929,7 +960,7 @@ pub fn set_progress(conn: &Connection, id: &str, streak: i64, mark: Option<&str>
 pub fn count_driven_running(conn: &Connection) -> Result<i64> {
     Ok(conn.query_row(
         "SELECT COUNT(*) FROM harness_sessions
-         WHERE drive = 1 AND status = 'running' AND parent_session_id IS NULL",
+         WHERE drive = 1 AND status = 'running' AND parent_session_id IS NULL AND origin <> 'desktop'",
         [],
         |r| r.get(0),
     )?)
@@ -950,7 +981,7 @@ pub fn count_running_with_origin(conn: &Connection, origin: &str) -> Result<i64>
 pub fn count_active_unparented(conn: &Connection) -> Result<i64> {
     Ok(conn.query_row(
         "SELECT COUNT(*) FROM harness_sessions WHERE status = 'running' \
-         AND parent_session_id IS NULL \
+         AND parent_session_id IS NULL AND origin <> 'desktop' \
          AND (last_agent_status IS NULL OR last_agent_status NOT IN ('idle', 'done'))",
         [],
         |r| r.get(0),
@@ -961,7 +992,7 @@ pub fn count_active_unparented(conn: &Connection) -> Result<i64> {
 pub fn count_active_unparented_for_harness(conn: &Connection, harness: &str) -> Result<i64> {
     Ok(conn.query_row(
         "SELECT COUNT(*) FROM harness_sessions WHERE status = 'running' \
-         AND parent_session_id IS NULL AND harness = ?1 \
+         AND parent_session_id IS NULL AND harness = ?1 AND origin <> 'desktop' \
          AND (last_agent_status IS NULL OR last_agent_status NOT IN ('idle', 'done'))",
         params![harness],
         |r| r.get(0),
@@ -1043,6 +1074,7 @@ pub fn claim_checkin(conn: &Connection, id: &str, every_minutes: u64) -> Result<
     let n = conn.execute(
         "UPDATE harness_sessions SET last_driven_at = datetime('now')
          WHERE id = ?1 AND drive = 1 AND pm_wake IS NULL AND status = 'running'
+           AND origin <> 'desktop'
            AND last_seen_at >= datetime('now', ?3)
            AND (last_driven_at IS NULL OR last_driven_at <= datetime('now', ?2))",
         params![id, format!("-{every_minutes} minutes"), CHECKIN_SEEN_WITHIN],
@@ -1058,7 +1090,8 @@ pub fn list_due_for_driver(
 ) -> Result<Vec<HarnessSessionRow>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT {COLS} FROM harness_sessions
-         WHERE owner_thread IS NOT NULL AND (pm_wake IS NOT NULL OR (drive = 1 AND status = 'running'
+         WHERE owner_thread IS NOT NULL AND origin <> 'desktop'
+           AND (pm_wake IS NOT NULL OR (drive = 1 AND status = 'running'
            AND parent_session_id IS NULL
            AND last_seen_at >= datetime('now', ?2)
            AND (last_driven_at IS NULL OR last_driven_at <= datetime('now', ?1))))
@@ -1424,7 +1457,7 @@ pub fn running_observers(
 ) -> Result<Vec<HarnessSessionRow>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT {COLS} FROM harness_sessions \
-         WHERE status = 'running' AND id IN \
+         WHERE status = 'running' AND origin <> 'desktop' AND id IN \
            (SELECT observer_id FROM harness_session_observers WHERE observed_id = ?1 \
               AND (kinds IS NULL OR instr(',' || kinds || ',', ',' || ?2 || ',') > 0)) \
          ORDER BY created_at"

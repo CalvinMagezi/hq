@@ -343,8 +343,25 @@ pub fn list_with(
     worktree_status: bool,
     keep: &dyn Fn(&HarnessSessionRow) -> bool,
 ) -> Result<Value> {
-    let rows =
-        db.with_conn(move |c| registry::list(c, status_filter.as_deref(), SESSION_LIST_LIMIT))?;
+    list_including(db, status_filter, worktree_status, false, keep)
+}
+
+/// `list_with`, and with `include_desktop` also the agents the owner runs by hand in desktop
+/// panes (`ORIGIN_DESKTOP`), which no default view and no supervising loop shows.
+pub fn list_including(
+    db: &Arc<Database>,
+    status_filter: Option<String>,
+    worktree_status: bool,
+    include_desktop: bool,
+    keep: &dyn Fn(&HarnessSessionRow) -> bool,
+) -> Result<Value> {
+    let rows = db.with_conn(move |c| {
+        if include_desktop {
+            registry::list_with_desktop(c, status_filter.as_deref(), SESSION_LIST_LIMIT)
+        } else {
+            registry::list(c, status_filter.as_deref(), SESSION_LIST_LIMIT)
+        }
+    })?;
     let rows: Vec<HarnessSessionRow> = rows.into_iter().filter(|r| keep(r)).collect();
     let mut views = session_views(db, &rows);
     if worktree_status {

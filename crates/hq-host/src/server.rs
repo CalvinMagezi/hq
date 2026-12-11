@@ -877,6 +877,19 @@ impl Conn {
                     p.session_id,
                 ))
             }
+            "agent.session_credentials" => {
+                let p: CredentialsParams = parse(params)?;
+                let name = p.name.ok_or_else(|| {
+                    body("invalid_params", "agent.session_credentials needs a name")
+                })?;
+                match host.session_credentials(&name) {
+                    Some((url, token)) => Ok(json!({ "url": url, "token": token })),
+                    None => Err(body(
+                        "not_found",
+                        "HQ has not given this pane an identity yet",
+                    )),
+                }
+            }
             "agent.awaiting" => {
                 let list: Vec<Value> = host
                     .awaiting()
@@ -1234,13 +1247,22 @@ struct ReportParams {
     session_id: Option<String>,
 }
 
-/// A pane's token reaches `agent.report` for its own agent and nothing else:
-/// the name is filled in from the token, and naming another agent is refused.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CredentialsParams {
+    name: Option<String>,
+}
+
+/// What a pane's token may call, for its own agent only.
+const PANE_METHODS: [&str; 2] = ["agent.report", "agent.session_credentials"];
+
+/// A pane's token reaches `agent.report` and `agent.session_credentials` for its own agent and
+/// nothing else: the name is filled in from the token, and naming another agent is refused.
 fn confine_to_pane(own: &str, method: &str, params: &mut Value) -> Result<(), ErrorBody> {
-    if method != "agent.report" {
+    if !PANE_METHODS.contains(&method) {
         return Err(body(
             "forbidden",
-            "a pane token may only call agent.report for its own agent",
+            "a pane token may only call agent.report or agent.session_credentials for its own agent",
         ));
     }
     let Some(obj) = params.as_object_mut() else {
