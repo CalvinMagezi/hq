@@ -1,4 +1,4 @@
-//! Watches on the CI of pull requests (`sql/201_pr_watches.sql`): the `pr_watch` chat tool writes
+//! Watches on the CI of pull requests (`sql/202_pr_watches.sql`): the `pr_watch` chat tool writes
 //! one row, the daemon's pass reads the pull requests until they settle, then ends the row and
 //! tells the owner once. Never leaves the device.
 
