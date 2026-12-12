@@ -289,7 +289,11 @@ cover everything that job and every later one ask. A parked call is therefore ou
 waiting cards (`count_waiting_since_with_prefix` does not count it) and its card is never the one
 retired for being over ten minutes old (`retire_oldest_waiting_since_with_prefix` skips it), so a job
 may leave many questions open and still ask the next one. What bounds a flood instead is
-`MAX_PARKED_PER_CHAT` (15), kept before the card exists (`parked::bound_refusal`, from `ask`): a chat
+`MAX_PARKED_PER_CHAT` (15), kept before the card exists: `parked::reserve` takes the chat's slot in the
+same statement that counts (a `reserved` row, which becomes the parked row when the wait ends and is
+given back if the owner answers inside it, or swept if the turn died), so calls asking at once cannot
+all pass, and `parked_calls::park` enforces the same bound. A store that cannot be read refuses the
+new card and refuses an approved parked call (fail closed). A chat
 that has 15 calls parked gets no new card, and the model is told to carry on with other work. Asking
 again for a call that is already parked is not a new request and is never refused. Parking itself
 reports failure (an error when no parked row was written), and a request that was cancelled or

@@ -249,9 +249,9 @@ async fn handle_due(
                     .with_conn(|c| registry::set_last_wake_nudges(c, &row.id, row.nudges_sent));
             }
         }
-        crate::ws::DriverStart::Busy if reason == CHECK_IN => {}
+        crate::ws::DriverStart::Busy | crate::ws::DriverStart::NoConfig if reason == CHECK_IN => {}
         // The chat got busy after the check: hand the wake back for the next pass.
-        crate::ws::DriverStart::Busy => {
+        crate::ws::DriverStart::Busy | crate::ws::DriverStart::NoConfig => {
             let _ = state
                 .db
                 .with_conn(|c| registry::set_wake(c, &row.id, &reason));

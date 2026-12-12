@@ -477,15 +477,25 @@ impl OwnerApproval {
             }
             Gate::Stop(text) => return Some(text),
             Gate::Ask => {
+                // The chat's slot first, before any card exists (the bound on parked calls).
+                if let Err(refused) =
+                    super::parked::reserve(self, tool, args, &key, because.tainted)
+                {
+                    return Some(refused);
+                }
                 if let Err(refused) =
                     self.ask(tool, args, &key, stored.as_deref(), because, why_here)
                 {
+                    super::parked::unreserve(self, &key);
                     return Some(refused);
                 }
             }
             Gate::Wait => {}
         }
-        match self.wait(tool, args, &key, because).await {
+        let waited = self.wait(tool, args, &key, because).await;
+        // Parked, the slot is a parked row; answered inside the wait, it goes back.
+        super::parked::unreserve(self, &key);
+        match waited {
             None => super::parked::recheck(self, &key, because.tainted)
                 .or_else(|| self.unchanged(tool, args, stored.as_deref())),
             waiting => waiting,
@@ -535,10 +545,6 @@ impl OwnerApproval {
         because: AskedBecause,
         why_here: Option<&str>,
     ) -> Result<(), String> {
-        // Before anything is written: a chat at its bound of parked calls gets no new card.
-        if let Some(refused) = super::parked::bound_refusal(self) {
-            return Err(refused);
-        }
         let since = chrono::Utc::now() - chrono::Duration::hours(WAITING_COUNT_HOURS);
         let waiting = value_items::count_waiting_since_with_prefix(&self.db, &self.prefix(), since)
             .map_err(|_| lookup_failed())?;

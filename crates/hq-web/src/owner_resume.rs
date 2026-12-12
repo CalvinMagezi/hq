@@ -303,7 +303,7 @@ where
         }
         // The chat is busy; the rows go back and the next pass tries again.
         DriverStart::Busy => {}
-        DriverStart::Refused => {
+        outcome @ (DriverStart::Refused | DriverStart::NoConfig) => {
             let cancelled = mine.iter().any(|(row, _)| {
                 parked_calls::get(&state.db, &row.dedup_key)
                     .ok()
@@ -316,10 +316,14 @@ where
             if chat_has_turn(state, thread).await {
                 return; // a reply began meanwhile; say it after
             }
-            let text = answer_unusable_text(
-                &mine,
-                "this chat does not take a turn that HQ starts (it belongs to a read-only question)",
-            );
+            // Said once, then the rows end: retrying every pass would only repeat it until the
+            // request lapsed, and "24 hours passed" would be the wrong reason to give.
+            let why = if outcome == DriverStart::NoConfig {
+                "HQ could not read its configuration, so it could not start a turn"
+            } else {
+                "this chat does not take a turn that HQ starts (it belongs to a read-only question)"
+            };
+            let text = answer_unusable_text(&mine, why);
             post(state, thread, &text, "parked_call_unusable", "");
             settle_all("retired");
         }
@@ -1075,6 +1079,52 @@ mod tests {
         )
         .await;
         assert_eq!(started, DriverStart::Refused);
+        assert!(state.active_chat_turns.read().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_could_not_start_for_want_of_a_config_is_said_not_retried_for_a_day() {
+        let state = new_state();
+        let thread = state
+            .db
+            .with_conn(hq_db::chat::main_thread)
+            .unwrap()
+            .thread_id;
+        let id = park_in(&state, &thread, "cargo test");
+        assert!(value_items::approve_by_id(&state.db, &id).unwrap());
+        let seen: Started = Arc::new(Mutex::new(Vec::new()));
+        pass(&state, DriverStart::NoConfig, &seen).await;
+        let said = said_in(&state, &thread);
+        assert!(
+            said.contains("configuration") && said.contains("bash") && said.contains("did not run"),
+            "{said}"
+        );
+        assert!(!said.contains("24 hours"), "{said}");
+        assert!(
+            parked_calls::list_parked(&state.db).unwrap().is_empty(),
+            "said once"
+        );
+        pass(&state, DriverStart::Started, &seen).await;
+        assert_eq!(seen.lock().unwrap().len(), 1, "not asked to start again");
+    }
+
+    #[tokio::test]
+    async fn the_real_start_reports_an_unreadable_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yaml");
+        std::fs::write(&path, "{{{ not yaml").unwrap();
+        // SAFETY: this test process runs this one test, and sets the variable before any read.
+        unsafe { std::env::set_var("HQ_CONFIG_PATH", &path) };
+        let state = Arc::new(WsState::new(dir.path().join("vault"), None));
+        let started = crate::ws::start_driver_turn_if(
+            &state,
+            "t-config",
+            "go".to_string(),
+            json!({"mode": RESUME_MODE}),
+            Box::new(|| true),
+        )
+        .await;
+        assert_eq!(started, DriverStart::NoConfig);
         assert!(state.active_chat_turns.read().await.is_empty());
     }
 }

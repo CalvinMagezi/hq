@@ -65,7 +65,9 @@ async fn deliver(state: &Arc<WsState>, f: Followup) {
             let _ = followup::delivered(&state.db, &f);
             crate::session_driver::broadcast_sync(state, &thread);
         }
-        crate::ws::DriverStart::Busy => followup::busy(&state.db, &f),
+        crate::ws::DriverStart::Busy | crate::ws::DriverStart::NoConfig => {
+            followup::busy(&state.db, &f)
+        }
         crate::ws::DriverStart::Refused => followup::failed(
             &state.db,
             &f,

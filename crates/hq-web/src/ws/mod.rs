@@ -778,7 +778,7 @@ pub(crate) async fn start_driver_turn_if(
     }
     let tid = Some(thread_id.to_string());
     let Some(config) = load_config(state, &tid) else {
-        return DriverStart::Busy;
+        return DriverStart::NoConfig;
     };
     let history = thread_history(&state.db, thread_id, &config.context_fold);
     let record: SharedRecord = Arc::new(std::sync::Mutex::new(TurnRecord::with_driver(driver)));
@@ -821,6 +821,9 @@ pub(crate) enum DriverStart {
     Started,
     /// A reply is already running; the caller may try again.
     Busy,
+    /// HQ's configuration could not be read, so no turn can start. Callers that retry treat it
+    /// as `Busy`; one that would otherwise wait for ever says so (the owner's answers do).
+    NoConfig,
     /// This chat never takes such a turn; the caller must not retry.
     Refused,
 }

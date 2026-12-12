@@ -123,7 +123,7 @@ where
             crate::session_driver::broadcast_sync(state, &thread_id);
             true
         }
-        DriverStart::Busy | DriverStart::Refused => {
+        DriverStart::Busy | DriverStart::NoConfig | DriverStart::Refused => {
             let _ = routines::release_claim(&state.db, &routine.id, due.planned_at);
             true
         }

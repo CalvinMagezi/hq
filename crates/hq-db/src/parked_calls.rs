@@ -16,6 +16,8 @@ use crate::Database;
 pub const PARKED: &str = "parked";
 pub const RESUMING: &str = "resuming";
 pub const RESUMED: &str = "resumed";
+/// A slot held for a call that is asking inside its turn ([`reserve`]); not yet a parked call.
+pub const RESERVED: &str = "reserved";
 /// Most calls one chat may have parked. Parked calls are outside the cap of five waiting cards (a
 /// job must be able to go on asking), so this is the bound on cards: a chat at it gets no new card
 /// until the owner answers one.
@@ -57,10 +59,70 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Parked> {
     })
 }
 
+/// A slot in the chat's bound taken before the card is made (status `reserved`): the call asks
+/// the owner for up to a minute inside its turn, and the bound must hold for the cards in that
+/// window too, so five calls asking at once cannot all pass a check made before any of them wrote.
+/// `Ok(false)` when the chat is at its bound. The count and the write are one statement, so they
+/// cannot interleave with another caller's. A reservation that is never promoted
+/// ([`park`]) or released ([`unreserve`]) is deleted by [`recover_stale`].
+pub fn reserve(
+    db: &Database,
+    scope: &str,
+    dedup_key: &str,
+    tool: &str,
+    args_json: &str,
+    tainted: bool,
+    fallback_expires_at: i64,
+) -> Result<bool> {
+    let now = chrono::Utc::now().timestamp();
+    db.with_conn(|c| {
+        let n = c.execute(
+            "INSERT INTO parked_calls
+               (id, scope, dedup_key, tool, args_json, tainted, status, created_at, expires_at,
+                item_id)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, 'reserved', ?7, ?8, NULL
+             WHERE (SELECT COUNT(*) FROM parked_calls
+                    WHERE scope = ?2 AND status IN ('parked','resuming','reserved')
+                      AND dedup_key <> ?3) < ?9
+             ON CONFLICT(dedup_key) DO UPDATE SET scope = excluded.scope, tool = excluded.tool,
+               args_json = excluded.args_json, tainted = excluded.tainted, status = 'reserved',
+               created_at = excluded.created_at, expires_at = excluded.expires_at,
+               item_id = NULL, settled_at = NULL, claimed_at = NULL",
+            params![
+                uuid::Uuid::new_v4().to_string(),
+                scope,
+                dedup_key,
+                tool,
+                args_json,
+                tainted as i64,
+                now,
+                fallback_expires_at,
+                MAX_PARKED_PER_CHAT
+            ],
+        )?;
+        Ok(n > 0)
+    })
+}
+
+/// Gives back a reservation the call did not need (the owner answered inside the wait, or the card
+/// was refused). Leaves every other row alone.
+pub fn unreserve(db: &Database, dedup_key: &str) -> Result<()> {
+    db.with_conn(|c| {
+        c.execute(
+            "DELETE FROM parked_calls WHERE dedup_key = ?1 AND status = 'reserved'",
+            [dedup_key],
+        )?;
+        Ok(())
+    })
+}
+
 /// Parks the call behind `dedup_key`, for the request that is current now. Ok means a parked row
 /// exists for this request; anything else is an error, so a caller never tells a model "parked"
-/// for a call nothing will resume. The row lasts as long as the request's own approval can be
-/// spent (`fallback_expires_at` when the request carries no expiry).
+/// for a call nothing will resume. A reservation ([`reserve`]) becomes the parked row; a call with
+/// none is inserted only if the chat is below its bound, in one statement. A row that was cancelled
+/// or settled is never brought back here: only a new request does that, through [`reserve`]. The
+/// row lasts as long as the request's own approval can be spent (`fallback_expires_at` when the
+/// request carries no expiry).
 pub fn park(
     db: &Database,
     scope: &str,
@@ -79,20 +141,22 @@ pub fn park(
     };
     let now = chrono::Utc::now().timestamp();
     db.with_conn(|c| {
-        let existing: Option<(String, Option<String>)> = c
+        let existing: Option<String> = c
             .query_row(
-                "SELECT status, item_id FROM parked_calls WHERE dedup_key = ?1",
+                "SELECT status FROM parked_calls WHERE dedup_key = ?1",
                 [dedup_key],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| r.get(0),
             )
             .optional()?;
-        match existing {
+        match existing.as_deref() {
             None => {
-                c.execute(
+                let n = c.execute(
                     "INSERT INTO parked_calls
                        (id, scope, dedup_key, tool, args_json, tainted, status, created_at,
                         expires_at, item_id)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'parked', ?7, ?8, ?9)",
+                     SELECT ?1, ?2, ?3, ?4, ?5, ?6, 'parked', ?7, ?8, ?9
+                     WHERE (SELECT COUNT(*) FROM parked_calls
+                            WHERE scope = ?2 AND status IN ('parked','resuming','reserved')) < ?10",
                     params![
                         uuid::Uuid::new_v4().to_string(),
                         scope,
@@ -102,36 +166,34 @@ pub fn park(
                         tainted as i64,
                         now,
                         expires_at,
-                        item_id
+                        item_id,
+                        MAX_PARKED_PER_CHAT
                     ],
                 )?;
-            }
-            Some((status, old)) if old == item_id => {
-                // The same request: it is parked already, or it was settled or cancelled and a late
-                // caller (a turn still waiting when Stop was pressed) must not bring it back.
-                if status != PARKED {
-                    bail!("this request is not parked (it is {status})");
+                if n == 0 {
+                    bail!("this chat already has {MAX_PARKED_PER_CHAT} calls parked");
                 }
             }
-            Some(_) => {
-                // A newer request for the same call replaces what was left of the older one.
-                c.execute(
-                    "UPDATE parked_calls SET scope = ?2, tool = ?3, args_json = ?4, tainted = ?5,
-                       status = 'parked', created_at = ?6, expires_at = ?7, item_id = ?8,
-                       settled_at = NULL, claimed_at = NULL
-                     WHERE dedup_key = ?1",
+            Some(RESERVED) => {
+                let n = c.execute(
+                    "UPDATE parked_calls SET status = 'parked', item_id = ?2, expires_at = ?3,
+                       tainted = ?4, args_json = ?5, tool = ?6
+                     WHERE dedup_key = ?1 AND status = 'reserved'",
                     params![
                         dedup_key,
-                        scope,
-                        tool,
-                        args_json,
-                        tainted as i64,
-                        now,
+                        item_id,
                         expires_at,
-                        item_id
+                        tainted as i64,
+                        args_json,
+                        tool
                     ],
                 )?;
+                if n == 0 {
+                    bail!("the reservation for this request is gone");
+                }
             }
+            Some(PARKED) => {} // parked already (the call was made again while it waited)
+            Some(status) => bail!("this request is not parked (it is {status})"),
         }
         Ok(())
     })
@@ -153,7 +215,7 @@ pub fn list_parked(db: &Database) -> Result<Vec<Parked>> {
 pub fn count_parked(db: &Database, scope: &str) -> Result<i64> {
     db.with_conn(|c| {
         Ok(c.query_row(
-            "SELECT COUNT(*) FROM parked_calls WHERE scope = ?1 AND status IN ('parked','resuming')",
+            "SELECT COUNT(*) FROM parked_calls WHERE scope = ?1 AND status IN ('parked','resuming','reserved')",
             [scope],
             |r| r.get(0),
         )?)
@@ -231,6 +293,11 @@ pub fn release(db: &Database, id: &str) -> Result<()> {
 /// pass held it. Returns how many.
 pub fn recover_stale(db: &Database, older_than: i64) -> Result<usize> {
     db.with_conn(|c| {
+        // A reservation outlives its wait only if the turn died inside it.
+        c.execute(
+            "DELETE FROM parked_calls WHERE status = 'reserved' AND created_at < ?1",
+            [older_than],
+        )?;
         Ok(c.execute(
             "UPDATE parked_calls SET status = 'parked', claimed_at = NULL
              WHERE status = 'resuming' AND COALESCE(claimed_at, 0) < ?1",
@@ -257,7 +324,7 @@ pub fn cancel_all(db: &Database) -> Result<usize> {
     db.with_conn(|c| {
         Ok(c.execute(
             "UPDATE parked_calls SET status = 'cancelled', settled_at = ?1
-             WHERE status IN ('parked', 'resuming')",
+             WHERE status IN ('parked', 'resuming', 'reserved')",
             [chrono::Utc::now().timestamp()],
         )?)
     })
@@ -269,7 +336,8 @@ pub fn purge_settled(db: &Database, before: i64) -> Result<usize> {
     db.with_conn(|c| {
         Ok(c.execute(
             "DELETE FROM parked_calls
-             WHERE status NOT IN ('parked','resuming') AND COALESCE(settled_at, created_at) < ?1",
+             WHERE status NOT IN ('parked','resuming','reserved')
+               AND COALESCE(settled_at, created_at) < ?1",
             [before],
         )?)
     })
@@ -360,6 +428,7 @@ mod tests {
         settle(&db, &id, "expired").unwrap();
         assert!(park(&db, "web:t1", "k1", "bash", "{}", true, i64::MAX / 2).is_err());
         std::thread::sleep(std::time::Duration::from_millis(5));
+        assert!(reserve(&db, "web:t1", "k1", "bash", "{}", true, i64::MAX / 2).unwrap());
         request(&db, "k1");
         park(&db, "web:t1", "k1", "bash", "{}", true, i64::MAX / 2 + 5).unwrap();
         let again = get(&db, "k1").unwrap().unwrap();
@@ -443,8 +512,128 @@ mod tests {
         assert!(list_parked(&db).unwrap().is_empty());
         // The same call asked again afterwards is a new request and parks.
         std::thread::sleep(std::time::Duration::from_millis(5));
+        assert!(reserve(&db, "web:t1", "k1", "bash", "{}", false, i64::MAX / 2).unwrap());
         request(&db, "k1");
         park(&db, "web:t1", "k1", "bash", "{}", false, i64::MAX / 2).unwrap();
         assert_eq!(list_parked(&db).unwrap().len(), 1);
+    }
+
+    fn fill(db: &Database, n: i64) {
+        for i in 0..n {
+            park(
+                db,
+                "web:t1",
+                &format!("fill{i}"),
+                "bash",
+                "{}",
+                false,
+                i64::MAX / 2,
+            )
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn five_callers_at_fourteen_cannot_reach_nineteen() {
+        let db = db();
+        fill(&db, MAX_PARKED_PER_CHAT - 1);
+        let granted = std::thread::scope(|s| {
+            (0..5)
+                .map(|i| {
+                    let db = db.clone();
+                    s.spawn(move || {
+                        reserve(
+                            &db,
+                            "web:t1",
+                            &format!("p{i}"),
+                            "bash",
+                            "{}",
+                            false,
+                            i64::MAX / 2,
+                        )
+                        .unwrap()
+                    })
+                })
+                .collect::<Vec<_>>()
+                .into_iter()
+                .map(|h| h.join().unwrap())
+                .filter(|got| *got)
+                .count()
+        });
+        assert_eq!(granted, 1, "one slot was left");
+        assert_eq!(count_parked(&db, "web:t1").unwrap(), MAX_PARKED_PER_CHAT);
+    }
+
+    #[test]
+    fn park_enforces_the_bound_too_when_nothing_was_reserved() {
+        let db = db();
+        fill(&db, MAX_PARKED_PER_CHAT - 1);
+        let parked = std::thread::scope(|s| {
+            (0..5)
+                .map(|i| {
+                    let db = db.clone();
+                    s.spawn(move || {
+                        park(
+                            &db,
+                            "web:t1",
+                            &format!("q{i}"),
+                            "bash",
+                            "{}",
+                            false,
+                            i64::MAX / 2,
+                        )
+                        .is_ok()
+                    })
+                })
+                .collect::<Vec<_>>()
+                .into_iter()
+                .map(|h| h.join().unwrap())
+                .filter(|ok| *ok)
+                .count()
+        });
+        assert_eq!(parked, 1);
+        assert_eq!(count_parked(&db, "web:t1").unwrap(), MAX_PARKED_PER_CHAT);
+        // Another chat has its own bound.
+        assert!(reserve(&db, "web:t2", "other", "bash", "{}", false, i64::MAX / 2).unwrap());
+    }
+
+    #[test]
+    fn a_reservation_becomes_the_parked_row_or_is_given_back_or_swept() {
+        let db = db();
+        assert!(reserve(&db, "web:t1", "k1", "bash", "{}", false, i64::MAX / 2).unwrap());
+        assert!(
+            list_parked(&db).unwrap().is_empty(),
+            "not parked until the wait ends"
+        );
+        request(&db, "k1");
+        park(&db, "web:t1", "k1", "bash", "{}", false, i64::MAX / 2).unwrap();
+        assert_eq!(list_parked(&db).unwrap().len(), 1);
+        // The owner answered inside the wait: the slot goes back.
+        assert!(reserve(&db, "web:t1", "k2", "bash", "{}", false, i64::MAX / 2).unwrap());
+        unreserve(&db, "k2").unwrap();
+        assert!(get(&db, "k2").unwrap().is_none());
+        unreserve(&db, "k1").unwrap();
+        assert_eq!(
+            get(&db, "k1").unwrap().unwrap().status,
+            PARKED,
+            "a parked row stays"
+        );
+        // A turn that died inside its wait leaves a reservation, which is swept.
+        assert!(reserve(&db, "web:t1", "k3", "bash", "{}", false, i64::MAX / 2).unwrap());
+        let now = chrono::Utc::now().timestamp();
+        recover_stale(&db, now - STALE_CLAIM_SECS).unwrap();
+        assert!(get(&db, "k3").unwrap().is_some(), "just made");
+        recover_stale(&db, now + 5).unwrap();
+        assert!(get(&db, "k3").unwrap().is_none());
+    }
+
+    #[test]
+    fn stop_cancels_a_reservation_and_a_late_park_cannot_revive_it() {
+        let db = db();
+        assert!(reserve(&db, "web:t1", "k1", "bash", "{}", false, i64::MAX / 2).unwrap());
+        request(&db, "k1");
+        assert_eq!(cancel_all(&db).unwrap(), 1);
+        assert!(park(&db, "web:t1", "k1", "bash", "{}", false, i64::MAX / 2).is_err());
+        assert!(list_parked(&db).unwrap().is_empty());
     }
 }

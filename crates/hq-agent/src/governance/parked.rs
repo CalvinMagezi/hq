@@ -59,31 +59,72 @@ pub(super) fn park(
     Some(parked_text(tool))
 }
 
-/// Why a new request is refused before its card exists: this chat already has the most parked
-/// calls it may (`MAX_PARKED_PER_CHAT`), so a looping model cannot pile up cards. Asking again for
-/// a call that is already parked is not a new request and never reaches this.
-pub(super) fn bound_refusal(approval: &OwnerApproval) -> Option<String> {
+/// Said when the database cannot be read: nothing is asked and nothing runs.
+fn lookup_failed() -> String {
+    "HQ could not check the owner's approvals just now; nothing ran. Try again shortly.".into()
+}
+
+/// Takes the chat's slot for a request before its card is made, or says why not. At the bound
+/// (`MAX_PARKED_PER_CHAT` calls parked or asking) the chat gets no new card, so a looping model
+/// cannot pile them up, and the slot is taken in the same statement that counts, so calls asking at
+/// once cannot all pass. A database that cannot be read refuses too: failing open here would let
+/// the bound lapse exactly when the store is unwell. Asking again for a call that is already parked
+/// is not a new request and never reaches this.
+pub(super) fn reserve(
+    approval: &OwnerApproval,
+    tool: &str,
+    args: &Value,
+    key: &str,
+    tainted: bool,
+) -> Result<(), String> {
     if !approval.scope.starts_with(WEB_SCOPE_PREFIX) || approval.scope == "web:new" {
-        return None;
+        return Ok(());
     }
-    let parked = hq_db::parked_calls::count_parked(&approval.db, &approval.scope).ok()?;
-    (parked >= hq_db::parked_calls::MAX_PARKED_PER_CHAT).then(|| {
-        format!(
+    let held = super::owner_approval::without_runtime_keys(args);
+    let expires = chrono::Utc::now().timestamp() + super::owner_approval::APPROVAL_TTL_HOURS * 3600;
+    let json = serde_json::to_string(&held).map_err(|_| lookup_failed())?;
+    match hq_db::parked_calls::reserve(
+        &approval.db,
+        &approval.scope,
+        key,
+        tool,
+        &json,
+        tainted,
+        expires,
+    ) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(format!(
             "{} requests from this chat are already parked for the owner. Carry on with work that \
              needs none of them, and ask for more once they have answered some.",
             hq_db::parked_calls::MAX_PARKED_PER_CHAT
-        )
-    })
+        )),
+        Err(e) => {
+            tracing::warn!(%e, "owner approval: reserving a slot failed");
+            Err(lookup_failed())
+        }
+    }
+}
+
+/// Gives the slot back when the call did not end up parked (the owner answered inside the wait, or
+/// the card was refused). A parked row is left alone.
+pub(super) fn unreserve(approval: &OwnerApproval, key: &str) {
+    if let Err(e) = hq_db::parked_calls::unreserve(&approval.db, key) {
+        tracing::warn!(%e, "owner approval: giving a slot back failed");
+    }
 }
 
 /// Run-time check for a call that was parked: an approval given while the chat was clean does not
 /// carry a call out once the chat has read outside text since. Nothing runs and the call asks again
 /// on a card that says so. (Stored text is re-read by `OwnerApproval::unchanged`, as for any call.)
 pub(super) fn recheck(approval: &OwnerApproval, key: &str, tainted_now: bool) -> Option<String> {
-    let row = hq_db::parked_calls::open_for_recheck(&approval.db, key)
-        .ok()
-        .flatten()
-        .filter(|row| row.scope == approval.scope)?;
+    let row = match hq_db::parked_calls::open_for_recheck(&approval.db, key) {
+        Ok(row) => row.filter(|row| row.scope == approval.scope)?,
+        // The approval is spent already; a store that cannot be read cannot vouch for the call.
+        Err(e) => {
+            tracing::warn!(%e, "owner approval: reading a parked call failed");
+            return Some(lookup_failed());
+        }
+    };
     // Judged once: the approval is spent either way, so a later ask of the same call starts clean.
     let _ = hq_db::parked_calls::mark_used(&approval.db, key);
     (tainted_now && !row.tainted).then(|| {

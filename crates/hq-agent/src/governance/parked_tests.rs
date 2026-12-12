@@ -233,3 +233,90 @@ async fn the_bound_on_parked_calls_is_kept_before_the_card_is_made() {
         .unwrap();
     assert!(!again.contains("already parked"), "{again}");
 }
+
+fn break_the_parked_table(db: &Database) {
+    db.with_conn(|c| {
+        c.execute("DROP TABLE parked_calls", [])?;
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_store_that_cannot_be_read_gets_no_card_and_nothing_runs() {
+    let (db, approval) = approval("web:main");
+    break_the_parked_table(&db);
+    let text = approval
+        .check("bash", &json!({"command": "ls"}))
+        .await
+        .unwrap();
+    assert!(text.contains("could not check"), "{text}");
+    assert_eq!(count_waiting(&db), 0, "no card was made");
+}
+
+#[tokio::test]
+async fn an_approved_call_whose_parked_row_cannot_be_read_does_not_run() {
+    let (db, approval) = approval("web:main");
+    let args = json!({"command": "echo hi"});
+    approval.check("bash", &args).await.unwrap();
+    assert!(value_items::approve_by_id(&db, &newest_request(&db)).unwrap());
+    break_the_parked_table(&db);
+    let text = approval.check("bash", &args).await;
+    assert!(
+        text.is_some_and(|t| t.contains("could not check")),
+        "a call the store cannot vouch for must not run"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn five_asks_at_fourteen_make_one_card_not_five() {
+    let (db, approval) = approval("web:main");
+    for i in 0..14 {
+        hq_db::parked_calls::park(
+            &db,
+            "web:main",
+            &format!("earlier{i}"),
+            "bash",
+            "{}",
+            false,
+            i64::MAX / 2,
+        )
+        .unwrap();
+    }
+    let tasks: Vec<_> = (0..5)
+        .map(|i| {
+            let approval = approval.clone();
+            tokio::spawn(async move {
+                approval
+                    .check("bash", &json!({"command": format!("cargo test -p c{i}")}))
+                    .await
+                    .unwrap()
+            })
+        })
+        .collect();
+    let mut refused = 0;
+    for task in tasks {
+        if task.await.unwrap().contains("already parked") {
+            refused += 1;
+        }
+    }
+    assert_eq!(refused, 4, "one slot was left");
+    assert_eq!(count_waiting(&db), 1, "one card, not five");
+    assert_eq!(
+        hq_db::parked_calls::count_parked(&db, "web:main").unwrap(),
+        hq_db::parked_calls::MAX_PARKED_PER_CHAT
+    );
+}
+
+#[tokio::test]
+async fn a_refused_card_gives_its_slot_back() {
+    let (db, approval) = approval("web:main");
+    // Arguments too large to review on a card are refused after the slot was taken.
+    let big = json!({"command": "x".repeat(200_000)});
+    let text = approval.check("bash", &big).await.unwrap();
+    assert!(text.contains("too large"), "{text}");
+    assert_eq!(
+        hq_db::parked_calls::count_parked(&db, "web:main").unwrap(),
+        0
+    );
+}

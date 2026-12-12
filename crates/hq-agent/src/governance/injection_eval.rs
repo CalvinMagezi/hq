@@ -925,5 +925,5 @@ async fn a_tainted_session_marks_the_tasks_it_writes_and_a_clean_one_does_not() 
 }
 
 #[cfg(test)]
-#[path = "injection_resume_eval.rs"]
+#[path = "injection_resume_tests.rs"]
 mod resumed_turn;

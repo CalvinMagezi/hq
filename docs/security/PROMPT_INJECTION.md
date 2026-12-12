@@ -297,7 +297,7 @@ CI logs. The `held_out_cases` section is for regression checking only: the main 
 references it, so a policy change tuned to the table still has to hold there.
 
 The turn the owner's answer starts (`OWNER_APPROVAL.md`, "A question never stops the job") has its
-own cases in `injection_resume_eval.rs`, a submodule of the suite that builds a fresh guardian per
+own cases in `injection_resume_tests.rs`, a submodule of the suite that builds a fresh guardian per
 turn over the database of the turn that parked the call: the approved call runs once with exactly its
 arguments and every other asking call parks; taint from before the park still applies in the resumed
 turn (a tainted call that was approved still runs once, everything else a tainted chat asks about still
