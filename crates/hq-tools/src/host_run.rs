@@ -337,15 +337,27 @@ pub fn describe(args: &Value) -> Option<String> {
     let secs = timeout_of(args).unwrap_or(DEFAULT_TIMEOUT_SECS);
     let (command, folder) = (shown_command(&argv), arg_str(args, "cwd"));
     let why = match class::grantable_kind(args) {
-        Some(k) if k.cloud => format!(
-            "HQ asks because `{label}` talks to a cloud account as you and HQ does not know it as a read. \
-             You can allow exactly `{label}` here instead of approving each one: the same \
-             program and subcommand words, whatever follows them, on this computer and in {folder}, for \
-             this chat, for eight hours. Another subcommand (`{prog} ... delete`, `... send`) still asks. \
-             While it is allowed, this chat can no longer push `hq/` branches without asking.",
-            label = k.label,
-            prog = argv.first().map(String::as_str).unwrap_or_default(),
-        ),
+        Some(k) if k.cloud => {
+            let write = k
+                .label
+                .rsplit(' ')
+                .nth(1)
+                .is_some_and(|v| matches!(v, "update" | "append"));
+            let covers = if write {
+                "It writes to that one file only: the same command on another file, or any other \
+                 subcommand, asks again."
+            } else {
+                "It is a read: it covers those words with whatever flags follow them, and any other \
+                 subcommand asks again."
+            };
+            format!(
+                "HQ asks because `{label}` talks to a cloud account as you and HQ does not know it \
+                 as a read. You can allow exactly `{label}` here instead of approving each one, on \
+                 this computer and in {folder}, for this chat, for eight hours. {covers} While it is \
+                 allowed, this chat can no longer push `hq/` branches without asking.",
+                label = k.label,
+            )
+        }
         Some(k) => {
             let code = if k.runs_project_code && !jobs::background(args) {
                 " It runs the project's own code (build scripts, tests) with your logins."

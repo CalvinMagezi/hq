@@ -2374,7 +2374,8 @@ async fn read_only_mode_asks_the_owner_instead_of_refusing() {
 // ---- Cloud reads, cloud allows and the push tripwire ----
 
 const WORK: &str = "/Users/alice/Documents/GitHub/app";
-const SHEET_PARAMS: &str = r#"{"spreadsheetId":"abc","range":"A1"}"#;
+const SHEET_ID: &str = "1AbCdEfGhIjKlMnOpQrSt";
+const SHEET_PARAMS: &str = r#"{"spreadsheetId":"1AbCdEfGhIjKlMnOpQrSt","range":"A1"}"#;
 
 fn call_in(cwd: &str, argv: Value) -> Value {
     let mut call = probe_call(argv);
@@ -2485,7 +2486,7 @@ async fn an_unattended_turn_runs_no_cloud_command() {
         &db,
         "web:t1",
         "/Users/alice/project",
-        "gws sheets spreadsheets values update",
+        &format!("gws sheets spreadsheets values update {SHEET_ID}"),
     );
     for store in [Some(&db), None] {
         for call in [
@@ -2506,7 +2507,8 @@ async fn an_unattended_turn_runs_no_cloud_command() {
 async fn a_cloud_allow_covers_its_label_only_and_never_a_sensitive_command() {
     let marker = hq_tools::host_run::MARKER_ARG;
     let folder = "/Users/alice/project";
-    let label = "gws sheets spreadsheets values update";
+    let label = format!("gws sheets spreadsheets values update {SHEET_ID}");
+    let label = label.as_str();
     let db = Arc::new(hq_db::Database::open_memory().unwrap());
     // Asks first, and the card says what an allow would cover.
     let guardian = guardian_in(&db, "web:t1");
@@ -2522,6 +2524,7 @@ async fn a_cloud_allow_covers_its_label_only_and_never_a_sensitive_command() {
         })
         .unwrap();
     assert!(card.contains(&format!("allow exactly `{label}`")), "{card}");
+    assert!(card.contains("that one file only"), "{card}");
     assert!(card.contains("eight hours"), "{card}");
 
     allow_label(&db, "web:t1", folder, label);
@@ -2544,6 +2547,13 @@ async fn a_cloud_allow_covers_its_label_only_and_never_a_sensitive_command() {
     allow_label(&db2, "web:t1", folder, "gws sheets spreadsheets values get");
     let guardian = guardian_in(&db2, "web:t1");
     assert!(asks(&run_on_computer(&guardian, &sheet_update()).await));
+
+    // A grant for one spreadsheet does not cover another.
+    let mut other_sheet = sheet_update();
+    other_sheet["argv"][6] =
+        serde_json::json!(SHEET_PARAMS.replace(SHEET_ID, "9ZyXwVuTsRqPoNmLkJiH"));
+    let text = run_on_computer(&guardian_in(&db, "web:t1"), &other_sheet).await;
+    assert!(asks(&text), "{text}");
 
     // Another folder, computer, chat or subcommand is not covered.
     let mut other_folder = sheet_update();
@@ -2634,7 +2644,7 @@ async fn the_push_tripwire_makes_an_hq_push_ask_after_a_cloud_read_or_allow() {
                 &db,
                 "web:t1",
                 "/Users/alice/project",
-                "gws sheets spreadsheets values update",
+                &format!("gws sheets spreadsheets values update {SHEET_ID}"),
             );
             assert!(
                 run_on_computer(&guardian, &sheet_update())

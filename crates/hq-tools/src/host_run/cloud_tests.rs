@@ -173,54 +173,164 @@ fn the_strict_cloud_reads_run_and_nothing_near_them_does() {
     }
 }
 
+fn words(a: &[String]) -> Vec<&str> {
+    a.iter().map(String::as_str).collect()
+}
+
 #[test]
 fn an_allow_is_the_program_and_its_subcommand_words_and_a_wide_range_of_things_never_has_one() {
     let json = r#"{"values":[["a"]]}"#;
-    let update = [
-        "gws",
-        "sheets",
-        "spreadsheets",
-        "values",
-        "update",
-        "--params",
-        "{}",
-        "--json",
-        json,
-    ];
+    let on = |service: &str, id_key: &str, id: &str, verb: &str| {
+        [
+            "gws".to_string(),
+            service.to_string(),
+            "things".to_string(),
+            verb.to_string(),
+            "--params".to_string(),
+            format!(r#"{{"{id_key}":"{id}","range":"A1"}}"#),
+            "--json".to_string(),
+            json.to_string(),
+        ]
+    };
     let ok: &[(&[&str], &str)] = &[
-        (&update, "gws sheets spreadsheets values update"),
         (
-            &[
-                "gcloud",
-                "compute",
-                "instances",
-                "describe",
-                "vm1",
-                "--zone",
-                "eu",
-            ],
-            "gcloud compute instances describe vm1",
+            &["gcloud", "compute", "instances", "list", "--zone", "eu"],
+            "gcloud compute instances list",
         ),
         (
             &["aws", "ec2", "describe-instances", "--region", "eu"],
             "aws ec2 describe-instances",
         ),
-        (&["vercel", "inspect", "my-app"], "vercel inspect my-app"),
-        (
-            &["stripe", "customers", "list", "--limit", "3"],
-            "stripe customers list",
-        ),
+        (&["aws", "s3api", "list-buckets"], "aws s3api list-buckets"),
+        (&["vercel", "project", "list"], "vercel project list"),
         (&["supabase", "projects", "list"], "supabase projects list"),
+        (&["az", "vm", "list", "-g", "rg1"], "az vm list"),
         (
-            &["kubectl", "scale", "web", "--replicas", "2"],
-            "kubectl scale web",
+            &["gws", "drive", "files", "search"],
+            "gws drive files search",
         ),
+        (&["kubectl", "top", "show"], "kubectl top show"),
     ];
     for (a, label) in ok {
         assert_eq!(grant_label(a).as_deref(), Some(*label), "{a:?}");
     }
 
+    // The one write: update or append on a Google Sheet, Doc or Deck, with the id in the label.
+    let id = "1AbCdEfGhIjKlMnOpQrSt";
+    let writes = [
+        ("sheets", "spreadsheetId", "update"),
+        ("sheets", "spreadsheetId", "append"),
+        ("docs", "documentId", "update"),
+        ("slides", "presentationId", "append"),
+    ];
+    for (service, key, verb) in writes {
+        let call = on(service, key, id, verb);
+        assert_eq!(
+            grant_label(&words(&call)),
+            Some(format!("gws {service} things {verb} {id}")),
+            "{call:?}"
+        );
+        // Another file is another label, so an allow for one covers one.
+        let other = on(service, key, "9ZyXwVuTsRqPoNmLkJiH", verb);
+        assert_ne!(grant_label(&words(&call)), grant_label(&words(&other)));
+    }
+    let not_writes = [
+        // Another service, another verb, the camelCase batch call, a missing or wrong id.
+        on("drive", "fileId", id, "update"),
+        on("gmail", "userId", id, "update"),
+        on("sheets", "spreadsheetId", id, "batchUpdate"),
+        on("sheets", "spreadsheetId", id, "create"),
+        on("sheets", "spreadsheetId", id, "clear"),
+        on("sheets", "documentId", id, "update"),
+        on("docs", "spreadsheetId", id, "update"),
+        on("sheets", "spreadsheetId", "short", "update"),
+        on("sheets", "spreadsheetId", "has space in id!", "update"),
+        on("sheets", "spreadsheetId", "../../etc/passwd/xx", "update"),
+    ];
+    for call in &not_writes {
+        assert_eq!(grant_label(&words(call)), None, "{call:?}");
+    }
+    let bare = ["gws", "sheets", "things", "update"];
+    let no_id = ["gws", "sheets", "things", "update", "--params", "{}"];
+    let twice = [
+        "gws",
+        "sheets",
+        "things",
+        "update",
+        "--params",
+        r#"{"spreadsheetId":"1AbCdEfGhIjKlMnOpQrSt"}"#,
+        "--params",
+        r#"{"spreadsheetId":"9ZyXwVuTsRqPoNmLkJiH"}"#,
+    ];
+    let dup_key = [
+        "gws",
+        "sheets",
+        "things",
+        "update",
+        "--params",
+        r#"{"spreadsheetId":"1AbCdEfGhIjKlMnOpQrSt","spreadsheetId":"9ZyXwVuTsRqPoNmLkJiH"}"#,
+    ];
+    let not_object = [
+        "gws",
+        "sheets",
+        "things",
+        "update",
+        "--params",
+        r#"["1AbCdEfGhIjKlMnOpQrSt"]"#,
+    ];
+    let one_word = [
+        "gws",
+        "sheets",
+        "update",
+        "--params",
+        r#"{"spreadsheetId":"1AbCdEfGhIjKlMnOpQrSt"}"#,
+    ];
+    for call in [&bare[..], &no_id, &twice, &dup_key, &not_object] {
+        assert_eq!(grant_label(call), None, "{call:?}");
+    }
+    assert!(
+        grant_label(&one_word).is_some(),
+        "service and verb are enough"
+    );
+
     let never: &[&[&str]] = &[
+        // Whole-account writes the review found: sharing, filters, money, roles, IAM, pushes.
+        &[
+            "gws",
+            "drive",
+            "permissions",
+            "create",
+            "--params",
+            r#"{"fileId":"x"}"#,
+        ],
+        &["gws", "gmail", "users", "settings", "filters", "create"],
+        &["stripe", "charges", "create", "--amount", "100"],
+        &["stripe", "customers", "list"],
+        &["az", "role", "assignment", "create", "--assignee", "x"],
+        &[
+            "gcloud",
+            "projects",
+            "add-iam-policy-binding",
+            "p",
+            "--member",
+            "m",
+            "--role",
+            "r",
+        ],
+        &[
+            "gcloud",
+            "projects",
+            "add-iam-policy-binding",
+            "list",
+            "--member",
+            "m",
+        ],
+        &["supabase", "db", "push"],
+        &["vercel", "promote", "dpl"],
+        &["vercel", "inspect", "my-app"],
+        &["kubectl", "scale", "web", "--replicas", "2"],
+        &["gcloud", "compute", "instances", "describe", "vm1"],
+        &["gws", "sheets", "values", "get-or-create"],
         // Shells, interpreters and runners, sudo and its kin.
         &["sh", "-c", "echo hi"],
         &["bash", "-c", "gws drive files list"],

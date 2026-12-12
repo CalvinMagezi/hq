@@ -5,18 +5,87 @@
 //! shape that lists or shows something and has no flag that writes, uploads or reads a file. It
 //! runs with no card in an attended chat, its output taints the chat as GitHub text does, and
 //! running one trips the push tripwire (`docs/security/OWNER_APPROVAL.md`). A **grantable**
-//! command is anything else from a short list of cloud programs that carries no destructive or
-//! sending word, no secret-shaped word and no upload or write-to-a-file flag; the owner may allow
-//! exactly its label (the program and the subcommand words before the first flag) for one chat,
-//! computer and folder. Neither is ever `Class::Workspace`: they never run unasked in a work folder.
+//! command is a read verb (`get`, `list`, `show`, `describe`, `search`) of a short list of cloud
+//! programs, or `update`/`append` on one named Google Sheet, Doc or Deck, and carries no destructive
+//! or sending word, no secret-shaped word and no upload or write-to-a-file flag; the owner may allow
+//! exactly its label (the program and the subcommand words before the first flag, plus the file id
+//! for a write) for one chat, computer and folder. Everything else asks every time. Neither is ever `Class::Workspace`: they never run unasked in a work folder.
 
 use serde_json::Value;
 
 /// Programs whose commands may be allowed for a chat. Shells, interpreters, runners, network and
 /// delete tools, `git` and `gh` are not here and never will be.
 const GRANTABLE_PROGRAMS: &[&str] = &[
-    "gws", "az", "gcloud", "aws", "vercel", "supabase", "kubectl", "stripe",
+    "gws", "az", "gcloud", "aws", "vercel", "supabase", "kubectl",
 ];
+
+/// The last subcommand word of a read a chat may be allowed to run: `get`, `list`, `show`,
+/// `describe`, `search`, or `get-...`, `list-...`, `describe-...` as `aws` spells them.
+fn read_verb(w: &str) -> bool {
+    matches!(w, "get" | "list" | "show" | "describe" | "search")
+        || ["get-", "list-", "describe-"]
+            .iter()
+            .any(|p| w.starts_with(p))
+}
+
+/// Words that change something, whole or as a piece of a hyphenated word. A read's subcommand
+/// words carry none of them, so a positional named `list` after `add-iam-policy-binding` is no read.
+const CHANGING_WORDS: &[&str] = &[
+    "create", "add", "set", "update", "insert", "patch", "push", "promote", "put", "post",
+    "enable", "disable", "grant", "bind", "binding", "import", "invite", "start", "restart",
+    "rollback", "scale", "cancel", "approve", "transfer", "charge", "refund", "pay", "assign",
+    "append", "write", "upload", "attach", "replace", "edit", "move", "clone", "init", "link",
+    "unlink", "pause", "resume", "rotate", "reset", "revert", "release", "submit", "confirm",
+    "capture", "mount", "unmount", "migrate", "invoke", "trigger", "alias", "pin", "unpin",
+];
+
+/// The destination key a write needs in `--params`, by the first word of a `gws` command.
+fn write_id_key(service: &str) -> Option<&'static str> {
+    match service {
+        "sheets" => Some("spreadsheetId"),
+        "docs" => Some("documentId"),
+        "slides" => Some("presentationId"),
+        _ => None,
+    }
+}
+
+/// A Google file id: letters, digits, `-` and `_`, as long as real ones.
+fn file_id(v: &str) -> bool {
+    (10..=100).contains(&v.len())
+        && v.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_".contains(c))
+}
+
+/// The one `--params` value of a command, when there is exactly one.
+fn single_params<'a>(flags: &[&'a str]) -> Option<&'a str> {
+    let mut found = None;
+    let mut i = 0;
+    while i < flags.len() {
+        let (flag, attached) = flag_parts(flags[i]);
+        if flag == "--params" {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(flag_value(attached, flags, &mut i)?);
+        }
+        i += 1;
+    }
+    found
+}
+
+/// The file a `gws sheets|docs|slides ... update|append` writes to, taken from `--params`, or
+/// `None` when the command names none, names it twice or names something that is no file id.
+fn write_destination(path: &[&str], flags: &[&str]) -> Option<String> {
+    let key = write_id_key(path.first()?)?;
+    let params = single_params(flags)?;
+    // One mention of the key, so a duplicate cannot be read one way here and another by the CLI.
+    if params.matches(&format!("\"{key}\"")).count() != 1 {
+        return None;
+    }
+    let json: Value = serde_json::from_str(params).ok()?;
+    let id = json.as_object()?.get(key)?.as_str()?;
+    file_id(id).then(|| id.to_string())
+}
 
 /// Words (whole words, split on anything that is not a letter or digit and at a lower-to-upper
 /// step) that make a command destructive, sending, or a way to run or sign in to something. A
@@ -180,7 +249,24 @@ pub fn grant_label(argv: &[&str]) -> Option<String> {
     if path.is_empty() || path.len() > MAX_PATH_WORDS || !path.iter().all(|w| subcommand_word(w)) {
         return None;
     }
-    Some(format!("{prog} {}", path.join(" ")))
+    let verb = *path.last()?;
+    let (_, flags) = split_path(&argv[1..]);
+    // What may be allowed is a list: reads, and the two writes below. Everything else asks.
+    if read_verb(verb)
+        && !path.iter().any(|w| {
+            pieces(w)
+                .iter()
+                .any(|p| CHANGING_WORDS.contains(&p.as_str()))
+        })
+    {
+        return Some(format!("{prog} {}", path.join(" ")));
+    }
+    // A write to one Google file: the label holds its id, so an allow covers that file only.
+    if prog == "gws" && path.len() >= 2 && matches!(verb, "update" | "append") {
+        let id = write_destination(path, flags)?;
+        return Some(format!("{prog} {} {id}", path.join(" ")));
+    }
+    None
 }
 
 /// Whether this is one of the strict cloud reads that run with no card.

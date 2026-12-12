@@ -159,20 +159,31 @@ unasked in a work folder, and none runs on a turn with nobody to ask.
   `--kubeconfig`, `-w`); `vercel ls|list`, `projects ls|list` and `domains ls`. No env, token or log
   commands. A flag nobody listed means the command is not a read and asks.
 - **Allow this kind here, for programs HQ does not know.** The card's existing "allow this kind
-  here" offer (`approve_pattern`) also covers a command whose program is one of `gws`, `az`,
-  `gcloud`, `aws`, `vercel`, `supabase`, `kubectl` or `stripe`. The allow's label is the program
-  plus every word before the first flag (at least one), such as `gws sheets spreadsheets values
-  update`, and it matches that exact label only, in the same chat, computer and folder, for eight
-  hours (`owner_command_grants`). The card says so in words. It is refused for a command with a
-  destructive or sending word (delete, remove, rm, destroy, purge, trash, drop, revoke, reset,
-  wipe, send, share, publish, deploy, merge, exec, run, login, logout, auth, apply, and a few of
-  the same kind), a word that mentions a secret, token, key, credential or password, an upload or
+  here" offer (`approve_pattern`) also covers a command of `gws`, `az`, `gcloud`, `aws`, `vercel`,
+  `supabase` or `kubectl`, but only from a list of what may be allowed (`cloud::grant_label`):
+  - **Reads:** the last subcommand word (every word before the first flag) is `get`, `list`,
+    `show`, `describe` or `search`, or starts with `get-`, `list-` or `describe-`, and no
+    subcommand word names a change (`create`, `add`, `set`, `push`, `promote`, `binding`, ...). The
+    label is the program and those words, such as `aws ec2 describe-instances`.
+  - **Writes, one kind only:** `gws sheets|docs|slides ... update|append` (the camelCase
+    `batchUpdate` stays out) with a `--params` that is one JSON object holding the destination id
+    (`spreadsheetId`, `documentId` or `presentationId`, once, a plain Google file id). The id is part
+    of the label, so an allow covers that one file and the same command on another file asks again.
+    This matters because allows hold in a chat that has read outside text: the destination is fixed
+    by the owner's yes, not by the model. No id means no allow.
+  - **Everything else asks every time**, including sharing, mail filters, role and IAM changes,
+    database pushes, promotions, and every `stripe` command (not on the list at all).
+  An allow matches its exact label only, in the same chat, computer and folder, for eight hours
+  (`owner_command_grants`), and the card says so in words. The older refusals stay as a second
+  layer: a destructive or sending word (delete, remove, rm, destroy, purge, trash, drop, revoke,
+  reset, wipe, send, share, publish, deploy, merge, exec, run, login, logout, auth, apply, and a few
+  of the same kind), a word that mentions a secret, token, key, credential or password, an upload or
   write-to-a-file flag (`--upload`, `--output`, `-o`, `--file`, `-f` and kin), a word that points
-  at a file or an address (`@file`, `~`, `/path`, `://`), and for every other program: shells,
+  at a file or an address (`@file`, `~`, `/path`, `://`), every other program (shells,
   interpreters and runners, `sudo`, delete and move tools, installs, network tools, host control,
-  anything that shows logins or keys, `git` and `gh` (their own rules stay), a program given as a
-  path, and a background job. Like a workspace allow it still holds once the chat read outside
-  text, because only the owner's own answer creates it.
+  anything that shows logins or keys, `git` and `gh`, a program given as a path), and a background
+  job. Like a workspace allow it still holds once the chat read outside text, because only the
+  owner's own answer creates it.
 - **Push tripwire.** Once a chat has run one of those cloud reads, or a command covered by one of
   those allows, `git push` of an `hq/` branch in that chat no longer runs unasked: it asks like any
   other push, and the card says why. The mark is a row in `owner_push_tripwire`, keyed by the chat
