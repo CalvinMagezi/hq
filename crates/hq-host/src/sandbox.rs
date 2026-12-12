@@ -1341,6 +1341,12 @@ pub(crate) fn confine(
                 own_spec.writable.push(dir);
             }
         }
+        if kind == "claude"
+            && let Some(claude) = &claude
+            && let Some(gateway) = crate::proxy_env::model_gateway(env, &claude.dir)
+        {
+            own_spec.allow.push(gateway);
+        }
         if let Some((_, hosts)) = AGENT_DEFAULT_ALLOW.iter().find(|(k, _)| *k == kind) {
             for host in *hosts {
                 if !own_spec.allow.iter().any(|a| a.host == *host) {
