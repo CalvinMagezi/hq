@@ -318,7 +318,7 @@ agent_host:
 
 A session whose working directory (or worktree) lies under a listed path gets the strict
 profile: the network is the allowlist, credential stores are hidden and writes stay in the
-project. The allowlist is `api.anthropic.com`, the HQ MCP endpoint and `allow_domains`; add the
+project. The allowlist is `api.anthropic.com`, the Claude account's own `https` gateway when its settings name one in `ANTHROPIC_BASE_URL`, the HQ MCP endpoint and `allow_domains`; add the
 package registries, the git host and the model APIs your project needs, then read the denied
 hosts the proxy logs. If the strict sandbox cannot be applied the launch fails; it never falls
 back to `open`. The list is empty by default. `hq doctor` prints the strict paths and the
@@ -457,7 +457,9 @@ The agent:
 - can connect only to its own egress proxy, the agent socket (`agent.sock`,
   pane tokens only, with its own connection limits, so an agent cannot crowd the
   operator off `host.sock`) and any `agent_host.sandbox.loopback_ports` (below). The proxy allows
-  `api.anthropic.com`, the HQ MCP endpoint and `agent_host.sandbox.allow_domains`,
+  `api.anthropic.com`, a Claude account's own `https` gateway (`ANTHROPIC_BASE_URL` in the
+  account's `settings.json`, which the sandbox keeps read-only, else the launch profile's), the HQ
+  MCP endpoint and `agent_host.sandbox.allow_domains`,
   resolves names itself, and refuses private, loopback and link-local addresses
   unless the endpoint is the MCP one or a listed loopback port. A tunnel must open with a TLS hello naming
   the host it asked for. Every decision is logged
