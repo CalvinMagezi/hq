@@ -84,7 +84,14 @@ fn approval_from_row(row: &rusqlite::Row) -> rusqlite::Result<Option<serde_json:
         .then(|| hq_tools::host_run::grantable_kind(&args))
         .flatten()
         .map(|k| {
-            serde_json::json!({ "label": k.label, "runs_code": k.runs_project_code, "cloud": k.cloud })
+            // The button does not need a file id; the card above it shows the whole command.
+            let label = match k.label.rsplit_once(' ') {
+                Some((head, _)) if head.ends_with(" update") || head.ends_with(" append") => {
+                    format!("{head} on this file")
+                }
+                _ => k.label,
+            };
+            serde_json::json!({ "label": label, "runs_code": k.runs_project_code, "cloud": k.cloud })
         });
     let summary = hq_tools::approval_note::summary(&tool, &args);
     // The chat had read outside text when it asked: the apps then keep the card's full words in view before Allow.

@@ -231,7 +231,7 @@ fn an_allow_is_the_program_and_its_subcommand_words_and_a_wide_range_of_things_n
             "{call:?}"
         );
         // Another file is another label, so an allow for one covers one.
-        let other = on(service, key, "9ZyXwVuTsRqPoNmLkJiH", verb);
+        let other = on(service, key, "9ZyXwVuTsRqPoNmLkJiH", verb); // gitleaks:allow
         assert_ne!(grant_label(&words(&call)), grant_label(&words(&other)));
     }
     let not_writes = [

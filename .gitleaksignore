@@ -7,3 +7,6 @@ b0250b78c27f91c350cca907834fa3f91bcc87be:apps/site/public/install.ps1:generic-ap
 # Reviewed: RFC 6455's sample Sec-WebSocket-Key in a router test, flagged as a
 # generic key; the line carries `gitleaks:allow` from a later commit.
 8885b31d5eb16c8e5196686ae9b90fe9cbbed488:crates/hq-web/src/lib.rs:generic-api-key:855
+# Reviewed: a made-up Google file id in a cloud command test; the line carries
+# `gitleaks:allow` from a later commit.
+d62e036cf5527b02cdb0063373a4f165f624896f:crates/hq-tools/src/host_run/cloud_tests.rs:generic-api-key:234

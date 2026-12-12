@@ -63,7 +63,7 @@ pub const TAINT_NOTE: &str = "This chat has read outside text (a web page, a fil
 
 /// First line of a push card once the chat has run a cloud read or a cloud allow: the push no longer
 /// goes out without a card, because what the chat read there could be in a commit.
-pub const PUSH_TRIPWIRE_NOTE: &str = "This chat has read from a cloud account or run a command you allowed for one, and text from there could end up in a commit. Pushing even an hq/ branch needs your yes from now on in this chat.";
+pub const PUSH_TRIPWIRE_NOTE: &str = "This chat has read from a cloud account or run a command you allowed for one, and text from there could end up in a commit. Pushing even an hq/ branch needs your yes for eight hours after the last such use.";
 
 /// Words in a command, and the characters across them, so the card stays readable.
 const MAX_WORDS: usize = 64;
@@ -355,7 +355,7 @@ pub fn describe(args: &Value) -> Option<String> {
                 "HQ asks because `{label}` talks to a cloud account as you and HQ does not know it \
                  as a read. You can allow exactly `{label}` here instead of approving each one, on \
                  this computer and in {folder}, for this chat, for eight hours. {covers} While it is \
-                 allowed, this chat can no longer push `hq/` branches without asking.",
+                 allowed, and for eight hours after its last use, pushing an `hq/` branch asks.",
                 label = k.label,
             )
         }

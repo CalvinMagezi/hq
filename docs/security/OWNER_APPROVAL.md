@@ -189,7 +189,7 @@ unasked in a work folder, and none runs on a turn with nobody to ask.
 - **Push tripwire.** Once a chat has run one of those cloud reads, or a command covered by one of
   those allows, `git push` of an `hq/` branch in that chat no longer runs unasked: it asks like any
   other push, and the card says why. The mark is a row in `owner_push_tripwire`, keyed by the chat
-  scope like the allows, and it never lapses, as the chat's own taint record does; the session also
+  scope like the allows, and it lapses eight hours after the last cloud use (the owner has one long chat, so a lasting mark would never clear); the session also
   keeps a flag, so a mark that could not be stored still holds for the rest of the turn. The check
   runs before a chat allow of `git push` and before the work-folder rule, so neither reaches
   around it. `sh -c` is sensitive and asks anyway; a helper's own push is a different route
