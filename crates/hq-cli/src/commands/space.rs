@@ -302,6 +302,14 @@ pub enum HookAgent {
 }
 
 impl HookAgent {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::Antigravity => "antigravity",
+        }
+    }
+
     pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "claude" => Some(Self::Claude),
@@ -594,6 +602,9 @@ pub fn run_hook(event: &str, agent: &str) -> Result<()> {
         cwd: std::env::current_dir().ok(),
         now: now(),
     };
+    if let Some(pane) = &ctx.pane {
+        presence::mark_hook_heard(&ctx.dir, pane, agent.name());
+    }
     match hook_reply_for(agent, event, &input, &ctx) {
         Some(reply) => println!("{reply}"),
         None if agent == HookAgent::Antigravity && HookEvent::parse(agent, event).is_some() => {

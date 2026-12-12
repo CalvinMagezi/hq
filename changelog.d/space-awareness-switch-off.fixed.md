@@ -1,0 +1,1 @@
+A desktop pane now counts as hooked only when its agent's space-awareness switch is on and one of its hooks has actually run there. Otherwise, including Codex before you trust the hooks in Codex, it gets the same file tracking and idle notices as agents without hooks, instead of hearing nothing.

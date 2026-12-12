@@ -154,6 +154,11 @@ impl PresenceOut {
         &self.dir
     }
 
+    /// Sets which agents hear about the space through their own hooks.
+    pub fn set_hooked(&self, hooked: Vec<crate::awareness::AgentKind>) {
+        self.unhooked.lock().unwrap().hooked = hooked;
+    }
+
     /// Brings the notes up to date with `layout` and what the host knows of its panes. Failing to
     /// write is not an error worth showing: the notes are a convenience.
     pub fn update(&self, layout: &Layout, agents: &BTreeMap<String, AgentView>, now: i64) {
@@ -252,10 +257,19 @@ impl PresenceOut {
             let prev = state.seen.get(&note.space).cloned().unwrap_or_default();
             let (curr, events) = diff_panes(&prev, &note.panes);
             state.seen.insert(note.space.clone(), curr);
+            for event in &events {
+                if let Event::Left { pane, .. } = event {
+                    presence::forget_hook(&self.dir, pane);
+                }
+            }
             if !events.is_empty() {
                 let _ = space_events::append(&self.dir, &key, now, &events);
             }
         } else {
+            // An agent that ended while the app was closed leaves its mark behind.
+            for pane in note.panes.iter().filter(|p| p.agent.is_none()) {
+                presence::forget_hook(&self.dir, &pane.pane);
+            }
             state
                 .seen
                 .insert(note.space.clone(), agent_panes(&note.panes));
