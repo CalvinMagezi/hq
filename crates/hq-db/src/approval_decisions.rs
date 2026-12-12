@@ -217,7 +217,10 @@ const ONE_SUBCMD_PROGRAMS: &[&str] = &[
 ];
 
 /// Programs structured as `<prog> <group> <verb>` (up to 2 leading subcommand words).
-const TWO_SUBCMD_PROGRAMS: &[&str] = &["gh", "glab", "aws", "gcloud", "az", "gws"];
+const TWO_SUBCMD_PROGRAMS: &[&str] = &["gh", "glab", "aws", "gcloud", "az"];
+
+/// `gws <service> <resource ...> <verb>` needs every word to keep the verb.
+const GWS_SUBCMDS: usize = 5;
 
 /// `git` subcommands that themselves take a nested subcommand word (`git remote add`, `git stash pop`).
 const GIT_NESTED_GROUPS: &[&str] = &[
@@ -384,6 +387,13 @@ pub fn command_shape_from_argv(argv: &[&str]) -> String {
         } else {
             format!("sudo {inner}")
         };
+    }
+
+    if prog == "gws" {
+        let words = argv[i..].iter().take_while(|w| is_subcommand_word(w));
+        let mut out = vec![prog.as_str()];
+        out.extend(words.take(GWS_SUBCMDS).copied());
+        return out.join(" ");
     }
 
     let max_subcmds = if TWO_SUBCMD_PROGRAMS.contains(&prog.as_str()) {
