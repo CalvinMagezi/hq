@@ -1026,7 +1026,7 @@ mod tests {
                 &["Users", "alice", "secret", "Top", "message"],
             ),
             (
-                "git -C /Users/alice/private-repo -c user.email=a@b.com push origin main",
+                "git -C /Users/alice/private-repo -c user.email=a@b.com push origin main", // gitleaks:allow
                 "git push",
                 &["Users", "alice", "private", "a@b.com", "origin", "main"],
             ),
@@ -1036,12 +1036,12 @@ mod tests {
                 &["Users", "alice", "secret", "main"],
             ),
             (
-                "GITHUB_TOKEN=ghp_1234567890abcdef gh pr create --title 'Client launch' --body 'sk-live-999'",
+                "GITHUB_TOKEN=ghp_1234567890abcdef gh pr create --title 'Client launch' --body 'sk-live-999'", // gitleaks:allow
                 "gh pr create",
                 &["ghp_", "123456", "Client", "launch", "sk-live"],
             ),
             (
-                "gh api /repos/acme/private-repo/pulls",
+                "gh api /repos/acme/private-repo/pulls", // gitleaks:allow
                 "gh api",
                 &["acme", "private", "pulls"],
             ),
@@ -1182,7 +1182,7 @@ mod tests {
                 &["42", "squash"],
             ),
             (
-                "google_workspace",
+                "google_workspace", // gitleaks:allow
                 json!({
                     "command": "gmail send --to ceo@acme.com --subject 'Confidential' --body 'wire $50k'"
                 }),
