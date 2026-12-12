@@ -36,8 +36,8 @@
 //! by shape. The destination is the real limit (`docs/security/PUBLISH.md`).
 
 use hq_core::publish_check::{
-    BOUND_REMOTE_NAME, DestinationBinding, ObservedDestination, check_content, check_destination,
-    env_secrets, has_host_marker, refused_path, repo_slug_of_url,
+    DestinationBinding, ObservedDestination, check_content, check_destination, env_secrets,
+    has_host_marker, refused_path, repo_slug_of_url,
 };
 use serde_json::{Value, json};
 
