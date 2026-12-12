@@ -2370,3 +2370,340 @@ async fn read_only_mode_asks_the_owner_instead_of_refusing() {
         "{text}"
     );
 }
+
+// ---- Cloud reads, cloud allows and the push tripwire ----
+
+const WORK: &str = "/Users/alice/Documents/GitHub/app";
+const SHEET_PARAMS: &str = r#"{"spreadsheetId":"abc","range":"A1"}"#;
+
+fn call_in(cwd: &str, argv: Value) -> Value {
+    let mut call = probe_call(argv);
+    call["cwd"] = serde_json::json!(cwd);
+    call
+}
+
+fn sheet_update() -> Value {
+    probe_call(serde_json::json!([
+        "gws",
+        "sheets",
+        "spreadsheets",
+        "values",
+        "update",
+        "--params",
+        SHEET_PARAMS,
+        "--json",
+        r#"{"values":[["a"]]}"#
+    ]))
+}
+
+fn allow_label(db: &hq_db::Database, scope: &str, cwd: &str, label: &str) {
+    hq_db::owner_command_grants::grant(
+        db,
+        scope,
+        "macbook",
+        cwd,
+        label,
+        hq_db::owner_command_grants::DEFAULT_TTL_SECS,
+    )
+    .unwrap();
+}
+
+fn guardian_in(db: &Arc<hq_db::Database>, scope: &str) -> ToolGuardian {
+    let mut g = ToolGuardian::new(
+        vec![std::env::temp_dir()],
+        SecurityProfile::Guarded,
+        PermissionMode::Default,
+    );
+    g.set_owner_approval(Some(OwnerApproval::new(db.clone(), scope)));
+    g
+}
+
+fn asks(text: &str) -> bool {
+    text.contains("Waiting for the owner")
+}
+
+/// A strict cloud read needs no card in an attended chat, taints it hard like GitHub text, and a
+/// look-alike that could write, share, show a secret or read a file asks.
+#[tokio::test]
+async fn a_strict_cloud_read_needs_no_card_and_a_lookalike_asks() {
+    let marker = hq_tools::host_run::MARKER_ARG;
+    let reads = [
+        serde_json::json!(["az", "group", "list"]),
+        serde_json::json!(["kubectl", "get", "pods", "-n", "prod"]),
+        serde_json::json!(["vercel", "ls"]),
+        serde_json::json!([
+            "gws",
+            "sheets",
+            "spreadsheets",
+            "values",
+            "get",
+            "--params",
+            SHEET_PARAMS
+        ]),
+    ];
+    for argv in reads {
+        let db = Arc::new(hq_db::Database::open_memory().unwrap());
+        let guardian = guardian_in(&db, "web:t1");
+        let call = probe_call(argv.clone());
+        assert!(
+            run_on_computer(&guardian, &call).await.contains(marker),
+            "{argv}"
+        );
+    }
+    let asking = [
+        serde_json::json!(["gws", "drive", "files", "delete"]),
+        serde_json::json!(["gws", "gmail", "users", "messages", "send"]),
+        serde_json::json!(["az", "keyvault", "secret", "show", "--name", "x"]),
+        serde_json::json!(["kubectl", "get", "secret", "-o", "yaml"]),
+        serde_json::json!(["kubectl", "get", "pods,secrets"]),
+        serde_json::json!(["kubectl", "get", "pods", "-f", "x.yaml"]),
+        serde_json::json!(["vercel", "env", "ls"]),
+    ];
+    for argv in asking {
+        let db = Arc::new(hq_db::Database::open_memory().unwrap());
+        let guardian = guardian_in(&db, "web:t1");
+        let text = run_on_computer(&guardian, &probe_call(argv.clone())).await;
+        assert!(asks(&text), "{argv}: {text}");
+    }
+    // What it prints is outside text: the chat is hard tainted afterwards.
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    let guardian = guardian_in(&db, "web:t1");
+    let governed = guardian.govern(Box::new(EchoHostRun));
+    governed
+        .execute("1", probe_call(serde_json::json!(["az", "group", "list"])))
+        .await
+        .unwrap();
+    assert!(guardian.taint().is_hard_tainted());
+}
+
+/// A turn with nobody to ask runs no cloud read and no allowed cloud command, with or without a store.
+#[tokio::test]
+async fn an_unattended_turn_runs_no_cloud_command() {
+    let marker = hq_tools::host_run::MARKER_ARG;
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    allow_label(
+        &db,
+        "web:t1",
+        "/Users/alice/project",
+        "gws sheets spreadsheets values update",
+    );
+    for store in [Some(&db), None] {
+        for call in [
+            probe_call(serde_json::json!(["az", "group", "list"])),
+            sheet_update(),
+        ] {
+            let guardian = guardian_for(PermissionMode::Default, store);
+            guardian.taint().set_unattended();
+            let text = run_on_computer(&guardian, &call).await;
+            assert!(!text.contains(marker), "{text}");
+        }
+    }
+}
+
+/// An allow of a cloud command is its exact label in its chat, computer and folder, and only for
+/// what can be allowed: a grant row for something that never can be does nothing.
+#[tokio::test]
+async fn a_cloud_allow_covers_its_label_only_and_never_a_sensitive_command() {
+    let marker = hq_tools::host_run::MARKER_ARG;
+    let folder = "/Users/alice/project";
+    let label = "gws sheets spreadsheets values update";
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    // Asks first, and the card says what an allow would cover.
+    let guardian = guardian_in(&db, "web:t1");
+    let text = run_on_computer(&guardian, &sheet_update()).await;
+    assert!(asks(&text), "{text}");
+    let card: String = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT body FROM value_items WHERE dedup_key LIKE '%:host_run:%' ORDER BY rowid DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert!(card.contains(&format!("allow exactly `{label}`")), "{card}");
+    assert!(card.contains("eight hours"), "{card}");
+
+    allow_label(&db, "web:t1", folder, label);
+    let guardian = guardian_in(&db, "web:t1");
+    assert!(
+        run_on_computer(&guardian, &sheet_update())
+            .await
+            .contains(marker)
+    );
+    // Even in a chat that read outside text: only the owner's own yes allows it.
+    guardian.taint().mark("web_fetch");
+    assert!(
+        run_on_computer(&guardian, &sheet_update())
+            .await
+            .contains(marker)
+    );
+
+    // A grant for `values get` does not cover `values update`.
+    let db2 = Arc::new(hq_db::Database::open_memory().unwrap());
+    allow_label(&db2, "web:t1", folder, "gws sheets spreadsheets values get");
+    let guardian = guardian_in(&db2, "web:t1");
+    assert!(asks(&run_on_computer(&guardian, &sheet_update()).await));
+
+    // Another folder, computer, chat or subcommand is not covered.
+    let mut other_folder = sheet_update();
+    other_folder["cwd"] = serde_json::json!("/Users/alice/other");
+    let mut other_host = sheet_update();
+    other_host["host"] = serde_json::json!("server");
+    let mut other_sub = sheet_update();
+    other_sub["argv"][4] = serde_json::json!("append");
+    for call in [other_folder, other_host, other_sub] {
+        let db3 = Arc::new(hq_db::Database::open_memory().unwrap());
+        allow_label(&db3, "web:t1", folder, label);
+        let guardian = guardian_in(&db3, "web:t1");
+        let text = run_on_computer(&guardian, &call).await;
+        assert!(asks(&text), "{call}: {text}");
+    }
+    let chat2 = guardian_in(&db, "web:t2");
+    assert!(asks(&run_on_computer(&chat2, &sheet_update()).await));
+
+    // Rows for commands that can never be allowed cover nothing.
+    for (argv, label) in [
+        (
+            serde_json::json!(["gws", "drive", "files", "delete"]),
+            "gws drive files delete",
+        ),
+        (
+            serde_json::json!(["gws", "gmail", "users", "messages", "send"]),
+            "gws gmail users messages send",
+        ),
+        (
+            serde_json::json!(["az", "keyvault", "secret", "show"]),
+            "az keyvault secret show",
+        ),
+        (serde_json::json!(["sh", "-c", "ls"]), "sh"),
+        (
+            serde_json::json!(["gh", "pr", "comment", "1"]),
+            "gh pr comment 1",
+        ),
+    ] {
+        let db4 = Arc::new(hq_db::Database::open_memory().unwrap());
+        allow_label(&db4, "web:t1", folder, label);
+        let guardian = guardian_in(&db4, "web:t1");
+        let text = run_on_computer(&guardian, &probe_call(argv.clone())).await;
+        assert!(asks(&text), "{argv}: {text}");
+    }
+    // A background job is never covered.
+    let mut background = sheet_update();
+    background["background"] = serde_json::json!(true);
+    let db5 = Arc::new(hq_db::Database::open_memory().unwrap());
+    allow_label(&db5, "web:t1", folder, label);
+    let guardian = guardian_in(&db5, "web:t1");
+    assert!(
+        !run_on_computer(&guardian, &background)
+            .await
+            .contains(marker)
+    );
+}
+
+/// A cloud allow is not a workspace kind: in a work folder with no allow it still asks.
+#[tokio::test]
+async fn a_cloud_command_never_runs_unasked_in_a_work_folder() {
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    let guardian = guardian_in(&db, "web:t1");
+    let mut call = sheet_update();
+    call["cwd"] = serde_json::json!(WORK);
+    assert!(hq_tools::host_run::is_work_folder(WORK, &[]));
+    assert!(asks(&run_on_computer(&guardian, &call).await));
+}
+
+/// Once a chat ran a cloud read, or a command a cloud allow covered, a push of an `hq/` branch
+/// asks in that chat, in later turns too, though it ran unasked before; another chat is untouched.
+#[tokio::test]
+async fn the_push_tripwire_makes_an_hq_push_ask_after_a_cloud_read_or_allow() {
+    let marker = hq_tools::host_run::MARKER_ARG;
+    let push = call_in(
+        WORK,
+        serde_json::json!(["git", "push", "origin", "hq/feature"]),
+    );
+    let cloud_read = probe_call(serde_json::json!(["az", "group", "list"]));
+    for trip_by_allow in [false, true] {
+        let db = Arc::new(hq_db::Database::open_memory().unwrap());
+        let guardian = guardian_in(&db, "web:t1");
+        assert!(
+            run_on_computer(&guardian, &push).await.contains(marker),
+            "a push of an hq/ branch in a work folder runs unasked before anything trips it"
+        );
+        if trip_by_allow {
+            allow_label(
+                &db,
+                "web:t1",
+                "/Users/alice/project",
+                "gws sheets spreadsheets values update",
+            );
+            assert!(
+                run_on_computer(&guardian, &sheet_update())
+                    .await
+                    .contains(marker)
+            );
+        } else {
+            assert!(
+                run_on_computer(&guardian, &cloud_read)
+                    .await
+                    .contains(marker)
+            );
+        }
+        let text = run_on_computer(&guardian, &push).await;
+        assert!(
+            asks(&text),
+            "tripped (by allow: {trip_by_allow}), same turn: {text}"
+        );
+        // A later turn of the same chat: a new session, the same stored mark.
+        let later = guardian_in(&db, "web:t1");
+        assert!(asks(&run_on_computer(&later, &push).await), "later turn");
+        // Any other chat is untouched.
+        let other = guardian_in(&db, "web:t2");
+        assert!(
+            run_on_computer(&other, &push).await.contains(marker),
+            "other chat"
+        );
+        // The card says why a push that ran unasked before asks now.
+        let card: String = db
+            .with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT body FROM value_items WHERE dedup_key LIKE '%web:t1:host_run:%' ORDER BY rowid DESC LIMIT 1",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        assert!(
+            card.contains(hq_tools::host_run::PUSH_TRIPWIRE_NOTE),
+            "{card}"
+        );
+    }
+}
+
+/// The tripwire cannot be reached around: a chat allow of `git push` stops covering it, `sh -c`
+/// asks anyway, and a push to any other branch always asked.
+#[tokio::test]
+async fn the_push_tripwire_overrides_a_push_allow_and_has_no_way_round() {
+    let marker = hq_tools::host_run::MARKER_ARG;
+    let folder = "/Users/alice/project";
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    allow_label(&db, "web:t1", folder, "git push");
+    let push = call_in(
+        folder,
+        serde_json::json!(["git", "push", "origin", "hq/feature"]),
+    );
+    let guardian = guardian_in(&db, "web:t1");
+    assert!(run_on_computer(&guardian, &push).await.contains(marker));
+    hq_db::owner_push_tripwire::trip(&db, "web:t1", "cloud_read").unwrap();
+    assert!(asks(&run_on_computer(&guardian, &push).await));
+    for argv in [
+        serde_json::json!(["sh", "-c", "git push origin hq/feature"]),
+        serde_json::json!(["git", "push", "origin", "main"]),
+        serde_json::json!(["git", "push", "--force", "origin", "hq/feature"]),
+    ] {
+        let call = call_in(WORK, argv.clone());
+        let db = Arc::new(hq_db::Database::open_memory().unwrap());
+        hq_db::owner_push_tripwire::trip(&db, "web:t1", "cloud_read").unwrap();
+        let text = run_on_computer(&guardian_in(&db, "web:t1"), &call).await;
+        assert!(asks(&text), "{argv}: {text}");
+    }
+}

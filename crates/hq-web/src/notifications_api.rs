@@ -81,9 +81,11 @@ fn approval_from_row(row: &rusqlite::Row) -> rusqlite::Result<Option<serde_json:
         .map(|p| p.to_string_lossy().into_owned());
     // A command on a computer that may be allowed for the chat: what kind, so the card can offer it.
     let pattern = (tool == hq_tools::host_run::TOOL)
-        .then(|| hq_tools::host_run::workspace_kind(&args))
+        .then(|| hq_tools::host_run::grantable_kind(&args))
         .flatten()
-        .map(|k| serde_json::json!({ "label": k.label, "runs_code": k.runs_project_code }));
+        .map(|k| {
+            serde_json::json!({ "label": k.label, "runs_code": k.runs_project_code, "cloud": k.cloud })
+        });
     let summary = hq_tools::approval_note::summary(&tool, &args);
     // The chat had read outside text when it asked: the apps then keep the card's full words in view before Allow.
     let tainted = row.get::<_, Option<bool>>(24)?.unwrap_or(false);
@@ -650,7 +652,7 @@ fn folder_to_allow(db: &hq_db::Database, val_id: &str) -> Result<(String, String
 }
 
 /// The chat, computer, folder and kind an "allow this kind here" answer to request `val_id` would
-/// allow, read from the call itself, or the reason it cannot be allowed (only a workspace command can).
+/// allow, read from the call itself, or the reason it cannot be allowed (only a workspace command or a listed cloud command can).
 fn pattern_to_allow(
     db: &hq_db::Database,
     val_id: &str,
@@ -662,7 +664,7 @@ fn pattern_to_allow(
     let scope =
         approval_scope(&key).ok_or_else(|| "that request does not belong to a chat".to_string())?;
     let kind = (tool == hq_tools::host_run::TOOL)
-        .then(|| hq_tools::host_run::workspace_kind(&args))
+        .then(|| hq_tools::host_run::grantable_kind(&args))
         .flatten()
         .ok_or_else(|| "this command is not one that can be allowed for a chat".to_string())?;
     let text = |k: &str| {
