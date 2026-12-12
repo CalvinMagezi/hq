@@ -200,6 +200,8 @@ pub struct CommandCover {
     pub host: String,
     pub cwd: String,
     pub kind: String,
+    /// A cloud command (`host_run::cloud`): using it trips the push tripwire.
+    pub cloud: bool,
 }
 
 /// The tools whose approvals count toward the nudge: the ones a folder allow or a helper spares.
@@ -296,13 +298,14 @@ impl OwnerApproval {
     }
 
     /// Whether the owner allowed this kind of `host_run` command, on this computer, in this folder,
-    /// for this chat. Only a workspace kind can be allowed; a store that cannot be read covers
-    /// nothing.
+    /// for this chat. Only a workspace kind or a cloud command by its exact label can be allowed
+    /// (`host_run::grantable_kind`); a store that cannot be read covers nothing.
     pub fn command_cover(&self, tool: &str, args: &Value) -> Option<CommandCover> {
         if tool != hq_tools::host_run::TOOL {
             return None;
         }
-        let kind = hq_tools::host_run::workspace_kind(args)?.label;
+        let grantable = hq_tools::host_run::grantable_kind(args)?;
+        let (kind, cloud) = (grantable.label, grantable.cloud);
         let text = |k: &str| {
             args.get(k)
                 .and_then(Value::as_str)
@@ -314,7 +317,28 @@ impl OwnerApproval {
                 tracing::warn!(%e, "owner approval: reading command allows failed");
                 false
             })
-            .then_some(CommandCover { host, cwd, kind })
+            .then_some(CommandCover {
+                host,
+                cwd,
+                kind,
+                cloud,
+            })
+    }
+
+    /// Whether this chat ran a cloud read or a cloud command allow, so a push of an `hq/` branch
+    /// asks (the push tripwire). A store that cannot be read counts as tripped.
+    pub fn push_tripped(&self) -> bool {
+        hq_db::owner_push_tripwire::is_tripped(&self.db, &self.scope).unwrap_or_else(|e| {
+            tracing::warn!(%e, "owner approval: reading the push tripwire failed");
+            true
+        })
+    }
+
+    /// Marks this chat for the push tripwire. It lasts as long as the chat's own taint record.
+    pub fn trip_push(&self, source: &str) {
+        if let Err(e) = hq_db::owner_push_tripwire::trip(&self.db, &self.scope, source) {
+            tracing::warn!(%e, "owner approval: recording the push tripwire failed");
+        }
     }
 
     /// Counts a call a command allow let through, for the chat's list.

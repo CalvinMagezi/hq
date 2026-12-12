@@ -24,6 +24,9 @@ pub enum Kind {
     Static,
     /// Files, repository history, GitHub: text other people may have written.
     Reads,
+    /// A strict read of a cloud account (`cloud.rs`): its text may come from other people, it
+    /// reaches the network with the computer's logins, and running one trips the push tripwire.
+    Cloud,
 }
 
 const MAX_PATHS: usize = 8;
@@ -282,6 +285,7 @@ pub fn classify(args: &Value) -> Option<Kind> {
         "head" => head(&argv[1..]).then_some(Kind::Reads),
         "git" => git(&argv[1..]),
         "gh" => gh(&argv[1..]),
+        "gws" | "az" | "kubectl" | "vercel" => super::cloud::read(&argv).then_some(Kind::Cloud),
         _ => None,
     }
     .or_else(|| informational(&argv));

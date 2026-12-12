@@ -11,7 +11,10 @@
 //! owner said yes and the digest differs, so nothing runs.
 //!
 //! A command is one of three classes (`class.rs`): a read, a workspace command (works inside the
-//! project folder), or sensitive (always asks, and the card says why in plain words).
+//! project folder), or sensitive (always asks, and the card says why in plain words). A short list
+//! of cloud programs (`cloud.rs`) adds strict reads that need no card and commands the owner may
+//! allow by exact label; running either trips the push tripwire in governance (a push of an `hq/`
+//! branch then asks in that chat).
 //!
 //! Most commands need no card. A read (`probe`: `which`, `--version`, `--help`, `ls`, `cat`,
 //! `head`, `tail`, `wc`, `rg`, `grep` inside the folder, `git status|log|show|diff|branch|...`,
@@ -20,8 +23,8 @@
 //! testing) runs the same way inside one of the owner's work folders (`work_folder`); in another
 //! folder it asks, and the owner may allow that kind there for one chat for eight hours. A turn
 //! with nobody to ask runs nothing. Governance (`hq-agent`) sets the same marker for what it lets
-//! through. What always asks is what can carry something out or destroy something: a push, a pull
-//! request, a URL, a shell, an install, a delete, a path outside the folder, anything that shows
+//! through. What always asks is what can carry something out or destroy something: a push outside
+//! `hq/` (or any push once the tripwire is set), a pull request, a URL, a shell, an install, a delete, a path outside the folder, anything that shows
 //! logins.
 //!
 //! The command runs with no shell around it (a shell is something the owner reads on the card if
@@ -41,6 +44,7 @@ use hq_tool_api::registry::HqTool;
 use hq_tool_api::util::arg_str;
 
 mod class;
+mod cloud;
 pub mod jobs;
 mod probe;
 mod work_folder;
@@ -57,6 +61,10 @@ pub const MARKER_ARG: &str = "_hq_native_host_run";
 /// bound to exactly these words; the line is there so you check them against what you asked for.
 pub const TAINT_NOTE: &str = "This chat has read outside text (a web page, a file or another agent), which someone else could have written. Check that the command below is what you asked for.";
 
+/// First line of a push card once the chat has run a cloud read or a cloud allow: the push no longer
+/// goes out without a card, because what the chat read there could be in a commit.
+pub const PUSH_TRIPWIRE_NOTE: &str = "This chat has read from a cloud account or run a command you allowed for one, and text from there could end up in a commit. Pushing even an hq/ branch needs your yes for eight hours after the last such use.";
+
 /// Words in a command, and the characters across them, so the card stays readable.
 const MAX_WORDS: usize = 64;
 const MAX_COMMAND_CHARS: usize = 2000;
@@ -66,6 +74,23 @@ const DEFAULT_TIMEOUT_SECS: u64 = 120;
 const MAX_TIMEOUT_SECS: u64 = 600;
 /// Output given back to the model, per stream. The host already caps what it keeps.
 const MAX_REPLY_CHARS: usize = 12_000;
+
+/// Whether this is one of the strict cloud reads (`cloud.rs`) that run with no card in an attended
+/// chat. Running one trips the push tripwire.
+pub fn cloud_read(args: &Value) -> bool {
+    shape(args) == Some(ProbeKind::Cloud)
+}
+
+/// Whether this is a `git push` of an `hq/` branch, the one push that is a workspace command.
+pub fn is_hq_push(args: &Value) -> bool {
+    class::workspace_kind(args).is_some_and(|k| k.label == "git push")
+}
+
+/// What the owner may allow for a chat when this command asks: a workspace kind, or a cloud command
+/// by its exact label (`cloud.rs`). `None` for everything else, which asks every time.
+pub fn grantable_kind(args: &Value) -> Option<WorkspaceKind> {
+    class::grantable_kind(args)
+}
 
 /// Whether the call changes the computer or reads beyond a fixed set of read-only shapes, so the
 /// owner must approve it. Only the shapes in [`probe`] (`which`, `--version`, `--help`, `ls`, `cat`
@@ -311,7 +336,29 @@ pub fn describe(args: &Value) -> Option<String> {
     let argv = words(args)?;
     let secs = timeout_of(args).unwrap_or(DEFAULT_TIMEOUT_SECS);
     let (command, folder) = (shown_command(&argv), arg_str(args, "cwd"));
-    let why = match class::workspace_kind(args) {
+    let why = match class::grantable_kind(args) {
+        Some(k) if k.cloud => {
+            let write = k
+                .label
+                .rsplit(' ')
+                .nth(1)
+                .is_some_and(|v| matches!(v, "update" | "append"));
+            let covers = if write {
+                "It writes to that one file only: the same command on another file, or any other \
+                 subcommand, asks again. A sheet write is covered only while it stores plain values, never \
+                 formulas."
+            } else {
+                "It is a read: it covers those words with whatever flags follow them, and any other \
+                 subcommand asks again."
+            };
+            format!(
+                "HQ asks because `{label}` talks to a cloud account as you and HQ does not know it \
+                 as a read. You can allow exactly `{label}` here instead of approving each one, on \
+                 this computer and in {folder}, for this chat, for eight hours. {covers} While it is \
+                 allowed, and for eight hours after its last use, pushing an `hq/` branch asks.",
+                label = k.label,
+            )
+        }
         Some(k) => {
             let code = if k.runs_project_code && !jobs::background(args) {
                 " It runs the project's own code (build scripts, tests) with your logins."
