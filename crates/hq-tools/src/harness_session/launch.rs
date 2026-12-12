@@ -650,7 +650,7 @@ async fn launch_with(
         (Some(prompt), None, false) => harness.prompt_args(prompt),
         _ => Vec::new(),
     };
-    let grants = {
+    let mut grants = {
         let (db, host, session) = (db.clone(), l.host.clone(), l.session_id.to_string());
         blocking(move || {
             let paths = super::sandbox_request::HostPaths::probe(host);
@@ -664,6 +664,14 @@ async fn launch_with(
         })
         .await?
     };
+    // A job's helper may reach the package registries, and nothing else beyond the strict list.
+    if super::job_card::is_job_session(db, l.session_id) {
+        for entry in super::job_card::registries() {
+            if !grants.allow.contains(&entry) {
+                grants.allow.push(entry);
+            }
+        }
+    }
     // One spent approval starts one new helper unsandboxed; a resume keeps what the session was
     // approved for until that ends. Neither is ever read from a parent.
     let fresh = if l.resuming {
@@ -1167,6 +1175,8 @@ pub(crate) async fn spawn_on(
         done_criteria: done_text.as_deref(),
     };
     let session_id = new_session_id(&harness.name);
+    // A helper under a job card is linked and held to the strict sandbox before anything is made.
+    super::job_card::attach(db, &session_id, chrono::Utc::now().timestamp())?;
     let folder = req.cwd.to_string_lossy().to_string();
     let parent = req.parent.map(|(id, _)| id);
     // Settled before anything is made, so a refused policy costs nothing.

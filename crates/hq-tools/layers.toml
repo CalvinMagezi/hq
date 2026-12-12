@@ -86,6 +86,7 @@ host_run = 15
 my_tool = 15
 host_update = 15
 desktop_mod = 15
+job_card = 15
 e2e = 15
 pr_merge = 15
 pr_watch = 15

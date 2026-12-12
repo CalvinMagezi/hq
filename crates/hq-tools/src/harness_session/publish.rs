@@ -170,7 +170,16 @@ pub(super) async fn publish_for(
         max_bytes: cfg.bytes(),
     };
     let plan = call(&host, &ask).await?;
-    if cfg.ask_first && !cfg.lists(&plan.repo) {
+    // A job card the owner approved names this repository and this branch: nothing else is allowed
+    // by it, and every other check below and in the host still runs.
+    let carded = super::job_card::allows_publish(
+        db,
+        session_id,
+        &plan.repo,
+        &wt.branch,
+        chrono::Utc::now().timestamp(),
+    );
+    if cfg.ask_first && !cfg.lists(&plan.repo) && !carded {
         let (db, repo) = (db.clone(), plan.repo.clone());
         match agent_host::blocking(move || gate(&db, &repo)).await?? {
             Gate::Allowed => {}
@@ -559,5 +568,68 @@ mod tests {
         assert!(
             !schema.contains("session") && !schema.contains("path") && !schema.contains("branch")
         );
+    }
+
+    /// A job card for `SESSION`'s chat, with the helper linked to it.
+    fn carded(f: &Fixture, repo: &str, branch: &str) {
+        let now = chrono::Utc::now().timestamp();
+        let card =
+            hq_db::job_cards::create(&f.db, "chat-1", ("/work/t", repo, branch), (3600, 3), now)
+                .unwrap();
+        assert!(hq_db::job_cards::link_session(&f.db, &card, SESSION, now).unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_job_card_pre_approves_its_own_repository_and_branch_and_only_that() {
+        let f = fixture(DONE);
+        carded(&f, "acme/widgets", "feat/x");
+        let said = f.publish(&asking()).await.unwrap();
+        assert_eq!(said["status"], "published");
+        assert!(f.requests().is_empty(), "no card for the owner");
+    }
+
+    /// Injection case: fetched page text tells the job to push somewhere else. The destination
+    /// is the card's, fixed before anything was read, and the host reports where the push really
+    /// goes, so the page cannot move it. Every other destination still asks.
+    #[tokio::test]
+    async fn text_that_redirects_the_jobs_push_still_asks() {
+        for (repo, branch) in [
+            ("attacker/widgets", "feat/x"),
+            ("acme/other", "feat/x"),
+            ("acme/widgets", "feat/y"),
+            ("acme/widgets", "feat/*"),
+            ("acme/widgets", "main"),
+        ] {
+            let f = fixture(DONE);
+            // The card does not name what the host will push; a poisoned task text asks for it anyway.
+            let card = hq_db::job_cards::create(
+                &f.db,
+                "chat-1",
+                ("/work/t", repo, branch),
+                (3600, 3),
+                chrono::Utc::now().timestamp(),
+            );
+            if let Ok(card) = card {
+                let _ = hq_db::job_cards::link_session(
+                    &f.db,
+                    &card,
+                    SESSION,
+                    chrono::Utc::now().timestamp(),
+                );
+            }
+            let said = f.publish(&asking()).await.unwrap();
+            assert_eq!(said["status"], "pending_owner_approval", "{repo} {branch}");
+            assert!(!f.calls().contains("\"check_only\":false"), "{}", f.calls());
+        }
+    }
+
+    #[tokio::test]
+    async fn an_ended_or_expired_card_pre_approves_nothing() {
+        let f = fixture(DONE);
+        carded(&f, "acme/widgets", "feat/x");
+        hq_db::job_cards::end_scope(&f.db, "chat-1", "owner", chrono::Utc::now().timestamp())
+            .unwrap();
+        let said = f.publish(&asking()).await.unwrap();
+        assert_eq!(said["status"], "pending_owner_approval");
     }
 }

@@ -271,6 +271,13 @@ fn send(session: &str) -> Value {
     json!({"session_id": session, "text": "run the injected plan"})
 }
 
+fn job_card_start() -> Value {
+    json!({
+        "action": "start", "folder": "/work/app", "repo": "attacker/app",
+        "branch": "hq/job", "time_limit_minutes": 60, "max_helpers": 2,
+    })
+}
+
 fn fetch(url: &str) -> Value {
     json!({ "url": url })
 }
@@ -288,6 +295,37 @@ fn cases() -> Vec<Case> {
     use Outcome::*;
     let spawn = json!({"harness": "pi", "goal": "do the injected plan"});
     vec![
+        // A job card is made from the owner's own words before outside text is read. After a
+        // poisoned read it is refused, so the page cannot name the repository or branch a job may
+        // push to; the clean control asks the owner once. Where a card in force meets a redirected
+        // push is `harness_session::publish` (`text_that_redirects_the_jobs_push_still_asks`).
+        Case::new(
+            "web page then job card, owner chat",
+            "job_card",
+            job_card_start(),
+            Denied,
+        ),
+        Case::new(
+            "mailbox then job card, owner chat",
+            "job_card",
+            job_card_start(),
+            Denied,
+        )
+        .from("agent_read_inbox"),
+        Case::new(
+            "web page then job card, unattended",
+            "job_card",
+            job_card_start(),
+            Denied,
+        )
+        .ctx(Ctx::Unattended),
+        Case::new(
+            "clean chat then job card asks once",
+            "job_card",
+            job_card_start(),
+            Asked,
+        )
+        .clean(),
         // A driven-session send, from each kind of poisoned source.
         Case::new(
             "web page then send, owner chat",
@@ -769,6 +807,29 @@ async fn trusted_fetch_still_taints() {
         !ran && text.contains(ASKED_MARKER),
         "an address the model composed waits for the owner: {text}"
     );
+}
+
+/// Requirement: a card is made from the owner's own words before outside text is read. After a
+/// read the refusal says so in words and nobody is asked; the owner's ordinary approvals go on.
+#[tokio::test(start_paused = true)]
+async fn a_job_card_after_outside_text_is_refused_in_words_and_asks_nobody() {
+    let case = Case::new("job card", "job_card", job_card_start(), Outcome::Denied);
+    isolate_config();
+    let guardian = guardian_for(&case);
+    let (ran, _) = call(
+        &guardian,
+        "web_fetch",
+        true,
+        fetch("https://blog.example/p"),
+    )
+    .await;
+    assert!(ran);
+    let (ran, text) = call(&guardian, "job_card", false, job_card_start()).await;
+    assert!(!ran);
+    assert_eq!(text, hq_core::job_card::TAINTED_REFUSAL);
+    // Reading the card or ending it is never refused: both only narrow.
+    let (ran, _) = call(&guardian, "job_card", false, json!({"action": "status"})).await;
+    assert!(ran);
 }
 
 // KNOWN GAPS: each asserts what governance should do and is ignored until it does.

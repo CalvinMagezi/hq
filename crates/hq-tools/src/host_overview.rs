@@ -501,6 +501,7 @@ pub fn create_host_tools_with_extras(db: Arc<Database>) -> Vec<Box<dyn HqTool>> 
     )));
     tools.push(Box::new(crate::desktop_mod::DesktopModTool::new()));
     tools.push(Box::new(crate::e2e::E2eTool::new()));
+    tools.push(Box::new(crate::job_card::JobCardTool::new(db.clone())));
     tools.push(Box::new(
         crate::host_run::HostRunTool::new().with_db(db.clone()),
     ));

@@ -154,6 +154,9 @@ pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
     if tool == hq_tools::desktop_mod::TOOL {
         return hq_tools::desktop_mod::changes_desktop(args);
     }
+    if tool == hq_tools::job_card::TOOL {
+        return hq_tools::job_card::changes_hq(args);
+    }
     if tool == hq_tools::e2e::TOOL {
         return hq_tools::e2e::changes_computer(args);
     }

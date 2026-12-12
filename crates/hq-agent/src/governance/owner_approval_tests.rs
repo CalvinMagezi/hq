@@ -682,6 +682,7 @@ fn every_change_in_the_self_management_table_asks_the_owner() {
     let by_arguments = [
         ("host_update", json!({"action": "apply", "host": "mac"})),
         ("desktop_mod", json!({"action": "put", "text": "{}"})),
+        ("job_card", json!({"action": "start"})),
         (
             "e2e",
             json!({"action": "start", "target": "http://localhost:3000", "title": "t"}),

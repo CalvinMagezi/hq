@@ -317,6 +317,7 @@ pub async fn run_session_supervisor(db: &Database, config: &HqConfig) -> Result<
     apply_sandbox_answers(db).await;
     apply_command_answers(db).await;
     end_unsandboxed(db, config).await;
+    end_job_cards(db).await;
     swept
 }
 
@@ -364,6 +365,25 @@ async fn apply_command_answers(db: &Database) {
     .await;
     if let Err(e) = applied.map_err(anyhow::Error::from).and_then(|r| r) {
         tracing::warn!(error = %e, "session-supervisor: command request answers not applied");
+    }
+}
+
+/// Ends the job cards whose time ran out and stops their running helpers (the time limit of a card
+/// is enforced here, not by the helper's own say-so). A failure is logged and never costs the sweep.
+async fn end_job_cards(db: &Database) {
+    let db = Arc::new(db.clone());
+    let swept = tokio::task::spawn_blocking(move || {
+        hq_tools::harness_session::job_card::sweep(&db, chrono::Utc::now().timestamp())
+    })
+    .await;
+    match swept {
+        Ok(s) if s.cards == 0 && s.stopped.is_empty() => {}
+        Ok(s) => tracing::info!(
+            cards = s.cards,
+            stopped = s.stopped.len(),
+            "session-supervisor: job cards ended"
+        ),
+        Err(e) => tracing::warn!(error = %e, "session-supervisor: job card sweep failed"),
     }
 }
 
