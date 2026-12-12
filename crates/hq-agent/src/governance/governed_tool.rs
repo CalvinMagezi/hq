@@ -565,6 +565,47 @@ impl GovernedTool {
                     .is_some_and(|a| a.push_tripped()))
     }
 
+    /// Why the outbound check holds back a push that would otherwise run with no card, as the
+    /// card's first line. `None` for any other call, a push that already asks, or a clean one.
+    async fn outbound_hold(
+        &self,
+        approval: &super::OwnerApproval,
+        args: &Value,
+        tripped: bool,
+    ) -> Option<String> {
+        let tool_name = self.inner.name();
+        if tripped
+            || tool_name != hq_tools::host_run::TOOL
+            || !hq_tools::host_run::is_hq_push(args)
+            || self.taint.is_unattended()
+            || !(approval.command_cover(tool_name, args).is_some()
+                || host_workspace_unasked(tool_name, args, &self.taint))
+        {
+            return None;
+        }
+        match hq_tools::host_run::outbound::check_push(args).await {
+            Some(hq_tools::host_run::outbound::Verdict::Ask(why)) => {
+                Some(hq_tools::host_run::outbound::card_note(&why))
+            }
+            _ => None,
+        }
+    }
+
+    /// An unasked push that passed the outbound check carries a second marker, so the tool reads
+    /// the commits again right before it pushes.
+    fn mark_pushed_scanned(tool_name: &str, args: &mut Value) {
+        if tool_name == hq_tools::host_run::TOOL
+            && hq_tools::host_run::is_hq_push(args)
+            && let Some(map) = args.as_object_mut()
+        {
+            let digest = hq_core::approval_key::args_digest(&Value::Object(map.clone()));
+            map.insert(
+                hq_tools::host_run::outbound::SCANNED_ARG.into(),
+                Value::String(digest),
+            );
+        }
+    }
+
     /// Binds `host_run`'s marker to exactly these arguments.
     fn mark_host_run(args: &mut Value) {
         if let Some(map) = args.as_object_mut() {
@@ -594,6 +635,11 @@ impl GovernedTool {
             && !self.sends_to_own_driven_session(approval, args);
         // A call a rule would refuse outright, which the owner may allow on a card.
         let tripped = self.push_tripped(args);
+        // The outbound check (`host_run::outbound`): a push that would run with no card is read on
+        // its computer first. A hit, a destination nobody expected or a diff it cannot read makes
+        // the push ask, with the reason on the card.
+        let outbound_hold = self.outbound_hold(approval, args, tripped).await;
+        let held = tripped || outbound_hold.is_some();
         // A cloud read runs with no card by whichever rule below lets a read through, so the mark
         // is made here, before any of them, and not in one of them.
         if host_probe_unasked(tool_name, args, &self.taint) && hq_tools::host_run::cloud_read(args)
@@ -602,7 +648,8 @@ impl GovernedTool {
         }
         let instead = self
             .ask_instead_note(args, true)
-            .or_else(|| tripped.then(|| hq_tools::host_run::PUSH_TRIPWIRE_NOTE.to_string()));
+            .or_else(|| tripped.then(|| hq_tools::host_run::PUSH_TRIPWIRE_NOTE.to_string()))
+            .or(outbound_hold);
         // A folder the owner allowed for this chat clears only the plain Default-mode ask: never
         // a call a tainted session or a calendar change asks about, and never once this session
         // has read outside text.
@@ -632,7 +679,7 @@ impl GovernedTool {
         // arbitrary program), which only the owner's own answer can allow. Never for a sensitive
         // command, and never on a turn with nobody to ask.
         if !self.taint.is_unattended()
-            && !tripped
+            && !held
             && let Some(cover) = approval.command_cover(tool_name, args)
         {
             approval.note_command_use(&cover);
@@ -640,12 +687,14 @@ impl GovernedTool {
                 self.trip_push(CLOUD_ALLOW_SOURCE);
             }
             Self::mark_host_run(args);
+            Self::mark_pushed_scanned(tool_name, args);
             return None;
         }
         // A command that works inside a project, in one of the owner's work folders, needs no
         // allow: the same shapes, the same marker, and not for a turn with nobody to ask.
-        if !tripped && host_workspace_unasked(tool_name, args, &self.taint) {
+        if !held && host_workspace_unasked(tool_name, args, &self.taint) {
             Self::mark_host_run(args);
+            Self::mark_pushed_scanned(tool_name, args);
             return None;
         }
         let asks = default_ask || always_ask || tainted_ask || instead.is_some();

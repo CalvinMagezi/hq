@@ -2627,6 +2627,12 @@ async fn a_cloud_command_never_runs_unasked_in_a_work_folder() {
 /// asks in that chat, in later turns too, though it ran unasked before; another chat is untouched.
 #[tokio::test]
 async fn the_push_tripwire_makes_an_hq_push_ask_after_a_cloud_read_or_allow() {
+    hq_tools::host_run::outbound::set_test_verdict(
+        "hq/feature",
+        hq_tools::host_run::outbound::Verdict::Clear(
+            hq_tools::host_run::outbound::Checked::placeholder(),
+        ),
+    );
     let marker = hq_tools::host_run::MARKER_ARG;
     let push = call_in(
         WORK,
@@ -2694,6 +2700,12 @@ async fn the_push_tripwire_makes_an_hq_push_ask_after_a_cloud_read_or_allow() {
 /// asks anyway, and a push to any other branch always asked.
 #[tokio::test]
 async fn the_push_tripwire_overrides_a_push_allow_and_has_no_way_round() {
+    hq_tools::host_run::outbound::set_test_verdict(
+        "hq/feature",
+        hq_tools::host_run::outbound::Verdict::Clear(
+            hq_tools::host_run::outbound::Checked::placeholder(),
+        ),
+    );
     let marker = hq_tools::host_run::MARKER_ARG;
     let folder = "/Users/alice/project";
     let db = Arc::new(hq_db::Database::open_memory().unwrap());

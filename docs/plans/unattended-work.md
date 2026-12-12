@@ -110,6 +110,8 @@ The test for any path: does it combine (a) outside text, (b) private data or log
 
 ### W6. Containment follows the job
 
+Built so far (2026-12-12): the one outbound check, the unasked `host_run` push routed through it, the destination binding type (`hq_core::publish_check::DestinationBinding`) and injection cases for the `host_run` row. Not built: job cards, rules, label carriers, the reader without hands, `drive_after_untrusted_reads`, and the tripwire for any read after outside text.
+
 - Fix the plan before reading: the job card lists what may leave and where. Outside text read later can change what the job writes, not where it can send it. This is the control-flow idea of [CaMeL](https://arxiv.org/abs/2503.18813) in a coarse form.
 - Every way out goes through one check: destination allowed, and content scanned for credential shapes, `host_run` pushes included.
 - Carriers keep their label: task text, summaries, helper reports and notes an agent wrote stay marked as outside text when a later job reads them. Known gaps are listed under "Limits" in `PROMPT_INJECTION.md`.

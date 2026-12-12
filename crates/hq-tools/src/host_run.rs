@@ -46,6 +46,7 @@ use hq_tool_api::util::arg_str;
 mod class;
 mod cloud;
 pub mod jobs;
+pub mod outbound;
 mod probe;
 mod work_folder;
 pub use class::Kind as WorkspaceKind;
@@ -84,6 +85,14 @@ pub fn cloud_read(args: &Value) -> bool {
 /// Whether this is a `git push` of an `hq/` branch, the one push that is a workspace command.
 pub fn is_hq_push(args: &Value) -> bool {
     class::workspace_kind(args).is_some_and(|k| k.label == "git push")
+}
+
+/// Whether governance let this push through unasked after the outbound check was clean
+/// (`outbound::SCANNED_ARG`): the marker is bound to these exact arguments.
+pub fn push_scanned(args: &Value) -> bool {
+    args.get(outbound::SCANNED_ARG)
+        .and_then(Value::as_str)
+        .is_some_and(|m| m == hq_core::approval_key::args_digest(args))
 }
 
 /// What the owner may allow for a chat when this command asks: a workspace kind, or a cloud command
@@ -588,6 +597,27 @@ impl HqTool for HostRunTool {
                 "Running a command on a computer needs the owner's approval of exactly this call, which only the owner's own chat in its normal permission mode can get. Nothing was run. Make the same call again as it is: the owner is asked on a card, and once they approve, run it unchanged. If this turn has nobody to ask (a watch or a follow-up), say what you wanted to run and leave it for their chat."
             );
         }
+        // A push governance let through unasked is checked again right before it goes, so a commit
+        // added after the first check (a parallel call) cannot slip past. What runs is then the
+        // push that was checked (the commit and the validated address, with pinned settings), not
+        // the words the model wrote.
+        let mut checked_push = None;
+        let args = if is_hq_push(&args) && push_scanned(&args) {
+            match outbound::check_push(&args).await {
+                Some(outbound::Verdict::Clear(checked)) => {
+                    let run = outbound::pushed_args(&args, &checked);
+                    checked_push = Some(checked);
+                    run
+                }
+                Some(outbound::Verdict::Ask(why)) => bail!(
+                    "Nothing was run: {} Make the same call again and the owner is asked.",
+                    outbound::card_note(&why)
+                ),
+                None => bail!("Nothing was run: HQ could not check this push."),
+            }
+        } else {
+            args
+        };
         let named = host_of(&args);
         let host = blocking(move || crate::agent_host::host(Some(&named))).await??;
         if jobs::background(&args) {
@@ -604,7 +634,21 @@ impl HqTool for HostRunTool {
             return Ok(outcome);
         }
         let args_for_run = args.clone();
-        let outcome = blocking(move || run(&host, &args_for_run)).await??;
+        let cwd = arg_str(&args, "cwd");
+        let outcome = blocking(move || {
+            let mut outcome = run(&host, &args_for_run)?;
+            // The push went to the address, not the remote name: record it where git and `gh` look.
+            if let (Some(checked), Some(true)) = (&checked_push, outcome["ok"].as_bool())
+                && let Err(why) = outbound::record_push(&host, &cwd, checked)
+            {
+                outcome["tracking_note"] = json!(format!(
+                    "The push went through, but {why}: `refs/remotes/origin/{}` was not updated, so `git status` and `gh pr create` may not see it.",
+                    checked.branch
+                ));
+            }
+            anyhow::Ok(outcome)
+        })
+        .await??;
         tracing::info!(
             host = %host_of(&args),
             command = %shown_command(&words(&args).unwrap_or_default()),

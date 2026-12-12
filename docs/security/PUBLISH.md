@@ -34,6 +34,39 @@ Everything below runs on the host, outside any sandbox, with the pinned git conf
 - `origin` must be the repository the owner allowed. The tool learns it from a check-only call
   first, then publishes with that name and the host checks it again.
 
+## One check for every way out
+
+The destination test (`check_destination`: remote, repository, branch against a
+`DestinationBinding`) and the content test (`check_content`: credential shapes, environment secrets,
+host-blanked text) live in `hq_core::publish_check`, beside the branch and path rules above. The
+helper publish and the unasked `host_run` push of an `hq/` branch share them; the second reads the
+commits on the host first (`docs/security/OWNER_APPROVAL.md`, "The outbound check on an unasked
+push"). New patterns go in `hq_core::redact`, not in a caller.
+
+## The window that remains
+
+The unasked `host_run` push reads the repository's configuration (and every commit it would send)
+in the same process and immediately before the push, not only when governance first looked, and it
+then pushes the checked commit to the validated address with the settings pinned on the command line
+(`docs/security/OWNER_APPROVAL.md`). What is left is the moment between that last read and git
+starting: a process already running in the same work folder (a background job the owner approved
+earlier, a watcher) could rewrite the folder's `.git/config` in that moment, for example with a
+`url.<base>.insteadOf`, and git would read it. Pushing from a scratch repository that borrows the
+objects through alternates would close it, but it needs several more commands on the host and a
+clean-up that must not fail; it was left out. The limit stays the destination binding and the
+owner's list of repositories (`agent_host.publish.repos`), not the timing.
+
+## What the content check cannot do
+
+Content scanning finds credential shapes and the secrets in HQ's own environment, nothing else. It
+cannot stop a secret that is encoded, split across lines, compressed, encrypted or written in words,
+nor a document the owner would not want public. A pattern list is a net with holes, and a model
+that has read hostile text can choose to get around it. **The destination binding is the real
+limit**: it decides where something may go, and no scan changes that. In particular, a public
+`origin` publishes to anyone: whatever is pushed there is readable by everyone and by every crawler
+at once. Keep unasked pushes to repositories where that is acceptable, and use
+`agent_host.publish.repos` to list the ones HQ may publish to.
+
 ## What HQ never does
 
 - Merge, approve, or enable auto-merge on its own say. A merge happens only through

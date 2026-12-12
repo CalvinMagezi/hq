@@ -196,6 +196,72 @@ unasked in a work folder, and none runs on a turn with nobody to ask.
   around it. `sh -c` is sensitive and asks anyway; a helper's own push is a different route
   (`docs/security/PUBLISH.md`).
 
+## The outbound check on an unasked push
+
+An `hq/` push in a work folder is the one workspace command that carries something out, so it runs
+with no card only when the one outbound check is clean (`crates/hq-tools/src/host_run/outbound.rs`,
+over `hq_core::publish_check`, the same check a helper's publish uses; `docs/security/PUBLISH.md`).
+Governance runs it on the computer before it lets the push through, and the tool runs it again right
+before the push for a call that went through unasked (`_hq_native_host_run_scanned`, bound to the
+arguments), so a commit added in between is read too.
+
+**What runs is what was checked.** A clean check yields the commit and the validated address, and the
+tool pushes `<sha>:refs/heads/<branch>` to that address, not the words the model wrote, with
+`-c core.hooksPath=/dev/null -c core.fsmonitor=false -c protocol.ext.allow=never -c
+push.gpgSign=false -c push.followTags=false -c push.recurseSubmodules=no`, `--no-replace-objects`,
+`--no-verify`, `--no-follow-tags` and `--no-recurse-submodules`. A push a card approved runs as the
+owner saw it.
+
+The push asks, with the reason on the card, when any of these hold:
+
+- the remote is not `origin` (the unasked shape is `git push [-u] origin hq/<name>` only), or there
+  is not exactly one `remote.origin.url`, or it is not a plain `github.com` address, or
+  `agent_host.publish.repos` is set and does not list it;
+- **the repository's own settings** (local or worktree scope) hold any key outside a short list of
+  what a clone, a branch with an upstream, a per-repository commit identity, Git LFS and a linked
+  worktree write: `core.repositoryformatversion`, `filemode`, `bare`, `logallrefupdates`,
+  `ignorecase`, `precomposeunicode`, `core.hooksPath` (the push runs with hooks off), `user.name`
+  and `user.email` (scanned with the commits), `lfs.repositoryformatversion`,
+  `extensions.worktreeConfig`, `remote.origin.url` and `fetch`, and
+  `branch.<name>.remote|merge|vscode-merge-base`. `core.sshCommand`, `credential.*`, `remote.*.push`,
+  proxies, `sslVerify`, `submodule.*`, signing and `include` are not on it. Settings in the owner's
+  global or system files are the owner's and do not ask;
+- there is an executable `pre-push` hook, in the default hooks folder or wherever `core.hooksPath`
+  (any scope) points, an `info/grafts` or `shallow` file, a shallow repository or
+  a `refs/replace` ref, because git would then send something other than what was read;
+- the branch is missing, or more than 100 commits would go;
+- a commit changes a CI, hook or git control file;
+- a commit's author or committer name or email, an extra header (the raw commit is read), its
+  message or a change holds a credential shape (the existing patterns, plus the secrets in
+  HQ's environment), or any output carries a mark where the host blanked or cut text
+  (`publish_check::has_host_marker`: `[REDACTED]`, `[... cut`, `[truncated]` and the like), or a
+  change is a binary patch, or the output was cut, or any git call failed or timed out.
+
+The commits read are those the destination does not already have, taken from `git ls-remote --heads`
+of the validated address (never the local remote-tracking refs, which a repository can set to
+anything; more than 300 branches, or an address that cannot be reached, asks). Every read runs with
+`--no-replace-objects`.
+
+After a push that went, the tool records `refs/remotes/origin/<branch>` at the pushed commit and,
+for `-u`, `branch.<branch>.remote` and `.merge`, because a push to the address does not move them
+and `git status` and `gh pr create` need them. Reads also run with `core.commitGraph=false`. The
+short window between the last read and git starting is described in `docs/security/PUBLISH.md`
+("The window that remains").
+
+Strict choices where the design was open: an unreadable diff asks (it never runs); a binary file asks
+(HQ cannot read it); a match on a line a commit removed also asks; the check reads every commit the
+push adds, merge commits included. The check never writes and sends nothing anywhere except the
+read of the destination's branch list. An owner's yes on a card still runs the push as shown.
+Resumed turns keep the normal command rules (owner decision, 2026-12-12); their unasked push goes
+through this check like any other.
+
+`hq_core::publish_check::DestinationBinding` (project, remote repository, branch pattern) is the
+type later job cards and rules fill in. It has no `Deserialize`, no setter and private fields, and no
+tool takes one as an argument, so no model can write one. Today it is built from the repository's own
+`origin`, so the destination test checks shape and the owner's list, not an independent identity;
+a job card will supply the project and branch from the owner's own words. A binding never covers a
+protected branch. Nothing is stored per chat, so there is nothing to lapse.
+
 ## How an approval is bound
 
 - The request is a value item whose dedup key is `owner-approval:<chat>:<tool>:<digest>`. The chat

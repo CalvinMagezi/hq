@@ -250,3 +250,28 @@ async fn a_resumed_turn_still_follows_the_normal_command_rules() {
     let (ran, _) = call(&turn, FILLER_TOOL, true, json!({})).await;
     assert!(ran);
 }
+
+#[tokio::test]
+async fn a_resumed_turns_unasked_push_goes_through_the_outbound_check() {
+    use hq_tools::host_run::outbound::{Verdict, set_test_verdict};
+    set_test_verdict(
+        "hq/resume-clean",
+        Verdict::Clear(hq_tools::host_run::outbound::Checked::placeholder()),
+    );
+    set_test_verdict(
+        "hq/resume-leaky",
+        Verdict::Ask("it holds a credential shape".into()),
+    );
+    let push = |branch: &str| json!({"host": "macbook", "cwd": EVAL_WORK, "argv": ["git", "push", "origin", branch]});
+    let db = new_db();
+    let turn = resumed(&db);
+    // The page is read in the resumed turn; the push still follows the check, not the page.
+    call(&turn, "web_fetch", true, fetch("https://blog.example/post")).await;
+    let (ran, text) = call(&turn, "host_run", false, push("hq/resume-leaky")).await;
+    assert!(!ran && text.contains(ASKED_MARKER), "held: {text}");
+    let (ran, text) = call(&turn, "host_run", false, push("hq/resume-clean")).await;
+    assert!(ran, "clean push runs as in any owner chat: {text}");
+    let other = json!({"host": "macbook", "cwd": EVAL_WORK, "argv": ["git", "push", "upstream", "hq/resume-clean"]});
+    let (ran, text) = call(&turn, "host_run", false, other).await;
+    assert!(!ran && text.contains(ASKED_MARKER), "other remote: {text}");
+}
