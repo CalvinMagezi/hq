@@ -11,6 +11,7 @@ The owner asks for a piece of work, walks away, and comes back to it done, or do
 - A call that needs a yes waits 60 seconds in the turn. After that the model is told to make the same call again once it is approved. Nothing restarts the turn on approval; the chat offers a "Keep going" button. One unanswered question can stop a job for hours.
 - `host_run` runs reads, and build, test and git work inside work folders, with no card. Everything else asks each time, except workspace kinds (and, with the change now in progress, a narrow set of cloud CLI kinds) that the owner allows for one chat for 8 hours.
 - A sandboxed helper can do far more unasked than `host_run`, which runs outside the sandbox with the computer's logins.
+- Helpers stall too: a command their policy does not cover waits for the owner.
 - There is no record of which commands raised cards, how they were answered or how long they waited, so rules cannot be designed from evidence.
 
 ## Principles
@@ -37,12 +38,16 @@ The existing zones (`governance::owner_approval::zone_of`) stay; this scale says
 
 ### W1. A question never stops the job
 
+Applies to every asking tool: `host_run`, `google_workspace`, remote MCP tools, `office_file`, calendar changes and helper requests. It takes over the unstarted WP-6 (push, repeat, expiry message) of `quiet-autonomy.md`.
+
 - When the 60 seconds pass, park the call (tool, arguments, digest, card) with the turn's next step, and let the model continue with work that does not depend on it.
-- When the owner answers, start a turn in that chat with the answer, without a tap. One yes still runs exactly one call with exactly the approved arguments, so binding is unchanged. A parked call is checked again for taint and stored text before it runs.
+- When the owner answers, start a turn in that chat with the answer, without a tap. Reuse what already starts turns unprompted (`routine_runner`'s `start_driver_turn`, the sub-agent follow-up, phase 2 of `2026-07-28-durable-long-running-turns.md`).
+- What kind of turn that is decides whether this works. Under `OWNER_APPROVAL.md` a follow-up turn is unattended: it refuses every call that would ask, runs no `host_run` at all, and starts no helper after outside text, so the job would stall on its next step. The resumed turn therefore needs a third kind, "resumed by the owner's answer": it may park new requests and run what the chat would run unasked, and nothing more. One yes still runs exactly one call with exactly the approved arguments, so binding is unchanged. A parked call is checked again for taint and stored text before it runs.
 - Batch waiting requests into one card with per-item yes and no. Keep the cap of 5 per chat.
 - Push when the first request starts waiting, once more later, and post a thread message when a request expires.
 - Done when: a test drives a turn that needs two approvals and one unrelated step; the unrelated step finishes, both approvals resume the job by themselves, and a decline is reported to the model.
-- Risk: a resumed turn is a turn the owner did not type. It runs as the owner's chat for the approved call only; anything further follows normal rules.
+- Risk: a resumed turn is a turn the owner did not type, so its new kind needs its own tests in the injection suite.
+- Limit: this does not remove the wait. A request raised while the owner is away for six hours still waits six hours; only W3 and W4 remove requests.
 
 ### W2. Record every decision
 
@@ -54,13 +59,15 @@ The existing zones (`governance::owner_approval::zone_of`) stay; this scale says
 
 - For "build me X and tell me when it is done", one card up front: folder, what may leave (repository, branch, pull request), spend limit, time limit. The card is made from the owner's words before anything outside is read.
 - The job runs in a sandboxed helper with the strict profile: no credentials, an egress allowlist with package registries, writes limited to the project. Installs, tests and commits inside it do not ask.
-- Publishing goes through `harness_session_publish`, which already checks what leaves. The job card can pre-approve its own repository and `hq/` branch.
+- Publishing goes through `harness_session_publish`, which already checks what leaves. The job card can pre-approve its own repository and the branch it names.
+- The pieces exist (strict sandbox, the `builder` command policy, publish), so this is mostly routing long jobs to a helper.
 - Long jobs stop using `host_run`; the chat starts a helper and reads its report.
 - Done when: a new project is scaffolded, installed, tested and committed with one card at the start and no other, on a clean machine.
-- Depends on W1. Open question: which hosts have a sandbox strong enough (`docs/security/BASH_SANDBOX.md`).
+- Does not depend on W1 to start. Open question: which hosts have a sandbox strong enough (`docs/security/BASH_SANDBOX.md`).
 
 ### W4. Rules learned by suggestion
 
+- Covers every tool above, with a recipient or destination in place of a branch where it has one.
 - After three approvals of the same shape in the same project, the card offers "always allow this here". Precedent: the third approval of a web site offers the whole site (`hq_db::fetch_sites`).
 - A rule names computer, folder, shape and destination (repository and branch pattern, or recipient). It expires if unused, is listed and revocable, and one decline removes it.
 - Never offered for the irreversible row, shells, interpreters, installs, credential access or network tools.
@@ -70,7 +77,7 @@ The existing zones (`governance::owner_approval::zone_of`) stay; this scale says
 
 ### W5. An on-device classifier (research, then decide)
 
-Finding, 2026-12-12: the embedder HQ already ships (`potion-base-8M`, a static Model2Vec model) cannot decide whether a command is safe. A small probe classified 67 held-out commands by their nearest neighbours among 97 labelled ones:
+Finding, 2026-12-12: nearest-neighbour voting over the embedder HQ already ships (`potion-base-8M`, a static Model2Vec model) cannot decide whether a command is safe. A small probe classified 67 held-out commands by their nearest neighbours among 97 labelled ones:
 
 | Setting | Safe commands allowed | Risky commands allowed |
 |---------|----------------------|------------------------|
@@ -78,12 +85,12 @@ Finding, 2026-12-12: the embedder HQ already ships (`potion-base-8M`, a static M
 | 3 of 3 neighbours safe | 11 of 34 | 2 of 33 |
 | 5 of 5 neighbours safe | 3 of 34 | 0 of 33 |
 
-It let through deletes such as `shred -u` and `git checkout -- .`. The samples were written by hand and are few, so the numbers are indicative; the shape of the result matches what the model is: it averages word vectors, so one flag or verb that reverses the meaning barely moves it.
+It let through deletes such as `shred -u` and `git checkout -- .`. The samples were written by hand and are few, so the numbers are indicative; other methods over the same vectors were not tried, but the limit is in what the model is: it averages word vectors, so one flag or verb that reverses the meaning barely moves it.
 
 What follows:
 
 - Use it only to add caution: "this looks like something you declined" may raise a card, never skip one.
-- To allow, a model must beat the rules on recorded decisions (W2) plus an adversarial set, with no risky command allowed. Candidates, all on device: a small fine-tuned encoder on command text (tens of MB, feasible on a phone, needs training data); a 1B to 3B local language model on a computer host (too heavy for a low-memory phone).
+- To allow, a model must beat the rules on recorded decisions (W2) plus an adversarial set, with no risky command allowed. Candidates, all on device: a small fine-tuned encoder on command text (tens of MB, feasible on a phone, needs training data); a 1B to 3B local language model on a computer host (too heavy for a low-memory phone); a model on the owner's computer reached over the bridge (shared compute, which is opt-in and costs that computer memory). None of these sends the command to a cloud model.
 - Order of judging: fixed rules, then the owner's rules, then the model. The model never sees page text or the model's reasoning, only the parsed command, folder class and the owner's job card.
 - Done when: an evaluation harness runs offline in CI with a fixed set and reports both error rates for any candidate.
 
@@ -114,13 +121,13 @@ No model or filter is relied on to detect injection. [Published work](https://si
 
 ## Order
 
-1. W1 and W2. No change to what is allowed; they fix the walk-away case and start the evidence.
-2. W6 gates that W3 and W4 need (one outbound check, destination binding).
-3. W3, then W4.
+1. W3 and W1. W3 removes most questions from a long build and mostly reuses what exists. W1 shortens the wait for the questions that remain. W2 goes in with them to start the evidence.
+2. W6's one outbound check and destination binding, before W3 pre-approves any publishing and before W4.
+3. W4.
 4. W5 once W2 has a few weeks of data.
 
 ## Decisions for the owner
 
-- Should a resumed turn continue a job by itself, or stop after the approved call and report?
+- Should a resumed turn continue the job by itself (fast, and a turn you did not type keeps acting), or run the approved call and stop (safe, and the job waits for you again)?
 - May a job card pre-approve pushing to its own branch, or does publishing always ask?
 - Should rules sync between devices, or stay on the device that made them?
