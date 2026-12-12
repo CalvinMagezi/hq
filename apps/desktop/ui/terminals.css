@@ -85,6 +85,8 @@ input { font: inherit; color: inherit; }
 .side-agents { flex: 1 1 auto; min-height: 64px; padding-top: 8px; }
 .side-helpers { flex: 0 1 auto; min-height: 64px; max-height: 30%; padding-top: 4px; }
 .side-helpers .group { padding-top: 8px; }
+/* The new-floor form is part of the Floors block: give it room, and let the block scroll when it has none. */
+.side-spaces:has(> #new-space:not([hidden])) { min-height: min(240px, 50%); max-height: 70%; overflow-y: auto; }
 .side-block.collapsed { min-height: 0; padding-top: 4px; padding-bottom: 4px; }
 .side-block.collapsed > :not(.side-head) { display: none; }
 .side-head { flex: none; display: flex; align-items: center; justify-content: space-between; padding: 4px 8px; color: var(--dim); font-size: 12px; min-height: 28px; gap: 4px; }
