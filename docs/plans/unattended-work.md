@@ -69,7 +69,7 @@ Applies to every asking tool: `host_run`, `google_workspace`, remote MCP tools, 
 
 - Covers every tool above, with a recipient or destination in place of a branch where it has one.
 - After three approvals of the same shape in the same project, the card offers "always allow this here". Precedent: the third approval of a web site offers the whole site (`hq_db::fetch_sites`).
-- A rule names computer, folder, shape and destination (repository and branch pattern, or recipient). It expires if unused, is listed and revocable, and one decline removes it.
+- A rule names project, shape and destination (repository and branch pattern, or recipient). It expires if unused, is listed and revocable, and one decline removes it.
 - Never offered for the irreversible row, shells, interpreters, installs, credential access or network tools.
 - A rule for something that leaves HQ does not apply after outside text unless its destination is fixed by the rule.
 - Done when: table tests show each excluded family never offers a rule, and a rule for one destination does not cover another.
@@ -126,8 +126,8 @@ No model or filter is relied on to detect injection. [Published work](https://si
 3. W4.
 4. W5 once W2 has a few weeks of data.
 
-## Decisions for the owner
+## Decided by the owner, 2026-12-12
 
-- Should a resumed turn continue the job by itself (fast, and a turn you did not type keeps acting), or run the approved call and stop (safe, and the job waits for you again)?
-- May a job card pre-approve pushing to its own branch, or does publishing always ask?
-- Should rules sync between devices, or stay on the device that made them?
+- A resumed turn carries on with the whole job. It gets no new permissions: the approved call runs, further asking calls are parked, and everything else follows the chat's normal rules.
+- A job card may pre-approve pushing to the job's own branch, and no other. This ships only after the outbound check in W6.
+- Learned rules sync across the owner's devices. A rule is keyed by project (the repository), not by a folder path on one computer, so it applies on every connected computer and from every app. Where the owner runs more than one HQ, rules are copied only over the paired bridge; a removal wins over an older copy, and no model or tool can write or send one.
