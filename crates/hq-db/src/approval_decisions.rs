@@ -825,13 +825,6 @@ pub(crate) fn record_for_item_on(
     how: &str,
     now: &DateTime<Utc>,
 ) -> Result<bool> {
-    // One decline removes the rule the card was about, on whichever channel it was given. A
-    // failure here is logged, not swallowed: the rule would otherwise outlive a "no".
-    if verdict == Verdict::Declined
-        && let Err(e) = crate::approval_rules::decline_for_item_on(conn, item_id, now.timestamp())
-    {
-        tracing::warn!(%e, "removing a rule on a decline failed");
-    }
     let row = conn
         .query_row(
             "SELECT o.tool, o.args, o.taint_source, v.created_at, v.expires_at

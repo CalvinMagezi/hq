@@ -76,14 +76,22 @@ one SQL statement (`use_rule`), with no cache. Tests with two turn ids in one ch
 `approval_rules_tests::a_rule_and_its_removal_belong_to_the_project_not_to_a_turn`,
 `approval_rules_api::tests::three_approvals_in_any_turns_or_chats_earn_the_offer_and_the_owner_makes_the_rule`.
 
-**One decline removes the rule, on every channel, and fails closed.** The route's own call and every
-path that records a decline (inbox answer, token link, terminal) reach `approval_rules::on_decline`.
-It removes the rule the card's candidate names and, from the card's own call whether or not it had a
-candidate, every rule for that branch (a decline of `git push origin <branch>`) or every rule (any
-other form of `git push`). If that cannot be done it retires every rule; if even that fails the web
-route answers 500 and the owner retries, and the decline is not called done
-(`approval_rules::tests::a_decline_*`)
-(`approval_rules_api::tests::one_decline_removes_the_rule_whichever_way_it_is_given`).
+**One decline removes the rule, on every channel, and fails closed.** Four paths decline a card: the
+web route (and the inbox answer it calls), the token link, `hq queue dismiss` and `hq queue clear
+--all`. Each runs `approval_rules::decline_for_item_on` in the same SAVEPOINT as the state change
+(`value_items::atomically`). The call removes the rule the card's candidate names and, from the
+card's own call whether or not it had a candidate, every rule for that branch when the words are
+exactly `git push origin <plain branch>`, and every rule for any other form of `git push` (`+a`,
+`a:b`, `:a`, `HEAD:a`, `--force`, `env git push`, `sh -c`). If the exact removal fails it retires
+every rule. If even that fails, the error is returned and the savepoint is rolled back, so the
+card is still waiting and the owner can say No again: a decline cannot succeed while a rule it
+should have removed survives. The web route also answers 500 on a repeat answer that still cannot
+retire. "Plain branch" is `hq_core::publish_check::is_plain_branch_name`, the test a rule's
+branch passes. Recording the decision for the W2 table stays best effort and never blocks a
+decline. Tests: `approval_rules::tests::a_decline_*` and
+`dismissing_everything_removes_the_rules_of_the_cards_it_dismisses` in `hq-db`,
+`approval_rules_api::tests::one_decline_removes_the_rule_whichever_way_it_is_given` and
+`a_card_with_no_candidate_offers_nothing_and_its_decline_still_removes_the_rule` in `hq-web`.
 
 ## Other rules a rule does not override
 

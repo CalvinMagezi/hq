@@ -218,6 +218,29 @@ pub fn set_delivered(db: &Database, id: &str) -> Result<()> {
     })
 }
 
+/// Runs `f` as one unit with the state change it follows: an error undoes everything since the
+/// savepoint, so a decline never stands while a rule it should have removed survives.
+fn atomically<T>(c: &rusqlite::Connection, f: impl FnOnce() -> Result<T>) -> Result<T> {
+    c.execute_batch("SAVEPOINT decline_unit")?;
+    match f() {
+        Ok(v) => {
+            c.execute_batch("RELEASE decline_unit")?;
+            Ok(v)
+        }
+        Err(e) => {
+            let _ = c.execute_batch("ROLLBACK TO decline_unit; RELEASE decline_unit");
+            Err(e)
+        }
+    }
+}
+
+/// A decline of `id` on any channel: the rule its card was about goes (`approval_rules::on_decline`)
+/// in the same unit as the state change. Fails closed: the error comes back and the decline is
+/// undone, so the owner can say No again.
+fn decline_removes_rules(c: &rusqlite::Connection, id: &str, now: &DateTime<Utc>) -> Result<()> {
+    crate::approval_rules::decline_for_item_on(c, id, now.timestamp())
+}
+
 /// Record engagement on the one delivered item whose id starts with `token`, the short ref a
 /// chat button or a typed `approve <token>` carries. Returns true if a row matched. `outcome` is
 /// "approved" or "dismissed". A token that matches more than one delivered item is refused
@@ -245,23 +268,27 @@ pub fn record_engagement_by_token(db: &Database, token: &str, outcome: &str) -> 
             return Ok(false);
         };
         let now = Utc::now();
-        let n = c.execute(
-            "UPDATE value_items SET state=?3, engagement=?2, engaged_at=?4, engagement_mac=NULL \
-             WHERE id = ?1 AND state='delivered'",
-            params![id, outcome, state, ts(&now)],
-        )?;
-        if n > 0 {
-            if state == "engaged" {
-                sign_approvals(c, std::slice::from_ref(id));
+        atomically(c, || {
+            let n = c.execute(
+                "UPDATE value_items SET state=?3, engagement=?2, engaged_at=?4, engagement_mac=NULL \
+                 WHERE id = ?1 AND state='delivered'",
+                params![id, outcome, state, ts(&now)],
+            )?;
+            if n > 0 {
+                if state == "engaged" {
+                    sign_approvals(c, std::slice::from_ref(id));
+                }
+                let verdict = if state == "engaged" {
+                    crate::approval_decisions::Verdict::Approved
+                } else {
+                    decline_removes_rules(c, id, &now)?;
+                    crate::approval_decisions::Verdict::Declined
+                };
+                let _ =
+                    crate::approval_decisions::record_for_item_on(c, id, verdict, "token", &now);
             }
-            let verdict = if state == "engaged" {
-                crate::approval_decisions::Verdict::Approved
-            } else {
-                crate::approval_decisions::Verdict::Declined
-            };
-            let _ = crate::approval_decisions::record_for_item_on(c, id, verdict, "token", &now);
-        }
-        Ok(n > 0)
+            Ok(n > 0)
+        })
     })
 }
 
@@ -289,21 +316,28 @@ pub fn answer_by_id(db: &Database, id: &str, outcome: &str) -> Result<Answered> 
     };
     db.with_conn(|c| {
         let now = Utc::now();
-        let n = c.execute(
-            "UPDATE value_items SET state=?2, engagement=?3, engaged_at=?4, engagement_mac=NULL \
-             WHERE id = ?1 AND state IN ('pending','routed','delivered')",
-            params![id, state.as_str(), outcome, ts(&now)],
-        )?;
-        if n > 0 {
-            if state == ValueState::Engaged {
-                sign_approvals(c, &[id.to_string()]);
+        let recorded = atomically(c, || {
+            let n = c.execute(
+                "UPDATE value_items SET state=?2, engagement=?3, engaged_at=?4, engagement_mac=NULL \
+                 WHERE id = ?1 AND state IN ('pending','routed','delivered')",
+                params![id, state.as_str(), outcome, ts(&now)],
+            )?;
+            if n > 0 {
+                if state == ValueState::Engaged {
+                    sign_approvals(c, &[id.to_string()]);
+                }
+                let verdict = if state == ValueState::Engaged {
+                    crate::approval_decisions::Verdict::Approved
+                } else {
+                    decline_removes_rules(c, id, &now)?;
+                    crate::approval_decisions::Verdict::Declined
+                };
+                let _ =
+                    crate::approval_decisions::record_for_item_on(c, id, verdict, "inbox", &now);
             }
-            let verdict = if state == ValueState::Engaged {
-                crate::approval_decisions::Verdict::Approved
-            } else {
-                crate::approval_decisions::Verdict::Declined
-            };
-            let _ = crate::approval_decisions::record_for_item_on(c, id, verdict, "inbox", &now);
+            Ok(n > 0)
+        })?;
+        if recorded {
             return Ok(Answered::Recorded);
         }
         let current: Option<(String, Option<String>)> = c
@@ -936,23 +970,15 @@ pub fn dismiss_by_id(db: &Database, id_or_token: &str) -> Result<bool> {
         let now = Utc::now();
         let pattern = format!("{}%", escape_like(id_or_token));
         let ids = matching_ids(c, &pattern, "pending','routed','delivered")?;
-        let n = c.execute(
-            "UPDATE value_items SET state='dismissed', engaged_at=?2 \
-             WHERE id LIKE ?1 ESCAPE '\\' AND state IN ('pending','routed','delivered')",
-            params![pattern, ts(&now)],
-        )?;
-        if n > 0 {
-            for id in &ids {
-                let _ = crate::approval_decisions::record_for_item_on(
-                    c,
-                    id,
-                    crate::approval_decisions::Verdict::Declined,
-                    "cli",
-                    &now,
-                );
-            }
-        }
-        Ok(n > 0)
+        atomically(c, || {
+            let n = c.execute(
+                "UPDATE value_items SET state='dismissed', engaged_at=?2 \
+                 WHERE id LIKE ?1 ESCAPE '\\' AND state IN ('pending','routed','delivered')",
+                params![pattern, ts(&now)],
+            )?;
+            decline_each(c, &ids, "cli", &now)?;
+            Ok(n > 0)
+        })
     })
 }
 
@@ -967,31 +993,45 @@ pub fn dismiss_all(
     state: Option<ValueState>,
 ) -> Result<usize> {
     db.with_conn(|c| {
-        let now = ts(&Utc::now());
-        let n = match (state, kind) {
-            (Some(s), Some(k)) => c.execute(
-                "UPDATE value_items SET state='dismissed', engaged_at=?1 \
-                 WHERE state = ?2 AND state IN ('pending','routed','delivered') AND kind = ?3",
-                params![now, s.as_str(), k.as_str()],
-            )?,
-            (Some(s), None) => c.execute(
-                "UPDATE value_items SET state='dismissed', engaged_at=?1 \
-                 WHERE state = ?2 AND state IN ('pending','routed','delivered')",
-                params![now, s.as_str()],
-            )?,
-            (None, Some(k)) => c.execute(
-                "UPDATE value_items SET state='dismissed', engaged_at=?1 \
-                 WHERE state IN ('pending','routed','delivered') AND kind = ?2",
-                params![now, k.as_str()],
-            )?,
-            (None, None) => c.execute(
-                "UPDATE value_items SET state='dismissed', engaged_at=?1 \
-                 WHERE state IN ('pending','routed','delivered')",
-                params![now],
-            )?,
-        };
-        Ok(n)
+        let now = Utc::now();
+        let (state, kind) = (state.map(|s| s.as_str()), kind.map(|k| k.as_str()));
+        // The same filter for the ids and the update, so each item dismissed is declined.
+        let wanted = "state IN ('pending','routed','delivered') \
+                      AND (?1 IS NULL OR state = ?1) AND (?2 IS NULL OR kind = ?2)";
+        atomically(c, || {
+            let ids: Vec<String> = c
+                .prepare(&format!("SELECT id FROM value_items WHERE {wanted}"))?
+                .query_map(params![state, kind], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            let n = c.execute(
+                &format!("UPDATE value_items SET state='dismissed', engaged_at=?3 WHERE {wanted}"),
+                params![state, kind, ts(&now)],
+            )?;
+            decline_each(c, &ids, "cli", &now)?;
+            Ok(n)
+        })
     })
+}
+
+/// Each of `ids` was declined: its rule goes, then the decision is recorded (a failure to record
+/// the decision never blocks the decline; a failure to remove a rule always does).
+fn decline_each(
+    c: &rusqlite::Connection,
+    ids: &[String],
+    how: &str,
+    now: &DateTime<Utc>,
+) -> Result<()> {
+    for id in ids {
+        decline_removes_rules(c, id, now)?;
+        let _ = crate::approval_decisions::record_for_item_on(
+            c,
+            id,
+            crate::approval_decisions::Verdict::Declined,
+            how,
+            now,
+        );
+    }
+    Ok(())
 }
 
 /// Items created since `since` that no push dispatcher has taken yet, oldest first. Older

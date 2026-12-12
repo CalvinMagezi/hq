@@ -343,7 +343,11 @@ fn push_of(tool: &str, args_json: &str) -> Pushed {
     let Some(words) = words else {
         return Pushed::Unknown;
     };
-    if let ["git", "push", "origin", branch] = words.as_slice() {
+    // Only a plain name is a branch a rule could have been made for. A refspec (`a:b`, `:a`,
+    // `HEAD:a`), `+a` or a flag in that place is some other kind of push: it retires every rule.
+    if let ["git", "push", "origin", branch] = words.as_slice()
+        && hq_core::publish_check::is_plain_branch_name(branch)
+    {
         return Pushed::Branch((*branch).to_string());
     }
     let names_git = words
@@ -749,5 +753,139 @@ mod tests {
             on_decline(&db, "c1", NOW + 1).is_err(),
             "the caller must not call it done"
         );
+    }
+
+    /// A decline of a refspec, a `+` push, `HEAD:` or an empty source is not a plain branch: it
+    /// retires the rule for the branch it names by retiring every rule.
+    #[test]
+    fn a_decline_of_a_refspec_or_plus_push_does_not_leave_the_rule_for_that_branch() {
+        for word in [
+            "+feat-a",
+            "HEAD:feat-a",
+            "feat-a:feat-a",
+            ":feat-a",
+            "feat-a:main",
+            "HEAD",
+        ] {
+            let db = Database::open_memory().unwrap();
+            let (a, b) = two_rules(&db);
+            declined_card(
+                &db,
+                "c1",
+                "host_run",
+                serde_json::json!(["git", "push", "origin", word]),
+                None,
+            );
+            on_decline(&db, "c1", NOW + 1).unwrap();
+            assert!(
+                !covers(&db, &a, NOW + 1).unwrap(),
+                "{word}: the feat-a rule survived"
+            );
+            assert!(
+                !covers(&db, &b, NOW + 1).unwrap(),
+                "{word}: and so, safely, did every other"
+            );
+        }
+    }
+
+    /// A card whose decline cannot remove its rule is not declined, on every path: the state
+    /// change is undone with it, so the owner can say No again.
+    #[test]
+    fn a_decline_that_cannot_retire_its_rule_is_undone_on_every_path() {
+        use crate::value_items;
+        type Decline = fn(&Database, &str) -> Result<()>;
+        let paths: [(&str, Decline); 4] = [
+            ("token", |db, id| {
+                value_items::record_engagement_by_token(db, id, "dismissed").map(|_| ())
+            }),
+            ("inbox", |db, id| {
+                value_items::answer_by_id(db, id, "dismissed").map(|_| ())
+            }),
+            ("cli id", |db, id| {
+                value_items::dismiss_by_id(db, id).map(|_| ())
+            }),
+            ("cli all", |db, _| {
+                value_items::dismiss_all(db, None, None).map(|_| ())
+            }),
+        ];
+        for (name, decline) in paths {
+            let db = Database::open_memory().unwrap();
+            let (a, _) = two_rules(&db);
+            let id = "01234567-card-for-a-push";
+            declined_card(
+                &db,
+                id,
+                "host_run",
+                serde_json::json!(["git", "push", "origin", "feat-a"]),
+                None,
+            );
+            db.with_conn(|c| {
+                c.execute_batch("DROP TABLE approval_rules; DROP TABLE approval_rule_progress")?;
+                Ok(())
+            })
+            .unwrap();
+            assert!(
+                decline(&db, id).is_err(),
+                "{name}: the failure must be reported"
+            );
+            let state: String = db
+                .with_conn(|c| {
+                    Ok(
+                        c.query_row("SELECT state FROM value_items WHERE id = ?1", [id], |r| {
+                            r.get(0)
+                        })?,
+                    )
+                })
+                .unwrap();
+            assert_eq!(
+                state, "delivered",
+                "{name}: the decline was undone, not half done"
+            );
+            drop(a);
+        }
+    }
+
+    /// `hq queue clear --all` is a decline of every card it dismisses.
+    #[test]
+    fn dismissing_everything_removes_the_rules_of_the_cards_it_dismisses() {
+        let db = Database::open_memory().unwrap();
+        let (a, b) = two_rules(&db);
+        declined_card(
+            &db,
+            "c1",
+            "host_run",
+            serde_json::json!(["git", "push", "origin", "feat-a"]),
+            Some(&a),
+        );
+        declined_card(
+            &db,
+            "c2",
+            "host_run",
+            serde_json::json!(["npm", "install"]),
+            None,
+        );
+        assert_eq!(crate::value_items::dismiss_all(&db, None, None).unwrap(), 2);
+        assert!(!covers(&db, &a, NOW + 1).unwrap(), "the card's rule went");
+        assert!(
+            covers(&db, &b, NOW + 1).unwrap(),
+            "another branch's rule stays"
+        );
+        // Filtered to a kind that matches nothing: nothing is dismissed, no rule is touched.
+        let (db, a) = {
+            let db = Database::open_memory().unwrap();
+            let (a, _) = two_rules(&db);
+            declined_card(
+                &db,
+                "c1",
+                "host_run",
+                serde_json::json!(["git", "push", "origin", "feat-a"]),
+                Some(&a),
+            );
+            (db, a)
+        };
+        let none = crate::value_items::dismiss_all(&db, Some(hq_core::types::ValueKind::Fyi), None)
+            .unwrap();
+        assert_eq!(none, 0);
+        assert!(covers(&db, &a, NOW + 1).unwrap());
     }
 }

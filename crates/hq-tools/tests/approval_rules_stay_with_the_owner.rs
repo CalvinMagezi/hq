@@ -140,7 +140,7 @@ fn the_writers_have_exactly_the_owners_callers() {
         "hq-web/src/approval_rules_api.rs",
         "hq-web/src/stop_everything.rs",
         "hq-cli/src/commands/rules.rs",
-        "hq-db/src/approval_decisions.rs",
+        "hq-db/src/value_items.rs",
     ];
     let mut strangers = Vec::new();
     for krate in ["hq-db", "hq-web", "hq-cli", "hq-daemon", "hq-relay"] {

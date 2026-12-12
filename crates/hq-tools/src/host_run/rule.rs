@@ -30,8 +30,6 @@ pub const SHAPE: &str = "git push";
 /// `execute` then reads the push again and pushes only to this project (`bound_project`).
 pub const RULE_ARG: &str = "_hq_native_host_run_rule";
 
-const MAX_BRANCH_CHARS: usize = 80;
-
 /// A call that may earn a rule: the branch it names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candidate {
@@ -64,20 +62,13 @@ pub fn candidate(args: &Value) -> Option<Candidate> {
     })
 }
 
-/// A branch named the way a person types it, which the one destination check would also accept.
+/// A branch a rule may name: plain (`hq_core::publish_check::is_plain_branch_name`, the same test
+/// a declined push is read with), not under `hq/` (those already run with no card after the
+/// outbound check, so a rule adds nothing), and not one the destination binding refuses.
 fn plain_branch(w: &str) -> bool {
-    let chars_ok = w
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || "_-/.".contains(c));
-    let shape_ok = !w.is_empty()
-        && w.len() <= MAX_BRANCH_CHARS
-        && !w.starts_with(['-', '/', '.'])
-        && !w.ends_with('/')
-        && w != "HEAD"
-        // `hq/` pushes already run with no card after the outbound check; a rule adds nothing.
-        && !w.starts_with("hq/");
-    // The binding refuses a protected or default branch and anything `check_branch` refuses.
-    chars_ok && shape_ok && DestinationBinding::new("a/b", "a/b", w).is_some()
+    hq_core::publish_check::is_plain_branch_name(w)
+        && !w.starts_with("hq/")
+        && DestinationBinding::new("a/b", "a/b", w).is_some()
 }
 
 /// What a rule stores as the destination: the repository and the branch.
