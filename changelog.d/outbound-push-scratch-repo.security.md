@@ -1,0 +1,1 @@
+**An unasked push no longer reads the work folder's settings.** The `hq/` branch push now runs from a throwaway repository that borrows the work repository's objects, so a `url.*.insteadOf`, credential helper or proxy written into the folder after the check cannot redirect it. A repository where `gh repo set-default` ran no longer asks on every push.

@@ -43,18 +43,29 @@ helper publish and the unasked `host_run` push of an `hq/` branch share them; th
 commits on the host first (`docs/security/OWNER_APPROVAL.md`, "The outbound check on an unasked
 push"). New patterns go in `hq_core::redact`, not in a caller.
 
-## The window that remains
+## The window that was closed
 
 The unasked `host_run` push reads the repository's configuration (and every commit it would send)
-in the same process and immediately before the push, not only when governance first looked, and it
-then pushes the checked commit to the validated address with the settings pinned on the command line
-(`docs/security/OWNER_APPROVAL.md`). What is left is the moment between that last read and git
-starting: a process already running in the same work folder (a background job the owner approved
-earlier, a watcher) could rewrite the folder's `.git/config` in that moment, for example with a
-`url.<base>.insteadOf`, and git would read it. Pushing from a scratch repository that borrows the
-objects through alternates would close it, but it needs several more commands on the host and a
-clean-up that must not fail; it was left out. The limit stays the destination binding and the
-owner's list of repositories (`agent_host.publish.repos`), not the timing.
+in the same process and immediately before the push. Between that read and git starting, a process
+already running in the work folder (an earlier approved background job, a watcher) could write a
+`url.<base>.insteadOf`, `url.<base>.pushInsteadOf`, `credential.helper`, `http.*` or
+`core.sshCommand` into `.git/config`. `-c` flags cannot undo an `insteadOf`, so the push no longer
+runs in the work folder's configuration at all. It runs as `sh -c <fixed script> hq-push <sha> <url>
+<branch>` (`outbound::push_script`): the script makes a scratch bare repository under `$TMPDIR`,
+writes the work repository's object store (`git rev-parse --git-common-dir`, so a linked worktree
+works) into its `objects/info/alternates`, and pushes `<sha>:refs/heads/<branch>` to the validated
+address from there. Git reads the scratch repository's empty configuration and the owner's own
+global one (so their credentials still work), never the work folder's. The checked words are
+positional arguments, not spliced into the script, and the scratch directory is removed on every
+exit (success, failure, signal). The remote-tracking update stays in the real repository
+(`Checked::tracking_argvs`). A test pushes to local bare repositories with a redirecting
+`insteadOf` and a hostile `credential.helper` in the work folder, from a plain and a linked
+worktree.
+
+What is left is narrow: the read of `rev-parse --git-common-dir` still happens in the work folder
+(it only locates the object store), and a hostile process could still swap the objects directory
+itself, which changes what is sent but not where. The limit stays the destination binding and the
+owner's list of repositories (`agent_host.publish.repos`).
 
 ## What the content check cannot do
 

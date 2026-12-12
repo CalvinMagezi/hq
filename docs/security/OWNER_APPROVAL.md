@@ -206,7 +206,9 @@ before the push for a call that went through unasked (`_hq_native_host_run_scann
 arguments), so a commit added in between is read too.
 
 **What runs is what was checked.** A clean check yields the commit and the validated address, and the
-tool pushes `<sha>:refs/heads/<branch>` to that address, not the words the model wrote, with
+tool pushes `<sha>:refs/heads/<branch>` to that address, not the words the model wrote, from a
+throwaway bare repository that borrows the work repository's objects, so the work folder's own
+configuration is not read by the push (`docs/security/PUBLISH.md`). The push uses
 `-c core.hooksPath=/dev/null -c core.fsmonitor=false -c protocol.ext.allow=never -c
 push.gpgSign=false -c push.followTags=false -c push.recurseSubmodules=no`, `--no-replace-objects`,
 `--no-verify`, `--no-follow-tags` and `--no-recurse-submodules`. A push a card approved runs as the
@@ -222,7 +224,7 @@ The push asks, with the reason on the card, when any of these hold:
   worktree write: `core.repositoryformatversion`, `filemode`, `bare`, `logallrefupdates`,
   `ignorecase`, `precomposeunicode`, `core.hooksPath` (the push runs with hooks off), `user.name`
   and `user.email` (scanned with the commits), `lfs.repositoryformatversion`,
-  `extensions.worktreeConfig`, `remote.origin.url` and `fetch`, and
+  `extensions.worktreeConfig`, `remote.origin.url`, `fetch` and `gh-resolved` (written by `gh repo set-default`), and
   `branch.<name>.remote|merge|vscode-merge-base`. `core.sshCommand`, `credential.*`, `remote.*.push`,
   proxies, `sslVerify`, `submodule.*`, signing and `include` are not on it. Settings in the owner's
   global or system files are the owner's and do not ask;
@@ -245,8 +247,8 @@ anything; more than 300 branches, or an address that cannot be reached, asks). E
 After a push that went, the tool records `refs/remotes/origin/<branch>` at the pushed commit and,
 for `-u`, `branch.<branch>.remote` and `.merge`, because a push to the address does not move them
 and `git status` and `gh pr create` need them. Reads also run with `core.commitGraph=false`. The
-short window between the last read and git starting is described in `docs/security/PUBLISH.md`
-("The window that remains").
+window between the last read and git starting is closed by the scratch repository
+(`docs/security/PUBLISH.md`, "The window that was closed").
 
 Strict choices where the design was open: an unreadable diff asks (it never runs); a binary file asks
 (HQ cannot read it); a match on a line a commit removed also asks; the check reads every commit the
