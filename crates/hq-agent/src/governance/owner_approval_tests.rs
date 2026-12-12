@@ -18,6 +18,15 @@ fn approval() -> (Arc<Database>, Arc<OwnerApproval>) {
     (db, approval)
 }
 
+/// A chat that cannot be resumed, so its calls never park and the cap of waiting cards applies to
+/// them (a parked call is outside it: `parked_tests.rs`).
+fn unparkable_approval() -> (Arc<Database>, Arc<OwnerApproval>) {
+    private_approval_key_dir();
+    let db = Arc::new(Database::open_memory().unwrap());
+    let approval = OwnerApproval::new(db.clone(), "relay:telegram:42");
+    (db, approval)
+}
+
 /// The newest request for `tool` in the test chat.
 fn request_id(db: &Database, tool: &str) -> String {
     let like = format!("{KEY_PREFIX}:web:t1:{tool}:%");
@@ -132,7 +141,7 @@ async fn an_expired_request_is_asked_again() {
 
 #[tokio::test]
 async fn a_chat_cannot_flood_the_inbox() {
-    let (_db, approval) = approval();
+    let (_db, approval) = unparkable_approval();
     for n in 0..MAX_WAITING_APPROVALS {
         approval.check("bash", &json!({"command": n})).await;
     }
@@ -147,7 +156,7 @@ async fn a_chat_cannot_flood_the_inbox() {
 /// to ask: once the waiting cards are minutes old, a new one replaces the oldest.
 #[tokio::test]
 async fn a_stale_card_gives_way_to_a_new_one_at_the_cap() {
-    let (db, approval) = approval();
+    let (db, approval) = unparkable_approval();
     for n in 0..MAX_WAITING_APPROVALS {
         approval.check("bash", &json!({"command": n})).await;
     }

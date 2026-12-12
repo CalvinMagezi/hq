@@ -253,6 +253,8 @@ pub struct SessionBuilder {
     on_taint: Option<crate::governance::TaintSink>,
     /// Nobody is there to approve a call; see [`Self::unattended`].
     unattended: bool,
+    /// The owner's answer to a parked request started this turn: it can ask, but nobody typed it.
+    resumed_by_answer: bool,
     /// Text the owner wrote themselves; see [`Self::owner_words`].
     owner_words: Vec<String>,
     /// A declared backend (or its model) the session's own turns run on, instead of the chain.
@@ -301,6 +303,7 @@ impl SessionBuilder {
             seen_urls_thread: None,
             on_taint: None,
             unattended: false,
+            resumed_by_answer: false,
             owner_words: Vec::new(),
             pinned_model: None,
             pinned: false,
@@ -522,6 +525,14 @@ impl SessionBuilder {
         self
     }
 
+    /// Mark a turn the owner's answer to a parked request started. It has an owner to ask, so it
+    /// is not [`Self::unattended`], but nobody typed it, so every rule that withholds something
+    /// from a turn nobody typed applies (`TaintTracker::is_not_typed`, `Provenance::Automated`).
+    pub fn resumed_by_answer(mut self, resumed: bool) -> Self {
+        self.resumed_by_answer = resumed;
+        self
+    }
+
     /// Text the owner wrote themselves (their messages, a watch they created). Hosts named in
     /// it stay reachable from `web_fetch` after the session reads outside text.
     pub fn owner_words(mut self, words: impl IntoIterator<Item = String>) -> Self {
@@ -549,7 +560,7 @@ impl SessionBuilder {
             Provenance::SubAgent
         } else if self.ask_turn {
             Provenance::Ask
-        } else if self.unattended {
+        } else if self.unattended || self.resumed_by_answer {
             Provenance::Automated
         } else {
             Provenance::OwnerTyped
@@ -643,6 +654,9 @@ impl SessionBuilder {
         }
         if self.unattended {
             taint.set_unattended();
+        }
+        if self.resumed_by_answer {
+            taint.set_resumed_by_answer();
         }
         if self
             .identity

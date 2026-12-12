@@ -111,6 +111,8 @@ pub struct NativeHqHooks {
     /// Nobody is there to approve a call: a watch firing, a turn the web driver or a follow-up
     /// started (see `SessionBuilder::unattended`).
     pub unattended: bool,
+    /// The owner's answer to a parked request started this turn (see `SessionBuilder::resumed_by_answer`).
+    pub resumed_by_answer: bool,
     /// HQ wrote this turn's prompt (a driver or follow-up turn), so hosts it names are not the
     /// owner's. Otherwise the prompt and the user messages in `history` are the owner's words.
     pub prompt_by_hq: bool,
@@ -261,6 +263,7 @@ fn native_builder(
     }
     base_builder = base_builder
         .unattended(hooks.unattended)
+        .resumed_by_answer(hooks.resumed_by_answer)
         .ask_turn(hooks.ask_turn);
     if let Some(model) = &hooks.pinned_model {
         base_builder = base_builder.pinned_model(model.clone());

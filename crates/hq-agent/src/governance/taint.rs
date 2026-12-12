@@ -104,6 +104,7 @@ pub struct TaintTracker {
     on_new_urls: Arc<Mutex<Option<SeenHook>>>,
     unattended: Arc<AtomicBool>,
     driver_turn: Arc<AtomicBool>,
+    resumed_by_answer: Arc<AtomicBool>,
     fetches: Arc<std::sync::atomic::AtomicUsize>,
     /// This session ran a cloud read or a cloud allow: the push tripwire, for a store that failed.
     cloud_use: Arc<AtomicBool>,
@@ -260,6 +261,22 @@ impl TaintTracker {
 
     pub fn is_unattended(&self) -> bool {
         self.unattended.load(Ordering::Relaxed)
+    }
+
+    /// Mark the session as a turn the owner's answer to a parked request started: it has someone to
+    /// ask (so it is not unattended) but the owner did not type it. Shared with sub-agents.
+    pub fn set_resumed_by_answer(&self) {
+        self.resumed_by_answer.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_resumed_by_answer(&self) -> bool {
+        self.resumed_by_answer.load(Ordering::Relaxed)
+    }
+
+    /// Whether nobody typed this turn: an unattended one, or one an answer started. Every rule
+    /// that says "nothing from a turn nobody typed" reads this, never `is_unattended` alone.
+    pub fn is_not_typed(&self) -> bool {
+        self.is_unattended() || self.is_resumed_by_answer()
     }
 
     /// Mark the session as one the web session driver started to steer a helper its chat drives.

@@ -86,12 +86,12 @@ const EXPORT_TOOLS: &[&str] = &["convert_from_markdown", "vault_export", "vault_
 const EXPORT_PATH_ARG: &str = "output";
 
 /// How long a call waits in the turn for the owner before it returns as pending.
-const APPROVAL_WAIT: Duration = if cfg!(test) {
+const APPROVAL_WAIT: Duration = if cfg!(any(test, feature = "test-util")) {
     Duration::from_millis(300)
 } else {
     Duration::from_secs(60)
 };
-pub(super) const APPROVAL_POLL: Duration = if cfg!(test) {
+pub(super) const APPROVAL_POLL: Duration = if cfg!(any(test, feature = "test-util")) {
     Duration::from_millis(50)
 } else {
     Duration::from_secs(1)
@@ -108,7 +108,7 @@ pub(super) const WAITING_COUNT_HOURS: i64 = 3;
 const STALE_CARD_MINUTES: i64 = 10;
 /// Approval scopes of web chats read `web:<thread>`; a session's `owner_thread` is the bare thread.
 const WEB_SCOPE_PREFIX: &str = "web:";
-const SOURCE: &str = "owner-approval";
+const SOURCE: &str = hq_db::owner_approvals::SOURCE;
 const KEY_PREFIX: &str = "owner-approval";
 
 /// Whether a call to `tool` (in `category`) with `args` waits for the owner.
@@ -222,7 +222,7 @@ pub const STREAK_WINDOW_SECS: i64 = 30 * 60;
 pub struct OwnerApproval {
     pub(super) db: Arc<Database>,
     /// Which chat the approvals belong to, set by the runtime and never by the model.
-    scope: String,
+    pub(super) scope: String,
     /// The owner's question when it was asked by voice, quoted at the top of each request.
     spoken: Option<String>,
 }
@@ -474,19 +474,38 @@ impl OwnerApproval {
         };
         let key = self.key(tool, args, stored.as_deref());
         match self.gate(tool, &key) {
-            Gate::Run => return self.unchanged(tool, args, stored.as_deref()),
+            Gate::Run => {
+                return super::parked::recheck(self, &key, because.tainted)
+                    .or_else(|| self.unchanged(tool, args, stored.as_deref()));
+            }
             Gate::Stop(text) => return Some(text),
             Gate::Ask => {
+                // The chat's slot first, before any card exists (the bound on parked calls).
                 if let Err(refused) =
-                    self.ask(tool, args, &key, stored.as_deref(), because, why_here)
+                    super::parked::reserve(self, tool, args, &key, because.tainted)
                 {
+                    return Some(refused);
+                }
+                if let Err(refused) = self.ask(
+                    tool,
+                    args,
+                    &key,
+                    stored.as_deref(),
+                    because.clone(),
+                    why_here,
+                ) {
+                    super::parked::unreserve(self, &key);
                     return Some(refused);
                 }
             }
             Gate::Wait => {}
         }
-        match self.wait(tool, &key).await {
-            None => self.unchanged(tool, args, stored.as_deref()),
+        let waited = self.wait(tool, args, &key, because.clone()).await;
+        // Parked, the slot is a parked row; answered inside the wait, it goes back.
+        super::parked::unreserve(self, &key);
+        match waited {
+            None => super::parked::recheck(self, &key, because.tainted)
+                .or_else(|| self.unchanged(tool, args, stored.as_deref())),
             waiting => waiting,
         }
     }
@@ -630,7 +649,13 @@ impl OwnerApproval {
         value_items::insert(&self.db, &item).map_err(|_| lookup_failed())
     }
 
-    async fn wait(&self, tool: &str, key: &str) -> Option<String> {
+    async fn wait(
+        &self,
+        tool: &str,
+        args: &Value,
+        key: &str,
+        because: AskedBecause,
+    ) -> Option<String> {
         let deadline = tokio::time::Instant::now() + APPROVAL_WAIT;
         while tokio::time::Instant::now() < deadline {
             tokio::time::sleep(APPROVAL_POLL).await;
@@ -640,11 +665,13 @@ impl OwnerApproval {
                 Gate::Ask | Gate::Wait => {}
             }
         }
-        let mut text = format!(
-            "Waiting for the owner to approve this {tool} call (sent to their HQ inbox). Tell them \
-             what you want to run and why. Once they say it is approved, make exactly the same \
-             call again; any change to the arguments needs a new approval."
-        );
+        let mut text = super::parked::park(self, tool, args, key, because.tainted).unwrap_or_else(|| {
+            format!(
+                "Waiting for the owner to approve this {tool} call (sent to their HQ inbox). Tell \
+                 them what you want to run and why. Once they say it is approved, make exactly the \
+                 same call again; any change to the arguments needs a new approval."
+            )
+        });
         let requests = self.recent_requests();
         if requests >= STREAK_NUDGE_AT && STREAK_TOOLS.contains(&tool) {
             text.push_str(&streak_hint(requests));
@@ -671,7 +698,7 @@ enum Gate {
     Wait,
 }
 
-fn without_runtime_keys(args: &Value) -> Value {
+pub(super) fn without_runtime_keys(args: &Value) -> Value {
     match args {
         Value::Object(map) => Value::Object(
             map.iter()

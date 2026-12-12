@@ -58,6 +58,7 @@ zeroize = "1"
 thiserror = { workspace = true }
 
 [dev-dependencies]
+hq-agent = { workspace = true, features = ["test-util"] }
 # The reply-notice test runs on a paused clock.
 tokio = { workspace = true, features = ["test-util"] }
 url = { workspace = true }

@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [features]
+# A scripted-model turn (`scripted_turn`) for other crates' tests, and the short approval wait it needs.
+# Never enabled by a release build.
+test-util = []
 # The office authoring tools (`office_create`, `office_export`, `office_file`) in the native catalogue.
 suite = ["dep:hq-tools-office"]
 

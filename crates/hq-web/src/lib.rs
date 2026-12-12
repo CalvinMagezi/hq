@@ -52,6 +52,7 @@ mod oauth;
 mod offers_api;
 mod openrouter_usage_api;
 mod origin;
+mod owner_resume;
 mod pairing_pending;
 mod prefs_api;
 mod profile_gate;
