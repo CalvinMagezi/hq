@@ -57,6 +57,7 @@ pub mod owner_decisions;
 pub mod owner_folder_grants;
 pub mod owner_prefs;
 pub mod owner_push_tripwire;
+pub mod parked_calls;
 pub mod pool;
 pub mod pr_watches;
 pub mod provenance;

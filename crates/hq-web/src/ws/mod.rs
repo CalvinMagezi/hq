@@ -741,9 +741,28 @@ pub(crate) async fn start_driver_turn(
     prompt: String,
     driver: serde_json::Value,
 ) -> DriverStart {
+    start_driver_turn_if(state, thread_id, prompt, driver, Box::new(|| true)).await
+}
+
+/// What a start asks, under the chat's turn lock and just before the turn exists, whether it is
+/// still wanted. A turn an owner's answer starts uses it so that "Stop everything" pressed between
+/// the sweeper's last look and the start cannot be followed by a turn.
+pub(crate) type StillWanted = Box<dyn FnOnce() -> bool + Send>;
+
+/// [`start_driver_turn`] that starts nothing (`Refused`) when `still_wanted` says no.
+pub(crate) async fn start_driver_turn_if(
+    state: &Arc<WsState>,
+    thread_id: &str,
+    prompt: String,
+    driver: serde_json::Value,
+    still_wanted: StillWanted,
+) -> DriverStart {
     let mut turns = state.active_chat_turns.write().await;
     if turns.contains_key(thread_id) {
         return DriverStart::Busy;
+    }
+    if !still_wanted() {
+        return DriverStart::Refused;
     }
     // A thread a read-only ask owns never gets a full-power reply the owner did not type. When the
     // lookup itself fails the answer is also no: a retry loop on a broken database helps nobody.
@@ -759,7 +778,7 @@ pub(crate) async fn start_driver_turn(
     }
     let tid = Some(thread_id.to_string());
     let Some(config) = load_config(state, &tid) else {
-        return DriverStart::Busy;
+        return DriverStart::NoConfig;
     };
     let history = thread_history(&state.db, thread_id, &config.context_fold);
     let record: SharedRecord = Arc::new(std::sync::Mutex::new(TurnRecord::with_driver(driver)));
@@ -802,6 +821,9 @@ pub(crate) enum DriverStart {
     Started,
     /// A reply is already running; the caller may try again.
     Busy,
+    /// HQ's configuration could not be read, so no turn can start. Callers that retry treat it
+    /// as `Busy`; one that would otherwise wait for ever says so (the owner's answers do).
+    NoConfig,
     /// This chat never takes such a turn; the caller must not retry.
     Refused,
 }
@@ -946,7 +968,14 @@ impl ChatTurn {
             chat_uploads::build_prompt(&message, &files, shared_label.as_deref()).await;
         let streamed = Arc::new(AtomicBool::new(false));
         let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-        let (driver_turn, session_driver, followup_turn_id, screen_taint, user_message) = {
+        let (
+            driver_turn,
+            session_driver,
+            followup_turn_id,
+            screen_taint,
+            user_message,
+            owner_resume,
+        ) = {
             let record = self.record.lock().unwrap_or_else(|e| e.into_inner());
             (
                 record.is_driver_turn(),
@@ -954,6 +983,7 @@ impl ChatTurn {
                 record.followup_turn_id(),
                 record.screen_taint(),
                 record.user_message().map(str::to_string),
+                record.is_owner_resume_turn(),
             )
         };
         // The topic card for the owner's own message (`topics.route: card`): a few lines the turn
@@ -1028,8 +1058,12 @@ impl ChatTurn {
             history_taint: reply_taint,
             on_taint: Some(self.taint_sink()),
             pinned_model: self.ask.as_ref().and_then(|a| a.model.clone()),
-            owner_approval: (!automated).then(|| self.owner_approval(&config)).flatten(),
-            unattended: automated,
+            owner_approval: (!automated || owner_resume)
+                .then(|| self.owner_approval(&config))
+                .flatten(),
+            // A turn the owner's answer started has an owner to ask (a new asking call parks).
+            unattended: automated && !owner_resume,
+            resumed_by_answer: owner_resume,
             prompt_by_hq: automated,
             identity: Some(match self.tid.as_deref() {
                 Some(t) => hq_core::identity::RequestIdentity::from_web_thread(

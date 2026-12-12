@@ -493,7 +493,8 @@ pub fn count_waiting_with_prefix(db: &Database, prefix: &str) -> Result<i64> {
 }
 
 /// Like [`count_waiting_with_prefix`], counting only requests created at or after `since`. A request
-/// nobody answered for hours is an owner who is away, not a model in a loop.
+/// nobody answered for hours is an owner who is away, not a model in a loop. A request whose call
+/// is parked (`parked_calls`) is part of a running job, not of a loop, and is not counted.
 pub fn count_waiting_since_with_prefix(
     db: &Database,
     prefix: &str,
@@ -503,7 +504,8 @@ pub fn count_waiting_since_with_prefix(
         Ok(c.query_row(
             "SELECT COUNT(*) FROM value_items
              WHERE dedup_key LIKE ?1 ESCAPE '\\' AND state IN ('pending','routed','delivered')
-               AND (expires_at IS NULL OR expires_at > ?2) AND created_at >= ?3",
+               AND (expires_at IS NULL OR expires_at > ?2) AND created_at >= ?3
+               AND dedup_key NOT IN (SELECT dedup_key FROM parked_calls WHERE status IN ('parked','resuming'))",
             params![
                 format!("{}%", escape_like(prefix)),
                 ts(&Utc::now()),
@@ -515,7 +517,8 @@ pub fn count_waiting_since_with_prefix(
 }
 
 /// Retires the oldest request still waiting under `prefix` (created at or after `since`) when it
-/// was created at or before `older_than`, so a newer one can take its place. Retiring is not the
+/// was created at or before `older_than`, so a newer one can take its place. A parked call's request
+/// is never the one retired. Retiring is not the
 /// owner's dismissal and spends no approval. True if one was retired.
 pub fn retire_oldest_waiting_since_with_prefix(
     db: &Database,
@@ -532,6 +535,7 @@ pub fn retire_oldest_waiting_since_with_prefix(
                    SELECT id FROM value_items
                    WHERE dedup_key LIKE ?1 ESCAPE '\\' AND state IN ('pending','routed','delivered')
                      AND (expires_at IS NULL OR expires_at > ?2) AND created_at >= ?3
+                     AND dedup_key NOT IN (SELECT dedup_key FROM parked_calls WHERE status IN ('parked','resuming'))
                    ORDER BY created_at LIMIT 1)",
                 params![
                     format!("{}%", escape_like(prefix)),
@@ -594,6 +598,37 @@ pub fn consume_approval(db: &Database, dedup_key: &str) -> Result<bool> {
             params![dedup_key, ENGAGEMENT_USED, ts(&Utc::now())],
         )?;
         Ok(n == 1)
+    })
+}
+
+/// The id and expiry of the newest item with this dedup key, in any state.
+pub fn latest_item_by_dedup(
+    db: &Database,
+    dedup_key: &str,
+) -> Result<Option<(String, Option<DateTime<Utc>>)>> {
+    db.with_conn(|c| {
+        let row: Option<(String, Option<String>)> = c
+            .query_row(
+                "SELECT id, expires_at FROM value_items WHERE dedup_key = ?1
+                 ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                params![dedup_key],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        Ok(row.map(|(id, exp)| (id, parse_opt_ts(exp))))
+    })
+}
+
+/// Ends every approval `source` raised that the owner gave and no call has spent yet, so it can no
+/// longer let a call through (the request reads as declined). "Stop everything" uses it: waiting
+/// requests are declined, and an approval nobody has used must not survive it either.
+pub fn revoke_unspent_approvals(db: &Database, source: &str) -> Result<usize> {
+    db.with_conn(|c| {
+        Ok(c.execute(
+            "UPDATE value_items SET state = 'dismissed', engagement = 'revoked'
+             WHERE source_task = ?1 AND state = 'engaged' AND engagement = 'approved'",
+            params![source],
+        )?)
     })
 }
 

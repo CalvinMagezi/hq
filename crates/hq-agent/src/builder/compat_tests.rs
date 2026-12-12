@@ -320,6 +320,18 @@ async fn the_owners_typed_chat_lists_the_self_management_tools() {
     }
 }
 
+/// A turn the owner's answer started has someone to ask but nobody typed it: it lists what an
+/// automated turn lists, which is no tool that changes HQ.
+#[tokio::test]
+async fn a_turn_an_answer_started_lists_no_tool_that_changes_hq() {
+    use hq_core::self_management::{Provenance, withheld_names};
+    let session = chat_session_with(PermissionMode::Default, |b| b.resumed_by_answer(true)).await;
+    let names = session.tool_names().await;
+    for tool in withheld_names(Provenance::Automated) {
+        assert!(!names.iter().any(|n| n == tool), "still lists {tool}");
+    }
+}
+
 /// An automated turn and an outside question are not the owner typing: neither lists a tool that
 /// changes HQ, and the table is the one place that says which.
 #[tokio::test]

@@ -243,6 +243,14 @@ impl TurnRecord {
             .is_some_and(|d| d.get("session_id").is_some())
     }
 
+    /// Whether the owner's answer to a parked request started this reply
+    /// (`hq_agent::governance::parked::RESUME_MODE`).
+    pub(super) fn is_owner_resume_turn(&self) -> bool {
+        self.driver.as_ref().is_some_and(|d| {
+            d.get("mode").and_then(Value::as_str) == Some(hq_agent::governance::parked::RESUME_MODE)
+        })
+    }
+
     /// The routine run this reply is, as (routine id, planned time), when a routine started it.
     pub(super) fn routine_run(&self) -> Option<(String, i64)> {
         let d = self.driver.as_ref()?;

@@ -811,6 +811,14 @@ impl GovernedTool {
             return Ok(text_result(refusal));
         }
 
+        // A turn an answer started has an owner to ask, but nobody typed it.
+        if let Some(refusal) =
+            super::tainted_calls::not_typed_refusal(tool_name, &args, &self.taint)
+        {
+            info!(tool = tool_name, "refused: nobody typed this turn");
+            return Ok(text_result(refusal));
+        }
+
         // The web is decided by code, never asked: see `web_refusal`. A site the owner allowed
         // (trusted domains and approvals) still goes through.
         if let Some(refusal) = self.web_refusal(&args) {

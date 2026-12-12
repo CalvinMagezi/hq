@@ -175,7 +175,7 @@ pub(super) fn identity_refusal(tool: &str, args: &Value, taint: &TaintTracker) -
         return None;
     }
     let reads = args.get("action").and_then(Value::as_str) == Some("read");
-    (!reads && (taint.is_tainted() || taint.is_unattended())).then(|| {
+    (!reads && (taint.is_tainted() || taint.is_not_typed())).then(|| {
         "Not changed: HQ's identity note takes lines only from a chat the owner is typing in that has not read outside text (a web page, a file, an email or another agent). Tell the owner what you learned in your reply instead.".to_string()
     })
 }
@@ -188,8 +188,25 @@ pub(super) fn topic_refusal(tool: &str, args: &Value, taint: &TaintTracker) -> O
     if tool != hq_tools::topic_manage::TOOL || !hq_tools::topic_manage::needs_clean_chat(args) {
         return None;
     }
-    (taint.is_tainted() || taint.is_unattended()).then(|| {
+    (taint.is_tainted() || taint.is_not_typed()).then(|| {
         "Not done: HQ files messages into topics, and offers to, only in a chat the owner is typing in that has not read outside text (a web page, a file, an email or another agent). Say in your reply what you would group, and the owner can ask again.".to_string()
+    })
+}
+
+/// Why a coding job call is refused to a turn nobody typed that still has an owner to ask (one an
+/// answer started), or `None`. Starting or retrying a job, a brief the model wrote and a budget are
+/// the owner's own requests in their own chat, so they are refused here by code, never asked: the
+/// owner can ask again from their chat. A turn with nobody to ask is refused them elsewhere
+/// ([`unasked_denial_for`]).
+pub(super) fn not_typed_refusal(tool: &str, args: &Value, taint: &TaintTracker) -> Option<String> {
+    (tool == hq_tools::github::coder::CODER_TOOL
+        && taint.is_resumed_by_answer()
+        && (coder_brief(args) || coder_unattended_start(args, taint)))
+    .then(|| {
+        "Not done: this turn was started by HQ to carry on after the owner's answer, not typed by \
+         them, so it does not start coding jobs, write their briefs or set their budgets. Say in \
+         your reply what you would start, and the owner can ask from their chat."
+            .to_string()
     })
 }
 
@@ -211,7 +228,7 @@ fn coder_brief(args: &Value) -> bool {
 
 /// An unattended session starting or retrying a coding job, which the owner's chat may do freely.
 fn coder_unattended_start(args: &Value, taint: &TaintTracker) -> bool {
-    taint.is_unattended()
+    taint.is_not_typed()
         && matches!(
             args.get("action").and_then(Value::as_str),
             Some("start" | "retry")
