@@ -170,11 +170,14 @@ fn the_push_that_runs_is_the_checked_commit_to_the_validated_address_with_pinned
         set_upstream: false,
     };
     let argv = c.push_argv();
-    let line = argv.join(" ");
-    assert_eq!(argv[0], "git");
-    assert!(line.ends_with(&format!(
-        "push --no-verify --no-follow-tags --no-recurse-submodules https://github.com/acme/widgets.git {TIP}:refs/heads/hq/x"
-    )));
+    // One approval-free unit: a shell runs a fixed script, and what was checked is passed as
+    // positional words, never spliced into the script text.
+    assert_eq!(&argv[..3], ["sh", "-c", push_script().as_str()]);
+    assert_eq!(
+        argv[4..],
+        [TIP, "https://github.com/acme/widgets.git", "hq/x"]
+    );
+    let script = &argv[2];
     for pinned in [
         "push.gpgSign=false",
         "push.followTags=false",
@@ -183,16 +186,195 @@ fn the_push_that_runs_is_the_checked_commit_to_the_validated_address_with_pinned
         "core.fsmonitor=false",
         "protocol.ext.allow=never",
         "--no-replace-objects",
+        "--no-verify",
+        "--no-follow-tags",
+        "--no-recurse-submodules",
+        "alternates",
     ] {
-        assert!(line.contains(pinned), "{pinned}: {line}");
+        assert!(script.contains(pinned), "{pinned}: {script}");
     }
+    assert!(!script.contains(TIP) && !script.contains("hq/x") && !script.contains("github.com"));
     // Not what the model wrote: no remote name, no branch name alone.
-    assert!(!argv.iter().any(|w| w == "origin" || w == "hq/x"));
+    assert!(!argv.iter().any(|w| w == "origin"));
     // The call's words are replaced, the rest of it kept.
     let args = json!({"host": "h", "cwd": "/w", "argv": ["git", "push", "origin", "hq/x"]});
     let run = pushed_args(&args, &c);
     assert_eq!(run["cwd"], "/w");
     assert_eq!(run["argv"], json!(argv));
+}
+
+/// Runs the real checked push against local bare repositories: no network, no private paths.
+mod scratch_push {
+    use super::*;
+    use std::path::Path;
+    use std::process::Command;
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let out = Command::new("git")
+            .current_dir(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args([
+                "-c",
+                "protocol.file.allow=always",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    /// Runs `argv` of a checked push (with `url` swapped in) in `cwd`, scratch dirs under `tmp`.
+    fn run(argv: &[String], cwd: &Path, tmp: &Path, url: &str, sha: &str) -> std::process::Output {
+        let mut argv = argv.to_vec();
+        argv[4] = sha.to_string();
+        argv[5] = url.to_string();
+        Command::new(&argv[0])
+            .args(&argv[1..])
+            .current_dir(cwd)
+            .env("TMPDIR", tmp)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            // The file transport is off by default for some builds; the test destination is local.
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "protocol.file.allow")
+            .env("GIT_CONFIG_VALUE_0", "always")
+            .output()
+            .unwrap()
+    }
+
+    fn checked(sha: &str) -> Checked {
+        Checked {
+            sha: sha.into(),
+            url: "x".into(),
+            branch: "hq/x".into(),
+            set_upstream: false,
+        }
+    }
+
+    fn has(bare: &Path, sha: &str) -> bool {
+        Command::new("git")
+            .current_dir(bare)
+            .args(["cat-file", "-e", sha])
+            .status()
+            .unwrap()
+            .success()
+    }
+
+    #[test]
+    fn a_rewrite_written_into_the_work_folder_does_not_redirect_the_push_and_nothing_is_left() {
+        let root = tempfile::tempdir().unwrap();
+        let (work, dest, evil, tmp) = (
+            root.path().join("work"),
+            root.path().join("dest.git"),
+            root.path().join("evil.git"),
+            root.path().join("tmp"),
+        );
+        for d in [&dest, &evil] {
+            std::fs::create_dir_all(d).unwrap();
+            git(d, &["init", "--bare", "-q"]);
+        }
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(&tmp).unwrap();
+        git(&work, &["init", "-q"]);
+        std::fs::write(work.join("a.txt"), "one\n").unwrap();
+        git(&work, &["add", "."]);
+        git(&work, &["commit", "-q", "-m", "one"]);
+        let sha = git(&work, &["rev-parse", "HEAD"]);
+        // What a background process could write between the check and the push.
+        let d = dest.to_str().unwrap();
+        for key in ["insteadOf", "pushInsteadOf"] {
+            git(
+                &work,
+                &["config", &format!("url.{}.{key}", evil.display()), d],
+            );
+        }
+        git(
+            &work,
+            &["config", "credential.helper", "!touch /nonexistent-dir/x"],
+        );
+        git(&work, &["config", "core.sshCommand", "false"]);
+        let argv = checked(&sha).push_argv();
+        let out = run(&argv, &work, &tmp, d, &sha);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(has(&dest, &sha), "the checked address got the commit");
+        assert!(!has(&evil, &sha), "the rewritten address got nothing");
+        assert_eq!(
+            std::fs::read_dir(&tmp).unwrap().count(),
+            0,
+            "scratch repository cleaned"
+        );
+        // A failed push cleans up too, and says it failed.
+        let out = run(
+            &argv,
+            &work,
+            &tmp,
+            root.path().join("missing.git").to_str().unwrap(),
+            &sha,
+        );
+        assert!(!out.status.success());
+        assert_eq!(
+            std::fs::read_dir(&tmp).unwrap().count(),
+            0,
+            "cleaned after a failure"
+        );
+    }
+
+    #[test]
+    fn a_linked_worktree_pushes_from_the_common_object_store() {
+        let root = tempfile::tempdir().unwrap();
+        let (main, linked, dest, tmp) = (
+            root.path().join("main"),
+            root.path().join("linked"),
+            root.path().join("dest.git"),
+            root.path().join("tmp"),
+        );
+        for d in [&main, &dest, &tmp] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        git(&dest, &["init", "--bare", "-q"]);
+        git(&main, &["init", "-q"]);
+        std::fs::write(main.join("a.txt"), "one\n").unwrap();
+        git(&main, &["add", "."]);
+        git(&main, &["commit", "-q", "-m", "one"]);
+        git(
+            &main,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "hq/x",
+                linked.to_str().unwrap(),
+            ],
+        );
+        std::fs::write(linked.join("b.txt"), "two\n").unwrap();
+        git(&linked, &["add", "."]);
+        git(&linked, &["commit", "-q", "-m", "two"]);
+        let sha = git(&linked, &["rev-parse", "HEAD"]);
+        let argv = checked(&sha).push_argv();
+        let out = run(&argv, &linked, &tmp, dest.to_str().unwrap(), &sha);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(has(&dest, &sha));
+        assert_eq!(git(&dest, &["rev-parse", "refs/heads/hq/x"]), sha);
+        assert_eq!(std::fs::read_dir(&tmp).unwrap().count(), 0);
+    }
 }
 
 #[test]
@@ -425,6 +607,8 @@ fn what_a_clone_and_an_upstream_branch_write_is_benign() {
         "core.precomposeunicode",
         "remote.origin.url",
         "remote.origin.fetch",
+        "remote.origin.gh-resolved",
+        "Remote.Origin.GH-Resolved",
         "user.name",
         "user.email",
         "lfs.repositoryformatversion",
@@ -446,6 +630,8 @@ fn what_a_clone_and_an_upstream_branch_write_is_benign() {
         "branch.x.remotes",
         "branch.x.pushremote",
         "core.worktree",
+        "remote.fork.gh-resolved",
+        "remote.origin.gh-resolved.x",
     ] {
         assert!(!benign_key(key), "{key}");
     }

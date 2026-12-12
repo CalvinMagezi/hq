@@ -31,11 +31,10 @@
 //! local remote-tracking refs, which a repository can set to anything.
 //!
 //! The same check runs again in `execute`, right before the push, for a call governance let
-//! through unasked (`SCANNED_ARG`), so a commit added between the two cannot slip past. That
-//! re-read is also the answer to the repository's configuration changing after the first check;
-//! what remains is the moment between the last read and git starting the push, which a concurrent
-//! process in the work folder could use to change its configuration (`docs/security/PUBLISH.md`,
-//! "The window that remains"). After a push that went, the tool records
+//! through unasked (`SCANNED_ARG`), so a commit added between the two cannot slip past. The push
+//! itself runs from a throwaway bare repository that borrows the work repository's objects
+//! ([`push_script`]), so configuration written into the work folder after the last read is never
+//! read by the push. After a push that went, the tool records
 //! `refs/remotes/origin/<branch>` (and the upstream for `-u`) with [`record_push`].
 //! The destination binding it checks against is `hq_core::publish_check::DestinationBinding`.
 //! Today that binding is made from the repository's own `origin`; a job card will supply it.
@@ -86,6 +85,33 @@ const HARDENING: [&str; 16] = [
     "push.recurseSubmodules=no",
 ];
 
+/// The shell script behind [`Checked::push_argv`]; `$1` is the commit, `$2` the address, `$3` the
+/// branch. It makes a scratch bare repository under `$TMPDIR`, points its `objects/info/alternates`
+/// at the work repository's object store (the common git directory, so a linked worktree works),
+/// and pushes `$1:refs/heads/$3` to `$2` from there. Git then reads the scratch repository's empty
+/// configuration plus the owner's own global one, never the work folder's `.git/config`, so a
+/// `url.*.insteadOf`, `credential.helper`, `http.*` or `core.sshCommand` written there after the
+/// check cannot redirect the push or run a program. The scratch directory is removed on every exit.
+/// The remote-tracking update stays in the real repository ([`Checked::tracking_argvs`]).
+pub fn push_script() -> String {
+    let h = HARDENING
+        .iter()
+        .map(|w| format!("'{w}'"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!(
+        r#"t=$(mktemp -d "${{TMPDIR:-/tmp}}/hq-push.XXXXXX") || exit 1
+trap 'rm -rf "$t"' EXIT
+trap 'exit 130' HUP INT TERM
+c=$(git {h} --no-replace-objects --no-pager rev-parse --git-common-dir) || exit 1
+c=$(cd "$c" && pwd -P) || exit 1
+git {h} --no-pager init --bare --quiet --template= "$t/r" || exit 1
+printf '%s\n' "$c/objects" > "$t/r/objects/info/alternates" || exit 1
+git {h} --no-replace-objects --no-pager --git-dir="$t/r" push --no-verify --no-follow-tags --no-recurse-submodules "$2" "$1:refs/heads/$3"
+"#
+    )
+}
+
 /// What one read-only git call on the host gave.
 pub struct GitOut {
     pub code: Option<i32>,
@@ -106,24 +132,21 @@ pub struct Checked {
 
 impl Checked {
     /// The push that sends exactly what was checked, to the validated address, with the same
-    /// hardening as the reads and the push-side settings pinned.
+    /// hardening as the reads and the push-side settings pinned. It runs as one unit: `sh -c` a
+    /// fixed script ([`push_script`]) with the commit, address and branch as positional words, so
+    /// nothing checked is spliced into shell text. The script pushes from a throwaway bare
+    /// repository that borrows the work repository's objects, so the work folder's own
+    /// configuration is not read by the push.
     pub fn push_argv(&self) -> Vec<String> {
-        let mut argv = vec!["git".to_string()];
-        argv.extend(HARDENING.iter().map(|s| s.to_string()));
-        argv.extend(
-            [
-                "--no-replace-objects",
-                "--no-pager",
-                "push",
-                "--no-verify",
-                "--no-follow-tags",
-                "--no-recurse-submodules",
-            ]
-            .map(String::from),
-        );
-        argv.push(self.url.clone());
-        argv.push(format!("{}:refs/heads/{}", self.sha, self.branch));
-        argv
+        vec![
+            "sh".into(),
+            "-c".into(),
+            push_script(),
+            "hq-push".into(),
+            self.sha.clone(),
+            self.url.clone(),
+            self.branch.clone(),
+        ]
     }
 
     /// What to record in the work folder after the push to the address went through: git did not
@@ -243,7 +266,7 @@ fn is_sha(s: &str) -> bool {
 /// Whether a key of the repository's own configuration is what a fresh clone and a branch with an
 /// upstream write, plus what a per-repository commit identity, Git LFS and a linked worktree add:
 /// `user.name` and `user.email` (scanned with every commit), `lfs.repositoryformatversion`,
-/// `extensions.worktreeConfig`, and `core.hooksPath` (a push runs with hooks off; a real `pre-push`
+/// `extensions.worktreeConfig`, `remote.origin.gh-resolved` (written by `gh repo set-default`) and `core.hooksPath` (a push runs with hooks off; a real `pre-push`
 /// hook still asks, wherever it is). `core.sshCommand`, `credential.*` and the other `user.*` keys
 /// are deliberately not here.
 pub fn benign_key(key: &str) -> bool {
@@ -263,6 +286,7 @@ pub fn benign_key(key: &str) -> bool {
             | "extensions.worktreeconfig"
             | "remote.origin.url"
             | "remote.origin.fetch"
+            | "remote.origin.gh-resolved"
     ) {
         return true;
     }
