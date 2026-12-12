@@ -43,6 +43,19 @@ helper publish and the unasked `host_run` push of an `hq/` branch share them; th
 commits on the host first (`docs/security/OWNER_APPROVAL.md`, "The outbound check on an unasked
 push"). New patterns go in `hq_core::redact`, not in a caller.
 
+## The window that remains
+
+The unasked `host_run` push reads the repository's configuration (and every commit it would send)
+in the same process and immediately before the push, not only when governance first looked, and it
+then pushes the checked commit to the validated address with the settings pinned on the command line
+(`docs/security/OWNER_APPROVAL.md`). What is left is the moment between that last read and git
+starting: a process already running in the same work folder (a background job the owner approved
+earlier, a watcher) could rewrite the folder's `.git/config` in that moment, for example with a
+`url.<base>.insteadOf`, and git would read it. Pushing from a scratch repository that borrows the
+objects through alternates would close it, but it needs several more commands on the host and a
+clean-up that must not fail; it was left out. The limit stays the destination binding and the
+owner's list of repositories (`agent_host.publish.repos`), not the timing.
+
 ## What the content check cannot do
 
 Content scanning finds credential shapes and the secrets in HQ's own environment, nothing else. It

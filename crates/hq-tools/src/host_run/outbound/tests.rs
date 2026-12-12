@@ -21,7 +21,12 @@ struct Repo {
     grafts: bool,
     shallow_file: bool,
     replace: bool,
-    hook: bool,
+    /// Where an executable `pre-push` exists, as a part of its path.
+    hook_at: Option<&'static str>,
+    /// `core.hooksPath` values, as `scope<TAB>value` lines.
+    hooks_paths: &'static str,
+    /// What `log --format=raw` prints.
+    headers: String,
     heads: String,
     ls_remote_fails: bool,
     seen: RefCell<Vec<Vec<String>>>,
@@ -41,7 +46,11 @@ impl Repo {
             grafts: false,
             shallow_file: false,
             replace: false,
-            hook: false,
+            hook_at: None,
+            hooks_paths: "",
+            headers: format!(
+                "commit {TIP}\ntree {TIP}\nauthor A <a@example.com> 1 +0000\ncommitter A <a@example.com> 1 +0000\n\n    fix the parser\n"
+            ),
             heads: format!("{REMOTE_HEAD}\trefs/heads/main\n"),
             ls_remote_fails: false,
             seen: RefCell::new(Vec::new()),
@@ -68,7 +77,20 @@ impl Repo {
                     self.config
                 ),
             ),
+            "config" if args.contains(&"core.hooksPath") => {
+                out(0, &format!("command\t/dev/null\n{}", self.hooks_paths))
+            }
             "config" => out(0, &self.urls.join("\n")),
+            // `-c core.hooksPath=<value> rev-parse --git-path hooks/pre-push`
+            "-c" => out(
+                0,
+                &format!(
+                    "{}/pre-push\n",
+                    args[1].trim_start_matches("core.hooksPath=")
+                ),
+            ),
+            "rev-parse" if args.contains(&"--git-common-dir") => out(0, ".git\n"),
+            "rev-parse" if args.contains(&"--show-toplevel") => out(0, "/work\n"),
             "rev-parse" if args.contains(&"--verify") => {
                 if self.branch_exists {
                     out(0, &format!("{TIP}\n"))
@@ -82,7 +104,7 @@ impl Repo {
             "rev-parse" => out(0, &format!(".git/{}\n", args.last().unwrap())),
             "!test" if args[2].ends_with("grafts") => flag(self.grafts),
             "!test" if args[2].ends_with("shallow") => flag(self.shallow_file),
-            "!test" => flag(self.hook),
+            "!test" => flag(self.hook_at.is_some_and(|m| args[2].contains(m))),
             "for-each-ref" => out(
                 0,
                 if self.replace {
@@ -95,6 +117,11 @@ impl Repo {
             "ls-remote" => out(0, &self.heads),
             "rev-list" => out(0, &"c\n".repeat(self.commits)),
             "log" if args.contains(&"--name-only") => out(0, self.names),
+            "log" if args.contains(&"--format=raw") => Some(GitOut {
+                code: Some(0),
+                text: self.headers.clone(),
+                cut: false,
+            }),
             "log" => Some(GitOut {
                 code: Some(0),
                 text: self.patch.clone(),
@@ -140,6 +167,7 @@ fn the_push_that_runs_is_the_checked_commit_to_the_validated_address_with_pinned
         sha: TIP.into(),
         url: "https://github.com/acme/widgets.git".into(),
         branch: "hq/x".into(),
+        set_upstream: false,
     };
     let argv = c.push_argv();
     let line = argv.join(" ");
@@ -362,10 +390,8 @@ fn any_local_key_not_on_the_short_list_asks_and_a_global_one_does_not() {
         "commit.gpgsign",
         "include.path",
         "includeif.gitdir:/x.path",
-        "core.hookspath",
         "core.sshcommand",
         "credential.helper",
-        "user.name",
         "url.https://evil.example/.insteadof",
         "push.default",
         "branch.hq/x.pushremote",
@@ -399,6 +425,11 @@ fn what_a_clone_and_an_upstream_branch_write_is_benign() {
         "core.precomposeunicode",
         "remote.origin.url",
         "remote.origin.fetch",
+        "user.name",
+        "user.email",
+        "lfs.repositoryformatversion",
+        "extensions.worktreeConfig",
+        "core.hooksPath",
         "branch.main.remote",
         "branch.hq/fix-x.merge",
         "Branch.hq/x.Remote",
@@ -406,8 +437,9 @@ fn what_a_clone_and_an_upstream_branch_write_is_benign() {
         assert!(benign_key(key), "{key}");
     }
     for key in [
-        "user.name",
-        "user.email",
+        "user.signingkey",
+        "lfs.url",
+        "extensions.objectformat",
         "core.sshCommand",
         "credential.helper",
         "branch..remote",
@@ -423,7 +455,7 @@ fn what_a_clone_and_an_upstream_branch_write_is_benign() {
 fn a_pre_push_hook_a_grafts_or_shallow_file_a_shallow_clone_or_replaced_objects_ask() {
     for repo in [
         Repo {
-            hook: true,
+            hook_at: Some(".git/hooks"),
             ..Repo::clean()
         },
         Repo {
@@ -543,4 +575,169 @@ fn the_scanned_marker_is_bound_to_the_arguments() {
     assert!(push_scanned(&args));
     args["argv"] = json!(["git", "push", "origin", "hq/y"]);
     assert!(!push_scanned(&args));
+}
+
+#[test]
+fn a_linked_worktree_with_its_own_commit_email_and_lfs_does_not_ask() {
+    let repo = Repo {
+        config: "local\tuser.name\nlocal\tuser.email\nlocal\tlfs.repositoryformatversion\nlocal\textensions.worktreeconfig\nlocal\tcore.hookspath\nworktree\tuser.email\nworktree\tuser.name\nworktree\tcore.hookspath\n",
+        ..Repo::clean()
+    };
+    assert!(!repo.asks(), "{:?}", repo.verdict("origin", "hq/x", &[]));
+}
+
+#[test]
+fn the_names_emails_and_extra_headers_of_a_commit_are_scanned() {
+    for (what, headers) in [
+        (
+            "author name",
+            format!("commit {TIP}\nauthor {FAKE_KEY} <a@example.com> 1 +0000\n"),
+        ),
+        (
+            "committer email",
+            format!("commit {TIP}\ncommitter A <{FAKE_KEY}@example.com> 1 +0000\n"),
+        ),
+        (
+            "extra header",
+            format!("commit {TIP}\nx-note {FAKE_KEY}\n\n    msg\n"),
+        ),
+        (
+            "host mark",
+            "commit x\nauthor [REDACTED] <a@example.com> 1 +0000\n".to_string(),
+        ),
+    ] {
+        let repo = Repo {
+            headers,
+            ..Repo::clean()
+        };
+        assert!(repo.asks(), "{what}");
+    }
+    // The raw commit text is what is read, for exactly the commits the patch read covers.
+    let repo = Repo::clean();
+    assert!(!repo.asks());
+    let seen = repo.seen.borrow();
+    let raw = seen
+        .iter()
+        .find(|a| a.contains(&"--format=raw".to_string()))
+        .expect("raw read");
+    assert!(
+        raw.contains(&"--not".to_string()) && raw.contains(&TIP.to_string()),
+        "{raw:?}"
+    );
+    // A secret from the environment in a header is held back too.
+    drop(seen);
+    let repo = Repo {
+        headers: "commit x\nx-note hunter2hunter2hunter2\n".into(),
+        ..Repo::clean()
+    };
+    assert!(asks(&decide(
+        &mut |a| repo.answer(a),
+        "origin",
+        "hq/x",
+        &[],
+        &["hunter2hunter2hunter2".into()]
+    )));
+}
+
+#[test]
+fn a_pre_push_hook_asks_in_the_default_folder_and_wherever_hooks_path_points() {
+    // The reads pin `core.hooksPath=/dev/null`, so the default folder is found from the git dir.
+    let repo = Repo {
+        hook_at: Some(".git/hooks/pre-push"),
+        ..Repo::clean()
+    };
+    assert!(repo.asks());
+    for scope in ["local", "worktree", "global", "system"] {
+        let line: &'static str = Box::leak(format!("{scope}\t/opt/hooks\n").into_boxed_str());
+        let hooked = Repo {
+            hook_at: Some("/opt/hooks/pre-push"),
+            hooks_paths: line,
+            ..Repo::clean()
+        };
+        assert!(hooked.asks(), "{scope}");
+        let none = Repo {
+            hooks_paths: line,
+            ..Repo::clean()
+        };
+        assert!(!none.asks(), "{scope}");
+    }
+    // A relative path is also tried from the top of the work folder.
+    let rel = Repo {
+        hook_at: Some("/work/.githooks/pre-push"),
+        hooks_paths: "local\t.githooks\n",
+        ..Repo::clean()
+    };
+    assert!(rel.asks());
+    // The pinned `/dev/null` the reads add themselves is not a configured path.
+    let none = Repo::clean();
+    assert!(!none.asks());
+    assert!(
+        !none
+            .seen
+            .borrow()
+            .iter()
+            .any(|a| a[0] == "!test" && a[2].starts_with("/dev/null"))
+    );
+}
+
+#[test]
+fn every_read_turns_the_commit_graph_off() {
+    assert!(
+        read_argv(&["log"])
+            .join(" ")
+            .contains("core.commitGraph=false")
+    );
+}
+
+#[test]
+fn a_clean_push_records_where_it_went_and_the_upstream_when_asked() {
+    let c = Checked {
+        sha: TIP.into(),
+        url: "https://github.com/acme/widgets.git".into(),
+        branch: "hq/x".into(),
+        set_upstream: false,
+    };
+    let calls = c.tracking_argvs();
+    assert_eq!(calls.len(), 1);
+    let line = calls[0].join(" ");
+    assert!(line.starts_with("git "));
+    assert!(line.contains("core.hooksPath=/dev/null"));
+    assert!(
+        line.ends_with(&format!("update-ref refs/remotes/origin/hq/x {TIP}")),
+        "{line}"
+    );
+    let c = Checked {
+        set_upstream: true,
+        ..c
+    };
+    let lines: Vec<String> = c.tracking_argvs().iter().map(|a| a.join(" ")).collect();
+    assert_eq!(lines.len(), 3);
+    assert!(
+        lines[1].ends_with("config branch.hq/x.remote origin"),
+        "{}",
+        lines[1]
+    );
+    assert!(
+        lines[2].ends_with("config branch.hq/x.merge refs/heads/hq/x"),
+        "{}",
+        lines[2]
+    );
+}
+
+#[test]
+fn the_upstream_flag_comes_from_the_words_that_were_checked() {
+    let a = |argv: Value| json!({"argv": argv});
+    assert!(upstream_asked(&a(json!([
+        "git", "push", "-u", "origin", "hq/x"
+    ]))));
+    assert!(upstream_asked(&a(json!([
+        "git",
+        "push",
+        "--set-upstream",
+        "origin",
+        "hq/x"
+    ]))));
+    assert!(!upstream_asked(&a(json!([
+        "git", "push", "origin", "hq/x"
+    ]))));
 }

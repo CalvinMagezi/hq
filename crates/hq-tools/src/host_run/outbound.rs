@@ -13,13 +13,16 @@
 //! - the remote is not `origin`, or `origin` is not one plain `github.com` address (exactly one
 //!   `remote.origin.url`), or it is not on `agent_host.publish.repos` when that list is set;
 //! - the repository's own configuration (local or worktree scope) holds any key not on the short
-//!   list of what a clone and a branch with an upstream write (`benign_key`). That covers push
-//!   refspecs, proxies, `sslVerify`, signing programs, includes, hook paths and credential helpers;
-//! - there is an executable `pre-push` hook, a grafts file, a shallow repository or a
+//!   list of what a clone, a branch with an upstream, a per-repository commit identity, Git LFS
+//!   and a linked worktree write (`benign_key`). That covers push refspecs, proxies, `sslVerify`,
+//!   signing programs, includes and credential helpers;
+//! - there is an executable `pre-push` hook in the default folder or wherever `core.hooksPath`
+//!   (any scope) points, a grafts file, a shallow repository or a
 //!   `refs/replace` ref (what git would send would not be what was read);
 //! - the branch is missing, or more than [`MAX_COMMITS`] commits would go;
 //! - a commit changes a CI, hook or git control file (`refused_path`);
-//! - the text of a commit message or change holds a credential shape, or carries a mark where the
+//! - the author or committer (name, email) or an extra header of a commit, read raw, or the text of
+//!   a commit message or change holds a credential shape, or carries a mark where the
 //!   host blanked or cut text (`publish_check::has_host_marker`), or is a binary patch, or any git
 //!   call failed, timed out or was cut.
 //!
@@ -28,7 +31,12 @@
 //! local remote-tracking refs, which a repository can set to anything.
 //!
 //! The same check runs again in `execute`, right before the push, for a call governance let
-//! through unasked (`SCANNED_ARG`), so a commit added between the two cannot slip past.
+//! through unasked (`SCANNED_ARG`), so a commit added between the two cannot slip past. That
+//! re-read is also the answer to the repository's configuration changing after the first check;
+//! what remains is the moment between the last read and git starting the push, which a concurrent
+//! process in the work folder could use to change its configuration (`docs/security/PUBLISH.md`,
+//! "The window that remains"). After a push that went, the tool records
+//! `refs/remotes/origin/<branch>` (and the upstream for `-u`) with [`record_push`].
 //! The destination binding it checks against is `hq_core::publish_check::DestinationBinding`.
 //! Today that binding is made from the repository's own `origin`; a job card will supply it.
 //!
@@ -59,11 +67,13 @@ const TEST_PROGRAM: &str = "!test";
 
 /// The `-c` settings every git call here runs with: no hooks, monitor, pager, external transport,
 /// signing, tag following or submodule recursion from the repository's own say.
-const HARDENING: [&str; 14] = [
+const HARDENING: [&str; 16] = [
     "-c",
     "core.fsmonitor=false",
     "-c",
     "core.hooksPath=/dev/null",
+    "-c",
+    "core.commitGraph=false",
     "-c",
     "core.pager=cat",
     "-c",
@@ -90,6 +100,8 @@ pub struct Checked {
     pub sha: String,
     pub url: String,
     pub branch: String,
+    /// The words asked for `-u`, so the branch gets an upstream once the push went.
+    pub set_upstream: bool,
 }
 
 impl Checked {
@@ -114,6 +126,39 @@ impl Checked {
         argv
     }
 
+    /// What to record in the work folder after the push to the address went through: git did not
+    /// move `refs/remotes/origin/<branch>` (it pushed to a URL, not to the remote name), so `gh pr
+    /// create` and `git status` would not know the branch was sent. With `-u`, the upstream too.
+    /// Same hardening as the reads; each call is one argv.
+    pub fn tracking_argvs(&self) -> Vec<Vec<String>> {
+        let git = |rest: Vec<String>| {
+            let mut argv = vec!["git".to_string()];
+            argv.extend(HARDENING.iter().map(|s| s.to_string()));
+            argv.extend(["--no-replace-objects", "--no-pager"].map(String::from));
+            argv.extend(rest);
+            argv
+        };
+        let b = &self.branch;
+        let mut calls = vec![git(vec![
+            "update-ref".into(),
+            format!("refs/remotes/origin/{b}"),
+            self.sha.clone(),
+        ])];
+        if self.set_upstream {
+            calls.push(git(vec![
+                "config".into(),
+                format!("branch.{b}.remote"),
+                "origin".into(),
+            ]));
+            calls.push(git(vec![
+                "config".into(),
+                format!("branch.{b}.merge"),
+                format!("refs/heads/{b}"),
+            ]));
+        }
+        calls
+    }
+
     /// A clean answer for tests of other crates, which have no computer to read.
     #[cfg(feature = "test-support")]
     pub fn placeholder() -> Self {
@@ -121,6 +166,7 @@ impl Checked {
             sha: "0".repeat(40),
             url: "https://github.com/acme/widgets.git".into(),
             branch: "hq/placeholder".into(),
+            set_upstream: false,
         }
     }
 }
@@ -162,6 +208,15 @@ pub fn push_target(args: &Value) -> Option<(String, String)> {
     }
 }
 
+/// Whether the unasked-shape push asked for `-u`.
+pub fn upstream_asked(args: &Value) -> bool {
+    args.get("argv")
+        .and_then(Value::as_array)
+        .and_then(|w| w.get(2))
+        .and_then(Value::as_str)
+        .is_some_and(|w| matches!(w, "-u" | "--set-upstream"))
+}
+
 /// The GitHub address a push would go to, or `None` for any other host or form.
 fn github_slug(url: &str) -> Option<String> {
     const HOSTS: [&str; 3] = [
@@ -186,8 +241,11 @@ fn is_sha(s: &str) -> bool {
 }
 
 /// Whether a key of the repository's own configuration is what a fresh clone and a branch with an
-/// upstream write, and nothing a push or a read could act on. `user.*`, `core.sshCommand` and
-/// `credential.*` are deliberately not here.
+/// upstream write, plus what a per-repository commit identity, Git LFS and a linked worktree add:
+/// `user.name` and `user.email` (scanned with every commit), `lfs.repositoryformatversion`,
+/// `extensions.worktreeConfig`, and `core.hooksPath` (a push runs with hooks off; a real `pre-push`
+/// hook still asks, wherever it is). `core.sshCommand`, `credential.*` and the other `user.*` keys
+/// are deliberately not here.
 pub fn benign_key(key: &str) -> bool {
     let key = key.to_ascii_lowercase();
     if matches!(
@@ -198,6 +256,11 @@ pub fn benign_key(key: &str) -> bool {
             | "core.logallrefupdates"
             | "core.ignorecase"
             | "core.precomposeunicode"
+            | "core.hookspath"
+            | "user.name"
+            | "user.email"
+            | "lfs.repositoryformatversion"
+            | "extensions.worktreeconfig"
             | "remote.origin.url"
             | "remote.origin.fetch"
     ) {
@@ -312,9 +375,42 @@ pub fn decide(
     {
         return ask("the repository replaces objects (`refs/replace`)");
     }
-    let hook = text!(&["rev-parse", "--git-path", "hooks/pre-push"]);
-    if yes_no!(&[TEST_PROGRAM, "-x", hook.trim()]) {
-        return ask("the repository has a pre-push hook");
+    // The reads pin `core.hooksPath=/dev/null`, so where a hook would be found is worked out here:
+    // the default folder under the common git dir, and every configured `core.hooksPath` (any
+    // scope), each resolved by git, a relative one also from the top of the work folder.
+    let common = text!(&["rev-parse", "--git-common-dir"]);
+    let mut hooks = vec![format!(
+        "{}/hooks/pre-push",
+        common.trim().trim_end_matches('/')
+    )];
+    // Exit 1 is "no such key", which is the common case (`command` scope alone is the pin).
+    let configured = match read(&["config", "--show-scope", "--get-all", "core.hooksPath"]) {
+        Ok(o) if matches!(o.code, Some(0 | 1)) => o.text,
+        Ok(_) => return ask(UNREADABLE),
+        Err(v) => return v,
+    };
+    let values: Vec<&str> = configured
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .filter(|(scope, v)| *scope != "command" && !v.is_empty())
+        .map(|(_, v)| v)
+        .collect();
+    if !values.is_empty() {
+        let top = text!(&["rev-parse", "--show-toplevel"]);
+        for v in values {
+            let setting = format!("core.hooksPath={v}");
+            let path = text!(&["-c", &setting, "rev-parse", "--git-path", "hooks/pre-push"]);
+            let path = path.trim().to_string();
+            if !path.starts_with('/') {
+                hooks.push(format!("{}/{path}", top.trim().trim_end_matches('/')));
+            }
+            hooks.push(path);
+        }
+    }
+    for hook in &hooks {
+        if yes_no!(&[TEST_PROGRAM, "-x", hook]) {
+            return ask("the repository has a pre-push hook");
+        }
     }
 
     // What the destination already has, from the destination itself.
@@ -354,6 +450,7 @@ pub fn decide(
         sha: sha.clone(),
         url,
         branch: branch.to_string(),
+        set_upstream: false,
     };
     if commits == 0 {
         return Verdict::Clear(checked);
@@ -373,6 +470,20 @@ pub fn decide(
     let names = text!(&names);
     if let Some(path) = names.lines().find(|p| refused_path(p).is_some()) {
         return ask(format!("it changes {path}, a CI, hook or git control file"));
+    }
+    // What a commit carries outside its message and files: author and committer name and email,
+    // and any extra header, as git stored them.
+    let mut headers = vec![
+        "log",
+        "-s",
+        "--format=raw",
+        "--no-abbrev-commit",
+        "--ignore-missing",
+    ];
+    headers.extend(&range);
+    let headers = text!(&headers);
+    if let Err(why) = check_content(&headers, secrets) {
+        return ask(format!("what it would send is held back: {why}"));
     }
     let mut patch = vec![
         "log",
@@ -432,6 +543,24 @@ fn run_git(host: &Host, cwd: &str, args: &[&str]) -> Option<GitOut> {
     })
 }
 
+/// After a push that went to the address: records it in the work folder (`Checked::tracking_argvs`).
+/// `Err` says what did not work; the push itself has already happened and stays done.
+pub fn record_push(host: &Host, cwd: &str, checked: &Checked) -> Result<(), String> {
+    for argv in checked.tracking_argvs() {
+        let done = host
+            .exec(&ExecAsk {
+                argv,
+                cwd: cwd.to_string(),
+                timeout_secs: Some(GIT_TIMEOUT_SECS),
+            })
+            .map_err(|e| format!("{e}"))?;
+        if done.timed_out || done.exit_code != Some(0) {
+            return Err("git could not record it".into());
+        }
+    }
+    Ok(())
+}
+
 /// What the check answers in a test of another crate, which has no computer to read, per branch
 /// name (so tests running in threads do not meet each other's answers).
 #[cfg(feature = "test-support")]
@@ -474,7 +603,12 @@ pub async fn check_push(args: &Value) -> Option<Verdict> {
         ))
     })
     .await;
+    let upstream = upstream_asked(args);
     Some(match verdict {
+        Ok(Some(Verdict::Clear(c))) => Verdict::Clear(Checked {
+            set_upstream: upstream,
+            ..c
+        }),
         Ok(Some(v)) => v,
         _ => ask("HQ could not reach the computer to check what this push would send"),
     })

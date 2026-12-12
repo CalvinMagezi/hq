@@ -601,9 +601,14 @@ impl HqTool for HostRunTool {
         // added after the first check (a parallel call) cannot slip past. What runs is then the
         // push that was checked (the commit and the validated address, with pinned settings), not
         // the words the model wrote.
+        let mut checked_push = None;
         let args = if is_hq_push(&args) && push_scanned(&args) {
             match outbound::check_push(&args).await {
-                Some(outbound::Verdict::Clear(checked)) => outbound::pushed_args(&args, &checked),
+                Some(outbound::Verdict::Clear(checked)) => {
+                    let run = outbound::pushed_args(&args, &checked);
+                    checked_push = Some(checked);
+                    run
+                }
                 Some(outbound::Verdict::Ask(why)) => bail!(
                     "Nothing was run: {} Make the same call again and the owner is asked.",
                     outbound::card_note(&why)
@@ -629,7 +634,21 @@ impl HqTool for HostRunTool {
             return Ok(outcome);
         }
         let args_for_run = args.clone();
-        let outcome = blocking(move || run(&host, &args_for_run)).await??;
+        let cwd = arg_str(&args, "cwd");
+        let outcome = blocking(move || {
+            let mut outcome = run(&host, &args_for_run)?;
+            // The push went to the address, not the remote name: record it where git and `gh` look.
+            if let (Some(checked), Some(true)) = (&checked_push, outcome["ok"].as_bool())
+                && let Err(why) = outbound::record_push(&host, &cwd, checked)
+            {
+                outcome["tracking_note"] = json!(format!(
+                    "The push went through, but {why}: `refs/remotes/origin/{}` was not updated, so `git status` and `gh pr create` may not see it.",
+                    checked.branch
+                ));
+            }
+            anyhow::Ok(outcome)
+        })
+        .await??;
         tracing::info!(
             host = %host_of(&args),
             command = %shown_command(&words(&args).unwrap_or_default()),

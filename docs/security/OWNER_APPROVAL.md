@@ -218,16 +218,21 @@ The push asks, with the reason on the card, when any of these hold:
   is not exactly one `remote.origin.url`, or it is not a plain `github.com` address, or
   `agent_host.publish.repos` is set and does not list it;
 - **the repository's own settings** (local or worktree scope) hold any key outside a short list of
-  what a clone and a branch with an upstream write: `core.repositoryformatversion`, `filemode`,
-  `bare`, `logallrefupdates`, `ignorecase`, `precomposeunicode`, `remote.origin.url` and `fetch`,
-  and `branch.<name>.remote|merge|vscode-merge-base`. `user.*`, `core.sshCommand`, `credential.*`,
-  `remote.*.push`, proxies, `sslVerify`, `submodule.*`, signing, `include` and hook paths are not on
-  it. Settings in the owner's global or system files are the owner's and do not ask;
-- there is an executable `pre-push` hook, an `info/grafts` or `shallow` file, a shallow repository or
+  what a clone, a branch with an upstream, a per-repository commit identity, Git LFS and a linked
+  worktree write: `core.repositoryformatversion`, `filemode`, `bare`, `logallrefupdates`,
+  `ignorecase`, `precomposeunicode`, `core.hooksPath` (the push runs with hooks off), `user.name`
+  and `user.email` (scanned with the commits), `lfs.repositoryformatversion`,
+  `extensions.worktreeConfig`, `remote.origin.url` and `fetch`, and
+  `branch.<name>.remote|merge|vscode-merge-base`. `core.sshCommand`, `credential.*`, `remote.*.push`,
+  proxies, `sslVerify`, `submodule.*`, signing and `include` are not on it. Settings in the owner's
+  global or system files are the owner's and do not ask;
+- there is an executable `pre-push` hook, in the default hooks folder or wherever `core.hooksPath`
+  (any scope) points, an `info/grafts` or `shallow` file, a shallow repository or
   a `refs/replace` ref, because git would then send something other than what was read;
 - the branch is missing, or more than 100 commits would go;
 - a commit changes a CI, hook or git control file;
-- a commit message or change holds a credential shape (the existing patterns, plus the secrets in
+- a commit's author or committer name or email, an extra header (the raw commit is read), its
+  message or a change holds a credential shape (the existing patterns, plus the secrets in
   HQ's environment), or any output carries a mark where the host blanked or cut text
   (`publish_check::has_host_marker`: `[REDACTED]`, `[... cut`, `[truncated]` and the like), or a
   change is a binary patch, or the output was cut, or any git call failed or timed out.
@@ -236,6 +241,12 @@ The commits read are those the destination does not already have, taken from `gi
 of the validated address (never the local remote-tracking refs, which a repository can set to
 anything; more than 300 branches, or an address that cannot be reached, asks). Every read runs with
 `--no-replace-objects`.
+
+After a push that went, the tool records `refs/remotes/origin/<branch>` at the pushed commit and,
+for `-u`, `branch.<branch>.remote` and `.merge`, because a push to the address does not move them
+and `git status` and `gh pr create` need them. Reads also run with `core.commitGraph=false`. The
+short window between the last read and git starting is described in `docs/security/PUBLISH.md`
+("The window that remains").
 
 Strict choices where the design was open: an unreadable diff asks (it never runs); a binary file asks
 (HQ cannot read it); a match on a line a commit removed also asks; the check reads every commit the
