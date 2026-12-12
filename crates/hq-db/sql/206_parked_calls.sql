@@ -6,6 +6,8 @@ CREATE TABLE IF NOT EXISTS parked_calls (
     id TEXT PRIMARY KEY,
     scope TEXT NOT NULL,
     dedup_key TEXT NOT NULL UNIQUE,
+    -- The request (value item) this row parks. A new request for the same call is a new row's worth.
+    item_id TEXT,
     tool TEXT NOT NULL,
     args_json TEXT NOT NULL,
     -- The chat had read outside text when the call was parked (checked again before it runs).
@@ -14,6 +16,8 @@ CREATE TABLE IF NOT EXISTS parked_calls (
     status TEXT NOT NULL DEFAULT 'parked',
     created_at INTEGER NOT NULL,
     expires_at INTEGER NOT NULL,
-    settled_at INTEGER
+    settled_at INTEGER,
+    -- When a pass took the row to report on it; a row stuck taking for minutes is given back.
+    claimed_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_parked_calls_status ON parked_calls(status);

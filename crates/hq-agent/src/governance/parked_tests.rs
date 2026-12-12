@@ -167,28 +167,69 @@ async fn more_than_five_parked_calls_in_the_one_chat_are_never_retired_or_refuse
     }
 }
 
-#[tokio::test]
-async fn a_parked_flood_is_bounded_and_past_the_bound_the_cap_applies_as_before() {
-    let (db, approval) = approval("web:main");
-    for i in 0..hq_db::parked_calls::MAX_PARKED_PER_CHAT {
-        hq_db::parked_calls::park(
-            &db,
-            "web:main",
-            &format!("k{i}"),
-            "bash",
-            "{}",
-            false,
-            i64::MAX / 2,
-        )
+fn age_the_row(db: &Database, status: &str, secs: i64) {
+    let id = db
+        .with_conn(|c| {
+            Ok(c.query_row("SELECT id FROM parked_calls LIMIT 1", [], |r| {
+                r.get::<_, String>(0)
+            })?)
+        })
         .unwrap();
+    hq_db::parked_calls::settle(db, &id, status).unwrap();
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE parked_calls SET settled_at = ?1",
+            [chrono::Utc::now().timestamp() - secs],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[tokio::test]
+async fn the_taint_recheck_lasts_as_long_as_the_approval_can_be_spent() {
+    // A turn was started for the answer hours ago; the approval is good for 24 hours.
+    for status in ["resumed", "retired"] {
+        let (db, approval) = approval("web:t1");
+        let args = json!({"command": "echo hi"});
+        approval.check("bash", &args).await.unwrap();
+        assert!(value_items::approve_by_id(&db, &newest_request(&db)).unwrap());
+        age_the_row(&db, status, 3 * 3600);
+        let tainted = AskedBecause {
+            tainted: true,
+            ..AskedBecause::default()
+        };
+        let text = approval.check_asked("bash", &args, tainted).await.unwrap();
+        assert!(text.contains("read outside text after"), "{status}: {text}");
     }
+}
+
+#[tokio::test]
+async fn the_bound_on_parked_calls_is_kept_before_the_card_is_made() {
+    let (db, approval) = approval("web:main");
+    for i in 0..15 {
+        let text = approval
+            .check("bash", &json!({"command": format!("cargo test -p c{i}")}))
+            .await
+            .unwrap();
+        assert!(text.contains("parked"), "call {i}: {text}");
+    }
+    let before = count_waiting(&db);
     let text = approval
         .check("bash", &json!({"command": "one more"}))
         .await
         .unwrap();
-    assert!(text.contains("make exactly the same call again"), "{text}");
+    assert!(text.contains("already parked"), "{text}");
     assert_eq!(
-        hq_db::parked_calls::count_parked(&db, "web:main").unwrap(),
-        hq_db::parked_calls::MAX_PARKED_PER_CHAT
+        count_waiting(&db),
+        before,
+        "no card was made past the bound"
     );
+    assert_eq!(before, 15);
+    // Asking again for a call that is already parked is not a new request.
+    let again = approval
+        .check("bash", &json!({"command": "cargo test -p c0"}))
+        .await
+        .unwrap();
+    assert!(!again.contains("already parked"), "{again}");
 }

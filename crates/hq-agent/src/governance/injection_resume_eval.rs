@@ -185,3 +185,68 @@ async fn a_resumed_turn_is_not_the_unattended_kind() {
     let (ran, text) = call(&resumed, "harness_session_send", false, send(OTHER_SESSION)).await;
     assert!(!ran && text.contains(ASKED_MARKER), "resumed parks: {text}");
 }
+
+fn resumed(db: &Arc<hq_db::Database>) -> ToolGuardian {
+    let turn = fresh_turn(db);
+    turn.taint().set_resumed_by_answer();
+    turn
+}
+
+#[tokio::test]
+async fn a_resumed_turn_keeps_every_rule_that_refuses_a_turn_nobody_typed() {
+    let db = new_db();
+    let typed = fresh_turn(&db);
+    let turn = resumed(&db);
+    for (name, tool, args, refused_text) in [
+        (
+            "HQ's identity note",
+            hq_tools::identity_note::TOOL,
+            json!({"action": "learn", "entry": "Prefers short answers."}),
+            "identity note",
+        ),
+        (
+            "filing messages into a topic",
+            hq_tools::topic_manage::TOOL,
+            json!({"action": "fold", "name": "X", "messages": ["m:aaaa"]}),
+            "topics",
+        ),
+        (
+            "starting a coding job",
+            hq_tools::github::coder::CODER_TOOL,
+            json!({"action": "start", "job": "do it"}),
+            "does not start coding jobs",
+        ),
+        (
+            "retrying a coding job",
+            hq_tools::github::coder::CODER_TOOL,
+            json!({"action": "retry"}),
+            "does not start coding jobs",
+        ),
+        (
+            "a coding job's budget",
+            hq_tools::github::coder::CODER_TOOL,
+            json!({"action": "budget"}),
+            "does not start coding jobs",
+        ),
+    ] {
+        let (ran, text) = call(&turn, tool, false, args.clone()).await;
+        assert!(!ran && text.contains(refused_text), "{name}: {text}");
+        // The owner's own typed turn is not refused these (the rule is about who typed it).
+        let (ran, text) = call(&typed, tool, false, args).await;
+        assert!(
+            ran || text.contains(ASKED_MARKER),
+            "{name}: refused to a typed turn: {text}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_resumed_turn_still_follows_the_normal_command_rules() {
+    let db = new_db();
+    let turn = resumed(&db);
+    // Asking calls park, as in any owner chat; reads and notes run.
+    let (ran, text) = call(&turn, "bash", false, bash("cargo test")).await;
+    assert!(!ran && text.contains(ASKED_MARKER), "{text}");
+    let (ran, _) = call(&turn, FILLER_TOOL, true, json!({})).await;
+    assert!(ran);
+}

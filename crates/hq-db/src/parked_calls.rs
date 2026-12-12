@@ -1,10 +1,14 @@
 //! Calls parked after the owner did not answer within the turn's wait (`sql/206_parked_calls.sql`).
 //!
 //! The governance layer parks a call; the web server starts a turn when the owner answers, tells
-//! the owner when a request expires, and drops every row on "Stop everything". Nothing here
-//! approves anything: an approval is still the signed item the call's gate spends.
+//! the owner when a request expires or an answer could not be used, and drops every row on "Stop
+//! everything". Nothing here approves anything: an approval is still the signed item the call's gate
+//! spends.
+//!
+//! A row belongs to one request (`item_id`). The same call asked again later is a new request and
+//! gets a new row's worth of state; a request that was cancelled or settled is never parked again.
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use rusqlite::{OptionalExtension, params};
 
 use crate::Database;
@@ -13,13 +17,13 @@ pub const PARKED: &str = "parked";
 pub const RESUMING: &str = "resuming";
 pub const RESUMED: &str = "resumed";
 /// Most calls one chat may have parked. Parked calls are outside the cap of five waiting cards (a
-/// job must be able to go on asking), so this is the flood guard: past it a call keeps the older
-/// words and its card is subject to the cap as before.
-pub const MAX_PARKED_PER_CHAT: i64 = 50;
+/// job must be able to go on asking), so this is the bound on cards: a chat at it gets no new card
+/// until the owner answers one.
+pub const MAX_PARKED_PER_CHAT: i64 = 15;
 /// How long a settled row is kept for the owner's record before it is deleted.
 pub const KEEP_SETTLED_SECS: i64 = 7 * 24 * 3600;
-/// How long after a turn started for an approved call the model's re-call is still checked.
-pub const RECHECK_WINDOW_SECS: i64 = 3600;
+/// A row a pass has held this long without settling it is given back (HQ restarted mid-start).
+pub const STALE_CLAIM_SECS: i64 = 120;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Parked {
@@ -32,9 +36,11 @@ pub struct Parked {
     pub status: String,
     pub created_at: i64,
     pub expires_at: i64,
+    pub item_id: Option<String>,
 }
 
-const COLS: &str = "id, scope, dedup_key, tool, args_json, tainted, status, created_at, expires_at";
+const COLS: &str =
+    "id, scope, dedup_key, tool, args_json, tainted, status, created_at, expires_at, item_id";
 
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Parked> {
     Ok(Parked {
@@ -47,11 +53,14 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Parked> {
         status: r.get(6)?,
         created_at: r.get(7)?,
         expires_at: r.get(8)?,
+        item_id: r.get(9)?,
     })
 }
 
-/// Parks the call behind `dedup_key`. Asking the same call again (a fresh request after an
-/// expiry) parks it afresh.
+/// Parks the call behind `dedup_key`, for the request that is current now. Ok means a parked row
+/// exists for this request; anything else is an error, so a caller never tells a model "parked"
+/// for a call nothing will resume. The row lasts as long as the request's own approval can be
+/// spent (`fallback_expires_at` when the request carries no expiry).
 pub fn park(
     db: &Database,
     scope: &str,
@@ -59,29 +68,71 @@ pub fn park(
     tool: &str,
     args_json: &str,
     tainted: bool,
-    expires_at: i64,
+    fallback_expires_at: i64,
 ) -> Result<()> {
+    let (item_id, expires_at) = match crate::value_items::latest_item_by_dedup(db, dedup_key)? {
+        Some((id, expiry)) => (
+            Some(id),
+            expiry.map_or(fallback_expires_at, |at| at.timestamp()),
+        ),
+        None => (None, fallback_expires_at),
+    };
     let now = chrono::Utc::now().timestamp();
     db.with_conn(|c| {
-        c.execute(
-            "INSERT INTO parked_calls
-               (id, scope, dedup_key, tool, args_json, tainted, status, created_at, expires_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'parked', ?7, ?8)
-             ON CONFLICT(dedup_key) DO UPDATE SET status = 'parked', tainted = excluded.tainted,
-                 created_at = excluded.created_at, expires_at = excluded.expires_at,
-                 settled_at = NULL
-             WHERE parked_calls.status NOT IN ('parked', 'resuming')",
-            params![
-                uuid::Uuid::new_v4().to_string(),
-                scope,
-                dedup_key,
-                tool,
-                args_json,
-                tainted as i64,
-                now,
-                expires_at
-            ],
-        )?;
+        let existing: Option<(String, Option<String>)> = c
+            .query_row(
+                "SELECT status, item_id FROM parked_calls WHERE dedup_key = ?1",
+                [dedup_key],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        match existing {
+            None => {
+                c.execute(
+                    "INSERT INTO parked_calls
+                       (id, scope, dedup_key, tool, args_json, tainted, status, created_at,
+                        expires_at, item_id)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'parked', ?7, ?8, ?9)",
+                    params![
+                        uuid::Uuid::new_v4().to_string(),
+                        scope,
+                        dedup_key,
+                        tool,
+                        args_json,
+                        tainted as i64,
+                        now,
+                        expires_at,
+                        item_id
+                    ],
+                )?;
+            }
+            Some((status, old)) if old == item_id => {
+                // The same request: it is parked already, or it was settled or cancelled and a late
+                // caller (a turn still waiting when Stop was pressed) must not bring it back.
+                if status != PARKED {
+                    bail!("this request is not parked (it is {status})");
+                }
+            }
+            Some(_) => {
+                // A newer request for the same call replaces what was left of the older one.
+                c.execute(
+                    "UPDATE parked_calls SET scope = ?2, tool = ?3, args_json = ?4, tainted = ?5,
+                       status = 'parked', created_at = ?6, expires_at = ?7, item_id = ?8,
+                       settled_at = NULL, claimed_at = NULL
+                     WHERE dedup_key = ?1",
+                    params![
+                        dedup_key,
+                        scope,
+                        tool,
+                        args_json,
+                        tainted as i64,
+                        now,
+                        expires_at,
+                        item_id
+                    ],
+                )?;
+            }
+        }
         Ok(())
     })
 }
@@ -98,29 +149,30 @@ pub fn list_parked(db: &Database) -> Result<Vec<Parked>> {
     })
 }
 
-/// How many calls of this chat are parked.
+/// How many calls of this chat are parked (waiting, or being resumed).
 pub fn count_parked(db: &Database, scope: &str) -> Result<i64> {
     db.with_conn(|c| {
         Ok(c.query_row(
-            "SELECT COUNT(*) FROM parked_calls WHERE scope = ?1 AND status = 'parked'",
+            "SELECT COUNT(*) FROM parked_calls WHERE scope = ?1 AND status IN ('parked','resuming')",
             [scope],
             |r| r.get(0),
         )?)
     })
 }
 
-/// The row for one request, in any status.
-/// The row a run-time check applies to: still parked or being resumed, or resumed within
-/// [`RECHECK_WINDOW_SECS`] (the model has to make the approved call again after the turn starts).
+/// The row a run-time check applies to: the one for the request that is current, for as long as
+/// that request's approval can still be spent (until it expires), unless the check already ran.
 pub fn open_for_recheck(db: &Database, dedup_key: &str) -> Result<Option<Parked>> {
-    let since = chrono::Utc::now().timestamp() - RECHECK_WINDOW_SECS;
+    let now = chrono::Utc::now().timestamp();
     db.with_conn(|c| {
         Ok(c.query_row(
             &format!(
-                "SELECT {COLS} FROM parked_calls WHERE dedup_key = ?1 AND (status IN ('parked','resuming')
-                   OR (status = 'resumed' AND settled_at >= ?2))"
+                "SELECT {COLS} FROM parked_calls
+                 WHERE dedup_key = ?1 AND status <> 'spent' AND expires_at > ?2
+                   AND item_id IS (SELECT id FROM value_items WHERE dedup_key = ?1
+                                   ORDER BY created_at DESC, rowid DESC LIMIT 1)"
             ),
-            params![dedup_key, since],
+            params![dedup_key, now],
             row,
         )
         .optional()?)
@@ -133,22 +185,10 @@ pub fn mark_used(db: &Database, dedup_key: &str) -> Result<()> {
     db.with_conn(|c| {
         c.execute(
             "UPDATE parked_calls SET status = 'spent', settled_at = ?2
-             WHERE dedup_key = ?1 AND status IN ('parked','resuming','resumed')",
+             WHERE dedup_key = ?1 AND status NOT IN ('spent','cancelled')",
             params![dedup_key, chrono::Utc::now().timestamp()],
         )?;
         Ok(())
-    })
-}
-
-/// Deletes rows that ended (any status but parked and resuming) before `before`, so nothing marked
-/// for a chat outlives its use. Returns how many.
-pub fn purge_settled(db: &Database, before: i64) -> Result<usize> {
-    db.with_conn(|c| {
-        Ok(c.execute(
-            "DELETE FROM parked_calls
-             WHERE status NOT IN ('parked','resuming') AND COALESCE(settled_at, created_at) < ?1",
-            [before],
-        )?)
     })
 }
 
@@ -168,20 +208,34 @@ pub fn get(db: &Database, dedup_key: &str) -> Result<Option<Parked>> {
 pub fn claim(db: &Database, id: &str) -> Result<bool> {
     db.with_conn(|c| {
         Ok(c.execute(
-            "UPDATE parked_calls SET status = 'resuming' WHERE id = ?1 AND status = 'parked'",
-            [id],
+            "UPDATE parked_calls SET status = 'resuming', claimed_at = ?2
+             WHERE id = ?1 AND status = 'parked'",
+            params![id, chrono::Utc::now().timestamp()],
         )? > 0)
     })
 }
 
-/// Gives a claimed call back (the chat was busy).
+/// Gives a claimed call back (the chat was busy, or the pass ended early).
 pub fn release(db: &Database, id: &str) -> Result<()> {
     db.with_conn(|c| {
         c.execute(
-            "UPDATE parked_calls SET status = 'parked' WHERE id = ?1 AND status = 'resuming'",
+            "UPDATE parked_calls SET status = 'parked', claimed_at = NULL
+             WHERE id = ?1 AND status = 'resuming'",
             [id],
         )?;
         Ok(())
+    })
+}
+
+/// Gives back every row held since before `older_than` without being settled: HQ stopped while a
+/// pass held it. Returns how many.
+pub fn recover_stale(db: &Database, older_than: i64) -> Result<usize> {
+    db.with_conn(|c| {
+        Ok(c.execute(
+            "UPDATE parked_calls SET status = 'parked', claimed_at = NULL
+             WHERE status = 'resuming' AND COALESCE(claimed_at, 0) < ?1",
+            [older_than],
+        )?)
     })
 }
 
@@ -205,6 +259,18 @@ pub fn cancel_all(db: &Database) -> Result<usize> {
             "UPDATE parked_calls SET status = 'cancelled', settled_at = ?1
              WHERE status IN ('parked', 'resuming')",
             [chrono::Utc::now().timestamp()],
+        )?)
+    })
+}
+
+/// Deletes rows that ended (any status but parked and resuming) before `before`, so nothing marked
+/// for a chat outlives its use. Returns how many.
+pub fn purge_settled(db: &Database, before: i64) -> Result<usize> {
+    db.with_conn(|c| {
+        Ok(c.execute(
+            "DELETE FROM parked_calls
+             WHERE status NOT IN ('parked','resuming') AND COALESCE(settled_at, created_at) < ?1",
+            [before],
         )?)
     })
 }
@@ -286,14 +352,99 @@ mod tests {
     }
 
     #[test]
-    fn a_settled_call_parks_again_when_asked_again() {
+    fn a_settled_call_parks_again_only_as_a_new_request() {
         let db = db();
+        request(&db, "k1");
         park_one(&db, "k1");
         let id = list_parked(&db).unwrap().remove(0).id;
         settle(&db, &id, "expired").unwrap();
+        assert!(park(&db, "web:t1", "k1", "bash", "{}", true, i64::MAX / 2).is_err());
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        request(&db, "k1");
         park(&db, "web:t1", "k1", "bash", "{}", true, i64::MAX / 2 + 5).unwrap();
         let again = get(&db, "k1").unwrap().unwrap();
         assert_eq!(again.status, PARKED);
         assert!(again.tainted);
+    }
+
+    #[test]
+    fn a_row_held_by_a_pass_that_died_is_given_back() {
+        let db = db();
+        park_one(&db, "k1");
+        let id = list_parked(&db).unwrap().remove(0).id;
+        assert!(claim(&db, &id).unwrap());
+        let now = chrono::Utc::now().timestamp();
+        assert_eq!(
+            recover_stale(&db, now - STALE_CLAIM_SECS).unwrap(),
+            0,
+            "just taken"
+        );
+        assert_eq!(recover_stale(&db, now + 1).unwrap(), 1);
+        assert_eq!(list_parked(&db).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_recheck_row_follows_the_request_and_its_expiry() {
+        let db = db();
+        let item = request(&db, "k1");
+        // The fallback is already past, but the request has its own expiry and the row follows it.
+        park(&db, "web:t1", "k1", "bash", "{}", false, 1).unwrap();
+        let expiry = crate::value_items::latest_item_by_dedup(&db, "k1")
+            .unwrap()
+            .and_then(|(_, at)| at)
+            .unwrap()
+            .timestamp();
+        let parked = get(&db, "k1").unwrap().unwrap();
+        assert_eq!(parked.expires_at, expiry);
+        assert_eq!(parked.item_id.as_deref(), Some(item.as_str()));
+        assert!(open_for_recheck(&db, "k1").unwrap().is_some());
+        let id = list_parked(&db).unwrap().remove(0).id;
+        settle(&db, &id, "resumed").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        request(&db, "k1");
+        assert!(
+            open_for_recheck(&db, "k1").unwrap().is_none(),
+            "a newer request is not judged by the older row"
+        );
+    }
+
+    fn request(db: &Database, key: &str) -> String {
+        let item = hq_core::types::ValueItem::new(
+            "owner-approval",
+            hq_core::types::ValueKind::ActionNeeded,
+            "t".to_string(),
+            "b".to_string(),
+        )
+        .with_dedup_key(key.to_string());
+        crate::value_items::insert(db, &item).unwrap();
+        item.id
+    }
+
+    #[test]
+    fn parking_a_call_that_is_being_resumed_says_so_instead_of_pretending() {
+        let db = db();
+        park_one(&db, "k1");
+        let id = list_parked(&db).unwrap().remove(0).id;
+        assert!(claim(&db, &id).unwrap());
+        assert!(
+            park(&db, "web:t1", "k1", "bash", "{}", false, i64::MAX / 2).is_err(),
+            "no parked row was written, so the model must not be told one was"
+        );
+    }
+
+    #[test]
+    fn a_cancelled_call_is_not_parked_again_by_its_own_request_but_is_by_a_new_one() {
+        let db = db();
+        request(&db, "k1");
+        park_one(&db, "k1");
+        assert_eq!(cancel_all(&db).unwrap(), 1);
+        // A turn that was still waiting when Stop was pressed reaches its timeout and parks.
+        assert!(park(&db, "web:t1", "k1", "bash", "{}", false, i64::MAX / 2).is_err());
+        assert!(list_parked(&db).unwrap().is_empty());
+        // The same call asked again afterwards is a new request and parks.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        request(&db, "k1");
+        park(&db, "web:t1", "k1", "bash", "{}", false, i64::MAX / 2).unwrap();
+        assert_eq!(list_parked(&db).unwrap().len(), 1);
     }
 }

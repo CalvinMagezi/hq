@@ -2,14 +2,19 @@
 //! owner and was still unanswered after the turn's wait was parked (`hq_agent::governance::parked`)
 //! and the model carried on. This module watches the parked calls and, when the owner answers,
 //! starts a turn in that chat (`start_driver_turn`, as routines and sub-agent follow-ups do) that
-//! says what was approved and what was declined. It also tells the chat when a request expired.
+//! says what was approved and what was declined. It also tells the chat when a request expired or
+//! an answer could not start a turn.
 //!
-//! The turn is its own kind (`RESUME_MODE`): HQ wrote its prompt, so it has the tools an automated
-//! turn has and none that change HQ itself, but unlike an unattended turn it has an owner to ask,
-//! so a new asking call parks like any other. It gets no permission the chat did not already have:
-//! an approved call runs once, with the arguments that were approved, because the model must make
-//! it again and the same signed approval is spent by the same gate. Stop everything cancels every
-//! parked call first, so nothing it declined starts a turn.
+//! The turn is its own kind (`RESUME_MODE`): HQ wrote its prompt and nobody typed it, so it has the
+//! tools an automated turn has and none that change HQ itself, and every rule that refuses
+//! something to a turn nobody typed applies (`TaintTracker::is_not_typed`). Unlike an unattended
+//! turn it has an owner to ask, so a new asking call parks like any other and the chat's normal
+//! command rules decide the rest. It gets no permission the chat did not already have: an approved
+//! call runs once, with the arguments that were approved, because the model must make it again and
+//! the same signed approval is spent by the same gate.
+//!
+//! Stop everything cancels every parked call, voids approvals nobody has spent, and the start itself
+//! asks "still wanted?" under the chat's turn lock, so nothing it declined starts a turn.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -21,7 +26,7 @@ use hq_db::value_items::{self, ENGAGEMENT_USED, LatestEngagement};
 use serde_json::json;
 
 use crate::WsState;
-use crate::ws::DriverStart;
+use crate::ws::{DriverStart, StillWanted};
 
 const PASS_EVERY: Duration = Duration::from_secs(5);
 const WEB_SCOPE_PREFIX: &str = "web:";
@@ -46,8 +51,10 @@ pub(crate) enum Verdict {
     Waiting,
     Approved,
     Declined,
-    /// Nobody answered in 24 hours.
-    Expired,
+    /// The request lapsed (24 hours); `answered` when the owner had approved it before.
+    Expired {
+        answered: bool,
+    },
     /// The model's own re-call spent the approval already.
     Spent,
     /// The request went away without an answer (replaced by a newer one, or missing).
@@ -65,32 +72,51 @@ pub(crate) fn verdict(row: &Parked, latest: Option<&LatestEngagement>, now: i64)
         }
         ValueState::Engaged if latest.engagement.as_deref() == Some(APPROVED) => {
             if lapsed {
-                Verdict::Expired
+                Verdict::Expired { answered: true }
             } else {
                 Verdict::Approved
             }
         }
         ValueState::Dismissed => Verdict::Declined,
-        ValueState::Expired if lapsed => Verdict::Expired,
+        ValueState::Expired if lapsed => Verdict::Expired { answered: false },
         ValueState::Expired => Verdict::Retired,
-        _ if lapsed => Verdict::Expired,
+        _ if lapsed => Verdict::Expired { answered: false },
         _ => Verdict::Waiting,
     }
 }
 
 async fn run_pass(state: &Arc<WsState>, now: i64) {
-    run_pass_with(state, now, |thread, prompt, meta| {
+    run_pass_with(state, now, |thread, prompt, meta, still_wanted| {
         let state = state.clone();
-        async move { crate::ws::start_driver_turn(&state, &thread, prompt, meta).await }
+        async move {
+            crate::ws::start_driver_turn_if(&state, &thread, prompt, meta, still_wanted).await
+        }
     })
     .await;
 }
 
+/// Rows a pass holds and has not settled go back to waiting when the pass ends any way at all
+/// (an early return, a cancelled future). Settled rows are not `resuming`, so this leaves them be.
+struct Held {
+    db: hq_db::Database,
+    ids: Vec<String>,
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        for id in &self.ids {
+            let _ = parked_calls::release(&self.db, id);
+        }
+    }
+}
+
 async fn run_pass_with<F, Fut>(state: &Arc<WsState>, now: i64, start: F)
 where
-    F: Fn(String, String, serde_json::Value) -> Fut,
+    F: Fn(String, String, serde_json::Value, StillWanted) -> Fut,
     Fut: std::future::Future<Output = DriverStart>,
 {
+    // A pass that died mid-start (HQ restarted) left rows held: give them back.
+    let _ = parked_calls::recover_stale(&state.db, now - parked_calls::STALE_CLAIM_SECS);
     // Rows that ended long ago are the owner's record no longer: nothing per chat lasts for ever.
     let _ = parked_calls::purge_settled(&state.db, now - parked_calls::KEEP_SETTLED_SECS);
     let Ok(rows) = parked_calls::list_parked(&state.db) else {
@@ -115,7 +141,7 @@ where
                     let _ = parked_calls::settle(&state.db, &row.id, status);
                 }
             }
-            Verdict::Expired => tell_expired(state, &row),
+            Verdict::Expired { answered } => tell_expired(state, &row, answered).await,
             Verdict::Approved | Verdict::Declined => {
                 match answered.iter_mut().find(|(s, _)| *s == row.scope) {
                     Some((_, list)) => list.push((row, v)),
@@ -129,32 +155,85 @@ where
     }
 }
 
-/// Posts the expiry in the chat, once.
-fn tell_expired(state: &Arc<WsState>, row: &Parked) {
+/// Whether a reply is running in this chat. Nothing is posted into one: the message would land in
+/// the middle of the reply the owner is reading.
+async fn chat_has_turn(state: &Arc<WsState>, thread: &str) -> bool {
+    state.active_chat_turns.read().await.contains_key(thread)
+}
+
+/// The chat's status, or `None` when there is no such chat.
+fn chat_status(state: &Arc<WsState>, thread: &str) -> Option<String> {
+    state
+        .db
+        .with_conn(|c| hq_db::chat::get_thread(c, thread))
+        .ok()
+        .flatten()
+        .map(|t| t.status)
+}
+
+fn post(state: &Arc<WsState>, thread: &str, text: &str, kind: &str, tool: &str) {
+    crate::ws::post_assistant_message(state, thread, text, &json!({"kind": kind, "tool": tool}));
+}
+
+/// Says in the chat that a request lapsed, once. It names the tool and never its arguments.
+async fn tell_expired(state: &Arc<WsState>, row: &Parked, answered: bool) {
     if !parked_calls::claim(&state.db, &row.id).unwrap_or(false) {
         return;
     }
+    let _held = Held {
+        db: state.db.clone(),
+        ids: vec![row.id.clone()],
+    };
     if let Some(thread) = row.scope.strip_prefix(WEB_SCOPE_PREFIX)
-        && crate::session_driver::chat_is_open(state, thread)
+        && chat_status(state, thread).is_some()
     {
-        let text = format!(
-            "The request to run {} expired after 24 hours without an answer, so it did not run. \
-             Ask again if you still want it.",
-            row.tool
-        );
-        crate::ws::post_assistant_message(
-            state,
-            thread,
-            &text,
-            &json!({"kind": "parked_call_expired", "tool": row.tool}),
-        );
+        if chat_has_turn(state, thread).await {
+            return; // try again once the reply ends
+        }
+        let text = if answered {
+            format!(
+                "You approved the request to run {}, but 24 hours passed before it ran, so it did \
+                 not run. Ask again if you still want it.",
+                row.tool
+            )
+        } else {
+            format!(
+                "The request to run {} expired after 24 hours without an answer, so it did not \
+                 run. Ask again if you still want it.",
+                row.tool
+            )
+        };
+        post(state, thread, &text, "parked_call_expired", &row.tool);
     }
     let _ = parked_calls::settle(&state.db, &row.id, "expired");
 }
 
+/// Says in the chat that the owner's answer could not start a turn, and what that means for each
+/// call. Names tools only.
+fn answer_unusable_text(mine: &[(Parked, Verdict)], why: &str) -> String {
+    let mut text = format!(
+        "You answered a request from HQ, but HQ could not carry on afterwards, because {why}."
+    );
+    for (row, v) in mine {
+        if *v == Verdict::Approved {
+            text.push_str(&format!(
+                "\nYou approved the request to run {}, but it did not run.",
+                row.tool
+            ));
+        } else {
+            text.push_str(&format!(
+                "\nYou declined the request to run {}; it did not run.",
+                row.tool
+            ));
+        }
+    }
+    text.push_str("\nAsk here to carry on.");
+    text
+}
+
 async fn resume<F, Fut>(state: &Arc<WsState>, scope: &str, list: Vec<(Parked, Verdict)>, start: &F)
 where
-    F: Fn(String, String, serde_json::Value) -> Fut,
+    F: Fn(String, String, serde_json::Value, StillWanted) -> Fut,
     Fut: std::future::Future<Output = DriverStart>,
 {
     let Some(thread) = scope.strip_prefix(WEB_SCOPE_PREFIX) else {
@@ -169,34 +248,48 @@ where
     if mine.is_empty() {
         return;
     }
-    let release = |mine: &[(Parked, Verdict)]| {
-        for (row, _) in mine {
-            let _ = parked_calls::release(&state.db, &row.id);
+    // Every exit below gives back whatever it did not settle.
+    let _held = Held {
+        db: state.db.clone(),
+        ids: mine.iter().map(|(row, _)| row.id.clone()).collect(),
+    };
+    let settle_all = |status: &str| {
+        for (row, _) in &mine {
+            let _ = parked_calls::settle(&state.db, &row.id, status);
         }
     };
-    if !crate::session_driver::chat_is_open(state, thread) {
-        for (row, _) in &mine {
-            let _ = parked_calls::settle(&state.db, &row.id, "retired");
+    match chat_status(state, thread).as_deref() {
+        None => return settle_all("retired"),
+        Some("archived") => {
+            let text = answer_unusable_text(&mine, "this chat is archived");
+            post(state, thread, &text, "parked_call_unusable", "");
+            return settle_all("retired");
         }
-        return;
+        Some(_) => {}
     }
-    // Stop everything may have cancelled these between the read and the claim.
-    let cancelled = mine.iter().any(|(row, _)| {
-        parked_calls::get(&state.db, &row.dedup_key)
-            .ok()
-            .flatten()
-            .is_none_or(|r| r.status != parked_calls::RESUMING)
+    // Stop everything may have cancelled these between the read and the claim; the start checks
+    // again under the chat's lock.
+    let (db, keys) = (
+        state.db.clone(),
+        mine.iter()
+            .map(|(row, _)| row.dedup_key.clone())
+            .collect::<Vec<_>>(),
+    );
+    let still_wanted: StillWanted = Box::new(move || {
+        keys.iter().all(|key| {
+            parked_calls::get(&db, key)
+                .ok()
+                .flatten()
+                .is_some_and(|r| r.status == parked_calls::RESUMING)
+        })
     });
-    if cancelled {
-        return;
-    }
     let prompt = prompt_for(&mine);
     let meta = json!({
         "mode": RESUME_MODE,
         "approved": mine.iter().filter(|(_, v)| *v == Verdict::Approved).count(),
         "declined": mine.iter().filter(|(_, v)| *v == Verdict::Declined).count(),
     });
-    match start(thread.to_string(), prompt, meta).await {
+    match start(thread.to_string(), prompt, meta, still_wanted).await {
         DriverStart::Started => {
             for (row, v) in &mine {
                 let status = if *v == Verdict::Approved {
@@ -208,11 +301,27 @@ where
             }
             crate::session_driver::broadcast_sync(state, thread);
         }
-        DriverStart::Busy => release(&mine),
+        // The chat is busy; the rows go back and the next pass tries again.
+        DriverStart::Busy => {}
         DriverStart::Refused => {
-            for (row, _) in &mine {
-                let _ = parked_calls::settle(&state.db, &row.id, "retired");
+            let cancelled = mine.iter().any(|(row, _)| {
+                parked_calls::get(&state.db, &row.dedup_key)
+                    .ok()
+                    .flatten()
+                    .is_none_or(|r| r.status == "cancelled")
+            });
+            if cancelled {
+                return; // Stop everything: nothing is said and nothing starts.
             }
+            if chat_has_turn(state, thread).await {
+                return; // a reply began meanwhile; say it after
+            }
+            let text = answer_unusable_text(
+                &mine,
+                "this chat does not take a turn that HQ starts (it belongs to a read-only question)",
+            );
+            post(state, thread, &text, "parked_call_unusable", "");
+            settle_all("retired");
         }
     }
 }
@@ -289,6 +398,7 @@ mod tests {
             status: "parked".into(),
             created_at: 0,
             expires_at: Utc::now().timestamp() + expires_in,
+            item_id: None,
         }
     }
 
@@ -331,7 +441,7 @@ mod tests {
         let r = row(-5);
         assert_eq!(
             verdict(&r, Some(&latest(ValueState::Delivered, None)), now),
-            Verdict::Expired
+            Verdict::Expired { answered: false }
         );
         assert_eq!(
             verdict(
@@ -339,7 +449,8 @@ mod tests {
                 Some(&latest(ValueState::Engaged, Some("approved"))),
                 now
             ),
-            Verdict::Expired
+            Verdict::Expired { answered: true },
+            "an approval that lapsed was answered"
         );
     }
 
@@ -381,15 +492,20 @@ mod tests {
     async fn pass(state: &Arc<WsState>, outcome: DriverStart, seen: &Started) {
         let seen = seen.clone();
         let outcome = Arc::new(Mutex::new(Some(outcome)));
-        run_pass_with(state, chrono::Utc::now().timestamp(), move |t, p, m| {
-            seen.lock().unwrap().push((t, p, m));
-            let o = outcome
-                .lock()
-                .unwrap()
-                .take()
-                .unwrap_or(DriverStart::Started);
-            async move { o }
-        })
+        run_pass_with(
+            state,
+            chrono::Utc::now().timestamp(),
+            move |t, p, m, still| {
+                assert!(still(), "nothing was cancelled");
+                seen.lock().unwrap().push((t, p, m));
+                let o = outcome
+                    .lock()
+                    .unwrap()
+                    .take()
+                    .unwrap_or(DriverStart::Started);
+                async move { o }
+            },
+        )
         .await;
     }
 
@@ -538,10 +654,11 @@ mod tests {
         run_pass_with(
             state,
             chrono::Utc::now().timestamp(),
-            move |thread, prompt, meta| {
+            move |thread, prompt, meta, still| {
                 let (db, out, steps) = (db.clone(), out.clone(), steps.clone());
                 async move {
                     assert_eq!(meta["mode"], RESUME_MODE);
+                    assert!(still(), "nothing was cancelled");
                     let log = run_owner_turn(db, &format!("web:{thread}"), &prompt, steps).await;
                     out.lock().unwrap().push((prompt, log));
                     DriverStart::Started
@@ -692,5 +809,272 @@ mod tests {
             2,
             "the two unapproved calls parked like any other"
         );
+    }
+
+    // Defects found in review.
+
+    /// Like `park_bash`, in the chat `thread`.
+    fn park_in(state: &Arc<WsState>, thread: &str, command: &str) -> String {
+        let scope = format!("web:{thread}");
+        let args = json!({"command": command});
+        let key = format!(
+            "owner-approval:{scope}:bash:{}",
+            hq_core::approval_key::args_digest(&args)
+        );
+        let mut item = hq_core::types::ValueItem::new(
+            "owner-approval",
+            hq_core::types::ValueKind::ActionNeeded,
+            "HQ wants to run bash".to_string(),
+            "test".to_string(),
+        )
+        .with_dedup_key(key.clone())
+        .owner_only(true);
+        item.expires_at = Some(chrono::Utc::now() + chrono::Duration::hours(24));
+        value_items::insert(&state.db, &item).unwrap();
+        parked_calls::park(
+            &state.db,
+            &scope,
+            &key,
+            "bash",
+            &args.to_string(),
+            false,
+            chrono::Utc::now().timestamp() + 86_400,
+        )
+        .unwrap();
+        item.id
+    }
+
+    fn side_chat(state: &Arc<WsState>) -> String {
+        state
+            .db
+            .with_conn(|c| hq_db::chat::create_thread(c, "side", "user", "chat"))
+            .unwrap()
+            .thread_id
+    }
+
+    fn said_in(state: &Arc<WsState>, thread: &str) -> String {
+        state
+            .db
+            .with_conn(|c| hq_db::chat::get_messages(c, thread, 50))
+            .unwrap()
+            .into_iter()
+            .map(|m| m.content)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[tokio::test]
+    async fn stop_everything_voids_an_approval_that_was_not_spent_yet() {
+        let state = new_state();
+        let thread = state
+            .db
+            .with_conn(hq_db::chat::main_thread)
+            .unwrap()
+            .thread_id;
+        let approval = hq_agent::governance::OwnerApproval::new(
+            Arc::new(state.db.clone()),
+            format!("web:{thread}"),
+        );
+        let args = json!({"command": "cargo test"});
+        approval.check("bash", &args).await.unwrap();
+        let id: String = state
+            .db
+            .with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT id FROM value_items ORDER BY rowid DESC LIMIT 1",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        assert!(value_items::approve_by_id(&state.db, &id).unwrap());
+        crate::stop_everything::run(&state.db);
+        assert!(
+            approval.check("bash", &args).await.is_some(),
+            "an approval the owner gave before Stop must not run a call after it"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_answer_in_an_archived_chat_is_reported_there_not_dropped() {
+        let state = new_state();
+        let thread = side_chat(&state);
+        let id = park_in(&state, &thread, "cargo test");
+        assert!(value_items::approve_by_id(&state.db, &id).unwrap());
+        state
+            .db
+            .with_conn(|c| hq_db::chat::archive_thread(c, &thread))
+            .unwrap();
+        let seen: Started = Arc::new(Mutex::new(Vec::new()));
+        pass(&state, DriverStart::Started, &seen).await;
+        assert!(seen.lock().unwrap().is_empty());
+        let said = said_in(&state, &thread);
+        assert!(
+            said.contains("bash") && said.contains("did not run") && said.contains("archived"),
+            "{said}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_answer_a_chat_refuses_is_reported_in_the_chat() {
+        let state = new_state();
+        let thread = side_chat(&state);
+        let id = park_in(&state, &thread, "cargo test");
+        assert!(value_items::dismiss_by_id(&state.db, &id).unwrap());
+        let seen: Started = Arc::new(Mutex::new(Vec::new()));
+        pass(&state, DriverStart::Refused, &seen).await;
+        let said = said_in(&state, &thread);
+        assert!(
+            said.contains("answered") && said.contains("could not"),
+            "{said}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_request_that_lapsed_after_an_approval_does_not_claim_nobody_answered() {
+        let state = new_state();
+        let thread = state
+            .db
+            .with_conn(hq_db::chat::main_thread)
+            .unwrap()
+            .thread_id;
+        let id = park_in(&state, &thread, "cargo test");
+        assert!(value_items::approve_by_id(&state.db, &id).unwrap());
+        state
+            .db
+            .with_conn(|c| {
+                c.execute("UPDATE parked_calls SET expires_at = 1", [])?;
+                Ok(())
+            })
+            .unwrap();
+        let seen: Started = Arc::new(Mutex::new(Vec::new()));
+        pass(&state, DriverStart::Started, &seen).await;
+        let said = said_in(&state, &thread);
+        assert!(
+            said.contains("approved") && !said.contains("without an answer"),
+            "{said}"
+        );
+    }
+
+    #[tokio::test]
+    async fn nothing_is_posted_into_a_chat_with_a_running_turn() {
+        let state = new_state();
+        let thread = state
+            .db
+            .with_conn(hq_db::chat::main_thread)
+            .unwrap()
+            .thread_id;
+        park_in(&state, &thread, "cargo test");
+        state
+            .db
+            .with_conn(|c| {
+                c.execute("UPDATE parked_calls SET expires_at = 1", [])?;
+                Ok(())
+            })
+            .unwrap();
+        state
+            .active_chat_turns
+            .write()
+            .await
+            .insert(thread.clone(), crate::ws::ChatTurnSlot::never_ending());
+        let seen: Started = Arc::new(Mutex::new(Vec::new()));
+        pass(&state, DriverStart::Started, &seen).await;
+        assert!(
+            !said_in(&state, &thread).contains("expired"),
+            "posted mid-turn"
+        );
+        assert_eq!(
+            parked_calls::list_parked(&state.db).unwrap().len(),
+            1,
+            "kept for later"
+        );
+        state.active_chat_turns.write().await.remove(&thread);
+        pass(&state, DriverStart::Started, &seen).await;
+        assert!(said_in(&state, &thread).contains("expired"));
+    }
+
+    #[tokio::test]
+    async fn a_row_held_by_a_pass_that_died_is_picked_up_by_the_next_one() {
+        let state = new_state();
+        let thread = state
+            .db
+            .with_conn(hq_db::chat::main_thread)
+            .unwrap()
+            .thread_id;
+        let id = park_in(&state, &thread, "cargo test");
+        assert!(value_items::approve_by_id(&state.db, &id).unwrap());
+        // HQ restarted while a pass held the row.
+        let row = parked_calls::list_parked(&state.db).unwrap().remove(0);
+        assert!(parked_calls::claim(&state.db, &row.id).unwrap());
+        let seen: Started = Arc::new(Mutex::new(Vec::new()));
+        pass(&state, DriverStart::Started, &seen).await;
+        assert!(
+            seen.lock().unwrap().is_empty(),
+            "held a moment ago: left alone"
+        );
+        let later = chrono::Utc::now().timestamp() + parked_calls::STALE_CLAIM_SECS + 5;
+        run_pass_with(&state, later, |t, p, m, still| {
+            seen.lock().unwrap().push((t, p, m));
+            assert!(still());
+            async { DriverStart::Started }
+        })
+        .await;
+        assert_eq!(seen.lock().unwrap().len(), 1, "the job resumed after all");
+    }
+
+    #[tokio::test]
+    async fn stop_pressed_after_the_last_look_and_before_the_start_starts_nothing() {
+        let state = new_state();
+        let thread = state
+            .db
+            .with_conn(hq_db::chat::main_thread)
+            .unwrap()
+            .thread_id;
+        let id = park_in(&state, &thread, "cargo test");
+        assert!(value_items::approve_by_id(&state.db, &id).unwrap());
+        let ran = Arc::new(Mutex::new(false));
+        let ran2 = ran.clone();
+        let db = state.db.clone();
+        run_pass_with(
+            &state,
+            chrono::Utc::now().timestamp(),
+            move |_, _, _, still| {
+                // The owner presses Stop after the sweeper looked and before the turn exists.
+                crate::stop_everything::run(&db);
+                let wanted = still();
+                *ran2.lock().unwrap() |= wanted;
+                async move {
+                    if wanted {
+                        DriverStart::Started
+                    } else {
+                        DriverStart::Refused
+                    }
+                }
+            },
+        )
+        .await;
+        assert!(
+            !*ran.lock().unwrap(),
+            "the start was still wanted after Stop"
+        );
+        assert!(
+            !said_in(&state, &thread).contains("could not"),
+            "Stop is not an error to report"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_real_start_checks_that_it_is_still_wanted_under_the_chat_lock() {
+        let state = new_state();
+        let started = crate::ws::start_driver_turn_if(
+            &state,
+            "t-stop",
+            "go".to_string(),
+            json!({"mode": RESUME_MODE}),
+            Box::new(|| false),
+        )
+        .await;
+        assert_eq!(started, DriverStart::Refused);
+        assert!(state.active_chat_turns.read().await.is_empty());
     }
 }

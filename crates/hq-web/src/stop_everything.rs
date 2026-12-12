@@ -64,6 +64,8 @@ pub struct Report {
     pub unsandboxed: usize,
     /// Requests that were waiting for a yes or no, now declined.
     pub declined: usize,
+    /// Approvals the owner had given that no call had used yet, now void.
+    pub approvals_voided: usize,
     /// Helpers that were running and are now stopped. They keep their work and can be resumed.
     pub helpers_stopped: usize,
     /// What could not be done, in words. Empty when everything went through.
@@ -76,6 +78,7 @@ impl Report {
         self.permissions() == 0
             && self.unsandboxed == 0
             && self.declined == 0
+            && self.approvals_voided == 0
             && self.helpers_stopped == 0
     }
 
@@ -115,6 +118,12 @@ impl Report {
             done.push(format!(
                 "declined {}",
                 count(self.declined, "waiting request")
+            ));
+        }
+        if self.approvals_voided > 0 {
+            done.push(format!(
+                "voided {}",
+                count(self.approvals_voided, "approval that no call had used yet")
             ));
         }
         if self.helpers_stopped > 0 {
@@ -179,6 +188,13 @@ pub fn run(db: &Database) -> Report {
     // Before the declines, so a request declined below never starts a turn that reports it.
     step(&mut report, "the parked calls", |_| {
         hq_db::parked_calls::cancel_all(db)?;
+        Ok(())
+    });
+    // An approval nobody has spent yet is a permission too: a parked call the owner approved must
+    // not run after this press, whichever turn makes the call.
+    step(&mut report, "the approvals not used yet", |r| {
+        r.approvals_voided =
+            hq_db::value_items::revoke_unspent_approvals(db, hq_db::owner_approvals::SOURCE)?;
         Ok(())
     });
     step(&mut report, "the waiting requests", |r| {

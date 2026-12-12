@@ -207,13 +207,18 @@ and nothing a model can call reads or writes it.
 - **Busy chat:** the call is handed back and tried again on the next pass.
 
 The resumed turn is a third kind, `RESUME_MODE` (`owner_answer_resume`), neither the owner typing nor
-the unattended kind:
+the unattended kind. It has an owner to ask, so the chat's command rules apply as they do to the
+owner's own turn. Nobody typed it, so every rule that says "nothing from a turn nobody typed" applies
+too: they read `TaintTracker::is_not_typed` (unattended, or resumed by an answer), never
+`is_unattended` alone.
 
 | | Owner typed | Unattended (watch, follow-up, driver) | Resumed by an answer |
 |---|---|---|---|
 | Asks the owner, parks when unanswered | yes | no: refuses every asking call, runs no `host_run` | yes |
-| Tools that change HQ itself | listed | withheld | withheld |
-| Folder and command allows, unasked reads | per the chat | no | per the chat, nothing added |
+| Command rules (folder and command allows, unasked reads, taint) | per the chat | no allows, no unasked `host_run` | per the chat, nothing added |
+| Tools that change HQ itself (`Provenance`) | listed | withheld (`Automated`) | withheld (`Automated`) |
+| HQ's identity note, filing into topics (`identity_refusal`, `topic_refusal`) | clean chat only | refused | refused |
+| Starting or retrying a coding job, writing its brief, its budget (`coder_unattended_start`, `not_typed_refusal`) | allowed | refused | refused |
 | Prompt counts as the owner's words | yes | no | no |
 
 So a resumed turn gets no permission the chat did not already have. A new asking call parks like any
@@ -222,21 +227,40 @@ other; after outside text the usual stops apply.
 Checks when a parked call runs: the stored text it acts on is read again (`unchanged`, as for any
 call); and a call parked while the chat was clean does not run once the chat has read outside text
 since: nothing runs, the approval is spent, and the model is told to ask again with that in view
-(`parked::recheck`).
+(`parked::recheck`). The check lasts exactly as long as the approval can be spent: it applies to the
+row of the request that is current until that request expires, whatever the row's status (resumed,
+retired, still parked), and once. A row belongs to one request (`item_id`): the same call asked
+again later is a new request and is not judged by the older row.
 
 **One long chat.** The owner has one main chat (`hq_db::chat::main_thread`), so "per chat" limits
 cover everything that job and every later one ask. A parked call is therefore outside the cap of five
 waiting cards (`count_waiting_since_with_prefix` does not count it) and its card is never the one
 retired for being over ten minutes old (`retire_oldest_waiting_since_with_prefix` skips it), so a job
 may leave many questions open and still ask the next one. What bounds a flood instead is
-`MAX_PARKED_PER_CHAT` (50): past it a call is not parked, keeps the older "ask again" words and is
-subject to the cap as before. A parked call lasts at most 24 hours, like its card. Nothing parked
+`MAX_PARKED_PER_CHAT` (15), kept before the card exists (`parked::bound_refusal`, from `ask`): a chat
+that has 15 calls parked gets no new card, and the model is told to carry on with other work. Asking
+again for a call that is already parked is not a new request and is never refused. Parking itself
+reports failure (an error when no parked row was written), and a request that was cancelled or
+settled is never parked again by a turn that was still waiting on it. A parked call lasts at most 24 hours, like its card. Nothing parked
 outlives its use: a row ends when it is answered, spent, expired or cancelled, and ended rows are
 deleted after seven days; the run-time check on a parked call applies once (the approval is spent
 either way) and never to a later ask of the same call.
 
-**Stop everything** cancels every parked call before it declines the waiting requests, so nothing
-that press declined starts a turn. A parked call needs its chat open; an archived chat ends it.
+**Stop everything** cancels every parked call, voids every approval the owner gave that no call has
+spent yet (`value_items::revoke_unspent_approvals`; the request then reads as declined), and only then
+declines the waiting requests. The sweeper's start asks "still wanted?" under the chat's turn lock
+(`start_driver_turn_if`), so a press between the sweeper's last look and the start starts nothing and
+says nothing. A turn that was still waiting when Stop was pressed cannot park its call afterwards.
+
+**Rows are never left holding.** A pass that dies while it holds a row (HQ restarted during the
+start) leaves it `resuming`; a row held for more than two minutes is given back
+(`parked_calls::recover_stale`), and every early exit of a pass releases what it held.
+
+**The owner is told, in the chat, when an answer does not start a turn:** the chat was archived, or
+refuses a turn HQ starts. The message names the tool and what the owner answered, never the
+arguments. An expiry says "without an answer" only when there was none; an approval that lapsed before
+the call ran says so. Nothing is posted into a chat with a reply running: the row waits and the next
+pass says it.
 
 Not built yet: one card for several waiting requests, a repeat push, and the same for Telegram and
 Discord chats (`docs/plans/unattended-work.md`, W1).

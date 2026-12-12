@@ -31,7 +31,7 @@ pub fn parked_text(tool: &str) -> String {
 }
 
 /// Parks the call and returns what the model is told, or `None` when this chat cannot be resumed
-/// or the row could not be written (the caller then keeps the older "ask again" words).
+/// or no parked row exists for this request (the caller then keeps the older "ask again" words).
 pub(super) fn park(
     approval: &OwnerApproval,
     tool: &str,
@@ -41,11 +41,6 @@ pub(super) fn park(
 ) -> Option<String> {
     // `web:new` is a turn with no chat behind it yet: nothing could resume it.
     if !approval.scope.starts_with(WEB_SCOPE_PREFIX) || approval.scope == "web:new" {
-        return None;
-    }
-    if hq_db::parked_calls::count_parked(&approval.db, &approval.scope).ok()?
-        >= hq_db::parked_calls::MAX_PARKED_PER_CHAT
-    {
         return None;
     }
     let held = super::owner_approval::without_runtime_keys(args);
@@ -62,6 +57,23 @@ pub(super) fn park(
     .inspect_err(|e| tracing::warn!(%e, "owner approval: parking a call failed"))
     .ok()?;
     Some(parked_text(tool))
+}
+
+/// Why a new request is refused before its card exists: this chat already has the most parked
+/// calls it may (`MAX_PARKED_PER_CHAT`), so a looping model cannot pile up cards. Asking again for
+/// a call that is already parked is not a new request and never reaches this.
+pub(super) fn bound_refusal(approval: &OwnerApproval) -> Option<String> {
+    if !approval.scope.starts_with(WEB_SCOPE_PREFIX) || approval.scope == "web:new" {
+        return None;
+    }
+    let parked = hq_db::parked_calls::count_parked(&approval.db, &approval.scope).ok()?;
+    (parked >= hq_db::parked_calls::MAX_PARKED_PER_CHAT).then(|| {
+        format!(
+            "{} requests from this chat are already parked for the owner. Carry on with work that \
+             needs none of them, and ask for more once they have answered some.",
+            hq_db::parked_calls::MAX_PARKED_PER_CHAT
+        )
+    })
 }
 
 /// Run-time check for a call that was parked: an approval given while the chat was clean does not

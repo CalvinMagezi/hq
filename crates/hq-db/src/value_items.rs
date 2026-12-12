@@ -564,6 +564,37 @@ pub fn consume_approval(db: &Database, dedup_key: &str) -> Result<bool> {
     })
 }
 
+/// The id and expiry of the newest item with this dedup key, in any state.
+pub fn latest_item_by_dedup(
+    db: &Database,
+    dedup_key: &str,
+) -> Result<Option<(String, Option<DateTime<Utc>>)>> {
+    db.with_conn(|c| {
+        let row: Option<(String, Option<String>)> = c
+            .query_row(
+                "SELECT id, expires_at FROM value_items WHERE dedup_key = ?1
+                 ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                params![dedup_key],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        Ok(row.map(|(id, exp)| (id, parse_opt_ts(exp))))
+    })
+}
+
+/// Ends every approval `source` raised that the owner gave and no call has spent yet, so it can no
+/// longer let a call through (the request reads as declined). "Stop everything" uses it: waiting
+/// requests are declined, and an approval nobody has used must not survive it either.
+pub fn revoke_unspent_approvals(db: &Database, source: &str) -> Result<usize> {
+    db.with_conn(|c| {
+        Ok(c.execute(
+            "UPDATE value_items SET state = 'dismissed', engagement = 'revoked'
+             WHERE source_task = ?1 AND state = 'engaged' AND engagement = 'approved'",
+            params![source],
+        )?)
+    })
+}
+
 /// State of the newest item with this dedup key in any state, e.g. whether an
 /// approval request was engaged or dismissed. `None` when never emitted.
 pub fn latest_state_by_dedup(db: &Database, dedup_key: &str) -> Result<Option<ValueState>> {

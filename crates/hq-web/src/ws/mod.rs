@@ -741,9 +741,28 @@ pub(crate) async fn start_driver_turn(
     prompt: String,
     driver: serde_json::Value,
 ) -> DriverStart {
+    start_driver_turn_if(state, thread_id, prompt, driver, Box::new(|| true)).await
+}
+
+/// What a start asks, under the chat's turn lock and just before the turn exists, whether it is
+/// still wanted. A turn an owner's answer starts uses it so that "Stop everything" pressed between
+/// the sweeper's last look and the start cannot be followed by a turn.
+pub(crate) type StillWanted = Box<dyn FnOnce() -> bool + Send>;
+
+/// [`start_driver_turn`] that starts nothing (`Refused`) when `still_wanted` says no.
+pub(crate) async fn start_driver_turn_if(
+    state: &Arc<WsState>,
+    thread_id: &str,
+    prompt: String,
+    driver: serde_json::Value,
+    still_wanted: StillWanted,
+) -> DriverStart {
     let mut turns = state.active_chat_turns.write().await;
     if turns.contains_key(thread_id) {
         return DriverStart::Busy;
+    }
+    if !still_wanted() {
+        return DriverStart::Refused;
     }
     // A thread a read-only ask owns never gets a full-power reply the owner did not type. When the
     // lookup itself fails the answer is also no: a retry loop on a broken database helps nobody.
@@ -1041,6 +1060,7 @@ impl ChatTurn {
                 .flatten(),
             // A turn the owner's answer started has an owner to ask (a new asking call parks).
             unattended: automated && !owner_resume,
+            resumed_by_answer: owner_resume,
             prompt_by_hq: automated,
             identity: Some(match self.tid.as_deref() {
                 Some(t) => hq_core::identity::RequestIdentity::from_web_thread(

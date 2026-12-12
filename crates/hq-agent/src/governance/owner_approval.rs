@@ -108,7 +108,7 @@ pub(super) const WAITING_COUNT_HOURS: i64 = 3;
 const STALE_CARD_MINUTES: i64 = 10;
 /// Approval scopes of web chats read `web:<thread>`; a session's `owner_thread` is the bare thread.
 const WEB_SCOPE_PREFIX: &str = "web:";
-const SOURCE: &str = "owner-approval";
+const SOURCE: &str = hq_db::owner_approvals::SOURCE;
 const KEY_PREFIX: &str = "owner-approval";
 
 /// Whether a call to `tool` (in `category`) with `args` waits for the owner.
@@ -511,6 +511,10 @@ impl OwnerApproval {
         because: AskedBecause,
         why_here: Option<&str>,
     ) -> Result<(), String> {
+        // Before anything is written: a chat at its bound of parked calls gets no new card.
+        if let Some(refused) = super::parked::bound_refusal(self) {
+            return Err(refused);
+        }
         let since = chrono::Utc::now() - chrono::Duration::hours(WAITING_COUNT_HOURS);
         let waiting = value_items::count_waiting_since_with_prefix(&self.db, &self.prefix(), since)
             .map_err(|_| lookup_failed())?;

@@ -40,6 +40,9 @@ impl Why {
 }
 
 /// Records the call `item_id` asks about. `args` is the JSON the runtime holds.
+/// The `source_task` of every approval request, written by the governance layer.
+pub const SOURCE: &str = "owner-approval";
+
 pub fn record(db: &Database, item_id: &str, tool: &str, args: &serde_json::Value) -> Result<()> {
     record_why(db, item_id, tool, args, Why::Unknown, false)
 }
