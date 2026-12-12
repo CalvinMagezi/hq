@@ -11,12 +11,17 @@
 //! nobody listed, a flag that runs another program or changes configuration, or a path that
 //! leaves the folder is not workspace.
 //!
+//! A narrow set of cloud commands (`cloud.rs`) is none of the three: not workspace, so it never runs
+//! unasked, but the card may offer to allow its exact label for one chat.
+//!
 //! Taint does not change any of this. What a tainted chat could be steered into is bounded by the
-//! shapes themselves: a read has no way out (no network, no write), a workspace command only names
-//! a remote that is already configured and a folder inside the project, and everything that can
-//! carry something out is sensitive: a URL, a shell, an install, a delete, and above all a push or
-//! a pull request, because a commit message can hold text the chat read and a push is how it
-//! would leave the computer.
+//! shapes themselves: a local read has no way out (no network, no write), a workspace command only
+//! names a remote that is already configured and a folder inside the project, and everything that
+//! can carry something out is sensitive: a URL, a shell, an install, a delete, a pull request, and
+//! any push but one. A push of a branch under `hq/` is the one workspace shape that goes out (a
+//! commit message can hold text the chat read), so governance stops treating it as unasked once the
+//! chat has run a cloud read or a cloud allow (the push tripwire, `tainted_calls.rs`); a push to
+//! any other branch, a force or a delete is sensitive and always asks.
 
 use serde_json::Value;
 
@@ -39,6 +44,9 @@ pub struct Kind {
     pub label: String,
     /// Runs the project's own code (build scripts, tests, package scripts), which the card says.
     pub runs_project_code: bool,
+    /// A cloud command (`cloud.rs`) the owner may allow by its exact label: not a workspace
+    /// command, so it never runs unasked in a work folder, and running it trips the push tripwire.
+    pub cloud: bool,
 }
 
 const MAX_MESSAGE_CHARS: usize = 200;
@@ -107,6 +115,25 @@ pub fn workspace_kind(args: &Value) -> Option<Kind> {
     Some(Kind {
         label,
         runs_project_code,
+        cloud: false,
+    })
+}
+
+/// What the owner may allow for a chat: a workspace kind as always, or a cloud command by its
+/// label (`cloud::grant_label`). Never a read, never a background job, never anything else.
+pub fn grantable_kind(args: &Value) -> Option<Kind> {
+    if let Some(kind) = workspace_kind(args) {
+        return Some(kind);
+    }
+    let cwd = args.get("cwd").and_then(Value::as_str).unwrap_or_default();
+    if !plain_cwd(cwd) || probe::classify(args).is_some() || super::jobs::background(args) {
+        return None;
+    }
+    let label = super::cloud::grant_label(&words(args)?)?;
+    Some(Kind {
+        label,
+        runs_project_code: false,
+        cloud: true,
     })
 }
 

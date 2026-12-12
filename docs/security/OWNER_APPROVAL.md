@@ -44,7 +44,7 @@ off everywhere.
   and nobody to ask, so the model (or text it read) setting one up is asked about once, here
 - installing coding helpers and opening their sign-in on a computer (`helper_setup` with `setup`, `install` or `login`): one approval for the whole batch, asked in every mode but bypass; `docs/HELPER_SETUP.md`
 - other machines and agents: `host_add`, `host_send`, `agent_send_message`, and starting a coding agent (`harness_session_spawn`, `harness_session_handoff`, `agent_delegate`), which is as strong as `bash`. Steering an agent already started (`harness_session_send`, `harness_session_answer`) does not ask in a clean session; see below for a tainted one
-- a command on one of the owner's computers (`host_run`): the computer, the folder and the command as a list of words, shown verbatim on the card with each word quoted so no two commands look alike. Like the calendar changes it asks in every mode but bypass and in a clean chat, except for a fixed set of read-only looks (`which`, `--version`, `--help`, `ls`/`cat`/`head` inside a project folder, `git status|log|diff`, `gh ... view|list|status`: `crates/hq-tools/src/host_run/probe.rs`) that run with no card in the owner's own chat (`which`, `--version` and `--help` also after it read outside text; the ones that read files, history or GitHub only before it, except that a chat whose only outside text came from an earlier local look (`ls`, `cat`, `head`, `git ...`, never `gh`) taints softly, `taint::SOFT_SOURCE`, and still lets another local look run: any other source replaces the soft one, for the rest of the turn and in the next turn's stamp), and that ask like any command otherwise or when nobody is there to ask, never runs in a turn with nobody to ask, and is refused to a helper, a team or a connector. The tool runs only with a marker the governance layer sets after spending an approval of exactly those arguments, so another word, folder or computer needs its own approval and one approval is one run, except that the owner can allow one workspace kind (`git commit`, `cargo test`, ...) in one folder on one computer for one chat for 8 hours (`owner_command_grants`); sensitive commands (push, delete, anything that runs another program) never get that offer. Secrets on the command line are refused before any card, and what it prints taints the chat like other outside text. `docs/AGENT_HOST.md`, "Running a command from chat"
+- a command on one of the owner's computers (`host_run`): the computer, the folder and the command as a list of words, shown verbatim on the card with each word quoted so no two commands look alike. Like the calendar changes it asks in every mode but bypass and in a clean chat, except for a fixed set of read-only looks (`which`, `--version`, `--help`, `ls`/`cat`/`head` inside a project folder, `git status|log|diff`, `gh ... view|list|status`: `crates/hq-tools/src/host_run/probe.rs`) that run with no card in the owner's own chat (`which`, `--version` and `--help` also after it read outside text; the ones that read files, history or GitHub only before it, except that a chat whose only outside text came from an earlier local look (`ls`, `cat`, `head`, `git ...`, never `gh`) taints softly, `taint::SOFT_SOURCE`, and still lets another local look run: any other source replaces the soft one, for the rest of the turn and in the next turn's stamp), and that ask like any command otherwise or when nobody is there to ask, never runs in a turn with nobody to ask, and is refused to a helper, a team or a connector. The tool runs only with a marker the governance layer sets after spending an approval of exactly those arguments, so another word, folder or computer needs its own approval and one approval is one run, except that the owner can allow one workspace kind (`git commit`, `cargo test`, ...) in one folder on one computer for one chat for 8 hours (`owner_command_grants`); a cloud command from a short list of programs can be allowed by its exact label (below); every other sensitive command (a push outside `hq/`, delete, anything that runs another program) never gets that offer. Secrets on the command line are refused before any card, and what it prints taints the chat like other outside text. `docs/AGENT_HOST.md`, "Running a command from chat"
 - moving an office file's original to the trash: `office_file` with `action: confirm` (the HQ Suite; the original stays recoverable for 30 days, and `status`, `shrink`, `abandon` and `undo` never ask)
 - exports to a path: `convert_from_markdown`, `vault_export` and `vault_export_pdf` when given `output`
 - the owner's other accounts: `google_workspace` and the tools of remote MCP servers (`remote_mcp:`), except the ones a server marks read-only (see below)
@@ -143,6 +143,58 @@ card, and can list and stop each allowed folder in the chat's details.
 - **A nudge.** From the third approval request for commands and edits in thirty minutes, the card
   says so and offers helpers, and the model is told to offer the folder allow or a helper
   (`STREAK_NUDGE_AT`). Setting helpers up: `docs/HELPER_SETUP.md`.
+
+## Cloud commands and the push tripwire
+
+Three narrow rules for commands on a computer that talk to a cloud account as the owner
+(`crates/hq-tools/src/host_run/cloud.rs`). None of them is a workspace command, so none runs
+unasked in a work folder, and none runs on a turn with nobody to ask.
+
+- **Strict reads, no card (attended chat only).** Probes like `gh ... view`, and tainting the
+  chat the same way (hard, under `host_run`): `gws <service> ... get|list` with only `--params
+  <json object>`, `--format json|table|csv|yaml` and `--page-all`; `az` with the groups `group`,
+  `resource`, `account`, `vm` and `webapp` and the verbs `show` or `list`, a few plain flags, and no
+  word containing config, settings, key, secret, token, connection, credential, password or
+  profile; `kubectl get` over an allowlist of resource types (never secrets or configmaps, not in a
+  comma list, not as `type/name`), with `-n`, `-A`, `-l` and `-o wide|name` only (no `-f`, `--raw`,
+  `--kubeconfig`, `-w`); `vercel ls|list`, `projects ls|list` and `domains ls`. No env, token or log
+  commands. A flag nobody listed means the command is not a read and asks.
+- **Allow this kind here, for programs HQ does not know.** The card's existing "allow this kind
+  here" offer (`approve_pattern`) also covers a command of `gws`, `az`, `gcloud`, `aws`, `vercel`,
+  `supabase` or `kubectl`, but only from a list of what may be allowed (`cloud::grant_label`):
+  - **Reads:** the last subcommand word (every word before the first flag) is `get`, `list`,
+    `show`, `describe` or `search`, or starts with `get-`, `list-` or `describe-`, and no
+    subcommand word names a change (`create`, `add`, `set`, `push`, `promote`, `binding`, ...). The
+    label is the program and those words, such as `aws ec2 describe-instances`.
+  - **Writes, one kind only:** `gws sheets|docs|slides ... update|append` (the camelCase
+    `batchUpdate` stays out) with a `--params` that is one JSON object holding the destination id
+    (`spreadsheetId`, `documentId` or `presentationId`, once, a plain Google file id). The id is part
+    of the label, so an allow covers that one file and the same command on another file asks again.
+    This matters because allows hold in a chat that has read outside text: the destination is fixed
+    by the owner's yes, not by the model. No id means no allow. A sheet write must also say
+    `"valueInputOption":"RAW"`: a formula such as `IMPORTDATA` would make Google fetch an address
+    of the writer's choosing, sending the sheet's contents out.
+  - **Everything else asks every time**, including sharing, mail filters, role and IAM changes,
+    database pushes, promotions, and every `stripe` command (not on the list at all).
+  An allow matches its exact label only, in the same chat, computer and folder, for eight hours
+  (`owner_command_grants`), and the card says so in words. The older refusals stay as a second
+  layer: a destructive or sending word (delete, remove, rm, destroy, purge, trash, drop, revoke,
+  reset, wipe, send, share, publish, deploy, merge, exec, run, login, logout, auth, apply, and a few
+  of the same kind), a word that mentions a secret, token, key, credential or password, an upload or
+  write-to-a-file flag (`--upload`, `--output`, `-o`, `--file`, `-f` and kin), a word that points
+  at a file or an address (`@file`, `~`, `/path`, `://`), every other program (shells,
+  interpreters and runners, `sudo`, delete and move tools, installs, network tools, host control,
+  anything that shows logins or keys, `git` and `gh`, a program given as a path), and a background
+  job. Like a workspace allow it still holds once the chat read outside text, because only the
+  owner's own answer creates it.
+- **Push tripwire.** Once a chat has run one of those cloud reads, or a command covered by one of
+  those allows, `git push` of an `hq/` branch in that chat no longer runs unasked: it asks like any
+  other push, and the card says why. The mark is a row in `owner_push_tripwire`, keyed by the chat
+  scope like the allows, and it lapses eight hours after the last cloud use (the owner has one long chat, so a lasting mark would never clear); the session also
+  keeps a flag, so a mark that could not be stored still holds for the rest of the turn. The check
+  runs before a chat allow of `git push` and before the work-folder rule, so neither reaches
+  around it. `sh -c` is sensitive and asks anyway; a helper's own push is a different route
+  (`docs/security/PUBLISH.md`).
 
 ## How an approval is bound
 

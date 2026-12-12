@@ -106,6 +106,8 @@ pub struct TaintTracker {
     driver_turn: Arc<AtomicBool>,
     resumed_by_answer: Arc<AtomicBool>,
     fetches: Arc<std::sync::atomic::AtomicUsize>,
+    /// This session ran a cloud read or a cloud allow: the push tripwire, for a store that failed.
+    cloud_use: Arc<AtomicBool>,
 }
 
 impl std::fmt::Debug for TaintTracker {
@@ -240,6 +242,15 @@ impl TaintTracker {
     /// been, so a run that picks among seen addresses cannot leak more than a few bits.
     pub fn count_fetch(&self) -> usize {
         self.fetches.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// Remember that this session ran a cloud read or a command covered by a cloud allow.
+    pub fn set_cloud_use(&self) {
+        self.cloud_use.store(true, Ordering::Relaxed);
+    }
+
+    pub fn used_cloud(&self) -> bool {
+        self.cloud_use.load(Ordering::Relaxed)
     }
 
     /// Mark the session as one nobody is there to approve: a watch firing, a
