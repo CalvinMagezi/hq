@@ -244,13 +244,22 @@ pub fn record_engagement_by_token(db: &Database, token: &str, outcome: &str) -> 
             }
             return Ok(false);
         };
+        let now = Utc::now();
         let n = c.execute(
             "UPDATE value_items SET state=?3, engagement=?2, engaged_at=?4, engagement_mac=NULL \
              WHERE id = ?1 AND state='delivered'",
-            params![id, outcome, state, ts(&Utc::now())],
+            params![id, outcome, state, ts(&now)],
         )?;
-        if n > 0 && state == "engaged" {
-            sign_approvals(c, std::slice::from_ref(id));
+        if n > 0 {
+            if state == "engaged" {
+                sign_approvals(c, std::slice::from_ref(id));
+            }
+            let verdict = if state == "engaged" {
+                crate::approval_decisions::Verdict::Approved
+            } else {
+                crate::approval_decisions::Verdict::Declined
+            };
+            let _ = crate::approval_decisions::record_for_item_on(c, id, verdict, "token", &now);
         }
         Ok(n > 0)
     })
@@ -279,15 +288,22 @@ pub fn answer_by_id(db: &Database, id: &str, outcome: &str) -> Result<Answered> 
         other => anyhow::bail!("unknown outcome '{other}'"),
     };
     db.with_conn(|c| {
+        let now = Utc::now();
         let n = c.execute(
             "UPDATE value_items SET state=?2, engagement=?3, engaged_at=?4, engagement_mac=NULL \
              WHERE id = ?1 AND state IN ('pending','routed','delivered')",
-            params![id, state.as_str(), outcome, ts(&Utc::now())],
+            params![id, state.as_str(), outcome, ts(&now)],
         )?;
         if n > 0 {
             if state == ValueState::Engaged {
                 sign_approvals(c, &[id.to_string()]);
             }
+            let verdict = if state == ValueState::Engaged {
+                crate::approval_decisions::Verdict::Approved
+            } else {
+                crate::approval_decisions::Verdict::Declined
+            };
+            let _ = crate::approval_decisions::record_for_item_on(c, id, verdict, "inbox", &now);
             return Ok(Answered::Recorded);
         }
         let current: Option<(String, Option<String>)> = c
@@ -508,20 +524,41 @@ pub fn retire_oldest_waiting_since_with_prefix(
     older_than: DateTime<Utc>,
 ) -> Result<bool> {
     db.with_conn(|c| {
+        let now = Utc::now();
+        let target: Option<String> = c
+            .query_row(
+                "SELECT id FROM value_items
+                 WHERE created_at <= ?4 AND id = (
+                   SELECT id FROM value_items
+                   WHERE dedup_key LIKE ?1 ESCAPE '\\' AND state IN ('pending','routed','delivered')
+                     AND (expires_at IS NULL OR expires_at > ?2) AND created_at >= ?3
+                   ORDER BY created_at LIMIT 1)",
+                params![
+                    format!("{}%", escape_like(prefix)),
+                    ts(&now),
+                    ts(&since),
+                    ts(&older_than)
+                ],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(id) = target else {
+            return Ok(false);
+        };
         let n = c.execute(
             "UPDATE value_items SET state='expired'
-             WHERE created_at <= ?4 AND id = (
-               SELECT id FROM value_items
-               WHERE dedup_key LIKE ?1 ESCAPE '\\' AND state IN ('pending','routed','delivered')
-                 AND (expires_at IS NULL OR expires_at > ?2) AND created_at >= ?3
-               ORDER BY created_at LIMIT 1)",
-            params![
-                format!("{}%", escape_like(prefix)),
-                ts(&Utc::now()),
-                ts(&since),
-                ts(&older_than)
-            ],
+             WHERE id = ?1 AND state IN ('pending','routed','delivered')",
+            params![id],
         )?;
+        if n > 0 {
+            let _ = crate::approval_decisions::record_for_item_on(
+                c,
+                &id,
+                crate::approval_decisions::Verdict::Expired,
+                "retired",
+                &now,
+            );
+        }
         Ok(n > 0)
     })
 }
@@ -596,13 +633,21 @@ pub fn approve_by_id(db: &Database, id_or_token: &str) -> Result<bool> {
             }
             return Ok(false);
         };
+        let now = Utc::now();
         let n = c.execute(
             "UPDATE value_items SET state='engaged', engagement='approved', engaged_at=?2, \
              engagement_mac=NULL WHERE id = ?1 AND state IN ('pending','routed','delivered')",
-            params![id, ts(&Utc::now())],
+            params![id, ts(&now)],
         )?;
         if n > 0 {
             sign_approvals(c, std::slice::from_ref(id));
+            let _ = crate::approval_decisions::record_for_item_on(
+                c,
+                id,
+                crate::approval_decisions::Verdict::Approved,
+                "cli",
+                &now,
+            );
         }
         Ok(n > 0)
     })
@@ -612,11 +657,21 @@ pub fn approve_by_id(db: &Database, id_or_token: &str) -> Result<bool> {
 /// it leaves the inbox without counting as the owner's dismissal. True if a row matched.
 pub fn retire(db: &Database, id: &str) -> Result<bool> {
     db.with_conn(|c| {
+        let now = Utc::now();
         let n = c.execute(
             "UPDATE value_items SET state='expired' \
              WHERE id = ?1 AND state IN ('pending','routed','delivered')",
             params![id],
         )?;
+        if n > 0 {
+            let _ = crate::approval_decisions::record_for_item_on(
+                c,
+                id,
+                crate::approval_decisions::Verdict::Expired,
+                "retired",
+                &now,
+            );
+        }
         Ok(n > 0)
     })
 }
@@ -712,10 +767,12 @@ pub fn retire_waiting_numbered(db: &Database, prefix: &str) -> Result<usize> {
 /// Expire pending/routed items past their TTL. Delivered items are kept for the ledger.
 pub fn gc_expired(db: &Database) -> Result<usize> {
     db.with_conn(|c| {
+        let now = Utc::now();
+        let _ = crate::approval_decisions::record_expired_owner_approvals_on(c, &now);
         let n = c.execute(
             "UPDATE value_items SET state='expired' \
              WHERE expires_at IS NOT NULL AND expires_at < ?1 AND state IN ('pending','routed')",
-            params![ts(&Utc::now())],
+            params![ts(&now)],
         )?;
         Ok(n)
     })
@@ -841,12 +898,25 @@ pub fn dismiss_by_id(db: &Database, id_or_token: &str) -> Result<bool> {
         );
     }
     db.with_conn(|c| {
+        let now = Utc::now();
         let pattern = format!("{}%", escape_like(id_or_token));
+        let ids = matching_ids(c, &pattern, "pending','routed','delivered")?;
         let n = c.execute(
             "UPDATE value_items SET state='dismissed', engaged_at=?2 \
              WHERE id LIKE ?1 ESCAPE '\\' AND state IN ('pending','routed','delivered')",
-            params![pattern, ts(&Utc::now())],
+            params![pattern, ts(&now)],
         )?;
+        if n > 0 {
+            for id in &ids {
+                let _ = crate::approval_decisions::record_for_item_on(
+                    c,
+                    id,
+                    crate::approval_decisions::Verdict::Declined,
+                    "cli",
+                    &now,
+                );
+            }
+        }
         Ok(n > 0)
     })
 }
@@ -1430,5 +1500,99 @@ mod tests {
         let n =
             count_from_sources_since(&db, &["agent_notify", "agent_notify_relay"], &since).unwrap();
         assert_eq!(n, 2);
+    }
+
+    #[test]
+    fn owner_answers_and_expiry_record_approval_decisions() {
+        use crate::approval_decisions::{FolderClass, Verdict, recent};
+        let db = open_db();
+        let make_req = |id_tag: &str, tool: &str, args: serde_json::Value, expired: bool| {
+            let mut item = ValueItem::new("owner-approval", ValueKind::ActionNeeded, "t", "b")
+                .with_dedup_key(format!("owner-approval:web:t1:{tool}:{id_tag}"));
+            item.created_at = Utc::now() - chrono::Duration::seconds(90);
+            if expired {
+                item.expires_at = Some(Utc::now() - chrono::Duration::seconds(10));
+            }
+            crate::owner_approvals::record_why(
+                &db,
+                &item.id,
+                tool,
+                &args,
+                crate::owner_approvals::Why::Policy,
+                true,
+            )
+            .unwrap();
+            crate::owner_approvals::record_taint_source(&db, &item.id, Some("web_fetch")).unwrap();
+            insert(&db, &item).unwrap();
+            item
+        };
+
+        let a = make_req(
+            "a",
+            "host_run",
+            serde_json::json!({"cwd": "/Users/alice/Developer/app", "argv": ["git", "push", "origin", "secret"]}),
+            false,
+        );
+        assert_eq!(
+            answer_by_id(&db, &a.id, "approved").unwrap(),
+            Answered::Recorded
+        );
+
+        let b = make_req(
+            "b",
+            "bash",
+            serde_json::json!({"command": "rm -rf /tmp/secret"}),
+            false,
+        );
+        assert_eq!(
+            answer_by_id(&db, &b.id, "dismissed").unwrap(),
+            Answered::Recorded
+        );
+
+        let c = make_req(
+            "c",
+            "host_run",
+            serde_json::json!({"cwd": "/Users/alice/Downloads/x", "argv": ["cargo", "test", "secret_test"]}),
+            false,
+        );
+        assert!(approve_by_id(&db, &c.id).unwrap());
+
+        let d = make_req(
+            "d",
+            "bash",
+            serde_json::json!({"command": "curl https://secret.example.com/tok"}),
+            false,
+        );
+        assert!(dismiss_by_id(&db, &d.id).unwrap());
+
+        let e = make_req(
+            "e",
+            "bash",
+            serde_json::json!({"command": "gh pr create --title secret"}),
+            true,
+        );
+        assert_eq!(gc_expired(&db).unwrap(), 1);
+
+        let rows = recent(&db, 7, 20).unwrap();
+        assert_eq!(rows.len(), 5);
+        let find = |id: &str| rows.iter().find(|r| r.item_id == id).unwrap();
+
+        let ra = find(&a.id);
+        assert_eq!(ra.verdict, Verdict::Approved);
+        assert_eq!(ra.shape, "git push");
+        assert_eq!(ra.folder_class, FolderClass::WorkFolder);
+        assert_eq!(ra.taint_source.as_deref(), Some("web_fetch"));
+        assert!(ra.seconds_waited >= 80);
+
+        assert_eq!(find(&b.id).verdict, Verdict::Declined);
+        assert_eq!(find(&b.id).shape, "rm");
+        assert_eq!(find(&c.id).verdict, Verdict::Approved);
+        assert_eq!(find(&c.id).shape, "cargo test");
+        assert_eq!(find(&c.id).folder_class, FolderClass::HomeOther);
+        assert_eq!(find(&d.id).verdict, Verdict::Declined);
+        assert_eq!(find(&d.id).shape, "curl");
+        assert_eq!(find(&e.id).verdict, Verdict::Expired);
+        assert_eq!(find(&e.id).shape, "gh pr create");
+        assert!(find(&e.id).seconds_waited >= 70);
     }
 }

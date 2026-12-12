@@ -99,6 +99,8 @@ impl OwnerAskTool {
             self.taint.is_tainted(),
         )
         .map_err(|_| unreadable())?;
+        hq_db::owner_approvals::record_taint_source(db, &item.id, self.taint.source().as_deref())
+            .map_err(|_| unreadable())?;
         value_items::insert(db, &item).map_err(|_| unreadable())?;
         Ok(id)
     }

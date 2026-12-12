@@ -799,7 +799,7 @@ pub(crate) enum Commands {
         json: bool,
     },
 
-    /// What asked for your approval: `hq approvals census` counts it by kind of call and answer
+    /// Inspect local owner-approval records (`hq approvals census`, `hq approvals stats`)
     #[command(subcommand)]
     Approvals(commands::approvals::ApprovalsAction),
 
