@@ -507,3 +507,16 @@ fn a_pane_that_vanished_is_said_once_and_a_silent_host_is_given_up_after_a_week(
         .unwrap();
     assert_eq!(job.end_reason.as_deref(), Some("lost"));
 }
+
+/// A rule's marker is not an approval: without the owner's own marker for exactly these words,
+/// nothing runs, whatever else the call carries.
+#[tokio::test]
+async fn a_rule_marker_alone_runs_nothing() {
+    let mut args = call();
+    args["argv"] = json!(["git", "push", "origin", "feat-a"]);
+    args[rule::RULE_ARG] = json!(rule::rule_marker(&args, "acme/widgets"));
+    let (dir, _host) = host_replying("{}");
+    let err = HostRunTool::new().execute(args).await.unwrap_err();
+    assert!(err.to_string().contains("approval"), "{err}");
+    assert!(!dir.path().join("calls.log").exists());
+}

@@ -2643,6 +2643,8 @@ export const en = {
   approval_allow_pattern: "Allow {kind} here for 8 hours",
   approval_pattern_note: "For 8 hours, HQ may run this kind of command on this computer in this folder without asking. Anything else still asks.",
   approval_pattern_note_code: "For 8 hours, HQ may run this kind of command here without asking. It runs the project's own code, so allow it only for a project you trust. Anything else still asks.",
+  approval_allow_rule: "Always allow pushing {destination}",
+  approval_rule_note: "You have approved this push three times. HQ will push this branch to this repository without asking, as long as it checks the commits first. It lapses after a month unused, and one No removes it. Anything else still asks.",
   approval_nudge: "HQ has asked for your OK {n} times in a row. You can allow its folder for 8 hours, or ask HQ to hand the job to a helper, which works without one OK per command.",
   approval_nudge_helpers: "Set up helpers",
   chat_folders_title: "Folders allowed for now",

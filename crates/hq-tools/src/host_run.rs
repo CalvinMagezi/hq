@@ -48,6 +48,7 @@ mod cloud;
 pub mod jobs;
 pub mod outbound;
 mod probe;
+pub mod rule;
 mod work_folder;
 pub use class::Kind as WorkspaceKind;
 pub use class::Setting as RunSetting;
@@ -602,7 +603,25 @@ impl HqTool for HostRunTool {
         // push that was checked (the commit and the validated address, with pinned settings), not
         // the words the model wrote.
         let mut checked_push = None;
-        let args = if is_hq_push(&args) && push_scanned(&args) {
+        // A push a rule let through (`rule.rs`) is read again too, and goes only to the project
+        // the rule names: the repository `origin` gives now must be that one.
+        let rule_project = rule::bound_project(&args).filter(|_| rule::candidate(&args).is_some());
+        let args = if let Some(project) = rule_project {
+            match outbound::check_rule_push(&args).await {
+                Some((Some(seen), outbound::Verdict::Clear(checked))) if seen == project => {
+                    let run = outbound::pushed_args(&args, &checked);
+                    checked_push = Some(checked);
+                    run
+                }
+                Some((_, outbound::Verdict::Ask(why))) => bail!(
+                    "Nothing was run: {} Make the same call again and the owner is asked.",
+                    outbound::card_note(&why)
+                ),
+                _ => bail!(
+                    "Nothing was run: the repository this folder pushes to is no longer the one the owner's rule names. Make the same call again and the owner is asked."
+                ),
+            }
+        } else if is_hq_push(&args) && push_scanned(&args) {
             match outbound::check_push(&args).await {
                 Some(outbound::Verdict::Clear(checked)) => {
                     let run = outbound::pushed_args(&args, &checked);

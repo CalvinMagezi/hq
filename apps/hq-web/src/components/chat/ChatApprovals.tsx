@@ -33,6 +33,7 @@ type ApprovalAction =
   | 'approve_site'
   | 'approve_folder'
   | 'approve_pattern'
+  | 'approve_rule'
   | 'reject'
   | 'dismiss'
 
@@ -268,6 +269,7 @@ function ApprovalEntry({ item, grants, starters, busy, error, onAnswer }: EntryP
   const site = item.metadata.approval?.site
   const folder = item.metadata.approval?.folder
   const pattern = item.metadata.approval?.pattern
+  const rule = item.metadata.approval?.rule
   const requests = item.metadata.approval?.recent_requests ?? 0
   const nudge = requests >= (item.metadata.approval?.nudge_at ?? Number.POSITIVE_INFINITY)
   return (
@@ -318,6 +320,17 @@ function ApprovalEntry({ item, grants, starters, busy, error, onAnswer }: EntryP
                 onClick={() => onAnswer('approve_pattern')}
               >
                 {t('approval_allow_pattern', { kind: pattern.label })}
+              </button>
+            )}
+            {rule && (
+              <button
+                type="button"
+                className="a-btn secondary"
+                disabled={busy}
+                title={t('approval_rule_note')}
+                onClick={() => onAnswer('approve_rule')}
+              >
+                {t('approval_allow_rule', { destination: rule.destination })}
               </button>
             )}
           </>

@@ -32,6 +32,8 @@ export interface ApprovalQuote {
   folder?: string | null
   /** The kind of command on a computer this chat can be allowed to run there without asking. */
   pattern?: { label: string; runs_code: boolean } | null
+  /** Set when the card offers "always allow this here": the project and the one destination HQ read from the computer. */
+  rule?: { project: string; destination: string; shape: string } | null
   /** Approvals for commands and edits this chat raised lately, and when the card starts offering a way out. */
   recent_requests?: number
   nudge_at?: number

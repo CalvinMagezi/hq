@@ -64,6 +64,9 @@ pub struct Report {
     pub unsandboxed: usize,
     /// Job cards that were in force, now over: no helper under one keeps a pre-approved push.
     pub job_cards: usize,
+    /// Rules learned from the owner's approvals (push this branch of this repository), now removed.
+    /// They are made again by approving the same thing three times.
+    pub approval_rules: usize,
     /// Requests that were waiting for a yes or no, now declined.
     pub declined: usize,
     /// Approvals the owner had given that no call had used yet, now void.
@@ -80,6 +83,7 @@ impl Report {
         self.permissions() == 0
             && self.unsandboxed == 0
             && self.job_cards == 0
+            && self.approval_rules == 0
             && self.declined == 0
             && self.approvals_voided == 0
             && self.helpers_stopped == 0
@@ -119,6 +123,15 @@ impl Report {
         }
         if self.job_cards > 0 {
             done.push(format!("ended {}", count(self.job_cards, "job card")));
+        }
+        if self.approval_rules > 0 {
+            done.push(format!(
+                "removed {}",
+                count(
+                    self.approval_rules,
+                    "rule HQ had learned from your approvals"
+                )
+            ));
         }
         if self.declined > 0 {
             done.push(format!(
@@ -193,6 +206,11 @@ pub fn run(db: &Database) -> Report {
     });
     // A job card is a permission too, and it goes before any helper is stopped: a helper resumed
     // later has no pre-approved push.
+    // A rule is a standing permission to push without a card: it goes with the rest.
+    step(&mut report, "the rules learned from approvals", |r| {
+        r.approval_rules = hq_db::approval_rules::revoke_every(db, now)?;
+        Ok(())
+    });
     step(&mut report, "the job cards", |r| {
         r.job_cards = hq_db::job_cards::end_all(db, "stopped everything", now)?.len();
         Ok(())

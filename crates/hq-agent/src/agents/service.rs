@@ -246,7 +246,8 @@ impl AgentService {
             self.security_profile.clone(),
             self.permission_mode.clone(),
         );
-        guardian.set_owner_approval(self.owner_approval.clone());
+        // A sub-agent asks under the chat's approvals but never uses or earns a rule.
+        guardian.set_owner_approval(self.owner_approval.as_ref().map(|a| a.without_rules()));
         guardian
     }
 

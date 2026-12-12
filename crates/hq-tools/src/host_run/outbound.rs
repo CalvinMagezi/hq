@@ -308,6 +308,32 @@ pub fn decide(
     allowed_repos: &[String],
     secrets: &[String],
 ) -> Verdict {
+    decide_bound(
+        git,
+        remote,
+        branch,
+        HQ_BRANCHES,
+        allowed_repos,
+        secrets,
+        &mut None,
+    )
+}
+
+/// The branches an unasked push may name: HQ's own.
+const HQ_BRANCHES: &str = "hq/*";
+
+/// [`decide`] for a destination whose branch pattern the caller fixes (a rule's one branch).
+/// `project` gets the repository `origin` names as soon as it is read, even when the push then
+/// has to ask, so a decline can still find the rule it belongs to.
+pub fn decide_bound(
+    git: &mut dyn FnMut(&[&str]) -> Option<GitOut>,
+    remote: &str,
+    branch: &str,
+    pattern: &str,
+    allowed_repos: &[String],
+    secrets: &[String],
+    project: &mut Option<String>,
+) -> Verdict {
     const UNREADABLE: &str = "HQ could not read what this push would send";
     let mut read = |args: &[&str]| -> Result<GitOut, Verdict> {
         match git(args) {
@@ -356,12 +382,13 @@ pub fn decide(
     let Some(slug) = github_slug(&url) else {
         return ask("`origin` is not a plain github.com address");
     };
+    *project = Some(slug.clone());
     if !allowed_repos.is_empty() && !allowed_repos.iter().any(|r| r.eq_ignore_ascii_case(&slug)) {
         return ask(format!(
             "{slug} is not on your list of repositories HQ may publish to"
         ));
     }
-    let Some(binding) = DestinationBinding::new(&slug, &slug, "hq/*") else {
+    let Some(binding) = DestinationBinding::new(&slug, &slug, pattern) else {
         return ask("the destination is not one HQ can bind a push to");
     };
     let seen = ObservedDestination {
@@ -610,32 +637,83 @@ pub async fn check_push(args: &Value) -> Option<Verdict> {
     {
         return Some(v.clone());
     }
+    Some(run_check(args, &remote, &branch, HQ_BRANCHES).await.1)
+}
+
+/// What the check read for a push that may run under a rule: the repository `origin` names (when
+/// it could be read) and the verdict for exactly this one branch. `None` when `args` is not a
+/// plain push of a branch. The branch is the pattern, so the destination check refuses a
+/// protected branch, another remote and any address `origin` does not give.
+pub async fn check_rule_push(args: &Value) -> Option<(Option<String>, Verdict)> {
+    let (remote, branch) = push_target(args)?;
+    #[cfg(feature = "test-support")]
+    if let Some((_, project, v)) = TEST_RULE_VERDICTS
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(b, _, _)| *b == branch)
+    {
+        return Some((project.clone(), v.clone()));
+    }
+    Some(run_check(args, &remote, &branch, &branch).await)
+}
+
+/// What [`check_rule_push`] answers in a test of another crate, per branch name.
+#[cfg(feature = "test-support")]
+static TEST_RULE_VERDICTS: std::sync::Mutex<Vec<(String, Option<String>, Verdict)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Makes [`check_rule_push`] answer `project` and `verdict` for pushes of `branch` in this process.
+#[cfg(feature = "test-support")]
+pub fn set_test_rule_verdict(branch: &str, project: Option<&str>, verdict: Verdict) {
+    let mut all = TEST_RULE_VERDICTS.lock().unwrap();
+    all.retain(|(b, _, _)| b != branch);
+    all.push((branch.to_string(), project.map(str::to_string), verdict));
+}
+
+async fn run_check(
+    args: &Value,
+    remote: &str,
+    branch: &str,
+    pattern: &str,
+) -> (Option<String>, Verdict) {
     let named = arg_str(args, "host").trim().to_string();
     let cwd = arg_str(args, "cwd");
     let allowed = hq_core::config::HqConfig::load()
         .map(|c| c.agent_host.publish.repos)
         .unwrap_or_default();
     let secrets = env_secrets();
+    let (remote, branch, pattern) = (remote.to_string(), branch.to_string(), pattern.to_string());
     let verdict = blocking(move || {
         let host = crate::agent_host::host(Some(&named)).ok()?;
-        Some(decide(
+        let mut project = None;
+        let verdict = decide_bound(
             &mut |a| run_git(&host, &cwd, a),
             &remote,
             &branch,
+            &pattern,
             &allowed,
             &secrets,
-        ))
+            &mut project,
+        );
+        Some((project, verdict))
     })
     .await;
     let upstream = upstream_asked(args);
-    Some(match verdict {
-        Ok(Some(Verdict::Clear(c))) => Verdict::Clear(Checked {
-            set_upstream: upstream,
-            ..c
-        }),
-        Ok(Some(v)) => v,
-        _ => ask("HQ could not reach the computer to check what this push would send"),
-    })
+    match verdict {
+        Ok(Some((project, Verdict::Clear(c)))) => (
+            project,
+            Verdict::Clear(Checked {
+                set_upstream: upstream,
+                ..c
+            }),
+        ),
+        Ok(Some((project, v))) => (project, v),
+        _ => (
+            None,
+            ask("HQ could not reach the computer to check what this push would send"),
+        ),
+    }
 }
 
 /// What a card says first when the check held a push back.

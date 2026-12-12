@@ -1,0 +1,248 @@
+//! Rules learned from the owner's approvals, the owner's half (`docs/security/APPROVAL_RULES.md`).
+//! The answer route counts an approval, makes a rule when the owner chose "always allow this
+//! here", and removes one on a decline; two routes list and revoke. All of it sits behind the
+//! owner's web token. No tool, helper or connector names this module or `hq_db::approval_rules`'s
+//! writers (`crates/hq-tools/tests/approval_rules_stay_with_the_owner.rs`).
+
+use std::sync::Arc;
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::response::{IntoResponse, Response};
+use hq_db::approval_rules::{self, RuleKey};
+use serde_json::json;
+
+use crate::WsState;
+use crate::error::ApiError;
+
+/// The rule the owner's "always allow this here" on request `val_id` would make, or the reason it
+/// cannot: the card must have offered it, which the governance layer decided from the computer's
+/// own reading and the count of the owner's earlier approvals.
+pub(crate) fn rule_to_make(db: &hq_db::Database, val_id: &str) -> Result<RuleKey, String> {
+    let (_, _, key) = hq_db::owner_approvals::call_of(db, val_id)
+        .map_err(|_| "the request could not be read".to_string())?
+        .ok_or_else(|| "that request is not an approval".to_string())?;
+    let candidate = approval_rules::candidate(db, &key)
+        .map_err(|_| "the request could not be read".to_string())?
+        .ok_or_else(|| "this request offers no rule".to_string())?;
+    if !(candidate.offered && candidate.countable) {
+        return Err("this request offers no rule".into());
+    }
+    Ok(candidate.key)
+}
+
+/// What the owner's answer to request `val_id` means for rules. Called once per answer, from the
+/// answer route only.
+///
+/// - A decline (or a dismissal) removes the rule for what the card was about, and the approvals
+///   that earned it.
+/// - A yes counts one approval, when the card was countable (checked by the computer, in a chat
+///   that had read no outside text, on a turn the owner typed).
+/// - "Always allow this here" (`make_rule`) counts the yes and then makes the rule.
+///
+/// Every failure is an error the route logs; nothing is made on a failure, so the call asks again.
+pub(crate) fn note_answer(
+    db: &hq_db::Database,
+    val_id: &str,
+    approved: bool,
+    make_rule: bool,
+) -> anyhow::Result<()> {
+    let Some((_, _, key)) = hq_db::owner_approvals::call_of(db, val_id)? else {
+        return Ok(());
+    };
+    let Some(candidate) = approval_rules::candidate(db, &key)? else {
+        return Ok(());
+    };
+    let now = chrono::Utc::now().timestamp();
+    if !approved {
+        return approval_rules::remove_on_decline(db, &candidate.key, now);
+    }
+    if !candidate.countable {
+        return Ok(());
+    }
+    approval_rules::record_approval(db, &candidate.key, now)?;
+    if make_rule && candidate.offered {
+        approval_rules::create(db, &candidate.key, now)?;
+    }
+    Ok(())
+}
+
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
+) -> anyhow::Result<T> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| anyhow::anyhow!("rules task failed: {e}"))?
+}
+
+/// `GET /api/approval-rules`: the live rules, for the owner to review.
+pub(crate) async fn list_handler(State(state): State<Arc<WsState>>) -> Response {
+    let now = chrono::Utc::now().timestamp();
+    let db = state.db.clone();
+    match blocking(move || approval_rules::list(&db, now)).await {
+        Ok(rules) => Json(json!({ "rules": rules })).into_response(),
+        Err(e) => ApiError::internal(e).into_response(),
+    }
+}
+
+/// `DELETE /api/approval-rules/{id}`: the rule is removed and the next such call asks again.
+pub(crate) async fn revoke_handler(
+    State(state): State<Arc<WsState>>,
+    Path(id): Path<i64>,
+) -> Response {
+    let now = chrono::Utc::now().timestamp();
+    let db = state.db.clone();
+    match blocking(move || approval_rules::revoke(&db, id, now)).await {
+        Ok(true) => Json(json!({ "ok": true })).into_response(),
+        Ok(false) => ApiError::not_found().into_response(),
+        Err(e) => ApiError::internal(e).into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hq_core::types::{ValueItem, ValueKind};
+    use hq_db::Database;
+    use hq_db::approval_rules::APPROVALS_FOR_OFFER;
+
+    const PROJECT: &str = "acme/widgets";
+
+    fn key() -> RuleKey {
+        RuleKey::new(PROJECT, "host_run", "git push", "acme/widgets:feat-a")
+    }
+
+    /// One card for the push, as the governance layer leaves it: an approval item, the call, and
+    /// the candidate. `chat` names the chat in the approval key, `n` makes the card its own.
+    fn card(db: &Database, chat: &str, n: u32, countable: bool, offered: bool) -> String {
+        let dedup = format!("owner-approval:{chat}:host_run:digest-{n}");
+        let item = ValueItem::new("owner-approval", ValueKind::ActionNeeded, "t", "b")
+            .with_dedup_key(&dedup);
+        let id = item.id.clone();
+        hq_db::value_items::emit(db, &item).unwrap();
+        let call = serde_json::json!({
+            "host": "mac", "cwd": "/w", "argv": ["git", "push", "origin", "feat-a"]
+        });
+        hq_db::owner_approvals::record(db, &id, "host_run", &call).unwrap();
+        hq_db::approval_rules::put_candidate(db, &dedup, &key(), countable, offered, 1_800_000_000)
+            .unwrap();
+        id
+    }
+
+    fn live(db: &Database) -> usize {
+        hq_db::approval_rules::list(db, chrono::Utc::now().timestamp())
+            .unwrap()
+            .len()
+    }
+
+    /// The offer comes after three approvals, from any turn or chat: counts are the project's.
+    #[test]
+    fn three_approvals_in_any_turns_or_chats_earn_the_offer_and_the_owner_makes_the_rule() {
+        let db = Database::open_memory().unwrap();
+        // Two turn ids of one chat and a second chat; the key names the chat, not the turn.
+        for (n, chat) in ["web:t1", "web:t1", "web:t2"].into_iter().enumerate() {
+            let id = card(&db, chat, n as u32, true, false);
+            note_answer(&db, &id, true, false).unwrap();
+        }
+        assert_eq!(
+            hq_db::approval_rules::approvals(&db, &key()).unwrap(),
+            APPROVALS_FOR_OFFER
+        );
+        assert_eq!(live(&db), 0, "approving is not making a rule");
+        // The fourth card offers it; the owner's "always allow this here" makes it.
+        let fourth = card(&db, "web:t1", 3, true, true);
+        assert!(rule_to_make(&db, &fourth).is_ok());
+        note_answer(&db, &fourth, true, true).unwrap();
+        assert_eq!(live(&db), 1);
+        let rules = hq_db::approval_rules::list(&db, chrono::Utc::now().timestamp()).unwrap();
+        assert_eq!(
+            (rules[0].project.as_str(), rules[0].destination.as_str()),
+            (PROJECT, "acme/widgets:feat-a")
+        );
+    }
+
+    /// Requirement 3, the route side: a rule cannot be made from a card that did not offer one, or
+    /// from a plain yes, however the request is worded.
+    #[test]
+    fn a_rule_is_made_only_from_a_card_that_offered_it_and_only_by_that_choice() {
+        let db = Database::open_memory().unwrap();
+        let unoffered = card(&db, "web:t1", 0, true, false);
+        assert!(rule_to_make(&db, &unoffered).is_err());
+        let uncountable = card(&db, "web:t1", 1, false, true);
+        assert!(rule_to_make(&db, &uncountable).is_err());
+        // Not even an offered card: a plain yes counts, and makes nothing.
+        let offered = card(&db, "web:t1", 2, true, true);
+        note_answer(&db, &offered, true, false).unwrap();
+        assert_eq!(live(&db), 0);
+        // And a "make it" on a card whose count is short makes nothing either (the store checks).
+        note_answer(&db, &offered, true, true).unwrap_err();
+        assert_eq!(live(&db), 0);
+        // A request that is not an approval at all.
+        assert!(rule_to_make(&db, "val_nope").is_err());
+    }
+
+    /// A card that was not countable (the check held the push back, or the chat had read outside
+    /// text) counts nothing when approved.
+    #[test]
+    fn an_approval_of_an_uncountable_card_counts_nothing() {
+        let db = Database::open_memory().unwrap();
+        for n in 0..5 {
+            let id = card(&db, "web:t1", n, false, false);
+            note_answer(&db, &id, true, false).unwrap();
+        }
+        assert_eq!(hq_db::approval_rules::approvals(&db, &key()).unwrap(), 0);
+    }
+
+    /// One decline removes the rule, on whichever channel it is given: the route's own call, the
+    /// inbox answer, the token link and the terminal all reach `record_for_item_on`.
+    #[test]
+    fn one_decline_removes_the_rule_whichever_way_it_is_given() {
+        for channel in ["route", "answer_by_id", "dismiss_by_id"] {
+            let db = Database::open_memory().unwrap();
+            for n in 0..3 {
+                let id = card(&db, "web:t1", n, true, false);
+                note_answer(&db, &id, true, false).unwrap();
+            }
+            let fourth = card(&db, "web:t1", 3, true, true);
+            note_answer(&db, &fourth, true, true).unwrap();
+            assert_eq!(live(&db), 1, "{channel}");
+            // A later card for the same destination (the rule lapsed in a chat, or a check held it).
+            let later = card(&db, "web:t2", 4, true, false);
+            match channel {
+                "route" => note_answer(&db, &later, false, false).unwrap(),
+                "answer_by_id" => {
+                    hq_db::value_items::answer_by_id(&db, &later, "dismissed").unwrap();
+                }
+                _ => assert!(hq_db::value_items::dismiss_by_id(&db, &later).unwrap()),
+            }
+            assert_eq!(live(&db), 0, "{channel}: the decline removed the rule");
+            assert_eq!(
+                hq_db::approval_rules::approvals(&db, &key()).unwrap(),
+                0,
+                "{channel}: and what earned it"
+            );
+        }
+    }
+
+    /// Stop everything removes every rule, and the removal is recorded for a later sync.
+    #[test]
+    fn stop_everything_removes_rules_and_keeps_the_record_of_the_removal() {
+        let db = Database::open_memory().unwrap();
+        for n in 0..3 {
+            let id = card(&db, "web:t1", n, true, false);
+            note_answer(&db, &id, true, false).unwrap();
+        }
+        let fourth = card(&db, "web:t1", 3, true, true);
+        note_answer(&db, &fourth, true, true).unwrap();
+        assert_eq!(live(&db), 1);
+        let report = crate::stop_everything::run(&db);
+        assert_eq!(report.approval_rules, 1);
+        assert_eq!(live(&db), 0);
+        let why: String = db
+            .with_conn(|c| {
+                Ok(c.query_row("SELECT removed_why FROM approval_rules", [], |r| r.get(0))?)
+            })
+            .unwrap();
+        assert_eq!(why, "stop_everything");
+    }
+}

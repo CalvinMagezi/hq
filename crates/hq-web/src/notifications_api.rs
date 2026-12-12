@@ -96,10 +96,25 @@ fn approval_from_row(row: &rusqlite::Row) -> rusqlite::Result<Option<serde_json:
     let summary = hq_tools::approval_note::summary(&tool, &args);
     // The chat had read outside text when it asked: the apps then keep the card's full words in view before Allow.
     let tainted = row.get::<_, Option<bool>>(24)?.unwrap_or(false);
+    // The card offers "always allow this here" when the computer's own reading and the owner's
+    // earlier approvals earned it. Nothing about the offer comes from the model.
+    let rule = match (
+        row.get::<_, Option<String>>(25)?,
+        row.get::<_, Option<String>>(26)?,
+        row.get::<_, Option<bool>>(27)?,
+    ) {
+        (Some(project), Some(destination), Some(true)) => Some(serde_json::json!({
+            "project": project,
+            "destination": destination,
+            "shape": hq_tools::host_run::rule::SHAPE,
+        })),
+        _ => None,
+    };
     Ok(Some(serde_json::json!({
         "scope": scope,
         "folder": folder,
         "pattern": pattern,
+        "rule": rule,
         "tool": tool,
         "args": args,
         "loses": verb.is_some(),
@@ -209,9 +224,11 @@ pub(crate) struct NotificationActionResponse {
 /// Each item with the dialog it is about, when it is a blocked session's alert (`dialog_alerts`).
 const VALUE_ITEM_COLUMNS: &str = "SELECT v.id, v.source_task, v.kind, v.title, v.body, v.artifact_path, v.score, v.state, v.created_at, v.link, \
      d.session_id, d.pending_seq, d.kind, d.question, d.command, d.options, d.approve_option, d.answered_at IS NOT NULL, \
-     v.dedup_key, o.tool, o.args, v.read_at IS NOT NULL, v.owner_only, v.expired_reason, o.tainted \
+     v.dedup_key, o.tool, o.args, v.read_at IS NOT NULL, v.owner_only, v.expired_reason, o.tainted, \
+     c.project, c.destination, c.offered AND c.countable \
      FROM value_items v LEFT JOIN dialog_alerts d ON d.item_id = v.id \
-     LEFT JOIN owner_approvals o ON o.item_id = v.id";
+     LEFT JOIN owner_approvals o ON o.item_id = v.id \
+     LEFT JOIN approval_rule_candidates c ON c.approval_key = v.dedup_key";
 
 /// A pending action-needed item counts toward Needs you only when someone must decide it.
 fn needs_a_human(n: &NotificationItem) -> bool {
@@ -601,6 +618,9 @@ const ALLOW_SITE_ACTION: &str = "approve_site";
 const ALLOW_FOLDER_ACTION: &str = "approve_folder";
 /// Allow this call and this kind of command on that computer and folder, for this chat (eight hours).
 const ALLOW_PATTERN_ACTION: &str = "approve_pattern";
+/// Allow this call and make the rule the card offered: this shape to this destination in this
+/// project, until nobody uses it for a month (`approval_rules_api`).
+const ALLOW_RULE_ACTION: &str = "approve_rule";
 /// The action on a Later offer's inbox item that brings the offer back to its chat.
 const OPEN_ACTION: &str = "open";
 /// What the apps write on that action's button.
@@ -753,7 +773,7 @@ fn note_first_task_answer(
 pub(crate) fn action_outcome(action: &str) -> Option<&'static str> {
     match action {
         "approve" | "engage" | OPEN_ACTION | ALLOW_SITE_ACTION | ALLOW_FOLDER_ACTION
-        | ALLOW_PATTERN_ACTION => Some("approved"),
+        | ALLOW_PATTERN_ACTION | ALLOW_RULE_ACTION => Some("approved"),
         hq_tools::desk_cap::RAISE_ACTION | hq_tools::desk_cap::STOP_ACTION => Some("approved"),
         a if crate::reminder_actions::is_reminder_action(a) => Some("approved"),
         a if hq_tools::harness_session::sandbox_access::is_access_action(a) => Some("approved"),
@@ -778,6 +798,7 @@ fn refuse_unanswered_dialog(
             | ALLOW_SITE_ACTION
             | ALLOW_FOLDER_ACTION
             | ALLOW_PATTERN_ACTION
+            | ALLOW_RULE_ACTION
     ) && !hq_tools::harness_session::sandbox_access::is_access_action(action)
     {
         return Ok(());
@@ -1022,6 +1043,13 @@ pub(crate) async fn notification_action_handler(
     } else {
         None
     };
+    // The rule the owner chose is read from what the card offered, never from the request, and
+    // checked before the answer is recorded, so a card that offered none is refused.
+    if body.action == ALLOW_RULE_ACTION
+        && let Err(refusal) = crate::approval_rules_api::rule_to_make(&state.db, val_id)
+    {
+        return ApiError::bad_request(refusal).into_response();
+    }
     use hq_db::value_items::Answered;
     let answer = record_action(&state.db, val_id, engagement);
     // A repeat of an answer already given must not count as another approval.
@@ -1088,6 +1116,14 @@ pub(crate) async fn notification_action_handler(
         let whole_site = body.action == ALLOW_SITE_ACTION;
         if let Err(e) = note_site_answer(&state.db, val_id, engagement, whole_site) {
             warn!(id = %id, error = %e, "recording a site's approval failed");
+        }
+        if let Err(e) = crate::approval_rules_api::note_answer(
+            &state.db,
+            val_id,
+            engagement == ENGAGEMENT_APPROVED,
+            body.action == ALLOW_RULE_ACTION,
+        ) {
+            warn!(id = %id, error = %e, "recording an approval toward a rule failed");
         }
         if let Some((scope, root)) = &folder_grant
             && let Err(e) = hq_db::owner_folder_grants::grant(

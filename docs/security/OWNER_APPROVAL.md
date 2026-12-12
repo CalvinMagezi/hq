@@ -264,6 +264,13 @@ tool takes one as an argument, so no model can write one. Today it is built from
 a job card will supply the project and branch from the owner's own words. A binding never covers a
 protected branch. Nothing is stored per chat, so there is nothing to lapse.
 
+## Rules learned from approvals
+
+After the owner approves the same `git push origin <branch>` to the same repository three times, the
+card offers "Always allow pushing <repository>:<branch>". The rule covers exactly that project,
+shape and destination, is made only by the owner's answer, and is listed, expiring and revocable.
+Nothing else is offered one. `docs/security/APPROVAL_RULES.md`.
+
 ## How an approval is bound
 
 - The request is a value item whose dedup key is `owner-approval:<chat>:<tool>:<digest>`. The chat
