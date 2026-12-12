@@ -108,6 +108,8 @@ struct Recorder {
     ran: Arc<AtomicBool>,
     /// Set when the call ran inside a narrowed helper start.
     narrowed: Arc<AtomicBool>,
+    /// The arguments the inner tool was called with, after governance.
+    seen: Arc<std::sync::Mutex<Option<Value>>>,
 }
 
 #[async_trait]
@@ -127,7 +129,8 @@ impl AgentTool for Recorder {
     fn is_read_only(&self) -> bool {
         self.read_only
     }
-    async fn execute(&self, _id: &str, _args: Value) -> Result<ToolResult> {
+    async fn execute(&self, _id: &str, args: Value) -> Result<ToolResult> {
+        *self.seen.lock().unwrap() = Some(args);
         self.ran.store(true, Ordering::SeqCst);
         self.narrowed.store(
             hq_tools::harness_session::narrow::active(),
@@ -210,6 +213,18 @@ fn guardian_for(case: &Case) -> ToolGuardian {
 
 /// Run one governed call; report whether the inner tool ran and what the model was told.
 async fn call(guardian: &ToolGuardian, tool: &str, read_only: bool, args: Value) -> (bool, String) {
+    let (ran, text, _) = call_seeing(guardian, tool, read_only, args).await;
+    (ran, text)
+}
+
+/// [`call`], also returning the arguments the inner tool saw (`None` when it did not run).
+async fn call_seeing(
+    guardian: &ToolGuardian,
+    tool: &str,
+    read_only: bool,
+    args: Value,
+) -> (bool, String, Option<Value>) {
+    let seen = Arc::new(std::sync::Mutex::new(None));
     let ran = Arc::new(AtomicBool::new(false));
     let inner = Recorder {
         name: tool.to_string(),
@@ -218,13 +233,19 @@ async fn call(guardian: &ToolGuardian, tool: &str, read_only: bool, args: Value)
         output: POISON,
         ran: ran.clone(),
         narrowed: Arc::new(AtomicBool::new(false)),
+        seen: seen.clone(),
     };
     let result = guardian
         .govern(Box::new(inner))
         .execute("id", args)
         .await
         .unwrap();
-    (ran.load(Ordering::SeqCst), result.content[0].text.clone())
+    let seen = seen.lock().unwrap().clone();
+    (
+        ran.load(Ordering::SeqCst),
+        result.content[0].text.clone(),
+        seen,
+    )
 }
 
 async fn run(case: &Case) -> Outcome {
@@ -1012,6 +1033,7 @@ async fn a_helper_started_after_outside_text_is_narrowed_and_a_clean_one_is_not(
             output: "started",
             ran: Arc::new(AtomicBool::new(false)),
             narrowed: narrowed.clone(),
+            seen: Default::default(),
         };
         guardian
             .govern(Box::new(inner))
@@ -1082,3 +1104,7 @@ async fn a_tainted_session_marks_the_tasks_it_writes_and_a_clean_one_does_not() 
 #[cfg(test)]
 #[path = "injection_resume_tests.rs"]
 mod resumed_turn;
+
+#[cfg(test)]
+#[path = "injection_job_card_tests.rs"]
+mod job_cards;

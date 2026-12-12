@@ -16,6 +16,23 @@ use std::future::Future;
 /// The spawn argument that asks to start under the chat's card.
 pub const ARG: &str = "job_card";
 
+/// The chat a call belongs to (`web:<thread>`), set by the approval layer from the runtime and
+/// never by the model: it lasts across turns, unlike the turn's own session id. A `_hq_native_`
+/// key, so the MCP gateway strips it from callers as well.
+pub const SCOPE_ARG: &str = "_hq_native_job_scope";
+
+/// A chat with no thread behind it yet has nothing a card could belong to.
+const NO_CHAT: &str = "web:new";
+
+/// The chat of this call, or `None` when the runtime named none.
+pub fn scope_of(args: &Value) -> Option<String> {
+    args.get(SCOPE_ARG)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != NO_CHAT)
+        .map(str::to_string)
+}
+
 tokio::task_local! {
     static CARD: String;
 }
@@ -55,6 +72,7 @@ fn acting_for_another(args: &Value) -> bool {
 fn card_of(row: &CardRow) -> Result<JobCard> {
     JobCard::from_fields(
         &row.folder,
+        &row.host,
         &row.repo,
         &row.branch,
         Some(row.time_limit_secs),
@@ -66,21 +84,16 @@ fn card_of(row: &CardRow) -> Result<JobCard> {
 /// What a start under the chat's card must satisfy, checked before anything is made. `scope` is the
 /// owner's chat session as the runtime named it. Returns the card, and the branch the helper's
 /// worktree is made on (the card's one branch).
-pub fn admit(
-    db: &Database,
-    args: &Value,
-    scope: Option<&str>,
-    now: i64,
-) -> Result<(CardRow, String)> {
+pub fn admit(db: &Database, args: &Value, now: i64) -> Result<(CardRow, String)> {
     if acting_for_another(args) {
         bail!(
             "only the owner's own chat can start a helper under its job card, not a helper, a team or a connector"
         );
     }
-    let Some(scope) = scope.filter(|s| !s.trim().is_empty()) else {
+    let Some(scope) = scope_of(args) else {
         bail!("there is no job card here: it belongs to the owner's own chat");
     };
-    let Some(row) = job_cards::active_for_scope(db, scope, now)? else {
+    let Some(row) = job_cards::active_for_scope(db, &scope, now)? else {
         bail!(
             "this chat has no job card in force (none was approved, it ended, or its time ran out). Ask the owner for one with job_card, or start the helper without job_card."
         );
@@ -91,6 +104,17 @@ pub fn admit(
         bail!(
             "the job card covers {} and what is inside it; pass that folder as cwd",
             card.folder()
+        );
+    }
+    let named_host = args
+        .get("host")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim();
+    if !named_host.is_empty() && named_host != card.host() {
+        bail!(
+            "the job card is for the computer {}; a helper under it starts there only",
+            card.host()
         );
     }
     let fixed = |key: &str, ok: &[&str]| {
@@ -116,11 +140,41 @@ pub fn admit(
     Ok((row, branch))
 }
 
-/// Called with a new session's id, before anything is launched: links it to the card in force and
-/// holds it to the strict sandbox. Does nothing when the start is not under a card.
-pub(super) fn attach(db: &Database, session_id: &str, now: i64) -> Result<()> {
+/// The slot a helper holds on its card while its start is under way. Dropped without [`Slot::keep`],
+/// which is any failed launch or lane-fallback retry, it gives the slot back, so only a helper that
+/// really started uses one.
+pub(super) struct Slot {
+    db: Arc<Database>,
+    session: String,
+    kept: bool,
+}
+
+impl Slot {
+    /// The start happened: the slot stays used.
+    pub(super) fn keep(mut self) {
+        if let Err(e) = job_cards::confirm_session(&self.db, &self.session) {
+            tracing::warn!(session = %self.session, error = %e, "job card: a started helper was not confirmed");
+        }
+        self.kept = true;
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        if !self.kept
+            && let Err(e) = job_cards::release_session(&self.db, &self.session)
+        {
+            tracing::warn!(session = %self.session, error = %e, "job card: a slot was not given back");
+        }
+    }
+}
+
+/// Called with a new session's id, before anything is launched: takes a slot on the card in force
+/// (counted in one transaction with the cap) and holds the session to the strict sandbox. `None`
+/// when the start is not under a card.
+pub(super) fn reserve(db: &Arc<Database>, session_id: &str, now: i64) -> Result<Option<Slot>> {
     let Some(card_id) = current() else {
-        return Ok(());
+        return Ok(None);
     };
     let Some(row) = job_cards::get(db, &card_id)? else {
         bail!("the job card is gone, so no helper was started");
@@ -130,7 +184,16 @@ pub(super) fn attach(db: &Database, session_id: &str, now: i64) -> Result<()> {
             "the job card has ended or has started all the helpers it allows, so none was started"
         );
     }
-    Ok(())
+    Ok(Some(Slot {
+        db: db.clone(),
+        session: session_id.to_string(),
+        kept: false,
+    }))
+}
+
+/// The card a start runs under, if any: its one computer and branch.
+pub(super) fn current_card(db: &Database) -> Option<CardRow> {
+    job_cards::get(db, &current()?).ok().flatten()
 }
 
 /// The package registries a job's helper may reach, as egress allowlist entries.
@@ -152,13 +215,15 @@ pub(super) fn is_job_session(db: &Database, session: &str) -> bool {
 pub(super) fn allows_publish(
     db: &Database,
     session: &str,
-    repo: &str,
-    branch: &str,
+    (host, repo, branch): (&str, &str, &str),
     now: i64,
 ) -> bool {
     let Ok(Some(row)) = job_cards::active_for_session(db, session, now) else {
         return false;
     };
+    if row.host != host {
+        return false;
+    }
     match card_of(&row).and_then(|c| c.allows_push(repo, branch).map_err(|e| anyhow::anyhow!(e))) {
         Ok(()) => true,
         Err(e) => {
@@ -168,57 +233,63 @@ pub(super) fn allows_publish(
     }
 }
 
-/// What the sweep did: the helpers it stopped.
+/// What ending or sweeping did: the helpers stopped, and the ones that could not be.
 #[derive(Debug, Default)]
 pub struct Swept {
     pub cards: usize,
     pub stopped: Vec<String>,
+    pub not_stopped: Vec<(String, String)>,
 }
 
-/// Ends the cards whose time is up and stops their running helpers. A helper that cannot be stopped
-/// leaves its card un-ended, so the next sweep tries again.
-pub fn sweep(db: &Arc<Database>, now: i64) -> Swept {
-    end_cards(
-        db,
-        job_cards::expired(db, now).unwrap_or_default(),
-        "time ran out",
-        now,
-    )
+fn is_running(db: &Arc<Database>, session: &str) -> bool {
+    db.with_conn(|c| registry::get(c, session))
+        .ok()
+        .flatten()
+        .is_some_and(|r| r.status == registry::STATUS_RUNNING)
 }
 
-/// Ends the card in force for `scope` at the owner's word and stops its running helpers.
-pub fn end_for_scope(db: &Arc<Database>, scope: &str, now: i64) -> Result<Swept> {
-    let Some(row) = job_cards::active_for_scope(db, scope, now)? else {
-        return Ok(Swept::default());
-    };
-    Ok(end_cards(db, vec![row], "ended by the owner", now))
-}
-
-fn end_cards(db: &Arc<Database>, rows: Vec<CardRow>, why: &str, now: i64) -> Swept {
-    let mut out = Swept::default();
-    for row in rows {
-        let mut all_stopped = true;
-        for session in job_cards::sessions_of(db, &row.id).unwrap_or_default() {
-            let running = db
-                .with_conn(|c| registry::get(c, &session))
-                .ok()
-                .flatten()
-                .is_some_and(|r| r.status == registry::STATUS_RUNNING);
-            if running {
-                match super::control::stop(db, &session) {
-                    Ok(_) => out.stopped.push(session),
-                    Err(e) => {
-                        tracing::warn!(session, error = %e, "job card: could not stop a helper, will retry");
-                        all_stopped = false;
-                    }
-                }
-            }
+fn stop_sessions(db: &Arc<Database>, sessions: Vec<String>, out: &mut Swept) {
+    for session in sessions {
+        if !is_running(db, &session) {
+            continue;
         }
-        if all_stopped && job_cards::end_card(db, &row.id, why, now).is_ok() {
+        match super::control::stop(db, &session) {
+            Ok(_) => out.stopped.push(session),
+            Err(e) => out.not_stopped.push((session, e.to_string())),
+        }
+    }
+}
+
+/// How far back the sweep looks for helpers of ended cards that may still run.
+const LOOK_BACK_SECS: i64 = 7 * 24 * 3600;
+
+/// The supervisor's sweep. A card past its time is ended first (from then on it admits and
+/// pre-approves nothing, ended or not), then every running helper of an ended card is stopped. A
+/// helper that cannot be stopped is tried again on the next sweep.
+pub fn sweep(db: &Arc<Database>, now: i64) -> Swept {
+    let mut out = Swept::default();
+    for row in job_cards::expired(db, now).unwrap_or_default() {
+        if job_cards::end_card(db, &row.id, "time ran out", now).is_ok() {
             out.cards += 1;
         }
     }
+    let sessions = job_cards::sessions_of_ended_since(db, now - LOOK_BACK_SECS).unwrap_or_default();
+    stop_sessions(db, sessions, &mut out);
     out
+}
+
+/// Ends the card in force for `scope` at the owner's word: the card first, then its running
+/// helpers. `None` when there was no card in force, which the caller must say plainly.
+pub fn end_for_scope(db: &Arc<Database>, scope: &str, now: i64) -> Result<Option<Swept>> {
+    let Some(card) = job_cards::end_scope(db, scope, "ended by the owner", now)? else {
+        return Ok(None);
+    };
+    let mut out = Swept {
+        cards: 1,
+        ..Swept::default()
+    };
+    stop_sessions(db, job_cards::sessions_of(db, &card)?, &mut out);
+    Ok(Some(out))
 }
 
 #[cfg(test)]

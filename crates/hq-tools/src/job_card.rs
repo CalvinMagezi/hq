@@ -23,8 +23,7 @@ use hq_tool_api::util::arg_str;
 
 pub const TOOL: &str = "job_card";
 
-/// The runtime's name for the owner's chat session. Set by the session, never by the model.
-const SCOPE_ARG: &str = "_hq_native_session";
+use crate::harness_session::job_card::scope_of;
 
 /// Whether this call asks the owner: only `start`.
 pub fn changes_hq(args: &Value) -> bool {
@@ -35,6 +34,7 @@ fn card_of(args: &Value) -> Result<JobCard, String> {
     let int = |k: &str| args.get(k).and_then(Value::as_i64);
     JobCard::from_fields(
         &arg_str(args, "folder"),
+        &arg_str(args, "host"),
         &arg_str(args, "repo"),
         &arg_str(args, "branch"),
         int("time_limit_minutes").map(|m| m.saturating_mul(60)),
@@ -72,15 +72,19 @@ pub fn describe(args: &Value) -> Option<String> {
     let c = card_of(args).ok()?;
     Some(format!(
         "This lets one job run without asking at every step.\n\n\
-         - Folder: {folder} (helpers write only there)\n\
+         - Computer: {host}, and only that one\n\
+         - Folder: {folder} (helpers work in a git worktree of it, and write only there)\n\
          - May publish to: {repo}, branch {branch}, and nowhere else\n\
          - Time: {mins} minutes, then helpers are stopped\n\
          - Helpers: at most {helpers}\n\n\
          Helpers run in the strict sandbox: none of your logins, only the network hosts the sandbox \
-         allows plus package registries. Installs, tests and commits inside the folder do not ask. \
+         allows plus package registries, and none of the repository's ignored files (such as .env). \
+         {registries} Installs, tests and commits inside the worktree do not ask. \
          Pushing to any other repository or branch, sending, deleting for good and spending money still ask you. \
          You can end the card at any time from this chat.",
+        host = c.host(),
         folder = c.folder(),
+        registries = hq_core::job_card::REGISTRY_WARNING,
         repo = c.repo(),
         branch = c.branch(),
         mins = c.time_limit_secs() / 60,
@@ -97,11 +101,12 @@ impl JobCardTool {
         Self { db }
     }
 
+    /// The chat the runtime named for this call. It lasts across turns, and no argument the
+    /// model sends can name another: governance replaces `SCOPE_ARG` on every call.
     fn scope(args: &Value) -> Result<String> {
-        match args.get(SCOPE_ARG).and_then(Value::as_str).map(str::trim) {
-            Some(s) if !s.is_empty() => Ok(s.to_string()),
-            _ => bail!("a job card belongs to the owner's own chat, and this call has none"),
-        }
+        scope_of(args).ok_or_else(|| {
+            anyhow::anyhow!("a job card belongs to the owner's own chat, and this call has none")
+        })
     }
 }
 
@@ -109,6 +114,7 @@ fn shown(c: &hq_db::job_cards::CardRow, now: i64, helpers: i64) -> Value {
     json!({
         "card": c.id,
         "folder": c.folder,
+        "host": c.host,
         "repo": c.repo,
         "branch": c.branch,
         "minutes_left": ((c.ends_at - now).max(0)) / 60,
@@ -130,7 +136,8 @@ impl HqTool for JobCardTool {
             "type": "object",
             "properties": {
                 "action": { "type": "string", "enum": ["start", "status", "end"], "default": "status" },
-                "folder": { "type": "string", "description": "start: the project's full path. Helpers write only there." },
+                "host": { "type": "string", "description": "start: the one computer the job runs on, as host_overview names it." },
+                "folder": { "type": "string", "description": "start: the repository's full path on that computer. Helpers work in a git worktree of it and write only there." },
                 "repo": { "type": "string", "description": "start: the one repository the job may publish to, <owner>/<repo>." },
                 "branch": { "type": "string", "description": "start: the one branch it may push, a plain name such as hq/my-job. Never a pattern or the default branch." },
                 "time_limit_minutes": { "type": "integer", "description": "start: how long the job may run (default 240, at most 720)." },
@@ -174,7 +181,7 @@ impl HqTool for JobCardTool {
                 let row = hq_db::job_cards::create(
                     &self.db,
                     &scope,
-                    (card.folder(), card.repo(), card.branch()),
+                    (card.folder(), card.host(), card.repo(), card.branch()),
                     (card.time_limit_secs(), card.max_helpers()),
                     now,
                 )?;
@@ -191,7 +198,28 @@ impl HqTool for JobCardTool {
                     crate::harness_session::job_card::end_for_scope(&db, &scope, now)
                 })
                 .await??;
-                Ok(json!({ "status": "ended", "helpers_stopped": swept.stopped }))
+                // Never "ended" when there was nothing to end.
+                let Some(swept) = swept else {
+                    return Ok(json!({
+                        "status": "none",
+                        "message": "No job card was in force in this chat, so nothing was ended.",
+                    }));
+                };
+                let failed: Vec<Value> = swept
+                    .not_stopped
+                    .iter()
+                    .map(|(s, why)| json!({ "helper": s, "why": why }))
+                    .collect();
+                Ok(json!({
+                    "status": "ended",
+                    "helpers_stopped": swept.stopped,
+                    "helpers_not_stopped": failed,
+                    "note": if failed.is_empty() {
+                        "The card is over and its helpers are stopped."
+                    } else {
+                        "The card is over, so nothing it allowed still applies, but these helpers could not be stopped. Tell the owner. HQ tries again on its next sweep."
+                    },
+                }))
             }
             _ => {
                 let scope = Self::scope(&args)?;

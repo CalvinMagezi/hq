@@ -175,8 +175,7 @@ pub(super) async fn publish_for(
     let carded = super::job_card::allows_publish(
         db,
         session_id,
-        &plan.repo,
-        &wt.branch,
+        (&wt.host, &plan.repo, &wt.branch),
         chrono::Utc::now().timestamp(),
     );
     if cfg.ask_first && !cfg.lists(&plan.repo) && !carded {
@@ -573,9 +572,14 @@ mod tests {
     /// A job card for `SESSION`'s chat, with the helper linked to it.
     fn carded(f: &Fixture, repo: &str, branch: &str) {
         let now = chrono::Utc::now().timestamp();
-        let card =
-            hq_db::job_cards::create(&f.db, "chat-1", ("/work/t", repo, branch), (3600, 3), now)
-                .unwrap();
+        let card = hq_db::job_cards::create(
+            &f.db,
+            "chat-1",
+            ("/work/t", "local", repo, branch),
+            (3600, 3),
+            now,
+        )
+        .unwrap();
         assert!(hq_db::job_cards::link_session(&f.db, &card, SESSION, now).unwrap());
     }
 
@@ -605,7 +609,7 @@ mod tests {
             let card = hq_db::job_cards::create(
                 &f.db,
                 "chat-1",
-                ("/work/t", repo, branch),
+                ("/work/t", "local", repo, branch),
                 (3600, 3),
                 chrono::Utc::now().timestamp(),
             );
@@ -621,6 +625,26 @@ mod tests {
             assert_eq!(said["status"], "pending_owner_approval", "{repo} {branch}");
             assert!(!f.calls().contains("\"check_only\":false"), "{}", f.calls());
         }
+    }
+
+    #[tokio::test]
+    async fn a_card_for_another_computer_pre_approves_nothing() {
+        let f = fixture(DONE);
+        let now = chrono::Utc::now().timestamp();
+        let card = hq_db::job_cards::create(
+            &f.db,
+            "web:t1",
+            ("/work/t", "desktop", "acme/widgets", "feat/x"),
+            (3600, 3),
+            now,
+        )
+        .unwrap();
+        assert!(hq_db::job_cards::link_session(&f.db, &card, SESSION, now).unwrap());
+        let said = f.publish(&asking()).await.unwrap();
+        assert_eq!(
+            said["status"], "pending_owner_approval",
+            "the session is on `local`"
+        );
     }
 
     #[tokio::test]

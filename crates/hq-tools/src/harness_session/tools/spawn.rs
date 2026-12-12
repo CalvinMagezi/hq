@@ -262,19 +262,14 @@ impl HqTool for HarnessSessionSpawnTool {
     }
     async fn execute(&self, mut args: Value) -> Result<Value> {
         if crate::harness_session::job_card::requested(&args) {
-            // The literal is `provenance::NATIVE_SESSION_ARG`, which this layer may not import.
-            let scope = args
-                .get("_hq_native_session")
-                .and_then(Value::as_str)
-                .map(str::to_string);
             let (card, branch) = crate::harness_session::job_card::admit(
                 &self.db,
                 &args,
-                scope.as_deref(),
                 chrono::Utc::now().timestamp(),
             )?;
-            // The card's one branch, whatever the call said.
+            // The card's one branch and one computer, whatever the call said.
             args["worktree"] = json!({ "branch": branch });
+            args["host"] = json!(card.host);
             return crate::harness_session::job_card::scoped(card.id, self.start(args)).await;
         }
         if !unsandboxed::requested(&args) {

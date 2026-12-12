@@ -262,6 +262,11 @@ pub fn approval_scope(key: &str) -> Option<&str> {
 }
 
 impl OwnerApproval {
+    /// The chat these approvals belong to (`web:<thread>`), set by the runtime.
+    pub fn scope(&self) -> &str {
+        &self.scope
+    }
+
     /// Whether the owner has already allowed this site for this chat or for every chat. A store
     /// that cannot be read means asking.
     pub fn site_allowed(&self, site: &str) -> bool {

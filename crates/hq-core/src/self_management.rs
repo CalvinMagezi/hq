@@ -163,7 +163,10 @@ pub const TOOLS: &[Entry] = &[
     Entry {
         tool: "job_card",
         class: Class::Change,
-        withheld_on: NOT_TYPED,
+        // Not withheld from the turn the owner's answer started (listed as `Automated`): it must
+        // be able to run the one card the owner approved. A watch or drive turn is refused by
+        // governance (`job_card_refusal`), and a tainted chat is refused at run time.
+        withheld_on: &[SubAgent, Ask],
         in_chat: true,
         instead: "ask in the main chat to start a job card",
     },
@@ -277,6 +280,11 @@ mod tests {
                 continue;
             }
             for p in [Provenance::Automated, Provenance::Ask, Provenance::SubAgent] {
+                // The turn the owner's answer starts is `Automated` too, and must run the one card
+                // the owner approved; governance refuses a watch or drive turn (`job_card_refusal`).
+                if e.tool == "job_card" && p == Provenance::Automated {
+                    continue;
+                }
                 assert!(e.withheld_on.contains(&p), "{} on {p:?}", e.tool);
             }
         }

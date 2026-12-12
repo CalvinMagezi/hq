@@ -62,6 +62,8 @@ pub struct Report {
     pub standing_rules: usize,
     /// Approvals to run a helper with its sandbox off.
     pub unsandboxed: usize,
+    /// Job cards that were in force, now over: no helper under one keeps a pre-approved push.
+    pub job_cards: usize,
     /// Requests that were waiting for a yes or no, now declined.
     pub declined: usize,
     /// Approvals the owner had given that no call had used yet, now void.
@@ -77,6 +79,7 @@ impl Report {
     pub fn nothing_was_open(&self) -> bool {
         self.permissions() == 0
             && self.unsandboxed == 0
+            && self.job_cards == 0
             && self.declined == 0
             && self.approvals_voided == 0
             && self.helpers_stopped == 0
@@ -113,6 +116,9 @@ impl Report {
                     "approval to run a helper without its sandbox"
                 )
             ));
+        }
+        if self.job_cards > 0 {
+            done.push(format!("ended {}", count(self.job_cards, "job card")));
         }
         if self.declined > 0 {
             done.push(format!(
@@ -183,6 +189,12 @@ pub fn run(db: &Database) -> Report {
         r.sandbox_grants = ended.revoked;
         r.standing_rules = ended.rules;
         // A request that waited is declined with the rest of what waits, below.
+        Ok(())
+    });
+    // A job card is a permission too, and it goes before any helper is stopped: a helper resumed
+    // later has no pre-approved push.
+    step(&mut report, "the job cards", |r| {
+        r.job_cards = hq_db::job_cards::end_all(db, "stopped everything", now)?.len();
         Ok(())
     });
     // Before the declines, so a request declined below never starts a turn that reports it.

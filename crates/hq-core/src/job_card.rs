@@ -40,17 +40,18 @@ pub const PACKAGE_REGISTRIES: &[(&str, u16)] = &[
 ];
 
 /// What a chat is told when it asks for a card after it read outside text.
-pub const TAINTED_REFUSAL: &str = "Not made: a job card is made only from the owner's own words, before this chat reads anything from outside (a web page, a file, an email or another agent), and this chat already has. Nothing was asked. Ordinary approvals still apply: the owner is asked for each step that needs a yes. To start a job card, the owner can begin a new chat.";
+pub const NOT_TYPED_REFUSAL: &str = "Not made: a job card is made only from a turn the owner typed in their own chat. Nothing was asked. Say in your reply what job you would run, and the owner can ask for it from their chat.";
 
-/// Whether an agent's sandbox is the one a job needs: the platform sandbox, in the strict profile.
-/// Anything else, or a host that did not say, is not enough (fail closed).
-pub fn sandbox_is_enforced(mode: &str, profile: &str) -> bool {
-    mode == "process" && profile == "strict"
-}
+/// What the owner is told on the card about the package registries: the strict sandbox lets a job's
+/// helper reach them, and the proxy cannot tell a download from an upload.
+pub const REGISTRY_WARNING: &str = "The helper may reach package registries (npm, PyPI, crates.io and the like) to install what it needs. The sandbox cannot tell a download from an upload there, so a helper could also publish or send data to a registry.";
+
+pub const TAINTED_REFUSAL: &str = "Not made: a job card is made only from the owner's own words, before this chat reads anything from outside (a web page, a file, an email or another agent), and this chat already has. Nothing was asked. Ordinary approvals still apply: the owner is asked for each step that needs a yes. To start a job card, the owner can begin a new chat.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JobCard {
     folder: String,
+    host: String,
     binding: DestinationBinding,
     repo: String,
     branch: String,
@@ -64,6 +65,7 @@ impl JobCard {
     /// branch are refused, so a card can never name more than one non-default branch.
     pub fn from_fields(
         folder: &str,
+        host: &str,
         repo: &str,
         branch: &str,
         time_limit_secs: Option<i64>,
@@ -71,6 +73,15 @@ impl JobCard {
     ) -> Result<Self, String> {
         let folder = folder.trim();
         check_folder(folder)?;
+        let host = host.trim();
+        if host.is_empty()
+            || host.len() > 80
+            || !host
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+        {
+            return Err("host is the computer's name, as host_overview shows it".into());
+        }
         if branch.contains('*') {
             return Err("name one branch, not a pattern".into());
         }
@@ -89,6 +100,7 @@ impl JobCard {
         }
         Ok(Self {
             folder: folder.to_string(),
+            host: host.to_string(),
             repo: binding.remote().to_string(),
             branch: binding.branch_pattern().to_string(),
             binding,
@@ -99,6 +111,11 @@ impl JobCard {
 
     pub fn folder(&self) -> &str {
         &self.folder
+    }
+
+    /// The one computer the job runs on.
+    pub fn host(&self) -> &str {
+        &self.host
     }
 
     pub fn repo(&self) -> &str {
@@ -160,7 +177,15 @@ mod tests {
     use super::*;
 
     fn card() -> JobCard {
-        JobCard::from_fields("/work/app", "acme/app", "hq/build-app", None, None).unwrap()
+        JobCard::from_fields(
+            "/work/app",
+            "laptop",
+            "acme/app",
+            "hq/build-app",
+            None,
+            None,
+        )
+        .unwrap()
     }
 
     #[test]
@@ -177,21 +202,33 @@ mod tests {
     fn a_card_never_names_a_pattern_or_a_protected_branch() {
         for branch in ["*", "hq/*", "main", "master", "release/1", "", "a b"] {
             assert!(
-                JobCard::from_fields("/work/app", "acme/app", branch, None, None).is_err(),
+                JobCard::from_fields("/work/app", "laptop", "acme/app", branch, None, None)
+                    .is_err(),
                 "{branch}"
             );
         }
     }
 
     #[test]
+    fn a_card_names_one_computer() {
+        for host in ["", " ", "a b", "x/y", "$(id)"] {
+            assert!(
+                JobCard::from_fields("/work/app", host, "acme/app", "hq/x", None, None).is_err(),
+                "{host:?}"
+            );
+        }
+        assert_eq!(card().host(), "laptop");
+    }
+
+    #[test]
     fn folders_and_limits_are_checked() {
         for folder in ["", "relative/app", "/", "/work", "/work/../etc/app"] {
             assert!(
-                JobCard::from_fields(folder, "acme/app", "hq/x", None, None).is_err(),
+                JobCard::from_fields(folder, "laptop", "acme/app", "hq/x", None, None).is_err(),
                 "{folder}"
             );
         }
-        let f = |t, h| JobCard::from_fields("/work/app", "acme/app", "hq/x", t, h);
+        let f = |t, h| JobCard::from_fields("/work/app", "laptop", "acme/app", "hq/x", t, h);
         assert!(f(Some(10), None).is_err());
         assert!(f(Some(MAX_TIME_SECS + 1), None).is_err());
         assert!(f(None, Some(0)).is_err());
@@ -206,18 +243,5 @@ mod tests {
         assert!(c.covers_folder("/work/app/src"));
         assert!(!c.covers_folder("/work/app-two"));
         assert!(!c.covers_folder("/work/app/../other"));
-    }
-
-    #[test]
-    fn only_the_strict_process_sandbox_counts() {
-        assert!(sandbox_is_enforced("process", "strict"));
-        for (m, p) in [
-            ("process", "open"),
-            ("none", ""),
-            ("", ""),
-            ("none", "strict"),
-        ] {
-            assert!(!sandbox_is_enforced(m, p), "{m} {p}");
-        }
     }
 }

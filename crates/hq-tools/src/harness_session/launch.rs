@@ -1176,7 +1176,18 @@ pub(crate) async fn spawn_on(
     };
     let session_id = new_session_id(&harness.name);
     // A helper under a job card is linked and held to the strict sandbox before anything is made.
-    super::job_card::attach(db, &session_id, chrono::Utc::now().timestamp())?;
+    // The slot goes back unless the helper really starts (any early return drops it).
+    let job_slot = super::job_card::reserve(db, &session_id, chrono::Utc::now().timestamp())?;
+    let job_card = super::job_card::current_card(db);
+    if let Some(card) = &job_card
+        && card.host != host.name()
+    {
+        bail!(
+            "the job card is for the computer {}, not {}",
+            card.host,
+            host.name()
+        );
+    }
     let folder = req.cwd.to_string_lossy().to_string();
     let parent = req.parent.map(|(id, _)| id);
     // Settled before anything is made, so a refused policy costs nothing.
@@ -1191,7 +1202,19 @@ pub(crate) async fn spawn_on(
                 session_id.clone(),
                 base.clone(),
             );
-            let made = agent_host::blocking(move || h.worktree_add(&f, &id, &b)).await??;
+            // A job card helper gets none of the repository's gitignored files (`.env` and the
+            // like): it runs sealed, with no credentials, and must not be handed one.
+            let copy_ignored = job_card.is_none();
+            let made = agent_host::blocking(move || h.worktree_add_with(&f, &id, &b, copy_ignored))
+                .await??;
+            if !copy_ignored && !made.copied.is_empty() {
+                // A host too old to know the request copied them anyway: take the worktree back.
+                let (h, path) = (host.clone(), made.path.clone());
+                let _ = agent_host::blocking(move || h.worktree_remove(&path)).await;
+                bail!(
+                    "this computer's host copied the repository's ignored files into the job's worktree, which a job card does not allow; update the host (host_update) and ask again"
+                );
+            }
             Some((made, base.clone()))
         }
         None if purpose == Purpose::Code => {
@@ -1242,6 +1265,10 @@ pub(crate) async fn spawn_on(
             return Err(e);
         }
     };
+    // The helper is up: its slot on the job card stays used.
+    if let Some(slot) = job_slot {
+        slot.keep();
+    }
     let worktree_ref = worktree.as_ref().map(|(w, b)| (w, b));
     // Where a writer started, so its first commit is news and the starting point is not.
     let head = match &worktree {

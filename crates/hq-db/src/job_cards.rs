@@ -12,6 +12,7 @@ pub struct CardRow {
     pub id: String,
     pub scope: String,
     pub folder: String,
+    pub host: String,
     pub repo: String,
     pub branch: String,
     pub time_limit_secs: i64,
@@ -21,19 +22,20 @@ pub struct CardRow {
 }
 
 const COLS: &str =
-    "id, scope, folder, repo, branch, time_limit_secs, max_helpers, created_at, ends_at";
+    "id, scope, folder, host, repo, branch, time_limit_secs, max_helpers, created_at, ends_at";
 
 fn read(r: &Row<'_>) -> rusqlite::Result<CardRow> {
     Ok(CardRow {
         id: r.get(0)?,
         scope: r.get(1)?,
         folder: r.get(2)?,
-        repo: r.get(3)?,
-        branch: r.get(4)?,
-        time_limit_secs: r.get(5)?,
-        max_helpers: r.get(6)?,
-        created_at: r.get(7)?,
-        ends_at: r.get(8)?,
+        host: r.get(3)?,
+        repo: r.get(4)?,
+        branch: r.get(5)?,
+        time_limit_secs: r.get(6)?,
+        max_helpers: r.get(7)?,
+        created_at: r.get(8)?,
+        ends_at: r.get(9)?,
     })
 }
 
@@ -41,11 +43,11 @@ fn read(r: &Row<'_>) -> rusqlite::Result<CardRow> {
 pub fn create(
     db: &Database,
     scope: &str,
-    fields: (&str, &str, &str),
+    fields: (&str, &str, &str, &str),
     limits: (i64, i64),
     now: i64,
 ) -> Result<CardRow> {
-    let (folder, repo, branch) = fields;
+    let (folder, host, repo, branch) = fields;
     let (time_limit_secs, max_helpers) = limits;
     let id = format!("job-{}", uuid::Uuid::new_v4().simple());
     db.with_conn(|c| {
@@ -55,13 +57,14 @@ pub fn create(
             params![scope, now],
         )?;
         c.execute(
-            "INSERT INTO job_cards (id, scope, folder, repo, branch, time_limit_secs,
+            "INSERT INTO job_cards (id, scope, folder, host, repo, branch, time_limit_secs,
                                     max_helpers, created_at, ends_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 id,
                 scope,
                 folder,
+                host,
                 repo,
                 branch,
                 time_limit_secs,
@@ -76,6 +79,7 @@ pub fn create(
         id,
         scope: scope.into(),
         folder: folder.into(),
+        host: host.into(),
         repo: repo.into(),
         branch: branch.into(),
         time_limit_secs,
@@ -150,11 +154,13 @@ pub fn helpers_started(db: &Database, card: &str) -> Result<i64> {
     })
 }
 
-/// Records a helper under `card` and holds it to the strict sandbox, in one write. Refused when the
+/// Records a helper under `card` (its start still to happen) and holds it to the strict sandbox, in one write. Refused when the
 /// card already started its allowance, so two starts at once cannot pass the cap together.
 pub fn link_session(db: &Database, card: &CardRow, session: &str, now: i64) -> Result<bool> {
     db.with_conn(|c| {
         let tx = c.unchecked_transaction()?;
+        // Slots count while a start is under way (`confirmed = 0`) and after it happened, so two
+        // starts at once cannot both pass the cap; a start that fails gives its slot back.
         let started: i64 = tx.query_row(
             "SELECT COUNT(*) FROM job_card_sessions WHERE card_id = ?1",
             params![card.id],
@@ -170,8 +176,8 @@ pub fn link_session(db: &Database, card: &CardRow, session: &str, now: i64) -> R
             return Ok(false);
         }
         tx.execute(
-            "INSERT OR IGNORE INTO job_card_sessions (session_id, card_id, started_at)
-             VALUES (?1, ?2, ?3)",
+            "INSERT OR IGNORE INTO job_card_sessions (session_id, card_id, started_at, confirmed)
+             VALUES (?1, ?2, ?3, 0)",
             params![session, card.id, now],
         )?;
         crate::session_policies::hold_strict(&tx, session)?;
@@ -180,7 +186,9 @@ pub fn link_session(db: &Database, card: &CardRow, session: &str, now: i64) -> R
     })
 }
 
-/// Ends the card in force for `scope`; the helpers it started are listed by [`sessions_of`].
+/// Ends the card in force for `scope` and says which one it was, or `None` when there was none.
+/// Sessions are stopped by the caller afterwards ([`sessions_of`]): the card is over first, so a
+/// helper that cannot be stopped has nothing pre-approved in the meantime.
 pub fn end_scope(db: &Database, scope: &str, why: &str, now: i64) -> Result<Option<String>> {
     db.with_conn(|c| {
         let id: Option<String> = c
@@ -200,6 +208,57 @@ pub fn end_scope(db: &Database, scope: &str, why: &str, now: i64) -> Result<Opti
     })
 }
 
+/// Ends every card that is not ended (stop everything). Returns the cards ended.
+pub fn end_all(db: &Database, why: &str, now: i64) -> Result<Vec<String>> {
+    db.with_conn(|c| {
+        let mut stmt = c.prepare("SELECT id FROM job_cards WHERE ended_at IS NULL")?;
+        let ids = stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        c.execute(
+            "UPDATE job_cards SET ended_at = ?1, ended_why = ?2 WHERE ended_at IS NULL",
+            params![now, why],
+        )?;
+        Ok(ids)
+    })
+}
+
+/// Gives back the slot a helper took when its start did not happen. Only a link still waiting to
+/// be confirmed is removed ([`confirm_session`] fixes it), so a running helper never loses its card.
+pub fn release_session(db: &Database, session: &str) -> Result<()> {
+    db.with_conn(|c| {
+        c.execute(
+            "DELETE FROM job_card_sessions WHERE session_id = ?1 AND confirmed = 0",
+            params![session],
+        )?;
+        Ok(())
+    })
+}
+
+/// Marks a helper's start as having happened: its slot stays used for good.
+pub fn confirm_session(db: &Database, session: &str) -> Result<()> {
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE job_card_sessions SET confirmed = 1 WHERE session_id = ?1",
+            params![session],
+        )?;
+        Ok(())
+    })
+}
+
+/// Helpers of cards ended since `since` (any reason), to stop again if one is still running.
+pub fn sessions_of_ended_since(db: &Database, since: i64) -> Result<Vec<String>> {
+    db.with_conn(|c| {
+        let mut stmt = c.prepare(
+            "SELECT s.session_id FROM job_card_sessions s
+             JOIN job_cards k ON k.id = s.card_id
+             WHERE k.ended_at IS NOT NULL AND k.ended_at >= ?1 AND s.confirmed = 1",
+        )?;
+        let rows = stmt.query_map(params![since], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<String>>>()?)
+    })
+}
+
 pub fn sessions_of(db: &Database, card: &str) -> Result<Vec<String>> {
     db.with_conn(|c| {
         let mut stmt = c.prepare("SELECT session_id FROM job_card_sessions WHERE card_id = ?1")?;
@@ -208,7 +267,8 @@ pub fn sessions_of(db: &Database, card: &str) -> Result<Vec<String>> {
     })
 }
 
-/// Cards past their time that are not yet ended: the sweep stops their helpers and ends them.
+/// Cards past their time that are not yet ended: the sweep ends them (they pre-approve and admit
+/// nothing from their time on, ended or not).
 pub fn expired(db: &Database, now: i64) -> Result<Vec<CardRow>> {
     db.with_conn(|c| {
         let mut stmt = c.prepare(&format!(
@@ -234,16 +294,29 @@ mod tests {
     use super::*;
 
     fn make(db: &Database, scope: &str, now: i64) -> CardRow {
-        create(db, scope, ("/work/app", "acme/app", "hq/x"), (3600, 2), now).unwrap()
+        create(
+            db,
+            scope,
+            ("/work/app", "laptop", "acme/app", "hq/x"),
+            (3600, 2),
+            now,
+        )
+        .unwrap()
     }
 
     #[test]
     fn a_card_belongs_to_its_chat_and_lapses() {
         let db = Database::open_memory().unwrap();
-        let c = make(&db, "s1", 1000);
-        assert_eq!(active_for_scope(&db, "s1", 1001).unwrap().unwrap().id, c.id);
-        assert!(active_for_scope(&db, "s2", 1001).unwrap().is_none());
-        assert!(active_for_scope(&db, "s1", 1000 + 3600).unwrap().is_none());
+        let c = make(&db, "web:t1", 1000);
+        assert_eq!(c.host, "laptop");
+        let found = active_for_scope(&db, "web:t1", 1001).unwrap().unwrap();
+        assert_eq!((found.id, found.host), (c.id, "laptop".to_string()));
+        assert!(active_for_scope(&db, "web:t2", 1001).unwrap().is_none());
+        assert!(
+            active_for_scope(&db, "web:t1", 1000 + 3600)
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(expired(&db, 1000 + 3600).unwrap().len(), 1);
     }
 
@@ -274,7 +347,47 @@ mod tests {
             .unwrap();
         assert!(strict);
         assert!(active_for_session(&db, "h1", 1030).unwrap().is_some());
-        end_scope(&db, "s1", "owner", 1040).unwrap();
+        assert!(end_scope(&db, "s1", "owner", 1040).unwrap().is_some());
         assert!(active_for_session(&db, "h1", 1050).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_start_that_did_not_happen_gives_its_slot_back_and_a_started_one_keeps_it() {
+        let db = Database::open_memory().unwrap();
+        let c = make(&db, "s1", 1000);
+        assert!(link_session(&db, &c, "h1", 1001).unwrap());
+        assert!(link_session(&db, &c, "h2", 1001).unwrap());
+        assert!(
+            !link_session(&db, &c, "h3", 1001).unwrap(),
+            "both slots are taken"
+        );
+        release_session(&db, "h2").unwrap();
+        assert!(
+            link_session(&db, &c, "h3", 1002).unwrap(),
+            "the slot came back"
+        );
+        confirm_session(&db, "h1").unwrap();
+        release_session(&db, "h1").unwrap();
+        assert!(
+            is_job_session(&db, "h1").unwrap(),
+            "a started helper keeps its slot"
+        );
+        assert_eq!(helpers_started(&db, &c.id).unwrap(), 2);
+    }
+
+    #[test]
+    fn ending_says_what_it_ended_and_end_all_ends_every_card() {
+        let db = Database::open_memory().unwrap();
+        assert!(
+            end_scope(&db, "s1", "owner", 1000).unwrap().is_none(),
+            "nothing to end"
+        );
+        let a = make(&db, "s1", 1000);
+        let b = make(&db, "s2", 1000);
+        let ended = end_all(&db, "stopped everything", 1010).unwrap();
+        assert_eq!(ended.len(), 2);
+        assert!(ended.contains(&a.id) && ended.contains(&b.id));
+        assert!(active_for_scope(&db, "s1", 1011).unwrap().is_none());
+        assert!(end_all(&db, "again", 1012).unwrap().is_empty());
     }
 }
