@@ -331,6 +331,32 @@ fn touch_file(dir: &Path, space: &str) -> PathBuf {
     dir.join(format!("{space}.touch.jsonl"))
 }
 
+fn hook_mark(dir: &Path, pane: &str) -> Option<PathBuf> {
+    let plain = !pane.is_empty() && pane.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    plain.then(|| dir.join(format!("{pane}.hooked")))
+}
+
+/// Notes that one of `agent`'s own hooks ran in `pane`. An agent can list a hook and still skip
+/// it (Codex runs none until the person trusts it), so only a run proves the pane is hooked.
+pub fn mark_hook_heard(dir: &Path, pane: &str, agent: &str) {
+    if let Some(file) = hook_mark(dir, pane) {
+        // No folder means no app to tell.
+        let _ = std::fs::write(file, agent);
+    }
+}
+
+pub fn hook_heard(dir: &Path, pane: &str, agent: &str) -> bool {
+    hook_mark(dir, pane)
+        .and_then(|file| std::fs::read_to_string(file).ok())
+        .is_some_and(|heard| heard == agent)
+}
+
+pub fn forget_hook(dir: &Path, pane: &str) {
+    if let Some(file) = hook_mark(dir, pane) {
+        let _ = std::fs::remove_file(file);
+    }
+}
+
 /// Notes that `pane` wrote `path`. The list is short-lived data: it is cut back when it grows.
 pub fn record_touch(dir: &Path, key: &str, touch: &Touch) -> std::io::Result<()> {
     use std::io::Write;

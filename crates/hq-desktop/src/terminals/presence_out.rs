@@ -257,10 +257,19 @@ impl PresenceOut {
             let prev = state.seen.get(&note.space).cloned().unwrap_or_default();
             let (curr, events) = diff_panes(&prev, &note.panes);
             state.seen.insert(note.space.clone(), curr);
+            for event in &events {
+                if let Event::Left { pane, .. } = event {
+                    presence::forget_hook(&self.dir, pane);
+                }
+            }
             if !events.is_empty() {
                 let _ = space_events::append(&self.dir, &key, now, &events);
             }
         } else {
+            // An agent that ended while the app was closed leaves its mark behind.
+            for pane in note.panes.iter().filter(|p| p.agent.is_none()) {
+                presence::forget_hook(&self.dir, &pane.pane);
+            }
             state
                 .seen
                 .insert(note.space.clone(), agent_panes(&note.panes));

@@ -1,1 +1,1 @@
-An agent in a desktop pane whose space-awareness switch is off now gets the same file tracking and idle notices as agents without hooks, instead of hearing nothing. With the Codex or Antigravity switch on, no duplicate notice is typed into its pane.
+A desktop pane now counts as hooked only when its agent's space-awareness switch is on and one of its hooks has actually run there. Otherwise, including Codex before you trust the hooks in Codex, it gets the same file tracking and idle notices as agents without hooks, instead of hearing nothing.
