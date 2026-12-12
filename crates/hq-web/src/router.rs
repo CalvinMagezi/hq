@@ -409,6 +409,11 @@ fn chat_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             "/api/fetch-sites/{host}",
             axum::routing::delete(fetch_sites_api::forget_handler),
         )
+        .route("/api/approval-rules", get(approval_rules_api::list_handler))
+        .route(
+            "/api/approval-rules/{id}",
+            axum::routing::delete(approval_rules_api::revoke_handler),
+        )
 }
 
 /// The inbox: notifications, their actions, the tidy and web push.

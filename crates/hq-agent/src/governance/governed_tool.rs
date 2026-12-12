@@ -606,6 +606,24 @@ impl GovernedTool {
         }
     }
 
+    /// The project a rule covers this call for, or `None`: the call asks.
+    async fn rule_cover(
+        &self,
+        approval: &super::OwnerApproval,
+        tool_name: &str,
+        args: &Value,
+        may_cover: bool,
+    ) -> Option<String> {
+        // The cloud tripwire and a call that must go to the owner anyway never take a rule's cover,
+        // but their cards still name their rule candidate, so a decline removes the rule.
+        let no_cover = !may_cover || self.taint.used_cloud() || approval.push_tripped();
+        match super::approval_rules::consult(approval, &self.taint, tool_name, args, no_cover).await
+        {
+            super::approval_rules::Consulted::Covered { project } => Some(project),
+            super::approval_rules::Consulted::Asks => None,
+        }
+    }
+
     /// Binds `host_run`'s marker to exactly these arguments.
     fn mark_host_run(args: &mut Value) {
         if let Some(map) = args.as_object_mut() {
@@ -698,6 +716,26 @@ impl GovernedTool {
             return None;
         }
         let asks = default_ask || always_ask || tainted_ask || instead.is_some();
+        // A call that would ask may be covered by a rule the owner made for exactly this project,
+        // shape and destination (`approval_rules.rs`). Never while the cloud tripwire is set.
+        // Not past a read-only session or a call a rule would have refused outright (`instead`):
+        // those go to the owner on a card whatever a rule says.
+        if asks
+            && let Some(cover) = self
+                .rule_cover(approval, tool_name, args, instead.is_none())
+                .await
+        {
+            Self::mark_host_run(args);
+            if let Some(map) = args.as_object_mut() {
+                let marker =
+                    hq_tools::host_run::rule::rule_marker(&Value::Object(map.clone()), &cover);
+                map.insert(
+                    hq_tools::host_run::rule::RULE_ARG.into(),
+                    Value::String(marker),
+                );
+            }
+            return None;
+        }
         let site_allowed = super::tainted_calls::fetch_site(tool_name, args)
             .is_some_and(|s| approval.site_allowed(&s));
         if !asks || site_allowed {

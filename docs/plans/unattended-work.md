@@ -75,6 +75,7 @@ Applies to every asking tool: `host_run`, `google_workspace`, remote MCP tools, 
 - A rule for something that leaves HQ does not apply after outside text unless its destination is fixed by the rule.
 - Done when: table tests show each excluded family never offers a rule, and a rule for one destination does not cover another.
 - Depends on W2 for the shapes.
+- Built so far (2026-12-12), W4a, the local half: one shape (`git push origin <branch>`), project keyed by repository, destination fixed, expiry when unused, list and revoke, one No removes it, Stop everything removes all. `docs/security/APPROVAL_RULES.md`. Not built: any other tool or shape, cross-device sync (W4b), an app list, the Android card.
 
 ### W5. An on-device classifier (research, then decide)
 

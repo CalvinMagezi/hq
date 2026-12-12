@@ -47,6 +47,24 @@ pub fn check_branch(name: &str) -> Result<(), &'static str> {
     }
 }
 
+/// Longest branch name a rule or a push word may carry.
+const MAX_PLAIN_BRANCH_CHARS: usize = 80;
+
+/// A branch named the way a person types it, with nothing git reads as more than a name: letters,
+/// digits and `_-./`, no leading `-`, `/` or `.`, no trailing `/`, not `HEAD`, at most 80
+/// characters. So `+feat`, `HEAD:feat`, `a:b`, `:feat`, `--force` and every refspec are not plain.
+/// The one definition behind both the shape a rule may name (`hq_tools::host_run::rule`) and the
+/// words of a declined push that retire a rule by its branch (`hq_db::approval_rules`).
+pub fn is_plain_branch_name(w: &str) -> bool {
+    !w.is_empty()
+        && w.len() <= MAX_PLAIN_BRANCH_CHARS
+        && w.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_-/.".contains(c))
+        && !w.starts_with(['-', '/', '.'])
+        && !w.ends_with('/')
+        && w != "HEAD"
+}
+
 /// A branch a helper may never publish: the usual defaults, release lines, and `default`
 /// (what the remote's HEAD names, when the caller knows it).
 pub fn is_protected_branch(name: &str, default: Option<&str>) -> bool {

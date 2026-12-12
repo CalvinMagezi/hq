@@ -785,6 +785,10 @@ pub(crate) enum Commands {
     #[command(subcommand)]
     Trust(commands::trust::TrustAction),
 
+    /// Rules HQ learned from your approvals (push one branch to one repository): list or remove
+    #[command(subcommand)]
+    Rules(commands::rules::RulesAction),
+
     /// Write `HQ/Scorecard.md`: counts that say whether HQ is getting better (never chat text)
     Scorecard {
         /// Print the numbers instead of writing the note

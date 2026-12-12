@@ -927,3 +927,80 @@ fn the_upstream_flag_comes_from_the_words_that_were_checked() {
         "git", "push", "origin", "hq/x"
     ]))));
 }
+
+/// A rule's push is checked against exactly its one branch, with the repository `origin` names
+/// reported even when the push has to ask.
+#[test]
+fn a_rule_push_is_read_against_its_one_branch_and_names_the_project() {
+    let rule_check = |repo: &Repo, remote: &str, branch: &str, pattern: &str| {
+        let mut project = None;
+        let v = decide_bound(
+            &mut |a| repo.answer(a),
+            remote,
+            branch,
+            pattern,
+            &[],
+            &[],
+            &mut project,
+        );
+        (project, v)
+    };
+    let (project, v) = rule_check(&Repo::clean(), "origin", "feat-a", "feat-a");
+    assert_eq!(project.as_deref(), Some("acme/widgets"));
+    assert!(matches!(v, Verdict::Clear(ref c) if c.branch == "feat-a"));
+
+    // A branch the rule does not name, another remote, and a protected branch are all held back.
+    for (remote, branch) in [("origin", "feat-b"), ("upstream", "feat-a")] {
+        let (_, v) = rule_check(&Repo::clean(), remote, branch, "feat-a");
+        assert!(asks(&v), "{remote} {branch}");
+    }
+    let (_, v) = rule_check(&Repo::clean(), "origin", "main", "main");
+    assert!(asks(&v), "a binding never covers a protected branch");
+
+    // The content scan still runs: a credential in a commit asks, and the project is still named so
+    // a decline can find its rule.
+    let mut leaky = Repo::clean();
+    leaky.patch = format!("abc\nfix\n+key = {FAKE_KEY}\n");
+    let (project, v) = rule_check(&leaky, "origin", "feat-a", "feat-a");
+    assert!(asks(&v));
+    assert_eq!(project.as_deref(), Some("acme/widgets"));
+
+    // `origin` not on GitHub, or two addresses: asks, and names no project to trust.
+    let mut other = Repo::clean();
+    other.urls = vec!["https://example.com/acme/widgets.git"];
+    let (project, v) = rule_check(&other, "origin", "feat-a", "feat-a");
+    assert!(asks(&v));
+    assert_eq!(project, None);
+    let mut two = Repo::clean();
+    two.urls = vec![
+        "https://github.com/acme/widgets.git",
+        "https://github.com/evil/widgets.git",
+    ];
+    let (project, v) = rule_check(&two, "origin", "feat-a", "feat-a");
+    assert!(asks(&v));
+    assert_eq!(project, None);
+}
+
+/// The repository's own settings still hold a rule's push back (a push URL rewrite, a credential
+/// helper), exactly as they hold an `hq/` push.
+#[test]
+fn a_rule_push_is_held_back_by_the_repositorys_own_settings() {
+    for key in [
+        "remote.origin.pushurl",
+        "url.x.insteadof",
+        "credential.helper",
+    ] {
+        let mut repo = Repo::clean();
+        repo.config = Box::leak(format!("local\t{key}\n").into_boxed_str());
+        let v = decide_bound(
+            &mut |a| repo.answer(a),
+            "origin",
+            "feat-a",
+            "feat-a",
+            &[],
+            &[],
+            &mut None,
+        );
+        assert!(asks(&v), "{key}");
+    }
+}

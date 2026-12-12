@@ -29,6 +29,7 @@ use tracing::debug;
 use crate::tools::{AgentTool, ToolRegistry};
 
 pub mod approval_census;
+mod approval_rules;
 #[cfg(test)]
 mod bypass_corpus_tests;
 mod egress;
@@ -387,6 +388,9 @@ impl ToolGuardian {
         &self.repeat_call_tracker
     }
 }
+
+#[cfg(test)]
+mod approval_rules_tests;
 
 #[cfg(test)]
 mod tests;

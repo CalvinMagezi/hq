@@ -112,6 +112,7 @@ pub mod finance;
 pub mod grants;
 pub mod lock;
 pub mod quota;
+pub mod rules;
 pub mod scorecard;
 pub mod service;
 pub mod sessions;

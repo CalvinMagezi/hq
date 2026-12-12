@@ -231,6 +231,11 @@ pub struct OwnerApproval {
     pub(super) scope: String,
     /// The owner's question when it was asked by voice, quoted at the top of each request.
     spoken: Option<String>,
+    /// A sub-agent's copy: it asks under the chat's approvals but neither applies nor earns a rule
+    /// (`approval_rules.rs`).
+    pub(super) rules_off: bool,
+    /// What this turn read for a card it is about to raise (`approval_rules.rs`).
+    pub(super) pending_rule: super::approval_rules::PendingMap,
 }
 
 /// Why a call is asking, for the approval census. Not used to decide anything.
@@ -430,6 +435,20 @@ impl OwnerApproval {
                 .map(str::trim)
                 .filter(|q| !q.is_empty())
                 .map(str::to_string),
+            rules_off: false,
+            pending_rule: Default::default(),
+        })
+    }
+
+    /// The same chat's approvals for a sub-agent: its cards are the chat's, but no rule covers its
+    /// calls and none is earned from its cards (`approval_rules.rs`).
+    pub fn without_rules(&self) -> Arc<Self> {
+        Arc::new(Self {
+            db: self.db.clone(),
+            scope: self.scope.clone(),
+            spoken: self.spoken.clone(),
+            rules_off: true,
+            pending_rule: Default::default(),
         })
     }
 
@@ -438,7 +457,7 @@ impl OwnerApproval {
     }
 
     /// Bound to the arguments and to any stored text the call acts on (a handoff's task text).
-    fn key(&self, tool: &str, args: &Value, stored: Option<&str>) -> String {
+    pub(super) fn key(&self, tool: &str, args: &Value, stored: Option<&str>) -> String {
         let digest = hq_core::approval_key::args_digest(args);
         let digest = hq_tools::approval_note::bound_digest(&digest, stored);
         format!("{}{tool}:{digest}", self.prefix())
@@ -657,7 +676,9 @@ impl OwnerApproval {
             because.taint_source.as_deref(),
         )
         .map_err(|_| lookup_failed())?;
-        value_items::insert(&self.db, &item).map_err(|_| lookup_failed())
+        value_items::insert(&self.db, &item).map_err(|_| lookup_failed())?;
+        self.bind_candidate(key, &item.id);
+        Ok(())
     }
 
     async fn wait(
