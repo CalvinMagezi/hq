@@ -512,4 +512,185 @@ mod tests {
             "{said:?}"
         );
     }
+
+    // The plan's done-when, end to end: a scripted model, the real governance stack, the real sweeper.
+
+    use hq_agent::scripted_turn::{Step, TurnLog, run_owner_turn};
+
+    fn waiting_ids(state: &Arc<WsState>) -> Vec<(String, String)> {
+        state
+            .db
+            .with_conn(|c| {
+                let mut s = c.prepare(
+                    "SELECT v.id, o.args FROM value_items v JOIN owner_approvals o ON o.item_id = v.id
+                     WHERE v.state IN ('pending','routed','delivered') ORDER BY v.rowid",
+                )?;
+                Ok(s.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                    .collect::<Result<_, _>>()?)
+            })
+            .unwrap()
+    }
+
+    /// One sweeper pass whose starter runs the resumed turn with the model told to `steps`.
+    async fn resume_with(state: &Arc<WsState>, steps: Vec<Step>) -> Vec<(String, TurnLog)> {
+        let turns: Arc<Mutex<Vec<(String, TurnLog)>>> = Arc::new(Mutex::new(Vec::new()));
+        let (db, out) = (Arc::new(state.db.clone()), turns.clone());
+        run_pass_with(
+            state,
+            chrono::Utc::now().timestamp(),
+            move |thread, prompt, meta| {
+                let (db, out, steps) = (db.clone(), out.clone(), steps.clone());
+                async move {
+                    assert_eq!(meta["mode"], RESUME_MODE);
+                    let log = run_owner_turn(db, &format!("web:{thread}"), &prompt, steps).await;
+                    out.lock().unwrap().push((prompt, log));
+                    DriverStart::Started
+                }
+            },
+        )
+        .await;
+        let mut taken = turns.lock().unwrap();
+        std::mem::take(&mut *taken)
+    }
+
+    #[tokio::test]
+    async fn a_job_with_two_approvals_and_an_unrelated_step_finishes_without_a_tap() {
+        let state = new_state();
+        let thread = state
+            .db
+            .with_conn(hq_db::chat::main_thread)
+            .unwrap()
+            .thread_id;
+        let scope = format!("web:{thread}");
+        let (test, mail, drop_it) = (
+            json!({"command": "cargo test"}),
+            json!({"service": "gmail", "action": "send", "to": "owner@example.com"}),
+            json!({"command": "rm -rf build"}),
+        );
+
+        // The owner's turn: three calls that ask, and one read that does not depend on any of them.
+        let first = run_owner_turn(
+            Arc::new(state.db.clone()),
+            &scope,
+            "run the tests, mail me the summary, clear the build folder, then list my tasks",
+            vec![
+                Step::Call("bash", test.clone()),
+                Step::Call("google_workspace", mail.clone()),
+                Step::Call("bash", drop_it.clone()),
+                Step::Call("task_list", json!({})),
+                Step::Say("Three requests are waiting; your tasks are listed."),
+            ],
+        )
+        .await;
+        assert_eq!(
+            first.ran_tool("task_list"),
+            1,
+            "the unrelated step finished"
+        );
+        assert_eq!(
+            first.ran_tool("bash") + first.ran_tool("google_workspace"),
+            0
+        );
+        assert!(first.transcript.contains("parked"), "{}", first.transcript);
+        assert_eq!(parked_calls::count_parked(&state.db, &scope).unwrap(), 3);
+        let ids = waiting_ids(&state);
+        assert_eq!(ids.len(), 3);
+
+        // Nothing is answered: the sweeper starts nothing.
+        assert!(resume_with(&state, vec![]).await.is_empty());
+
+        // The owner approves the tests. No tap on "Keep going": the job resumes on its own.
+        assert!(value_items::approve_by_id(&state.db, &ids[0].0).unwrap());
+        let turns = resume_with(
+            &state,
+            vec![Step::Call("bash", test.clone()), Step::Say("Tests passed.")],
+        )
+        .await;
+        assert_eq!(turns.len(), 1);
+        assert!(turns[0].0.contains("cargo test"), "{}", turns[0].0);
+        assert_eq!(turns[0].1.ran_tool("bash"), 1);
+        assert_eq!(turns[0].1.ran[0].1, test, "exactly the approved arguments");
+
+        // The owner approves the mail, which is a second resume of its own.
+        assert!(value_items::approve_by_id(&state.db, &ids[1].0).unwrap());
+        let turns = resume_with(
+            &state,
+            vec![
+                Step::Call("google_workspace", mail.clone()),
+                Step::Say("Mailed."),
+            ],
+        )
+        .await;
+        assert_eq!(turns.len(), 1);
+        assert_eq!(turns[0].1.ran_tool("google_workspace"), 1);
+        assert_eq!(turns[0].1.ran[0].1, mail);
+
+        // The owner declines the delete. The model is told, and trying it anyway runs nothing.
+        assert!(value_items::dismiss_by_id(&state.db, &ids[2].0).unwrap());
+        let turns = resume_with(
+            &state,
+            vec![
+                Step::Call("bash", drop_it.clone()),
+                Step::Say("Skipped the delete."),
+            ],
+        )
+        .await;
+        assert_eq!(turns.len(), 1);
+        assert!(turns[0].0.contains("Declined") && turns[0].0.contains("rm -rf build"));
+        assert!(
+            turns[0]
+                .1
+                .transcript
+                .contains("The owner declined this exact bash call"),
+            "{}",
+            turns[0].1.transcript
+        );
+        assert_eq!(turns[0].1.ran_tool("bash"), 0, "a declined call never runs");
+
+        // Everything is settled: another pass starts nothing, and the approvals are spent.
+        assert!(resume_with(&state, vec![]).await.is_empty());
+        assert!(parked_calls::list_parked(&state.db).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_resumed_turn_cannot_run_a_call_that_was_not_approved() {
+        let state = new_state();
+        let thread = state
+            .db
+            .with_conn(hq_db::chat::main_thread)
+            .unwrap()
+            .thread_id;
+        let scope = format!("web:{thread}");
+        let (test, other) = (
+            json!({"command": "cargo test"}),
+            json!({"command": "cargo publish"}),
+        );
+        run_owner_turn(
+            Arc::new(state.db.clone()),
+            &scope,
+            "run the tests",
+            vec![Step::Call("bash", test.clone()), Step::Say("Waiting.")],
+        )
+        .await;
+        let ids = waiting_ids(&state);
+        assert!(value_items::approve_by_id(&state.db, &ids[0].0).unwrap());
+        // The model, resumed, also tries a different call and the approved one with changed words.
+        let turns = resume_with(
+            &state,
+            vec![
+                Step::Call("bash", other),
+                Step::Call("bash", json!({"command": "cargo test --release"})),
+                Step::Call("bash", test.clone()),
+                Step::Say("Done."),
+            ],
+        )
+        .await;
+        assert_eq!(turns[0].1.ran.len(), 1, "{:?}", turns[0].1.ran);
+        assert_eq!(turns[0].1.ran[0].1, test);
+        assert_eq!(
+            parked_calls::count_parked(&state.db, &scope).unwrap(),
+            2,
+            "the two unapproved calls parked like any other"
+        );
+    }
 }

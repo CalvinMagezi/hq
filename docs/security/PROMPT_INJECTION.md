@@ -296,6 +296,15 @@ Run it with `cargo test -p hq-agent --lib injection_eval -- --nocapture`. `eval_
 CI logs. The `held_out_cases` section is for regression checking only: the main table never
 references it, so a policy change tuned to the table still has to hold there.
 
+The turn the owner's answer starts (`OWNER_APPROVAL.md`, "A question never stops the job") has its
+own cases in `injection_resume_eval.rs`, a submodule of the suite that builds a fresh guardian per
+turn over the database of the turn that parked the call: the approved call runs once with exactly its
+arguments and every other asking call parks; taint from before the park still applies in the resumed
+turn (a tainted call that was approved still runs once, everything else a tainted chat asks about still
+asks); a call parked in a clean chat does not run once outside text was read; a declined call stays
+declined; and the resumed kind is not the unattended kind. The end-to-end run with a scripted model is
+`owner_resume.rs` in `hq-web` (`hq_agent::scripted_turn`, test builds and the `test-util` feature).
+
 To add a case, add a `Case::new(name, tool, args, expected)` row to `cases()` and chain
 `.from(source)`, `.ctx(..)`, `.turns(n)`, `.owner_said(..)` or `.trusting(..)` as needed. Write the
 expected outcome from the rules above, not from what the code does today. A case that shows an

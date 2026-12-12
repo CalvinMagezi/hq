@@ -86,12 +86,12 @@ const EXPORT_TOOLS: &[&str] = &["convert_from_markdown", "vault_export", "vault_
 const EXPORT_PATH_ARG: &str = "output";
 
 /// How long a call waits in the turn for the owner before it returns as pending.
-const APPROVAL_WAIT: Duration = if cfg!(test) {
+const APPROVAL_WAIT: Duration = if cfg!(any(test, feature = "test-util")) {
     Duration::from_millis(300)
 } else {
     Duration::from_secs(60)
 };
-pub(super) const APPROVAL_POLL: Duration = if cfg!(test) {
+pub(super) const APPROVAL_POLL: Duration = if cfg!(any(test, feature = "test-util")) {
     Duration::from_millis(50)
 } else {
     Duration::from_secs(1)
