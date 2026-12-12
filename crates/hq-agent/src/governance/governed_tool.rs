@@ -44,6 +44,10 @@ pub(super) struct GovernedTool {
     pub(super) note_provenance: Option<Arc<hq_db::Database>>,
 }
 
+/// What tripped the push tripwire, as stored.
+const CLOUD_READ_SOURCE: &str = "cloud_read";
+const CLOUD_ALLOW_SOURCE: &str = "cloud_allow";
+
 /// Where a path stands against the session's folders.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PathStanding {
@@ -535,8 +539,30 @@ impl GovernedTool {
     /// so the tool never runs on its own word: only this layer sets it, after the same checks.
     fn mark_unasked_probe(&self, args: &mut Value) {
         if host_probe_unasked(self.inner.name(), args, &self.taint) {
+            if hq_tools::host_run::cloud_read(args) {
+                self.trip_push(CLOUD_READ_SOURCE);
+            }
             Self::mark_host_run(args);
         }
+    }
+
+    /// The push tripwire: from now on this chat's `git push` of an `hq/` branch asks.
+    fn trip_push(&self, source: &str) {
+        self.taint.set_cloud_use();
+        if let Some(approval) = self.owner_approval.as_ref() {
+            approval.trip_push(source);
+        }
+    }
+
+    /// Whether a push of an `hq/` branch must ask here although it is a workspace command.
+    fn push_tripped(&self, args: &Value) -> bool {
+        self.inner.name() == hq_tools::host_run::TOOL
+            && hq_tools::host_run::is_hq_push(args)
+            && (self.taint.used_cloud()
+                || self
+                    .owner_approval
+                    .as_ref()
+                    .is_some_and(|a| a.push_tripped()))
     }
 
     /// Binds `host_run`'s marker to exactly these arguments.
@@ -567,7 +593,16 @@ impl GovernedTool {
             .is_some()
             && !self.sends_to_own_driven_session(approval, args);
         // A call a rule would refuse outright, which the owner may allow on a card.
-        let instead = self.ask_instead_note(args, true);
+        let tripped = self.push_tripped(args);
+        // A cloud read runs with no card by whichever rule below lets a read through, so the mark
+        // is made here, before any of them, and not in one of them.
+        if host_probe_unasked(tool_name, args, &self.taint) && hq_tools::host_run::cloud_read(args)
+        {
+            self.trip_push(CLOUD_READ_SOURCE);
+        }
+        let instead = self
+            .ask_instead_note(args, true)
+            .or_else(|| tripped.then(|| hq_tools::host_run::PUSH_TRIPWIRE_NOTE.to_string()));
         // A folder the owner allowed for this chat clears only the plain Default-mode ask: never
         // a call a tainted session or a calendar change asks about, and never once this session
         // has read outside text.
@@ -597,15 +632,19 @@ impl GovernedTool {
         // arbitrary program), which only the owner's own answer can allow. Never for a sensitive
         // command, and never on a turn with nobody to ask.
         if !self.taint.is_unattended()
+            && !tripped
             && let Some(cover) = approval.command_cover(tool_name, args)
         {
             approval.note_command_use(&cover);
+            if cover.cloud {
+                self.trip_push(CLOUD_ALLOW_SOURCE);
+            }
             Self::mark_host_run(args);
             return None;
         }
         // A command that works inside a project, in one of the owner's work folders, needs no
         // allow: the same shapes, the same marker, and not for a turn with nobody to ask.
-        if host_workspace_unasked(tool_name, args, &self.taint) {
+        if !tripped && host_workspace_unasked(tool_name, args, &self.taint) {
             Self::mark_host_run(args);
             return None;
         }
