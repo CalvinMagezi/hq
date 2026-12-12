@@ -246,13 +246,15 @@ pub fn confirm_session(db: &Database, session: &str) -> Result<()> {
     })
 }
 
-/// Helpers of cards ended since `since` (any reason), to stop again if one is still running.
+/// Helpers of cards ended since `since` (any reason), confirmed or not, to stop if one is running.
+/// A link never confirmed (the daemon died, or the write failed) still names a helper that may be
+/// up; only a card that is over is listed, so a launch still in progress under a live card is not.
 pub fn sessions_of_ended_since(db: &Database, since: i64) -> Result<Vec<String>> {
     db.with_conn(|c| {
         let mut stmt = c.prepare(
             "SELECT s.session_id FROM job_card_sessions s
              JOIN job_cards k ON k.id = s.card_id
-             WHERE k.ended_at IS NOT NULL AND k.ended_at >= ?1 AND s.confirmed = 1",
+             WHERE k.ended_at IS NOT NULL AND k.ended_at >= ?1",
         )?;
         let rows = stmt.query_map(params![since], |r| r.get(0))?;
         Ok(rows.collect::<rusqlite::Result<Vec<String>>>()?)
@@ -389,5 +391,29 @@ mod tests {
         assert!(ended.contains(&a.id) && ended.contains(&b.id));
         assert!(active_for_scope(&db, "s1", 1011).unwrap().is_none());
         assert!(end_all(&db, "again", 1012).unwrap().is_empty());
+    }
+
+    #[test]
+    fn helpers_of_ended_cards_are_listed_confirmed_or_not_and_live_cards_are_not() {
+        let db = Database::open_memory().unwrap();
+        let c = make(&db, "s1", 1000);
+        assert!(
+            link_session(&db, &c, "h1", 1001).unwrap(),
+            "never confirmed"
+        );
+        assert!(link_session(&db, &c, "h2", 1001).unwrap());
+        confirm_session(&db, "h2").unwrap();
+        assert!(
+            sessions_of_ended_since(&db, 0).unwrap().is_empty(),
+            "the card is live"
+        );
+        end_scope(&db, "s1", "owner", 1010).unwrap();
+        let mut listed = sessions_of_ended_since(&db, 0).unwrap();
+        listed.sort();
+        assert_eq!(listed, ["h1", "h2"]);
+        assert!(
+            sessions_of_ended_since(&db, 2000).unwrap().is_empty(),
+            "too old"
+        );
     }
 }

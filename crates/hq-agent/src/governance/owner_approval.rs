@@ -67,6 +67,9 @@ const ZONE_C_TOOLS: &[&str] = &[
     // A rule that asks the model on a schedule with nobody there. Listing, pausing and removing
     // ask nobody (`needs_owner`); making, editing and resuming do.
     "routine",
+    // Lets one long job run without asking at every step. Only `start` asks (`needs_owner`);
+    // status and end ask nobody.
+    "job_card",
 ];
 
 /// The zone of a tool by name. A tool in neither list is zone A; `needs_owner` adds the calls

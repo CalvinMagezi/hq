@@ -7,6 +7,12 @@ fn db() -> Arc<Database> {
 
 const CHAT: &str = "web:t1";
 
+/// What a launch's own task does for a helper that came up.
+fn started(db: &Database, slot: Slot, session: &str) {
+    slot.hand_off();
+    settle(db, session, true);
+}
+
 fn card(db: &Database, scope: &str, now: i64) -> CardRow {
     job_cards::create(
         db,
@@ -151,7 +157,11 @@ async fn a_started_helper_is_held_strict_and_a_failed_start_gives_its_slot_back(
     assert_eq!(job_cards::helpers_started(&db, &c.id).unwrap(), 0);
     // Two real starts fill the card; the cap holds, and a failed one frees nothing it did not take.
     for session in ["h0", "h1"] {
-        under(c.id.clone(), session).await.unwrap().unwrap().keep();
+        started(
+            &db,
+            under(c.id.clone(), session).await.unwrap().unwrap(),
+            session,
+        );
     }
     assert!(is_job_session(&db, "h0"));
     let strict = db
@@ -182,12 +192,12 @@ async fn a_slot_taken_while_a_start_is_under_way_counts_against_the_cap() {
         "two starts under way fill a card of two"
     );
     drop(first);
-    scoped(c.id.clone(), async { reserve(&db, "c", 1002) })
+    let third = scoped(c.id.clone(), async { reserve(&db, "c", 1002) })
         .await
         .unwrap()
-        .unwrap()
-        .keep();
-    second.keep();
+        .unwrap();
+    started(&db, third, "c");
+    started(&db, second, "b");
 }
 
 #[test]
@@ -299,4 +309,105 @@ fn a_host_that_cannot_make_a_sealed_worktree_refuses_the_request() {
     use crate::agent_host::HostBackend;
     let err = host.worktree_add_with("/work/app", "hs-1", &base, false);
     assert!(err.is_err_and(|e| e.to_string().contains("without copying")));
+}
+
+/// Finding 3: a helper whose link was never confirmed is stopped on expiry like any other, and a
+/// launch still in progress under a live card is left alone.
+#[test]
+fn the_sweep_also_stops_a_helper_whose_link_was_never_confirmed() {
+    let db = db();
+    let c = card(&db, CHAT, 1000);
+    session_row(&db, "h1", registry::STATUS_RUNNING);
+    assert!(
+        job_cards::link_session(&db, &c, "h1", 1001).unwrap(),
+        "never confirmed"
+    );
+    // Under a live card nothing is stopped: the launch may still be under way.
+    let live = sweep(&db, 1002);
+    assert_eq!(
+        (live.cards, live.stopped.len(), live.not_stopped.len()),
+        (0, 0, 0)
+    );
+    // Once the card is over, the running helper is stopped (here: tried, no computer answers).
+    let over = sweep(&db, 1000 + 3600);
+    assert_eq!(over.cards, 1);
+    assert_eq!(over.not_stopped.len(), 1, "{over:?}");
+    assert_eq!(over.not_stopped[0].0, "h1");
+}
+
+/// Finding 2: dropping the tool's future mid-launch neither leaks the slot nor frees it while the
+/// helper still starts; the launch's own task settles it, here by giving it back after a failure.
+#[tokio::test]
+async fn a_turn_cancelled_during_a_launch_does_not_free_the_slot_early_and_the_task_settles_it() {
+    use crate::agent_host::scripted::ScriptedHost;
+    let db = db();
+    let c = card(&db, CHAT, 1000);
+    let session = "hs-cancel";
+    let slot = scoped(c.id.clone(), async {
+        reserve(&db, session, chrono::Utc::now().timestamp().min(1001))
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(is_job_session(&db, session));
+    // A launch that will fail on its own task (a binary the host does not have).
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("scripted-host");
+    std::fs::write(&path, "#!/bin/sh\nexit 1\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let host: crate::agent_host::Host = Arc::new(ScriptedHost::new(path));
+    let h = crate::harness_session::spec::resolve("claude-code").unwrap();
+    let launch = crate::harness_session::launch::Launch {
+        host,
+        session_id: session,
+        cwd: "/t",
+        label: "demo",
+        prompt: None,
+        resume_token: None,
+        resuming: false,
+        mission_id: None,
+        watch: None,
+        parent: None,
+        goal: crate::harness_session::GoalText::default(),
+        purpose: crate::harness_session::Purpose::Code,
+        observe: &[],
+        one_shot: None,
+        origin: None,
+        policy: None,
+    };
+    slot.hand_off();
+    // Poll the launch once, so its task is spawned, then drop the future: the turn was cancelled.
+    let fut = crate::harness_session::launch::launch_session(&db, &h, launch);
+    let _ = tokio::time::timeout(std::time::Duration::ZERO, fut).await;
+    for _ in 0..200 {
+        if !is_job_session(&db, session) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert!(
+        !is_job_session(&db, session),
+        "the task that ran the failed launch gave the slot back after the future was dropped"
+    );
+}
+
+/// The slot is not freed by the drop of a launch that was handed over.
+#[test]
+fn a_handed_over_slot_is_not_freed_by_a_drop() {
+    let db = db();
+    let c = card(&db, CHAT, 1000);
+    let slot = Slot {
+        db: db.clone(),
+        session: "h9".into(),
+        handed_off: false,
+    };
+    assert!(job_cards::link_session(&db, &c, "h9", 1001).unwrap());
+    slot.hand_off();
+    assert!(
+        is_job_session(&db, "h9"),
+        "dropped after hand-over, still counted"
+    );
+    settle(&db, "h9", false);
+    assert!(!is_job_session(&db, "h9"), "a failed launch gives it back");
 }

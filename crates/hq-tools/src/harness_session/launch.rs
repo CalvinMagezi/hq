@@ -344,7 +344,10 @@ pub(super) async fn launch_session(
     tokio::spawn(super::unsandboxed::carry(super::narrow::carry(
         async move {
             let _in_flight = in_flight;
-            run_launch(&db, &harness, owned.borrow()).await
+            let result = run_launch(&db, &harness, owned.borrow()).await;
+            // On this task, so a launch whose caller gave up still settles its job card slot.
+            super::job_card::settle(&db, &owned.session_id, result.is_ok());
+            result
         },
     )))
     .await
@@ -1229,6 +1232,10 @@ pub(crate) async fn spawn_on(
     let cwd = worktree
         .as_ref()
         .map_or(folder.clone(), |(w, _)| w.path.clone());
+    // From here the launch's own task settles the slot (confirm on success, give back on failure).
+    if let Some(slot) = job_slot {
+        slot.hand_off();
+    }
     let launched = launch_session(
         db,
         &harness,
@@ -1255,6 +1262,8 @@ pub(crate) async fn spawn_on(
     let mut report = match launched {
         Ok(report) => report,
         Err(e) => {
+            // The launch's task gave the slot back; this covers a launch that never got that far.
+            super::job_card::settle(db, &session_id, false);
             // Nothing ran in a worktree made for a launch that failed, so it goes again.
             if let Some((w, _)) = &worktree
                 && w.created
@@ -1265,10 +1274,6 @@ pub(crate) async fn spawn_on(
             return Err(e);
         }
     };
-    // The helper is up: its slot on the job card stays used.
-    if let Some(slot) = job_slot {
-        slot.keep();
-    }
     let worktree_ref = worktree.as_ref().map(|(w, b)| (w, b));
     // Where a writer started, so its first commit is news and the starting point is not.
     let head = match &worktree {

@@ -140,32 +140,44 @@ pub fn admit(db: &Database, args: &Value, now: i64) -> Result<(CardRow, String)>
     Ok((row, branch))
 }
 
-/// The slot a helper holds on its card while its start is under way. Dropped without [`Slot::keep`],
-/// which is any failed launch or lane-fallback retry, it gives the slot back, so only a helper that
-/// really started uses one.
+/// The slot a helper holds on its card while its start is made ready. Dropped before the launch
+/// is handed over (a refused worktree, a wrong computer), it gives the slot back. From the hand-over
+/// on, the launch's own task settles it ([`settle`]), so a turn cancelled mid-launch can neither
+/// leak the slot nor free it while the helper still starts.
 pub(super) struct Slot {
     db: Arc<Database>,
     session: String,
-    kept: bool,
+    handed_off: bool,
 }
 
 impl Slot {
-    /// The start happened: the slot stays used.
-    pub(super) fn keep(mut self) {
-        if let Err(e) = job_cards::confirm_session(&self.db, &self.session) {
-            tracing::warn!(session = %self.session, error = %e, "job card: a started helper was not confirmed");
-        }
-        self.kept = true;
+    /// The launch takes over: it confirms the slot when the helper is up and gives it back when
+    /// the launch fails, on its own task, whether or not anyone still waits for the answer.
+    pub(super) fn hand_off(mut self) {
+        self.handed_off = true;
     }
 }
 
 impl Drop for Slot {
     fn drop(&mut self) {
-        if !self.kept
+        if !self.handed_off
             && let Err(e) = job_cards::release_session(&self.db, &self.session)
         {
             tracing::warn!(session = %self.session, error = %e, "job card: a slot was not given back");
         }
+    }
+}
+
+/// What a finished launch does to the slot of `session`: confirms it when the helper started,
+/// gives it back when the launch failed. Nothing for a session that holds no slot.
+pub(super) fn settle(db: &Database, session: &str, started: bool) {
+    let done = if started {
+        job_cards::confirm_session(db, session)
+    } else {
+        job_cards::release_session(db, session)
+    };
+    if let Err(e) = done {
+        tracing::warn!(session, started, error = %e, "job card: a launch's slot was not settled");
     }
 }
 
@@ -187,7 +199,7 @@ pub(super) fn reserve(db: &Arc<Database>, session_id: &str, now: i64) -> Result<
     Ok(Some(Slot {
         db: db.clone(),
         session: session_id.to_string(),
-        kept: false,
+        handed_off: false,
     }))
 }
 
