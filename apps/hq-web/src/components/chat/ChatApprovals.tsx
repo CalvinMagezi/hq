@@ -1,5 +1,5 @@
-import { useRef, useState, type ReactNode } from 'react'
-import { ChevronRight } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { ChevronRight, X } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApprovalCard } from '~/components/ui/ApprovalCard'
 import { SandboxGrantCard } from '~/components/ui/SandboxGrantCard'
@@ -39,6 +39,8 @@ type ApprovalAction =
 const POLL_MS = 4000
 /** Answered cards kept on screen with their outcome, newest first, so the slot never fills with old answers. */
 const RESOLVED_SHOWN = 3
+/** Delay before an answered approval card clears itself from the slot above the composer. */
+export const RESOLVED_DISMISS_MS = 8_000
 const HTTP_CONFLICT = 409
 const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
@@ -71,9 +73,39 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
   })
   const [busy, setBusy] = useState<string | null>(null)
   const [errors, setErrors] = useState<Record<string, string | null>>({})
-  // What the owner answered here, so the card stays in place with its outcome instead of vanishing.
+  // What the owner answered here, so the card stays in place with its outcome briefly instead of vanishing at once.
   const [outcomes, setOutcomes] = useState<Record<string, 'approved' | 'denied'>>({})
+  // Resolved cards dismissed manually or after RESOLVED_DISMISS_MS; outcomes stay so pending/Keep going keep working.
+  const [dismissed, setDismissed] = useState<Record<string, true>>({})
   const seenPending = useRef<Set<string>>(new Set())
+  const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
+  const prevThread = useRef(threadId)
+
+  const clearTimers = () => {
+    for (const timer of timersRef.current.values()) clearTimeout(timer)
+    timersRef.current.clear()
+  }
+
+  const dismissResolved = (id: string) => {
+    const timer = timersRef.current.get(id)
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      timersRef.current.delete(id)
+    }
+    setDismissed((prev) => (prev[id] ? prev : { ...prev, [id]: true }))
+  }
+
+  useEffect(() => {
+    if (prevThread.current !== threadId) {
+      prevThread.current = threadId
+      clearTimers()
+      setOutcomes({})
+      setDismissed({})
+      setErrors({})
+      seenPending.current = new Set()
+    }
+    return clearTimers
+  }, [threadId])
 
   const items = approvalsForThread(list.data ?? [], threadId, sessionIds)
   for (const i of items) if (i.state === 'pending') seenPending.current.add(i.id)
@@ -95,10 +127,10 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
     enabled: hasSandboxGrant,
     retry: false,
   })
-  const resolved = items.filter((i) => outcomes[i.id]).slice(-RESOLVED_SHOWN)
+  const resolved = items.filter((i) => outcomes[i.id] && !dismissed[i.id]).slice(-RESOLVED_SHOWN)
   const answered = items.filter((i) => (i.state !== 'pending' || outcomes[i.id]) && seenPending.current.has(i.id)).length
   const canKeepGoing = pending.length === 0 && waiting && answered !== 0
-  const showSummary = answered !== 0 && !waiting
+  const showSummary = answered !== 0 && !waiting && resolved.length > 0
 
   const answer = async (item: NotificationItem, action: ApprovalAction, opts?: { starter?: string }) => {
     setBusy(item.id)
@@ -106,6 +138,12 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
     try {
       await executeNotificationAction(item.id, action, opts)
       setOutcomes((prev) => ({ ...prev, [item.id]: action === 'reject' || action === 'dismiss' ? 'denied' : 'approved' }))
+      const existing = timersRef.current.get(item.id)
+      if (existing !== undefined) clearTimeout(existing)
+      timersRef.current.set(
+        item.id,
+        setTimeout(() => dismissResolved(item.id), RESOLVED_DISMISS_MS),
+      )
     } catch (err) {
       if (!(err instanceof HqHttpError && err.status === HTTP_CONFLICT)) {
         const msg = err instanceof Error ? err.message : t('notice_action_try_again')
@@ -123,7 +161,7 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
     }
   }
 
-  if (!threadId || (pending.length === 0 && answered === 0 && resolved.length === 0 && !waiting)) {
+  if (!threadId || (pending.length === 0 && resolved.length === 0 && !waiting)) {
     return otherwise ? <div className="hq-slot">{otherwise}</div> : null
   }
   return (
@@ -131,10 +169,20 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
       <div className="max-w-4xl mx-auto space-y-2">
         {resolved.map((item) => (
           <section key={item.id} className="a-card" data-testid="approval-resolved" aria-label={item.title}>
-            <p className="text-xs">
-              <b>{item.title}</b> ·{' '}
-              {t(outcomes[item.id] === 'approved' ? 'chat_approval_approved' : 'chat_approval_denied')}
-            </p>
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs min-w-0">
+                <b>{item.title}</b> ·{' '}
+                {t(outcomes[item.id] === 'approved' ? 'chat_approval_approved' : 'chat_approval_denied')}
+              </p>
+              <button
+                type="button"
+                className="a-btn quiet compact"
+                aria-label={t('chat_approval_dismiss', { title: item.title })}
+                onClick={() => dismissResolved(item.id)}
+              >
+                <X className="a-ic sm" aria-hidden="true" />
+              </button>
+            </div>
           </section>
         ))}
         {live.map((item) => (

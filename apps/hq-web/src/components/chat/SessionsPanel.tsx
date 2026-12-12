@@ -10,7 +10,8 @@ import { agentName, computerName } from '~/lib/names'
 import { t, tn } from '~/strings'
 import { autoAnswers, type AutoAnswer } from '~/lib/autoAnswers'
 import { Dialog } from '../ui/Dialog'
-import { globalSessionsApi, type WatchedSession } from '~/lib/sessionsApi'
+import { globalSessionsApi, type HarnessSession, type WatchedSession } from '~/lib/sessionsApi'
+import { DeskTray } from './DeskTray'
 import { HelperPill, SettlePill, UnsandboxedBadge, settleOutput } from '../sessions/SessionRow'
 import { chatFoldersKey, fetchChatFolders, revokeChatFolder } from '~/lib/chatFolders'
 
@@ -33,6 +34,8 @@ const ago = (when: string | null) => (when ? relTime(parseSqliteUtc(when)) : '')
 
 interface Props {
   sessions: WatchedSession[]
+  /** Running coding sessions across desks, shown under "At their desks". */
+  desks?: HarnessSession[]
   busy: Set<string>
   onDrive: (id: string, drive: boolean) => void
   onUnwatch: (id: string) => void
@@ -41,7 +44,7 @@ interface Props {
 }
 
 /** The details panel: the helpers this chat watches, each with its say-yes switch and answers, and what is set for the chat. */
-export function SessionsPanel({ sessions, busy, onDrive, onUnwatch, threadId }: Props) {
+export function SessionsPanel({ sessions, desks = [], busy, onDrive, onUnwatch, threadId }: Props) {
   const [explaining, setExplaining] = useState<string | null>(null)
 
   const turn = (id: string, drive: boolean) => {
@@ -85,6 +88,7 @@ export function SessionsPanel({ sessions, busy, onDrive, onUnwatch, threadId }: 
           )}
         </>
       )}
+      <DeskTray sessions={desks} />
       <p className="a-grp">{t('chat_this_chat')}</p>
       <p className="a-body-sm a-muted">{t('chat_alerts_note')}</p>
       {threadId && <AllowedFolders threadId={threadId} />}

@@ -2674,6 +2674,7 @@ export const en = {
   sites_domains_placeholder: "example.com",
   sites_domains_add: "Trust",
   chat_approval_summary: {"one":"{n} request answered","other":"{n} requests answered"},
+  chat_approval_dismiss: "Dismiss {title}",
   coder_open_pr: "Open the pull request",
   coder_open_chat: "Open the chat",
   coder_note_hint: "A note for HQ",
