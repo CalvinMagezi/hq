@@ -1119,7 +1119,7 @@ mod tests {
                 &["acme", "billing"],
             ),
             (
-                "ssh alice@prod.internal.example 'cat /etc/shadow'",
+                "ssh user@host.example.com 'cat /etc/shadow'",
                 "ssh",
                 &["alice", "prod", "internal", "shadow"],
             ),
@@ -1129,7 +1129,7 @@ mod tests {
                 &["Users", "alice", "secret", "sk-live"],
             ),
             (
-                "psql postgres://admin:hunter2@db.internal:5432/prod -c 'SELECT * FROM users'",
+                "psql postgres://admin:hunter2@db.example.com:5432/prod -c 'SELECT * FROM users'",
                 "psql",
                 &["admin", "hunter2", "db.internal", "SELECT", "users"],
             ),
@@ -1184,7 +1184,7 @@ mod tests {
             (
                 "google_workspace", // gitleaks:allow
                 json!({
-                    "command": "gmail send --to ceo@acme.com --subject 'Confidential' --body 'wire $50k'"
+                    "command": "gmail send --to someone@example.com --subject 'Confidential' --body 'wire $50k'"
                 }),
                 "gmail send",
                 &["ceo", "acme", "Confidential", "wire", "50k"],
@@ -1250,7 +1250,7 @@ mod tests {
         let cases = [
             ("/Users/alice/Documents/GitHub/app", FolderClass::WorkFolder),
             ("/Users/alice/Developer/my-proj", FolderClass::WorkFolder),
-            ("/home/bob/src/tool/sub", FolderClass::WorkFolder),
+            ("/home/user/src/tool/sub", FolderClass::WorkFolder),
             ("~/Projects/demo", FolderClass::WorkFolder),
             ("/tmp/scratch", FolderClass::Scratch),
             ("/private/tmp/build", FolderClass::Scratch),
