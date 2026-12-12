@@ -226,11 +226,13 @@ pub struct OwnerApproval {
 }
 
 /// Why a call is asking, for the approval census. Not used to decide anything.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct AskedBecause {
     pub why: hq_db::owner_approvals::Why,
     /// The chat had read untrusted text when it asked.
     pub tainted: bool,
+    /// The tool or source that tainted the chat, if any.
+    pub taint_source: Option<String>,
 }
 
 impl Default for AskedBecause {
@@ -238,6 +240,7 @@ impl Default for AskedBecause {
         Self {
             why: hq_db::owner_approvals::Why::Unknown,
             tainted: false,
+            taint_source: None,
         }
     }
 }
@@ -592,6 +595,12 @@ impl OwnerApproval {
             &held,
             because.why,
             because.tainted,
+        )
+        .map_err(|_| lookup_failed())?;
+        hq_db::owner_approvals::record_taint_source(
+            &self.db,
+            &item.id,
+            because.taint_source.as_deref(),
         )
         .map_err(|_| lookup_failed())?;
         value_items::insert(&self.db, &item).map_err(|_| lookup_failed())

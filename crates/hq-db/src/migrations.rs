@@ -193,7 +193,8 @@ mod tests {
     const KNOWN_SHARED_NUMBERS: &[u32] = &[12];
     /// Numbers no migration has, because none was ever written under them. Nothing new belongs
     /// here either: a gap is a mistake unless someone says why.
-    const KNOWN_MISSING_NUMBERS: &[u32] = &[6];
+    /// 204 is reserved by a parallel branch (workstream W1).
+    const KNOWN_MISSING_NUMBERS: &[u32] = &[6, 204];
 
     /// What is wrong with a list of migration names, in words a person can act on. Empty means
     /// the list is fine. The names are the file names without `.sql`.

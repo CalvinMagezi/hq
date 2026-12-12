@@ -95,6 +95,14 @@ const FILES: &[(&str, &str)] = &[
         include_str!("../../hq-cli/src/commands/start/daemon/tasks_periodic/scorecard.rs"),
     ),
     (
+        "hq-db/src/approval_decisions.rs",
+        include_str!("../../hq-db/src/approval_decisions.rs"),
+    ),
+    (
+        "hq-cli/src/commands/approvals.rs",
+        include_str!("../../hq-cli/src/commands/approvals.rs"),
+    ),
+    (
         "hq-web/src/capabilities_api.rs",
         include_str!("../../hq-web/src/capabilities_api.rs"),
     ),
@@ -126,4 +134,33 @@ fn adoption_code_has_no_way_off_the_device() {
         }
     }
     assert!(found.is_empty(), "adoption code reaches out: {found:?}");
+}
+
+#[test]
+fn no_tool_or_mcp_reads_or_writes_approval_decisions() {
+    fn walk(dir: &std::path::Path, hits: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, hits);
+            } else if path.extension().and_then(|e| e.to_str()) == Some("rs")
+                && let Ok(src) = std::fs::read_to_string(&path)
+                && src.contains("approval_decisions")
+            {
+                hits.push(path.display().to_string());
+            }
+        }
+    }
+
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut hits = Vec::new();
+    walk(&manifest.join("src"), &mut hits);
+    walk(&manifest.join("../hq-mcp/src"), &mut hits);
+    assert!(
+        hits.is_empty(),
+        "no tool or MCP handler may read or write approval_decisions: {hits:?}"
+    );
 }
