@@ -87,7 +87,10 @@ async fn a_call_parked_in_a_clean_chat_does_not_run_once_the_chat_is_tainted() {
         tainted: true,
         ..AskedBecause::default()
     };
-    let text = approval.check_asked("bash", &args, tainted).await.unwrap();
+    let text = approval
+        .check_asked("bash", &args, tainted.clone())
+        .await
+        .unwrap();
     assert!(text.contains("read outside text after"), "{text}");
 }
 
@@ -99,7 +102,10 @@ async fn a_call_parked_in_a_tainted_chat_runs_when_approved_and_still_tainted() 
         tainted: true,
         ..AskedBecause::default()
     };
-    approval.check_asked("bash", &args, tainted).await.unwrap();
+    approval
+        .check_asked("bash", &args, tainted.clone())
+        .await
+        .unwrap();
     assert!(value_items::approve_by_id(&db, &newest_request(&db)).unwrap());
     assert!(approval.check_asked("bash", &args, tainted).await.is_none());
 }
@@ -199,7 +205,10 @@ async fn the_taint_recheck_lasts_as_long_as_the_approval_can_be_spent() {
             tainted: true,
             ..AskedBecause::default()
         };
-        let text = approval.check_asked("bash", &args, tainted).await.unwrap();
+        let text = approval
+            .check_asked("bash", &args, tainted.clone())
+            .await
+            .unwrap();
         assert!(text.contains("read outside text after"), "{status}: {text}");
     }
 }

@@ -10,3 +10,9 @@ b0250b78c27f91c350cca907834fa3f91bcc87be:apps/site/public/install.ps1:generic-ap
 # Reviewed: a made-up Google file id in a cloud command test; the line carries
 # `gitleaks:allow` from a later commit.
 d62e036cf5527b02cdb0063373a4f165f624896f:crates/hq-tools/src/host_run/cloud_tests.rs:generic-api-key:234
+# Reviewed: made-up secrets in the tests that prove command shapes never keep one;
+# the lines carry `gitleaks:allow` from a later commit.
+2dc33af0f77a6eefb6922d3bc1b7029f0e91196d:crates/hq-db/src/approval_decisions.rs:curl-auth-header:1044
+2dc33af0f77a6eefb6922d3bc1b7029f0e91196d:crates/hq-db/src/approval_decisions.rs:curl-auth-user:1185
+2dc33af0f77a6eefb6922d3bc1b7029f0e91196d:crates/hq-db/src/approval_decisions.rs:generic-api-key:1029
+2dc33af0f77a6eefb6922d3bc1b7029f0e91196d:crates/hq-db/src/approval_decisions.rs:generic-api-key:1039

@@ -71,6 +71,20 @@ pub fn record_why(
     })
 }
 
+/// Records the taint source tool name on an existing `owner_approvals` row, when tainted.
+pub fn record_taint_source(db: &Database, item_id: &str, taint_source: Option<&str>) -> Result<()> {
+    let Some(source) = taint_source.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(());
+    };
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE owner_approvals SET taint_source = ?2 WHERE item_id = ?1 AND taint_source IS NULL",
+            params![item_id, source],
+        )?;
+        Ok(())
+    })
+}
+
 /// The tool, arguments and key of the approval behind `item_id`.
 pub fn call_of(
     db: &Database,

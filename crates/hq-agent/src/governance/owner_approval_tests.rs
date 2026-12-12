@@ -633,6 +633,7 @@ async fn a_tainted_chat_asking_for_an_unsandboxed_helper_says_so_first_and_names
     let tainted = AskedBecause {
         why: hq_db::owner_approvals::Why::Policy,
         tainted: true,
+        taint_source: Some("web_fetch".into()),
     };
     let body_of = |id: String| -> String {
         db.with_conn(|c| {

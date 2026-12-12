@@ -1,9 +1,7 @@
-//! `hq approvals census`: which kinds of call asked you, how often, and what you answered.
+//! `hq approvals`: inspect local owner-approval records (`census` and `stats`).
 //!
-//! Read on this machine from the approval records. It prints counts and tool names only, never
-//! the arguments of a call or any message, so it is safe to read over `adb` or paste into a note.
-//! The point is to settle, with numbers, whether approval spam is mostly calls that could simply
-//! run or calls that deserve a person (Phase 0 of the one-assistant plan).
+//! Read on this machine from the approval records. It prints counts, wait times, tool names,
+//! and stripped command shapes only, never argument values, paths, flag values, or message text.
 
 use std::io::Write;
 
@@ -12,10 +10,11 @@ use clap::Subcommand;
 use hq_agent::governance::approval_census::{ApprovalClass, Census, census};
 use hq_core::config::HqConfig;
 use hq_db::Database;
+use hq_db::approval_decisions::{StatsReport, top_shapes};
 
 /// The week the plan asks for.
 const DEFAULT_DAYS: i64 = 7;
-/// Tools listed under the class table.
+/// Tools listed under the class table, and default top shapes for `stats`.
 const TOP_TOOLS: usize = 10;
 
 #[derive(Subcommand)]
@@ -29,18 +28,43 @@ pub enum ApprovalsAction {
         #[arg(long)]
         json: bool,
     },
+    /// Show the command shapes that cost the most waiting, with verdict counts
+    Stats {
+        /// How many days back to read (default 7)
+        #[arg(long)]
+        days: Option<i64>,
+        /// Maximum number of shapes to show (default 10)
+        #[arg(long)]
+        limit: Option<usize>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 pub fn run(config: &HqConfig, action: ApprovalsAction) -> Result<()> {
+    let db = Database::open(&config.db_path())?;
+    let mut out = std::io::stdout();
     match action {
         ApprovalsAction::Census { days, json } => {
-            let db = Database::open(&config.db_path())?;
             let c = census(&db, days.unwrap_or(DEFAULT_DAYS))?;
-            let mut out = std::io::stdout();
             if json {
                 writeln!(out, "{}", serde_json::to_string_pretty(&c)?)?;
             } else {
                 render(&c, &mut out)?;
+            }
+            Ok(())
+        }
+        ApprovalsAction::Stats { days, limit, json } => {
+            let report = top_shapes(
+                &db,
+                days.unwrap_or(DEFAULT_DAYS),
+                limit.unwrap_or(TOP_TOOLS),
+            )?;
+            if json {
+                writeln!(out, "{}", serde_json::to_string_pretty(&report)?)?;
+            } else {
+                render_stats(&report, &mut out)?;
             }
             Ok(())
         }
@@ -132,4 +156,111 @@ fn render(c: &Census, out: &mut dyn Write) -> Result<()> {
          scope taint to what the model can see, not to loosen the tools."
     )?;
     Ok(())
+}
+
+fn format_wait(secs: i64) -> String {
+    let secs = secs.max(0);
+    let hours = secs / 3600;
+    let mins = (secs % 3600) / 60;
+    let rem = secs % 60;
+    if hours > 0 {
+        format!("{hours}h {mins}m")
+    } else if mins > 0 {
+        format!("{mins}m {rem}s")
+    } else {
+        format!("{rem}s")
+    }
+}
+
+fn render_stats(report: &StatsReport, out: &mut dyn Write) -> Result<()> {
+    writeln!(
+        out,
+        "Approval decisions in the last {} days: {} (total wait: {})",
+        report.days,
+        report.total_decisions,
+        format_wait(report.total_wait_secs)
+    )?;
+    if report.total_decisions == 0 || report.shapes.is_empty() {
+        writeln!(
+            out,
+            "No approval decisions recorded in the last {} days.",
+            report.days
+        )?;
+        return Ok(());
+    }
+    writeln!(
+        out,
+        "\n  {:<36} {:>10} {:>6} {:>8} {:>8} {:>7}",
+        "Shape", "wait", "total", "approved", "declined", "expired"
+    )?;
+    for row in &report.shapes {
+        writeln!(
+            out,
+            "  {:<36} {:>10} {:>6} {:>8} {:>8} {:>7}",
+            row.label(),
+            format_wait(row.total_wait_secs),
+            row.total,
+            row.approved,
+            row.declined,
+            row.expired,
+        )?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hq_db::approval_decisions::ShapeStats;
+
+    #[test]
+    fn stats_render_prints_top_shapes_and_verdict_counts() {
+        let report = StatsReport {
+            days: 7,
+            total_decisions: 4,
+            total_wait_secs: 425,
+            shapes: vec![
+                ShapeStats {
+                    tool: "host_run".into(),
+                    shape: "git push".into(),
+                    total: 3,
+                    approved: 2,
+                    declined: 1,
+                    expired: 0,
+                    total_wait_secs: 365,
+                },
+                ShapeStats {
+                    tool: "write_file".into(),
+                    shape: String::new(),
+                    total: 1,
+                    approved: 0,
+                    declined: 0,
+                    expired: 1,
+                    total_wait_secs: 60,
+                },
+            ],
+        };
+        let mut buf = Vec::new();
+        render_stats(&report, &mut buf).unwrap();
+        let text = String::from_utf8(buf).unwrap();
+        assert!(text.contains("Approval decisions in the last 7 days: 4 (total wait: 7m 5s)"));
+        assert!(text.contains("host_run: git push"));
+        assert!(text.contains("6m 5s"));
+        assert!(text.contains("write_file"));
+        assert!(text.contains("1m 0s"));
+    }
+
+    #[test]
+    fn stats_render_handles_empty_window() {
+        let report = StatsReport {
+            days: 7,
+            total_decisions: 0,
+            total_wait_secs: 0,
+            shapes: Vec::new(),
+        };
+        let mut buf = Vec::new();
+        render_stats(&report, &mut buf).unwrap();
+        let text = String::from_utf8(buf).unwrap();
+        assert!(text.contains("No approval decisions recorded in the last 7 days."));
+    }
 }

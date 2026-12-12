@@ -2,6 +2,7 @@
 
 pub mod adoption;
 pub mod app_lock;
+pub mod approval_decisions;
 pub mod approval_followup;
 pub mod ask_requests;
 pub mod background_turns;

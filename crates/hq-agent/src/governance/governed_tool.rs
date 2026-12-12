@@ -239,6 +239,7 @@ impl GovernedTool {
         let because = super::AskedBecause {
             why: hq_db::owner_approvals::Why::Taint,
             tainted: self.taint.is_tainted(),
+            taint_source: self.taint.source(),
         };
         approval
             .check_asked_noted(self.inner.name(), args, because, Some(&note))
@@ -663,6 +664,7 @@ impl GovernedTool {
         let because = super::AskedBecause {
             why,
             tainted: self.taint.is_tainted(),
+            taint_source: self.taint.source(),
         };
         let denial = approval
             .check_asked_noted(tool_name, args, because, instead.as_deref())
