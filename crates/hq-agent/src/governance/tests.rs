@@ -2375,7 +2375,8 @@ async fn read_only_mode_asks_the_owner_instead_of_refusing() {
 
 const WORK: &str = "/Users/alice/Documents/GitHub/app";
 const SHEET_ID: &str = "1AbCdEfGhIjKlMnOpQrSt";
-const SHEET_PARAMS: &str = r#"{"spreadsheetId":"1AbCdEfGhIjKlMnOpQrSt","range":"A1"}"#;
+const SHEET_PARAMS: &str =
+    r#"{"spreadsheetId":"1AbCdEfGhIjKlMnOpQrSt","range":"A1","valueInputOption":"RAW"}"#;
 
 fn call_in(cwd: &str, argv: Value) -> Value {
     let mut call = probe_call(argv);

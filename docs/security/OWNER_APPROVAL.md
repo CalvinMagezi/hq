@@ -170,7 +170,9 @@ unasked in a work folder, and none runs on a turn with nobody to ask.
     (`spreadsheetId`, `documentId` or `presentationId`, once, a plain Google file id). The id is part
     of the label, so an allow covers that one file and the same command on another file asks again.
     This matters because allows hold in a chat that has read outside text: the destination is fixed
-    by the owner's yes, not by the model. No id means no allow.
+    by the owner's yes, not by the model. No id means no allow. A sheet write must also say
+    `"valueInputOption":"RAW"`: a formula such as `IMPORTDATA` would make Google fetch an address
+    of the writer's choosing, sending the sheet's contents out.
   - **Everything else asks every time**, including sharing, mail filters, role and IAM changes,
     database pushes, promotions, and every `stripe` command (not on the list at all).
   An allow matches its exact label only, in the same chat, computer and folder, for eight hours

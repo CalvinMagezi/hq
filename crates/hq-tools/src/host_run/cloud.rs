@@ -49,6 +49,10 @@ fn write_id_key(service: &str) -> Option<&'static str> {
     }
 }
 
+/// The only `valueInputOption` a sheet write may be allowed with. `USER_ENTERED` stores formulas,
+/// and Google fetches the addresses in one such as `IMPORTDATA`, so text could leave that way.
+const LITERAL_VALUES: &str = "RAW";
+
 /// A Google file id: letters, digits, `-` and `_`, as long as real ones.
 fn file_id(v: &str) -> bool {
     (10..=100).contains(&v.len())
@@ -83,7 +87,14 @@ fn write_destination(path: &[&str], flags: &[&str]) -> Option<String> {
         return None;
     }
     let json: Value = serde_json::from_str(params).ok()?;
-    let id = json.as_object()?.get(key)?.as_str()?;
+    let object = json.as_object()?;
+    let literal = key != "spreadsheetId"
+        || (params.matches("\"valueInputOption\"").count() == 1
+            && object.get("valueInputOption")?.as_str()? == LITERAL_VALUES);
+    if !literal {
+        return None;
+    }
+    let id = object.get(key)?.as_str()?;
     file_id(id).then(|| id.to_string())
 }
 
@@ -145,7 +156,15 @@ const DENIED_WORDS: &[&str] = &[
 ];
 
 /// A word that mentions something secret anywhere inside it.
-const SECRET_PARTS: &[&str] = &["secret", "token", "key", "credential", "password", "passwd"];
+const SECRET_PARTS: &[&str] = &[
+    "secret",
+    "decrypt",
+    "token",
+    "key",
+    "credential",
+    "password",
+    "passwd",
+];
 
 /// Flags that upload, write to a file or read one, by prefix. `-o` and `-f` are the short forms.
 const FILE_FLAG_PREFIXES: &[&str] = &[

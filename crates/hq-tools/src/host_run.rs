@@ -345,7 +345,8 @@ pub fn describe(args: &Value) -> Option<String> {
                 .is_some_and(|v| matches!(v, "update" | "append"));
             let covers = if write {
                 "It writes to that one file only: the same command on another file, or any other \
-                 subcommand, asks again."
+                 subcommand, asks again. A sheet write is covered only while it stores plain values, never \
+                 formulas."
             } else {
                 "It is a read: it covers those words with whatever flags follow them, and any other \
                  subcommand asks again."
