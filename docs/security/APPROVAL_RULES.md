@@ -42,14 +42,18 @@ Project, tool, shape and destination, all four, matched exactly (`hq_db::approva
 ## How a rule is earned and used
 
 1. A push that would ask is read on the computer. The governance layer
-   (`governance/approval_rules.rs`) stores a **candidate** for the card: the project and
-   destination it read, and whether the approval counts. A candidate changes nothing.
+   (`governance/approval_rules.rs`) holds what it read in memory for that turn and call, and when
+   the card is made writes it as the **candidate of that one inbox item**: the project and
+   destination, and whether the approval counts. A candidate changes nothing. It belongs to the
+   item, never to a key two cards share, so a later card (a sub-agent's, a driver's, one raised
+   when the computer could not be read or after `origin` changed) has no candidate and offers
+   nothing (`a_later_card_inherits_no_offer_from_an_offered_one`).
 2. The owner's answer on their own channel counts it (`approval_rules_api::note_answer`). Only a
    candidate the outbound check cleared, on a turn the owner typed, in a chat that had read no
    outside text from the web, mail or a document (a soft local look does not stop it), counts.
 3. The card after three counted approvals offers "Always allow pushing <destination>". Choosing it
    approves that call too and makes the rule (the store refuses a rule with fewer than three).
-4. A later push covered by a rule is read again on the computer. It runs only when the check is
+4. A later push covered by a rule is read again on the computer, and the rule is read from the store once more right before the push (`rule::vouch` and `rule::confirm`), so a revoke or Stop everything landing in between stops it. It runs only when the check is
    clean and `origin` names the rule's project, and then pushes the checked commit to the validated
    address. The tool re-checks (`execute`), so a commit or setting changed in between is caught.
 5. Each use moves the end of the rule forward a month. A rule unused for a month lapses.
@@ -72,9 +76,13 @@ one SQL statement (`use_rule`), with no cache. Tests with two turn ids in one ch
 `approval_rules_tests::a_rule_and_its_removal_belong_to_the_project_not_to_a_turn`,
 `approval_rules_api::tests::three_approvals_in_any_turns_or_chats_earn_the_offer_and_the_owner_makes_the_rule`.
 
-**One decline removes the rule, on every channel.** The route's own call and every path that records
-a decline (inbox answer, token link, terminal) reach `approval_decisions::record_for_item_on`, which
-removes the rule for that card's candidate and the approvals that earned it
+**One decline removes the rule, on every channel, and fails closed.** The route's own call and every
+path that records a decline (inbox answer, token link, terminal) reach `approval_rules::on_decline`.
+It removes the rule the card's candidate names and, from the card's own call whether or not it had a
+candidate, every rule for that branch (a decline of `git push origin <branch>`) or every rule (any
+other form of `git push`). If that cannot be done it retires every rule; if even that fails the web
+route answers 500 and the owner retries, and the decline is not called done
+(`approval_rules::tests::a_decline_*`)
 (`approval_rules_api::tests::one_decline_removes_the_rule_whichever_way_it_is_given`).
 
 ## Other rules a rule does not override

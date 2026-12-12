@@ -233,6 +233,30 @@ async fn a_rule_and_its_removal_belong_to_the_project_not_to_a_turn() {
             .contains(rule::RULE_ARG)
     );
 
+    // A call a rule already cleared is read once more right before its push: the rule must still
+    // be there then. A revoke landing after the clearance stops the push (Stop everything is the same store write, tested in hq-web).
+    let seen: Value = serde_json::from_str(&run(&turn_two, &push("rule-turns-a")).await).unwrap();
+    assert!(rule::confirm(&seen).is_ok(), "still covered: it goes");
+    let cleared: Value =
+        serde_json::from_str(&run(&turn_two, &push("rule-turns-a")).await).unwrap();
+    let id = approval_rules::list(&db, chrono::Utc::now().timestamp()).unwrap()[0].id;
+    assert!(approval_rules::revoke(&db, id, chrono::Utc::now().timestamp()).unwrap());
+    assert!(
+        rule::confirm(&cleared).is_err(),
+        "revoked after the clearance and before the push: nothing is pushed"
+    );
+    let db_b = db_with_rule("acme/widgets", "rule-turns-a");
+    let cleared: Value =
+        serde_json::from_str(&run(&turn(&db_b, "web:t1"), &push("rule-turns-a")).await).unwrap();
+    let b_id = approval_rules::list(&db_b, chrono::Utc::now().timestamp()).unwrap()[0].id;
+    assert!(approval_rules::revoke(&db_b, b_id, chrono::Utc::now().timestamp()).unwrap());
+    assert!(
+        rule::confirm(&cleared).is_err(),
+        "a revoke in a second database lands in the same window"
+    );
+    // Put the rule back for the revoke checks below.
+    owner_made_a_rule(&db, "acme/widgets", "rule-turns-a");
+
     // The owner revokes it. Every turn, live or new, asks on its next call.
     let id = approval_rules::list(&db, chrono::Utc::now().timestamp()).unwrap()[0].id;
     assert!(approval_rules::revoke(&db, id, chrono::Utc::now().timestamp()).unwrap());
@@ -288,16 +312,17 @@ async fn unattended_driver_and_sub_agent_turns_neither_use_nor_earn_a_rule() {
     let resumed = turn(&db, "web:t1");
     resumed.taint().set_resumed_by_answer();
     assert!(waits(&run(&resumed, &push("rule-quiet-b")).await));
-    let card = approval_rules::candidate(&db, &only_key(&db))
+    let card = approval_rules::candidate(&db, &newest_item(&db))
         .unwrap()
         .unwrap();
     assert!(!card.countable && !card.offered);
 }
 
-fn only_key(db: &hq_db::Database) -> String {
+/// The newest `host_run` card of the chat, as its inbox item id.
+fn newest_item(db: &hq_db::Database) -> String {
     db.with_conn(|c| {
         Ok(c.query_row(
-            "SELECT approval_key FROM approval_rule_candidates",
+            "SELECT id FROM value_items WHERE dedup_key LIKE '%:host_run:%' ORDER BY rowid DESC LIMIT 1",
             [],
             |r| r.get(0),
         )?)
@@ -311,7 +336,7 @@ fn only_key(db: &hq_db::Database) -> String {
 async fn the_card_offers_a_rule_only_after_three_clean_approvals_of_the_same_thing() {
     let k = key("acme/widgets", "rule-offer-a");
     let offered = |db: &hq_db::Database| {
-        approval_rules::candidate(db, &only_key(db))
+        approval_rules::candidate(db, &newest_item(db))
             .unwrap()
             .unwrap()
             .offered
@@ -468,4 +493,88 @@ async fn commands_outside_the_allow_list_leave_no_candidate() {
         assert_eq!(candidates(&fresh), 0, "{argv}");
     }
     drop(db);
+}
+
+async fn approve_and_spend(db: &Arc<hq_db::Database>, guardian: &ToolGuardian, call: &Value) {
+    let id = newest_item(db);
+    assert!(hq_db::value_items::approve_by_id(db, &id).unwrap());
+    assert!(
+        !waits(&run(guardian, call).await),
+        "the approved call runs once"
+    );
+}
+
+/// Requirement 5, with the table not empty: a card raised by a sub-agent, a driver turn, a turn
+/// that could not read the computer or one raised after `origin` changed, in the chat of an
+/// offered card, inherits none of its offer, so none of them can make a rule or name the old
+/// repository.
+#[tokio::test]
+async fn a_later_card_inherits_no_offer_from_an_offered_one() {
+    let db = new_db();
+    let k = key("acme/widgets", "rule-inherit-a");
+    for _ in 0..APPROVALS_FOR_OFFER {
+        approval_rules::record_approval(&db, &k, NOW).unwrap();
+    }
+    computer_says("rule-inherit-a", "acme/widgets");
+    let call = push("rule-inherit-a");
+
+    // The owner's own turn: the card is offered.
+    let own = turn(&db, "web:t1");
+    assert!(waits(&run(&own, &call).await));
+    let first = approval_rules::candidate(&db, &newest_item(&db))
+        .unwrap()
+        .unwrap();
+    assert!(first.offered && first.countable);
+    approve_and_spend(&db, &own, &call).await;
+
+    // A sub-agent of the same chat asks the same call: a new card, with no candidate.
+    let mut sub = ToolGuardian::new(
+        vec![std::env::temp_dir()],
+        SecurityProfile::Guarded,
+        PermissionMode::Default,
+    );
+    sub.set_owner_approval(Some(
+        OwnerApproval::new(db.clone(), "web:t1").without_rules(),
+    ));
+    assert!(waits(&run(&sub, &call).await));
+    let sub_card = newest_item(&db);
+    assert!(
+        approval_rules::candidate(&db, &sub_card).unwrap().is_none(),
+        "sub-agent"
+    );
+    approve_and_spend(&db, &sub, &call).await;
+
+    // A driver turn.
+    let driver = turn(&db, "web:t1");
+    driver.taint().set_driver_turn();
+    assert!(waits(&run(&driver, &call).await));
+    assert!(
+        approval_rules::candidate(&db, &newest_item(&db))
+            .unwrap()
+            .is_none(),
+        "driver"
+    );
+    approve_and_spend(&db, &driver, &call).await;
+
+    // The computer cannot be reached.
+    outbound::set_test_rule_verdict("rule-inherit-a", None, Verdict::Ask("unreachable".into()));
+    let blind = turn(&db, "web:t1");
+    assert!(waits(&run(&blind, &call).await));
+    assert!(
+        approval_rules::candidate(&db, &newest_item(&db))
+            .unwrap()
+            .is_none(),
+        "unreachable computer"
+    );
+    approve_and_spend(&db, &blind, &call).await;
+
+    // `origin` now names another repository: the card is about that one, and offers nothing.
+    computer_says("rule-inherit-a", "acme/other");
+    let moved = turn(&db, "web:t1");
+    assert!(waits(&run(&moved, &call).await));
+    let card = approval_rules::candidate(&db, &newest_item(&db))
+        .unwrap()
+        .unwrap();
+    assert_eq!(card.key.project, "acme/other");
+    assert!(!card.offered, "acme/other has earned nothing");
 }

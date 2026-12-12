@@ -234,6 +234,8 @@ pub struct OwnerApproval {
     /// A sub-agent's copy: it asks under the chat's approvals but neither applies nor earns a rule
     /// (`approval_rules.rs`).
     pub(super) rules_off: bool,
+    /// What this turn read for a card it is about to raise (`approval_rules.rs`).
+    pub(super) pending_rule: super::approval_rules::PendingMap,
 }
 
 /// Why a call is asking, for the approval census. Not used to decide anything.
@@ -434,6 +436,7 @@ impl OwnerApproval {
                 .filter(|q| !q.is_empty())
                 .map(str::to_string),
             rules_off: false,
+            pending_rule: Default::default(),
         })
     }
 
@@ -445,6 +448,7 @@ impl OwnerApproval {
             scope: self.scope.clone(),
             spoken: self.spoken.clone(),
             rules_off: true,
+            pending_rule: Default::default(),
         })
     }
 
@@ -672,7 +676,9 @@ impl OwnerApproval {
             because.taint_source.as_deref(),
         )
         .map_err(|_| lookup_failed())?;
-        value_items::insert(&self.db, &item).map_err(|_| lookup_failed())
+        value_items::insert(&self.db, &item).map_err(|_| lookup_failed())?;
+        self.bind_candidate(key, &item.id);
+        Ok(())
     }
 
     async fn wait(

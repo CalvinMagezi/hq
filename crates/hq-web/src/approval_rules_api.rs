@@ -16,13 +16,10 @@ use crate::WsState;
 use crate::error::ApiError;
 
 /// The rule the owner's "always allow this here" on request `val_id` would make, or the reason it
-/// cannot: the card must have offered it, which the governance layer decided from the computer's
-/// own reading and the count of the owner's earlier approvals.
+/// cannot: this very card must have offered it, which the governance layer decided from the
+/// computer's own reading and the count of the owner's earlier approvals when it made the card.
 pub(crate) fn rule_to_make(db: &hq_db::Database, val_id: &str) -> Result<RuleKey, String> {
-    let (_, _, key) = hq_db::owner_approvals::call_of(db, val_id)
-        .map_err(|_| "the request could not be read".to_string())?
-        .ok_or_else(|| "that request is not an approval".to_string())?;
-    let candidate = approval_rules::candidate(db, &key)
+    let candidate = approval_rules::candidate(db, val_id)
         .map_err(|_| "the request could not be read".to_string())?
         .ok_or_else(|| "this request offers no rule".to_string())?;
     if !(candidate.offered && candidate.countable) {
@@ -31,11 +28,9 @@ pub(crate) fn rule_to_make(db: &hq_db::Database, val_id: &str) -> Result<RuleKey
     Ok(candidate.key)
 }
 
-/// What the owner's answer to request `val_id` means for rules. Called once per answer, from the
-/// answer route only.
+/// What the owner's yes to request `val_id` means for rules. Called once per first answer, from
+/// the answer route only.
 ///
-/// - A decline (or a dismissal) removes the rule for what the card was about, and the approvals
-///   that earned it.
 /// - A yes counts one approval, when the card was countable (checked by the computer, in a chat
 ///   that had read no outside text, on a turn the owner typed).
 /// - "Always allow this here" (`make_rule`) counts the yes and then makes the rule.
@@ -44,27 +39,27 @@ pub(crate) fn rule_to_make(db: &hq_db::Database, val_id: &str) -> Result<RuleKey
 pub(crate) fn note_answer(
     db: &hq_db::Database,
     val_id: &str,
-    approved: bool,
     make_rule: bool,
 ) -> anyhow::Result<()> {
-    let Some((_, _, key)) = hq_db::owner_approvals::call_of(db, val_id)? else {
+    let Some(candidate) = approval_rules::candidate(db, val_id)? else {
         return Ok(());
     };
-    let Some(candidate) = approval_rules::candidate(db, &key)? else {
-        return Ok(());
-    };
-    let now = chrono::Utc::now().timestamp();
-    if !approved {
-        return approval_rules::remove_on_decline(db, &candidate.key, now);
-    }
     if !candidate.countable {
         return Ok(());
     }
+    let now = chrono::Utc::now().timestamp();
     approval_rules::record_approval(db, &candidate.key, now)?;
     if make_rule && candidate.offered {
         approval_rules::create(db, &candidate.key, now)?;
     }
     Ok(())
+}
+
+/// The owner declined (or dismissed) request `val_id`: the rule it was about is removed, with
+/// what earned it, whether or not the card had a candidate, and every rule goes if the exact one
+/// cannot be told or removed. An error means a rule may have survived: the caller must say so.
+pub(crate) fn note_decline(db: &hq_db::Database, val_id: &str) -> anyhow::Result<()> {
+    approval_rules::on_decline(db, val_id, chrono::Utc::now().timestamp())
 }
 
 async fn blocking<T: Send + 'static>(
@@ -124,7 +119,7 @@ mod tests {
             "host": "mac", "cwd": "/w", "argv": ["git", "push", "origin", "feat-a"]
         });
         hq_db::owner_approvals::record(db, &id, "host_run", &call).unwrap();
-        hq_db::approval_rules::put_candidate(db, &dedup, &key(), countable, offered, 1_800_000_000)
+        hq_db::approval_rules::put_candidate(db, &id, &key(), countable, offered, 1_800_000_000)
             .unwrap();
         id
     }
@@ -142,7 +137,7 @@ mod tests {
         // Two turn ids of one chat and a second chat; the key names the chat, not the turn.
         for (n, chat) in ["web:t1", "web:t1", "web:t2"].into_iter().enumerate() {
             let id = card(&db, chat, n as u32, true, false);
-            note_answer(&db, &id, true, false).unwrap();
+            note_answer(&db, &id, false).unwrap();
         }
         assert_eq!(
             hq_db::approval_rules::approvals(&db, &key()).unwrap(),
@@ -152,7 +147,7 @@ mod tests {
         // The fourth card offers it; the owner's "always allow this here" makes it.
         let fourth = card(&db, "web:t1", 3, true, true);
         assert!(rule_to_make(&db, &fourth).is_ok());
-        note_answer(&db, &fourth, true, true).unwrap();
+        note_answer(&db, &fourth, true).unwrap();
         assert_eq!(live(&db), 1);
         let rules = hq_db::approval_rules::list(&db, chrono::Utc::now().timestamp()).unwrap();
         assert_eq!(
@@ -172,10 +167,10 @@ mod tests {
         assert!(rule_to_make(&db, &uncountable).is_err());
         // Not even an offered card: a plain yes counts, and makes nothing.
         let offered = card(&db, "web:t1", 2, true, true);
-        note_answer(&db, &offered, true, false).unwrap();
+        note_answer(&db, &offered, false).unwrap();
         assert_eq!(live(&db), 0);
         // And a "make it" on a card whose count is short makes nothing either (the store checks).
-        note_answer(&db, &offered, true, true).unwrap_err();
+        note_answer(&db, &offered, true).unwrap_err();
         assert_eq!(live(&db), 0);
         // A request that is not an approval at all.
         assert!(rule_to_make(&db, "val_nope").is_err());
@@ -188,7 +183,7 @@ mod tests {
         let db = Database::open_memory().unwrap();
         for n in 0..5 {
             let id = card(&db, "web:t1", n, false, false);
-            note_answer(&db, &id, true, false).unwrap();
+            note_answer(&db, &id, false).unwrap();
         }
         assert_eq!(hq_db::approval_rules::approvals(&db, &key()).unwrap(), 0);
     }
@@ -201,15 +196,15 @@ mod tests {
             let db = Database::open_memory().unwrap();
             for n in 0..3 {
                 let id = card(&db, "web:t1", n, true, false);
-                note_answer(&db, &id, true, false).unwrap();
+                note_answer(&db, &id, false).unwrap();
             }
             let fourth = card(&db, "web:t1", 3, true, true);
-            note_answer(&db, &fourth, true, true).unwrap();
+            note_answer(&db, &fourth, true).unwrap();
             assert_eq!(live(&db), 1, "{channel}");
             // A later card for the same destination (the rule lapsed in a chat, or a check held it).
             let later = card(&db, "web:t2", 4, true, false);
             match channel {
-                "route" => note_answer(&db, &later, false, false).unwrap(),
+                "route" => note_decline(&db, &later).unwrap(),
                 "answer_by_id" => {
                     hq_db::value_items::answer_by_id(&db, &later, "dismissed").unwrap();
                 }
@@ -230,10 +225,10 @@ mod tests {
         let db = Database::open_memory().unwrap();
         for n in 0..3 {
             let id = card(&db, "web:t1", n, true, false);
-            note_answer(&db, &id, true, false).unwrap();
+            note_answer(&db, &id, false).unwrap();
         }
         let fourth = card(&db, "web:t1", 3, true, true);
-        note_answer(&db, &fourth, true, true).unwrap();
+        note_answer(&db, &fourth, true).unwrap();
         assert_eq!(live(&db), 1);
         let report = crate::stop_everything::run(&db);
         assert_eq!(report.approval_rules, 1);
@@ -244,5 +239,59 @@ mod tests {
             })
             .unwrap();
         assert_eq!(why, "stop_everything");
+    }
+
+    /// A card with no candidate (a sub-agent's, a driver's, one raised when the computer could not
+    /// be read) offers nothing, counts nothing, and its decline still removes the rule.
+    #[test]
+    fn a_card_with_no_candidate_offers_nothing_and_its_decline_still_removes_the_rule() {
+        let db = Database::open_memory().unwrap();
+        for n in 0..3 {
+            let id = card(&db, "web:t1", n, true, false);
+            note_answer(&db, &id, false).unwrap();
+        }
+        let offered = card(&db, "web:t1", 3, true, true);
+        note_answer(&db, &offered, true).unwrap();
+        assert_eq!(live(&db), 1);
+        // The next card for the very same call (same key) is another item with no row.
+        let bare = card_without_candidate(&db, "web:t1", 3);
+        assert!(rule_to_make(&db, &bare).is_err(), "it inherits no offer");
+        note_answer(&db, &bare, true).unwrap();
+        assert_eq!(
+            hq_db::approval_rules::approvals(&db, &key()).unwrap(),
+            APPROVALS_FOR_OFFER + 1,
+            "and counts nothing"
+        );
+        for channel in ["route", "answer_by_id", "dismiss_by_id"] {
+            let db = Database::open_memory().unwrap();
+            for n in 0..3 {
+                let id = card(&db, "web:t1", n, true, false);
+                note_answer(&db, &id, false).unwrap();
+            }
+            note_answer(&db, &card(&db, "web:t1", 3, true, true), true).unwrap();
+            assert_eq!(live(&db), 1);
+            let bare = card_without_candidate(&db, "web:t2", 9);
+            match channel {
+                "route" => note_decline(&db, &bare).unwrap(),
+                "answer_by_id" => {
+                    hq_db::value_items::answer_by_id(&db, &bare, "dismissed").unwrap();
+                }
+                _ => assert!(hq_db::value_items::dismiss_by_id(&db, &bare).unwrap()),
+            }
+            assert_eq!(live(&db), 0, "{channel}");
+        }
+    }
+
+    fn card_without_candidate(db: &Database, chat: &str, n: u32) -> String {
+        let dedup = format!("owner-approval:{chat}:host_run:digest-{n}");
+        let item = ValueItem::new("owner-approval", ValueKind::ActionNeeded, "t", "b")
+            .with_dedup_key(&dedup);
+        let id = item.id.clone();
+        hq_db::value_items::emit(db, &item).unwrap();
+        let call = serde_json::json!({
+            "host": "mac", "cwd": "/w", "argv": ["git", "push", "origin", "feat-a"]
+        });
+        hq_db::owner_approvals::record(db, &id, "host_run", &call).unwrap();
+        id
     }
 }

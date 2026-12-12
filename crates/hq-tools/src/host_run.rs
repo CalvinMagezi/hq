@@ -609,6 +609,13 @@ impl HqTool for HostRunTool {
         let args = if let Some(project) = rule_project {
             match outbound::check_rule_push(&args).await {
                 Some((Some(seen), outbound::Verdict::Clear(checked))) if seen == project => {
+                    // The rule is read again after every check above and right before the push:
+                    // one removed in between (or Stop everything) stops it.
+                    if let Err(why) = rule::confirm(&args) {
+                        bail!(
+                            "Nothing was run: {why}. Make the same call again and the owner is asked."
+                        );
+                    }
                     let run = outbound::pushed_args(&args, &checked);
                     checked_push = Some(checked);
                     run

@@ -72,11 +72,12 @@ pub struct Candidate {
     pub offered: bool,
 }
 
-/// Remembers what the card for `approval_key` is about. Written by the governance layer, never
-/// from a model's words: the project and destination come from the computer.
+/// Remembers what the card of inbox item `item_id` is about. Written by the governance layer when
+/// it raises the card, never from a model's words: the project and destination come from the
+/// computer. One row per card, so no later card can inherit it.
 pub fn put_candidate(
     db: &Database,
-    approval_key: &str,
+    item_id: &str,
     key: &RuleKey,
     countable: bool,
     offered: bool,
@@ -88,15 +89,11 @@ pub fn put_candidate(
             params![now - CANDIDATE_KEEP_SECS],
         )?;
         c.execute(
-            "INSERT INTO approval_rule_candidates
-               (approval_key, project, tool, shape, destination, countable, offered, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-             ON CONFLICT(approval_key) DO UPDATE SET
-               project = excluded.project, tool = excluded.tool, shape = excluded.shape,
-               destination = excluded.destination, countable = excluded.countable,
-               offered = excluded.offered",
+            "INSERT OR REPLACE INTO approval_rule_candidates
+               (item_id, project, tool, shape, destination, countable, offered, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
-                approval_key,
+                item_id,
                 key.project,
                 key.tool,
                 key.shape,
@@ -110,13 +107,13 @@ pub fn put_candidate(
     })
 }
 
-/// The candidate behind `approval_key`, if the card had one.
-pub fn candidate(db: &Database, approval_key: &str) -> Result<Option<Candidate>> {
+/// The candidate of inbox item `item_id`, if the card had one.
+pub fn candidate(db: &Database, item_id: &str) -> Result<Option<Candidate>> {
     db.with_conn(|c| {
         Ok(c.query_row(
             "SELECT project, tool, shape, destination, countable, offered
-             FROM approval_rule_candidates WHERE approval_key = ?1",
-            params![approval_key],
+             FROM approval_rule_candidates WHERE item_id = ?1",
+            params![item_id],
             |r| {
                 Ok(Candidate {
                     key: RuleKey {
@@ -262,13 +259,36 @@ fn remove_on_decline_on(c: &rusqlite::Connection, key: &RuleKey, now: i64) -> Re
 
 /// The owner declined (or dismissed) the card of item `item_id`, on any channel: the web inbox, a
 /// token link, the terminal. Every path that records a decline calls this, so a decline removes
-/// the rule whichever way it was given. Nothing happens for a card with no candidate.
+/// the rule whichever way it was given, and fails closed:
+///
+/// 1. the rule the card's candidate names, with the approvals that earned it;
+/// 2. whatever the card's own call says, candidate or not: a decline of `git push origin <branch>`
+///    retires every rule for that branch, in any project, and a decline of any other form of
+///    `git push` retires every rule, because the destination cannot be told;
+/// 3. when either step cannot be done, every rule is retired. A rule never outlives a "no"; the
+///    owner makes it again by approving three times.
+///
+/// `Err` only when even step 3 failed, so the caller can refuse to call the decline done.
+pub fn on_decline(db: &Database, item_id: &str, now: i64) -> Result<()> {
+    db.with_conn(|c| decline_for_item_on(c, item_id, now))
+}
+
 pub(crate) fn decline_for_item_on(c: &rusqlite::Connection, item_id: &str, now: i64) -> Result<()> {
+    match decline_precisely(c, item_id, now) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            tracing::warn!(%e, "removing a rule on a decline failed; retiring every rule instead");
+            retire_all_on(c, now, "declined")?;
+            Ok(())
+        }
+    }
+}
+
+fn decline_precisely(c: &rusqlite::Connection, item_id: &str, now: i64) -> Result<()> {
     let key = c
         .query_row(
-            "SELECT r.project, r.tool, r.shape, r.destination
-             FROM value_items v JOIN approval_rule_candidates r ON r.approval_key = v.dedup_key
-             WHERE v.id = ?1",
+            "SELECT project, tool, shape, destination
+             FROM approval_rule_candidates WHERE item_id = ?1",
             params![item_id],
             |r| {
                 Ok(RuleKey {
@@ -280,10 +300,95 @@ pub(crate) fn decline_for_item_on(c: &rusqlite::Connection, item_id: &str, now: 
             },
         )
         .optional()?;
-    match key {
-        Some(key) => remove_on_decline_on(c, &key, now),
-        None => Ok(()),
+    if let Some(key) = key {
+        remove_on_decline_on(c, &key, now)?;
     }
+    let call: Option<(String, String)> = c
+        .query_row(
+            "SELECT tool, args FROM owner_approvals WHERE item_id = ?1",
+            params![item_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((tool, args)) = call else {
+        return Ok(());
+    };
+    // An argument list that cannot be read for a `host_run` card retires everything.
+    match push_of(&tool, &args) {
+        Pushed::NotAPush => Ok(()),
+        Pushed::Branch(branch) => retire_branch_on(c, &branch, now),
+        Pushed::Unknown => retire_all_on(c, now, "declined"),
+    }
+}
+
+enum Pushed {
+    NotAPush,
+    /// Exactly `git push origin <branch>`.
+    Branch(String),
+    /// Some other form of `git push`, or a `host_run` call that cannot be read.
+    Unknown,
+}
+
+fn push_of(tool: &str, args_json: &str) -> Pushed {
+    if tool != "host_run" {
+        return Pushed::NotAPush;
+    }
+    let Ok(args) = serde_json::from_str::<serde_json::Value>(args_json) else {
+        return Pushed::Unknown;
+    };
+    let words: Option<Vec<&str>> = args
+        .get("argv")
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|w| w.as_str()).collect());
+    let Some(words) = words else {
+        return Pushed::Unknown;
+    };
+    if let ["git", "push", "origin", branch] = words.as_slice() {
+        return Pushed::Branch((*branch).to_string());
+    }
+    let names_git = words
+        .iter()
+        .any(|w| w.rsplit('/').next().is_some_and(|b| b == "git"));
+    // `sh -c "git push ..."` hides both words inside one.
+    let mentions_push = words
+        .iter()
+        .any(|w| w.split_whitespace().any(|t| t == "push"));
+    let mentions_git = names_git
+        || words
+            .iter()
+            .any(|w| w.split_whitespace().any(|t| t == "git"));
+    if mentions_git && mentions_push {
+        Pushed::Unknown
+    } else {
+        Pushed::NotAPush
+    }
+}
+
+/// Retires every live rule whose destination is `<project>:<branch>` for this branch, and the
+/// approvals toward it, in every project.
+fn retire_branch_on(c: &rusqlite::Connection, branch: &str, now: i64) -> Result<()> {
+    let suffix = format!(":{branch}");
+    c.execute(
+        "UPDATE approval_rules SET removed_at = ?2, removed_why = 'declined'
+         WHERE removed_at IS NULL
+           AND length(destination) > length(?1) AND substr(destination, -length(?1)) = ?1",
+        params![suffix, now],
+    )?;
+    c.execute(
+        "DELETE FROM approval_rule_progress
+         WHERE length(destination) > length(?1) AND substr(destination, -length(?1)) = ?1",
+        params![suffix],
+    )?;
+    Ok(())
+}
+
+fn retire_all_on(c: &rusqlite::Connection, now: i64, why: &str) -> Result<()> {
+    c.execute(
+        "UPDATE approval_rules SET removed_at = ?1, removed_why = ?2 WHERE removed_at IS NULL",
+        params![now, why],
+    )?;
+    c.execute("DELETE FROM approval_rule_progress", [])?;
+    Ok(())
 }
 
 /// The live rules, for the owner's list.
@@ -485,23 +590,9 @@ mod tests {
     fn a_candidate_names_what_the_card_is_about() {
         let db = Database::open_memory().unwrap();
         let k = key("acme/widgets", "acme/widgets:feat-a");
-        assert!(
-            candidate(&db, "owner-approval:web:t1:host_run:abc")
-                .unwrap()
-                .is_none()
-        );
-        put_candidate(
-            &db,
-            "owner-approval:web:t1:host_run:abc",
-            &k,
-            true,
-            false,
-            NOW,
-        )
-        .unwrap();
-        let got = candidate(&db, "owner-approval:web:t1:host_run:abc")
-            .unwrap()
-            .unwrap();
+        assert!(candidate(&db, "item-1").unwrap().is_none());
+        put_candidate(&db, "item-1", &k, true, false, NOW).unwrap();
+        let got = candidate(&db, "item-1").unwrap().unwrap();
         assert_eq!(got.key, k);
         assert!(got.countable && !got.offered);
         // A candidate alone is not a count and not a rule.
@@ -523,5 +614,140 @@ mod tests {
         assert!(covers(&db, &k, NOW).is_err());
         assert!(use_rule(&db, &k, NOW).is_err());
         assert!(list(&db, NOW).is_err());
+    }
+
+    /// A card raised for `argv`, with or without a candidate, as the inbox holds it.
+    fn declined_card(
+        db: &Database,
+        id: &str,
+        tool: &str,
+        argv: serde_json::Value,
+        cand: Option<&RuleKey>,
+    ) {
+        db.with_conn(|c| {
+            c.execute(
+                "INSERT INTO value_items (id, source_task, kind, title, body, state, created_at)
+                 VALUES (?1, 'owner-approval', 'action_needed', 't', 'b', 'delivered', '2026-01-01T00:00:00Z')",
+                params![id],
+            )?;
+            c.execute(
+                "INSERT INTO owner_approvals (item_id, tool, args, why, tainted)
+                 VALUES (?1, ?2, ?3, 'policy', 0)",
+                params![id, tool, serde_json::json!({ "argv": argv }).to_string()],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        if let Some(k) = cand {
+            put_candidate(db, id, k, true, false, NOW).unwrap();
+        }
+    }
+
+    fn two_rules(db: &Database) -> (RuleKey, RuleKey) {
+        let (a, b) = (
+            key("acme/widgets", "acme/widgets:feat-a"),
+            key("acme/gadgets", "acme/gadgets:feat-b"),
+        );
+        for k in [&a, &b] {
+            earned(db, k);
+            create(db, k, NOW).unwrap();
+        }
+        (a, b)
+    }
+
+    #[test]
+    fn a_decline_with_no_candidate_retires_the_rules_for_that_branch_in_every_project() {
+        let db = Database::open_memory().unwrap();
+        let (a, b) = two_rules(&db);
+        // A sub-agent's, a driver's or an unreachable-computer card has no candidate.
+        declined_card(
+            &db,
+            "c1",
+            "host_run",
+            serde_json::json!(["git", "push", "origin", "feat-a"]),
+            None,
+        );
+        on_decline(&db, "c1", NOW + 1).unwrap();
+        assert!(!covers(&db, &a, NOW + 1).unwrap());
+        assert!(
+            covers(&db, &b, NOW + 1).unwrap(),
+            "another branch keeps its rule"
+        );
+        assert_eq!(approvals(&db, &a).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_decline_of_any_other_form_of_push_retires_every_rule_and_other_cards_none() {
+        for argv in [
+            serde_json::json!(["git", "push", "--force", "origin", "feat-a"]),
+            serde_json::json!(["env", "git", "push", "origin", "feat-a"]),
+            serde_json::json!(["sh", "-c", "git push origin feat-a"]),
+            serde_json::json!(["/usr/bin/git", "push", "origin", "feat-z"]),
+        ] {
+            let db = Database::open_memory().unwrap();
+            let (a, b) = two_rules(&db);
+            declined_card(&db, "c1", "host_run", argv.clone(), None);
+            on_decline(&db, "c1", NOW + 1).unwrap();
+            assert!(
+                !covers(&db, &a, NOW + 1).unwrap() && !covers(&db, &b, NOW + 1).unwrap(),
+                "{argv}"
+            );
+        }
+        let db = Database::open_memory().unwrap();
+        let (a, b) = two_rules(&db);
+        declined_card(
+            &db,
+            "c1",
+            "host_run",
+            serde_json::json!(["npm", "install"]),
+            None,
+        );
+        declined_card(&db, "c2", "bash", serde_json::json!(["git", "push"]), None);
+        on_decline(&db, "c1", NOW + 1).unwrap();
+        on_decline(&db, "c2", NOW + 1).unwrap();
+        assert!(covers(&db, &a, NOW + 1).unwrap() && covers(&db, &b, NOW + 1).unwrap());
+    }
+
+    #[test]
+    fn a_decline_that_cannot_be_applied_exactly_retires_every_rule() {
+        let db = Database::open_memory().unwrap();
+        let (a, b) = two_rules(&db);
+        declined_card(
+            &db,
+            "c1",
+            "host_run",
+            serde_json::json!(["git", "push", "origin", "feat-a"]),
+            Some(&a),
+        );
+        // The candidate table cannot be read: the exact step fails, the fallback retires all.
+        db.with_conn(|c| {
+            c.execute_batch("DROP TABLE approval_rule_candidates")?;
+            Ok(())
+        })
+        .unwrap();
+        on_decline(&db, "c1", NOW + 1).unwrap();
+        assert!(!covers(&db, &a, NOW + 1).unwrap() && !covers(&db, &b, NOW + 1).unwrap());
+    }
+
+    #[test]
+    fn a_decline_is_not_done_when_nothing_could_be_retired() {
+        let db = Database::open_memory().unwrap();
+        two_rules(&db);
+        declined_card(
+            &db,
+            "c1",
+            "host_run",
+            serde_json::json!(["git", "push", "origin", "x"]),
+            None,
+        );
+        db.with_conn(|c| {
+            c.execute_batch("DROP TABLE approval_rules")?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(
+            on_decline(&db, "c1", NOW + 1).is_err(),
+            "the caller must not call it done"
+        );
     }
 }

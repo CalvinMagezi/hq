@@ -36,18 +36,19 @@ CREATE TABLE IF NOT EXISTS approval_rule_progress (
     PRIMARY KEY (project, tool, shape, destination)
 );
 
--- What the governance layer observed when it raised a card: which project and destination the
+-- What the governance layer observed when it raised one card: which project and destination the
 -- call named, as read from the computer (never from the model's words). A candidate is not a
--- rule. Only the owner's answer to the card turns it into a count or a rule. Keyed by the
--- approval's own key, which names the chat.
+-- rule. Only the owner's answer to the card turns it into a count or a rule. It belongs to one
+-- inbox item, never to a key two cards can share, so a later card (a sub-agent's, a driver's, one
+-- raised after `origin` changed) never inherits an offer. A card with no row offers nothing.
 CREATE TABLE IF NOT EXISTS approval_rule_candidates (
-    approval_key TEXT PRIMARY KEY,
+    item_id      TEXT PRIMARY KEY,
     project      TEXT NOT NULL,
     tool         TEXT NOT NULL,
     shape        TEXT NOT NULL,
     destination  TEXT NOT NULL,
     -- 1 when the call passed the outbound check in a chat that read no outside text: its approval
-    -- counts and may earn an offer. 0 means a decline still removes a rule, but a yes counts nothing.
+    -- counts and may earn an offer. 0 means a yes counts nothing.
     countable    INTEGER NOT NULL DEFAULT 0,
     -- 1 when the card offers "always allow this here".
     offered      INTEGER NOT NULL DEFAULT 0,

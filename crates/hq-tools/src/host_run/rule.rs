@@ -85,6 +85,43 @@ pub fn destination(project: &str, branch: &str) -> String {
     format!("{project}:{branch}")
 }
 
+type Cover = Box<dyn Fn() -> bool + Send + Sync>;
+
+/// Rules that let a call through, each with the check that says whether the rule still holds, by
+/// the digest of the call's arguments. Governance adds one when a rule covers a call; the tool
+/// takes it right before it pushes. The check is the owner's store read again, so a rule removed
+/// (or Stop everything) between the first read and the push is felt. Not the store itself: this
+/// crate never names it.
+static VOUCHED: std::sync::Mutex<Vec<(String, std::time::Instant, Cover)>> =
+    std::sync::Mutex::new(Vec::new());
+/// A vouch nobody used within this long is dropped.
+const VOUCH_LASTS: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// Governance: a rule covers this call, and `still_covers` says whether it still does.
+pub fn vouch(args: &Value, still_covers: impl Fn() -> bool + Send + Sync + 'static) {
+    let digest = hq_core::approval_key::args_digest(args);
+    let mut all = VOUCHED.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|(d, at, _)| *d != digest && at.elapsed() < VOUCH_LASTS);
+    all.push((digest, std::time::Instant::now(), Box::new(still_covers)));
+}
+
+/// The tool, right before the push: the rule that let this call through must still cover it. One
+/// look per vouch; a call nobody vouched for, a vouch used already and a rule that is gone all
+/// refuse.
+pub fn confirm(args: &Value) -> Result<(), &'static str> {
+    let digest = hq_core::approval_key::args_digest(args);
+    let taken = {
+        let mut all = VOUCHED.lock().unwrap_or_else(|e| e.into_inner());
+        let at = all.iter().position(|(d, _, _)| *d == digest);
+        at.map(|i| all.swap_remove(i))
+    };
+    match taken {
+        Some((_, at, check)) if at.elapsed() < VOUCH_LASTS && check() => Ok(()),
+        Some(_) => Err("the owner's rule for this push is gone"),
+        None => Err("no rule vouched for this push"),
+    }
+}
+
 /// The marker value for a push a rule let through: the digest of these arguments and the project
 /// the rule is for.
 pub fn rule_marker(args: &Value, project: &str) -> String {
@@ -235,6 +272,26 @@ mod tests {
     fn the_marker_is_a_reserved_key_the_model_and_connectors_cannot_send() {
         assert!(RULE_ARG.starts_with("_hq_native_"));
         assert!(super::super::outbound::SCANNED_ARG.starts_with("_hq_native_"));
+    }
+
+    #[test]
+    fn a_push_is_confirmed_only_while_its_rule_still_covers_and_only_once() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let args = call(&["git", "push", "origin", "feat-confirm"]);
+        assert!(confirm(&args).is_err(), "nobody vouched");
+        let live = Arc::new(AtomicBool::new(true));
+        let flag = live.clone();
+        vouch(&args, move || flag.load(Ordering::SeqCst));
+        // Another call's confirmation is not this one's.
+        assert!(confirm(&call(&["git", "push", "origin", "feat-other"])).is_err());
+        assert!(confirm(&args).is_ok());
+        assert!(confirm(&args).is_err(), "a vouch is used once");
+        // The rule is removed after the vouch and before the push.
+        let flag = live.clone();
+        vouch(&args, move || flag.load(Ordering::SeqCst));
+        live.store(false, Ordering::SeqCst);
+        assert!(confirm(&args).is_err());
     }
 
     #[test]

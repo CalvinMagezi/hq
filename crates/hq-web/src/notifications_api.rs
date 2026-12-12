@@ -228,7 +228,7 @@ const VALUE_ITEM_COLUMNS: &str = "SELECT v.id, v.source_task, v.kind, v.title, v
      c.project, c.destination, c.offered AND c.countable \
      FROM value_items v LEFT JOIN dialog_alerts d ON d.item_id = v.id \
      LEFT JOIN owner_approvals o ON o.item_id = v.id \
-     LEFT JOIN approval_rule_candidates c ON c.approval_key = v.dedup_key";
+     LEFT JOIN approval_rule_candidates c ON c.item_id = v.id";
 
 /// A pending action-needed item counts toward Needs you only when someone must decide it.
 fn needs_a_human(n: &NotificationItem) -> bool {
@@ -1112,17 +1112,31 @@ pub(crate) async fn notification_action_handler(
             }
         }
     }
+    // A decline removes the rule for what the card was about, whether this is the first answer or
+    // a repeat after a failure, and the answer is not called done until it has: a rule never
+    // outlives a No (`approval_rules::on_decline`).
+    if answered
+        && engagement != ENGAGEMENT_APPROVED
+        && let Err(e) = crate::approval_rules_api::note_decline(&state.db, val_id)
+    {
+        warn!(id = %id, error = %e, "removing a rule on a decline failed");
+        return ApiError::internal(format!(
+            "Your answer was recorded, but a rule HQ had learned was not removed: {e}. Try again."
+        ))
+        .into_response();
+    }
     if first_answer {
         let whole_site = body.action == ALLOW_SITE_ACTION;
         if let Err(e) = note_site_answer(&state.db, val_id, engagement, whole_site) {
             warn!(id = %id, error = %e, "recording a site's approval failed");
         }
-        if let Err(e) = crate::approval_rules_api::note_answer(
-            &state.db,
-            val_id,
-            engagement == ENGAGEMENT_APPROVED,
-            body.action == ALLOW_RULE_ACTION,
-        ) {
+        if engagement == ENGAGEMENT_APPROVED
+            && let Err(e) = crate::approval_rules_api::note_answer(
+                &state.db,
+                val_id,
+                body.action == ALLOW_RULE_ACTION,
+            )
+        {
             warn!(id = %id, error = %e, "recording an approval toward a rule failed");
         }
         if let Some((scope, root)) = &folder_grant
