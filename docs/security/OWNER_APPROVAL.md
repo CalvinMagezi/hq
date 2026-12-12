@@ -224,6 +224,17 @@ call); and a call parked while the chat was clean does not run once the chat has
 since: nothing runs, the approval is spent, and the model is told to ask again with that in view
 (`parked::recheck`).
 
+**One long chat.** The owner has one main chat (`hq_db::chat::main_thread`), so "per chat" limits
+cover everything that job and every later one ask. A parked call is therefore outside the cap of five
+waiting cards (`count_waiting_since_with_prefix` does not count it) and its card is never the one
+retired for being over ten minutes old (`retire_oldest_waiting_since_with_prefix` skips it), so a job
+may leave many questions open and still ask the next one. What bounds a flood instead is
+`MAX_PARKED_PER_CHAT` (50): past it a call is not parked, keeps the older "ask again" words and is
+subject to the cap as before. A parked call lasts at most 24 hours, like its card. Nothing parked
+outlives its use: a row ends when it is answered, spent, expired or cancelled, and ended rows are
+deleted after seven days; the run-time check on a parked call applies once (the approval is spent
+either way) and never to a later ask of the same call.
+
 **Stop everything** cancels every parked call before it declines the waiting requests, so nothing
 that press declined starts a turn. A parked call needs its chat open; an archived chat ends it.
 

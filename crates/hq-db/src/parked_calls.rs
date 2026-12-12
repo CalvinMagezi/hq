@@ -12,6 +12,14 @@ use crate::Database;
 pub const PARKED: &str = "parked";
 pub const RESUMING: &str = "resuming";
 pub const RESUMED: &str = "resumed";
+/// Most calls one chat may have parked. Parked calls are outside the cap of five waiting cards (a
+/// job must be able to go on asking), so this is the flood guard: past it a call keeps the older
+/// words and its card is subject to the cap as before.
+pub const MAX_PARKED_PER_CHAT: i64 = 50;
+/// How long a settled row is kept for the owner's record before it is deleted.
+pub const KEEP_SETTLED_SECS: i64 = 7 * 24 * 3600;
+/// How long after a turn started for an approved call the model's re-call is still checked.
+pub const RECHECK_WINDOW_SECS: i64 = 3600;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Parked {
@@ -102,6 +110,48 @@ pub fn count_parked(db: &Database, scope: &str) -> Result<i64> {
 }
 
 /// The row for one request, in any status.
+/// The row a run-time check applies to: still parked or being resumed, or resumed within
+/// [`RECHECK_WINDOW_SECS`] (the model has to make the approved call again after the turn starts).
+pub fn open_for_recheck(db: &Database, dedup_key: &str) -> Result<Option<Parked>> {
+    let since = chrono::Utc::now().timestamp() - RECHECK_WINDOW_SECS;
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            &format!(
+                "SELECT {COLS} FROM parked_calls WHERE dedup_key = ?1 AND (status IN ('parked','resuming')
+                   OR (status = 'resumed' AND settled_at >= ?2))"
+            ),
+            params![dedup_key, since],
+            row,
+        )
+        .optional()?)
+    })
+}
+
+/// The approval for this request was spent (or refused at run time): the row has done its job and
+/// no later ask of the same call is judged by it.
+pub fn mark_used(db: &Database, dedup_key: &str) -> Result<()> {
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE parked_calls SET status = 'spent', settled_at = ?2
+             WHERE dedup_key = ?1 AND status IN ('parked','resuming','resumed')",
+            params![dedup_key, chrono::Utc::now().timestamp()],
+        )?;
+        Ok(())
+    })
+}
+
+/// Deletes rows that ended (any status but parked and resuming) before `before`, so nothing marked
+/// for a chat outlives its use. Returns how many.
+pub fn purge_settled(db: &Database, before: i64) -> Result<usize> {
+    db.with_conn(|c| {
+        Ok(c.execute(
+            "DELETE FROM parked_calls
+             WHERE status NOT IN ('parked','resuming') AND COALESCE(settled_at, created_at) < ?1",
+            [before],
+        )?)
+    })
+}
+
 pub fn get(db: &Database, dedup_key: &str) -> Result<Option<Parked>> {
     db.with_conn(|c| {
         Ok(c.query_row(
@@ -211,6 +261,28 @@ mod tests {
         settle(&db, &first.id, RESUMED).unwrap();
         assert_eq!(get(&db, "k1").unwrap().unwrap().status, "cancelled");
         assert!(list_parked(&db).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_run_time_check_applies_once_and_old_rows_are_deleted() {
+        let db = db();
+        park_one(&db, "k1");
+        assert!(open_for_recheck(&db, "k1").unwrap().is_some());
+        mark_used(&db, "k1").unwrap();
+        assert!(
+            open_for_recheck(&db, "k1").unwrap().is_none(),
+            "judged once"
+        );
+        assert_eq!(purge_settled(&db, 0).unwrap(), 0);
+        let later = chrono::Utc::now().timestamp() + 10;
+        assert_eq!(purge_settled(&db, later).unwrap(), 1);
+        assert!(get(&db, "k1").unwrap().is_none());
+        park_one(&db, "k2");
+        assert_eq!(
+            purge_settled(&db, later).unwrap(),
+            0,
+            "a parked call is never purged"
+        );
     }
 
     #[test]

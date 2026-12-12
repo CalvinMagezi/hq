@@ -103,3 +103,92 @@ async fn a_call_parked_in_a_tainted_chat_runs_when_approved_and_still_tainted() 
     assert!(value_items::approve_by_id(&db, &newest_request(&db)).unwrap());
     assert!(approval.check_asked("bash", &args, tainted).await.is_none());
 }
+
+fn count_waiting(db: &Database) -> i64 {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT COUNT(*) FROM value_items WHERE state IN ('pending','routed','delivered')",
+            [],
+            |r| r.get(0),
+        )?)
+    })
+    .unwrap()
+}
+
+#[tokio::test]
+async fn more_than_five_parked_calls_in_the_one_chat_are_never_retired_or_refused() {
+    let (db, approval) = approval("web:main");
+    let calls: Vec<_> = (0..8)
+        .map(|i| json!({"command": format!("cargo test -p crate{i}")}))
+        .collect();
+    for (i, args) in calls.iter().enumerate() {
+        // Every card is old enough to be retired for a newer one, if the cap could reach it.
+        db.with_conn(|c| {
+            c.execute(
+                "UPDATE value_items SET created_at = ?1",
+                [(chrono::Utc::now() - chrono::Duration::minutes(30)).to_rfc3339()],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let text = approval.check("bash", args).await.unwrap();
+        assert!(
+            text.contains("parked") && !text.contains("already waiting"),
+            "call {i} was refused: {text}"
+        );
+    }
+    assert_eq!(count_waiting(&db), 8, "no card was retired for another");
+    assert_eq!(
+        hq_db::parked_calls::count_parked(&db, "web:main").unwrap(),
+        8
+    );
+
+    // Asking again for a parked call waits on its own card and parks no second row.
+    approval.check("bash", &calls[0]).await.unwrap();
+    assert_eq!(count_waiting(&db), 8);
+    assert_eq!(
+        hq_db::parked_calls::count_parked(&db, "web:main").unwrap(),
+        8
+    );
+
+    // Every one still resumes: approve them all, each runs once.
+    let ids: Vec<String> = db
+        .with_conn(|c| {
+            let mut s = c.prepare("SELECT id FROM value_items")?;
+            Ok(s.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?)
+        })
+        .unwrap();
+    for id in &ids {
+        assert!(value_items::approve_by_id(&db, id).unwrap());
+    }
+    for args in &calls {
+        assert!(approval.check("bash", args).await.is_none());
+        assert!(approval.check("bash", args).await.is_some(), "only once");
+    }
+}
+
+#[tokio::test]
+async fn a_parked_flood_is_bounded_and_past_the_bound_the_cap_applies_as_before() {
+    let (db, approval) = approval("web:main");
+    for i in 0..hq_db::parked_calls::MAX_PARKED_PER_CHAT {
+        hq_db::parked_calls::park(
+            &db,
+            "web:main",
+            &format!("k{i}"),
+            "bash",
+            "{}",
+            false,
+            i64::MAX / 2,
+        )
+        .unwrap();
+    }
+    let text = approval
+        .check("bash", &json!({"command": "one more"}))
+        .await
+        .unwrap();
+    assert!(text.contains("make exactly the same call again"), "{text}");
+    assert_eq!(
+        hq_db::parked_calls::count_parked(&db, "web:main").unwrap(),
+        hq_db::parked_calls::MAX_PARKED_PER_CHAT
+    );
+}

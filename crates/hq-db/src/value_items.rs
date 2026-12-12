@@ -477,7 +477,8 @@ pub fn count_waiting_with_prefix(db: &Database, prefix: &str) -> Result<i64> {
 }
 
 /// Like [`count_waiting_with_prefix`], counting only requests created at or after `since`. A request
-/// nobody answered for hours is an owner who is away, not a model in a loop.
+/// nobody answered for hours is an owner who is away, not a model in a loop. A request whose call
+/// is parked (`parked_calls`) is part of a running job, not of a loop, and is not counted.
 pub fn count_waiting_since_with_prefix(
     db: &Database,
     prefix: &str,
@@ -487,7 +488,8 @@ pub fn count_waiting_since_with_prefix(
         Ok(c.query_row(
             "SELECT COUNT(*) FROM value_items
              WHERE dedup_key LIKE ?1 ESCAPE '\\' AND state IN ('pending','routed','delivered')
-               AND (expires_at IS NULL OR expires_at > ?2) AND created_at >= ?3",
+               AND (expires_at IS NULL OR expires_at > ?2) AND created_at >= ?3
+               AND dedup_key NOT IN (SELECT dedup_key FROM parked_calls WHERE status IN ('parked','resuming'))",
             params![
                 format!("{}%", escape_like(prefix)),
                 ts(&Utc::now()),
@@ -499,7 +501,8 @@ pub fn count_waiting_since_with_prefix(
 }
 
 /// Retires the oldest request still waiting under `prefix` (created at or after `since`) when it
-/// was created at or before `older_than`, so a newer one can take its place. Retiring is not the
+/// was created at or before `older_than`, so a newer one can take its place. A parked call's request
+/// is never the one retired. Retiring is not the
 /// owner's dismissal and spends no approval. True if one was retired.
 pub fn retire_oldest_waiting_since_with_prefix(
     db: &Database,
@@ -514,6 +517,7 @@ pub fn retire_oldest_waiting_since_with_prefix(
                SELECT id FROM value_items
                WHERE dedup_key LIKE ?1 ESCAPE '\\' AND state IN ('pending','routed','delivered')
                  AND (expires_at IS NULL OR expires_at > ?2) AND created_at >= ?3
+                 AND dedup_key NOT IN (SELECT dedup_key FROM parked_calls WHERE status IN ('parked','resuming'))
                ORDER BY created_at LIMIT 1)",
             params![
                 format!("{}%", escape_like(prefix)),

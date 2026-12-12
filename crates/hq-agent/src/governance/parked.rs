@@ -39,7 +39,13 @@ pub(super) fn park(
     key: &str,
     tainted: bool,
 ) -> Option<String> {
-    if !approval.scope.starts_with(WEB_SCOPE_PREFIX) {
+    // `web:new` is a turn with no chat behind it yet: nothing could resume it.
+    if !approval.scope.starts_with(WEB_SCOPE_PREFIX) || approval.scope == "web:new" {
+        return None;
+    }
+    if hq_db::parked_calls::count_parked(&approval.db, &approval.scope).ok()?
+        >= hq_db::parked_calls::MAX_PARKED_PER_CHAT
+    {
         return None;
     }
     let held = super::owner_approval::without_runtime_keys(args);
@@ -62,11 +68,13 @@ pub(super) fn park(
 /// carry a call out once the chat has read outside text since. Nothing runs and the call asks again
 /// on a card that says so. (Stored text is re-read by `OwnerApproval::unchanged`, as for any call.)
 pub(super) fn recheck(approval: &OwnerApproval, key: &str, tainted_now: bool) -> Option<String> {
-    if !tainted_now {
-        return None;
-    }
-    let row = hq_db::parked_calls::get(&approval.db, key).ok().flatten()?;
-    (row.scope == approval.scope && !row.tainted).then(|| {
+    let row = hq_db::parked_calls::open_for_recheck(&approval.db, key)
+        .ok()
+        .flatten()
+        .filter(|row| row.scope == approval.scope)?;
+    // Judged once: the approval is spent either way, so a later ask of the same call starts clean.
+    let _ = hq_db::parked_calls::mark_used(&approval.db, key);
+    (tainted_now && !row.tainted).then(|| {
         format!(
             "This chat read outside text after the {} call was parked, so the owner's approval no \
              longer covers it and nothing ran. Make the call again to ask the owner with that in \

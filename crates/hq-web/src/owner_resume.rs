@@ -91,6 +91,8 @@ where
     F: Fn(String, String, serde_json::Value) -> Fut,
     Fut: std::future::Future<Output = DriverStart>,
 {
+    // Rows that ended long ago are the owner's record no longer: nothing per chat lasts for ever.
+    let _ = parked_calls::purge_settled(&state.db, now - parked_calls::KEEP_SETTLED_SECS);
     let Ok(rows) = parked_calls::list_parked(&state.db) else {
         return;
     };
