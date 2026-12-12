@@ -115,6 +115,128 @@ pub fn holds_secret(value: &str, secrets: &[String]) -> bool {
     leaked || crate::redact::looks_like_credential(value)
 }
 
+/// Where a push is allowed to go: a project, the remote repository, and the branches it may
+/// create there. The one value every way out is checked against (`check_destination`).
+///
+/// There is deliberately no `Deserialize`, no `Default`, no builder taking free text from a tool
+/// call and no setter: a binding is made in Rust by code that read the owner's own words (a job
+/// card, a rule, or the repository's own `origin` today), never by a model. Fields are private so a
+/// holder cannot widen one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DestinationBinding {
+    project: String,
+    remote: String,
+    branch_pattern: String,
+}
+
+impl DestinationBinding {
+    /// `project` and `remote` are `<owner>/<repo>` slugs. `branch_pattern` is one plain branch
+    /// name, or a prefix ending in `/*` (`hq/*`). A bare `*`, a pattern naming a protected branch
+    /// or one `check_branch` refuses gives `None`: the strict option, so a binding can never
+    /// cover the default branch.
+    pub fn new(project: &str, remote: &str, branch_pattern: &str) -> Option<Self> {
+        let slug_ok = |s: &str| repo_slug_of_url(&format!("x/{s}")).is_some_and(|c| c == s);
+        let stem = branch_pattern.strip_suffix("/*").unwrap_or(branch_pattern);
+        // A prefix pattern is judged by a branch it would name, so `release/*` is refused too.
+        let probe = if stem == branch_pattern {
+            stem.to_string()
+        } else {
+            format!("{stem}/x")
+        };
+        let sound = check_branch(stem).is_ok() && !is_protected_branch(&probe, None);
+        (slug_ok(project) && slug_ok(remote) && sound).then(|| Self {
+            project: project.to_string(),
+            remote: remote.to_string(),
+            branch_pattern: branch_pattern.to_string(),
+        })
+    }
+
+    pub fn project(&self) -> &str {
+        &self.project
+    }
+
+    pub fn remote(&self) -> &str {
+        &self.remote
+    }
+
+    pub fn branch_pattern(&self) -> &str {
+        &self.branch_pattern
+    }
+
+    /// Whether `branch` is one the pattern names. A prefix pattern needs at least one more
+    /// component, and the branch itself must pass the same checks as every other publish.
+    pub fn allows_branch(&self, branch: &str) -> bool {
+        if check_branch(branch).is_err() || is_protected_branch(branch, None) {
+            return false;
+        }
+        match self.branch_pattern.strip_suffix("/*") {
+            Some(prefix) => branch
+                .strip_prefix(prefix)
+                .and_then(|r| r.strip_prefix('/'))
+                .is_some_and(|rest| !rest.is_empty()),
+            None => branch == self.branch_pattern,
+        }
+    }
+}
+
+/// Where a push would actually go, as observed (never as a caller says it).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObservedDestination<'a> {
+    /// The remote's name in the command.
+    pub remote_name: &'a str,
+    /// The URL git would use for that remote.
+    pub remote_url: &'a str,
+    pub branch: &'a str,
+}
+
+/// The remote name a push to a bound destination must use.
+pub const BOUND_REMOTE_NAME: &str = "origin";
+
+/// Whether something may leave to `seen` under `binding`: the remote is `origin`, its URL names
+/// exactly the bound repository, and the branch is one the binding names. `Err` says why, in
+/// words for a card.
+pub fn check_destination(
+    binding: &DestinationBinding,
+    seen: &ObservedDestination<'_>,
+) -> Result<(), String> {
+    if seen.remote_name != BOUND_REMOTE_NAME {
+        return Err(format!(
+            "it names the remote `{}`, and only `{BOUND_REMOTE_NAME}` is expected",
+            seen.remote_name
+        ));
+    }
+    match repo_slug_of_url(seen.remote_url) {
+        Some(slug) if slug == binding.remote => {}
+        Some(slug) => {
+            return Err(format!(
+                "`{BOUND_REMOTE_NAME}` points at {slug}, not at {}",
+                binding.remote
+            ));
+        }
+        None => return Err("the remote's address is not one HQ can read".into()),
+    }
+    if !binding.allows_branch(seen.branch) {
+        return Err(format!(
+            "the branch `{}` is not one this destination names ({})",
+            seen.branch, binding.branch_pattern
+        ));
+    }
+    Ok(())
+}
+
+/// Whether `text` (a diff, a commit message, a title, a body) may leave: it holds nothing shaped
+/// like a credential, no secret from this process's environment, and none of the text the host
+/// already blanked out (`[REDACTED]`, which means a credential was in the original).
+pub fn check_content(text: &str, secrets: &[String]) -> Result<(), &'static str> {
+    if text.contains("[REDACTED]") {
+        return Err("it carries text the host had to blank out as a credential");
+    }
+    if holds_secret(text, secrets) {
+        return Err("it holds something shaped like a credential");
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,5 +309,82 @@ mod tests {
             "key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789",
             &[]
         ));
+    }
+
+    #[test]
+    fn a_binding_names_one_repository_and_never_a_protected_branch() {
+        assert!(DestinationBinding::new("acme/widgets", "acme/widgets", "hq/*").is_some());
+        for (p, r, b) in [
+            ("acme/widgets", "acme/widgets", "main"),
+            ("acme/widgets", "acme/widgets", "*"),
+            ("acme/widgets", "acme/widgets", "release/*"),
+            ("acme/widgets", "acme/widgets", "/*"),
+            ("acme/widgets", "acme/widgets", "a b"),
+            ("widgets", "acme/widgets", "hq/*"),
+            ("acme/widgets", "evil.example/x/y z", "hq/*"),
+        ] {
+            assert!(DestinationBinding::new(p, r, b).is_none(), "{p} {r} {b}");
+        }
+    }
+
+    #[test]
+    fn a_prefix_pattern_needs_one_more_component_and_a_plain_branch() {
+        let b = DestinationBinding::new("acme/widgets", "acme/widgets", "hq/*").unwrap();
+        assert!(b.allows_branch("hq/fix-x"));
+        assert!(b.allows_branch("hq/a/b"));
+        for no in [
+            "hq",
+            "hq/",
+            "hqx/y",
+            "main",
+            "hq/../main",
+            "feat/hq/x",
+            "hq/a b",
+        ] {
+            assert!(!b.allows_branch(no), "{no}");
+        }
+        let exact = DestinationBinding::new("acme/widgets", "acme/widgets", "feat/job-1").unwrap();
+        assert!(exact.allows_branch("feat/job-1"));
+        assert!(!exact.allows_branch("feat/job-2"));
+    }
+
+    #[test]
+    fn a_destination_must_be_origin_at_the_bound_repository_and_branch() {
+        let b = DestinationBinding::new("acme/widgets", "acme/widgets", "hq/*").unwrap();
+        let ok = ObservedDestination {
+            remote_name: "origin",
+            remote_url: "https://github.com/acme/widgets.git",
+            branch: "hq/x",
+        };
+        assert!(check_destination(&b, &ok).is_ok());
+        let other_name = ObservedDestination {
+            remote_name: "fork",
+            ..ok.clone()
+        };
+        let other_repo = ObservedDestination {
+            remote_url: "https://github.com/evil/widgets.git",
+            ..ok.clone()
+        };
+        let other_branch = ObservedDestination {
+            branch: "main",
+            ..ok.clone()
+        };
+        let bad_url = ObservedDestination {
+            remote_url: "not a url",
+            ..ok.clone()
+        };
+        for seen in [other_name, other_repo, other_branch, bad_url] {
+            assert!(check_destination(&b, &seen).is_err(), "{seen:?}");
+        }
+    }
+
+    #[test]
+    fn content_with_a_credential_or_a_blanked_one_may_not_leave() {
+        assert!(check_content("fix the parser", &[]).is_ok());
+        assert!(
+            check_content("key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789", &[]).is_err()
+        );
+        assert!(check_content("token = [REDACTED]", &[]).is_err());
+        assert!(check_content("has supersecretvalue1", &["supersecretvalue1".into()]).is_err());
     }
 }

@@ -34,6 +34,15 @@ Everything below runs on the host, outside any sandbox, with the pinned git conf
 - `origin` must be the repository the owner allowed. The tool learns it from a check-only call
   first, then publishes with that name and the host checks it again.
 
+## One check for every way out
+
+The destination test (`check_destination`: remote, repository, branch against a
+`DestinationBinding`) and the content test (`check_content`: credential shapes, environment secrets,
+host-blanked text) live in `hq_core::publish_check`, beside the branch and path rules above. The
+helper publish and the unasked `host_run` push of an `hq/` branch share them; the second reads the
+commits on the host first (`docs/security/OWNER_APPROVAL.md`, "The outbound check on an unasked
+push"). New patterns go in `hq_core::redact`, not in a caller.
+
 ## What HQ never does
 
 - Merge, approve, or enable auto-merge on its own say. A merge happens only through

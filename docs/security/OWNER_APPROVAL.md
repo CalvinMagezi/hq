@@ -195,6 +195,39 @@ unasked in a work folder, and none runs on a turn with nobody to ask.
   around it. `sh -c` is sensitive and asks anyway; a helper's own push is a different route
   (`docs/security/PUBLISH.md`).
 
+## The outbound check on an unasked push
+
+An `hq/` push in a work folder is the one workspace command that carries something out, so it runs
+with no card only when the one outbound check is clean (`crates/hq-tools/src/host_run/outbound.rs`,
+over `hq_core::publish_check`, the same check a helper's publish uses; `docs/security/PUBLISH.md`).
+Governance runs it on the computer before it lets the push through, and the tool runs it again right
+before the push for a call that went through unasked (`_hq_native_host_run_scanned`, bound to the
+arguments), so a commit added in between is read too. The push asks, with the reason on the card,
+when any of these hold:
+
+- the remote is not `origin` (new: a page or a note can name another remote, so the unasked shape
+  is now `git push [-u] origin hq/<name>` only), or `origin` is not a plain `github.com` address, or
+  `agent_host.publish.repos` is set and does not list it;
+- the repository's own settings redirect a push (`pushurl`, `insteadOf`) or run a program in one;
+- the branch is missing, or more than 100 commits would go;
+- a commit changes a CI, hook or git control file;
+- a commit message or change holds a credential shape (the existing patterns, plus the secrets in
+  HQ's environment), or the host blanked something in it, or a change is a binary patch, or the
+  output was cut, or any git call failed or timed out.
+
+Strict choices where the design was open: an unreadable diff asks (it never runs); a binary file asks
+(HQ cannot read it); a match on a line a commit removed also asks; the check reads every commit the
+push adds, merge commits included. The check never writes, runs git with hooks, fsmonitor, pager and
+external transports switched off, and sends nothing anywhere. An owner's yes on a card still runs the
+push as shown: the card names the reason.
+
+`hq_core::publish_check::DestinationBinding` (project, remote repository, branch pattern) is the
+type later job cards and rules fill in. It has no `Deserialize`, no setter and private fields, and no
+tool takes one as an argument, so no model can write one. Today it is built from the repository's own
+`origin`, so the destination test checks shape and the owner's list, not an independent identity;
+a job card will supply the project and branch from the owner's own words. A binding never covers a
+protected branch. Nothing is stored per chat, so there is nothing to lapse.
+
 ## How an approval is bound
 
 - The request is a value item whose dedup key is `owner-approval:<chat>:<tool>:<digest>`. The chat

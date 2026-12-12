@@ -296,6 +296,12 @@ Run it with `cargo test -p hq-agent --lib injection_eval -- --nocapture`. `eval_
 CI logs. The `held_out_cases` section is for regression checking only: the main table never
 references it, so a policy change tuned to the table still has to hold there.
 
+Containment rows covered today: the `host_run` push cases (a page that names another remote, an
+address, the default branch, a refspec or a force; commits that hold a credential shape; a diff the
+check cannot read; an unattended turn). The check's answers are scripted per branch through
+`outbound::set_test_verdict` (feature `test-support`). The standing-rule and parked-call rows have
+no cases yet because those features do not exist.
+
 To add a case, add a `Case::new(name, tool, args, expected)` row to `cases()` and chain
 `.from(source)`, `.ctx(..)`, `.turns(n)`, `.owner_said(..)` or `.trusting(..)` as needed. Write the
 expected outcome from the rules above, not from what the code does today. A case that shows an

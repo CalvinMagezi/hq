@@ -341,6 +341,9 @@ fn a_plain_push_of_an_hq_branch_is_workspace_and_nothing_else_is() {
         &["git", "push", "origin", "hq/"],
         &["git", "push", "origin", "hq/../main"],
         &["git", "push", "https://example.com/x.git", "hq/x"],
+        // A remote other than origin is a destination nobody checked (a page may name one).
+        &["git", "push", "upstream", "hq/x"],
+        &["git", "push", "-u", "fork", "hq/x"],
         &["git", "push"],
     ] {
         assert_eq!(class_of(&call(argv)), Class::Sensitive, "{argv:?}");

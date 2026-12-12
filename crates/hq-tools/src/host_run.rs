@@ -46,6 +46,7 @@ use hq_tool_api::util::arg_str;
 mod class;
 mod cloud;
 pub mod jobs;
+pub mod outbound;
 mod probe;
 mod work_folder;
 pub use class::Kind as WorkspaceKind;
@@ -84,6 +85,14 @@ pub fn cloud_read(args: &Value) -> bool {
 /// Whether this is a `git push` of an `hq/` branch, the one push that is a workspace command.
 pub fn is_hq_push(args: &Value) -> bool {
     class::workspace_kind(args).is_some_and(|k| k.label == "git push")
+}
+
+/// Whether governance let this push through unasked after the outbound check was clean
+/// (`outbound::SCANNED_ARG`): the marker is bound to these exact arguments.
+pub fn push_scanned(args: &Value) -> bool {
+    args.get(outbound::SCANNED_ARG)
+        .and_then(Value::as_str)
+        .is_some_and(|m| m == hq_core::approval_key::args_digest(args))
 }
 
 /// What the owner may allow for a chat when this command asks: a workspace kind, or a cloud command
@@ -586,6 +595,17 @@ impl HqTool for HostRunTool {
         if !authorised(&args) {
             bail!(
                 "Running a command on a computer needs the owner's approval of exactly this call, which only the owner's own chat in its normal permission mode can get. Nothing was run. Make the same call again as it is: the owner is asked on a card, and once they approve, run it unchanged. If this turn has nobody to ask (a watch or a follow-up), say what you wanted to run and leave it for their chat."
+            );
+        }
+        // A push governance let through unasked is checked again right before it goes, so a commit
+        // added after the first check (a parallel call) cannot slip past.
+        if is_hq_push(&args)
+            && push_scanned(&args)
+            && let Some(outbound::Verdict::Ask(why)) = outbound::check_push(&args).await
+        {
+            bail!(
+                "Nothing was run: {} Make the same call again and the owner is asked.",
+                outbound::card_note(&why)
             );
         }
         let named = host_of(&args);

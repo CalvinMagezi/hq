@@ -238,7 +238,8 @@ fn git(rest: &[&str]) -> Option<String> {
         // force, a delete or a refspec still asks.
         "push" => match rest {
             [remote, branch] | ["-u" | "--set-upstream", remote, branch] => {
-                ref_word(remote) && hq_branch(branch)
+                // Only `origin`: any other remote name is a destination nobody checked.
+                *remote == hq_core::publish_check::BOUND_REMOTE_NAME && hq_branch(branch)
             }
             _ => false,
         },
