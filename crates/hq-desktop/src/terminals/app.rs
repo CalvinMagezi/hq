@@ -460,6 +460,9 @@ impl App {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs() as i64);
         let layout = self.layout.lock().unwrap().clone();
+        let hooked = crate::awareness::status_all(&self.home).agents;
+        self.presence
+            .set_hooked(hooked.iter().filter(|a| a.on).map(|a| a.agent).collect());
         self.presence
             .update_with_typer(&layout, &by_pane, now, |pane, line| {
                 self.sessions.prompt(pane, line).is_ok()

@@ -154,6 +154,11 @@ impl PresenceOut {
         &self.dir
     }
 
+    /// Sets which agents hear about the space through their own hooks.
+    pub fn set_hooked(&self, hooked: Vec<crate::awareness::AgentKind>) {
+        self.unhooked.lock().unwrap().hooked = hooked;
+    }
+
     /// Brings the notes up to date with `layout` and what the host knows of its panes. Failing to
     /// write is not an error worth showing: the notes are a convenience.
     pub fn update(&self, layout: &Layout, agents: &BTreeMap<String, AgentView>, now: i64) {

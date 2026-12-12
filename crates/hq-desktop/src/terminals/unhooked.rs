@@ -1,5 +1,5 @@
-//! Space awareness for agents without hooks (Copilot, OpenCode, pi, and agents whose hook
-//! adapter does not yet cover edits or prompts). Two parts:
+//! Space awareness for agents without hooks (Copilot, OpenCode, pi, and any agent whose
+//! awareness switch is off). Two parts:
 //! 1. Host-side `git status --porcelain` polling on a slow tick per folder that has an unhooked
 //!    agent pane, recording newly changed paths as touches (attributed when one agent pane is in
 //!    the folder, unattributed when more than one share it).
@@ -8,6 +8,7 @@
 //!    pane, advancing its cursor only after typing succeeds.
 
 use crate::agents::{AgentView, Need};
+use crate::awareness::AgentKind;
 use hq_host::presence::{self, Presence, Touch, UNATTRIBUTED_PANE};
 use hq_host::space_events::{self, Entry, Event};
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,12 +20,16 @@ pub const GIT_STATUS_POLL_SECS: i64 = 30;
 /// Minimum seconds between idle-typed notices into the same pane.
 pub const IDLE_NOTICE_WINDOW_SECS: i64 = 5 * 60;
 
-/// Agents whose own hook adapter covers edit touches and prompt notices.
-/// Claude Code always has full hooks (switch aside); Codex, Gemini and Antigravity will be
-/// added here as W7 wires each adapter's coverage. Copilot, OpenCode and pi have no hooks
-/// and rely on host-side git touches plus idle-typed notices.
-pub fn has_hooks(agent: &str) -> bool {
-    matches!(agent, "claude")
+/// Whether `agent` hears about the space through its own hooks. `hooked` is the agents whose
+/// awareness switch is on; every other agent relies on git touches plus idle-typed notices.
+fn has_hooks(agent: &str, hooked: &[AgentKind]) -> bool {
+    let kind = match agent {
+        "claude" => AgentKind::Claude,
+        "codex" => AgentKind::Codex,
+        "antigravity" | "agy" => AgentKind::Antigravity,
+        _ => return false,
+    };
+    hooked.contains(&kind)
 }
 
 fn can_type_notice(need: Need) -> bool {
@@ -39,6 +44,8 @@ struct FolderPoll {
 
 #[derive(Default)]
 pub struct UnhookedTracker {
+    /// Agents whose awareness switch is on.
+    pub hooked: Vec<AgentKind>,
     folders: BTreeMap<PathBuf, FolderPoll>,
     /// Last unix time a notice was typed into each pane.
     last_notified: BTreeMap<String, i64>,
@@ -76,13 +83,14 @@ pub fn tick(
     now: i64,
     mut type_into: impl FnMut(&str, &str) -> bool,
 ) {
-    let groups = group_folders(notes);
+    let hooked = tracker.lock().unwrap().hooked.clone();
+    let groups = group_folders(notes, &hooked);
     poll_touches(tracker, dir, &groups, now);
     notify_idle(tracker, dir, notes, agents, now, &mut type_into);
     retain_live(tracker, &groups, notes);
 }
 
-fn group_folders(notes: &[Presence]) -> BTreeMap<PathBuf, FolderGroup> {
+fn group_folders(notes: &[Presence], hooked: &[AgentKind]) -> BTreeMap<PathBuf, FolderGroup> {
     let mut groups: BTreeMap<PathBuf, FolderGroup> = BTreeMap::new();
     for note in notes {
         let folder = PathBuf::from(&note.folder);
@@ -101,7 +109,7 @@ fn group_folders(notes: &[Presence]) -> BTreeMap<PathBuf, FolderGroup> {
             if !entry.agent_panes.contains(&pane.pane) {
                 entry.agent_panes.push(pane.pane.clone());
             }
-            if !has_hooks(kind) {
+            if !has_hooks(kind, hooked) {
                 entry.has_unhooked = true;
             }
         }
@@ -220,7 +228,7 @@ fn collect_idle_candidates(
             let Some(kind) = pane.agent.as_deref() else {
                 continue;
             };
-            if has_hooks(kind) {
+            if has_hooks(kind, &state.hooked) {
                 continue;
             }
             let need = agents.get(&pane.pane).map_or(Need::Unknown, |a| a.need);
@@ -454,6 +462,7 @@ mod tests {
         let key = presence::repo_hash(&presence::repo_key(&repo).unwrap());
 
         // Hooked-only folder is not polled by host-side git status.
+        out.set_hooked(vec![AgentKind::Claude]);
         std::fs::write(repo.join("src/lib.rs"), "pub fn b() {}\n").unwrap();
         let claude_only: BTreeMap<String, AgentView> =
             [(p1.clone(), agent(&p1, Some("claude"), Need::Working, &repo))].into();
@@ -483,6 +492,14 @@ mod tests {
         assert_eq!(touches.len(), 2);
         assert_eq!(touches[1].pane, p1);
         assert_eq!(touches[1].path, "src/extra.rs");
+    }
+
+    #[test]
+    fn an_agent_counts_as_hooked_only_while_its_switch_is_on() {
+        let on = [AgentKind::Antigravity];
+        assert!(has_hooks("antigravity", &on));
+        assert!(!has_hooks("claude", &on));
+        assert!(!has_hooks("copilot", &on));
     }
 
     #[test]
@@ -522,6 +539,7 @@ mod tests {
     fn idle_notice_types_only_into_idle_or_done_unhooked_pane_and_only_for_overlap() {
         let notes_dir = tempfile::tempdir().unwrap();
         let out = PresenceOut::new(notes_dir.path().to_path_buf());
+        out.set_hooked(vec![AgentKind::Claude]);
         let mut layout = Layout::default();
         let folder = PathBuf::from("/w/example-app");
         let p1 = layout.new_space(folder.clone(), None, None).unwrap().id;

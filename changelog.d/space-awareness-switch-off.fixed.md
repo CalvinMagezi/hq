@@ -1,0 +1,1 @@
+An agent in a desktop pane whose space-awareness switch is off now gets the same file tracking and idle notices as agents without hooks, instead of hearing nothing. With the Codex or Antigravity switch on, no duplicate notice is typed into its pane.
