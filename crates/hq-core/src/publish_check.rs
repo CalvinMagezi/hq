@@ -224,12 +224,40 @@ pub fn check_destination(
     Ok(())
 }
 
+/// What a host or a layer between HQ and the host writes where it blanked out or cut text:
+/// `redact_secrets` (`[REDACTED]`), the reply clip (`[... cut`) and the usual spellings other
+/// hosts use. Matched without regard to case. A scan that sees one has not seen what was there.
+const HOST_MARKERS: [&str; 14] = [
+    "[redacted",
+    "<redacted",
+    "[masked",
+    "[truncated",
+    "(truncated",
+    "[... cut",
+    "[...cut",
+    "[output cut",
+    "[cut:",
+    "[omitted",
+    "[elided",
+    "[output truncated",
+    "... truncated",
+    "[snip",
+];
+
+/// Whether `text` holds a mark of blanked or cut text (`HOST_MARKERS`).
+pub fn has_host_marker(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    HOST_MARKERS.iter().any(|m| lower.contains(m))
+}
+
 /// Whether `text` (a diff, a commit message, a title, a body) may leave: it holds nothing shaped
 /// like a credential, no secret from this process's environment, and none of the text the host
 /// already blanked out (`[REDACTED]`, which means a credential was in the original).
 pub fn check_content(text: &str, secrets: &[String]) -> Result<(), &'static str> {
-    if text.contains("[REDACTED]") {
-        return Err("it carries text the host had to blank out as a credential");
+    if has_host_marker(text) {
+        return Err(
+            "it carries a mark where the host blanked out or cut text, so HQ did not see all of it",
+        );
     }
     if holds_secret(text, secrets) {
         return Err("it holds something shaped like a credential");
@@ -385,6 +413,15 @@ mod tests {
             check_content("key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789", &[]).is_err()
         );
         assert!(check_content("token = [REDACTED]", &[]).is_err());
+        for marker in [
+            "x [... cut: the rest is not shown]",
+            "[Truncated]",
+            "<redacted>",
+            "output ... truncated here",
+            "[OUTPUT CUT 4096 bytes]",
+        ] {
+            assert!(check_content(marker, &[]).is_err(), "{marker}");
+        }
         assert!(check_content("has supersecretvalue1", &["supersecretvalue1".into()]).is_err());
     }
 }

@@ -598,16 +598,21 @@ impl HqTool for HostRunTool {
             );
         }
         // A push governance let through unasked is checked again right before it goes, so a commit
-        // added after the first check (a parallel call) cannot slip past.
-        if is_hq_push(&args)
-            && push_scanned(&args)
-            && let Some(outbound::Verdict::Ask(why)) = outbound::check_push(&args).await
-        {
-            bail!(
-                "Nothing was run: {} Make the same call again and the owner is asked.",
-                outbound::card_note(&why)
-            );
-        }
+        // added after the first check (a parallel call) cannot slip past. What runs is then the
+        // push that was checked (the commit and the validated address, with pinned settings), not
+        // the words the model wrote.
+        let args = if is_hq_push(&args) && push_scanned(&args) {
+            match outbound::check_push(&args).await {
+                Some(outbound::Verdict::Clear(checked)) => outbound::pushed_args(&args, &checked),
+                Some(outbound::Verdict::Ask(why)) => bail!(
+                    "Nothing was run: {} Make the same call again and the owner is asked.",
+                    outbound::card_note(&why)
+                ),
+                None => bail!("Nothing was run: HQ could not check this push."),
+            }
+        } else {
+            args
+        };
         let named = host_of(&args);
         let host = blocking(move || crate::agent_host::host(Some(&named))).await??;
         if jobs::background(&args) {

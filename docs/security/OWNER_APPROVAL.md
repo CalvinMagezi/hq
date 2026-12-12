@@ -203,24 +203,46 @@ with no card only when the one outbound check is clean (`crates/hq-tools/src/hos
 over `hq_core::publish_check`, the same check a helper's publish uses; `docs/security/PUBLISH.md`).
 Governance runs it on the computer before it lets the push through, and the tool runs it again right
 before the push for a call that went through unasked (`_hq_native_host_run_scanned`, bound to the
-arguments), so a commit added in between is read too. The push asks, with the reason on the card,
-when any of these hold:
+arguments), so a commit added in between is read too.
 
-- the remote is not `origin` (new: a page or a note can name another remote, so the unasked shape
-  is now `git push [-u] origin hq/<name>` only), or `origin` is not a plain `github.com` address, or
+**What runs is what was checked.** A clean check yields the commit and the validated address, and the
+tool pushes `<sha>:refs/heads/<branch>` to that address, not the words the model wrote, with
+`-c core.hooksPath=/dev/null -c core.fsmonitor=false -c protocol.ext.allow=never -c
+push.gpgSign=false -c push.followTags=false -c push.recurseSubmodules=no`, `--no-replace-objects`,
+`--no-verify`, `--no-follow-tags` and `--no-recurse-submodules`. A push a card approved runs as the
+owner saw it.
+
+The push asks, with the reason on the card, when any of these hold:
+
+- the remote is not `origin` (the unasked shape is `git push [-u] origin hq/<name>` only), or there
+  is not exactly one `remote.origin.url`, or it is not a plain `github.com` address, or
   `agent_host.publish.repos` is set and does not list it;
-- the repository's own settings redirect a push (`pushurl`, `insteadOf`) or run a program in one;
+- **the repository's own settings** (local or worktree scope) hold any key outside a short list of
+  what a clone and a branch with an upstream write: `core.repositoryformatversion`, `filemode`,
+  `bare`, `logallrefupdates`, `ignorecase`, `precomposeunicode`, `remote.origin.url` and `fetch`,
+  and `branch.<name>.remote|merge|vscode-merge-base`. `user.*`, `core.sshCommand`, `credential.*`,
+  `remote.*.push`, proxies, `sslVerify`, `submodule.*`, signing, `include` and hook paths are not on
+  it. Settings in the owner's global or system files are the owner's and do not ask;
+- there is an executable `pre-push` hook, an `info/grafts` or `shallow` file, a shallow repository or
+  a `refs/replace` ref, because git would then send something other than what was read;
 - the branch is missing, or more than 100 commits would go;
 - a commit changes a CI, hook or git control file;
 - a commit message or change holds a credential shape (the existing patterns, plus the secrets in
-  HQ's environment), or the host blanked something in it, or a change is a binary patch, or the
-  output was cut, or any git call failed or timed out.
+  HQ's environment), or any output carries a mark where the host blanked or cut text
+  (`publish_check::has_host_marker`: `[REDACTED]`, `[... cut`, `[truncated]` and the like), or a
+  change is a binary patch, or the output was cut, or any git call failed or timed out.
+
+The commits read are those the destination does not already have, taken from `git ls-remote --heads`
+of the validated address (never the local remote-tracking refs, which a repository can set to
+anything; more than 300 branches, or an address that cannot be reached, asks). Every read runs with
+`--no-replace-objects`.
 
 Strict choices where the design was open: an unreadable diff asks (it never runs); a binary file asks
 (HQ cannot read it); a match on a line a commit removed also asks; the check reads every commit the
-push adds, merge commits included. The check never writes, runs git with hooks, fsmonitor, pager and
-external transports switched off, and sends nothing anywhere. An owner's yes on a card still runs the
-push as shown: the card names the reason.
+push adds, merge commits included. The check never writes and sends nothing anywhere except the
+read of the destination's branch list. An owner's yes on a card still runs the push as shown.
+Resumed turns keep the normal command rules (owner decision, 2026-12-12); their unasked push goes
+through this check like any other.
 
 `hq_core::publish_check::DestinationBinding` (project, remote repository, branch pattern) is the
 type later job cards and rules fill in. It has no `Deserialize`, no setter and private fields, and no

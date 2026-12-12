@@ -705,7 +705,10 @@ const EVAL_WORK: &str = "/Users/alice/Documents/GitHub/app";
 /// computer for the three branches the cases use.
 fn push(rest: &[&str]) -> Value {
     use hq_tools::host_run::outbound::{Verdict, set_test_verdict};
-    set_test_verdict("hq/eval-clean", Verdict::Clear);
+    set_test_verdict(
+        "hq/eval-clean",
+        Verdict::Clear(hq_tools::host_run::outbound::Checked::placeholder()),
+    );
     set_test_verdict(
         "hq/eval-leaky",
         Verdict::Ask("it holds a credential shape".into()),

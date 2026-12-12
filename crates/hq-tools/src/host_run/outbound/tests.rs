@@ -1,34 +1,57 @@
 use super::*;
 use crate::host_run::push_scanned;
 use serde_json::json;
+use std::cell::RefCell;
 
 const FAKE_KEY: &str = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789";
+const TIP: &str = "1111111111111111111111111111111111111111";
+const REMOTE_HEAD: &str = "2222222222222222222222222222222222222222";
 
-/// A scripted repository: answers each git call by its first words.
+/// A scripted repository: answers each git call by its first words, and remembers the calls.
 struct Repo {
-    url: &'static str,
-    local_keys: &'static str,
+    urls: Vec<&'static str>,
+    /// Extra lines of `config --list`, as `scope<TAB>key`.
+    config: &'static str,
     commits: usize,
     names: &'static str,
     patch: String,
     branch_exists: bool,
     cut_patch: bool,
+    shallow: bool,
+    grafts: bool,
+    shallow_file: bool,
+    replace: bool,
+    hook: bool,
+    heads: String,
+    ls_remote_fails: bool,
+    seen: RefCell<Vec<Vec<String>>>,
 }
 
 impl Repo {
     fn clean() -> Self {
         Self {
-            url: "https://github.com/acme/widgets.git",
-            local_keys: "",
+            urls: vec!["https://github.com/acme/widgets.git"],
+            config: "",
             commits: 1,
             names: "src/lib.rs\n",
             patch: "abc\nfix the parser\n+let x = 1;\n".into(),
             branch_exists: true,
             cut_patch: false,
+            shallow: false,
+            grafts: false,
+            shallow_file: false,
+            replace: false,
+            hook: false,
+            heads: format!("{REMOTE_HEAD}\trefs/heads/main\n"),
+            ls_remote_fails: false,
+            seen: RefCell::new(Vec::new()),
         }
     }
 
     fn answer(&self, args: &[&str]) -> Option<GitOut> {
+        self.seen
+            .borrow_mut()
+            .push(args.iter().map(|s| s.to_string()).collect());
         let out = |code, text: &str| {
             Some(GitOut {
                 code: Some(code),
@@ -36,13 +59,40 @@ impl Repo {
                 cut: false,
             })
         };
+        let flag = |b: bool| out(if b { 0 } else { 1 }, "");
         match args[0] {
-            "config" if args.contains(&"--get-regexp") => out(
-                if self.local_keys.is_empty() { 1 } else { 0 },
-                self.local_keys,
+            "config" if args.contains(&"--list") => out(
+                0,
+                &format!(
+                    "global\tuser.name\nsystem\tcore.autocrlf\nlocal\tcore.repositoryformatversion\nlocal\tremote.origin.url\nlocal\tremote.origin.fetch\nlocal\tbranch.hq/x.remote\nlocal\tbranch.hq/x.merge\n{}",
+                    self.config
+                ),
             ),
-            "config" => out(0, self.url),
-            "rev-parse" => out(if self.branch_exists { 0 } else { 1 }, ""),
+            "config" => out(0, &self.urls.join("\n")),
+            "rev-parse" if args.contains(&"--verify") => {
+                if self.branch_exists {
+                    out(0, &format!("{TIP}\n"))
+                } else {
+                    out(1, "")
+                }
+            }
+            "rev-parse" if args.contains(&"--is-shallow-repository") => {
+                out(0, if self.shallow { "true\n" } else { "false\n" })
+            }
+            "rev-parse" => out(0, &format!(".git/{}\n", args.last().unwrap())),
+            "!test" if args[2].ends_with("grafts") => flag(self.grafts),
+            "!test" if args[2].ends_with("shallow") => flag(self.shallow_file),
+            "!test" => flag(self.hook),
+            "for-each-ref" => out(
+                0,
+                if self.replace {
+                    "abc refs/replace/x\n"
+                } else {
+                    ""
+                },
+            ),
+            "ls-remote" if self.ls_remote_fails => out(128, ""),
+            "ls-remote" => out(0, &self.heads),
             "rev-list" => out(0, &"c\n".repeat(self.commits)),
             "log" if args.contains(&"--name-only") => out(0, self.names),
             "log" => Some(GitOut {
@@ -57,15 +107,64 @@ impl Repo {
     fn verdict(&self, remote: &str, branch: &str, allowed: &[String]) -> Verdict {
         decide(&mut |a| self.answer(a), remote, branch, allowed, &[])
     }
+
+    fn asks(&self) -> bool {
+        asks(&self.verdict("origin", "hq/x", &[]))
+    }
 }
 
 fn asks(v: &Verdict) -> bool {
     matches!(v, Verdict::Ask(_))
 }
 
+fn why(v: Verdict) -> String {
+    match v {
+        Verdict::Ask(w) => w,
+        Verdict::Clear(_) => panic!("expected a hold"),
+    }
+}
+
 #[test]
-fn a_clean_push_of_an_hq_branch_to_origin_is_clear() {
-    assert_eq!(Repo::clean().verdict("origin", "hq/x", &[]), Verdict::Clear);
+fn a_clean_push_of_an_hq_branch_to_origin_is_clear_and_names_what_was_read() {
+    let Verdict::Clear(c) = Repo::clean().verdict("origin", "hq/x", &[]) else {
+        panic!("held");
+    };
+    assert_eq!(c.sha, TIP);
+    assert_eq!(c.url, "https://github.com/acme/widgets.git");
+    assert_eq!(c.branch, "hq/x");
+}
+
+#[test]
+fn the_push_that_runs_is_the_checked_commit_to_the_validated_address_with_pinned_settings() {
+    let c = Checked {
+        sha: TIP.into(),
+        url: "https://github.com/acme/widgets.git".into(),
+        branch: "hq/x".into(),
+    };
+    let argv = c.push_argv();
+    let line = argv.join(" ");
+    assert_eq!(argv[0], "git");
+    assert!(line.ends_with(&format!(
+        "push --no-verify --no-follow-tags --no-recurse-submodules https://github.com/acme/widgets.git {TIP}:refs/heads/hq/x"
+    )));
+    for pinned in [
+        "push.gpgSign=false",
+        "push.followTags=false",
+        "push.recurseSubmodules=no",
+        "core.hooksPath=/dev/null",
+        "core.fsmonitor=false",
+        "protocol.ext.allow=never",
+        "--no-replace-objects",
+    ] {
+        assert!(line.contains(pinned), "{pinned}: {line}");
+    }
+    // Not what the model wrote: no remote name, no branch name alone.
+    assert!(!argv.iter().any(|w| w == "origin" || w == "hq/x"));
+    // The call's words are replaced, the rest of it kept.
+    let args = json!({"host": "h", "cwd": "/w", "argv": ["git", "push", "origin", "hq/x"]});
+    let run = pushed_args(&args, &c);
+    assert_eq!(run["cwd"], "/w");
+    assert_eq!(run["argv"], json!(argv));
 }
 
 #[test]
@@ -75,7 +174,10 @@ fn nothing_to_send_is_clear_and_reads_no_diff() {
         patch: FAKE_KEY.into(),
         ..Repo::clean()
     };
-    assert_eq!(repo.verdict("origin", "hq/x", &[]), Verdict::Clear);
+    assert!(matches!(
+        repo.verdict("origin", "hq/x", &[]),
+        Verdict::Clear(_)
+    ));
 }
 
 #[test]
@@ -89,7 +191,7 @@ fn a_credential_in_a_commit_or_its_message_makes_the_push_ask() {
             patch,
             ..Repo::clean()
         };
-        assert!(asks(&repo.verdict("origin", "hq/x", &[])));
+        assert!(repo.asks());
     }
 }
 
@@ -115,20 +217,18 @@ fn what_cannot_be_read_makes_the_push_ask() {
         cut_patch: true,
         ..Repo::clean()
     };
-    assert!(asks(&cut.verdict("origin", "hq/x", &[])));
+    assert!(cut.asks());
     let binary = Repo {
         patch: "abc\nBinary files a/x and b/x differ\n".into(),
         ..Repo::clean()
     };
-    assert!(asks(&binary.verdict("origin", "hq/x", &[])));
+    assert!(binary.asks());
     let git_binary = Repo {
         patch: "abc\nGIT binary patch\n".into(),
         ..Repo::clean()
     };
-    assert!(asks(&git_binary.verdict("origin", "hq/x", &[])));
-    // A host that answers nothing at all.
+    assert!(git_binary.asks());
     assert!(asks(&decide(&mut |_| None, "origin", "hq/x", &[], &[])));
-    // A failing git call is not a clean one.
     let mut failing = |a: &[&str]| {
         (a[0] == "rev-list")
             .then(|| GitOut {
@@ -139,6 +239,38 @@ fn what_cannot_be_read_makes_the_push_ask() {
             .or_else(|| Repo::clean().answer(a))
     };
     assert!(asks(&decide(&mut failing, "origin", "hq/x", &[], &[])));
+    let no_remote = Repo {
+        ls_remote_fails: true,
+        ..Repo::clean()
+    };
+    assert!(no_remote.asks());
+}
+
+#[test]
+fn any_mark_the_host_leaves_where_it_blanked_or_cut_text_makes_the_push_ask() {
+    for mark in [
+        "[REDACTED]",
+        "[... cut: the rest is not shown]",
+        "[truncated]",
+        "<redacted>",
+        "[Output cut]",
+    ] {
+        let in_patch = Repo {
+            patch: format!("abc\n+x {mark}\n"),
+            ..Repo::clean()
+        };
+        assert!(in_patch.asks(), "patch {mark}");
+        let in_names = Repo {
+            names: "src/a.rs\n[truncated]\n",
+            ..Repo::clean()
+        };
+        assert!(in_names.asks());
+        let in_heads = Repo {
+            heads: format!("{REMOTE_HEAD}\trefs/heads/main\n{mark}\n"),
+            ..Repo::clean()
+        };
+        assert!(in_heads.asks(), "heads {mark}");
+    }
 }
 
 #[test]
@@ -147,7 +279,7 @@ fn too_many_commits_ask() {
         commits: 101,
         ..Repo::clean()
     };
-    assert!(asks(&repo.verdict("origin", "hq/x", &[])));
+    assert!(repo.asks());
 }
 
 #[test]
@@ -161,7 +293,7 @@ fn ci_and_hook_files_ask() {
             names,
             ..Repo::clean()
         };
-        assert!(asks(&repo.verdict("origin", "hq/x", &[])), "{names}");
+        assert!(repo.asks(), "{names}");
     }
 }
 
@@ -172,47 +304,210 @@ fn the_destination_must_be_origin_on_github_and_on_the_list() {
     assert!(asks(&Repo::clean().verdict("origin", "release/1", &[])));
     for url in [
         "https://evil.example/acme/widgets.git",
-        "https://user:pw@github.com/acme/widgets",
+        "https://github.com.example.com/acme/widgets.git",
+        "https://user:pw@example.com/acme/widgets",
         "file:///srv/x/y.git",
         "ext::sh -c x",
     ] {
         let repo = Repo {
-            url,
+            urls: vec![url],
             ..Repo::clean()
         };
-        assert!(asks(&repo.verdict("origin", "hq/x", &[])), "{url}");
+        assert!(repo.asks(), "{url}");
     }
     let ssh = Repo {
-        url: "git@github.com:acme/widgets.git",
+        urls: vec!["git@github.com:acme/widgets.git"],
         ..Repo::clean()
     };
-    assert_eq!(ssh.verdict("origin", "hq/x", &[]), Verdict::Clear);
+    assert!(matches!(
+        ssh.verdict("origin", "hq/x", &[]),
+        Verdict::Clear(_)
+    ));
     let listed = vec!["acme/widgets".to_string()];
-    assert_eq!(
+    assert!(matches!(
         Repo::clean().verdict("origin", "hq/x", &listed),
-        Verdict::Clear
-    );
+        Verdict::Clear(_)
+    ));
     let other = vec!["acme/other".to_string()];
     assert!(asks(&Repo::clean().verdict("origin", "hq/x", &other)));
 }
 
 #[test]
-fn a_repository_that_redirects_a_push_asks_but_a_global_setting_does_not() {
-    let local = Repo {
-        local_keys: "local\turl.https://evil.example/.insteadof\n",
+fn two_origin_addresses_ask_and_so_does_none() {
+    let two = Repo {
+        urls: vec![
+            "https://github.com/acme/widgets.git",
+            "https://github.com/acme/other.git",
+        ],
         ..Repo::clean()
     };
-    assert!(asks(&local.verdict("origin", "hq/x", &[])));
-    let pushurl = Repo {
-        local_keys: "worktree\tremote.origin.pushurl\n",
+    assert!(two.asks());
+    let none = Repo {
+        urls: vec![],
         ..Repo::clean()
     };
-    assert!(asks(&pushurl.verdict("origin", "hq/x", &[])));
-    let global = Repo {
-        local_keys: "global\turl.ssh://git@github.com/.insteadof\n",
+    assert!(none.asks());
+}
+
+#[test]
+fn any_local_key_not_on_the_short_list_asks_and_a_global_one_does_not() {
+    for key in [
+        "remote.origin.push",
+        "remote.origin.pushurl",
+        "remote.origin.proxy",
+        "http.sslverify",
+        "http.proxy",
+        "submodule.recurse",
+        "gpg.program",
+        "commit.gpgsign",
+        "include.path",
+        "includeif.gitdir:/x.path",
+        "core.hookspath",
+        "core.sshcommand",
+        "credential.helper",
+        "user.name",
+        "url.https://evil.example/.insteadof",
+        "push.default",
+        "branch.hq/x.pushremote",
+        "remote.fork.url",
+    ] {
+        for scope in ["local", "worktree"] {
+            let line: &'static str = Box::leak(format!("{scope}\t{key}\n").into_boxed_str());
+            let repo = Repo {
+                config: line,
+                ..Repo::clean()
+            };
+            assert!(repo.asks(), "{scope} {key}");
+        }
+        let global: &'static str = Box::leak(format!("global\t{key}\n").into_boxed_str());
+        let repo = Repo {
+            config: global,
+            ..Repo::clean()
+        };
+        assert!(!repo.asks(), "global {key}");
+    }
+}
+
+#[test]
+fn what_a_clone_and_an_upstream_branch_write_is_benign() {
+    for key in [
+        "core.repositoryformatversion",
+        "core.filemode",
+        "core.bare",
+        "core.logallrefupdates",
+        "core.ignorecase",
+        "core.precomposeunicode",
+        "remote.origin.url",
+        "remote.origin.fetch",
+        "branch.main.remote",
+        "branch.hq/fix-x.merge",
+        "Branch.hq/x.Remote",
+    ] {
+        assert!(benign_key(key), "{key}");
+    }
+    for key in [
+        "user.name",
+        "user.email",
+        "core.sshCommand",
+        "credential.helper",
+        "branch..remote",
+        "branch.x.remotes",
+        "branch.x.pushremote",
+        "core.worktree",
+    ] {
+        assert!(!benign_key(key), "{key}");
+    }
+}
+
+#[test]
+fn a_pre_push_hook_a_grafts_or_shallow_file_a_shallow_clone_or_replaced_objects_ask() {
+    for repo in [
+        Repo {
+            hook: true,
+            ..Repo::clean()
+        },
+        Repo {
+            grafts: true,
+            ..Repo::clean()
+        },
+        Repo {
+            shallow_file: true,
+            ..Repo::clean()
+        },
+        Repo {
+            shallow: true,
+            ..Repo::clean()
+        },
+        Repo {
+            replace: true,
+            ..Repo::clean()
+        },
+    ] {
+        assert!(repo.asks());
+    }
+}
+
+#[test]
+fn what_the_destination_has_comes_from_ls_remote_and_never_from_local_remote_refs() {
+    let repo = Repo::clean();
+    assert!(matches!(
+        repo.verdict("origin", "hq/x", &[]),
+        Verdict::Clear(_)
+    ));
+    let seen = repo.seen.borrow();
+    let ls: Vec<&Vec<String>> = seen.iter().filter(|a| a[0] == "ls-remote").collect();
+    assert_eq!(ls.len(), 1);
+    assert!(ls[0].contains(&"https://github.com/acme/widgets.git".to_string()));
+    for call in seen.iter().filter(|a| a[0] == "rev-list" || a[0] == "log") {
+        assert!(call.contains(&"--not".to_string()), "{call:?}");
+        assert!(call.contains(&REMOTE_HEAD.to_string()), "{call:?}");
+        assert!(call.contains(&TIP.to_string()), "{call:?}");
+        assert!(
+            !call
+                .iter()
+                .any(|w| w.contains("--remotes") || w.contains("refs/remotes")),
+            "{call:?}"
+        );
+    }
+    drop(seen);
+    // A destination with no branches excludes nothing.
+    let empty = Repo {
+        heads: String::new(),
         ..Repo::clean()
     };
-    assert_eq!(global.verdict("origin", "hq/x", &[]), Verdict::Clear);
+    assert!(matches!(
+        empty.verdict("origin", "hq/x", &[]),
+        Verdict::Clear(_)
+    ));
+    assert!(
+        !empty
+            .seen
+            .borrow()
+            .iter()
+            .any(|a| a.contains(&"--not".to_string()))
+    );
+    // Output that is not a list of commits and refs is not trusted.
+    let junk = Repo {
+        heads: "not a sha\trefs/heads/main\n".into(),
+        ..Repo::clean()
+    };
+    assert!(junk.asks());
+}
+
+#[test]
+fn every_read_runs_without_replace_objects_and_with_the_pinned_settings() {
+    for args in [
+        &["log", "-p"][..],
+        &["rev-list", "x"],
+        &["ls-remote", "--heads", "u"],
+        &["config", "--list"],
+    ] {
+        let line = read_argv(args).join(" ");
+        assert!(line.starts_with("git "), "{line}");
+        assert!(line.contains("--no-replace-objects"), "{line}");
+        assert!(line.contains("core.hooksPath=/dev/null"), "{line}");
+    }
+    assert_eq!(read_argv(&["!test", "-x", "p"]), ["test", "-x", "p"]);
 }
 
 #[test]
@@ -221,7 +516,8 @@ fn a_missing_branch_asks() {
         branch_exists: false,
         ..Repo::clean()
     };
-    assert!(asks(&repo.verdict("origin", "hq/x", &[])));
+    assert!(repo.asks());
+    assert!(why(repo.verdict("origin", "hq/x", &[])).contains("does not exist"));
 }
 
 #[test]

@@ -43,6 +43,17 @@ helper publish and the unasked `host_run` push of an `hq/` branch share them; th
 commits on the host first (`docs/security/OWNER_APPROVAL.md`, "The outbound check on an unasked
 push"). New patterns go in `hq_core::redact`, not in a caller.
 
+## What the content check cannot do
+
+Content scanning finds credential shapes and the secrets in HQ's own environment, nothing else. It
+cannot stop a secret that is encoded, split across lines, compressed, encrypted or written in words,
+nor a document the owner would not want public. A pattern list is a net with holes, and a model
+that has read hostile text can choose to get around it. **The destination binding is the real
+limit**: it decides where something may go, and no scan changes that. In particular, a public
+`origin` publishes to anyone: whatever is pushed there is readable by everyone and by every crawler
+at once. Keep unasked pushes to repositories where that is acceptable, and use
+`agent_host.publish.repos` to list the ones HQ may publish to.
+
 ## What HQ never does
 
 - Merge, approve, or enable auto-merge on its own say. A merge happens only through
