@@ -242,6 +242,18 @@ pub fn add(
     session: &str,
     base: &Base,
 ) -> Result<Worktree, WorktreeError> {
+    add_with(root, repo, session, base, true)
+}
+
+/// [`add`], with `copy_ignored: false` leaving out the gitignored files `.worktreeinclude` names
+/// (`.env` and the like), for a helper that runs sealed.
+pub fn add_with(
+    root: &Path,
+    repo: &Path,
+    session: &str,
+    base: &Base,
+    copy_ignored: bool,
+) -> Result<Worktree, WorktreeError> {
     let session = check_folder_name(session).map_err(|e| WorktreeError::Invalid(e.to_string()))?;
     let repo = repo
         .canonicalize()
@@ -296,7 +308,11 @@ pub fn add(
         .map(PathBuf::from)
         .unwrap_or_else(|_| main.clone());
     let fallback = root.join(crate::worktree_copy::DEFAULT_INCLUDE_FILE);
-    let copied = crate::worktree_copy::copy_included(&source, &path, Some(&fallback));
+    let copied = if copy_ignored {
+        crate::worktree_copy::copy_included(&source, &path, Some(&fallback))
+    } else {
+        Default::default()
+    };
     Ok(Worktree {
         branch: current_branch(&path),
         path,
@@ -616,6 +632,34 @@ mod tests {
         assert_eq!(
             add(&root, &repo, "hs-3", &missing).unwrap_err().code(),
             "invalid"
+        );
+    }
+
+    /// A helper that runs sealed (a job card) is handed none of the repository's ignored files.
+    #[test]
+    fn a_sealed_worktree_gets_no_ignored_files() {
+        let (_t, repo, root) = setup();
+        fs::write(repo.join(".gitignore"), ".env\n").unwrap();
+        fs::write(repo.join(".worktreeinclude"), ".env\n").unwrap();
+        assert!(
+            Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(["add", "-A"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        commit(&repo, "ignore .env");
+        fs::write(repo.join(".env"), "KEY=1").unwrap();
+        let wt = add_with(&root, &repo, "hs-1", &branch("sealed"), false).unwrap();
+        assert!(wt.copied.is_empty() && wt.not_copied.is_empty());
+        assert!(!wt.path.join(".env").exists());
+        let plain = add_with(&root, &repo, "hs-2", &branch("open"), true).unwrap();
+        assert_eq!(
+            plain.copied,
+            [".env"],
+            "the same repository still copies by default"
         );
     }
 

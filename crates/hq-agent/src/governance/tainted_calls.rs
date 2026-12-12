@@ -180,6 +180,23 @@ pub(super) fn identity_refusal(tool: &str, args: &Value, taint: &TaintTracker) -
     })
 }
 
+/// Why a job card is refused before any card is made, or `None`. A card is made from the owner's own
+/// words before outside text is read, so a chat that already read some gets none, and neither does
+/// a turn nobody typed (a watch, a drive turn). The turn the owner's answer started is the owner's
+/// chat carrying on: it may run the card the owner approved, and the taint test is made again here,
+/// at run time, from what that turn sees. Only `start` makes a card.
+pub(super) fn job_card_refusal(tool: &str, args: &Value, taint: &TaintTracker) -> Option<String> {
+    if tool != hq_tools::job_card::TOOL || !hq_tools::job_card::changes_hq(args) {
+        return None;
+    }
+    if taint.is_tainted() {
+        return Some(hq_core::job_card::TAINTED_REFUSAL.to_string());
+    }
+    taint
+        .is_unattended()
+        .then(|| hq_core::job_card::NOT_TYPED_REFUSAL.to_string())
+}
+
 /// Why folding messages into a topic, suggesting a fold or settling a topic is refused, or `None`.
 /// They file the owner's messages, hide a topic and put HQ's words on their screen, so, like HQ's
 /// identity note, they are refused by code to a chat that has read outside text and to a turn

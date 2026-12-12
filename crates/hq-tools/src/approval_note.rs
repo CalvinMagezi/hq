@@ -21,6 +21,7 @@ pub fn for_call(tool: &str, args: &Value) -> Option<String> {
         crate::routines::TOOL => crate::routines::describe(args),
         crate::host_update::TOOL => crate::host_update::describe(args),
         crate::desktop_mod::TOOL => crate::desktop_mod::describe(args),
+        crate::job_card::TOOL => crate::job_card::describe(args),
         crate::e2e::TOOL => crate::e2e::describe(args),
         crate::harness_session::unsandboxed::SPAWN_TOOL => {
             crate::harness_session::unsandboxed::describe(args)
@@ -97,6 +98,7 @@ pub fn title_for(tool: &str, args: &Value) -> Option<String> {
         crate::my_tool::TOOL => "change one of its own tools",
         crate::routines::TOOL => "set up a routine",
         crate::desktop_mod::TOOL => "change your desktop window",
+        crate::job_card::TOOL => "run one long job without asking at every step",
         crate::e2e::TOOL => "test a web app in a browser",
         crate::helper_setup::TOOL => "install coding helpers",
         crate::github::coder::CODER_TOOL => "start or change a coding job",

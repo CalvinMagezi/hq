@@ -344,7 +344,10 @@ pub(super) async fn launch_session(
     tokio::spawn(super::unsandboxed::carry(super::narrow::carry(
         async move {
             let _in_flight = in_flight;
-            run_launch(&db, &harness, owned.borrow()).await
+            let result = run_launch(&db, &harness, owned.borrow()).await;
+            // On this task, so a launch whose caller gave up still settles its job card slot.
+            super::job_card::settle(&db, &owned.session_id, result.is_ok());
+            result
         },
     )))
     .await
@@ -650,7 +653,7 @@ async fn launch_with(
         (Some(prompt), None, false) => harness.prompt_args(prompt),
         _ => Vec::new(),
     };
-    let grants = {
+    let mut grants = {
         let (db, host, session) = (db.clone(), l.host.clone(), l.session_id.to_string());
         blocking(move || {
             let paths = super::sandbox_request::HostPaths::probe(host);
@@ -664,6 +667,14 @@ async fn launch_with(
         })
         .await?
     };
+    // A job's helper may reach the package registries, and nothing else beyond the strict list.
+    if super::job_card::is_job_session(db, l.session_id) {
+        for entry in super::job_card::registries() {
+            if !grants.allow.contains(&entry) {
+                grants.allow.push(entry);
+            }
+        }
+    }
     // One spent approval starts one new helper unsandboxed; a resume keeps what the session was
     // approved for until that ends. Neither is ever read from a parent.
     let fresh = if l.resuming {
@@ -1167,6 +1178,19 @@ pub(crate) async fn spawn_on(
         done_criteria: done_text.as_deref(),
     };
     let session_id = new_session_id(&harness.name);
+    // A helper under a job card is linked and held to the strict sandbox before anything is made.
+    // The slot goes back unless the helper really starts (any early return drops it).
+    let job_slot = super::job_card::reserve(db, &session_id, chrono::Utc::now().timestamp())?;
+    let job_card = super::job_card::current_card(db);
+    if let Some(card) = &job_card
+        && card.host != host.name()
+    {
+        bail!(
+            "the job card is for the computer {}, not {}",
+            card.host,
+            host.name()
+        );
+    }
     let folder = req.cwd.to_string_lossy().to_string();
     let parent = req.parent.map(|(id, _)| id);
     // Settled before anything is made, so a refused policy costs nothing.
@@ -1181,7 +1205,19 @@ pub(crate) async fn spawn_on(
                 session_id.clone(),
                 base.clone(),
             );
-            let made = agent_host::blocking(move || h.worktree_add(&f, &id, &b)).await??;
+            // A job card helper gets none of the repository's gitignored files (`.env` and the
+            // like): it runs sealed, with no credentials, and must not be handed one.
+            let copy_ignored = job_card.is_none();
+            let made = agent_host::blocking(move || h.worktree_add_with(&f, &id, &b, copy_ignored))
+                .await??;
+            if !copy_ignored && !made.copied.is_empty() {
+                // A host too old to know the request copied them anyway: take the worktree back.
+                let (h, path) = (host.clone(), made.path.clone());
+                let _ = agent_host::blocking(move || h.worktree_remove(&path)).await;
+                bail!(
+                    "this computer's host copied the repository's ignored files into the job's worktree, which a job card does not allow; update the host (host_update) and ask again"
+                );
+            }
             Some((made, base.clone()))
         }
         None if purpose == Purpose::Code => {
@@ -1196,6 +1232,10 @@ pub(crate) async fn spawn_on(
     let cwd = worktree
         .as_ref()
         .map_or(folder.clone(), |(w, _)| w.path.clone());
+    // From here the launch's own task settles the slot (confirm on success, give back on failure).
+    if let Some(slot) = job_slot {
+        slot.hand_off();
+    }
     let launched = launch_session(
         db,
         &harness,
@@ -1222,6 +1262,8 @@ pub(crate) async fn spawn_on(
     let mut report = match launched {
         Ok(report) => report,
         Err(e) => {
+            // The launch's task gave the slot back; this covers a launch that never got that far.
+            super::job_card::settle(db, &session_id, false);
             // Nothing ran in a worktree made for a launch that failed, so it goes again.
             if let Some((w, _)) = &worktree
                 && w.created

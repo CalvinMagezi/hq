@@ -643,9 +643,9 @@ impl Conn {
                     }
                 };
                 let root = self.workspace_root()?;
-                let wt =
-                    crate::worktree::add(&root, std::path::Path::new(&p.repo), &p.session, &base)
-                        .map_err(|e| body(e.code(), e.message()))?;
+                let repo = std::path::Path::new(&p.repo);
+                let wt = crate::worktree::add_with(&root, repo, &p.session, &base, !p.no_copy)
+                    .map_err(|e| body(e.code(), e.message()))?;
                 Ok(json!(wt))
             }
             "worktree.status" => {
@@ -1083,6 +1083,9 @@ struct WorktreeAddParams {
     detached: Option<String>,
     /// Where a new branch starts; the folder's current commit when absent.
     from: Option<String>,
+    /// Leave out the ignored files `.worktreeinclude` names; an older host refuses the field.
+    #[serde(default)]
+    no_copy: bool,
 }
 
 #[derive(Deserialize)]

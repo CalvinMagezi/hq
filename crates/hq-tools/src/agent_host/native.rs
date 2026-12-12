@@ -1175,7 +1175,20 @@ impl HostBackend for NativeBackend {
         session: &str,
         base: &WorktreeBase,
     ) -> Result<WorktreeInfo, AgentHostError> {
+        self.worktree_add_with(repo, session, base, true)
+    }
+
+    fn worktree_add_with(
+        &self,
+        repo: &str,
+        session: &str,
+        base: &WorktreeBase,
+        copy_ignored: bool,
+    ) -> Result<WorktreeInfo, AgentHostError> {
         let mut params = json!({ "repo": repo, "session": session });
+        if !copy_ignored {
+            params["no_copy"] = json!(true);
+        }
         match base {
             WorktreeBase::Branch { name, from } => {
                 params["branch"] = json!(name);

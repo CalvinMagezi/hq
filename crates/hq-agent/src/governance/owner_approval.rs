@@ -67,6 +67,9 @@ const ZONE_C_TOOLS: &[&str] = &[
     // A rule that asks the model on a schedule with nobody there. Listing, pausing and removing
     // ask nobody (`needs_owner`); making, editing and resuming do.
     "routine",
+    // Lets one long job run without asking at every step. Only `start` asks (`needs_owner`);
+    // status and end ask nobody.
+    "job_card",
 ];
 
 /// The zone of a tool by name. A tool in neither list is zone A; `needs_owner` adds the calls
@@ -153,6 +156,9 @@ pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
     }
     if tool == hq_tools::desktop_mod::TOOL {
         return hq_tools::desktop_mod::changes_desktop(args);
+    }
+    if tool == hq_tools::job_card::TOOL {
+        return hq_tools::job_card::changes_hq(args);
     }
     if tool == hq_tools::e2e::TOOL {
         return hq_tools::e2e::changes_computer(args);
@@ -259,6 +265,11 @@ pub fn approval_scope(key: &str) -> Option<&str> {
 }
 
 impl OwnerApproval {
+    /// The chat these approvals belong to (`web:<thread>`), set by the runtime.
+    pub fn scope(&self) -> &str {
+        &self.scope
+    }
+
     /// Whether the owner has already allowed this site for this chat or for every chat. A store
     /// that cannot be read means asking.
     pub fn site_allowed(&self, site: &str) -> bool {

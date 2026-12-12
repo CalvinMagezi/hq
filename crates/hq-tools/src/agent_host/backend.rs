@@ -196,6 +196,28 @@ pub trait HostBackend: Send + Sync + std::fmt::Debug {
         })
     }
 
+    /// [`Self::worktree_add`], optionally without copying the repository's gitignored files
+    /// (`.worktreeinclude`: `.env` and the like). A host that cannot leave them out refuses the
+    /// request instead of copying them, so a start that must not carry them never does.
+    fn worktree_add_with(
+        &self,
+        repo: &str,
+        session: &str,
+        base: &WorktreeBase,
+        copy_ignored: bool,
+    ) -> Result<WorktreeInfo, AgentHostError> {
+        if copy_ignored {
+            return self.worktree_add(repo, session, base);
+        }
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!(
+                "host '{}' cannot make a worktree without copying ignored files",
+                self.name()
+            ),
+        })
+    }
+
     /// Removes a worktree the host made, unless it has uncommitted changes.
     fn worktree_remove(&self, _path: &str) -> Result<WorktreeRemoved, AgentHostError> {
         Err(AgentHostError::Api {
@@ -610,6 +632,15 @@ impl<T: HostBackend + ?Sized> HostBackend for Arc<T> {
         base: &WorktreeBase,
     ) -> Result<WorktreeInfo, AgentHostError> {
         (**self).worktree_add(repo, session, base)
+    }
+    fn worktree_add_with(
+        &self,
+        repo: &str,
+        session: &str,
+        base: &WorktreeBase,
+        copy_ignored: bool,
+    ) -> Result<WorktreeInfo, AgentHostError> {
+        (**self).worktree_add_with(repo, session, base, copy_ignored)
     }
     fn worktree_remove(&self, path: &str) -> Result<WorktreeRemoved, AgentHostError> {
         (**self).worktree_remove(path)

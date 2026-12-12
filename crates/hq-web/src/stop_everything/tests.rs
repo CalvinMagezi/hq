@@ -238,3 +238,43 @@ fn no_tool_or_mcp_route_reaches_stop_everything() {
         }
     }
 }
+
+/// A job card is a permission: after the press no helper under it, resumed or not, has a
+/// pre-approved push, and the report and its summary say so.
+#[test]
+fn it_ends_every_job_card_of_every_chat() {
+    let db = db();
+    let now = chrono::Utc::now().timestamp();
+    let fields = |branch: &'static str| ("/work/app", "laptop", "acme/app", branch);
+    let a = hq_db::job_cards::create(&db, "web:a", fields("hq/a"), (3600, 2), now).unwrap();
+    hq_db::job_cards::create(&db, "web:b", fields("hq/b"), (3600, 2), now).unwrap();
+    assert!(hq_db::job_cards::link_session(&db, &a, "hs-helper", now).unwrap());
+    assert!(
+        hq_db::job_cards::active_for_session(&db, "hs-helper", now + 1)
+            .unwrap()
+            .is_some()
+    );
+
+    let report = run(&db);
+    assert_eq!(report.job_cards, 2);
+    assert!(!report.nothing_was_open());
+    assert!(
+        report.summary().contains("2 job cards"),
+        "{}",
+        report.summary()
+    );
+    for chat in ["web:a", "web:b"] {
+        assert!(
+            hq_db::job_cards::active_for_scope(&db, chat, now + 1)
+                .unwrap()
+                .is_none()
+        );
+    }
+    assert!(
+        hq_db::job_cards::active_for_session(&db, "hs-helper", now + 1)
+            .unwrap()
+            .is_none(),
+        "a resumed helper has no pre-approved push"
+    );
+    assert_eq!(run(&db).job_cards, 0, "a second press finds none");
+}

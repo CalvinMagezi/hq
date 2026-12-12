@@ -64,6 +64,7 @@ Applies to every asking tool: `host_run`, `google_workspace`, remote MCP tools, 
 - Long jobs stop using `host_run`; the chat starts a helper and reads its report.
 - Done when: a new project is scaffolded, installed, tested and committed with one card at the start and no other, on a clean machine.
 - Does not depend on W1 to start. Open question: which hosts have a sandbox strong enough (`docs/security/BASH_SANDBOX.md`).
+- Built so far (2026-12-12): the card, sealed helpers and the push pre-approval, in `docs/security/JOB_CARDS.md`. Not built: dollar metering, an app panel, resumed turns carrying a card.
 
 ### W4. Rules learned by suggestion
 

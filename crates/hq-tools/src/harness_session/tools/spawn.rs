@@ -237,6 +237,7 @@ impl HqTool for HarnessSessionSpawnTool {
                 "goal": { "type": "string", "description": "What the session should accomplish. A session on a task takes the task as its goal and its acceptance criteria (or a standard definition of done) when you give none, and a session with no task takes your first message, so HQ drives it either way. Give both for a tighter bar." },
                 "done_criteria": { "type": "string", "description": "Observable conditions that show the goal is met, e.g. a named test passing." },
                 "drive": { "type": "boolean", "description": "Web chat only. Omit to follow the default (a session no chat watched starts with Drive on, when its goal and definition of done pass the drive gate); false starts the watch with Drive off, or stops driving a session this chat already drives." },
+                "job_card": { "type": "boolean", "description": "Start the helper under this chat's job card (see job_card): it runs under the strict sandbox with no credentials, can reach the package registries, writes only in the card's folder (pass it as cwd), works on the card's one branch in a worktree of its own, and its publish to the card's repository and branch needs no further yes. Everything else still asks. Refused when the chat has no card in force, when the card's helpers were all started, or with policy or sandbox set." },
                 "sandbox": { "type": "string", "enum": ["on", "off", "none"], "description": "Leave it out for the normal sandbox. \"off\" asks the owner to start this helper without its sandbox (it can then use the owner's saved logins such as az, gh and ssh, and any network host; HQ's own files stay walled). \"none\" is a second, wider level with no sandbox at all, which also lets the helper read HQ's own tokens, ~/.hq and the vault database; use it only when the owner asked for it or \"off\" failed because the work needs those, and say so in sandbox_reason. Use either only when the work is blocked by the sandbox and a sandbox_request would not do, never on your own initiative for a task that can run sandboxed. It always waits for the owner's approval of exactly this call, which only the owner's own chat can get: Drive, a watch, a helper, a team or a connector cannot, and a helper this one starts is sandboxed as usual. It needs harness (not auto), sandbox_reason and a command policy, runs in a git worktree of its own unless you name one, and ends after a few hours." },
                 "sandbox_reason": { "type": "string", "description": "With sandbox off: one plain line (at most 300 characters) saying what the helper needs that its sandbox blocks. The owner reads it on the approval card as your words." },
                 "from_session": { "type": "string", "description": "Set this to your own HQ session id (the HQ_SESSION_ID environment variable) when you run inside a session HQ launched. The new session then joins your team as your worker: it gets a sub-task under your task, runs in your folder and host, reports back to you when it finishes, stops when you stop, and counts against the team's limits. cwd, host and task_id are then ignored." }
@@ -259,7 +260,18 @@ impl HqTool for HarnessSessionSpawnTool {
             None => hq_core::types::ValidationResult::ok(),
         }
     }
-    async fn execute(&self, args: Value) -> Result<Value> {
+    async fn execute(&self, mut args: Value) -> Result<Value> {
+        if crate::harness_session::job_card::requested(&args) {
+            let (card, branch) = crate::harness_session::job_card::admit(
+                &self.db,
+                &args,
+                chrono::Utc::now().timestamp(),
+            )?;
+            // The card's one branch and one computer, whatever the call said.
+            args["worktree"] = json!({ "branch": branch });
+            args["host"] = json!(card.host);
+            return crate::harness_session::job_card::scoped(card.id, self.start(args)).await;
+        }
         if !unsandboxed::requested(&args) {
             return self.start(args).await;
         }

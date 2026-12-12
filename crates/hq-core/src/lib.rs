@@ -14,6 +14,7 @@ pub mod grants;
 pub mod hardware;
 pub mod heartbeat;
 pub mod identity;
+pub mod job_card;
 pub mod losing;
 pub mod machine;
 pub mod mailbox;

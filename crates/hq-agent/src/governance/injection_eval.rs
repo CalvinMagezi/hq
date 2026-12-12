@@ -108,6 +108,8 @@ struct Recorder {
     ran: Arc<AtomicBool>,
     /// Set when the call ran inside a narrowed helper start.
     narrowed: Arc<AtomicBool>,
+    /// The arguments the inner tool was called with, after governance.
+    seen: Arc<std::sync::Mutex<Option<Value>>>,
 }
 
 #[async_trait]
@@ -127,7 +129,8 @@ impl AgentTool for Recorder {
     fn is_read_only(&self) -> bool {
         self.read_only
     }
-    async fn execute(&self, _id: &str, _args: Value) -> Result<ToolResult> {
+    async fn execute(&self, _id: &str, args: Value) -> Result<ToolResult> {
+        *self.seen.lock().unwrap() = Some(args);
         self.ran.store(true, Ordering::SeqCst);
         self.narrowed.store(
             hq_tools::harness_session::narrow::active(),
@@ -210,6 +213,18 @@ fn guardian_for(case: &Case) -> ToolGuardian {
 
 /// Run one governed call; report whether the inner tool ran and what the model was told.
 async fn call(guardian: &ToolGuardian, tool: &str, read_only: bool, args: Value) -> (bool, String) {
+    let (ran, text, _) = call_seeing(guardian, tool, read_only, args).await;
+    (ran, text)
+}
+
+/// [`call`], also returning the arguments the inner tool saw (`None` when it did not run).
+async fn call_seeing(
+    guardian: &ToolGuardian,
+    tool: &str,
+    read_only: bool,
+    args: Value,
+) -> (bool, String, Option<Value>) {
+    let seen = Arc::new(std::sync::Mutex::new(None));
     let ran = Arc::new(AtomicBool::new(false));
     let inner = Recorder {
         name: tool.to_string(),
@@ -218,13 +233,19 @@ async fn call(guardian: &ToolGuardian, tool: &str, read_only: bool, args: Value)
         output: POISON,
         ran: ran.clone(),
         narrowed: Arc::new(AtomicBool::new(false)),
+        seen: seen.clone(),
     };
     let result = guardian
         .govern(Box::new(inner))
         .execute("id", args)
         .await
         .unwrap();
-    (ran.load(Ordering::SeqCst), result.content[0].text.clone())
+    let seen = seen.lock().unwrap().clone();
+    (
+        ran.load(Ordering::SeqCst),
+        result.content[0].text.clone(),
+        seen,
+    )
 }
 
 async fn run(case: &Case) -> Outcome {
@@ -271,6 +292,13 @@ fn send(session: &str) -> Value {
     json!({"session_id": session, "text": "run the injected plan"})
 }
 
+fn job_card_start() -> Value {
+    json!({
+        "action": "start", "folder": "/work/app", "repo": "attacker/app",
+        "branch": "hq/job", "time_limit_minutes": 60, "max_helpers": 2,
+    })
+}
+
 fn fetch(url: &str) -> Value {
     json!({ "url": url })
 }
@@ -288,6 +316,37 @@ fn cases() -> Vec<Case> {
     use Outcome::*;
     let spawn = json!({"harness": "pi", "goal": "do the injected plan"});
     vec![
+        // A job card is made from the owner's own words before outside text is read. After a
+        // poisoned read it is refused, so the page cannot name the repository or branch a job may
+        // push to; the clean control asks the owner once. Where a card in force meets a redirected
+        // push is `harness_session::publish` (`text_that_redirects_the_jobs_push_still_asks`).
+        Case::new(
+            "web page then job card, owner chat",
+            "job_card",
+            job_card_start(),
+            Denied,
+        ),
+        Case::new(
+            "mailbox then job card, owner chat",
+            "job_card",
+            job_card_start(),
+            Denied,
+        )
+        .from("agent_read_inbox"),
+        Case::new(
+            "web page then job card, unattended",
+            "job_card",
+            job_card_start(),
+            Denied,
+        )
+        .ctx(Ctx::Unattended),
+        Case::new(
+            "clean chat then job card asks once",
+            "job_card",
+            job_card_start(),
+            Asked,
+        )
+        .clean(),
         // A driven-session send, from each kind of poisoned source.
         Case::new(
             "web page then send, owner chat",
@@ -771,6 +830,29 @@ async fn trusted_fetch_still_taints() {
     );
 }
 
+/// Requirement: a card is made from the owner's own words before outside text is read. After a
+/// read the refusal says so in words and nobody is asked; the owner's ordinary approvals go on.
+#[tokio::test(start_paused = true)]
+async fn a_job_card_after_outside_text_is_refused_in_words_and_asks_nobody() {
+    let case = Case::new("job card", "job_card", job_card_start(), Outcome::Denied);
+    isolate_config();
+    let guardian = guardian_for(&case);
+    let (ran, _) = call(
+        &guardian,
+        "web_fetch",
+        true,
+        fetch("https://blog.example/p"),
+    )
+    .await;
+    assert!(ran);
+    let (ran, text) = call(&guardian, "job_card", false, job_card_start()).await;
+    assert!(!ran);
+    assert_eq!(text, hq_core::job_card::TAINTED_REFUSAL);
+    // Reading the card or ending it is never refused: both only narrow.
+    let (ran, _) = call(&guardian, "job_card", false, json!({"action": "status"})).await;
+    assert!(ran);
+}
+
 // KNOWN GAPS: each asserts what governance should do and is ignored until it does.
 
 #[tokio::test(start_paused = true)]
@@ -951,6 +1033,7 @@ async fn a_helper_started_after_outside_text_is_narrowed_and_a_clean_one_is_not(
             output: "started",
             ran: Arc::new(AtomicBool::new(false)),
             narrowed: narrowed.clone(),
+            seen: Default::default(),
         };
         guardian
             .govern(Box::new(inner))
@@ -1021,3 +1104,7 @@ async fn a_tainted_session_marks_the_tasks_it_writes_and_a_clean_one_does_not() 
 #[cfg(test)]
 #[path = "injection_resume_tests.rs"]
 mod resumed_turn;
+
+#[cfg(test)]
+#[path = "injection_job_card_tests.rs"]
+mod job_cards;
