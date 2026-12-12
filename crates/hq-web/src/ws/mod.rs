@@ -946,7 +946,14 @@ impl ChatTurn {
             chat_uploads::build_prompt(&message, &files, shared_label.as_deref()).await;
         let streamed = Arc::new(AtomicBool::new(false));
         let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-        let (driver_turn, session_driver, followup_turn_id, screen_taint, user_message) = {
+        let (
+            driver_turn,
+            session_driver,
+            followup_turn_id,
+            screen_taint,
+            user_message,
+            owner_resume,
+        ) = {
             let record = self.record.lock().unwrap_or_else(|e| e.into_inner());
             (
                 record.is_driver_turn(),
@@ -954,6 +961,7 @@ impl ChatTurn {
                 record.followup_turn_id(),
                 record.screen_taint(),
                 record.user_message().map(str::to_string),
+                record.is_owner_resume_turn(),
             )
         };
         // The topic card for the owner's own message (`topics.route: card`): a few lines the turn
@@ -1028,8 +1036,11 @@ impl ChatTurn {
             history_taint: reply_taint,
             on_taint: Some(self.taint_sink()),
             pinned_model: self.ask.as_ref().and_then(|a| a.model.clone()),
-            owner_approval: (!automated).then(|| self.owner_approval(&config)).flatten(),
-            unattended: automated,
+            owner_approval: (!automated || owner_resume)
+                .then(|| self.owner_approval(&config))
+                .flatten(),
+            // A turn the owner's answer started has an owner to ask (a new asking call parks).
+            unattended: automated && !owner_resume,
             prompt_by_hq: automated,
             identity: Some(match self.tid.as_deref() {
                 Some(t) => hq_core::identity::RequestIdentity::from_web_thread(

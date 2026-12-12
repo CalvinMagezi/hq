@@ -1,0 +1,1 @@
+A request you do not answer within a minute no longer stops the job. HQ parks the call, carries on with the work that does not depend on it, and starts a new turn in the chat when you approve or decline. An approval still lets exactly that one call run once, and an unanswered request tells you in the chat when it expires after 24 hours. Stop everything cancels parked calls too.

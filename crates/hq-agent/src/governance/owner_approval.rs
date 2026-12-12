@@ -220,7 +220,7 @@ pub const STREAK_WINDOW_SECS: i64 = 30 * 60;
 pub struct OwnerApproval {
     pub(super) db: Arc<Database>,
     /// Which chat the approvals belong to, set by the runtime and never by the model.
-    scope: String,
+    pub(super) scope: String,
     /// The owner's question when it was asked by voice, quoted at the top of each request.
     spoken: Option<String>,
 }
@@ -447,7 +447,10 @@ impl OwnerApproval {
         };
         let key = self.key(tool, args, stored.as_deref());
         match self.gate(tool, &key) {
-            Gate::Run => return self.unchanged(tool, args, stored.as_deref()),
+            Gate::Run => {
+                return super::parked::recheck(self, &key, because.tainted)
+                    .or_else(|| self.unchanged(tool, args, stored.as_deref()));
+            }
             Gate::Stop(text) => return Some(text),
             Gate::Ask => {
                 if let Err(refused) =
@@ -458,8 +461,9 @@ impl OwnerApproval {
             }
             Gate::Wait => {}
         }
-        match self.wait(tool, &key).await {
-            None => self.unchanged(tool, args, stored.as_deref()),
+        match self.wait(tool, args, &key, because).await {
+            None => super::parked::recheck(self, &key, because.tainted)
+                .or_else(|| self.unchanged(tool, args, stored.as_deref())),
             waiting => waiting,
         }
     }
@@ -597,7 +601,13 @@ impl OwnerApproval {
         value_items::insert(&self.db, &item).map_err(|_| lookup_failed())
     }
 
-    async fn wait(&self, tool: &str, key: &str) -> Option<String> {
+    async fn wait(
+        &self,
+        tool: &str,
+        args: &Value,
+        key: &str,
+        because: AskedBecause,
+    ) -> Option<String> {
         let deadline = tokio::time::Instant::now() + APPROVAL_WAIT;
         while tokio::time::Instant::now() < deadline {
             tokio::time::sleep(APPROVAL_POLL).await;
@@ -607,11 +617,13 @@ impl OwnerApproval {
                 Gate::Ask | Gate::Wait => {}
             }
         }
-        let mut text = format!(
-            "Waiting for the owner to approve this {tool} call (sent to their HQ inbox). Tell them \
-             what you want to run and why. Once they say it is approved, make exactly the same \
-             call again; any change to the arguments needs a new approval."
-        );
+        let mut text = super::parked::park(self, tool, args, key, because.tainted).unwrap_or_else(|| {
+            format!(
+                "Waiting for the owner to approve this {tool} call (sent to their HQ inbox). Tell \
+                 them what you want to run and why. Once they say it is approved, make exactly the \
+                 same call again; any change to the arguments needs a new approval."
+            )
+        });
         let requests = self.recent_requests();
         if requests >= STREAK_NUDGE_AT && STREAK_TOOLS.contains(&tool) {
             text.push_str(&streak_hint(requests));
@@ -638,7 +650,7 @@ enum Gate {
     Wait,
 }
 
-fn without_runtime_keys(args: &Value) -> Value {
+pub(super) fn without_runtime_keys(args: &Value) -> Value {
     match args {
         Value::Object(map) => Value::Object(
             map.iter()

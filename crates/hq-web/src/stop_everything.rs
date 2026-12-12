@@ -176,6 +176,11 @@ pub fn run(db: &Database) -> Report {
         // A request that waited is declined with the rest of what waits, below.
         Ok(())
     });
+    // Before the declines, so a request declined below never starts a turn that reports it.
+    step(&mut report, "the parked calls", |_| {
+        hq_db::parked_calls::cancel_all(db)?;
+        Ok(())
+    });
     step(&mut report, "the waiting requests", |r| {
         for id in hq_db::value_items::waiting_requests(db, REQUEST_SOURCES)? {
             if matches!(
