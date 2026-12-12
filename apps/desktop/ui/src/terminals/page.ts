@@ -39,6 +39,7 @@ import { visibleOnly } from '../visible'
 import * as recent from './recent'
 import { reorderable } from './reorder'
 import * as side from './sidebar'
+import * as sideSections from './sections'
 import { spendBySession, spendLabel, type DeskSpend } from './spend'
 import { activeSpace, activeTab, around, layoutOf, panesOf, ratioAt, tabForNumber, type Divider } from './tree'
 import type { Action, BrowserLane, ModAction, ModsView, Space, Tab, View } from './types'
@@ -59,6 +60,8 @@ const MODS_EVERY = 4
 const SPEND_EVERY = 20
 /** Terminals of other tabs kept attached and out of sight. Each holds its scrollback in memory. */
 const KEEP_HIDDEN = 8
+/** Size in pixels of the disclosure chevron in collapsible sidebar section headers. */
+const SECTION_CHEVRON_PX = 10
 
 type Attrs = Record<string, string>
 
@@ -74,11 +77,14 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   const $ = <T extends HTMLElement>(id: string) => doc.getElementById(id) as T
   const hqEl = $('hq-views')
   const sideEl = $('side')
+  const spacesBlock = $('spaces-block')
   const spacesEl = $('spaces')
   const agentsBlock = $('agents-block')
   const agentsEl = $('agents')
   const helpersEl = $('helpers')
   const helpersBlock = $('helpers-block')
+  const sepSpacesAgents = $('sep-spaces-agents')
+  const sepAgentsHelpers = $('sep-agents-helpers')
   const tabsEl = $('tabs')
   const floorHeadEl = $('floor-head')
   const floorDotEl = $('floor-dot')
@@ -137,6 +143,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   let busy = false
   let stopped = false
   let sidebar = side.load(localStorage)
+  let sections = sideSections.load(localStorage)
   let dragging = false
   let recents = recent.load(localStorage)
   let idleFolded = localStorage.getItem('hq.idle-folded') === '1'
@@ -925,6 +932,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       for (const r of g.rows) parts.push(helperRow(r, g.title))
     }
     helpersEl.replaceChildren(...parts)
+    applySections()
   }
 
   function drawSide(v: View): void {
@@ -939,7 +947,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     // A name being typed stays: the list is drawn again once it is done.
     if (sideEl.querySelector('input.rename') || dragSpace.active()) return
     lastSide = key
-    const keep = scrollOf(spacesEl, agentsBlock, helpersBlock)
+    const keep = scrollOf(spacesEl, agentsEl, helpersEl)
     const onTerminals = current === 'terminals' && !tests
     const list = v.layout.spaces.map((s) => spaceRow(s, onTerminals && s.id === space?.id, v, crowd.get(s.id), rows))
     hqEl.replaceChildren(hqDesk(v.reachable))
@@ -1234,8 +1242,9 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   let suggestTimer: ReturnType<typeof setTimeout> | undefined
 
   function openNewSpace(): void {
-    // A folded sidebar has no room for the field: open it first.
+    // A folded sidebar or collapsed Floors section has no room for the field: open them first.
     if (sidebar.collapsed) setSide(side.toggled(sidebar))
+    if (sections.collapsed.spaces) setSections(sideSections.setCollapsed(sections, 'spaces', false))
     if (!newSpace.hidden) {
       newSpaceInput.focus()
       newSpaceInput.select()
@@ -1366,12 +1375,80 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       telling = false
     }
   }
+  // ---- sidebar section collapse and vertical resize -----------------------------------------
+  const sectionBlocks: Record<sideSections.SectionId, HTMLElement> = {
+    spaces: spacesBlock,
+    agents: agentsBlock,
+    helpers: helpersBlock,
+  }
+  const sectionToggles: Record<sideSections.SectionId, HTMLButtonElement> = {
+    spaces: $<HTMLButtonElement>('toggle-spaces'),
+    agents: $<HTMLButtonElement>('toggle-agents'),
+    helpers: $<HTMLButtonElement>('toggle-helpers'),
+  }
+  function applySections(): void {
+    const helpersVisible = !helpersBlock.hidden
+    const styles = sideSections.layoutFor(sections, { helpers: helpersVisible }, sidebar.collapsed)
+    for (const id of sideSections.SECTION_IDS) {
+      const st = styles[id]
+      const block = sectionBlocks[id]
+      block.classList.toggle('collapsed', st.collapsed)
+      block.style.flex = st.flex
+      block.style.maxHeight = st.maxHeight
+      const btn = sectionToggles[id]
+      btn.setAttribute('aria-expanded', String(!st.collapsed))
+      btn.querySelector('.side-chev')?.replaceChildren(icon(doc, st.collapsed ? 'right' : 'down', SECTION_CHEVRON_PX))
+    }
+    sepSpacesAgents.hidden = sidebar.collapsed
+    sepAgentsHelpers.hidden = sidebar.collapsed || !helpersVisible
+  }
+  function setSections(next: sideSections.SectionsState, keep = true): void {
+    sections = next
+    applySections()
+    if (keep) sideSections.save(localStorage, next)
+  }
+  for (const id of sideSections.SECTION_IDS) {
+    sectionToggles[id].addEventListener('click', () => setSections(sideSections.toggle(sections, id)))
+  }
+  function bindSeparator(sep: HTMLElement, boundary: sideSections.SeparatorId): void {
+    sep.addEventListener('dblclick', () => setSections(sideSections.resetHeights(sections)))
+    sep.addEventListener('pointerdown', (down) => {
+      const pair = sideSections.dragTargets(sections, boundary, { helpers: !helpersBlock.hidden })
+      if (!pair) return
+      down.preventDefault()
+      sep.setPointerCapture(down.pointerId)
+      const [above, below] = pair
+      const startAbove = sectionBlocks[above].getBoundingClientRect().height
+      const startBelow = sectionBlocks[below].getBoundingClientRect().height
+      const from = sections
+      sep.classList.add('active')
+      appEl.classList.add('resizing-y')
+      const move = (e: PointerEvent) => {
+        setSections(sideSections.resizePair(from, above, below, startAbove, startBelow, e.clientY - down.clientY), false)
+      }
+      const up = () => {
+        sep.classList.remove('active')
+        appEl.classList.remove('resizing-y')
+        sep.removeEventListener('pointermove', move)
+        sep.removeEventListener('pointerup', up)
+        sep.removeEventListener('pointercancel', up)
+        setSections(sections)
+      }
+      sep.addEventListener('pointermove', move)
+      sep.addEventListener('pointerup', up)
+      sep.addEventListener('pointercancel', up)
+    })
+  }
+  bindSeparator(sepSpacesAgents, 'spaces-agents')
+  bindSeparator(sepAgentsHelpers, 'agents-helpers')
+
   /** Draws the sidebar at `next` and, unless a drag is still going, keeps it for next time. */
   function setSide(next: side.Side, keep = true): void {
     sidebar = next
     const px = side.shown(next)
     appEl.style.setProperty('--side-w', `${px}px`)
     appEl.classList.toggle('rail', next.collapsed)
+    applySections()
     toggle.title = next.collapsed ? 'Show sidebar (Cmd B)' : 'Hide sidebar (Cmd B)'
     toggle.setAttribute('aria-label', next.collapsed ? 'Show sidebar' : 'Hide sidebar')
     wanted = px

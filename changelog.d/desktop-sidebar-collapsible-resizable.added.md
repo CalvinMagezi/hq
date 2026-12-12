@@ -1,0 +1,1 @@
+**Collapsible and resizable desktop sidebar sections.** Floors, Desks, and Desks HQ opened in the desktop sidebar can now be collapsed from their headers and resized by dragging the horizontal separators between them (double-click to reset), with state saved across restarts and ignored in narrow rail mode.

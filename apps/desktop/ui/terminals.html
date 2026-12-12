@@ -25,8 +25,13 @@
         <button type="button" id="toggle-side" class="icon" aria-label="Collapse sidebar"></button>
       </div>
       <section id="mods" class="side-block" hidden></section>
-      <section class="side-block side-spaces">
-        <div class="side-head"><span>Floors</span><button type="button" id="add-space" class="icon" title="Open a folder as a new floor (Cmd N)" aria-label="Open a folder as a new floor"></button></div>
+      <section class="side-block side-spaces" id="spaces-block">
+        <div class="side-head">
+          <button type="button" class="side-toggle" id="toggle-spaces" aria-expanded="true" aria-controls="spaces">
+            <span class="side-chev" aria-hidden="true"></span><span>Floors</span>
+          </button>
+          <button type="button" id="add-space" class="icon" title="Open a folder as a new floor (Cmd N)" aria-label="Open a folder as a new floor"></button>
+        </div>
         <div id="new-space" hidden>
           <input id="new-space-input" type="text" spellcheck="false" autocomplete="off" placeholder="Folder, such as ~/Documents" aria-label="Folder for the new space">
           <button type="button" id="choose-folder" class="choose"><span class="choose-label">Choose in Finder…</span><kbd>⌘O</kbd></button>
@@ -35,12 +40,22 @@
         </div>
         <div id="spaces"></div>
       </section>
+      <div class="side-sep" id="sep-spaces-agents" role="separator" aria-orientation="horizontal" title="Drag to resize, double-click to reset"></div>
       <section class="side-block side-agents" id="agents-block">
-        <div class="side-head"><span>Desks</span><em id="agent-count"></em></div>
+        <div class="side-head">
+          <button type="button" class="side-toggle" id="toggle-agents" aria-expanded="true" aria-controls="agents">
+            <span class="side-chev" aria-hidden="true"></span><span>Desks</span><em id="agent-count"></em>
+          </button>
+        </div>
         <div id="agents"></div>
       </section>
+      <div class="side-sep" id="sep-agents-helpers" role="separator" aria-orientation="horizontal" title="Drag to resize, double-click to reset" hidden></div>
       <section class="side-block side-helpers" id="helpers-block" hidden>
-        <div class="side-head"><span>Desks HQ opened</span><em id="helper-count"></em></div>
+        <div class="side-head">
+          <button type="button" class="side-toggle" id="toggle-helpers" aria-expanded="true" aria-controls="helpers">
+            <span class="side-chev" aria-hidden="true"></span><span>Desks HQ opened</span><em id="helper-count"></em>
+          </button>
+        </div>
         <div id="helpers"></div>
       </section>
       <div id="side-state" hidden><span class="state-dot"></span><span id="side-state-text"></span><button id="side-state-act" type="button"></button></div>

@@ -319,10 +319,9 @@ dialog.hq-sheet.a-sheet.hq-table-full .a-scroll-x{overflow:auto;max-height:calc(
 .hq-find-topic{display:flex;flex-direction:column;gap:8px;padding:12px 0;border-bottom:1px solid var(--line)}
 .hq-scrolled{position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:2;padding:4px 12px;border-radius:999px;background:var(--surface-100);border:1px solid var(--line);pointer-events:none}
 
-/* Desk tray: running coding sessions sitting flush on top of the composer. */
-.hq-desk-wrap{flex:none;padding:0 8px}
-.hq-desk-tray{width:100%;max-width:760px;margin:0 auto;background:var(--surface-100);border:1px solid var(--hairline);border-bottom:0;border-radius:var(--radius-md) var(--radius-md) 0 0;overflow:hidden}
-.hq-desk-head{padding:8px 12px 4px;margin:0;font-size:11px;line-height:14px}
+/* Desk list: running coding sessions inside the Helpers sheet. */
+.hq-desk-wrap{flex:none;display:flex;flex-direction:column;gap:8px}
+.hq-desk-tray{width:100%;background:var(--surface-100);border:1px solid var(--hairline);border-radius:var(--radius-md);overflow:hidden}
 .hq-desk-list{margin:0;padding:0;list-style:none}
 .hq-desk-row{display:flex;align-items:center;gap:8px;min-height:36px;padding:6px 12px;color:var(--ink);text-decoration:none}
 .hq-desk-row:hover{background:var(--surface-200)}
@@ -337,15 +336,6 @@ dialog.hq-sheet.a-sheet.hq-table-full .a-scroll-x{overflow:auto;max-height:calc(
 .hq-desk-age{flex:none;white-space:nowrap;font-variant-numeric:tabular-nums}
 .hq-desk-more{display:block;padding:4px 12px 8px 24px;text-decoration:none}
 .hq-desk-more:hover{color:var(--ink)}
-.a-comp[data-tray]{border-top:0;padding-top:0}
-.a-comp[data-tray] .a-comp-field{border-top-left-radius:0;border-top-right-radius:0}
-@container app (min-width:1024px){
-  .hq-desk-wrap{padding:0 16px}
-  .a-comp[data-tray] .a-comp-in{padding:8px;background:var(--surface-100);border:1px solid var(--hairline);border-radius:0 0 var(--radius-md) var(--radius-md)}
-}
-@container app (max-width:1023px){
-  .a-comp[data-tray]{margin:0 8px 8px;padding:8px;background:var(--surface-100);border:1px solid var(--hairline);border-radius:0 0 var(--radius-md) var(--radius-md)}
-}
 
 /* The desktop desk bar (/bar): one slim panel, no shell. Colours only through the tokens. */
 .hq-bar{display:flex;flex-direction:column;gap:8px;height:100dvh;padding:12px 14px;background:var(--surface-100);color:var(--ink);border:1px solid var(--hairline);border-radius:var(--radius-lg);box-sizing:border-box;overflow:hidden}

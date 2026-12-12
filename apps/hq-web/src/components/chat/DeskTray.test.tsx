@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider, createMemoryHistory, createRootRoute, createRouter } from '@tanstack/react-router'
 import type { HarnessSession } from '~/lib/sessionsApi'
 import { DeskTray, MAX_DESK_ROWS, deskState, selectDeskRows, shortAgentName } from './DeskTray'
+import { SessionsPanel } from './SessionsPanel'
 
 const NOW_MS = Date.UTC(2026, 11, 10, 12, 0, 0)
 
@@ -123,5 +125,36 @@ describe('DeskTray', () => {
     expect(html).toContain('hq-desk-status a-cap a-muted">Running suite')
     expect(html).toContain('>3m<')
     expect(html).toContain('>1h<')
+  })
+
+  test('renders inside SessionsPanel under At their desks when desks are running, and hides when empty', async () => {
+    const renderPanel = async (desks: HarnessSession[]) => {
+      const view = createElement(
+        QueryClientProvider,
+        { client: new QueryClient() },
+        createElement(SessionsPanel, {
+          sessions: [],
+          desks,
+          busy: new Set(),
+          onDrive: () => {},
+          onUnwatch: () => {},
+        }),
+      )
+      const router = createRouter({
+        routeTree: createRootRoute({ component: () => view }),
+        history: createMemoryHistory({ initialEntries: ['/'] }),
+      })
+      await router.load()
+      return renderToStaticMarkup(createElement(RouterProvider, { router }))
+    }
+
+    const emptyHtml = await renderPanel([])
+    expect(emptyHtml).not.toContain('At their desks')
+    expect(emptyHtml).not.toContain('data-testid="desk-tray"')
+
+    const withDesksHtml = await renderPanel([makeSession('d1', { label: 'Build fix', agent_status: 'working' })])
+    expect(withDesksHtml).toContain('At their desks')
+    expect(withDesksHtml).toContain('Build fix')
+    expect(withDesksHtml).toContain('data-testid="desk-tray"')
   })
 })

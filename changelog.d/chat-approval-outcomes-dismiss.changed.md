@@ -1,0 +1,1 @@
+**Answered approval cards clear on their own.** Resolved approval cards above the chat composer now include a dismiss button and disappear automatically after 8 seconds, and the answered count line hides once no resolved card remains.

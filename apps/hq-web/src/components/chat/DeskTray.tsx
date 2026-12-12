@@ -84,15 +84,17 @@ export interface DeskTrayProps {
   nowMs?: number
 }
 
-/** Compact tray of running coding sessions, sitting flush on top of the chat composer. */
+/** Running coding sessions shown in the Helpers sheet. */
 export function DeskTray({ sessions, nowMs }: DeskTrayProps) {
   const { rows, overflowCount, overflowState } = selectDeskRows(sessions)
   if (rows.length === 0) return null
 
   return (
     <div className="hq-desk-wrap" data-testid="desk-tray">
+      <p className="a-grp">
+        {t('chat_desks_header')} <em className="a-count">{rows.length + overflowCount}</em>
+      </p>
       <section className="hq-desk-tray" aria-label={t('chat_desks_header')}>
-        <p className="hq-desk-head a-label">{t('chat_desks_header')}</p>
         <ul className="hq-desk-list">
           {rows.map(({ session, state }) => {
             const age = shortAge(parseSqliteUtc(activityAt(session)), nowMs)

@@ -119,6 +119,17 @@ describe('A reply reads result first', () => {
     expect(read('ChatBubble.tsx')).not.toContain('OfferLine')
     expect(read('ChatView.tsx')).toMatch(/<ChatApprovals[\s\S]*?otherwise=\{slotFold \?\? slotOffer \?\? slotNow\}/)
     expect(read('ChatView.tsx')).toContain('!liveTurn && messages.length > 0')
+    expect(read('ChatView.tsx')).not.toContain('<DeskTray')
+    expect(read('ChatView.tsx')).not.toContain('hasTray')
+    expect(read('ChatComposer.tsx')).not.toContain('hasTray')
+  })
+  test('resolved approval cards have a dismiss button, auto-dismiss timer, and hide the summary when cleared', () => {
+    const approvals = read('ChatApprovals.tsx')
+    expect(approvals).toContain('RESOLVED_DISMISS_MS')
+    expect(approvals).toContain("t('chat_approval_dismiss'")
+    expect(approvals).toContain('className="a-btn quiet compact"')
+    expect(approvals).toContain('resolved.length > 0')
+    expect(approvals).toContain('clearTimers')
   })
 })
 
