@@ -372,16 +372,20 @@ pub async fn notify_queue_alert(vault_path: PathBuf, alerts: &[String]) {
     if alerts.is_empty() {
         return;
     }
+    let key = format!("task-queue-alert-{}", chrono::Utc::now().format("%Y-%m-%d"));
     let item = hq_core::types::ValueItem::new(
         TASK_QUEUE_ALERT_SOURCE,
         hq_core::types::ValueKind::ActionNeeded,
         "The verification queue needs attention".to_string(),
         alerts.join("\n"),
     )
-    .with_dedup_key(format!(
-        "task-queue-alert-{}",
-        chrono::Utc::now().format("%Y-%m-%d")
-    ));
+    .with_dedup_key(key.clone());
+    let db_path = vault_path.join("_data").join("vault.db");
+    if let Err(e) = hq_db::Database::open(&db_path)
+        .and_then(|db| hq_db::value_items::expire_superseded(&db, TASK_QUEUE_ALERT_SOURCE, &key))
+    {
+        tracing::warn!(error = %e, "task-notify: failed to clear older queue alerts");
+    }
     emit_value(vault_path, item, "the queue alert");
 }
 
