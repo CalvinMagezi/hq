@@ -283,6 +283,7 @@ pub fn classify(args: &Value) -> Option<Kind> {
         "find" => finding(&argv[1..]).then_some(Kind::Reads),
         "diff" => comparing(&argv[1..]).then_some(Kind::Reads),
         "head" => head(&argv[1..]).then_some(Kind::Reads),
+        "sed" => print_lines(&argv[1..]).then_some(Kind::Reads),
         "git" => git(&argv[1..]),
         "gh" => gh(&argv[1..]),
         "gws" | "az" | "kubectl" | "vercel" => super::cloud::read(&argv).then_some(Kind::Cloud),
@@ -431,6 +432,26 @@ fn head(rest: &[&str]) -> bool {
     }
     let files = &rest[at..];
     !files.is_empty() && files.len() <= MAX_PATHS && files.iter().all(|w| inside_path(w))
+}
+
+/// `sed -n <from>[,<to>]p file ...`: printing numbered lines. The script may only be line
+/// addresses followed by `p`, so none of sed's commands that write, run or edit fits.
+fn print_lines(rest: &[&str]) -> bool {
+    let ["-n", script, files @ ..] = rest else {
+        return false;
+    };
+    let line = |w: &str| w.parse::<u32>().is_ok_and(|n| n > 0);
+    let range = |part: &str| {
+        part.strip_suffix('p')
+            .is_some_and(|addresses| match addresses.split_once(',') {
+                Some((from, to)) => line(from) && (to == "$" || line(to)),
+                None => line(addresses),
+            })
+    };
+    script.split(';').all(range)
+        && !files.is_empty()
+        && files.len() <= MAX_PATHS
+        && files.iter().all(|w| inside_path(w))
 }
 
 /// `wc -l file ...`: counting lines, words or bytes of files inside the folder.
@@ -860,7 +881,7 @@ fn gh(rest: &[&str]) -> Option<Kind> {
 pub fn reads_files(args: &Value) -> bool {
     matches!(
         words(args).as_deref(),
-        Some([p, ..]) if ["ls", "cat", "head", "tail", "wc", "stat", "file", "du", "tree", "grep", "rg", "find", "diff"]
+        Some([p, ..]) if ["ls", "cat", "head", "tail", "wc", "stat", "file", "du", "tree", "grep", "rg", "find", "diff", "sed"]
             .contains(p)
     )
 }
@@ -878,7 +899,11 @@ pub fn file_words(argv: &[String]) -> Vec<&str> {
             .take_while(|w| !w.starts_with('-') && *w != "!")
             .collect();
     }
-    let search = matches!(argv.first().map(String::as_str), Some("grep" | "rg"));
+    // For `sed` the first word that is not a switch is its script, as a search's is its pattern.
+    let search = matches!(
+        argv.first().map(String::as_str),
+        Some("grep" | "rg" | "sed")
+    );
     let files_mode = argv.iter().any(|w| w == "--files");
     let (mut out, mut pattern_seen, mut skip) = (Vec::new(), files_mode, false);
     for w in argv.iter().skip(1).map(String::as_str) {

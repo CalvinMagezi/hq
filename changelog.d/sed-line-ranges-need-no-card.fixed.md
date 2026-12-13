@@ -1,0 +1,1 @@
+**Reading lines of a file no longer asks.** HQ printing a range of lines on your computer (`sed -n 20,60p file`, inside a project folder) runs like `cat` and `head` do, instead of putting a card in front of you each time.
