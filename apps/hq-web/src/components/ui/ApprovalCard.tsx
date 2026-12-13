@@ -1,4 +1,4 @@
-import type { KeyboardEvent, ReactNode } from 'react'
+import { useState, type KeyboardEvent, type ReactNode } from 'react'
 import { t } from '~/strings'
 import { approvalMessage } from '~/lib/approvalMessage'
 import type { ApprovalSummaryRow } from '~/lib/notificationsApi'
@@ -104,6 +104,10 @@ export interface ApprovalCardProps {
   verb?: string | null
   /** False when only the agent's own page can answer: no Allow button. */
   canAllow?: boolean
+  /** True when the chat had read outside text before asking. */
+  tainted?: boolean
+  /** True when the owner must open Details before Allow is shown (no summary and no taint info, or tainted + losing). */
+  requireDetailsFirst?: boolean
   busy?: boolean
   error?: string | null
   onDecline: () => void
@@ -114,6 +118,8 @@ export interface ApprovalCardProps {
 
 /** One approval: the message HQ will send (or the exact tool call), HQ's words after, Decline left of Allow. */
 export function ApprovalCard(p: ApprovalCardProps) {
+  const [detailsOpened, setDetailsOpened] = useState(false)
+  const allowEnabled = p.canAllow !== false && (!p.requireDetailsFirst || detailsOpened)
   const raw = p.command ?? quoteArgs(p.args)
   const cut = raw.length > QUOTE_LIMIT
   const shown = cut ? raw.slice(0, QUOTE_LIMIT) : raw
@@ -132,9 +138,15 @@ export function ApprovalCard(p: ApprovalCardProps) {
   const call = quote(shown, 'approval-quote', cut)
   // The whole call, never cut: what Details opens.
   const details = (
-    <details className="hq-approval-call" data-testid="approval-details">
+    <details
+      className="hq-approval-call"
+      data-testid="approval-details"
+      onToggle={(e) => {
+        if (e.currentTarget.open) setDetailsOpened(true)
+      }}
+    >
       <summary>{t('approval_details')}</summary>
-      {quote(raw, 'approval-full', false)}
+      {quote(raw || p.inWords || '', 'approval-full', false)}
     </details>
   )
   const summary = p.summary?.length ? p.summary : null
@@ -146,7 +158,7 @@ export function ApprovalCard(p: ApprovalCardProps) {
       onKeyDown={(e) =>
         handleApprovalKeyDown(e, {
           busy: p.busy,
-          canAllow: p.canAllow,
+          canAllow: allowEnabled,
           onDecline: p.onDecline,
           onAllow: p.onAllow,
         })
@@ -186,9 +198,14 @@ export function ApprovalCard(p: ApprovalCardProps) {
         <>
           <p className="text-xs font-semibold">{p.quoteTitle}</p>
           {call}
-          {cut && details}
+          {(cut || p.requireDetailsFirst) && details}
         </>
       ))}
+      {p.tainted && (
+        <p className="text-xs a-warn-t" data-testid="approval-tainted-note">
+          {t('approval_tainted_note')}
+        </p>
+      )}
       {p.inWords && (
         <>
           <p className="text-xs font-semibold">{t('approval_in_words')}</p>
@@ -202,7 +219,7 @@ export function ApprovalCard(p: ApprovalCardProps) {
             {t('approval_kbd_safe')}
           </kbd>
         </button>
-        {p.canAllow !== false && (
+        {allowEnabled && (
           <button
             type="button"
             // Safe answer is neutral-filled; allowing stays outlined or red when destructive.

@@ -2645,6 +2645,7 @@ export const en = {
   approval_pattern_note_code: "For 8 hours, HQ may run this kind of command here without asking. It runs the project's own code, so allow it only for a project you trust. Anything else still asks.",
   approval_allow_rule: "Always allow pushing {destination}",
   approval_rule_note: "You have approved this push three times. HQ will push this branch to this repository without asking, as long as it checks the commits first. It lapses after a month unused, and one No removes it. Anything else still asks.",
+  approval_tainted_note: "This chat has read outside text, such as a web page or an email. Check what this does before you allow it.",
   approval_nudge: "HQ has asked for your OK {n} times in a row. You can allow its folder for 8 hours, or ask HQ to hand the job to a helper, which works without one OK per command.",
   approval_nudge_helpers: "Set up helpers",
   chat_folders_title: "Folders allowed for now",
@@ -3431,4 +3432,6 @@ export const en = {
   host_ago_minutes: "{n} min ago",
   host_ago_hours: "{n}h ago",
   host_ago_days: {"one":"{n} day ago","other":"{n} days ago"},
+  chat_approval_other_header: "Not from this chat",
+  chat_reviewed_safe: "I checked this, it's safe",
 } as const

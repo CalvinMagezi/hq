@@ -50,6 +50,7 @@ pub mod moved;
 pub mod note_index;
 pub mod note_keep;
 pub mod note_marks;
+pub mod notification_chat;
 pub mod now_suggestions;
 pub mod nudge_ledger;
 pub mod offers;

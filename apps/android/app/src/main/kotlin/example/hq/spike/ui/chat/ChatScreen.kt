@@ -91,6 +91,8 @@ fun ChatScreen(
     onVoice: () -> Unit = {},
     /** The "While you were away" card above the conversation, when updates came in unread. */
     away: @Composable () -> Unit = {},
+    /** Calls POST /api/chat/threads/{id}/reviewed from the latest tainted reply. */
+    onMarkReviewed: (suspend (String) -> Unit)? = null,
 ) {
     val problemBar = ProblemBar.forState(status)
     // With the keyboard up the conversation has little room on a small phone: what HQ merely mentions waits, only an approval or an offer to answer stays.
@@ -112,7 +114,7 @@ fun ChatScreen(
                 val topicPage = state.topics.page
                 // An open topic is a page over the chat. The chat stays composed under it (so Back lands on the same place) and is hidden from a screen reader.
                 Box(if (topicPage != null) Modifier.fillMaxSize().clearAndSetSemantics {} else Modifier.fillMaxSize()) {
-                    if (state.messages.isEmpty() && state.topics.items.isEmpty() && state.live == null) EmptyChat(Suggestions.visible(state.suggestions, state.pillsCleared), actions.onDraft, state.pillChoices, actions.onFewer, actions.onNever) else Conversation(state, actions)
+                    if (state.messages.isEmpty() && state.topics.items.isEmpty() && state.live == null) EmptyChat(Suggestions.visible(state.suggestions, state.pillsCleared), actions.onDraft, state.pillChoices, actions.onFewer, actions.onNever) else Conversation(state, actions, onMarkReviewed)
                 }
                 if (topicPage != null) TopicPageView(state, topicPage, actions, rememberBlockActions(state, actions))
             }
@@ -235,7 +237,7 @@ private fun EarlierBar(onBack: () -> Unit, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun Conversation(state: ChatUiState, actions: ChatActions) {
+private fun Conversation(state: ChatUiState, actions: ChatActions, onMarkReviewed: (suspend (String) -> Unit)? = null) {
     // The list runs from the bottom, so the newest item is first and the failed card sits under a half-written reply.
     // A message waiting for a topic is drawn on that topic's page, not here.
     val waitingFirst = remember(state.messages) { state.messages.filter { it.queued && it.topic == null }.asReversed() }
@@ -245,7 +247,9 @@ private fun Conversation(state: ChatUiState, actions: ChatActions) {
     val opened = remember { mutableStateMapOf<String, Boolean>() }
     val blocks = rememberBlockActions(state, actions)
     // What a row reads of the chat besides its message: the same object while the draft or the streamed words change, so a row is not drawn again for them.
-    val ctx = remember(state.messages, state.editing, state.offline, state.running) { MessageContext(state.messages, state.editing, state.offline, state.running) }
+    val ctx = remember(state.messages, state.editing, state.offline, state.running, state.threadId, onMarkReviewed) {
+        MessageContext(state.messages, state.editing, state.offline, state.running, state.threadId, onMarkReviewed)
+    }
     val list = rememberLazyListState()
     example.hq.spike.ui.shell.ReselectEffect(Place.Chat, list, readsAgain = false)
     val away by remember { derivedStateOf { list.firstVisibleItemIndex > LATEST_AFTER } }
@@ -359,7 +363,13 @@ internal fun MessageItem(m: UiMessage, ctx: MessageContext, actions: ChatActions
             )
         } else {
             val quick = remember(ctx.messages, m) { if (saved) QuickReplies.stateOf(ctx.messages, m) else null }
-            ReplyBubble(m, blocks, onUsed = if (saved) actions.onUsed else null, quick = quick, onQuickReply = actions.onQuickReply, onQuickOther = actions.onQuickOther)
+            val lastReplyId = remember(ctx.messages) { ctx.messages.lastOrNull { it.speaker == Speaker.Reply }?.id }
+            ReplyBubble(
+                m, blocks, onUsed = if (saved) actions.onUsed else null, quick = quick, onQuickReply = actions.onQuickReply, onQuickOther = actions.onQuickOther,
+                showReviewedButton = saved && !ctx.running && m.id == lastReplyId && !m.taint.isNullOrBlank(),
+                threadId = ctx.threadId,
+                onMarkReviewed = ctx.onMarkReviewed,
+            )
         }
     }
 }

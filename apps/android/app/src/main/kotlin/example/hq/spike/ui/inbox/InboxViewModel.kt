@@ -27,6 +27,7 @@ import example.hq.spike.data.clearDone
 import example.hq.spike.data.markAllRead
 import example.hq.spike.data.markRead
 import example.hq.spike.data.answerDialog
+import example.hq.spike.data.markThreadReviewed
 import example.hq.spike.data.sendSessionKeys
 import example.hq.spike.data.download
 import example.hq.spike.data.helperScreen
@@ -321,21 +322,19 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun answerSandboxGrant(card: InboxCard, choice: SandboxGrantAnswer) {
+    /** Marks outside-text replies in [threadId] as reviewed, then refreshes notifications. */
+    suspend fun markThreadReviewed(threadId: String) {
+        client.markThreadReviewed(threadId)
+        refresh()
+    }
+
+    /** Runs one notification answer with shared in-flight guard, 409 handling and failure reporting. */
+    private fun submitAnswer(card: InboxCard, run: suspend () -> Unit) {
         if (_state.value.answering[card.id] == Answer.Sending) return
         _state.update { it.copy(answering = it.answering + (card.id to Answer.Sending)) }
         viewModelScope.launch {
             try {
-                client.answerNotification(card.id, choice.action, choice.starter)
-                _state.update {
-                    it.copy(
-                        answering = it.answering - card.id,
-                        details = null,
-                        line = InboxLine(if (choice.isAllow) "Allowed." else "Not now. Nothing was done."),
-                    )
-                }
-                showResolved(card, choice.isAllow)
-                refresh()
+                run()
             } catch (e: HqUnavailable) {
                 when {
                     e.status == HqClient.HTTP_CONFLICT || e.message?.contains("HTTP 409") == true -> {
@@ -343,7 +342,6 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
                         refresh()
                     }
                     e.status == HqClient.HTTP_BAD_REQUEST && !e.serverMessage.isNullOrBlank() -> {
-                        // Server explains why a standing-access choice (e.g. missing task or repo) cannot be applied.
                         _state.update { it.copy(answering = it.answering + (card.id to Answer.Failed(e.serverMessage))) }
                     }
                     else -> {
@@ -354,24 +352,24 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Done or Snooze on a reminder's ping; HQ moves the reminder and takes the ping out of the list. */
-    private fun answerReminder(card: InboxCard, action: String, until: Long?) {
-        if (_state.value.answering[card.id] == Answer.Sending) return
-        _state.update { it.copy(answering = it.answering + (card.id to Answer.Sending)) }
-        viewModelScope.launch {
-            try {
-                client.answerNotification(card.id, action, until = until)
-                _state.update { it.copy(answering = it.answering - card.id, details = null, line = InboxLine(if (action == "done") "Done." else "Snoozed.")) }
-                refresh()
-            } catch (e: HqUnavailable) {
-                if (e.message?.contains("HTTP 409") == true) {
-                    _state.update { it.copy(answering = it.answering - card.id, details = null, line = InboxLine("Already answered.")) }
-                    refresh()
-                } else {
-                    _state.update { it.copy(answering = it.answering + (card.id to Answer.Failed("Couldn't send your answer. HQ didn't answer in time. It may be restarting."))) }
-                }
-            }
+    private fun answerSandboxGrant(card: InboxCard, choice: SandboxGrantAnswer) = submitAnswer(card) {
+        client.answerNotification(card.id, choice.action, choice.starter)
+        _state.update {
+            it.copy(
+                answering = it.answering - card.id,
+                details = null,
+                line = InboxLine(if (choice.isAllow) "Allowed." else "Not now. Nothing was done."),
+            )
         }
+        showResolved(card, choice.isAllow)
+        refresh()
+    }
+
+    /** Done or Snooze on a reminder's ping; HQ moves the reminder and takes the ping out of the list. */
+    private fun answerReminder(card: InboxCard, action: String, until: Long?) = submitAnswer(card) {
+        client.answerNotification(card.id, action, until = until)
+        _state.update { it.copy(answering = it.answering - card.id, details = null, line = InboxLine(if (action == "done") "Done." else "Snoozed.")) }
+        refresh()
     }
 
     /** Shows the answer where the card was for a moment, so answering from a chat is seen to have worked. */
@@ -384,39 +382,26 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun answer(card: InboxCard, allow: Boolean, action: String? = null) {
-        if (_state.value.answering[card.id] == Answer.Sending) return
-        _state.update { it.copy(answering = it.answering + (card.id to Answer.Sending)) }
-        viewModelScope.launch {
-            try {
-                if (card.dialog != null) {
-                    // The server answers the dialog it read, and refuses one that moved on (409, handled below).
-                    client.answerDialog(card.id, if (allow) "approve" else "decline")
-                } else if (card.kind == CardKind.SandboxGrant) {
-                    client.answerNotification(card.id, if (allow) "approve" else "dismiss")
-                } else {
-                    // A helper is answered in its own terminal first, and only if its screen still shows the dialog this card quoted.
-                    if (card.kind == CardKind.HelperAsks && card.sessionId != null && !answerHelper(card, if (allow) "enter" else "esc")) return@launch
-                    client.answerNotification(card.id, action ?: if (allow) "approve" else "reject")
-                }
-                val spoken = allow && card.kind == CardKind.Approval && card.quote != null && card.threadId != null
-                _state.update {
-                    it.copy(
-                        answering = it.answering - card.id, details = null, line = InboxLine(if (allow) "Allowed." else "Not now. Nothing was done."),
-                        allowed = if (spoken) Allowed(card, InboxWords.clock(java.time.OffsetDateTime.now().toString())) else it.allowed,
-                    )
-                }
-                if (card.kind == CardKind.Approval || card.kind == CardKind.SandboxGrant) showResolved(card, allow)
-                refresh()
-            } catch (e: HqUnavailable) {
-                if (e.message?.contains("HTTP 409") == true) {
-                    _state.update { it.copy(answering = it.answering - card.id, details = null, line = InboxLine("Already answered.")) }
-                    refresh()
-                } else {
-                    _state.update { it.copy(answering = it.answering + (card.id to Answer.Failed("Couldn't send your answer. HQ didn't answer in time. It may be restarting."))) }
-                }
-            }
+    private fun answer(card: InboxCard, allow: Boolean, action: String? = null) = submitAnswer(card) {
+        if (card.dialog != null) {
+            // The server answers the dialog it read, and refuses one that moved on (409, handled by submitAnswer).
+            client.answerDialog(card.id, if (allow) "approve" else "decline")
+        } else if (card.kind == CardKind.SandboxGrant) {
+            client.answerNotification(card.id, if (allow) "approve" else "dismiss")
+        } else {
+            // A helper is answered in its own terminal first, and only if its screen still shows the dialog this card quoted.
+            if (card.kind == CardKind.HelperAsks && card.sessionId != null && !answerHelper(card, if (allow) "enter" else "esc")) return@submitAnswer
+            client.answerNotification(card.id, action ?: if (allow) "approve" else "reject")
         }
+        val spoken = allow && card.kind == CardKind.Approval && card.quote != null && card.threadId != null
+        _state.update {
+            it.copy(
+                answering = it.answering - card.id, details = null, line = InboxLine(if (allow) "Allowed." else "Not now. Nothing was done."),
+                allowed = if (spoken) Allowed(card, InboxWords.clock(java.time.OffsetDateTime.now().toString())) else it.allowed,
+            )
+        }
+        if (card.kind == CardKind.Approval || card.kind == CardKind.SandboxGrant || card.kind == CardKind.HelperAsks) showResolved(card, allow)
+        refresh()
     }
 
     /** Sends [key] to the helper if its live screen still shows the quoted dialog; says why and returns false if not. */

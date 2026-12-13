@@ -32,6 +32,7 @@ import { useSwipeToReply } from './useSwipeToReply'
 import { QuickReplies } from './QuickReplies'
 import type { QuickState } from '~/lib/quickReplies'
 import { SettingsCard } from './SettingsCard'
+import { ReviewedSafeButton } from './ReviewedSafeButton'
 
 const COPIED_FLASH_MS = 1500
 export const HQ_MARK = '/icons/hq-mark-96.png'
@@ -71,6 +72,10 @@ interface DisplayMessage {
   turn?: string
   /** Settings cards this reply shows, by id. */
   settingsCards?: string[]
+  /** Outside-text source that tainted this reply (`meta.taint`), when non-null. */
+  taint?: string
+  /** Chat thread id, for the reviewed-safe action. */
+  threadId?: string
 }
 
 /** The message a reply answers, as its bubble quotes it. `null` text: it is no longer loaded here. */
@@ -115,13 +120,15 @@ interface Props {
   onQuickPick?: (text: string) => void
   /** Something else: the composer opens on this card. */
   onQuickOther?: () => void
+  /** Offered only on the latest HQ reply whose meta.taint is non-null. */
+  showReviewedButton?: boolean
 }
 
 /**
  * One chat message. A streaming reply renders through this same layout
  * (thinking, tools, then text), so nothing moves when it becomes a saved message.
  */
-export function ChatBubble({ message, live = false, startedAt, onEdit, onRegenerate, onSave, onMakeTask, onFold, onStop, onOpenUsed, onOpenMade, runningHelpers, quoted, onReply, onStar, quick, onQuickPick, onQuickOther }: Props) {
+export function ChatBubble({ message, live = false, startedAt, onEdit, onRegenerate, onSave, onMakeTask, onFold, onStop, onOpenUsed, onOpenMade, runningHelpers, quoted, onReply, onStar, quick, onQuickPick, onQuickOther, showReviewedButton = false }: Props) {
   const [copied, setCopied] = useState(false)
   const [sheet, setSheet] = useState(false)
   // With topics on, each bubble says when it was said, so the "scrolled back" label can read the date at the top.
@@ -249,6 +256,11 @@ export function ChatBubble({ message, live = false, startedAt, onEdit, onRegener
               </button>
             )}
           </span>
+        </div>
+      )}
+      {!live && showReviewedButton && message.taint && message.threadId && (
+        <div className="pt-1">
+          <ReviewedSafeButton threadId={message.threadId} />
         </div>
       )}
       {sheet && (

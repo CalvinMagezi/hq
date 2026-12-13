@@ -90,6 +90,10 @@ data class InboxCard(
     val rule: String? = null,
     /** For an approval: the chat had read outside text when it asked, which the card says beside Allow. */
     val tainted: Boolean = false,
+    /** The web chat this notification belongs to (`chat`), or null when it does not belong to one chat. */
+    val chat: String? = null,
+    /** True when the server included the top-level `chat` field (false on older servers). */
+    val hasChat: Boolean = false,
 ) {
     /** The file's name, for the button. */
     val fileName: String? get() = file?.substringAfterLast('/')?.ifBlank { null }
@@ -140,6 +144,7 @@ object InboxWords {
             title = plainTitle(c.title), silenced = item.silenced, group = item.sourceGroup, ownerOnly = item.ownerOnly,
             expiredReason = item.expiredReason, siteApprovals = item.siteApprovals, digest = item.sourceTask == DIGEST_SOURCE,
             openLabel = bringBackLabel(item), read = item.read, sourceTask = item.sourceTask, fromHelper = item.dialog != null, file = item.file,
+            chat = item.chat, hasChat = item.hasChat,
         )
     }
 
@@ -195,9 +200,15 @@ object InboxWords {
                 val body = if (full.length > APPROVAL_BODY) full.take(APPROVAL_BODY).trimEnd() + "…" else full
                 val summary = item.approval?.summary.orEmpty()
                 // Answered from the card only when the card shows what is decided in full: HQ's summary of the call, or a body short enough
-                // to read whole. After outside text the card carries the warning, and a call that loses something still opens first.
-                val tainted = item.approval?.tainted == true
-                val inline = (summary.isNotEmpty() && !(tainted && item.approval?.loses == true)) || full.length <= APPROVAL_BODY
+                // to read whole when HQ also reported taint status. A card with no summary and no taint info must open details first.
+                val taintedOpt = item.approval?.tainted
+                val tainted = taintedOpt == true
+                val hasSummary = summary.isNotEmpty()
+                val hasTaintInfo = taintedOpt != null
+                val inline = (hasSummary || hasTaintInfo) && (
+                    (hasSummary && !(tainted && item.approval?.loses == true)) ||
+                        (hasTaintInfo && !tainted && full.length <= APPROVAL_BODY)
+                    )
                 InboxCard(item.id, CardKind.Approval, Plain.strip(item.title.trim()), body, whereOf(item, null), item.createdAt, CardIcon.Info, null, inline, "Allow", item.link, askedBy(item, null), item.state, fullBody = full, loses = item.approval?.loses == true, verb = item.approval?.verb, tool = item.approval?.tool?.ifBlank { null }, toolArgs = item.approval?.args?.ifBlank { null }, site = item.approval?.site, pattern = item.approval?.pattern, quote = quote, threadId = item.approval?.threadId, sends = MessageQuotes.of(item.approval?.tool, item.approval?.args), summary = summary, rule = item.approval?.rule, tainted = tainted)
             }
             else -> InboxCard(item.id, CardKind.Update, Plain.strip(item.title.trim()), Plain.strip(item.description.trim()), whereOf(item, null), item.createdAt, updateIcon(item), null, false, "", item.link, askedBy(item, null), item.state)

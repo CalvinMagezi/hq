@@ -147,6 +147,8 @@ object AlertPoster {
             o.optString("created_at", ""), meta?.optString("link")?.ifBlank { null }, extra?.optString("source_task")?.ifBlank { null }, extra?.optString("val_kind")?.ifBlank { null },
             (0 until (acts?.length() ?: 0)).map { acts!!.getString(it) }, example.hq.spike.data.alertDialog(meta),
             signInDevice = example.hq.spike.data.signInDevice(meta),
+            chat = if (o.isNull("chat")) null else o.optString("chat", "").ifBlank { null },
+            hasChat = o.has("chat"),
         )
     }
 
@@ -257,13 +259,8 @@ object AlertPoster {
         )
     }
 
-    internal fun linkFor(card: InboxCard): String = when {
-        card.kind == CardKind.Update -> "hq://inbox"
-        card.kind == CardKind.SandboxGrant -> "hq://inbox/${card.id}"
-        card.kind == CardKind.Reminder -> "hq://inbox/${card.id}"
-        card.sessionId != null -> "hq://helpers/${card.sessionId}"
-        else -> "hq://inbox/${card.id}"
-    }
+    internal fun linkFor(card: InboxCard): String =
+        card.chat?.takeIf { it.isNotBlank() }?.let { "hq://chat/$it" } ?: "hq://chat"
 
     /** The words a lock screen shows when the owner hides sensitive content; every notice carries them, whatever else it says. */
     internal fun publicVersion(c: Context, channel: String): Notification {
