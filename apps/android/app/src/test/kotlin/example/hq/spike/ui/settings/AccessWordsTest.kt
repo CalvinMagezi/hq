@@ -7,6 +7,7 @@ import example.hq.spike.testing.testWords
 import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -114,5 +115,17 @@ class AccessWordsTest {
         val g = grant("a", state = "revoked", decidedAt = now.epochSecond - 2 * 86400)
         assertEquals("Revoked · 2 d ago", AccessWords.historyLine(w, g, now))
         assertEquals("Refused", AccessWords.historyLine(w, grant("b", state = "refused"), now))
+    }
+
+    @Test fun aLearnedRuleLineGivesMadeUsedAndLapse() {
+        val at = now.epochSecond
+        val used = example.hq.spike.data.LearnedRule(1, "acme/widgets:feat-a", at - 86_400, at - 3_600, at + 86_400 * 30)
+        val line = AccessWords.learnedRuleLine(w, used, now)
+        assertTrue(line, line.startsWith("Made ") && line.contains("Last used ") && line.contains("Lapses "))
+        val never = AccessWords.learnedRuleLine(w, used.copy(lastUsedAt = null), now)
+        assertTrue(never, never.contains("Not used yet") && !never.contains("Last used"))
+        // A moment HQ did not give is left out, never printed as 1970.
+        val undated = AccessWords.learnedRuleLine(w, used.copy(createdAt = 0, expiresAt = 0, lastUsedAt = null), now)
+        assertEquals("Not used yet", undated)
     }
 }

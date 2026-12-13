@@ -491,6 +491,10 @@ private fun AnswerRow(card: InboxCard, answer: Answer?, offline: Boolean, action
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
     wholeSite?.let { site -> example.hq.spike.ui.helpers.OutlineButton(stringResource(R.string.approval_allow_site, site), Modifier.fillMaxWidth(), enabled = !sending && !offline) { actions.onAllowSite(card) } }
     card.pattern?.takeIf { card.canAllow || onDetailsPage }?.let { kind -> example.hq.spike.ui.helpers.OutlineButton(stringResource(R.string.approval_allow_pattern, kind), Modifier.fillMaxWidth(), enabled = !sending && !offline) { actions.onAllowPattern(card) } }
+    InboxWords.ruleDestination(card, onDetailsPage)?.let { destination ->
+        example.hq.spike.ui.helpers.OutlineButton(stringResource(R.string.approval_allow_rule, destination), Modifier.fillMaxWidth(), enabled = !sending && !offline, maxLines = Int.MAX_VALUE) { actions.onAllowRule(card) }
+        Text(stringResource(R.string.approval_rule_note), style = HqType.Caption, color = Mts.InkMuted)
+    }
     val pair = card.kind != CardKind.SignIn && (card.canAllow || (onDetailsPage && card.kind == CardKind.Approval))
     if (card.kind == CardKind.SandboxGrant) {
         SandboxGrantActionsColumn(card, starters, sending, offline, actions)

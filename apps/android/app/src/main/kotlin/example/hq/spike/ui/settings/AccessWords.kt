@@ -18,6 +18,14 @@ data class AccessData(
     val failed: Boolean = false,
 )
 
+/** What the learned-rules list has read: never "none" until HQ has said so. */
+sealed interface LearnedRulesState {
+    data object Loading : LearnedRulesState
+    /** The read failed (or came back unreadable). The rules may exist, so the page says it does not know. */
+    data object Failed : LearnedRulesState
+    data class Loaded(val rules: List<example.hq.spike.data.LearnedRule>) : LearnedRulesState
+}
+
 /** One of the three numbers at the top of Access. */
 data class AccessTile(@StringRes val label: Int, val value: Int)
 
@@ -83,4 +91,14 @@ object AccessWords {
     /** "Revoked · 2 d ago": a line of History. */
     fun historyLine(w: Words, g: SandboxGrant, now: Instant): String =
         listOf(w.s(SandboxGrantWords.stateRes(g.state)), ago(w, decidedOrAsked(g), now)).filter { it.isNotBlank() }.joinToString(" · ")
+
+    /** "Made Tue 3 Nov · Last used 12:40 · Lapses Thu 3 Dec if unused": the line under a learned rule. A moment HQ did not give is left out. */
+    fun learnedRuleLine(w: Words, rule: example.hq.spike.data.LearnedRule, now: Instant = Instant.now()): String {
+        fun day(stamp: Long?) = moment(stamp)?.let { w.clockOrDay(it, now) }
+        return listOfNotNull(
+            day(rule.createdAt)?.let { w.s(R.string.rules_learned_made, it) },
+            day(rule.lastUsedAt)?.let { w.s(R.string.rules_learned_used, it) } ?: w.s(R.string.rules_learned_unused),
+            day(rule.expiresAt)?.let { w.s(R.string.rules_learned_ends, it) },
+        ).joinToString(" · ")
+    }
 }

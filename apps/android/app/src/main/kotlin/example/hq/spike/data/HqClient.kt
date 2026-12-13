@@ -211,7 +211,7 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
     )
 
     /** What HQ says an approval is about: [tool] and [args] verbatim, [loses] and [verb] (one of [LOSING_VERBS]) decided by HQ, never by the card's words. */
-    data class ApprovalFacts(val tool: String, val args: String, val loses: Boolean, val verb: String?, val threadId: String? = null, val site: String? = null, val pattern: String? = null, val summary: List<SummaryRow> = emptyList(), val tainted: Boolean = false)
+    data class ApprovalFacts(val tool: String, val args: String, val loses: Boolean, val verb: String?, val threadId: String? = null, val site: String? = null, val pattern: String? = null, val summary: List<SummaryRow> = emptyList(), val tainted: Boolean = false, val rule: String? = null)
 
     /** One fact an approval card shows in full ("Command", "$ git push"), read by HQ from the call it binds. */
     data class SummaryRow(val label: String, val value: String)
@@ -606,8 +606,15 @@ internal fun siteApprovals(item: JSONObject, meta: JSONObject?): Int? {
 internal fun approvalFacts(meta: JSONObject?): HqClient.ApprovalFacts? {
     val a = meta?.optJSONObject("approval") ?: return null
     val args = if (a.isNull("args")) "" else a.opt("args")?.let { if (it is String) it else it.toString() }.orEmpty()
-    return HqClient.ApprovalFacts(a.optString("tool", ""), args, a.optBoolean("loses", false), losingVerb(a), a.optString("thread_id", "").ifBlank { null }, if (a.isNull("site")) null else a.optString("site", "").ifBlank { null }, a.optJSONObject("pattern")?.optString("label", "")?.ifBlank { null }, summaryRows(a.optJSONArray("summary")), a.optBoolean("tainted", false))
+    return HqClient.ApprovalFacts(a.optString("tool", ""), args, a.optBoolean("loses", false), losingVerb(a), a.optString("thread_id", "").ifBlank { null }, if (a.isNull("site")) null else a.optString("site", "").ifBlank { null }, a.optJSONObject("pattern")?.optString("label", "")?.ifBlank { null }, summaryRows(a.optJSONArray("summary")), a.optBoolean("tainted", false), ruleOffer(a))
 }
+
+/**
+ * The destination of the rule an approval card offers ("always allow this here"), or null when it offers none. HQ decides the offer
+ * from the computer's own reading; the app only shows it when the destination is a real, non-blank word.
+ */
+internal fun ruleOffer(approval: JSONObject): String? =
+    approval.optJSONObject("rule")?.let { r -> if (r.isNull("destination")) null else r.optString("destination", "").trim().ifBlank { null } }
 
 /** The rows of an approval's summary; a row with no label or no value is left out, and an older HQ sends none. */
 internal fun summaryRows(rows: JSONArray?): List<HqClient.SummaryRow> = rows.objects().mapNotNull { r ->

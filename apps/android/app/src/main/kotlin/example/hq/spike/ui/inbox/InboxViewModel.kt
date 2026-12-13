@@ -118,6 +118,7 @@ class InboxActions(
     val onAllow: (InboxCard) -> Unit = {},
     val onAllowSite: (InboxCard) -> Unit = {},
     val onAllowPattern: (InboxCard) -> Unit = {},
+    val onAllowRule: (InboxCard) -> Unit = {},
     val onNotNow: (InboxCard) -> Unit = {},
     val onSandboxGrantAnswer: (InboxCard, SandboxGrantAnswer) -> Unit = { _, _ -> },
     val onDetails: (InboxCard?) -> Unit = {},
@@ -164,7 +165,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
     private val bringing = BringBackGuard()
 
     val actions = InboxActions(
-        onRefresh = { viewModelScope.launch { refresh() } }, onTab = ::selectTab, onAllow = { answer(it, allow = true) }, onAllowSite = { answer(it, allow = true, action = "approve_site") }, onAllowPattern = { answer(it, allow = true, action = "approve_pattern") }, onNotNow = { answer(it, allow = false) },
+        onRefresh = { viewModelScope.launch { refresh() } }, onTab = ::selectTab, onAllow = { answer(it, allow = true) }, onAllowSite = { answer(it, allow = true, action = "approve_site") }, onAllowPattern = { answer(it, allow = true, action = "approve_pattern") }, onAllowRule = { answer(it, allow = true, action = InboxWords.ALLOW_RULE_ACTION) }, onNotNow = { answer(it, allow = false) },
         onSandboxGrantAnswer = ::answerSandboxGrant,
         onDetails = { c -> _state.update { it.copy(details = c) } }, onClear = { clear(listOf(it)) },
         onClearAll = { clear(_state.value.shownUpdates) }, onUndo = ::undo, onDismissLine = { queue.latest()?.let { queue.expire(it) }; _state.update { it.copy(line = null) } },

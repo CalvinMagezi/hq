@@ -35,6 +35,8 @@ import example.hq.spike.R
 import example.hq.spike.data.HqServices
 import example.hq.spike.data.HqUnavailable
 import example.hq.spike.data.SandboxGrant
+import example.hq.spike.data.approvalRules
+import example.hq.spike.data.removeApprovalRule
 import example.hq.spike.data.revokeSandboxGrant
 import example.hq.spike.data.sandboxGrantRules
 import example.hq.spike.data.sandboxGrantSummary
@@ -63,14 +65,21 @@ internal fun AccessPage(ui: SettingsUi, actions: SettingsActions) {
     var data by remember { mutableStateOf(AccessData()) }
     var revoking by remember { mutableStateOf<String?>(null) }
     var revokeFailed by remember { mutableStateOf(false) }
+    var learned by remember { mutableStateOf<LearnedRulesState>(LearnedRulesState.Loading) }
+    var removingRule by remember { mutableStateOf<Long?>(null) }
+    var ruleRemoveFailed by remember { mutableStateOf(false) }
 
+    // A failed read keeps the last good list out of sight: the page says it does not know, never "none".
+    suspend fun loadLearned() {
+        learned = try { LearnedRulesState.Loaded(client.approvalRules()) } catch (e: HqUnavailable) { LearnedRulesState.Failed }
+    }
     suspend fun load() {
         val summary = try { client.sandboxGrantSummary(AccessWords.DAYS) } catch (e: HqUnavailable) { null }
         val rules = try { client.sandboxGrantRules() } catch (e: HqUnavailable) { null }
         val grants = try { client.sandboxGrants() } catch (e: HqUnavailable) { null }
         data = AccessData(summary ?: data.summary, rules ?: data.rules, grants ?: data.grants, loaded = true, failed = summary == null && rules == null && grants == null)
     }
-    LaunchedEffect(Unit) { load() }
+    LaunchedEffect(Unit) { load(); loadLearned() }
 
     val scroller = rememberSectionScroller(ui, actions.onSectionConsumed)
     AccessContent(
@@ -83,7 +92,18 @@ internal fun AccessPage(ui: SettingsUi, actions: SettingsActions) {
                 revoking = null
             }
         },
-        onForgetSite = actions.onForgetSite, onRetry = { scope.launch { load() } }, scroller = scroller,
+        onForgetSite = actions.onForgetSite, onRetry = { scope.launch { load(); loadLearned() } }, scroller = scroller,
+        learned = learned, removingRule = removingRule, ruleRemoveFailed = ruleRemoveFailed,
+        onRemoveRule = { id ->
+            if (removingRule == null) scope.launch {
+                removingRule = id
+                ruleRemoveFailed = false
+                // Only a confirmed removal reads as removed; a failure says so, and the list is read again so it shows what HQ holds.
+                try { client.removeApprovalRule(id) } catch (e: HqUnavailable) { ruleRemoveFailed = true }
+                loadLearned()
+                removingRule = null
+            }
+        },
     )
 }
 
@@ -92,6 +112,7 @@ internal fun AccessPage(ui: SettingsUi, actions: SettingsActions) {
 internal fun AccessContent(
     data: AccessData, sites: List<String>, revokingId: String?, revokeFailed: Boolean, onRevoke: (String) -> Unit, onForgetSite: (String) -> Unit,
     onRetry: () -> Unit = {}, now: Instant = Instant.now(), scroller: SectionScroller? = null,
+    learned: LearnedRulesState = LearnedRulesState.Loading, removingRule: Long? = null, ruleRemoveFailed: Boolean = false, onRemoveRule: (Long) -> Unit = {},
 ) {
     val w = rememberWords()
     val rules = AccessWords.liveRules(data.rules)
@@ -132,6 +153,8 @@ internal fun AccessContent(
             }
         }
 
+        LearnedRulesSection(learned, removingRule, ruleRemoveFailed, onRemoveRule, onRetry, now)
+
         Label(stringResource(R.string.grants_now_title))
         if (nowGrants.isEmpty()) {
             Text(stringResource(R.string.grants_settings_active_empty), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(horizontal = 20.dp))
@@ -143,6 +166,39 @@ internal fun AccessContent(
         }
 
         HistoryRow(past, historyOpen, { historyOpen = !historyOpen }, now)
+    }
+}
+
+/** The pushes HQ may do without asking, learned from the owner's answers, each with Remove. A failed read or remove is said, never shown as none or as gone. */
+@Composable
+private fun LearnedRulesSection(state: LearnedRulesState, removing: Long?, removeFailed: Boolean, onRemove: (Long) -> Unit, onRetry: () -> Unit, now: Instant) {
+    val w = rememberWords()
+    Label(stringResource(R.string.rules_learned_title))
+    Text(stringResource(R.string.rules_learned_body), style = Small, color = Mts.InkMuted, modifier = Modifier.padding(horizontal = 20.dp))
+    if (removeFailed) Text(stringResource(R.string.rules_learned_remove_failed), style = HqType.BodySm, color = Mts.Amber, modifier = Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp))
+    when (state) {
+        LearnedRulesState.Loading -> Text(stringResource(R.string.rules_learned_loading), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+        LearnedRulesState.Failed -> {
+            Text(stringResource(R.string.rules_learned_load_failed), style = HqType.BodySm, color = Mts.Amber, modifier = Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp))
+            TapRow(onRetry) { Text(stringResource(R.string.settings_try_again), style = HqType.BodyBold, color = Mts.Ink) }
+        }
+        is LearnedRulesState.Loaded -> if (state.rules.isEmpty()) {
+            Text(stringResource(R.string.rules_learned_empty), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+        } else Group {
+            state.rules.forEachIndexed { i, rule ->
+                if (i > 0) Divider()
+                Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(rule.destination, style = HqType.BodySmBold.copy(fontFamily = FontFamily.Monospace), color = Mts.Ink)
+                        Text(AccessWords.learnedRuleLine(w, rule, now), style = Small, color = Mts.InkMuted)
+                    }
+                    OutlineButton(
+                        label = stringResource(if (removing == rule.id) R.string.rules_learned_removing else R.string.rules_learned_remove),
+                        enabled = removing == null, color = Mts.Danger, onClick = { onRemove(rule.id) },
+                    )
+                }
+            }
+        }
     }
 }
 
