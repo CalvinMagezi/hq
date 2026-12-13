@@ -1,0 +1,1 @@
+**One tap on an approval after HQ read outside text.** On the phone, such a card showed only "Open". It now shows the command, a warning that the chat read outside text, and Allow. A call that deletes or loses something still opens its details first.

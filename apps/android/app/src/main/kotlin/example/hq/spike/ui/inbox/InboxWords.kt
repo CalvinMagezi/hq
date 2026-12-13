@@ -88,6 +88,8 @@ data class InboxCard(
     val summary: List<HqClient.SummaryRow> = emptyList(),
     /** For an approval that offers "always allow this here": where the push goes (`<owner>/<repo>:<branch>`). Null when HQ offers none. */
     val rule: String? = null,
+    /** For an approval: the chat had read outside text when it asked, which the card says beside Allow. */
+    val tainted: Boolean = false,
 ) {
     /** The file's name, for the button. */
     val fileName: String? get() = file?.substringAfterLast('/')?.ifBlank { null }
@@ -193,9 +195,10 @@ object InboxWords {
                 val body = if (full.length > APPROVAL_BODY) full.take(APPROVAL_BODY).trimEnd() + "…" else full
                 val summary = item.approval?.summary.orEmpty()
                 // Answered from the card only when the card shows what is decided in full: HQ's summary of the call, or a body short enough
-                // to read whole. A chat that had read outside text keeps its warning in view, so that request opens its details first.
-                val inline = (summary.isNotEmpty() && item.approval?.tainted != true) || full.length <= APPROVAL_BODY
-                InboxCard(item.id, CardKind.Approval, Plain.strip(item.title.trim()), body, whereOf(item, null), item.createdAt, CardIcon.Info, null, inline, "Allow", item.link, askedBy(item, null), item.state, fullBody = full, loses = item.approval?.loses == true, verb = item.approval?.verb, tool = item.approval?.tool?.ifBlank { null }, toolArgs = item.approval?.args?.ifBlank { null }, site = item.approval?.site, pattern = item.approval?.pattern, quote = quote, threadId = item.approval?.threadId, sends = MessageQuotes.of(item.approval?.tool, item.approval?.args), summary = summary, rule = item.approval?.rule)
+                // to read whole. After outside text the card carries the warning, and a call that loses something still opens first.
+                val tainted = item.approval?.tainted == true
+                val inline = (summary.isNotEmpty() && !(tainted && item.approval?.loses == true)) || full.length <= APPROVAL_BODY
+                InboxCard(item.id, CardKind.Approval, Plain.strip(item.title.trim()), body, whereOf(item, null), item.createdAt, CardIcon.Info, null, inline, "Allow", item.link, askedBy(item, null), item.state, fullBody = full, loses = item.approval?.loses == true, verb = item.approval?.verb, tool = item.approval?.tool?.ifBlank { null }, toolArgs = item.approval?.args?.ifBlank { null }, site = item.approval?.site, pattern = item.approval?.pattern, quote = quote, threadId = item.approval?.threadId, sends = MessageQuotes.of(item.approval?.tool, item.approval?.args), summary = summary, rule = item.approval?.rule, tainted = tainted)
             }
             else -> InboxCard(item.id, CardKind.Update, Plain.strip(item.title.trim()), Plain.strip(item.description.trim()), whereOf(item, null), item.createdAt, updateIcon(item), null, false, "", item.link, askedBy(item, null), item.state)
         }
