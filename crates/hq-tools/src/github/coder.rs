@@ -474,6 +474,7 @@ impl HqCoderTool {
         {
             runner.stop(&thread).await;
         }
+        self.db.with_conn(|c| t::end_live_leases(c, &task.id))?;
         dispatch::park(&self.db, &task, "the owner stopped it")?;
         Ok(json!({ "stopped": task.display_id }))
     }
@@ -1310,6 +1311,42 @@ mod tests {
                 reply.get("ask_id").and_then(Value::as_str).is_some(),
                 "clean start should begin the job immediately: {reply}"
             );
+        }
+
+        #[tokio::test]
+        async fn stop_parks_the_job_ends_its_lease_and_a_retry_unparks_it() {
+            let db = db();
+            db.with_conn(|c| {
+                coder_jobs::ensure(
+                    c,
+                    &coder_jobs::NewJob {
+                        task_id: "tk-1",
+                        repo: REPO,
+                        budget_usd: 0.5,
+                        credit_cap: None,
+                        model: None,
+                        origin_thread: None,
+                        budget_firm: false,
+                    },
+                )?;
+                let who = t::LeaseIdentity {
+                    actor: ACTOR,
+                    ..Default::default()
+                };
+                t::claim(c, "tk-1", &who, 600, false).map(|_| ())
+            })
+            .unwrap();
+            let tool = HqCoderTool::new(db.clone(), None);
+            tool.execute(json!({"action": "stop", "task": "tk-1"}))
+                .await
+                .unwrap();
+            let stopped = db.with_conn(|c| t::get_task(c, "tk-1")).unwrap().unwrap();
+            assert_eq!(stopped.status, t::STATUS_BLOCKED);
+            assert!(stopped.tags.iter().any(|g| g == PARKED_TAG));
+            let lease = db.with_conn(|c| t::live_lease(c, "tk-1", 600)).unwrap();
+            assert!(lease.is_none());
+            let queued = db.with_conn(|c| enqueue(c, stopped, REPO)).unwrap();
+            assert!(!queued.tags.iter().any(|g| g == PARKED_TAG));
         }
 
         #[tokio::test]
