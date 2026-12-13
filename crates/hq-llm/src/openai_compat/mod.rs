@@ -328,6 +328,86 @@ mod cache_hint_tests {
     }
 
     #[test]
+    fn context_meter_after_tool_results_keeps_openai_wire_valid_and_breakpoint_anchored() {
+        use hq_core::types::{ChatMessage, MessageRole, ToolCall};
+
+        let openrouter = OpenRouterProvider::new("k");
+        let note = format!("{}\nmemories", hq_core::types::TURN_CONTEXT_HEADER);
+        let mk = |role: MessageRole, content: &str| ChatMessage {
+            image_parts: Vec::new(),
+            role,
+            content: content.to_string(),
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+            reasoning_content: None,
+        };
+        let mut assistant_calls = mk(MessageRole::Assistant, "");
+        assistant_calls.tool_calls = vec![
+            ToolCall {
+                id: "call_1".into(),
+                name: "read_file".into(),
+                arguments: serde_json::json!({"path": "a.rs"}),
+            },
+            ToolCall {
+                id: "call_2".into(),
+                name: "read_file".into(),
+                arguments: serde_json::json!({"path": "b.rs"}),
+            },
+        ];
+        let mut r1 = mk(MessageRole::Tool, "a");
+        r1.tool_call_id = Some("call_1".into());
+        let mut r2 = mk(MessageRole::Tool, "b");
+        r2.tool_call_id = Some("call_2".into());
+        let meter = mk(
+            MessageRole::User,
+            "[meter] step 1 | context 2k of 200k tokens | 0.1 min",
+        );
+
+        let request = ChatRequest {
+            model: "anthropic/claude-haiku-5.5".to_string(),
+            messages: vec![
+                mk(MessageRole::System, "soul"),
+                mk(MessageRole::User, "q1"),
+                mk(MessageRole::Assistant, "a1"),
+                mk(MessageRole::User, &note),
+                mk(MessageRole::User, "q2"),
+                assistant_calls,
+                r1,
+                r2,
+                meter,
+            ],
+            tools: Vec::new(),
+            temperature: None,
+            max_tokens: None,
+        };
+
+        let wire = super::build_request(&request).expect("valid openai request");
+        let mut body = serde_json::to_value(&wire).expect("serializes");
+        openrouter.mutate_body_for_endpoint(&mut body, &request);
+
+        let msgs = body["messages"].as_array().unwrap();
+        // Breakpoint stays on "a1" right before the turn-context note.
+        assert_eq!(msgs[2]["content"][0]["text"], "a1");
+        assert_eq!(msgs[2]["content"][0]["cache_control"]["type"], "ephemeral");
+        // Tool call + all tool results precede the meter user message.
+        assert_eq!(msgs[5]["role"], "assistant");
+        assert_eq!(msgs[5]["tool_calls"].as_array().unwrap().len(), 2);
+        assert_eq!(msgs[6]["role"], "tool");
+        assert_eq!(msgs[6]["tool_call_id"], "call_1");
+        assert_eq!(msgs[7]["role"], "tool");
+        assert_eq!(msgs[7]["tool_call_id"], "call_2");
+        assert_eq!(msgs[8]["role"], "user");
+        assert!(
+            msgs[8]["content"]
+                .as_str()
+                .unwrap()
+                .starts_with(hq_core::types::CONTEXT_METER_PREFIX)
+        );
+        assert!(msgs[7]["content"].is_string());
+        assert!(msgs[8]["content"].is_string());
+    }
+
+    #[test]
     fn claude_on_openrouter_asks_for_caching_and_nothing_else_does() {
         let openrouter = OpenRouterProvider::new("k");
         let body = body_for(&openrouter, "anthropic/claude-haiku-5.5");

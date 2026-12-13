@@ -72,6 +72,18 @@ impl AgentSession {
             }
         }
 
+        if tc.name == super::drop_output::DROP_TOOL {
+            // Applied in `process_tool_results`, which can change the history; this only answers.
+            return Ok(hq_core::types::ToolResult {
+                content: vec![ToolResultContent {
+                    r#type: "text".to_string(),
+                    text: String::new(),
+                }],
+                details: None,
+                context_modifier: None,
+            });
+        }
+
         if tc.name == "tool_search" {
             return self.handle_tool_search(&tc.arguments).await;
         }

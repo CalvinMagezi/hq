@@ -129,3 +129,69 @@ async fn the_default_layout_no_longer_changes_at_the_top_for_a_helper_driven_tur
     );
     assert!(!typed.contains(" available\n"), "the tool count is back");
 }
+
+/// Appending a context meter line after a tool step never mutates the tool schemas,
+/// system prompt, or any earlier message: every byte in front of the meter stays identical.
+#[tokio::test]
+async fn an_appended_context_meter_leaves_earlier_messages_byte_identical() {
+    use hq_core::types::{ChatMessage, MessageRole, ToolCall};
+
+    let (dir, _db) = vault();
+    let config = phone_config(dir.path());
+    let mut session = build(&config, |b| b).await;
+
+    session.push_message(ChatMessage {
+        image_parts: Vec::new(),
+        role: MessageRole::User,
+        content: "check the status".to_string(),
+        tool_calls: Vec::new(),
+        tool_call_id: None,
+        reasoning_content: None,
+    });
+    session.push_message(ChatMessage {
+        image_parts: Vec::new(),
+        role: MessageRole::Assistant,
+        content: String::new(),
+        tool_calls: vec![ToolCall {
+            id: "c1".to_string(),
+            name: "vault_search".to_string(),
+            arguments: serde_json::json!({"query": "status"}),
+        }],
+        tool_call_id: None,
+        reasoning_content: None,
+    });
+    session.push_message(ChatMessage {
+        image_parts: Vec::new(),
+        role: MessageRole::Tool,
+        content: "all green".to_string(),
+        tool_calls: Vec::new(),
+        tool_call_id: Some("c1".to_string()),
+        reasoning_content: None,
+    });
+
+    let before = session.next_request().await;
+    session.append_context_meter(1, std::time::Instant::now());
+    let after = session.next_request().await;
+
+    assert_eq!(
+        serde_json::to_string(&before.tools).unwrap(),
+        serde_json::to_string(&after.tools).unwrap(),
+        "tool schemas changed after appending meter"
+    );
+    assert_eq!(after.messages.len(), before.messages.len() + 1);
+    for (idx, (a, b)) in before
+        .messages
+        .iter()
+        .zip(after.messages.iter())
+        .enumerate()
+    {
+        assert_eq!(
+            serde_json::to_string(a).unwrap(),
+            serde_json::to_string(b).unwrap(),
+            "earlier message {idx} changed after appending meter"
+        );
+    }
+    assert!(hq_core::types::is_context_meter_message(
+        after.messages.last().unwrap()
+    ));
+}

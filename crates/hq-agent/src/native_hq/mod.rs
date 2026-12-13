@@ -257,7 +257,7 @@ fn native_builder(
         let earlier = hooks
             .history
             .iter()
-            .filter(|m| m.role == MessageRole::User)
+            .filter(|m| m.role == MessageRole::User && !hq_core::types::is_context_meter_message(m))
             .map(|m| m.content.clone());
         base_builder = base_builder.owner_words(earlier.chain([prompt.to_string()]));
     }

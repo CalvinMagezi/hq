@@ -6,8 +6,10 @@
 mod catalog;
 pub mod context;
 mod credits;
+mod drop_output;
 pub mod job_budget;
 pub mod r#loop;
+mod meter;
 pub mod routing;
 mod skills;
 mod stream;
@@ -58,6 +60,8 @@ pub struct SessionConfig {
     pub is_live_user_turn: bool,
     /// Emit `StepCredits` after each step served by Copilot (web chat only, since it costs one HTTP call per step).
     pub copilot_step_credits: bool,
+    /// Append a short `[meter]` line after each tool step when the loop will call the model again.
+    pub context_meter: bool,
     /// Set for a coding job: this turn and its children draw on one limit, `max_budget_usd`.
     pub job_budget: Option<Arc<job_budget::JobBudget>>,
 }
@@ -92,6 +96,7 @@ impl Default for SessionConfig {
             background_review: true,
             is_live_user_turn: false,
             copilot_step_credits: false,
+            context_meter: true,
             job_budget: None,
         }
     }
@@ -265,6 +270,9 @@ pub struct AgentSession {
     /// Skills loaded or already suggested this session, so each is nudged at most once.
     pub(super) skills_in_play: std::collections::HashSet<String>,
     pub(super) vault_path: Option<std::path::PathBuf>,
+    /// Offer the model `drop_tool_output` (see `drop_output.rs`). Fixed for the session, since the
+    /// tool's schema is part of the cached request prefix. Off unless the builder turns it on.
+    pub(super) drop_tool_output: bool,
     /// The taint its governed tools share, so the skill review knows whether the session read
     /// text an outsider could have written. `None` (a session not built by `SessionBuilder`)
     /// counts as tainted.
@@ -342,6 +350,7 @@ impl AgentSession {
             skill_review_mark: 0,
             skills_in_play: std::collections::HashSet::new(),
             vault_path: None,
+            drop_tool_output: false,
             taint: None,
             start_time: Instant::now(),
             cancel: Arc::new(AtomicBool::new(false)),
@@ -537,6 +546,7 @@ impl AgentSession {
             .find(|m| {
                 m.role == hq_core::types::MessageRole::User
                     && !m.content.starts_with(hq_core::types::TURN_CONTEXT_HEADER)
+                    && !hq_core::types::is_context_meter_message(m)
             })
             .map(|m| m.content.clone())
     }

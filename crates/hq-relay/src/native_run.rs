@@ -50,6 +50,7 @@ pub(crate) fn relay_session(
         model: hq_core::config::resolve_session_model(config),
         max_budget_usd: (!live_user).then_some(config.budget.session_cap_usd),
         is_live_user_turn: live_user,
+        context_meter: config.agent.context_meter,
         ..hq_agent::session::SessionConfig::default()
     };
     let repo_root = config

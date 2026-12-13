@@ -40,7 +40,11 @@ fn compact_cut(messages: &[ChatMessage], start: usize, keep: usize) -> Option<us
         return None;
     }
     let ideal = len - keep;
-    let at_result = |i: usize| i < len && messages[i].role == MessageRole::Tool;
+    let at_result = |i: usize| {
+        i < len
+            && (messages[i].role == MessageRole::Tool
+                || hq_core::types::is_context_meter_message(&messages[i]))
+    };
     let mut back = ideal;
     while back > start && at_result(back) {
         back -= 1;
@@ -59,6 +63,9 @@ fn compact_cut(messages: &[ChatMessage], start: usize, keep: usize) -> Option<us
 fn render_for_summary(messages: &[ChatMessage]) -> String {
     let mut out = String::new();
     for m in messages {
+        if hq_core::types::is_context_meter_message(m) {
+            continue;
+        }
         let role = format!("{:?}", m.role).to_lowercase();
         out.push_str(&format!("[{role}] {}\n", m.content));
         for call in &m.tool_calls {
@@ -410,5 +417,58 @@ impl AgentSession {
                 mc.text
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod meter_compaction_tests {
+    use super::*;
+    use hq_core::types::ToolCall;
+
+    fn mk(role: MessageRole, content: &str) -> ChatMessage {
+        ChatMessage {
+            image_parts: Vec::new(),
+            role,
+            content: content.to_string(),
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+            reasoning_content: None,
+        }
+    }
+
+    #[test]
+    fn compact_cut_keeps_meter_attached_to_its_tool_batch_and_summary_skips_it() {
+        let mut call = mk(MessageRole::Assistant, "");
+        call.tool_calls.push(ToolCall {
+            id: "t1".into(),
+            name: "read".into(),
+            arguments: serde_json::json!({}),
+        });
+        let mut res = mk(MessageRole::Tool, "file contents");
+        res.tool_call_id = Some("t1".into());
+        let meter = mk(
+            MessageRole::User,
+            "[meter] step 1 | context 4k of 200k tokens | 0.2 min",
+        );
+
+        let messages = vec![
+            mk(MessageRole::User, "q0"),
+            mk(MessageRole::Assistant, "a0"),
+            call,
+            res,
+            meter,
+            mk(MessageRole::Assistant, "a1"),
+        ];
+
+        // Ideal cut (6 - 2 = 4) lands on the meter; compact_cut backs up past meter and tool result to 2.
+        let cut = compact_cut(&messages, 0, 2).expect("cut found");
+        assert_eq!(cut, 2);
+
+        let rendered = render_for_summary(&messages);
+        assert!(
+            !rendered.contains("[meter]"),
+            "compaction summary input must omit meter lines"
+        );
+        assert!(rendered.contains("file contents"));
     }
 }

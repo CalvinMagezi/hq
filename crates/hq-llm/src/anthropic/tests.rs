@@ -696,6 +696,84 @@ fn prompt_caching_marks_the_end_of_the_history_before_the_turn_note() {
     );
 }
 
+#[test]
+fn context_meter_after_tool_results_keeps_wire_valid_and_breakpoint_anchored() {
+    let note = format!("{}\nrecent memories", hq_core::types::TURN_CONTEXT_HEADER);
+    let mut call = msg(MessageRole::Assistant, "");
+    call.tool_calls = vec![
+        ToolCall {
+            id: "t1".into(),
+            name: "read_file".into(),
+            arguments: json!({"path": "a.rs"}),
+        },
+        ToolCall {
+            id: "t2".into(),
+            name: "read_file".into(),
+            arguments: json!({"path": "b.rs"}),
+        },
+    ];
+    let mut r1 = msg(MessageRole::Tool, "contents a");
+    r1.tool_call_id = Some("t1".into());
+    let mut r2 = msg(MessageRole::Tool, "contents b");
+    r2.tool_call_id = Some("t2".into());
+    let meter = msg(
+        MessageRole::User,
+        "[meter] step 1 | context 2k of 200k tokens | 0.1 min",
+    );
+
+    let req = ChatRequest {
+        model: "anthropic/claude-haiku-5.5".to_string(),
+        messages: vec![
+            msg(MessageRole::System, "soul"),
+            msg(MessageRole::User, "first question"),
+            msg(MessageRole::Assistant, "first answer"),
+            msg(MessageRole::User, &note),
+            msg(MessageRole::User, "second question"),
+            call,
+            r1,
+            r2,
+            meter,
+        ],
+        tools: Vec::new(),
+        temperature: None,
+        max_tokens: None,
+    };
+
+    let body = AnthropicProvider::new("k").body_for(&req, true);
+    let messages = body["messages"].as_array().unwrap();
+    let ephemeral = json!({"type": "ephemeral"});
+
+    // Cache breakpoint stays on "first answer" before the turn-context note.
+    assert_eq!(messages[1]["content"][0]["text"], "first answer");
+    assert_eq!(messages[1]["content"][0]["cache_control"], ephemeral);
+
+    // Assistant tool_use is followed by one coalesced user message: all tool_results, then meter text.
+    let assistant_msg = &messages[3];
+    assert_eq!(assistant_msg["role"], "assistant");
+    assert_eq!(assistant_msg["content"][0]["type"], "tool_use");
+    assert_eq!(assistant_msg["content"][1]["type"], "tool_use");
+
+    let tail = &messages[4];
+    assert_eq!(tail["role"], "user");
+    let blocks = tail["content"].as_array().unwrap();
+    assert_eq!(blocks.len(), 3);
+    assert_eq!(blocks[0]["type"], "tool_result");
+    assert_eq!(blocks[0]["tool_use_id"], "t1");
+    assert_eq!(blocks[1]["type"], "tool_result");
+    assert_eq!(blocks[1]["tool_use_id"], "t2");
+    assert_eq!(blocks[2]["type"], "text");
+    assert!(
+        blocks[2]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with(hq_core::types::CONTEXT_METER_PREFIX)
+    );
+    assert!(
+        blocks.iter().all(|b| b.get("cache_control").is_none()),
+        "cache breakpoint must not move onto tool results or the meter"
+    );
+}
+
 fn picture_file(dir: &std::path::Path) -> hq_core::types::ImageAttachment {
     let path = dir.join("slide.png");
     std::fs::write(&path, [0x89, b'P', b'N', b'G']).unwrap();

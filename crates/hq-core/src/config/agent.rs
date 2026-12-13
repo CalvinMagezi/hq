@@ -6,6 +6,12 @@ pub struct AgentConfig {
     /// Agent name (used in heartbeat, traces)
     #[serde(default = "default_agent_name")]
     pub name: String,
+
+    /// Append a short `[meter]` line after each tool step (step number, estimated context
+    /// tokens, run credits if known, elapsed minutes) when the loop will call the model again.
+    /// Append-only, never saved to chat history or shown to the person. On by default.
+    #[serde(default = "default_true")]
+    pub context_meter: bool,
 }
 
 fn default_agent_name() -> String {
@@ -19,6 +25,7 @@ impl Default for AgentConfig {
     fn default() -> Self {
         Self {
             name: default_agent_name(),
+            context_meter: true,
         }
     }
 }
@@ -201,5 +208,22 @@ impl Default for DaemonConfig {
             vault_health: true,
             vault_auto_fix: false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn agent_config_context_meter_defaults_on_and_can_be_disabled() {
+        let default_cfg = AgentConfig::default();
+        assert!(default_cfg.context_meter);
+
+        let from_empty: AgentConfig = serde_yaml::from_str("{}").unwrap();
+        assert!(from_empty.context_meter);
+
+        let disabled: AgentConfig = serde_yaml::from_str("context_meter: false\n").unwrap();
+        assert!(!disabled.context_meter);
     }
 }
