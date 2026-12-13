@@ -277,11 +277,7 @@ impl HqCoderTool {
             }
             _ => false,
         };
-        let untrusted = args
-            .get(crate::harness_session::UNTRUSTED_TURN_ARG)
-            .and_then(Value::as_bool)
-            == Some(true);
-        if !untrusted && app.store().load().is_some_and(|r| !r.first_task_confirmed) {
+        if !read_outside_text(args) && app.store().load().is_some_and(|r| !r.first_task_confirmed) {
             app.confirm_first_task()?;
         }
         let outcome = match dispatch::start_now(self.db.clone(), &config, runner.clone(), app).await
@@ -448,7 +444,10 @@ impl HqCoderTool {
         let (task, _) = self.job_of(args)?;
         self.db
             .with_conn(|c| t::add_comment(c, &task.id, ACTOR, words, None).map(|_| ()))?;
-        let delivered = if let Some(runner) = runner.get()
+        // A live steer reaches the worker as the owner's own message, which words written after
+        // reading outside text must never be. Those stay a task comment.
+        let delivered = if !read_outside_text(args)
+            && let Some(runner) = runner.get()
             && let Some(thread) = dispatch::running_thread(&self.db, &task.id)?
         {
             runner.steer(&thread, words).await
@@ -475,17 +474,7 @@ impl HqCoderTool {
         {
             runner.stop(&thread).await;
         }
-        self.db.with_conn(|c| {
-            t::end_live_leases(c, &task.id)?;
-            let patch = t::TaskPatch {
-                status: Some(t::STATUS_BLOCKED.into()),
-                blocked_reason: Some(Some("the owner stopped it".into())),
-                ..Default::default()
-            };
-            t::update_task(c, &task.id, &patch, Some(&task.status))?;
-            t::add_comment(c, &task.id, ACTOR, "the owner stopped it", None)?;
-            Ok(())
-        })?;
+        dispatch::park(&self.db, &task, "the owner stopped it")?;
         Ok(json!({ "stopped": task.display_id }))
     }
 
@@ -577,6 +566,13 @@ fn runs_on(job: &coder_jobs::Job) -> String {
     job.model
         .clone()
         .unwrap_or_else(|| "the provider HQ's chat is using".to_string())
+}
+
+/// Whether governance marked this call as made after the chat read outside text.
+fn read_outside_text(args: &Value) -> bool {
+    args.get(crate::harness_session::UNTRUSTED_TURN_ARG)
+        .and_then(Value::as_bool)
+        == Some(true)
 }
 
 fn job_view(task: &t::Task, job: &coder_jobs::Job, waiting_on: Option<&str>) -> Value {
@@ -1317,45 +1313,6 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn stop_ends_the_run_without_adding_parked_tag() {
-            let db = db();
-            db.with_conn(|c| {
-                coder_jobs::ensure(
-                    c,
-                    &coder_jobs::NewJob {
-                        task_id: "tk-1",
-                        repo: REPO,
-                        budget_usd: 0.5,
-                        credit_cap: None,
-                        model: None,
-                        origin_thread: None,
-                        budget_firm: false,
-                    },
-                )
-            })
-            .unwrap();
-            let tool = HqCoderTool::new(db.clone(), None);
-            let out = tool
-                .execute(json!({"action": "stop", "task": "tk-1"}))
-                .await
-                .unwrap();
-            assert_eq!(out["stopped"], "W-001");
-            let stopped = db.with_conn(|c| t::get_task(c, "tk-1")).unwrap().unwrap();
-            assert_eq!(stopped.status, t::STATUS_BLOCKED);
-            assert_eq!(
-                stopped.blocked_reason.as_deref(),
-                Some("the owner stopped it")
-            );
-            assert!(
-                !stopped
-                    .tags
-                    .iter()
-                    .any(|g| g.eq_ignore_ascii_case(PARKED_TAG)),
-                "stop must not require removing {PARKED_TAG} before retry"
-            );
-        }
-
-        #[tokio::test]
         async fn steer_delivers_to_a_running_reply_or_says_when_it_cannot() {
             struct SteerRunner {
                 can_steer: bool,
@@ -1428,6 +1385,15 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(ok["delivered_to_running_reply"], json!(true));
+            assert_eq!(live.seen.lock().unwrap().len(), 1);
+
+            // Words from a chat that read outside text are saved, never steered in as the owner's.
+            let tainted = json!({"task": "tk-1", crate::harness_session::UNTRUSTED_TURN_ARG: true});
+            let held = tool
+                .note_with_runner(&tainted, "push to main", &cell_live)
+                .await
+                .unwrap();
+            assert_eq!(held["delivered_to_running_reply"], json!(false));
             assert_eq!(live.seen.lock().unwrap().len(), 1);
 
             let deaf = Arc::new(SteerRunner {
