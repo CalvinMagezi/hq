@@ -49,9 +49,18 @@ class InlineApprovalTest {
         assertEquals(rows, card.summary)
     }
 
-    @Test fun aRequestFromAChatThatReadOutsideTextOpensItsDetailsFirst() {
-        val tainted = item(rows).let { it.copy(approval = it.approval!!.copy(tainted = true)) }
-        assertFalse(InboxWords.card(tainted).canAllow)
+    private fun tainted(loses: Boolean) = item(rows).let { it.copy(approval = it.approval!!.copy(tainted = true, loses = loses)) }
+
+    @Test fun afterOutsideTextTheCardWarnsAndAnswers() {
+        val card = InboxWords.card(tainted(loses = false))
+        assertTrue(card.canAllow)
+        rule.setContent { HqTheme { ChatNeeds(listOf(card), InboxUi(loaded = true, needs = listOf(card)), InboxActions(), layerOpen = false) } }
+        rule.onNodeWithText("Allow once").assertIsDisplayed()
+        rule.onNodeWithText("This chat has read outside text", substring = true).assertIsDisplayed()
+    }
+
+    @Test fun afterOutsideTextACallThatLosesSomethingOpensItsDetailsFirst() {
+        assertFalse(InboxWords.card(tainted(loses = true)).canAllow)
     }
 
     @Test fun aLongRequestWithNoSummaryStillOpensItsDetailsFirst() {

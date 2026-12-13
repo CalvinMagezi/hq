@@ -354,6 +354,7 @@ private fun NeedCard(card: InboxCard, answer: Answer?, offline: Boolean, actions
             MessageQuoteBox(card.sends)
         } else if (card.summary.isNotEmpty()) {
             SummaryBox(card.summary)
+            if (card.tainted) Text(stringResource(R.string.approval_tainted_note), style = HqType.BodySm, color = Mts.Amber)
         } else {
             Text(if (card.kind == CardKind.SignIn) signInBody(card) else card.body, style = HqType.BodySm.copy(fontSize = 15.sp, lineHeight = 22.sp), color = Mts.Ink, maxLines = BODY_LINES, overflow = TextOverflow.Ellipsis)
         }
