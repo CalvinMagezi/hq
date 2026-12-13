@@ -169,7 +169,10 @@ pub(super) async fn handle_builtin(
             let title = session
                 .messages()
                 .iter()
-                .find(|m| m.role == hq_core::types::MessageRole::User)
+                .find(|m| {
+                    m.role == hq_core::types::MessageRole::User
+                        && !hq_core::types::is_context_meter_message(m)
+                })
                 .map(|m| m.content.chars().take(60).collect::<String>())
                 .unwrap_or_else(|| "Untitled".into());
             let saved = render::SavedSession {
@@ -179,6 +182,7 @@ pub(super) async fn handle_builtin(
                 messages: session
                     .messages()
                     .iter()
+                    .filter(|m| !hq_core::types::is_context_meter_message(m))
                     .map(|m| render::SavedMessage {
                         role: format!("{:?}", m.role).to_lowercase(),
                         content: m.content.clone(),
@@ -376,6 +380,9 @@ fn export_transcript(session: &AgentSession) -> String {
     ));
 
     for msg in session.messages() {
+        if hq_core::types::is_context_meter_message(msg) {
+            continue;
+        }
         match msg.role {
             hq_core::types::MessageRole::User => {
                 out.push_str(&format!("**You:**\n\n{}\n\n", msg.content));

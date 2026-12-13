@@ -44,6 +44,7 @@ pub fn chat_session_config(config: &hq_core::config::HqConfig) -> SessionConfig 
         max_budget_usd: None,
         is_live_user_turn: true,
         copilot_step_credits: config.copilot_usage.per_step,
+        context_meter: config.agent.context_meter,
         ..Default::default()
     }
 }

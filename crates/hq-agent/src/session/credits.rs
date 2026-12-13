@@ -85,6 +85,8 @@ pub(super) struct CreditTracker {
     baseline: Baseline,
     /// [`CopilotRuns::generation`] when the step in progress began.
     generation: u64,
+    /// Sum of known Copilot credit deltas attributed to this run so far.
+    run_credits_used: Option<f64>,
 }
 
 pub(super) struct StepUsage {
@@ -99,6 +101,7 @@ impl CreditTracker {
             reader,
             baseline: Baseline::Known(None),
             generation: 0,
+            run_credits_used: None,
         }
     }
 
@@ -135,6 +138,7 @@ impl AgentSession {
         let Some(tracker) = self.step_credits.as_mut() else {
             return;
         };
+        tracker.run_credits_used = None;
         tracker.baseline = if copilot {
             tracker.generation = COPILOT_RUNS.started(&self.session_id);
             Baseline::Pending(tracker.spawn_read())
@@ -175,16 +179,25 @@ impl AgentSession {
         // another one ran during this step rather than shown as this step's.
         let alone = COPILOT_RUNS.step_was_alone(tracker.generation);
         tracker.generation = COPILOT_RUNS.generation();
+        let delta = credit_delta(before, after).filter(|_| alone);
+        if let Some(d) = delta {
+            tracker.run_credits_used = Some(tracker.run_credits_used.unwrap_or(0.0) + d);
+        }
         self.emit(SessionEvent::StepCredits {
             turn,
             credits_used_before: before,
             credits_used_after: after,
-            delta: credit_delta(before, after).filter(|_| alone),
+            delta,
             input_tokens: usage.input_tokens,
             output_tokens: usage.output_tokens,
             model: usage.model,
             approximate: true,
         });
+    }
+
+    /// Copilot credits accumulated in the current run, if known.
+    pub(super) fn run_credits_used(&self) -> Option<f64> {
+        self.step_credits.as_ref().and_then(|t| t.run_credits_used)
     }
 }
 

@@ -58,7 +58,12 @@ impl AgentSession {
             self.skill_review_mark = self.tool_call_count;
         }
         let session_id = self.session_id.clone();
-        let messages = self.messages.clone();
+        let messages: Vec<_> = self
+            .messages
+            .iter()
+            .filter(|m| !hq_core::types::is_context_meter_message(m))
+            .cloned()
+            .collect();
         let db = self.telemetry_db.clone();
         // Taken now: anything the turn read from outside is already in the transcript.
         let tainted = self.taint.as_ref().is_none_or(|t| t.is_tainted());

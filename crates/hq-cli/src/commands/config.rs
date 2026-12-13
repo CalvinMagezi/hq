@@ -43,6 +43,7 @@ pub async fn run(config: &HqConfig, key: Option<&str>, value: Option<&str>) -> R
     println!();
     println!("Agent:");
     println!("  name:                  {}", config.agent.name);
+    println!("  context_meter:         {}", config.agent.context_meter);
     println!();
     println!("Relay:");
     println!("  discord_enabled:       {}", config.relay.discord_enabled);
@@ -133,6 +134,7 @@ fn get_config_value(config: &HqConfig, key: &str) -> String {
         "backends.primary" => config.backends.primary.clone(),
         "backends.version" => config.backends.version.to_string(),
         "agent.name" => config.agent.name.clone(),
+        "agent.context_meter" => config.agent.context_meter.to_string(),
         "discord_enabled" => config.relay.discord_enabled.to_string(),
         "telegram_enabled" => config.relay.telegram_enabled.to_string(),
         _ => format!("(unknown key: {})", key),

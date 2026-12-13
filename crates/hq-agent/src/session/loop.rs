@@ -196,6 +196,7 @@ impl AgentSession {
         let want_stream = stream && root_caps.streaming;
 
         let mut turn: u32 = 0;
+        let run_started = std::time::Instant::now();
         let mut last_text = String::new();
         // Tracks the turn at which a pre-output context overflow was already
         // recovered by compaction, so the retry doesn't loop forever if a single
@@ -334,6 +335,7 @@ impl AgentSession {
             turn += 1;
             self.emit(SessionEvent::TurnEnd { turn });
             self.emit_step_credits(turn, usage, credits_after).await;
+            self.append_context_meter(turn, run_started);
         }
     }
 

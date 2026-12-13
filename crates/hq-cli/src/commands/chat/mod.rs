@@ -127,6 +127,7 @@ async fn build_session(
     session_config.model = effective_model;
     // A live human is driving `hq chat` at the terminal right now.
     session_config.is_live_user_turn = true;
+    session_config.context_meter = config.agent.context_meter;
 
     let mut builder = SessionBuilder::from_config(config)
         .working_dir(cwd.to_path_buf())

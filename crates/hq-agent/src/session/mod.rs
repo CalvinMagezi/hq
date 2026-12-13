@@ -8,6 +8,7 @@ pub mod context;
 mod credits;
 pub mod job_budget;
 pub mod r#loop;
+mod meter;
 pub mod routing;
 mod skills;
 mod stream;
@@ -58,6 +59,8 @@ pub struct SessionConfig {
     pub is_live_user_turn: bool,
     /// Emit `StepCredits` after each step served by Copilot (web chat only, since it costs one HTTP call per step).
     pub copilot_step_credits: bool,
+    /// Append a short `[meter]` line after each tool step when the loop will call the model again.
+    pub context_meter: bool,
     /// Set for a coding job: this turn and its children draw on one limit, `max_budget_usd`.
     pub job_budget: Option<Arc<job_budget::JobBudget>>,
 }
@@ -92,6 +95,7 @@ impl Default for SessionConfig {
             background_review: true,
             is_live_user_turn: false,
             copilot_step_credits: false,
+            context_meter: true,
             job_budget: None,
         }
     }
@@ -537,6 +541,7 @@ impl AgentSession {
             .find(|m| {
                 m.role == hq_core::types::MessageRole::User
                     && !m.content.starts_with(hq_core::types::TURN_CONTEXT_HEADER)
+                    && !hq_core::types::is_context_meter_message(m)
             })
             .map(|m| m.content.clone())
     }
