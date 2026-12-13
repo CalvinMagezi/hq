@@ -45,6 +45,14 @@ const QUEUE_DEPTH: usize = 100;
 const INBOX_SOURCE: &str = "edge-worker-dispatch";
 /// The Inbox item that asks for the first task's yes; allowing it gives that yes.
 pub const FIRST_TASK_KEY: &str = "edge-worker-dispatch-first-task";
+
+/// Whether `key` is a first-task confirmation card (with or without a `#<task>` suffix).
+pub fn is_first_task_key(key: &str) -> bool {
+    key == FIRST_TASK_KEY
+        || key
+            .strip_prefix(FIRST_TASK_KEY)
+            .is_some_and(|rest| rest.starts_with('#'))
+}
 /// The Inbox item that asks the owner to allow one repository: the key ends with its name.
 const REPO_KEY_PREFIX: &str = "edge-worker-dispatch-repo:";
 
@@ -82,6 +90,23 @@ pub async fn dispatch(
     let app = AppClient::standard()?;
     report_finished(&db);
     dispatch_with(db, config, runner, &app).await
+}
+
+/// Starts queued work right away using the same code as a daemon tick, serialized against
+/// concurrent ticks by [`TICK`]. If a tick is already running, kicks the sweeper so the new work
+/// is picked up as soon as that tick finishes and returns `Outcome::Idle`.
+pub async fn start_now(
+    db: Arc<Database>,
+    config: &HqConfig,
+    runner: crate::ask::RunnerCell,
+    app: &AppClient,
+) -> Result<Outcome> {
+    let Ok(_only_one) = TICK.try_lock() else {
+        kick();
+        return Ok(Outcome::Idle);
+    };
+    report_finished(&db);
+    dispatch_with(db, config, runner, app).await
 }
 
 static TICK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -199,6 +224,130 @@ fn awaiting_first_confirmation(app: &AppClient) -> bool {
     app.store()
         .load()
         .is_some_and(|record| !record.first_task_confirmed)
+}
+
+/// Why a coding job is waiting instead of running right now, or `None` when it is running or
+/// finished. One function used by `hq_coder` (`start`, `status`, `list`) and `/api/edge-worker`.
+pub fn waiting_on(
+    conn: &rusqlite::Connection,
+    config: &HqConfig,
+    runner: &crate::ask::RunnerCell,
+    app: &AppClient,
+    task: &t::Task,
+    job: Option<&coder_jobs::Job>,
+) -> Option<String> {
+    if matches!(
+        task.status.as_str(),
+        t::STATUS_READY_FOR_REVIEW | t::STATUS_COMPLETE
+    ) {
+        return None;
+    }
+    let own_prefix = format!("{CALLER}:{}:", task.id);
+    if asks::pending_by_external_prefix(conn, ASK_SCOPE, &own_prefix)
+        .ok()
+        .flatten()
+        .is_some()
+    {
+        return None;
+    }
+    if parked(task) {
+        let why = task
+            .blocked_reason
+            .as_deref()
+            .unwrap_or("remove the edge-task-parked tag to retry");
+        return Some(format!("parked: {why}"));
+    }
+    if task.status == t::STATUS_BLOCKED
+        && task
+            .blocked_reason
+            .as_deref()
+            .is_some_and(|r| r.starts_with(WAITING_FOR_BUDGET))
+    {
+        return task.blocked_reason.clone();
+    }
+    if let Some(j) = job {
+        let ceiling = config.github_write.task_budget_max_usd;
+        if j.stop_reason.as_deref() == Some(coder_jobs::STOP_CREDITS) {
+            return Some(format!("{WAITING_FOR_BUDGET}: {}", credit_words(j)));
+        }
+        let cant_raise =
+            !config.github_write.budget_autoraise || j.budget_firm || j.budget_usd >= ceiling;
+        if j.stop_reason.as_deref() == Some(coder_jobs::STOP_BUDGET)
+            || (j.budget_usd > 0.0 && j.spent_usd >= j.budget_usd && cant_raise)
+        {
+            return Some(format!(
+                "{WAITING_FOR_BUDGET}: {}",
+                budget_words(j, ceiling)
+            ));
+        }
+    }
+    if task.status == t::STATUS_BLOCKED {
+        return Some(
+            task.blocked_reason
+                .clone()
+                .unwrap_or_else(|| "blocked".into()),
+        );
+    }
+    if !task.blocked_by.is_empty() {
+        return Some(format!("waiting on {}", task.blocked_by.join(", ")));
+    }
+    if !config.github_write.dispatch_tasks {
+        return Some("dispatch is switched off".into());
+    }
+    if !crate::skill_model::shipped::is_active(WORKER_SKILL) {
+        return Some(format!("worker skill {WORKER_SKILL} is not active"));
+    }
+    if runner.get().is_none() {
+        return Some("no chat runner is active in this process".into());
+    }
+    if let Some(model) = config
+        .github_write
+        .dispatch_model
+        .as_deref()
+        .filter(|m| !model_is_declared(config, m))
+    {
+        return Some(format!(
+            "dispatch_model '{model}' is not an enabled backend"
+        ));
+    }
+    if awaiting_first_confirmation(app) {
+        return Some("waiting for the first-task Allow card in Inbox".into());
+    }
+    let allowed = allowed_repos(config, app);
+    if !names_a_repo(task, &allowed) {
+        let job_repo = job.map(|j| j.repo.as_str()).filter(|r| !r.is_empty());
+        let flagged = app.repositories().into_iter().find(|r| {
+            !r.picked()
+                && job_repo.map_or_else(
+                    || names_a_repo(task, std::slice::from_ref(&r.repo)),
+                    |jr| r.repo.eq_ignore_ascii_case(jr),
+                )
+        });
+        if let Some(r) = flagged {
+            return Some(format!("needs your Allow card in Inbox for {}", r.repo));
+        }
+        return Some(match job_repo {
+            Some(r) => format!("repository {r} is not allowed"),
+            None => "repository is not allowed".into(),
+        });
+    }
+    let ttl = i64::try_from(config.tasks.lease_ttl()).unwrap_or(i64::MAX);
+    if let Ok(Busy::On(what)) = busy_with(conn, ttl)
+        && what != task.display_id
+        && !what.starts_with(&own_prefix)
+    {
+        return Some(format!("busy with {what}"));
+    }
+    if let Some(j) = job
+        && !j.is_due(chrono::Utc::now())
+    {
+        let when = j.next_check_at.as_deref().unwrap_or("later");
+        return Some(format!("not due until {when}"));
+    }
+    if !task.assignees.iter().all(|a| a == HQ_ASSIGNEE) {
+        return Some(format!("assigned to {}", task.assignees.join(", ")));
+    }
+    None
 }
 
 /// One tick: start work on the next task when nothing else is running. Tasks the worker
@@ -561,6 +710,18 @@ fn retry_wait(ask: &asks::AskRow, job: Option<&coder_jobs::Job>) -> i64 {
     job.map_or(0, |j| j.attempts) * RETRY_STEP_SECS
 }
 
+fn recently_updated(updated_at: &str, ttl_secs: i64) -> bool {
+    let parsed = chrono::DateTime::parse_from_rfc3339(updated_at)
+        .map(|ts| ts.with_timezone(&chrono::Utc))
+        .ok()
+        .or_else(|| {
+            chrono::NaiveDateTime::parse_from_str(updated_at, "%Y-%m-%d %H:%M:%S")
+                .ok()
+                .map(|dt| dt.and_utc())
+        });
+    parsed.is_some_and(|ts| chrono::Utc::now().signed_duration_since(ts).num_seconds() < ttl_secs)
+}
+
 fn busy_with(conn: &rusqlite::Connection, ttl: i64) -> Result<Busy> {
     let prefix = format!("{CALLER}:");
     if let Some(ask) = asks::pending_by_external_prefix(conn, ASK_SCOPE, &prefix)? {
@@ -573,7 +734,12 @@ fn busy_with(conn: &rusqlite::Connection, ttl: i64) -> Result<Busy> {
         let latest =
             asks::latest_by_external_prefix(conn, ASK_SCOPE, &format!("{CALLER}:{}:", task.id))?;
         let Some(latest) = latest else {
-            return Ok(Busy::On(task.display_id));
+            if t::live_lease(conn, &task.id, ttl)?.is_some()
+                || recently_updated(&task.updated_at, ttl)
+            {
+                return Ok(Busy::On(task.display_id));
+            }
+            continue;
         };
         let job = coder_jobs::get(conn, &task.id)?;
         if job.as_ref().is_some_and(|j| j.stop_reason.is_some()) {
@@ -728,6 +894,9 @@ pub struct Run {
     pub pr_url: Option<String>,
     /// The newest notes on the task, oldest first.
     pub notes: Vec<String>,
+    /// Why a queued or held job is waiting instead of running right now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waiting_on: Option<String>,
 }
 
 /// Asks read per run shown: retries leave several for one task.
@@ -752,6 +921,25 @@ pub struct RunTask {
 
 /// The worker's newest runs, newest first.
 pub fn recent_runs(conn: &rusqlite::Connection, limit: usize) -> Result<Vec<Run>> {
+    recent_runs_inner(conn, limit, None)
+}
+
+/// The worker's newest runs plus queued jobs that have not started yet, each with `waiting_on`.
+pub fn recent_runs_with(
+    conn: &rusqlite::Connection,
+    limit: usize,
+    config: &HqConfig,
+    runner: &crate::ask::RunnerCell,
+    app: &AppClient,
+) -> Result<Vec<Run>> {
+    recent_runs_inner(conn, limit, Some((config, runner, app)))
+}
+
+fn recent_runs_inner(
+    conn: &rusqlite::Connection,
+    limit: usize,
+    ctx: Option<(&HqConfig, &crate::ask::RunnerCell, &AppClient)>,
+) -> Result<Vec<Run>> {
     let prefix = format!("{CALLER}:");
     let asks = asks::recent_by_external_prefix(conn, ASK_SCOPE, &prefix, limit * RUNS_PER_TASK)?;
     let mut runs: Vec<Run> = Vec::with_capacity(limit);
@@ -772,7 +960,14 @@ pub fn recent_runs(conn: &rusqlite::Connection, limit: usize) -> Result<Vec<Run>
         let skip = comments.len().saturating_sub(RUN_NOTES);
         let notes = comments.into_iter().skip(skip).map(|c| c.body).collect();
         let job = coder_jobs::get(conn, &task_id)?;
-        let task = t::get_task(conn, &task_id)?.map(|t| RunTask {
+        let full_task = t::get_task(conn, &task_id)?;
+        let waiting_on = match (&ctx, &full_task) {
+            (Some((cfg, runner, app)), Some(t)) => {
+                waiting_on(conn, cfg, runner, app, t, job.as_ref())
+            }
+            _ => None,
+        };
+        let task = full_task.map(|t| RunTask {
             display_id: t.display_id,
             title: t.title,
             status: t.status,
@@ -788,7 +983,43 @@ pub fn recent_runs(conn: &rusqlite::Connection, limit: usize) -> Result<Vec<Run>
             job,
             pr_url,
             notes,
+            waiting_on,
         });
+    }
+    if let Some((cfg, runner, app)) = ctx {
+        for job in coder_jobs::recent(conn, limit)? {
+            if runs.len() >= limit || runs.iter().any(|r| r.task_id == job.task_id) {
+                continue;
+            }
+            if job.phase != coder_jobs::PHASE_QUEUED {
+                continue;
+            }
+            let Some(full_task) = t::get_task(conn, &job.task_id)? else {
+                continue;
+            };
+            let waiting = waiting_on(conn, cfg, runner, app, &full_task, Some(&job));
+            let comments = t::list_comments(conn, &job.task_id).unwrap_or_default();
+            let pr_url = comments.iter().rev().find_map(|c| pr_url_in(&c.body));
+            let skip = comments.len().saturating_sub(RUN_NOTES);
+            let notes = comments.into_iter().skip(skip).map(|c| c.body).collect();
+            runs.push(Run {
+                ask_id: String::new(),
+                thread_id: String::new(),
+                status: coder_jobs::PHASE_QUEUED.into(),
+                started_at: full_task.created_at.clone(),
+                finished_at: None,
+                task_id: job.task_id.clone(),
+                task: Some(RunTask {
+                    display_id: full_task.display_id,
+                    title: full_task.title,
+                    status: full_task.status,
+                }),
+                job: Some(job),
+                pr_url,
+                notes,
+                waiting_on: waiting,
+            });
+        }
     }
     Ok(runs)
 }
@@ -818,7 +1049,7 @@ fn ask_for_first_confirmation(db: &Database, task: &t::Task, budget_usd: f64) {
             task.title
         ),
     )
-    .with_dedup_key(FIRST_TASK_KEY);
+    .with_dedup_key(format!("{FIRST_TASK_KEY}#{}", task.id));
     if let Err(e) = hq_db::value_items::emit(db, &item) {
         tracing::warn!(error = %e, "edge-worker-dispatch: inbox item failed");
     }
@@ -915,7 +1146,7 @@ fn notify(db: &Database, task: &t::Task, reason: &str) {
             task.title
         ),
     )
-    .with_dedup_key(format!("{INBOX_SOURCE}-{}-{}", task.id, task.updated_at));
+    .with_dedup_key(format!("{INBOX_SOURCE}-parked-{}-{}", task.id, task.updated_at));
     if let Err(e) = hq_db::value_items::emit(db, &item) {
         tracing::warn!(error = %e, "edge-worker-dispatch: inbox item failed");
     }

@@ -27,6 +27,7 @@ export function OwnRunCard({ run, onOpenChat, onChanged }: { run: EdgeRun; onOpe
       <b className="a-body-b truncate">{ownTitle(run)}</b>
       <span className="a-body-sm a-muted">{ownWords(run)}</span>
       {line && <span className="a-body-sm a-muted">{line}</span>}
+      {run.waiting_on && <p className="a-body-sm a-warn-t">{run.waiting_on}</p>}
       {run.notes?.map((text, n) => (
         <p key={n} className="a-body-sm">
           {text}

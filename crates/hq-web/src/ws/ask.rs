@@ -387,6 +387,18 @@ impl AskRunner for WebAskRunner {
             super::stop_chat_turn(&state, thread_id).await;
         }
     }
+
+    async fn steer(&self, thread_id: &str, message: &str) -> bool {
+        let Some(state) = self.state.upgrade() else {
+            return false;
+        };
+        let turns = state.active_chat_turns.read().await;
+        let Some(slot) = turns.get(thread_id) else {
+            return false;
+        };
+        super::steer::inject(&slot.record, message.to_string());
+        true
+    }
 }
 
 #[cfg(test)]

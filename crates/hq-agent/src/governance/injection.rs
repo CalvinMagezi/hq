@@ -43,7 +43,8 @@ pub(super) fn without_default_drive(
     if taint.is_tainted()
         && (WATCH_STARTING_TOOLS.contains(&tool_name)
             || DIALOG_ANSWER_TOOLS.contains(&tool_name)
-            || INFERRED_ONLY_TOOLS.contains(&tool_name))
+            || INFERRED_ONLY_TOOLS.contains(&tool_name)
+            || tool_name == hq_tools::github::coder::CODER_TOOL)
         && let Some(obj) = args.as_object_mut()
     {
         obj.insert(
@@ -237,6 +238,23 @@ mod tests {
         );
         taint.mark("web_fetch");
         let marked = without_default_drive("vault_person_record_fact", args, &taint);
+        assert_eq!(marked[hq_tools::harness_session::UNTRUSTED_TURN_ARG], true);
+    }
+
+    #[test]
+    fn a_tainted_turn_marks_hq_coder_even_if_the_model_sent_false() {
+        let taint = TaintTracker::new();
+        let args = json!({
+            "action": "start",
+            "repo": "o/r",
+            "job": "fix bug",
+            hq_tools::harness_session::UNTRUSTED_TURN_ARG: false,
+        });
+        let clean =
+            without_default_drive(hq_tools::github::coder::CODER_TOOL, args.clone(), &taint);
+        assert_eq!(clean[hq_tools::harness_session::UNTRUSTED_TURN_ARG], false);
+        taint.mark("web_fetch");
+        let marked = without_default_drive(hq_tools::github::coder::CODER_TOOL, args, &taint);
         assert_eq!(marked[hq_tools::harness_session::UNTRUSTED_TURN_ARG], true);
     }
 }

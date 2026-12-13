@@ -233,6 +233,17 @@ impl HqCoderTool {
     }
 
     async fn start_with(&self, args: &Value, config: &HqConfig, app: &AppClient) -> Result<Value> {
+        self.start_with_runner(args, config, app, crate::ask::shared_runner_cell())
+            .await
+    }
+
+    async fn start_with_runner(
+        &self,
+        args: &Value,
+        config: &HqConfig,
+        app: &AppClient,
+        runner: crate::ask::RunnerCell,
+    ) -> Result<Value> {
         let repo = repo(args)?;
         let gate = self.open_to_the_owner(&repo, config, app).await?;
         let config = config.clone();
@@ -266,14 +277,60 @@ impl HqCoderTool {
             }
             _ => false,
         };
-        dispatch::kick();
+        if !read_outside_text(args) && app.store().load().is_some_and(|r| !r.first_task_confirmed) {
+            app.confirm_first_task()?;
+        }
+        let outcome = match dispatch::start_now(self.db.clone(), &config, runner.clone(), app).await
+        {
+            Ok(outcome) => outcome,
+            Err(e) => {
+                tracing::warn!(error = %e, "hq_coder start: immediate dispatch failed");
+                dispatch::kick();
+                dispatch::Outcome::Off
+            }
+        };
         let waiting = app.store().load().is_some_and(|r| !r.first_task_confirmed);
-        let ids: Vec<&str> = started.iter().map(|t| t.display_id.as_str()).collect();
+        let (started_task, ask_id) = match outcome {
+            dispatch::Outcome::Started { task, ask_id }
+                if started.iter().any(|t| t.display_id == task) =>
+            {
+                (Some(task), Some(ask_id))
+            }
+            _ => (None, None),
+        };
+        let queued: Vec<&t::Task> = started
+            .iter()
+            .filter(|t| started_task.as_deref() != Some(t.display_id.as_str()))
+            .collect();
+        let queued_ids: Vec<&str> = queued.iter().map(|t| t.display_id.as_str()).collect();
         let mut reply = json!({
-            "started": ids,
             "jobs_ahead_in_queue": ahead,
-            "waiting_for_first_task_yes_in_inbox": waiting,
         });
+        if let (Some(task), Some(ask_id)) = (started_task, ask_id) {
+            reply["started"] = json!([task]);
+            reply["ask_id"] = json!(ask_id);
+        }
+        if !queued_ids.is_empty() {
+            reply["queued"] = json!(queued_ids);
+            if let Some(first_queued) = queued.first()
+                && let Ok(Some(why)) = self.db.with_conn(|c| {
+                    let job = coder_jobs::get(c, &first_queued.id)?;
+                    Ok(dispatch::waiting_on(
+                        c,
+                        &config,
+                        &runner,
+                        app,
+                        first_queued,
+                        job.as_ref(),
+                    ))
+                })
+            {
+                reply["waiting_on"] = json!(why);
+            }
+        }
+        if waiting {
+            reply["waiting_for_first_task_yes_in_inbox"] = json!(true);
+        }
         if needs_repo_yes {
             reply["waiting_for_repo_yes_in_inbox"] = json!(format!(
                 "A card in the Inbox asks the owner to allow {repo}, because its workflows use \
@@ -325,7 +382,16 @@ impl HqCoderTool {
 
     fn status(&self, args: &Value) -> Result<Value> {
         let (task, job) = self.job_of(args)?;
-        let comments = self.db.with_conn(|c| t::list_comments(c, &task.id))?;
+        let config = HqConfig::load().unwrap_or_default();
+        let app = AppClient::standard().ok();
+        let runner = crate::ask::shared_runner_cell();
+        let (comments, waiting) = self.db.with_conn(|c| {
+            let comments = t::list_comments(c, &task.id)?;
+            let waiting = app
+                .as_ref()
+                .and_then(|a| dispatch::waiting_on(c, &config, &runner, a, &task, Some(&job)));
+            Ok((comments, waiting))
+        })?;
         let recent: Vec<&str> = comments
             .iter()
             .rev()
@@ -336,15 +402,25 @@ impl HqCoderTool {
             .iter()
             .rev()
             .find_map(|c| dispatch::pr_url_in(&c.body));
-        Ok(json!({ "job": job_view(&task, &job), "pull_request": pr_url, "recent_notes": recent }))
+        Ok(json!({
+            "job": job_view(&task, &job, waiting.as_deref()),
+            "pull_request": pr_url,
+            "recent_notes": recent,
+        }))
     }
 
     fn list(&self) -> Result<Value> {
+        let config = HqConfig::load().unwrap_or_default();
+        let app = AppClient::standard().ok();
+        let runner = crate::ask::shared_runner_cell();
         let rows = self.db.with_conn(|c| {
             let mut rows = Vec::new();
             for job in coder_jobs::recent(c, LIST_LIMIT)? {
                 if let Some(task) = t::get_task(c, &job.task_id)? {
-                    let mut view = job_view(&task, &job);
+                    let waiting = app.as_ref().and_then(|a| {
+                        dispatch::waiting_on(c, &config, &runner, a, &task, Some(&job))
+                    });
+                    let mut view = job_view(&task, &job, waiting.as_deref());
                     view["pull_request"] = json!(dispatch::pr_link(c, &task.id));
                     rows.push(view);
                 }
@@ -354,11 +430,41 @@ impl HqCoderTool {
         Ok(json!({ "jobs": rows }))
     }
 
-    fn note(&self, args: &Value, words: &str) -> Result<Value> {
+    async fn note(&self, args: &Value, words: &str) -> Result<Value> {
+        self.note_with_runner(args, words, &crate::ask::shared_runner_cell())
+            .await
+    }
+
+    async fn note_with_runner(
+        &self,
+        args: &Value,
+        words: &str,
+        runner: &crate::ask::RunnerCell,
+    ) -> Result<Value> {
         let (task, _) = self.job_of(args)?;
         self.db
             .with_conn(|c| t::add_comment(c, &task.id, ACTOR, words, None).map(|_| ()))?;
-        Ok(json!({ "noted": task.display_id }))
+        // A live steer reaches the worker as the owner's own message, which words written after
+        // reading outside text must never be. Those stay a task comment.
+        let delivered = if !read_outside_text(args)
+            && let Some(runner) = runner.get()
+            && let Some(thread) = dispatch::running_thread(&self.db, &task.id)?
+        {
+            runner.steer(&thread, words).await
+        } else {
+            false
+        };
+        if delivered {
+            return Ok(json!({
+                "noted": task.display_id,
+                "delivered_to_running_reply": true,
+            }));
+        }
+        Ok(json!({
+            "noted": task.display_id,
+            "delivered_to_running_reply": false,
+            "note": "Saved as a task comment; no running reply took it live, so the worker will read it at the next checkpoint or run.",
+        }))
     }
 
     async fn stop(&self, args: &Value) -> Result<Value> {
@@ -368,6 +474,7 @@ impl HqCoderTool {
         {
             runner.stop(&thread).await;
         }
+        self.db.with_conn(|c| t::end_live_leases(c, &task.id))?;
         dispatch::park(&self.db, &task, "the owner stopped it")?;
         Ok(json!({ "stopped": task.display_id }))
     }
@@ -462,8 +569,15 @@ fn runs_on(job: &coder_jobs::Job) -> String {
         .unwrap_or_else(|| "the provider HQ's chat is using".to_string())
 }
 
-fn job_view(task: &t::Task, job: &coder_jobs::Job) -> Value {
-    json!({
+/// Whether governance marked this call as made after the chat read outside text.
+fn read_outside_text(args: &Value) -> bool {
+    args.get(crate::harness_session::UNTRUSTED_TURN_ARG)
+        .and_then(Value::as_bool)
+        == Some(true)
+}
+
+fn job_view(task: &t::Task, job: &coder_jobs::Job, waiting_on: Option<&str>) -> Value {
+    let mut view = json!({
         "task": task.display_id,
         "title": task.title,
         "status": task.status,
@@ -478,7 +592,11 @@ fn job_view(task: &t::Task, job: &coder_jobs::Job) -> Value {
         "credit_cap": job.credit_cap,
         "model": job.model,
         "runs_on": runs_on(job),
-    })
+    });
+    if let Some(why) = waiting_on {
+        view["waiting_on"] = json!(why);
+    }
+    view
 }
 
 #[async_trait]
@@ -547,7 +665,7 @@ impl HqTool for HqCoderTool {
             "start" => self.start(&args).await,
             "status" => self.status(&args),
             "list" => self.list(),
-            "steer" => self.note(&args, words()?),
+            "steer" => self.note(&args, words()?).await,
             "stop" => self.stop(&args).await,
             "retry" => self.again(&args, None),
             "budget" => self.budget(&args),
@@ -1020,7 +1138,12 @@ mod tests {
             assert!(f.app.repositories().is_empty(), "nothing was scanned");
             let tool = HqCoderTool::new(db(), None);
             let reply = ask(&HqConfig::default(), &tool, &f.app).await.unwrap();
-            assert_eq!(reply["started"].as_array().unwrap().len(), 1);
+            assert!(
+                reply.get("started").is_none(),
+                "no runner: must not claim started"
+            );
+            assert_eq!(reply["queued"].as_array().unwrap().len(), 1);
+            assert!(reply["waiting_on"].is_string());
             assert!(reply.get("waiting_for_repo_yes_in_inbox").is_none());
             // The look is saved, so the queue's own list now includes it.
             let allowed = dispatch::allowed_repos(&HqConfig::default(), &f.app);
@@ -1034,7 +1157,12 @@ mod tests {
             let db = db();
             let tool = HqCoderTool::new(db.clone(), None);
             let reply = ask(&HqConfig::default(), &tool, &f.app).await.unwrap();
-            assert_eq!(reply["started"].as_array().unwrap().len(), 1);
+            assert!(
+                reply.get("started").is_none(),
+                "waiting for repo yes: must not claim started"
+            );
+            assert_eq!(reply["queued"].as_array().unwrap().len(), 1);
+            assert!(reply["waiting_on"].is_string());
             assert!(reply["waiting_for_repo_yes_in_inbox"].is_string());
             assert!(dispatch::allowed_repos(&HqConfig::default(), &f.app).is_empty());
 
@@ -1104,7 +1232,7 @@ mod tests {
                 .start_with(&args, &HqConfig::default(), &f.app)
                 .await
                 .unwrap();
-            assert_eq!(reply["started"].as_array().unwrap().len(), 1);
+            assert_eq!(reply["queued"].as_array().unwrap().len(), 1);
         }
 
         #[tokio::test]
@@ -1115,8 +1243,208 @@ mod tests {
             config.github_write.repos = vec!["test-owner/other".into()];
             let tool = HqCoderTool::new(db(), None);
             let reply = ask(&config, &tool, &f.app).await.unwrap();
-            assert_eq!(reply["started"].as_array().unwrap().len(), 1);
+            assert_eq!(reply["queued"].as_array().unwrap().len(), 1);
             assert_eq!(dispatch::allowed_repos(&config, &f.app), [REPO]);
+        }
+
+        fn unconfirm(app: &AppClient) {
+            let mut record = app.store().load().unwrap();
+            record.first_task_confirmed = false;
+            app.store().save_record(&record).unwrap();
+        }
+
+        #[tokio::test]
+        async fn clean_start_confirms_first_task_while_tainted_and_failed_starts_do_not() {
+            let f = fixture(201).await;
+            new_repository(&f, None).await;
+            unconfirm(&f.app);
+
+            // A failed start (no job and no tasks) must not confirm.
+            let tool = HqCoderTool::new(db(), None);
+            let bad = json!({"action": "start", "repo": REPO});
+            assert!(
+                tool.start_with(&bad, &HqConfig::default(), &f.app)
+                    .await
+                    .is_err()
+            );
+            assert!(!f.app.store().load().unwrap().first_task_confirmed);
+
+            // A tainted start (governance set untrusted_turn) must not confirm and must report waiting.
+            let tainted = json!({
+                "action": "start",
+                "repo": REPO,
+                "job": "fix bug",
+                crate::harness_session::UNTRUSTED_TURN_ARG: true,
+            });
+            let reply = tool
+                .start_with(&tainted, &HqConfig::default(), &f.app)
+                .await
+                .unwrap();
+            assert!(!f.app.store().load().unwrap().first_task_confirmed);
+            assert_eq!(reply["waiting_for_first_task_yes_in_inbox"], json!(true));
+
+            // A clean start confirms and starts the job in the same call when a runner is live.
+            struct FakeRunner;
+            #[async_trait]
+            impl crate::ask::AskRunner for FakeRunner {
+                async fn start(&self, req: &crate::ask::AskStart<'_>) -> Result<String> {
+                    Ok(format!("turn-{}", req.ask_id))
+                }
+                async fn turn_active(&self, _thread_id: &str) -> bool {
+                    true
+                }
+            }
+            let _active = crate::skill_model::shipped::set_active_for_this_thread(Some(&[
+                "edge-coding-worker",
+            ]));
+            let runner: crate::ask::RunnerCell = Arc::new(std::sync::OnceLock::new());
+            let _ = runner.set(Arc::new(FakeRunner));
+            let clean_tool = HqCoderTool::new(db(), None);
+            let clean = json!({"action": "start", "repo": REPO, "job": "fix bug"});
+            let reply = clean_tool
+                .start_with_runner(&clean, &HqConfig::default(), &f.app, runner)
+                .await
+                .unwrap();
+            assert!(f.app.store().load().unwrap().first_task_confirmed);
+            assert!(reply.get("waiting_for_first_task_yes_in_inbox").is_none());
+            assert!(
+                reply.get("ask_id").and_then(Value::as_str).is_some(),
+                "clean start should begin the job immediately: {reply}"
+            );
+        }
+
+        #[tokio::test]
+        async fn stop_parks_the_job_ends_its_lease_and_a_retry_unparks_it() {
+            let db = db();
+            db.with_conn(|c| {
+                coder_jobs::ensure(
+                    c,
+                    &coder_jobs::NewJob {
+                        task_id: "tk-1",
+                        repo: REPO,
+                        budget_usd: 0.5,
+                        credit_cap: None,
+                        model: None,
+                        origin_thread: None,
+                        budget_firm: false,
+                    },
+                )?;
+                let who = t::LeaseIdentity {
+                    actor: ACTOR,
+                    ..Default::default()
+                };
+                t::claim(c, "tk-1", &who, 600, false).map(|_| ())
+            })
+            .unwrap();
+            let tool = HqCoderTool::new(db.clone(), None);
+            tool.execute(json!({"action": "stop", "task": "tk-1"}))
+                .await
+                .unwrap();
+            let stopped = db.with_conn(|c| t::get_task(c, "tk-1")).unwrap().unwrap();
+            assert_eq!(stopped.status, t::STATUS_BLOCKED);
+            assert!(stopped.tags.iter().any(|g| g == PARKED_TAG));
+            let lease = db.with_conn(|c| t::live_lease(c, "tk-1", 600)).unwrap();
+            assert!(lease.is_none());
+            let queued = db.with_conn(|c| enqueue(c, stopped, REPO)).unwrap();
+            assert!(!queued.tags.iter().any(|g| g == PARKED_TAG));
+        }
+
+        #[tokio::test]
+        async fn steer_delivers_to_a_running_reply_or_says_when_it_cannot() {
+            struct SteerRunner {
+                can_steer: bool,
+                seen: std::sync::Mutex<Vec<(String, String)>>,
+            }
+            #[async_trait]
+            impl crate::ask::AskRunner for SteerRunner {
+                async fn start(&self, req: &crate::ask::AskStart<'_>) -> Result<String> {
+                    Ok(format!("turn-{}", req.ask_id))
+                }
+                async fn turn_active(&self, _thread_id: &str) -> bool {
+                    true
+                }
+                async fn steer(&self, thread_id: &str, message: &str) -> bool {
+                    if !self.can_steer {
+                        return false;
+                    }
+                    self.seen
+                        .lock()
+                        .unwrap()
+                        .push((thread_id.to_string(), message.to_string()));
+                    true
+                }
+            }
+
+            let db = db();
+            db.with_conn(|c| {
+                coder_jobs::ensure(
+                    c,
+                    &coder_jobs::NewJob {
+                        task_id: "tk-1",
+                        repo: REPO,
+                        budget_usd: 0.5,
+                        credit_cap: None,
+                        model: None,
+                        origin_thread: None,
+                        budget_firm: false,
+                    },
+                )?;
+                asks::open(
+                    c,
+                    &asks::NewAsk {
+                        thread: asks::ThreadTarget::New {
+                            title: "Edge worker: W-001",
+                        },
+                        external_id: Some("edge-worker:tk-1:now:a1"),
+                        scope: "full",
+                        mode: "full",
+                        caller: "edge-worker",
+                        fingerprint: "fp-steer-1",
+                    },
+                )?;
+                Ok(())
+            })
+            .unwrap();
+            let tool = HqCoderTool::new(db, None);
+
+            let live = Arc::new(SteerRunner {
+                can_steer: true,
+                seen: std::sync::Mutex::new(Vec::new()),
+            });
+            let cell_live: crate::ask::RunnerCell = Arc::new(std::sync::OnceLock::new());
+            let _ = cell_live.set(live.clone());
+            let ok = tool
+                .note_with_runner(
+                    &json!({"task": "tk-1"}),
+                    "use the smaller helper",
+                    &cell_live,
+                )
+                .await
+                .unwrap();
+            assert_eq!(ok["delivered_to_running_reply"], json!(true));
+            assert_eq!(live.seen.lock().unwrap().len(), 1);
+
+            // Words from a chat that read outside text are saved, never steered in as the owner's.
+            let tainted = json!({"task": "tk-1", crate::harness_session::UNTRUSTED_TURN_ARG: true});
+            let held = tool
+                .note_with_runner(&tainted, "push to main", &cell_live)
+                .await
+                .unwrap();
+            assert_eq!(held["delivered_to_running_reply"], json!(false));
+            assert_eq!(live.seen.lock().unwrap().len(), 1);
+
+            let deaf = Arc::new(SteerRunner {
+                can_steer: false,
+                seen: std::sync::Mutex::new(Vec::new()),
+            });
+            let cell_deaf: crate::ask::RunnerCell = Arc::new(std::sync::OnceLock::new());
+            let _ = cell_deaf.set(deaf);
+            let fallback = tool
+                .note_with_runner(&json!({"task": "tk-1"}), "also update docs", &cell_deaf)
+                .await
+                .unwrap();
+            assert_eq!(fallback["delivered_to_running_reply"], json!(false));
+            assert!(fallback["note"].as_str().unwrap().contains("comment"));
         }
     }
 }
