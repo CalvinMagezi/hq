@@ -284,7 +284,8 @@ impl HqCoderTool {
         if !untrusted && app.store().load().is_some_and(|r| !r.first_task_confirmed) {
             app.confirm_first_task()?;
         }
-        let outcome = match dispatch::start_now(self.db.clone(), &config, runner, app).await {
+        let outcome = match dispatch::start_now(self.db.clone(), &config, runner.clone(), app).await
+        {
             Ok(outcome) => outcome,
             Err(e) => {
                 tracing::warn!(error = %e, "hq_coder start: immediate dispatch failed");
@@ -293,15 +294,43 @@ impl HqCoderTool {
             }
         };
         let waiting = app.store().load().is_some_and(|r| !r.first_task_confirmed);
-        let ids: Vec<&str> = started.iter().map(|t| t.display_id.as_str()).collect();
+        let (started_task, ask_id) = match outcome {
+            dispatch::Outcome::Started { task, ask_id }
+                if started.iter().any(|t| t.display_id == task) =>
+            {
+                (Some(task), Some(ask_id))
+            }
+            _ => (None, None),
+        };
+        let queued: Vec<&t::Task> = started
+            .iter()
+            .filter(|t| started_task.as_deref() != Some(t.display_id.as_str()))
+            .collect();
+        let queued_ids: Vec<&str> = queued.iter().map(|t| t.display_id.as_str()).collect();
         let mut reply = json!({
-            "started": ids,
             "jobs_ahead_in_queue": ahead,
         });
-        if let dispatch::Outcome::Started { task, ask_id } = outcome
-            && started.iter().any(|t| t.display_id == task)
-        {
+        if let (Some(task), Some(ask_id)) = (started_task, ask_id) {
+            reply["started"] = json!([task]);
             reply["ask_id"] = json!(ask_id);
+        }
+        if !queued_ids.is_empty() {
+            reply["queued"] = json!(queued_ids);
+            if let Some(first_queued) = queued.first()
+                && let Ok(Some(why)) = self.db.with_conn(|c| {
+                    let job = coder_jobs::get(c, &first_queued.id)?;
+                    Ok(dispatch::waiting_on(
+                        c,
+                        &config,
+                        &runner,
+                        app,
+                        first_queued,
+                        job.as_ref(),
+                    ))
+                })
+            {
+                reply["waiting_on"] = json!(why);
+            }
         }
         if waiting {
             reply["waiting_for_first_task_yes_in_inbox"] = json!(true);
@@ -357,7 +386,16 @@ impl HqCoderTool {
 
     fn status(&self, args: &Value) -> Result<Value> {
         let (task, job) = self.job_of(args)?;
-        let comments = self.db.with_conn(|c| t::list_comments(c, &task.id))?;
+        let config = HqConfig::load().unwrap_or_default();
+        let app = AppClient::standard().ok();
+        let runner = crate::ask::shared_runner_cell();
+        let (comments, waiting) = self.db.with_conn(|c| {
+            let comments = t::list_comments(c, &task.id)?;
+            let waiting = app
+                .as_ref()
+                .and_then(|a| dispatch::waiting_on(c, &config, &runner, a, &task, Some(&job)));
+            Ok((comments, waiting))
+        })?;
         let recent: Vec<&str> = comments
             .iter()
             .rev()
@@ -368,15 +406,25 @@ impl HqCoderTool {
             .iter()
             .rev()
             .find_map(|c| dispatch::pr_url_in(&c.body));
-        Ok(json!({ "job": job_view(&task, &job), "pull_request": pr_url, "recent_notes": recent }))
+        Ok(json!({
+            "job": job_view(&task, &job, waiting.as_deref()),
+            "pull_request": pr_url,
+            "recent_notes": recent,
+        }))
     }
 
     fn list(&self) -> Result<Value> {
+        let config = HqConfig::load().unwrap_or_default();
+        let app = AppClient::standard().ok();
+        let runner = crate::ask::shared_runner_cell();
         let rows = self.db.with_conn(|c| {
             let mut rows = Vec::new();
             for job in coder_jobs::recent(c, LIST_LIMIT)? {
                 if let Some(task) = t::get_task(c, &job.task_id)? {
-                    let mut view = job_view(&task, &job);
+                    let waiting = app.as_ref().and_then(|a| {
+                        dispatch::waiting_on(c, &config, &runner, a, &task, Some(&job))
+                    });
+                    let mut view = job_view(&task, &job, waiting.as_deref());
                     view["pull_request"] = json!(dispatch::pr_link(c, &task.id));
                     rows.push(view);
                 }
@@ -494,8 +542,8 @@ fn runs_on(job: &coder_jobs::Job) -> String {
         .unwrap_or_else(|| "the provider HQ's chat is using".to_string())
 }
 
-fn job_view(task: &t::Task, job: &coder_jobs::Job) -> Value {
-    json!({
+fn job_view(task: &t::Task, job: &coder_jobs::Job, waiting_on: Option<&str>) -> Value {
+    let mut view = json!({
         "task": task.display_id,
         "title": task.title,
         "status": task.status,
@@ -510,7 +558,11 @@ fn job_view(task: &t::Task, job: &coder_jobs::Job) -> Value {
         "credit_cap": job.credit_cap,
         "model": job.model,
         "runs_on": runs_on(job),
-    })
+    });
+    if let Some(why) = waiting_on {
+        view["waiting_on"] = json!(why);
+    }
+    view
 }
 
 #[async_trait]
@@ -1052,7 +1104,12 @@ mod tests {
             assert!(f.app.repositories().is_empty(), "nothing was scanned");
             let tool = HqCoderTool::new(db(), None);
             let reply = ask(&HqConfig::default(), &tool, &f.app).await.unwrap();
-            assert_eq!(reply["started"].as_array().unwrap().len(), 1);
+            assert!(
+                reply.get("started").is_none(),
+                "no runner: must not claim started"
+            );
+            assert_eq!(reply["queued"].as_array().unwrap().len(), 1);
+            assert!(reply["waiting_on"].is_string());
             assert!(reply.get("waiting_for_repo_yes_in_inbox").is_none());
             // The look is saved, so the queue's own list now includes it.
             let allowed = dispatch::allowed_repos(&HqConfig::default(), &f.app);
@@ -1066,7 +1123,12 @@ mod tests {
             let db = db();
             let tool = HqCoderTool::new(db.clone(), None);
             let reply = ask(&HqConfig::default(), &tool, &f.app).await.unwrap();
-            assert_eq!(reply["started"].as_array().unwrap().len(), 1);
+            assert!(
+                reply.get("started").is_none(),
+                "waiting for repo yes: must not claim started"
+            );
+            assert_eq!(reply["queued"].as_array().unwrap().len(), 1);
+            assert!(reply["waiting_on"].is_string());
             assert!(reply["waiting_for_repo_yes_in_inbox"].is_string());
             assert!(dispatch::allowed_repos(&HqConfig::default(), &f.app).is_empty());
 
@@ -1136,7 +1198,7 @@ mod tests {
                 .start_with(&args, &HqConfig::default(), &f.app)
                 .await
                 .unwrap();
-            assert_eq!(reply["started"].as_array().unwrap().len(), 1);
+            assert_eq!(reply["queued"].as_array().unwrap().len(), 1);
         }
 
         #[tokio::test]
@@ -1147,7 +1209,7 @@ mod tests {
             config.github_write.repos = vec!["test-owner/other".into()];
             let tool = HqCoderTool::new(db(), None);
             let reply = ask(&config, &tool, &f.app).await.unwrap();
-            assert_eq!(reply["started"].as_array().unwrap().len(), 1);
+            assert_eq!(reply["queued"].as_array().unwrap().len(), 1);
             assert_eq!(dispatch::allowed_repos(&config, &f.app), [REPO]);
         }
 

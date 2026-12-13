@@ -21,12 +21,13 @@ pub(crate) async fn edge_worker_handler(
         Some(c) => c.clone(),
         None => HqConfig::load().unwrap_or_default(),
     };
-    let runs = state
-        .db
-        .with_conn(|c| dispatch::recent_runs(c, RUNS_SHOWN))
-        .map_err(|e| ApiError::internal(format!("edge worker runs failed: {e}")))?;
     let app = AppClient::standard()
         .map_err(|e| ApiError::internal(format!("GitHub client failed: {e}")))?;
+    let runner = hq_tools::ask::shared_runner_cell();
+    let runs = state
+        .db
+        .with_conn(|c| dispatch::recent_runs_with(c, RUNS_SHOWN, &config, &runner, &app))
+        .map_err(|e| ApiError::internal(format!("edge worker runs failed: {e}")))?;
     Ok(Json(json!({
         "enabled": dispatch::armed(&config, &app),
         "tag": dispatch::DISPATCH_TAG,

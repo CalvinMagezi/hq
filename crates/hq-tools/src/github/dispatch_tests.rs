@@ -856,3 +856,259 @@ async fn start_now_begins_work_immediately_and_does_not_double_start_against_a_t
     assert_eq!(recorder.questions.lock().unwrap().len(), 1);
     assert_eq!(job_of(&db, "tk-a").attempts, 1);
 }
+
+#[tokio::test]
+async fn a_stale_manual_in_progress_task_does_not_block_the_queue_forever() {
+    let _active = worker_on();
+    let db = Arc::new(db());
+    let (cell, recorder) = chat(&db);
+    add(&db, "tk-manual", &[DISPATCH_TAG], &[], None);
+    set_status(&db, "tk-manual", t::STATUS_IN_PROGRESS);
+    // Age it past the lease TTL with no ask and no lease.
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE tasks SET updated_at = datetime('now', '-1 day') WHERE id = 'tk-manual'",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    add(&db, "tk-next", &[DISPATCH_TAG], &[], None);
+
+    let next_display = task(&db, "tk-next").display_id;
+    let tick = dispatch(db.clone(), &on(), cell).await.unwrap();
+    assert!(
+        matches!(tick, Outcome::Started { ref task, .. } if task == &next_display),
+        "{tick:?}"
+    );
+    assert_eq!(recorder.questions.lock().unwrap().len(), 1);
+    assert_eq!(
+        task(&db, "tk-manual").status,
+        t::STATUS_IN_PROGRESS,
+        "owner's manual task is left untouched"
+    );
+}
+
+#[test]
+fn waiting_on_reports_every_queued_reason() {
+    let db = Arc::new(db());
+    let (live_runner, _) = chat(&db);
+    let empty_runner: RunnerCell = Arc::new(OnceLock::new());
+    let ok_app = connected(true, false, &[]);
+    let unconfirmed_app = connected(false, false, &[]);
+    let flagged_app = connected(true, false, &["DEPLOY_KEY"]);
+    let nowhere = tempfile::tempdir().unwrap();
+    let no_app = AppClient::new(
+        Store::at(nowhere.path().join("github")),
+        "http://127.0.0.1:1/",
+    )
+    .unwrap();
+
+    add(&db, "tk-a", &[DISPATCH_TAG], &[], None);
+    let tk = task(&db, "tk-a");
+
+    // 1. Switch off
+    let mut off = by_default();
+    off.github_write.dispatch_tasks = false;
+    let why = db
+        .with_conn(|c| Ok(waiting_on(c, &off, &live_runner, &ok_app.app, &tk, None)))
+        .unwrap();
+    assert!(
+        why.as_deref().is_some_and(|w| w.contains("switched off")),
+        "{why:?}"
+    );
+
+    // 2. Skill not active (without worker_on guard)
+    let _inactive = crate::skill_model::shipped::set_active_for_this_thread(Some(&[]));
+    let why = db
+        .with_conn(|c| {
+            Ok(waiting_on(
+                c,
+                &by_default(),
+                &live_runner,
+                &ok_app.app,
+                &tk,
+                None,
+            ))
+        })
+        .unwrap();
+    assert!(
+        why.as_deref().is_some_and(|w| w.contains("not active")),
+        "{why:?}"
+    );
+    drop(_inactive);
+
+    let _active = worker_on();
+
+    // 3. No runner
+    let why = db
+        .with_conn(|c| {
+            Ok(waiting_on(
+                c,
+                &by_default(),
+                &empty_runner,
+                &ok_app.app,
+                &tk,
+                None,
+            ))
+        })
+        .unwrap();
+    assert!(
+        why.as_deref().is_some_and(|w| w.contains("no chat runner")),
+        "{why:?}"
+    );
+
+    // 4. First-task confirmation
+    let why = db
+        .with_conn(|c| {
+            Ok(waiting_on(
+                c,
+                &by_default(),
+                &live_runner,
+                &unconfirmed_app.app,
+                &tk,
+                None,
+            ))
+        })
+        .unwrap();
+    assert!(
+        why.as_deref().is_some_and(|w| w.contains("first-task")),
+        "{why:?}"
+    );
+
+    // 5. Repository needs yes
+    let why = db
+        .with_conn(|c| {
+            Ok(waiting_on(
+                c,
+                &by_default(),
+                &live_runner,
+                &flagged_app.app,
+                &tk,
+                None,
+            ))
+        })
+        .unwrap();
+    assert!(
+        why.as_deref().is_some_and(|w| w.contains("Allow card")),
+        "{why:?}"
+    );
+
+    // 6. Repository not allowed
+    let why = db
+        .with_conn(|c| {
+            Ok(waiting_on(
+                c,
+                &by_default(),
+                &live_runner,
+                &no_app,
+                &tk,
+                None,
+            ))
+        })
+        .unwrap();
+    assert!(
+        why.as_deref().is_some_and(|w| w.contains("not allowed")),
+        "{why:?}"
+    );
+
+    // 7. Busy with another task
+    add(&db, "tk-busy", &[DISPATCH_TAG], &[], None);
+    set_status(&db, "tk-busy", t::STATUS_IN_PROGRESS);
+    let busy_display = task(&db, "tk-busy").display_id;
+    let why = db
+        .with_conn(|c| {
+            Ok(waiting_on(
+                c,
+                &by_default(),
+                &live_runner,
+                &ok_app.app,
+                &tk,
+                None,
+            ))
+        })
+        .unwrap();
+    assert!(
+        why.as_deref()
+            .is_some_and(|w| w.contains(&format!("busy with {busy_display}"))),
+        "{why:?}"
+    );
+    set_status(&db, "tk-busy", t::STATUS_COMPLETE);
+
+    // 8. Not due until
+    db.with_conn(|c| {
+        coder_jobs::ensure(
+            c,
+            &coder_jobs::NewJob {
+                task_id: "tk-a",
+                repo: "o/r",
+                budget_usd: 0.5,
+                credit_cap: None,
+                model: None,
+                origin_thread: None,
+                budget_firm: false,
+            },
+        )?;
+        coder_jobs::requeue(c, "tk-a", 600)
+    })
+    .unwrap();
+    let job = job_of(&db, "tk-a");
+    let why = db
+        .with_conn(|c| {
+            Ok(waiting_on(
+                c,
+                &by_default(),
+                &live_runner,
+                &ok_app.app,
+                &tk,
+                Some(&job),
+            ))
+        })
+        .unwrap();
+    assert!(
+        why.as_deref().is_some_and(|w| w.contains("not due until")),
+        "{why:?}"
+    );
+
+    // 9. Budget
+    db.with_conn(|c| coder_jobs::set_stop_reason(c, "tk-a", coder_jobs::STOP_BUDGET))
+        .unwrap();
+    let job = job_of(&db, "tk-a");
+    let why = db
+        .with_conn(|c| {
+            Ok(waiting_on(
+                c,
+                &by_default(),
+                &live_runner,
+                &ok_app.app,
+                &tk,
+                Some(&job),
+            ))
+        })
+        .unwrap();
+    assert!(
+        why.as_deref()
+            .is_some_and(|w| w.contains(WAITING_FOR_BUDGET)),
+        "{why:?}"
+    );
+
+    // 10. Parked
+    park(&db, &tk, "stopped by test").unwrap();
+    let parked_tk = task(&db, "tk-a");
+    let why = db
+        .with_conn(|c| {
+            Ok(waiting_on(
+                c,
+                &by_default(),
+                &live_runner,
+                &ok_app.app,
+                &parked_tk,
+                Some(&job),
+            ))
+        })
+        .unwrap();
+    assert!(
+        why.as_deref().is_some_and(|w| w.contains("parked")),
+        "{why:?}"
+    );
+}
