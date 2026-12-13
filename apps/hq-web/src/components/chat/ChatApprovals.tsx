@@ -257,6 +257,7 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
                     key={item.id}
                     item={item}
                     threadId={threadId}
+                    canReview={false}
                     grants={grants.data?.grants}
                     starters={starters.data?.starters}
                     busy={busy === item.id}
@@ -293,6 +294,8 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
 interface EntryProps {
   item: NotificationItem
   threadId: string
+  /** False for a card from no chat: this chat's replies are not what it read, so "I checked this" would clear the wrong thing. */
+  canReview?: boolean
   grants?: SandboxGrant[]
   starters?: SandboxGrantProfile[]
   busy: boolean
@@ -302,7 +305,7 @@ interface EntryProps {
   onReviewed: () => void
 }
 
-function ApprovalEntry({ item, threadId, grants, starters, busy, error, onAnswer, onDialogAnswered, onReviewed }: EntryProps) {
+function ApprovalEntry({ item, threadId, canReview = true, grants, starters, busy, error, onAnswer, onDialogAnswered, onReviewed }: EntryProps) {
   const dialog = openDialog(item)
   if (dialog) {
     return (
@@ -379,7 +382,7 @@ function ApprovalEntry({ item, threadId, grants, starters, busy, error, onAnswer
         onAllow={() => onAnswer('approve')}
         more={
           <>
-            {tainted === true && <ReviewedSafeButton threadId={threadId} onReviewed={onReviewed} />}
+            {tainted === true && canReview && <ReviewedSafeButton threadId={threadId} onReviewed={onReviewed} />}
             {site && (
               <button type="button" className="a-btn secondary" disabled={busy} onClick={() => onAnswer('approve_site')}>
                 {t('approval_allow_site', { site })}

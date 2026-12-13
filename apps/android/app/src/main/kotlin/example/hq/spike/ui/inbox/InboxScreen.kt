@@ -274,7 +274,8 @@ fun ChatNeeds(
         if (otherCards.isNotEmpty()) {
             Text(stringResource(R.string.chat_approval_other_header), style = SmallText, color = Mts.InkMuted)
             for (card in otherCards) {
-                if (layerOpen) WaitingStub(card) else NeedCard(card, ui.answering[card.id], ui.offline, actions, onTakeLook = { actions.onDetails(it) }, starters = ui.sandboxStarters, threadId = threadId, onMarkReviewed = onMarkReviewed)
+                // No "I checked this": the card is not from this chat, so this chat's replies are not what it read.
+                if (layerOpen) WaitingStub(card) else NeedCard(card, ui.answering[card.id], ui.offline, actions, onTakeLook = { actions.onDetails(it) }, starters = ui.sandboxStarters, threadId = null, onMarkReviewed = null)
             }
         }
     }

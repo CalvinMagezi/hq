@@ -99,6 +99,17 @@ describe('chat approvals filtering and safety', () => {
     expect(html).toContain(t('notice_action_decline'))
   })
 
+  test('safety: after outside text a card with no summary needs Details first, one with a summary does not', () => {
+    const base = { tool: 'web_fetch', args: { url: 'https://example.com' }, loses: false, verb: null, tainted: true }
+    const bare = mk('t1', { chat: 'th-1', metadata: { approval: base } })
+    const explained = mk('t2', {
+      chat: 'th-1',
+      metadata: { approval: { ...base, summary: [{ label: 'Site', value: 'example.com' }] } },
+    })
+    expect(canAllowInline(bare)).toBe(false)
+    expect(canAllowInline(explained)).toBe(true)
+  })
+
   test('latest HQ reply with non-null taint shows the reviewed-safe button; clean reply does not', () => {
     const taintedHtml = renderToStaticMarkup(
       createElement(ChatBubble, {

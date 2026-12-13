@@ -23,7 +23,8 @@ export function canAllowInline(item: NotificationItem): boolean {
   const hasSummary = Boolean(approval.summary?.length)
   const hasTaintInfo = typeof approval.tainted === 'boolean'
   if (!hasSummary && !hasTaintInfo) return false
-  if (approval.tainted === true && approval.loses) return false
+  // After outside text, only a card whose summary says what it does may answer inline, and not one that loses something.
+  if (approval.tainted === true && (!hasSummary || approval.loses)) return false
   return true
 }
 

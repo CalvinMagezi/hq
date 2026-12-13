@@ -13,7 +13,11 @@ pub fn chat_of(
     dedup_key: Option<&str>,
     dialog_session_id: Option<&str>,
 ) -> rusqlite::Result<Option<String>> {
-    if let Some(thread) = dedup_key.and_then(web_chat_of) {
+    // Only the governance layer's own approvals are attributed by key: another source (the notify
+    // tool takes a model-chosen `dedup_key`) could otherwise write a key that names any chat.
+    if source_task == crate::owner_approvals::SOURCE
+        && let Some(thread) = dedup_key.and_then(web_chat_of)
+    {
         return Ok(Some(thread.to_string()));
     }
     if let Some(sid) = dialog_session_id.filter(|s| !s.is_empty()) {
@@ -227,6 +231,19 @@ mod tests {
                     Some("owner-approval:telegram:99:abc"),
                     None
                 )?,
+                None
+            );
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_key_naming_a_chat_counts_only_for_owner_approvals() {
+        let db = Database::open_memory().unwrap();
+        db.with_conn(|c| {
+            assert_eq!(
+                chat_of(c, "notify", Some("owner-approval:web:th-spoof:1"), None)?,
                 None
             );
             Ok(())
