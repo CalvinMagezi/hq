@@ -129,6 +129,18 @@ async fn the_first_task_after_connecting_waits_for_the_owner() {
     assert!(matches!(held, Outcome::AwaitingConfirmation(_)), "{held:?}");
     assert!(recorder.questions.lock().unwrap().is_empty());
     assert_eq!(task(&db, "tk-a").status, t::STATUS_TO_DO);
+    let pending = hq_db::value_items::list_by_state(&db, hq_core::types::ValueState::Pending)
+        .unwrap_or_default();
+    let card = pending
+        .iter()
+        .find(|n| n.dedup_key.as_deref().is_some_and(is_first_task_key))
+        .expect("first-task card emitted");
+    assert_eq!(
+        card.dedup_key.as_deref(),
+        Some("edge-worker-dispatch-first-task#tk-a")
+    );
+    assert!(is_first_task_key(FIRST_TASK_KEY));
+    assert!(!is_first_task_key("edge-worker-dispatch-first-task-other"));
 
     assert!(c.app.confirm_first_task().unwrap());
     let started = dispatch_with(db, &by_default(), cell, &c.app)

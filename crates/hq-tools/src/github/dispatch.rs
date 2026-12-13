@@ -45,6 +45,14 @@ const QUEUE_DEPTH: usize = 100;
 const INBOX_SOURCE: &str = "edge-worker-dispatch";
 /// The Inbox item that asks for the first task's yes; allowing it gives that yes.
 pub const FIRST_TASK_KEY: &str = "edge-worker-dispatch-first-task";
+
+/// Whether `key` is a first-task confirmation card (with or without a `#<task>` suffix).
+pub fn is_first_task_key(key: &str) -> bool {
+    key == FIRST_TASK_KEY
+        || key
+            .strip_prefix(FIRST_TASK_KEY)
+            .is_some_and(|rest| rest.starts_with('#'))
+}
 /// The Inbox item that asks the owner to allow one repository: the key ends with its name.
 const REPO_KEY_PREFIX: &str = "edge-worker-dispatch-repo:";
 
@@ -818,7 +826,7 @@ fn ask_for_first_confirmation(db: &Database, task: &t::Task, budget_usd: f64) {
             task.title
         ),
     )
-    .with_dedup_key(FIRST_TASK_KEY);
+    .with_dedup_key(format!("{FIRST_TASK_KEY}#{}", task.id));
     if let Err(e) = hq_db::value_items::emit(db, &item) {
         tracing::warn!(error = %e, "edge-worker-dispatch: inbox item failed");
     }
@@ -915,7 +923,7 @@ fn notify(db: &Database, task: &t::Task, reason: &str) {
             task.title
         ),
     )
-    .with_dedup_key(format!("{INBOX_SOURCE}-{}-{}", task.id, task.updated_at));
+    .with_dedup_key(format!("{INBOX_SOURCE}-parked-{}-{}", task.id, task.updated_at));
     if let Err(e) = hq_db::value_items::emit(db, &item) {
         tracing::warn!(error = %e, "edge-worker-dispatch: inbox item failed");
     }
