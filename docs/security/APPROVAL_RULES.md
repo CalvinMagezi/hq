@@ -105,7 +105,27 @@ so a decline still removes the rule.
 `DELETE /api/approval-rules/{id}` behind the owner's web token. Stop everything removes every rule
 (`removed_why` records `stop_everything`). A removed rule's row stays, marked removed.
 
+## In the apps
+
+The web chat card and the Android approval card offer the same button, "Always allow pushing
+<destination>", exactly when the item's `metadata.approval.rule` is present, with the same note, and
+answer with the same choice (`approve_rule`). On Android the chat slot, the Needs you list and the
+details page all draw one card, so they share one button (`InboxWords.ruleDestination`). The app
+sends its answer to `POST /api/notifications/{id}/action`, the same route the web uses, so it reaches
+`note_answer` and the same checks (the card must have offered the rule, the store refuses fewer than
+three counted approvals). The phone never decides an offer: it shows what HQ sent and nothing else.
+
+The notification buttons (Decline, Allow once) never offer a rule. A notification does not show the
+destination, the note or the three earlier approvals, and a button on a lock screen is not an
+informed choice, so a rule can only be made on a full card in the app.
+
+Android lists the live rules in Settings, Safety, Access ("Pushes HQ may do without asking"), with
+the made, last used and lapse dates and a Remove for each (`GET /api/approval-rules`,
+`DELETE /api/approval-rules/{id}`). A list that failed to load says so and is never drawn as "none";
+a failed remove says the rule is still in place, and the list is read again either way. The web app
+has no list yet.
+
 ## Left out
 
-`docs/techdebt/approval-rules-push-only.md`: only the push shape, no list in the apps, the Android
-card does not offer the button, no sync between devices, project and destination share a repository.
+`docs/techdebt/approval-rules-push-only.md`: only the push shape, no list in the web app, no sync
+between devices, project and destination share a repository.
