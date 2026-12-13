@@ -134,6 +134,21 @@ pub(super) fn bind(record: &SharedRecord, state: &Arc<WsState>) {
     port_of(record).lock().state = Some(Arc::downgrade(state));
 }
 
+/// Hands a steer directly to a running turn's existing session inbox (used by HQ Coder steer).
+pub(super) fn inject(record: &SharedRecord, text: String) {
+    let port = port_of(record);
+    let mut inner = port.lock();
+    match &inner.inbox {
+        Some(inbox) => queue(inbox, text),
+        None => {
+            inner.early = Some(match inner.early.take() {
+                Some(prev) => format!("{prev}\n\n{text}"),
+                None => text,
+            });
+        }
+    }
+}
+
 /// What the session calls with its inbox, the moment it has one.
 pub(super) fn inbox_hook(record: &SharedRecord) -> Box<dyn FnOnce(SteerInbox) + Send> {
     let port = port_of(record);

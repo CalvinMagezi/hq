@@ -434,11 +434,38 @@ impl HqCoderTool {
         Ok(json!({ "jobs": rows }))
     }
 
-    fn note(&self, args: &Value, words: &str) -> Result<Value> {
+    async fn note(&self, args: &Value, words: &str) -> Result<Value> {
+        self.note_with_runner(args, words, &crate::ask::shared_runner_cell())
+            .await
+    }
+
+    async fn note_with_runner(
+        &self,
+        args: &Value,
+        words: &str,
+        runner: &crate::ask::RunnerCell,
+    ) -> Result<Value> {
         let (task, _) = self.job_of(args)?;
         self.db
             .with_conn(|c| t::add_comment(c, &task.id, ACTOR, words, None).map(|_| ()))?;
-        Ok(json!({ "noted": task.display_id }))
+        let delivered = if let Some(runner) = runner.get()
+            && let Some(thread) = dispatch::running_thread(&self.db, &task.id)?
+        {
+            runner.steer(&thread, words).await
+        } else {
+            false
+        };
+        if delivered {
+            return Ok(json!({
+                "noted": task.display_id,
+                "delivered_to_running_reply": true,
+            }));
+        }
+        Ok(json!({
+            "noted": task.display_id,
+            "delivered_to_running_reply": false,
+            "note": "Saved as a task comment; no running reply took it live, so the worker will read it at the next checkpoint or run.",
+        }))
     }
 
     async fn stop(&self, args: &Value) -> Result<Value> {
@@ -448,7 +475,17 @@ impl HqCoderTool {
         {
             runner.stop(&thread).await;
         }
-        dispatch::park(&self.db, &task, "the owner stopped it")?;
+        self.db.with_conn(|c| {
+            t::end_live_leases(c, &task.id)?;
+            let patch = t::TaskPatch {
+                status: Some(t::STATUS_BLOCKED.into()),
+                blocked_reason: Some(Some("the owner stopped it".into())),
+                ..Default::default()
+            };
+            t::update_task(c, &task.id, &patch, Some(&task.status))?;
+            t::add_comment(c, &task.id, ACTOR, "the owner stopped it", None)?;
+            Ok(())
+        })?;
         Ok(json!({ "stopped": task.display_id }))
     }
 
@@ -631,7 +668,7 @@ impl HqTool for HqCoderTool {
             "start" => self.start(&args).await,
             "status" => self.status(&args),
             "list" => self.list(),
-            "steer" => self.note(&args, words()?),
+            "steer" => self.note(&args, words()?).await,
             "stop" => self.stop(&args).await,
             "retry" => self.again(&args, None),
             "budget" => self.budget(&args),
@@ -1277,6 +1314,134 @@ mod tests {
                 reply.get("ask_id").and_then(Value::as_str).is_some(),
                 "clean start should begin the job immediately: {reply}"
             );
+        }
+
+        #[tokio::test]
+        async fn stop_ends_the_run_without_adding_parked_tag() {
+            let db = db();
+            db.with_conn(|c| {
+                coder_jobs::ensure(
+                    c,
+                    &coder_jobs::NewJob {
+                        task_id: "tk-1",
+                        repo: REPO,
+                        budget_usd: 0.5,
+                        credit_cap: None,
+                        model: None,
+                        origin_thread: None,
+                        budget_firm: false,
+                    },
+                )
+            })
+            .unwrap();
+            let tool = HqCoderTool::new(db.clone(), None);
+            let out = tool
+                .execute(json!({"action": "stop", "task": "tk-1"}))
+                .await
+                .unwrap();
+            assert_eq!(out["stopped"], "W-001");
+            let stopped = db.with_conn(|c| t::get_task(c, "tk-1")).unwrap().unwrap();
+            assert_eq!(stopped.status, t::STATUS_BLOCKED);
+            assert_eq!(
+                stopped.blocked_reason.as_deref(),
+                Some("the owner stopped it")
+            );
+            assert!(
+                !stopped
+                    .tags
+                    .iter()
+                    .any(|g| g.eq_ignore_ascii_case(PARKED_TAG)),
+                "stop must not require removing {PARKED_TAG} before retry"
+            );
+        }
+
+        #[tokio::test]
+        async fn steer_delivers_to_a_running_reply_or_says_when_it_cannot() {
+            struct SteerRunner {
+                can_steer: bool,
+                seen: std::sync::Mutex<Vec<(String, String)>>,
+            }
+            #[async_trait]
+            impl crate::ask::AskRunner for SteerRunner {
+                async fn start(&self, req: &crate::ask::AskStart<'_>) -> Result<String> {
+                    Ok(format!("turn-{}", req.ask_id))
+                }
+                async fn turn_active(&self, _thread_id: &str) -> bool {
+                    true
+                }
+                async fn steer(&self, thread_id: &str, message: &str) -> bool {
+                    if !self.can_steer {
+                        return false;
+                    }
+                    self.seen
+                        .lock()
+                        .unwrap()
+                        .push((thread_id.to_string(), message.to_string()));
+                    true
+                }
+            }
+
+            let db = db();
+            db.with_conn(|c| {
+                coder_jobs::ensure(
+                    c,
+                    &coder_jobs::NewJob {
+                        task_id: "tk-1",
+                        repo: REPO,
+                        budget_usd: 0.5,
+                        credit_cap: None,
+                        model: None,
+                        origin_thread: None,
+                        budget_firm: false,
+                    },
+                )?;
+                asks::open(
+                    c,
+                    &asks::NewAsk {
+                        thread: asks::ThreadTarget::New {
+                            title: "Edge worker: W-001",
+                        },
+                        external_id: Some("edge-worker:tk-1:now:a1"),
+                        scope: "full",
+                        mode: "full",
+                        caller: "edge-worker",
+                        fingerprint: "fp-steer-1",
+                    },
+                )?;
+                Ok(())
+            })
+            .unwrap();
+            let tool = HqCoderTool::new(db, None);
+
+            let live = Arc::new(SteerRunner {
+                can_steer: true,
+                seen: std::sync::Mutex::new(Vec::new()),
+            });
+            let cell_live: crate::ask::RunnerCell = Arc::new(std::sync::OnceLock::new());
+            let _ = cell_live.set(live.clone());
+            let ok = tool
+                .note_with_runner(
+                    &json!({"task": "tk-1"}),
+                    "use the smaller helper",
+                    &cell_live,
+                )
+                .await
+                .unwrap();
+            assert_eq!(ok["delivered_to_running_reply"], json!(true));
+            assert_eq!(live.seen.lock().unwrap().len(), 1);
+
+            let deaf = Arc::new(SteerRunner {
+                can_steer: false,
+                seen: std::sync::Mutex::new(Vec::new()),
+            });
+            let cell_deaf: crate::ask::RunnerCell = Arc::new(std::sync::OnceLock::new());
+            let _ = cell_deaf.set(deaf);
+            let fallback = tool
+                .note_with_runner(&json!({"task": "tk-1"}), "also update docs", &cell_deaf)
+                .await
+                .unwrap();
+            assert_eq!(fallback["delivered_to_running_reply"], json!(false));
+            assert!(fallback["note"].as_str().unwrap().contains("comment"));
         }
     }
 }
