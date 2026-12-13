@@ -322,9 +322,9 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Marks outside-text replies in [threadId] as reviewed, then refreshes notifications. */
-    suspend fun markThreadReviewed(threadId: String) {
-        client.markThreadReviewed(threadId)
+    /** Marks outside-text replies in [threadId] up to [through] as reviewed, then refreshes notifications. */
+    suspend fun markThreadReviewed(threadId: String, through: String) {
+        client.markThreadReviewed(threadId, through)
         refresh()
     }
 

@@ -122,13 +122,15 @@ interface Props {
   onQuickOther?: () => void
   /** Offered only on the latest HQ reply whose meta.taint is non-null. */
   showReviewedButton?: boolean
+  /** Newest saved message id rendered on screen, sent as `through` when the owner taps ReviewedSafeButton. */
+  reviewedThrough?: string
 }
 
 /**
  * One chat message. A streaming reply renders through this same layout
  * (thinking, tools, then text), so nothing moves when it becomes a saved message.
  */
-export function ChatBubble({ message, live = false, startedAt, onEdit, onRegenerate, onSave, onMakeTask, onFold, onStop, onOpenUsed, onOpenMade, runningHelpers, quoted, onReply, onStar, quick, onQuickPick, onQuickOther, showReviewedButton = false }: Props) {
+export function ChatBubble({ message, live = false, startedAt, onEdit, onRegenerate, onSave, onMakeTask, onFold, onStop, onOpenUsed, onOpenMade, runningHelpers, quoted, onReply, onStar, quick, onQuickPick, onQuickOther, showReviewedButton = false, reviewedThrough }: Props) {
   const [copied, setCopied] = useState(false)
   const [sheet, setSheet] = useState(false)
   // With topics on, each bubble says when it was said, so the "scrolled back" label can read the date at the top.
@@ -258,9 +260,13 @@ export function ChatBubble({ message, live = false, startedAt, onEdit, onRegener
           </span>
         </div>
       )}
-      {!live && showReviewedButton && message.taint && message.threadId && (
+      {!live && showReviewedButton && message.taint && message.threadId && (reviewedThrough || (!message.id.startsWith('local-') && !message.id.startsWith('streamed-'))) && (
         <div className="pt-1">
-          <ReviewedSafeButton threadId={message.threadId} />
+          <ReviewedSafeButton
+            threadId={message.threadId}
+            through={reviewedThrough || message.id}
+            streaming={live}
+          />
         </div>
       )}
       {sheet && (

@@ -11,8 +11,9 @@ use hq_db::value_items::{self, ApprovalGate, RequestState};
 use serde_json::Value;
 
 /// How much a tool call matters to the owner. A call in zone A never waits for them: notes,
-/// tasks, research, web reads, and starting, briefing or delegating to a helper (a helper that
-/// starts after the chat read outside text is narrowed instead, see `harness_session::narrow`).
+/// tasks, research, web reads, and starting, briefing or delegating to a helper (once the chat read outside
+/// text a start waits for the owner on a card, `harness_session::tainted_launch`; a briefing or
+/// delegation is narrowed instead, see `harness_session::narrow`).
 /// Zone B is where work leaves HQ or changes the machine: files and commands, git and GitHub,
 /// mail and messages, other agents' input. Zone C is HQ itself: updates, config, hosts, skills,
 /// unattended watches. Both B and C wait for the owner's approval of exactly that call.
@@ -613,10 +614,14 @@ impl OwnerApproval {
             ));
         }
         // A chat that read outside text says so first on a card that widens a helper's reach.
-        let taint = (because.tainted
-            && tool == hq_tools::harness_session::unsandboxed::SPAWN_TOOL
-            && hq_tools::harness_session::unsandboxed::requested(&held))
-        .then(|| hq_tools::harness_session::unsandboxed::TAINT_NOTE.to_string());
+        // A helper start after outside text: the launch in full (harness, folder, repository,
+        // policy and the prompt as it will be typed). The taint line above it is `why_here`.
+        let taint = (hq_tools::harness_session::tainted_launch::applies(tool)
+            && (because.tainted
+                || hq_tools::harness_session::tainted_launch::from_tainted_task(
+                    &self.db, tool, &held,
+                )))
+        .then(|| hq_tools::harness_session::tainted_launch::describe(tool, &held));
         let taint = taint.or_else(|| {
             (because.tainted
                 && hq_tools::my_tool::is_register(&held)

@@ -261,7 +261,10 @@ fun ChatNeeds(
     resolved: List<Resolved> = emptyList(),
     otherCards: List<InboxCard> = emptyList(),
     threadId: String? = null,
-    onMarkReviewed: (suspend (String) -> Unit)? = null,
+    through: String? = null,
+    streaming: Boolean = false,
+    onMarkReviewed: (suspend (String, String) -> Unit)? = null,
+    onRefreshThread: () -> Unit = {},
 ) {
     if (cards.isEmpty() && otherCards.isEmpty() && resolved.isEmpty()) return
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -269,13 +272,13 @@ fun ChatNeeds(
         // While Needs you is open it holds the live buttons, so the thread keeps a stub: one answer to a request on the screen, never two.
         if (cards.isNotEmpty() && !layerOpen) Text(stringResource(R.string.chat_needs_ok_title), style = SmallText, color = Mts.InkMuted)
         for (card in cards) {
-            if (layerOpen) WaitingStub(card) else NeedCard(card, ui.answering[card.id], ui.offline, actions, onTakeLook = { actions.onDetails(it) }, starters = ui.sandboxStarters, threadId = threadId, onMarkReviewed = onMarkReviewed)
+            if (layerOpen) WaitingStub(card) else NeedCard(card, ui.answering[card.id], ui.offline, actions, onTakeLook = { actions.onDetails(it) }, starters = ui.sandboxStarters, threadId = threadId, through = through, streaming = streaming, onMarkReviewed = onMarkReviewed, onRefreshThread = onRefreshThread)
         }
         if (otherCards.isNotEmpty()) {
             Text(stringResource(R.string.chat_approval_other_header), style = SmallText, color = Mts.InkMuted)
             for (card in otherCards) {
                 // No "I checked this": the card is not from this chat, so this chat's replies are not what it read.
-                if (layerOpen) WaitingStub(card) else NeedCard(card, ui.answering[card.id], ui.offline, actions, onTakeLook = { actions.onDetails(it) }, starters = ui.sandboxStarters, threadId = null, onMarkReviewed = null)
+                if (layerOpen) WaitingStub(card) else NeedCard(card, ui.answering[card.id], ui.offline, actions, onTakeLook = { actions.onDetails(it) }, starters = ui.sandboxStarters, threadId = null, through = null, streaming = streaming, onMarkReviewed = null)
             }
         }
     }
@@ -285,26 +288,38 @@ fun ChatNeeds(
 @Composable
 fun ReviewedSafeButton(
     threadId: String,
-    onMarkReviewed: suspend (String) -> Unit,
+    through: String,
+    onMarkReviewed: suspend (String, String) -> Unit,
     modifier: Modifier = Modifier,
+    streaming: Boolean = false,
+    onRefreshThread: () -> Unit = {},
 ) {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var busy by remember(threadId) { mutableStateOf(false) }
-    var done by remember(threadId) { mutableStateOf(false) }
+    var doneThrough by remember(threadId) { mutableStateOf<String?>(null) }
     var error by remember(threadId) { mutableStateOf<String?>(null) }
-    if (done) return
+    val changedMessage = stringResource(R.string.chat_reviewed_changed)
+    if (streaming || through.isBlank() || doneThrough == through) return
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         example.hq.spike.ui.helpers.OutlineButton(
             label = stringResource(R.string.chat_reviewed_safe),
             enabled = !busy,
         ) {
             if (busy) return@OutlineButton
+            val tappedThrough = through
             busy = true
             error = null
             scope.launch {
                 try {
-                    onMarkReviewed(threadId)
-                    done = true
+                    onMarkReviewed(threadId, tappedThrough)
+                    doneThrough = tappedThrough
+                } catch (e: example.hq.spike.data.HqUnavailable) {
+                    if (e.status == example.hq.spike.data.HqClient.HTTP_CONFLICT) {
+                        onRefreshThread()
+                        error = changedMessage
+                    } else {
+                        error = e.serverMessage?.ifBlank { null } ?: e.message?.ifBlank { null } ?: "Couldn't mark as reviewed."
+                    }
                 } catch (e: Exception) {
                     error = e.message?.ifBlank { null } ?: "Couldn't mark as reviewed."
                 } finally {
@@ -405,7 +420,10 @@ private fun NeedCard(
     onTakeLook: (InboxCard) -> Unit,
     starters: List<SandboxGrantProfile> = emptyList(),
     threadId: String? = null,
-    onMarkReviewed: (suspend (String) -> Unit)? = null,
+    through: String? = null,
+    streaming: Boolean = false,
+    onMarkReviewed: (suspend (String, String) -> Unit)? = null,
+    onRefreshThread: () -> Unit = {},
 ) {
     val shape = RoundedCornerShape(16.dp)
     val waiting = card.kind == CardKind.HelperAsks
@@ -433,8 +451,8 @@ private fun NeedCard(
             Text(if (card.kind == CardKind.SignIn) signInBody(card) else card.body, style = HqType.BodySm.copy(fontSize = 15.sp, lineHeight = 22.sp), color = Mts.Ink, maxLines = BODY_LINES, overflow = TextOverflow.Ellipsis)
             if (card.tainted) Text(stringResource(R.string.approval_tainted_note), style = HqType.BodySm, color = Mts.Amber)
         }
-        if (card.tainted && threadId != null && onMarkReviewed != null) {
-            ReviewedSafeButton(threadId, onMarkReviewed)
+        if (card.tainted && !streaming && threadId != null && !through.isNullOrBlank() && onMarkReviewed != null) {
+            ReviewedSafeButton(threadId, through, onMarkReviewed, streaming = streaming, onRefreshThread = onRefreshThread)
         }
         (answer as? Answer.Failed)?.let { Text(it.reason, style = HqType.BodySm, color = Mts.Amber) }
         AnswerRow(card, answer, offline, actions, onTakeLook, starters = starters)

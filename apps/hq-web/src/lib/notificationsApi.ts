@@ -1,4 +1,5 @@
-import { hqJson } from './hqAuth'
+import { HqHttpError, hqJson } from './hqAuth'
+import { t } from '~/strings'
 
 export type NotificationKind = 'action_needed' | 'value_item'
 export type NotificationState = 'pending' | 'approved' | 'dismissed' | 'expired'
@@ -236,9 +237,45 @@ export function inInboxTab(item: Pick<NotificationItem, 'state' | 'kind'>, tab: 
   return tab === 'pending' ? item.kind === 'action_needed' : item.kind !== 'action_needed'
 }
 
-/** Marks outside-text replies in this chat as reviewed by the owner. */
-export function markThreadReviewed(threadId: string): Promise<{ reviewed: number }> {
-  return hqJson(`/api/chat/threads/${encodeURIComponent(threadId)}/reviewed`, 'POST')
+const HTTP_CONFLICT = 409
+
+export type ThreadRefresh = () => Promise<void> | void
+
+export type ReviewedSafeOutcome =
+  | { kind: 'ok' }
+  | { kind: 'changed'; message: string }
+  | { kind: 'error'; message: string }
+
+/** Marks outside-text replies in this chat up to `through` (the newest rendered message id) as reviewed by the owner. */
+export function markThreadReviewed(threadId: string, through: string): Promise<{ reviewed: number }> {
+  return hqJson(`/api/chat/threads/${encodeURIComponent(threadId)}/reviewed`, 'POST', { through })
+}
+
+/** Runs one reviewed-safe submission: on 409 refreshes the thread and tells the owner the chat changed. */
+export async function submitReviewedSafe(
+  threadId: string,
+  through: string,
+  deps: {
+    mark?: (threadId: string, through: string) => Promise<{ reviewed: number }>
+    refresh?: (threadId: string) => Promise<void> | void
+  } = {},
+): Promise<ReviewedSafeOutcome> {
+  const mark = deps.mark ?? markThreadReviewed
+  const refresh = deps.refresh
+  try {
+    await mark(threadId, through)
+    return { kind: 'ok' }
+  } catch (e) {
+    if (e instanceof HqHttpError && e.status === HTTP_CONFLICT) {
+      try {
+        await refresh?.(threadId)
+      } catch {
+        // Still tell the owner the chat changed even if the refresh fails.
+      }
+      return { kind: 'changed', message: t('chat_reviewed_changed') }
+    }
+    return { kind: 'error', message: e instanceof Error ? e.message : t('notice_action_try_again') }
+  }
 }
 
 export function clearableUpdateIds(items: NotificationItem[]): string[] {

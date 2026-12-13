@@ -126,7 +126,7 @@ class InlineApprovalTest {
 
     @Test fun taintedCardShowsReviewedSafeButton() {
         val card = InboxWords.card(tainted(loses = false))
-        var reviewedThread: String? = null
+        var reviewed: Pair<String, String>? = null
         rule.setContent {
             HqTheme {
                 ChatNeeds(
@@ -135,12 +135,56 @@ class InlineApprovalTest {
                     InboxActions(),
                     layerOpen = false,
                     threadId = "th-1",
-                    onMarkReviewed = { tid -> reviewedThread = tid },
+                    through = "msg-9",
+                    onMarkReviewed = { tid, through -> reviewed = tid to through },
                 )
             }
         }
         rule.onNodeWithText("I checked this, it's safe").assertIsDisplayed().performClick()
         rule.waitForIdle()
-        assertEquals("th-1", reviewedThread)
+        assertEquals("th-1" to "msg-9", reviewed)
+    }
+
+    @Test fun taintedCardHidesReviewedSafeButtonWhileStreaming() {
+        val card = InboxWords.card(tainted(loses = false))
+        rule.setContent {
+            HqTheme {
+                ChatNeeds(
+                    listOf(card),
+                    InboxUi(loaded = true, needs = listOf(card)),
+                    InboxActions(),
+                    layerOpen = false,
+                    threadId = "th-1",
+                    through = "msg-9",
+                    streaming = true,
+                    onMarkReviewed = { _, _ -> },
+                )
+            }
+        }
+        assertEquals(0, rule.onAllNodesWithText("I checked this, it's safe").fetchSemanticsNodes().size)
+    }
+
+    @Test fun reviewedSafeButtonOn409RefreshesThreadAndSaysChatChanged() {
+        val card = InboxWords.card(tainted(loses = false))
+        var refreshes = 0
+        rule.setContent {
+            HqTheme {
+                ChatNeeds(
+                    listOf(card),
+                    InboxUi(loaded = true, needs = listOf(card)),
+                    InboxActions(),
+                    layerOpen = false,
+                    threadId = "th-1",
+                    through = "msg-old",
+                    onMarkReviewed = { _, _ -> throw example.hq.spike.data.HqUnavailable("conflict", status = HqClient.HTTP_CONFLICT) },
+                    onRefreshThread = { refreshes++ },
+                )
+            }
+        }
+        rule.onNodeWithText("I checked this, it's safe").assertIsDisplayed().performClick()
+        rule.waitForIdle()
+        assertEquals(1, refreshes)
+        rule.onNodeWithText("The chat changed, check again.").assertIsDisplayed()
+        rule.onNodeWithText("I checked this, it's safe").assertIsDisplayed()
     }
 }

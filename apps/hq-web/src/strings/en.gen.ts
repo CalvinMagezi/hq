@@ -3434,4 +3434,5 @@ export const en = {
   host_ago_days: {"one":"{n} day ago","other":"{n} days ago"},
   chat_approval_other_header: "Not from this chat",
   chat_reviewed_safe: "I checked this, it's safe",
+  chat_reviewed_changed: "The chat changed, check again.",
 } as const

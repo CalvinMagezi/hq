@@ -146,6 +146,11 @@ const HEADER_GUARDED_ACTIONS: [&str; 10] = [
 const NOTIFICATIONS_API_PREFIX: &str = "/api/notifications/";
 const NOTIFICATION_GUARDED_ACTIONS: [&str; 2] = ["answer", "action"];
 
+/// The owner's "I checked this, it is safe" on a chat clears what taints its next turn, which is as
+/// much an answer on the owner's behalf as approving an item: `/api/chat/threads/{id}/reviewed`.
+const CHAT_THREADS_PREFIX: &str = "/api/chat/threads/";
+const REVIEWED_ACTION: &str = "/reviewed";
+
 /// Starting an agent and creating its folders are new endpoints, so they are guarded from the start.
 const SPAWN_API_PATH: &str = "/api/harness-sessions";
 const WORKBENCH_API_PREFIX: &str = "/api/workbench/";
@@ -161,8 +166,10 @@ pub(crate) fn missing_client_header(method: &Method, path: &str, has_header: boo
         .strip_prefix(NOTIFICATIONS_API_PREFIX)
         .and_then(|rest| rest.split_once('/'))
         .is_some_and(|(_, action)| NOTIFICATION_GUARDED_ACTIONS.contains(&action));
+    let marks_reviewed = path.starts_with(CHAT_THREADS_PREFIX) && path.ends_with(REVIEWED_ACTION);
     let guarded = guarded
         || answers_item
+        || marks_reviewed
         || path == SPAWN_API_PATH
         || path.starts_with(WORKBENCH_API_PREFIX)
         || path.starts_with(SETUP_API_PREFIX)
@@ -397,6 +404,7 @@ mod tests {
         for path in [
             "/api/notifications/v1/answer",
             "/api/notifications/v1/action",
+            "/api/chat/threads/t-1/reviewed",
         ] {
             assert!(post(path, false), "{path} without the header");
             assert!(!post(path, true), "{path} with the header");

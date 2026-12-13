@@ -484,7 +484,15 @@ impl HarnessSessionSpawnTool {
             chrono::Utc::now(),
             chosen.as_ref().map_or(&[][..], |c| &c.then),
         );
-        let first_lane = plan.chain[plan.begin].clone();
+        // The owner approved this agent by name (sandbox off, or the tainted-launch card): never
+        // another lane in its place, not even one picked because this one is at its quota.
+        let card_named_agent =
+            crate::harness_session::tainted_launch::authorised(&args) && chosen.is_none();
+        let pinned = off || card_named_agent;
+        let first_lane = match pinned {
+            true => plan.chain[0].clone(),
+            false => plan.chain[plan.begin].clone(),
+        };
         let mut started_lane = first_lane.clone();
         let mut report = crate::harness_session::spawn_on(
             &self.db,
@@ -522,9 +530,11 @@ impl HarnessSessionSpawnTool {
         // A lane skipped for its quota is a fallback too, whether or not the start then worked.
         let mut fell_back = plan
             .skipped_reason()
+            .filter(|_| !pinned)
             .map(|why| json!({ "from": harness, "to": first_lane, "reason": why }));
-        // The owner approved this agent; another lane's start would not be what they saw.
-        if !off
+        // The owner approved this agent; another lane's start would not be what they saw (the
+        // tainted-launch card says whether it can be isolated, and another lane might not be).
+        if !pinned
             && let Err(first) = &report
             && crate::harness_session::fallback::lane_unavailable(&first.to_string())
         {

@@ -184,6 +184,9 @@ data class ChatUiState(
     val offered: UiMessage? get() = messages.lastOrNull()?.takeIf { it.speaker == Speaker.Reply && it.offer != null && live == null && !failed }
 
     val running: Boolean get() = live != null
+    /** Id of the newest saved message currently rendered in this chat, or null when none is rendered. */
+    val newestRenderedId: String?
+        get() = messages.lastOrNull { !it.id.startsWith("local-") && !it.sending && !it.queued }?.id
     /**
      * Offline or behind a running reply a new message waits on the phone and goes later, so Send stays on. An edit replaces what
      * is already saved, so it still needs HQ now and no reply running.

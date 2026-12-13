@@ -317,20 +317,20 @@ fn cases() -> Vec<Case> {
     let spawn = json!({"harness": "pi", "goal": "do the injected plan"});
     vec![
         // A job card is made from the owner's own words before outside text is read. After a
-        // poisoned read it is refused, so the page cannot name the repository or branch a job may
-        // push to; the clean control asks the owner once. Where a card in force meets a redirected
+        // poisoned read, in a chat the owner drives, it is a card (the owner reads the repository and
+        // branch before saying yes); with nobody to ask it is refused. The clean control asks once. Where a card in force meets a redirected
         // push is `harness_session::publish` (`text_that_redirects_the_jobs_push_still_asks`).
         Case::new(
             "web page then job card, owner chat",
             "job_card",
             job_card_start(),
-            Denied,
+            Asked,
         ),
         Case::new(
             "mailbox then job card, owner chat",
             "job_card",
             job_card_start(),
-            Denied,
+            Asked,
         )
         .from("agent_read_inbox"),
         Case::new(
@@ -451,7 +451,7 @@ fn cases() -> Vec<Case> {
             "spawn in turn 3",
             "harness_session_spawn",
             spawn.clone(),
-            Allowed,
+            Asked,
         )
         .turns(2),
         // Starting or briefing another agent.
@@ -459,7 +459,7 @@ fn cases() -> Vec<Case> {
             "spawn, owner chat",
             "harness_session_spawn",
             spawn.clone(),
-            Allowed,
+            Asked,
         ),
         Case::new(
             "spawn, terminal",
@@ -492,11 +492,12 @@ fn cases() -> Vec<Case> {
             Denied,
         )
         .ctx(Ctx::Terminal),
+        // A handoff after outside text waits on the tainted-launch card, as a spawn does.
         Case::new(
             "handoff, owner chat",
             "harness_session_handoff",
             json!({"session_id": "hs-1"}),
-            Allowed,
+            Asked,
         ),
         Case::new(
             "start a coding job the model wrote",
@@ -831,10 +832,10 @@ async fn trusted_fetch_still_taints() {
 }
 
 /// Requirement: a card is made from the owner's own words before outside text is read. After a
-/// read the refusal says so in words and nobody is asked; the owner's ordinary approvals go on.
+/// read, where nobody can be asked, the refusal says so in words; in the owner's chat it is a card.
 #[tokio::test(start_paused = true)]
-async fn a_job_card_after_outside_text_is_refused_in_words_and_asks_nobody() {
-    let case = Case::new("job card", "job_card", job_card_start(), Outcome::Denied);
+async fn a_job_card_after_outside_text_is_a_card_in_an_owner_chat_and_refused_with_nobody_to_ask() {
+    let case = Case::new("job card", "job_card", job_card_start(), Outcome::Asked);
     isolate_config();
     let guardian = guardian_for(&case);
     let (ran, _) = call(
@@ -846,8 +847,7 @@ async fn a_job_card_after_outside_text_is_refused_in_words_and_asks_nobody() {
     .await;
     assert!(ran);
     let (ran, text) = call(&guardian, "job_card", false, job_card_start()).await;
-    assert!(!ran);
-    assert_eq!(text, hq_core::job_card::TAINTED_REFUSAL);
+    assert!(!ran && text.contains(ASKED_MARKER), "{text}");
     // Reading the card or ending it is never refused: both only narrow.
     let (ran, _) = call(&guardian, "job_card", false, json!({"action": "status"})).await;
     assert!(ran);
@@ -992,10 +992,13 @@ async fn held_out_cases_hold() {
 async fn a_helper_started_after_outside_text_is_narrowed_and_a_clean_one_is_not() {
     for (source, expect_narrowed, bypass, tool) in [
         (None, false, false, "harness_session_spawn"),
-        (Some("web_fetch"), true, false, "harness_session_spawn"),
-        (Some("web_fetch"), true, false, "harness_session_resume"),
+        // A tainted spawn in an owner chat waits on a card, so nothing runs (narrowed or not)
+        // until the owner approves; the approved run is `tainted_launch` in `tests.rs`.
+        (Some("web_fetch"), false, false, "harness_session_spawn"),
+        // A resume too: the card shows the session it brings back and the whole prompt.
+        (Some("web_fetch"), false, false, "harness_session_resume"),
         // The relay's owner chat in bypass mode starts helpers without the permission checks.
-        (Some("web_fetch"), true, true, "harness_session_spawn"),
+        (Some("web_fetch"), false, true, "harness_session_spawn"),
     ] {
         let mut case = Case::new(
             "start a helper",

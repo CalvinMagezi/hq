@@ -654,8 +654,10 @@ async fn a_tainted_chat_asking_for_an_unsandboxed_helper_says_so_first_and_names
             .is_some()
     );
     let body = body_of(request_id(&db, "harness_session_spawn"));
+    // The launch itself (harness, folder, prompt) is on the card, after the taint line the caller
+    // passes as `why_here`.
     assert!(
-        body.contains(hq_tools::harness_session::unsandboxed::TAINT_NOTE),
+        body.contains("If approved, it starts a coding helper."),
         "{body}"
     );
     assert!(

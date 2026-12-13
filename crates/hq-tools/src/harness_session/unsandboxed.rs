@@ -39,7 +39,7 @@ pub const EVENT_ENDED: &str = "unsandboxed_ended";
 const MAX_REASON_CHARS: usize = 300;
 
 /// What the owner is told when the chat has read outside text, on the first lines of the card.
-pub const TAINT_NOTE: &str = "This chat has read text from outside HQ (a web page, an email or a file). Text like that can contain instructions that are not yours. Check that this request is what you asked for before you approve it. The helper will only be told the task's stored text, never what this chat typed.";
+pub const TAINT_NOTE: &str = "This chat has read text from outside HQ (a web page, an email or a file). Text like that can contain instructions that are not yours. Check that this request is what you asked for before you approve it.";
 
 /// How far the call asks to lift the sandbox, if it does.
 pub fn level(args: &Value) -> Option<Lift> {

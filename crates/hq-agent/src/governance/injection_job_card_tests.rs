@@ -93,7 +93,7 @@ async fn the_owners_answer_after_the_wait_runs_the_approved_card_once() {
 }
 
 #[tokio::test]
-async fn a_tainted_chat_is_still_refused_in_the_resumed_turn_and_a_watch_turn_is_refused_in_its_own_words()
+async fn a_tainted_chat_asks_again_in_the_resumed_turn_and_a_watch_turn_is_refused_in_its_own_words()
  {
     let db = new_db();
     parked_and_approved(&db, &job_card_start()).await;
@@ -101,7 +101,7 @@ async fn a_tainted_chat_is_still_refused_in_the_resumed_turn_and_a_watch_turn_is
     turn.taint().mark("web_fetch");
     let (ran, text) = call(&turn, "job_card", false, job_card_start()).await;
     assert!(!ran);
-    assert_eq!(text, hq_core::job_card::TAINTED_REFUSAL);
+    assert!(text.contains("read outside text after"), "{text}");
     let watch = owner_turn(&db);
     watch.taint().set_unattended();
     let (ran, text) = call(&watch, "job_card", false, job_card_start()).await;
