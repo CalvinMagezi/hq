@@ -35,7 +35,16 @@ pub(crate) fn linked_writable(gitdir: &Path, common: &Path) -> Vec<PathBuf> {
 /// "Operation not permitted". The directory already readable in a plain checkout, so a worktree
 /// reads no more than the main checkout's agent does.
 pub(crate) fn linked_readable(common: &Path) -> Vec<PathBuf> {
-    vec![common.to_path_buf()]
+    // Claude Code loads the main checkout's local settings from a linked worktree and stops on a
+    // startup dialog when it cannot. That one file is what an agent in the main checkout reads anyway.
+    let local_settings = common
+        .file_name()
+        .filter(|name| *name == ".git")
+        .and_then(|_| common.parent())
+        .map(|main| main.join(".claude/settings.local.json"));
+    std::iter::once(common.to_path_buf())
+        .chain(local_settings)
+        .collect()
 }
 
 /// Files inside the writable worktree git directory that decide where git reads its
@@ -72,7 +81,18 @@ mod tests {
             !writable.contains(&common),
             "the shared directory itself stays closed"
         );
-        assert_eq!(linked_readable(&common), vec![common.clone()]);
+        assert_eq!(
+            linked_readable(&common),
+            vec![
+                common.clone(),
+                root.join("main/.claude/settings.local.json")
+            ]
+        );
+        assert_eq!(
+            linked_readable(&root.join("bare.git")),
+            vec![root.join("bare.git")],
+            "a bare repository has no main checkout"
+        );
         let guarded = linked_protected(&wt, &gitdir);
         for name in ["commondir", "gitdir"] {
             assert!(guarded.contains(&gitdir.join(name)), "{name} read-only");
