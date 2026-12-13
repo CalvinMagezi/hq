@@ -382,3 +382,77 @@ fn a_drop_call_in_a_step_is_answered_by_process_tool_results() {
         "this step's result is whole"
     );
 }
+
+fn stub_ref(s: &AgentSession) -> String {
+    let stub = &s.messages[2].content;
+    let start = stub.find("spill:").unwrap();
+    stub[start..]
+        .split([',', ' '])
+        .next()
+        .unwrap()
+        .trim_end_matches('.')
+        .to_string()
+}
+
+/// Drops `c1` in a session that had read `before`, reads `read` back (the stub's own ref when
+/// `None`) through the governed tool, and returns the chat's taint afterwards.
+async fn taint_after_read_back(before: Option<&str>, read: Option<&str>) -> Option<String> {
+    let vault = tempfile::tempdir().unwrap();
+    let guardian = ToolGuardian::with_default_mode(
+        vec![std::env::current_dir().unwrap()],
+        SecurityProfile::Guarded,
+    );
+    let taint = guardian.taint().clone();
+    let registry =
+        guardian.build_registry(vec![Box::new(Named(READ_TOOL))], LiveUserTurn::unattended());
+    let mut s = AgentSession::new(Arc::new(NoProvider), registry, SessionConfig::default());
+    s.set_vault_path(vault.path().to_path_buf());
+    s.set_drop_tool_output(true);
+    s.set_taint(taint.clone());
+    with_history(&mut s);
+    if let Some(source) = before {
+        taint.mark(source);
+    }
+    let step_start = s.messages.len();
+    s.drop_tool_output(&json!({"ids": ["c1"]}), step_start);
+    let reference = read.map_or_else(|| stub_ref(&s), str::to_string);
+    let tools = s.tools.lock().await;
+    let tool = tools.get(READ_TOOL).unwrap();
+    tool.execute("r", json!({"ref": reference})).await.unwrap();
+    taint.source()
+}
+
+#[tokio::test]
+async fn reading_back_dropped_output_keeps_the_taint_the_chat_had() {
+    use crate::governance::SOFT_SOURCE;
+    assert_eq!(taint_after_read_back(None, None).await, None);
+    assert_eq!(
+        taint_after_read_back(Some(SOFT_SOURCE), None)
+            .await
+            .as_deref(),
+        Some(SOFT_SOURCE)
+    );
+}
+
+#[tokio::test]
+async fn any_other_spill_read_still_taints() {
+    let other = Some("spill:other/web_fetch-1");
+    assert_eq!(
+        taint_after_read_back(None, other).await.as_deref(),
+        Some(READ_TOOL)
+    );
+    // A soft chat turns hard on a spill it did not write.
+    use crate::governance::SOFT_SOURCE;
+    assert_eq!(
+        taint_after_read_back(Some(SOFT_SOURCE), other)
+            .await
+            .as_deref(),
+        Some(READ_TOOL)
+    );
+    assert_eq!(
+        taint_after_read_back(Some("web_fetch"), None)
+            .await
+            .as_deref(),
+        Some("web_fetch")
+    );
+}

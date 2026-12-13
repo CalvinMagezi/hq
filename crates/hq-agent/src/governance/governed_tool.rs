@@ -65,17 +65,23 @@ impl GovernedTool {
     /// (`SOFT_SOURCE`); and notes only the owner wrote are not (`owner_notes_only`).
     fn taint_source_of_run(&self, args: &Value) -> Option<&str> {
         let tool_name = self.inner.name();
+        let spill = (tool_name == "tool_output_read")
+            .then(|| args.get("ref").and_then(Value::as_str))
+            .flatten()
+            .and_then(|r| self.taint.spill_was_soft(r));
         let stays_clean = (tool_name == hq_tools::host_run::TOOL
             && !hq_tools::host_run::output_taints(args))
             || (tool_name == hq_tools::my_tool::TOOL && !hq_tools::my_tool::output_taints(args))
             || (tool_name == hq_tools::e2e::TOOL && !hq_tools::e2e::output_taints(args))
             || (tool_name == hq_tools::topic_read::TOOL
                 && !hq_tools::topic_read::output_taints(args))
-            || self.owner_notes_only(tool_name, args);
+            || self.owner_notes_only(tool_name, args)
+            || spill == Some(false);
         if !is_untrusted_source(tool_name, self.inner.category()) || stays_clean {
             return None;
         }
-        let soft = tool_name == hq_tools::host_run::TOOL && hq_tools::host_run::local_look(args);
+        let soft = spill == Some(true)
+            || (tool_name == hq_tools::host_run::TOOL && hq_tools::host_run::local_look(args));
         Some(if soft {
             super::taint::SOFT_SOURCE
         } else {

@@ -141,18 +141,28 @@ impl AgentSession {
             + self.message_tokens.iter().sum::<usize>()
     }
 
+    /// `hq_tools::spill::write`, remembering a spill made while the chat was clean so reading it
+    /// back leaves it clean.
+    pub(super) fn spill(
+        &self,
+        vault: &std::path::Path,
+        label: &str,
+        text: &str,
+    ) -> anyhow::Result<String> {
+        let reference = hq_tools::spill::write(vault, &self.session_id, label, text)?;
+        if let Some(taint) = &self.taint {
+            taint.note_spill(&reference);
+        }
+        Ok(reference)
+    }
+
     /// Keeps the full text of messages about to leave live history, when this session knows its
     /// vault, and returns the note that points at it.
     fn spill_note(&self, messages: &[ChatMessage]) -> String {
         let Some(vault) = &self.vault_path else {
             return String::new();
         };
-        match hq_tools::spill::write(
-            vault,
-            &self.session_id,
-            "compacted",
-            &render_for_summary(messages),
-        ) {
+        match self.spill(vault, "compacted", &render_for_summary(messages)) {
             Ok(r) => format!(" Full text kept as {r}; tool_output_read(\"{r}\") returns it."),
             Err(e) => {
                 debug!(error = %e, "compact: could not spill the compacted messages");
@@ -407,7 +417,7 @@ impl AgentSession {
         let Some(vault) = &self.vault_path else {
             return mc.text;
         };
-        match hq_tools::spill::write(vault, &self.session_id, tool_name, &result_text) {
+        match self.spill(vault, tool_name, &result_text) {
             Ok(r) => format!(
                 "{}\n\n[Output cut to fit; the full {} tokens are kept as {r}. tool_output_read(\"{r}\") reads any part of it.]",
                 mc.text, mc.original_tokens
