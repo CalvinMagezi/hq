@@ -49,6 +49,7 @@ export interface RowProps {
     markReviewed?: boolean
   }
   acts: RowActs
+  reviewedThrough?: string
 }
 
 const sameQuoted = (a: Quoted | undefined, b: Quoted | undefined) => a === b || (!!a && !!b && a.role === b.role && a.text === b.text)
@@ -65,11 +66,11 @@ function sameCan(a: RowProps['can'], b: RowProps['can']): boolean {
 }
 
 function same(a: RowProps, b: RowProps): boolean {
-  return a.m === b.m && a.picking === b.picking && a.pickable === b.pickable && a.acts === b.acts && sameQuoted(a.quoted, b.quoted) && sameQuick(a.quick, b.quick) && sameCan(a.can, b.can)
+  return a.m === b.m && a.picking === b.picking && a.pickable === b.pickable && a.acts === b.acts && a.reviewedThrough === b.reviewedThrough && sameQuoted(a.quoted, b.quoted) && sameQuick(a.quick, b.quick) && sameCan(a.can, b.can)
 }
 
 /** One saved message of the chat, with its error guard and its picking row. */
-export const MessageRow = memo(function MessageRow({ m, quoted, quick, picking, pickable, can, acts }: RowProps) {
+export const MessageRow = memo(function MessageRow({ m, quoted, quick, picking, pickable, can, acts, reviewedThrough }: RowProps) {
   return (
     <StreamErrorBoundary plainText={m.content} resetKey={m.content}>
       <PickRow id={m.messageId} picking={picking} pickable={pickable}>
@@ -99,6 +100,7 @@ export const MessageRow = memo(function MessageRow({ m, quoted, quick, picking, 
             threadId: m.threadId,
           }}
           showReviewedButton={!!can.markReviewed}
+          reviewedThrough={reviewedThrough}
           quoted={quoted}
           quick={quick}
           onQuickPick={can.quick ? (text) => acts.quickPick(m, text) : undefined}

@@ -1,29 +1,47 @@
-import { useState } from 'react'
-import { markThreadReviewed } from '~/lib/notificationsApi'
+import { useEffect, useState } from 'react'
+import { submitReviewedSafe, type ThreadRefresh } from '~/lib/notificationsApi'
+import { loadMessages } from '~/lib/threadApi'
 import { t } from '~/strings'
+
+export { submitReviewedSafe }
 
 interface Props {
   threadId: string
+  /** Id of the newest saved message actually rendered on screen when the owner taps. */
+  through: string
+  /** Never offer the button while a reply is still streaming. */
+  streaming?: boolean
   onReviewed?: () => void
+  onRefresh?: ThreadRefresh
 }
 
 /** Lets the owner clear taint after checking a card or reply; calls POST /api/chat/threads/{id}/reviewed. */
-export function ReviewedSafeButton({ threadId, onReviewed }: Props) {
+export function ReviewedSafeButton({ threadId, through, streaming = false, onReviewed, onRefresh }: Props) {
   const [busy, setBusy] = useState(false)
-  const [done, setDone] = useState(false)
+  const [doneThrough, setDoneThrough] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  if (done) return null
+  useEffect(() => {
+    setDoneThrough(null)
+    setError(null)
+  }, [threadId])
+
+  if (streaming || !through.trim() || doneThrough === through) return null
 
   const submit = async () => {
+    const tappedThrough = through
     setBusy(true)
     setError(null)
     try {
-      await markThreadReviewed(threadId)
-      setDone(true)
-      onReviewed?.()
-    } catch (e) {
-      setError(e instanceof Error ? e.message : t('notice_action_try_again'))
+      const outcome = await submitReviewedSafe(threadId, tappedThrough, {
+        refresh: onRefresh ? () => onRefresh() : loadMessages,
+      })
+      if (outcome.kind === 'ok') {
+        setDoneThrough(tappedThrough)
+        onReviewed?.()
+      } else {
+        setError(outcome.message)
+      }
     } finally {
       setBusy(false)
     }

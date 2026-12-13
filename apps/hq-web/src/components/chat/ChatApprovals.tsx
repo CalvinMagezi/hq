@@ -8,7 +8,7 @@ import { SignOffActions, signOffKind } from '~/components/notifications/SignOffI
 import { ReviewedSafeButton } from './ReviewedSafeButton'
 import { HqHttpError } from '~/lib/hqAuth'
 import { approvalsForThread, canAllowInline, liveAndStubs, otherChatApprovals, splitSaid } from '~/lib/chatApprovals'
-import { executeNotificationAction, fetchNotificationsClient, type NotificationItem } from '~/lib/notificationsApi'
+import { executeNotificationAction, fetchNotificationsClient, type NotificationItem, type ThreadRefresh } from '~/lib/notificationsApi'
 import {
   SANDBOX_GRANTS_QUERY_KEY,
   SANDBOX_RULES_QUERY_KEY,
@@ -25,6 +25,7 @@ import { toastAlert } from '~/lib/toast'
 import { paneShowsRequests } from '~/lib/workPane'
 import { useWorkPane, usePane } from '~/store/workPaneStore'
 import { useHQStore } from '~/store/hqStore'
+import { useLiveRunning } from '~/store/threadStore'
 import { t, tn } from '~/strings'
 
 type ApprovalAction =
@@ -58,11 +59,18 @@ interface Props {
   onKeepGoing: () => void
   /** What the slot holds when no approval wants it: an approval always wins the one slot above the box. */
   otherwise?: ReactNode
+  /** Id of the newest saved message actually rendered in this chat, sent as `through` on review. */
+  reviewedThrough?: string
+  /** True while a reply is streaming in this chat; hides ReviewedSafeButton while true. */
+  streaming?: boolean
+  /** Refreshes the chat messages when the server answers 409 on review. */
+  onRefreshThread?: ThreadRefresh
 }
 
 /** The owner approvals of this chat: the same items as the Inbox, so answering in either answers both. */
-export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing, otherwise }: Props) {
+export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing, otherwise, reviewedThrough, streaming = false, onRefreshThread }: Props) {
   const client = useQueryClient()
+  const isStreaming = streaming || !!useLiveRunning(threadId)
   const key = ['chat-approvals', threadId]
   const list = useQuery({
     queryKey: key,
@@ -211,7 +219,10 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
             error={errors[item.id] ?? null}
             onAnswer={(a, opts) => void answer(item, a, opts)}
             onDialogAnswered={onDialogAnswered}
+            reviewedThrough={reviewedThrough}
+            streaming={isStreaming}
             onReviewed={() => void client.invalidateQueries({ queryKey: key })}
+            onRefreshThread={onRefreshThread}
           />
         ))}
         {waitingStubs.map((item) => (
@@ -302,10 +313,13 @@ interface EntryProps {
   error?: string | null
   onAnswer: (action: ApprovalAction, opts?: { starter?: string }) => void
   onDialogAnswered: (id: string, choice: 'approve' | 'decline') => void
+  reviewedThrough?: string
+  streaming?: boolean
   onReviewed: () => void
+  onRefreshThread?: ThreadRefresh
 }
 
-function ApprovalEntry({ item, threadId, canReview = true, grants, starters, busy, error, onAnswer, onDialogAnswered, onReviewed }: EntryProps) {
+function ApprovalEntry({ item, threadId, canReview = true, grants, starters, busy, error, onAnswer, onDialogAnswered, reviewedThrough, streaming = false, onReviewed, onRefreshThread }: EntryProps) {
   const dialog = openDialog(item)
   if (dialog) {
     return (
@@ -382,7 +396,15 @@ function ApprovalEntry({ item, threadId, canReview = true, grants, starters, bus
         onAllow={() => onAnswer('approve')}
         more={
           <>
-            {tainted === true && canReview && <ReviewedSafeButton threadId={threadId} onReviewed={onReviewed} />}
+            {tainted === true && canReview && !streaming && reviewedThrough && (
+              <ReviewedSafeButton
+                threadId={threadId}
+                through={reviewedThrough}
+                streaming={streaming}
+                onReviewed={onReviewed}
+                onRefresh={onRefreshThread}
+              />
+            )}
             {site && (
               <button type="button" className="a-btn secondary" disabled={busy} onClick={() => onAnswer('approve_site')}>
                 {t('approval_allow_site', { site })}
