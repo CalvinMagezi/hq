@@ -3,8 +3,11 @@ import { ChevronRight, X } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApprovalCard } from '~/components/ui/ApprovalCard'
 import { SandboxGrantCard } from '~/components/ui/SandboxGrantCard'
+import { DialogAnswer, openDialog } from '~/components/notifications/DialogAnswer'
+import { SignOffActions, signOffKind } from '~/components/notifications/SignOffItem'
+import { ReviewedSafeButton } from './ReviewedSafeButton'
 import { HqHttpError } from '~/lib/hqAuth'
-import { approvalsForThread, liveAndStubs, splitSaid } from '~/lib/chatApprovals'
+import { approvalsForThread, canAllowInline, liveAndStubs, otherChatApprovals, splitSaid } from '~/lib/chatApprovals'
 import { executeNotificationAction, fetchNotificationsClient, type NotificationItem } from '~/lib/notificationsApi'
 import {
   SANDBOX_GRANTS_QUERY_KEY,
@@ -112,10 +115,12 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
   for (const i of items) if (i.state === 'pending') seenPending.current.add(i.id)
   // An answer given here counts at once: the card is no longer live while the list catches up, so it cannot be tapped twice.
   const pending = items.filter((i) => i.state === 'pending' && !outcomes[i.id])
+  const otherPending = otherChatApprovals(list.data ?? []).filter((i) => !outcomes[i.id])
   // One live Allow once per screen: while the pane shows Needs you the thread keeps only stubs, and otherwise only the oldest request is live.
   const pane = usePane(threadId)
-  const { live, stubs: waitingStubs } = liveAndStubs(pending, paneShowsRequests(pane))
-  const hasSandboxGrant = pending.some(isSandboxGrantNotification)
+  const paneOpen = paneShowsRequests(pane)
+  const { live, stubs: waitingStubs } = liveAndStubs(pending, paneOpen)
+  const hasSandboxGrant = pending.some(isSandboxGrantNotification) || otherPending.some(isSandboxGrantNotification)
   const grants = useQuery({
     queryKey: SANDBOX_GRANTS_QUERY_KEY,
     queryFn: () => listSandboxGrants(),
@@ -133,18 +138,22 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
   const canKeepGoing = pending.length === 0 && waiting && answered !== 0
   const showSummary = answered !== 0 && !waiting && resolved.length > 0
 
+  const recordOutcome = (id: string, outcome: 'approved' | 'denied') => {
+    setOutcomes((prev) => ({ ...prev, [id]: outcome }))
+    const existing = timersRef.current.get(id)
+    if (existing !== undefined) clearTimeout(existing)
+    timersRef.current.set(
+      id,
+      setTimeout(() => dismissResolved(id), RESOLVED_DISMISS_MS),
+    )
+  }
+
   const answer = async (item: NotificationItem, action: ApprovalAction, opts?: { starter?: string }) => {
     setBusy(item.id)
     setErrors((prev) => ({ ...prev, [item.id]: null }))
     try {
       await executeNotificationAction(item.id, action, opts)
-      setOutcomes((prev) => ({ ...prev, [item.id]: action === 'reject' || action === 'dismiss' ? 'denied' : 'approved' }))
-      const existing = timersRef.current.get(item.id)
-      if (existing !== undefined) clearTimeout(existing)
-      timersRef.current.set(
-        item.id,
-        setTimeout(() => dismissResolved(item.id), RESOLVED_DISMISS_MS),
-      )
+      recordOutcome(item.id, action === 'reject' || action === 'dismiss' ? 'denied' : 'approved')
     } catch (err) {
       if (!(err instanceof HqHttpError && err.status === HTTP_CONFLICT)) {
         const msg = err instanceof Error ? err.message : t('notice_action_try_again')
@@ -162,7 +171,12 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
     }
   }
 
-  if (!threadId || (pending.length === 0 && resolved.length === 0 && !waiting)) {
+  const onDialogAnswered = (id: string, choice: 'approve' | 'decline') => {
+    recordOutcome(id, choice === 'approve' ? 'approved' : 'denied')
+    void client.invalidateQueries({ queryKey: key })
+  }
+
+  if (!threadId || (pending.length === 0 && otherPending.length === 0 && resolved.length === 0 && !waiting)) {
     return otherwise ? <div className="hq-slot">{otherwise}</div> : null
   }
   return (
@@ -190,11 +204,14 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
           <ApprovalEntry
             key={item.id}
             item={item}
+            threadId={threadId}
             grants={grants.data?.grants}
             starters={starters.data?.starters}
             busy={busy === item.id}
             error={errors[item.id] ?? null}
             onAnswer={(a, opts) => void answer(item, a, opts)}
+            onDialogAnswered={onDialogAnswered}
+            onReviewed={() => void client.invalidateQueries({ queryKey: key })}
           />
         ))}
         {waitingStubs.map((item) => (
@@ -213,6 +230,44 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
             <ChevronRight className="a-ic sm a-muted" aria-hidden="true" />
           </button>
         ))}
+        {otherPending.length > 0 && (
+          <>
+            <p className="text-xs a-muted px-1 pt-1" data-testid="chat-other-approvals-header">
+              {t('chat_approval_other_header')}
+            </p>
+            {paneOpen
+              ? otherPending.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="hq-stub"
+                    aria-label={t('chat_stub_open', { title: item.title })}
+                    onClick={() => threadId && useWorkPane.getState().showTab(threadId, 'needs')}
+                  >
+                    <span className="a-dot warn" aria-hidden="true" />
+                    <span className="hq-stub-main">
+                      <b>{item.title}</b>
+                      <span className="a-body-sm a-muted">{t('chat_stub_waiting')}</span>
+                    </span>
+                    <ChevronRight className="a-ic sm a-muted" aria-hidden="true" />
+                  </button>
+                ))
+              : otherPending.map((item) => (
+                  <ApprovalEntry
+                    key={item.id}
+                    item={item}
+                    threadId={threadId}
+                    grants={grants.data?.grants}
+                    starters={starters.data?.starters}
+                    busy={busy === item.id}
+                    error={errors[item.id] ?? null}
+                    onAnswer={(a, opts) => void answer(item, a, opts)}
+                    onDialogAnswered={onDialogAnswered}
+                    onReviewed={() => void client.invalidateQueries({ queryKey: key })}
+                  />
+                ))}
+          </>
+        )}
         {pending.length === 0 && waiting && answered === 0 && (
           <section className="a-card" aria-label={t('chat_approval_head')}>
             <p className="text-xs font-semibold">{t('chat_approval_head')}</p>
@@ -237,14 +292,28 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
 
 interface EntryProps {
   item: NotificationItem
+  threadId: string
   grants?: SandboxGrant[]
   starters?: SandboxGrantProfile[]
   busy: boolean
   error?: string | null
   onAnswer: (action: ApprovalAction, opts?: { starter?: string }) => void
+  onDialogAnswered: (id: string, choice: 'approve' | 'decline') => void
+  onReviewed: () => void
 }
 
-function ApprovalEntry({ item, grants, starters, busy, error, onAnswer }: EntryProps) {
+function ApprovalEntry({ item, threadId, grants, starters, busy, error, onAnswer, onDialogAnswered, onReviewed }: EntryProps) {
+  const dialog = openDialog(item)
+  if (dialog) {
+    return (
+      <div>
+        <p className="text-xs font-semibold px-1 pb-1">
+          {item.title} · <span style={{ color: 'var(--warn)' }}>{t('chat_approval_state')}</span>
+        </p>
+        <DialogAnswer notification={item} dialog={dialog} onAnswered={onDialogAnswered} />
+      </div>
+    )
+  }
   if (isSandboxGrantNotification(item)) {
     const parsed = parseSandboxGrantNotification(item, grants)
     return (
@@ -264,18 +333,30 @@ function ApprovalEntry({ item, grants, starters, busy, error, onAnswer }: EntryP
       </div>
     )
   }
+  const signOff = signOffKind(item)
+  if (signOff) {
+    return (
+      <section className="a-card" aria-label={item.title}>
+        <p className="text-xs font-semibold">{item.title}</p>
+        <p className="text-xs">{item.description}</p>
+        <SignOffActions notification={item} kind={signOff} busy={busy} onAction={(a) => onAnswer(a as ApprovalAction)} />
+        {error && <p role="alert">{error}</p>}
+      </section>
+    )
+  }
   const { said, rest } = splitSaid(item.description)
   const words = said?.replace(/^You said:\s*/, '').replace(/^[“"]|[”"]$/g, '') ?? null
   const site = item.metadata.approval?.site
   const folder = item.metadata.approval?.folder
   const pattern = item.metadata.approval?.pattern
   const rule = item.metadata.approval?.rule
+  const tainted = item.metadata.approval?.tainted
   const requests = item.metadata.approval?.recent_requests ?? 0
   const nudge = requests >= (item.metadata.approval?.nudge_at ?? Number.POSITIVE_INFINITY)
   return (
     <div>
       <p className="text-xs font-semibold px-1 pb-1">
-        {t('chat_approval_head')} · <span style={{ color: 'var(--warn)' }}>{t('chat_approval_state')}</span>
+        {item.metadata.approval ? t('chat_approval_head') : item.title} · <span style={{ color: 'var(--warn)' }}>{t('chat_approval_state')}</span>
       </p>
       {said && (
         <p className="text-xs" data-testid="approval-said">
@@ -290,11 +371,15 @@ function ApprovalEntry({ item, grants, starters, busy, error, onAnswer }: EntryP
         inWords={rest || item.description}
         loses={item.metadata.approval?.loses}
         verb={item.metadata.approval?.verb}
+        tainted={tainted}
+        requireDetailsFirst={!canAllowInline(item)}
         busy={busy}
+        error={error}
         onDecline={() => onAnswer('reject')}
         onAllow={() => onAnswer('approve')}
         more={
           <>
+            {tainted === true && <ReviewedSafeButton threadId={threadId} onReviewed={onReviewed} />}
             {site && (
               <button type="button" className="a-btn secondary" disabled={busy} onClick={() => onAnswer('approve_site')}>
                 {t('approval_allow_site', { site })}

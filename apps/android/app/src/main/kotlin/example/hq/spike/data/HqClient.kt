@@ -208,10 +208,14 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
         val read: Boolean? = null,
         /** A vault file HQ hands over with this item (`metadata.artifact_path`), such as an export under Exports/. Fetched in the app, never named in a push. */
         val file: String? = null,
+        /** The web chat this notification belongs to (`chat`), or null when it does not belong to one chat. */
+        val chat: String? = null,
+        /** True when the server included the top-level `chat` field (false on older servers). */
+        val hasChat: Boolean = false,
     )
 
     /** What HQ says an approval is about: [tool] and [args] verbatim, [loses] and [verb] (one of [LOSING_VERBS]) decided by HQ, never by the card's words. */
-    data class ApprovalFacts(val tool: String, val args: String, val loses: Boolean, val verb: String?, val threadId: String? = null, val site: String? = null, val pattern: String? = null, val summary: List<SummaryRow> = emptyList(), val tainted: Boolean = false, val rule: String? = null)
+    data class ApprovalFacts(val tool: String, val args: String, val loses: Boolean, val verb: String?, val threadId: String? = null, val site: String? = null, val pattern: String? = null, val summary: List<SummaryRow> = emptyList(), val tainted: Boolean? = null, val rule: String? = null)
 
     /** One fact an approval card shows in full ("Command", "$ git push"), read by HQ from the call it binds. */
     data class SummaryRow(val label: String, val value: String)
@@ -607,7 +611,8 @@ internal fun siteApprovals(item: JSONObject, meta: JSONObject?): Int? {
 internal fun approvalFacts(meta: JSONObject?): HqClient.ApprovalFacts? {
     val a = meta?.optJSONObject("approval") ?: return null
     val args = if (a.isNull("args")) "" else a.opt("args")?.let { if (it is String) it else it.toString() }.orEmpty()
-    return HqClient.ApprovalFacts(a.optString("tool", ""), args, a.optBoolean("loses", false), losingVerb(a), a.optString("thread_id", "").ifBlank { null }, if (a.isNull("site")) null else a.optString("site", "").ifBlank { null }, a.optJSONObject("pattern")?.optString("label", "")?.ifBlank { null }, summaryRows(a.optJSONArray("summary")), a.optBoolean("tainted", false), ruleOffer(a))
+    val tainted = if (a.has("tainted") && !a.isNull("tainted")) a.optBoolean("tainted") else null
+    return HqClient.ApprovalFacts(a.optString("tool", ""), args, a.optBoolean("loses", false), losingVerb(a), a.optString("thread_id", "").ifBlank { null }, if (a.isNull("site")) null else a.optString("site", "").ifBlank { null }, a.optJSONObject("pattern")?.optString("label", "")?.ifBlank { null }, summaryRows(a.optJSONArray("summary")), tainted, ruleOffer(a))
 }
 
 /**

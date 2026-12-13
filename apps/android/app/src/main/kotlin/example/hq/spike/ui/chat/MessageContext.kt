@@ -12,6 +12,8 @@ data class MessageContext(
     val editing: String?,
     val offline: Boolean,
     val running: Boolean,
+    val threadId: String? = null,
+    val onMarkReviewed: (suspend (String) -> Unit)? = null,
 )
 
 object ChatItems {

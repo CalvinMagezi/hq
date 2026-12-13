@@ -70,6 +70,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import example.hq.spike.R
 import example.hq.spike.data.SandboxGrantProfile
 import example.hq.spike.ui.chat.blocks.IconAction
@@ -244,20 +245,73 @@ fun SignOutAsk(ui: InboxUi, actions: InboxActions) {
     example.hq.spike.ui.shell.ConfirmDialog(example.hq.spike.ui.shell.ConfirmCopy.signOutDevice(context, name), { actions.onAskSignOut(null) }, actions.onSignOutConfirm, busy = ui.signingOut, error = ui.signOutError)
 }
 
+/** Most unattached ("Not from this chat") requests shown inline in a chat; the rest stay behind Needs you. */
+const val OTHER_CHAT_LIMIT = 3
+
 /**
  * The requests a chat is waiting on, shown in that chat above the composer with the same card and the same buttons as the
  * Inbox, so the owner answers where they asked. Answering here answers the Inbox item.
  */
 @Composable
-fun ChatNeeds(cards: List<InboxCard>, ui: InboxUi, actions: InboxActions, layerOpen: Boolean = example.hq.spike.ui.shell.LocalNeedsLayerOpen.current, resolved: List<Resolved> = emptyList()) {
-    if (cards.isEmpty() && resolved.isEmpty()) return
+fun ChatNeeds(
+    cards: List<InboxCard>,
+    ui: InboxUi,
+    actions: InboxActions,
+    layerOpen: Boolean = example.hq.spike.ui.shell.LocalNeedsLayerOpen.current,
+    resolved: List<Resolved> = emptyList(),
+    otherCards: List<InboxCard> = emptyList(),
+    threadId: String? = null,
+    onMarkReviewed: (suspend (String) -> Unit)? = null,
+) {
+    if (cards.isEmpty() && otherCards.isEmpty() && resolved.isEmpty()) return
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for (r in resolved) ResolvedStub(r)
         // While Needs you is open it holds the live buttons, so the thread keeps a stub: one answer to a request on the screen, never two.
-        if (!layerOpen) Text(stringResource(R.string.chat_needs_ok_title), style = SmallText, color = Mts.InkMuted)
+        if (cards.isNotEmpty() && !layerOpen) Text(stringResource(R.string.chat_needs_ok_title), style = SmallText, color = Mts.InkMuted)
         for (card in cards) {
-            if (layerOpen) WaitingStub(card) else NeedCard(card, ui.answering[card.id], ui.offline, actions, onTakeLook = { actions.onDetails(it) }, starters = ui.sandboxStarters)
+            if (layerOpen) WaitingStub(card) else NeedCard(card, ui.answering[card.id], ui.offline, actions, onTakeLook = { actions.onDetails(it) }, starters = ui.sandboxStarters, threadId = threadId, onMarkReviewed = onMarkReviewed)
         }
+        if (otherCards.isNotEmpty()) {
+            Text(stringResource(R.string.chat_approval_other_header), style = SmallText, color = Mts.InkMuted)
+            for (card in otherCards) {
+                if (layerOpen) WaitingStub(card) else NeedCard(card, ui.answering[card.id], ui.offline, actions, onTakeLook = { actions.onDetails(it) }, starters = ui.sandboxStarters, threadId = threadId, onMarkReviewed = onMarkReviewed)
+            }
+        }
+    }
+}
+
+/** Button shown on a tainted card or the latest tainted HQ reply to call POST /api/chat/threads/{id}/reviewed. */
+@Composable
+fun ReviewedSafeButton(
+    threadId: String,
+    onMarkReviewed: suspend (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var busy by remember(threadId) { mutableStateOf(false) }
+    var done by remember(threadId) { mutableStateOf(false) }
+    var error by remember(threadId) { mutableStateOf<String?>(null) }
+    if (done) return
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        example.hq.spike.ui.helpers.OutlineButton(
+            label = stringResource(R.string.chat_reviewed_safe),
+            enabled = !busy,
+        ) {
+            if (busy) return@OutlineButton
+            busy = true
+            error = null
+            scope.launch {
+                try {
+                    onMarkReviewed(threadId)
+                    done = true
+                } catch (e: Exception) {
+                    error = e.message?.ifBlank { null } ?: "Couldn't mark as reviewed."
+                } finally {
+                    busy = false
+                }
+            }
+        }
+        error?.let { Text(it, style = HqType.BodySm, color = Mts.Amber) }
     }
 }
 
@@ -314,25 +368,44 @@ internal fun SummaryBox(rows: List<example.hq.spike.data.HqClient.SummaryRow>) {
     }
 }
 
+/** Whether [card] needs an owner decision (as opposed to an update, silenced item, or fleet-handled helper request). */
+private fun needsOwnerAnswer(card: InboxCard): Boolean =
+    card.kind != CardKind.Update && !card.silenced && !card.fromHelpers
+
 /**
- * The requests in [needs] that came from the chat [threadId]: its approvals, and the access requests of the helpers it watches
- * ([sessionIds]). None while the chat has no id yet.
+ * The requests in [needs] that belong to the chat [threadId]: matched by the server's `chat` field when present,
+ * falling back to approval threadId and watched sandbox-grants sessions for older servers. None while the chat has no id yet.
  */
 fun needsOfChat(needs: List<InboxCard>, threadId: String?, sessionIds: Set<String> = emptySet()): List<InboxCard> =
-    if (threadId == null) emptyList() else needs.filter { ofChat(it, threadId, sessionIds) }
+    if (threadId == null) emptyList() else needs.filter { ofChat(it, threadId, sessionIds) && needsOwnerAnswer(it) }
+
+/** Unattached owner-answer requests (`chat == null`, shown under "Not from this chat"), capped at [limit]. */
+fun otherNeedsOfChat(needs: List<InboxCard>, limit: Int = OTHER_CHAT_LIMIT): List<InboxCard> =
+    needs.filter { it.hasChat && it.chat == null && needsOwnerAnswer(it) }.take(limit)
 
 /** The answers given a moment ago to requests of the chat [threadId], shown in place of their cards. */
 fun resolvedOfChat(resolved: List<Resolved>, threadId: String?, sessionIds: Set<String> = emptySet()): List<Resolved> =
     if (threadId == null) emptyList() else resolved.filter { ofChat(it.card, threadId, sessionIds) }
 
-private fun ofChat(card: InboxCard, threadId: String, sessionIds: Set<String>): Boolean = when (card.kind) {
-    CardKind.Approval -> card.threadId == threadId
-    CardKind.SandboxGrant -> card.sandboxGrant?.sessionId?.let { it in sessionIds } == true
-    else -> false
-}
+private fun ofChat(card: InboxCard, threadId: String, sessionIds: Set<String>): Boolean =
+    if (card.hasChat) card.chat == threadId
+    else when (card.kind) {
+        CardKind.Approval -> card.threadId == threadId
+        CardKind.SandboxGrant -> card.sandboxGrant?.sessionId?.let { it in sessionIds } == true
+        else -> false
+    }
 
 @Composable
-private fun NeedCard(card: InboxCard, answer: Answer?, offline: Boolean, actions: InboxActions, onTakeLook: (InboxCard) -> Unit, starters: List<SandboxGrantProfile> = emptyList()) {
+private fun NeedCard(
+    card: InboxCard,
+    answer: Answer?,
+    offline: Boolean,
+    actions: InboxActions,
+    onTakeLook: (InboxCard) -> Unit,
+    starters: List<SandboxGrantProfile> = emptyList(),
+    threadId: String? = null,
+    onMarkReviewed: (suspend (String) -> Unit)? = null,
+) {
     val shape = RoundedCornerShape(16.dp)
     val waiting = card.kind == CardKind.HelperAsks
     Column(
@@ -357,6 +430,10 @@ private fun NeedCard(card: InboxCard, answer: Answer?, offline: Boolean, actions
             if (card.tainted) Text(stringResource(R.string.approval_tainted_note), style = HqType.BodySm, color = Mts.Amber)
         } else {
             Text(if (card.kind == CardKind.SignIn) signInBody(card) else card.body, style = HqType.BodySm.copy(fontSize = 15.sp, lineHeight = 22.sp), color = Mts.Ink, maxLines = BODY_LINES, overflow = TextOverflow.Ellipsis)
+            if (card.tainted) Text(stringResource(R.string.approval_tainted_note), style = HqType.BodySm, color = Mts.Amber)
+        }
+        if (card.tainted && threadId != null && onMarkReviewed != null) {
+            ReviewedSafeButton(threadId, onMarkReviewed)
         }
         (answer as? Answer.Failed)?.let { Text(it.reason, style = HqType.BodySm, color = Mts.Amber) }
         AnswerRow(card, answer, offline, actions, onTakeLook, starters = starters)

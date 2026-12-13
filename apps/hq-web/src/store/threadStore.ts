@@ -79,6 +79,8 @@ export interface ThreadMessage {
   quickReplies?: string[]
   /** The settings cards this reply shows, by id (`meta.settings_cards`); HQ describes each card when it is drawn. */
   settingsCards?: string[]
+  /** Outside-text source that tainted this reply (`meta.taint`), when non-null. */
+  taint?: string
   /** Files this reply made, checked by the server. */
   files?: ReplyFile[]
   /** The notes HQ remembered and showed the model for this reply, by number. */

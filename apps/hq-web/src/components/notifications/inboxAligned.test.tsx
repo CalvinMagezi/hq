@@ -28,7 +28,7 @@ const item = (over: Partial<NotificationItem> & { id: string }): NotificationIte
 
 const approval = item({
   id: 'a1',
-  metadata: { approval: { tool: 'bash', args: { command: 'rm old.tar' }, loses: true, verb: 'delete' } },
+  metadata: { approval: { tool: 'bash', args: { command: 'rm old.tar' }, loses: true, verb: 'delete', tainted: false } },
 })
 const taskUpdate = item({ id: 'u1', kind: 'value_item', title: 'A task is ready to check', actions: ['dismiss'], metadata: { extra: { source_task: 'task_ready_for_review' } } })
 const taskCheck = item({ id: 't1', title: 'GARDEN-004: Write the README', description: 'A long task description.', metadata: { extra: { source_task: 'task_ready_for_review' }, link: '/tasks?task=abc123' } })

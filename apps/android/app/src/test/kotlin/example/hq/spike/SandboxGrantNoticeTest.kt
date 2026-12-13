@@ -69,7 +69,7 @@ class SandboxGrantNoticeTest {
         )
         val card = InboxWords.card(AlertPoster.itemOf(raw))
         assertEquals(CardKind.SandboxGrant, card.kind)
-        assertEquals("hq://inbox/val_sg_1", AlertPoster.linkFor(card))
+        assertEquals("hq://chat", AlertPoster.linkFor(card))
 
         val general = AlertPoster.build(c, card, details = false, quiet = false)
         assertEquals("Access request", general.extras.getCharSequence(Notification.EXTRA_TITLE).toString())

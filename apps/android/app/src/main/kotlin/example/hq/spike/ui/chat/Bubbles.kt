@@ -153,6 +153,7 @@ fun ReplyBubble(
     message: UiMessage, blocks: BlockActions, lifted: Boolean = false, modifier: Modifier = Modifier, onUsed: ((String) -> Unit)? = null,
     /** A question card's buttons, or the answer given; null for a message that offers none. */
     quick: QuickReplies.State? = null, onQuickReply: (String, String) -> Unit = { _, _ -> }, onQuickOther: (String) -> Unit = {},
+    showReviewedButton: Boolean = false, threadId: String? = null, onMarkReviewed: (suspend (String) -> Unit)? = null,
 ) = ReplyFrame(modifier, if (lifted) Mts.Line else Mts.Hairline) {
     if (message.text.isNotBlank()) ReplyBody(message.text, blocks)
     val cards = remember(message.tools) { StepCards.of(message.tools) }
@@ -169,6 +170,9 @@ fun ReplyBubble(
     if (quick != null && !lifted) QuickReplyRow(quick, { text -> onQuickReply(message.id, text) }, { onQuickOther(message.id) })
     // A settings card is HQ's own drawing of a setting, never text from the reply: only a saved reply names one.
     if (!lifted && !message.id.startsWith("local-")) message.settingsCards.forEach { id -> SettingsCardHost(id, blocks.onOpenLink, Modifier.padding(top = 12.dp)) }
+    if (!lifted && showReviewedButton && !message.taint.isNullOrBlank() && threadId != null && onMarkReviewed != null) {
+        example.hq.spike.ui.inbox.ReviewedSafeButton(threadId, onMarkReviewed, Modifier.padding(top = 8.dp))
+    }
 }
 
 /**

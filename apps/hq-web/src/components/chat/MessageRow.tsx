@@ -46,6 +46,7 @@ export interface RowProps {
     quick: boolean
     quickOther: boolean
     fold: boolean
+    markReviewed?: boolean
   }
   acts: RowActs
 }
@@ -94,7 +95,10 @@ export const MessageRow = memo(function MessageRow({ m, quoted, quick, picking, 
             fromTopics: m.fromTopics,
             changedNotes: m.changedNotes,
             settingsCards: m.settingsCards,
+            taint: m.taint,
+            threadId: m.threadId,
           }}
+          showReviewedButton={!!can.markReviewed}
           quoted={quoted}
           quick={quick}
           onQuickPick={can.quick ? (text) => acts.quickPick(m, text) : undefined}
