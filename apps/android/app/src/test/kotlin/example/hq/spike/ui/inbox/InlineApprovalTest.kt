@@ -101,4 +101,46 @@ class InlineApprovalTest {
         rule.onNodeWithText("Denied").assertIsDisplayed()
         assertEquals(0, rule.onAllNodesWithText("Allow once").fetchSemanticsNodes().size)
     }
+
+    @Test fun safetyACardWithNoSummaryAndNoTaintedInfoNeverShowsInlineAllow() {
+        val shortNoTaint = HqClient.InboxItem(
+            "val_plain", "action_needed", "Allow HQ to open PRs for owner/demo?", "Short body.", "pending", "2026-12-13T10:00:00+00:00",
+            null, "session-publish", "action_needed", listOf("approve", "reject"),
+            approval = null, chat = null, hasChat = true,
+        )
+        val card = InboxWords.card(shortNoTaint)
+        assertFalse(card.canAllow)
+        rule.setContent { HqTheme { ChatNeeds(emptyList(), InboxUi(loaded = true, needs = listOf(card)), InboxActions(), layerOpen = false, otherCards = listOf(card)) } }
+        rule.onNodeWithText("Not from this chat").assertIsDisplayed()
+        assertEquals(0, rule.onAllNodesWithText("Allow once").fetchSemanticsNodes().size)
+    }
+
+    @Test fun needsOfChatMatchesByServerChatAndOtherNeedsCapsAtThree() {
+        val dlg = InboxCard("d1", CardKind.HelperAsks, "Helper", "Run?", "", "", CardIcon.Sparkle, "hs-1", true, "Allow once", null, "", "pending", chat = "th-1", hasChat = true)
+        val cmd = InboxCard("c1", CardKind.Approval, "Cmd", "b", "", "", CardIcon.Info, null, false, "Allow", null, "", "pending", chat = "th-1", hasChat = true)
+        val others = (1..5).map { i -> InboxCard("o$i", CardKind.Approval, "Other $i", "b", "", "", CardIcon.Info, null, false, "Allow", null, "", "pending", chat = null, hasChat = true) }
+        val all = listOf(dlg, cmd) + others
+        assertEquals(listOf("d1", "c1"), needsOfChat(all, "th-1").map { it.id })
+        assertEquals(listOf("o1", "o2", "o3"), otherNeedsOfChat(all).map { it.id })
+    }
+
+    @Test fun taintedCardShowsReviewedSafeButton() {
+        val card = InboxWords.card(tainted(loses = false))
+        var reviewedThread: String? = null
+        rule.setContent {
+            HqTheme {
+                ChatNeeds(
+                    listOf(card),
+                    InboxUi(loaded = true, needs = listOf(card)),
+                    InboxActions(),
+                    layerOpen = false,
+                    threadId = "th-1",
+                    onMarkReviewed = { tid -> reviewedThread = tid },
+                )
+            }
+        }
+        rule.onNodeWithText("I checked this, it's safe").assertIsDisplayed().performClick()
+        rule.waitForIdle()
+        assertEquals("th-1", reviewedThread)
+    }
 }

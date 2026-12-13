@@ -139,8 +139,11 @@ class InboxWordsTest {
     }
 
     @Test fun anApprovalKeepsItsOwnWordsAndAllowsOnlyWhenShort() {
-        assertTrue(InboxWords.card(item("Delete 3 old backups?", "The nightly backup wants to remove the 3 oldest copies.", source = "backup-task")).canAllow)
-        val long = InboxWords.card(item("Run this?", "x".repeat(500)))
+        val untainted = example.hq.spike.data.HqClient.ApprovalFacts("bash", "{}", loses = false, verb = null, tainted = false)
+        assertTrue(InboxWords.card(item("Delete 3 old backups?", "The nightly backup wants to remove the 3 oldest copies.", source = "backup-task").copy(approval = untainted)).canAllow)
+        // Without a summary or taint info, details must be opened first even when short.
+        assertFalse(InboxWords.card(item("Delete 3 old backups?", "The nightly backup wants to remove the 3 oldest copies.", source = "backup-task")).canAllow)
+        val long = InboxWords.card(item("Run this?", "x".repeat(500)).copy(approval = untainted))
         assertFalse(long.canAllow)
         assertTrue(long.body.length <= 401)
     }
@@ -155,10 +158,11 @@ class InboxWordsTest {
     }
 
     @Test fun anApprovalOfExactlyTheCapIsNotCutAndCanBeAnsweredFromTheCard() {
-        val exact = InboxWords.card(item("Run this?", "y".repeat(400)))
+        val untainted = example.hq.spike.data.HqClient.ApprovalFacts("bash", "{}", loses = false, verb = null, tainted = false)
+        val exact = InboxWords.card(item("Run this?", "y".repeat(400)).copy(approval = untainted))
         assertTrue(exact.canAllow)
         assertEquals("y".repeat(400), exact.body)
-        assertFalse(InboxWords.card(item("Run this?", "y".repeat(401))).canAllow)
+        assertFalse(InboxWords.card(item("Run this?", "y".repeat(401)).copy(approval = untainted)).canAllow)
     }
 
     @Test fun anUpdateHasNoAnswerAndAFittingIcon() {

@@ -5913,3 +5913,5 @@ host_ago_hours: "{n}h ago"
 host_ago_days:
   one: "{n} day ago"
   other: "{n} days ago"
+chat_approval_other_header: "Not from this chat"
+chat_reviewed_safe: "I checked this, it's safe"

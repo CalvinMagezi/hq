@@ -14,6 +14,8 @@ use tracing::{info, warn};
 
 use crate::WsState;
 use crate::error::ApiError;
+#[cfg(test)]
+use hq_db::notification_chat::web_chat_of;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -71,7 +73,7 @@ fn approval_from_row(row: &rusqlite::Row) -> rusqlite::Result<Option<serde_json:
     let dedup_key = row.get::<_, Option<String>>(18)?;
     let thread_id = dedup_key
         .as_deref()
-        .and_then(web_chat_of)
+        .and_then(hq_db::notification_chat::web_chat_of)
         .map(str::to_string);
     let scope = dedup_key
         .as_deref()
@@ -127,12 +129,18 @@ fn approval_from_row(row: &rusqlite::Row) -> rusqlite::Result<Option<serde_json:
     })))
 }
 
-/// The web chat an owner approval came from, read from its key (`owner-approval:web:<thread>:...`),
-/// so that chat shows the same card. `None` for another chat app or a chat not saved yet.
-fn web_chat_of(dedup_key: &str) -> Option<&str> {
-    let rest = dedup_key.strip_prefix("owner-approval:web:")?;
-    let (thread, _) = rest.split_once(':')?;
-    (!thread.is_empty() && thread != "new").then_some(thread)
+/// The web chat a notification belongs to, read only from its stored key and tables (never
+/// model-written text). `None` serializes as JSON `null`.
+fn chat_of(conn: &rusqlite::Connection, row: &rusqlite::Row) -> rusqlite::Result<Option<String>> {
+    let source_task: String = row.get(1)?;
+    let dialog_session: Option<String> = row.get(10)?;
+    let dedup_key: Option<String> = row.get(18)?;
+    hq_db::notification_chat::chat_of(
+        conn,
+        &source_task,
+        dedup_key.as_deref(),
+        dialog_session.as_deref(),
+    )
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -167,6 +175,8 @@ pub(crate) struct NotificationItem {
     /// Whether it may buzz a device at all (`web_push::alerts_owner`): the phone posts a notice
     /// only for these. An item that does not stays in the Inbox, and counts where it counted before.
     pub(crate) alert: bool,
+    /// The web chat this notification belongs to, or `null` when it does not belong to one chat.
+    pub(crate) chat: Option<String>,
     /// Why it left Needs you by itself (`auto_tidy:<rule>`), for the Done list's "No longer
     /// waiting". Absent for every other item.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -302,7 +312,11 @@ fn dialog_from_row(
     Ok(Some(crate::dialog_answer::dialog_view(&alert)))
 }
 
-fn notification_from_row(row: &rusqlite::Row) -> rusqlite::Result<NotificationItem> {
+fn notification_from_row(
+    conn: &rusqlite::Connection,
+    row: &rusqlite::Row,
+) -> rusqlite::Result<NotificationItem> {
+    let chat = chat_of(conn, row)?;
     let id: String = row.get(0)?;
     let source_task: String = row.get(1)?;
     let kind_str: String = row.get(2)?;
@@ -431,6 +445,7 @@ fn notification_from_row(row: &rusqlite::Row) -> rusqlite::Result<NotificationIt
             dedup_key.as_deref(),
             false,
         ),
+        chat,
         expired_reason: row.get(23)?,
     })
 }
@@ -474,7 +489,7 @@ fn scan_value_rows(
         let sql = format!("{VALUE_ITEM_COLUMNS}{filter}{cleared}");
         let mut stmt = conn.prepare(&sql)?;
         Ok(stmt
-            .query_map([], notification_from_row)?
+            .query_map([], |row| notification_from_row(conn, row))?
             .collect::<rusqlite::Result<Vec<_>>>()?)
     })
 }

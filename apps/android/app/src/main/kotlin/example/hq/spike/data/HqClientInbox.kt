@@ -34,6 +34,8 @@ suspend fun HqClient.notifications(state: String?, limit: Int = 50): HqClient.In
                     siteApprovals(n, meta), openLabel = extra?.optStringOrNull("open_label"),
                     read = if (n.has("read")) n.optBoolean("read") else null,
                     file = meta?.optStringOrNull("artifact_path"),
+                    chat = n.optStringOrNull("chat"),
+                    hasChat = n.has("chat"),
                 )
             },
             o.optInt("unread_count", 0), o.optInt("pending_approvals_count", 0),
@@ -74,3 +76,9 @@ suspend fun HqClient.answerDialog(id: String, choice: String) {
 suspend fun HqClient.sendSessionKeys(sessionId: String, keys: List<String>) {
     send(authed("/api/harness-sessions/${java.net.URLEncoder.encode(sessionId, "UTF-8")}/send").post(JSONObject().put("keys", JSONArray(keys)).toString().toRequestBody("application/json".toMediaType())).build()) { }
 }
+
+/** Marks outside-text replies in [threadId] as reviewed by the owner; returns how many were cleared. */
+suspend fun HqClient.markThreadReviewed(threadId: String): Int =
+    send(authed("/api/chat/threads/${java.net.URLEncoder.encode(threadId, "UTF-8")}/reviewed").post(HqClient.EMPTY_JSON).build()) { text ->
+        JSONObject(text).optInt("reviewed", 0)
+    }

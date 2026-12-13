@@ -1522,3 +1522,94 @@ fn edge_worker_cards_that_need_yes_offer_approve_and_reject() {
         assert_eq!(second.actions, ["approve", "reject"]);
     }
 }
+
+#[test]
+fn notifications_emit_top_level_chat_from_keys_and_tables_only() {
+    use hq_core::types::{ValueItem, ValueKind};
+    let db = hq_db::Database::open_memory().unwrap();
+    db.with_conn(|c| {
+        hq_db::harness_sessions_registry::insert(
+            c,
+            &hq_db::harness_sessions_registry::NewSession {
+                id: "hs-chat",
+                harness: "claude-code",
+                label: "helper",
+                cwd: "/tmp",
+                mission_id: None,
+                placement: hq_db::harness_sessions_registry::Placement {
+                    host: "local",
+                    agent_name: "a1",
+                    workspace_id: "",
+                    pane_id: "",
+                },
+                purpose: None,
+            },
+        )?;
+        hq_db::harness_sessions_registry::watch_from_chat(c, "hs-chat", "th-session", true)?;
+        c.execute(
+            "INSERT INTO initiatives (id, space_id, name, slug, id_prefix) VALUES ('in-1', 'personal', 'Work', 'work', 'W')",
+            [],
+        )?;
+        hq_db::tasks::create_task(
+            c,
+            "tk-coder",
+            "in-1",
+            &hq_db::tasks::NewTask {
+                title: "job",
+                created_by: "test",
+                ..Default::default()
+            },
+        )?;
+        hq_db::coder_jobs::ensure(
+            c,
+            &hq_db::coder_jobs::NewJob {
+                task_id: "tk-coder",
+                repo: "owner/demo",
+                budget_usd: 2.0,
+                credit_cap: None,
+                model: None,
+                origin_thread: Some("th-coder"),
+                budget_firm: false,
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+
+    let oa = ValueItem::new("owner-approval", ValueKind::ActionNeeded, "oa", "body")
+        .with_dedup_key("owner-approval:web:th-owner:xyz");
+    let cmd = ValueItem::new("session-command", ValueKind::ActionNeeded, "cmd", "body")
+        .with_dedup_key("command-approval:hs-chat:abcd");
+    let coder = ValueItem::new(
+        "edge-worker-dispatch",
+        ValueKind::ActionNeeded,
+        "coder",
+        "body",
+    )
+    .with_dedup_key("edge-worker-dispatch-repo:owner/demo#tk-coder");
+    let spoof = ValueItem::new(
+        "session-publish",
+        ValueKind::ActionNeeded,
+        "owner-approval:web:th-spoof:1",
+        "session hs-chat",
+    )
+    .with_dedup_key("publish-grant:owner/demo");
+    for item in [&oa, &cmd, &coder, &spoof] {
+        hq_db::value_items::emit(&db, item).unwrap();
+    }
+
+    let items = scan_value_items(&db, Some("pending")).unwrap();
+    let json_chat = |title: &str| {
+        let item = items.iter().find(|n| n.title == title).unwrap();
+        let val = serde_json::to_value(item).unwrap();
+        assert!(val.as_object().unwrap().contains_key("chat"));
+        val["chat"].clone()
+    };
+    assert_eq!(json_chat("oa"), serde_json::json!("th-owner"));
+    assert_eq!(json_chat("cmd"), serde_json::json!("th-session"));
+    assert_eq!(json_chat("coder"), serde_json::json!("th-coder"));
+    assert_eq!(
+        json_chat("owner-approval:web:th-spoof:1"),
+        serde_json::Value::Null
+    );
+}

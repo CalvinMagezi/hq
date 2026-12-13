@@ -86,6 +86,7 @@ interface ApiMessageMeta {
   changed_notes?: unknown
   turn?: unknown
   fold_offer?: unknown
+  taint?: string | null
 }
 
 type ApiSource = ApiSourceMeta | string
@@ -226,6 +227,7 @@ export function toThreadMessage(m: ApiMessage): ThreadMessage {
     changedNotes: toChangedNotes(m.meta?.changed_notes),
     turn: typeof m.meta?.turn === 'string' && m.meta.turn.trim() !== '' ? m.meta.turn.trim() : undefined,
     foldOffer: toFoldOffer(m.meta?.fold_offer),
+    taint: typeof m.meta?.taint === 'string' && m.meta.taint.trim() !== '' ? m.meta.taint : undefined,
   }
 }
 

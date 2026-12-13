@@ -46,6 +46,7 @@ import example.hq.spike.ui.inbox.InboxCard
 import example.hq.spike.ui.inbox.AllowedPage
 import example.hq.spike.ui.inbox.ChatNeeds
 import example.hq.spike.ui.inbox.needsOfChat
+import example.hq.spike.ui.inbox.otherNeedsOfChat
 import example.hq.spike.ui.inbox.resolvedOfChat
 import example.hq.spike.ui.inbox.InboxDetails
 import example.hq.spike.ui.inbox.InboxScreen
@@ -621,7 +622,8 @@ class ShellActivity : ComponentActivity() {
             // ponytail: a refresh slower than RESOLVED_SHOW_MS shows the card again until it lands; the server's 409 covers a second tap.
             val answeredIds = chatResolved.map { it.card.id }.toSet()
             val chatNeeds = needsOfChat(inboxState.shownNeeds, chatState.threadId, watchedSessions).filter { it.id !in answeredIds }
-            val hasChatNeeds = chatNeeds.isNotEmpty()
+            val otherNeeds = otherNeedsOfChat(inboxState.shownNeeds).filter { it.id !in answeredIds }
+            val hasChatNeeds = chatNeeds.isNotEmpty() || otherNeeds.isNotEmpty()
             val blockedByOtherSlot = example.hq.spike.ui.chat.LaterAskDecider.blockedByOtherSlot(
                 connected = shown is Connection.Connected,
                 hasChatNeeds = hasChatNeeds,
@@ -686,8 +688,9 @@ class ShellActivity : ComponentActivity() {
                     if (place != Place.Inbox) lastPlace = place
                     if (place != Place.Inbox) LaunchedEffect(place) { example.hq.spike.update.AppVisibility.inChat = place == Place.Chat; if (place == Place.Chat) example.hq.spike.ui.chat.clearReplyNotice(this@ShellActivity) }
                     when (place) {
-                        Place.Chat -> ChatScreen(chatState, chat.actions, status = shown, onStartHq = ::tryStartAgain, onAiKeys = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Keys) }, onSignIn = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Notifications) }, needs = { ChatNeeds(chatNeeds, inboxState, inbox.actions, resolved = chatResolved) }, hasNeeds = hasChatNeeds || chatResolved.isNotEmpty(), onVoice = ::speakToHq,
-                            away = { example.hq.spike.ui.inbox.AwayCard(inboxState, inbox.actions, onSeeAll = { inbox.actions.onTab(example.hq.spike.ui.inbox.InboxTab.Updates); requested = Place.Inbox }) })
+                        Place.Chat -> ChatScreen(chatState, chat.actions, status = shown, onStartHq = ::tryStartAgain, onAiKeys = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Keys) }, onSignIn = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Notifications) }, needs = { ChatNeeds(chatNeeds, inboxState, inbox.actions, resolved = chatResolved, otherCards = otherNeeds, threadId = chatState.threadId, onMarkReviewed = inbox::markThreadReviewed) }, hasNeeds = hasChatNeeds || chatResolved.isNotEmpty(), onVoice = ::speakToHq,
+                            away = { example.hq.spike.ui.inbox.AwayCard(inboxState, inbox.actions, onSeeAll = { inbox.actions.onTab(example.hq.spike.ui.inbox.InboxTab.Updates); requested = Place.Inbox }) },
+                            onMarkReviewed = inbox::markThreadReviewed)
                         Place.Notes -> NotesPlace(notesState)
                         Place.Inbox -> InboxPlace(inboxState, chatState, tasksState)
                         Place.Tasks -> TasksPlace(tasksState)

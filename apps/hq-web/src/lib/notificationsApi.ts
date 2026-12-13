@@ -39,6 +39,8 @@ export interface ApprovalQuote {
   nudge_at?: number
   /** What the card shows in full in place of the raw arguments, read from the bound call: absent for most tools and from an older HQ. */
   summary?: ApprovalSummaryRow[] | null
+  /** True when the chat had read outside text before asking; absent on older HQ or non-owner-approval cards. */
+  tainted?: boolean
 }
 
 export interface ApprovalSummaryRow {
@@ -82,6 +84,8 @@ export interface NotificationItem {
   owner_only?: boolean
   /** Who it is from: `you`, `helpers` or `system`. Absent from an older HQ. */
   source_group?: string
+  /** The web chat this item belongs to, or null when it does not belong to one chat. Absent from an older HQ. */
+  chat?: string | null
   /** Why it left Needs you by itself: `auto_tidy:<rule>`, or `hq_cleared:<rule>: <HQ's note>` when HQ cleared it. */
   expired_reason?: string
 }
@@ -230,6 +234,11 @@ export function inInboxTab(item: Pick<NotificationItem, 'state' | 'kind'>, tab: 
   if (tab === 'resolved') return item.state !== 'pending'
   if (item.state !== 'pending') return false
   return tab === 'pending' ? item.kind === 'action_needed' : item.kind !== 'action_needed'
+}
+
+/** Marks outside-text replies in this chat as reviewed by the owner. */
+export function markThreadReviewed(threadId: string): Promise<{ reviewed: number }> {
+  return hqJson(`/api/chat/threads/${encodeURIComponent(threadId)}/reviewed`, 'POST')
 }
 
 export function clearableUpdateIds(items: NotificationItem[]): string[] {

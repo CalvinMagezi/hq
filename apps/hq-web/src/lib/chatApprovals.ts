@@ -1,9 +1,44 @@
-import type { NotificationItem } from './notificationsApi'
+import { isFleetHandled, type NotificationItem } from './notificationsApi'
 import { isSandboxGrantNotification, parseSandboxGrantNotification } from './sandboxGrantsApi'
 
 const SAID = 'You said:'
 
-/** The approval items that belong to one web chat, oldest first. Includes sandbox-grants requests for sessions this chat watches. */
+/** Most unattached ("Not from this chat") requests shown inline in a chat; the rest stay in Needs you. */
+export const OTHER_CHAT_LIMIT = 3
+
+/** Whether a notification waits for an owner decision (as opposed to a dismiss-only update or fleet-handled helper item). */
+export function needsOwnerAnswer(item: NotificationItem): boolean {
+  if (item.kind !== 'action_needed' || item.silenced || isFleetHandled(item)) return false
+  if (item.metadata.dialog && !item.metadata.dialog.answered) return true
+  return item.actions.some((a) => a !== 'dismiss' && a !== 'acknowledge')
+}
+
+/**
+ * Whether an approval card may show an inline Allow button without opening Details first.
+ * A card with neither a structured summary nor taint information must open Details first.
+ */
+export function canAllowInline(item: NotificationItem): boolean {
+  const approval = item.metadata.approval
+  if (!approval) return false
+  const hasSummary = Boolean(approval.summary?.length)
+  const hasTaintInfo = typeof approval.tainted === 'boolean'
+  if (!hasSummary && !hasTaintInfo) return false
+  // After outside text, only a card whose summary says what it does may answer inline, and not one that loses something.
+  if (approval.tainted === true && (!hasSummary || approval.loses)) return false
+  return true
+}
+
+function belongsToThread(item: NotificationItem, threadId: string, watched: Set<string>): boolean {
+  if (item.chat !== undefined) return item.chat === threadId
+  if (item.metadata.approval?.thread_id === threadId) return true
+  if (watched.size > 0 && isSandboxGrantNotification(item)) {
+    const sid = parseSandboxGrantNotification(item).sessionId
+    return sid !== null && watched.has(sid)
+  }
+  return false
+}
+
+/** The items needing an owner answer (and recently resolved ones) that belong to one web chat, oldest first. */
 export function approvalsForThread(
   items: NotificationItem[],
   threadId: string | null,
@@ -12,15 +47,16 @@ export function approvalsForThread(
   if (!threadId) return []
   const watched = new Set(sessionIds)
   return items
-    .filter((i) => {
-      if (i.metadata.approval?.thread_id === threadId) return true
-      if (watched.size > 0 && isSandboxGrantNotification(i)) {
-        const sid = parseSandboxGrantNotification(i).sessionId
-        return sid !== null && watched.has(sid)
-      }
-      return false
-    })
+    .filter((i) => belongsToThread(i, threadId, watched) && (i.state !== 'pending' || needsOwnerAnswer(i)))
     .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
+}
+
+/** Pending owner-answer items with `chat === null` ("Not from this chat"), oldest first, capped at `limit`. */
+export function otherChatApprovals(items: NotificationItem[], limit: number = OTHER_CHAT_LIMIT): NotificationItem[] {
+  return items
+    .filter((i) => i.state === 'pending' && i.chat === null && needsOwnerAnswer(i))
+    .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
+    .slice(0, limit)
 }
 
 /** A voice turn's request starts "You said: “…”"; the words heard and the rest of HQ's description, apart. */

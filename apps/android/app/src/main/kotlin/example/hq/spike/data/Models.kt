@@ -84,6 +84,8 @@ data class StoredMessage(
     val offRecord: Boolean = false,
     /** The piece of work that wrote this message, the owner-facing notice mark and a driver's session, for the work rows. */
     val workMeta: WorkMeta = WorkMeta(),
+    /** Outside-text source that tainted this reply (`meta.taint`), when non-null. */
+    val taint: String? = null,
 ) {
     val spoken: Boolean get() = role == "user" && source == SPOKEN
 
@@ -110,6 +112,7 @@ data class StoredMessage(
                 starredAt = o.optStringOrNull("starred_at"),
                 offRecord = o.optBoolean("off_record", false),
                 workMeta = WorkMeta.from(meta),
+                taint = meta?.optStringOrNull("taint"),
             )
         }
     }

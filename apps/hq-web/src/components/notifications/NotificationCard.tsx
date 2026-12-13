@@ -3,6 +3,7 @@ import { SandboxGrantCard } from '~/components/ui/SandboxGrantCard'
 import { t } from '~/strings'
 import { useState, type ComponentType, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
+import { canAllowInline } from '~/lib/chatApprovals'
 import { answerErrorLine, cardKind, lapsed, serverHqLine, taskCheckId, type CardKind } from '~/lib/inboxCard'
 import { ClipboardCheck, LifeBuoy, ShieldAlert, Sparkles, TriangleAlert } from 'lucide-react'
 import type { NotificationItem } from '~/lib/notificationsApi'
@@ -148,6 +149,8 @@ export function NotificationCard({ notification, selected, onAction, onAnswered,
           inWords={notification.description}
           loses={notification.metadata.approval?.loses}
           verb={notification.metadata.approval?.verb}
+          tainted={notification.metadata.approval?.tainted}
+          requireDetailsFirst={!canAllowInline(notification)}
           busy={loadingAction !== null}
           error={failure}
           onDecline={() => void act(notification.id, 'reject')}
