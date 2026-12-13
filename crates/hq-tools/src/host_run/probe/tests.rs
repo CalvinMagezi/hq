@@ -474,3 +474,40 @@ fn a_program_that_asked_for_no_pager_runs_without_it() {
         "--no-optional-locks"
     );
 }
+
+#[test]
+fn printing_numbered_lines_with_sed_is_a_read() {
+    for argv in [
+        &["sed", "-n", "280,350p", "src/main.rs"][..],
+        &["sed", "-n", "12p", "a.txt", "b.txt"],
+        &["sed", "-n", "1,5p;20,$p", "a.txt"],
+    ] {
+        assert_eq!(kind(argv), Some(Kind::Reads), "{argv:?}");
+    }
+    let argv: Vec<String> = ["sed", "-n", "1,90p", "src/a.rs"].map(String::from).into();
+    assert_eq!(file_words(&argv), ["src/a.rs"], "the script is not a path");
+}
+
+#[test]
+fn every_other_sed_keeps_its_card() {
+    for argv in [
+        &["sed", "-n", "1,5p"][..],
+        &["sed", "1,5p", "a.txt"],
+        &["sed", "-i", "1,5p", "a.txt"],
+        &["sed", "-n", "-i", "a.txt"],
+        &["sed", "-n", "1,5p", "-i", "a.txt"],
+        &["sed", "-n", "-f", "script.sed", "a.txt"],
+        &["sed", "-n", "w out.txt", "a.txt"],
+        &["sed", "-n", "1,5w out.txt", "a.txt"],
+        &["sed", "-n", "1e rm x", "a.txt"],
+        &["sed", "-n", "s/a/b/p", "a.txt"],
+        &["sed", "-n", "/token/p", "a.txt"],
+        &["sed", "-n", "1,5p;e id", "a.txt"],
+        &["sed", "-n", "0p", "a.txt"],
+        &["sed", "-n", "1,5p", "/etc/passwd"],
+        &["sed", "-n", "1,5p", "../x"],
+        &["sed", "-n", "1,5p", ".env"],
+    ] {
+        assert_eq!(kind(argv), None, "{argv:?}");
+    }
+}
