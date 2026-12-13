@@ -3,7 +3,7 @@
 //! what the model says.
 
 use regex::Regex;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
@@ -106,6 +106,10 @@ pub struct TaintTracker {
     driver_turn: Arc<AtomicBool>,
     resumed_by_answer: Arc<AtomicBool>,
     fetches: Arc<std::sync::atomic::AtomicUsize>,
+    /// Spills this session wrote before any hard taint, and whether the chat was softly tainted
+    /// then. Memory only, so no tool argument can add one; the files sit in the vault's `_data`,
+    /// which file tools and the sandboxed shell cannot write.
+    spills: Arc<Mutex<HashMap<String, bool>>>,
     /// This session ran a cloud read or a cloud allow: the push tripwire, for a store that failed.
     cloud_use: Arc<AtomicBool>,
 }
@@ -147,6 +151,28 @@ impl TaintTracker {
         {
             hook(tool_name);
         }
+    }
+
+    /// Record that HQ just spilled `reference`, which can hold no worse than what the chat has
+    /// read by now. A spill written after a hard taint is never recorded.
+    pub fn note_spill(&self, reference: &str) {
+        if !self.is_hard_tainted() {
+            let soft = self.is_tainted();
+            self.spills
+                .lock()
+                .expect("TaintTracker lock poisoned")
+                .insert(reference.to_string(), soft);
+        }
+    }
+
+    /// Whether a recorded spill was written while softly tainted (`Some(true)`) or clean
+    /// (`Some(false)`). `None` for any other ref.
+    pub fn spill_was_soft(&self, reference: &str) -> Option<bool> {
+        self.spills
+            .lock()
+            .expect("TaintTracker lock poisoned")
+            .get(reference.trim())
+            .copied()
     }
 
     /// Run `hook` when this tracker first becomes tainted, so the mark can outlive the session

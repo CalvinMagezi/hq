@@ -8,8 +8,8 @@
 //! What it never touches: anything but `MessageRole::Tool` messages, the tool call itself, and
 //! this step's results. Taint, provenance and approvals are not read from message text (the
 //! `TaintTracker` is marked when a tool returns, and owner approvals key on the call), so a stub
-//! weakens none of them. Reading a spill back through `tool_output_read` is an untrusted source,
-//! so reading a dropped result again taints the session, as it does for any spill.
+//! weakens none of them. A result dropped before any hard taint reads back at the taint the chat
+//! had then, clean or soft (`TaintTracker::note_spill`); any other spill read taints.
 //!
 //! Which sessions get it: those built by `SessionBuilder` with `context_fold.drop_tool_output` on,
 //! that know their vault and have `tool_output_read` registered, live or unattended. Sub-agents
@@ -110,7 +110,7 @@ impl AgentSession {
                 continue;
             }
             let tool = self.tool_name_for(i, id);
-            let r = match hq_tools::spill::write(&vault, &self.session_id, &tool, &msg.content) {
+            let r = match self.spill(&vault, &tool, &msg.content) {
                 Ok(r) => r,
                 Err(e) => {
                     debug!(error = %e, "drop_tool_output: could not spill");

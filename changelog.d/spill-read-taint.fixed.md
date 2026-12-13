@@ -1,0 +1,1 @@
+**Reading back your chat's own trimmed output no longer adds approval cards.** A tool result that was dropped or cut before the chat had read any outside page, mail or file can be read back without raising how strictly the chat is treated, including in a chat that has only looked around your project folders.
