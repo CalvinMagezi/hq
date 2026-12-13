@@ -113,6 +113,20 @@ pub fn find_active_by_dedup(
     })
 }
 
+/// Expire the open items from `source_task` under any other key: a producer keyed by day uses
+/// this so yesterday's card does not stack under today's. Expired, not dismissed: the owner
+/// decided nothing.
+pub fn expire_superseded(db: &Database, source_task: &str, keep_key: &str) -> Result<usize> {
+    db.with_conn(|c| {
+        Ok(c.execute(
+            "UPDATE value_items SET state = 'expired' \
+             WHERE source_task = ?1 AND dedup_key IS NOT ?2 \
+               AND state IN ('pending','routed','delivered')",
+            params![source_task, keep_key],
+        )?)
+    })
+}
+
 /// Canonical emit: atomically insert unless an active or dismissed item with
 /// the same (kind, dedup_key) already exists, in which case collapse (skip).
 /// Housekeeping nudges and digests share one budget of [`NUDGE_DAILY_CAP`] per rolling
@@ -1106,6 +1120,27 @@ mod tests {
         })
         .unwrap();
         assert!(!restore_dismissed(&db, &item.id, 600).unwrap(), "too late");
+    }
+
+    #[test]
+    fn todays_queue_alert_expires_yesterdays_and_is_look_only() {
+        let db = Database::open_memory().unwrap();
+        let alert = |key: &str| {
+            ValueItem::new("task_queue_alert", ValueKind::ActionNeeded, "t", "b")
+                .with_dedup_key(key)
+        };
+        emit(&db, &alert("task-queue-alert-2000-01-01")).unwrap();
+        let today = "task-queue-alert-2000-01-02";
+        assert_eq!(
+            expire_superseded(&db, "task_queue_alert", today).unwrap(),
+            1
+        );
+        emit(&db, &alert(today)).unwrap();
+        assert_eq!(
+            expire_superseded(&db, "task_queue_alert", today).unwrap(),
+            0
+        );
+        assert!(crate::inbox_prefs::is_notice(Some(today)));
     }
 
     #[test]

@@ -138,6 +138,7 @@ pub const NOTICE_KEYS: &[&str] = &[
     "bash-sandbox-refusing-",
     "edge-worker-dispatch-",
     "subagent-run-",
+    "task-queue-alert-",
 ];
 
 /// Whether a dedup key is one of the look-only notices ([`NOTICE_KEYS`]).
