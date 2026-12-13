@@ -1522,6 +1522,7 @@ fn edge_worker_cards_that_need_yes_offer_approve_and_reject() {
         assert_eq!(second.actions, ["approve", "reject"]);
     }
 }
+<<<<<<< HEAD
 
 #[test]
 fn notifications_emit_top_level_chat_from_keys_and_tables_only() {
@@ -1613,3 +1614,5 @@ fn notifications_emit_top_level_chat_from_keys_and_tables_only() {
         serde_json::Value::Null
     );
 }
+=======
+>>>>>>> origin/main
