@@ -829,3 +829,30 @@ async fn a_run_that_stopped_for_money_goes_on_when_hq_may_raise_it() {
         after.blocked_reason
     );
 }
+
+#[tokio::test]
+async fn start_now_begins_work_immediately_and_does_not_double_start_against_a_tick() {
+    let _active = worker_on();
+    let db = Arc::new(db());
+    let (cell, recorder) = chat(&db);
+    let c = connected(true, false, &[]);
+    add(&db, "tk-a", &[DISPATCH_TAG], &[], None);
+
+    // While a tick holds TICK, start_now must not double-start.
+    {
+        let _tick_held = TICK.lock().await;
+        let held = start_now(db.clone(), &by_default(), cell.clone(), &c.app)
+            .await
+            .unwrap();
+        assert_eq!(held, Outcome::Idle);
+        assert!(recorder.questions.lock().unwrap().is_empty());
+    }
+
+    // Once free, start_now starts the job in the same call.
+    let started = start_now(db.clone(), &by_default(), cell, &c.app)
+        .await
+        .unwrap();
+    assert!(matches!(started, Outcome::Started { .. }), "{started:?}");
+    assert_eq!(recorder.questions.lock().unwrap().len(), 1);
+    assert_eq!(job_of(&db, "tk-a").attempts, 1);
+}

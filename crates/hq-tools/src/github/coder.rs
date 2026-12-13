@@ -233,6 +233,17 @@ impl HqCoderTool {
     }
 
     async fn start_with(&self, args: &Value, config: &HqConfig, app: &AppClient) -> Result<Value> {
+        self.start_with_runner(args, config, app, crate::ask::shared_runner_cell())
+            .await
+    }
+
+    async fn start_with_runner(
+        &self,
+        args: &Value,
+        config: &HqConfig,
+        app: &AppClient,
+        runner: crate::ask::RunnerCell,
+    ) -> Result<Value> {
         let repo = repo(args)?;
         let gate = self.open_to_the_owner(&repo, config, app).await?;
         let config = config.clone();
@@ -273,13 +284,25 @@ impl HqCoderTool {
         if !untrusted && app.store().load().is_some_and(|r| !r.first_task_confirmed) {
             app.confirm_first_task()?;
         }
-        dispatch::kick();
+        let outcome = match dispatch::start_now(self.db.clone(), &config, runner, app).await {
+            Ok(outcome) => outcome,
+            Err(e) => {
+                tracing::warn!(error = %e, "hq_coder start: immediate dispatch failed");
+                dispatch::kick();
+                dispatch::Outcome::Off
+            }
+        };
         let waiting = app.store().load().is_some_and(|r| !r.first_task_confirmed);
         let ids: Vec<&str> = started.iter().map(|t| t.display_id.as_str()).collect();
         let mut reply = json!({
             "started": ids,
             "jobs_ahead_in_queue": ahead,
         });
+        if let dispatch::Outcome::Started { task, ask_id } = outcome
+            && started.iter().any(|t| t.display_id == task)
+        {
+            reply["ask_id"] = json!(ask_id);
+        }
         if waiting {
             reply["waiting_for_first_task_yes_in_inbox"] = json!(true);
         }
@@ -1164,14 +1187,34 @@ mod tests {
             assert!(!f.app.store().load().unwrap().first_task_confirmed);
             assert_eq!(reply["waiting_for_first_task_yes_in_inbox"], json!(true));
 
-            // A clean start confirms and does not claim a first-task yes is awaited.
+            // A clean start confirms and starts the job in the same call when a runner is live.
+            struct FakeRunner;
+            #[async_trait]
+            impl crate::ask::AskRunner for FakeRunner {
+                async fn start(&self, req: &crate::ask::AskStart<'_>) -> Result<String> {
+                    Ok(format!("turn-{}", req.ask_id))
+                }
+                async fn turn_active(&self, _thread_id: &str) -> bool {
+                    true
+                }
+            }
+            let _active = crate::skill_model::shipped::set_active_for_this_thread(Some(&[
+                "edge-coding-worker",
+            ]));
+            let runner: crate::ask::RunnerCell = Arc::new(std::sync::OnceLock::new());
+            let _ = runner.set(Arc::new(FakeRunner));
+            let clean_tool = HqCoderTool::new(db(), None);
             let clean = json!({"action": "start", "repo": REPO, "job": "fix bug"});
-            let reply = tool
-                .start_with(&clean, &HqConfig::default(), &f.app)
+            let reply = clean_tool
+                .start_with_runner(&clean, &HqConfig::default(), &f.app, runner)
                 .await
                 .unwrap();
             assert!(f.app.store().load().unwrap().first_task_confirmed);
             assert!(reply.get("waiting_for_first_task_yes_in_inbox").is_none());
+            assert!(
+                reply.get("ask_id").and_then(Value::as_str).is_some(),
+                "clean start should begin the job immediately: {reply}"
+            );
         }
     }
 }

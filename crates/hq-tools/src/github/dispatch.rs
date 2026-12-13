@@ -92,6 +92,23 @@ pub async fn dispatch(
     dispatch_with(db, config, runner, &app).await
 }
 
+/// Starts queued work right away using the same code as a daemon tick, serialized against
+/// concurrent ticks by [`TICK`]. If a tick is already running, kicks the sweeper so the new work
+/// is picked up as soon as that tick finishes and returns `Outcome::Idle`.
+pub async fn start_now(
+    db: Arc<Database>,
+    config: &HqConfig,
+    runner: crate::ask::RunnerCell,
+    app: &AppClient,
+) -> Result<Outcome> {
+    let Ok(_only_one) = TICK.try_lock() else {
+        kick();
+        return Ok(Outcome::Idle);
+    };
+    report_finished(&db);
+    dispatch_with(db, config, runner, app).await
+}
+
 static TICK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static KICK: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
