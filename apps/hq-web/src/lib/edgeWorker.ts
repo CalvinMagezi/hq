@@ -6,7 +6,7 @@ import { t } from '~/strings'
 export interface EdgeRun {
   ask_id: string
   thread_id: string | null
-  status: 'pending' | 'answered' | 'failed'
+  status: 'pending' | 'answered' | 'failed' | 'queued'
   started_at: string
   finished_at: string | null
   task_id: string | null
@@ -14,6 +14,7 @@ export interface EdgeRun {
   job?: EdgeJob | null
   pr_url?: string | null
   notes?: string[]
+  waiting_on?: string | null
 }
 
 export interface EdgeJob {

@@ -151,6 +151,12 @@ pub trait AskRunner: Send + Sync {
 
     /// Ends the reply running in a thread, if there is one.
     async fn stop(&self, _thread_id: &str) {}
+
+    /// Delivers a steer message to the reply running in `thread_id`, if the runner can take one.
+    /// Returns `true` when delivered to a live turn.
+    async fn steer(&self, _thread_id: &str, _message: &str) -> bool {
+        false
+    }
 }
 
 /// Filled once by hq-web; the tools are built before the web server exists.

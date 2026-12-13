@@ -45,6 +45,7 @@ internal fun CoderJobSheet(run: HqClient.EdgeRun, ui: HelpersUi, actions: Helper
                 IconAction(HqIcons.Close, stringResource(R.string.close), iconSize = 24.dp, onClick = actions.onJobClose)
             }
             run.job?.let { Text(HelperWords.jobLine(example.hq.spike.ui.shell.rememberWords(), it), style = HqType.BodySm, color = Mts.InkMuted) }
+            run.waitingOn?.let { Text(it, style = HqType.BodySm, color = Mts.Amber) }
             ui.githubError?.let { Text(it, style = HqType.BodySm, color = Mts.Amber) }
             run.notes.forEach { Text(it, style = HqType.BodySm, color = Mts.Ink) }
             JobLinks(run, actions)

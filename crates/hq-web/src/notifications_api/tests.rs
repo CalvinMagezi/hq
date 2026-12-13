@@ -1462,3 +1462,63 @@ async fn an_owner_ask_card_answered_through_the_inbox_reads_yes() {
         .unwrap();
     assert_eq!(said["answer"], "yes");
 }
+
+#[test]
+fn edge_worker_cards_that_need_yes_offer_approve_and_reject() {
+    use hq_core::types::{ValueItem, ValueKind};
+    let db = hq_db::Database::open_memory().unwrap();
+    let put = |key: &str| {
+        let item = ValueItem::new("edge-worker-dispatch", ValueKind::ActionNeeded, key, "body")
+            .with_dedup_key(key);
+        hq_db::value_items::emit(&db, &item).unwrap();
+    };
+    let first_task_key = "edge-worker-dispatch-first-task#task-1";
+    let repo_key = "edge-worker-dispatch-repo:owner/demo#task-1";
+    let parked_key = "edge-worker-dispatch-parked-task-1-2026-12-13";
+    let model_key = "edge-worker-dispatch-model-missing";
+    let budget_key = "edge-worker-dispatch-budget-task-1-2026-12-13";
+    put(first_task_key);
+    put(repo_key);
+    put(parked_key);
+    put(model_key);
+    put(budget_key);
+
+    let items = scan_value_items(&db, Some("pending")).unwrap();
+    let actions_of = |key: &str| {
+        items
+            .iter()
+            .find(|n| n.title == key)
+            .unwrap()
+            .actions
+            .clone()
+    };
+    assert_eq!(actions_of(first_task_key), ["approve", "reject"]);
+    assert_eq!(actions_of(repo_key), ["approve", "reject"]);
+    assert_eq!(actions_of(parked_key), ["dismiss"]);
+    assert_eq!(actions_of(model_key), ["dismiss"]);
+    assert_eq!(actions_of(budget_key), ["dismiss"]);
+
+    // Dismissing one job's card must not stop a later job from emitting a new card that offers
+    // approve and reject.
+    for (first_key, second_key) in [
+        (first_task_key, "edge-worker-dispatch-first-task#task-2"),
+        (repo_key, "edge-worker-dispatch-repo:owner/demo#task-2"),
+    ] {
+        let first_id = items
+            .iter()
+            .find(|n| n.title == first_key)
+            .unwrap()
+            .id
+            .strip_prefix("val_")
+            .unwrap()
+            .to_string();
+        record_action(&db, &first_id, "dismissed").unwrap();
+        put(second_key);
+        let pending = scan_value_items(&db, Some("pending")).unwrap();
+        let second = pending
+            .iter()
+            .find(|n| n.title == second_key)
+            .expect("a later job gets its own pending card");
+        assert_eq!(second.actions, ["approve", "reject"]);
+    }
+}

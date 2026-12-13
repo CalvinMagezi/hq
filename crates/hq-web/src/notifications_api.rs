@@ -742,7 +742,7 @@ fn note_first_task_answer(
     val_id: &str,
     engagement: &str,
 ) -> anyhow::Result<()> {
-    use hq_tools::github::dispatch::{FIRST_TASK_KEY, kick};
+    use hq_tools::github::dispatch::{is_first_task_key, kick};
     if engagement != ENGAGEMENT_APPROVED {
         return Ok(());
     }
@@ -753,7 +753,7 @@ fn note_first_task_answer(
             |r| r.get(0),
         )?)
     })?;
-    if key.as_deref() == Some(FIRST_TASK_KEY) {
+    if key.as_deref().is_some_and(is_first_task_key) {
         hq_tools::github::app::AppClient::standard()?.confirm_first_task()?;
         kick();
     }
