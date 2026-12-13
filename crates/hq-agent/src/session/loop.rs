@@ -565,7 +565,11 @@ impl AgentSession {
     pub(super) async fn build_turn_request(&self, include_tools: bool) -> ChatRequest {
         let (mut tool_defs, deferred_catalog) = if include_tools {
             let tools = self.tools.lock().await;
-            (tools.active_definitions(), tools.deferred_catalog_entries())
+            let mut defs = tools.active_definitions();
+            if self.offers_drop_tool(&tools) {
+                defs.push(super::drop_output::definition());
+            }
+            (defs, tools.deferred_catalog_entries())
         } else {
             (Vec::new(), Vec::new())
         };
@@ -653,8 +657,13 @@ impl AgentSession {
         tool_results: Vec<(String, Option<String>)>,
     ) {
         let mut context_modifiers = Vec::new();
+        // Results pushed from here on are this step's: the model has not seen them yet.
+        let step_start = self.messages.len();
 
-        for (tc, (result_text, ctx_mod)) in tool_calls.iter().zip(tool_results) {
+        for (tc, (mut result_text, ctx_mod)) in tool_calls.iter().zip(tool_results) {
+            if tc.name == super::drop_output::DROP_TOOL {
+                result_text = self.drop_tool_output(&tc.arguments, step_start);
+            }
             self.record_file_if_applicable(&tc.name, &tc.arguments);
 
             let timed = self

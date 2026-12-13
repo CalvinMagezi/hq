@@ -6,6 +6,7 @@
 mod catalog;
 pub mod context;
 mod credits;
+mod drop_output;
 pub mod job_budget;
 pub mod r#loop;
 mod meter;
@@ -269,6 +270,9 @@ pub struct AgentSession {
     /// Skills loaded or already suggested this session, so each is nudged at most once.
     pub(super) skills_in_play: std::collections::HashSet<String>,
     pub(super) vault_path: Option<std::path::PathBuf>,
+    /// Offer the model `drop_tool_output` (see `drop_output.rs`). Fixed for the session, since the
+    /// tool's schema is part of the cached request prefix. Off unless the builder turns it on.
+    pub(super) drop_tool_output: bool,
     /// The taint its governed tools share, so the skill review knows whether the session read
     /// text an outsider could have written. `None` (a session not built by `SessionBuilder`)
     /// counts as tainted.
@@ -346,6 +350,7 @@ impl AgentSession {
             skill_review_mark: 0,
             skills_in_play: std::collections::HashSet::new(),
             vault_path: None,
+            drop_tool_output: false,
             taint: None,
             start_time: Instant::now(),
             cancel: Arc::new(AtomicBool::new(false)),

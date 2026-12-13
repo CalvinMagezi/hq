@@ -756,6 +756,7 @@ impl SessionBuilder {
             session.set_telemetry_db(db.clone());
         }
         session.set_vault_path(vault_path.clone());
+        session.set_drop_tool_output(self.config.context_fold.drop_tool_output);
 
         self.apply_system_prompt(
             &mut session,

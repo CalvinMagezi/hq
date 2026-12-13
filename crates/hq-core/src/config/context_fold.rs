@@ -47,6 +47,16 @@ pub struct ContextFoldConfig {
     /// size only.
     #[serde(default = "default_topic_aware")]
     pub topic_aware: bool,
+
+    /// Give the model a `drop_tool_output` tool, so in a long turn it can drop a stale tool result
+    /// from its context (the full text stays readable with `tool_output_read`). On by default;
+    /// off, the tool is not offered.
+    #[serde(default = "default_drop_tool_output")]
+    pub drop_tool_output: bool,
+}
+
+fn default_drop_tool_output() -> bool {
+    true
 }
 
 fn default_topic_aware() -> bool {
@@ -83,6 +93,7 @@ impl Default for ContextFoldConfig {
             model: default_model(),
             stable_prompt: false,
             topic_aware: default_topic_aware(),
+            drop_tool_output: default_drop_tool_output(),
         }
     }
 }
