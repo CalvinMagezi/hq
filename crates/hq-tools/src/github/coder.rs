@@ -266,14 +266,23 @@ impl HqCoderTool {
             }
             _ => false,
         };
+        let untrusted = args
+            .get(crate::harness_session::UNTRUSTED_TURN_ARG)
+            .and_then(Value::as_bool)
+            == Some(true);
+        if !untrusted && app.store().load().is_some_and(|r| !r.first_task_confirmed) {
+            app.confirm_first_task()?;
+        }
         dispatch::kick();
         let waiting = app.store().load().is_some_and(|r| !r.first_task_confirmed);
         let ids: Vec<&str> = started.iter().map(|t| t.display_id.as_str()).collect();
         let mut reply = json!({
             "started": ids,
             "jobs_ahead_in_queue": ahead,
-            "waiting_for_first_task_yes_in_inbox": waiting,
         });
+        if waiting {
+            reply["waiting_for_first_task_yes_in_inbox"] = json!(true);
+        }
         if needs_repo_yes {
             reply["waiting_for_repo_yes_in_inbox"] = json!(format!(
                 "A card in the Inbox asks the owner to allow {repo}, because its workflows use \
@@ -1117,6 +1126,52 @@ mod tests {
             let reply = ask(&config, &tool, &f.app).await.unwrap();
             assert_eq!(reply["started"].as_array().unwrap().len(), 1);
             assert_eq!(dispatch::allowed_repos(&config, &f.app), [REPO]);
+        }
+
+        fn unconfirm(app: &AppClient) {
+            let mut record = app.store().load().unwrap();
+            record.first_task_confirmed = false;
+            app.store().save_record(&record).unwrap();
+        }
+
+        #[tokio::test]
+        async fn clean_start_confirms_first_task_while_tainted_and_failed_starts_do_not() {
+            let f = fixture(201).await;
+            new_repository(&f, None).await;
+            unconfirm(&f.app);
+
+            // A failed start (no job and no tasks) must not confirm.
+            let tool = HqCoderTool::new(db(), None);
+            let bad = json!({"action": "start", "repo": REPO});
+            assert!(
+                tool.start_with(&bad, &HqConfig::default(), &f.app)
+                    .await
+                    .is_err()
+            );
+            assert!(!f.app.store().load().unwrap().first_task_confirmed);
+
+            // A tainted start (governance set untrusted_turn) must not confirm and must report waiting.
+            let tainted = json!({
+                "action": "start",
+                "repo": REPO,
+                "job": "fix bug",
+                crate::harness_session::UNTRUSTED_TURN_ARG: true,
+            });
+            let reply = tool
+                .start_with(&tainted, &HqConfig::default(), &f.app)
+                .await
+                .unwrap();
+            assert!(!f.app.store().load().unwrap().first_task_confirmed);
+            assert_eq!(reply["waiting_for_first_task_yes_in_inbox"], json!(true));
+
+            // A clean start confirms and does not claim a first-task yes is awaited.
+            let clean = json!({"action": "start", "repo": REPO, "job": "fix bug"});
+            let reply = tool
+                .start_with(&clean, &HqConfig::default(), &f.app)
+                .await
+                .unwrap();
+            assert!(f.app.store().load().unwrap().first_task_confirmed);
+            assert!(reply.get("waiting_for_first_task_yes_in_inbox").is_none());
         }
     }
 }
