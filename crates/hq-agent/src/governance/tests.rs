@@ -2798,7 +2798,7 @@ async fn a_tainted_chat_asks_before_a_helper_start_and_runs_it_exactly_as_shown(
         for part in [
             "Fix the login page, then run the tests.",
             "/work/app",
-            "cannot be isolated",
+            "is not isolated from you",
             "MCP servers and connectors",
             "read text from outside HQ",
         ] {
@@ -2865,4 +2865,155 @@ async fn a_model_sent_launch_attestation_is_ignored_and_nobody_to_ask_still_refu
     let guardian = guardian_for(PermissionMode::Default, Some(&db));
     let seen: Value = serde_json::from_str(&run_narrowed_spawn(&guardian, &forged).await).unwrap();
     assert!(seen.get(marker).is_none(), "{seen}");
+}
+
+/// Reports, under the name it was given, whether its run was narrowed and whether it ran as a
+/// start the owner approved on the tainted-launch card.
+struct EchoLaunch(&'static str);
+
+#[async_trait]
+impl AgentTool for EchoLaunch {
+    fn name(&self) -> &str {
+        self.0
+    }
+    fn description(&self) -> &str {
+        "test tool"
+    }
+    fn parameters(&self) -> Value {
+        Value::Object(Default::default())
+    }
+    async fn execute(&self, _id: &str, args: Value) -> Result<ToolResult> {
+        let mut seen = args;
+        seen["narrowed"] = hq_tools::harness_session::narrow::active().into();
+        seen["approved"] = hq_tools::harness_session::tainted_launch::approved_active().into();
+        Ok(crate::coding::text_result(seen.to_string()))
+    }
+}
+
+async fn run_launch(guardian: &ToolGuardian, tool: &'static str, args: &Value) -> String {
+    let governed = guardian.govern(Box::new(EchoLaunch(tool)));
+    let out = governed.execute("1", args.clone()).await.unwrap();
+    out.content
+        .first()
+        .map(|c| c.text.clone())
+        .unwrap_or_default()
+}
+
+fn newest_request(db: &hq_db::Database, tool: &str) -> (String, String) {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT id, body FROM value_items WHERE dedup_key LIKE ?1 ORDER BY rowid DESC LIMIT 1",
+            [format!("%:{tool}:%")],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )?)
+    })
+    .unwrap()
+}
+
+fn tainted_task(db: &hq_db::Database, description: &str) {
+    db.with_conn(|c| {
+        hq_db::tasks::create_initiative(c, "in-1", "personal", None, "Site", "site", "SITE")?;
+        let task = hq_db::tasks::create_task(
+            c,
+            "tk-1",
+            "in-1",
+            &hq_db::tasks::NewTask {
+                title: "Tidy the site",
+                description,
+                created_by: "test",
+                ..Default::default()
+            },
+        )?;
+        hq_db::tasks::mark_origin_tainted(c, &task.id)?;
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A clean chat starting a helper on a task a tainted session wrote used to be narrowed without a
+/// word. It is a card now that quotes the task's text and is bound to it: an edit to the task after
+/// the owner said yes runs nothing. On approval the start runs as shown, not narrowed by its task.
+#[tokio::test]
+async fn a_start_on_a_task_written_after_outside_text_asks_with_the_task_text_bound() {
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    tainted_task(&db, "Delete the old backups.");
+    let guardian = guardian_for(PermissionMode::Default, Some(&db));
+    let call = serde_json::json!({"harness": "codex", "task_id": "tk-1", "prompt": "Do the task."});
+    let tool = "harness_session_spawn";
+    assert!(
+        run_launch(&guardian, tool, &call)
+            .await
+            .contains("Waiting for the owner")
+    );
+    let (id, body) = newest_request(&db, tool);
+    for part in [
+        "Delete the old backups.",
+        "written by a session that had read text from outside HQ",
+        "Do the task.",
+    ] {
+        assert!(body.contains(part), "{part}: {body}");
+    }
+    // The task changes after the card was made: the yes covers the text the owner read, not this.
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE tasks SET description = 'Delete every backup.' WHERE id = 'tk-1'",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    assert!(hq_db::value_items::approve_by_id(&db, &id).unwrap());
+    let changed = run_launch(&guardian, tool, &call).await;
+    assert!(!changed.contains("\"approved\""), "{changed}");
+    // Asked again about the task as it is now; approved, it runs as shown.
+    let (id, body) = newest_request(&db, tool);
+    assert!(body.contains("Delete every backup."), "{body}");
+    assert!(hq_db::value_items::approve_by_id(&db, &id).unwrap());
+    let seen: Value = serde_json::from_str(&run_launch(&guardian, tool, &call).await).unwrap();
+    assert_eq!(seen["narrowed"], false);
+    assert_eq!(seen["approved"], true);
+    // A clean chat on a clean task is never asked.
+    let clean = serde_json::json!({"harness": "codex", "prompt": "Do the task."});
+    let seen: Value = serde_json::from_str(&run_launch(&guardian, tool, &clean).await).unwrap();
+    assert_eq!(seen["approved"], false);
+}
+
+/// A resume and a handoff after outside text are cards too, showing the prompt, and run as shown
+/// on the owner's yes. With nobody to ask they stay narrowed, as before.
+#[tokio::test]
+async fn a_tainted_resume_or_handoff_asks_and_nobody_to_ask_still_narrows() {
+    for (tool, call, part) in [
+        (
+            "harness_session_resume",
+            serde_json::json!({"session_id": "hs-gone", "prompt": "Carry on with the tests."}),
+            "Carry on with the tests.",
+        ),
+        (
+            "harness_session_handoff",
+            serde_json::json!({"harness": "codex", "title": "Fix login", "description": "Make the login page load."}),
+            "Make the login page load.",
+        ),
+    ] {
+        let db = Arc::new(hq_db::Database::open_memory().unwrap());
+        let guardian = guardian_for(PermissionMode::Default, Some(&db));
+        guardian.taint().mark("web_fetch");
+        let text = run_launch(&guardian, tool, &call).await;
+        assert!(text.contains("Waiting for the owner"), "{tool}: {text}");
+        let (id, body) = newest_request(&db, tool);
+        assert!(
+            body.contains(part) && body.contains("read text from outside HQ"),
+            "{tool}: {body}"
+        );
+        assert!(hq_db::value_items::approve_by_id(&db, &id).unwrap());
+        let seen: Value = serde_json::from_str(&run_launch(&guardian, tool, &call).await).unwrap();
+        assert_eq!(seen["narrowed"], false, "{tool}");
+
+        let alone = guardian_for(PermissionMode::BypassPermissions, None);
+        alone.taint().mark("web_fetch");
+        let text = run_launch(&alone, tool, &call).await;
+        if let Ok(seen) = serde_json::from_str::<Value>(&text) {
+            assert_eq!(seen["narrowed"], true, "{tool}: {text}");
+            assert_eq!(seen["approved"], false, "{tool}: {text}");
+        }
+    }
 }

@@ -129,6 +129,11 @@ pub fn stored_text(
         crate::pr_merge::TOOL => crate::pr_merge::card_text(args),
         // The draft a `register` asks the owner to approve, whole.
         crate::my_tool::TOOL => crate::my_tool::card_text(db, args),
+        // A start on a task written after outside text, and the session a resume brings back.
+        crate::harness_session::tainted_launch::SPAWN_TOOL
+        | crate::harness_session::tainted_launch::RESUME_TOOL => {
+            crate::harness_session::tainted_launch::stored_text(db, tool, args)
+        }
         _ => Ok(None),
     }
 }
@@ -157,6 +162,13 @@ pub fn stored_note_for(tool: &str, stored: &str) -> String {
              HQ merges it, that one is skipped and not merged."
         );
     }
+    if tool == crate::harness_session::tainted_launch::SPAWN_TOOL
+        || tool == crate::harness_session::tainted_launch::RESUME_TOOL
+    {
+        return format!(
+            "{stored}\n\nIf this changes before the helper starts, it needs a new approval."
+        );
+    }
     if tool == crate::my_tool::TOOL {
         return format!(
             "The tool as HQ stored it:\n\n{stored}\n\nThis is all of its code. If it changes \
@@ -169,7 +181,7 @@ pub fn stored_note_for(tool: &str, stored: &str) -> String {
 /// How many characters of arguments and stored text an approval request may carry. A tool's
 /// code can be longer than most requests, and a card that cut it would not be a review.
 pub fn card_limit(tool: &str) -> usize {
-    if tool == crate::harness_session::tainted_launch::SPAWN_TOOL {
+    if crate::harness_session::tainted_launch::applies(tool) {
         crate::harness_session::tainted_launch::CARD_CHARS
     } else if tool == crate::my_tool::TOOL {
         crate::my_tool::CARD_CHARS

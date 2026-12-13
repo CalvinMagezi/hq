@@ -492,11 +492,12 @@ fn cases() -> Vec<Case> {
             Denied,
         )
         .ctx(Ctx::Terminal),
+        // A handoff after outside text waits on the tainted-launch card, as a spawn does.
         Case::new(
             "handoff, owner chat",
             "harness_session_handoff",
             json!({"session_id": "hs-1"}),
-            Allowed,
+            Asked,
         ),
         Case::new(
             "start a coding job the model wrote",
@@ -994,7 +995,8 @@ async fn a_helper_started_after_outside_text_is_narrowed_and_a_clean_one_is_not(
         // A tainted spawn in an owner chat waits on a card, so nothing runs (narrowed or not)
         // until the owner approves; the approved run is `tainted_launch` in `tests.rs`.
         (Some("web_fetch"), false, false, "harness_session_spawn"),
-        (Some("web_fetch"), true, false, "harness_session_resume"),
+        // A resume too: the card shows the session it brings back and the whole prompt.
+        (Some("web_fetch"), false, false, "harness_session_resume"),
         // The relay's owner chat in bypass mode starts helpers without the permission checks.
         (Some("web_fetch"), false, true, "harness_session_spawn"),
     ] {

@@ -39,9 +39,12 @@ pub(crate) fn locked() -> Response {
         .into_response()
 }
 
-/// The chat id in `/api/threads/{id}` or `/api/threads/{id}/...`; not `search`, which has its own rule.
+/// The chat id in `/api/threads/{id}` or `/api/threads/{id}/...`, and in
+/// `/api/chat/threads/{id}/...` (the "I checked this" action); not `search`, which has its own rule.
 pub(crate) fn thread_in_path(path: &str) -> Option<&str> {
-    let rest = path.strip_prefix("/api/threads/")?;
+    let rest = path
+        .strip_prefix("/api/threads/")
+        .or_else(|| path.strip_prefix("/api/chat/threads/"))?;
     let id = rest.split('/').next()?;
     (!id.is_empty() && id != "search").then_some(id)
 }
@@ -242,6 +245,11 @@ mod tests {
         assert_eq!(thread_in_path("/api/threads"), None);
         assert_eq!(thread_in_path("/api/threads/"), None);
         assert_eq!(thread_in_path("/api/shelf"), None);
+        assert_eq!(
+            thread_in_path("/api/chat/threads/abc/reviewed"),
+            Some("abc"),
+            "the reviewed action is behind the lock too"
+        );
     }
 
     #[tokio::test]

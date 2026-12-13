@@ -342,13 +342,13 @@ pub(super) async fn launch_session(
     let (db, harness, owned) = (db.clone(), harness.clone(), OwnedLaunch::new(&l));
     let in_flight = InFlight::claim(&db, owned.host.name(), &owned.session_id)?;
     tokio::spawn(super::unsandboxed::carry(super::narrow::carry(
-        async move {
+        super::tainted_launch::carry(async move {
             let _in_flight = in_flight;
             let result = run_launch(&db, &harness, owned.borrow()).await;
             // On this task, so a launch whose caller gave up still settles its job card slot.
             super::job_card::settle(&db, &owned.session_id, result.is_ok());
             result
-        },
+        }),
     )))
     .await
     .map_err(|e| anyhow::anyhow!("the launch task did not finish: {e}"))?
@@ -467,13 +467,15 @@ fn restore_status(db: &Arc<Database>, session_id: &str, status: &str) {
 
 /// A launch is narrowed when the calling chat read outside text, or when the task it starts from
 /// was written by a session that had (`origin_tainted`), so a clean chat cannot be used to start a
-/// wide helper from text an injected page wrote.
+/// wide helper from text an injected page wrote. A start the owner approved on the tainted-launch
+/// card, which showed that task's text, is not narrowed for its task (`tainted_launch::approved`).
 fn launch_is_narrowed(db: &Arc<Database>, l: &Launch<'_>) -> bool {
     super::narrow::active()
-        || l.mission_id.is_some_and(|t| {
-            db.with_conn(|c| hq_db::tasks::is_origin_tainted(c, t))
-                .unwrap_or(true)
-        })
+        || !super::tainted_launch::approved_active()
+            && l.mission_id.is_some_and(|t| {
+                db.with_conn(|c| hq_db::tasks::is_origin_tainted(c, t))
+                    .unwrap_or(true)
+            })
 }
 
 /// Whether a resumed session is still approved to run unsandboxed. An approval that ran out, or

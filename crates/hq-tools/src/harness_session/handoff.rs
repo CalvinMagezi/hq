@@ -18,7 +18,7 @@ use crate::task_placement::{Placement, create_task_in};
 use hq_tool_api::util::generate_id;
 
 const CREATED_BY: &str = "mcp-handoff";
-const DEFAULT_SPACE: &str = "personal";
+pub(super) const DEFAULT_SPACE: &str = "personal";
 const DEFAULT_INITIATIVE: &str = "Inbox";
 pub(super) const ACCEPTANCE_HEADING: &str = "Acceptance criteria:";
 
@@ -269,9 +269,9 @@ fn existing_report(
 /// real error rather than a timeout.
 pub async fn handoff(db: &Arc<Database>, host: Host, req: HandoffRequest) -> Result<Value> {
     let db = db.clone();
-    tokio::spawn(super::narrow::carry(async move {
-        run_handoff(&db, host, req).await
-    }))
+    tokio::spawn(super::narrow::carry(super::tainted_launch::carry(
+        async move { run_handoff(&db, host, req).await },
+    )))
     .await
     .map_err(|e| anyhow!("the handoff task did not finish: {e}"))?
 }

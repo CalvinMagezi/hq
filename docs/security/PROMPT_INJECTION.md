@@ -130,22 +130,34 @@ normal and the `BypassPermissions` paths.
      as a `drive_on` event (actor `hq`) and announced in the chat. Setting it to false restores
      Drive-off after untrusted reads and per-send asks. Changing a goal from such a turn stays
      refused, and a driver turn or `hq_ask` reply never starts driving.
-   - `harness_session_spawn`, which starts a helper. Once the chat has read outside text, a start in
-     a chat the owner drives is a card, not a narrowed launch (`harness_session::tainted_launch`).
-     The card names the harness, the folder, the repository, the sandbox policy and the whole prompt
-     exactly as it will be typed (anything invisible in it is written out as `[U+XXXX]`), and says
-     plainly that a harness that cannot be isolated (`hq_host::isolation`, for example agy) can reach
-     the owner's own MCP servers and connectors. A prompt too long to read whole on a card is refused
-     before any card exists. On approval the call runs exactly as shown, with the policy a clean chat
-     gets (the normal sandbox, the model's own prompt, no `task_id` beyond what a clean chat needs).
-     The approval is bound to the call's argument digest by `_hq_native_tainted_launch`, set only by
-     the governance layer after an approval it just spent and stripped from whatever the model sends;
-     any changed argument asks again. No "allow all" is offered for this card (an allow covers a
-     folder, a site or a command kind, never a helper start). The helper's watch still starts with
-     Drive off (`UNTRUSTED_TURN_ARG`), as for every start from a tainted turn. Still narrowed, as
-     before: `harness_session_handoff`, `harness_session_resume` and `agent_delegate` (briefs the
-     model did not type), and any start from a task that was written after outside text
-     (`origin_tainted`), whose stored text becomes the helper's brief.
+   - `harness_session_spawn`, `harness_session_handoff` and `harness_session_resume`, which start
+     or bring back a helper. Once the chat has read outside text, or when the call works on a task
+     whose text was written after outside text (`origin_tainted`, in a clean chat too), the call in a
+     chat the owner drives is a card, not a narrowed launch (`harness_session::tainted_launch`). The
+     card names the harness, the computer, the folder, the model, the repository, the sandbox policy
+     and the whole prompt exactly as it will be typed (anything invisible in it is written out as
+     `[U+XXXX]`), names the HQ skills whose text is added after it, and says plainly that a harness
+     that cannot be isolated (`hq_host::isolation`, for example agy) can reach the owner's own MCP
+     servers and connectors. What the call acts on that its arguments do not spell out is quoted and
+     bound into the approval (`tainted_launch::stored_text`): a tainted task's stored text, and for a
+     resume the session it brings back (harness, computer, folder, model, whether it runs without its
+     sandbox or under the strict one). A change to either after the owner said yes runs nothing and
+     asks again. Nothing is cut: a call whose arguments and stored text pass
+     `tainted_launch::CARD_CHARS` is refused before any card exists (`approval_note::card_limit`).
+     On approval the call runs exactly as shown, with the policy a clean chat gets (the normal
+     sandbox, the model's own prompt, no `task_id` beyond what a clean chat needs), on the agent the
+     card named: no lane fallback and no quota skip to another agent (`spawn.rs`, `pinned`; the same
+     now holds for a start with the sandbox off). A session already held to the strict sandbox stays
+     there. The approval is bound to the call's argument digest by `_hq_native_tainted_launch`, set
+     only by the governance layer after an approval it just spent and stripped from whatever the
+     model sends; any changed argument asks again. No "allow all", folder allow, command allow or
+     approval rule covers this card: those clear only other tools, or only a chat that read nothing
+     outside, and the marker is set only after `check_asked_noted` spent an approval of exactly this
+     call. The helper's watch still starts with Drive off (`UNTRUSTED_TURN_ARG`), as for every start
+     from a tainted turn. Where nobody can be asked (no approval store, a watch, a turn nobody typed)
+     these launches are still refused or narrowed as before. `agent_delegate` is not a card: only a
+     launched helper can call it (it needs the caller's own session id), never the owner's chat, so a
+     tainted delegation stays narrowed and its sub-task is marked `origin_tainted`.
    - `job_card` `start`, and `topic_manage` `fold`, `suggest` and `settle`. These used to be refused
      by code once the chat had read outside text. In a chat with an approval store they are a card
      now (the call runs exactly as shown, only on the owner's yes); where nobody can be asked, and
@@ -239,18 +251,29 @@ for seven days, unchanged.
 
 `POST /api/chat/threads/{thread_id}/reviewed` (`crates/hq-web/src/chat_reviewed_api.rs`, behind the
 web token like every owner route) marks the tainted replies currently in the thread's view as
-reviewed, so the next turn starts clean. It answers `{"reviewed": <count>}`. It adds a
+reviewed, so the next turn starts clean. The body names the newest message the owner's screen showed,
+`{"through": "<message_id>"}`; only replies up to it are marked, so a reply that landed after the owner
+looked stays tainted, and a `through` that is no longer in the view answers 409 and marks nothing. The
+request must carry `X-HQ-Client` (any value; the web app sends `web`), like answering an inbox item
+(`origin.rs`), and a Private chat needs a live unlock, like every other chat route (`app_lock_gate.rs`).
+Lite serves none of it. It answers `{"reviewed": <count>}`. It adds a
 `taint_reviewed` marker beside the reply's original `taint` stamp (`hq_db::chat::mark_reviewed`); only
 `hq_agent::fold::view_taint` honours it, so topic summaries and the topic classifier still treat the
 reply as tainted. A reply written by a later turn is stamped by that turn and taints again.
 
-What it clears: tainted assistant replies in the raw tail, and unstamped ones while the old thread-wide
-mark is what taints them. What it does not clear, on purpose: a question from someone other than the
-owner (an MCP caller) still raw in the tail, and a tainted fold block. In both the outsider's own
-words are in view and there is no reply of HQ's for the owner to have checked, so the button leaves
-the turn tainted and the count only says how many replies it marked. No tool, MCP path or agent code
-names the writer, the marker's key or the route
-(`crates/hq-web/tests/reviewed_stays_with_the_owner.rs`).
+What it clears: tainted assistant replies in the raw tail up to `through`, and unstamped ones while the
+old thread-wide mark is what taints them. What it does not clear, on purpose: a reply holding text the
+screen does not show (an HTML comment, an invisible or direction-changing character,
+`hq_agent::fold::hides_text`), a question from someone other than the owner (an MCP caller) still raw in
+the tail, and a tainted fold block. In those the owner cannot have read what the model reads, or there
+is no reply of HQ's for them to have checked, so the button leaves the turn tainted and the count only
+says how many replies it marked. No tool, MCP path or agent code names the writer, the marker's key or
+the route (`crates/hq-web/tests/reviewed_stays_with_the_owner.rs`). With a web token set, a caller needs the token as a Bearer header, which no tool, helper or `bash`
+environment is given. On an instance with no web token the route is as open on loopback as every other
+owner route, the inbox answer included: a helper in the strict sandbox cannot reach HQ's ports
+(`hq_core::grants::PROTECTED_LOCAL_PORTS`), but one in the `open` profile can, and the egress check
+lets a loopback `curl` through (`egress.rs`, `LOOPBACK_HOSTS`). That gap is older than this route and
+is the reason a no-token instance is for a machine nobody else uses.
 
 ### The topic index
 

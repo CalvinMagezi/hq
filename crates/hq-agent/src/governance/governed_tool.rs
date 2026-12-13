@@ -211,9 +211,10 @@ impl GovernedTool {
                 ));
             }
         }
-        // A helper started after the chat read outside text: the owner sees the whole launch.
-        if self.taint.is_tainted() && hq_tools::harness_session::tainted_launch::applies(tool) {
-            return Some(hq_tools::harness_session::tainted_launch::TAINT_NOTE.to_string());
+        // A helper started or resumed after the chat read outside text, or on a task written
+        // after outside text: the owner sees the whole launch.
+        if let Some(note) = self.tainted_launch_note(args) {
+            return Some(note.to_string());
         }
         if let Some(note) = self.path_ask_note(args) {
             return Some(note);
@@ -276,12 +277,26 @@ impl GovernedTool {
         denial
     }
 
+    /// The first line of the tainted-launch card, when this call is one: a helper start, handoff
+    /// or resume from a chat that read outside text, or on a task written after outside text.
+    /// Only where the owner can be asked; elsewhere such a launch stays narrowed or refused.
+    fn tainted_launch_note(&self, args: &Value) -> Option<&'static str> {
+        let tool = self.inner.name();
+        if !self.can_ask() || !hq_tools::harness_session::tainted_launch::applies(tool) {
+            return None;
+        }
+        if self.taint.is_tainted() {
+            return Some(hq_tools::harness_session::tainted_launch::TAINT_NOTE);
+        }
+        let approval = self.owner_approval.as_ref()?;
+        hq_tools::harness_session::tainted_launch::from_tainted_task(&approval.db, tool, args)
+            .then_some(hq_tools::harness_session::tainted_launch::TASK_NOTE)
+    }
+
     /// The owner approved exactly this helper start after the chat read outside text: bind that to
     /// its arguments so the start runs as shown, not narrowed. Only this layer sets it.
     fn mark_tainted_launch(&self, args: &mut Value) {
-        if self.taint.is_tainted()
-            && self.can_ask()
-            && hq_tools::harness_session::tainted_launch::applies(self.inner.name())
+        if self.tainted_launch_note(args).is_some()
             && let Some(map) = args.as_object_mut()
         {
             map.remove(hq_tools::harness_session::tainted_launch::MARKER_ARG);
@@ -453,6 +468,12 @@ impl GovernedTool {
         // Here, where every allowed call ends up, so no permission mode starts a helper wide.
         let result = if self.narrows_helper_start(&args) {
             hq_tools::harness_session::narrow::scoped(self.execute_with_timeout(id, args)).await
+        } else if hq_tools::harness_session::tainted_launch::applies(self.inner.name())
+            && hq_tools::harness_session::tainted_launch::authorised(&args)
+        {
+            // Approved on the card, which showed the task's text: its task does not narrow it.
+            hq_tools::harness_session::tainted_launch::approved(self.execute_with_timeout(id, args))
+                .await
         } else {
             self.execute_with_timeout(id, args).await
         };

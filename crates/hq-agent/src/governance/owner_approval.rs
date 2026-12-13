@@ -616,8 +616,12 @@ impl OwnerApproval {
         // A chat that read outside text says so first on a card that widens a helper's reach.
         // A helper start after outside text: the launch in full (harness, folder, repository,
         // policy and the prompt as it will be typed). The taint line above it is `why_here`.
-        let taint = (because.tainted && hq_tools::harness_session::tainted_launch::applies(tool))
-            .then(|| hq_tools::harness_session::tainted_launch::describe(&held));
+        let taint = (hq_tools::harness_session::tainted_launch::applies(tool)
+            && (because.tainted
+                || hq_tools::harness_session::tainted_launch::from_tainted_task(
+                    &self.db, tool, &held,
+                )))
+        .then(|| hq_tools::harness_session::tainted_launch::describe(tool, &held));
         let taint = taint.or_else(|| {
             (because.tainted
                 && hq_tools::my_tool::is_register(&held)
