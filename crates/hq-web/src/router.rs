@@ -388,6 +388,12 @@ fn chat_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             "/api/coder/{action}",
             axum::routing::post(coder_api::control_handler),
         )
+        // The owner's "I checked this, it is safe": marks the tainted replies in view as reviewed.
+        // No tool or MCP path reaches it (`tests/reviewed_stays_with_the_owner.rs`).
+        .route(
+            "/api/chat/threads/{thread_id}/reviewed",
+            post(chat_reviewed_api::reviewed_handler),
+        )
         .route(
             "/api/chat-folders/{thread}",
             get(chat_folders_api::list_handler),

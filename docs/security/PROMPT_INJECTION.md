@@ -130,6 +130,28 @@ normal and the `BypassPermissions` paths.
      as a `drive_on` event (actor `hq`) and announced in the chat. Setting it to false restores
      Drive-off after untrusted reads and per-send asks. Changing a goal from such a turn stays
      refused, and a driver turn or `hq_ask` reply never starts driving.
+   - `harness_session_spawn`, which starts a helper. Once the chat has read outside text, a start in
+     a chat the owner drives is a card, not a narrowed launch (`harness_session::tainted_launch`).
+     The card names the harness, the folder, the repository, the sandbox policy and the whole prompt
+     exactly as it will be typed (anything invisible in it is written out as `[U+XXXX]`), and says
+     plainly that a harness that cannot be isolated (`hq_host::isolation`, for example agy) can reach
+     the owner's own MCP servers and connectors. A prompt too long to read whole on a card is refused
+     before any card exists. On approval the call runs exactly as shown, with the policy a clean chat
+     gets (the normal sandbox, the model's own prompt, no `task_id` beyond what a clean chat needs).
+     The approval is bound to the call's argument digest by `_hq_native_tainted_launch`, set only by
+     the governance layer after an approval it just spent and stripped from whatever the model sends;
+     any changed argument asks again. No "allow all" is offered for this card (an allow covers a
+     folder, a site or a command kind, never a helper start). The helper's watch still starts with
+     Drive off (`UNTRUSTED_TURN_ARG`), as for every start from a tainted turn. Still narrowed, as
+     before: `harness_session_handoff`, `harness_session_resume` and `agent_delegate` (briefs the
+     model did not type), and any start from a task that was written after outside text
+     (`origin_tainted`), whose stored text becomes the helper's brief.
+   - `job_card` `start`, and `topic_manage` `fold`, `suggest` and `settle`. These used to be refused
+     by code once the chat had read outside text. In a chat with an approval store they are a card
+     now (the call runs exactly as shown, only on the owner's yes); where nobody can be asked, and
+     for a turn nobody typed, they are still refused. What stays a refusal in every surface: HQ's
+     identity note writes, credential material (`SecretTier::Always`), a search query over the
+     length cap, the fetch cap, and a coding-job brief or budget from a turn nobody typed.
    - `calendar_create_event`, which adds an event to the owner's phone calendar
      (`CALENDAR_CREATION.md`). A clean turn creates it with no approval, by the
      owner's choice; once the turn has read outside text, the owner is asked. Reading the
@@ -154,6 +176,13 @@ normal and the `BypassPermissions` paths.
      runs nothing that would need the owner in a chat (`needs_owner`) and none of
      the calls in rule 4. Each refusal puts one "HQ refused the tool" item in the
      owner's inbox saying what was left for them.
+
+   The inbox item such a refusal leaves ("HQ refused the tool", `builder.rs`) is a note, not a
+   request: it cannot be answered with one tap that runs the call. Running the exact call needs a
+   chat to resume and an approval card the runtime can bind to it (`parked.rs` parks only a
+   `web:<thread>` chat with an approval store, and a surface with nobody to ask has neither), so it
+   would be new machinery and a new way for a call from an unattended or tainted turn to execute.
+   It is left as a note; the owner asks again from their chat, where the same call is a card.
 
    `calendar_update_event` and `calendar_delete_event` are the exception to "once tainted": a
    session with no approval store never runs them, tainted or not, because nobody can be asked.
@@ -206,6 +235,23 @@ fetch for the rest of its life; it asks while the reply that read outside text i
 the model. The addresses a chat saw arrive (`hq_db::thread_seen_urls`) are still kept per thread
 for seven days, unchanged.
 
+### "I checked this, it is safe"
+
+`POST /api/chat/threads/{thread_id}/reviewed` (`crates/hq-web/src/chat_reviewed_api.rs`, behind the
+web token like every owner route) marks the tainted replies currently in the thread's view as
+reviewed, so the next turn starts clean. It answers `{"reviewed": <count>}`. It adds a
+`taint_reviewed` marker beside the reply's original `taint` stamp (`hq_db::chat::mark_reviewed`); only
+`hq_agent::fold::view_taint` honours it, so topic summaries and the topic classifier still treat the
+reply as tainted. A reply written by a later turn is stamped by that turn and taints again.
+
+What it clears: tainted assistant replies in the raw tail, and unstamped ones while the old thread-wide
+mark is what taints them. What it does not clear, on purpose: a question from someone other than the
+owner (an MCP caller) still raw in the tail, and a tainted fold block. In both the outsider's own
+words are in view and there is no reply of HQ's for the owner to have checked, so the button leaves
+the turn tainted and the count only says how many replies it marked. No tool, MCP path or agent code
+names the writer, the marker's key or the route
+(`crates/hq-web/tests/reviewed_stays_with_the_owner.rs`).
+
 ### The topic index
 
 With Topics on, the main chat's history ends with one short message listing the open topics
@@ -234,8 +280,9 @@ in the MCP registry. A reply that read a topic records its id in `topic_links` a
 
 `topic_manage` (fold, suggest, unfold, settle, bring back) is HQ tidying the owner's topics. It moves
 and deletes no message, and each change is an event with actor `hq` that the owner's Undo reverses.
-`fold`, `suggest` and `settle` are refused by code (`tainted_calls::topic_refusal`, not an approval
-card) once the chat has read outside text or when the turn nobody typed; `unfold` and `bring_back` only
+`fold`, `suggest` and `settle` ask the owner on a card once the chat has read outside text (rule 4),
+are refused by code (`tainted_calls::topic_refusal`) where nobody can be asked, and are always refused to
+a turn nobody typed; `unfold` and `bring_back` only
 show more and stay available. A topic HQ makes gets an HQ-made name (shown to a model as one short plain line, `trust::hq_label`, since the owner said yes on 2026-12-07) and its
 messages are filed as `classifier`, so a later rule may still move them. A helper or an outside
 caller is refused inside the tool. Settling by the clock (`topics::settle`, no model) skips a topic

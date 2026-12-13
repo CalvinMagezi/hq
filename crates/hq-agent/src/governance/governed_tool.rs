@@ -195,6 +195,26 @@ impl GovernedTool {
         if web && let Some(note) = web_ask_note(tool, args, &self.taint) {
             return Some(note);
         }
+        // A job card start or a topic change after outside text: a card, not a refusal. Only in
+        // the full waterfall, where the refusals these replace ran (bypass never had them).
+        if web && self.taint.is_tainted() {
+            if tool == hq_tools::job_card::TOOL && hq_tools::job_card::changes_hq(args) {
+                return Some(asked_after_outside_text(
+                    "make a job card (one yes for a long job)",
+                ));
+            }
+            if tool == hq_tools::topic_manage::TOOL
+                && hq_tools::topic_manage::needs_clean_chat(args)
+            {
+                return Some(asked_after_outside_text(
+                    "file your messages into a topic, or hide a topic",
+                ));
+            }
+        }
+        // A helper started after the chat read outside text: the owner sees the whole launch.
+        if self.taint.is_tainted() && hq_tools::harness_session::tainted_launch::applies(tool) {
+            return Some(hq_tools::harness_session::tainted_launch::TAINT_NOTE.to_string());
+        }
         if let Some(note) = self.path_ask_note(args) {
             return Some(note);
         }
@@ -238,7 +258,7 @@ impl GovernedTool {
     /// A call a rule would refuse that the owner may allow, put to them on a card. `Some` is what
     /// the model gets instead (waiting, declined, too large); `None` means the owner approved
     /// exactly this call, or no card applies. Used where `owner_decision` does not run (bypass).
-    async fn ask_instead(&self, args: &Value) -> Option<String> {
+    async fn ask_instead(&self, args: &mut Value) -> Option<String> {
         // Bypass mode never had the web policy, so a fetch is not put to the owner here.
         let note = self.ask_instead_note(args, false)?;
         let approval = self.owner_approval.as_ref()?;
@@ -247,9 +267,30 @@ impl GovernedTool {
             tainted: self.taint.is_tainted(),
             taint_source: self.taint.source(),
         };
-        approval
+        let denial = approval
             .check_asked_noted(self.inner.name(), args, because, Some(&note))
-            .await
+            .await;
+        if denial.is_none() {
+            self.mark_tainted_launch(args);
+        }
+        denial
+    }
+
+    /// The owner approved exactly this helper start after the chat read outside text: bind that to
+    /// its arguments so the start runs as shown, not narrowed. Only this layer sets it.
+    fn mark_tainted_launch(&self, args: &mut Value) {
+        if self.taint.is_tainted()
+            && self.can_ask()
+            && hq_tools::harness_session::tainted_launch::applies(self.inner.name())
+            && let Some(map) = args.as_object_mut()
+        {
+            map.remove(hq_tools::harness_session::tainted_launch::MARKER_ARG);
+            let digest = hq_core::approval_key::args_digest(&Value::Object(map.clone()));
+            map.insert(
+                hq_tools::harness_session::tainted_launch::MARKER_ARG.into(),
+                Value::String(digest),
+            );
+        }
     }
 
     /// The vault's own machinery, whatever the tool: `_data` (the database every credential is
@@ -410,7 +451,7 @@ impl GovernedTool {
         let warning = self.track_read_before_write(&args);
         let taint_source = self.taint_source_of_run(&args);
         // Here, where every allowed call ends up, so no permission mode starts a helper wide.
-        let result = if self.narrows_helper_start() {
+        let result = if self.narrows_helper_start(&args) {
             hq_tools::harness_session::narrow::scoped(self.execute_with_timeout(id, args)).await
         } else {
             self.execute_with_timeout(id, args).await
@@ -443,7 +484,7 @@ impl GovernedTool {
 
     /// BypassPermissions skips the permission-mode checks but still enforces
     /// path restrictions. A path denial here notifies without counting.
-    async fn execute_bypassed(&self, id: &str, args: Value) -> Result<ToolResult> {
+    async fn execute_bypassed(&self, id: &str, mut args: Value) -> Result<ToolResult> {
         let tool_name = self.inner.name();
         // What a rule refuses but the owner may allow goes to them on a card; a tool that needs
         // the owner's attestation is not one (it is not reached from here).
@@ -471,7 +512,7 @@ impl GovernedTool {
         if let Some(denial) = self.unasked_denial(&args) {
             return Ok(text_result(denial));
         }
-        if askable && let Some(waiting) = self.ask_instead(&args).await {
+        if askable && let Some(waiting) = self.ask_instead(&mut args).await {
             return Ok(text_result(waiting));
         }
         debug!(
@@ -799,6 +840,10 @@ impl GovernedTool {
                 Value::String(digest),
             );
         }
+        // The same for a helper started after the chat read outside text.
+        if denial.is_none() {
+            self.mark_tainted_launch(args);
+        }
         // Only now does the settings tool get the secret that lets it write. No other path sets it.
         if denial.is_none()
             && hq_tools::owner_attestation::ATTESTED_TOOLS.contains(&tool_name)
@@ -840,6 +885,7 @@ impl GovernedTool {
             map.remove(super::folder_scope::CONFINE_ARG);
             // Only an approval this layer just saw spent may set it (`owner_decision`).
             map.remove(hq_tools::harness_session::unsandboxed::MARKER_ARG);
+            map.remove(hq_tools::harness_session::tainted_launch::MARKER_ARG);
             map.remove(hq_tools::host_update::MARKER_ARG);
             map.remove(hq_tools::host_run::MARKER_ARG);
             map.remove(hq_tools::owner_attestation::APPROVED_ARG);
@@ -918,14 +964,17 @@ impl GovernedTool {
         }
 
         // A job card is made from the owner's own words before outside text is read.
-        if let Some(refusal) = super::tainted_calls::job_card_refusal(tool_name, &args, &self.taint)
+        if let Some(refusal) =
+            super::tainted_calls::job_card_refusal(tool_name, &args, &self.taint, self.can_ask())
         {
             info!(tool = tool_name, "refused: a job card needs a clean chat");
             return Ok(text_result(refusal));
         }
 
         // Filing messages into topics, and offering to, is for a clean chat the owner typed in.
-        if let Some(refusal) = super::tainted_calls::topic_refusal(tool_name, &args, &self.taint) {
+        if let Some(refusal) =
+            super::tainted_calls::topic_refusal(tool_name, &args, &self.taint, self.can_ask())
+        {
             info!(tool = tool_name, "refused by the topic policy");
             return Ok(text_result(refusal));
         }
@@ -963,7 +1012,13 @@ impl GovernedTool {
     /// A helper started after this session read outside text runs narrowed (strict sandbox, a
     /// brief built from the stored task) instead of asking the owner. An unattended session
     /// never gets this far: `injection_denial` refuses it first.
-    fn narrows_helper_start(&self) -> bool {
+    fn narrows_helper_start(&self, args: &Value) -> bool {
+        // A start the owner approved on a card, exactly as shown, runs as a clean chat's would.
+        if hq_tools::harness_session::tainted_launch::applies(self.inner.name())
+            && hq_tools::harness_session::tainted_launch::authorised(args)
+        {
+            return false;
+        }
         self.taint.is_tainted() && NARROWED_START_TOOLS.contains(&self.inner.name())
     }
 
@@ -984,6 +1039,12 @@ impl GovernedTool {
         }
         Some(refusal)
     }
+}
+
+fn asked_after_outside_text(what: &str) -> String {
+    format!(
+        "This chat has read outside text (a web page, a file or another agent), which someone else could have written, and this would {what}. Check it is what you asked for: it runs exactly as shown, and only if you approve."
+    )
 }
 
 /// Tools whose results list addresses HQ itself saw arrive from outside.

@@ -301,6 +301,33 @@ pub fn list_threads(
 /// out of what a model is given as the chat's history, summaries included.
 pub const NOTICE_KEY: &str = "notice";
 
+/// The `meta` key of a reply the owner marked "I checked this, it is safe". Written only by
+/// [`mark_reviewed`], which only the owner's route calls; the original `taint` stamp stays.
+pub const REPLY_REVIEWED_KEY: &str = "taint_reviewed";
+
+/// Marks assistant replies of a thread reviewed by the owner, at `at` (RFC 3339). Returns how many
+/// were marked. Only a reply whose meta is valid JSON can carry the marker, so one that cannot be
+/// read stays as tainted as it was. Never called by a tool, the MCP gateway or agent code
+/// (`crates/hq-web/tests/reviewed_stays_with_the_owner.rs`).
+pub fn mark_reviewed(
+    conn: &Connection,
+    thread_id: &str,
+    message_ids: &[String],
+    at: &str,
+) -> Result<usize> {
+    let mut marked = 0;
+    for id in message_ids {
+        marked += conn.execute(
+            "UPDATE chat_messages
+                SET meta = json_set(COALESCE(meta, '{}'), '$.taint_reviewed', ?3)
+              WHERE thread_id = ?1 AND message_id = ?2 AND role = 'assistant'
+                AND json_valid(COALESCE(meta, '{}'))",
+            params![thread_id, id, at],
+        )?;
+    }
+    Ok(marked)
+}
+
 /// A message with its web-chat metadata (tool calls, reasoning), parsed from the `meta` column.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StoredMessage {

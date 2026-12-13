@@ -169,7 +169,9 @@ pub fn stored_note_for(tool: &str, stored: &str) -> String {
 /// How many characters of arguments and stored text an approval request may carry. A tool's
 /// code can be longer than most requests, and a card that cut it would not be a review.
 pub fn card_limit(tool: &str) -> usize {
-    if tool == crate::my_tool::TOOL {
+    if tool == crate::harness_session::tainted_launch::SPAWN_TOOL {
+        crate::harness_session::tainted_launch::CARD_CHARS
+    } else if tool == crate::my_tool::TOOL {
         crate::my_tool::CARD_CHARS
     } else if tool == crate::desktop_mod::TOOL {
         crate::desktop_mod::CARD_CHARS

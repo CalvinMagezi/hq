@@ -723,7 +723,7 @@ fn with_quote(state: &WsState, thread_id: Option<&str>, req: &ChatRequest) -> St
 pub(super) type ThreadHistory = hq_agent::fold::History;
 
 /// The fold settings for a turn, read fresh so an edit applies without a restart.
-fn fold_config(state: &WsState) -> hq_core::config::ContextFoldConfig {
+pub(crate) fn fold_config(state: &WsState) -> hq_core::config::ContextFoldConfig {
     hq_core::config::HqConfig::load()
         .ok()
         .map(|c| c.context_fold)

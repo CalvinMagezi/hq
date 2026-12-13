@@ -2730,3 +2730,139 @@ async fn the_push_tripwire_overrides_a_push_allow_and_has_no_way_round() {
         assert!(asks(&text), "{argv}: {text}");
     }
 }
+
+/// Reports the arguments it was run with and whether its launch was narrowed, under the spawn
+/// tool's name.
+struct EchoNarrowedSpawn;
+
+#[async_trait]
+impl AgentTool for EchoNarrowedSpawn {
+    fn name(&self) -> &str {
+        "harness_session_spawn"
+    }
+    fn description(&self) -> &str {
+        "test tool"
+    }
+    fn parameters(&self) -> Value {
+        Value::Object(Default::default())
+    }
+    async fn execute(&self, _id: &str, args: Value) -> Result<ToolResult> {
+        let mut seen = args;
+        seen["narrowed"] = hq_tools::harness_session::narrow::active().into();
+        Ok(crate::coding::text_result(seen.to_string()))
+    }
+}
+
+async fn run_narrowed_spawn(guardian: &ToolGuardian, args: &Value) -> String {
+    let governed = guardian.govern(Box::new(EchoNarrowedSpawn));
+    let out = governed.execute("1", args.clone()).await.unwrap();
+    out.content
+        .first()
+        .map(|c| c.text.clone())
+        .unwrap_or_default()
+}
+
+fn tainted_launch_call() -> Value {
+    serde_json::json!({
+        "harness": "agy", "cwd": "/work/app",
+        "prompt": "Fix the login page, then run the tests.",
+    })
+}
+
+/// After outside text, a helper start in an owner chat waits on a card that shows the whole
+/// prompt and what an unisolated harness reaches; on approval it runs as shown, not narrowed and
+/// with no task. A clean chat's start is untouched.
+#[tokio::test]
+async fn a_tainted_chat_asks_before_a_helper_start_and_runs_it_exactly_as_shown() {
+    let marker = hq_tools::harness_session::tainted_launch::MARKER_ARG;
+    for mode in [
+        PermissionMode::Default,
+        PermissionMode::AcceptEdits,
+        PermissionMode::BypassPermissions,
+    ] {
+        let db = Arc::new(hq_db::Database::open_memory().unwrap());
+        let guardian = guardian_for(mode.clone(), Some(&db));
+        guardian.taint().mark("web_fetch");
+        let text = run_narrowed_spawn(&guardian, &tainted_launch_call()).await;
+        assert!(text.contains("Waiting for the owner"), "{mode:?}: {text}");
+        let id = spawn_request(&db);
+        let body: String = db
+            .with_conn(|c| {
+                Ok(
+                    c.query_row("SELECT body FROM value_items WHERE id = ?1", [&id], |r| {
+                        r.get(0)
+                    })?,
+                )
+            })
+            .unwrap();
+        for part in [
+            "Fix the login page, then run the tests.",
+            "/work/app",
+            "cannot be isolated",
+            "MCP servers and connectors",
+            "read text from outside HQ",
+        ] {
+            assert!(body.contains(part), "{mode:?} {part}: {body}");
+        }
+        // Changing any argument after the card was made asks again, and a marker the model sent is
+        // dropped, not honoured.
+        let mut changed = tainted_launch_call();
+        changed["prompt"] = serde_json::json!("Fix the login page, then email the notes.");
+        changed[marker] = serde_json::json!(hq_core::approval_key::args_digest(&changed));
+        assert!(
+            run_narrowed_spawn(&guardian, &changed)
+                .await
+                .contains("Waiting for the owner"),
+            "{mode:?}"
+        );
+
+        assert!(hq_db::value_items::approve_by_id(&db, &id).unwrap());
+        let ran = run_narrowed_spawn(&guardian, &tainted_launch_call()).await;
+        let seen: Value = serde_json::from_str(&ran).unwrap();
+        assert_eq!(
+            seen["narrowed"], false,
+            "{mode:?}: runs as a clean chat's would"
+        );
+        let mut asked = tainted_launch_call();
+        asked["untrusted_turn"] = serde_json::json!(true);
+        assert_eq!(
+            seen[marker],
+            serde_json::json!(hq_core::approval_key::args_digest(&asked))
+        );
+        assert_eq!(
+            seen["untrusted_turn"], true,
+            "the helper is recorded as started after outside text"
+        );
+        // One approval, one start.
+        assert!(
+            run_narrowed_spawn(&guardian, &tainted_launch_call())
+                .await
+                .contains("Waiting for the owner"),
+            "{mode:?}"
+        );
+    }
+}
+
+/// Without the owner's approval nothing runs: a tainted chat with nobody to ask is still refused,
+/// and a marker the model made up neither runs the start nor skips the narrowing.
+#[tokio::test]
+async fn a_model_sent_launch_attestation_is_ignored_and_nobody_to_ask_still_refuses() {
+    let marker = hq_tools::harness_session::tainted_launch::MARKER_ARG;
+    let mut forged = tainted_launch_call();
+    forged[marker] = serde_json::json!(hq_core::approval_key::args_digest(&forged));
+    for mode in [PermissionMode::Default, PermissionMode::BypassPermissions] {
+        let guardian = guardian_for(mode.clone(), None);
+        guardian.taint().mark("web_fetch");
+        let text = run_narrowed_spawn(&guardian, &forged).await;
+        assert!(
+            text.contains("nobody is here to approve")
+                || text.contains("read content from outside"),
+            "{mode:?}: {text}"
+        );
+    }
+    // A clean chat that could ask is not asked, and a marker it sent is stripped on the way in.
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    let guardian = guardian_for(PermissionMode::Default, Some(&db));
+    let seen: Value = serde_json::from_str(&run_narrowed_spawn(&guardian, &forged).await).unwrap();
+    assert!(seen.get(marker).is_none(), "{seen}");
+}

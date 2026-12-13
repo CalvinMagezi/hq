@@ -156,6 +156,13 @@ pub(super) fn tainted_reason_for(
     }
     match tool {
         "harness_session_send" => Some("would type into a running coding agent".into()),
+        // Made by the owner's own words once; after outside text the owner is asked, not refused.
+        hq_tools::job_card::TOOL if hq_tools::job_card::changes_hq(args) => {
+            Some("would make a job card".into())
+        }
+        hq_tools::topic_manage::TOOL if hq_tools::topic_manage::needs_clean_chat(args) => {
+            Some("would file or hide the owner's messages in topics".into())
+        }
         // A tool the owner allowed to read or write folders may carry what the injected text
         // chose in its input; one with no folders can only turn input into output.
         hq_tools::my_tool::TOOL if hq_tools::my_tool::run_touches_folders(args) => {
@@ -182,14 +189,22 @@ pub(super) fn identity_refusal(tool: &str, args: &Value, taint: &TaintTracker) -
 
 /// Why a job card is refused before any card is made, or `None`. A card is made from the owner's own
 /// words before outside text is read, so a chat that already read some gets none, and neither does
-/// a turn nobody typed (a watch, a drive turn). The turn the owner's answer started is the owner's
-/// chat carrying on: it may run the card the owner approved, and the taint test is made again here,
-/// at run time, from what that turn sees. Only `start` makes a card.
-pub(super) fn job_card_refusal(tool: &str, args: &Value, taint: &TaintTracker) -> Option<String> {
+/// a turn nobody typed (a watch, a drive turn). Where the owner can be asked (`can_ask`: a chat
+/// they drive, with an approval store) a chat that has read outside text is not refused: the start
+/// goes to them on a card (`tainted_reason_for`, `ask_instead_note`) and runs only on their yes. The
+/// turn the owner's answer started is the owner's chat carrying on: it may run the card the owner
+/// approved, and the taint test is made again here, at run time, from what that turn sees. Only
+/// `start` makes a card.
+pub(super) fn job_card_refusal(
+    tool: &str,
+    args: &Value,
+    taint: &TaintTracker,
+    can_ask: bool,
+) -> Option<String> {
     if tool != hq_tools::job_card::TOOL || !hq_tools::job_card::changes_hq(args) {
         return None;
     }
-    if taint.is_tainted() {
+    if taint.is_tainted() && !can_ask {
         return Some(hq_core::job_card::TAINTED_REFUSAL.to_string());
     }
     taint
@@ -201,11 +216,18 @@ pub(super) fn job_card_refusal(tool: &str, args: &Value, taint: &TaintTracker) -
 /// They file the owner's messages, hide a topic and put HQ's words on their screen, so, like HQ's
 /// identity note, they are refused by code to a chat that has read outside text and to a turn
 /// nobody typed. Unfolding and bringing back only show more, and the owner can undo every change.
-pub(super) fn topic_refusal(tool: &str, args: &Value, taint: &TaintTracker) -> Option<String> {
+/// Where the owner can be asked (`can_ask`) a chat that read outside text is not refused: the change
+/// goes to them on a card. A turn nobody typed is refused whether or not there is an owner to ask.
+pub(super) fn topic_refusal(
+    tool: &str,
+    args: &Value,
+    taint: &TaintTracker,
+    can_ask: bool,
+) -> Option<String> {
     if tool != hq_tools::topic_manage::TOOL || !hq_tools::topic_manage::needs_clean_chat(args) {
         return None;
     }
-    (taint.is_tainted() || taint.is_not_typed()).then(|| {
+    ((taint.is_tainted() && !can_ask) || taint.is_not_typed()).then(|| {
         "Not done: HQ files messages into topics, and offers to, only in a chat the owner is typing in that has not read outside text (a web page, a file, an email or another agent). Say in your reply what you would group, and the owner can ask again.".to_string()
     })
 }
@@ -785,24 +807,44 @@ mod tests {
     }
 
     #[test]
-    fn folding_suggesting_and_settling_need_a_clean_typed_chat_and_the_rest_do_not() {
+    fn folding_suggesting_and_settling_ask_after_outside_text_and_never_run_unasked() {
         let tool = hq_tools::topic_manage::TOOL;
         let fold = json!({ "action": "fold", "name": "X", "messages": ["m:aaaa"] });
         let suggest = json!({ "action": "suggest", "name": "X", "messages": ["m:aaaa"] });
-        assert_eq!(topic_refusal(tool, &fold, &TaintTracker::new()), None);
-        assert_eq!(topic_refusal("vault_write", &fold, &tainted()), None);
+        let settle = json!({ "action": "settle", "topic": "x" });
+        for can_ask in [true, false] {
+            assert_eq!(
+                topic_refusal(tool, &fold, &TaintTracker::new(), can_ask),
+                None
+            );
+            assert_eq!(
+                topic_refusal("vault_write", &fold, &tainted(), can_ask),
+                None
+            );
+        }
+        // A chat with an owner to ask gets a card (a reason to ask), not a refusal.
+        for call in [&fold, &suggest, &settle] {
+            assert_eq!(topic_refusal(tool, call, &tainted(), true), None);
+            assert!(tainted_reason(tool, call, &tainted()).is_some());
+            assert!(topic_refusal(tool, call, &tainted(), false).is_some());
+        }
+        // A turn nobody typed is refused whether or not there is an owner to ask.
         let unattended = TaintTracker::new();
         unattended.set_unattended();
+        for can_ask in [true, false] {
+            for call in [&fold, &suggest, &settle] {
+                assert!(topic_refusal(tool, call, &unattended, can_ask).is_some());
+            }
+        }
         for refused in [tainted(), unattended] {
-            assert!(topic_refusal(tool, &fold, &refused).is_some());
-            assert!(topic_refusal(tool, &suggest, &refused).is_some());
-            assert!(
-                topic_refusal(tool, &json!({ "action": "settle", "topic": "x" }), &refused)
-                    .is_some()
-            );
             for action in ["unfold", "bring_back"] {
                 assert_eq!(
-                    topic_refusal(tool, &json!({ "action": action, "topic": "x" }), &refused),
+                    topic_refusal(
+                        tool,
+                        &json!({ "action": action, "topic": "x" }),
+                        &refused,
+                        false
+                    ),
                     None,
                     "{action}"
                 );
