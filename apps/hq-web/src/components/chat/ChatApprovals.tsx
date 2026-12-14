@@ -70,7 +70,9 @@ interface Props {
 /** The owner approvals of this chat: the same items as the Inbox, so answering in either answers both. */
 export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing, otherwise, reviewedThrough, streaming = false, onRefreshThread }: Props) {
   const client = useQueryClient()
-  const isStreaming = streaming || !!useLiveRunning(threadId)
+  // Called first: after `streaming ||` the hook would be skipped during a reply and crash React.
+  const running = useLiveRunning(threadId)
+  const isStreaming = streaming || !!running
   const key = ['chat-approvals', threadId]
   const list = useQuery({
     queryKey: key,
