@@ -115,7 +115,7 @@ export interface BrowserLane {
 
 export type Action =
   | { type: 'new_space'; folder: string }
-  | { type: 'new_tab'; space: string }
+  | { type: 'new_tab'; space: string; pane?: string }
   | { type: 'new_desk'; space: string; agent: string; job: string; branch: string }
   | { type: 'split'; pane: string; dir: Dir }
   | { type: 'close_pane'; pane: string }

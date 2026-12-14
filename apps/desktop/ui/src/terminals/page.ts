@@ -545,7 +545,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     if (!space || !tab) return
     const pane = tab.focus
     const go = (a: Action) => void act(a)
-    if (command === 'new_tab') return openDesk(space)
+    if (command === 'new_tab') return go({ type: 'new_tab', space: space.id, pane })
     if (command === 'rename_tab') {
       tabsEl.querySelector<HTMLElement>('.tab.on .label')?.dispatchEvent(new MouseEvent('dblclick'))
       return
