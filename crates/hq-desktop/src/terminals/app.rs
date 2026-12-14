@@ -37,9 +37,14 @@ pub enum Action {
     NewSpace {
         folder: String,
     },
-    /// A new tab (a new terminal) in a space, in the space's folder.
+    /// A new tab (a new terminal) in a space, where the terminal `pane` is now, else in the space's folder.
     NewTab {
         space: String,
+        #[serde(default)]
+        pane: Option<String>,
+        /// Filled by [`Terminals::act`], never by the window.
+        #[serde(skip)]
+        folder: Option<PathBuf>,
     },
     /// A new desk in a space: creates a git worktree for `branch` and starts `agent` with `job`.
     NewDesk {
@@ -492,8 +497,23 @@ impl App {
         info
     }
 
+    /// Where the pane's process is now, which `cd` moves away from where it started.
+    fn live_folder(&self, pane: &str) -> Option<PathBuf> {
+        let agents = self.sessions.status().agents;
+        let pid = agents.iter().find(|a| a.name == pane)?.pid?;
+        super::procs::cwd_of(pid).filter(|dir| dir.is_dir())
+    }
+
     /// Applies one edit, saves, stops the shells of whatever was closed, and returns the new view.
-    pub fn act(&self, action: Action) -> Result<View, AppError> {
+    pub fn act(&self, mut action: Action) -> Result<View, AppError> {
+        if let Action::NewTab {
+            pane: Some(pane),
+            folder,
+            ..
+        } = &mut action
+        {
+            *folder = self.live_folder(pane);
+        }
         let dirs =
             crate::helpers::search_dirs(Some(&self.home), std::env::var_os("PATH").as_deref());
         let closed = {
@@ -653,8 +673,13 @@ fn apply(
             layout.new_space(folder, None, None)?;
             vec![]
         }
-        Action::NewTab { space } => {
-            layout.new_tab(&space, None, None)?;
+        Action::NewTab {
+            space,
+            pane,
+            folder,
+        } => {
+            let folder = folder.or_else(|| Some(layout.pane(&pane?)?.folder.clone()));
+            layout.new_tab(&space, folder, None)?;
             vec![]
         }
         Action::NewDesk {
@@ -884,12 +909,49 @@ mod tests {
         )
         .unwrap();
         let space = layout.spaces[0].id.clone();
-        apply(&mut layout, Action::NewTab { space }, home.path(), &[]).unwrap();
+        let tab = Action::NewTab {
+            space,
+            pane: None,
+            folder: None,
+        };
+        apply(&mut layout, tab, home.path(), &[]).unwrap();
         let tab = layout.spaces[0].tabs[1].id.clone();
         let pane = layout.spaces[0].tabs[1].focus.clone();
         let closed = apply(&mut layout, Action::CloseTab { tab }, home.path(), &[]).unwrap();
         assert_eq!(closed, [pane]);
         assert_eq!(layout.spaces[0].tabs.len(), 1);
+    }
+
+    #[test]
+    fn a_new_tab_opens_where_the_named_pane_is() {
+        let home = tempfile::tempdir().unwrap();
+        let sub = home.path().join("sub");
+        let mut layout = Layout::default();
+        let pane = layout.new_space(sub.clone(), None, None).unwrap().id;
+        let space = layout.spaces[0].id.clone();
+        layout.spaces[0].folder = home.path().to_path_buf();
+        let at_pane = Action::NewTab {
+            space: space.clone(),
+            pane: Some(pane.clone()),
+            folder: None,
+        };
+        apply(&mut layout, at_pane, home.path(), &[]).unwrap();
+        let opened = |l: &Layout| {
+            l.pane(&l.spaces[0].tabs.last().unwrap().focus)
+                .unwrap()
+                .folder
+                .clone()
+        };
+        assert_eq!(opened(&layout), sub);
+        // A folder read from the running shell wins over where the pane started.
+        let moved = home.path().join("moved");
+        let after_cd = Action::NewTab {
+            space,
+            pane: Some(pane),
+            folder: Some(moved.clone()),
+        };
+        apply(&mut layout, after_cd, home.path(), &[]).unwrap();
+        assert_eq!(opened(&layout), moved);
     }
 
     #[test]
