@@ -876,3 +876,25 @@ async fn moving_a_note_or_a_folder_keeps_its_place_in_a_topic() {
         })
         .unwrap();
 }
+
+#[tokio::test]
+async fn a_new_web_note_is_in_recent_at_once() {
+    let v = vault();
+    let state = Arc::new(WsState::new(v.path().to_path_buf(), None));
+    state
+        .db
+        .with_conn(hq_db::note_index::mark_complete)
+        .unwrap();
+    let recent = || async {
+        let response = signals_handler(State(state.clone())).await;
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        serde_json::from_slice::<Value>(&bytes).unwrap()["recent"].clone()
+    };
+    // Fills the signals cache, as the Vault home has when the person presses Save.
+    assert_eq!(recent().await, json!([]));
+    let body = json!({"folder": "Notebooks/Inbox", "title": "Standup", "content": "x"});
+    note_create_handler(State(state.clone()), Json(body)).await;
+    assert_eq!(recent().await[0]["path"], "Notebooks/Inbox/Standup.md");
+}

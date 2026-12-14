@@ -447,6 +447,37 @@ pub(crate) fn index_web_note(state: &WsState, abs: &Path, raw: &str) {
     {
         tracing::warn!(error = %e, "vault: failed to index web note write");
     }
+    list_web_note(state, abs);
+}
+
+/// Shows the write on the Vault home now, not when the file watcher and the signals cache catch up.
+fn list_web_note(state: &WsState, abs: &Path) {
+    let rel = rel_to_vault(&state.vault_path, abs);
+    if !rel.starts_with("Notebooks/") {
+        return;
+    }
+    // The file as saved, with its own time: the listing orders by it.
+    let (Ok(raw), Ok(mtime)) = (std::fs::read_to_string(abs), modified_secs(abs)) else {
+        return;
+    };
+    let hash = hq_db::search::content_hash(&raw);
+    if let Err(e) = state
+        .db
+        .with_conn(move |c| hq_db::note_index::ensure(c, &rel, &raw, mtime, &hash))
+    {
+        tracing::warn!(error = %e, "vault: failed to list web note write");
+    }
+    if let Ok(mut cache) = SIGNALS_CACHE.lock() {
+        *cache = None;
+    }
+}
+
+fn modified_secs(path: &Path) -> std::io::Result<i64> {
+    let since = std::fs::metadata(path)?
+        .modified()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(std::io::Error::other)?;
+    Ok(since.as_secs() as i64)
 }
 
 /// Record that the owner wrote this note through the web app.
