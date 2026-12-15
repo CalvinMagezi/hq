@@ -40,14 +40,14 @@ const AUTH_MARKERS: &[&str] = &[
 pub(super) const MAX_FALLBACKS: usize = 4;
 
 /// Whether `error` says the lane is unavailable rather than the request being wrong.
-pub(super) fn lane_unavailable(error: &str) -> bool {
+pub(crate) fn lane_unavailable(error: &str) -> bool {
     let error = error.to_ascii_lowercase();
     UNAVAILABLE_MARKERS.iter().any(|m| error.contains(m))
 }
 
 /// What kind of lane problem `error` is, for a cooldown. `None` for the agent cap, which says
 /// nothing about the lane itself, and for anything that is not a lane problem.
-pub(super) fn unavailable_kind(error: &str) -> Option<Kind> {
+pub(crate) fn unavailable_kind(error: &str) -> Option<Kind> {
     let lower = error.to_ascii_lowercase();
     if !lane_unavailable(&lower) {
         return None;
