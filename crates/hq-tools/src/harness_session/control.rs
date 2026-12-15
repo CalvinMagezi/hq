@@ -66,6 +66,8 @@ pub(super) fn require_alive(row: &HarnessSessionRow) -> Result<Host> {
 /// Falls back to a fresh spawn when the harness has no resume support or no
 /// token was harvested; the result says which happened.
 pub async fn resume(db: &Arc<Database>, session_id: &str, prompt: Option<&str>) -> Result<Value> {
+    // A paused helper comes back only through the owner's Resume, which lifts the pause first.
+    super::envelope::refuse_if_paused(db, session_id)?;
     let row = get_row_to_act(db, session_id)?;
     if row.origin == registry::ORIGIN_STACK {
         bail!(

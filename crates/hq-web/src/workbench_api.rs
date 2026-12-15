@@ -567,6 +567,12 @@ pub(crate) async fn resume_handler(
 ) -> Response {
     let prompt = trimmed(body.and_then(|Json(b)| b.prompt));
     let db = Arc::new(state.db.clone());
+    // The owner's own Resume lifts a pause (and brings its team back) before anything else.
+    match crate::envelope_api::resume_if_paused(&state, &id).await {
+        Ok(Some(report)) => return Json(report).into_response(),
+        Ok(None) => {}
+        Err(e) => return e.into_response(),
+    }
     if let Err(e) = confine_resume(&state, &id).await {
         return e.into_response();
     }

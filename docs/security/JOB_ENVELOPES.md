@@ -67,3 +67,18 @@ A paused helper is stopped, never killed: its worktree, branch and resume token 
 is in `helper_pauses` (sql 210), and it refuses new input (`desk_cap::refuse_if_paused` covers the
 send paths), publishing and sandbox requests until the owner resumes it. The sweep tries again for a
 helper it could not stop.
+
+## Return brief, Pause and Resume
+
+- `job_card brief` (and the `end` result) is `envelope::brief::of`: plain counts and names from the
+  log, the publish records of the card's helpers and the spend ledger. It names no secret path and
+  no model text. A card that runs out of time raises the same text as one quiet item
+  (`job-brief:<card>`, a Fyi that is not a push: the pull request and dead-end notices are).
+- `POST /api/harness-sessions/{id}/pause` (`envelope::owner::pause`): records the pause first, then
+  stops the helper. Its running descendants are paused with it, as a stop already takes them down.
+- Resume: the owner's `POST /api/harness-sessions/{id}/resume` lifts the pause of the helper and its
+  team (`resume_team`) and brings each back with its conversation. `control::resume` refuses a paused
+  helper, so no auto-restart path can bypass it. The Resume and Stop buttons on a paused-helper
+  question do the same, and Stop leaves it an ordinary stopped helper.
+- Only the owner's routes name the resume side; `envelope_api::tests` fails if `hq-tools`,
+  `hq-mcp` or `hq-agent` do.
