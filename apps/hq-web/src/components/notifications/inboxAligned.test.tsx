@@ -30,6 +30,26 @@ const approval = item({
   id: 'a1',
   metadata: { approval: { tool: 'bash', args: { command: 'rm old.tar' }, loses: true, verb: 'delete', tainted: false } },
 })
+const spawnArgs = { harness: 'claude-total', host: 'laptop', goal: 'Fix the login test' }
+const spawn = item({
+  id: 's1',
+  title: 'HQ wants to start claude-total on laptop',
+  description: 'If approved, it starts a claude-total helper on laptop, inside its normal sandbox.',
+  metadata: {
+    approval: {
+      tool: 'harness_session_spawn',
+      args: spawnArgs,
+      loses: false,
+      verb: null,
+      tainted: false,
+      summary: [
+        { label: 'Helper', value: 'claude-total' },
+        { label: 'Computer', value: 'laptop' },
+        { label: 'Goal', value: 'Fix the login test' },
+      ],
+    },
+  },
+})
 const taskUpdate = item({ id: 'u1', kind: 'value_item', title: 'A task is ready to check', actions: ['dismiss'], metadata: { extra: { source_task: 'task_ready_for_review' } } })
 const taskCheck = item({ id: 't1', title: 'GARDEN-004: Write the README', description: 'A long task description.', metadata: { extra: { source_task: 'task_ready_for_review' }, link: '/tasks?task=abc123' } })
 const hqUpdate = item({ id: 'u2', kind: 'value_item', title: 'Backup finished', actions: ['dismiss'] })
@@ -85,6 +105,32 @@ describe('the Inbox panes', () => {
     const html = await view({ items: [approval], selected: approval })
     expect(html).toContain('a-panes hq-panes is-detail')
     expect(html).toContain('a-ib a-back')
+  })
+
+  test('an approval with a summary opens on its facts and tucks the raw call under Show the exact request', async () => {
+    // The list pane beside it has its own card; this is the details pane only.
+    const whole = await view({ items: [spawn], selected: spawn })
+    const html = whole.slice(whole.indexOf('aria-label="Details"'))
+    const details = html.indexOf('<details')
+    expect(html).toContain('data-testid="approval-summary"')
+    expect(html.indexOf('data-testid="approval-summary"')).toBeLessThan(details)
+    for (const part of ['Helper', 'claude-total', 'Computer', 'laptop', 'Goal', 'Fix the login test']) expect(html).toContain(part)
+    expect(html).toContain(`<summary>${t('approval_show_call')}</summary>`)
+    expect(html).not.toContain(t('approval_quote_inbox'))
+    // The tool name and its JSON live only inside the collapsed block, which has no `open` attribute.
+    expect(html).not.toMatch(/<details[^>]* open/)
+    const raw = html.slice(details)
+    expect(raw).toContain('harness_session_spawn')
+    expect(raw).toContain('&quot;harness&quot;')
+    expect(html.slice(0, details)).not.toContain('harness_session_spawn')
+  })
+
+  test('an approval with no summary keeps its raw call in view on the details page', async () => {
+    const whole = await view({ items: [approval], selected: approval })
+    const html = whole.slice(whole.indexOf('aria-label="Details"'))
+    expect(html).toContain(t('approval_quote_inbox'))
+    expect(html).not.toContain('data-testid="approval-summary"')
+    expect(html).not.toContain(t('approval_show_call'))
   })
 })
 

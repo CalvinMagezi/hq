@@ -92,6 +92,42 @@ class InlineApprovalTest {
         assertEquals(0, rule.onAllNodesWithText("Open").fetchSemanticsNodes().size)
     }
 
+    private val spawnRows = listOf(
+        HqClient.SummaryRow("Helper", "claude-total"),
+        HqClient.SummaryRow("Computer", "laptop"),
+        HqClient.SummaryRow("Goal", "Fix the login test"),
+        HqClient.SummaryRow("Mode", "builder · Drive on"),
+    )
+    private val spawnArgs = "{\"harness\":\"claude-total\",\"host\":\"laptop\"}"
+
+    private fun spawn(summary: List<HqClient.SummaryRow>) = HqClient.InboxItem(
+        "val_2", "action_needed", "HQ wants to start claude-total on laptop", "Your chat with HQ asks to run harness_session_spawn with exactly these arguments:\n\n$spawnArgs", "pending", "2026-12-01T12:00:00+00:00", null, null, null, listOf("approve", "reject"),
+        approval = HqClient.ApprovalFacts("harness_session_spawn", spawnArgs, loses = false, verb = null, threadId = "th-1", summary = summary),
+    )
+
+    @Test fun aHelperStartDetailsLeadWithTheFactsAndHideTheRawCall() {
+        val card = InboxWords.card(spawn(spawnRows))
+        assertEquals(spawnRows, card.summary)
+        rule.setContent { HqTheme { InboxDetails(card, null, offline = false, actions = InboxActions()) } }
+        rule.onNodeWithText("claude-total").assertIsDisplayed()
+        rule.onNodeWithText("Fix the login test").assertIsDisplayed()
+        rule.onNodeWithText("builder · Drive on").assertIsDisplayed()
+        rule.onNodeWithText("Show the exact request").assertIsDisplayed()
+        assertEquals(0, rule.onAllNodesWithText("harness_session_spawn").fetchSemanticsNodes().size)
+        assertEquals(0, rule.onAllNodesWithText(spawnArgs).fetchSemanticsNodes().size)
+        rule.onNodeWithText("Show the exact request").performClick()
+        rule.onNodeWithText("harness_session_spawn").assertIsDisplayed()
+        rule.onNodeWithText(spawnArgs).assertIsDisplayed()
+    }
+
+    @Test fun aRequestWithNoSummaryKeepsItsRawCallOpenOnItsDetails() {
+        val card = InboxWords.card(spawn(emptyList()))
+        rule.setContent { HqTheme { InboxDetails(card, null, offline = false, actions = InboxActions()) } }
+        rule.onNodeWithText("harness_session_spawn").assertIsDisplayed()
+        rule.onNodeWithText(spawnArgs).assertIsDisplayed()
+        assertEquals(0, rule.onAllNodesWithText("Show the exact request").fetchSemanticsNodes().size)
+    }
+
     @Test fun anAnsweredRequestLeavesItsAnswerInPlace() {
         val card = InboxWords.card(item(rows))
         val resolved = listOf(Resolved(card, allowed = false))

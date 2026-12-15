@@ -105,8 +105,17 @@ fn host_answered(
     let Some(outage) = host_outages::end(db, host)? else {
         return Ok(());
     };
-    // A silence too short to alert about ends without a word.
+    // A silence too short to alert about ends without a word, but each helper on the host notes
+    // it: one that is then found missing was lost with the computer (`power_cut.rs`).
     let Some(item) = &outage.alert_item_id else {
+        for row in rows.iter().filter(|r| r.host == host) {
+            record_event(
+                db,
+                &row.id,
+                "host_gap",
+                serde_json::json!({ "host": host, "minutes": outage.minutes(now) }),
+            );
+        }
         return Ok(());
     };
     hq_db::value_items::retire(db, item)?;
