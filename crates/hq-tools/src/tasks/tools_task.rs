@@ -828,6 +828,7 @@ impl HqTool for TaskUpdateTool {
                 &self.db,
                 self.gh.as_ref(),
                 &self.settings.verification,
+                &self.vault_path,
                 &current,
             )
             .await

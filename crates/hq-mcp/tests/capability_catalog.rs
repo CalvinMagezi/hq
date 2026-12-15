@@ -35,6 +35,7 @@ fn every_catalog_tool_is_registered() {
                 "office_export",
                 "office_edit",
                 "office_open",
+                "office_check",
             ];
             let optional = suite_tool.contains(&tool) && !cfg!(feature = "suite");
             !optional && !CHAT_ONLY_TOOLS.contains(&tool) && registry.get(tool).is_none()

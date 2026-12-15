@@ -19,10 +19,11 @@ pub struct CardRow {
     pub max_helpers: i64,
     pub created_at: i64,
     pub ends_at: i64,
+    /// What the card's helpers may spend in all, in US cents; `None` for no dollar cap.
+    pub spend_cap_cents: Option<i64>,
 }
 
-const COLS: &str =
-    "id, scope, folder, host, repo, branch, time_limit_secs, max_helpers, created_at, ends_at";
+const COLS: &str = "id, scope, folder, host, repo, branch, time_limit_secs, max_helpers, created_at, ends_at, spend_cap_cents";
 
 fn read(r: &Row<'_>) -> rusqlite::Result<CardRow> {
     Ok(CardRow {
@@ -36,6 +37,7 @@ fn read(r: &Row<'_>) -> rusqlite::Result<CardRow> {
         max_helpers: r.get(7)?,
         created_at: r.get(8)?,
         ends_at: r.get(9)?,
+        spend_cap_cents: r.get(10)?,
     })
 }
 
@@ -45,6 +47,18 @@ pub fn create(
     scope: &str,
     fields: (&str, &str, &str, &str),
     limits: (i64, i64),
+    now: i64,
+) -> Result<CardRow> {
+    create_capped(db, scope, fields, limits, None, now)
+}
+
+/// [`create`] with a dollar cap in US cents.
+pub fn create_capped(
+    db: &Database,
+    scope: &str,
+    fields: (&str, &str, &str, &str),
+    limits: (i64, i64),
+    spend_cap_cents: Option<i64>,
     now: i64,
 ) -> Result<CardRow> {
     let (folder, host, repo, branch) = fields;
@@ -58,8 +72,8 @@ pub fn create(
         )?;
         c.execute(
             "INSERT INTO job_cards (id, scope, folder, host, repo, branch, time_limit_secs,
-                                    max_helpers, created_at, ends_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                                    max_helpers, created_at, ends_at, spend_cap_cents)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 id,
                 scope,
@@ -70,7 +84,8 @@ pub fn create(
                 time_limit_secs,
                 max_helpers,
                 now,
-                now + time_limit_secs
+                now + time_limit_secs,
+                spend_cap_cents
             ],
         )?;
         Ok(())
@@ -86,6 +101,7 @@ pub fn create(
         max_helpers,
         created_at: now,
         ends_at: now + time_limit_secs,
+        spend_cap_cents,
     })
 }
 
@@ -304,6 +320,24 @@ mod tests {
             now,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn a_dollar_cap_is_stored_and_read_back() {
+        let db = Database::open_memory().unwrap();
+        let c = create_capped(
+            &db,
+            "web:t1",
+            ("/work/app", "laptop", "acme/app", "hq/x"),
+            (3600, 2),
+            Some(2_500),
+            1000,
+        )
+        .unwrap();
+        assert_eq!(c.spend_cap_cents, Some(2_500));
+        let read = active_for_scope(&db, "web:t1", 1001).unwrap().unwrap();
+        assert_eq!(read.spend_cap_cents, Some(2_500));
+        assert_eq!(make(&db, "web:t2", 1000).spend_cap_cents, None);
     }
 
     #[test]

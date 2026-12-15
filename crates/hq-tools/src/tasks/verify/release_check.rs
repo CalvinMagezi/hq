@@ -5,6 +5,7 @@
 //! naming what to link; under `enforce` for an enforced tier the release is refused until it is
 //! linked. Most of the unverifiable backlog is created by skipping this step.
 
+use std::path::Path;
 use std::time::Duration;
 
 use hq_core::config::{ReleaseCheck, VerificationConfig, VerificationMode};
@@ -28,14 +29,36 @@ pub enum Checked {
     Refuse(String),
 }
 
-/// Whether `task`, being handed over for review, has an artifact HQ can find.
+/// The office notes the task wrote that have no passing `office_check` for what they say now.
+/// An office file is not finished because it exported: exiting cleanly proves nothing about a
+/// formula that shows `#DIV/0!` or a slide that overflows. Independent of the verification mode
+/// (a vault task is exactly where office work lives), and off only with `release_check: off`.
+fn office_hold(db: &Database, vault: &Path, task: &t::Task) -> Option<String> {
+    let id = task.id.clone();
+    let notes: Vec<String> = db
+        .with_conn(move |c| TaskFacts::load(c, &id))
+        .ok()?
+        .produced_notes;
+    let held = hq_tool_api::office_qa::unchecked(vault, notes.iter().map(String::as_str));
+    (!held.is_empty()).then(|| hq_tool_api::office_qa::refusal(&task.display_id, &held))
+}
+
+/// Whether `task`, being handed over for review, has an artifact HQ can find, and whether the
+/// office files it made were checked.
 pub async fn check_release(
     db: &Database,
     gh: &dyn GitHubRead,
     cfg: &VerificationConfig,
+    vault: &Path,
     task: &t::Task,
 ) -> Checked {
-    if cfg.mode == VerificationMode::Off || cfg.release_check == ReleaseCheck::Off {
+    if cfg.release_check == ReleaseCheck::Off {
+        return Checked::Fine;
+    }
+    if let Some(message) = office_hold(db, vault, task) {
+        return Checked::Refuse(message);
+    }
+    if cfg.mode == VerificationMode::Off {
         return Checked::Fine;
     }
     let loaded = {
@@ -138,7 +161,10 @@ mod tests {
             cfg(VerificationMode::Off, ReleaseCheck::Enforce),
             cfg(VerificationMode::Enforce, ReleaseCheck::Off),
         ] {
-            assert_eq!(check_release(&db, &gh, &c, &task).await, Checked::Fine);
+            assert_eq!(
+                check_release(&db, &gh, &c, Path::new("/nonexistent-vault"), &task).await,
+                Checked::Fine
+            );
         }
         assert!(gh.asked.lock().unwrap().is_empty());
     }
@@ -148,7 +174,10 @@ mod tests {
         let (db, task) = db_with_task(&[]);
         let gh = FakeGitHub::default();
         let c = cfg(VerificationMode::Enforce, ReleaseCheck::Enforce);
-        assert_eq!(check_release(&db, &gh, &c, &task).await, Checked::Fine);
+        assert_eq!(
+            check_release(&db, &gh, &c, Path::new("/nonexistent-vault"), &task).await,
+            Checked::Fine
+        );
     }
 
     #[tokio::test]
@@ -159,6 +188,7 @@ mod tests {
             &db,
             &gh,
             &cfg(VerificationMode::Enforce, ReleaseCheck::Warn),
+            Path::new("/nonexistent-vault"),
             &task,
         )
         .await;
@@ -174,6 +204,7 @@ mod tests {
             &db,
             &gh,
             &cfg(VerificationMode::Enforce, ReleaseCheck::Enforce),
+            Path::new("/nonexistent-vault"),
             &task,
         )
         .await;
@@ -184,10 +215,95 @@ mod tests {
             &db,
             &gh,
             &cfg(VerificationMode::Shadow, ReleaseCheck::Enforce),
+            Path::new("/nonexistent-vault"),
             &task,
         )
         .await;
         assert!(matches!(shadow, Checked::Warn(_)), "{shadow:?}");
+    }
+
+    /// A vault with one office note a task wrote, recorded in the task's provenance.
+    fn vault_with_office_note(db: &Database, kind: &str) -> (tempfile::TempDir, String) {
+        let vault = tempfile::tempdir().unwrap();
+        let rel = "Notebooks/Office/Sales.md".to_string();
+        let path = vault.path().join(&rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            format!("---\ntitle: S\nsuite_kind: {kind}\n---\n\nbody\n"),
+        )
+        .unwrap();
+        db.with_conn(|c| {
+            hq_db::provenance::record(
+                c,
+                "Notebooks/Office/Sales.md",
+                "h1",
+                &hq_db::provenance::Attribution {
+                    actor_id: Some("builder"),
+                    task_id: Some("tk-1"),
+                    ..Default::default()
+                },
+            )
+            .map(|_| ())
+        })
+        .unwrap();
+        (vault, rel)
+    }
+
+    #[tokio::test]
+    async fn an_office_note_the_task_made_must_pass_office_check_before_review() {
+        let (db, task) = db_with_task(&[]);
+        let (vault, rel) = vault_with_office_note(&db, "sheet");
+        let gh = FakeGitHub::default();
+        // Verification is off by default, and the check still applies.
+        let c = VerificationConfig::default();
+        let Checked::Refuse(text) = check_release(&db, &gh, &c, vault.path(), &task).await else {
+            panic!("an unchecked sheet must not be handed over");
+        };
+        assert!(
+            text.contains("office_check") && text.contains("Sales.md"),
+            "{text}"
+        );
+
+        // A failing check holds it, a passing check of what the note says now lets it go.
+        let said = std::fs::read_to_string(vault.path().join(&rel)).unwrap();
+        let receipt = |verdict: &str, issues: usize| hq_tool_api::office_qa::Receipt {
+            note: rel.clone(),
+            hash: hq_tool_api::office_qa::content_hash(&said),
+            verdict: verdict.into(),
+            issues,
+            pictures_shown: 0,
+            checked_at: "2026-12-15T00:00:00Z".into(),
+        };
+        hq_tool_api::office_qa::write(vault.path(), &receipt("fix_first", 2)).unwrap();
+        assert!(matches!(
+            check_release(&db, &gh, &c, vault.path(), &task).await,
+            Checked::Refuse(t) if t.contains("2 fault")
+        ));
+        hq_tool_api::office_qa::write(vault.path(), &receipt("pass", 0)).unwrap();
+        assert_eq!(
+            check_release(&db, &gh, &c, vault.path(), &task).await,
+            Checked::Fine
+        );
+    }
+
+    #[tokio::test]
+    async fn the_office_check_goes_off_with_the_release_check_and_ignores_other_notes() {
+        let (db, task) = db_with_task(&[]);
+        let (vault, _) = vault_with_office_note(&db, "doc");
+        let gh = FakeGitHub::default();
+        let off = cfg(VerificationMode::Off, ReleaseCheck::Off);
+        assert_eq!(
+            check_release(&db, &gh, &off, vault.path(), &task).await,
+            Checked::Fine
+        );
+        // A note that is not an office note is not asked about.
+        std::fs::write(vault.path().join("Notebooks/Office/Sales.md"), "# plain\n").unwrap();
+        let c = VerificationConfig::default();
+        assert_eq!(
+            check_release(&db, &gh, &c, vault.path(), &task).await,
+            Checked::Fine
+        );
     }
 
     #[tokio::test]
@@ -199,7 +315,10 @@ mod tests {
         .unwrap();
         let gh = FakeGitHub::default().with("repos/example/repo/pulls/7", json!({}));
         let c = cfg(VerificationMode::Enforce, ReleaseCheck::Enforce);
-        assert_eq!(check_release(&db, &gh, &c, &task).await, Checked::Fine);
+        assert_eq!(
+            check_release(&db, &gh, &c, Path::new("/nonexistent-vault"), &task).await,
+            Checked::Fine
+        );
     }
 
     #[tokio::test]
@@ -218,7 +337,7 @@ mod tests {
         .unwrap();
         let gh = FakeGitHub::default();
         let c = cfg(VerificationMode::Enforce, ReleaseCheck::Enforce);
-        let checked = check_release(&db, &gh, &c, &task).await;
+        let checked = check_release(&db, &gh, &c, Path::new("/nonexistent-vault"), &task).await;
         let Checked::Warn(text) = checked else {
             panic!("expected a warning, got {checked:?}");
         };

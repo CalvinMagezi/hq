@@ -234,6 +234,8 @@ const MAY_NAME_SUITE: &[&str] = &[
     "crates/hq-tools-office/src/author.rs",
     // `office_open`: a workbook, document or deck from elsewhere becomes a note.
     "crates/hq-tools-office/src/open.rs",
+    // `office_check`: the check an office note gets before it is called finished.
+    "crates/hq-tools-office/src/check.rs",
     "crates/hq-web/src/suite_api.rs",
     // The page pictures of a note (`hq_suite_adapter::look`), kept apart from `suite_api.rs`.
     "crates/hq-web/src/suite_pages.rs",

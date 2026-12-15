@@ -153,6 +153,7 @@ fn a_bad_card_is_refused_before_the_owner_is_asked() {
         ("host", json!("a b")),
         ("time_limit_minutes", json!(100_000)),
         ("max_helpers", json!(99)),
+        ("time_limit_minutes", json!(72 * 60 + 1)),
     ] {
         let mut args = start();
         args[key] = value.clone();
@@ -160,6 +161,16 @@ fn a_bad_card_is_refused_before_the_owner_is_asked() {
     }
     assert!(refusal(&start()).is_none());
     assert!(refusal(&json!({"action": "bogus"})).is_some());
+}
+
+#[test]
+fn long_times_read_in_hours_and_days() {
+    let mut args = start();
+    args["time_limit_minutes"] = json!(8 * 60);
+    assert!(describe(&args).unwrap().contains("8 hours"));
+    args["time_limit_minutes"] = json!(72 * 60);
+    assert!(describe(&args).unwrap().contains("3 days"));
+    assert!(refusal(&args).is_none());
 }
 
 #[test]

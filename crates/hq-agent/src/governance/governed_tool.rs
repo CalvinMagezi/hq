@@ -180,6 +180,18 @@ impl GovernedTool {
         self.owner_approval.is_some() && !self.taint.is_unattended()
     }
 
+    /// Whether this call counts the chat as tainted for starting a local coding helper, or for
+    /// writing a task one will work on. In a chat the owner drives it is what this turn itself
+    /// read: a web page, a note or an agent's screen read a moment ago may have shaped the prompt
+    /// and the task, but a mark only an earlier turn's reply left in the view does not, so the
+    /// owner's fresh instruction naming a repository and a task is not held up by research from
+    /// ten turns back. Everything that sends something out of HQ (the network, messages, secrets,
+    /// HQ's own settings, a command on a computer) still reads `is_tainted`, so an earlier read
+    /// holds those as before. With nobody to ask the mark counts either way.
+    fn launch_tainted(&self) -> bool {
+        self.taint.is_tainted() && (self.taint.is_fresh() || !self.can_ask())
+    }
+
     /// The line for the top of the owner's card when a rule would refuse this call but the owner
     /// may still say yes to it: the chat read outside text and the call would reach out or touch a
     /// project secret, an address the model composed, or a folder HQ does not use on its own.
@@ -285,7 +297,7 @@ impl GovernedTool {
         if !self.can_ask() || !hq_tools::harness_session::tainted_launch::applies(tool) {
             return None;
         }
-        if self.taint.is_tainted() {
+        if self.launch_tainted() {
             return Some(hq_tools::harness_session::tainted_launch::TAINT_NOTE);
         }
         let approval = self.owner_approval.as_ref()?;
@@ -1021,7 +1033,14 @@ impl GovernedTool {
             return Ok(text_result(waiting));
         }
 
-        if self.taint.is_tainted()
+        // A task is flagged by what this turn read, since the flag decides whether a helper started
+        // on it needs a card (`launch_tainted`); a reminder keeps the wider mark, as it can carry
+        // a file to the owner later (`remind_*`).
+        let written_after_outside_text = match tool_name.starts_with("remind_") {
+            true => self.taint.is_tainted(),
+            false => self.launch_tainted(),
+        };
+        if written_after_outside_text
             && TASK_WRITE_TOOLS.contains(&tool_name)
             && let Some(map) = args.as_object_mut()
         {
@@ -1040,7 +1059,7 @@ impl GovernedTool {
         {
             return false;
         }
-        self.taint.is_tainted() && NARROWED_START_TOOLS.contains(&self.inner.name())
+        self.launch_tainted() && NARROWED_START_TOOLS.contains(&self.inner.name())
     }
 
     /// The refusal for a tainted `web_fetch` or `web_search` the web policy does not let through.

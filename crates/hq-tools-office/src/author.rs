@@ -399,6 +399,28 @@ impl OfficeCreateTool {
     }
 }
 
+/// Says on an export's result whether the note was checked as it stands, so a file is not passed
+/// on as finished on the strength of having been written. A note that is not an office note
+/// (`vault_export`'s kind of note) has nothing to check.
+fn add_check_state(vault: &Path, note: &str, out: &mut Value) {
+    let held = hq_tool_api::office_qa::unchecked(vault, [note]);
+    let Some(h) = held.first() else {
+        if hq_tool_api::office_qa::read(vault, note).is_some() {
+            out["checked"] = json!(true);
+        }
+        return;
+    };
+    out["checked"] = json!(false);
+    out["check_next"] = json!(match &h.hold {
+        hq_tool_api::office_qa::Hold::Unchecked =>
+            "This note has not been checked. Call office_check on it, fix what it lists and look at the pages before you tell the owner the file is ready.".to_string(),
+        hq_tool_api::office_qa::Hold::Changed =>
+            "This note changed after its last check. Call office_check again before you tell the owner the file is ready.".to_string(),
+        hq_tool_api::office_qa::Hold::Faults(n) =>
+            format!("The last check of this note found {n} fault(s) still open. Fix them and call office_check again before you tell the owner the file is ready."),
+    });
+}
+
 /// `office_export`: render a note as xlsx, csv, docx, pptx or pdf into `Exports/`.
 pub struct OfficeExportTool {
     vault: PathBuf,
@@ -424,7 +446,9 @@ impl HqTool for OfficeExportTool {
          The file is saved under Exports/ in the vault and returned as a `files` entry the chat \
          shows as a card. The result's `fidelity` says in one line what was kept; repeat it to \
          the owner. If it has `warnings` (a slide with too many bullets, a table too wide, a \
-         formula that errors), fix the note and export once more before sending."
+         formula that errors), fix the note and export once more before sending. \
+         An xlsx, docx, pptx or pdf result also says `checked`: when it is false, run \
+         `office_check` on the note before you tell the owner the file is ready."
     }
 
     fn parameters(&self) -> Value {
@@ -452,7 +476,11 @@ impl HqTool for OfficeExportTool {
         if private.map_or(true, |hit| hit.is_some()) {
             bail!("'{path}' is in a folder HQ keeps private; open it in the app to export it");
         }
-        export_to_exports(&self.vault, &path, &format).await
+        let mut out = export_to_exports(&self.vault, &path, &format).await?;
+        if matches!(format.as_str(), "xlsx" | "docx" | "pptx" | "pdf") {
+            add_check_state(&self.vault, &path, &mut out);
+        }
+        Ok(out)
     }
 }
 
@@ -494,6 +522,42 @@ mod tests {
                 ]
             }]
         })
+    }
+
+    #[tokio::test]
+    async fn an_export_says_whether_the_note_was_checked_as_it_stands() {
+        let vault = tempfile::tempdir().unwrap();
+        let (create, export) = author_tools(vault.path());
+        let made = create.execute(stock_args()).await.unwrap();
+        let note = made["note"].as_str().unwrap().to_string();
+
+        let first = export
+            .execute(json!({"path": note, "format": "xlsx"}))
+            .await
+            .unwrap();
+        assert_eq!(first["checked"], false);
+        assert!(
+            first["check_next"]
+                .as_str()
+                .unwrap()
+                .contains("office_check")
+        );
+
+        let checked = crate::check::run(vault.path(), &note).await.unwrap();
+        assert_eq!(checked["verdict"], "pass", "{checked}");
+        let again = export
+            .execute(json!({"path": note, "format": "xlsx"}))
+            .await
+            .unwrap();
+        assert_eq!(again["checked"], true);
+        assert!(again.get("check_next").is_none());
+
+        // A picture export is a look, not a deliverable: it carries no verdict.
+        let png = export
+            .execute(json!({"path": note, "format": "png"}))
+            .await
+            .unwrap();
+        assert!(png.get("checked").is_none());
     }
 
     #[tokio::test]

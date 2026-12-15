@@ -502,6 +502,13 @@ pub fn export_note(vault: &Path, note_rel: &str, format: &str, out: &Path) -> Re
     }
 }
 
+/// What exporting the sheet note's text as a workbook would warn about (a number column holding
+/// text, a formula the file would show as an error), without writing the file.
+pub fn sheet_warnings(text: &str, note_rel: &str) -> Result<Vec<String>> {
+    let (_, _, warnings) = xlsx_with_charts(text, note_rel, &sheets_of(text)?)?;
+    Ok(warnings)
+}
+
 /// The title of a note, from its frontmatter.
 pub fn note_title(text: &str) -> Option<String> {
     frontmatter::get(Document::parse(text).frontmatter(), "title")

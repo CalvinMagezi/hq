@@ -31,6 +31,7 @@ pub mod peer;
 pub mod pictures;
 pub mod preview;
 pub mod prune;
+pub mod qa;
 pub mod quality;
 pub mod ref_shift;
 pub mod restore;
