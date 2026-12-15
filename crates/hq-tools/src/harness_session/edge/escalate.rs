@@ -418,6 +418,8 @@ impl Escalator for LiveEscalator {
                 do_not_repeat: vec!["the build needs a computer, not hq-edge".to_string()],
                 grace_secs: crate::harness_session::handover::decide::DEFAULT_GRACE_SECS,
                 now: chrono::Utc::now().timestamp(),
+                target_folder: None,
+                untrusted_turn: false,
             },
         )
         .await

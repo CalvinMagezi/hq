@@ -422,6 +422,7 @@ async fn go(db: &Arc<Database>, world: &dyn World, req: &Request, g: &Go) -> Res
         ..
     } = g;
     if *path == Path::EdgeToLaptop
+        && !req.cause.is_automatic()
         && req
             .target_folder
             .as_deref()
@@ -557,7 +558,12 @@ async fn go(db: &Arc<Database>, world: &dyn World, req: &Request, g: &Go) -> Res
         Err(e) => bail!("could not stop {}, so nothing was moved: {e:#}", row.id),
     }
     let folder = if *path == Path::EdgeToLaptop {
-        match req.target_folder.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
+        match req
+            .target_folder
+            .as_deref()
+            .map(str::trim)
+            .filter(|f| !f.is_empty())
+        {
             Some(given) => given.to_string(),
             None => {
                 let (host_name, task_id, repo_name) =

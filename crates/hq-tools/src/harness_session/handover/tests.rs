@@ -864,7 +864,8 @@ async fn wip_staging_skips_secret_looking_untracked_files_and_keeps_tracked_edit
         "{staged}"
     );
     let _ = std::fs::remove_dir_all(&d);
-}  #[tokio::test]
+}
+#[tokio::test]
 async fn a_finished_edge_session_flagged_local_build_needed_still_moves_to_the_laptop() {
     let (db, task, _) = setup("hq-edge");
     db.with_conn(|c| {

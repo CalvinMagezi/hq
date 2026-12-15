@@ -14,6 +14,7 @@ use hq_core::config::HqConfig;
 use hq_db::Database;
 use hq_db::harness_sessions_registry::HarnessSessionRow;
 use serde_json::{Value, json};
+use std::path::Path as FsPath;
 use std::sync::Arc;
 
 pub struct Live {
