@@ -781,18 +781,11 @@ pub(crate) async fn start_driver_turn_if(
         return DriverStart::NoConfig;
     };
     let history = thread_history(&state.db, thread_id, &config.context_fold);
-    // A start whose prompt carries outside text (CI output) names its source, and the turn begins
-    // tainted: the governance rules for a turn that read outside content apply from step one.
-    let taint = driver
-        .get("untrusted_source")
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_string);
     let record: SharedRecord = Arc::new(std::sync::Mutex::new(TurnRecord::with_driver(driver)));
-    {
-        let mut r = record.lock().unwrap_or_else(|e| e.into_inner());
-        r.set_vault(state.vault_path.clone());
-        r.set_screen_taint(taint);
-    }
+    record
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .set_vault(state.vault_path.clone());
     steer::bind(&record, state);
     state.broadcast(&json!({"type": "turn_start", "thread_id": thread_id}).to_string());
     let turn = ChatTurn {
