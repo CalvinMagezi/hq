@@ -464,6 +464,9 @@ pub(super) fn decide(
                 .into(),
         ));
     }
+    if super::envelope::is_paused(db, asker.session) {
+        return Ok(Outcome::Refused(super::envelope::PAUSED_TEXT.into()));
+    }
     store::expire_stale(db, now)?;
     settle_pending(db, asker.session, now)?;
     let mut req = normalize(req);
@@ -514,6 +517,13 @@ pub(super) fn decide(
     let reason: String = reason.chars().take(MAX_TEXT_CHARS).collect();
     let until = Some(now + REQUEST_TTL_SECS);
     let mut decision = classify(&req, &ctx);
+    // A helper under a job card is logged against it, and one that asks for something no job has a
+    // reason to ask for is paused (docs/security/JOB_ENVELOPES.md).
+    if let Some(why) = super::envelope::observe_grant(db, asker.session, &req, &decision, now) {
+        return Ok(Outcome::Refused(format!(
+            "HQ paused you: {why} Tell the owner what you were doing; they can resume you."
+        )));
+    }
     let mut approved_note = String::new();
     // A request outside the profile that the owner's standing access covers is approved without
     // asking; a refusal is never overridden.

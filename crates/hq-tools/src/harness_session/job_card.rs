@@ -69,7 +69,7 @@ fn acting_for_another(args: &Value) -> bool {
     })
 }
 
-fn card_of(row: &CardRow) -> Result<JobCard> {
+pub(super) fn card_of(row: &CardRow) -> Result<JobCard> {
     JobCard::from_fields(
         &row.folder,
         &row.host,
@@ -78,6 +78,7 @@ fn card_of(row: &CardRow) -> Result<JobCard> {
         Some(row.time_limit_secs),
         Some(row.max_helpers),
     )
+    .and_then(|c| c.with_spend_cap_cents(row.spend_cap_cents))
     .map_err(|e| anyhow::anyhow!("the stored job card is not valid: {e}"))
 }
 
@@ -98,25 +99,12 @@ pub fn admit(db: &Database, args: &Value, now: i64) -> Result<(CardRow, String)>
             "this chat has no job card in force (none was approved, it ended, or its time ran out). Ask the owner for one with job_card, or start the helper without job_card."
         );
     };
-    let card = card_of(&row)?;
     let cwd = args.get("cwd").and_then(Value::as_str).unwrap_or_default();
-    if !card.covers_folder(cwd) {
-        bail!(
-            "the job card covers {} and what is inside it; pass that folder as cwd",
-            card.folder()
-        );
-    }
     let named_host = args
         .get("host")
         .and_then(Value::as_str)
         .unwrap_or_default()
         .trim();
-    if !named_host.is_empty() && named_host != card.host() {
-        bail!(
-            "the job card is for the computer {}; a helper under it starts there only",
-            card.host()
-        );
-    }
     let fixed = |key: &str, ok: &[&str]| {
         let v = args
             .get(key)
@@ -130,10 +118,16 @@ pub fn admit(db: &Database, args: &Value, now: i64) -> Result<(CardRow, String)>
             "a job card helper runs under the builder command policy and the strict sandbox; leave policy and sandbox out"
         );
     }
-    if job_cards::helpers_started(db, &row.id)? >= row.max_helpers {
+    // The envelope decides folder, computer, helper cap, time and dollars, and logs the answer.
+    let action = hq_core::envelope::Action::SpawnHelper {
+        host: named_host,
+        cwd,
+    };
+    if let hq_core::envelope::Cover::Outside(why) =
+        super::envelope::check(db, &row, None, &action, now)
+    {
         bail!(
-            "the job card allows {} helpers and they were all started. Ask the owner for a new card to go on.",
-            row.max_helpers
+            "the job card does not cover this start: {why}. Pass the card's folder as cwd and leave host out or name the card's computer, or ask the owner for a new card."
         );
     }
     let branch = row.branch.clone();
@@ -230,19 +224,25 @@ pub(super) fn allows_publish(
     (host, repo, branch): (&str, &str, &str),
     now: i64,
 ) -> bool {
+    use hq_core::envelope::Action;
     let Ok(Some(row)) = job_cards::active_for_session(db, session, now) else {
         return false;
     };
     if row.host != host {
         return false;
     }
-    match card_of(&row).and_then(|c| c.allows_push(repo, branch).map_err(|e| anyhow::anyhow!(e))) {
-        Ok(()) => true,
-        Err(e) => {
-            tracing::info!(session, reason = %e, "job card does not cover this publish, asking the owner");
-            false
-        }
+    // A publish is a push and a pull request, and the card must cover both.
+    let push = Action::PushBranch { repo, branch };
+    let pr = Action::OpenPr { repo };
+    let covered = super::envelope::check(db, &row, Some(session), &push, now).is_covered()
+        && super::envelope::check(db, &row, Some(session), &pr, now).is_covered();
+    if !covered {
+        tracing::info!(
+            session,
+            "job card does not cover this publish, asking the owner"
+        );
     }
+    covered
 }
 
 /// What ending or sweeping did: the helpers stopped, and the ones that could not be.
@@ -287,6 +287,8 @@ pub fn sweep(db: &Arc<Database>, now: i64) -> Swept {
     }
     let sessions = job_cards::sessions_of_ended_since(db, now - LOOK_BACK_SECS).unwrap_or_default();
     stop_sessions(db, sessions, &mut out);
+    // Dollar caps and halts: pause, then stop what still runs.
+    out.stopped.extend(super::envelope::sweep_pauses(db, now));
     out
 }
 
