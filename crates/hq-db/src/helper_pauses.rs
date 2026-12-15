@@ -1,7 +1,7 @@
 //! Helpers that are paused (`sql/210_helper_pauses.sql`, `docs/security/JOB_ENVELOPES.md`).
 //! Pausing only ever narrows what a helper may do, so a halt, the dollar cap and the owner's Pause
 //! all write here. Resuming widens it back, and only the owner's authenticated route calls
-//! [`resume`] (`crates/hq-web/tests` and `hq-tools/tests/pauses_stay_with_the_owner.rs` fail if a
+//! [`resume`] (a test in `crates/hq-web/src/envelope_api.rs` fails if a
 //! tool names it).
 
 use anyhow::Result;
