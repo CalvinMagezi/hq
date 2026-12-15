@@ -40,6 +40,8 @@ pub struct PrWatch {
     pub early_red_sent: bool,
     pub unreadable_since: Option<i64>,
     pub last_error: Option<String>,
+    /// The web chat to wake when the watch settles; `None` where no chat can be woken.
+    pub owner_thread: Option<String>,
 }
 
 impl PrWatch {
@@ -49,7 +51,7 @@ impl PrWatch {
 }
 
 const COLUMNS: &str = "id, prs, host, created_at, expires_at, next_check_at, status, ended_at, \
-                       early_red_sent, unreadable_since, last_error";
+                       early_red_sent, unreadable_since, last_error, owner_thread";
 
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<PrWatch> {
     let prs: String = r.get(1)?;
@@ -65,6 +67,7 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<PrWatch> {
         early_red_sent: r.get::<_, i64>(8)? != 0,
         unreadable_since: r.get(9)?,
         last_error: r.get(10)?,
+        owner_thread: r.get(11)?,
     })
 }
 
@@ -89,6 +92,7 @@ pub struct NewWatch<'a> {
     pub created_at: i64,
     pub expires_at: i64,
     pub first_check_at: i64,
+    pub owner_thread: Option<&'a str>,
 }
 
 /// Starts a watch. Refuses when `max_open` are already running, so a looping model cannot pile
@@ -106,15 +110,16 @@ pub fn create(db: &Database, new: &NewWatch<'_>, max_open: usize) -> Result<PrWa
             );
         }
         c.execute(
-            "INSERT INTO pr_watches (id, prs, host, created_at, expires_at, next_check_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO pr_watches (id, prs, host, created_at, expires_at, next_check_at, owner_thread) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 new.id,
                 serde_json::to_string(new.prs)?,
                 new.host,
                 new.created_at,
                 new.expires_at,
-                new.first_check_at
+                new.first_check_at,
+                new.owner_thread
             ],
         )?;
         Ok(())
@@ -239,6 +244,7 @@ mod tests {
             created_at: 100,
             expires_at: 9_000,
             first_check_at: 220,
+            owner_thread: Some("th-1"),
         };
         create(db, &new, max_open)
     }
@@ -250,6 +256,7 @@ mod tests {
         assert_eq!(w.short_ref(), "abcd1234");
         assert_eq!(w.prs.len(), 2);
         assert_eq!(w.host.as_deref(), Some("mac"));
+        assert_eq!(w.owner_thread.as_deref(), Some("th-1"));
         assert_eq!(watching(&db).unwrap().len(), 1);
         assert_eq!(find_running(&db, "abcd").unwrap().unwrap().id, w.id);
         assert!(find_running(&db, "zzzz").unwrap().is_none());

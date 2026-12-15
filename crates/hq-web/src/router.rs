@@ -837,6 +837,7 @@ pub fn create_router(state: Arc<WsState>) -> Router {
     if !state.profile().is_lite() {
         session_driver::spawn_session_driver(state.clone());
         subagent_followup::spawn_subagent_followup(state.clone());
+        pr_watch_wake::spawn_pr_watch_wake(state.clone());
     }
 
     let finance = finance_api::routes(Router::new());
