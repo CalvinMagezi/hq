@@ -24,7 +24,11 @@ pub fn for_call(tool: &str, args: &Value) -> Option<String> {
         crate::job_card::TOOL => crate::job_card::describe(args),
         crate::e2e::TOOL => crate::e2e::describe(args),
         crate::harness_session::unsandboxed::SPAWN_TOOL => {
-            crate::harness_session::unsandboxed::describe(args)
+            if crate::harness_session::unsandboxed::requested(args) {
+                crate::harness_session::unsandboxed::describe(args)
+            } else {
+                Some(crate::harness_session::spawn_card::describe(args))
+            }
         }
         _ => crate::device_actions::always_ask_reason(tool, args)
             .map(|d| format!("If approved, it {d}.")),
@@ -38,6 +42,9 @@ pub fn summary(tool: &str, args: &Value) -> Option<Value> {
     let rows = match tool {
         crate::host_run::TOOL => crate::host_run::summary(args),
         crate::config_edit::CONFIG_TOOL => crate::config_edit::summary(args),
+        crate::harness_session::unsandboxed::SPAWN_TOOL => {
+            Some(crate::harness_session::spawn_card::summary(args))
+        }
         _ => None,
     }?;
     Some(Value::Array(
@@ -102,10 +109,12 @@ pub fn title_for(tool: &str, args: &Value) -> Option<String> {
         crate::e2e::TOOL => "test a web app in a browser",
         crate::helper_setup::TOOL => "install coding helpers",
         crate::github::coder::CODER_TOOL => "start or change a coding job",
-        crate::harness_session::unsandboxed::SPAWN_TOOL
-            if crate::harness_session::unsandboxed::requested(args) =>
-        {
-            "start a helper with its sandbox off"
+        crate::harness_session::unsandboxed::SPAWN_TOOL => {
+            return Some(if crate::harness_session::unsandboxed::requested(args) {
+                "HQ wants to start a helper with its sandbox off".into()
+            } else {
+                crate::harness_session::spawn_card::title(args)
+            });
         }
         _ => return None,
     };
@@ -234,6 +243,57 @@ mod summary_tests {
     }
 
     #[test]
+    fn a_helper_start_shows_labelled_rows_and_a_plain_description() {
+        let args = json!({
+            "harness": "claude-total",
+            "host": "laptop",
+            "cwd": "/w/app",
+            "prompt": "Fix the build.\nThen stop.",
+            "policy": "builder",
+            "drive": true
+        });
+        let rows = summary("harness_session_spawn", &args).unwrap();
+        let pairs: Vec<(&str, &str)> = rows
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| (r["label"].as_str().unwrap(), r["value"].as_str().unwrap()))
+            .collect();
+        assert_eq!(
+            pairs,
+            vec![
+                ("Helper", "claude-total"),
+                ("Computer", "laptop"),
+                ("Folder", "/w/app"),
+                ("Goal", "Fix the build."),
+                ("Mode", "builder · Drive on"),
+            ]
+        );
+        let note = for_call("harness_session_spawn", &args).unwrap();
+        assert!(
+            note.contains("starts a claude-total helper on laptop"),
+            "{note}"
+        );
+        assert!(!note.contains('{'), "{note}");
+    }
+
+    #[test]
+    fn an_unsandboxed_start_keeps_its_own_description() {
+        let args = json!({
+            "harness": "claude-code",
+            "sandbox": "off",
+            "sandbox_reason": "needs az login"
+        });
+        let note = for_call("harness_session_spawn", &args).unwrap();
+        assert!(note.contains("sandbox OFF"), "{note}");
+        let rows = summary("harness_session_spawn", &args).unwrap();
+        assert_eq!(
+            rows[rows.as_array().unwrap().len() - 1]["value"],
+            "sandbox off"
+        );
+    }
+
+    #[test]
     fn no_summary_for_other_tools_or_broken_args() {
         assert!(summary("web_fetch", &json!({"url": "https://a.example"})).is_none());
         assert!(summary("host_run", &json!({"host": "laptop", "cwd": "/w"})).is_none());
@@ -348,8 +408,26 @@ mod tests {
             t("host_run", json!({ "host": "a".repeat(31) })).as_deref(),
             Some("HQ wants to run a command on a computer")
         );
-        // A helper start that keeps its sandbox is not one that asks, so it gets no sentence here.
-        assert_eq!(t("harness_session_spawn", json!({})), None);
+        assert_eq!(
+            t("harness_session_spawn", json!({})).as_deref(),
+            Some("HQ wants to start a helper")
+        );
+        assert_eq!(
+            t(
+                "harness_session_spawn",
+                json!({ "harness": "claude-total", "host": "laptop" })
+            )
+            .as_deref(),
+            Some("HQ wants to start claude-total on laptop")
+        );
+        assert_eq!(
+            t(
+                "harness_session_spawn",
+                json!({ "harness": "claude-total", "sandbox": "off" })
+            )
+            .as_deref(),
+            Some("HQ wants to start a helper with its sandbox off")
+        );
         assert_eq!(t("note_read", json!({})), None);
     }
 
