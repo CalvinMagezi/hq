@@ -1107,6 +1107,8 @@ const NARROWED_START_TOOLS: &[&str] = &[
     "harness_session_spawn",
     "harness_session_handoff",
     "harness_session_resume",
+    // Moves the same brief to the next lane: a start like any other.
+    "harness_session_failover",
     "agent_delegate",
 ];
 

@@ -18,6 +18,8 @@ const TAINT_DENIED_TOOLS: &[&str] = &["model_switch"];
 /// Tools that can start a web chat watching a harness session, which by default drives it.
 const WATCH_STARTING_TOOLS: &[&str] = &[
     "harness_session_spawn",
+    // Moves the watching chat to the helper on the next lane.
+    "harness_session_failover",
     "harness_session_link",
     "harness_session_watch",
     "harness_session_attach",
