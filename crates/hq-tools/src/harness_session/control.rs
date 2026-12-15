@@ -186,7 +186,13 @@ pub fn status(db: &Arc<Database>, session_id: &str) -> Result<Value> {
     let row = get_row(db, session_id)?;
     let polled = poll_hosts(std::slice::from_ref(&row));
     let mut view = session_view(&row, &liveness(&polled, &row), &spec::agent_host_config());
-    add_worktree_status(db, &row, &mut view);
+    if super::edge::is_edge(&row) {
+        if let Some(edge) = super::edge::view(db, &row.id) {
+            view["edge"] = edge;
+        }
+    } else {
+        add_worktree_status(db, &row, &mut view);
+    }
     add_done_report(db, &row, &mut view);
     Ok(view)
 }
@@ -500,8 +506,12 @@ pub fn link_with(
 
 /// Have a web chat watch a session. A tool can start a new watch driving (the
 /// user's default) or stop driving, but never turn an existing watch's Drive on.
-pub fn watch(db: &Arc<Database>, session_id: &str, w: NewWatch<'_>) -> Result<Value> {
+pub fn watch(db: &Arc<Database>, session_id: &str, mut w: NewWatch<'_>) -> Result<Value> {
     refuse_desktop(db, session_id)?;
+    // A native session has no pane to type into: the chat may watch it, never drive it.
+    if get_row(db, session_id).is_ok_and(|r| super::edge::is_edge(&r)) {
+        w.drive = false;
+    }
     let row = db.with_conn(|c| {
         if !start_watch(c, session_id, w)? {
             bail!("no harness session '{session_id}'");
@@ -1010,6 +1020,9 @@ pub fn send(
     refuse_desktop(db, session_id)?;
     super::envelope::refuse_if_paused(db, session_id)?;
     crate::desk_cap::refuse_if_paused(db, session_id)?;
+    if get_row(db, session_id).is_ok_and(|r| super::edge::is_edge(&r)) {
+        return super::edge::send(db, session_id, text);
+    }
     let by_driver = chat.is_some_and(|c| c.driver_turn);
     if by_driver {
         super::brief::refuse_repeated_brief(db, session_id, text)?;
@@ -1193,6 +1206,9 @@ pub fn wait_all(
 
 pub fn stop(db: &Arc<Database>, session_id: &str) -> Result<Value> {
     let row = get_row_to_act(db, session_id)?;
+    if super::edge::is_edge(&row) {
+        return super::edge::stop(db, session_id);
+    }
     let (host, agent) = locate(&row)?;
     stop_on(db, &host, &row, agent)
 }

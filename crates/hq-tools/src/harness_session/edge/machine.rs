@@ -1,0 +1,543 @@
+//! The state machine of a native `hq-edge` session, driven in Rust.
+//!
+//! `cloning -> editing -> publishing -> waiting_ci -> (diagnosing_ci -> fixing_ci -> publishing ->
+//! waiting_ci)* -> ready_for_review | blocked`. Only `editing` and `fixing_ci` call a model, and
+//! each calls it once, in one scoped loop that sees the checkout and nothing else. Cloning,
+//! publishing, polling CI and reading the failing tail are plain function calls through [`Steps`].
+
+use super::phase::Phase;
+use anyhow::{Result, anyhow};
+use async_trait::async_trait;
+use hq_db::Database;
+use hq_db::harness_sessions_registry as registry;
+use serde_json::json;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// What CI says about a branch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ci {
+    Passed,
+    Failed,
+    /// The commit has no CI at all.
+    None,
+    Running,
+}
+
+/// One scoped coder run, either the first edit or a fix.
+#[derive(Debug, Clone)]
+pub struct CoderRun {
+    pub session_id: String,
+    pub checkout: PathBuf,
+    pub goal: String,
+    /// The failing step's own lines, for a fix. Nothing else of the log reaches the model.
+    pub ci_tail: Option<String>,
+    /// What the owner sent while the machine ran.
+    pub steering: Vec<String>,
+    /// The router's model to use; `None` lets the router decide.
+    pub model: Option<String>,
+    /// 0 for the first edit, 1.. for fixes.
+    pub attempt: u32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CoderDone {
+    pub summary: String,
+    pub model: String,
+    pub tokens_in: i64,
+    pub tokens_out: i64,
+    pub cost_usd: f64,
+}
+
+/// A model that refused the call for a reason another model would not share (sign-in refused, a
+/// limit). The machine rests that model in `lane_health` and tries the next one.
+#[derive(Debug)]
+pub struct ModelUnavailable {
+    pub model: String,
+    pub kind: crate::harness_session::failover::Kind,
+    pub message: String,
+}
+
+impl std::fmt::Display for ModelUnavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "model {} is unavailable: {}", self.model, self.message)
+    }
+}
+
+impl std::error::Error for ModelUnavailable {}
+
+pub struct Publish<'a> {
+    pub workspace: &'a str,
+    pub repo: &'a str,
+    /// Without the `hq/` prefix.
+    pub branch: &'a str,
+    pub message: &'a str,
+    pub title: &'a str,
+    pub body: &'a str,
+}
+
+/// Everything the machine does that touches the world. The live implementation is `live::Live`;
+/// the tests use a scripted one.
+#[async_trait]
+pub trait Steps: Send + Sync {
+    async fn clone_repo(&self, workspace: &str, repo: &str) -> Result<PathBuf>;
+    /// The models the active provider router offers for coding, most preferred first. Empty means
+    /// the router picks one itself.
+    fn models(&self) -> Vec<String>;
+    async fn code(&self, run: CoderRun) -> Result<CoderDone>;
+    /// Pushes `hq/<branch>` and opens or updates its pull request; returns the pull request URL.
+    async fn publish(&self, p: Publish<'_>) -> Result<String>;
+    async fn ci(&self, repo: &str, branch: &str) -> Result<Ci>;
+    /// Slice 1's `ci_failure_tail`, as text.
+    async fn ci_tail(&self, repo: &str, branch: &str) -> Result<String>;
+}
+
+#[derive(Debug, Clone)]
+pub struct Limits {
+    /// Fixes tried after CI fails, before the session blocks.
+    pub max_fixes: u32,
+    /// Pause between CI checks.
+    pub poll: Duration,
+    /// CI checks made while a run stays `running`.
+    pub max_polls: u32,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            max_fixes: 3,
+            poll: Duration::from_secs(30),
+            max_polls: 120,
+        }
+    }
+}
+
+/// The lane name a coder model is rested under in `lane_health`.
+pub fn model_lane(model: &str) -> String {
+    format!("{}:{model}", super::HARNESS)
+}
+
+pub struct Machine {
+    pub db: Arc<Database>,
+    pub steps: Arc<dyn Steps>,
+    pub limits: Limits,
+    pub session_id: String,
+}
+
+enum Halt {
+    Stopped(Phase),
+    Failed(String),
+}
+
+type Step<T> = std::result::Result<T, Halt>;
+
+impl Machine {
+    fn event(&self, kind: &str, detail: serde_json::Value) {
+        let (id, text, kind) = (
+            self.session_id.clone(),
+            detail.to_string(),
+            kind.to_string(),
+        );
+        if let Err(e) = self
+            .db
+            .with_conn(move |c| registry::record_event(c, &id, &kind, "hq-edge", Some(&text)))
+        {
+            tracing::warn!(session = %self.session_id, error = %e, "could not record an edge event");
+        }
+    }
+
+    fn row(&self) -> Result<hq_db::edge_sessions::EdgeRow> {
+        let id = self.session_id.clone();
+        self.db
+            .with_conn(move |c| hq_db::edge_sessions::get(c, &id))?
+            .ok_or_else(|| anyhow!("edge session {} has no state", self.session_id))
+    }
+
+    fn enter(&self, phase: Phase) -> Step<()> {
+        let id = self.session_id.clone();
+        let word = phase.as_str();
+        self.db
+            .with_conn(move |c| hq_db::edge_sessions::set_phase(c, &id, word))
+            .map_err(fail)?;
+        self.event("phase", json!({ "phase": word }));
+        self.check_stop(phase)
+    }
+
+    fn check_stop(&self, at: Phase) -> Step<()> {
+        match self.row().map_err(fail)?.stop_requested {
+            true => Err(Halt::Stopped(at)),
+            false => Ok(()),
+        }
+    }
+
+    fn set_task(&self, status: &str, reason: Option<&str>) {
+        let Ok(row) = self.row() else { return };
+        let Some(task) = row.task_id else { return };
+        let (status, reason) = (status.to_string(), reason.map(str::to_string));
+        let res = self.db.with_conn(move |c| {
+            let patch = hq_db::tasks::TaskPatch {
+                status: Some(status),
+                blocked_reason: reason.map(Some),
+                ..Default::default()
+            };
+            let ctx = hq_db::tasks::WriteCtx {
+                actor: Some("hq-edge"),
+                ..Default::default()
+            };
+            hq_db::tasks::update_task_as(c, &task, &patch, None, &ctx).map(|_| ())
+        });
+        if let Err(e) = res {
+            tracing::warn!(session = %self.session_id, error = %e, "could not move the edge task");
+        }
+    }
+
+    fn comment(&self, text: String) {
+        let Ok(row) = self.row() else { return };
+        let Some(task) = row.task_id else { return };
+        let _ = self.db.with_conn(move |c| {
+            hq_db::tasks::add_comment(c, &task, "hq-edge", &text, None).map(|_| ())
+        });
+    }
+
+    /// Runs the coder once, resting a model that is unavailable and trying the next, and records
+    /// what the run cost whatever happens next.
+    async fn code(&self, goal: &str, ci_tail: Option<String>, attempt: u32) -> Step<CoderDone> {
+        let row = self.row().map_err(fail)?;
+        let checkout = PathBuf::from(row.checkout_path.clone().unwrap_or_default());
+        let id = self.session_id.clone();
+        let steering = self
+            .db
+            .with_conn(move |c| hq_db::edge_sessions::take_steering(c, &id))
+            .map_err(fail)?;
+        if !steering.is_empty() {
+            self.event("steering_applied", json!({ "notes": steering.len() }));
+        }
+        let now = chrono::Utc::now().timestamp();
+        let models = self.steps.models();
+        let mut candidates: Vec<Option<String>> = Vec::new();
+        let mut resting = Vec::new();
+        for m in &models {
+            match hq_db::lane_health::active_for(&self.db, "local", &model_lane(m), now) {
+                Ok(Some(c)) => {
+                    resting.push(format!("{m} ({}, until {})", c.kind, c.cooldown_until))
+                }
+                Ok(None) => candidates.push(Some(m.clone())),
+                // Fail closed: a lane table that cannot be read must not read as "healthy".
+                Err(e) => {
+                    return Err(Halt::Failed(format!(
+                        "could not read the health of coder model {m}: {e}"
+                    )));
+                }
+            }
+        }
+        if models.is_empty() {
+            candidates.push(None);
+        }
+        if candidates.is_empty() {
+            return Err(Halt::Failed(format!(
+                "every coder model is resting after a failure: {}",
+                resting.join(", ")
+            )));
+        }
+        let mut last = None;
+        for model in candidates {
+            let run = CoderRun {
+                session_id: self.session_id.clone(),
+                checkout: checkout.clone(),
+                goal: goal.to_string(),
+                ci_tail: ci_tail.clone(),
+                steering: steering.clone(),
+                model: model.clone(),
+                attempt,
+            };
+            match self.steps.code(run).await {
+                Ok(done) => {
+                    self.spend(&done);
+                    return Ok(done);
+                }
+                Err(e) => match e.downcast::<ModelUnavailable>() {
+                    Ok(gone) => {
+                        let _ = hq_db::lane_health::record_cooldown(
+                            &self.db,
+                            "local",
+                            &model_lane(&gone.model),
+                            gone.kind.as_str(),
+                            gone.kind.words(),
+                            None,
+                            chrono::Utc::now().timestamp(),
+                        );
+                        self.event(
+                            "lane_cooldown",
+                            json!({ "model": gone.model, "kind": gone.kind.as_str() }),
+                        );
+                        last = Some(gone.to_string());
+                    }
+                    Err(other) => return Err(Halt::Failed(format!("{other:#}"))),
+                },
+            }
+        }
+        Err(Halt::Failed(
+            last.unwrap_or_else(|| "no coder model could run".into()),
+        ))
+    }
+
+    fn spend(&self, done: &CoderDone) {
+        let (id, d) = (self.session_id.clone(), done.clone());
+        let _ = self.db.with_conn(move |c| {
+            hq_db::edge_sessions::add_spend(c, &id, d.tokens_in, d.tokens_out, d.cost_usd)?;
+            hq_db::edge_sessions::set_model(c, &id, &d.model)
+        });
+        self.event(
+            "spend",
+            json!({ "model": done.model, "tokens_in": done.tokens_in,
+                    "tokens_out": done.tokens_out, "cost_usd": done.cost_usd }),
+        );
+    }
+
+    async fn publish(&self, goal: &str) -> Step<()> {
+        let row = self.row().map_err(fail)?;
+        let branch = row
+            .branch
+            .strip_prefix("hq/")
+            .unwrap_or(&row.branch)
+            .to_string();
+        let title: String = goal
+            .lines()
+            .next()
+            .unwrap_or("hq-edge change")
+            .chars()
+            .take(80)
+            .collect();
+        let body = format!(
+            "Opened by HQ's native edge harness (session {}). CI is the check; a person merges.\n\n{}",
+            self.session_id, goal
+        );
+        let url = self
+            .steps
+            .publish(Publish {
+                workspace: &self.session_id,
+                repo: &row.repo,
+                branch: &branch,
+                message: &title,
+                title: &title,
+                body: &body,
+            })
+            .await
+            .map_err(|e| Halt::Failed(format!("{e:#}")))?;
+        let (id, u) = (self.session_id.clone(), url.clone());
+        self.db
+            .with_conn(move |c| hq_db::edge_sessions::record_pr(c, &id, &u))
+            .map_err(fail)?;
+        self.event("pr", json!({ "url": url }));
+        Ok(())
+    }
+
+    async fn run(&self, goal: &str) -> Step<Phase> {
+        // cloning
+        self.enter(Phase::Cloning)?;
+        self.set_task("in_progress", None);
+        let row = self.row().map_err(fail)?;
+        let path = self
+            .steps
+            .clone_repo(&self.session_id, &row.repo)
+            .await
+            .map_err(|e| Halt::Failed(format!("{e:#}")))?;
+        let (id, p) = (self.session_id.clone(), path.display().to_string());
+        self.db
+            .with_conn(move |c| hq_db::edge_sessions::set_checkout(c, &id, &p))
+            .map_err(fail)?;
+        // editing
+        self.enter(Phase::Editing)?;
+        let done = self.code(goal, None, 0).await?;
+        self.event(
+            "coder_done",
+            json!({ "attempt": 0, "summary": clip(&done.summary) }),
+        );
+        // publishing
+        self.enter(Phase::Publishing)?;
+        self.publish(goal).await?;
+        loop {
+            self.enter(Phase::WaitingCi)?;
+            match self.wait_ci().await? {
+                Ci::Passed => return Ok(Phase::ReadyForReview),
+                Ci::None => {
+                    self.event("ci", json!({ "result": "none" }));
+                    return Ok(Phase::ReadyForReview);
+                }
+                Ci::Running => unreachable!("wait_ci loops while CI runs"),
+                Ci::Failed => {}
+            }
+            let row = self.row().map_err(fail)?;
+            if row.fix_attempts >= i64::from(self.limits.max_fixes) {
+                return Err(Halt::Failed(format!(
+                    "CI still fails on {} after {} fix attempts",
+                    row.branch, row.fix_attempts
+                )));
+            }
+            self.enter(Phase::DiagnosingCi)?;
+            let tail = self
+                .steps
+                .ci_tail(&row.repo, &row.branch)
+                .await
+                .map_err(|e| Halt::Failed(format!("could not read the CI failure: {e:#}")))?;
+            let id = self.session_id.clone();
+            let attempt = self
+                .db
+                .with_conn(move |c| hq_db::edge_sessions::count_fix(c, &id))
+                .map_err(fail)?;
+            self.event(
+                "fix_attempt",
+                json!({ "attempt": attempt, "of": self.limits.max_fixes }),
+            );
+            self.enter(Phase::FixingCi)?;
+            let done = self.code(goal, Some(tail), attempt as u32).await?;
+            self.event(
+                "coder_done",
+                json!({ "attempt": attempt, "summary": clip(&done.summary) }),
+            );
+            self.enter(Phase::Publishing)?;
+            self.publish(goal).await?;
+        }
+    }
+
+    async fn wait_ci(&self) -> Step<Ci> {
+        let row = self.row().map_err(fail)?;
+        for _ in 0..self.limits.max_polls {
+            self.check_stop(Phase::WaitingCi)?;
+            match self.steps.ci(&row.repo, &row.branch).await {
+                Ok(Ci::Running) => tokio::time::sleep(self.limits.poll).await,
+                Ok(done) => {
+                    self.event(
+                        "ci",
+                        json!({ "result": format!("{done:?}").to_lowercase() }),
+                    );
+                    return Ok(done);
+                }
+                Err(e) => return Err(Halt::Failed(format!("could not read CI: {e:#}"))),
+            }
+        }
+        Err(Halt::Failed(format!(
+            "CI on {} was still running after {} checks",
+            row.branch, self.limits.max_polls
+        )))
+    }
+
+    /// Runs the session to the end and leaves it in `ready_for_review` or `blocked`, with the task
+    /// released to match and the registry row settled.
+    pub async fn drive(&self, goal: &str) -> Phase {
+        let end = match self.run(goal).await {
+            Ok(phase) => phase,
+            Err(Halt::Stopped(at)) => {
+                self.finish_stopped(at);
+                return Phase::Blocked;
+            }
+            Err(Halt::Failed(reason)) => {
+                self.finish_blocked(&reason);
+                return Phase::Blocked;
+            }
+        };
+        self.finish_ready();
+        end
+    }
+
+    fn spend_line(&self) -> String {
+        match self.row() {
+            Ok(r) => format!(
+                "{} tokens in, {} out, ${:.4}, {} fix attempt(s)",
+                r.tokens_in, r.tokens_out, r.cost_usd, r.fix_attempts
+            ),
+            Err(_) => String::new(),
+        }
+    }
+
+    fn settle(&self, status: &str) {
+        let id = self.session_id.clone();
+        let status = status.to_string();
+        let _ = self.db.with_conn(move |c| {
+            // A stop already settled the row as stopped; it stays so.
+            if registry::get(c, &id)?.is_some_and(|r| r.status == registry::STATUS_RUNNING) {
+                registry::set_status(c, &id, &status)?;
+            }
+            Ok(())
+        });
+    }
+
+    fn finish_ready(&self) {
+        let id = self.session_id.clone();
+        let _ = self
+            .db
+            .with_conn(move |c| hq_db::edge_sessions::set_phase(c, &id, "ready_for_review"));
+        let pr = self.row().ok().and_then(|r| r.pr_url).unwrap_or_default();
+        self.event("ready_for_review", json!({ "pr": pr }));
+        self.set_task("ready_for_review", None);
+        self.comment(format!(
+            "Ready for review: {pr}\nSpend: {}",
+            self.spend_line()
+        ));
+        self.settle(registry::STATUS_EXITED);
+    }
+
+    fn finish_blocked(&self, reason: &str) {
+        let (id, r) = (self.session_id.clone(), reason.to_string());
+        let _ = self.db.with_conn(move |c| {
+            hq_db::edge_sessions::set_phase(c, &id, "blocked")?;
+            hq_db::edge_sessions::set_blocked(c, &id, &r)
+        });
+        self.event("blocked", json!({ "reason": reason }));
+        let clipped: String = reason
+            .chars()
+            .take(hq_db::tasks::MAX_BLOCK_TEXT_CHARS)
+            .collect();
+        self.set_task("blocked", Some(&clipped));
+        self.comment(format!("Blocked: {reason}\nSpend: {}", self.spend_line()));
+        self.settle(registry::STATUS_EXITED);
+    }
+
+    pub fn finish_stopped(&self, at: Phase) {
+        let reason = format!("stopped on request during {at}");
+        let (id, r) = (self.session_id.clone(), reason.clone());
+        let _ = self.db.with_conn(move |c| {
+            hq_db::edge_sessions::set_phase(c, &id, "blocked")?;
+            hq_db::edge_sessions::set_blocked(c, &id, &r)
+        });
+        self.event("stopped", json!({ "during": at.as_str() }));
+        // Asked to stop is not a failure: the task goes back to the queue.
+        self.set_task("to_do", None);
+        self.comment(format!("Stopped during {at}. Spend: {}", self.spend_line()));
+        self.settle(registry::STATUS_STOPPED);
+    }
+}
+
+fn fail(e: anyhow::Error) -> Halt {
+    Halt::Failed(format!("{e:#}"))
+}
+
+fn clip(s: &str) -> String {
+    s.chars().take(400).collect()
+}
+
+/// Steps for a machine that only settles a session nobody drives.
+pub struct Inert;
+
+#[async_trait]
+impl Steps for Inert {
+    async fn clone_repo(&self, _: &str, _: &str) -> Result<PathBuf> {
+        Err(anyhow!("inert"))
+    }
+    fn models(&self) -> Vec<String> {
+        Vec::new()
+    }
+    async fn code(&self, _: CoderRun) -> Result<CoderDone> {
+        Err(anyhow!("inert"))
+    }
+    async fn publish(&self, _: Publish<'_>) -> Result<String> {
+        Err(anyhow!("inert"))
+    }
+    async fn ci(&self, _: &str, _: &str) -> Result<Ci> {
+        Err(anyhow!("inert"))
+    }
+    async fn ci_tail(&self, _: &str, _: &str) -> Result<String> {
+        Err(anyhow!("inert"))
+    }
+}

@@ -208,6 +208,17 @@ async fn handle_due(
         broadcast_sync(state, &thread);
         return;
     }
+    match chain::assess(state, &row, task.as_ref(), &reason) {
+        chain::Close::Ignore => {}
+        chain::Close::Capped => {
+            chain_capped(state, &row, task.as_ref(), &thread);
+            return;
+        }
+        chain::Close::Wake(facts) => {
+            chain_wake(state, &row, task.as_ref(), &thread, &reason, &facts, cfg).await;
+            return;
+        }
+    }
     if row.drive {
         if let Some(stop) = driver_guard(state, &row, task.as_ref(), &reason, cfg) {
             switch_off(state, &row, task.as_ref(), &reason, &stop);
@@ -305,6 +316,95 @@ async fn handle_due(
         }
     }
     broadcast_sync(state, &thread);
+}
+
+/// The chain reached its depth cap: the owner is told once, in words that ask for them, and the
+/// wake is spent so the next pass does not say it again.
+fn chain_capped(state: &WsState, row: &HarnessSessionRow, task: Option<&Task>, thread: &str) {
+    let text = format!(
+        "**Needs you: HQ paused its automatic follow-ups.** It chained {} turns after helpers finished, since you last wrote in this chat, which is the limit. Session {} finished too.{} Write a message to let HQ carry on.",
+        chain::MAX_CHAIN_DEPTH,
+        session_name(row),
+        task_sentence(task)
+    );
+    crate::ws::post_assistant_message(
+        state,
+        thread,
+        &text,
+        &json!({"driver": {"session_id": row.id, "reason": row.pm_wake, "mode": MODE_UPDATE, "guard": true, "chain_capped": true}}),
+    );
+    broadcast_sync(state, thread);
+}
+
+/// Start the orchestrator's follow-up turn for a clean close.
+async fn chain_wake(
+    state: &Arc<WsState>,
+    row: &HarnessSessionRow,
+    task: Option<&Task>,
+    thread: &str,
+    reason: &str,
+    facts: &chain::Facts,
+    cfg: &hq_core::config::AgentHostConfig,
+) {
+    let done = state
+        .db
+        .with_conn(|c| registry::settle::done_report(c, &row.id))
+        .ok()
+        .flatten();
+    let has_tools = state
+        .db
+        .with_conn(|c| hq_db::session_tokens::standing(c, &row.id))
+        .ok()
+        .is_none_or(|standing| standing.is_some());
+    let prompt = format!(
+        "{}{}",
+        chain::section(facts),
+        driver_prompt_for(
+            row,
+            task,
+            reason,
+            cfg.nudge_budget() - row.nudges_sent,
+            done.as_ref(),
+            has_tools,
+        )
+    );
+    let meta = json!({"session_id": row.id, "reason": reason, "mode": chain::MODE_CHAIN, "depth": facts.depth});
+    match crate::ws::start_driver_turn(state, thread, prompt, meta).await {
+        crate::ws::DriverStart::Started => {
+            let _ = state.db.with_conn(|c| {
+                registry::record_event(
+                    c,
+                    &row.id,
+                    chain::EVENT_CHAIN_WAKE,
+                    registry::ACTOR_HQ,
+                    Some(&format!(
+                        "turn {} of {}",
+                        facts.depth,
+                        chain::MAX_CHAIN_DEPTH
+                    )),
+                )
+            });
+        }
+        // The chat got busy after the check: hand the wake back for the next pass.
+        crate::ws::DriverStart::Busy | crate::ws::DriverStart::NoConfig => {
+            let _ = state
+                .db
+                .with_conn(|c| registry::set_wake(c, &row.id, reason));
+        }
+        crate::ws::DriverStart::Refused => {
+            let note = format!(
+                "{}\n\nNothing was sent: this chat belongs to a read-only question from an MCP client, and HQ does not steer sessions from there.",
+                update_text(row, task, reason)
+            );
+            crate::ws::post_assistant_message(
+                state,
+                thread,
+                &note,
+                &json!({"driver": {"session_id": row.id, "reason": reason, "mode": MODE_UPDATE}}),
+            );
+        }
+    }
+    broadcast_sync(state, thread);
 }
 
 const WAKE_FINISHED: &str = "finished";
@@ -768,6 +868,7 @@ pub(crate) fn driver_prompt_for(
     )
 }
 
+mod chain;
 mod settle;
 mod slots;
 
