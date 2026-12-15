@@ -335,7 +335,7 @@ fn default_failover_enabled() -> bool {
 }
 
 fn default_failover_max_moves() -> u32 {
-    3
+    2
 }
 
 /// `agent_host.publish`: what a sandboxed helper may ask HQ to publish for it with

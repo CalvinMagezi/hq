@@ -1221,6 +1221,26 @@ pub(super) fn stop_on(
     row: &HarnessSessionRow,
     agent: Option<AgentInfo>,
 ) -> Result<Value> {
+    stop_on_with_checkout(db, host, row, agent, false)
+}
+
+/// Stop a failed session while leaving its clean worktree in place for the replacement lane.
+pub(super) fn stop_on_preserving_checkout(
+    db: &Arc<Database>,
+    host: &Host,
+    row: &HarnessSessionRow,
+    agent: Option<AgentInfo>,
+) -> Result<Value> {
+    stop_on_with_checkout(db, host, row, agent, true)
+}
+
+fn stop_on_with_checkout(
+    db: &Arc<Database>,
+    host: &Host,
+    row: &HarnessSessionRow,
+    agent: Option<AgentInfo>,
+    preserve_checkout: bool,
+) -> Result<Value> {
     let session_id = row.id.as_str();
     let workspace = row
         .workspace_id
@@ -1241,7 +1261,7 @@ pub(super) fn stop_on(
     // Sessions started for this one stop with it.
     let stopped_children = stop_children(db, session_id);
     let mut report = json!({ "session_id": session_id, "status": "stopped" });
-    if let Some(worktree) = super::checkout::release(db, host, session_id) {
+    if !preserve_checkout && let Some(worktree) = super::checkout::release(db, host, session_id) {
         report["worktree"] = worktree;
     }
     if !stopped_children.is_empty() {

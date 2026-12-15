@@ -31,6 +31,11 @@ fn a_refused_sign_in_a_limit_and_a_dead_sandbox_are_told_apart() {
 }
 
 #[test]
+fn failover_cap_defaults_to_two_moves() {
+    assert_eq!(HqConfig::default().agent_host.failover.max_moves(), 2);
+}
+
+#[test]
 fn a_normal_screen_and_an_old_error_are_not_failures() {
     assert!(classify("Done. I edited 3 files and ran the tests.\n> ").is_none());
     let mut screen = String::from("429 too many requests, retrying\n");
@@ -158,12 +163,142 @@ fn auth_failure() -> Failure {
     classify("Invalid API key · Please run /login\n").unwrap()
 }
 
+fn driver_chat() -> super::super::WatchingChat {
+    super::super::WatchingChat {
+        thread: "th-1".into(),
+        drive_new: false,
+        drive_after_untrusted: false,
+        driver_turn: true,
+        from_ask: false,
+    }
+}
+
+#[tokio::test]
+async fn a_driver_can_fail_over_a_zero_commit_auth_failure_and_cool_down_the_lane() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-driver");
+    let (_dir, host) = scripted(0, 0);
+    let result = attempt_from_driver(
+        &db,
+        &config(),
+        &row,
+        "Invalid API key · Please run /login\n",
+        &driver_chat(),
+        Arc::new(host),
+    )
+    .await;
+    let Outcome::Moved(moved) = result else {
+        panic!("driver failover did not move: {result:?}");
+    };
+    assert_eq!(moved.harness, "codex");
+    let cooldown =
+        hq_db::lane_health::active_for(&db, "local", "claude-code", chrono::Utc::now().timestamp())
+            .unwrap()
+            .expect("failed lane is cooled down");
+    assert_eq!(cooldown.kind, "auth");
+
+    let replacement = db
+        .with_conn(|c| registry::get(c, &moved.session))
+        .unwrap()
+        .unwrap();
+    let (_dir, host) = scripted(0, 0);
+    let retry = attempt_from_driver(
+        &db,
+        &config(),
+        &replacement,
+        "Invalid API key · Please run /login\n",
+        &driver_chat(),
+        Arc::new(host),
+    )
+    .await;
+    let Outcome::Moved(retry) = retry else {
+        panic!("retry did not move: {retry:?}");
+    };
+    assert_eq!(retry.harness, "cursor", "the failed harness is not retried");
+}
+
+#[tokio::test]
+async fn driver_failover_refuses_a_session_not_owned_by_that_drive_turn() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-driver");
+    let mut other = driver_chat();
+    other.thread = "different-thread".into();
+    let (_dir, host) = scripted(0, 0);
+    let result = attempt_from_driver(
+        &db,
+        &config(),
+        &row,
+        "Invalid API key · Please run /login\n",
+        &other,
+        Arc::new(host),
+    )
+    .await;
+    assert!(
+        matches!(result, Outcome::Declined(reason) if reason.contains("not the running session"))
+    );
+}
+
+#[tokio::test]
+async fn driver_failover_keeps_the_same_clean_worktree_for_the_replacement() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-worktree");
+    db.with_conn(|c| {
+        hq_db::session_checkouts::record(
+            c,
+            &hq_db::session_checkouts::NewCheckout {
+                session_id: "hs-worktree",
+                folder: "/t",
+                worktree: Some("/t/worktree"),
+                repo: Some("/t/repo"),
+                branch: Some("hq/task"),
+                detached: None,
+                owns: &[],
+                head: Some("abc"),
+            },
+        )
+    })
+    .unwrap();
+    let (dir, host) = scripted(0, 0);
+    let outcome = attempt_from_driver(
+        &db,
+        &config(),
+        &row,
+        "sandbox-exec: sandbox_apply: Operation not permitted\n",
+        &driver_chat(),
+        Arc::new(host),
+    )
+    .await;
+    let Outcome::Moved(moved) = outcome else {
+        panic!("the clean worktree should move: {outcome:?}");
+    };
+    let checkout = db
+        .with_conn(|c| hq_db::session_checkouts::get(c, &moved.session))
+        .unwrap()
+        .unwrap();
+    assert_eq!(checkout.worktree.as_deref(), Some("/t/worktree"));
+    assert_eq!(checkout.branch.as_deref(), Some("hq/task"));
+    let old_checkout = db
+        .with_conn(|c| hq_db::session_checkouts::get(c, "hs-worktree"))
+        .unwrap()
+        .unwrap();
+    assert!(old_checkout.worktree.is_none());
+    assert!(!calls(&dir).contains("worktree remove"));
+}
+
 #[tokio::test]
 async fn a_helper_that_failed_before_any_work_moves_to_the_next_lane() {
     let db = Arc::new(Database::open_memory().unwrap());
     let row = failed_session(&db, "hs-old");
     let (dir, host) = scripted(0, 0);
-    let out = attempt(&db, &config(), &row, &auth_failure(), Arc::new(host)).await;
+    let out = attempt_from_driver(
+        &db,
+        &config(),
+        &row,
+        "Invalid API key · Please run /login\n",
+        &driver_chat(),
+        Arc::new(host),
+    )
+    .await;
     let Outcome::Moved(moved) = out else {
         panic!("not moved: {out:?}");
     };
@@ -208,7 +343,15 @@ async fn work_that_already_changed_a_file_is_never_moved() {
     let db = Arc::new(Database::open_memory().unwrap());
     let row = failed_session(&db, "hs-old");
     let (dir, host) = scripted(2, 0);
-    let out = attempt(&db, &config(), &row, &auth_failure(), Arc::new(host)).await;
+    let out = attempt_from_driver(
+        &db,
+        &config(),
+        &row,
+        "Invalid API key · Please run /login\n",
+        &driver_chat(),
+        Arc::new(host),
+    )
+    .await;
     let Outcome::Worked(why) = out else {
         panic!("moved work that had changed files: {out:?}");
     };
@@ -230,7 +373,15 @@ async fn a_commit_or_a_finished_turn_counts_as_work() {
     let db = Arc::new(Database::open_memory().unwrap());
     let row = failed_session(&db, "hs-old");
     let (_dir, host) = scripted(0, 1);
-    let out = attempt(&db, &config(), &row, &auth_failure(), Arc::new(host)).await;
+    let out = attempt_from_driver(
+        &db,
+        &config(),
+        &row,
+        "Invalid API key · Please run /login\n",
+        &driver_chat(),
+        Arc::new(host),
+    )
+    .await;
     assert!(
         matches!(out, Outcome::Worked(_)),
         "a commit since the start: {out:?}"
@@ -297,7 +448,16 @@ async fn a_lane_is_tried_once_and_the_moves_are_capped() {
     let mut cfg = config();
     cfg.agent_host.failover.max_moves = 1;
     let (_dir, h) = scripted(0, 0);
-    let Outcome::Moved(first) = attempt(&db, &cfg, &row, &auth_failure(), Arc::new(h)).await else {
+    let Outcome::Moved(first) = attempt_from_driver(
+        &db,
+        &cfg,
+        &row,
+        "Invalid API key · Please run /login\n",
+        &driver_chat(),
+        Arc::new(h),
+    )
+    .await
+    else {
         panic!("the first move");
     };
     // The replacement fails the same way: the cap of one move is spent.
@@ -306,7 +466,15 @@ async fn a_lane_is_tried_once_and_the_moves_are_capped() {
         .unwrap()
         .unwrap();
     let (_dir, h) = scripted(0, 0);
-    let out = attempt(&db, &cfg, &next, &auth_failure(), Arc::new(h)).await;
+    let out = attempt_from_driver(
+        &db,
+        &cfg,
+        &next,
+        "Invalid API key · Please run /login\n",
+        &driver_chat(),
+        Arc::new(h),
+    )
+    .await;
     assert!(
         matches!(out, Outcome::Declined(ref w) if w.contains("already moved")),
         "{out:?}"
@@ -315,7 +483,15 @@ async fn a_lane_is_tried_once_and_the_moves_are_capped() {
     // With room for more, it goes on to a lane it has not been on, never back to claude-code.
     cfg.agent_host.failover.max_moves = 3;
     let (_dir, h) = scripted(0, 0);
-    let Outcome::Moved(second) = attempt(&db, &cfg, &next, &auth_failure(), Arc::new(h)).await
+    let Outcome::Moved(second) = attempt_from_driver(
+        &db,
+        &cfg,
+        &next,
+        "Invalid API key · Please run /login\n",
+        &driver_chat(),
+        Arc::new(h),
+    )
+    .await
     else {
         panic!("the second move");
     };
@@ -325,7 +501,15 @@ async fn a_lane_is_tried_once_and_the_moves_are_capped() {
         .with_conn(|c| registry::get(c, &second.session))
         .unwrap()
         .unwrap();
-    let out = attempt(&db, &cfg, &last, &auth_failure(), Arc::new(h)).await;
+    let out = attempt_from_driver(
+        &db,
+        &cfg,
+        &last,
+        "Invalid API key · Please run /login\n",
+        &driver_chat(),
+        Arc::new(h),
+    )
+    .await;
     assert!(
         matches!(out, Outcome::Declined(ref w) if w.contains("no other lane")),
         "every lane has failed once: {out:?}"
@@ -356,4 +540,66 @@ async fn a_lane_that_failed_before_any_work_rests_but_one_that_worked_does_not()
         .expect("the failed lane rests");
     assert_eq!(c.kind, "quota");
     assert_eq!(c.reason, Kind::Quota.words());
+}
+
+#[tokio::test]
+async fn a_session_already_moved_is_not_moved_again_from_a_stale_row() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-twice");
+    let (_dir, host) = scripted(0, 0);
+    let first = attempt(&db, &config(), &row, &auth_failure(), Arc::new(host)).await;
+    assert!(matches!(first, Outcome::Moved(_)), "{first:?}");
+    let (_dir, host) = scripted(0, 0);
+    let second = attempt(&db, &config(), &row, &auth_failure(), Arc::new(host)).await;
+    assert!(
+        matches!(second, Outcome::Declined(why) if why.contains("already moved")),
+        "a second move must be declined"
+    );
+}
+
+#[tokio::test]
+async fn driver_failover_refuses_when_the_screen_shows_no_lane_failure() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-fine");
+    let (_dir, host) = scripted(0, 0);
+    let result = attempt_from_driver(
+        &db,
+        &config(),
+        &row,
+        "working on the task...\n> ",
+        &driver_chat(),
+        Arc::new(host),
+    )
+    .await;
+    assert!(matches!(result, Outcome::Declined(r) if r.contains("does not show")));
+}
+
+#[tokio::test]
+async fn driver_failover_refuses_outside_a_driver_turn_and_after_work() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-work");
+    let mut chat = driver_chat();
+    chat.driver_turn = false;
+    let (_dir, host) = scripted(0, 0);
+    let r = attempt_from_driver(
+        &db,
+        &config(),
+        &row,
+        "Invalid API key\n",
+        &chat,
+        Arc::new(host),
+    )
+    .await;
+    assert!(matches!(r, Outcome::Declined(_)));
+    let (_dir, host) = scripted(2, 0);
+    let r = attempt_from_driver(
+        &db,
+        &config(),
+        &row,
+        "Invalid API key · Please run /login\n",
+        &driver_chat(),
+        Arc::new(host),
+    )
+    .await;
+    assert!(matches!(r, Outcome::Worked(_)), "{r:?}");
 }
