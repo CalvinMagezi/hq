@@ -1,6 +1,6 @@
 ---
 name: hq-task-brief
-description: Write HQ tasks another agent can pick up cold. Describe behaviour and interfaces instead of file paths, split big work into vertical slices that each fit one session, order them with depends_on, and give every task testable Acceptance lines and an Out of scope list. Use when creating or breaking down tasks with task_create or task_create_many, or when asked to plan, split, spec or brief work.
+description: Write HQ tasks another agent can pick up cold. Describe behaviour, not file paths, split big work into vertical slices that each fit one session, order them with depends_on, and give every task testable Acceptance lines and an Out of scope list. Use when creating or breaking down tasks with task_create or task_create_many, or when asked to plan, split, spec or brief work.
 hints: [task_create, task_create_many, depends_on, acceptance, out of scope, vertical slice, task brief]
 provenance:
   mintedBy: hq

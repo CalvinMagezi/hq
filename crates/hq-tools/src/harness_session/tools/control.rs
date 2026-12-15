@@ -22,7 +22,7 @@ impl HqTool for HarnessSessionSendTool {
         "harness_session_send"
     }
     fn description(&self) -> &str {
-        "Steer a running harness session. `text` is submitted as a prompt. If the session is blocked at a dialog the text is refused: read the dialog with harness_session_pending and answer it with harness_session_answer, or pass `keys` (logical names such as enter, esc, down, ctrl+c) when HQ cannot read it. Unless the owner typed this turn, keys at a dialog are refused except esc and ctrl+c at one HQ cannot read."
+        "Steer a running harness session. `text` is submitted as a prompt. To pass the owner's correction to a helper that is working (\"use UGX\", \"skip section 4\"), set `when` to \"next_boundary\": the note waits on the task thread and is typed in, as the owner's own words, when the helper is next back at its prompt, so it lands between steps and is not lost if the helper is mid-tool or in a dialog (only a turn the owner typed may do this; the helper must have a task). If the session is blocked at a dialog the text is refused: read the dialog with harness_session_pending and answer it with harness_session_answer, or pass `keys` (logical names such as enter, esc, down, ctrl+c) when HQ cannot read it. Unless the owner typed this turn, keys at a dialog are refused except esc and ctrl+c at one HQ cannot read."
     }
     fn parameters(&self) -> Value {
         json!({
@@ -30,7 +30,8 @@ impl HqTool for HarnessSessionSendTool {
             "properties": {
                 "session_id": { "type": "string" },
                 "text": { "type": "string", "description": "Prompt to submit" },
-                "keys": { "type": "array", "items": { "type": "string" }, "description": "Logical keys to press instead of text, e.g. [\"down\", \"enter\"]" }
+                "keys": { "type": "array", "items": { "type": "string" }, "description": "Logical keys to press instead of text, e.g. [\"down\", \"enter\"]" },
+                "when": { "type": "string", "enum": ["now", "next_boundary"], "description": "now (default) types the text at once. next_boundary queues the owner's note for the helper's next step boundary; it is delivered once, as the owner's words, and the answer says queued." }
             },
             "required": ["session_id"]
         })
@@ -51,8 +52,18 @@ impl HqTool for HarnessSessionSendTool {
         }
         let chat = self.chat.clone();
         let who = crate::harness_session::answer::Answerer::of(&args, chat.as_ref());
+        let queued = match arg_str(&args, "when").as_str() {
+            "" | "now" => false,
+            "next_boundary" => true,
+            other => anyhow::bail!("`when` is now or next_boundary, not `{other}`"),
+        };
+        if queued && (text.is_empty() || !keys.is_empty()) {
+            anyhow::bail!("`when: next_boundary` queues `text`; keys are pressed now");
+        }
         tokio::task::spawn_blocking(move || {
-            if keys.is_empty() {
+            if queued {
+                crate::harness_session::owner_note::queue(&db, &id, &text, who)
+            } else if keys.is_empty() {
                 crate::harness_session::send(&db, &id, &text, chat.as_ref(), who)
             } else {
                 crate::harness_session::send_keys(&db, &id, &keys, chat.as_ref(), who)

@@ -1,0 +1,1 @@
+A built-in `project-profiles` skill: lasting rules for one project or client are kept as an owner-approved `profile-<tag>` skill, loaded when that project is named and passed to helpers started for its work.

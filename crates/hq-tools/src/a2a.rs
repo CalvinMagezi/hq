@@ -1256,6 +1256,15 @@ pub fn render(sender: &str, task_label: &str, body: &str, nonce: &str) -> String
     )
 }
 
+/// What a session reads when the owner's chat left it a note while it worked: the owner's words,
+/// framed so the session knows who they are from, and told to carry on rather than restart.
+pub fn render_owner_note(task_label: &str, body: &str, nonce: &str) -> String {
+    let body = sanitize(body);
+    format!(
+        "[HQ owner note {nonce}: the owner typed this in chat while you were working on task {task_label}. HQ relays it unchanged. Apply it to the work still ahead, and to anything you already did that it changes, then carry on: do not start over.]\n{body}\n[end of owner note {nonce}]"
+    )
+}
+
 /// What a session reads when a reminder it scheduled for itself comes due. The same nonce frame
 /// as `render`, and it says plainly that the text is the session's own note: whatever put it
 /// there, it carries no more authority than the session already had.
@@ -1298,7 +1307,9 @@ pub fn deliver_next(
         .chars()
         .take(12)
         .collect();
-    let text = if message.to_session_id.as_deref() == Some(sender) {
+    let text = if sender == t::OWNER_SENDER {
+        render_owner_note(&label, &message.body, &nonce)
+    } else if message.to_session_id.as_deref() == Some(sender) {
         render_reminder(&label, &message.body, &nonce)
     } else {
         render(sender, &label, &message.body, &nonce)

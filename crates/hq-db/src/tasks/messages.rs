@@ -10,6 +10,11 @@ pub const KIND_MESSAGE: &str = "message";
 const COLUMNS: &str = "id, task_id, author, body, created_at, kind, sender_session_id, \
                        to_session_id, reply_to, delivered_at";
 
+/// The sender of a message that is the owner's own words, relayed from chat to a running session.
+/// No session has this id; only the owner's chat can queue one (`harness_session_send`, `when:
+/// "next_boundary"`), and a recipient reads it as the owner's note, not as another agent's.
+pub const OWNER_SENDER: &str = "owner";
+
 /// A message from `from_session` to `to_session` on `task_id`. The author is the
 /// sending session.
 pub fn add_message(
