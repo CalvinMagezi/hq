@@ -1,4 +1,4 @@
-//! Wakes raised when a `pr_watch` settles (`sql/213_pr_watch_wakes.sql`). The daemon's sweep
+//! Wakes raised when a `pr_watch` settles (`sql/217_pr_watch_wakes.sql`). The daemon's sweep
 //! [`add`]s one per pull request, outcome, commit and attempt; the web driver [`claim`]s them and
 //! starts a turn in the owning chat. A second add of the same state is ignored, and a claim hands
 //! each row to one caller. Never leaves the device.
