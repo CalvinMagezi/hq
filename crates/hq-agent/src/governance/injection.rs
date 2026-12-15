@@ -20,6 +20,8 @@ const WATCH_STARTING_TOOLS: &[&str] = &[
     "harness_session_spawn",
     // Moves the watching chat (and its Drive switch) to the helper it starts.
     "harness_session_handover",
+    // Moves the watching chat to the helper on the next lane.
+    "harness_session_failover",
     "harness_session_link",
     "harness_session_watch",
     "harness_session_attach",

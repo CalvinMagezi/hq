@@ -13,6 +13,7 @@ const CLOUD_MODEL: &str = "claude-sonnet-5-5";
 pub(super) const SPAWN_AND_STEER_TOOLS: &[&str] = &[
     "harness_session_spawn",
     "harness_session_handoff",
+    "harness_session_failover",
     "harness_session_attach",
     "harness_session_goal",
     "harness_session_mode",

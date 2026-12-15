@@ -304,6 +304,64 @@ pub async fn attempt(
     }
 }
 
+/// The Drive-only, checked entry point. The target must still be the running session this chat
+/// drives, and the failure is classified from its screen before the ordinary bounded move runs.
+pub async fn attempt_from_driver(
+    db: &Arc<Database>,
+    cfg: &HqConfig,
+    row: &HarnessSessionRow,
+    screen: &str,
+    chat: &super::WatchingChat,
+    host: Host,
+) -> Outcome {
+    if !chat.driver_turn || chat.from_ask {
+        return decline("failover is permitted only during a Drive turn");
+    }
+    let current = db.with_conn(|c| registry::get(c, &row.id));
+    let Ok(Some(current)) = current else {
+        return decline("the session is gone");
+    };
+    if current.owner_thread.as_deref() != Some(chat.thread.as_str())
+        || !current.drive
+        || current.status != registry::STATUS_RUNNING
+    {
+        return decline("the session is not the running session this Drive turn controls");
+    }
+    let Some(failure) = classify(screen) else {
+        return decline(
+            "the session screen does not show an authentication, quota or sandbox startup failure",
+        );
+    };
+    attempt(db, cfg, &current, &failure, host).await
+}
+
+/// Sessions a move is running for right now, so the supervisor and a Drive turn that both see the
+/// same failure cannot start two replacements.
+static IN_FLIGHT: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+struct FlightGuard(String);
+
+impl FlightGuard {
+    fn take(id: &str) -> Option<FlightGuard> {
+        // Tests reuse session ids across separate databases, one per test thread.
+        #[cfg(test)]
+        let id = &format!("{:?}:{id}", std::thread::current().id());
+        let mut held = IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner());
+        if held.iter().any(|h| h == id) {
+            return None;
+        }
+        held.push(id.to_string());
+        Some(FlightGuard(id.to_string()))
+    }
+}
+
+impl Drop for FlightGuard {
+    fn drop(&mut self) {
+        let mut held = IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner());
+        held.retain(|h| h != &self.0);
+    }
+}
+
 async fn try_attempt(
     db: &Arc<Database>,
     cfg: &HqConfig,
@@ -338,6 +396,17 @@ async fn try_attempt(
     let Some(row) = db.with_conn(|c| registry::get(c, &row.id))? else {
         return Ok(decline("the session is gone"));
     };
+    let Some(_flight) = FlightGuard::take(&row.id) else {
+        return Ok(decline("a move of this session is already under way"));
+    };
+    // A session that was already moved is not moved again from a stale copy of its row.
+    let id = row.id.clone();
+    let events = db
+        .with_conn(move |c| registry::list_events(c, &id, 500))
+        .unwrap_or_default();
+    if events.iter().any(|e| e.kind == EVENT_TO) {
+        return Ok(decline("this session was already moved to another lane"));
+    }
     let Some(brief) = brief_for(db, &row) else {
         return Ok(decline("HQ has no brief to start the work again from"));
     };
@@ -401,10 +470,10 @@ async fn try_attempt(
         }));
     };
 
-    // Where it writes, from the record, before the old worktree goes.
+    // Where it writes, from the record. An existing clean worktree stays attached to the retry.
     let id = row.id.clone();
     let checkout = db.with_conn(move |c| hq_db::session_checkouts::get(c, &id))?;
-    let base = checkout
+    let mut base = checkout
         .as_ref()
         .and_then(|c| match (&c.branch, &c.detached) {
             (Some(b), _) => Some(WorktreeBase::Branch {
@@ -416,9 +485,13 @@ async fn try_attempt(
             )),
             _ => None,
         });
-    let folder = checkout
-        .as_ref()
-        .map_or_else(|| row.cwd.clone(), |c| c.folder.clone());
+    let folder = checkout.as_ref().map_or_else(
+        || row.cwd.clone(),
+        |c| c.worktree.clone().unwrap_or_else(|| c.folder.clone()),
+    );
+    if checkout.as_ref().is_some_and(|c| c.worktree.is_some()) {
+        base = None;
+    }
     let owns = checkout
         .as_ref()
         .map(|c| c.owns.clone())
@@ -431,26 +504,23 @@ async fn try_attempt(
             .map(|p| p.name)
     };
 
-    // Free the branch and the folder: stop a session that still runs (which also lets a clean
-    // worktree go), or release the one an exited session left. A dirty worktree stays, and then
-    // nothing is started on top of it.
+    // Keep an existing clean worktree attached to the replacement. Other checkouts are released
+    // as before, and a dirty worktree was refused by the status check above.
     if row.status == registry::STATUS_RUNNING {
         let (db2, host2, row2) = (db.clone(), host.clone(), row.clone());
+        let preserve = checkout.as_ref().is_some_and(|c| c.worktree.is_some());
         agent_host::blocking(move || {
             let agent = host2.agent(&row2.agent_name).ok().flatten();
-            super::control::stop_on(&db2, &host2, &row2, agent)
+            if preserve {
+                super::control::stop_on_preserving_checkout(&db2, &host2, &row2, agent)
+            } else {
+                super::control::stop_on(&db2, &host2, &row2, agent)
+            }
         })
         .await??;
-    } else {
+    } else if !checkout.as_ref().is_some_and(|c| c.worktree.is_some()) {
         let (db2, host2, id) = (db.clone(), host.clone(), row.id.clone());
         agent_host::blocking(move || super::checkout::release(&db2, &host2, &id)).await?;
-    }
-    if let Some(c) = &checkout {
-        let id = row.id.clone();
-        let after = db.with_conn(move |c| hq_db::session_checkouts::get(c, &id))?;
-        if c.worktree.is_some() && after.is_some_and(|a| a.removed_at.is_none()) {
-            return Ok(decline("its worktree still holds changes"));
-        }
     }
 
     let thread = row.owner_thread.clone();
@@ -495,6 +565,39 @@ async fn try_attempt(
         .to_string();
     if new_id.is_empty() {
         return Ok(decline("the new session did not report an id"));
+    }
+    if let Some(c) = checkout.as_ref().filter(|c| c.worktree.is_some()) {
+        let (new_id, old_id, c) = (new_id.clone(), row.id.clone(), c.clone());
+        db.with_conn(move |conn| {
+            hq_db::session_checkouts::record(
+                conn,
+                &hq_db::session_checkouts::NewCheckout {
+                    session_id: &new_id,
+                    folder: &c.folder,
+                    worktree: c.worktree.as_deref(),
+                    repo: c.repo.as_deref(),
+                    branch: c.branch.as_deref(),
+                    detached: c.detached.as_deref(),
+                    owns: &c.owns,
+                    head: c.start_head.as_deref(),
+                },
+            )?;
+            // Transfer ownership so stopping the old session later cannot remove the replacement's
+            // worktree.
+            hq_db::session_checkouts::record(
+                conn,
+                &hq_db::session_checkouts::NewCheckout {
+                    session_id: &old_id,
+                    folder: &c.folder,
+                    worktree: None,
+                    repo: c.repo.as_deref(),
+                    branch: c.branch.as_deref(),
+                    detached: c.detached.as_deref(),
+                    owns: &c.owns,
+                    head: c.start_head.as_deref(),
+                },
+            )
+        })?;
     }
     let moves = chain.len();
     let from_detail = json!({

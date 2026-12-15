@@ -3269,6 +3269,17 @@ async fn a_driver_turn_cannot_start_attach_or_link_sessions_and_an_ask_reply_can
 }
 
 #[tokio::test]
+async fn failover_is_not_available_outside_a_driver_turn() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let err = tool(&db, Some(chat(false)), "harness_session_failover")
+        .execute(json!({"session_id": "hs-missing"}))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("only during a Drive turn"), "{err}");
+}
+
+#[tokio::test]
 async fn an_ask_reply_cannot_turn_drive_on() {
     let db = Arc::new(Database::open_memory().unwrap());
     seed_watched(&db, "hs-ask-m", Some(goal_text()));
