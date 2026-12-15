@@ -109,6 +109,7 @@ test('the emergency stop posts its reason and optional computer', async () => {
 test('stop, resume, rename and archive hit their own endpoints', async () => {
   const calls = recordCalls()
   await globalSessionsApi.stop('hs-1')
+  await globalSessionsApi.pause('hs-1')
   await globalSessionsApi.resume('hs-1')
   await globalSessionsApi.resume('hs-1', 'go on')
   await globalSessionsApi.rename('hs-1', 'Fix login')
@@ -116,6 +117,7 @@ test('stop, resume, rename and archive hit their own endpoints', async () => {
   await globalSessionsApi.archive('hs-1', false)
   expect(calls).toEqual([
     { url: '/api/harness-sessions/hs-1/stop', method: 'POST', body: undefined },
+    { url: '/api/harness-sessions/hs-1/pause', method: 'POST', body: undefined },
     { url: '/api/harness-sessions/hs-1/resume', method: 'POST', body: {} },
     { url: '/api/harness-sessions/hs-1/resume', method: 'POST', body: { prompt: 'go on' } },
     { url: '/api/harness-sessions/hs-1/rename', method: 'POST', body: { label: 'Fix login' } },
