@@ -39,6 +39,7 @@ pub mod finance;
 pub mod github;
 #[cfg(feature = "gws")]
 pub mod gws;
+pub mod handoff;
 pub mod harness_chunk;
 pub mod harness_session;
 pub mod harness_usage;

@@ -136,6 +136,10 @@ pub fn create_default_registry(
         config,
     ));
     tools.extend(hq_tools::wake::create_wake_tools(db.clone()));
+    tools.extend(hq_tools::handoff::create_handoff_tools(
+        db.clone(),
+        vault_path.clone(),
+    ));
     tools.extend(inbox_clear::create_inbox_clear_tools(db.clone(), config));
     tools.extend(hq_tools::identity_note::create_identity_note_tools(
         vault_path.clone(),

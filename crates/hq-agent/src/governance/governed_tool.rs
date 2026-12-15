@@ -1100,6 +1100,8 @@ const TASK_WRITE_TOOLS: &[&str] = &[
     // A reminder set after reading outside text is shown to the owner as such.
     "remind_create",
     "remind_update",
+    // Staged work made after outside text carries the same mark, so its card says so.
+    "handoff",
 ];
 
 /// Tools that start, brief or delegate to another agent.
