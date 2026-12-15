@@ -58,7 +58,7 @@ impl Live {
         }
         let repo = plan.packet.repo.as_deref().ok_or_else(|| {
             anyhow!(
-                "no repository name on the handover packet, so HQ cannot locate a checkout on host '{}'",
+                "no repository name on the handover packet, so HQ cannot locate a checkout on host '{}'; pass `folder` with the repository folder",
                 self.host.name()
             )
         })?;
