@@ -239,6 +239,7 @@ pub(crate) mod fake {
             running: 0,
             unusable: None,
             pressure: None,
+            unreliable: None,
             silent: false,
         }
     }
@@ -249,6 +250,7 @@ pub(crate) mod fake {
             running: 0,
             unusable: Some(why.to_string()),
             pressure: None,
+            unreliable: None,
             silent: false,
         }
     }
