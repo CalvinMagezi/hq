@@ -123,6 +123,7 @@ fn a_built_in_is_active_unless_it_is_turned_off() {
             READING,
             EDITING,
             OFFICE,
+            "project-profiles",
             PRICE_RESEARCH,
             CONTACTS,
             FINANCE
@@ -146,6 +147,7 @@ fn a_built_in_is_active_unless_it_is_turned_off() {
             READING,
             EDITING,
             OFFICE,
+            "project-profiles",
             PRICE_RESEARCH,
             CONTACTS,
             FINANCE
@@ -167,6 +169,7 @@ fn a_built_in_is_active_unless_it_is_turned_off() {
             READING,
             EDITING,
             OFFICE,
+            "project-profiles",
             PRICE_RESEARCH,
             CONTACTS,
             FINANCE

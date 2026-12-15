@@ -158,6 +158,14 @@ pub const BUILTIN_SKILLS: &[Shipped] = &[
         applies: every_install,
     },
     Shipped {
+        name: "project-profiles",
+        files: &[(
+            SKILL_FILE,
+            include_str!("../../assets/skills/project-profiles/SKILL.md"),
+        )],
+        applies: every_install,
+    },
+    Shipped {
         name: "local-price-research",
         files: &[(
             SKILL_FILE,

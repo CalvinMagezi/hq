@@ -12,6 +12,7 @@ pub mod envelope;
 pub mod frontmatter_utils;
 pub mod fs_private;
 pub mod grants;
+pub mod handoff;
 pub mod hardware;
 pub mod heartbeat;
 pub mod identity;
