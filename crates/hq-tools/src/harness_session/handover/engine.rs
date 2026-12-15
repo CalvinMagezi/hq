@@ -258,10 +258,15 @@ fn audit(
 pub async fn handover(db: &Arc<Database>, world: &dyn World, req: Request) -> Result<Value> {
     let row = get_row(db, &req.session_id)?;
     let task = task_of(db, &row)?;
-    if !matches!(
-        row.status.as_str(),
-        registry::STATUS_RUNNING | registry::STATUS_ORPHANED
-    ) {
+    // An edge session that stopped to say a build needs the owner's computer has finished, but
+    // its work is exactly what moves.
+    let waiting_edge = super::super::edge::escalate::is_flagged_session(db, &row.id);
+    if !waiting_edge
+        && !matches!(
+            row.status.as_str(),
+            registry::STATUS_RUNNING | registry::STATUS_ORPHANED
+        )
+    {
         bail!("session {} is {}, not running", row.id, row.status);
     }
     let from = canon(&row.harness);
@@ -692,6 +697,7 @@ pub fn handed_over_line(db: &Arc<Database>, row: &HarnessSessionRow) -> Option<S
         "auth" => "its sign-in was refused",
         "stalled" => "it stopped making progress",
         "host_lost" => "its computer went offline",
+        "local_build_needed" => "it needed a build only your computer can run",
         _ => "the work was handed over",
     };
     let pr = detail["pr_url"]

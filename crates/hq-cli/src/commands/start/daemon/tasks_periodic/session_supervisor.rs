@@ -319,7 +319,24 @@ pub async fn run_session_supervisor(db: &Database, config: &HqConfig) -> Result<
     apply_command_answers(db).await;
     end_unsandboxed(db, config).await;
     end_job_cards(db).await;
+    promote_waiting_edge(db).await;
     swept
+}
+
+/// Moves `hq-edge` work that stopped for a build only the owner's computer can run onto a paired
+/// computer as soon as one answers with a usable coding lane (`edge::escalate`). Cheap when
+/// nothing waits: one query. A failure is logged and costs the sweep nothing.
+async fn promote_waiting_edge(db: &Database) {
+    let db = Arc::new(db.clone());
+    let esc = hq_tools::harness_session::edge::escalate::LiveEscalator { db: db.clone() };
+    match hq_tools::harness_session::edge::escalate::promote_waiting(&db, &esc).await {
+        Ok(done) if done.is_empty() => {}
+        Ok(done) => tracing::info!(
+            sessions = done.len(),
+            "session-supervisor: hq-edge work promoted or paused"
+        ),
+        Err(e) => tracing::warn!(error = %e, "session-supervisor: hq-edge promotion failed"),
+    }
 }
 
 /// Gives the agents the owner runs by hand in desktop panes their registry rows and identities

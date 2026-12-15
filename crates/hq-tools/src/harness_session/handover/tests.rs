@@ -864,4 +864,43 @@ async fn wip_staging_skips_secret_looking_untracked_files_and_keeps_tracked_edit
         "{staged}"
     );
     let _ = std::fs::remove_dir_all(&d);
+}  #[tokio::test]
+async fn a_finished_edge_session_flagged_local_build_needed_still_moves_to_the_laptop() {
+    let (db, task, _) = setup("hq-edge");
+    db.with_conn(|c| {
+        hq_db::edge_sessions::insert(
+            c,
+            "hs-old",
+            "example/app",
+            "hq/tk-ho-1",
+            Some(&task),
+            "blocked",
+            3,
+        )?;
+        hq_db::edge_sessions::set_blocked(
+            c,
+            "hs-old",
+            &crate::harness_session::edge::escalate::reason("needs the iOS toolchain"),
+        )?;
+        registry::set_status(c, "hs-old", registry::STATUS_EXITED)
+    })
+    .unwrap();
+    let mut l = looked(0, 0);
+    l.checkout = None;
+    l.edge_pushed = true;
+    let world = Fake::new(&db, Some(l));
+    let cause = Cause::LaneFailure {
+        kind: "local_build_needed".into(),
+        sig: None,
+    };
+    let report = handover(&db, &world, req(None, cause)).await.unwrap();
+    moved(&report);
+    assert_eq!(world.calls(), ["stop", "start claude-code"]);
+    assert_eq!(world.plan().path, Path::EdgeToLaptop);
+    // Without the flag the same finished session is refused, as before.
+    let (db, _, _) = setup("hq-edge");
+    db.with_conn(|c| registry::set_status(c, "hs-old", registry::STATUS_EXITED))
+        .unwrap();
+    let world = Fake::new(&db, Some(looked(0, 0)));
+    assert!(handover(&db, &world, req(None, quota())).await.is_err());
 }

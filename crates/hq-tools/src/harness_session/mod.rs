@@ -15,6 +15,7 @@ mod brief;
 pub mod category;
 pub mod checkout;
 pub mod choose;
+pub mod choose_edge;
 mod coalesce;
 mod connector_notice;
 mod control;

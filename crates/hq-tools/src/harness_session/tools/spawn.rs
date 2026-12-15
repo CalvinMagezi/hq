@@ -342,6 +342,11 @@ impl HarnessSessionSpawnTool {
         let mut chosen = None;
         if crate::harness_session::choose::is_auto(&harness) {
             let pick = self.choose_for(&args)?;
+            if pick.harness == crate::harness_session::edge::HARNESS {
+                // Every computer's coding lane was out: HQ's own edge worker takes it, on host
+                // `local`, for the repository the start targets.
+                return self.start_edge_fallback(&args, pick).await;
+            }
             harness = pick.harness.clone();
             chosen = Some(pick);
         }
@@ -680,7 +685,35 @@ impl HarnessSessionSpawnTool {
             })
             .map(|row| row.harness)
             .collect();
-        crate::harness_session::choose::resolve_auto(&self.db, &cfg, &*host, purpose, &avoid, None)
+        let target = crate::harness_session::edge::target_for(&self.db, args);
+        let up = crate::harness_session::choose_edge::host_up(&*host);
+        crate::harness_session::choose_edge::route(
+            &self.db, &cfg, &*host, up, purpose, &avoid, &target,
+        )
+    }
+
+    /// An `auto` start that fell back to `hq-edge`: starts it for the repository the router
+    /// checked, and reports the fallback reason in `chosen`.
+    async fn start_edge_fallback(
+        &self,
+        args: &Value,
+        pick: crate::harness_session::choose::Choice,
+    ) -> Result<Value> {
+        let mut args = args.clone();
+        if let Some(obj) = args.as_object_mut() {
+            // hq-edge runs on host `local` only; the computer asked about is the one that failed.
+            obj.remove("host");
+            if arg_str(&Value::Object(obj.clone()), "repo").is_empty()
+                && let Some(repo) =
+                    crate::harness_session::edge::target_for(&self.db, &Value::Object(obj.clone()))
+                        .repo
+            {
+                obj.insert("repo".into(), Value::String(repo));
+            }
+        }
+        let mut report = self.start_edge(&args).await?;
+        report["chosen"] = pick.to_json();
+        Ok(report)
     }
 
     /// A spawn from a caller that says it runs inside session `from`. The claim is

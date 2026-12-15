@@ -10,6 +10,7 @@
 //!
 //! Plan: the edge harness slices of `docs/plans/edge-coding-worker.md`.
 
+pub mod escalate;
 pub mod live;
 pub mod machine;
 pub mod phase;
@@ -127,6 +128,32 @@ pub(crate) fn repo_for(args: &Value, task_text: &str) -> Result<String> {
                 "hq-edge works on a GitHub repository: pass `repo` (owner/name), or name it in the task or the prompt"
             )
         })
+}
+
+/// What `harness: "auto"` needs to know to fall back to `hq-edge` for this start: whether it is
+/// installed, the repository the start targets (the `repo` argument, the task, the prompt) and the
+/// repositories HQ may publish to. A malformed or unreadable target is just `None`: the router
+/// then refuses the fallback with what to pass.
+pub fn target_for(db: &Arc<Database>, args: &Value) -> super::choose_edge::EdgeTarget {
+    let task_text = match arg(args, "task_id") {
+        "" => String::new(),
+        r => {
+            let r = r.to_string();
+            db.with_conn(move |c| {
+                let id = crate::harness_session::mission::resolve_task(c, &r)?;
+                Ok(hq_db::tasks::get_task(c, &id)?
+                    .map(|t| format!("{}\n{}", t.title, t.description))
+                    .unwrap_or_default())
+            })
+            .unwrap_or_default()
+        }
+    };
+    let env = live::backend().and_then(|b| b.env().ok());
+    super::choose_edge::EdgeTarget {
+        available: env.is_some() && live::installed().is_some(),
+        repo: repo_for(args, &task_text).ok(),
+        allowed: env.map(|e| e.allowed_repos).unwrap_or_default(),
+    }
 }
 
 fn branch_slug(task_display: Option<&str>, session_id: &str) -> String {

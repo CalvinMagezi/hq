@@ -140,16 +140,23 @@ pub struct Choice {
     pub reason: String,
     pub skipped: Vec<(String, String)>,
     pub then: Vec<String>,
+    /// `Some(why)` when no computer's lane could take the work and HQ's own `hq-edge` was chosen
+    /// instead (`choose_edge`).
+    pub fallback: Option<String>,
 }
 
 impl Choice {
     pub fn to_json(&self) -> Value {
-        json!({
+        let mut out = json!({
             "harness": self.harness,
-            "by": "routing",
+            "by": if self.fallback.is_some() { "fallback" } else { "routing" },
             "reason": self.reason,
             "skipped": self.skipped.iter().map(|(n, w)| json!({ "harness": n, "why": w })).collect::<Vec<_>>(),
-        })
+        });
+        if let Some(why) = &self.fallback {
+            out["fallback_reason"] = json!(why);
+        }
+        out
     }
 }
 
@@ -255,6 +262,7 @@ pub fn pick_with(
         reason,
         skipped,
         then,
+        fallback: None,
     })
 }
 
