@@ -159,6 +159,10 @@ pub fn summary(args: &Value) -> Vec<(&'static str, String)> {
         "Folder",
         arg(args, "cwd").map(|c| one_line(c, MAX_VALUE_CHARS)),
     );
+    push(
+        "Repository",
+        arg(args, "repo").map(|r| one_line(r, MAX_VALUE_CHARS)),
+    );
     push("Branch", branch_row(args));
     push("Task", task_row(args));
     push("Goal", goal_row(args));
@@ -168,6 +172,9 @@ pub fn summary(args: &Value) -> Vec<(&'static str, String)> {
 
 /// A short account of a start that keeps its sandbox.
 pub fn describe(args: &Value) -> String {
+    if arg(args, "harness").is_some_and(|h| h.eq_ignore_ascii_case(super::edge::HARNESS)) {
+        return "If approved, HQ's own coding harness starts inside HQ: it fetches the repository into a scratch folder of its own, edits it with one coding loop that has file and search tools and no shell, pushes an hq/ branch, opens a pull request and fixes CI failures itself, at most three times. It never merges.".into();
+    }
     let who =
         named_helper(args).map_or_else(|| "a helper".to_string(), |h| format!("a {h} helper"));
     let place =
@@ -189,6 +196,14 @@ mod tests {
 
     fn rows(args: Value) -> Vec<(&'static str, String)> {
         summary(&args)
+    }
+
+    #[test]
+    fn an_edge_start_shows_its_repository_and_says_what_it_does() {
+        let args = json!({"harness": "hq-edge", "repo": "example/app", "host": "local"});
+        assert!(summary(&args).contains(&("Repository", "example/app".to_string())));
+        let words = describe(&args);
+        assert!(words.contains("never merges") && !words.contains("run commands"));
     }
 
     #[test]
