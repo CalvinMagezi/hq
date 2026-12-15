@@ -1359,3 +1359,28 @@ fn a_report_from_a_worker_that_led_a_team_says_how_big_that_team_was() {
     })
     .unwrap();
 }
+
+#[test]
+fn the_owners_queued_note_is_typed_once_in_the_owners_frame_not_as_another_agents() {
+    use crate::harness_session::answer::Answerer;
+    let db = crate::harness_session::owner_note::db_with_session(Some("tk-1"));
+    let out =
+        crate::harness_session::owner_note::queue(&db, "hs-1", "use UGX, not USD", Answerer::Owner)
+            .unwrap();
+    let mut typed = Vec::new();
+    let id = deliver_next(&db, "hs-1", |text| {
+        typed.push(text.to_string());
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(id, Some(out["message_id"].as_i64().unwrap()));
+    let text = &typed[0];
+    assert!(text.contains("use UGX, not USD"), "{text}");
+    assert!(text.contains("the owner typed this in chat"), "{text}");
+    assert!(!text.contains("from another agent"), "{text}");
+    assert_eq!(
+        deliver_next(&db, "hs-1", |_| Ok(())).unwrap(),
+        None,
+        "delivered once"
+    );
+}
