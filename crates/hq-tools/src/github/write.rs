@@ -84,6 +84,7 @@ impl HqTool for GithubWriteTool {
                 "repo": {"type": "string", "description": "owner/name, as given to github_clone"},
                 "branch": {"type": "string", "description": "Branch name after hq/, for example fix-plant-log"},
                 "message": {"type": "string", "description": "Commit message"},
+                "workspace": {"type": "string", "description": "The same `workspace` github_clone was given, when the checkout is a native edge session's own"},
                 "open_pr": {"type": "boolean", "description": "Open a pull request if none is open for the branch (default true)"},
                 "title": {"type": "string", "description": "Pull request title (default: the message's first line)"},
                 "body": {"type": "string", "description": "Pull request description"}
@@ -125,8 +126,10 @@ impl GithubWriteTool {
         let mut secrets = env_secrets();
         secrets.push(token.clone());
         request.refuse_secret(&secrets)?;
-        let checkout = self.clones.join(&request.repo);
-        let records = self.records.join(&request.repo);
+        let clones = super::scoped(&self.clones, request.workspace.as_deref());
+        let checkout = clones.join(&request.repo);
+        let records =
+            super::scoped(&self.records, request.workspace.as_deref()).join(&request.repo);
         let _claim = InFlight::claim(&checkout)?;
         let base = load_base(&records)
             .filter(|b| b.repo == request.repo)
@@ -137,7 +140,7 @@ impl GithubWriteTool {
                 )
             })?;
         let found = {
-            let (checkout, clones, base) = (checkout.clone(), self.clones.clone(), base.clone());
+            let (checkout, clones, base) = (checkout.clone(), clones.clone(), base.clone());
             tokio::task::spawn_blocking(move || changes(&checkout, &clones, &base, &secrets))
                 .await??
         };
@@ -163,6 +166,8 @@ struct Request {
     title: String,
     body: String,
     open_pr: bool,
+    /// The edge session whose checkout this is, if any.
+    workspace: Option<String>,
     /// The person the commit is credited to, when the App opens the pull request.
     author: Option<Value>,
 }
@@ -189,6 +194,7 @@ impl Request {
             body: text(args, "body").unwrap_or_default().to_string(),
             open_pr: args.get("open_pr").and_then(Value::as_bool).unwrap_or(true),
             message,
+            workspace: super::workspace(args)?,
             author: None,
         };
         let limits = [

@@ -1,0 +1,145 @@
+//! The GitHub side of the native `hq-edge` harness: its [`Steps`] call HQ's own `github_clone`,
+//! `github_write` and `github_read` tools directly from Rust (no model), and its coder loop is the
+//! one the host process installed. This sits in `github`, above `harness_session`, so the session
+//! code never names GitHub.
+
+use super::{GithubCloneTool, GithubReadTool, GithubWriteTool};
+use crate::harness_session::edge::Env;
+use crate::harness_session::edge::live::{Backend, Coder, install_backend};
+use crate::harness_session::edge::machine::{Ci, CoderDone, CoderRun, Limits, Publish, Steps};
+use anyhow::{Context, Result, bail};
+use async_trait::async_trait;
+use hq_tool_api::registry::HqTool;
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+pub struct Live {
+    coder: Arc<dyn Coder>,
+    write_repos: Vec<String>,
+}
+
+impl Live {
+    pub fn new(coder: Arc<dyn Coder>, write_repos: Vec<String>) -> Self {
+        Self { coder, write_repos }
+    }
+}
+
+/// Failed jobs as the text a fix is given: each job, its failed step and the step's own lines.
+pub(super) fn tail_text(reply: &Value) -> String {
+    let mut out = String::new();
+    for job in reply["jobs"].as_array().into_iter().flatten() {
+        out.push_str(&format!(
+            "Job {} failed at step {}:\n",
+            job["name"].as_str().unwrap_or("?"),
+            job["failed_step"].as_str().unwrap_or("unknown")
+        ));
+        for line in job["tail_lines"].as_array().into_iter().flatten() {
+            out.push_str(line.as_str().unwrap_or_default());
+            out.push('\n');
+        }
+        out.push('\n');
+    }
+    out
+}
+
+#[async_trait]
+impl Steps for Live {
+    async fn clone_repo(&self, workspace: &str, repo: &str) -> Result<PathBuf> {
+        let reply = GithubCloneTool
+            .execute(json!({ "repo": repo, "refresh": true, "workspace": workspace }))
+            .await?;
+        reply["path"]
+            .as_str()
+            .map(PathBuf::from)
+            .context("github_clone returned no path")
+    }
+
+    fn models(&self) -> Vec<String> {
+        self.coder.models()
+    }
+
+    async fn code(&self, run: CoderRun) -> Result<CoderDone> {
+        self.coder.run(run).await
+    }
+
+    async fn publish(&self, p: Publish<'_>) -> Result<String> {
+        let reply = GithubWriteTool::new(self.write_repos.clone())
+            .execute(json!({
+                "repo": p.repo, "branch": p.branch, "message": p.message,
+                "title": p.title, "body": p.body, "workspace": p.workspace,
+            }))
+            .await?;
+        match reply["pull_request"].as_str() {
+            Some(url) => Ok(url.to_string()),
+            None => bail!("github_write opened no pull request"),
+        }
+    }
+
+    async fn ci(&self, repo: &str, branch: &str) -> Result<Ci> {
+        let reply = GithubReadTool
+            .execute(json!({ "action": "wait_ci", "repo": repo, "ref": branch }))
+            .await?;
+        Ok(match reply["ci"].as_str() {
+            Some("passed") => Ci::Passed,
+            Some("failed") => Ci::Failed,
+            Some("none") => Ci::None,
+            _ => Ci::Running,
+        })
+    }
+
+    async fn ci_tail(&self, repo: &str, branch: &str) -> Result<String> {
+        let reply = GithubReadTool
+            .execute(json!({ "action": "ci_failure_tail", "repo": repo, "ref": branch }))
+            .await?;
+        let text = tail_text(&reply);
+        if text.is_empty() {
+            bail!("CI failed but no failed job could be read");
+        }
+        Ok(text)
+    }
+}
+
+struct GithubBackend {
+    coder: Arc<dyn Coder>,
+}
+
+impl Backend for GithubBackend {
+    fn env(&self) -> Result<Env> {
+        let cfg = hq_core::config::HqConfig::load()?;
+        let app = super::app::AppClient::standard()?;
+        Ok(Env {
+            steps: Arc::new(Live::new(
+                self.coder.clone(),
+                cfg.github_write.repos.clone(),
+            )),
+            allowed_repos: super::dispatch::allowed_repos(&cfg, &app),
+            limits: Limits::default(),
+        })
+    }
+}
+
+/// Makes `harness: "hq-edge"` startable in this process, with `coder` as its editing loop.
+pub fn install(coder: Arc<dyn Coder>) {
+    crate::harness_session::edge::live::install_coder(coder.clone());
+    install_backend(Arc::new(GithubBackend { coder }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_failing_tail_reads_as_each_job_its_step_and_its_own_lines() {
+        let reply = json!({ "repo": "o/r", "jobs": [
+            { "name": "build", "failed_step": "cargo test", "conclusion": "failure",
+              "tail_lines": ["error[E0425]: cannot find value `x`", "  --> src/lib.rs:3"], "truncated": false },
+            { "name": "lint", "failed_step": null, "conclusion": "failure",
+              "tail_lines": ["Diff in src/lib.rs"], "truncated": false } ] });
+        assert_eq!(
+            tail_text(&reply),
+            "Job build failed at step cargo test:\nerror[E0425]: cannot find value `x`\n  --> src/lib.rs:3\n\nJob lint failed at step unknown:\nDiff in src/lib.rs\n\n"
+        );
+        assert_eq!(tail_text(&json!({ "jobs": [] })), "");
+    }
+}

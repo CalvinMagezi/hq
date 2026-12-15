@@ -22,6 +22,7 @@ mod changes;
 mod ci_failure;
 pub mod coder;
 pub mod dispatch;
+pub mod edge;
 pub mod repos;
 mod tarball;
 mod write;
@@ -765,6 +766,35 @@ pub fn clone_root() -> PathBuf {
     std::env::temp_dir().join("hq-github-clones")
 }
 
+/// The folder under both roots that holds one native edge session's checkout, so two sessions on
+/// the same repository never share a working copy.
+pub const WORKSPACE_DIR: &str = "edge-work";
+
+/// The optional `workspace` argument: a session id such as `hs-hq-edge-1a2b3c`, letters, digits
+/// and dashes only, so it can never leave the folder it names.
+pub(crate) fn workspace(args: &Value) -> Result<Option<String>> {
+    let Some(raw) = text(args, "workspace") else {
+        return Ok(None);
+    };
+    let ok = raw.len() <= 64
+        && raw.starts_with(|c: char| c.is_ascii_lowercase())
+        && raw
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    if !ok {
+        bail!("`workspace` must be lowercase letters, digits and dashes");
+    }
+    Ok(Some(raw.to_string()))
+}
+
+/// `root`, or `root/edge-work/<workspace>` for an edge session's own checkout.
+pub(crate) fn scoped(root: &Path, workspace: Option<&str>) -> PathBuf {
+    match workspace {
+        Some(ws) => root.join(WORKSPACE_DIR).join(ws),
+        None => root.to_path_buf(),
+    }
+}
+
 #[async_trait]
 impl HqTool for GithubCloneTool {
     fn name(&self) -> &str {
@@ -797,7 +827,8 @@ impl HqTool for GithubCloneTool {
             "type": "object",
             "properties": {
                 "repo": {"type": "string", "description": "owner/name"},
-                "refresh": {"type": "boolean", "description": "Discard the existing checkout, edits included, and fetch again (default false)"}
+                "refresh": {"type": "boolean", "description": "Discard the existing checkout, edits included, and fetch again (default false)"},
+                "workspace": {"type": "string", "description": "A native edge session's id: the checkout then lives under edge-work/<workspace>, apart from every other session's. Leave out for the shared checkout."}
             },
             "required": ["repo"]
         })
@@ -805,8 +836,9 @@ impl HqTool for GithubCloneTool {
 
     async fn execute(&self, args: Value) -> Result<Value> {
         let repo = repo(&args)?;
-        let dest = clone_root().join(&repo);
-        let records = records_root().join(&repo);
+        let ws = workspace(&args)?;
+        let dest = scoped(&clone_root(), ws.as_deref()).join(&repo);
+        let records = scoped(&records_root(), ws.as_deref()).join(&repo);
         let _claim = InFlight::claim(&dest)?;
         if args
             .get("refresh")
