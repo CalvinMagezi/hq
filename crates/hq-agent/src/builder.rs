@@ -249,6 +249,8 @@ pub struct SessionBuilder {
     worker_checkouts: Option<PathBuf>,
     /// Why the session counts as having read untrusted text before its first tool call.
     untrusted_input: Option<String>,
+    /// Taint an earlier turn's reply left in the model's view; see [`Self::inherited_taint`].
+    inherited_taint: Option<String>,
     seen_urls_thread: Option<String>,
     on_taint: Option<crate::governance::TaintSink>,
     /// Nobody is there to approve a call; see [`Self::unattended`].
@@ -300,6 +302,7 @@ impl SessionBuilder {
             tool_deny_prefixes: Vec::new(),
             worker_checkouts: None,
             untrusted_input: None,
+            inherited_taint: None,
             seen_urls_thread: None,
             on_taint: None,
             unattended: false,
@@ -501,6 +504,15 @@ impl SessionBuilder {
         self
     }
 
+    /// Start the session tainted by a mark an earlier turn's reply left in the model's view
+    /// (`fold::view_taint`, a reply stamped after a read). Unlike [`Self::untrusted_input`] this
+    /// turn read nothing itself, so [`TaintTracker::is_fresh`] stays false until it does. Every
+    /// rule that asks `is_tainted` treats the two alike.
+    pub fn inherited_taint(mut self, source: impl Into<String>) -> Self {
+        self.inherited_taint = Some(source.into());
+        self
+    }
+
     /// Carry the addresses earlier turns of one chat thread saw arrive from outside, and record
     /// the ones this turn sees. Taint itself is not carried: a turn starts tainted only from what
     /// its history puts in the model's view (`hq_agent::fold::view_taint`, passed in as
@@ -648,7 +660,11 @@ impl SessionBuilder {
         let allowed_paths = self.allowed_paths(&vault_path);
         let mut tools = self.native_tools(&vault_path, shared_db.clone());
         // One taint flag for this session and every sub-agent it spawns.
-        let taint = start_taint(self.on_taint.clone(), self.untrusted_input.as_deref());
+        let taint = start_taint(
+            self.on_taint.clone(),
+            self.untrusted_input.as_deref(),
+            self.inherited_taint.as_deref(),
+        );
         if let Some(thread_id) = &self.seen_urls_thread {
             carry_seen_urls(&taint, shared_db.as_ref(), thread_id);
         }
@@ -807,6 +823,7 @@ mod tests;
 fn start_taint(
     on_taint: Option<crate::governance::TaintSink>,
     untrusted_input: Option<&str>,
+    inherited: Option<&str>,
 ) -> crate::governance::TaintTracker {
     let taint = crate::governance::TaintTracker::new();
     if let Some(hook) = on_taint {
@@ -814,6 +831,8 @@ fn start_taint(
     }
     if let Some(source) = untrusted_input {
         taint.mark(source);
+    } else if let Some(source) = inherited {
+        taint.mark_inherited(source);
     }
     taint
 }

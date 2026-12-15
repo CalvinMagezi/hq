@@ -40,11 +40,15 @@ pub(super) fn without_default_drive(
     mut args: Value,
     taint: &TaintTracker,
 ) -> Value {
+    // A coding job (`hq_coder`) is a local helper start: it counts only what this turn itself read,
+    // as a helper start does (`GovernedTool::launch_tainted`). A turn nobody typed counts any mark.
+    let coder_tainted = tool_name == hq_tools::github::coder::CODER_TOOL
+        && (taint.is_fresh() || taint.is_not_typed());
     if taint.is_tainted()
         && (WATCH_STARTING_TOOLS.contains(&tool_name)
             || DIALOG_ANSWER_TOOLS.contains(&tool_name)
             || INFERRED_ONLY_TOOLS.contains(&tool_name)
-            || tool_name == hq_tools::github::coder::CODER_TOOL)
+            || coder_tainted)
         && let Some(obj) = args.as_object_mut()
     {
         obj.insert(
@@ -239,6 +243,42 @@ mod tests {
         taint.mark("web_fetch");
         let marked = without_default_drive("vault_person_record_fact", args, &taint);
         assert_eq!(marked[hq_tools::harness_session::UNTRUSTED_TURN_ARG], true);
+    }
+
+    #[test]
+    fn hq_coder_is_marked_for_what_its_turn_read_but_the_rest_keep_the_earlier_mark() {
+        let args = json!({"action": "start", "repo": "o/r", "job": "fix bug"});
+        let inherited = TaintTracker::new();
+        inherited.mark_inherited("web_fetch");
+        let coder = without_default_drive(
+            hq_tools::github::coder::CODER_TOOL,
+            args.clone(),
+            &inherited,
+        );
+        assert!(
+            coder
+                .get(hq_tools::harness_session::UNTRUSTED_TURN_ARG)
+                .is_none(),
+            "an earlier turn's mark does not hold the owner's fresh coding job"
+        );
+        let answer = json!({ "session_id": "hs-1", "seq": 3, "option": 2 });
+        for tool in ["harness_session_answer", "vault_person_record_fact"] {
+            let marked = without_default_drive(tool, answer.clone(), &inherited);
+            assert_eq!(marked[hq_tools::harness_session::UNTRUSTED_TURN_ARG], true);
+        }
+        inherited.mark("web_fetch");
+        let coder = without_default_drive(
+            hq_tools::github::coder::CODER_TOOL,
+            args.clone(),
+            &inherited,
+        );
+        assert_eq!(coder[hq_tools::harness_session::UNTRUSTED_TURN_ARG], true);
+        // A turn nobody typed counts any mark.
+        let unattended = TaintTracker::new();
+        unattended.set_unattended();
+        unattended.mark_inherited("web_fetch");
+        let coder = without_default_drive(hq_tools::github::coder::CODER_TOOL, args, &unattended);
+        assert_eq!(coder[hq_tools::harness_session::UNTRUSTED_TURN_ARG], true);
     }
 
     #[test]

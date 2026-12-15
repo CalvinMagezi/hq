@@ -447,6 +447,8 @@ route and no shortcut. The answered card stays in the chat for a moment with "Ap
 - **C, asked, rare:** HQ itself: self-update, `config_edit` set, `host_add`, skills and slash
   commands, creating an unattended watch, helper-setup installs.
 
+Only text this turn read counts for a helper start in a chat the owner drives (`docs/security/PROMPT_INJECTION.md`, "What this turn read, and what an earlier turn left"): a chat that only carries an earlier turn's stamp starts helpers, hands off tasks and starts HQ Coder with no card. The rest of this paragraph is what an unattended session, or one with no approval store, gets for any mark.
+
 A helper start in a chat that has read outside text is not asked about but **narrowed**
 (`harness_session::narrow`): the strict sandbox (no credentials, the egress allowlist), and a
 brief built from the stored task text, so the start needs a `task_id` and no free text from the

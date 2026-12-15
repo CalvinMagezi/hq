@@ -1479,7 +1479,7 @@ mod taint_hook {
     #[test]
     fn a_turn_that_starts_tainted_reports_its_source_once() {
         let (hook, seen) = recorder();
-        let taint = start_taint(Some(hook), Some("an hq_ask question"));
+        let taint = start_taint(Some(hook), Some("an hq_ask question"), None);
         taint.mark("web_fetch");
         assert_eq!(
             *seen.lock().unwrap(),
@@ -1490,7 +1490,7 @@ mod taint_hook {
     #[test]
     fn a_clean_turn_reports_its_first_read_only() {
         let (hook, seen) = recorder();
-        let taint = start_taint(Some(hook), None);
+        let taint = start_taint(Some(hook), None, None);
         assert!(!taint.is_tainted() && seen.lock().unwrap().is_empty());
         taint.mark("vault_search");
         taint.mark("web_fetch");
@@ -1508,7 +1508,7 @@ mod taint_hook {
                 Ok(t)
             })
             .unwrap();
-        let taint = start_taint(None, None);
+        let taint = start_taint(None, None, None);
         carry_seen_urls(&taint, Some(&db), &thread);
         // The old thread-wide mark is the history's to weigh (`fold::view_taint`), not the tracker's.
         assert!(!taint.is_tainted());
