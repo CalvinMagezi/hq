@@ -209,6 +209,10 @@ impl HqTool for HelperScorecardTool {
         "Read-only rolling scorecard of coding and general helpers grouped by harness and purpose: reliability (runs, non-crash rate, zero-diff exit rate, auth/quota/sandbox failures), effectiveness (report_done rate, commits per session, first-pass review pass rate), friction and cost (policy escalations per session, median dialog wait, tokens and cost per completed task), plus plain-language agent_host.routing suggestions for the owner to review. Never edits config.yaml."
     }
 
+    fn search_hint(&self) -> Option<&str> {
+        Some("Scorecard of how reliable past agent runs were, with routing suggestions")
+    }
+
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
