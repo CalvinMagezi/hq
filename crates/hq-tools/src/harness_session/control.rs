@@ -94,6 +94,11 @@ pub async fn resume(db: &Arc<Database>, session_id: &str, prompt: Option<&str>) 
     blocking(move || super::checkout::reopen(&reopen_db, &reopen_host, &id)).await??;
     // The policy it started under, so a resumed agent is held to the same rules.
     let policy = super::policy::of(db, session_id);
+    let own_worktree = db
+        .with_conn(|c| hq_db::session_checkouts::get(c, session_id))
+        .ok()
+        .flatten()
+        .is_some_and(|c| c.worktree.is_some() && c.removed_at.is_none());
     // An ACP session has no resume command: the protocol's own session resume is not wired yet.
     let resumable = harness.transport() == super::spec::Transport::Pty
         && match spec.resume {
@@ -124,6 +129,7 @@ pub async fn resume(db: &Arc<Database>, session_id: &str, prompt: Option<&str>) 
             // A restart says again who started it, as the row has it.
             origin: Some(row.origin.as_str()),
             policy: policy.as_ref(),
+            own_worktree,
         },
     )
     .await?;

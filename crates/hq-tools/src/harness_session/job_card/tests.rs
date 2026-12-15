@@ -375,6 +375,7 @@ async fn a_turn_cancelled_during_a_launch_does_not_free_the_slot_early_and_the_t
         one_shot: None,
         origin: None,
         policy: None,
+        own_worktree: false,
     };
     slot.hand_off();
     // Poll the launch once, so its task is spawned, then drop the future: the turn was cancelled.

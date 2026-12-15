@@ -54,6 +54,15 @@ lighter lanes), not a ranking of what any vendor is good at: set your own. An ag
 delegating with `harness: "auto"` chooses the same way among its own agent and the ones in
 `agent_host.teams.harnesses`; with none listed that is its own agent.
 
+### One gate, not two (`agent_host.single_gate`)
+
+A helper that runs inside HQ's sandbox and in a git worktree of its own (or under the strict
+sandbox) is started with the agent's own prompts and inner sandbox off, so the only gate is HQ's.
+Claude Code, Antigravity, Copilot and Cursor already start that way; Codex gets
+`-a never -s danger-full-access` in front of its other arguments, on a resume too. Nothing changes
+for a profile that sets its own `args`, a start you approved to run unsandboxed, a helper that
+shares a folder instead of having its own worktree, or `agent_host.single_gate: false`.
+
 ### When a lane fails before it starts (`agent_host.failover`)
 
 A helper can stop at a sign-in that ran out, a usage or rate limit, or a sandbox that will not start

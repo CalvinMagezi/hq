@@ -152,6 +152,8 @@ pub(super) struct Launch<'a> {
     pub(super) origin: Option<&'a str>,
     /// The command policy it starts under.
     pub(super) policy: Option<&'a hq_core::command_policy::Policy>,
+    /// It runs in a git worktree of its own, so what it writes is one branch HQ can look at.
+    pub(super) own_worktree: bool,
 }
 
 /// What a host is told about who started a session and why, so a window that lists the host's
@@ -197,6 +199,50 @@ pub(super) fn with_policy_args(
         .map(|c| format!("--deny-tool=shell({c})"))
         .collect();
     args.splice(at..at, denies);
+    args
+}
+
+/// A harness started inside HQ's sandbox, in a worktree of its own, is asked to turn off its own
+/// permission prompts and inner sandbox, so there is one gate and it is HQ's. Only Codex needs
+/// this: Claude Code, Antigravity, Copilot and Cursor already start in their auto-approve form.
+/// A profile with its own arguments, an ACP agent, a start the owner approved to run without the
+/// sandbox, a start outside a worktree of its own (a strict helper is the exception: its sandbox
+/// writes only in its own folder) and `agent_host.single_gate: false` leave the arguments alone.
+pub(super) fn with_single_gate(
+    mut args: Vec<String>,
+    harness: &Harness,
+    in_hq_sandbox: bool,
+    cfg: &hq_core::config::AgentHostConfig,
+) -> Vec<String> {
+    let profile_args = harness.profile.as_ref().is_some_and(|p| p.args.is_some());
+    if !cfg.single_gate
+        || !in_hq_sandbox
+        || profile_args
+        || harness.spec.kind != "codex"
+        || harness.transport() == spec::Transport::Acp
+    {
+        return args;
+    }
+    // The owner's own choice, by profile or by any flag already there, stays.
+    let named = |a: &str| {
+        matches!(
+            a,
+            "-a" | "--ask-for-approval"
+                | "-s"
+                | "--sandbox"
+                | "--yolo"
+                | "--full-auto"
+                | "--dangerously-bypass-approvals-and-sandbox"
+        )
+    };
+    if args.iter().any(|a| named(a)) {
+        return args;
+    }
+    // Before the subcommand (`resume --last`), where Codex reads its global flags.
+    args.splice(
+        0..0,
+        super::spec::CODEX_SINGLE_GATE.iter().map(|a| a.to_string()),
+    );
     args
 }
 
@@ -262,6 +308,7 @@ pub(super) struct OwnedLaunch {
     one_shot: Option<String>,
     origin: Option<String>,
     policy: Option<hq_core::command_policy::Policy>,
+    own_worktree: bool,
 }
 
 impl OwnedLaunch {
@@ -286,6 +333,7 @@ impl OwnedLaunch {
             one_shot: own(l.one_shot),
             origin: own(l.origin),
             policy: l.policy.cloned(),
+            own_worktree: l.own_worktree,
         }
     }
 
@@ -320,6 +368,7 @@ impl OwnedLaunch {
             one_shot: self.one_shot.as_deref(),
             origin: self.origin.as_deref(),
             policy: self.policy.as_ref(),
+            own_worktree: self.own_worktree,
         }
     }
 }
@@ -689,6 +738,9 @@ async fn launch_with(
         None if l.resuming => still_unsandboxed(db, l.session_id),
         None => None,
     };
+    // HQ's sandbox is the one gate when the start is confined (a host refuses to start otherwise)
+    // and the helper writes only in a worktree of its own, or is held to the strict sandbox.
+    let gate_is_hq = unsandboxed.is_none() && (l.own_worktree || strict);
     let request = LaunchRequest {
         name: l.session_id.to_string(),
         kind: harness.spec.kind.to_string(),
@@ -707,6 +759,7 @@ async fn launch_with(
                     build_args(harness, l.session_id, l.resume_token, l.resuming),
                     l.policy,
                 );
+                args = with_single_gate(args, harness, gate_is_hq, &agent_host_config());
                 args.extend(prompt_at_start.iter().cloned());
                 args
             }
@@ -714,7 +767,9 @@ async fn launch_with(
         command: profile.and_then(|p| p.command.clone()),
         resume_args: match l.one_shot {
             Some(_) => None,
-            None => restart_args(harness, l.session_id).map(|a| with_policy_args(a, l.policy)),
+            None => restart_args(harness, l.session_id)
+                .map(|a| with_policy_args(a, l.policy))
+                .map(|a| with_single_gate(a, harness, gate_is_hq, &agent_host_config())),
         },
         mcp,
         start_timeout: l.host.launch_bound(),
@@ -1271,6 +1326,7 @@ pub(crate) async fn spawn_on(
             one_shot: None,
             origin: req.origin,
             policy: policy.as_ref(),
+            own_worktree: worktree.is_some(),
         },
     )
     .await;

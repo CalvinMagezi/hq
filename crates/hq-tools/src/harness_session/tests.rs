@@ -63,6 +63,7 @@ fn launch<'a>(host: ScriptedHost, id: &'a str, prompt: Option<&'a str>) -> Launc
         one_shot: None,
         origin: None,
         policy: None,
+        own_worktree: false,
     }
 }
 
@@ -95,6 +96,48 @@ fn build_args_substitutes_token_on_resume() {
     let args = build_args(&spec, "hs-x", Some("abc123"), true);
     assert!(args.contains(&"--resume".to_string()));
     assert!(args.contains(&"abc123".to_string()));
+}
+
+#[test]
+fn codex_in_hq_sandbox_and_own_worktree_starts_with_one_gate() {
+    let cfg = hq_core::config::AgentHostConfig::default();
+    let codex = harness("codex");
+    let fresh = build_args(&codex, "hs-x", None, false);
+    let gated = super::launch::with_single_gate(fresh.clone(), &codex, true, &cfg);
+    assert_eq!(gated[..4], ["-a", "never", "-s", "danger-full-access"]);
+    assert_eq!(gated[4..], fresh[..], "the usual arguments follow");
+    // A resume keeps the flags before its `resume` subcommand.
+    let resumed =
+        super::launch::with_single_gate(build_args(&codex, "hs-x", None, true), &codex, true, &cfg);
+    let at = |a: &str| resumed.iter().position(|x| x == a).unwrap();
+    assert!(at("-a") < at("resume"));
+    // Not in HQ's sandbox and worktree, or switched off, or a flag the owner set: untouched.
+    assert_eq!(
+        super::launch::with_single_gate(fresh.clone(), &codex, false, &cfg),
+        fresh
+    );
+    let off = hq_core::config::AgentHostConfig {
+        single_gate: false,
+        ..Default::default()
+    };
+    assert_eq!(
+        super::launch::with_single_gate(fresh.clone(), &codex, true, &off),
+        fresh
+    );
+    let own: Vec<String> = ["--yolo".to_string()].to_vec();
+    assert_eq!(
+        super::launch::with_single_gate(own.clone(), &codex, true, &cfg),
+        own
+    );
+    // Only Codex needs it: the others already start in their auto-approve form.
+    for name in ["claude-code", "github-copilot", "cursor"] {
+        let h = harness(name);
+        let args = build_args(&h, "hs-x", None, false);
+        assert_eq!(
+            super::launch::with_single_gate(args.clone(), &h, true, &cfg),
+            args
+        );
+    }
 }
 
 #[test]

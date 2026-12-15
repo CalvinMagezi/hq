@@ -286,6 +286,13 @@ pub struct AgentHostConfig {
     /// A helper that fails before doing any work moving to the next healthy lane by itself.
     #[serde(default)]
     pub failover: FailoverConfig,
+
+    /// A sandboxed helper in its own worktree starting with its own permission prompts and inner
+    /// sandbox off (Codex: `-a never -s danger-full-access`), so HQ's sandbox is the one gate
+    /// instead of a second one inside a terminal menu nobody answers. On by default; false leaves
+    /// each agent's own prompts as they were.
+    #[serde(default = "default_single_gate")]
+    pub single_gate: bool,
 }
 
 /// `agent_host.failover`: what HQ does when a helper stops at a sign-in, quota or sandbox start-up
@@ -316,6 +323,10 @@ impl Default for FailoverConfig {
             max_moves: default_failover_max_moves(),
         }
     }
+}
+
+fn default_single_gate() -> bool {
+    true
 }
 
 fn default_failover_enabled() -> bool {
@@ -1087,6 +1098,7 @@ impl Default for AgentHostConfig {
             command_policies: BTreeMap::new(),
             publish: PublishConfig::default(),
             failover: FailoverConfig::default(),
+            single_gate: default_single_gate(),
         }
     }
 }

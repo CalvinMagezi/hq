@@ -118,6 +118,12 @@ pub const COPILOT_ARGS: &[&str] = &[
     "--deny-tool=shell(printenv)",
 ];
 
+/// Codex asked to run without its own approval prompts and its own inner sandbox. The inner
+/// sandbox is a second Seatbelt inside HQ's, which macOS refuses, and its approval menus wait for
+/// a key nobody presses. Used only when HQ's sandbox and the helper's own worktree are the gate
+/// (`launch::with_single_gate`).
+pub const CODEX_SINGLE_GATE: &[&str] = &["-a", "never", "-s", "danger-full-access"];
+
 /// The known interactive-session harnesses.
 ///
 /// Resume flags verified against each CLI where known; harnesses marked
