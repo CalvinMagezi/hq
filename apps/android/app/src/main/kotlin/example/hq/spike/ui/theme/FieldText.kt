@@ -21,7 +21,7 @@ class FieldText(val value: TextFieldValue, val onChange: (TextFieldValue) -> Uni
  * merely lags a keystroke behind the field, so a letter typed fast is not taken back.
  */
 @Composable
-fun rememberFieldText(text: String, onText: (String) -> Unit, placed: CursorAt? = null): FieldText {
+fun rememberFieldText(text: String, placed: CursorAt? = null, onText: (String) -> Unit): FieldText {
     val held = remember { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
     val seen = remember { arrayOf(text) }
     // Dictation writes words into the middle of the box and says where the cursor goes; a new count puts it there, once.

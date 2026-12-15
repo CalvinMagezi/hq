@@ -165,7 +165,7 @@ private fun MessageRow(state: ChatUiState, actions: ChatActions, onVoice: (Int, 
             if (ComposerCues.sentSince(sentWhenShown, state.composerSent)) { focusManager.clearFocus(); keyboard?.hide() }
         }
         val listening = state.dictation.active
-        val field = rememberFieldText(state.draft, actions.onDraft, CursorAt(state.dictation.rev, state.dictation.cursor))
+        val field = rememberFieldText(state.draft, CursorAt(state.dictation.rev, state.dictation.cursor), actions.onDraft)
         BasicTextField(
             value = field.value, onValueChange = field.onChange, readOnly = listening, textStyle = HqType.Body.copy(color = Mts.Ink),
             cursorBrush = SolidColor(Mts.Ink), maxLines = MAX_LINES,

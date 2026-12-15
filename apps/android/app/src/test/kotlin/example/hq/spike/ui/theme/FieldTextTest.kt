@@ -77,7 +77,7 @@ class FieldTextTest {
         var placed by mutableStateOf(CursorAt(0, 12))
         draft = "Meet at noon"
         rule.setContent {
-            val field = rememberFieldText(draft, { draft = it }, placed)
+            val field = rememberFieldText(draft, placed) { draft = it }
             BasicTextField(value = field.value, onValueChange = field.onChange)
         }
         rule.waitForIdle()
