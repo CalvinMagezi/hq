@@ -277,7 +277,13 @@ fn starting_a_helper_is_zone_a_and_the_edge_stays_asked() {
         assert_eq!(zone_of(tool), Zone::A, "{tool}");
         assert!(!needs_owner(tool, "harness", &json!({})), "{tool}");
     }
-    for tool in ["bash", "git_pr", "github_write", "host_send"] {
+    for tool in [
+        "bash",
+        "git_pr",
+        "github_write",
+        "host_send",
+        "harness_session_handover",
+    ] {
         assert_eq!(zone_of(tool), Zone::B, "{tool}");
         assert!(needs_owner(tool, "coding", &json!({})), "{tool}");
     }

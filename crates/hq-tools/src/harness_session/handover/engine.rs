@@ -57,6 +57,8 @@ pub struct Looked {
     pub last_verification: Option<String>,
     /// For `hq-edge`: whether it has pushed its branch.
     pub edge_pushed: bool,
+    /// The repository folder the outgoing session was started in, when it ran in a worktree of it.
+    pub repo_folder: Option<String>,
 }
 
 /// Where and how the next session starts.
@@ -68,7 +70,9 @@ pub struct StartPlan {
     pub packet: HandoverPacket,
     pub brief: String,
     pub label: String,
-    /// The outgoing session's folder, for a helper that starts beside it.
+    /// The repository folder the next helper starts in: the outgoing session's repository (never
+    /// its worktree, which is removed when it stops), or for `EdgeToLaptop` the folder the caller
+    /// named.
     pub folder: String,
     /// A helper starts in a worktree on this branch, from this ref (`None`: the branch as it is).
     pub branch: Option<String>,
@@ -91,6 +95,11 @@ pub struct Request {
     pub do_not_repeat: Vec<String>,
     pub grace_secs: i64,
     pub now: i64,
+    /// Where `hq-edge` work goes back to: the owner's computer (a host name) and the repository
+    /// folder on it. Both are needed for `EdgeToLaptop`; nothing is guessed.
+    pub target_folder: Option<String>,
+    /// The calling turn read outside text: the chat it watches from is not handed Drive.
+    pub untrusted_turn: bool,
 }
 
 fn canon(name: &str) -> String {
@@ -114,11 +123,14 @@ pub fn pick_target(
     from_host: &str,
     now: i64,
 ) -> Result<String> {
-    let resting = |host: &str, name: &str| -> Option<String> {
-        hq_db::lane_health::active_for(db, host, &canon(name), now)
-            .ok()
-            .flatten()
-            .map(|c| format!("{name} is resting ({}: {})", c.kind, c.reason))
+    // A lane-health read that fails is an error, never "not resting": the check exists to keep
+    // work off a lane that is down.
+    let resting = |host: &str, name: &str| -> Result<Option<String>> {
+        let cooldown =
+            hq_db::lane_health::active_for(db, host, &canon(name), now).map_err(|e| {
+                anyhow!("could not read whether {name} is resting, so nothing was moved: {e:#}")
+            })?;
+        Ok(cooldown.map(|c| format!("{name} is resting ({}: {})", c.kind, c.reason)))
     };
     if let Some(to) = to.map(str::trim).filter(|t| !t.is_empty()) {
         let to = canon(to);
@@ -126,7 +138,7 @@ pub fn pick_target(
             bail!("the work is already on {to}");
         }
         let host = if to == EDGE { "local" } else { from_host };
-        if let Some(why) = resting(host, &to) {
+        if let Some(why) = resting(host, &to)? {
             bail!("{why}; pick another lane or wait for it");
         }
         if to != EDGE
@@ -140,7 +152,7 @@ pub fn pick_target(
         return Ok(to);
     }
     if matches!(cause, Cause::HostLost { .. }) {
-        return match resting("local", EDGE) {
+        return match resting("local", EDGE)? {
             Some(why) => bail!("{why}; the work stays paused"),
             None => Ok(EDGE.into()),
         };
@@ -155,7 +167,7 @@ pub fn pick_target(
             why_not.push(format!("{name} ({w})"));
             continue;
         }
-        if let Some(w) = resting(from_host, &name) {
+        if let Some(w) = resting(from_host, &name)? {
             why_not.push(w);
             continue;
         }
@@ -404,6 +416,16 @@ async fn go(db: &Arc<Database>, world: &dyn World, req: &Request, g: &Go) -> Res
         push,
         ..
     } = g;
+    if *path == Path::EdgeToLaptop
+        && req
+            .target_folder
+            .as_deref()
+            .is_none_or(|f| f.trim().is_empty())
+    {
+        bail!(
+            "handing hq-edge work back to a helper needs the repository folder on the owner's computer: pass `folder` (and `to_host` when it is not the default host). Nothing was moved."
+        );
+    }
     let mut head = g.head_sha.clone();
     let mut wip = None;
     // Commit and push first: if either fails, the outgoing session is still running and nothing
@@ -456,7 +478,7 @@ async fn go(db: &Arc<Database>, world: &dyn World, req: &Request, g: &Go) -> Res
         crate::harness_session::handoff::acceptance_of(&task.description).unwrap_or_default();
     let mut do_not_repeat = prior.map(|p| p.do_not_repeat).unwrap_or_default();
     do_not_repeat.extend(req.do_not_repeat.iter().cloned());
-    if let Cause::LaneFailure { kind, .. } = &req.cause {
+    if let Cause::Requested { kind, .. } | Cause::LaneFailure { kind, .. } = &req.cause {
         do_not_repeat.push(format!(
             "the {} lane stopped because of {kind}",
             canon(&row.harness)
@@ -527,7 +549,14 @@ async fn go(db: &Arc<Database>, world: &dyn World, req: &Request, g: &Go) -> Res
         brief: brief::render(task, &packet, to),
         packet: packet.clone(),
         label: row.label.clone(),
-        folder: row.cwd.clone(),
+        folder: match path {
+            Path::EdgeToLaptop => req.target_folder.clone().unwrap_or_default(),
+            // `row.cwd` can be the worktree this stop removes; the repository it came from stays.
+            _ => looked
+                .repo_folder
+                .clone()
+                .unwrap_or_else(|| row.cwd.clone()),
+        },
         branch: packet.branch.clone(),
         // A laptop helper after the edge starts from what was pushed, in a worktree of its own.
         from_ref: (*path == Path::EdgeToLaptop)
@@ -567,7 +596,7 @@ async fn go(db: &Arc<Database>, world: &dyn World, req: &Request, g: &Go) -> Res
         row,
         &new_id,
         thread.as_deref(),
-        was_driving,
+        was_driving && !req.untrusted_turn,
         &packet,
         to,
     )?;
@@ -617,6 +646,8 @@ fn rebind(
     packet: &HandoverPacket,
     to: &str,
 ) -> Result<()> {
+    // `hq-edge` is never driven (spawn and control keep that invariant): its chat only watches.
+    let drive = drive && to != EDGE;
     let (old_id, new, thread) = (
         old.id.clone(),
         new_id.to_string(),
@@ -633,6 +664,7 @@ fn rebind(
         registry::record_event(c, &old_id, EVENT_TO, "hq", Some(&to_detail))?;
         if let Some(t) = &thread {
             registry::set_owner(c, &old_id, None)?;
+            // `hq-edge` is never driven (spawn and control keep that invariant): its chat only watches.
             registry::watch_from_chat(c, &new, t, drive)?;
             registry::set_wake(c, &new, registry::WAKE_HANDED_OVER)?;
         }

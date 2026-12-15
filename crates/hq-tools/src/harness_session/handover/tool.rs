@@ -33,6 +33,8 @@ impl HqTool for HarnessSessionHandoverTool {
                 "reason": { "type": "string", "enum": ["manual", "quota", "auth", "stalled"], "description": "Why. Default manual." },
                 "error": { "type": "string", "description": "The error the outgoing helper hit, if any. Only a hash is kept; it is how HQ notices two helpers failing the same way." },
                 "repo": { "type": "string", "description": "owner/name, when the task does not name it" },
+                "folder": { "type": "string", "description": "Only when handing hq-edge work back to a helper: the repository folder on the owner's computer the helper starts in (absolute path). Required then; never guessed." },
+                "to_host": { "type": "string", "description": "Only when handing hq-edge work back to a helper: the host (a paired computer) it runs on. Default: the configured default host." },
                 "do_not_repeat": { "type": "array", "items": { "type": "string" }, "description": "Things the next helper must not try again" }
             },
             "required": ["session_id"]
@@ -51,15 +53,17 @@ impl HqTool for HarnessSessionHandoverTool {
             other => bail!("`reason` must be manual, quota, auth or stalled, not '{other}'"),
         };
         let error = arg_str(&args, "error");
-        // A hand-run handover is the owner's decision: it never counts toward the automatic cap.
-        // Naming an error still lets the same-error rule see it.
-        let cause = match (reason.as_str(), error.trim().is_empty()) {
-            ("manual", true) => Cause::Manual,
-            (r, _) => Cause::LaneFailure {
+        // A hand-run handover is the owner's decision: whatever reason or error it names, it is
+        // never counted toward the automatic cap or stopped by it. Naming an error still lets
+        // the same-error rule see it. Only the supervisor builds `Cause::LaneFailure`.
+        let sig = Some(error.trim())
+            .filter(|e| !e.is_empty())
+            .map(hq_db::tasks::error_signature);
+        let cause = match (reason.as_str(), &sig) {
+            ("manual", None) => Cause::Manual,
+            (r, _) => Cause::Requested {
                 kind: r.to_string(),
-                sig: Some(error.trim())
-                    .filter(|e| !e.is_empty())
-                    .map(hq_db::tasks::error_signature),
+                sig: sig.clone(),
             },
         };
         let cfg = hq_core::config::HqConfig::load()?;
@@ -70,7 +74,13 @@ impl HqTool for HarnessSessionHandoverTool {
         else {
             bail!("no harness session '{id}'");
         };
-        let host = crate::agent_host::host(Some(row.host.as_str()))?;
+        // An `hq-edge` row has no computer of its own: the helper that takes the work back runs on
+        // the host the caller named (or the default), never on a placeholder.
+        let to_host = Some(arg_str(&args, "to_host")).filter(|h| !h.trim().is_empty());
+        let host = match crate::harness_session::edge::is_edge(&row) {
+            true => crate::agent_host::host(to_host.as_deref()),
+            false => crate::agent_host::host(Some(row.host.as_str())),
+        }?;
         let world = Live {
             db: self.db.clone(),
             cfg,
@@ -97,6 +107,11 @@ impl HqTool for HarnessSessionHandoverTool {
                 do_not_repeat: list("do_not_repeat"),
                 grace_secs: super::decide::DEFAULT_GRACE_SECS,
                 now: chrono::Utc::now().timestamp(),
+                target_folder: Some(arg_str(&args, "folder")).filter(|f| !f.trim().is_empty()),
+                untrusted_turn: args
+                    .get(crate::harness_session::UNTRUSTED_TURN_ARG)
+                    .and_then(Value::as_bool)
+                    == Some(true),
             },
         )
         .await

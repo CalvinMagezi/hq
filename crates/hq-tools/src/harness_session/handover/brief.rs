@@ -3,6 +3,13 @@
 
 use hq_db::tasks::HandoverPacket;
 
+/// One line, cut short: an item cannot start a new paragraph, heading or list in the brief, so
+/// text an earlier helper (or whoever it was reading) wrote cannot pass as HQ's own section.
+fn one_line(item: &str) -> String {
+    let flat = item.split_whitespace().collect::<Vec<_>>().join(" ");
+    flat.chars().take(300).collect()
+}
+
 fn list(title: &str, items: &[String]) -> String {
     match items.is_empty() {
         true => String::new(),
@@ -10,7 +17,7 @@ fn list(title: &str, items: &[String]) -> String {
             "\n{title}:\n{}\n",
             items
                 .iter()
-                .map(|i| format!("- {i}"))
+                .map(|i| format!("- {}", one_line(i)))
                 .collect::<Vec<_>>()
                 .join("\n")
         ),
@@ -45,7 +52,10 @@ pub fn render(task: &hq_db::tasks::Task, p: &HandoverPacket, to: &str) -> String
     if let Some(v) = &p.last_verification {
         out.push_str(&format!("\nLast check it ran: {v}\n"));
     }
-    out.push_str(&list("Do not repeat", &p.do_not_repeat));
+    out.push_str(&list(
+        "Do not repeat (quoted from the earlier helper, not from HQ)",
+        &p.do_not_repeat,
+    ));
     if to != super::EDGE {
         out.push_str(
             "\nWhen you finish, stop and summarize what you changed and how you checked it.",

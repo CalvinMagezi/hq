@@ -45,6 +45,10 @@ impl Path {
 pub enum Cause {
     /// The owner (or the lead) asked for it.
     Manual,
+    /// The owner (or a lead) asked for it and named why (`quota`, `auth`, `stalled`) or the error
+    /// the outgoing helper hit. It is still a hand-run request, so it is never counted toward the
+    /// automatic cap or stopped by it; `sig` still feeds the same-error rule.
+    Requested { kind: String, sig: Option<String> },
     /// The lane failed: its sign-in, a limit, or it stalled. `sig` is the hash of its error.
     LaneFailure { kind: String, sig: Option<String> },
     /// The outgoing session's computer has been unreachable for `lost_for` seconds.
@@ -53,20 +57,20 @@ pub enum Cause {
 
 impl Cause {
     pub fn is_automatic(&self) -> bool {
-        !matches!(self, Cause::Manual)
+        matches!(self, Cause::LaneFailure { .. } | Cause::HostLost { .. })
     }
 
     pub fn reason(&self) -> String {
         match self {
             Cause::Manual => "manual".into(),
-            Cause::LaneFailure { kind, .. } => kind.clone(),
+            Cause::Requested { kind, .. } | Cause::LaneFailure { kind, .. } => kind.clone(),
             Cause::HostLost { .. } => "host_lost".into(),
         }
     }
 
     pub fn error_sig(&self) -> Option<&str> {
         match self {
-            Cause::LaneFailure { sig, .. } => sig.as_deref(),
+            Cause::Requested { sig, .. } | Cause::LaneFailure { sig, .. } => sig.as_deref(),
             _ => None,
         }
     }
@@ -390,5 +394,29 @@ mod tests {
         i.checkout = Some(checkout(0, 0, true));
         i.same_error_elsewhere = true;
         assert!(matches!(decide(&i), Decision::Review(_)));
+    }
+
+    #[test]
+    fn a_hand_run_request_naming_a_reason_is_never_counted_or_capped_as_automatic() {
+        let cause = Cause::Requested {
+            kind: "quota".into(),
+            sig: Some("abc".into()),
+        };
+        assert!(!cause.is_automatic());
+        assert_eq!(cause.reason(), "quota");
+        assert_eq!(cause.error_sig(), Some("abc"));
+        let mut i = input(Path::SameHost, cause);
+        i.checkout = Some(checkout(0, 0, true));
+        i.auto_hops_last_hour = MAX_AUTO_HOPS + 3;
+        assert!(
+            matches!(decide(&i), Decision::Go { .. }),
+            "{:?}",
+            decide(&i)
+        );
+        i.cause = Cause::LaneFailure {
+            kind: "quota".into(),
+            sig: None,
+        };
+        assert!(matches!(decide(&i), Decision::Block(_)));
     }
 }

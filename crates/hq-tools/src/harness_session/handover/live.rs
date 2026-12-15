@@ -14,7 +14,6 @@ use hq_core::config::HqConfig;
 use hq_db::Database;
 use hq_db::harness_sessions_registry::HarnessSessionRow;
 use serde_json::{Value, json};
-use std::path::Path as FsPath;
 use std::sync::Arc;
 
 pub struct Live {
@@ -91,7 +90,10 @@ impl World for Live {
             .with_conn(move |c| hq_db::session_checkouts::get(c, &id))
             .ok()
             .flatten();
-        let branch = status.branch.clone().or(co.and_then(|c| c.branch));
+        let branch = status
+            .branch
+            .clone()
+            .or(co.as_ref().and_then(|c| c.branch.clone()));
         let looked = Checkout {
             head_sha: status.head.clone(),
             dirty_files: status.changed as u32,
@@ -99,6 +101,10 @@ impl World for Live {
             pushed: status.ahead.is_some(),
         };
         // This look is also the last one taken while the computer was reachable.
+        let repo_folder = co.as_ref().and_then(|c| {
+            // Only a session in a worktree has a different folder to come back to.
+            c.worktree.as_ref().map(|_| c.folder.clone())
+        });
         let beat = hq_db::tasks::Heartbeat {
             session_id: row.id.clone(),
             branch: branch.clone(),
@@ -114,6 +120,7 @@ impl World for Live {
             checkout: Some(looked),
             branch,
             repo,
+            repo_folder,
             ..Default::default()
         })
     }
@@ -128,17 +135,21 @@ impl World for Live {
         let path = self
             .worktree_path(row)
             .ok_or_else(|| anyhow!("HQ keeps no record of where it writes"))?;
-        for args in [
-            vec!["add", "-A"],
-            vec![
+        let skipped = stage_for_wip(&path).await?;
+        if !skipped.is_empty() {
+            tracing::warn!(files = ?skipped, "handover left secret-looking untracked files out of the safety commit");
+        }
+        git(
+            &path,
+            &[
                 "commit",
                 "--no-verify",
+                "--allow-empty",
                 "-m",
                 "WIP: safety commit before handover",
             ],
-        ] {
-            git(&path, &args).await?;
-        }
+        )
+        .await?;
         Ok(git(&path, &["rev-parse", "HEAD"]).await?.trim().to_string())
     }
 
@@ -208,6 +219,20 @@ impl World for Live {
             .await?;
             return id_of(&reply);
         }
+        // The folder the next helper starts in passes the same checks as a `harness_session_spawn`
+        // `cwd`: absolute, no home directory, the deny list, the handoff allow list, and never the
+        // vault or HQ's own folders.
+        let folder = crate::harness_session::require_cwd_in(
+            Some(&plan.folder),
+            &self.cfg.agent_host,
+            crate::harness_session::CwdBound::Handoff,
+        )?;
+        crate::harness_session::check_cwd_outside_vault(
+            &folder,
+            self.host.name(),
+            &self.cfg.agent_host.default_host,
+            &self.cfg.vault_path,
+        )?;
         let base = plan.branch.as_ref().map(|name| WorktreeBase::Branch {
             name: name.clone(),
             from: plan.from_ref.clone(),
@@ -220,7 +245,7 @@ impl World for Live {
                 host: Some(self.host.name()),
                 harness: &plan.harness,
                 prompt: Some(plan.brief.as_str()),
-                cwd: FsPath::new(&plan.folder),
+                cwd: folder.as_path(),
                 label: &plan.label,
                 mission_id: Some(plan.task_id.as_str()),
                 watch: None,
@@ -237,6 +262,53 @@ impl World for Live {
         .await?;
         id_of(&reply)
     }
+}
+
+/// File names a safety commit must not sweep up from the untracked set: HQ cannot tell a new
+/// source file from a key someone dropped in the folder, so anything that looks like a credential
+/// stays where it is.
+pub(super) fn looks_secret(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+    name == ".env"
+        || name.starts_with(".env.")
+        || name.starts_with("id_rsa")
+        || name.starts_with("id_ed25519")
+        || name.starts_with("id_ecdsa")
+        || name.contains("secret")
+        || name.contains("credential")
+        || name.contains("token")
+        || [
+            ".pem",
+            ".key",
+            ".p12",
+            ".pfx",
+            ".keystore",
+            ".kdbx",
+            ".npmrc",
+            ".netrc",
+        ]
+        .iter()
+        .any(|ext| name.ends_with(ext))
+}
+
+/// Stages what the safety commit holds: every change to tracked files, plus untracked files that
+/// are not ignored and do not look like credentials. Returns the untracked files it left out.
+pub(super) async fn stage_for_wip(dir: &str) -> Result<Vec<String>> {
+    git(dir, &["add", "-u"]).await?;
+    let untracked = git(dir, &["ls-files", "--others", "--exclude-standard", "-z"]).await?;
+    let (mut skipped, mut keep) = (Vec::new(), Vec::new());
+    for f in untracked.split('\0').filter(|f| !f.is_empty()) {
+        match looks_secret(f) {
+            true => skipped.push(f.to_string()),
+            false => keep.push(f.to_string()),
+        }
+    }
+    for chunk in keep.chunks(100) {
+        let mut args = vec!["add", "--"];
+        args.extend(chunk.iter().map(String::as_str));
+        git(dir, &args).await?;
+    }
+    Ok(skipped)
 }
 
 fn id_of(reply: &Value) -> Result<String> {
@@ -294,6 +366,8 @@ pub async fn supervisor_command(
             do_not_repeat: Vec::new(),
             grace_secs: decide::DEFAULT_GRACE_SECS,
             now: chrono::Utc::now().timestamp(),
+            target_folder: None,
+            untrusted_turn: false,
         },
     )
     .await
