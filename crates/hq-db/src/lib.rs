@@ -31,6 +31,7 @@ pub mod helper_status;
 pub mod host_behind;
 pub mod host_builds;
 pub mod host_jobs;
+pub mod lane_health;
 
 pub mod envelope_audit;
 pub mod helper_pauses;
