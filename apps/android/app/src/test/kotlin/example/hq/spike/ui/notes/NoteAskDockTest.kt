@@ -28,8 +28,8 @@ class NoteAskDockTest {
 
     @org.junit.Before fun english() = java.util.Locale.setDefault(java.util.Locale.ENGLISH)
 
-    private fun show(card: NoteAskCard? = null, asked: MutableList<String> = mutableListOf(), onOpenChat: () -> Unit = {}) {
-        rule.setContent { HqTheme { NoteAskDock(card, { asked += it }, onOpenChat) } }
+    private fun show(card: NoteAskCard? = null, asked: MutableList<String> = mutableListOf(), onOpenChat: () -> Unit = {}, collapsed: Boolean = false) {
+        rule.setContent { HqTheme { NoteAskDock(card, { asked += it }, onOpenChat, collapsed) } }
     }
 
     @Test fun theFieldNamesTheNote() {
@@ -89,5 +89,25 @@ class NoteAskDockTest {
         show(NoteAskCard("a.md", "Summarize", AskReply.Waiting))
         rule.onNodeWithText("HQ is answering. This will show here when it is done.").assertIsDisplayed()
         rule.onNodeWithText("Open in chat").assertIsDisplayed()
+    }
+
+    @Test fun readingDownStepsTheWholeDockAside() {
+        show(collapsed = true)
+        assertEquals(0, rule.onAllNodesWithText("Summarize").fetchSemanticsNodes().size)
+        assertEquals(0, rule.onAllNodesWithText("Ask HQ about this note").fetchSemanticsNodes().size)
+    }
+
+    @Test fun aQuestionStillWaitingForItsAnswerKeepsTheDockWhileReading() {
+        show(NoteAskCard("a.md", "Summarize", AskReply.Waiting), collapsed = true)
+        rule.onNodeWithText("You asked").assertIsDisplayed()
+        rule.onNodeWithText("Ask HQ about this note").assertIsDisplayed()
+    }
+
+    @Test fun aDraftIsNeverHiddenByScrolling() {
+        val collapsed = androidx.compose.runtime.mutableStateOf(false)
+        rule.setContent { HqTheme { NoteAskDock(null, {}, {}, collapsed.value) } }
+        rule.onNodeWithText("Ask HQ about this note").performTextInput("Who signed it")
+        rule.runOnIdle { collapsed.value = true }
+        rule.onNodeWithText("Who signed it").assertIsDisplayed()
     }
 }

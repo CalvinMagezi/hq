@@ -1,19 +1,20 @@
 package example.hq.spike.ui.notes
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -28,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -62,14 +64,17 @@ class NoteAskHooks(
  * The foot of a note page: the answer to the last question asked here (a card that says what was asked and quotes the reply, with Open in
  * chat), three short questions, and the Ask HQ field. The question goes to the chat thread in use with this note attached.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun NoteAskDock(card: NoteAskCard?, onAsk: (String) -> Unit, onOpenChat: () -> Unit) {
+internal fun NoteAskDock(card: NoteAskCard?, onAsk: (String) -> Unit, onOpenChat: () -> Unit, collapsed: Boolean = false) {
     var draft by rememberSaveable { mutableStateOf("") }
+    var focused by androidx.compose.runtime.remember { mutableStateOf(false) }
     val send = { val q = draft.trim(); if (q.isNotEmpty()) { onAsk(q); draft = "" } }
+    // While the note is being read down the dock steps out of the way; a question being typed or answered keeps it where it is.
+    val shown = !collapsed || card != null || draft.isNotBlank() || focused
+    AnimatedVisibility(shown) {
     Column(Modifier.fillMaxWidth().background(Mts.Surface000).imePadding().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (card != null) AskCard(card, onOpenChat)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (chip in listOf(R.string.note_ask_summarize, R.string.note_ask_what_next, R.string.note_ask_draft_reply)) {
                 val text = stringResource(chip)
                 Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) { onAsk(text) }, contentAlignment = Alignment.Center) {
@@ -80,7 +85,7 @@ internal fun NoteAskDock(card: NoteAskCard?, onAsk: (String) -> Unit, onOpenChat
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             BasicTextField(
                 value = draft, onValueChange = { draft = it },
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(Mts.Surface100).padding(horizontal = 16.dp, vertical = 12.dp),
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).onFocusChanged { focused = it.isFocused }.clip(RoundedCornerShape(24.dp)).background(Mts.Surface100).padding(horizontal = 16.dp, vertical = 12.dp),
                 textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.BrandGreen), maxLines = 4,
                 keyboardOptions = HqKeyboard.Sentences.copy(imeAction = ImeAction.Send), keyboardActions = KeyboardActions(onSend = { send() }),
                 decorationBox = { inner ->
@@ -96,6 +101,7 @@ internal fun NoteAskDock(card: NoteAskCard?, onAsk: (String) -> Unit, onOpenChat
                 contentAlignment = Alignment.Center,
             ) { Icon(HqIcons.Send, stringResource(R.string.chat_send), Modifier.size(22.dp), tint = if (ready) Mts.OnGreen else Mts.InkMuted) }
         }
+    }
     }
 }
 
