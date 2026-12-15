@@ -331,3 +331,29 @@ async fn a_lane_is_tried_once_and_the_moves_are_capped() {
         "every lane has failed once: {out:?}"
     );
 }
+
+#[tokio::test]
+async fn a_lane_that_failed_before_any_work_rests_but_one_that_worked_does_not() {
+    let now = chrono::Utc::now().timestamp();
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-old");
+    let (_dir, host) = scripted(2, 0);
+    attempt(&db, &config(), &row, &auth_failure(), Arc::new(host)).await;
+    assert!(
+        hq_db::lane_health::active_for(&db, "local", "claude-code", now)
+            .unwrap()
+            .is_none(),
+        "its screen may be the agent's own output"
+    );
+
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-old");
+    let (_dir, host) = scripted(0, 0);
+    let limit = classify("You've hit your usage limit\n").unwrap();
+    attempt(&db, &config(), &row, &limit, Arc::new(host)).await;
+    let c = hq_db::lane_health::active_for(&db, "local", "claude-code", now)
+        .unwrap()
+        .expect("the failed lane rests");
+    assert_eq!(c.kind, "quota");
+    assert_eq!(c.reason, Kind::Quota.words());
+}

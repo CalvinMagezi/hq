@@ -6,13 +6,17 @@
 //! policy, a crash) stops the chain: another lane would fail the same way.
 
 use hq_core::config::HqConfig;
+use hq_db::Database;
+
+use super::failover::Kind;
 
 /// Words in a start error that mean the lane, not the request, is the problem.
 const UNAVAILABLE_MARKERS: &[&str] = &[
     "authentication",
     "not logged in",
-    "log in",
-    "login",
+    "please log in",
+    "login required",
+    "apikeyhelper",
     "subscription",
     "quota",
     "billing",
@@ -22,6 +26,16 @@ const UNAVAILABLE_MARKERS: &[&str] = &[
     "429",
 ];
 
+/// Words in a start error that mean the login was refused (the rest of the markers are limits).
+const AUTH_MARKERS: &[&str] = &[
+    "authentication required",
+    "authentication_error",
+    "not logged in",
+    "please log in",
+    "login required",
+    "apikeyhelper",
+];
+
 /// Most lanes one start may fall through, so a long or looping list cannot turn into many starts.
 pub(super) const MAX_FALLBACKS: usize = 4;
 
@@ -29,6 +43,36 @@ pub(super) const MAX_FALLBACKS: usize = 4;
 pub(super) fn lane_unavailable(error: &str) -> bool {
     let error = error.to_ascii_lowercase();
     UNAVAILABLE_MARKERS.iter().any(|m| error.contains(m))
+}
+
+/// What kind of lane problem `error` is, for a cooldown. `None` for the agent cap, which says
+/// nothing about the lane itself, and for anything that is not a lane problem.
+pub(super) fn unavailable_kind(error: &str) -> Option<Kind> {
+    let lower = error.to_ascii_lowercase();
+    if !lane_unavailable(&lower) {
+        return None;
+    }
+    if AUTH_MARKERS.iter().any(|m| lower.contains(m)) {
+        return Some(Kind::Auth);
+    }
+    (lane_unavailable(&lower) && !lower.contains("too many agents")).then_some(Kind::Quota)
+}
+
+/// Rests `lane` on `host` for a while after it failed with `kind`, so automatic routing passes it
+/// over. Fixed words only: nothing the agent printed is stored.
+pub(super) fn cool_down(db: &Database, host: &str, lane: &str, kind: Kind) {
+    let lane = super::spec::canonical_name(lane);
+    if let Err(e) = hq_db::lane_health::record_cooldown(
+        db,
+        host,
+        lane,
+        kind.as_str(),
+        kind.words(),
+        None,
+        chrono::Utc::now().timestamp(),
+    ) {
+        tracing::warn!(host, lane, error = %e, "could not rest a lane that failed");
+    }
 }
 
 /// The lanes to try after `lane`, in order, without repeats of it or of each other.
@@ -70,6 +114,27 @@ mod tests {
         assert!(lane_unavailable("host: too many agents (128)"));
         assert!(!lane_unavailable("folder /x does not exist"));
         assert!(!lane_unavailable("the policy refused this start"));
+    }
+
+    #[test]
+    fn a_login_and_a_limit_are_told_apart_and_the_agent_cap_is_neither() {
+        assert_eq!(
+            unavailable_kind("Authentication required"),
+            Some(Kind::Auth)
+        );
+        assert_eq!(unavailable_kind("not logged in"), Some(Kind::Auth));
+        assert_eq!(unavailable_kind("hit the rate limit"), Some(Kind::Quota));
+        assert_eq!(unavailable_kind("billing problem"), Some(Kind::Quota));
+        assert_eq!(unavailable_kind("host: too many agents (128)"), None);
+        assert_eq!(unavailable_kind("folder /x does not exist"), None);
+    }
+
+    #[test]
+    fn a_path_that_says_login_is_not_a_lane_problem() {
+        let error = "folder /repo/login-service does not exist";
+        assert!(!lane_unavailable(error));
+        assert_eq!(unavailable_kind(error), None);
+        assert_eq!(unavailable_kind("apiKeyHelper failed"), Some(Kind::Auth));
     }
 
     #[test]

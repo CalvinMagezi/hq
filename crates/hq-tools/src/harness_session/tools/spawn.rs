@@ -554,6 +554,12 @@ impl HarnessSessionSpawnTool {
                 Some(quota) => format!("{quota}; {first_lane}: {first}"),
                 None => first.to_string(),
             };
+            rest_failed_lane(
+                &self.db,
+                host_handle.name(),
+                &first_lane,
+                &first.to_string(),
+            );
             let open = plan.any_open();
             for lane in plan.chain.iter().skip(plan.begin + 1) {
                 if open && plan.is_blocked(lane) {
@@ -575,6 +581,7 @@ impl HarnessSessionSpawnTool {
                     Err(e)
                         if crate::harness_session::fallback::lane_unavailable(&e.to_string()) =>
                     {
+                        rest_failed_lane(&self.db, host_handle.name(), lane, &e.to_string());
                         continue;
                     }
                     Err(e) => {
@@ -613,6 +620,14 @@ impl HarnessSessionSpawnTool {
         let cwd = report["cwd"].as_str().unwrap_or("unknown").to_string();
         crate::harness_session::notify_connector_start(&self.db, &args, &report, &brief, &cwd);
         Ok(report)
+    }
+}
+
+/// Rests a lane whose start failed with a sign-in or limit error, so the next automatic pick
+/// passes it over for a while.
+fn rest_failed_lane(db: &Database, host: &str, lane: &str, error: &str) {
+    if let Some(kind) = crate::harness_session::fallback::unavailable_kind(error) {
+        crate::harness_session::fallback::cool_down(db, host, lane, kind);
     }
 }
 
@@ -943,5 +958,34 @@ mod native_spawn_tests {
         let native = serde_json::json!({ "_hq_native_session": "s1" });
         mark_native_spawn(&db, &report, &native);
         assert!(marked());
+    }
+}
+
+#[cfg(test)]
+mod rest_tests {
+    use super::*;
+
+    #[test]
+    fn a_start_refused_for_its_login_or_limit_rests_the_lane_but_a_full_host_does_not() {
+        let db = Database::open_memory().unwrap();
+        let now = chrono::Utc::now().timestamp();
+        let resting = |lane: &str| {
+            hq_db::lane_health::active_for(&db, "laptop", lane, now)
+                .unwrap()
+                .map(|c| c.kind)
+        };
+        rest_failed_lane(&db, "laptop", "codex", "Authentication required");
+        rest_failed_lane(&db, "laptop", "cursor", "host: too many agents (128)");
+        rest_failed_lane(&db, "laptop", "pi", "folder /x does not exist");
+        rest_failed_lane(
+            &db,
+            "laptop",
+            "gemini",
+            "folder /repo/login-service does not exist",
+        );
+        assert_eq!(resting("gemini"), None);
+        assert_eq!(resting("codex").as_deref(), Some("auth"));
+        assert_eq!(resting("cursor"), None);
+        assert_eq!(resting("pi"), None);
     }
 }

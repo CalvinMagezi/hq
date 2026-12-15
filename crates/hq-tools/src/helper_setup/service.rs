@@ -220,11 +220,28 @@ pub fn check(host: &dyn HostBackend, db: &Database, helper: &Helper) -> Result<H
             Err(_) => error = Some("Could not ask it whether it is signed in."),
         }
     }
-    hq_db::helper_status::record(db, host.name(), helper.id, installed, signed_in, error)?;
+    record_reading(db, host.name(), helper.id, installed, signed_in, error)?;
     if installed {
         record_version_of(host, db, helper, &found);
     }
     report(db, host.name(), helper)
+}
+
+/// Records a reading. One that shows the helper installed and signed in also ends any rest its
+/// lane was put on after a failure, since what that failure said is no longer true.
+fn record_reading(
+    db: &Database,
+    host: &str,
+    helper: &str,
+    installed: bool,
+    signed_in: Option<bool>,
+    error: Option<&str>,
+) -> Result<()> {
+    hq_db::helper_status::record(db, host, helper, installed, signed_in, error)?;
+    if installed && signed_in == Some(true) {
+        hq_db::lane_health::clear(db, host, helper)?;
+    }
+    Ok(())
 }
 
 /// Installs one helper with the first recipe whose programs are on the computer.
@@ -312,7 +329,7 @@ pub fn login(host: &dyn HostBackend, db: &Database, helper: &Helper) -> Result<H
             Some("The sign-in did not finish. See what it printed."),
         )
     };
-    hq_db::helper_status::record(db, host.name(), helper.id, true, signed_in, error)?;
+    record_reading(db, host.name(), helper.id, true, signed_in, error)?;
     report(db, host.name(), helper)
 }
 
@@ -389,6 +406,27 @@ pub fn known(db: &Database) -> Result<HashMap<String, Vec<hq_db::helper_status::
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_passing_check_ends_the_rest_but_a_failing_or_unsure_one_does_not() {
+        use hq_db::lane_health::{KIND_AUTH, active_for, record_cooldown};
+        let db = Database::open_memory().unwrap();
+        let now = chrono::Utc::now().timestamp();
+        let rest = || {
+            record_cooldown(&db, "laptop", "codex", KIND_AUTH, "refused", None, now).unwrap();
+        };
+        let resting = |host: &str| active_for(&db, host, "codex", now).unwrap().is_some();
+        rest();
+        record_reading(&db, "laptop", "codex", true, Some(false), None).unwrap();
+        record_reading(&db, "laptop", "codex", true, None, None).unwrap();
+        record_reading(&db, "laptop", "codex", false, None, None).unwrap();
+        assert!(resting("laptop"));
+        // A pass on another computer says nothing about this one.
+        record_reading(&db, "server", "codex", true, Some(true), None).unwrap();
+        assert!(resting("laptop"));
+        record_reading(&db, "laptop", "codex", true, Some(true), None).unwrap();
+        assert!(!resting("laptop"));
+    }
 
     #[test]
     fn signed_out_wording_is_recognised() {
