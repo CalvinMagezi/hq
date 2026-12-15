@@ -1,4 +1,4 @@
-//! Handoffs (`sql/212_handoffs.sql`, `docs/HANDOFFS.md`): this module stores and reads rows. What a
+//! Handoffs (`sql/214_handoffs.sql`, `docs/HANDOFFS.md`): this module stores and reads rows. What a
 //! kind's tap does lives with the kind (`hq_tools::handoff`); the words and limits are
 //! `hq_core::handoff`.
 

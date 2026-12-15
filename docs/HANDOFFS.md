@@ -56,6 +56,6 @@ A second tap, from this phone or another device, finds nothing left to do.
 | What | Path |
 |------|------|
 | Kinds, limits, the assumptions block | `crates/hq-core/src/handoff.rs` |
-| The table | `crates/hq-db/sql/212_handoffs.sql`, `crates/hq-db/src/handoffs.rs` |
+| The table | `crates/hq-db/sql/214_handoffs.sql`, `crates/hq-db/src/handoffs.rs` |
 | The tool, and what a tap does | `crates/hq-tools/src/handoff/` |
 | Approve and Reject on the item, the list | `crates/hq-web/src/handoff_api.rs` |
