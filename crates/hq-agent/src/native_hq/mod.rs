@@ -251,7 +251,8 @@ fn native_builder(
     if let Some(source) = &hooks.untrusted_input {
         base_builder = base_builder.untrusted_input(source.clone());
     } else if let Some(source) = &hooks.history_taint {
-        base_builder = base_builder.untrusted_input(source.clone());
+        // Left by an earlier turn's reply, not read by this one.
+        base_builder = base_builder.inherited_taint(source.clone());
     }
     if hooks.untrusted_input.is_none() && !hooks.prompt_by_hq {
         let earlier = hooks

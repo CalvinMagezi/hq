@@ -103,6 +103,9 @@ pub struct TaintTracker {
     seen_urls: Arc<Mutex<HashSet<String>>>,
     on_new_urls: Arc<Mutex<Option<SeenHook>>>,
     unattended: Arc<AtomicBool>,
+    /// Something this turn took in (a tool's result, the prompt itself) tainted it, as opposed to
+    /// a mark only an earlier turn's stamp left ([`TaintTracker::mark_inherited`]).
+    fresh: Arc<AtomicBool>,
     driver_turn: Arc<AtomicBool>,
     resumed_by_answer: Arc<AtomicBool>,
     fetches: Arc<std::sync::atomic::AtomicUsize>,
@@ -132,6 +135,32 @@ impl TaintTracker {
     /// denial message, except that a soft source ([`SOFT_SOURCE`]) gives way to the first hard one:
     /// the chat is then hard tainted, and the hook hears the hard source too.
     pub fn mark(&self, tool_name: &str) {
+        self.fresh.store(true, Ordering::Relaxed);
+        self.set_source(tool_name);
+    }
+
+    /// Start the turn tainted by what an earlier turn left in the model's view (its reply's
+    /// stamp), not by anything this turn read. It counts for every rule exactly as [`Self::mark`]
+    /// does, and the reply this turn writes is stamped the same way, so the chat stays tainted for
+    /// as long as the view holds the mark. The one difference is [`Self::is_fresh`]: it stays false
+    /// until this turn reads something itself. A source nobody could read back counts as read now,
+    /// so a store that failed never loosens a rule.
+    pub fn mark_inherited(&self, source: &str) {
+        if source == hq_db::thread_taint::UNREADABLE_SOURCE {
+            self.fresh.store(true, Ordering::Relaxed);
+        }
+        self.set_source(source);
+    }
+
+    /// Whether this turn itself read outside text (a tool result, or a prompt that carries it),
+    /// not just inherited a mark from an earlier turn. A rule that is about what this turn's own
+    /// words may have been shaped by, such as starting a local coding helper from the owner's
+    /// fresh instruction, asks this; a rule about something leaving HQ asks [`Self::is_tainted`].
+    pub fn is_fresh(&self) -> bool {
+        self.fresh.load(Ordering::Relaxed)
+    }
+
+    fn set_source(&self, tool_name: &str) {
         let fire = {
             let mut guard = self.source.lock().expect("TaintTracker lock poisoned");
             let replace = match guard.as_deref() {
@@ -354,5 +383,32 @@ mod soft_tests {
         let t = TaintTracker::new();
         t.mark("host_run");
         assert!(t.is_hard_tainted());
+    }
+
+    #[test]
+    fn an_inherited_mark_taints_for_every_rule_but_is_not_fresh_until_this_turn_reads() {
+        let t = TaintTracker::new();
+        let heard = Arc::new(Mutex::new(Vec::<String>::new()));
+        let h = heard.clone();
+        t.on_first_mark(Box::new(move |s| h.lock().unwrap().push(s.to_string())));
+        t.mark_inherited("web_fetch");
+        assert!(t.is_tainted() && t.is_hard_tainted() && !t.is_fresh());
+        // The reply this turn writes is still stamped, so the view keeps holding the mark.
+        assert_eq!(*heard.lock().unwrap(), vec!["web_fetch"]);
+        t.mark("vault_read");
+        assert!(t.is_fresh());
+        assert_eq!(t.source().as_deref(), Some("web_fetch"));
+    }
+
+    #[test]
+    fn an_unreadable_stamp_counts_as_read_this_turn() {
+        let t = TaintTracker::new();
+        t.mark_inherited(hq_db::thread_taint::UNREADABLE_SOURCE);
+        assert!(t.is_tainted() && t.is_fresh());
+    }
+
+    #[test]
+    fn a_clean_tracker_is_not_fresh() {
+        assert!(!TaintTracker::new().is_fresh());
     }
 }
