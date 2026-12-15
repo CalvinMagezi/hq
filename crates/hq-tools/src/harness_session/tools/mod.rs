@@ -11,6 +11,7 @@ use crate::harness_session::WatchingChat;
 use hq_tool_api::registry::HqTool;
 
 mod control;
+mod failover;
 mod handoff;
 mod inspect;
 mod spawn;
@@ -21,6 +22,7 @@ pub use control::{
     HarnessSessionResumeTool, HarnessSessionSendTool, HarnessSessionStopTool,
     HarnessSessionWatchTool,
 };
+pub use failover::HarnessSessionFailoverTool;
 pub use handoff::HarnessSessionHandoffTool;
 #[cfg(test)]
 pub(in crate::harness_session) use handoff::handoff_drives_new;
@@ -45,6 +47,10 @@ pub fn create_harness_session_tools(
             chat: chat.clone(),
         }),
         Box::new(HarnessSessionSpawnTool {
+            db: db.clone(),
+            chat: chat.clone(),
+        }),
+        Box::new(HarnessSessionFailoverTool {
             db: db.clone(),
             chat: chat.clone(),
         }),

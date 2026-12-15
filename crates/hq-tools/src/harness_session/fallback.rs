@@ -17,6 +17,8 @@ const UNAVAILABLE_MARKERS: &[&str] = &[
     "please log in",
     "login required",
     "apikeyhelper",
+    "sandbox-exec",
+    "operation not permitted",
     "subscription",
     "quota",
     "billing",
@@ -36,6 +38,9 @@ const AUTH_MARKERS: &[&str] = &[
     "apikeyhelper",
 ];
 
+/// Sandbox startup errors are lane-specific too, and should be reported as such in lane health.
+const SANDBOX_MARKERS: &[&str] = &["sandbox-exec", "operation not permitted"];
+
 /// Most lanes one start may fall through, so a long or looping list cannot turn into many starts.
 pub(super) const MAX_FALLBACKS: usize = 4;
 
@@ -54,6 +59,9 @@ pub(super) fn unavailable_kind(error: &str) -> Option<Kind> {
     }
     if AUTH_MARKERS.iter().any(|m| lower.contains(m)) {
         return Some(Kind::Auth);
+    }
+    if SANDBOX_MARKERS.iter().any(|m| lower.contains(m)) {
+        return Some(Kind::Sandbox);
     }
     (lane_unavailable(&lower) && !lower.contains("too many agents")).then_some(Kind::Quota)
 }
@@ -117,6 +125,13 @@ mod tests {
     }
 
     #[test]
+    fn launch_failures_include_platform_and_sandbox_markers() {
+        assert!(lane_unavailable("apiKeyHelper failed"));
+        assert!(lane_unavailable("sandbox-exec denied the launch"));
+        assert!(lane_unavailable("Operation not permitted"));
+    }
+
+    #[test]
     fn a_login_and_a_limit_are_told_apart_and_the_agent_cap_is_neither() {
         assert_eq!(
             unavailable_kind("Authentication required"),
@@ -135,6 +150,10 @@ mod tests {
         assert!(!lane_unavailable(error));
         assert_eq!(unavailable_kind(error), None);
         assert_eq!(unavailable_kind("apiKeyHelper failed"), Some(Kind::Auth));
+        assert_eq!(
+            unavailable_kind("sandbox-exec: Operation not permitted"),
+            Some(Kind::Sandbox)
+        );
     }
 
     #[test]

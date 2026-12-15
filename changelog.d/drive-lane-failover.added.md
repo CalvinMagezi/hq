@@ -1,0 +1,1 @@
+**Drive can recover from a failed harness lane.** When a running task session has made no changes and its screen shows an authentication, quota or sandbox startup failure, Drive can move it to the next healthy harness. The move is limited to two by default and keeps the same task brief and worktree.

@@ -79,6 +79,11 @@ you which lane to use next: `harness_session::failover` stops the failed session
 exit), takes the clean worktree back, and starts the same brief on the next lane of the routing order
 that is usable now and has not failed in this chain.
 
+During a Drive turn, `harness_session_failover` is the one bounded exception to the rule against
+starting sessions. It reads the driven session's live screen and moves only a detected sign-in,
+quota or sandbox startup failure before any work. It keeps the task brief and the same clean
+worktree. `harness_session_spawn` and `harness_session_handoff` remain refused during Drive.
+
 - **Nothing changed** means no `finished` or `commit` event, no `report_done`, and the host's own look
   at the folder (`worktree.status` against the commit it started at) shows no changed file and no new
   commit. A host that cannot look is taken as work: HQ never guesses "nothing".
@@ -89,7 +94,8 @@ that is usable now and has not failed in this chain.
 - **What does not move:** a helper held to the strict sandbox, one with its sandbox lifted, a stack
   run, an agent you run by hand, and a start from text an outsider could have written. The owner is
   told as before, with a line saying why HQ did not move it.
-- **Limits:** `max_moves` (3) per piece of work, and a lane is never tried twice in a chain.
+- **Limits:** `max_moves` (2 by default, configurable) per piece of work, and a lane is never
+  tried twice in a chain.
 - **What you see:** one task comment, the events `failed_over` and `failed_over_from`, and one line in
   the chat. The line has no model turn behind it. Screen text is read for fixed phrases and kept in
   the event only; it is never copied into a chat message or a task comment.
