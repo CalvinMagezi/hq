@@ -6,6 +6,8 @@
 //! symlinks); this module refuses anything relative or with `..` so it never needs the disk.
 //! Plan: `docs/plans/delegated-sandbox-grants.md`.
 
+pub mod auto;
+
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
@@ -211,6 +213,7 @@ pub const STARTER_PROFILES: &[&str] = &[
     "azure-dev",
     "mobile-dev",
     "node-build",
+    "python-build",
     "rust-build",
     "terraform",
 ];
@@ -290,6 +293,14 @@ pub fn starter_profile(name: &str) -> Option<GrantProfile> {
                 "fonts.googleapis.com",
                 "fonts.gstatic.com",
             ]),
+        }),
+        // Package installs. `~/.cache/pip` and `~/.cache/uv` are already writable in every sandbox.
+        "python-build" => Some(GrantProfile {
+            writable: Vec::new(),
+            readable: Vec::new(),
+            loopback_ports: Vec::new(),
+            loopback_ephemeral: false,
+            egress: list(&["pypi.org", "files.pythonhosted.org"]),
         }),
         "rust-build" => Some(GrantProfile {
             writable: Vec::new(),

@@ -1006,6 +1006,7 @@ pub fn send(
     who: answer::Answerer,
 ) -> Result<Value> {
     refuse_desktop(db, session_id)?;
+    super::envelope::refuse_if_paused(db, session_id)?;
     crate::desk_cap::refuse_if_paused(db, session_id)?;
     let by_driver = chat.is_some_and(|c| c.driver_turn);
     if by_driver {
@@ -1103,6 +1104,7 @@ pub fn send_keys(
     who: answer::Answerer,
 ) -> Result<Value> {
     refuse_desktop(db, session_id)?;
+    super::envelope::refuse_if_paused(db, session_id)?;
     crate::desk_cap::refuse_if_paused(db, session_id)?;
     let sent = metered(db, session_id, chat, SendKind::Keys, || {
         let row = get_row_to_act(db, session_id)?;
@@ -1190,6 +1192,18 @@ pub fn wait_all(
 pub fn stop(db: &Arc<Database>, session_id: &str) -> Result<Value> {
     let row = get_row_to_act(db, session_id)?;
     let (host, agent) = locate(&row)?;
+    stop_on(db, &host, &row, agent)
+}
+
+/// `stop` on a host the caller already resolved, so a caller that holds one (and a test) need not
+/// look it up again.
+pub(super) fn stop_on(
+    db: &Arc<Database>,
+    host: &Host,
+    row: &HarnessSessionRow,
+    agent: Option<AgentInfo>,
+) -> Result<Value> {
+    let session_id = row.id.as_str();
     let workspace = row
         .workspace_id
         .clone()
@@ -1209,7 +1223,7 @@ pub fn stop(db: &Arc<Database>, session_id: &str) -> Result<Value> {
     // Sessions started for this one stop with it.
     let stopped_children = stop_children(db, session_id);
     let mut report = json!({ "session_id": session_id, "status": "stopped" });
-    if let Some(worktree) = super::checkout::release(db, &host, session_id) {
+    if let Some(worktree) = super::checkout::release(db, host, session_id) {
         report["worktree"] = worktree;
     }
     if !stopped_children.is_empty() {
@@ -1224,7 +1238,7 @@ pub fn stop(db: &Arc<Database>, session_id: &str) -> Result<Value> {
     // the agent is gone, so there is nothing more to ask the host.
     super::finish_record::write(
         db,
-        &row,
+        row,
         super::finish_record::When::Stopped,
         &Default::default(),
     );

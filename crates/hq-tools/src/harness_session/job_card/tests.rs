@@ -62,6 +62,34 @@ fn session_row(db: &Database, id: &str, status: &str) {
 }
 
 #[test]
+fn a_start_is_logged_and_a_card_over_its_dollar_cap_admits_nothing_more() {
+    use hq_db::task_outcomes::{TaskOutcome, insert_if_new};
+    let db = db();
+    let c = job_cards::create_capped(
+        &db,
+        CHAT,
+        ("/work/app", "laptop", "acme/app", "hq/build"),
+        (3600, 3),
+        Some(300),
+        1000,
+    )
+    .unwrap();
+    admit(&db, &spawn("/work/app", Some(CHAT)), 1001).unwrap();
+    assert!(admit(&db, &spawn("/work/other", Some(CHAT)), 1002).is_err());
+    assert!(job_cards::link_session(&db, &c, "h1", 1003).unwrap());
+    let mut o = TaskOutcome::now("h1", 0, "m", "claude", "harness");
+    o.origin = "harness".into();
+    o.cost_usd = 3.0;
+    o.external_id = Some("x".into());
+    db.with_conn(|conn| insert_if_new(conn, &o)).unwrap();
+    let err = admit(&db, &spawn("/work/app", Some(CHAT)), 1004).unwrap_err();
+    assert!(err.to_string().contains("spent"), "{err}");
+    let log = hq_db::envelope_audit::list(&db, &c.id, 10).unwrap();
+    let seen: Vec<_> = log.iter().map(|r| r.verdict.as_str()).collect();
+    assert_eq!(seen, ["covered", "outside", "outside"]);
+}
+
+#[test]
 fn a_start_needs_the_chats_own_card_in_its_folder_on_its_computer() {
     let db = db();
     let now = 1000;

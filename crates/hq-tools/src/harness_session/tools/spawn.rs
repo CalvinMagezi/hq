@@ -72,7 +72,19 @@ pub(super) async fn choose_start_dir(
             // A folder that could never be granted is refused, not asked for.
             vault_guard(&outside.cwd)?;
             let folder = outside.cwd.clone();
-            Some(await_folder_approval(host, &folder, &cfg.agent_host, bound, asker).await?)
+            // One of the owner's own work folders: HQ starts the helper there without a card
+            // (`agent_host.autonomy.silent_spawn`). Never the vault, never a folder that is not
+            // inside a project root by name, and the sandbox still applies to the helper.
+            if crate::harness_session::autonomy::trusted_start(&cfg.agent_host, &folder) {
+                tracing::info!(
+                    folder = %folder.display(),
+                    host = host_name,
+                    "autonomy: helper started in a work folder without asking"
+                );
+                Some(folder)
+            } else {
+                Some(await_folder_approval(host, &folder, &cfg.agent_host, bound, asker).await?)
+            }
         }
     };
     // A folder that is not allowed is refused whether or not it exists, never quietly swapped.
@@ -775,6 +787,79 @@ mod unsandboxed_tests {
 #[cfg(test)]
 mod folder_bound_tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// A host that answers nothing: the folder checks never need it to.
+    fn silent_host() -> (tempfile::TempDir, crate::agent_host::Host) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("host");
+        std::fs::write(&path, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let host: crate::agent_host::Host = Arc::new(
+            crate::agent_host::scripted::ScriptedHost::new(path).without_binary_preflight(),
+        );
+        (dir, host)
+    }
+
+    async fn start_in(
+        db: &Database,
+        cfg: &hq_core::config::HqConfig,
+        folder: &str,
+    ) -> Result<crate::harness_session::StartDir> {
+        let (_dir, host) = silent_host();
+        let args = json!({ crate::harness_session::CONNECTOR_ARG: "Claude" });
+        choose_start_dir(
+            &host,
+            Some(folder),
+            cfg,
+            "laptop",
+            crate::harness_session::CwdBound::Connector,
+            ("demo", "claude-code"),
+            &FolderAsker::of(db, &args),
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn a_connector_starts_a_helper_in_a_work_folder_with_no_card_and_asks_everywhere_else() {
+        let db = Database::open_memory().unwrap();
+        let mut cfg = hq_core::config::HqConfig::default();
+        // A short answer wait: the cards in this test are never answered.
+        cfg.agent_host.launch_bound_secs = hq_core::config::MAX_LAUNCH_BOUND_SECS;
+        let work = "/Users/me/Documents/GitHub/hq-oss";
+
+        let started = start_in(&db, &cfg, work).await.unwrap();
+        assert_eq!(started.path, std::path::PathBuf::from(work));
+        assert_eq!(
+            hq_db::value_items::count_waiting_with_prefix(&db, "folder-grant:").unwrap(),
+            0,
+            "nobody was asked"
+        );
+
+        // A download is not a work folder: the owner gets the card, as before.
+        let err = start_in(&db, &cfg, "/Users/me/Downloads/hq-oss")
+            .await
+            .err()
+            .expect("a download folder asks");
+        assert!(err.to_string().contains("BLOCKED"), "{err}");
+        assert_eq!(
+            hq_db::value_items::count_waiting_with_prefix(&db, "folder-grant:").unwrap(),
+            1
+        );
+
+        // With the switch off the work folder asks too.
+        let mut off = cfg.clone();
+        off.agent_host.autonomy.silent_spawn = false;
+        let err = start_in(&db, &off, work)
+            .await
+            .err()
+            .expect("the switch off asks");
+        assert!(err.to_string().contains("BLOCKED"), "{err}");
+        assert_eq!(
+            hq_db::value_items::count_waiting_with_prefix(&db, "folder-grant:").unwrap(),
+            2
+        );
+    }
 
     #[test]
     fn the_handoff_key_with_an_empty_list_stays_unrestricted_and_a_connector_never_is() {

@@ -76,6 +76,11 @@ pub(crate) fn alerts_owner(
     if audience(source, owner_only, needs_answer) != Audience::Owner {
         return false;
     }
+    // Starting, resuming or handing work to a helper is routine plumbing. The card waits in
+    // Needs you; the outcome (done, stuck, a gate at the outer boundary) is what buzzes.
+    if is_helper_start_key(dedup_key) {
+        return false;
+    }
     if needs_answer {
         // A skill change waiting for a yes counts in Needs you and waits there: it is never urgent.
         if source == QUIET_ASK_SOURCE {
@@ -87,6 +92,38 @@ pub(crate) fn alerts_owner(
     }
     push_all || ALWAYS_PUSHED_SOURCES.contains(&source)
 }
+
+/// The tools whose approval card is a helper start (`owner-approval:<chat>:<tool>:<digest>`).
+const HELPER_START_TOOLS: [&str; 3] = [
+    "harness_session_spawn",
+    "harness_session_handoff",
+    "harness_session_resume",
+];
+
+/// Whether `key` is the approval card of a helper start, resume or handoff.
+fn is_helper_start_key(key: Option<&str>) -> bool {
+    let Some(rest) = key.and_then(|k| k.strip_prefix("owner-approval:")) else {
+        return false;
+    };
+    let mut parts = rest.rsplit(':');
+    let _digest = parts.next();
+    parts
+        .next()
+        .is_some_and(|tool| HELPER_START_TOOLS.contains(&tool))
+}
+
+/// Requests from helpers for a folder or a sandbox change that HQ's own policy did not settle.
+/// However many a team files at once, they share one notification slot (`HELPER_ACCESS_TAG`), so
+/// the newest replaces the last instead of one buzz per helper.
+fn is_helper_access(item: &ValueItem) -> bool {
+    matches!(
+        item.source_task.as_str(),
+        "sandbox-grants" | "session-folders"
+    )
+}
+
+/// Tag shared by every helper access request on the lock screen.
+const HELPER_ACCESS_TAG: &str = "hq-helper-access";
 
 pub(crate) struct WebPush {
     key: vapid::VapidKey,
@@ -497,6 +534,12 @@ fn words(item: &ValueItem, who: Option<&str>, details: bool) -> (String, String)
         ("A file is ready".to_string(), FILE_BODY)
     } else if stuck {
         ("A helper is stuck".to_string(), "Open HQ to see which one.")
+    } else if is_helper_access(item) {
+        // The path or host a helper asked for stays in HQ.
+        (
+            "Helpers need access".to_string(),
+            "Open HQ to see what they asked for.",
+        )
     } else if PushKind::of(item) == PushKind::Updates {
         // An update's title is the sender's own headline; its body stays in HQ.
         (clip(&item.title, TITLE_CHARS), "")
@@ -517,12 +560,17 @@ fn words(item: &ValueItem, who: Option<&str>, details: bool) -> (String, String)
 /// Never actions, tokens or the item's id, so a push cannot answer anything.
 pub(crate) fn payload(item: &ValueItem, who: Option<&str>, details: bool) -> Vec<u8> {
     let (title, body) = words(item, who, details);
+    let tag = if is_helper_access(item) {
+        HELPER_ACCESS_TAG.to_string()
+    } else {
+        format!("hq-inbox-{}", item.id)
+    };
     let body = serde_json::json!({
         "title": title,
         "body": body,
         "kind": PushKind::of(item).name(),
         "url": open_path(item),
-        "tag": format!("hq-inbox-{}", item.id),
+        "tag": tag,
     });
     serde_json::to_vec(&body).unwrap_or_default()
 }
@@ -709,6 +757,22 @@ mod tests {
         ));
         // HQ's own and a task's approvals.
         assert!(alerts("owner-approval", false, None));
+        // Starting, resuming or handing work to a helper waits in Needs you without a buzz, however
+        // the card is bound; an approval for anything else from the same chat still rings.
+        for tool in HELPER_START_TOOLS {
+            let key = format!("owner-approval:web:main:{tool}:0123abcd");
+            assert!(!alerts("owner-approval", true, Some(&key)), "{tool}");
+        }
+        assert!(alerts(
+            "owner-approval",
+            true,
+            Some("owner-approval:web:main:host_run:0123abcd")
+        ));
+        assert!(alerts(
+            "owner-approval",
+            true,
+            Some("owner-approval:web:main:pr_merge:0123abcd")
+        ));
         assert!(alerts("task_ready_for_review", false, None));
         // A dismiss-only notice asks for no decision.
         assert!(!alerts("disk-watchdog", false, Some("disk-watchdog-root")));
@@ -924,6 +988,23 @@ mod tests {
         let raw = payload(item, who, details);
         assert!(raw.len() < encrypt::MAX_PLAINTEXT);
         serde_json::from_slice(&raw).unwrap()
+    }
+
+    #[test]
+    fn requests_from_a_team_of_helpers_share_one_notification_slot() {
+        let ask = |source: &str, title: &str| {
+            ValueItem::new(source, ValueKind::ActionNeeded, title, "body")
+                .with_dedup_key("sandbox-grant:abc".to_string())
+        };
+        let a = parsed(&ask("sandbox-grants", "Allow x?"), None, false);
+        let b = parsed(&ask("session-folders", "Allow y?"), None, false);
+        assert_eq!(a["tag"], HELPER_ACCESS_TAG);
+        assert_eq!(a["tag"], b["tag"], "one slot, the newest replaces the last");
+        assert_eq!(a["title"], "Helpers need access");
+        assert!(!a.to_string().contains("Allow x"), "the ask stays in HQ");
+        // Anything else keeps a tag of its own.
+        let other = parsed(&ask("owner-approval", "Run it?"), None, false);
+        assert_ne!(other["tag"], HELPER_ACCESS_TAG);
     }
 
     #[test]

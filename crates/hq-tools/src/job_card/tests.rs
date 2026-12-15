@@ -174,6 +174,35 @@ fn long_times_read_in_hours_and_days() {
 }
 
 #[test]
+fn the_card_says_the_dollar_cap() {
+    let mut args = start();
+    assert!(describe(&args).unwrap().contains("no dollar cap"));
+    args["spend_cap_usd"] = json!(12.5);
+    assert!(describe(&args).unwrap().contains("spent $12.50"));
+    assert!(refusal(&args).is_none());
+}
+
+#[tokio::test]
+async fn the_dollar_cap_is_stored_with_the_card() {
+    let db = db();
+    let mut args = start();
+    args["spend_cap_usd"] = json!(12.5);
+    let tool = JobCardTool::new(db.clone());
+    tool.execute(approved(turn(args, CHAT, "turn-1")))
+        .await
+        .unwrap();
+    let row = hq_db::job_cards::active_for_scope(&db, CHAT, chrono::Utc::now().timestamp())
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.spend_cap_cents, Some(1_250));
+    let shown = tool
+        .execute(turn(json!({"action": "status"}), CHAT, "turn-2"))
+        .await
+        .unwrap();
+    assert_eq!(shown["card"]["spend_cap_usd"], json!(12.5));
+}
+
+#[test]
 fn a_helper_a_team_or_a_connector_cannot_ask_for_a_card() {
     for key in ["from_session", "_hq_connector", "team"] {
         let mut args = start();

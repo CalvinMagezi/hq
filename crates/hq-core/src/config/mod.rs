@@ -1,6 +1,7 @@
 mod agent;
 mod agent_host;
 mod agent_routing;
+mod autonomy;
 mod backends;
 mod backup;
 mod bridge;
@@ -42,13 +43,14 @@ mod web_push;
 
 pub use agent::*;
 pub use agent_host::{
-    AgentHostConfig, HOST_SOCKET_FILE, HarnessProfileConfig, HostTransport, KeepAwake, LOCAL_HOST,
-    MAX_LAUNCH_BOUND_SECS, MIN_LAUNCH_BOUND_SECS, MergeConfig, NATIVE_HOST, PublishConfig,
-    QuotaCommandConfig, RemoteHostConfig, SandboxConfig, SandboxMode, SandboxProfile,
-    SpawnLimitsConfig, TEAM_MAX_LIVE_CHILDREN_CEILING, TeamsConfig, desktop_terminals_dir,
-    detect_overrides_dir, native_host_dir, valid_allow_domain,
+    AgentHostConfig, FailoverConfig, HOST_SOCKET_FILE, HarnessProfileConfig, HostTransport,
+    KeepAwake, LOCAL_HOST, MAX_LAUNCH_BOUND_SECS, MIN_LAUNCH_BOUND_SECS, MergeConfig, NATIVE_HOST,
+    PublishConfig, QuotaCommandConfig, RemoteHostConfig, SandboxConfig, SandboxMode,
+    SandboxProfile, SpawnLimitsConfig, TEAM_MAX_LIVE_CHILDREN_CEILING, TeamsConfig,
+    desktop_terminals_dir, detect_overrides_dir, native_host_dir, valid_allow_domain,
 };
 pub use agent_routing::RoutingConfig;
+pub use autonomy::AutonomyConfig;
 pub use backends::{
     BACKENDS_SCHEMA_VERSION, BackendEntry, BackendKind, BackendsConfig, KEEP_LOADED, LENT_OFF_FILE,
     SHARED_MODEL_ENDPOINT, SHARED_MODEL_KEY_ENV, SHARED_MODELS_FILE, SharedBackend, WireApi,

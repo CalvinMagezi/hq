@@ -44,6 +44,7 @@ pub mod text;
 pub mod tokens;
 pub mod tool_bundle;
 pub mod types;
+pub mod work_folder;
 
 pub use config::HqConfig;
 pub use identity::{RequestIdentity, RequestSource};

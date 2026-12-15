@@ -53,3 +53,17 @@ halt. Presets by stack, and what the owner's profile approves, stay where they a
 90 days (`envelope_audit::prune` is the one way a row leaves). A row names the card, the helper, the
 kind of action, a target that is a repository, branch, host or grant kind (never a secret or a path
 under one), the verdict and a short reason. It stays on the device (`docs/security/ADOPTION_DATA.md`).
+
+## Where it is wired
+
+| Action | Where | What changes |
+|--------|-------|--------------|
+| Start a helper under the card | `harness_session::job_card::admit` | Folder, computer, helper cap, time and dollars are one `covers` question; the answer is logged |
+| Publish (push plus pull request) | `job_card::allows_publish` | Pre-approved only when both `PushBranch` and `OpenPr` are covered; every other check still runs. A paused helper cannot publish |
+| Sandbox request | `sandbox_request::decide` via `envelope::observe_grant` | The classifier decides as before. A helper under a card is logged, and a `Halt` pauses it and refuses the request |
+| Dollar cap | `envelope::sweep_pauses`, run by the supervisor sweep | At the cap, every helper of the card is paused, one question per helper, one log row |
+
+A paused helper is stopped, never killed: its worktree, branch and resume token are kept. The pause
+is in `helper_pauses` (sql 210), and it refuses new input (`desk_cap::refuse_if_paused` covers the
+send paths), publishing and sandbox requests until the owner resumes it. The sweep tries again for a
+helper it could not stop.

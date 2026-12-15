@@ -153,23 +153,37 @@ pub(super) fn notify_dismiss_cap(db: &Database, row: &registry::HarnessSessionRo
 /// never exits, so without this the operator would only hear about it when the
 /// session is eventually stopped. The host reports `done` for a finished turn no
 /// one has looked at yet.
-pub(super) fn alert_finished(
+pub(super) async fn alert_finished(
     db: &Database,
     row: &registry::HarnessSessionRow,
     agent: &AgentInfo,
     screen: &str,
     (head, files): (Option<&GitHead>, Option<&[hq_host::FileFact]>),
     fleet: &FleetQuiet,
+    (cfg, resolve): (Option<&HqConfig>, &HostResolver),
 ) {
     let (id, seq) = (row.id.clone(), agent.state_change_seq);
     match db.with_conn(move |c| registry::claim_state_alert(c, &id, seq)) {
         Ok(true) => {}
         _ => return,
     }
-    // A login or key failure goes quiet like a finished turn, but nothing ran.
-    if let Some(error_line) = hq_tools::harness_session::error_screen::detect(screen) {
-        alert_error_screen(db, row, seq, &error_line);
-        return;
+    // A login, key, limit or sandbox failure goes quiet like a finished turn, but nothing ran: the
+    // work moves to the next lane when HQ can show it changed nothing, and only otherwise does the
+    // owner hear of it. A limit or sandbox phrase on a turn that did change things is just output.
+    if let Some(failure) = hq_tools::harness_session::failover::classify(screen) {
+        use hq_tools::harness_session::failover::Kind;
+        match failover::try_move(db, cfg, row, &failure, resolve).await {
+            failover::Tried::Moved => return,
+            failover::Tried::Declined(why) => {
+                alert_error_screen(db, row, seq, &failure.line, Some(&why));
+                return;
+            }
+            failover::Tried::Worked if failure.kind == Kind::Auth => {
+                alert_error_screen(db, row, seq, &failure.line, None);
+                return;
+            }
+            failover::Tried::Worked => {}
+        }
     }
     let owns = db
         .with_conn(|c| hq_db::session_checkouts::get(c, &row.id))
@@ -280,6 +294,7 @@ fn alert_error_screen(
     row: &registry::HarnessSessionRow,
     seq: u64,
     error_line: &str,
+    tried: Option<&str>,
 ) {
     let link = record_on_task_with_note(db, row, Event::ErrorScreen, Some(error_line));
     record_event(
@@ -300,9 +315,10 @@ fn alert_error_screen(
         ValueKind::ActionNeeded,
         format!("Harness session '{label}' cannot sign in"),
         format!(
-            "Session {} on {} stopped at an authentication or API error, so nothing ran. Fix the login or key on that machine, then resume it with `harness_session_resume`. Its screen is in `harness_session_logs`.{}",
+            "Session {} on {} stopped at an authentication or API error, so nothing ran. Fix the login or key on that machine, then resume it with `harness_session_resume`. Its screen is in `harness_session_logs`.{}{}",
             row.id,
             row.host,
+            tried.map_or_else(String::new, failover::declined_line),
             task_line(link.as_ref()),
         ),
     )
