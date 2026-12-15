@@ -41,8 +41,34 @@ fn finish(mut out: Vec<String>, more: usize) -> Vec<String> {
     out
 }
 
-/// Placeholder text still in a note: a template's `TBD`, `Lorem ipsum`, `[insert ...]`.
+/// The one word a section holds while it is still being written. A note is built in front of the
+/// owner (`office_create` with the outline, then one `office_edit` per section), and each section
+/// not yet written says `_drafting_`; the check then refuses a note that still has one.
+pub const DRAFTING: &str = "drafting";
+
+/// Whether any line, or any table cell, of the note is only the drafting word (`_drafting_`,
+/// `*Drafting...*`, `drafting`).
+fn has_drafting_mark(text: &str) -> bool {
+    text.lines().any(|line| {
+        line.split('|').any(|piece| {
+            piece
+                .trim()
+                .trim_matches(|c: char| {
+                    matches!(c, '_' | '*' | '.' | '\u{2026}' | '(' | ')') || c.is_whitespace()
+                })
+                .eq_ignore_ascii_case(DRAFTING)
+        })
+    })
+}
+
+/// Placeholder text still in a note: a template's `TBD`, `Lorem ipsum`, `[insert ...]`, a section
+/// still marked `_drafting_`.
 pub fn placeholders(text: &str) -> Option<String> {
+    if has_drafting_mark(text) {
+        return Some(
+            "A section is still marked `_drafting_`: write it, or remove the section.".into(),
+        );
+    }
     let lower = text.to_lowercase();
     if lower.contains("lorem ipsum") {
         return Some("Placeholder text (\"Lorem ipsum\") is still in the note.".into());
@@ -196,6 +222,24 @@ pub fn doc(title: &str, body: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_section_still_marked_drafting_is_a_placeholder_in_prose_a_slide_or_a_cell() {
+        for text in [
+            "## Costs\n\n_drafting_\n",
+            "## Costs\n\n*Drafting...*\n",
+            "## Costs\n\nDrafting\n",
+            "| Item | Note |\n|---|---|\n| Sugar | _drafting_ |\n",
+        ] {
+            let found = placeholders(text).unwrap_or_default();
+            assert!(found.contains("drafting"), "{text:?}: {found}");
+        }
+        // A sentence that merely uses the word is not a marker.
+        assert_eq!(
+            placeholders("## Plan\n\nThe drafting of the lease took a week.\n"),
+            None
+        );
+    }
+
     use super::*;
 
     fn d(md: &str) -> Deck {

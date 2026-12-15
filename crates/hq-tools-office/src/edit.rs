@@ -68,7 +68,9 @@ impl HqTool for OfficeEditTool {
         "Change part of a sheet, document, deck or dashboard note that already exists, instead of \
          making a new one. Read first: `blocks` lists the note's blocks (each has an `index` and \
          a `hash`), `cards` lists a deck's cards (each has an `index` and a `hash`). Documents: \
-         `replace_block`, `insert_block` (after `after_index`, or at the top), `delete_block`. \
+         `replace_block`, `insert_block` (after `after_index`, or at the top), `append_block` (`markdown` \
+         at the end, with nothing read first: how to write a long document one section at a time), \
+         `delete_block`. \
          Sheets (`sheet` is the sheet's number from 0; `row` 0 is the header row; `col` from 0; a \
          formula starts with `=`): `set_cell`, `set_cells` (a rectangle of `values` from `row`, \
          `col`, with the `expected` text of each cell), `add_rows` (at the end, or before `at`), \
