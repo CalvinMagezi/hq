@@ -46,6 +46,12 @@ You cannot see the file, so write the note the way a careful designer would lay 
 
 A deck sent as `pdf` is one landscape page per slide in the house look, so it can go to a client as it is. `pptx` is for a deck the owner will keep editing.
 
+## Check it before you call it done
+
+An export that wrote a file has proved nothing about the file. After your last edit, and before you tell the owner it is ready or hand a task over for review, call `office_check` with the note path. It calculates every formula and names each `#DIV/0!`, `#REF!`, `#VALUE!` or `#NAME?` by cell, lists crowded slides, wide tables, leftover placeholders and blank pages, and gives you pictures of the first, middle and last pages to look at. Fix every issue it lists, then check again until the verdict is `pass`. Change the note afterwards and the check no longer counts: run it again.
+
+A task that wrote an office note is refused when it is handed over for review until the note has a passing check. If the pages could not be drawn the verdict is `unavailable`: say that you checked the formulas and wording only, and do not describe how it looks. `office_export` says `checked: false` when you skipped it.
+
 ## Export, read the warnings, fix once
 
 The export result has a `fidelity` line saying what was kept. If it also has `warnings`, they are faults a person would see at once (a crowded slide, a table too wide to read, a chart that fell back to a table, a formula that shows an error, a placeholder left in). Fix the note for each one, with `vault_patch_section` or a new version, and export again once. Then pass the `fidelity` line on to the owner in your reply, in your own words, together with the name of the file. Do not paste a link: the chat shows the file as a card by itself.

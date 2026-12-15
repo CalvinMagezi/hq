@@ -247,6 +247,31 @@ fetch for the rest of its life; it asks while the reply that read outside text i
 the model. The addresses a chat saw arrive (`hq_db::thread_seen_urls`) are still kept per thread
 for seven days, unchanged.
 
+### What this turn read, and what an earlier turn left
+
+A turn can be tainted two ways, and the tracker keeps them apart (`TaintTracker::mark` and
+`mark_inherited`, `is_fresh`). **Read this turn**: a tool result, or a prompt that carries outside
+text, an MCP question, a shared screen or an outsider's words in view. **Inherited**: the only mark is
+the stamp an earlier turn's reply left in the view (`NativeHqHooks::history_taint`); the model has the
+owner's own words in front of it and HQ's earlier reply, and read nothing outside itself. Every rule
+that stops something leaving HQ or changing HQ asks `is_tainted` and treats both the same: a fetched
+address the model composed, outbound network from bash, a project secret, a command on a computer,
+typing into a running agent, a change to HQ's settings, a message or a calendar write. An inherited
+mark also still stamps the reply this turn writes, so the view keeps holding it as before.
+
+Starting a local coding helper asks `is_fresh` instead (`GovernedTool::launch_tainted`), in a chat the
+owner drives: `harness_session_spawn`, `harness_session_handoff`, `harness_session_resume`, the
+`origin_tainted` flag on a task a turn writes, and the `untrusted_turn` marker on an `hq_coder` call.
+The owner's fresh instruction naming a repository and a task is not held up by research from many
+turns ago, and the helper's own boundary (the sandbox, no credentials, `hq/*` branches, a merge that
+stays the owner's) is what limits it, not a card. A turn that reads outside text itself still asks
+before it starts a helper, and a start on a task such a turn wrote still shows the task's text on a
+card. With nobody to ask (an unattended turn, a session with no approval store) any mark counts, and
+an inherited stamp nobody could read counts as read this turn. A helper whose harness cannot be kept
+from the owner's own MCP servers (`hq_host::isolation`, antigravity today) is not narrowed on an
+inherited mark, since nothing is narrowed; on a turn that read outside text itself it still goes to a
+card that says what it can reach, never to a silent refusal.
+
 ### "I checked this, it is safe"
 
 `POST /api/chat/threads/{thread_id}/reviewed` (`crates/hq-web/src/chat_reviewed_api.rs`, behind the

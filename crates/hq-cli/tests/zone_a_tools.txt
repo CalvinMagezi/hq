@@ -54,6 +54,7 @@ initiative_create
 initiative_shelve
 note_review
 notify_owner
+office_check
 office_create
 office_edit
 office_export
