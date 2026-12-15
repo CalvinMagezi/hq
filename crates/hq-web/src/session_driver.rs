@@ -192,6 +192,22 @@ async fn handle_due(
         broadcast_sync(state, &thread);
         return;
     }
+    if reason == registry::WAKE_RESUMED {
+        // HQ started it again after its computer came back: one plain line, no model turn.
+        let text = format!(
+            "**Session {} lost its computer for a while and HQ started it again where it left off.**{}",
+            session_name(&row),
+            task_sentence(task.as_ref())
+        );
+        crate::ws::post_assistant_message(
+            state,
+            &thread,
+            &text,
+            &json!({"driver": meta(MODE_UPDATE)}),
+        );
+        broadcast_sync(state, &thread);
+        return;
+    }
     if row.drive {
         if let Some(stop) = driver_guard(state, &row, task.as_ref(), &reason, cfg) {
             switch_off(state, &row, task.as_ref(), &reason, &stop);
@@ -465,6 +481,7 @@ fn switch_off(
         registry::WAKE_REPORTED_BLOCKED => "that it cannot go on",
         registry::WAKE_STALLED => "no new output for a while",
         registry::WAKE_MOVED => "work moved to another lane",
+        registry::WAKE_RESUMED => "work started again after its computer came back",
         _ => "a check-in with nothing new",
     };
     let status = row

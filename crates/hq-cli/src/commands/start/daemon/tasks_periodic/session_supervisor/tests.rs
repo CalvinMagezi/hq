@@ -1237,6 +1237,14 @@ fn a_short_silence_or_an_alert_turned_off_says_nothing() {
     hosts::watch_hosts(&db, &poll("local", Ok(())), &rows, after, 1_120);
     assert!(host_items(&db).is_empty(), "a blip is not news");
     assert!(hq_db::host_outages::list(&db).unwrap().is_empty());
+    // The helper notes the gap, so one found missing after it is known to be lost with the computer.
+    let kinds: Vec<String> = db
+        .with_conn(|c| registry::list_events(c, "hs-a", 50))
+        .unwrap()
+        .into_iter()
+        .map(|e| e.kind)
+        .collect();
+    assert!(kinds.contains(&"host_gap".to_string()), "{kinds:?}");
 
     hosts::watch_hosts(&db, &silent, &rows, None, 2_000);
     hosts::watch_hosts(&db, &silent, &rows, None, 9_000);
