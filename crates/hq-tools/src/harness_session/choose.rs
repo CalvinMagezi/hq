@@ -34,6 +34,84 @@ pub fn is_auto(harness: &str) -> bool {
     h.is_empty() || h.eq_ignore_ascii_case(AUTO)
 }
 
+/// Minimum runs in the rolling window before reliability demotion applies.
+pub const RELIABILITY_MIN_RUNS: u64 = 3;
+/// Crash or zero-diff exit rate above which a lane is demoted behind reliable lanes.
+pub const RELIABILITY_MAX_FAILURE_RATE: f64 = 0.40;
+
+/// Optional routing context. Defaults to empty so existing callers keep working unchanged.
+#[derive(Debug, Clone, Default)]
+pub struct Context {
+    /// Rolling-window scorecard rows used for bounded reliability demotion.
+    pub scorecard: Vec<hq_db::helper_scorecard::ScorecardRow>,
+    /// The purpose the pick is for, so a lane is judged on its record for that purpose only.
+    /// `None` matches any purpose.
+    pub purpose: Option<Purpose>,
+}
+
+impl Context {
+    /// The rolling scorecard for `purpose` from the database. A failed read is logged and
+    /// leaves the context empty, so routing carries on without demotion.
+    pub fn load(db: &Database, purpose: Purpose) -> Self {
+        let scorecard = db
+            .with_conn(|c| {
+                hq_db::helper_scorecard::rollup(
+                    c,
+                    hq_db::helper_scorecard::DEFAULT_WINDOW_DAYS,
+                    Some(purpose.as_str()),
+                )
+            })
+            .unwrap_or_else(|e| {
+                tracing::warn!(error = %e, "helper scorecard unavailable, routing without reliability demotion");
+                Vec::new()
+            });
+        Self {
+            scorecard,
+            purpose: Some(purpose),
+        }
+    }
+
+    /// Plain-language reason to demote `harness` behind reliable lanes for `purpose`, when the
+    /// scorecard shows at least [`RELIABILITY_MIN_RUNS`] runs and a crash or zero-diff exit rate
+    /// above [`RELIABILITY_MAX_FAILURE_RATE`]. Never hard-blocks.
+    pub fn reliability_demotion(&self, harness: &str, purpose: Option<Purpose>) -> Option<String> {
+        let canon = super::spec::canonical_name(harness);
+        let row = self.scorecard.iter().find(|r| {
+            super::spec::canonical_name(&r.harness) == canon
+                && purpose.is_none_or(|p| r.purpose == p.as_str())
+        })?;
+        demotion_reason(row)
+    }
+}
+
+/// Plain-language reason if `row` crosses the reliability demotion threshold, else `None`.
+pub fn demotion_reason(row: &hq_db::helper_scorecard::ScorecardRow) -> Option<String> {
+    if row.total_runs < RELIABILITY_MIN_RUNS {
+        return None;
+    }
+    let crash_high = row.crash_rate > RELIABILITY_MAX_FAILURE_RATE;
+    let zero_diff_high = row.zero_diff_exit_rate > RELIABILITY_MAX_FAILURE_RATE;
+    match (crash_high, zero_diff_high) {
+        (true, true) => Some(format!(
+            "{:.0}% crashes and {:.0}% zero-diff exits over {} runs",
+            row.crash_rate * 100.0,
+            row.zero_diff_exit_rate * 100.0,
+            row.total_runs
+        )),
+        (true, false) => Some(format!(
+            "{:.0}% crashes over {} runs",
+            row.crash_rate * 100.0,
+            row.total_runs
+        )),
+        (false, true) => Some(format!(
+            "{:.0}% zero-diff exits over {} runs",
+            row.zero_diff_exit_rate * 100.0,
+            row.total_runs
+        )),
+        (false, false) => None,
+    }
+}
+
 /// One agent considered for a start, and whether it can take it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lane {
@@ -45,6 +123,9 @@ pub struct Lane {
     /// `Some(words)` when a fresh reading says its allowance runs out before it resets
     /// (`lane_gate::pressure`): it still takes work, but after an agent that is not in that state.
     pub pressure: Option<String>,
+    /// `Some(words)` when the rolling scorecard shows at least 3 runs and a crash or zero-diff
+    /// exit rate above 40%: it still takes work, but after reliable lanes so it can recover.
+    pub unreliable: Option<String>,
     /// True when the agent would run with no HQ session tools (no `report_done`, no
     /// `report_blocked`, no messages to its parent), so HQ would hear nothing back from it. Set
     /// only while the order is the built-in guess: an order the owner wrote stands as written.
@@ -75,6 +156,17 @@ impl Choice {
 /// The choice over `lanes` (already in the owner's order). `avoid` names agents a reviewer would
 /// rather not share a lane with. `None` when no lane is usable.
 pub fn pick(lanes: &[Lane], spread_after: usize, avoid: &[String]) -> Option<Choice> {
+    pick_with(lanes, spread_after, avoid, &Context::default())
+}
+
+/// Same as [`pick`], with optional [`Context`] (such as rolling scorecard stats for bounded
+/// reliability demotion).
+pub fn pick_with(
+    lanes: &[Lane],
+    spread_after: usize,
+    avoid: &[String],
+    ctx: &Context,
+) -> Option<Choice> {
     let skipped: Vec<(String, String)> = lanes
         .iter()
         .filter_map(|l| l.unusable.clone().map(|why| (l.name.clone(), why)))
@@ -94,6 +186,25 @@ pub fn pick(lanes: &[Lane], spread_after: usize, avoid: &[String]) -> Option<Cho
             calm[0].name
         );
         usable = calm.into_iter().chain(pressed).collect();
+    }
+    // Bounded reliability demotion: a lane with >=3 runs and >40% crash or zero-diff exits goes
+    // behind reliable lanes, never hard-blocked so it can recover.
+    let unreliable_why = |l: &Lane| -> Option<String> {
+        l.unreliable
+            .clone()
+            .or_else(|| ctx.reliability_demotion(&l.name, ctx.purpose))
+    };
+    let (reliable, demoted): (Vec<&Lane>, Vec<&Lane>) =
+        usable.iter().partition(|l| unreliable_why(l).is_none());
+    if !reliable.is_empty()
+        && let Some(first) = usable.first()
+        && let Some(why) = unreliable_why(first)
+    {
+        reason = format!(
+            "{} was demoted for reliability ({why}), so {} goes first",
+            first.name, reliable[0].name
+        );
+        usable = reliable.into_iter().chain(demoted).collect();
     }
     // A helper HQ drives must be able to say it is done or stuck, so with a built-in order an
     // agent that cannot is tried after those that can.
@@ -243,6 +354,18 @@ pub fn lanes_for(
     purpose: Purpose,
     allowed: Option<&[String]>,
 ) -> Vec<Lane> {
+    lanes_for_with(db, cfg, host, purpose, allowed, &Context::default())
+}
+
+/// Same as [`lanes_for`], with optional [`Context`] (such as rolling scorecard stats).
+pub fn lanes_for_with(
+    db: &Arc<Database>,
+    cfg: &HqConfig,
+    host: &dyn HostBackend,
+    purpose: Purpose,
+    allowed: Option<&[String]>,
+    ctx: &Context,
+) -> Vec<Lane> {
     let order = cfg.agent_host.routing.order_for(purpose.as_str());
     let built_in = cfg.agent_host.routing.is_built_in(purpose.as_str());
     let counts = running_by_agent(db);
@@ -275,11 +398,13 @@ pub fn lanes_for(
                     crate::lane_gate::pressure(&cfg.quota, &stored, host.name(), &lane, now)
                 })
                 .map(|p| p.words());
+            let unreliable = ctx.reliability_demotion(&name, Some(purpose));
             Lane {
                 name,
                 running,
                 unusable,
                 pressure,
+                unreliable,
                 silent,
             }
         })
@@ -296,8 +421,23 @@ pub fn resolve_auto(
     allowed: Option<&[String]>,
 ) -> Result<Choice> {
     let purpose = purpose.unwrap_or(Purpose::Code);
-    let lanes = lanes_for(db, cfg, host, purpose, allowed);
-    match pick(&lanes, cfg.agent_host.routing.spread(), avoid) {
+    let ctx = Context::load(db, purpose);
+    resolve_auto_with(db, cfg, host, Some(purpose), avoid, allowed, &ctx)
+}
+
+/// Same as [`resolve_auto`], with an explicit [`Context`].
+pub fn resolve_auto_with(
+    db: &Arc<Database>,
+    cfg: &HqConfig,
+    host: &dyn HostBackend,
+    purpose: Option<Purpose>,
+    avoid: &[String],
+    allowed: Option<&[String]>,
+    ctx: &Context,
+) -> Result<Choice> {
+    let purpose = purpose.unwrap_or(Purpose::Code);
+    let lanes = lanes_for_with(db, cfg, host, purpose, allowed, ctx);
+    match pick_with(&lanes, cfg.agent_host.routing.spread(), avoid, ctx) {
         Some(choice) => Ok(choice),
         None => {
             let why: Vec<String> = lanes
@@ -335,6 +475,7 @@ mod tests {
             running,
             unusable: unusable.map(str::to_string),
             pressure: None,
+            unreliable: None,
             silent: false,
         }
     }
@@ -453,6 +594,123 @@ mod tests {
     fn nothing_usable_is_none_and_auto_is_spelled_two_ways() {
         assert!(pick(&[lane("a", 0, Some("x"))], 3, &[]).is_none());
         assert!(is_auto("") && is_auto(" Auto ") && !is_auto("codex"));
+    }
+
+    fn scorecard_row(
+        harness: &str,
+        purpose: &str,
+        total_runs: u64,
+        crash_rate: f64,
+        zero_diff_exit_rate: f64,
+    ) -> hq_db::helper_scorecard::ScorecardRow {
+        hq_db::helper_scorecard::ScorecardRow {
+            harness: harness.into(),
+            purpose: purpose.into(),
+            total_runs,
+            crashed_runs: (total_runs as f64 * crash_rate).round() as u64,
+            crash_rate,
+            non_crash_rate: 1.0 - crash_rate,
+            zero_diff_exit_runs: (total_runs as f64 * zero_diff_exit_rate).round() as u64,
+            zero_diff_exit_rate,
+            auth_quota_sandbox_failures: 0,
+            report_done_count: 0,
+            report_done_rate: 0.0,
+            total_commits: 0,
+            commits_per_session: 0.0,
+            reviewed_tasks: 0,
+            first_pass_review_passes: 0,
+            first_pass_review_pass_rate: None,
+            policy_escalations: 0,
+            policy_escalations_per_session: 0.0,
+            median_dialog_wait_ms: None,
+            completed_runs: 0,
+            total_tokens: 0,
+            total_cost_usd: 0.0,
+            tokens_per_completed_task: None,
+            cost_usd_per_completed_task: None,
+        }
+    }
+
+    #[test]
+    fn unreliable_lane_with_at_least_three_runs_is_demoted_never_hard_blocked() {
+        let lanes = [lane("claude-code", 0, None), lane("codex", 0, None)];
+        // 3 runs with 50% crash rate (> 40%) -> demoted behind codex.
+        let ctx = Context {
+            purpose: Some(Purpose::Code),
+            scorecard: vec![scorecard_row("claude-code", "code", 3, 0.50, 0.0)],
+        };
+        let c = pick_with(&lanes, 3, &[], &ctx).unwrap();
+        assert_eq!(c.harness, "codex");
+        assert!(
+            c.reason.contains("claude-code") && c.reason.contains("demoted for reliability"),
+            "{}",
+            c.reason
+        );
+        assert_eq!(c.then, ["claude-code"]);
+
+        // 4 runs with 45% zero-diff exit rate (> 40%) -> demoted behind codex.
+        let ctx_zero = Context {
+            purpose: Some(Purpose::Code),
+            scorecard: vec![scorecard_row("claude-code", "code", 4, 0.0, 0.45)],
+        };
+        assert_eq!(
+            pick_with(&lanes, 3, &[], &ctx_zero).unwrap().harness,
+            "codex"
+        );
+
+        // All usable lanes unreliable: never hard-blocked, owner's order stands so it can recover.
+        let ctx_all = Context {
+            purpose: Some(Purpose::Code),
+            scorecard: vec![
+                scorecard_row("claude-code", "code", 5, 0.60, 0.0),
+                scorecard_row("codex", "code", 5, 0.0, 0.60),
+            ],
+        };
+        let c_all = pick_with(&lanes, 3, &[], &ctx_all).unwrap();
+        assert_eq!(c_all.harness, "claude-code");
+        assert_eq!(c_all.reason, "first usable agent in your routing list");
+    }
+
+    #[test]
+    fn fewer_than_three_runs_or_at_most_40_percent_failure_is_unaffected() {
+        let lanes = [lane("claude-code", 0, None), lane("codex", 0, None)];
+        // 2 runs with 100% crash rate -> below minimum sample of 3, unaffected.
+        let ctx_few = Context {
+            purpose: Some(Purpose::Code),
+            scorecard: vec![scorecard_row("claude-code", "code", 2, 1.0, 1.0)],
+        };
+        assert_eq!(
+            pick_with(&lanes, 3, &[], &ctx_few).unwrap().harness,
+            "claude-code"
+        );
+
+        // 5 runs with exactly 40% crash and 40% zero-diff -> threshold is strictly > 40%.
+        let ctx_at_line = Context {
+            purpose: Some(Purpose::Code),
+            scorecard: vec![scorecard_row("claude-code", "code", 5, 0.40, 0.40)],
+        };
+        assert_eq!(
+            pick_with(&lanes, 3, &[], &ctx_at_line).unwrap().harness,
+            "claude-code"
+        );
+    }
+
+    #[test]
+    fn demotion_uses_the_purpose_on_the_context() {
+        let lanes = vec![lane("claude-code", 0, None), lane("codex", 0, None)];
+        let ctx = Context {
+            purpose: Some(Purpose::Review),
+            scorecard: vec![scorecard_row("claude-code", "code", 5, 0.9, 0.0)],
+        };
+        assert_eq!(
+            pick_with(&lanes, 3, &[], &ctx).unwrap().harness,
+            "claude-code"
+        );
+        let ctx = Context {
+            purpose: Some(Purpose::Code),
+            ..ctx
+        };
+        assert_eq!(pick_with(&lanes, 3, &[], &ctx).unwrap().harness, "codex");
     }
 }
 
@@ -662,5 +920,35 @@ mod db_tests {
         let writers = ["codex".to_string()];
         let r = resolve_auto(&db, &cfg, &host(), Some(Purpose::Review), &writers, None).unwrap();
         assert_eq!(r.harness, "claude-code");
+    }
+
+    #[test]
+    fn resolve_auto_demotes_lane_with_high_recent_crash_rate_from_db() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        let cfg = HqConfig::default();
+        // 3 exited claude-code runs, 2 crashed -> 67% crash rate (>40%), >=3 runs.
+        for (i, code) in [(0, 1), (1, 1), (2, 0)] {
+            let id = format!("hs-cc-{i}");
+            seed(&db, &id, "claude-code");
+            db.with_conn(|c| {
+                c.execute(
+                    "UPDATE harness_sessions SET status = 'exited' WHERE id = ?1",
+                    [&id],
+                )?;
+                registry::record_event(
+                    c,
+                    &id,
+                    "exited",
+                    "supervisor",
+                    Some(&format!(r#"{{"exit_code":{code}}}"#)),
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        }
+        let c = resolve_auto(&db, &cfg, &host(), Some(Purpose::Code), &[], None).unwrap();
+        assert_eq!(c.harness, "codex", "{c:?}");
+        assert!(c.reason.contains("demoted for reliability"), "{}", c.reason);
+        assert!(c.then.contains(&"claude-code".to_string()));
     }
 }

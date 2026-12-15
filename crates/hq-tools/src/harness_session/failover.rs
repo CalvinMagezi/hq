@@ -22,7 +22,7 @@ use hq_db::Database;
 use hq_db::harness_sessions_registry::{self as registry, HarnessSessionRow};
 use serde_json::{Value, json};
 
-use super::choose::{Lane, pick};
+use super::choose::{Context, Lane, lanes_for_with, pick_with};
 use super::{GoalText, NewWatch, Purpose, SpawnRequest, error_screen};
 use crate::agent_host::{self, Host, HostBackend, WorktreeBase};
 
@@ -370,9 +370,13 @@ async fn try_attempt(
         .iter()
         .map(|r| super::spec::canonical_name(&r.harness).to_string())
         .collect();
+    let ctx = {
+        let db2 = db.clone();
+        agent_host::blocking(move || Context::load(&db2, purpose)).await?
+    };
     let lanes: Vec<Lane> = {
-        let (db2, cfg2, host2) = (db.clone(), cfg.clone(), host.clone());
-        agent_host::blocking(move || super::choose::lanes_for(&db2, &cfg2, &*host2, purpose, None))
+        let (db2, cfg2, host2, ctx2) = (db.clone(), cfg.clone(), host.clone(), ctx.clone());
+        agent_host::blocking(move || lanes_for_with(&db2, &cfg2, &*host2, purpose, None, &ctx2))
             .await?
     };
     let usable: Vec<Lane> = lanes
@@ -380,7 +384,7 @@ async fn try_attempt(
         .filter(|l| !tried.contains(&super::spec::canonical_name(&l.name).to_string()))
         .cloned()
         .collect();
-    let Some(choice) = pick(&usable, cfg.agent_host.routing.spread(), &[]) else {
+    let Some(choice) = pick_with(&usable, cfg.agent_host.routing.spread(), &[], &ctx) else {
         let why: Vec<String> = usable
             .iter()
             .map(|l| {
