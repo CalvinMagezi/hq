@@ -622,7 +622,7 @@ mod tests {
         let existing = rusqlite::Connection::open_in_memory().unwrap();
         let idx = super::MIGRATIONS
             .iter()
-            .position(|(v, _)| *v == "215_retire_coder_jobs")
+            .position(|(v, _)| *v == "217_retire_coder_jobs")
             .unwrap();
         super::apply(&existing, &super::MIGRATIONS[..idx]).unwrap();
         assert!(has_table(&existing));
