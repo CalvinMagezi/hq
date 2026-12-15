@@ -593,6 +593,33 @@ async fn when_every_model_is_resting_the_session_blocks_and_names_them() {
 }
 
 #[tokio::test]
+async fn an_unreadable_lane_health_row_stops_the_session_instead_of_passing_as_healthy() {
+    let db = db();
+    // A row the reader cannot decode (text where a timestamp belongs) for model-a's lane only,
+    // so the session's own start check still passes and the failure is in the coder step.
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO lane_health (host, harness, cooldown_until, reason, kind, updated_at) \
+             VALUES ('local', ?1, 'garbage', 'r', 'quota', 0)",
+            [machine::model_lane("model-a")],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let script = Arc::new(Script {
+        models: vec!["model-a".into(), "model-b".into()],
+        ..Default::default()
+    });
+    let id = start(&db, script.clone(), prompt_args(json!({})))
+        .await
+        .unwrap();
+    finished(&id).await;
+    let reason = edge(&db, &id).blocked_reason.unwrap();
+    assert!(reason.contains("could not read the health"), "{reason}");
+    assert!(script.code_runs.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn the_repository_comes_from_the_argument_the_task_or_the_prompt() {
     let db = db();
     let display = task(&db);

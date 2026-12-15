@@ -222,7 +222,13 @@ impl Machine {
                 Ok(Some(c)) => {
                     resting.push(format!("{m} ({}, until {})", c.kind, c.cooldown_until))
                 }
-                _ => candidates.push(Some(m.clone())),
+                Ok(None) => candidates.push(Some(m.clone())),
+                // Fail closed: a lane table that cannot be read must not read as "healthy".
+                Err(e) => {
+                    return Err(Halt::Failed(format!(
+                        "could not read the health of coder model {m}: {e}"
+                    )));
+                }
             }
         }
         if models.is_empty() {
