@@ -1,4 +1,4 @@
-//! The first message a helper was started with (`sql/209_session_briefs.sql`), so the same work can
+//! The first message a helper was started with (`sql/210_session_briefs.sql`), so the same work can
 //! be started again on another lane. See `hq_tools::harness_session::failover`.
 
 use anyhow::Result;
