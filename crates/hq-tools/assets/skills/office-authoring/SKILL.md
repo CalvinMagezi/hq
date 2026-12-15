@@ -30,6 +30,17 @@ These tools may not be in your tool list yet: they load on demand. Call `tool_se
    - `slides`: give `content` as Markdown with one `## heading` per slide and a few bullets under each.
 2. `office_export` with the note path and a `format`: xlsx or csv for a sheet, docx for a document, pptx for a deck, pdf for any of them.
 
+## Build it where the owner can watch
+
+For anything that takes more than a minute to write (a long report, a deck of more than five slides, a sheet you are filling from research), do not disappear and come back with the finished file. Make the note first, with the outline, and fill it in:
+
+1. `office_create` straight away with the title and the outline: one `##` heading per section (or one `##` per slide) with the single line `_drafting_` under each, or, for a sheet, the columns and the first rows you already know. Tell the owner in one line that the note is open and where it is.
+2. Write each section as soon as you have it: `office_edit` with `append_block` (a document section, at the end, no need to read the note first), `add_card` (a slide) or `add_rows` (a sheet), or `replace_block` on a `_drafting_` section. The owner's open page updates as each one lands, so a wrong table layout or an off slide is caught after one section, not after the whole export.
+3. If the owner types a correction while you work ("use UGX", "skip section 4", "add Airtel Money too"), it reaches you at your next step. Apply it to the sections still to write and to the ones already written, and say in your next line that you did.
+4. When the last section is in, no `_drafting_` may be left (the check refuses a note that has one): then `office_check`, then `office_export`.
+
+A short file (one page, a small table) needs none of this: write it in one call.
+
 ## Making it look finished
 
 You cannot see the file, so write the note the way a careful designer would lay it out. The writers do the colour, fonts, spacing and widths; the structure is yours.

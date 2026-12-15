@@ -257,6 +257,54 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_note_built_section_by_section_fails_the_check_until_no_section_says_drafting() {
+        use hq_suite_adapter::author::{Kind, create_note};
+        let v = tempfile::tempdir().unwrap();
+        let rel = create_note(
+            v.path(),
+            Kind::Doc,
+            "Supplier plan",
+            None,
+            Some("## Summary\n\n_drafting_\n\n## Costs\n\n_drafting_\n"),
+            &[],
+        )
+        .unwrap();
+        let out = run(v.path(), &rel).await.unwrap();
+        assert_eq!(out["verdict"], FIX_FIRST, "{out}");
+        assert!(
+            out["issues"][0].as_str().unwrap().contains("drafting"),
+            "{out}"
+        );
+
+        // Sections land one at a time, at the end, with nothing read first.
+        let edit = crate::create_office_tools(v.path().to_path_buf(), None)
+            .into_iter()
+            .find(|t| t.name() == "office_edit")
+            .unwrap();
+        edit.execute(json!({"action": "append_block", "note": rel, "markdown": "## Next steps\n\nCall the three suppliers."}))
+            .await
+            .unwrap();
+        let text = std::fs::read_to_string(v.path().join(&rel)).unwrap();
+        assert!(
+            text.trim_end().ends_with("Call the three suppliers."),
+            "{text}"
+        );
+        assert!(
+            text.contains("_drafting_"),
+            "the sections before it are untouched"
+        );
+
+        // Writing the unfinished sections is what clears the check.
+        std::fs::write(
+            v.path().join(&rel),
+            text.replace("_drafting_", "Three quotes were asked for."),
+        )
+        .unwrap();
+        let done = run(v.path(), &rel).await.unwrap();
+        assert_eq!(done["verdict"], PASS, "{done}");
+    }
+
+    #[tokio::test]
     async fn only_office_notes_in_the_owners_folders_are_checked() {
         let v = vault_with("Notebooks/plain.md", "# plain\n");
         assert!(run(v.path(), "Notebooks/plain.md").await.is_err());
