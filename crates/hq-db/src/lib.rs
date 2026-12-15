@@ -72,6 +72,7 @@ pub mod sandbox_grants;
 pub mod search;
 pub mod self_tools;
 pub mod self_update_runs;
+pub mod session_briefs;
 pub mod session_checkouts;
 pub mod session_events;
 pub mod session_policies;

@@ -737,6 +737,19 @@ async fn launch_with(
         let note = blocking(move || preflight::close_note(&host, &ws)).await?;
         return Err(e.context(note));
     }
+    // What a fresh, un-narrowed helper was first told, so the same work can start again on another
+    // lane if this one fails before doing anything (`failover`). Never for a resume, a one-shot
+    // run or a helper held to the strict sandbox, whose brief is its task's stored text.
+    if !l.resuming
+        && l.one_shot.is_none()
+        && !strict
+        && let Some(brief) = l.prompt
+    {
+        let (id, brief) = (l.session_id.to_string(), brief.to_string());
+        if let Err(e) = db.with_conn(move |c| hq_db::session_briefs::record(c, &id, &brief)) {
+            tracing::warn!(session = %l.session_id, error = %e, "the helper's brief was not kept");
+        }
+    }
     // The audit record of an unsandboxed start is written before anything else is done with the
     // session: a helper running without its sandbox and without a record is never left behind.
     if let Some(grant) = &fresh {
