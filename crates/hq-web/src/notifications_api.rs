@@ -644,7 +644,7 @@ const ALLOW_RULE_ACTION: &str = "approve_rule";
 const OPEN_ACTION: &str = "open";
 /// What the apps write on that action's button.
 const LATER_OPEN_LABEL: &str = "Bring it back";
-const ENGAGEMENT_APPROVED: &str = "approved";
+pub(crate) const ENGAGEMENT_APPROVED: &str = "approved";
 
 /// What the owner's answer to a fetch request means for its site. When the site is now allowed
 /// throughout the chat, the requests waiting on it are answered too, so they stop piling up.

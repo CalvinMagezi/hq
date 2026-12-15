@@ -9,6 +9,7 @@ import { digestOf, splitHelpers } from '~/lib/inboxView'
 import type { Pile } from '~/lib/catchUp'
 import { NotificationCard } from './NotificationCard'
 import { NotificationDetail } from './NotificationDetail'
+import { HandoffDesk } from './HandoffDesk'
 import { NotifyCard } from './NotifyCard'
 import { UpdateRow, clockTime } from './UpdateRow'
 import { UPDATE_FILTERS, countByKind, updateKind, type UpdateFilter } from './updateKind'
@@ -235,6 +236,7 @@ export function InboxView(p: InboxViewProps) {
         {p.tab === 'pending' ? (
           <div className="hq-inbox-list">
             <NotifyCard />
+            <HandoffDesk items={mine} onDone={p.onRefresh} />
             {mine.map((n) => (
               <NotificationCard key={n.id} notification={n} selected={n.id === p.selected?.id} onAction={p.onAction} onAnswered={p.onAnswered} loadingAction={p.loadingAction} />
             ))}

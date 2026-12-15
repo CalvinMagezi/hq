@@ -1523,6 +1523,19 @@
         <item quantity="one">Restored %1$s</item>
         <item quantity="other">Restored %1$s</item>
     </plurals>
+    <string name="handoff_desk_title">Finished work</string>
+    <plurals name="handoff_desk_waiting">
+        <item quantity="one">%1$s finished piece of work is waiting</item>
+        <item quantity="other">%1$s finished pieces of work are waiting</item>
+    </plurals>
+    <string name="handoff_desk_body">Each card below lists what HQ assumed. This files the new notes from work that read nothing outside. Anything that replaces a note keeps waiting for your look.</string>
+    <string name="handoff_desk_file_all">File all %1$s</string>
+    <plurals name="handoff_desk_done">
+        <item quantity="one">Filed %1$s note.</item>
+        <item quantity="other">Filed %1$s notes.</item>
+    </plurals>
+    <string name="handoff_desk_partial">Filed %1$s. %2$s could not be filed and are still waiting.</string>
+    <string name="handoff_desk_failed">Could not file them. Try again.</string>
     <string name="inbox_search">Search the Inbox</string>
     <string name="inbox_open_title">Open %1$s</string>
     <string name="push_not_subscribed">This browser does not have notifications on.</string>

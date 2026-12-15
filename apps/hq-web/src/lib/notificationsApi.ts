@@ -281,3 +281,23 @@ export async function submitReviewedSafe(
 export function clearableUpdateIds(items: NotificationItem[]): string[] {
   return items.filter((i) => i.state === 'pending' && i.kind === 'value_item').map((i) => i.id)
 }
+
+/** A finished piece of work waiting for the owner's tap (`docs/HANDOFFS.md`). */
+export interface StagedHandoff {
+  id: string
+  title: string
+  /** The inbox item that carries its Approve and Reject, as `val_<id>`. */
+  item_id: string | null
+  tainted: boolean
+  /** It replaces a note, so it always gets its own look. */
+  replace: boolean
+}
+
+export async function fetchHandoffs(): Promise<StagedHandoff[]> {
+  return (await hqJson<{ handoffs: StagedHandoff[] }>('/api/handoffs')).handoffs
+}
+
+/** One tap for everything that waits and is safe to file together; the rest stays for a look. */
+export function fileSafeHandoffs(): Promise<{ filed: number; failed: number; left_for_you: number }> {
+  return hqJson('/api/handoffs/file-safe', 'POST')
+}

@@ -59,3 +59,13 @@ A second tap, from this phone or another device, finds nothing left to do.
 | The table | `crates/hq-db/sql/214_handoffs.sql`, `crates/hq-db/src/handoffs.rs` |
 | The tool, and what a tap does | `crates/hq-tools/src/handoff/` |
 | Approve and Reject on the item, the list | `crates/hq-web/src/handoff_api.rs` |
+
+## Filing several at once
+
+When two or more finished pieces of work wait, the web Inbox shows a card above the requests with one
+button, "File all N" (`POST /api/handoffs/file-safe`). It goes through the same path as each item's own
+Approve: the note is filed, then the item is answered. It only takes handoffs that add a new note and were
+staged by a session that read no outside text. A handoff that replaces a note, or came from a session that
+read outside text, is skipped and keeps waiting for its own look (the answer counts them as
+`left_for_you`). The Needs-you list stays the one place decisions live; this is a button on it, not a
+second surface.
