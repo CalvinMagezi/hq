@@ -231,6 +231,12 @@ impl SessionBuilder {
                 Some(&self.config),
             ));
             tools.extend(hq_tools::wake::create_wake_tools(db.clone()));
+            // Finished non-code work waits for the owner's one tap. The tool only stages; what
+            // the tap does is in the owner's answer route (`docs/HANDOFFS.md`).
+            tools.extend(hq_tools::handoff::create_handoff_tools(
+                db.clone(),
+                vault_path.to_path_buf(),
+            ));
             // Clearing what no longer needs the owner: the tool refuses a launched helper and
             // a background turn itself.
             // It was registered over MCP only, so the owner's own chat could not call it.

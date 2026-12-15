@@ -64,6 +64,7 @@ pub fn create_harness_session_tools(
         }),
         Box::new(crate::harness_session::decisions::TaskDecisionsTool { db: db.clone() }),
         Box::new(crate::harness_session::stats::HarnessSessionStatsTool { db: db.clone() }),
+        Box::new(crate::harness_session::scorecard::HelperScorecardTool { db: db.clone() }),
         Box::new(crate::harness_session::subscribe::HarnessSessionSubscribeTool { db: db.clone() }),
         Box::new(
             crate::harness_session::subscribe::HarnessSessionUnsubscribeTool { db: db.clone() },
