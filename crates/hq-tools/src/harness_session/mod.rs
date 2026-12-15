@@ -45,6 +45,7 @@ pub mod merge;
 pub mod mission;
 pub mod narrow;
 mod origin;
+pub mod owner_note;
 pub mod policy;
 pub mod pr_checks;
 mod preflight;
