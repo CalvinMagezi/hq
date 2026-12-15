@@ -64,7 +64,7 @@ fn seed_with_task(db: &Database, id: &str) -> String {
     task
 }
 
-fn task_state(db: &Database, task: &str) -> (String, usize) {
+pub(super) fn task_state(db: &Database, task: &str) -> (String, usize) {
     db.with_conn(|c| {
         let status = hq_db::tasks::get_task(c, task)?.unwrap().status;
         Ok((status, hq_db::tasks::list_comments(c, task)?.len()))
@@ -72,7 +72,7 @@ fn task_state(db: &Database, task: &str) -> (String, usize) {
     .unwrap()
 }
 
-fn seed_for(db: &Database, id: &str, mission: Option<&str>) {
+pub(super) fn seed_for(db: &Database, id: &str, mission: Option<&str>) {
     let id = id.to_string();
     db.with_conn(move |c| {
         registry::insert(
@@ -151,7 +151,7 @@ fn stub_summarizer(outcome: std::result::Result<&'static str, &'static str>) -> 
 /// The production budget is sized for a real sweep. A loaded test machine
 /// can take longer than that to fork the fake host's shell, which reads as
 /// an unreachable host and posts nothing, so behaviour tests get room.
-const TEST_HOST_BUDGET: Duration = Duration::from_secs(60);
+pub(super) const TEST_HOST_BUDGET: Duration = Duration::from_secs(60);
 
 async fn sweep(db: &Database, host: &ScriptedHost, s: Option<&Summarizer>) {
     let host = host.clone();
@@ -1280,6 +1280,7 @@ async fn a_sweep_records_a_silent_host_as_an_outage() {
         unreachable_after: Some(Duration::ZERO),
         driver_grace: Duration::ZERO,
         stall_after: None,
+        config: None,
         fleet: FleetQuiet::off(),
     };
     supervise(&db, None, resolve, sweep).await.unwrap();
@@ -1589,6 +1590,7 @@ async fn sweep_with_grace(db: &Database, host: &ScriptedHost) {
         unreachable_after: None,
         driver_grace: GRACE,
         stall_after: None,
+        config: None,
         fleet: FleetQuiet::off(),
     };
     supervise(db, None, resolve, sweep).await.unwrap();
@@ -1774,6 +1776,7 @@ async fn sweep_fleet(db: &Database, host: &ScriptedHost, fleet: FleetQuiet) {
         unreachable_after: None,
         driver_grace: GRACE,
         stall_after: None,
+        config: None,
         fleet,
     };
     supervise(db, None, resolve, sweep).await.unwrap();
@@ -2106,6 +2109,7 @@ async fn sweep_stalling(db: &Database, host: &ScriptedHost) {
         unreachable_after: None,
         driver_grace: GRACE,
         stall_after: Some(Duration::ZERO),
+        config: None,
         fleet: FleetQuiet::off(),
     };
     supervise(db, None, resolve, sweep).await.unwrap();

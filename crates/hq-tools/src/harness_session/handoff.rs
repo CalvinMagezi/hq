@@ -84,7 +84,7 @@ fn task_description(description: &str, acceptance: &str) -> String {
 }
 
 /// What the agent is told when the caller wrote no prompt of their own.
-fn default_prompt(task: &t::Task, acceptance: &str) -> String {
+pub(super) fn default_prompt(task: &t::Task, acceptance: &str) -> String {
     let mut prompt = format!("Work on HQ task {}: {}", task.display_id, task.title);
     if let Some(d) = non_blank(&task.description) {
         prompt.push_str(&format!("\n\n{d}"));

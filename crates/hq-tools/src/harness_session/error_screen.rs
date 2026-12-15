@@ -25,6 +25,12 @@ const PHRASES: &[&str] = &[
 /// The error line when the bottom of `screen` shows an authentication or API-key failure.
 /// Secrets in the line are redacted and it is cut to a short length.
 pub fn detect(screen: &str) -> Option<String> {
+    tail_match(screen, PHRASES)
+}
+
+/// The freshest of the last rows of `screen` that holds one of `phrases` (lowercase), redacted
+/// and cut short.
+pub(super) fn tail_match(screen: &str, phrases: &[&str]) -> Option<String> {
     let rows: Vec<&str> = screen
         .lines()
         .map(str::trim)
@@ -34,7 +40,7 @@ pub fn detect(screen: &str) -> Option<String> {
     // The last matching row is the freshest.
     let line = tail.iter().rev().find(|row| {
         let lower = row.to_lowercase();
-        PHRASES.iter().any(|p| lower.contains(p))
+        phrases.iter().any(|p| lower.contains(p))
     })?;
     let line: String = line.chars().take(MAX_LINE_CHARS).collect();
     Some(hq_core::redact::redact_secrets(&line))

@@ -54,6 +54,34 @@ lighter lanes), not a ranking of what any vendor is good at: set your own. An ag
 delegating with `harness: "auto"` chooses the same way among its own agent and the ones in
 `agent_host.teams.harnesses`; with none listed that is its own agent.
 
+### When a lane fails before it starts (`agent_host.failover`)
+
+A helper can stop at a sign-in that ran out, a usage or rate limit, or a sandbox that will not start
+(the nested macOS sandbox a codex run dies in). If HQ can show it changed nothing, it does not ask
+you which lane to use next: `harness_session::failover` stops the failed session (or reads its
+exit), takes the clean worktree back, and starts the same brief on the next lane of the routing order
+that is usable now and has not failed in this chain.
+
+- **Nothing changed** means no `finished` or `commit` event, no `report_done`, and the host's own look
+  at the folder (`worktree.status` against the commit it started at) shows no changed file and no new
+  commit. A host that cannot look is taken as work: HQ never guesses "nothing".
+- **What carries over:** the task, goal and definition of done, the chat that watches it (and Drive,
+  if it was on), the parent session, the branch (a clean worktree is made again on it), the
+  `owns` paths and the command policy. The brief is what the helper was first told (`session_briefs`,
+  kept for fresh starts only), else its task's text, else its goal.
+- **What does not move:** a helper held to the strict sandbox, one with its sandbox lifted, a stack
+  run, an agent you run by hand, and a start from text an outsider could have written. The owner is
+  told as before, with a line saying why HQ did not move it.
+- **Limits:** `max_moves` (3) per piece of work, and a lane is never tried twice in a chain.
+- **What you see:** one task comment, the events `failed_over` and `failed_over_from`, and one line in
+  the chat. The line has no model turn behind it. Screen text is read for fixed phrases and kept in
+  the event only; it is never copied into a chat message or a task comment.
+
+Drive also heals itself for one cause. A guard that switched it off because the helper's task had
+left `in_progress` switches it back on when the task is `in_progress` again
+(`registry::restore_drives_after_task_resumed`, one pass per supervisor sweep). Drive you switched
+off, the instruction budget, the key allowance and the no-progress stop stay off.
+
 ### Choosing the model
 
 `harness_session_spawn`, `harness_session_handoff` and `hq sessions spawn --model <id>` take an

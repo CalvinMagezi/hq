@@ -176,6 +176,22 @@ async fn handle_due(
     }
     let task = linked_task(state, &row);
     let meta = |mode: &str| json!({"session_id": row.id, "reason": reason, "mode": mode});
+    if reason == registry::WAKE_MOVED {
+        // HQ already moved the work and the new session is driven as the old one was: the chat
+        // gets one plain line and no model turn.
+        let arc = Arc::new(state.db.clone());
+        let line = hq_tools::harness_session::failover::moved_line(&arc, &row)
+            .unwrap_or_else(|| headline(&row, task.as_ref(), &reason));
+        let text = format!("{line}{}", task_sentence(task.as_ref()));
+        crate::ws::post_assistant_message(
+            state,
+            &thread,
+            &text,
+            &json!({"driver": meta(MODE_UPDATE)}),
+        );
+        broadcast_sync(state, &thread);
+        return;
+    }
     if row.drive {
         if let Some(stop) = driver_guard(state, &row, task.as_ref(), &reason, cfg) {
             switch_off(state, &row, task.as_ref(), &reason, &stop);
@@ -448,6 +464,7 @@ fn switch_off(
         "exited" => "an exit",
         registry::WAKE_REPORTED_BLOCKED => "that it cannot go on",
         registry::WAKE_STALLED => "no new output for a while",
+        registry::WAKE_MOVED => "work moved to another lane",
         _ => "a check-in with nothing new",
     };
     let status = row

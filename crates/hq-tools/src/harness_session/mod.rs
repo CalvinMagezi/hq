@@ -28,6 +28,7 @@ pub use parent_reporter::{ParentReporter, install_parent_reporter};
 pub mod dismiss;
 pub mod error_screen;
 pub mod events;
+pub mod failover;
 mod fallback;
 pub mod finish_record;
 pub mod fleet;
