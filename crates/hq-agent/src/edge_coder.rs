@@ -1,0 +1,242 @@
+//! The coder loop behind HQ's native `hq-edge` harness (`hq_tools::harness_session::edge`).
+//!
+//! One in-process child of the `coder` role, confined to the session's checkout (file and search
+//! tools, no shell), run directly by [`AgentService`]: no orchestrator turn sits above it. The
+//! child's own `CostUpdate` events give the real tokens and dollars, so the session records spend
+//! from the provider's accounting, not an estimate.
+
+use crate::agents::{AgentService, ChildExecContext, ChildPlan, ChildRequest, ChildStatus};
+use anyhow::{Result, anyhow};
+use async_trait::async_trait;
+use hq_core::config::HqConfig;
+use hq_core::types::{EnvelopeKind, SessionEvent, SubagentType};
+use hq_db::Database;
+use hq_tools::harness_session::edge::live::{Coder, classify_unavailable};
+use hq_tools::harness_session::edge::machine::{CoderDone, CoderRun, ModelUnavailable};
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// Most router models offered after the `code` alias.
+const MAX_EXTRA_MODELS: usize = 3;
+
+pub struct AgentCoder {
+    config: Arc<HqConfig>,
+    db: Arc<Database>,
+}
+
+impl AgentCoder {
+    pub fn new(config: Arc<HqConfig>, db: Arc<Database>) -> Self {
+        Self { config, db }
+    }
+}
+
+/// What the child is told. The failing step's lines and the owner's notes are the only context
+/// beyond the task: nothing else of the CI log reaches it.
+pub(crate) fn brief(run: &CoderRun) -> String {
+    let mut text = format!(
+        "Work only inside {path}. Do not run commands and do not use a shell. Do not touch .github/. \
+         Finish with the list of files you changed and why.\n",
+        path = run.checkout.display()
+    );
+    if let Some(tail) = &run.ci_tail {
+        text.push_str(
+            "\nCI failed on the change you published. Make the change the failing step asks for. \
+             A formatter or linter cannot run here, so apply its complaint by hand, exactly.\n\n\
+             The failing step's own lines:\n",
+        );
+        text.push_str(tail);
+    }
+    if !run.steering.is_empty() {
+        text.push_str("\nThe owner added, while you were working:\n");
+        for note in &run.steering {
+            text.push_str(&format!("- {note}\n"));
+        }
+    }
+    text
+}
+
+/// Adds up the latest `CostUpdate` of each run in a stream of envelopes.
+#[derive(Default)]
+pub(crate) struct Spend {
+    latest: Mutex<HashMap<String, (u64, u64, f64, String)>>,
+}
+
+impl Spend {
+    pub(crate) fn note(&self, run_id: &str, kind: &EnvelopeKind) {
+        if let EnvelopeKind::Session(SessionEvent::CostUpdate {
+            total_usd,
+            input_tokens,
+            output_tokens,
+            model,
+            ..
+        }) = kind
+        {
+            self.latest
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(
+                    run_id.to_string(),
+                    (*input_tokens, *output_tokens, *total_usd, model.clone()),
+                );
+        }
+    }
+
+    pub(crate) fn total(&self) -> (i64, i64, f64, Option<String>) {
+        let all = self.latest.lock().unwrap_or_else(|e| e.into_inner());
+        let model = all.values().last().map(|v| v.3.clone());
+        (
+            all.values().map(|v| v.0 as i64).sum(),
+            all.values().map(|v| v.1 as i64).sum(),
+            all.values().map(|v| v.2).sum(),
+            model,
+        )
+    }
+}
+
+fn service(config: &HqConfig, db: &Arc<Database>, checkout: &Path) -> Result<AgentService> {
+    let provider = crate::builder::provider_for(config)?;
+    let session_config = crate::session::SessionConfig {
+        model: hq_core::config::resolve_session_model(config),
+        ..Default::default()
+    };
+    Ok(AgentService::new(
+        provider,
+        config.vault_path.clone(),
+        vec![checkout.to_path_buf()],
+        session_config,
+        hq_core::types::SecurityProfile::Guarded,
+        // One level only: this child may not start children of its own.
+        0,
+        1,
+        Duration::from_secs(config.collaboration.subagent_timeout_secs),
+    )
+    .confined_to(Some(checkout.to_path_buf()))
+    .with_db(Some(db.clone())))
+}
+
+#[async_trait]
+impl Coder for AgentCoder {
+    fn models(&self) -> Vec<String> {
+        // The router's own coding alias first, then what the owner's enabled providers declare.
+        let mut models = vec!["code".to_string()];
+        for p in self.config.providers.iter().filter(|p| p.enabled) {
+            for m in &p.models {
+                if models.len() <= MAX_EXTRA_MODELS && !models.contains(m) {
+                    models.push(m.clone());
+                }
+            }
+        }
+        models
+    }
+
+    async fn run(&self, run: CoderRun) -> Result<CoderDone> {
+        let service = service(&self.config, &self.db, &run.checkout)?;
+        let mut child = ChildRequest::new(
+            format!("edge-{}-{}", run.session_id, run.attempt),
+            run.goal.clone(),
+        );
+        child.agent_type = SubagentType::Coder;
+        child.context = Some(brief(&run));
+        child.allowed_paths = Some(vec![run.checkout.clone()]);
+        child.model = run.model.clone();
+        let spend = Arc::new(Spend::default());
+        let sink = {
+            let spend = spend.clone();
+            Arc::new(move |e: hq_core::types::SessionEventEnvelope| spend.note(&e.run_id, &e.kind))
+        };
+        let ctx = ChildExecContext {
+            envelope_sink: Some(sink),
+            ..Default::default()
+        };
+        let outcomes = service.execute(ChildPlan::single(child), ctx).await;
+        let outcome = outcomes
+            .into_iter()
+            .next()
+            .ok_or_else(|| anyhow!("the coder returned no result"))?;
+        let (tokens_in, tokens_out, cost_usd, seen) = spend.total();
+        let model = seen
+            .or_else(|| outcome.effective_model.as_ref().map(|m| format!("{m:?}")))
+            .or(run.model.clone())
+            .unwrap_or_else(|| "router".into());
+        match outcome.status {
+            ChildStatus::Completed => Ok(CoderDone {
+                summary: outcome.output,
+                model,
+                tokens_in,
+                tokens_out,
+                cost_usd,
+            }),
+            _ => {
+                let message = outcome.error.unwrap_or(outcome.output);
+                match classify_unavailable(&message) {
+                    Some(kind) => Err(anyhow::Error::new(ModelUnavailable {
+                        model: run.model.unwrap_or(model),
+                        kind,
+                        message,
+                    })),
+                    None => Err(anyhow!("the coder stopped: {message}")),
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn run() -> CoderRun {
+        CoderRun {
+            session_id: "hs-x".into(),
+            checkout: PathBuf::from("/scratch/edge-work/hs-x/o/r"),
+            goal: "fix it".into(),
+            ci_tail: None,
+            steering: vec![],
+            model: None,
+            attempt: 0,
+        }
+    }
+
+    #[test]
+    fn the_brief_confines_the_child_and_carries_only_the_tail_and_the_owners_notes() {
+        let first = brief(&run());
+        assert!(first.contains("Work only inside /scratch/edge-work/hs-x/o/r"));
+        assert!(first.contains("do not use a shell") && first.contains(".github/"));
+        assert!(!first.contains("CI failed"));
+        let mut fix = run();
+        fix.ci_tail = Some("error[E0425]: cannot find value `x`\n".into());
+        fix.steering = vec!["use tabs".into()];
+        let text = brief(&fix);
+        assert!(text.contains("cannot find value `x`") && text.contains("- use tabs"));
+    }
+
+    #[test]
+    fn spend_takes_the_latest_total_of_each_run_not_every_update() {
+        let spend = Spend::default();
+        let update = |usd: f64, input: u64| {
+            EnvelopeKind::Session(SessionEvent::CostUpdate {
+                total_usd: usd,
+                input_tokens: input,
+                output_tokens: 10,
+                model: "m".into(),
+                is_fallback: false,
+            })
+        };
+        spend.note("r1", &update(0.01, 100));
+        spend.note("r1", &update(0.03, 300));
+        spend.note("r2", &update(0.02, 50));
+        spend.note(
+            "r2",
+            &EnvelopeKind::RunFinished {
+                outcome: "done".into(),
+            },
+        );
+        let (tin, tout, usd, model) = spend.total();
+        assert_eq!((tin, tout), (350, 20));
+        assert!((usd - 0.05).abs() < 1e-9);
+        assert_eq!(model.as_deref(), Some("m"));
+    }
+}
