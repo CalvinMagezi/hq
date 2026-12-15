@@ -101,7 +101,12 @@ pub fn resume_awaiting(db: &Arc<Database>, rows: &[HarnessSessionRow], host: &Ho
         let Ok(harness) = resolve(&row.harness) else {
             continue;
         };
-        let env = launch_env(&harness, &row.id);
+        let mut env = launch_env(&harness, &row.id);
+        if super::autonomy::scratch_wanted(&agent_host_config())
+            && super::autonomy::prepare_scratch(host, &row.cwd)
+        {
+            env.push(super::autonomy::scratch_env(&row.cwd));
+        }
         // The host does not keep the MCP token, so an ACP agent that asked for it gets a fresh one.
         let mcp = harness
             .gives_hq_mcp()
@@ -656,15 +661,33 @@ async fn launch_with(
         _ => Vec::new(),
     };
     let mut grants = {
-        let (db, host, session) = (db.clone(), l.host.clone(), l.session_id.to_string());
+        let (db, host, session, cwd) = (
+            db.clone(),
+            l.host.clone(),
+            l.session_id.to_string(),
+            l.cwd.to_string(),
+        );
         blocking(move || {
-            let paths = super::sandbox_request::HostPaths::probe(host);
-            super::sandbox_request::launch_delta(
+            let paths = super::sandbox_request::HostPaths::probe(host.clone());
+            let cfg = super::agent_host_config();
+            // The registries and caches the project's own files call for, so the helper never has
+            // to ask for them (`agent_host.autonomy.presets`).
+            let presets = match &paths {
+                Some(p) => super::autonomy::preset_grants(
+                    &cfg,
+                    &host,
+                    &cwd,
+                    &hq_core::grants::PathView::home(p),
+                ),
+                None => Default::default(),
+            };
+            super::sandbox_request::launch_delta_with(
                 &db,
-                &super::agent_host_config(),
+                &cfg,
                 &session,
                 paths.as_ref().map(|p| p as &dyn hq_core::grants::PathView),
                 chrono::Utc::now().timestamp(),
+                presets,
             )
         })
         .await?
@@ -689,12 +712,30 @@ async fn launch_with(
         None if l.resuming => still_unsandboxed(db, l.session_id),
         None => None,
     };
+    // HQ's sandbox is the boundary: Codex must not try to apply its own inside it.
+    let nested = |args: Vec<String>| {
+        super::autonomy::with_outer_sandbox(
+            args,
+            harness.spec.kind,
+            &agent_host_config(),
+            !matches!(unsandboxed, Some(crate::agent_host::Lift::Full)),
+        )
+    };
+    let mut env = launch_env(harness, l.session_id);
+    // Scratch files go in the helper's own worktree, not the shared temporary folder, which is
+    // where a sandboxed tool keeps hitting a wall (`agent_host.autonomy.scratch_tmp`).
+    if super::autonomy::scratch_wanted(&agent_host_config()) {
+        let (host, cwd) = (l.host.clone(), l.cwd.to_string());
+        if blocking(move || super::autonomy::prepare_scratch(&host, &cwd)).await? {
+            env.push(super::autonomy::scratch_env(l.cwd));
+        }
+    }
     let request = LaunchRequest {
         name: l.session_id.to_string(),
         kind: harness.spec.kind.to_string(),
         cwd: l.cwd.to_string(),
         label: workspace_label(&harness.name, l.label),
-        env: launch_env(harness, l.session_id),
+        env,
         args: match l.one_shot {
             Some(brief) => harness.one_shot_args(brief).ok_or_else(|| {
                 anyhow::anyhow!(
@@ -707,6 +748,7 @@ async fn launch_with(
                     build_args(harness, l.session_id, l.resume_token, l.resuming),
                     l.policy,
                 );
+                args = nested(args);
                 args.extend(prompt_at_start.iter().cloned());
                 args
             }
@@ -714,7 +756,9 @@ async fn launch_with(
         command: profile.and_then(|p| p.command.clone()),
         resume_args: match l.one_shot {
             Some(_) => None,
-            None => restart_args(harness, l.session_id).map(|a| with_policy_args(a, l.policy)),
+            None => {
+                restart_args(harness, l.session_id).map(|a| nested(with_policy_args(a, l.policy)))
+            }
         },
         mcp,
         start_timeout: l.host.launch_bound(),

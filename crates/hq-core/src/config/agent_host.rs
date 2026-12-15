@@ -112,6 +112,11 @@ pub struct AgentHostConfig {
     #[serde(default)]
     pub unsandboxed: super::UnsandboxedConfig,
 
+    /// HQ answering a helper's routine requests (a registry, a cache, a scratch folder, a start in
+    /// one of your work folders) itself instead of asking you. See [`super::AutonomyConfig`].
+    #[serde(default)]
+    pub autonomy: super::AutonomyConfig,
+
     /// Whether HQ on another machine may ask this machine's host to update itself from a signed
     /// release, and which channel and repository it follows.
     #[serde(default)]
@@ -151,8 +156,9 @@ pub struct AgentHostConfig {
     pub host_run_unasked_in_work_folders: bool,
 
     /// More folders that hold your projects, besides the usual places. An absolute path, or one
-    /// starting with `~/` for any home folder. A command runs with no card only inside one of
-    /// them (never in the folder itself), so a repository you downloaded elsewhere still asks.
+    /// starting with `~/` for any home folder. A command runs with no card, and a helper starts
+    /// with no card (`autonomy.silent_spawn`), only inside one of them (never in the folder
+    /// itself), so a repository you downloaded elsewhere still asks.
     #[serde(default)]
     pub host_run_work_roots: Vec<String>,
 
@@ -1015,6 +1021,7 @@ impl Default for AgentHostConfig {
             driver_grace_minutes: default_driver_grace_minutes(),
             stall_minutes: default_stall_minutes(),
             unsandboxed: Default::default(),
+            autonomy: Default::default(),
             update: Default::default(),
             drive_new_watches: default_drive_new_watches(),
             drive_team_workers: default_drive_team_workers(),

@@ -13,6 +13,8 @@ const USUAL_ROOTS: &[&str] = &[
     "Documents/GitHub",
     "Documents/Projects",
     "Documents/Code",
+    // Where HQ makes a helper's own worktree (`<HQ folder>/worktrees/<repository>/<session>`).
+    "Documents/HQ/worktrees",
     "GitHub",
     "Developer",
     "Projects",
