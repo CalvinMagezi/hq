@@ -11,6 +11,7 @@ creative
 gateway
 git
 github
+handoff
 memory
 quality
 session

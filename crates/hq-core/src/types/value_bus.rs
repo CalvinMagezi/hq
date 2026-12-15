@@ -164,6 +164,7 @@ pub const DESK_WAIT_SOURCE: &str = "desk_agent_waiting";
 /// owner's devices only. It counts against the nudge budget.
 pub const HOST_BEHIND_SOURCE: &str = "host_behind";
 pub const DEVICE_ONLY_SOURCES: &[&str] = &[
+    crate::handoff::SOURCE,
     HOST_BEHIND_SOURCE,
     DESK_WAIT_SOURCE,
     SUITE_REFRESH_SOURCE,

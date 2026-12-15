@@ -81,6 +81,10 @@ pub(crate) fn alerts_owner(
         if source == QUIET_ASK_SOURCE {
             return false;
         }
+        // Staged work waits in the Inbox and the Decision Desk; the owner opens it when ready.
+        if source == hq_core::handoff::SOURCE {
+            return false;
+        }
         return owner_only
             || (!crate::notifications_api::is_notice(dedup_key)
                 && Topic::of_source(source) != Topic::Helpers);

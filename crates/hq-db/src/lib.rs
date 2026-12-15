@@ -32,6 +32,7 @@ pub mod host_behind;
 pub mod host_builds;
 pub mod host_jobs;
 
+pub mod handoffs;
 pub mod host_outages;
 pub mod inbox_clear;
 pub mod inbox_prefs;

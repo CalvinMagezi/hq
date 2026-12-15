@@ -710,6 +710,8 @@ fn session_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             "/api/harness-sessions/{id}/cap",
             put(desk_cap_api::set_cap_handler),
         )
+        // Owner-only: what waits for the owner's one tap (`docs/HANDOFFS.md`).
+        .route("/api/handoffs", get(handoff_api::list_handler))
         // The desktop says a device waits for its digits; it only informs, nothing here pairs.
         .route(
             "/api/desktop/pairing-pending",
