@@ -1137,6 +1137,20 @@ the goal and criteria in force at the time (`registry::list_events`).
   is the only tool that ends it, and it is never called as a side effect of a mode change.
   After a resume the row keeps its goal, so Drive can be turned on again.
 
+
+### Wake on a clean close
+
+A driven helper that says `report_done`, or exits, with its task at `ready_for_review` or `complete`
+starts one follow-up turn in its owning chat (`crates/hq-web/src/session_driver/chain.rs`). The turn
+is told the close summary (the helper's words, bounded and marked as data), the session's branch and
+head commit, the task and its status, and the open tasks in the same initiative whose only remaining
+blocker is this one. Nothing chains when the helper failed (task not at review or complete), was
+stopped, is lost, is not a worker on the task, or is observed (Drive off by the owner, the gate or a
+guard other than the session ending). A session chains once, and a chat runs at most
+`MAX_CHAIN_DEPTH` (5) chained turns since the owner last wrote in it; at the cap the chat gets one
+`Needs you:` line. The turn runs under the usual governance: a push, `pr_merge` or `sandbox: "off"`
+still stops at its approval card.
+
 ## Asking for sandbox access (`sandbox_request`)
 
 A helper under the strict sandbox that needs something outside its wall calls `sandbox_request`

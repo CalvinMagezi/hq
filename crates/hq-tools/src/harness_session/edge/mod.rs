@@ -1,0 +1,406 @@
+//! `hq-edge`: a native coding harness that runs inside HQ instead of in a host pane.
+//!
+//! It sits behind the ordinary `harness_session_*` tools: `harness_session_spawn` with
+//! `harness: "hq-edge"` writes a real `harness_sessions` row (host `local`) plus an
+//! `edge_sessions` row, and a Rust state machine ([`machine`]) walks the phases
+//! `cloning -> editing -> publishing -> waiting_ci -> diagnosing_ci -> fixing_ci ->
+//! ready_for_review | blocked`. Only `editing` and `fixing_ci` spend tokens. Status, events, send,
+//! watch and stop reach the session through the same tools as any other; the hooks live in
+//! `control.rs` (`stop`, `send`, `status`, `liveness`) and `tools/spawn.rs`.
+//!
+//! Plan: the edge harness slices of `docs/plans/edge-coding-worker.md`.
+
+pub mod live;
+pub mod machine;
+pub mod phase;
+#[cfg(test)]
+mod tests;
+
+use crate::agent_host::{AgentInfo, AgentStatus};
+use anyhow::{Result, bail};
+use hq_db::Database;
+use hq_db::harness_sessions_registry::{self as registry, HarnessSessionRow};
+use machine::{Limits, Machine, Steps};
+use phase::Phase;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
+
+/// The harness name callers pass to `harness_session_spawn`.
+pub const HARNESS: &str = "hq-edge";
+/// The host an edge session reports: it runs in HQ's own process.
+pub const HOST: &str = "local";
+/// Fix attempts after a failed CI run, before the session blocks.
+pub const MAX_FIXES: u32 = 3;
+
+struct Running {
+    machine: Arc<Machine>,
+    abort: tokio::task::AbortHandle,
+}
+
+static RUNNING: LazyLock<Mutex<HashMap<String, Running>>> = LazyLock::new(Default::default);
+
+fn running() -> std::sync::MutexGuard<'static, HashMap<String, Running>> {
+    RUNNING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn is_edge(row: &HarnessSessionRow) -> bool {
+    row.harness == HARNESS
+}
+
+/// Whether this process is driving `session_id` right now.
+pub fn is_driving(session_id: &str) -> bool {
+    running().contains_key(session_id)
+}
+
+/// What the supervisor sees for an edge session: alive while this process drives it. It has no
+/// pane, so every pane field is empty; `Working` keeps the pane-driven loops (Drive, dialog
+/// dismissal) from treating it as idle.
+pub fn agent_info(row: &HarnessSessionRow) -> Option<AgentInfo> {
+    is_driving(&row.id).then(|| AgentInfo {
+        name: Some(row.agent_name.clone()),
+        kind: HARNESS.into(),
+        status: AgentStatus::Working,
+        pane_id: String::new(),
+        workspace_id: String::new(),
+        cwd: row.cwd.clone(),
+        title: Some("hq-edge".into()),
+        state_change_seq: 0,
+        launch_pending: false,
+        agent_session_id: None,
+        exited: false,
+        exit_code: None,
+        rule: Some("edge".into()),
+        pending: None,
+        pending_seq: None,
+        acp: None,
+    })
+}
+
+/// Everything a spawn needs from outside: the steps, the repositories the owner allows and the
+/// limits. [`spawn`] builds the real one; the tests build their own.
+pub struct Env {
+    pub steps: Arc<dyn Steps>,
+    pub allowed_repos: Vec<String>,
+    pub limits: Limits,
+}
+
+fn arg<'a>(args: &'a Value, key: &str) -> &'a str {
+    args.get(key).and_then(Value::as_str).unwrap_or("").trim()
+}
+
+/// `owner/name` as GitHub spells it.
+fn valid_repo(repo: &str) -> bool {
+    static RE: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$").unwrap()
+    });
+    RE.is_match(repo) && !repo.contains("..") && repo.split('/').all(|p| !p.starts_with('.'))
+}
+
+/// A GitHub `owner/name` in free text: a URL or a bare pair after the word "repository".
+fn repo_in(text: &str) -> Option<String> {
+    static RE: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?i)(?:github\.com[/:]|repository:?\s+|repo:?\s+)([A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100})",
+        )
+        .unwrap()
+    });
+    let found = RE.captures(text)?.get(1)?.as_str();
+    let found = found.trim_end_matches(".git").trim_end_matches(['.', ',']);
+    valid_repo(found).then(|| found.to_string())
+}
+
+/// The repository: the `repo` argument, else the task's text, else the prompt.
+pub(crate) fn repo_for(args: &Value, task_text: &str) -> Result<String> {
+    let explicit = arg(args, "repo");
+    if !explicit.is_empty() {
+        if !valid_repo(explicit) {
+            bail!("`repo` must be owner/name");
+        }
+        return Ok(explicit.to_string());
+    }
+    repo_in(task_text)
+        .or_else(|| repo_in(arg(args, "prompt")))
+        .or_else(|| repo_in(arg(args, "goal")))
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "hq-edge works on a GitHub repository: pass `repo` (owner/name), or name it in the task or the prompt"
+            )
+        })
+}
+
+fn branch_slug(task_display: Option<&str>, session_id: &str) -> String {
+    let base = match task_display {
+        Some(d) => d.to_ascii_lowercase(),
+        None => session_id.trim_start_matches("hs-").to_string(),
+    };
+    let slug: String = base
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    format!("hq/{slug}")
+}
+
+/// Starts an edge session: validates, writes both rows, and starts the machine in the background.
+/// Returns the same shape other harnesses do (`session_id`, `harness`, `host`, ...).
+pub async fn spawn_with(db: &Arc<Database>, args: &Value, env: Env) -> Result<Value> {
+    if let h @ 1.. = arg(args, "host").len()
+        && arg(args, "host") != HOST
+    {
+        let _ = h;
+        bail!("hq-edge runs on host \"local\" only");
+    }
+    let now = chrono::Utc::now().timestamp();
+    if let Some(c) = hq_db::lane_health::active_for(db, HOST, HARNESS, now)? {
+        bail!(
+            "hq-edge is resting ({}: {}) until {}; pick another lane or try later",
+            c.kind,
+            c.reason,
+            c.cooldown_until
+        );
+    }
+    let task_ref = arg(args, "task_id").to_string();
+    let (task, task_display, task_text) = match task_ref.is_empty() {
+        true => (None, None, String::new()),
+        false => {
+            let r = task_ref.clone();
+            db.with_conn(move |c| {
+                let id = crate::harness_session::mission::resolve_task(c, &r)?;
+                let t = hq_db::tasks::get_task(c, &id)?
+                    .ok_or_else(|| anyhow::anyhow!("no task '{r}'"))?;
+                let text = format!("{}\n{}", t.title, t.description);
+                Ok((Some(id), Some(t.display_id), text))
+            })?
+        }
+    };
+    let repo = repo_for(args, &task_text)?;
+    if !env
+        .allowed_repos
+        .iter()
+        .any(|r| r.eq_ignore_ascii_case(&repo))
+    {
+        bail!(
+            "{repo} is not a repository HQ may publish to: add it to github_write.repos or pick it for HQ's GitHub App"
+        );
+    }
+    let goal = {
+        let given = arg(args, "goal");
+        let prompt = arg(args, "prompt");
+        [given, prompt, task_text.as_str()]
+            .into_iter()
+            .find(|t| !t.is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| {
+                anyhow::anyhow!("give hq-edge something to do: `prompt`, `goal` or a task")
+            })?
+    };
+    let id = crate::harness_session::new_session_id(HARNESS);
+    let branch = branch_slug(task_display.as_deref(), &id);
+    let label = match arg(args, "label") {
+        "" => format!("edge {repo}"),
+        l => l.to_string(),
+    };
+    // Where its checkout will be, as a label; the real folder is made by `github_clone`.
+    let cwd = format!("edge-work/{id}");
+    let done = match arg(args, "done_criteria") {
+        "" => "CI passes on the pull request, or the session says exactly why it is blocked"
+            .to_string(),
+        d => d.to_string(),
+    };
+    {
+        let (id, repo, branch, goal, done, task, label, cwd) = (
+            id.clone(),
+            repo.clone(),
+            branch.clone(),
+            goal.clone(),
+            done,
+            task.clone(),
+            label,
+            cwd,
+        );
+        let fixes = i64::from(env.limits.max_fixes);
+        db.with_conn(move |c| {
+            registry::insert(
+                c,
+                &registry::NewSession {
+                    id: &id,
+                    harness: HARNESS,
+                    label: &label,
+                    cwd: &cwd,
+                    mission_id: task.as_deref(),
+                    placement: registry::Placement {
+                        host: HOST,
+                        agent_name: &id,
+                        workspace_id: "",
+                        pane_id: "",
+                    },
+                    purpose: None,
+                },
+            )?;
+            registry::set_goal(c, &id, Some(&goal), Some(&done), "hq")?;
+            hq_db::edge_sessions::insert(
+                c,
+                &id,
+                &repo,
+                &branch,
+                task.as_deref(),
+                "cloning",
+                fixes,
+            )?;
+            registry::record_event(
+                c,
+                &id,
+                "spawned",
+                "hq",
+                Some(&json!({ "repo": repo, "branch": branch }).to_string()),
+            )
+        })?;
+    }
+    let machine = Arc::new(Machine {
+        db: db.clone(),
+        steps: env.steps,
+        limits: env.limits,
+        session_id: id.clone(),
+    });
+    {
+        let mut table = running();
+        let (m, key) = (machine.clone(), id.clone());
+        let handle = tokio::spawn(async move {
+            // Wait for the table entry below, so a very fast run cannot finish before it exists.
+            drop(running());
+            let end = m.drive(&goal).await;
+            running().remove(&key);
+            tracing::info!(session = %key, phase = %end, "hq-edge session ended");
+        });
+        table.insert(
+            id.clone(),
+            Running {
+                machine,
+                abort: handle.abort_handle(),
+            },
+        );
+    }
+    Ok(json!({
+        "session_id": id,
+        "harness": HARNESS,
+        "host": HOST,
+        "status": "running",
+        "phase": Phase::Cloning.as_str(),
+        "repo": repo,
+        "branch": branch,
+        "task": task_display,
+        "note": "A native session: it clones, edits, publishes and watches CI itself. Follow it with harness_session_status and harness_session_events; steer it with harness_session_send.",
+    }))
+}
+
+/// `harness_session_spawn` for `harness: "hq-edge"`, with the steps the host process installed.
+pub async fn spawn(db: &Arc<Database>, args: &Value) -> Result<Value> {
+    let Some(backend) = live::backend() else {
+        bail!("hq-edge needs HQ's coder loop, which this process has not installed");
+    };
+    spawn_with(db, args, backend.env()?).await
+}
+
+fn edge_row(db: &Arc<Database>, id: &str) -> Result<hq_db::edge_sessions::EdgeRow> {
+    let key = id.to_string();
+    db.with_conn(move |c| hq_db::edge_sessions::get(c, &key))?
+        .ok_or_else(|| anyhow::anyhow!("no hq-edge session '{id}'"))
+}
+
+/// The `edge` block of `harness_session_status`.
+pub fn view(db: &Arc<Database>, id: &str) -> Option<Value> {
+    let row = edge_row(db, id).ok()?;
+    let key = id.to_string();
+    let pending = db
+        .with_conn(move |c| hq_db::edge_sessions::pending_steering(c, &key))
+        .unwrap_or(0);
+    Some(json!({
+        "phase": row.phase,
+        "repo": row.repo,
+        "branch": row.branch,
+        "pr_url": row.pr_url,
+        "fix_attempts": row.fix_attempts,
+        "max_fixes": row.max_fixes,
+        "model": row.model,
+        "tokens_in": row.tokens_in,
+        "tokens_out": row.tokens_out,
+        "cost_usd": row.cost_usd,
+        "blocked_reason": row.blocked_reason,
+        "pending_steering": pending,
+        "driving": is_driving(id),
+    }))
+}
+
+/// `harness_session_send`: held for the next coder turn. A session in a phase that uses no model
+/// keeps it until the next edit or fix.
+pub fn send(db: &Arc<Database>, id: &str, text: &str) -> Result<Value> {
+    let row = edge_row(db, id)?;
+    let phase = Phase::parse(&row.phase).unwrap_or(Phase::Blocked);
+    if phase.is_terminal() {
+        bail!("session {id} has finished ({}); start a new one", row.phase);
+    }
+    if text.trim().is_empty() {
+        bail!("nothing to send");
+    }
+    let (key, body) = (id.to_string(), text.to_string());
+    let pending = db.with_conn(move |c| {
+        let n = hq_db::edge_sessions::queue_steering(c, &key, &body)?;
+        registry::record_event(
+            c,
+            &key,
+            "steering_queued",
+            "owner",
+            Some(&json!({ "pending": n }).to_string()),
+        )?;
+        Ok(n)
+    })?;
+    Ok(json!({
+        "session_id": id,
+        "queued": true,
+        "pending": pending,
+        "phase": row.phase,
+        "applies": if phase.uses_model() { "after the current coder turn" } else { "at the next coder turn" },
+    }))
+}
+
+/// `harness_session_stop`: cancels the machine mid-step and settles the session and its task.
+pub fn stop(db: &Arc<Database>, id: &str) -> Result<Value> {
+    let row = edge_row(db, id)?;
+    let phase = Phase::parse(&row.phase).unwrap_or(Phase::Blocked);
+    if phase.is_terminal() {
+        let key = id.to_string();
+        let status = db
+            .with_conn(move |c| registry::get(c, &key))?
+            .map(|r| r.status)
+            .unwrap_or_default();
+        return Ok(
+            json!({ "session_id": id, "status": status, "phase": row.phase, "already_finished": true }),
+        );
+    }
+    let key = id.to_string();
+    db.with_conn(move |c| hq_db::edge_sessions::request_stop(c, &key))?;
+    let entry = running().remove(id);
+    let machine = match entry {
+        Some(r) => {
+            r.abort.abort();
+            r.machine
+        }
+        // Nothing drives it (this process restarted): settle it from the stored state.
+        None => Arc::new(Machine {
+            db: db.clone(),
+            steps: Arc::new(machine::Inert),
+            limits: Limits::default(),
+            session_id: id.to_string(),
+        }),
+    };
+    machine.finish_stopped(phase);
+    Ok(
+        json!({ "session_id": id, "status": "stopped", "phase": "blocked", "stopped_during": row.phase }),
+    )
+}

@@ -233,6 +233,7 @@ impl HqTool for HarnessSessionSpawnTool {
             "type": "object",
             "properties": {
                 "harness": { "type": "string", "description": format!("Optional. Omit it, or pass \"auto\", and HQ picks the agent: the first one in the owner's routing list for the purpose (agent_host.routing) that is installed, under its quota and not overloaded; the reply's `chosen` says which and why. Name one only when the owner asked for it. One of: {} (built-in harnesses plus any agent_host.harness_profiles). Coding agents: {}. General-purpose agents: {}.", crate::harness_session::spec::known_harnesses().join(", "), crate::harness_session::spec::names_in(crate::harness_session::HarnessCategory::Coding).join(", "), crate::harness_session::spec::names_in(crate::harness_session::HarnessCategory::GeneralPurpose).join(", ")) },
+                "repo": { "type": "string", "description": "GitHub owner/name, for harness \"hq-edge\" (HQ's own coding harness: it clones the repository, edits it with one scoped coder loop, opens a pull request and fixes CI itself). Left out, it is read from the task or the prompt. Needs host \"local\" and a repository HQ may publish to." },
                 "purpose": { "type": "string", "enum": ["code", "monitor", "research", "review", "general"], "description": "What the session is for. Default: code for a coding agent, general for a general-purpose agent. A general-purpose agent refuses code. monitor and review sessions never move their task's status." },
                 "model": { "type": "string", "description": "Model to start the agent on, passed with its CLI's --model flag (for example sonnet or gpt-5.5 for claude-code, cursor or codex). Omit for the agent's own default. Refused, before anything starts, for an agent with no model flag HQ knows. The result's `model` reports what was passed." },
                 "worktree": { "type": "object", "properties": { "branch": { "type": "string" }, "from": { "type": "string" }, "detached": { "type": "string" } }, "description": "Start in a git worktree of its own, under the host's HQ folder, so it never shares a working tree with another agent: {\"branch\": \"<name>\"} for a writer (made from the folder's current commit if it does not exist; refused while another worktree has it checked out), {\"detached\": \"<commit or ref>\"} for a reviewer. {\"branch\": \"<name>\", \"from\": \"<ref>\"} starts a new branch at that ref instead (ignored when the branch exists). A new worktree gets the gitignored files the repository's .worktreeinclude names (such as .env, node_modules), or the host's default.worktreeinclude when the repository has none, copied as copy-on-write clones, listed in the reply's worktree.copied. Removed at stop or exit when nothing is uncommitted; the branch keeps every commit." },
@@ -332,6 +333,12 @@ impl HarnessSessionSpawnTool {
             return self.delegate_claimed(from, &args).await;
         }
         let mut harness = arg_str(&args, "harness");
+        if harness
+            .trim()
+            .eq_ignore_ascii_case(crate::harness_session::edge::HARNESS)
+        {
+            return self.start_edge(&args).await;
+        }
         let mut chosen = None;
         if crate::harness_session::choose::is_auto(&harness) {
             let pick = self.choose_for(&args)?;
@@ -554,6 +561,12 @@ impl HarnessSessionSpawnTool {
                 Some(quota) => format!("{quota}; {first_lane}: {first}"),
                 None => first.to_string(),
             };
+            rest_failed_lane(
+                &self.db,
+                host_handle.name(),
+                &first_lane,
+                &first.to_string(),
+            );
             let open = plan.any_open();
             for lane in plan.chain.iter().skip(plan.begin + 1) {
                 if open && plan.is_blocked(lane) {
@@ -575,6 +588,7 @@ impl HarnessSessionSpawnTool {
                     Err(e)
                         if crate::harness_session::fallback::lane_unavailable(&e.to_string()) =>
                     {
+                        rest_failed_lane(&self.db, host_handle.name(), lane, &e.to_string());
                         continue;
                     }
                     Err(e) => {
@@ -613,6 +627,36 @@ impl HarnessSessionSpawnTool {
         let cwd = report["cwd"].as_str().unwrap_or("unknown").to_string();
         crate::harness_session::notify_connector_start(&self.db, &args, &report, &brief, &cwd);
         Ok(report)
+    }
+}
+
+impl HarnessSessionSpawnTool {
+    /// `harness: "hq-edge"`: a native session, no host pane. It keeps the checks every start has
+    /// (origin cap, a chat's watch) and the readable approval card the spawn call already carries.
+    async fn start_edge(&self, args: &Value) -> Result<Value> {
+        if self.chat.as_ref().is_some_and(|c| c.driver_turn) {
+            anyhow::bail!("a driver turn cannot start sessions; tell the user what you need");
+        }
+        let origin = crate::harness_session::call_origin(self.chat.as_ref(), args);
+        crate::harness_session::check_origin_cap(&self.db, origin)?;
+        let report = crate::harness_session::edge::spawn(&self.db, args).await?;
+        crate::harness_session::tag_origin(&self.db, &report, origin);
+        if let (Some(chat), Some(id)) = (self.chat.as_ref(), report["session_id"].as_str()) {
+            let mut watch = chat.new_watch(args);
+            watch.drive = false;
+            let _ = self
+                .db
+                .with_conn(|c| crate::harness_session::start_watch(c, id, watch));
+        }
+        Ok(report)
+    }
+}
+
+/// Rests a lane whose start failed with a sign-in or limit error, so the next automatic pick
+/// passes it over for a while.
+fn rest_failed_lane(db: &Database, host: &str, lane: &str, error: &str) {
+    if let Some(kind) = crate::harness_session::fallback::unavailable_kind(error) {
+        crate::harness_session::fallback::cool_down(db, host, lane, kind);
     }
 }
 
@@ -943,5 +987,34 @@ mod native_spawn_tests {
         let native = serde_json::json!({ "_hq_native_session": "s1" });
         mark_native_spawn(&db, &report, &native);
         assert!(marked());
+    }
+}
+
+#[cfg(test)]
+mod rest_tests {
+    use super::*;
+
+    #[test]
+    fn a_start_refused_for_its_login_or_limit_rests_the_lane_but_a_full_host_does_not() {
+        let db = Database::open_memory().unwrap();
+        let now = chrono::Utc::now().timestamp();
+        let resting = |lane: &str| {
+            hq_db::lane_health::active_for(&db, "laptop", lane, now)
+                .unwrap()
+                .map(|c| c.kind)
+        };
+        rest_failed_lane(&db, "laptop", "codex", "Authentication required");
+        rest_failed_lane(&db, "laptop", "cursor", "host: too many agents (128)");
+        rest_failed_lane(&db, "laptop", "pi", "folder /x does not exist");
+        rest_failed_lane(
+            &db,
+            "laptop",
+            "gemini",
+            "folder /repo/login-service does not exist",
+        );
+        assert_eq!(resting("gemini"), None);
+        assert_eq!(resting("codex").as_deref(), Some("auth"));
+        assert_eq!(resting("cursor"), None);
+        assert_eq!(resting("pi"), None);
     }
 }

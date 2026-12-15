@@ -2,8 +2,10 @@
 //!
 //! A chat or a session that leaves `harness` out (or passes `auto`) gets the first agent of the
 //! owner's list for the work's purpose (`agent_host.routing`) that can take it right now: known,
-//! allowed for the purpose, installed where it would run, not at its quota block line, not at its
-//! live cap. An agent whose fresh quota reading says it runs out before its allowance resets goes
+//! allowed for the purpose, installed where it would run (on another computer, as its last helper
+//! check read it), signed in where that check could tell, not cooling down after a recent sign-in,
+//! quota or sandbox failure, not at its quota block line, not at its live cap. An agent whose
+//! fresh quota reading says it runs out before its allowance resets goes
 //! behind the ones that do not, so the week's budget is spent across the fleet and not on one
 //! lane. When the first choice already runs `spread_after` sessions, the next one is
 //! preferred, so a fan-out uses the fleet and not one lane. A reviewer avoids the agents whose
@@ -186,6 +188,11 @@ fn why_not(
     if super::preflight::require_binary(host, harness).is_err() {
         return Some("not installed on this host".to_string());
     }
+    if !host.checks_binaries()
+        && let Some(why) = remote_gap(db, host.name(), &harness.name)
+    {
+        return Some(why);
+    }
     if let Some(cap) = cfg.agent_host.spawn_limits.live_for_harness(&harness.name)
         && running >= cap
     {
@@ -195,7 +202,36 @@ fn why_not(
     if plan.is_blocked(&harness.name) {
         return Some("at its quota block line".to_string());
     }
-    None
+    cooling_down(db, host.name(), &harness.name)
+}
+
+/// What the last helper check says is wrong with `harness` on another computer, whose binaries HQ
+/// cannot look at itself. A computer never checked, or a check that could not tell, says nothing:
+/// the lane stays usable.
+fn remote_gap(db: &Database, host: &str, harness: &str) -> Option<String> {
+    let status = hq_db::helper_status::get(db, host, harness)
+        .ok()
+        .flatten()?;
+    if !status.installed {
+        return Some(format!(
+            "the last helper check found it not installed on {host}"
+        ));
+    }
+    (status.signed_in == Some(false))
+        .then(|| format!("the last helper check found it not signed in on {host}"))
+}
+
+/// Why `harness` on `host` sits out for now: it failed recently in a way another try would share.
+fn cooling_down(db: &Database, host: &str, harness: &str) -> Option<String> {
+    let now = chrono::Utc::now().timestamp();
+    let c = hq_db::lane_health::active_for(db, host, harness, now)
+        .ok()
+        .flatten()?;
+    let minutes = ((c.cooldown_until - now) + 59) / 60;
+    Some(format!(
+        "resting for about {minutes} more minutes: {}",
+        c.reason
+    ))
 }
 
 /// What a start for `purpose` on `host` may choose from. `allowed` narrows the list (a
@@ -503,6 +539,91 @@ mod db_tests {
         store_week(&db, "claude", 10.0, 3);
         let c = resolve_auto(&db, &cfg, &host(), None, &[], None).unwrap();
         assert_eq!(c.harness, "claude-code");
+    }
+
+    fn skipped_why<'a>(c: &'a Choice, lane: &str) -> Option<&'a str> {
+        c.skipped
+            .iter()
+            .find(|(n, _)| n == lane)
+            .map(|(_, why)| why.as_str())
+    }
+
+    #[test]
+    fn another_computers_last_check_skips_a_helper_that_is_not_there_or_not_signed_in() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        let cfg = HqConfig::default();
+        let h = host();
+        let name = h.name().to_string();
+        hq_db::helper_status::record(&db, &name, "claude-code", false, None, None).unwrap();
+        hq_db::helper_status::record(&db, &name, "codex", true, Some(false), None).unwrap();
+        let c = resolve_auto(&db, &cfg, &h, Some(Purpose::Code), &[], None).unwrap();
+        assert_ne!(c.harness, "claude-code");
+        assert_ne!(c.harness, "codex");
+        assert!(
+            skipped_why(&c, "claude-code").is_some_and(|w| w.contains("not installed")),
+            "{c:?}"
+        );
+        assert!(
+            skipped_why(&c, "codex").is_some_and(|w| w.contains("not signed in")),
+            "{c:?}"
+        );
+    }
+
+    #[test]
+    fn a_check_that_could_not_tell_or_never_ran_leaves_the_helper_alone() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        let cfg = HqConfig::default();
+        let h = host();
+        let name = h.name().to_string();
+        // Installed with no way to ask about sign-in, and a different computer's bad reading.
+        hq_db::helper_status::record(&db, &name, "claude-code", true, None, None).unwrap();
+        hq_db::helper_status::record(&db, "elsewhere", "claude-code", false, None, None).unwrap();
+        let c = resolve_auto(&db, &cfg, &h, Some(Purpose::Code), &[], None).unwrap();
+        assert_eq!(c.harness, "claude-code", "{c:?}");
+        assert!(c.skipped.is_empty(), "{c:?}");
+    }
+
+    #[test]
+    fn a_lane_in_cooldown_is_passed_over_until_it_ends() {
+        use hq_db::lane_health::{KIND_QUOTA, record_cooldown};
+        let db = Arc::new(Database::open_memory().unwrap());
+        let cfg = HqConfig::default();
+        let h = host();
+        let name = h.name().to_string();
+        let now = chrono::Utc::now().timestamp();
+        record_cooldown(
+            &db,
+            &name,
+            "claude-code",
+            KIND_QUOTA,
+            "it ran into a usage limit",
+            None,
+            now,
+        )
+        .unwrap();
+        let c = resolve_auto(&db, &cfg, &h, Some(Purpose::Code), &[], None).unwrap();
+        assert_eq!(c.harness, "codex", "{c:?}");
+        let why = skipped_why(&c, "claude-code").unwrap();
+        assert!(why.contains("usage limit") && why.contains("30"), "{why}");
+        // The same lane on another computer is not resting.
+        let other = ScriptedHost::new(std::path::PathBuf::from("/nonexistent"))
+            .without_binary_preflight()
+            .named("elsewhere");
+        let c = resolve_auto(&db, &cfg, &other, Some(Purpose::Code), &[], None).unwrap();
+        assert_eq!(c.harness, "claude-code", "{c:?}");
+        // A cooldown that ended an hour ago no longer counts.
+        record_cooldown(
+            &db,
+            &name,
+            "claude-code",
+            KIND_QUOTA,
+            "old",
+            None,
+            now - 3_600,
+        )
+        .unwrap();
+        let c = resolve_auto(&db, &cfg, &h, Some(Purpose::Code), &[], None).unwrap();
+        assert_eq!(c.harness, "claude-code", "{c:?}");
     }
 
     #[test]
