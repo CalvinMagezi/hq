@@ -281,7 +281,7 @@ class ShellActivity : ComponentActivity() {
                 example.hq.spike.ui.chat.LocalOfferKind.Repo -> helpers.actions.onGithubOpen()
             }
         }
-        chat.isGithubConnected = { example.hq.spike.ui.helpers.HelperWords.coderReady(helpers.state.value.github) }
+        chat.isGithubConnected = { example.hq.spike.ui.helpers.HelperWords.githubConnected(helpers.state.value.github) }
         inbox.refreshBanner()
     }
 
@@ -884,7 +884,7 @@ class ShellActivity : ComponentActivity() {
         SignOutAsk(inboxState, inbox.actions)
         inboxState.allowed?.let { a -> AllowedPage(a, inbox.actions) { thread -> inbox.actions.onAllowedDone(); chat.actions.onOpenChat(thread); go(Place.Chat) } }
         tasksState.detail?.let { TaskPage(it, tasksState.today, tasks.actions) }
-        tasksState.quick?.let { QuickAddSheet(it, tasksState.today, tasksState.edge, tasks.actions) }
+        tasksState.quick?.let { QuickAddSheet(it, tasksState.today, tasks.actions) }
         if (tasksState.filterOpen) TaskFilterSheet(tasksState, tasks.actions)
         tasksState.briefing?.let { b ->
             BriefingPage(b, onClose = { tasks.actions.onBriefing(false) }, onRetry = { tasks.actions.onBriefing(true) }, onTask = { t -> tasks.actions.onBriefing(false); tasks.openById(t.id) { } }, onNote = { path -> tasks.actions.onBriefing(false); notes.openNote(path) })

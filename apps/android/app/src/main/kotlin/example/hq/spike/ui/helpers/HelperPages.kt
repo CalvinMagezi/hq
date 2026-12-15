@@ -83,10 +83,9 @@ fun HelperOverlays(shownUi: HelpersUi, actions: HelpersActions) {
         if (open.menu) MenuSheet(card, actions)
         if (open.grantsOpen) GrantsSheet(open, actions)
     }
-    ui.start?.let { StartSheet(it, ui, actions) }
+    ui.start?.let { StartSheet(it, actions) }
     ui.stopEverything?.let { ConfirmDialog(ConfirmCopy.stopEverything(LocalContext.current), onKeep = { actions.onStopEverythingAsk(false) }, onAct = actions.onStopEverything, busy = it.busy, error = it.error) }
     if (ui.githubOpen) GithubSheet(ui, actions)
-    ui.edgeRuns.firstOrNull { it.askId == ui.openJob }?.let { CoderJobSheet(it, ui, actions) }
 }
 
 @Composable
@@ -112,7 +111,7 @@ private fun statusOf(w: example.hq.spike.ui.shell.Words, card: HelperCard): Pair
         HelperState.NeedsOk, HelperState.Offline, HelperState.Lost -> Mts.Amber
         else -> Mts.Line
     }
-    return listOf(HelperWords.stateWords(w, card.state, card.own), card.time).filter { it.isNotBlank() }.joinToString(" · ") to color
+    return listOf(HelperWords.stateWords(w, card.state), card.time).filter { it.isNotBlank() }.joinToString(" · ") to color
 }
 
 private fun Modifier.page() = fillMaxSize().background(Mts.Surface000).consumeTouches().statusBarsPadding().imePadding().navigationBarsPadding()
@@ -354,7 +353,7 @@ private fun MenuSheet(card: HelperCard, actions: HelpersActions) {
 }
 
 @Composable
-private fun StartSheet(form: StartForm, ui: HelpersUi, actions: HelpersActions) {
+private fun StartSheet(form: StartForm, actions: HelpersActions) {
     SheetFrame(actions.onStartClose, top = 90.dp) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -362,20 +361,14 @@ private fun StartSheet(form: StartForm, ui: HelpersUi, actions: HelpersActions) 
                 IconAction(HqIcons.Close, stringResource(R.string.close), iconSize = 24.dp, onClick = actions.onStartClose)
             }
             val shape = RoundedCornerShape(12.dp)
-            val coder = form.harness == HelperWords.HQ_CODER
-            if (coder && form.task != null) {
-                Text(stringResource(R.string.helpers_coder_task_says), style = HqType.BodySm, color = Mts.InkMuted)
-            } else {
-                Column(Modifier.fillMaxWidth().heightIn(min = 96.dp).clip(shape).background(Mts.Surface000).border(2.dp, Mts.BrandBlue, shape).padding(horizontal = 16.dp, vertical = 10.dp)) {
-                    Text(stringResource(R.string.helpers_what_should_it_do), style = HqType.Caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = Mts.InkMuted)
-                    BasicTextField(form.job, actions.onJob, Modifier.fillMaxWidth(), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink), keyboardOptions = HqKeyboard.Sentences)
-                }
+            Column(Modifier.fillMaxWidth().heightIn(min = 96.dp).clip(shape).background(Mts.Surface000).border(2.dp, Mts.BrandBlue, shape).padding(horizontal = 16.dp, vertical = 10.dp)) {
+                Text(stringResource(R.string.helpers_what_should_it_do), style = HqType.Caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = Mts.InkMuted)
+                BasicTextField(form.job, actions.onJob, Modifier.fillMaxWidth(), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink), keyboardOptions = HqKeyboard.Sentences)
             }
             Caps(stringResource(R.string.helpers_which_helper))
             WhichHelper(form, actions)
             AttachChoices(form, actions)
-            if (coder) CoderChoices(form, ui, actions)
-            if (HelperWords.needsComputer(form.hosts)) PairComputer(actions) else if (!coder) StartWhere(form, shape, actions)
+            if (HelperWords.needsComputer(form.hosts)) PairComputer(actions) else StartWhere(form, shape, actions)
         }
     }
 }

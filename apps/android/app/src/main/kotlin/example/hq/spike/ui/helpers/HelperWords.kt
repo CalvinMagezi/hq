@@ -45,14 +45,9 @@ data class HelperCard(
     val generic: Boolean = false,
     /** The folder it ran in, to tell two nameless helpers apart. */
     val folder: String = "",
-    /** For HQ's own work: the repository, what it has spent and what it runs on. */
-    val job: HqClient.EdgeJob? = null,
     /** Set while the helper runs with its sandbox off under the owner's approval. */
     val unsandboxed: HqClient.Unsandboxed? = null,
-) {
-    /** HQ's own work on this phone, which is told apart from a coding helper. */
-    val own: Boolean get() = id.startsWith(HelperWords.EDGE_PREFIX)
-}
+)
 
 /** The words the Helpers board uses, kept out of the screens so they can be tested. */
 object HelperWords {
@@ -133,19 +128,15 @@ object HelperWords {
         else -> HelperState.Ready
     }
 
-    fun stateWords(w: Words, state: HelperState, own: Boolean = false): String = when {
-        own && state == HelperState.Working -> w.s(R.string.helpers_own_working)
-        own && state == HelperState.Finished -> w.s(R.string.helpers_own_done)
-        else -> w.s(when (state) {
-            HelperState.NeedsOk -> R.string.helpers_needs_your_ok
-            HelperState.Working -> R.string.helpers_state_working
-            HelperState.Ready -> R.string.helper_state_ready
-            HelperState.Offline -> R.string.helpers_state_offline
-            HelperState.Lost -> R.string.helpers_state_lost
-            HelperState.Finished -> R.string.helpers_finished
-            HelperState.Stopped -> R.string.helper_state_stopped
-        })
-    }
+    fun stateWords(w: Words, state: HelperState): String = w.s(when (state) {
+        HelperState.NeedsOk -> R.string.helpers_needs_your_ok
+        HelperState.Working -> R.string.helpers_state_working
+        HelperState.Ready -> R.string.helper_state_ready
+        HelperState.Offline -> R.string.helpers_state_offline
+        HelperState.Lost -> R.string.helpers_state_lost
+        HelperState.Finished -> R.string.helpers_finished
+        HelperState.Stopped -> R.string.helper_state_stopped
+    })
 
     /** A UTC time as HQ writes it: SQLite's "2026-11-03 07:43:52", or RFC 3339 with an offset (the edge worker's runs). */
     private fun parse(time: String): LocalDateTime? = example.hq.spike.data.Instants.parseUtc(time)
@@ -395,64 +386,21 @@ object HelperWords {
         return HelperCard(row.id, title(w, row), agent, where, state, line, time, ask.takeIf { state == HelperState.NeedsOk }, row.id, isGeneric(row), folderOf(row.cwd), unsandboxed = row.unsandboxed)
     }
 
-    /** A run of HQ's own edge worker on this phone, as a card beside the other helpers. Its id starts with [EDGE_PREFIX]. */
-    fun edgeCard(w: Words, run: HqClient.EdgeRun, now: LocalDateTime): HelperCard {
-        val state = when (run.status) {
-            "pending" -> HelperState.Working
-            "answered" -> HelperState.Finished
-            else -> HelperState.Stopped
-        }
-        val task = run.displayId ?: w.s(R.string.helpers_a_task)
-        val line = when (state) {
-            HelperState.Working -> w.s(R.string.helpers_edge_working, task)
-            HelperState.Finished -> listOfNotNull(task, run.taskStatus?.let { taskStatusWords(w, it) }).joinToString(" · ")
-            else -> w.s(R.string.helpers_edge_stopped, task)
-        }
-        val time = if (state == HelperState.Working) span(w, run.startedAt, now).orEmpty() else ago(w, run.finishedAt ?: run.startedAt, now)
-        return HelperCard(EDGE_PREFIX + run.askId, run.title ?: task, EDGE_AGENT, w.s(R.string.helpers_this_phone), state, line, time, null, "", job = run.job)
-    }
-
-    /** "o/r · $0.02 of $0.50 · copilot · try 2": what a coding job is on and has used. */
-    fun jobLine(w: Words, job: HqClient.EdgeJob): String = listOfNotNull(
-        job.repo.ifBlank { null },
-        w.s(R.string.coder_job_spend, dollars(job.spentUsd), dollars(job.budgetUsd)),
-        job.model,
-        w.s(R.string.coder_job_try, job.attempts).takeIf { job.attempts > 1 },
-    ).joinToString(" · ")
-
-    private fun taskStatusWords(w: Words, status: String) = w.s(when (status) {
-        "ready_for_review" -> R.string.helpers_task_ready_review
-        "blocked" -> R.string.helpers_task_blocked
-        "complete" -> R.string.helpers_task_complete
-        "in_progress" -> R.string.helpers_task_in_progress
-        else -> R.string.helpers_task_to_do
-    })
-
-    const val EDGE_PREFIX = "edge:"
-
-    /** HQ's own worker in the start sheet's list of helpers; it is not a harness and needs no computer. */
-    const val HQ_CODER = "hq-coder"
     private const val PREFERRED_AGENT = "claude-code"
     private const val STANDING_CONNECTED = "connected"
     private val REPO_NAME = Regex("[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*")
 
-    /** HQ Coder first, because it always works, then the computer's agents. */
-    fun startChoices(form: StartForm): List<String> = listOf(HQ_CODER) + form.chosenAgents()
+    /** The agents the chosen computer has installed. */
+    fun startChoices(form: StartForm): List<String> = form.chosenAgents()
 
     /** Keeps the helper chosen while the computer has it, else the usual one, else what is there. */
     fun fitHarness(current: String, agents: List<String>): String = when {
-        current == HQ_CODER || current in agents -> current
+        current in agents -> current
         PREFERRED_AGENT in agents -> PREFERRED_AGENT
-        else -> agents.firstOrNull() ?: HQ_CODER
+        else -> agents.firstOrNull() ?: current
     }
 
-    fun coderReady(link: HqClient.GithubLink?): Boolean = link?.standing == STANDING_CONNECTED
-
-    fun coderRepo(form: StartForm, link: HqClient.GithubLink?): String? =
-        chosenRepo(form.repo?.id, link?.repos.orEmpty().filter { it.picked }.map { it.repo })
-
-    fun canStartCoder(form: StartForm, link: HqClient.GithubLink?): Boolean =
-        coderReady(link) && coderRepo(form, link) != null && (form.job.isNotBlank() || form.task != null)
+    fun githubConnected(link: HqClient.GithubLink?): Boolean = link?.standing == STANDING_CONNECTED
 
     fun canStartHelper(form: StartForm): Boolean =
         form.host != null && form.harness in form.chosenAgents() && (form.job.isNotBlank() || form.task != null)
@@ -478,7 +426,6 @@ object HelperWords {
 
     /** A model budget as a person reads it, the same on every phone language. */
     fun dollars(amount: Double): String = String.format(java.util.Locale.US, "\$%.2f", amount)
-    private const val EDGE_AGENT = "HQ"
 
     /** The order on the list: waiting for the owner first, then working, then the rest, newest first within each. */
     val order: Comparator<HelperCard> = compareBy<HelperCard> {

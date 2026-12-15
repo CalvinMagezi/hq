@@ -9,7 +9,6 @@ import { runningByHost } from '~/components/sessions/EmergencyStop'
 import { SessionDetail } from '~/components/sessions/SessionDetail'
 import { SessionRow } from '~/components/sessions/SessionRow'
 import { activityWord, canAllowOnce, chipCounts, finishedToArchive, groupHelpers, spanWord, taskBanner } from './helperView'
-import { ownCardId, ownState, ownTitle, ownWords } from './edgeWorker'
 import type { HarnessSession, PendingDialog } from './sessionsApi'
 import { t, tn } from '~/strings'
 
@@ -122,17 +121,6 @@ test('a working helper shows Right now with the two quick replies in the phone w
   expect(t('helpers_quick_keep_going_text')).toBe('Please keep going.')
   expect(src('components', 'sessions', 'SessionDetail.tsx')).toContain('globalSessionsApi')
   expect(src('components', 'sessions', 'SessionDetail.tsx')).toContain('.answers(')
-})
-
-test('HQ own work follows the phone: pending is working, answered is finished, anything else stopped', () => {
-  const run = (status: 'pending' | 'answered' | 'failed') => ({ ask_id: 'k1', status, task: { display_id: 'T-4', title: 'Fix login', status: 'x' } }) as never
-  expect([ownState(run('pending')), ownState(run('answered')), ownState(run('failed'))]).toEqual(['working', 'finished', 'stopped'])
-  expect(ownWords(run('pending'))).toBe('HQ is working on it')
-  expect(ownWords(run('answered'))).toBe('Done by HQ')
-  expect(ownTitle(run('pending'))).toBe('Fix login')
-  expect(ownCardId(run('pending'))).toBe('edge:k1')
-  const page = src('routes', 'helpers.tsx')
-  expect(page).toContain("t('helpers_own_work')")
 })
 
 test('Stop every helper counts running helpers per computer and shows a radio group', () => {

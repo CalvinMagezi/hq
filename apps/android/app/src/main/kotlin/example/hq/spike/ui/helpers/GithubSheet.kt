@@ -56,22 +56,6 @@ internal fun openCustomTab(context: Context, url: String): Boolean {
     }
 }
 
-/** Where GitHub is connected and repositories are chosen, from the start sheet. */
-@Composable
-internal fun HqCoderRow(actions: HelpersActions) {
-    val shape = RoundedCornerShape(12.dp)
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(shape).background(Mts.Surface100).border(1.dp, Mts.Line, shape)
-            .clickable(role = Role.Button, onClick = actions.onGithubOpen).padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.github_title), style = HqType.BodyBold, color = Mts.Ink)
-            Text(stringResource(R.string.github_row_body), style = HqType.BodySm, color = Mts.InkMuted)
-        }
-    }
-}
-
 @Composable
 internal fun GithubSheet(ui: HelpersUi, actions: HelpersActions) {
     LifecycleResumeEffect(Unit) {
@@ -159,7 +143,6 @@ private fun JobForm(link: HqClient.GithubLink, ui: HelpersUi, actions: HelpersAc
         BasicTextField(ui.githubJob, actions.onGithubJob, Modifier.fillMaxWidth(), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink), keyboardOptions = HqKeyboard.Sentences)
     }
     Text(stringResource(R.string.github_job_example), style = HqType.BodySm, color = Mts.InkMuted)
-    Text(stringResource(R.string.github_budget_each, HelperWords.dollars(ui.taskBudgetUsd)), style = HqType.BodySm, color = Mts.InkMuted)
     PrimaryButton(stringResource(R.string.github_start), Modifier.fillMaxWidth(), enabled = ui.githubJob.isNotBlank() && chosen != null, onClick = actions.onGithubStart)
     if (ui.githubStarted) Text(stringResource(R.string.github_started), style = HqType.BodySm, color = Mts.Ink)
 }

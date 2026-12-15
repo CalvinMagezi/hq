@@ -1,7 +1,6 @@
 package example.hq.spike.ui.helpers
 
 import example.hq.spike.data.HqClient
-import example.hq.spike.data.HqClient.EdgeRun
 import example.hq.spike.data.HqClient.HelperRow
 import java.time.LocalDateTime
 import org.junit.Assert.assertEquals
@@ -469,28 +468,6 @@ class HelperWordsTest {
         assertEquals("Could not open the chat.", HelperWords.followFailed(w, null))
     }
 
-    private fun run(status: String, started: String = "2026-10-21T11:50:00+00:00", finished: String? = null, taskStatus: String? = null) =
-        EdgeRun("ask-1", "thread-1", status, started, finished, "tk-1", "PERSONAL-INBOX-163", "Show the plant count", taskStatus)
-
-    @Test fun aRunningEdgeWorkerIsAWorkingHelperOnThisPhone() {
-        val c = HelperWords.edgeCard(w, run("pending"), now)
-        assertEquals(HelperState.Working, c.state)
-        assertEquals("Show the plant count", c.title)
-        assertEquals("HQ", c.agent)
-        assertEquals("this phone", c.where)
-        assertEquals("Working on PERSONAL-INBOX-163", c.line)
-        assertEquals("10 min", c.time)
-        assertTrue(c.id.startsWith(HelperWords.EDGE_PREFIX))
-    }
-
-    @Test fun aFinishedRunSaysWhereItsTaskStands() {
-        val done = HelperWords.edgeCard(w, run("answered", finished = "2026-10-21T10:00:00Z", taskStatus = "ready_for_review"), now)
-        assertEquals(HelperState.Finished, done.state)
-        assertEquals("PERSONAL-INBOX-163 · ready for your review", done.line)
-        assertEquals("2 h ago", done.time)
-        assertEquals(HelperState.Stopped, HelperWords.edgeCard(w, run("failed"), now).state)
-    }
-
     @Test
     fun `a budget reads as dollars in every language`() {
         assertEquals("\$0.50", HelperWords.dollars(0.5))
@@ -512,17 +489,16 @@ class HelperWordsTest {
 
     private val laptop = HqClient.HelperHost("laptop", reachable = true, error = null, agents = listOf("codex", "pi"))
 
-    @Test fun `the start sheet offers HQ Coder and what the computer has`() {
-        assertEquals(listOf(HelperWords.HQ_CODER, "codex", "pi"), HelperWords.startChoices(StartForm(host = "laptop", hosts = listOf(laptop))))
-        assertEquals(listOf(HelperWords.HQ_CODER), HelperWords.startChoices(StartForm()))
+    @Test fun `the start sheet offers what the computer has`() {
+        assertEquals(listOf("codex", "pi"), HelperWords.startChoices(StartForm(host = "laptop", hosts = listOf(laptop))))
+        assertEquals(emptyList<String>(), HelperWords.startChoices(StartForm()))
     }
 
     @Test fun `a helper this computer lacks gives way to one it has`() {
         assertEquals("codex", HelperWords.fitHarness("codex", listOf("codex", "pi")))
         assertEquals("claude-code", HelperWords.fitHarness("pi", listOf("codex", "claude-code")))
         assertEquals("codex", HelperWords.fitHarness("claude-code", listOf("codex", "pi")))
-        assertEquals(HelperWords.HQ_CODER, HelperWords.fitHarness("claude-code", emptyList()))
-        assertEquals(HelperWords.HQ_CODER, HelperWords.fitHarness(HelperWords.HQ_CODER, listOf("codex")))
+        assertEquals("claude-code", HelperWords.fitHarness("claude-code", emptyList()))
     }
 
     @Test fun `a helper starts from words or a task, on something the computer has`() {
@@ -531,16 +507,6 @@ class HelperWordsTest {
         assertEquals(true, HelperWords.canStartHelper(form.copy(job = "fix it")))
         assertEquals(true, HelperWords.canStartHelper(form.copy(task = Attached("T-1", "A task"))))
         assertEquals(false, HelperWords.canStartHelper(form.copy(job = "fix it", harness = "claude-code")))
-    }
-
-    @Test fun `HQ Coder needs GitHub connected and one repository`() {
-        val repo = { name: String -> HqClient.GithubRepo(name, flagged = false, picked = true, secrets = emptyList(), previews = emptyList(), hasCi = true, protected = true) }
-        val link = { repos: List<HqClient.GithubRepo> -> HqClient.GithubLink("connected", "owner", "selected", null, null, true, repos) }
-        val form = StartForm(job = "fix it", harness = HelperWords.HQ_CODER)
-        assertEquals(false, HelperWords.canStartCoder(form, null))
-        assertEquals(true, HelperWords.canStartCoder(form, link(listOf(repo("o/a")))))
-        assertEquals(false, HelperWords.canStartCoder(form, link(listOf(repo("o/a"), repo("o/b")))))
-        assertEquals(true, HelperWords.canStartCoder(form.copy(repo = Attached("o/b", "o/b")), link(listOf(repo("o/a"), repo("o/b")))))
     }
 
     @Test fun `a typed repository is offered only when it reads as owner and name`() {

@@ -26,7 +26,7 @@ data class LinkTarget(
     val web: String? = null,
     /** hq://chat?compose=1: Chat with the composer focused and the keyboard up, never the microphone. */
     val compose: Boolean = false,
-    /** hq://helpers/github: the HQ Coder sheet, where the browser comes back after connecting GitHub. */
+    /** hq://helpers/github: the GitHub sheet, where the browser comes back after connecting GitHub. */
     val github: Boolean = false,
 )
 

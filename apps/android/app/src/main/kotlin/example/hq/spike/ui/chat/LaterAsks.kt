@@ -51,7 +51,7 @@ object AssistantOffer {
         voiceTurnDone && available && !held && !askedBefore
 }
 
-/** GitHub and HQ Coder offer: shown when a GitHub repository URL appears in the user's message. */
+/** GitHub repository offer: shown when a GitHub repository URL appears in the user's message. */
 object RepoOffer {
     private val FENCED_CODE = Regex("""```[\s\S]*?```""")
     private val INLINE_CODE = Regex("""`[^`\n]+`""")

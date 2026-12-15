@@ -1,12 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ErrorText } from '~/components/sessions/ErrorText'
-import { edgeWorkerApi } from '~/lib/edgeWorker'
 import { GITHUB_QUERY_KEY, githubApi, githubTask, type GithubLink, type GithubRepo, type GithubRun } from '~/lib/github'
 import { createTaskClient } from '~/lib/tasksApi'
 import { t } from '~/strings'
-
-const BUDGET_DECIMALS = 2
 
 const open = (url: string | null | undefined) => {
   if (url) window.open(url, '_blank', 'noopener')
@@ -33,18 +30,13 @@ function Repo({ repo, onAllow }: { repo: GithubRepo; onAllow: () => void }) {
   )
 }
 
-/** Giving HQ its work next to the connection. Pressing Start, with the budget in view, is the first-task yes. */
+/** Giving HQ its work next to the connection. Pressing Start is the first-task yes. */
 function JobForm({ link, run }: { link: GithubLink; run: GithubRun }) {
   const picked = link.repos.filter((r) => r.picked).map((r) => r.report.repo)
   const [chosen, setChosen] = useState('')
   const [job, setJob] = useState('')
   const [started, setStarted] = useState(false)
   const [starting, setStarting] = useState(false)
-  const [budget, setBudget] = useState(0)
-
-  useEffect(() => {
-    edgeWorkerApi.taskBudget().then(setBudget, () => undefined)
-  }, [])
 
   if (picked.length === 0) return link.repos.length > 0 ? <p className="a-body-sm">{t('github_no_picked')}</p> : null
 
@@ -82,7 +74,6 @@ function JobForm({ link, run }: { link: GithubLink; run: GithubRun }) {
           setStarted(false)
         }}
       />
-      <p className="a-body-sm">{t('github_budget_each', { budget: `$${budget.toFixed(BUDGET_DECIMALS)}` })}</p>
       <button type="button" className="a-btn secondary compact" disabled={starting || !repo || !job.trim()} onClick={start}>
         {t('github_start')}
       </button>
@@ -91,7 +82,7 @@ function JobForm({ link, run }: { link: GithubLink; run: GithubRun }) {
   )
 }
 
-/** The way into HQ Coder on the web, in the same words and steps as the phone's sheet. */
+/** GitHub connection on the web, in the same words and steps as the phone's sheet. */
 export function GithubConnect() {
   const [link, setLink] = useState<GithubLink | null>(null)
   const [failed, setFailed] = useState(false)

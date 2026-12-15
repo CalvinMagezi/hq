@@ -285,30 +285,6 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
     /** [agents] is what this computer can start; an older computer that cannot say lists every agent HQ knows. */
     data class HelperHost(val name: String, val reachable: Boolean, val error: String?, val agents: List<String> = emptyList())
 
-    /** One run of HQ's own edge worker: the chat that worked a task, and the task as it is now. */
-    data class EdgeRun(
-        val askId: String,
-        val threadId: String,
-        /** `pending` while it works, then `answered` or `failed`. */
-        val status: String,
-        val startedAt: String,
-        val finishedAt: String?,
-        val taskId: String,
-        val displayId: String?,
-        val title: String?,
-        val taskStatus: String?,
-        val job: EdgeJob? = null,
-        val prUrl: String? = null,
-        val notes: List<String> = emptyList(),
-        val waitingOn: String? = null,
-    )
-
-    /** What a coding job may spend and has spent, and where it runs. */
-    data class EdgeJob(val repo: String, val attempts: Int, val budgetUsd: Double, val spentUsd: Double, val model: String?)
-
-    /** Whether the edge worker takes tasks, the tag that queues one, the repositories it may change, and its newest runs. */
-    data class EdgeWorker(val enabled: Boolean, val tag: String, val repos: List<String>, val runs: List<EdgeRun>, val taskBudgetUsd: Double = 0.0)
-
     /** One repository the person's GitHub App can reach, as HQ read it. */
     data class GithubRepo(val repo: String, val flagged: Boolean, val picked: Boolean, val secrets: List<String>, val previews: List<String>, val hasCi: Boolean, val protected: Boolean)
 
@@ -322,20 +298,6 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
             GithubRepo(r.optString("repo"), row.optBoolean("flagged"), row.optBoolean("picked"), r.optJSONArray("secrets").strings(), r.optJSONArray("previews").strings(), r.optBoolean("has_ci"), r.optBoolean("protected"))
         }
         GithubLink(o.optString("standing"), o.optStringOrNull("owner"), o.optStringOrNull("repository_selection"), o.optStringOrNull("install_url"), o.optStringOrNull("settings_url"), o.optBoolean("first_task_confirmed"), repos)
-    }
-
-    suspend fun edgeWorker(): EdgeWorker = send(authed("/api/edge-worker").build()) { text ->
-        val o = JSONObject(text)
-        val runs = o.optJSONArray("runs").objects().map { r ->
-            val t = r.optJSONObject("task")
-            EdgeRun(
-                r.optString("ask_id"), r.optString("thread_id"), r.optString("status"), r.optString("started_at"), r.optStringOrNull("finished_at"),
-                r.optString("task_id"), t?.optStringOrNull("display_id"), t?.optStringOrNull("title"), t?.optStringOrNull("status"),
-                r.optJSONObject("job")?.let { j -> EdgeJob(j.optString("repo"), j.optInt("attempts"), j.optDouble("budget_usd", 0.0), j.optDouble("spent_usd", 0.0), j.optStringOrNull("model")) },
-                r.optStringOrNull("pr_url"), r.optJSONArray("notes").strings(), r.optStringOrNull("waiting_on"),
-            )
-        }
-        EdgeWorker(o.optBoolean("enabled"), o.optString("tag", "edge-task"), o.optJSONArray("repos").strings(), runs, o.optDouble("task_budget_usd", 0.0))
     }
 
     /** What a helper's terminal shows: its last lines, and whether they were read from the live terminal or are an old snapshot. */
