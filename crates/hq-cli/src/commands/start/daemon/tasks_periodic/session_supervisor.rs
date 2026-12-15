@@ -302,6 +302,7 @@ pub async fn run_session_supervisor(db: &Database, config: &HqConfig) -> Result<
             unreachable_after: config.agent_host.unreachable_alert_after(),
             driver_grace: config.agent_host.driver_grace(),
             stall_after: config.agent_host.stall_after(),
+            config: Some(Arc::new(config.clone())),
             // What the owner chose in the web app wins over the config file.
             fleet: FleetQuiet::from_config(&config.inbox.fleet).with_owner_choice(
                 hq_db::owner_prefs::get(db, hq_db::owner_prefs::HELPERS_ASK_LEVEL)
@@ -447,6 +448,9 @@ struct Sweep {
     fleet: FleetQuiet,
     /// How long a live session's screen may stand still before it counts as stuck; `None` is off.
     stall_after: Option<Duration>,
+    /// The config lane failover reads (routing, quota, `agent_host.failover`); `None` leaves a
+    /// failed helper to the owner, as before.
+    config: Option<Arc<HqConfig>>,
 }
 
 impl Sweep {
@@ -458,6 +462,7 @@ impl Sweep {
             driver_grace: Duration::ZERO,
             fleet: FleetQuiet::off(),
             stall_after: None,
+            config: None,
         }
     }
 }
@@ -483,14 +488,14 @@ struct Seen<'a> {
 
 /// Store a live session's screen, keep its resume token current, and alert
 /// once when it blocks on a dialog.
-fn sweep_alive(
+async fn sweep_alive(
     db: &Database,
     row: &registry::HarnessSessionRow,
     seen: Seen<'_>,
     resolve: &HostResolver,
-    driver_grace: Duration,
-    fleet: &FleetQuiet,
+    sweep: &Sweep,
 ) {
+    let (driver_grace, fleet) = (sweep.driver_grace, &sweep.fleet);
     let Seen {
         agent,
         screen,
@@ -535,7 +540,10 @@ fn sweep_alive(
             let rule = fleet.block_rule(db, row, driver_grace);
             alert_blocked(db, row, agent, screen, resolve, rule)
         }
-        AgentStatus::Done => alert_finished(db, row, agent, screen, (head, files), fleet),
+        AgentStatus::Done => {
+            let lanes = (sweep.config.as_deref(), resolve);
+            alert_finished(db, row, agent, screen, (head, files), fleet, lanes).await
+        }
         _ => {}
     }
 }
@@ -696,6 +704,17 @@ async fn supervise(
         }
         Err(e) => tracing::warn!(error = %e, "session-supervisor: could not restore Drive"),
     }
+    // Drive a guard switched off for the task's state comes back when the task does.
+    match db.with_conn(registry::restore_drives_after_task_resumed) {
+        Ok(back) => {
+            for id in back {
+                tracing::info!(session = %id, "session-supervisor: its task is back in progress, Drive is on again");
+            }
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "session-supervisor: could not restore Drive for a resumed task")
+        }
+    }
     // Messages that can no longer arrive (older than their 24 hours) are told to their senders.
     hq_tools::harness_session::finish_record::note_undelivered(db, None);
     let running = db.with_conn(|c| registry::list(c, Some(registry::STATUS_RUNNING), 100))?;
@@ -747,7 +766,7 @@ async fn supervise(
                     head,
                     files: phase.files.get(&row.id).map(Vec::as_slice),
                 };
-                sweep_alive(db, &row, seen, &resolve, sweep.driver_grace, &sweep.fleet);
+                sweep_alive(db, &row, seen, &resolve, &sweep).await;
                 stall::check(db, &row, &agent, screen, sweep.stall_after);
                 keep_resume_current(db, &row, &agent, &resolve).await;
                 alive.push((row, *agent));
@@ -792,6 +811,19 @@ async fn supervise(
             "exited",
             serde_json::json!({ "exit_code": exited.as_ref().and_then(|a| a.exit_code) }),
         );
+        // A helper that died at a sign-in, limit or sandbox failure having changed nothing is
+        // started again on the next lane, with no word to the owner unless that fails.
+        if let Some(failure) = phase
+            .screens
+            .get(&row.id)
+            .and_then(|screen| hq_tools::harness_session::failover::classify(screen))
+            && matches!(
+                failover::try_move(db, sweep.config.as_deref(), &row, &failure, &resolve).await,
+                failover::Tried::Moved
+            )
+        {
+            continue;
+        }
         hq_tools::harness_session::policy::post_summary(&db_arc, &row);
         // Before the summarizer: the daemon may kill this sweep at its timeout,
         // and the claim above means no later sweep would record the exit.
@@ -926,6 +958,10 @@ async fn supervise(
 }
 
 mod alerts;
+mod failover;
+#[cfg(test)]
+#[cfg(unix)]
+mod failover_tests;
 mod hosts;
 mod stall;
 #[cfg(test)]

@@ -1,0 +1,333 @@
+use super::*;
+
+#[test]
+fn a_refused_sign_in_a_limit_and_a_dead_sandbox_are_told_apart() {
+    for (screen, kind) in [
+        (
+            "working\nInvalid API key · Please run /login\n> ",
+            Kind::Auth,
+        ),
+        (
+            "Error: You've hit your usage limit. Try again later\n",
+            Kind::Quota,
+        ),
+        (
+            "API Error: 429 {\"error\":{\"type\":\"rate_limit_error\"}}\n",
+            Kind::Quota,
+        ),
+        (
+            "sandbox-exec: sandbox_apply: Operation not permitted\n",
+            Kind::Sandbox,
+        ),
+        (
+            "bwrap: No permissions to create new namespace\n",
+            Kind::Sandbox,
+        ),
+    ] {
+        let got = classify(screen).unwrap_or_else(|| panic!("no failure in {screen:?}"));
+        assert_eq!(got.kind, kind, "{screen:?}");
+        assert!(!got.line.is_empty());
+    }
+}
+
+#[test]
+fn a_normal_screen_and_an_old_error_are_not_failures() {
+    assert!(classify("Done. I edited 3 files and ran the tests.\n> ").is_none());
+    let mut screen = String::from("429 too many requests, retrying\n");
+    for n in 0..40 {
+        screen.push_str(&format!("step {n} finished\n"));
+    }
+    assert!(classify(&screen).is_none(), "scrolled out of the tail");
+}
+
+#[test]
+fn a_key_in_the_error_line_is_redacted() {
+    let key = format!("sk-{}", "abcdefghijklmnopqrstuvwxyz0123456789");
+    let got = classify(&format!("quota exceeded for key {key}\n")).unwrap();
+    assert!(!got.line.contains("abcdefghijklmnop"), "{}", got.line);
+}
+
+use crate::agent_host::scripted::ScriptedHost;
+use hq_db::harness_sessions_registry::{NewSession, Placement};
+use std::os::unix::fs::PermissionsExt;
+
+const CREATED: &str = r#"{"id":"x","result":{"type":"workspace_created","workspace":{"workspace_id":"w9"},"root_pane":{"pane_id":"w9:p1"}}}"#;
+const OK: &str = r#"{"id":"x","result":{"type":"ok"}}"#;
+
+fn agent(name: &str) -> String {
+    format!(
+        r#"{{"id":"x","result":{{"type":"agent_info","agent":{{"agent":"claude","agent_status":"idle","cwd":"/t","name":"{name}","pane_id":"w9:p1","workspace_id":"w9","tab_id":"w9:t1","state_change_seq":1}}}}}}"#
+    )
+}
+
+fn status(changed: usize, ahead: u32) -> String {
+    format!(
+        r#"{{"id":"x","result":{{"branch":null,"head":"abc","changed":{changed},"ahead":{ahead},"behind":0}}}}"#
+    )
+}
+
+/// A host that answers a start, a stop and a look at the folder, and logs every call.
+fn scripted(changed: usize, ahead: u32) -> (tempfile::TempDir, ScriptedHost) {
+    let dir = tempfile::tempdir().unwrap();
+    let replies = [
+        ("worktree status", status(changed, ahead)),
+        ("workspace close", OK.to_string()),
+        ("workspace create", CREATED.to_string()),
+        ("agent start", OK.to_string()),
+        ("agent get", agent("hs-x")),
+        ("agent prompt", OK.to_string()),
+    ];
+    let mut script =
+        String::from("#!/bin/sh\necho \"$@\" >> \"$(dirname \"$0\")/calls.log\"\ncase \"$*\" in\n");
+    for (needle, out) in replies {
+        script.push_str(&format!(
+            "  *\"{needle}\"*) printf '%s' '{out}'; exit 0 ;;\n"
+        ));
+    }
+    script.push_str("  *) echo unexpected >&2; exit 2 ;;\nesac\n");
+    let path = dir.path().join("scripted-host");
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    (dir, ScriptedHost::new(path).without_binary_preflight())
+}
+
+fn calls(dir: &tempfile::TempDir) -> String {
+    std::fs::read_to_string(dir.path().join("calls.log")).unwrap_or_default()
+}
+
+fn config() -> HqConfig {
+    let mut cfg = HqConfig::default();
+    cfg.agent_host.routing.code = vec!["claude-code".into(), "codex".into(), "cursor".into()];
+    cfg
+}
+
+/// A running, driven, chat-watched code session on `claude-code` that has a brief and a record of
+/// where it writes.
+fn failed_session(db: &Arc<Database>, id: &str) -> HarnessSessionRow {
+    db.with_conn(|c| {
+        registry::insert(
+            c,
+            &NewSession {
+                id,
+                harness: "claude-code",
+                label: "auth refactor",
+                cwd: "/t",
+                mission_id: None,
+                placement: Placement {
+                    host: "local",
+                    agent_name: id,
+                    workspace_id: "w1",
+                    pane_id: "w1:p1",
+                },
+                purpose: None,
+            },
+        )?;
+        registry::set_goal(
+            c,
+            id,
+            Some("Add rate limiting to the login endpoint"),
+            Some("Login returns 429 after five failed attempts and cargo test passes"),
+            registry::ACTOR_HQ,
+        )?;
+        registry::watch_from_chat(c, id, "th-1", true)?;
+        hq_db::session_briefs::record(
+            c,
+            id,
+            "Add rate limiting to the login endpoint, in src/login.rs",
+        )?;
+        hq_db::session_checkouts::record(
+            c,
+            &hq_db::session_checkouts::NewCheckout {
+                session_id: id,
+                folder: "/t",
+                worktree: None,
+                repo: None,
+                branch: None,
+                detached: None,
+                owns: &[],
+                head: Some("abc"),
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    db.with_conn(|c| registry::get(c, id)).unwrap().unwrap()
+}
+
+fn auth_failure() -> Failure {
+    classify("Invalid API key · Please run /login\n").unwrap()
+}
+
+#[tokio::test]
+async fn a_helper_that_failed_before_any_work_moves_to_the_next_lane() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-old");
+    let (dir, host) = scripted(0, 0);
+    let out = attempt(&db, &config(), &row, &auth_failure(), Arc::new(host)).await;
+    let Outcome::Moved(moved) = out else {
+        panic!("not moved: {out:?}");
+    };
+    assert_eq!(moved.harness, "codex", "the next lane of the routing order");
+    assert_eq!(moved.from_harness, "claude-code");
+
+    let old = db
+        .with_conn(|c| registry::get(c, "hs-old"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(old.status, registry::STATUS_STOPPED);
+    let new = db
+        .with_conn(|c| registry::get(c, &moved.session))
+        .unwrap()
+        .unwrap();
+    assert_eq!(new.owner_thread.as_deref(), Some("th-1"));
+    assert!(new.drive, "the new lane is driven as the old one was");
+    assert_eq!(new.goal, old.goal);
+    assert_eq!(new.pm_wake.as_deref(), Some(registry::WAKE_MOVED));
+    let brief = db
+        .with_conn(|c| hq_db::session_briefs::get(c, &moved.session))
+        .unwrap();
+    assert_eq!(
+        brief.as_deref(),
+        Some("Add rate limiting to the login endpoint, in src/login.rs"),
+        "the same words, not a paraphrase"
+    );
+    let kinds = |id: &str| -> Vec<String> {
+        db.with_conn(|c| registry::list_events(c, id, 100))
+            .unwrap()
+            .into_iter()
+            .map(|e| e.kind)
+            .collect()
+    };
+    assert!(kinds("hs-old").contains(&EVENT_TO.to_string()));
+    assert!(kinds(&moved.session).contains(&EVENT_FROM.to_string()));
+    assert!(calls(&dir).contains("workspace close"));
+}
+
+#[tokio::test]
+async fn work_that_already_changed_a_file_is_never_moved() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-old");
+    let (dir, host) = scripted(2, 0);
+    let out = attempt(&db, &config(), &row, &auth_failure(), Arc::new(host)).await;
+    let Outcome::Worked(why) = out else {
+        panic!("moved work that had changed files: {out:?}");
+    };
+    assert!(why.contains("already done work"), "{why}");
+    let old = db
+        .with_conn(|c| registry::get(c, "hs-old"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        old.status,
+        registry::STATUS_RUNNING,
+        "left alone for the owner"
+    );
+    assert!(!calls(&dir).contains("workspace close"));
+}
+
+#[tokio::test]
+async fn a_commit_or_a_finished_turn_counts_as_work() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-old");
+    let (_dir, host) = scripted(0, 1);
+    let out = attempt(&db, &config(), &row, &auth_failure(), Arc::new(host)).await;
+    assert!(
+        matches!(out, Outcome::Worked(_)),
+        "a commit since the start: {out:?}"
+    );
+
+    let row = failed_session(&db, "hs-two");
+    db.with_conn(|c| registry::record_event(c, "hs-two", "finished", "supervisor", None))
+        .unwrap();
+    let (_dir, host) = scripted(0, 0);
+    let out = attempt(&db, &config(), &row, &auth_failure(), Arc::new(host)).await;
+    assert!(
+        matches!(out, Outcome::Worked(_)),
+        "a finished turn: {out:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_host_that_cannot_look_at_the_folder_means_no_move() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-old");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("scripted-host");
+    std::fs::write(&path, "#!/bin/sh\necho nope >&2\nexit 2\n").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let host = ScriptedHost::new(path).without_binary_preflight();
+    let out = attempt(&db, &config(), &row, &auth_failure(), Arc::new(host)).await;
+    let Outcome::Declined(why) = out else {
+        panic!("moved without being able to show nothing ran");
+    };
+    assert!(
+        why.contains("could not look at what the helper changed"),
+        "{why}"
+    );
+}
+
+#[tokio::test]
+async fn a_narrowed_session_and_a_switched_off_setting_are_left_to_the_owner() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-old");
+    db.with_conn(|c| hq_db::session_policies::hold_strict(c, "hs-old"))
+        .unwrap();
+    let (_dir, host) = scripted(0, 0);
+    let out = attempt(&db, &config(), &row, &auth_failure(), Arc::new(host)).await;
+    assert!(
+        matches!(out, Outcome::Declined(ref w) if w.contains("narrowed")),
+        "{out:?}"
+    );
+
+    let row = failed_session(&db, "hs-two");
+    let mut off = config();
+    off.agent_host.failover.enabled = false;
+    let (_dir, host) = scripted(0, 0);
+    let out = attempt(&db, &off, &row, &auth_failure(), Arc::new(host)).await;
+    assert!(
+        matches!(out, Outcome::Declined(ref w) if w.contains("switched off")),
+        "{out:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_lane_is_tried_once_and_the_moves_are_capped() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-0");
+    let mut cfg = config();
+    cfg.agent_host.failover.max_moves = 1;
+    let (_dir, h) = scripted(0, 0);
+    let Outcome::Moved(first) = attempt(&db, &cfg, &row, &auth_failure(), Arc::new(h)).await else {
+        panic!("the first move");
+    };
+    // The replacement fails the same way: the cap of one move is spent.
+    let next = db
+        .with_conn(|c| registry::get(c, &first.session))
+        .unwrap()
+        .unwrap();
+    let (_dir, h) = scripted(0, 0);
+    let out = attempt(&db, &cfg, &next, &auth_failure(), Arc::new(h)).await;
+    assert!(
+        matches!(out, Outcome::Declined(ref w) if w.contains("already moved")),
+        "{out:?}"
+    );
+
+    // With room for more, it goes on to a lane it has not been on, never back to claude-code.
+    cfg.agent_host.failover.max_moves = 3;
+    let (_dir, h) = scripted(0, 0);
+    let Outcome::Moved(second) = attempt(&db, &cfg, &next, &auth_failure(), Arc::new(h)).await
+    else {
+        panic!("the second move");
+    };
+    assert_eq!(second.harness, "cursor");
+    let (_dir, h) = scripted(0, 0);
+    let last = db
+        .with_conn(|c| registry::get(c, &second.session))
+        .unwrap()
+        .unwrap();
+    let out = attempt(&db, &cfg, &last, &auth_failure(), Arc::new(h)).await;
+    assert!(
+        matches!(out, Outcome::Declined(ref w) if w.contains("no other lane")),
+        "every lane has failed once: {out:?}"
+    );
+}

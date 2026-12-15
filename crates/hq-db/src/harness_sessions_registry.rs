@@ -13,6 +13,9 @@ pub const WAKE_REPORTED_BLOCKED: &str = "reported_blocked";
 /// The host reports it alive and neither blocked nor done, but its screen has not changed for
 /// longer than `agent_host.stall_minutes`.
 pub const WAKE_STALLED: &str = "stalled";
+/// HQ moved the work of a lane that failed before doing anything onto this session
+/// (`hq_tools::harness_session::failover`). The chat is told in one line, with no model turn.
+pub const WAKE_MOVED: &str = "moved";
 
 pub const STATUS_RUNNING: &str = "running";
 pub const STATUS_EXITED: &str = "exited";
@@ -120,7 +123,10 @@ pub mod settle;
 pub mod shift;
 mod slots;
 pub use desktop::*;
-pub use resume::{restore_drive_lost_to_exit, restore_lost_drives};
+pub use resume::{
+    TASK_STOPPED_LIKE, restore_drive_after_task_resumed, restore_drive_lost_to_exit,
+    restore_drives_after_task_resumed, restore_lost_drives,
+};
 pub use shift::{DESK_SHIFT_LIMIT, DeskItem, DeskRecord, DeskShift, desks_for_shift, desks_since};
 pub use slots::*;
 

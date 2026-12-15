@@ -112,6 +112,11 @@ pub struct AgentHostConfig {
     #[serde(default)]
     pub unsandboxed: super::UnsandboxedConfig,
 
+    /// HQ answering a helper's routine requests (a registry, a cache, a scratch folder, a start in
+    /// one of your work folders) itself instead of asking you. See [`super::AutonomyConfig`].
+    #[serde(default)]
+    pub autonomy: super::AutonomyConfig,
+
     /// Whether HQ on another machine may ask this machine's host to update itself from a signed
     /// release, and which channel and repository it follows.
     #[serde(default)]
@@ -151,8 +156,9 @@ pub struct AgentHostConfig {
     pub host_run_unasked_in_work_folders: bool,
 
     /// More folders that hold your projects, besides the usual places. An absolute path, or one
-    /// starting with `~/` for any home folder. A command runs with no card only inside one of
-    /// them (never in the folder itself), so a repository you downloaded elsewhere still asks.
+    /// starting with `~/` for any home folder. A command runs with no card, and a helper starts
+    /// with no card (`autonomy.silent_spawn`), only inside one of them (never in the folder
+    /// itself), so a repository you downloaded elsewhere still asks.
     #[serde(default)]
     pub host_run_work_roots: Vec<String>,
 
@@ -282,6 +288,48 @@ pub struct AgentHostConfig {
     /// HQ pushing a helper's branch and opening its pull request. See [`PublishConfig`].
     #[serde(default)]
     pub publish: PublishConfig,
+
+    /// A helper that fails before doing any work moving to the next healthy lane by itself.
+    #[serde(default)]
+    pub failover: FailoverConfig,
+}
+
+/// `agent_host.failover`: what HQ does when a helper stops at a sign-in, quota or sandbox start-up
+/// failure having changed nothing. HQ stops it, keeps the brief and the branch, and starts the same
+/// work on the next lane of the routing order that is usable and has not already failed, with no
+/// question to the owner. It only ever happens when HQ can show the helper changed nothing.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FailoverConfig {
+    /// Off leaves such a failure to the owner, as before.
+    #[serde(default = "default_failover_enabled")]
+    pub enabled: bool,
+    /// Lanes one piece of work may be moved through before HQ gives up and tells the owner.
+    /// Clamped to 1..=6 by `max_moves`.
+    #[serde(default = "default_failover_max_moves")]
+    pub max_moves: u32,
+}
+
+impl FailoverConfig {
+    pub fn max_moves(&self) -> u32 {
+        self.max_moves.clamp(1, 6)
+    }
+}
+
+impl Default for FailoverConfig {
+    fn default() -> Self {
+        Self {
+            enabled: default_failover_enabled(),
+            max_moves: default_failover_max_moves(),
+        }
+    }
+}
+
+fn default_failover_enabled() -> bool {
+    true
+}
+
+fn default_failover_max_moves() -> u32 {
+    3
 }
 
 /// `agent_host.publish`: what a sandboxed helper may ask HQ to publish for it with
@@ -1015,6 +1063,7 @@ impl Default for AgentHostConfig {
             driver_grace_minutes: default_driver_grace_minutes(),
             stall_minutes: default_stall_minutes(),
             unsandboxed: Default::default(),
+            autonomy: Default::default(),
             update: Default::default(),
             drive_new_watches: default_drive_new_watches(),
             drive_team_workers: default_drive_team_workers(),
@@ -1044,6 +1093,7 @@ impl Default for AgentHostConfig {
             keep_awake: KeepAwake::Off,
             command_policies: BTreeMap::new(),
             publish: PublishConfig::default(),
+            failover: FailoverConfig::default(),
         }
     }
 }

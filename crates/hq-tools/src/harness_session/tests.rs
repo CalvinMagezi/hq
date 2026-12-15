@@ -6116,3 +6116,65 @@ async fn a_connector_cannot_read_the_owners_skills_through_a_helper() {
         .to_string();
     assert!(err.contains("only the owner's own chat"), "{err}");
 }
+
+const FIND_REPLY: &str = r#"{"id":"x","result":{"program":"find","exit_code":0,"stdout":"./Cargo.toml\n./apps/web/package.json\n./apps/web/node_modules/x/package.json\n"}}"#;
+const MKDIR_REPLY: &str = r#"{"id":"x","result":{"program":"sh","exit_code":0,"stdout":""}}"#;
+
+#[tokio::test]
+async fn a_launch_gets_its_scratch_folder_inside_the_worktree_and_the_presets_its_files_call_for() {
+    let (dir, host) = fake_host(&[
+        ("workspace create", CREATED.into(), None),
+        ("-maxdepth", FIND_REPLY.into(), None),
+        ("mkdir -p", MKDIR_REPLY.into(), None),
+        ("agent start", OK.into(), None),
+        ("agent get", agent_json("hs-auto", "idle"), None),
+        ("agent prompt", OK.into(), None),
+    ]);
+    let db = Arc::new(Database::open_memory().unwrap());
+
+    launch_session(
+        &db,
+        &harness("claude-code"),
+        launch(host.clone(), "hs-auto", Some("go")),
+    )
+    .await
+    .unwrap();
+
+    let log = calls(&dir);
+    // The folder is made on the host before the helper starts, and kept out of git.
+    assert!(
+        log.contains("exec ") && log.contains("mkdir -p .hq-tmp"),
+        "{log}"
+    );
+    assert!(log.contains("--env TMPDIR=/t/.hq-tmp"), "{log}");
+    // The presets come from the files the host listed: Rust and JavaScript here.
+    let host: crate::agent_host::Host = Arc::new(host);
+    let found = super::autonomy::detect_presets(&host, "/t");
+    assert_eq!(found, vec!["node-build", "rust-build"]);
+}
+
+#[tokio::test]
+async fn codex_is_not_asked_to_nest_a_sandbox_and_a_host_that_cannot_make_the_folder_keeps_the_shared_one()
+ {
+    let (dir, host) = fake_host(&[
+        ("workspace create", CREATED.into(), None),
+        ("-maxdepth", FIND_REPLY.into(), None),
+        // The folder cannot be made: nothing is passed, and the launch still goes ahead.
+        ("mkdir -p", "boom".into(), Some("no such host call")),
+        ("agent start", OK.into(), None),
+        ("agent get", agent_json("hs-cx", "idle"), None),
+        ("agent prompt", OK.into(), None),
+    ]);
+    let db = Arc::new(Database::open_memory().unwrap());
+
+    launch_session(&db, &harness("codex"), launch(host, "hs-cx", Some("go")))
+        .await
+        .unwrap();
+
+    let log = calls(&dir);
+    assert!(
+        log.contains("-c sandbox_mode=\"danger-full-access\""),
+        "{log}"
+    );
+    assert!(!log.contains("TMPDIR="), "{log}");
+}

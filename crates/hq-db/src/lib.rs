@@ -34,6 +34,7 @@ pub mod host_jobs;
 
 pub mod envelope_audit;
 pub mod handoffs;
+pub mod helper_pauses;
 pub mod host_outages;
 pub mod inbox_clear;
 pub mod inbox_prefs;
@@ -73,6 +74,7 @@ pub mod sandbox_grants;
 pub mod search;
 pub mod self_tools;
 pub mod self_update_runs;
+pub mod session_briefs;
 pub mod session_checkouts;
 pub mod session_events;
 pub mod session_policies;

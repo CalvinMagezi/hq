@@ -116,6 +116,33 @@ pub fn get(db: &Database, id: &str) -> Result<Option<CardRow>> {
     })
 }
 
+/// The newest card of chat `scope`, in force or over, for its brief.
+pub fn latest_for_scope(db: &Database, scope: &str) -> Result<Option<CardRow>> {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            &format!(
+                "SELECT {COLS} FROM job_cards WHERE scope = ?1 ORDER BY created_at DESC LIMIT 1"
+            ),
+            params![scope],
+            read,
+        )
+        .optional()?)
+    })
+}
+
+/// When and why a card ended, or `None` while it is in force or when the card is unknown.
+pub fn ended(db: &Database, id: &str) -> Result<Option<(i64, String)>> {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT ended_at, COALESCE(ended_why, '') FROM job_cards
+             WHERE id = ?1 AND ended_at IS NOT NULL",
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?)
+    })
+}
+
 /// The card in force for chat `scope` at `now`: not ended and not past its time.
 pub fn active_for_scope(db: &Database, scope: &str, now: i64) -> Result<Option<CardRow>> {
     db.with_conn(|c| {
@@ -148,6 +175,18 @@ pub fn active_for_session(db: &Database, session: &str, now: i64) -> Result<Opti
     })
 }
 
+/// The card `session` started under, in force or not.
+pub fn card_of_session(db: &Database, session: &str) -> Result<Option<String>> {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT card_id FROM job_card_sessions WHERE session_id = ?1",
+            params![session],
+            |r| r.get(0),
+        )
+        .optional()?)
+    })
+}
+
 /// Whether `session` was started under any job card, in force or not.
 pub fn is_job_session(db: &Database, session: &str) -> Result<bool> {
     db.with_conn(|c| {
@@ -156,6 +195,33 @@ pub fn is_job_session(db: &Database, session: &str) -> Result<bool> {
             params![session],
             |r| r.get(0),
         )?)
+    })
+}
+
+/// What the helpers of `card` have spent so far, in US cents, from the usage ledger rows the
+/// harness collector wrote under their session ids (the same figure a desk cap reads).
+pub fn spent_cents(db: &Database, card: &str) -> Result<i64> {
+    db.with_conn(|c| {
+        let usd: f64 = c.query_row(
+            "SELECT COALESCE(SUM(o.cost_usd), 0) FROM task_outcomes o
+             JOIN job_card_sessions s ON s.session_id = o.session_id
+             WHERE s.card_id = ?1 AND o.origin = 'harness'",
+            params![card],
+            |r| r.get(0),
+        )?;
+        Ok((usd * 100.0).round() as i64)
+    })
+}
+
+/// Cards in force at `now` that carry a dollar cap.
+pub fn capped_active(db: &Database, now: i64) -> Result<Vec<CardRow>> {
+    db.with_conn(|c| {
+        let mut stmt = c.prepare(&format!(
+            "SELECT {COLS} FROM job_cards
+             WHERE ended_at IS NULL AND ends_at > ?1 AND spend_cap_cents IS NOT NULL"
+        ))?;
+        let rows = stmt.query_map(params![now], read)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<CardRow>>>()?)
     })
 }
 
@@ -338,6 +404,38 @@ mod tests {
         let read = active_for_scope(&db, "web:t1", 1001).unwrap().unwrap();
         assert_eq!(read.spend_cap_cents, Some(2_500));
         assert_eq!(make(&db, "web:t2", 1000).spend_cap_cents, None);
+    }
+
+    #[test]
+    fn spend_is_summed_over_the_cards_helpers_only_and_capped_cards_are_listed() {
+        use crate::task_outcomes::{TaskOutcome, insert_if_new};
+        let db = Database::open_memory().unwrap();
+        let c = create_capped(
+            &db,
+            "s1",
+            ("/work/app", "laptop", "acme/app", "hq/x"),
+            (3600, 3),
+            Some(500),
+            1000,
+        )
+        .unwrap();
+        assert!(link_session(&db, &c, "h1", 1001).unwrap());
+        for (session, usd, ext) in [("h1", 1.25, "a"), ("h1", 0.5, "b"), ("other", 9.0, "c")] {
+            let mut o = TaskOutcome::now(session, 0, "m", "claude", "harness");
+            o.origin = "harness".into();
+            o.cost_usd = usd;
+            o.external_id = Some(ext.into());
+            db.with_conn(|conn| insert_if_new(conn, &o)).unwrap();
+        }
+        assert_eq!(spent_cents(&db, &c.id).unwrap(), 175);
+        assert_eq!(capped_active(&db, 1002).unwrap().len(), 1);
+        assert!(capped_active(&db, 1000 + 3600).unwrap().is_empty());
+        make(&db, "s2", 1000);
+        assert_eq!(
+            capped_active(&db, 1002).unwrap().len(),
+            1,
+            "uncapped cards are not listed"
+        );
     }
 
     #[test]

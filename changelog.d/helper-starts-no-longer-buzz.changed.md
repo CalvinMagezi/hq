@@ -1,0 +1,1 @@
+Starting a helper in one of your work folders no longer asks for a card, and starting, resuming or handing work to a helper never buzzes your phone: the card waits in Needs you and the result (done, stuck, a real gate) is what rings. Requests from several helpers for a folder or a sandbox change now share one notification instead of one buzz each.

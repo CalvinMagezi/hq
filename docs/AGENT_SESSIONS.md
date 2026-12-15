@@ -54,6 +54,34 @@ lighter lanes), not a ranking of what any vendor is good at: set your own. An ag
 delegating with `harness: "auto"` chooses the same way among its own agent and the ones in
 `agent_host.teams.harnesses`; with none listed that is its own agent.
 
+### When a lane fails before it starts (`agent_host.failover`)
+
+A helper can stop at a sign-in that ran out, a usage or rate limit, or a sandbox that will not start
+(the nested macOS sandbox a codex run dies in). If HQ can show it changed nothing, it does not ask
+you which lane to use next: `harness_session::failover` stops the failed session (or reads its
+exit), takes the clean worktree back, and starts the same brief on the next lane of the routing order
+that is usable now and has not failed in this chain.
+
+- **Nothing changed** means no `finished` or `commit` event, no `report_done`, and the host's own look
+  at the folder (`worktree.status` against the commit it started at) shows no changed file and no new
+  commit. A host that cannot look is taken as work: HQ never guesses "nothing".
+- **What carries over:** the task, goal and definition of done, the chat that watches it (and Drive,
+  if it was on), the parent session, the branch (a clean worktree is made again on it), the
+  `owns` paths and the command policy. The brief is what the helper was first told (`session_briefs`,
+  kept for fresh starts only), else its task's text, else its goal.
+- **What does not move:** a helper held to the strict sandbox, one with its sandbox lifted, a stack
+  run, an agent you run by hand, and a start from text an outsider could have written. The owner is
+  told as before, with a line saying why HQ did not move it.
+- **Limits:** `max_moves` (3) per piece of work, and a lane is never tried twice in a chain.
+- **What you see:** one task comment, the events `failed_over` and `failed_over_from`, and one line in
+  the chat. The line has no model turn behind it. Screen text is read for fixed phrases and kept in
+  the event only; it is never copied into a chat message or a task comment.
+
+Drive also heals itself for one cause. A guard that switched it off because the helper's task had
+left `in_progress` switches it back on when the task is `in_progress` again
+(`registry::restore_drives_after_task_resumed`, one pass per supervisor sweep). Drive you switched
+off, the instruction budget, the key allowance and the no-progress stop stay off.
+
 ### Choosing the model
 
 `harness_session_spawn`, `harness_session_handoff` and `hq sessions spawn --model <id>` take an
@@ -1105,6 +1133,15 @@ attested; the helper's `reason` is shown to the owner as its own words and never
   listed in the profile. The grant is stored in `sandbox_grants` and the session restarts (resumed, same
   conversation) when its turn ends, because a sandbox cannot be widened on a live process. Every launch
   of the session reads its active grants back (`LaunchRequest.grants`).
+- **Approve by HQ's own policy** (`agent_host.autonomy`, on by default) a request that is routine for the
+  helper's project and matches no deny-list: a registry or host a toolchain preset lists
+  (`registry.npmjs.org`, `crates.io`, `pypi.org`, `pub.dev` and the rest of the starter profiles, plus
+  `autonomy.allow_hosts`), a build cache a preset lists, `/tmp`, a test port that is not HQ's, adb's,
+  Ollama's or SSH's, and a path inside the helper's own worktree (inside the repository, when it works in
+  one that sits in a work folder). The grant is logged as decided by policy and the owner is not asked.
+  The deny-list never approves a secret by name (`.env*`, `*secret*`, `*.pem`, ssh keys, tokens), `.git/hooks`
+  or `.git/config`, anything in `autonomy.deny_paths` or under `autonomy.deny_hosts`, a raw address or
+  `localhost`, and never overrides a refusal or a saved login. `hq_core::grants::auto` is that policy.
 - **Ask** for anything else: an inbox item (`source: sandbox-grants`) the owner approves or dismisses.
   The helper does not poll: the session supervisor applies the answer, from any surface, once the
   helper is idle. An approval restarts it, a decline is sent to it as a message (once; neither moves
@@ -1117,6 +1154,25 @@ attested; the helper's `reason` is shown to the owner as its own words and never
 - **Refuse**, without asking anyone, for other credentials (ssh and signing keys, anything inside a login
   folder), HQ's own files, other agents' state, the home directory and its parents, `..`, relative paths
   and port 0.
+
+Before a helper starts, HQ lists its folder (three levels, `node_modules`, `target` and `.git` skipped) and
+attaches the toolchain presets its project files call for (`Cargo.toml`: `rust-build`; `package.json`,
+`bun.lock`, `pnpm-lock.yaml`, `yarn.lock`: `node-build`; `pubspec.yaml`, `build.gradle*`: `mobile-dev`;
+`pyproject.toml`, `requirements.txt`, `uv.lock`: `python-build`), so the registry or cache is already open.
+Under HQ's sandbox a helper's `TMPDIR` is `<worktree>/.hq-tmp` (kept out of git through `info/exclude`), and
+Codex is started with `-c sandbox_mode="danger-full-access"` so it does not try to nest its own Seatbelt
+inside HQ's. Each is a switch in `agent_host.autonomy` (`presets`, `scratch_tmp`, `auto_grants`, and
+`enabled: false` for all of it).
+
+**Starting a helper in a work folder asks nobody.** A Claude connection or the handoff key may start a
+helper in a work folder (`~/Documents/GitHub`, `~/Developer`, `~/Projects`, `~/code`, `~/src`,
+`~/Documents/HQ/worktrees`, plus `agent_host.host_run_work_roots`) without a folder card
+(`autonomy.silent_spawn`); every other folder still asks once. A helper start, resume or handoff
+approval card never buzzes the phone: it waits in Needs you, and what rings is the outcome, a real dead
+end or a gate at the outer boundary (merging, spend, outside messages, deletes, secrets). Folder and
+sandbox requests that HQ's policy leaves to the owner share one notification slot ("Helpers need
+access"), so a team of three helpers is one buzz that the newest replaces. The `hq/*` push and the pull
+request are `harness_session_publish`, which already runs without a card unless `publish.ask_first`.
 
 The owner opts a task or session in with `hq grants profile [--task] <id> <profile>` (nothing a helper can
 write does it: a task tag or a note does not). Profiles are `agent_host.grants.profiles` and nothing is

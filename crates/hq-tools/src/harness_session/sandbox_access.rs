@@ -496,7 +496,7 @@ mod tests {
         hq_db::value_items::insert(&db, &decoy).unwrap();
         assert!(grant_of_item(&db, &decoy_id).is_none());
         assert!(check_answer(&db, &decoy_id, ALLOW_REPO, None).is_err());
-        assert!(hq_core::grants::STARTER_PROFILES.len() == 5);
+        assert!(hq_core::grants::STARTER_PROFILES.len() == 6);
     }
 
     #[test]

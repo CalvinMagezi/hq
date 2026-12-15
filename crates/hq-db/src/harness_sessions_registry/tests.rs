@@ -1228,3 +1228,107 @@ fn the_sweep_heals_a_running_session_that_came_back_without_its_drive() {
     })
     .unwrap();
 }
+
+#[test]
+fn drive_a_guard_stopped_for_the_task_state_comes_back_with_the_task() {
+    use crate::tasks as t;
+    let db = Database::open_memory().unwrap();
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO initiatives (id, space_id, name, slug, id_prefix) VALUES ('in-1', 'personal', 'Work', 'work', 'FR')",
+            [],
+        )?;
+        let new = t::NewTask {
+            title: "ship the thing",
+            created_by: "test",
+            ..Default::default()
+        };
+        let task = t::create_task(c, "tk-1", "in-1", &new)?;
+        let status = |c: &Connection, s: &str| {
+            t::update_task(
+                c,
+                &task.id,
+                &t::TaskPatch {
+                    status: Some(s.into()),
+                    ..Default::default()
+                },
+                None,
+            )
+        };
+        driven_session(c)?;
+        c.execute(
+            "UPDATE harness_sessions SET mission_id = ?1 WHERE id = 'hs-d'",
+            [&task.id],
+        )?;
+        status(c, t::STATUS_BLOCKED)?;
+        let reason = format!("Task {} is blocked, no longer in progress.", task.display_id);
+        assert!(stop_drive(c, "hs-d", ACTOR_GUARD, &reason)?);
+        assert!(
+            restore_drives_after_task_resumed(c)?.is_empty(),
+            "the task is still blocked"
+        );
+        status(c, t::STATUS_IN_PROGRESS)?;
+        assert_eq!(
+            restore_drives_after_task_resumed(c)?,
+            vec!["hs-d".to_string()]
+        );
+        let row = get(c, "hs-d")?.unwrap();
+        assert!(row.drive && row.drive_off_reason.is_none());
+        assert!(restore_drives_after_task_resumed(c)?.is_empty());
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn drive_the_owner_or_a_limit_switched_off_stays_off_when_the_task_runs_again() {
+    use crate::tasks as t;
+    let db = Database::open_memory().unwrap();
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO initiatives (id, space_id, name, slug, id_prefix) VALUES ('in-1', 'personal', 'Work', 'work', 'FR')",
+            [],
+        )?;
+        let new = t::NewTask {
+            title: "ship the thing",
+            created_by: "test",
+            ..Default::default()
+        };
+        let task = t::create_task(c, "tk-1", "in-1", &new)?;
+        t::update_task(
+            c,
+            &task.id,
+            &t::TaskPatch {
+                status: Some(t::STATUS_IN_PROGRESS.into()),
+                ..Default::default()
+            },
+            None,
+        )?;
+        driven_session(c)?;
+        c.execute(
+            "UPDATE harness_sessions SET mission_id = ?1 WHERE id = 'hs-d'",
+            [&task.id],
+        )?;
+        // The owner's own switch, whose reason text happens to look the same.
+        assert!(stop_drive(
+            c,
+            "hs-d",
+            ACTOR_USER,
+            "Task FR-1 is blocked, no longer in progress."
+        )?);
+        assert!(restore_drives_after_task_resumed(c)?.is_empty());
+        assert!(!get(c, "hs-d")?.unwrap().drive);
+        // A limit the driver enforces.
+        set_drive(c, "hs-d", true)?;
+        assert!(stop_drive(
+            c,
+            "hs-d",
+            ACTOR_GUARD,
+            "The nudge budget is used: HQ sent this session 8 of 8 instructions."
+        )?);
+        assert!(restore_drives_after_task_resumed(c)?.is_empty());
+        assert!(!get(c, "hs-d")?.unwrap().drive);
+        Ok(())
+    })
+    .unwrap();
+}

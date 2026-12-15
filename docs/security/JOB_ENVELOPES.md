@@ -53,3 +53,32 @@ halt. Presets by stack, and what the owner's profile approves, stay where they a
 90 days (`envelope_audit::prune` is the one way a row leaves). A row names the card, the helper, the
 kind of action, a target that is a repository, branch, host or grant kind (never a secret or a path
 under one), the verdict and a short reason. It stays on the device (`docs/security/ADOPTION_DATA.md`).
+
+## Where it is wired
+
+| Action | Where | What changes |
+|--------|-------|--------------|
+| Start a helper under the card | `harness_session::job_card::admit` | Folder, computer, helper cap, time and dollars are one `covers` question; the answer is logged |
+| Publish (push plus pull request) | `job_card::allows_publish` | Pre-approved only when both `PushBranch` and `OpenPr` are covered; every other check still runs. A paused helper cannot publish |
+| Sandbox request | `sandbox_request::decide` via `envelope::observe_grant` | The classifier decides as before. A helper under a card is logged, and a `Halt` pauses it and refuses the request |
+| Dollar cap | `envelope::sweep_pauses`, run by the supervisor sweep | At the cap, every helper of the card is paused, one question per helper, one log row |
+
+A paused helper is stopped, never killed: its worktree, branch and resume token are kept. The pause
+is in `helper_pauses` (sql 211), and it refuses new input (`control::send` and `send_keys` cover the
+send paths), publishing and sandbox requests until the owner resumes it. The sweep tries again for a
+helper it could not stop.
+
+## Return brief, Pause and Resume
+
+- `job_card brief` (and the `end` result) is `envelope::brief::of`: plain counts and names from the
+  log, the publish records of the card's helpers and the spend ledger. It names no secret path and
+  no model text. A card that runs out of time raises the same text as one quiet item
+  (`job-brief:<card>`, a Fyi that is not a push: the pull request and dead-end notices are).
+- `POST /api/harness-sessions/{id}/pause` (`envelope::owner::pause`): records the pause first, then
+  stops the helper. Its running descendants are paused with it, as a stop already takes them down.
+- Resume: the owner's `POST /api/harness-sessions/{id}/resume` lifts the pause of the helper and its
+  team (`resume_team`) and brings each back with its conversation. `control::resume` refuses a paused
+  helper, so no auto-restart path can bypass it. The Resume and Stop buttons on a paused-helper
+  question do the same, and Stop leaves it an ordinary stopped helper.
+- Only the owner's routes name the resume side; `envelope_api::tests` fails if `hq-tools`,
+  `hq-mcp` or `hq-agent` do.

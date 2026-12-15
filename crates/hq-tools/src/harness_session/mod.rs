@@ -10,6 +10,7 @@
 //! through `host_send`.
 
 pub mod answer;
+mod autonomy;
 mod brief;
 pub mod category;
 pub mod checkout;
@@ -21,6 +22,7 @@ mod cwd;
 pub mod decisions;
 mod delegator;
 pub mod desktop_adopt;
+pub mod envelope;
 pub use delegator::{Delegator, install_delegator};
 mod parent_reporter;
 pub use helper_guide::HELPER_GUIDE;
@@ -28,6 +30,7 @@ pub use parent_reporter::{ParentReporter, install_parent_reporter};
 pub mod dismiss;
 pub mod error_screen;
 pub mod events;
+pub mod failover;
 mod fallback;
 pub mod finish_record;
 pub mod fleet;
