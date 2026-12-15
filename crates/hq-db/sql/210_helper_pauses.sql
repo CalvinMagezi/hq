@@ -8,6 +8,8 @@ CREATE TABLE IF NOT EXISTS helper_pauses (
     -- 'anomaly', 'spend' or 'owner'
     by         TEXT NOT NULL,
     why        TEXT NOT NULL DEFAULT '',
+    -- The helper whose Pause took this one with it (a team), so one Resume brings them all back.
+    root       TEXT,
     paused_at  INTEGER NOT NULL,
     resumed_at INTEGER
 );
