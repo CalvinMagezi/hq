@@ -20,6 +20,8 @@ const UNTRUSTED_SOURCE_TOOLS: &[&str] = &[
     "vault_import",
     // A workbook, document or deck someone else made, opened as a note.
     "office_open",
+    // The pages of a note, drawn and shown: a picture can carry words as text can.
+    "office_check",
     "ocr_extract_text",
     // A picture can carry words (a screenshot of a page) as text can.
     "look_at_image",

@@ -191,6 +191,12 @@ fn deck_of(vault: &Path, note: &Path) -> Result<(hq_suite_slides::Deck, Loader)>
     Ok((deck, load))
 }
 
+/// What a person would see wrong in the deck note at once (`quality::deck`), without writing a file.
+pub fn deck_warnings(vault: &Path, note: &Path) -> Result<Vec<String>> {
+    let (deck, _) = deck_of(vault, note)?;
+    Ok(crate::quality::deck(&deck))
+}
+
 pub fn slides_text(m: &SlidesMade) -> String {
     let mut out = format!(
         "Wrote {} ({} card(s) after the title).\n",
