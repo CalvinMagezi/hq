@@ -1109,6 +1109,8 @@ const NARROWED_START_TOOLS: &[&str] = &[
     "harness_session_spawn",
     "harness_session_handoff",
     "harness_session_resume",
+    // Stops one helper and starts the next on the same branch: a start like any other.
+    "harness_session_handover",
     // Moves the same brief to the next lane: a start like any other.
     "harness_session_failover",
     "agent_delegate",

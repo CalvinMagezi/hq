@@ -46,6 +46,9 @@ pub fn create_harness_session_tools(
             db: db.clone(),
             chat: chat.clone(),
         }),
+        Box::new(
+            crate::harness_session::handover::tool::HarnessSessionHandoverTool { db: db.clone() },
+        ),
         Box::new(HarnessSessionSpawnTool {
             db: db.clone(),
             chat: chat.clone(),

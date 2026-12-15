@@ -19,6 +19,7 @@ struct Script {
     models: Vec<String>,
     clone_error: Option<String>,
     gate: Option<Arc<tokio::sync::Notify>>,
+    resumed: Mutex<Vec<(String, String)>>,
 }
 
 fn done(model: &str) -> CoderDone {
@@ -39,6 +40,18 @@ impl Steps for Script {
             Some(e) => bail!("{e}"),
             None => Ok(PathBuf::from(format!("/scratch/edge-work/{workspace}/o/r"))),
         }
+    }
+    async fn resume_branch(
+        &self,
+        _checkout: &std::path::Path,
+        branch: &str,
+        sha: &str,
+    ) -> Result<()> {
+        self.resumed
+            .lock()
+            .unwrap()
+            .push((branch.into(), sha.into()));
+        Ok(())
     }
     fn models(&self) -> Vec<String> {
         self.models.clone()
@@ -745,5 +758,100 @@ async fn the_session_shows_in_list_status_and_events_through_the_ordinary_tools(
     assert_eq!(
         after["edge"]["pr_url"],
         "https://github.com/example/app/pull/7"
+    );
+}
+
+#[tokio::test]
+async fn a_takeover_continues_the_named_branch_at_its_commit_and_keeps_the_one_pull_request() {
+    let db = db();
+    let script = Arc::new(Script::default());
+    let pr = "https://github.com/example/app/pull/3";
+    let id = start(
+        &db,
+        script.clone(),
+        prompt_args(json!({ "branch": "hq/tk-9", "start_sha": "abc1234def", "pr_url": pr })),
+    )
+    .await
+    .unwrap();
+    finished(&id).await;
+    let row = edge(&db, &id);
+    assert_eq!(row.branch, "hq/tk-9");
+    assert_eq!(row.start_sha.as_deref(), Some("abc1234def"));
+    assert_eq!(
+        *script.resumed.lock().unwrap(),
+        [("hq/tk-9".to_string(), "abc1234def".to_string())]
+    );
+    // The session published to that same branch, so GitHub updates the pull request that exists.
+    assert_eq!(script.publishes.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_takeover_with_a_foreign_branch_commit_or_pull_request_is_refused() {
+    let db = db();
+    for extra in [
+        json!({ "branch": "main" }),
+        json!({ "branch": "hq/../x" }),
+        json!({ "branch": "hq/tk-9", "start_sha": "not-hex" }),
+        json!({ "start_sha": "abc1234" }),
+        json!({ "branch": "hq/tk-9", "pr_url": "https://github.com/other/repo/pull/1" }),
+        json!({ "branch": "hq/tk-9", "pr_url": "https://github.com/example/app/pull/x" }),
+    ] {
+        let err = start(&db, Arc::new(Script::default()), prompt_args(extra.clone()))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("must") || err.contains("needs"),
+            "{extra}: {err}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_takeover_that_cannot_reach_its_branch_blocks_with_the_reason() {
+    struct NoResume(Script);
+    let db = db();
+    // The default `resume_branch` refuses; a plain session never calls it.
+    #[async_trait]
+    impl Steps for NoResume {
+        async fn clone_repo(&self, w: &str, r: &str) -> Result<PathBuf> {
+            self.0.clone_repo(w, r).await
+        }
+        fn models(&self) -> Vec<String> {
+            vec![]
+        }
+        async fn code(&self, run: CoderRun) -> Result<CoderDone> {
+            self.0.code(run).await
+        }
+        async fn publish(&self, p: Publish<'_>) -> Result<String> {
+            self.0.publish(p).await
+        }
+        async fn ci(&self, r: &str, b: &str) -> Result<Ci> {
+            self.0.ci(r, b).await
+        }
+        async fn ci_tail(&self, r: &str, b: &str) -> Result<String> {
+            self.0.ci_tail(r, b).await
+        }
+    }
+    let env = Env {
+        steps: Arc::new(NoResume(Script::default())),
+        allowed_repos: vec!["example/app".into()],
+        limits: limits(),
+    };
+    let report = spawn_with(
+        &db,
+        &prompt_args(json!({ "branch": "hq/tk-9", "start_sha": "abc1234" })),
+        env,
+    )
+    .await
+    .unwrap();
+    let id = report["session_id"].as_str().unwrap().to_string();
+    finished(&id).await;
+    let row = edge(&db, &id);
+    assert_eq!(row.phase, "blocked");
+    assert!(
+        row.blocked_reason
+            .unwrap()
+            .contains("could not continue hq/tk-9"),
     );
 }

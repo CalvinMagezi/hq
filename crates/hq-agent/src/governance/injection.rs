@@ -18,6 +18,8 @@ const TAINT_DENIED_TOOLS: &[&str] = &["model_switch"];
 /// Tools that can start a web chat watching a harness session, which by default drives it.
 const WATCH_STARTING_TOOLS: &[&str] = &[
     "harness_session_spawn",
+    // Moves the watching chat (and its Drive switch) to the helper it starts.
+    "harness_session_handover",
     // Moves the watching chat to the helper on the next lane.
     "harness_session_failover",
     "harness_session_link",
@@ -198,6 +200,21 @@ fn expand_tilde(raw: &str) -> PathBuf {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_tainted_turn_that_hands_work_over_is_marked_untrusted_so_the_chat_gets_no_drive() {
+        let taint = TaintTracker::new();
+        let args = json!({ "session_id": "hs-1" });
+        let clean = without_default_drive("harness_session_handover", args.clone(), &taint);
+        assert!(
+            clean
+                .get(hq_tools::harness_session::UNTRUSTED_TURN_ARG)
+                .is_none()
+        );
+        taint.mark("web_fetch");
+        let marked = without_default_drive("harness_session_handover", args, &taint);
+        assert_eq!(marked[hq_tools::harness_session::UNTRUSTED_TURN_ARG], true);
+    }
 
     #[test]
     fn a_tainted_turn_answers_a_dialog_as_untrusted_and_a_clean_one_does_not() {

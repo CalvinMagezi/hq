@@ -55,6 +55,33 @@ impl Steps for Live {
             .context("github_clone returned no path")
     }
 
+    async fn resume_branch(
+        &self,
+        checkout: &std::path::Path,
+        branch: &str,
+        sha: &str,
+    ) -> Result<()> {
+        // Only a git checkout can fetch another branch; a tarball checkout has no history.
+        if !checkout.join(".git").exists() {
+            bail!("this checkout has no git history, so it cannot continue an existing branch");
+        }
+        let dir = checkout.display().to_string();
+        let git = |args: &[&str]| {
+            let mut argv: Vec<String> = vec!["-C".into(), dir.clone()];
+            argv.extend(args.iter().map(|a| a.to_string()));
+            argv
+        };
+        let timeout = std::time::Duration::from_secs(120);
+        super::run(
+            "git",
+            &git(&["fetch", "--depth", "50", "origin", branch]),
+            timeout,
+        )
+        .await?;
+        super::run("git", &git(&["checkout", "-B", branch, sha]), timeout).await?;
+        Ok(())
+    }
+
     fn models(&self) -> Vec<String> {
         self.coder.models()
     }

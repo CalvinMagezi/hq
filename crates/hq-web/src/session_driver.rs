@@ -192,6 +192,21 @@ async fn handle_due(
         broadcast_sync(state, &thread);
         return;
     }
+    if reason == registry::WAKE_HANDED_OVER {
+        // `harness_session_handover` moved the work and this chat with it: one plain line.
+        let arc = Arc::new(state.db.clone());
+        let line = hq_tools::harness_session::handover::engine::handed_over_line(&arc, &row)
+            .unwrap_or_else(|| headline(&row, task.as_ref(), &reason));
+        let text = format!("{line}{}", task_sentence(task.as_ref()));
+        crate::ws::post_assistant_message(
+            state,
+            &thread,
+            &text,
+            &json!({"driver": meta(MODE_UPDATE)}),
+        );
+        broadcast_sync(state, &thread);
+        return;
+    }
     if reason == registry::WAKE_RESUMED {
         // HQ started it again after its computer came back: one plain line, no model turn.
         let text = format!(
@@ -581,6 +596,7 @@ fn switch_off(
         registry::WAKE_REPORTED_BLOCKED => "that it cannot go on",
         registry::WAKE_STALLED => "no new output for a while",
         registry::WAKE_MOVED => "work moved to another lane",
+        registry::WAKE_HANDED_OVER => "work handed over to another helper",
         registry::WAKE_RESUMED => "work started again after its computer came back",
         _ => "a check-in with nothing new",
     };

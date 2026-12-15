@@ -82,6 +82,18 @@ pub struct Publish<'a> {
 #[async_trait]
 pub trait Steps: Send + Sync {
     async fn clone_repo(&self, workspace: &str, repo: &str) -> Result<PathBuf>;
+    /// Puts the checkout on `branch` at `sha`, for a session that takes over work another helper
+    /// pushed. Only called for a handover; a plain session never needs it.
+    async fn resume_branch(
+        &self,
+        _checkout: &std::path::Path,
+        _branch: &str,
+        _sha: &str,
+    ) -> Result<()> {
+        Err(anyhow!(
+            "this backend cannot continue an existing branch; start hq-edge without `branch` and `start_sha`, or hand the work to a helper instead"
+        ))
+    }
     /// The models the active provider router offers for coding, most preferred first. Empty means
     /// the router picks one itself.
     fn models(&self) -> Vec<String>;
@@ -347,6 +359,16 @@ impl Machine {
         self.db
             .with_conn(move |c| hq_db::edge_sessions::set_checkout(c, &id, &p))
             .map_err(fail)?;
+        if let Some(sha) = &row.start_sha {
+            self.steps
+                .resume_branch(&path, &row.branch, sha)
+                .await
+                .map_err(|e| Halt::Failed(format!("could not continue {}: {e:#}", row.branch)))?;
+            self.event(
+                "resumed_branch",
+                json!({ "branch": row.branch, "sha": sha }),
+            );
+        }
         // editing
         self.enter(Phase::Editing)?;
         let done = self.code(goal, None, 0).await?;

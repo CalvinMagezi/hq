@@ -16,6 +16,8 @@ pub const WAKE_STALLED: &str = "stalled";
 /// HQ moved the work of a lane that failed before doing anything onto this session
 /// (`hq_tools::harness_session::failover`). The chat is told in one line, with no model turn.
 pub const WAKE_MOVED: &str = "moved";
+/// The work was handed to another helper by `harness_session_handover`; the chat hears one line.
+pub const WAKE_HANDED_OVER: &str = "handed_over";
 /// A helper lost with its computer was started again where it left off.
 pub const WAKE_RESUMED: &str = "resumed";
 
