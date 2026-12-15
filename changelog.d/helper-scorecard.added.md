@@ -1,0 +1,1 @@
+**Helpers get a reliability scorecard.** HQ now rolls up how each helper lane has done over the last 30 days (crashes, sessions that ended with no changes, review verdicts) and quietly ranks a lane lower for the purpose it keeps failing at. A new read-only `helper_scorecard` tool shows the numbers, so you can see why a lane was passed over.
