@@ -87,43 +87,44 @@ pub fn queue(
     }))
 }
 
+/// A database with one task (`tk-1`) and one running helper session (`hs-1`) on it, or on none.
+#[cfg(test)]
+pub(crate) fn db_with_session(mission: Option<&str>) -> Arc<Database> {
+    let db = Arc::new(Database::open_memory().unwrap());
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO initiatives (id, space_id, name, slug, id_prefix) VALUES ('in-1', 'personal', 'Work', 'work', 'W')",
+            [],
+        )?;
+        hq_db::tasks::create_task(
+            c,
+            "tk-1",
+            "in-1",
+            &hq_db::tasks::NewTask {
+                title: "Build the report",
+                created_by: "test",
+                ..Default::default()
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let mission = mission.map(str::to_string);
+    db.with_conn(move |c| {
+        c.execute(
+            "INSERT INTO harness_sessions (id, harness, label, host, agent_name, cwd, logfile, status, mission_id, origin) \
+             VALUES ('hs-1', 'claude-code', 'helper', 'local', 'agent-1', '/w', '/tmp/log', 'running', ?1, 'hq')",
+            rusqlite::params![mission],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    db
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hq_db::tasks as t;
-
-    fn db_with_session(mission: Option<&str>) -> Arc<Database> {
-        let db = Arc::new(Database::open_memory().unwrap());
-        db.with_conn(|c| {
-            c.execute(
-                "INSERT INTO initiatives (id, space_id, name, slug, id_prefix) VALUES ('in-1', 'personal', 'Work', 'work', 'W')",
-                [],
-            )?;
-            t::create_task(
-                c,
-                "tk-1",
-                "in-1",
-                &t::NewTask {
-                    title: "Build the report",
-                    created_by: "test",
-                    ..Default::default()
-                },
-            )?;
-            Ok(())
-        })
-        .unwrap();
-        let mission = mission.map(str::to_string);
-        db.with_conn(move |c| {
-            c.execute(
-                "INSERT INTO harness_sessions (id, harness, label, host, agent_name, cwd, logfile, status, mission_id, origin) \
-                 VALUES ('hs-1', 'claude-code', 'helper', 'local', 'agent-1', '/w', '/tmp/log', 'running', ?1, 'hq')",
-                rusqlite::params![mission],
-            )?;
-            Ok(())
-        })
-        .unwrap();
-        db
-    }
 
     #[test]
     fn the_owners_note_waits_on_the_task_thread_as_the_owners_words() {
@@ -132,23 +133,14 @@ mod tests {
         assert_eq!(out["queued"], true);
         assert_eq!(out["delivered"], false);
 
-        // The next sweep claims it and types it framed as the owner's note.
-        let mut typed = Vec::new();
-        let id = crate::a2a::deliver_next(&db, "hs-1", |text| {
-            typed.push(text.to_string());
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(id, Some(out["message_id"].as_i64().unwrap()));
-        let text = &typed[0];
-        assert!(text.contains("use UGX, not USD"), "{text}");
-        assert!(text.contains("the owner typed this in chat"), "{text}");
-        assert!(!text.contains("from another agent"), "{text}");
-        // Delivered once.
-        assert_eq!(
-            crate::a2a::deliver_next(&db, "hs-1", |_| Ok(())).unwrap(),
-            None
-        );
+        // The supervisor's sweep claims it from the task thread, as the owner's.
+        let claimed = db
+            .with_conn(|c| hq_db::tasks::claim_next_message(c, "hs-1"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(claimed.id, out["message_id"].as_i64().unwrap());
+        assert_eq!(claimed.sender_session_id.as_deref(), Some("owner"));
+        assert_eq!(claimed.body, "use UGX, not USD");
     }
 
     #[test]
