@@ -1073,6 +1073,11 @@ pub(crate) async fn notification_action_handler(
     {
         return ApiError::bad_request(refusal).into_response();
     }
+    // A staged handoff's Approve does what the handoff's tap does, and Reject discards it, before
+    // the answer is recorded: a tap that fails leaves the item open to try again.
+    if let Err(e) = crate::handoff_api::before_answer(&state, val_id, &body.action).await {
+        return e.into_response();
+    }
     use hq_db::value_items::Answered;
     let answer = record_action(&state.db, val_id, engagement);
     // A repeat of an answer already given must not count as another approval.

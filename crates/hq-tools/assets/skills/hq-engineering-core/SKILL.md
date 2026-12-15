@@ -1,6 +1,6 @@
 ---
 name: hq-engineering-core
-description: How to make a change in the HQ repo or finish an HQ task. Write the failing test first at an existing seam, run single-crate tests while working and the full gates once at the end, review your own diff on two axes (task Acceptance, repo standards) before the PR, report what was not verified, file unrelated findings as tasks, never merge. Use when implementing, fixing, or preparing a pull request.
+description: How to make a change in the HQ repo or finish an HQ task. Write the failing test first at an existing seam, run single-crate tests while working and the full gates once at the end, review your own diff before the PR, report what was not verified, file unrelated findings as tasks, never merge. Use when implementing, fixing, or preparing a pull request.
 hints: [red green, failing test first, test first, self review, before opening a pr, pull request gates, clippy gate, definition of done]
 provenance:
   mintedBy: hq
