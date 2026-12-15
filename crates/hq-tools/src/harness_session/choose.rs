@@ -4,7 +4,8 @@
 //! owner's list for the work's purpose (`agent_host.routing`) that can take it right now: known,
 //! allowed for the purpose, installed where it would run (on another computer, as its last helper
 //! check read it), signed in where that check could tell, not cooling down after a recent sign-in,
-//! quota or sandbox failure, not at its quota block line, not at its live cap. An agent whose fresh quota reading says it runs out before its allowance resets goes
+//! quota or sandbox failure, not at its quota block line, not at its live cap. An agent whose
+//! fresh quota reading says it runs out before its allowance resets goes
 //! behind the ones that do not, so the week's budget is spent across the fleet and not on one
 //! lane. When the first choice already runs `spread_after` sessions, the next one is
 //! preferred, so a fan-out uses the fleet and not one lane. A reviewer avoids the agents whose

@@ -1,5 +1,5 @@
 //! Lanes sitting out of automatic routing after a failure a retry would share
-//! (`sql/211_lane_health.sql`). A cooldown is a reading with an end time, never a ban: it lapses
+//! (`sql/212_lane_health.sql`). A cooldown is a reading with an end time, never a ban: it lapses
 //! by itself, and a passing helper check clears it early.
 
 use anyhow::Result;
