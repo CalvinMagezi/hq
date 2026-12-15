@@ -28,9 +28,11 @@ pub struct EdgeRow {
     pub cost_usd: f64,
     pub blocked_reason: Option<String>,
     pub stop_requested: bool,
+    /// The commit of the branch this session took over from another helper (a handover).
+    pub start_sha: Option<String>,
 }
 
-const COLS: &str = "session_id, repo, branch, task_id, phase, checkout_path, pr_url, fix_attempts, max_fixes, model, tokens_in, tokens_out, cost_usd, blocked_reason, stop_requested";
+const COLS: &str = "session_id, repo, branch, task_id, phase, checkout_path, pr_url, fix_attempts, max_fixes, model, tokens_in, tokens_out, cost_usd, blocked_reason, stop_requested, start_sha";
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<EdgeRow> {
     Ok(EdgeRow {
@@ -49,6 +51,7 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<EdgeRow> {
         cost_usd: r.get(12)?,
         blocked_reason: r.get(13)?,
         stop_requested: r.get::<_, i64>(14)? != 0,
+        start_sha: r.get(15)?,
     })
 }
 
@@ -77,6 +80,22 @@ pub fn get(conn: &Connection, session_id: &str) -> Result<Option<EdgeRow>> {
             row,
         )
         .optional()?)
+}
+
+/// Marks a session as the continuation of work another helper left on `branch`: the commit it
+/// starts from, and the pull request that already exists (so there stays one per task).
+pub fn set_takeover(
+    conn: &Connection,
+    session_id: &str,
+    start_sha: Option<&str>,
+    pr_url: Option<&str>,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE edge_sessions SET start_sha = ?1, pr_url = COALESCE(?2, pr_url),
+             updated_at = datetime('now') WHERE session_id = ?3",
+        params![start_sha, pr_url, session_id],
+    )?;
+    Ok(())
 }
 
 pub fn set_phase(conn: &Connection, session_id: &str, phase: &str) -> Result<()> {

@@ -147,6 +147,61 @@ fn branch_slug(task_display: Option<&str>, session_id: &str) -> String {
     format!("hq/{slug}")
 }
 
+/// The branch, commit and pull request another helper left, when this session continues its work
+/// (`harness_session_handover`). All three are optional; each is checked as untrusted input.
+#[derive(Debug, Clone, Default)]
+pub struct Takeover {
+    pub branch: Option<String>,
+    pub sha: Option<String>,
+    pub pr_url: Option<String>,
+}
+
+impl Takeover {
+    fn is_some(&self) -> bool {
+        self.branch.is_some() || self.sha.is_some() || self.pr_url.is_some()
+    }
+
+    fn parse(args: &Value, repo: &str) -> Result<Takeover> {
+        static BRANCH: LazyLock<regex::Regex> =
+            LazyLock::new(|| regex::Regex::new(r"^hq/[a-z0-9][a-z0-9._-]{0,80}$").unwrap());
+        static SHA: LazyLock<regex::Regex> =
+            LazyLock::new(|| regex::Regex::new(r"^[0-9a-f]{7,40}$").unwrap());
+        let some = |k: &str| {
+            Some(arg(args, k))
+                .filter(|v| !v.is_empty())
+                .map(str::to_string)
+        };
+        let branch = some("branch");
+        if let Some(b) = &branch
+            && (!BRANCH.is_match(b) || b.contains(".."))
+        {
+            bail!("`branch` must look like hq/<slug>");
+        }
+        let sha = some("start_sha");
+        if let Some(s) = &sha
+            && !SHA.is_match(s)
+        {
+            bail!("`start_sha` must be a commit id in lowercase hex");
+        }
+        if sha.is_some() && branch.is_none() {
+            bail!("`start_sha` needs the `branch` it belongs to");
+        }
+        let pr_url = some("pr_url");
+        if let Some(u) = &pr_url {
+            let prefix = format!("https://github.com/{repo}/pull/");
+            let number = u.strip_prefix(&prefix).unwrap_or("");
+            if number.is_empty() || !number.chars().all(|c| c.is_ascii_digit()) {
+                bail!("`pr_url` must be a pull request of {repo}");
+            }
+        }
+        Ok(Takeover {
+            branch,
+            sha,
+            pr_url,
+        })
+    }
+}
+
 /// Starts an edge session: validates, writes both rows, and starts the machine in the background.
 /// Returns the same shape other harnesses do (`session_id`, `harness`, `host`, ...).
 pub async fn spawn_with(db: &Arc<Database>, args: &Value, env: Env) -> Result<Value> {
@@ -201,7 +256,11 @@ pub async fn spawn_with(db: &Arc<Database>, args: &Value, env: Env) -> Result<Va
             })?
     };
     let id = crate::harness_session::new_session_id(HARNESS);
-    let branch = branch_slug(task_display.as_deref(), &id);
+    let takeover = Takeover::parse(args, &repo)?;
+    let branch = match &takeover.branch {
+        Some(b) => b.clone(),
+        None => branch_slug(task_display.as_deref(), &id),
+    };
     let label = match arg(args, "label") {
         "" => format!("edge {repo}"),
         l => l.to_string(),
@@ -260,6 +319,12 @@ pub async fn spawn_with(db: &Arc<Database>, args: &Value, env: Env) -> Result<Va
                 "hq",
                 Some(&json!({ "repo": repo, "branch": branch }).to_string()),
             )
+        })?;
+    }
+    if takeover.is_some() {
+        let (id, t) = (id.clone(), takeover.clone());
+        db.with_conn(move |c| {
+            hq_db::edge_sessions::set_takeover(c, &id, t.sha.as_deref(), t.pr_url.as_deref())
         })?;
     }
     let machine = Arc::new(Machine {
