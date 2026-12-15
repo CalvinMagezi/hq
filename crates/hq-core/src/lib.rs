@@ -8,6 +8,7 @@ pub mod critic;
 pub mod daemon_restart;
 pub mod discord_access;
 pub mod disk;
+pub mod envelope;
 pub mod frontmatter_utils;
 pub mod fs_private;
 pub mod grants;
