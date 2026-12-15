@@ -1006,6 +1006,7 @@ pub fn send(
     who: answer::Answerer,
 ) -> Result<Value> {
     refuse_desktop(db, session_id)?;
+    super::envelope::refuse_if_paused(db, session_id)?;
     crate::desk_cap::refuse_if_paused(db, session_id)?;
     let by_driver = chat.is_some_and(|c| c.driver_turn);
     if by_driver {
@@ -1103,6 +1104,7 @@ pub fn send_keys(
     who: answer::Answerer,
 ) -> Result<Value> {
     refuse_desktop(db, session_id)?;
+    super::envelope::refuse_if_paused(db, session_id)?;
     crate::desk_cap::refuse_if_paused(db, session_id)?;
     let sent = metered(db, session_id, chat, SendKind::Keys, || {
         let row = get_row_to_act(db, session_id)?;

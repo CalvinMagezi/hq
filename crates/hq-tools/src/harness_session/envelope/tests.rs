@@ -112,7 +112,15 @@ fn a_halt_pauses_the_helper_refuses_the_request_and_asks_the_owner_once() {
     assert!(why.contains("never touch"), "{why}");
     assert!(is_paused(&db, "h1"));
     assert!(refuse_if_paused(&db, "h1").is_err());
-    assert!(crate::desk_cap::refuse_if_paused(&db, "h1").is_err());
+    // Nothing is typed into a paused helper either.
+    let typed = super::super::control::send(
+        &db,
+        "h1",
+        "go on",
+        None,
+        super::super::answer::Answerer::Owner,
+    );
+    assert!(typed.unwrap_err().to_string().contains("paused"));
     assert_eq!(asks(&db), 1);
     // A second halt neither asks again nor pauses twice.
     let again = grant(Capability::FsRead, "/home/u/.ssh");
