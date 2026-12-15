@@ -23,6 +23,7 @@ fn lane(name: &str) -> Lane {
         unusable: None,
         pressure: None,
         silent: false,
+        unreliable: None,
     }
 }
 
