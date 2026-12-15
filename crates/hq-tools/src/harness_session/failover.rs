@@ -22,6 +22,7 @@ use hq_db::Database;
 use hq_db::harness_sessions_registry::{self as registry, HarnessSessionRow};
 use serde_json::{Value, json};
 
+use super::choose::{Context, Lane, lanes_for_with, pick_with};
 use super::{GoalText, NewWatch, Purpose, SpawnRequest, error_screen};
 use crate::agent_host::{self, Host, HostBackend, WorktreeBase};
 
@@ -438,16 +439,35 @@ async fn try_attempt(
         .iter()
         .map(|r| super::spec::canonical_name(&r.harness).to_string())
         .collect();
-    let choice = {
-        let (db2, cfg2, host2, tried2) = (db.clone(), cfg.clone(), host.clone(), tried.clone());
-        match agent_host::blocking(move || {
-            super::choose::resolve_auto(&db2, &cfg2, &*host2, Some(purpose), &tried2, None)
-        })
-        .await?
-        {
-            Ok(choice) => choice,
-            Err(_) => return Ok(decline("no other lane is in the routing order")),
-        }
+    let ctx = {
+        let db2 = db.clone();
+        agent_host::blocking(move || Context::load(&db2, purpose)).await?
+    };
+    let lanes: Vec<Lane> = {
+        let (db2, cfg2, host2, ctx2) = (db.clone(), cfg.clone(), host.clone(), ctx.clone());
+        agent_host::blocking(move || lanes_for_with(&db2, &cfg2, &*host2, purpose, None, &ctx2))
+            .await?
+    };
+    let usable: Vec<Lane> = lanes
+        .iter()
+        .filter(|l| !tried.contains(&super::spec::canonical_name(&l.name).to_string()))
+        .cloned()
+        .collect();
+    let Some(choice) = pick_with(&usable, cfg.agent_host.routing.spread(), &[], &ctx) else {
+        let why: Vec<String> = usable
+            .iter()
+            .map(|l| {
+                format!(
+                    "{} ({})",
+                    l.name,
+                    l.unusable.as_deref().unwrap_or("unusable")
+                )
+            })
+            .collect();
+        return Ok(decline(match why.is_empty() {
+            true => "no other lane is in the routing order".to_string(),
+            false => format!("no other lane can take it: {}", why.join(", ")),
+        }));
     };
 
     // Where it writes, from the record. An existing clean worktree stays attached to the retry.
