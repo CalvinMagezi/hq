@@ -462,6 +462,7 @@ async fn the_coding_worker_has_only_its_own_tools() {
         "load_skill",
         "task_claim",
         "task_release",
+        "tool_output_read",
     ] {
         assert!(worker.iter().any(|n| n == needed), "{needed}: {worker:?}");
     }

@@ -19,6 +19,7 @@ use hq_tool_api::registry::HqTool;
 pub mod app;
 mod areas;
 mod changes;
+mod ci_failure;
 pub mod coder;
 pub mod dispatch;
 pub mod repos;
@@ -41,6 +42,7 @@ const API_HOST_URL: &str = "https://api.github.com/";
 const API_PREFIXES: [&str; 5] = ["repos/", "search/", "orgs/", "users/", "rate_limit"];
 const SEARCH_KINDS: [&str; 4] = ["repos", "code", "issues", "prs"];
 const WAIT_CI_ACTION: &str = "wait_ci";
+const CI_FAILURE_TAIL_ACTION: &str = "ci_failure_tail";
 const CI_POLL: Duration = Duration::from_secs(20);
 /// A workflow can take a while to appear after a push; past this the commit has no CI.
 const CI_NO_RUN_GRACE: Duration = Duration::from_secs(120);
@@ -323,7 +325,9 @@ impl HqTool for GithubReadTool {
         "Read GitHub without changing anything: repo_view, pr_list, pr_view, pr_diff, issue_list, \
          issue_view, release_list, run_list, search (kind: repos, code, issues, prs; give repo to search a private one), \
          file (repo, path, optional ref), api (a GET path under repos/, search/, orgs/ or users/) and wait_ci (repo, ref: \
-         waits for CI on that branch or commit and answers passed, failed, none or running). Uses the gh CLI when \
+         waits for CI on that branch or commit and answers passed, failed, none or running) and ci_failure_tail (repo and one of \
+         run_id, pr or ref: the failing step's last lines of each failed job, at most 150 per job, setup and passing steps \
+         left out; jobs is empty when CI passed). Uses the gh CLI when \
          installed, otherwise HTTPS with HQ's GitHub App for repositories it covers. Cannot create, edit, comment or merge."
     }
 
@@ -339,13 +343,15 @@ impl HqTool for GithubReadTool {
         json!({
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["repo_view", "pr_list", "pr_view", "pr_diff", "issue_list", "issue_view", "release_list", "run_list", "search", "file", "api", "wait_ci"]},
+                "action": {"type": "string", "enum": ["repo_view", "pr_list", "pr_view", "pr_diff", "issue_list", "issue_view", "release_list", "run_list", "search", "file", "api", "wait_ci", "ci_failure_tail"]},
                 "repo": {"type": "string", "description": "owner/name"},
                 "number": {"type": "integer", "description": "PR or issue number"},
                 "query": {"type": "string"},
                 "kind": {"type": "string", "enum": ["repos", "code", "issues", "prs"]},
                 "path": {"type": "string", "description": "File path inside the repo, for action file"},
-                "ref": {"type": "string", "description": "Branch, tag or commit, for action file"},
+                "ref": {"type": "string", "description": "Branch, tag or commit, for actions file, wait_ci and ci_failure_tail"},
+                "run_id": {"type": "integer", "description": "Workflow run id, for action ci_failure_tail"},
+                "pr": {"type": "integer", "description": "Pull request number, for action ci_failure_tail"},
                 "endpoint": {"type": "string", "description": "GET path for action api, for example repos/owner/name/contents/README.md"},
                 "limit": {"type": "integer", "description": "Max rows for list and search actions (default 20, max 100)"}
             },
@@ -356,6 +362,9 @@ impl HqTool for GithubReadTool {
     async fn execute(&self, args: Value) -> Result<Value> {
         if text(&args, "action") == Some(WAIT_CI_ACTION) {
             return wait_ci(&args).await;
+        }
+        if text(&args, "action") == Some(CI_FAILURE_TAIL_ACTION) {
+            return ci_failure::ci_failure_tail(&args).await;
         }
         let call = build_call(&args)?;
         let have_gh = which::which("gh").is_ok();

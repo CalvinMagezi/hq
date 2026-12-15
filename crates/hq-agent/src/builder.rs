@@ -70,6 +70,7 @@ pub const WORKER_TOOLS: &[&str] = &[
     "github_read",
     "github_write",
     "coder_context",
+    "tool_output_read",
     "spawn_subagents",
     "subagent_run_status",
     "subagent_run_result",
