@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ErrorText } from '~/components/sessions/ErrorText'
-import { GITHUB_QUERY_KEY, githubApi, githubTask, type GithubLink, type GithubRepo, type GithubRun } from '~/lib/github'
-import { createTaskClient } from '~/lib/tasksApi'
+import { GITHUB_QUERY_KEY, githubApi, type GithubLink, type GithubRepo, type GithubRun } from '~/lib/github'
 import { t } from '~/strings'
 
 const open = (url: string | null | undefined) => {
@@ -27,58 +26,6 @@ function Repo({ repo, onAllow }: { repo: GithubRepo; onAllow: () => void }) {
         </>
       )}
     </li>
-  )
-}
-
-/** Giving HQ its work next to the connection. Pressing Start is the first-task yes. */
-function JobForm({ link, run }: { link: GithubLink; run: GithubRun }) {
-  const picked = link.repos.filter((r) => r.picked).map((r) => r.report.repo)
-  const [chosen, setChosen] = useState('')
-  const [job, setJob] = useState('')
-  const [started, setStarted] = useState(false)
-  const [starting, setStarting] = useState(false)
-
-  if (picked.length === 0) return link.repos.length > 0 ? <p className="a-body-sm">{t('github_no_picked')}</p> : null
-
-  const repo = picked.includes(chosen) ? chosen : picked.length === 1 ? picked[0] : ''
-  const start = async () => {
-    setStarting(true)
-    await run(async () => {
-      if (!link.first_task_confirmed) await githubApi.firstTask()
-      await createTaskClient(githubTask(repo, job))
-      setJob('')
-      setStarted(true)
-    })
-    setStarting(false)
-  }
-
-  return (
-    <>
-      <b className="a-body-b">{t('github_job_title')}</b>
-      {picked.length > 1 && (
-        <select aria-label={t('github_pick_repo')} className="a-input" value={repo} onChange={(e) => setChosen(e.target.value)}>
-          <option value="">{t('github_pick_repo')}</option>
-          {picked.map((name) => (
-            <option key={name}>{name}</option>
-          ))}
-        </select>
-      )}
-      <textarea
-        aria-label={t('github_job_hint')}
-        className="a-input"
-        rows={3}
-        placeholder={t('github_job_example')}
-        value={job}
-        onChange={(e) => {
-          setJob(e.target.value)
-          setStarted(false)
-        }}
-      />
-      <button type="button" className="a-btn secondary compact" disabled={starting || !repo || !job.trim()} onClick={start}>
-        {t('github_start')}
-      </button>
-      {started && <p className="a-body-sm">{t('github_started')}</p>}
-    </>
   )
 }
 
@@ -150,7 +97,6 @@ export function GithubConnect() {
               <Repo key={repo.report.repo} repo={repo} onAllow={() => run(async () => void (await githubApi.confirm(repo.report.repo)))} />
             ))}
           </ul>
-          <JobForm link={link} run={run} />
         </>
       )}
       {link && link.standing !== 'not_connected' && (

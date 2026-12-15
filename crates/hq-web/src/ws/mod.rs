@@ -1047,7 +1047,6 @@ impl ChatTurn {
                 )
                 .collect(),
             ask_turn: self.ask.is_some(),
-            worker_preset: self.ask.as_ref().is_some_and(|a| a.worker_preset),
             permission_preset: self.ask.as_ref().and_then(ask::AskTurn::permission_preset),
             untrusted_input: self
                 .ask

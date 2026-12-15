@@ -512,8 +512,7 @@ impl SessionBuilder {
                 .with_bash_settings(self.bash_settings(vault_path))
                 .with_permission_mode(self.permission_mode.clone())
                 .with_owner_approval(self.owner_approval.clone())
-                .with_taint(taint.clone())
-                .confined_to(self.worker_checkouts.clone()),
+                .with_taint(taint.clone()),
             );
 
             let child_ctx = crate::agents::ChildExecContext {
@@ -586,7 +585,6 @@ impl SessionBuilder {
                     .iter()
                     .any(|p| t.name().starts_with(p.as_str()))
             })
-            .filter(|t| self.worker_checkouts.is_none() || super::WORKER_TOOLS.contains(&t.name()))
             .collect::<Vec<_>>();
         // Whatever the table says this kind of turn does not have, wherever the tool came from.
         let provenance = self.provenance();

@@ -3030,7 +3030,7 @@ async fn run_echo(guardian: &ToolGuardian, tool: &'static str, args: &Value) -> 
 }
 
 /// A chat whose only taint is a stamp an earlier turn's reply left (this turn read nothing) starts a
-/// local coding helper, hands off a task and starts HQ Coder on the owner's fresh instruction with
+/// local coding helper and hands off a task on the owner's fresh instruction with
 /// no card and no narrowing, in every permission mode. A turn that reads something itself, even
 /// after that, asks as before, and a start on a task a reading turn wrote still asks.
 #[tokio::test]

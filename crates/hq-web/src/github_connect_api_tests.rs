@@ -55,13 +55,12 @@ async fn a_return_without_a_matching_state_is_refused() {
     assert!(flow.client.store().load().is_none());
 }
 
-const OWNER_ROUTES: [(&str, &str); 6] = [
+const OWNER_ROUTES: [(&str, &str); 5] = [
     ("GET", "/api/github"),
     ("POST", "/api/github/connect"),
     ("POST", "/api/github/disconnect"),
     ("POST", "/api/github/repos/scan"),
     ("POST", "/api/github/repos/confirm"),
-    ("POST", "/api/github/first-task"),
 ];
 const WEB_TOKEN: &str = "s3cret-web-token";
 
@@ -117,11 +116,7 @@ async fn the_browser_routes_are_reachable_but_do_nothing_without_a_flow() {
 async fn with_sign_in_off_nothing_can_change_the_connection() {
     let vault = TempDir::new().unwrap();
     let app = crate::create_router(Arc::new(WsState::new(vault.path().to_path_buf(), None)));
-    for uri in [
-        "/api/github/connect",
-        "/api/github/first-task",
-        "/api/github/repos/confirm",
-    ] {
+    for uri in ["/api/github/connect", "/api/github/repos/confirm"] {
         let request = local("POST", uri).body(Body::empty()).unwrap();
         let response = app.clone().oneshot(request).await.unwrap();
         assert_eq!(response.status(), StatusCode::FORBIDDEN, "{uri}");

@@ -49,23 +49,17 @@ impl SessionBuilder {
             let sys_ctx = hq_vault::system::get_system_context_keeping(vault_path, &owner_pin)
                 .unwrap_or_default();
 
-            // A coding worker needs neither: it works from its task, and a smaller prompt caches better.
-            let is_worker = self.worker_checkouts.is_some();
-            let soul_with_user = self.compose_soul(&inputs, is_worker);
+            let soul_with_user = self.compose_soul(&inputs);
 
             // Dynamic memory from MemoryQuerier (merged with static MEMORY.md).
-            let memory_text = if is_worker {
-                Default::default()
-            } else {
-                // The always-on list of the most important memories stays only while recall is
-                // not choosing them: with `query` the ones that fit each message arrive in the
-                // per-turn note instead, and with `off` none do.
-                let recent = matches!(
-                    self.config.daemon.memory_recall,
-                    hq_core::config::MemoryRecall::Shadow | hq_core::config::MemoryRecall::Recent
-                );
-                build_memory_context(&inputs.shared_db, &sys_ctx.memory, recent)
-            };
+            // The always-on list of the most important memories stays only while recall is
+            // not choosing them: with `query` the ones that fit each message arrive in the
+            // per-turn note instead, and with `off` none do.
+            let recent = matches!(
+                self.config.daemon.memory_recall,
+                hq_core::config::MemoryRecall::Shadow | hq_core::config::MemoryRecall::Recent
+            );
+            let memory_text = build_memory_context(&inputs.shared_db, &sys_ctx.memory, recent);
 
             let (mut machine_block, can_build_self) = machine_block(vault_path);
             if self.config.profile == hq_core::config::Profile::Mobile {
@@ -157,7 +151,7 @@ impl SessionBuilder {
     }
     /// The soul text a session starts from: the soul file with the owner's user model, who and where
     /// HQ is, and the notes for this interface, budget and capabilities.
-    fn compose_soul(&self, inputs: &PromptInputs<'_>, is_worker: bool) -> String {
+    fn compose_soul(&self, inputs: &PromptInputs<'_>) -> String {
         // Same soul as the relays: frontmatter stripped, with a fallback identity.
         let vault_path = inputs.vault_path;
         let soul = hq_vault::system::load_soul(vault_path);
@@ -189,8 +183,7 @@ impl SessionBuilder {
             soul_with_user.push_str(&note);
         }
 
-        // A coding worker needs neither: it works from its task, and a smaller prompt caches better.
-        if let Some(block) = inputs.capability_block.as_ref().filter(|_| !is_worker) {
+        if let Some(block) = inputs.capability_block.as_ref() {
             soul_with_user.push_str("\n\n");
             soul_with_user.push_str(block);
         }
@@ -315,15 +308,10 @@ const PLANNING_BLOCK: &str = "## Planning\n\nFor work with several steps, or tha
     plan before you act: reuse or create a task, record the plan on it (in a linked vault note if it is long) and \
     keep its status current. Questions and one-step requests need no plan.\n";
 
-/// Whether a session is told to plan in tasks and the vault. A sub-agent or a coding worker
+/// Whether a session is told to plan in tasks and the vault. A sub-agent
 /// already has its task, and a session without these tools must not be told to call them.
-pub(super) fn plans_in_hq(
-    names: &std::collections::HashSet<&str>,
-    subagent_depth: u32,
-    is_worker: bool,
-) -> bool {
+pub(super) fn plans_in_hq(names: &std::collections::HashSet<&str>, subagent_depth: u32) -> bool {
     subagent_depth == 0
-        && !is_worker
         && [
             "task_list",
             "task_create",

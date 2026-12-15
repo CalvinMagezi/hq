@@ -131,9 +131,6 @@ data class HelpersUi(
     val githubOpen: Boolean = false,
     val github: HqClient.GithubLink? = null,
     val githubError: String? = null,
-    val githubRepo: String? = null,
-    val githubJob: String = "",
-    val githubStarted: Boolean = false,
     /** The owner just came back from connecting GitHub, so the sheet says it worked. */
     val githubJustConnected: Boolean = false,
     /** This phone's HQ runs in standby, which takes no queued work. */
@@ -207,9 +204,6 @@ class HelpersActions(
     val onGithubInstall: () -> Unit = {},
     val onGithubConfirm: (String) -> Unit = {},
     val onGithubDisconnect: () -> Unit = {},
-    val onGithubRepo: (String) -> Unit = {},
-    val onGithubJob: (String) -> Unit = {},
-    val onGithubStart: () -> Unit = {},
     val onGithubTurnOn: () -> Unit = {},
     val onGrantsOpen: () -> Unit = {},
     val onGrantsClose: () -> Unit = {},
@@ -273,15 +267,12 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
         onAttachClear = { kind -> _state.update { s -> s.copy(start = s.start?.withAttached(kind, null)?.copy(error = null)) } },
         onDismissLine = { _state.update { it.copy(line = null) } },
         onGithubOpen = { _state.update { it.copy(githubOpen = true, githubError = null) }; refreshGithub() },
-        onGithubClose = { _state.update { it.copy(githubOpen = false, githubStarted = false, githubJustConnected = false) } },
+        onGithubClose = { _state.update { it.copy(githubOpen = false, githubJustConnected = false) } },
         onGithubRefresh = ::refreshGithub,
         onGithubConnect = { awaitingGithub = true; githubCall { openGithub(client.postJson("/api/github/connect").optString("url")) } },
         onGithubInstall = { awaitingGithub = true; _state.value.github?.installUrl?.let(::openGithub) },
         onGithubConfirm = { repo -> githubCall { client.postJson("/api/github/repos/confirm", JSONObject().put("repo", repo)) } },
         onGithubDisconnect = { githubCall { openGithub(client.postJson("/api/github/disconnect").optString("settings_url")) } },
-        onGithubRepo = { r -> _state.update { it.copy(githubRepo = r) } },
-        onGithubJob = { j -> _state.update { it.copy(githubJob = j, githubStarted = false, githubError = null) } },
-        onGithubStart = ::startGithubJob,
         onGithubTurnOn = ::turnOnHq,
         onGrantsOpen = ::openGrants,
         onGrantsClose = { editOpen { it.copy(grantsOpen = false, grantsError = null) } },
@@ -348,28 +339,6 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
-
-    private fun startGithubJob() {
-        val s = _state.value
-        val link = s.github ?: return
-        val repo = HelperWords.chosenRepo(s.githubRepo, link.repos.filter { it.picked }.map { it.repo }) ?: return
-        val job = s.githubJob.trim()
-        if (job.isEmpty() || startingJob) return
-        startingJob = true
-        githubCall {
-            try {
-                // Pressing Start with the budget in view is the owner's yes to the first task.
-                if (!link.firstTaskConfirmed) client.postJson("/api/github/first-task")
-                client.createTask(HelperWords.githubTask(repo, job))
-                _state.update { it.copy(githubJob = "", githubStarted = true) }
-            } finally {
-                startingJob = false
-            }
-        }
-    }
-
-    /** A second tap while the first is on its way would queue, and pay for, the job twice. */
-    private var startingJob = false
 
     private fun turnOnHq() {
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {

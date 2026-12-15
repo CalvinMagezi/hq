@@ -1740,9 +1740,6 @@
     <string name="tasks_strip_more">%1$s on %2$s, and %3$s more</string>
     <string name="tasks_hq_working">HQ is working on it</string>
     <string name="tasks_for_hq">for HQ</string>
-    <string name="helpers_own_work">HQ\'s own work</string>
-    <string name="helpers_own_working">HQ is working on it</string>
-    <string name="helpers_own_done">Done by HQ</string>
     <plurals name="brief_gaps">
         <item quantity="one">%1$s gap in attribution or links.</item>
         <item quantity="other">%1$s gaps in attribution or links.</item>
@@ -3317,7 +3314,6 @@
     <string name="helpers_act_offline">HQ cannot reach %1$s right now</string>
     <string name="helpers_act_finished">Finished</string>
     <string name="helpers_act_stopped">Stopped</string>
-    <string name="helpers_own_none">Nothing yet.</string>
     <string name="helpers_allowed_toast">Allowed, %1$s is working again.</string>
     <string name="helpers_declined_toast">Declined, %1$s is waiting.</string>
     <string name="helpers_look_again">It asked something else just now. Look again before you answer.</string>
@@ -3716,14 +3712,6 @@
     <string name="helpers_line_lost">HQ lost contact with this helper</string>
     <string name="helpers_line_finished">Finished %1$s</string>
     <string name="helpers_line_stopped">Stopped %1$s</string>
-    <string name="helpers_a_task">a task</string>
-    <string name="helpers_edge_working">Working on %1$s</string>
-    <string name="helpers_edge_stopped">Stopped before finishing %1$s</string>
-    <string name="helpers_task_ready_review">ready for your review</string>
-    <string name="helpers_task_blocked">blocked</string>
-    <string name="helpers_task_complete">done</string>
-    <string name="helpers_task_in_progress">in progress</string>
-    <string name="helpers_task_to_do">to do</string>
     <string name="helpers_follow_gone">That helper is gone.</string>
     <string name="helpers_follow_timeout">HQ didn\'t answer in time.</string>
     <string name="helpers_open_chat_failed">Could not open the chat.</string>
@@ -3867,9 +3855,6 @@
     <string name="tasks_add_task">Add task</string>
     <string name="tasks_remove_chip">Remove %1$s</string>
     <string name="tasks_add_details">Add details</string>
-    <string name="tasks_let_hq_code">Let HQ code it</string>
-    <string name="tasks_not_for_hq">Not for HQ</string>
-    <string name="tasks_hq_codes_note">HQ starts work on it here in a few minutes. It sends the change to %1$s on GitHub for you to check. Say in the notes what to change.</string>
     <string name="tasks_what_was_done">What was done</string>
     <string name="tasks_archive_hint">It can be brought back with Undo.</string>
     <string name="tasks_archived_notice">Deleted %1$s. Restore it to work on it again, with its comments and sub-tasks.</string>
@@ -3923,8 +3908,6 @@
     <string name="tasks_task_archived">Task archived</string>
     <string name="tasks_archive_subs_first">Archive its sub-tasks first.</string>
     <string name="tasks_archive_no_reply">Couldn\'t archive it, HQ didn\'t answer.</string>
-    <string name="tasks_task_added_edge">Task added, HQ starts on it soon.</string>
-    <string name="tasks_task_added_no_code">Task added, HQ won\'t code it (%1$s unlisted).</string>
     <string name="tasks_task_added">Task added</string>
     <string name="tasks_no_initiative">No initiative</string>
     <string name="tasks_old">Old</string>
@@ -4505,7 +4488,6 @@
     <string name="act_holder_last">last checked in %1$s</string>
     <string name="act_session_unknown">%1$s: not a helper HQ knows</string>
     <string name="github_title">GitHub</string>
-    <string name="github_row_body">HQ changes your code on GitHub. You review and merge.</string>
     <string name="github_what_it_does">HQ changes your repository on a branch, GitHub tests it, and you review and merge. Nothing runs on your own devices, a preview needs the repository to deploy previews, and HQ cannot change workflow files.</string>
     <string name="github_just_connected">GitHub is connected. Pick a repository below and say what should change.</string>
     <string name="helpers_attach_title">Connect it to</string>
@@ -4543,16 +4525,8 @@
     <string name="github_failed">HQ could not reach GitHub. Try again.</string>
     <string name="github_no_browser">This phone has no browser to open GitHub.</string>
     <string name="github_web_same_device">Open this on the device HQ runs on. GitHub sends you back to that device\'s own address.</string>
-    <string name="github_job_title">Give HQ a job</string>
-    <string name="github_job_hint">What should change\?</string>
-    <string name="github_job_example">For example: add a dark mode switch to the settings page</string>
-    <string name="github_pick_repo">Which repository\?</string>
-    <string name="github_start">Start</string>
-    <string name="github_started">HQ is on it. Follow it under Helpers. The pull request will wait for you in your Inbox.</string>
     <string name="github_paused">HQ is paused, so it will not start new work.</string>
     <string name="github_turn_on">Turn HQ on</string>
-    <string name="github_budget_each">Each task may spend up to %1$s of model credits, and nothing merges until you do.</string>
-    <string name="github_no_picked">Allow a repository above to give HQ a job.</string>
     <string name="approval_allow_site">Allow all of %1$s</string>
     <string name="approval_allow_folder">Allow %1$s for 8 hours</string>
     <string name="approval_folder_note">For 8 hours, HQ\'s commands and edits inside that folder run without asking. Anything outside it still asks.</string>

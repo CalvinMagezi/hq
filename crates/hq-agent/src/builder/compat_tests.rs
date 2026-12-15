@@ -133,13 +133,12 @@ fn only_a_top_level_session_with_the_tools_is_told_to_plan() {
         "vault_write_note",
     ];
     let names: std::collections::HashSet<&str> = all.into_iter().collect();
-    assert!(prompt::plans_in_hq(&names, 0, false));
-    assert!(!prompt::plans_in_hq(&names, 1, false), "sub-agent");
-    assert!(!prompt::plans_in_hq(&names, 0, true), "coding worker");
+    assert!(prompt::plans_in_hq(&names, 0));
+    assert!(!prompt::plans_in_hq(&names, 1), "sub-agent");
     for missing in all {
         let mut fewer = names.clone();
         fewer.remove(missing);
-        assert!(!prompt::plans_in_hq(&fewer, 0, false), "without {missing}");
+        assert!(!prompt::plans_in_hq(&fewer, 0), "without {missing}");
     }
 }
 
