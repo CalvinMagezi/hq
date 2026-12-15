@@ -27,6 +27,7 @@ pub const ACTIONS: &[&str] = &[
     "blocks",
     "replace_block",
     "insert_block",
+    "append_block",
     "delete_block",
     "set_cell",
     "set_cells",
@@ -138,6 +139,22 @@ fn plan(vault: &Path, doc: &Document, note: &str, args: &Value) -> Result<Planne
             )?;
             let extra = block_listing(&new);
             Planned::new(new, format!("Inserted a block at {said}")).with(extra)
+        }
+        // The end of the note, with nothing read first: how a note is built section by section
+        // while the owner watches (`office_create` with the outline, then one call per section).
+        "append_block" => {
+            let markdown = req_str(args, "markdown")?;
+            check_markdown(markdown)?;
+            let (at, number) = crate::edit_plan::place_after(doc, &serde_json::json!({}))?;
+            let new = patch(
+                doc,
+                vec![Op::InsertAfter {
+                    at,
+                    markdown: markdown.to_string(),
+                }],
+            )?;
+            let extra = block_listing(&new);
+            Planned::new(new, format!("Added block {number} at the end")).with(extra)
         }
         "delete_block" => {
             let n = index("index")?;
