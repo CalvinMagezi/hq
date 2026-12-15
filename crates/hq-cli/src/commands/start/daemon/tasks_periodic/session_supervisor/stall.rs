@@ -133,13 +133,65 @@ fn parked_after_finishing(
         .unwrap_or(true)
 }
 
+/// What a helper that sat still is told once, in HQ's own words (never the screen's): the one
+/// concrete redirect before the owner hears of it.
+const REDIRECT: &str = "HQ check: your screen has not changed for a while. If a command is hanging, stop it and try another way. If something outside your reach is in the way, say exactly what you need (call report_blocked if you have it). Otherwise carry on with the next step of your goal and say what you did.";
+
+/// Redirects one session may be sent in its life.
+const MAX_REDIRECTS: usize = 1;
+
+fn redirects_sent(db: &Database, id: &str) -> usize {
+    let id = id.to_string();
+    db.with_conn(move |c| registry::list_events(c, &id, 500))
+        .map(|events| events.iter().filter(|e| e.kind == "stall_redirect").count())
+        .unwrap_or(MAX_REDIRECTS)
+}
+
+/// A helper at its own prompt that never finished a turn can be spoken to; one in the middle of
+/// a command or at a dialog cannot be, and is told to the owner at once.
+fn can_redirect(agent: &AgentInfo) -> bool {
+    agent.status == AgentStatus::Idle
+}
+
+/// Sends the redirect. Whether it went is what the caller needs; a host that refuses (the agent
+/// is blocked at a dialog) or cannot be reached counts as not sent.
+async fn redirect(
+    db: &Database,
+    row: &registry::HarnessSessionRow,
+    still: Duration,
+    resolve: &HostResolver,
+) -> bool {
+    let (resolve, agent) = (resolve.clone(), row.agent_name.clone());
+    let host_name = row.host.clone();
+    let sent = tokio::task::spawn_blocking(move || {
+        let host = (resolve.as_ref())(&host_name).ok()?;
+        host.submit(&agent, REDIRECT).ok()
+    })
+    .await
+    .ok()
+    .flatten()
+    .is_some();
+    if sent {
+        record_event(
+            db,
+            &row.id,
+            "stall_redirect",
+            serde_json::json!({ "minutes": still.as_secs() / 60 }),
+        );
+        tracing::info!(session = %row.id, "session-supervisor: a stalled helper was sent one redirect");
+    }
+    sent
+}
+
 /// Look at one live session this sweep and act on a stall or its end.
-pub(super) fn check(
+pub(super) async fn check(
     db: &Database,
     row: &registry::HarnessSessionRow,
     agent: &AgentInfo,
     screen: &str,
     after: Option<Duration>,
+    cfg: Option<&HqConfig>,
+    resolve: &HostResolver,
 ) {
     let Some(after) = after else { return };
     let stallable = can_stall(agent) && !parked_after_finishing(db, row, agent);
@@ -152,7 +204,28 @@ pub(super) fn check(
         Look::Recovered => {
             let _ = hq_db::value_items::retire_waiting_numbered(db, &item_prefix(&row.id));
         }
-        Look::Stalled(still) => tell(db, row, agent, screen, still),
+        Look::Stalled(still) => {
+            let mut tried = None;
+            if cfg.is_some_and(|c| c.agent_host.failover.enabled && c.agent_host.failover.on_stall)
+            {
+                // A lane that cannot sign in or ran out sits still too: move the work when HQ can
+                // show nothing was done, and otherwise say so.
+                if let Some(failure) = hq_tools::harness_session::failover::classify(screen) {
+                    match super::failover::try_move(db, cfg, row, &failure, resolve).await {
+                        super::failover::Tried::Moved => return,
+                        super::failover::Tried::Declined(why) => tried = Some(why),
+                        super::failover::Tried::Worked => {}
+                    }
+                } else if can_redirect(agent)
+                    && redirects_sent(db, &row.id) < MAX_REDIRECTS
+                    && redirect(db, row, still, resolve).await
+                {
+                    // It has been spoken to; the clock runs again before anyone else hears.
+                    return;
+                }
+            }
+            tell(db, row, agent, screen, still, tried.as_deref());
+        }
     }
 }
 
@@ -162,6 +235,7 @@ fn tell(
     agent: &AgentInfo,
     screen: &str,
     still: Duration,
+    tried: Option<&str>,
 ) {
     let minutes = still.as_secs() / 60;
     record_event(
@@ -177,12 +251,18 @@ fn tell(
     // Nobody watches it: the owner decides, with what it last showed.
     let episode = chrono::Utc::now().timestamp() - still.as_secs() as i64;
     let label = session_label(row);
+    let redirected = redirects_sent(db, &row.id) > 0;
+    let diagnosis = match (tried, redirected) {
+        (Some(why), _) => super::failover::declined_line(why),
+        (None, true) => " HQ already sent it one redirect and the screen did not move.".to_string(),
+        (None, false) => String::new(),
+    };
     let item = ValueItem::new(
         "session-supervisor",
         ValueKind::ActionNeeded,
         format!("Harness session '{label}' may be stuck"),
         format!(
-            "Session {} on {} has shown the same screen for {minutes} minutes and is not at a prompt HQ can read. It may wait for a key, or a command may have hung:\n{OUTPUT_OPEN}\n{}\n{OUTPUT_CLOSE}\nRead it with `harness_session_logs`, press a key with `harness_session_send`, or end it with `harness_session_stop`.",
+            "Session {} on {} has shown the same screen for {minutes} minutes and is not at a prompt HQ can read. It may wait for a key, or a command may have hung:\n{OUTPUT_OPEN}\n{}\n{OUTPUT_CLOSE}\nRead it with `harness_session_logs`, press a key with `harness_session_send`, or end it with `harness_session_stop`.{diagnosis}",
             row.id,
             row.host,
             last_lines(screen, BLOCKED_EXCERPT_LINES)
