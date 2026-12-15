@@ -161,7 +161,7 @@ class QuietInboxTest {
     @Test fun everyToolHqAsksAboutGetsASentenceAndNoSnakeCaseName() {
         val tools = listOf(
             "calendar_delete_event", "calendar_create_event", "calendar_update_event", "calendar_list_events", "contacts_search", "finance_import_messages",
-            "bash", "web_fetch", "task_delete", "vault_import", "harness_session_send", "some_new_tool", "",
+            "bash", "web_fetch", "task_delete", "harness_session_spawn", "vault_import", "harness_session_send", "some_new_tool", "",
         )
         for (t in tools) {
             val s = InboxWords.toolSentence(t)
@@ -170,6 +170,8 @@ class QuietInboxTest {
         }
         assertEquals("HQ wants to delete a calendar event", InboxWords.toolSentence("calendar_delete_event"))
         assertEquals("HQ wants to use a tool", InboxWords.toolSentence("some_new_tool"))
+        assertEquals("HQ wants to start a helper", InboxWords.toolSentence("harness_session_spawn"))
+        assertEquals("HQ wants to start a helper", InboxWords.plainTitle("HQ wants to run harness_session_spawn"))
     }
 
     @Test fun cardsAndDoneRowsUseTheSentenceNotTheToolName() {

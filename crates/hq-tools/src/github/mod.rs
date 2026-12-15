@@ -19,8 +19,10 @@ use hq_tool_api::registry::HqTool;
 pub mod app;
 mod areas;
 mod changes;
+mod ci_failure;
 pub mod coder;
 pub mod dispatch;
+pub mod edge;
 pub mod repos;
 mod tarball;
 mod write;
@@ -41,6 +43,7 @@ const API_HOST_URL: &str = "https://api.github.com/";
 const API_PREFIXES: [&str; 5] = ["repos/", "search/", "orgs/", "users/", "rate_limit"];
 const SEARCH_KINDS: [&str; 4] = ["repos", "code", "issues", "prs"];
 const WAIT_CI_ACTION: &str = "wait_ci";
+const CI_FAILURE_TAIL_ACTION: &str = "ci_failure_tail";
 const CI_POLL: Duration = Duration::from_secs(20);
 /// A workflow can take a while to appear after a push; past this the commit has no CI.
 const CI_NO_RUN_GRACE: Duration = Duration::from_secs(120);
@@ -323,7 +326,9 @@ impl HqTool for GithubReadTool {
         "Read GitHub without changing anything: repo_view, pr_list, pr_view, pr_diff, issue_list, \
          issue_view, release_list, run_list, search (kind: repos, code, issues, prs; give repo to search a private one), \
          file (repo, path, optional ref), api (a GET path under repos/, search/, orgs/ or users/) and wait_ci (repo, ref: \
-         waits for CI on that branch or commit and answers passed, failed, none or running). Uses the gh CLI when \
+         waits for CI on that branch or commit and answers passed, failed, none or running) and ci_failure_tail (repo and one of \
+         run_id, pr or ref: the failing step's last lines of each failed job, at most 150 per job, setup and passing steps \
+         left out; jobs is empty when CI passed). Uses the gh CLI when \
          installed, otherwise HTTPS with HQ's GitHub App for repositories it covers. Cannot create, edit, comment or merge."
     }
 
@@ -339,13 +344,15 @@ impl HqTool for GithubReadTool {
         json!({
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["repo_view", "pr_list", "pr_view", "pr_diff", "issue_list", "issue_view", "release_list", "run_list", "search", "file", "api", "wait_ci"]},
+                "action": {"type": "string", "enum": ["repo_view", "pr_list", "pr_view", "pr_diff", "issue_list", "issue_view", "release_list", "run_list", "search", "file", "api", "wait_ci", "ci_failure_tail"]},
                 "repo": {"type": "string", "description": "owner/name"},
                 "number": {"type": "integer", "description": "PR or issue number"},
                 "query": {"type": "string"},
                 "kind": {"type": "string", "enum": ["repos", "code", "issues", "prs"]},
                 "path": {"type": "string", "description": "File path inside the repo, for action file"},
-                "ref": {"type": "string", "description": "Branch, tag or commit, for action file"},
+                "ref": {"type": "string", "description": "Branch, tag or commit, for actions file, wait_ci and ci_failure_tail"},
+                "run_id": {"type": "integer", "description": "Workflow run id, for action ci_failure_tail"},
+                "pr": {"type": "integer", "description": "Pull request number, for action ci_failure_tail"},
                 "endpoint": {"type": "string", "description": "GET path for action api, for example repos/owner/name/contents/README.md"},
                 "limit": {"type": "integer", "description": "Max rows for list and search actions (default 20, max 100)"}
             },
@@ -356,6 +363,9 @@ impl HqTool for GithubReadTool {
     async fn execute(&self, args: Value) -> Result<Value> {
         if text(&args, "action") == Some(WAIT_CI_ACTION) {
             return wait_ci(&args).await;
+        }
+        if text(&args, "action") == Some(CI_FAILURE_TAIL_ACTION) {
+            return ci_failure::ci_failure_tail(&args).await;
         }
         let call = build_call(&args)?;
         let have_gh = which::which("gh").is_ok();
@@ -745,6 +755,35 @@ pub fn clone_root() -> PathBuf {
     std::env::temp_dir().join("hq-github-clones")
 }
 
+/// The folder under both roots that holds one native edge session's checkout, so two sessions on
+/// the same repository never share a working copy.
+pub const WORKSPACE_DIR: &str = "edge-work";
+
+/// The optional `workspace` argument: a session id such as `hs-hq-edge-1a2b3c`, letters, digits
+/// and dashes only, so it can never leave the folder it names.
+pub(crate) fn workspace(args: &Value) -> Result<Option<String>> {
+    let Some(raw) = text(args, "workspace") else {
+        return Ok(None);
+    };
+    let ok = raw.len() <= 64
+        && raw.starts_with(|c: char| c.is_ascii_lowercase())
+        && raw
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    if !ok {
+        bail!("`workspace` must be lowercase letters, digits and dashes");
+    }
+    Ok(Some(raw.to_string()))
+}
+
+/// `root`, or `root/edge-work/<workspace>` for an edge session's own checkout.
+pub(crate) fn scoped(root: &Path, workspace: Option<&str>) -> PathBuf {
+    match workspace {
+        Some(ws) => root.join(WORKSPACE_DIR).join(ws),
+        None => root.to_path_buf(),
+    }
+}
+
 #[async_trait]
 impl HqTool for GithubCloneTool {
     fn name(&self) -> &str {
@@ -777,7 +816,8 @@ impl HqTool for GithubCloneTool {
             "type": "object",
             "properties": {
                 "repo": {"type": "string", "description": "owner/name"},
-                "refresh": {"type": "boolean", "description": "Discard the existing checkout, edits included, and fetch again (default false)"}
+                "refresh": {"type": "boolean", "description": "Discard the existing checkout, edits included, and fetch again (default false)"},
+                "workspace": {"type": "string", "description": "A native edge session's id: the checkout then lives under edge-work/<workspace>, apart from every other session's. Leave out for the shared checkout."}
             },
             "required": ["repo"]
         })
@@ -785,8 +825,9 @@ impl HqTool for GithubCloneTool {
 
     async fn execute(&self, args: Value) -> Result<Value> {
         let repo = repo(&args)?;
-        let dest = clone_root().join(&repo);
-        let records = records_root().join(&repo);
+        let ws = workspace(&args)?;
+        let dest = scoped(&clone_root(), ws.as_deref()).join(&repo);
+        let records = scoped(&records_root(), ws.as_deref()).join(&repo);
         let _claim = InFlight::claim(&dest)?;
         if args
             .get("refresh")

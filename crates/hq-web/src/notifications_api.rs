@@ -362,6 +362,10 @@ fn notification_from_row(
             hq_tools::desk_cap::RAISE_ACTION,
             hq_tools::desk_cap::STOP_ACTION,
         ],
+        (true, true) if source_task == hq_tools::harness_session::envelope::SOURCE => &[
+            crate::envelope_api::RESUME_ACTION,
+            crate::envelope_api::STOP_ACTION,
+        ],
         (true, false) if source_task == crate::pairing_pending::PAIRING_SOURCE => &["dismiss"],
         (true, true) if notice => &["dismiss"],
         (true, true) => &["approve", "reject"],
@@ -790,6 +794,7 @@ pub(crate) fn action_outcome(action: &str) -> Option<&'static str> {
         "approve" | "engage" | OPEN_ACTION | ALLOW_SITE_ACTION | ALLOW_FOLDER_ACTION
         | ALLOW_PATTERN_ACTION | ALLOW_RULE_ACTION => Some("approved"),
         hq_tools::desk_cap::RAISE_ACTION | hq_tools::desk_cap::STOP_ACTION => Some("approved"),
+        crate::envelope_api::RESUME_ACTION | crate::envelope_api::STOP_ACTION => Some("approved"),
         a if crate::reminder_actions::is_reminder_action(a) => Some("approved"),
         a if hq_tools::harness_session::sandbox_access::is_access_action(a) => Some("approved"),
         "dismiss" | "reject" => Some("dismissed"),
@@ -998,6 +1003,9 @@ pub(crate) async fn notification_action_handler(
         return e.into_response();
     }
     if let Err(e) = crate::desk_cap_api::guard(&state.db, val_id, &body.action) {
+        return e.into_response();
+    }
+    if let Err(e) = crate::envelope_api::guard(&state.db, val_id, &body.action) {
         return e.into_response();
     }
     // `open` is only for the item of a Later offer: on anything else it would be an approval.
@@ -1216,6 +1224,13 @@ pub(crate) async fn notification_action_handler(
         warn!(id = %id, action = %body.action, error = %e, "applying a desk cap answer failed");
         return ApiError::internal(format!(
             "Your answer was recorded, but the desk was not updated: {e}. Try again."
+        ))
+        .into_response();
+    }
+    if first_answer && let Err(e) = crate::envelope_api::apply(&state, val_id, &body.action).await {
+        warn!(id = %id, action = %body.action, error = %e, "applying a paused helper answer failed");
+        return ApiError::internal(format!(
+            "Your answer was recorded, but the helper was not updated: {e}. Try again."
         ))
         .into_response();
     }

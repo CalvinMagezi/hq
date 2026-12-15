@@ -235,3 +235,71 @@ async fn a_helper_whose_process_died_at_a_sandbox_failure_is_started_again_on_th
         .unwrap();
     assert!(new.drive, "driven as the dead session was");
 }
+
+async fn sweep_stalled(db: &Database, host: &ScriptedHost) {
+    let host = host.clone();
+    let resolve: HostResolver = Arc::new(move |_| Ok(Arc::new(host.clone()) as Host));
+    let mut sweep = Sweep::within(TEST_HOST_BUDGET);
+    sweep.config = Some(Arc::new(config()));
+    sweep.stall_after = Some(Duration::ZERO);
+    supervise(db, None, resolve, sweep).await.unwrap();
+}
+
+fn event_count(db: &Database, id: &str, kind: &str) -> usize {
+    let id = id.to_string();
+    db.with_conn(move |c| registry::list_events(c, &id, 500))
+        .unwrap()
+        .iter()
+        .filter(|e| e.kind == kind)
+        .count()
+}
+
+#[tokio::test]
+async fn a_helper_sitting_still_at_its_prompt_is_spoken_to_once_before_anyone_hears() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = Database::open_memory().unwrap();
+    seed_failing(&db, "hs-sit");
+    let host = host(tmp.path(), "hs-sit", "idle", "> ", 0);
+    // The first look only remembers the screen; the second finds it unchanged and speaks.
+    sweep_stalled(&db, &host).await;
+    assert_eq!(event_count(&db, "hs-sit", "stall_redirect"), 0);
+    sweep_stalled(&db, &host).await;
+    assert_eq!(event_count(&db, "hs-sit", "stall_redirect"), 1);
+    assert_eq!(
+        event_count(&db, "hs-sit", "stalled"),
+        0,
+        "nobody is told while the redirect has a chance"
+    );
+    // Still the same screen: the owner or chat hears, and no second redirect goes.
+    host_reset_clock("hs-sit");
+    sweep_stalled(&db, &host).await;
+    sweep_stalled(&db, &host).await;
+    assert_eq!(event_count(&db, "hs-sit", "stall_redirect"), 1);
+    assert_eq!(event_count(&db, "hs-sit", "stalled"), 1);
+}
+
+/// The stall memory is the process's own and the first redirect left the watch told: forget it so
+/// the next two looks count again from the same unchanged screen.
+fn host_reset_clock(id: &str) {
+    stall::forget(id);
+}
+
+#[tokio::test]
+async fn a_helper_stuck_on_a_usage_limit_that_changed_nothing_moves_when_it_sits_still() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = Database::open_memory().unwrap();
+    seed_failing(&db, "hs-lim");
+    let host = host(
+        tmp.path(),
+        "hs-lim",
+        "working",
+        "You've hit your usage limit. Try again at 9pm.",
+        0,
+    );
+    sweep_stalled(&db, &host).await;
+    sweep_stalled(&db, &host).await;
+    let all = sessions(&db);
+    assert_eq!(all.len(), 2, "{all:?}");
+    assert_eq!(all[1].1, "codex");
+    assert_eq!(event_count(&db, "hs-lim", "stall_redirect"), 0);
+}

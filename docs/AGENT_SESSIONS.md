@@ -54,6 +54,23 @@ lighter lanes), not a ranking of what any vendor is good at: set your own. An ag
 delegating with `harness: "auto"` chooses the same way among its own agent and the ones in
 `agent_host.teams.harnesses`; with none listed that is its own agent.
 
+### A helper that sits still, and one lost with its computer
+
+- **Sitting still.** After `agent_host.stall_minutes` of an unchanged screen: a helper at a sign-in,
+  usage or sandbox failure that changed nothing moves to the next lane (as at exit). One at its own
+  prompt that never finished a turn is typed one fixed redirect and the clock starts again. Only if
+  the screen then stays put does the chat (else your inbox) hear, with a line saying the redirect
+  went. A helper in the middle of a command or at a dialog is told at once. Off with
+  `agent_host.failover.on_stall: false`.
+- **Lost with its computer.** A host that goes silent and answers again writes a `host_gap` event
+  (a short silence) or `host_back` (one that raised the not-answering alert) on each helper that ran
+  there. A helper found missing in the half hour after, that did nothing since, is resumed
+  (`harness_session_resume`, so its task's checkpoint and branch lead it on) up to twice, with one
+  plain line in the chat. Everything else keeps the exit handling. The resume notes are the task
+  checkpoints written at each finished turn and at the exit, so a helper lost mid-turn goes on from
+  the last of those. Not covered: a `wait_for_host` set by the chat still only reminds; it does not
+  run the work.
+
 ### When a lane fails before it starts (`agent_host.failover`)
 
 A helper can stop at a sign-in that ran out, a usage or rate limit, or a sandbox that will not start
@@ -1119,6 +1136,20 @@ the goal and criteria in force at the time (`registry::list_events`).
 - Switching mode never touches the agent: it is not paused or stopped. `harness_session_stop`
   is the only tool that ends it, and it is never called as a side effect of a mode change.
   After a resume the row keeps its goal, so Drive can be turned on again.
+
+
+### Wake on a clean close
+
+A driven helper that says `report_done`, or exits, with its task at `ready_for_review` or `complete`
+starts one follow-up turn in its owning chat (`crates/hq-web/src/session_driver/chain.rs`). The turn
+is told the close summary (the helper's words, bounded and marked as data), the session's branch and
+head commit, the task and its status, and the open tasks in the same initiative whose only remaining
+blocker is this one. Nothing chains when the helper failed (task not at review or complete), was
+stopped, is lost, is not a worker on the task, or is observed (Drive off by the owner, the gate or a
+guard other than the session ending). A session chains once, and a chat runs at most
+`MAX_CHAIN_DEPTH` (5) chained turns since the owner last wrote in it; at the cap the chat gets one
+`Needs you:` line. The turn runs under the usual governance: a push, `pr_merge` or `sandbox: "off"`
+still stops at its approval card.
 
 ## Asking for sandbox access (`sandbox_request`)
 

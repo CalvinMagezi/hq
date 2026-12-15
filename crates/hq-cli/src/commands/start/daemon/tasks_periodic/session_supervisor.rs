@@ -767,7 +767,16 @@ async fn supervise(
                     files: phase.files.get(&row.id).map(Vec::as_slice),
                 };
                 sweep_alive(db, &row, seen, &resolve, &sweep).await;
-                stall::check(db, &row, &agent, screen, sweep.stall_after);
+                stall::check(
+                    db,
+                    &row,
+                    &agent,
+                    screen,
+                    sweep.stall_after,
+                    sweep.config.as_deref(),
+                    &resolve,
+                )
+                .await;
                 keep_resume_current(db, &row, &agent, &resolve).await;
                 alive.push((row, *agent));
                 continue;
@@ -822,6 +831,10 @@ async fn supervise(
                 failover::Tried::Moved
             )
         {
+            continue;
+        }
+        // A helper lost with its computer's power or network is started again where it left off.
+        if power_cut::try_resume(db, &row).await {
             continue;
         }
         hq_tools::harness_session::policy::post_summary(&db_arc, &row);
@@ -963,6 +976,7 @@ mod failover;
 #[cfg(unix)]
 mod failover_tests;
 mod hosts;
+mod power_cut;
 mod stall;
 #[cfg(test)]
 #[cfg(unix)]

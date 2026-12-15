@@ -3,9 +3,7 @@
 
 use anyhow::Result;
 use chrono::Utc;
-#[cfg(test)]
-use rusqlite::OptionalExtension;
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 
 use crate::Database;
@@ -88,6 +86,29 @@ pub fn list(db: &Database) -> Result<Vec<HelperStatus>> {
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    })
+}
+
+/// The last reading of `helper` on `host`, or `None` when HQ never looked.
+pub fn get(db: &Database, host: &str, helper: &str) -> Result<Option<HelperStatus>> {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT host, helper, installed, signed_in, checked_at, last_error, version
+             FROM helper_status WHERE host = ?1 AND helper = ?2",
+            params![host, helper],
+            |r| {
+                Ok(HelperStatus {
+                    host: r.get(0)?,
+                    helper: r.get(1)?,
+                    installed: r.get(2)?,
+                    signed_in: r.get(3)?,
+                    checked_at: r.get(4)?,
+                    last_error: r.get(5)?,
+                    version: r.get(6)?,
+                })
+            },
+        )
+        .optional()?)
     })
 }
 
@@ -231,6 +252,16 @@ mod tests {
         record(&db, "laptop", "cursor", false, None, None).unwrap();
         assert_eq!(list(&db).unwrap()[0].signed_in, None);
         assert!(!any_installed(&db).unwrap());
+    }
+
+    #[test]
+    fn one_reading_is_found_by_computer_and_helper() {
+        let db = Database::open_memory().unwrap();
+        record(&db, "laptop", "codex", true, Some(false), None).unwrap();
+        let s = get(&db, "laptop", "codex").unwrap().unwrap();
+        assert_eq!((s.installed, s.signed_in), (true, Some(false)));
+        assert!(get(&db, "server", "codex").unwrap().is_none());
+        assert!(get(&db, "laptop", "cursor").unwrap().is_none());
     }
 
     #[test]

@@ -307,6 +307,11 @@ pub struct FailoverConfig {
     /// Clamped to 1..=6 by `max_moves`.
     #[serde(default = "default_failover_max_moves")]
     pub max_moves: u32,
+    /// A helper whose screen stands still (`agent_host.stall_minutes`) is spoken to once, and one
+    /// stuck at a sign-in, quota or sandbox failure is moved when it did nothing. Off leaves a stall
+    /// to the owner at once, as before.
+    #[serde(default = "default_failover_enabled")]
+    pub on_stall: bool,
 }
 
 impl FailoverConfig {
@@ -320,6 +325,7 @@ impl Default for FailoverConfig {
         Self {
             enabled: default_failover_enabled(),
             max_moves: default_failover_max_moves(),
+            on_stall: default_failover_enabled(),
         }
     }
 }

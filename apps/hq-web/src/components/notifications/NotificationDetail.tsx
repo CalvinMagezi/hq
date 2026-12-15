@@ -158,15 +158,43 @@ export function NotificationDetail({ notification, onAction, onAnswered, loading
           {detailBody ??
             (approval ? (
               <>
-                <p className="a-label">{t('approval_quote_inbox')}</p>
-                <pre className="a-quote">
-                  {approval.tool}
-                  {'\n'}
-                  {quoteArgs(approval.args)}
-                </pre>
-                <p className="hq-inbox-text">
-                  <i>{t('approval_in_words')}:</i> {n.description}
-                </p>
+                {approval.summary?.length ? (
+                  <>
+                    <dl className="hq-approval-summary" data-testid="approval-summary">
+                      {approval.summary.map((row) => (
+                        <div key={row.label}>
+                          <dt className="text-xs a-muted">{row.label}</dt>
+                          <dd className="text-xs">
+                            <code className="whitespace-pre-wrap break-words">{row.value}</code>
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
+                    <p className="hq-inbox-text">
+                      <i>{t('approval_in_words')}:</i> {n.description}
+                    </p>
+                    <details className="hq-approval-call" data-testid="approval-raw">
+                      <summary>{t('approval_show_call')}</summary>
+                      <pre className="a-quote">
+                        {approval.tool}
+                        {'\n'}
+                        {quoteArgs(approval.args)}
+                      </pre>
+                    </details>
+                  </>
+                ) : (
+                  <>
+                    <p className="a-label">{t('approval_quote_inbox')}</p>
+                    <pre className="a-quote">
+                      {approval.tool}
+                      {'\n'}
+                      {quoteArgs(approval.args)}
+                    </pre>
+                    <p className="hq-inbox-text">
+                      <i>{t('approval_in_words')}:</i> {n.description}
+                    </p>
+                  </>
+                )}
               </>
             ) : (
               plainBody

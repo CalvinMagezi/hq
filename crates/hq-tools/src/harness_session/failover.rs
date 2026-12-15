@@ -363,6 +363,9 @@ async fn try_attempt(
             }
         }
     }
+    // Nothing was changed, so the screen is the lane's trouble and not the agent's own output:
+    // rest the lane, so routing does not send the next start straight back to it.
+    super::fallback::cool_down(db, host.name(), &row.harness, failure.kind);
     let tried: Vec<String> = chain
         .iter()
         .map(|r| super::spec::canonical_name(&r.harness).to_string())

@@ -729,6 +729,10 @@ fn session_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             get(workbench_api::list_dirs_handler).post(workbench_api::make_dir_handler),
         )
         .route(
+            "/api/harness-sessions/{id}/pause",
+            post(envelope_api::pause_handler),
+        )
+        .route(
             "/api/harness-sessions/{id}/stop",
             post(workbench_api::stop_handler),
         )

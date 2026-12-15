@@ -1,0 +1,251 @@
+//! State of a native `hq-edge` session (`sql/213_edge_sessions.sql`): the phase of the Rust state
+//! machine in `hq_tools::harness_session::edge`, the pull request, fix attempts, spend and the
+//! exact reason it stopped. Written only by that machine and its stop path.
+
+use anyhow::Result;
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Serialize;
+
+use crate::tasks;
+
+/// The longest steering note or reason kept.
+pub const MAX_TEXT_CHARS: usize = 4_000;
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct EdgeRow {
+    pub session_id: String,
+    pub repo: String,
+    pub branch: String,
+    pub task_id: Option<String>,
+    pub phase: String,
+    pub checkout_path: Option<String>,
+    pub pr_url: Option<String>,
+    pub fix_attempts: i64,
+    pub max_fixes: i64,
+    pub model: Option<String>,
+    pub tokens_in: i64,
+    pub tokens_out: i64,
+    pub cost_usd: f64,
+    pub blocked_reason: Option<String>,
+    pub stop_requested: bool,
+}
+
+const COLS: &str = "session_id, repo, branch, task_id, phase, checkout_path, pr_url, fix_attempts, max_fixes, model, tokens_in, tokens_out, cost_usd, blocked_reason, stop_requested";
+
+fn row(r: &rusqlite::Row) -> rusqlite::Result<EdgeRow> {
+    Ok(EdgeRow {
+        session_id: r.get(0)?,
+        repo: r.get(1)?,
+        branch: r.get(2)?,
+        task_id: r.get(3)?,
+        phase: r.get(4)?,
+        checkout_path: r.get(5)?,
+        pr_url: r.get(6)?,
+        fix_attempts: r.get(7)?,
+        max_fixes: r.get(8)?,
+        model: r.get(9)?,
+        tokens_in: r.get(10)?,
+        tokens_out: r.get(11)?,
+        cost_usd: r.get(12)?,
+        blocked_reason: r.get(13)?,
+        stop_requested: r.get::<_, i64>(14)? != 0,
+    })
+}
+
+pub fn insert(
+    conn: &Connection,
+    session_id: &str,
+    repo: &str,
+    branch: &str,
+    task_id: Option<&str>,
+    phase: &str,
+    max_fixes: i64,
+) -> Result<()> {
+    conn.execute(
+        "INSERT INTO edge_sessions (session_id, repo, branch, task_id, phase, max_fixes)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![session_id, repo, branch, task_id, phase, max_fixes],
+    )?;
+    Ok(())
+}
+
+pub fn get(conn: &Connection, session_id: &str) -> Result<Option<EdgeRow>> {
+    Ok(conn
+        .query_row(
+            &format!("SELECT {COLS} FROM edge_sessions WHERE session_id = ?1"),
+            params![session_id],
+            row,
+        )
+        .optional()?)
+}
+
+pub fn set_phase(conn: &Connection, session_id: &str, phase: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE edge_sessions SET phase = ?1, updated_at = datetime('now') WHERE session_id = ?2",
+        params![phase, session_id],
+    )?;
+    Ok(())
+}
+
+pub fn set_checkout(conn: &Connection, session_id: &str, path: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE edge_sessions SET checkout_path = ?1, updated_at = datetime('now') WHERE session_id = ?2",
+        params![path, session_id],
+    )?;
+    Ok(())
+}
+
+pub fn set_model(conn: &Connection, session_id: &str, model: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE edge_sessions SET model = ?1, updated_at = datetime('now') WHERE session_id = ?2",
+        params![model, session_id],
+    )?;
+    Ok(())
+}
+
+pub fn count_fix(conn: &Connection, session_id: &str) -> Result<i64> {
+    conn.execute(
+        "UPDATE edge_sessions SET fix_attempts = fix_attempts + 1, updated_at = datetime('now')
+         WHERE session_id = ?1",
+        params![session_id],
+    )?;
+    Ok(conn.query_row(
+        "SELECT fix_attempts FROM edge_sessions WHERE session_id = ?1",
+        params![session_id],
+        |r| r.get(0),
+    )?)
+}
+
+/// Adds what one coder run cost. Called after every run, so a session that blocks later still
+/// shows what it spent.
+pub fn add_spend(
+    conn: &Connection,
+    session_id: &str,
+    tokens_in: i64,
+    tokens_out: i64,
+    cost_usd: f64,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE edge_sessions SET tokens_in = tokens_in + ?1, tokens_out = tokens_out + ?2,
+             cost_usd = cost_usd + ?3, updated_at = datetime('now') WHERE session_id = ?4",
+        params![
+            tokens_in.max(0),
+            tokens_out.max(0),
+            cost_usd.max(0.0),
+            session_id
+        ],
+    )?;
+    Ok(())
+}
+
+/// Records the pull request on the session and, when it works a task, on the task's links, in one
+/// transaction: a reader never sees one without the other.
+pub fn record_pr(conn: &Connection, session_id: &str, pr_url: &str) -> Result<()> {
+    tasks::in_write_tx(conn, |conn| {
+        conn.execute(
+            "UPDATE edge_sessions SET pr_url = ?1, updated_at = datetime('now') WHERE session_id = ?2",
+            params![pr_url, session_id],
+        )?;
+        let task: Option<String> = conn
+            .query_row(
+                "SELECT task_id FROM edge_sessions WHERE session_id = ?1",
+                params![session_id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
+        if let Some(task) = task {
+            tasks::add_task_link(
+                conn,
+                &task,
+                tasks::LINK_PR,
+                pr_url,
+                "pull request",
+                None,
+                "hq-edge",
+            )?;
+        }
+        Ok(())
+    })
+}
+
+pub fn set_blocked(conn: &Connection, session_id: &str, reason: &str) -> Result<()> {
+    let reason: String = reason.chars().take(MAX_TEXT_CHARS).collect();
+    conn.execute(
+        "UPDATE edge_sessions SET blocked_reason = ?1, updated_at = datetime('now') WHERE session_id = ?2",
+        params![reason, session_id],
+    )?;
+    Ok(())
+}
+
+/// Asks the machine to stop at its next step. Returns whether a row was found.
+pub fn request_stop(conn: &Connection, session_id: &str) -> Result<bool> {
+    Ok(conn.execute(
+        "UPDATE edge_sessions SET stop_requested = 1, updated_at = datetime('now') WHERE session_id = ?1",
+        params![session_id],
+    )? > 0)
+}
+
+pub fn queue_steering(conn: &Connection, session_id: &str, body: &str) -> Result<i64> {
+    let body: String = body.chars().take(MAX_TEXT_CHARS).collect();
+    conn.execute(
+        "INSERT INTO edge_steering (session_id, body) VALUES (?1, ?2)",
+        params![session_id, body],
+    )?;
+    Ok(conn.query_row(
+        "SELECT COUNT(*) FROM edge_steering WHERE session_id = ?1 AND taken = 0",
+        params![session_id],
+        |r| r.get(0),
+    )?)
+}
+
+/// Every note not yet taken, oldest first, marked taken.
+pub fn take_steering(conn: &Connection, session_id: &str) -> Result<Vec<String>> {
+    tasks::in_write_tx(conn, |conn| {
+        let mut stmt = conn.prepare(
+            "SELECT body FROM edge_steering WHERE session_id = ?1 AND taken = 0 ORDER BY id",
+        )?;
+        let notes = stmt
+            .query_map(params![session_id], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        conn.execute(
+            "UPDATE edge_steering SET taken = 1 WHERE session_id = ?1 AND taken = 0",
+            params![session_id],
+        )?;
+        Ok(notes)
+    })
+}
+
+pub fn pending_steering(conn: &Connection, session_id: &str) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*) FROM edge_steering WHERE session_id = ?1 AND taken = 0",
+        params![session_id],
+        |r| r.get(0),
+    )?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Database;
+
+    #[test]
+    fn spend_adds_up_and_steering_is_taken_once_in_order() {
+        let db = Database::open_memory().unwrap();
+        db.with_conn(|c| {
+            insert(c, "hs-e", "o/r", "hq/x", None, "cloning", 3)?;
+            add_spend(c, "hs-e", 100, 20, 0.5)?;
+            add_spend(c, "hs-e", 50, 5, 0.25)?;
+            let r = get(c, "hs-e")?.unwrap();
+            assert_eq!((r.tokens_in, r.tokens_out), (150, 25));
+            assert!((r.cost_usd - 0.75).abs() < 1e-9);
+            assert_eq!(queue_steering(c, "hs-e", "use tabs")?, 1);
+            assert_eq!(queue_steering(c, "hs-e", "and a test")?, 2);
+            assert_eq!(take_steering(c, "hs-e")?, vec!["use tabs", "and a test"]);
+            assert!(take_steering(c, "hs-e")?.is_empty());
+            assert_eq!(count_fix(c, "hs-e")?, 1);
+            Ok(())
+        })
+        .unwrap();
+    }
+}

@@ -31,6 +31,7 @@ mod device_auth;
 mod devices_door;
 mod dialog_answer;
 mod edge_worker_api;
+mod envelope_api;
 mod error;
 mod fetch_sites_api;
 mod finance_api;
@@ -363,6 +364,13 @@ pub fn install_ask_runner(state: &Arc<WsState>) {
     }
     if !hq_tools::ask::install_runner(Arc::new(ws::WebAskRunner::new(state))) {
         tracing::warn!("an hq_ask runner was already installed; keeping it");
+    }
+    // The coder loop behind `harness: "hq-edge"`, on this server's own provider router.
+    if let Some(config) = state.hq_config.clone() {
+        hq_tools::github::edge::install(Arc::new(hq_agent::edge_coder::AgentCoder::new(
+            config,
+            Arc::new(state.db.clone()),
+        )));
     }
 }
 
