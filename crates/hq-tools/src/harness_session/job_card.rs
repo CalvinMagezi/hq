@@ -283,6 +283,7 @@ pub fn sweep(db: &Arc<Database>, now: i64) -> Swept {
     for row in job_cards::expired(db, now).unwrap_or_default() {
         if job_cards::end_card(db, &row.id, "time ran out", now).is_ok() {
             out.cards += 1;
+            super::envelope::brief::tell_owner(db, &row, now);
         }
     }
     let sessions = job_cards::sessions_of_ended_since(db, now - LOOK_BACK_SECS).unwrap_or_default();

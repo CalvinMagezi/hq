@@ -2,7 +2,7 @@ import { Dialog } from '../ui/Dialog'
 import { t } from '~/strings'
 import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { Archive, ArchiveRestore, Check, Eye, Loader2, Pencil, Play, ShieldOff, Square, X } from 'lucide-react'
+import { Archive, ArchiveRestore, Check, Eye, Loader2, Pause, Pencil, Play, ShieldOff, Square, X } from 'lucide-react'
 import { useThreadStore } from '~/store/threadStore'
 import { refreshThreads } from '~/lib/threadApi'
 import { globalSessionsApi, type HarnessSession } from '~/lib/sessionsApi'
@@ -129,6 +129,23 @@ export function StopButton({ session: s, action }: ActionProps) {
         />
       )}
     </>
+  )
+}
+
+/** Pauses a helper and its team. No confirmation, since it only narrows what they may do and Resume undoes it. */
+export function PauseButton({ session: s, action }: ActionProps) {
+  const helper = s.label || s.id
+  return (
+    <button
+      type="button"
+      disabled={action.busy}
+      title={t('helpers_pause_hint')}
+      onClick={() => void action.run(() => globalSessionsApi.pause(s.id), t('helpers_pause_failed', { helper }))}
+      className="a-btn quiet"
+    >
+      <Pause className="a-ic" aria-hidden="true" />
+      {t('helpers_pause_named', { helper })}
+    </button>
   )
 }
 

@@ -31,6 +31,7 @@ mod device_auth;
 mod devices_door;
 mod dialog_answer;
 mod edge_worker_api;
+mod envelope_api;
 mod error;
 mod fetch_sites_api;
 mod finance_api;

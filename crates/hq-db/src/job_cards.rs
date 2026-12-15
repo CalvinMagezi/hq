@@ -116,6 +116,33 @@ pub fn get(db: &Database, id: &str) -> Result<Option<CardRow>> {
     })
 }
 
+/// The newest card of chat `scope`, in force or over, for its brief.
+pub fn latest_for_scope(db: &Database, scope: &str) -> Result<Option<CardRow>> {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            &format!(
+                "SELECT {COLS} FROM job_cards WHERE scope = ?1 ORDER BY created_at DESC LIMIT 1"
+            ),
+            params![scope],
+            read,
+        )
+        .optional()?)
+    })
+}
+
+/// When and why a card ended, or `None` while it is in force or when the card is unknown.
+pub fn ended(db: &Database, id: &str) -> Result<Option<(i64, String)>> {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT ended_at, COALESCE(ended_why, '') FROM job_cards
+             WHERE id = ?1 AND ended_at IS NOT NULL",
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?)
+    })
+}
+
 /// The card in force for chat `scope` at `now`: not ended and not past its time.
 pub fn active_for_scope(db: &Database, scope: &str, now: i64) -> Result<Option<CardRow>> {
     db.with_conn(|c| {
@@ -143,6 +170,18 @@ pub fn active_for_session(db: &Database, session: &str, now: i64) -> Result<Opti
             ),
             params![session, now],
             read,
+        )
+        .optional()?)
+    })
+}
+
+/// The card `session` started under, in force or not.
+pub fn card_of_session(db: &Database, session: &str) -> Result<Option<String>> {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT card_id FROM job_card_sessions WHERE session_id = ?1",
+            params![session],
+            |r| r.get(0),
         )
         .optional()?)
     })

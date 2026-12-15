@@ -353,6 +353,9 @@ export const globalSessionsApi = {
 
   stop: (id: string): Promise<LaunchReport> => hqJson(`${sessionPath(id)}/stop`, 'POST'),
 
+  /** Pauses the helper and the helpers started for it: stopped with their work kept, and nothing the job's card pre-approved applies. Resume lifts it. */
+  pause: (id: string): Promise<{ paused: string[]; not_stopped_yet: string[] }> => hqJson(`${sessionPath(id)}/pause`, 'POST'),
+
   /** Takes back the approval for a start with the sandbox off. The helper is stopped; a resume is sandboxed. */
   revokeUnsandboxed: (id: string): Promise<{ session_id: string; revoked: boolean; stopped: boolean }> =>
     hqJson(`${sessionPath(id)}/revoke-unsandboxed`, 'POST'),
