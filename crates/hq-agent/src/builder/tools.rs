@@ -360,8 +360,12 @@ impl SessionBuilder {
             ),
         );
         hq_tools::a2a::install_delegation();
-        tools.extend(hq_tools::host_overview::create_host_tools_with_extras(
+        tools.extend(hq_tools::host_overview::create_host_tools_in_chat(
             db.clone(),
+            self.identity
+                .as_ref()
+                .and_then(|i| i.web_thread())
+                .map(str::to_string),
         ));
         let origin = self
             .identity

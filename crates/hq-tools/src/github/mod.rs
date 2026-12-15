@@ -28,6 +28,17 @@ mod write;
 
 pub use write::GithubWriteTool;
 
+/// CI reads and the one bounded write the reactive `pr_watch` uses (see `crate::pr_watch::react`).
+pub mod ci {
+    pub async fn failure_tail(repo: &str, number: u64) -> anyhow::Result<serde_json::Value> {
+        super::ci_failure::tail_for_pr(repo, number).await
+    }
+
+    pub async fn rerun_failed(repo: &str, sha: &str) -> anyhow::Result<usize> {
+        super::ci_failure::rerun_failed(repo, sha).await
+    }
+}
+
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
 const CLONE_TIMEOUT: Duration = Duration::from_secs(300);
 const USER_AGENT: &str = "hq-github-read";

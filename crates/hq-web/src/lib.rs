@@ -57,6 +57,7 @@ mod openrouter_usage_api;
 mod origin;
 mod owner_resume;
 mod pairing_pending;
+mod pr_watch_wake;
 mod prefs_api;
 mod profile_gate;
 mod provider_keys;

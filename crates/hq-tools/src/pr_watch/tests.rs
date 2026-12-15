@@ -9,6 +9,8 @@ const REPO: &str = "acme/widgets";
 struct Fixture {
     dir: tempfile::TempDir,
     db: Arc<Database>,
+    /// The chat new watches belong to.
+    owner: Option<&'static str>,
 }
 
 fn fixture() -> Fixture {
@@ -23,6 +25,7 @@ fn fixture() -> Fixture {
     Fixture {
         dir,
         db: Arc::new(Database::open_memory().unwrap()),
+        owner: None,
     }
 }
 
@@ -85,8 +88,13 @@ impl Fixture {
             created_at: now,
             expires_at: now + minutes * 60,
             first_check_at: now + POLL_SECS,
+            owner_thread: self.owner,
         };
         pr_watches::create(&self.db, &new, MAX_OPEN).unwrap()
+    }
+
+    fn wakes(&self) -> Vec<hq_db::pr_watch_wakes::Wake> {
+        hq_db::pr_watch_wakes::claim(&self.db, i64::MAX / 2).unwrap()
     }
 
     fn sweep(&self, now: i64) -> Swept {
@@ -495,4 +503,79 @@ fn the_call_is_checked_before_anything_runs() {
         tool.requires_live_user_turn(),
         "an unattended turn starts none"
     );
+}
+
+// ----- reactive wakes -----
+
+#[test]
+fn a_failed_watch_wakes_its_chat_once_with_the_failing_checks_and_commit() {
+    let mut f = fixture();
+    f.owner = Some("th-1");
+    f.set(7, "OPEN", &[("lint", "failed"), ("test", "passed")]);
+    f.watch("w-aaaa-1", &[7], 1_000, 60);
+    f.sweep(1_000 + POLL_SECS);
+    let wakes = f.wakes();
+    assert_eq!(wakes.len(), 1);
+    let w = &wakes[0];
+    assert_eq!(w.owner_thread.as_deref(), Some("th-1"));
+    assert_eq!(w.pr(), "acme/widgets#7");
+    assert_eq!(w.outcome, "failed");
+    assert_eq!(w.sha, "abc");
+    assert_eq!(w.checks, vec!["lint".to_string()]);
+    assert_eq!(w.attempt, 0);
+}
+
+#[test]
+fn the_same_failure_on_the_same_commit_never_wakes_twice() {
+    let mut f = fixture();
+    f.owner = Some("th-1");
+    f.set(7, "OPEN", &[("lint", "failed")]);
+    f.watch("w-aaaa-1", &[7], 1_000, 60);
+    f.sweep(1_000 + POLL_SECS);
+    // A second watch of the same pull request settles on the same commit.
+    f.watch("w-bbbb-2", &[7], 2_000, 60);
+    f.sweep(2_000 + POLL_SECS);
+    assert_eq!(f.wakes().len(), 1);
+}
+
+#[test]
+fn an_early_red_wakes_for_the_failed_pull_request_and_the_later_finish_adds_nothing() {
+    let mut f = fixture();
+    f.owner = Some("th-1");
+    f.set(7, "OPEN", &[("lint", "failed")]);
+    f.set(8, "OPEN", &[("ci", "pending")]);
+    f.watch("w-aaaa-1", &[7, 8], 1_000, 60);
+    f.sweep(1_000 + POLL_SECS);
+    assert_eq!(f.wakes().len(), 1);
+    f.set(8, "OPEN", &[("ci", "passed")]);
+    f.sweep(1_000 + 2 * POLL_SECS);
+    assert_eq!(f.status("w-aaaa-1"), "red");
+    assert!(f.wakes().is_empty(), "claimed already, and no new row");
+}
+
+#[test]
+fn a_green_watch_wakes_its_chat_for_each_passed_pull_request() {
+    let mut f = fixture();
+    f.owner = Some("th-1");
+    f.set(7, "OPEN", &[("ci", "pending")]);
+    f.set(8, "OPEN", &[("ci", "pending")]);
+    f.watch("w-aaaa-1", &[7, 8], 1_000, 60);
+    f.sweep(1_000 + POLL_SECS);
+    f.set(7, "OPEN", &[("ci", "passed")]);
+    f.set(8, "OPEN", &[("ci", "passed")]);
+    f.sweep(1_000 + 2 * POLL_SECS);
+    let wakes = f.wakes();
+    assert_eq!(wakes.len(), 2);
+    assert!(wakes.iter().all(|w| w.outcome == "green"));
+    let seven = wakes.iter().find(|w| w.number == 7).unwrap();
+    assert_eq!(seven.others, vec!["acme/widgets#8".to_string()]);
+}
+
+#[test]
+fn a_watch_with_no_chat_wakes_nothing() {
+    let f = fixture();
+    f.set(7, "OPEN", &[("lint", "failed")]);
+    f.watch("w-aaaa-1", &[7], 1_000, 60);
+    f.sweep(1_000 + POLL_SECS);
+    assert!(f.wakes().is_empty());
 }
