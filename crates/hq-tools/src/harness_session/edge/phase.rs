@@ -12,6 +12,7 @@ pub enum Phase {
     FixingCi,
     ReadyForReview,
     Blocked,
+    HandedOver,
 }
 
 impl Phase {
@@ -25,6 +26,7 @@ impl Phase {
             Phase::FixingCi => "fixing_ci",
             Phase::ReadyForReview => "ready_for_review",
             Phase::Blocked => "blocked",
+            Phase::HandedOver => "handed_over",
         }
     }
 
@@ -38,6 +40,7 @@ impl Phase {
             Phase::FixingCi,
             Phase::ReadyForReview,
             Phase::Blocked,
+            Phase::HandedOver,
         ]
         .into_iter()
         .find(|p| p.as_str() == word)
@@ -45,7 +48,10 @@ impl Phase {
 
     /// Nothing runs after these.
     pub fn is_terminal(self) -> bool {
-        matches!(self, Phase::ReadyForReview | Phase::Blocked)
+        matches!(
+            self,
+            Phase::ReadyForReview | Phase::Blocked | Phase::HandedOver
+        )
     }
 
     /// Whether the model takes part in this phase. Every other phase costs no tokens.

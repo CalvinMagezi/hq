@@ -427,9 +427,18 @@ async fn go(db: &Arc<Database>, world: &dyn World, req: &Request, g: &Go) -> Res
             .as_deref()
             .is_none_or(|f| f.trim().is_empty())
     {
-        bail!(
-            "handing hq-edge work back to a helper needs the repository folder on the owner's computer: pass `folder` (and `to_host` when it is not the default host). Nothing was moved."
-        );
+        let (host_name, task_id) = (world.host_name(), task.id.clone());
+        let known = db
+            .with_conn(move |c| {
+                hq_db::session_checkouts::find_repo_folder_on_host(c, &host_name, &task_id, None)
+            })
+            .ok()
+            .flatten();
+        if known.is_none() {
+            bail!(
+                "handing hq-edge work back to a helper needs the repository folder on the owner's computer: pass `folder` (and `to_host` when it is not the default host). Nothing was moved."
+            );
+        }
     }
     let mut head = g.head_sha.clone();
     let mut wip = None;
@@ -547,6 +556,32 @@ async fn go(db: &Arc<Database>, world: &dyn World, req: &Request, g: &Go) -> Res
         }
         Err(e) => bail!("could not stop {}, so nothing was moved: {e:#}", row.id),
     }
+    let folder = if *path == Path::EdgeToLaptop {
+        match req.target_folder.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
+            Some(given) => given.to_string(),
+            None => {
+                let (host_name, task_id, repo_name) =
+                    (world.host_name(), task.id.clone(), packet.repo.clone());
+                db.with_conn(move |c| {
+                    hq_db::session_checkouts::find_repo_folder_on_host(
+                        c,
+                        &host_name,
+                        &task_id,
+                        repo_name.as_deref(),
+                    )
+                })
+                .ok()
+                .flatten()
+                .unwrap_or_default()
+            }
+        }
+    } else {
+        // `row.cwd` can be the worktree this stop removes; the repository it came from stays.
+        looked
+            .repo_folder
+            .clone()
+            .unwrap_or_else(|| row.cwd.clone())
+    };
     let plan = StartPlan {
         harness: to.clone(),
         path: *path,
@@ -554,14 +589,7 @@ async fn go(db: &Arc<Database>, world: &dyn World, req: &Request, g: &Go) -> Res
         brief: brief::render(task, &packet, to),
         packet: packet.clone(),
         label: row.label.clone(),
-        folder: match path {
-            Path::EdgeToLaptop => req.target_folder.clone().unwrap_or_default(),
-            // `row.cwd` can be the worktree this stop removes; the repository it came from stays.
-            _ => looked
-                .repo_folder
-                .clone()
-                .unwrap_or_else(|| row.cwd.clone()),
-        },
+        folder,
         branch: packet.branch.clone(),
         // A laptop helper after the edge starts from what was pushed, in a worktree of its own.
         from_ref: (*path == Path::EdgeToLaptop)
@@ -614,6 +642,16 @@ async fn go(db: &Arc<Database>, world: &dyn World, req: &Request, g: &Go) -> Res
         req,
         Outcome::Moved,
     );
+    if crate::harness_session::edge::is_edge(row) {
+        let id = row.id.clone();
+        let _ = db.with_conn(move |c| {
+            hq_db::edge_sessions::set_phase(
+                c,
+                &id,
+                crate::harness_session::edge::phase::Phase::HandedOver.as_str(),
+            )
+        });
+    }
     let line = format!(
         "HQ handed this work from {} to {to} (session {new_id}) on {}; same branch{}, same pull request.",
         canon(&row.harness),

@@ -232,6 +232,17 @@ impl Takeover {
 /// Starts an edge session: validates, writes both rows, and starts the machine in the background.
 /// Returns the same shape other harnesses do (`session_id`, `harness`, `host`, ...).
 pub async fn spawn_with(db: &Arc<Database>, args: &Value, env: Env) -> Result<Value> {
+    spawn_with_escalator(db, args, env, None).await
+}
+
+/// [`spawn_with`] with an optional escalator run immediately if the session blocks on
+/// `local_build_needed:`.
+pub async fn spawn_with_escalator(
+    db: &Arc<Database>,
+    args: &Value,
+    env: Env,
+    escalator: Option<Arc<dyn escalate::Escalator>>,
+) -> Result<Value> {
     if let h @ 1.. = arg(args, "host").len()
         && arg(args, "host") != HOST
     {
@@ -245,6 +256,16 @@ pub async fn spawn_with(db: &Arc<Database>, args: &Value, env: Env) -> Result<Va
             c.kind,
             c.reason,
             c.cooldown_until
+        );
+    }
+    let job_card = crate::harness_session::job_card::current_card(db);
+    if let Some(card) = &job_card
+        && card.host != HOST
+    {
+        bail!(
+            "the job card is for the computer {}, not {}",
+            card.host,
+            HOST
         );
     }
     let task_ref = arg(args, "task_id").to_string();
@@ -262,6 +283,11 @@ pub async fn spawn_with(db: &Arc<Database>, args: &Value, env: Env) -> Result<Va
         }
     };
     let repo = repo_for(args, &task_text)?;
+    if let Some(card) = &job_card
+        && !card.repo.eq_ignore_ascii_case(&repo)
+    {
+        bail!("the job card is for repository {}, not {}", card.repo, repo);
+    }
     if !env
         .allowed_repos
         .iter()
@@ -284,10 +310,13 @@ pub async fn spawn_with(db: &Arc<Database>, args: &Value, env: Env) -> Result<Va
     };
     let id = crate::harness_session::new_session_id(HARNESS);
     let takeover = Takeover::parse(args, &repo)?;
-    let branch = match &takeover.branch {
-        Some(b) => b.clone(),
-        None => branch_slug(task_display.as_deref(), &id),
+    let branch = match (&job_card, &takeover.branch) {
+        (Some(card), _) => card.branch.clone(),
+        (None, Some(b)) => b.clone(),
+        (None, None) => branch_slug(task_display.as_deref(), &id),
     };
+    // Claim a slot on the active job card (if any) before writing rows; dropped on any error.
+    let job_slot = crate::harness_session::job_card::reserve(db, &id, now)?;
     let label = match arg(args, "label") {
         "" => format!("edge {repo}"),
         l => l.to_string(),
@@ -359,6 +388,7 @@ pub async fn spawn_with(db: &Arc<Database>, args: &Value, env: Env) -> Result<Va
         steps: env.steps,
         limits: env.limits,
         session_id: id.clone(),
+        escalator,
     });
     {
         let mut table = running();
@@ -378,6 +408,10 @@ pub async fn spawn_with(db: &Arc<Database>, args: &Value, env: Env) -> Result<Va
             },
         );
     }
+    if let Some(slot) = job_slot {
+        slot.hand_off();
+        crate::harness_session::job_card::settle(db, &id, true);
+    }
     Ok(json!({
         "session_id": id,
         "harness": HARNESS,
@@ -396,7 +430,13 @@ pub async fn spawn(db: &Arc<Database>, args: &Value) -> Result<Value> {
     let Some(backend) = live::backend() else {
         bail!("hq-edge needs HQ's coder loop, which this process has not installed");
     };
-    spawn_with(db, args, backend.env()?).await
+    spawn_with_escalator(
+        db,
+        args,
+        backend.env()?,
+        Some(Arc::new(escalate::LiveEscalator { db: db.clone() })),
+    )
+    .await
 }
 
 fn edge_row(db: &Arc<Database>, id: &str) -> Result<hq_db::edge_sessions::EdgeRow> {
@@ -489,6 +529,7 @@ pub fn stop(db: &Arc<Database>, id: &str) -> Result<Value> {
             steps: Arc::new(machine::Inert),
             limits: Limits::default(),
             session_id: id.to_string(),
+            escalator: None,
         }),
     };
     machine.finish_stopped(phase);

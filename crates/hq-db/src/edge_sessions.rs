@@ -189,9 +189,17 @@ pub fn record_pr(conn: &Connection, session_id: &str, pr_url: &str) -> Result<()
 }
 
 /// Sessions that stopped in `blocked` with a reason starting `prefix`, oldest first.
+/// Excludes sessions that have already been handed over (`task_handovers.outcome = 'moved'`).
 pub fn blocked_with_reason_prefix(conn: &Connection, prefix: &str) -> Result<Vec<EdgeRow>> {
     let mut stmt = conn.prepare(&format!(
-        "SELECT {COLS} FROM edge_sessions WHERE phase = 'blocked' AND substr(blocked_reason, 1, length(?1)) = ?1 ORDER BY updated_at, session_id"
+        "SELECT {COLS} FROM edge_sessions
+         WHERE phase = 'blocked'
+           AND substr(blocked_reason, 1, length(?1)) = ?1
+           AND NOT EXISTS (
+               SELECT 1 FROM task_handovers
+               WHERE from_session = edge_sessions.session_id AND outcome = 'moved'
+           )
+         ORDER BY updated_at, session_id"
     ))?;
     Ok(stmt
         .query_map(params![prefix], row)?

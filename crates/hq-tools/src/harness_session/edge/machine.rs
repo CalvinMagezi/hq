@@ -135,6 +135,8 @@ pub struct Machine {
     pub steps: Arc<dyn Steps>,
     pub limits: Limits,
     pub session_id: String,
+    /// Optional escalator run immediately when the session blocks with `local_build_needed:`.
+    pub escalator: Option<Arc<dyn super::escalate::Escalator>>,
 }
 
 enum Halt {
@@ -266,6 +268,10 @@ impl Machine {
             match self.steps.code(run).await {
                 Ok(done) => {
                     self.spend(&done);
+                    let trimmed = done.summary.trim();
+                    if super::escalate::is_flag(Some(trimmed)) {
+                        return Err(Halt::Failed(trimmed.to_string()));
+                    }
                     return Ok(done);
                 }
                 Err(e) => match e.downcast::<ModelUnavailable>() {
@@ -456,11 +462,51 @@ impl Machine {
             }
             Err(Halt::Failed(reason)) => {
                 self.finish_blocked(&reason);
-                return Phase::Blocked;
+                return self.escalate_if_flagged(&reason).await;
             }
         };
         self.finish_ready();
         end
+    }
+
+    /// When a session blocks with `local_build_needed:`, escalate immediately instead of waiting
+    /// for the periodic supervisor sweep.
+    async fn escalate_if_flagged(&self, reason: &str) -> Phase {
+        if !super::escalate::is_flag(Some(reason)) {
+            return Phase::Blocked;
+        }
+        let Some(esc) = &self.escalator else {
+            return Phase::Blocked;
+        };
+        match super::escalate::escalate(&self.db, &self.session_id, &**esc).await {
+            Ok(super::escalate::Outcome::Promoted { host, to_session }) => {
+                self.event(
+                    "escalated",
+                    json!({ "outcome": "promoted", "host": host, "to_session": to_session }),
+                );
+                Phase::HandedOver
+            }
+            Ok(super::escalate::Outcome::Waiting { why, .. }) => {
+                self.event("escalated", json!({ "outcome": "waiting", "why": why }));
+                Phase::Blocked
+            }
+            Ok(super::escalate::Outcome::Failed { host, why }) => {
+                self.event(
+                    "escalated",
+                    json!({ "outcome": "failed", "host": host, "why": why }),
+                );
+                Phase::Blocked
+            }
+            Ok(super::escalate::Outcome::Nothing) => Phase::Blocked,
+            Err(e) => {
+                tracing::warn!(
+                    session = %self.session_id,
+                    error = %e,
+                    "hq-edge: immediate escalation at block time failed"
+                );
+                Phase::Blocked
+            }
+        }
     }
 
     fn spend_line(&self) -> String {

@@ -341,7 +341,7 @@ impl HarnessSessionSpawnTool {
         }
         let mut chosen = None;
         if crate::harness_session::choose::is_auto(&harness) {
-            let pick = self.choose_for(&args)?;
+            let pick = self.choose_for(&args).await?;
             if pick.harness == crate::harness_session::edge::HARNESS {
                 // Every computer's coding lane was out: HQ's own edge worker takes it, on host
                 // `local`, for the repository the start targets.
@@ -636,16 +636,108 @@ impl HarnessSessionSpawnTool {
 }
 
 impl HarnessSessionSpawnTool {
+    /// Checks `CwdBound` (deny list, handoff allowlist, connector fence) for an `hq-edge` start so
+    /// a bounded caller cannot bypass its folder fence via `hq-edge` or `auto` fallback.
+    async fn check_edge_cwd_bound(
+        &self,
+        cfg: &hq_core::config::HqConfig,
+        args: &Value,
+    ) -> Result<()> {
+        let bound = crate::harness_session::CwdBound::of(args);
+        let requested = args
+            .get("cwd")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|c| !c.is_empty());
+        match bound {
+            crate::harness_session::CwdBound::Any => {
+                if let Some(cwd) = requested {
+                    crate::harness_session::require_cwd_in(Some(cwd), &cfg.agent_host, bound)?;
+                }
+                Ok(())
+            }
+            crate::harness_session::CwdBound::Handoff => {
+                if let Some(cwd) = requested {
+                    crate::harness_session::require_cwd_in(Some(cwd), &cfg.agent_host, bound)?;
+                } else if bounded_by_folders(bound, &cfg.agent_host) {
+                    anyhow::bail!(
+                        "the handoff key is restricted to agent_host.handoff_cwd_allow; pass an allowed `cwd`"
+                    );
+                }
+                Ok(())
+            }
+            crate::harness_session::CwdBound::Connector => {
+                let local_root =
+                    match crate::agent_host::host(Some(crate::harness_session::edge::HOST)) {
+                        Ok(h) => host_hq_folder(&h).await,
+                        Err(_) => None,
+                    };
+                let mut folders = crate::harness_session::connector_folders(
+                    &cfg.agent_host,
+                    local_root.as_deref(),
+                );
+                let asker = FolderAsker::of(&self.db, args);
+                let grants = crate::harness_session::folder_request::granted_folders(
+                    asker.db,
+                    crate::harness_session::edge::HOST,
+                    &asker.requester,
+                    requested,
+                )?;
+                folders.handoff_cwd_allow.extend(grants);
+                if requested.is_none() {
+                    crate::harness_session::connector_may_spawn(&folders.handoff_cwd_allow)?;
+                } else {
+                    crate::harness_session::require_cwd_in(requested, &folders, bound)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
     /// `harness: "hq-edge"`: a native session, no host pane. It keeps the checks every start has
-    /// (origin cap, a chat's watch) and the readable approval card the spawn call already carries.
+    /// (origin cap, `CwdBound`, `job_card`, `spawn_limits`, connector notice, chat watch) and the
+    /// readable approval card the spawn call already carries.
     async fn start_edge(&self, args: &Value) -> Result<Value> {
+        let cfg = hq_core::config::HqConfig::load()?;
+        self.start_edge_with(&cfg, args, None).await
+    }
+
+    async fn start_edge_with(
+        &self,
+        cfg: &hq_core::config::HqConfig,
+        args: &Value,
+        env_override: Option<crate::harness_session::edge::Env>,
+    ) -> Result<Value> {
         if self.chat.as_ref().is_some_and(|c| c.driver_turn) {
             anyhow::bail!("a driver turn cannot start sessions; tell the user what you need");
         }
         let origin = crate::harness_session::call_origin(self.chat.as_ref(), args);
         crate::harness_session::check_origin_cap(&self.db, origin)?;
-        let report = crate::harness_session::edge::spawn(&self.db, args).await?;
+        self.check_edge_cwd_bound(cfg, args).await?;
+        if let Some(card) = crate::harness_session::job_card::current_card(&self.db)
+            && card.host != crate::harness_session::edge::HOST
+        {
+            anyhow::bail!(
+                "the job card is for the computer {}, not {}",
+                card.host,
+                crate::harness_session::edge::HOST
+            );
+        }
+        let slot = crate::harness_session::spawn_limits::reserve(
+            &self.db,
+            &cfg.agent_host.spawn_limits,
+            &cfg.budgets,
+            crate::harness_session::edge::HARNESS,
+            chrono::Utc::now().timestamp(),
+        )?;
+        let report = match env_override {
+            Some(env) => crate::harness_session::edge::spawn_with(&self.db, args, env).await,
+            None => crate::harness_session::edge::spawn(&self.db, args).await,
+        };
+        drop(slot);
+        let report = report?;
         crate::harness_session::tag_origin(&self.db, &report, origin);
+        mark_native_spawn(&self.db, &report, args);
         if let (Some(chat), Some(id)) = (self.chat.as_ref(), report["session_id"].as_str()) {
             let mut watch = chat.new_watch(args);
             watch.drive = false;
@@ -653,6 +745,13 @@ impl HarnessSessionSpawnTool {
                 .db
                 .with_conn(|c| crate::harness_session::start_watch(c, id, watch));
         }
+        let brief =
+            crate::harness_session::connector_brief(args, &["prompt", "goal", "done_criteria"]);
+        let cwd = report["repo"]
+            .as_str()
+            .map(|r| format!("edge:{r}"))
+            .unwrap_or_else(|| "edge".to_string());
+        crate::harness_session::notify_connector_start(&self.db, args, &report, &brief, &cwd);
         Ok(report)
     }
 }
@@ -667,8 +766,8 @@ fn rest_failed_lane(db: &Database, host: &str, lane: &str, error: &str) {
 
 impl HarnessSessionSpawnTool {
     /// The agent for a start that named none (`agent_host.routing`); a reviewer avoids the agents
-    /// of the sessions it observes.
-    fn choose_for(&self, args: &Value) -> Result<crate::harness_session::choose::Choice> {
+    /// of the sessions it observes. Runs synchronous host checks off the Tokio worker thread.
+    async fn choose_for(&self, args: &Value) -> Result<crate::harness_session::choose::Choice> {
         let cfg = hq_core::config::HqConfig::load()?;
         let host = arg_str(args, "host");
         let host = crate::agent_host::host(Some(host.as_str()).filter(|h| !h.is_empty()))?;
@@ -686,10 +785,14 @@ impl HarnessSessionSpawnTool {
             .map(|row| row.harness)
             .collect();
         let target = crate::harness_session::edge::target_for(&self.db, args);
-        let up = crate::harness_session::choose_edge::host_up(&*host);
-        crate::harness_session::choose_edge::route(
-            &self.db, &cfg, &*host, up, purpose, &avoid, &target,
-        )
+        let db = self.db.clone();
+        crate::agent_host::blocking(move || {
+            let up = crate::harness_session::choose_edge::host_up(&*host);
+            crate::harness_session::choose_edge::route(
+                &db, &cfg, &*host, up, purpose, &avoid, &target,
+            )
+        })
+        .await?
     }
 
     /// An `auto` start that fell back to `hq-edge`: starts it for the repository the router
@@ -699,6 +802,15 @@ impl HarnessSessionSpawnTool {
         args: &Value,
         pick: crate::harness_session::choose::Choice,
     ) -> Result<Value> {
+        if let Some(card) = crate::harness_session::job_card::current_card(&self.db)
+            && card.host != crate::harness_session::edge::HOST
+        {
+            anyhow::bail!(
+                "the job card is for the computer {}, not {}",
+                card.host,
+                crate::harness_session::edge::HOST
+            );
+        }
         let mut args = args.clone();
         if let Some(obj) = args.as_object_mut() {
             // hq-edge runs on host `local` only; the computer asked about is the one that failed.
@@ -1049,5 +1161,204 @@ mod rest_tests {
         assert_eq!(resting("codex").as_deref(), Some("auth"));
         assert_eq!(resting("cursor"), None);
         assert_eq!(resting("pi"), None);
+    }
+}
+
+#[cfg(test)]
+mod edge_guard_tests {
+    use super::*;
+
+    fn edge_env() -> crate::harness_session::edge::Env {
+        crate::harness_session::edge::Env {
+            steps: Arc::new(crate::harness_session::edge::machine::Inert),
+            allowed_repos: vec!["example/app".into()],
+            limits: crate::harness_session::edge::machine::Limits::default(),
+        }
+    }
+
+    fn spawn_tool(db: Arc<Database>) -> HarnessSessionSpawnTool {
+        HarnessSessionSpawnTool { db, chat: None }
+    }
+
+    #[tokio::test]
+    async fn start_edge_enforces_spawn_limits() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        db.with_conn(|c| {
+            registry::insert(
+                c,
+                &registry::NewSession {
+                    id: "hs-e0",
+                    harness: crate::harness_session::edge::HARNESS,
+                    label: "edge",
+                    cwd: "edge-work/hs-e0",
+                    mission_id: None,
+                    placement: registry::Placement {
+                        host: "local",
+                        agent_name: "hs-e0",
+                        workspace_id: "",
+                        pane_id: "",
+                    },
+                    purpose: None,
+                },
+            )
+        })
+        .unwrap();
+        let mut cfg = hq_core::config::HqConfig::default();
+        cfg.agent_host
+            .spawn_limits
+            .max_live_per_harness
+            .insert(crate::harness_session::edge::HARNESS.into(), 1);
+        let tool = spawn_tool(db);
+        let args = json!({ "repo": "example/app", "prompt": "fix tests" });
+        let err = tool
+            .start_edge_with(&cfg, &args, Some(edge_env()))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("hq-edge") || err.contains("live") || err.contains("limit"),
+            "{err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn start_edge_enforces_cwd_bound_for_handoff_and_connector() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        let mut cfg = hq_core::config::HqConfig::default();
+        cfg.agent_host.handoff_cwd_allow = vec!["/srv/work".into()];
+        let tool = spawn_tool(db);
+
+        // Handoff key with disallowed cwd is refused.
+        let bad_handoff = json!({
+            crate::harness_session::HANDOFF_SCOPE_ARG: true,
+            "repo": "example/app",
+            "prompt": "fix",
+            "cwd": "/etc"
+        });
+        assert!(
+            tool.start_edge_with(&cfg, &bad_handoff, Some(edge_env()))
+                .await
+                .is_err()
+        );
+
+        // Handoff key with allowlist set and no cwd is refused.
+        let missing_cwd = json!({
+            crate::harness_session::HANDOFF_SCOPE_ARG: true,
+            "repo": "example/app",
+            "prompt": "fix"
+        });
+        assert!(
+            tool.start_edge_with(&cfg, &missing_cwd, Some(edge_env()))
+                .await
+                .is_err()
+        );
+
+        // Connector with disallowed cwd is refused.
+        let bad_connector = json!({
+            crate::harness_session::CONNECTOR_ARG: "Claude",
+            "repo": "example/app",
+            "prompt": "fix",
+            "cwd": "/etc"
+        });
+        assert!(
+            tool.start_edge_with(&cfg, &bad_connector, Some(edge_env()))
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn start_edge_notifies_connector_on_start() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        let mut cfg = hq_core::config::HqConfig::default();
+        cfg.agent_host.handoff_cwd_allow = vec!["/srv/work".into()];
+        let tool = spawn_tool(db.clone());
+        let args = json!({
+            crate::harness_session::CONNECTOR_ARG: "Claude on the web",
+            "repo": "example/app",
+            "prompt": "fix the bug",
+            "cwd": "/srv/work/app"
+        });
+        let report = tool
+            .start_edge_with(&cfg, &args, Some(edge_env()))
+            .await
+            .unwrap();
+        let id = report["session_id"].as_str().unwrap();
+        let notices =
+            hq_db::value_items::list_by_state(&db, hq_core::types::ValueState::Pending).unwrap();
+        assert!(
+            notices
+                .iter()
+                .any(|n| n.source_task == "mcp-connector" && n.body.contains(id)),
+            "expected connector start notice for {id}, got: {notices:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn start_edge_respects_job_card_host_repo_branch_and_cap() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        let cfg = hq_core::config::HqConfig::default();
+        let tool = spawn_tool(db.clone());
+        let now = chrono::Utc::now().timestamp();
+
+        // A job card pinned to another host ("laptop") refuses hq-edge ("local").
+        let remote_card = hq_db::job_cards::create(
+            &db,
+            "web:t1",
+            ("/srv/work/app", "laptop", "example/app", "hq/card-1"),
+            (3600, 2),
+            now,
+        )
+        .unwrap();
+        let args = json!({ "repo": "example/app", "prompt": "fix" });
+        let err = crate::harness_session::job_card::scoped(
+            remote_card.id.clone(),
+            tool.start_edge_with(&cfg, &args, Some(edge_env())),
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("laptop"), "{err}");
+
+        // A job card on "local" enforces repo, forces card branch, and respects max_helpers = 1.
+        let local_card = hq_db::job_cards::create(
+            &db,
+            "web:t2",
+            ("/srv/work/app", "local", "example/app", "hq/card-local"),
+            (3600, 1),
+            now,
+        )
+        .unwrap();
+        // Wrong repo is refused.
+        let wrong_repo = json!({ "repo": "other/app", "prompt": "fix" });
+        let err = crate::harness_session::job_card::scoped(
+            local_card.id.clone(),
+            tool.start_edge_with(&cfg, &wrong_repo, Some(edge_env())),
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("example/app"), "{err}");
+
+        // First allowed start succeeds on the card's branch and consumes the 1 helper slot.
+        let first = crate::harness_session::job_card::scoped(
+            local_card.id.clone(),
+            tool.start_edge_with(&cfg, &args, Some(edge_env())),
+        )
+        .await
+        .unwrap();
+        assert_eq!(first["branch"], "hq/card-local");
+        let first_id = first["session_id"].as_str().unwrap();
+        assert!(hq_db::job_cards::is_job_session(&db, first_id).unwrap());
+
+        // Second start under the same card is refused by max_helpers = 1.
+        let second_err = crate::harness_session::job_card::scoped(
+            local_card.id.clone(),
+            tool.start_edge_with(&cfg, &args, Some(edge_env())),
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(second_err.contains("helpers"), "{second_err}");
     }
 }

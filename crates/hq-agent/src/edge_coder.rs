@@ -37,7 +37,9 @@ impl AgentCoder {
 pub(crate) fn brief(run: &CoderRun) -> String {
     let mut text = format!(
         "Work only inside {path}. Do not run commands and do not use a shell. Do not touch .github/. \
-         Finish with the list of files you changed and why.\n",
+         Finish with the list of files you changed and why. \
+         If the work needs a local build, native toolchain, device or cache that cannot run here, \
+         start your reply with `local_build_needed: <reason>`.\n",
         path = run.checkout.display()
     );
     if let Some(tail) = &run.ci_tail {
@@ -180,6 +182,12 @@ impl Coder for AgentCoder {
                         kind,
                         message,
                     })),
+                    None if hq_tools::harness_session::edge::escalate::is_flag(Some(
+                        message.trim_start(),
+                    )) =>
+                    {
+                        Err(anyhow!("{}", message.trim()))
+                    }
                     None => Err(anyhow!("the coder stopped: {message}")),
                 }
             }
@@ -209,6 +217,7 @@ mod tests {
         let first = brief(&run());
         assert!(first.contains("Work only inside /scratch/edge-work/hs-x/o/r"));
         assert!(first.contains("do not use a shell") && first.contains(".github/"));
+        assert!(first.contains("local_build_needed:"));
         assert!(!first.contains("CI failed"));
         let mut fix = run();
         fix.ci_tail = Some("error[E0425]: cannot find value `x`\n".into());

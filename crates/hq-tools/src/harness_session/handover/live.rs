@@ -44,6 +44,68 @@ impl Live {
             .map(|t| format!("{}\n{}", t.title, t.description))
             .unwrap_or_default()
     }
+
+    /// Resolves a real git repository folder on `self.host` for an `EdgeToLaptop` handover so we
+    /// never pass the synthetic `edge-work/<id>` placeholder to `worktree_add_with`.
+    async fn resolve_edge_to_laptop_folder(&self, plan: &StartPlan) -> Result<String> {
+        let trimmed = plan.folder.trim();
+        if !trimmed.is_empty()
+            && !trimmed.starts_with("edge-work/")
+            && FsPath::new(trimmed).is_absolute()
+        {
+            return Ok(trimmed.to_string());
+        }
+        let repo = plan.packet.repo.as_deref().ok_or_else(|| {
+            anyhow!(
+                "no repository name on the handover packet, so HQ cannot locate a checkout on host '{}'",
+                self.host.name()
+            )
+        })?;
+        let repo_name = repo
+            .rsplit('/')
+            .next()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| anyhow!("invalid repository name '{repo}'"))?
+            .to_string();
+        let host = self.host.clone();
+        let work_roots = self.cfg.agent_host.host_run_work_roots.clone();
+        let found = agent_host::blocking(move || {
+            let mut candidates: Vec<String> = Vec::new();
+            if let Ok(ws) = host.workspace()
+                && let Some(root) = ws["root"].as_str().map(str::trim).filter(|s| !s.is_empty())
+            {
+                candidates.push(format!("{}/{repo_name}", root.trim_end_matches('/')));
+            }
+            if !work_roots.is_empty() {
+                if let Some(rp) = host.realpaths(&work_roots) {
+                    for p in rp.resolved {
+                        let p = p.trim();
+                        if !p.is_empty() {
+                            candidates.push(format!("{}/{repo_name}", p.trim_end_matches('/')));
+                        }
+                    }
+                }
+                for root in &work_roots {
+                    let r = root.trim();
+                    if FsPath::new(r).is_absolute() {
+                        candidates.push(format!("{}/{repo_name}", r.trim_end_matches('/')));
+                    }
+                }
+            }
+            candidates.dedup();
+            candidates
+                .into_iter()
+                .find(|c| host.worktree_status(c, None).is_ok())
+        })
+        .await?;
+        found.ok_or_else(|| {
+            anyhow!(
+                "no local git checkout of {repo} was found on host '{}'; clone {repo} on '{}' or hand over manually with a folder",
+                self.host.name(),
+                self.host.name()
+            )
+        })
+    }
 }
 
 #[async_trait]
@@ -219,11 +281,16 @@ impl World for Live {
             .await?;
             return id_of(&reply);
         }
+        let wanted = if plan.path == decide::Path::EdgeToLaptop {
+            self.resolve_edge_to_laptop_folder(plan).await?
+        } else {
+            plan.folder.clone()
+        };
         // The folder the next helper starts in passes the same checks as a `harness_session_spawn`
         // `cwd`: absolute, no home directory, the deny list, the handoff allow list, and never the
         // vault or HQ's own folders.
         let folder = crate::harness_session::require_cwd_in(
-            Some(&plan.folder),
+            Some(&wanted),
             &self.cfg.agent_host,
             crate::harness_session::CwdBound::Handoff,
         )?;
