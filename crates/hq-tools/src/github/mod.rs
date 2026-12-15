@@ -20,11 +20,10 @@ pub mod app;
 mod areas;
 mod changes;
 mod ci_failure;
-pub mod coder;
-pub mod dispatch;
 pub mod edge;
 pub mod repos;
 mod tarball;
+pub mod vault_note;
 mod write;
 
 pub use write::GithubWriteTool;

@@ -23,7 +23,7 @@ async fn fixture() -> Fixture {
         .save_record(&AppRecord {
             app_id: 1,
             client_id: "Iv-test".into(),
-            slug: "hq-coder-abc".into(),
+            slug: "hq-app-abc".into(),
             owner_login: "test-owner".into(),
             owner_id: 42,
             owner_name: None,

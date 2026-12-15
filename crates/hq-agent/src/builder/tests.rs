@@ -1152,24 +1152,16 @@ async fn the_clear_needs_you_sentence_points_a_phone_at_its_tool() {
     );
 }
 
-/// A phone with no computer asks for a code change in plain words. The coder tool needs the owner's
-/// approval layer, so a measurement build lacks it: it is added by hand beside what a phone defers,
-/// and the hint has to name it without costing the helper tool its own asks.
+/// A phone with no computer asks for a code change in plain words. The hint has to name a GitHub
+/// tool for it, without costing the helper tool its own asks.
 #[cfg(feature = "suite")]
 #[tokio::test]
-async fn a_phone_asking_for_a_code_change_is_pointed_at_the_coder() {
+async fn a_phone_asking_for_a_code_change_is_pointed_at_a_helper() {
     let session = build_measurement_session_with(SessionProfile::Standard, |c| {
         c.profile = hq_core::config::Profile::Mobile;
     })
     .await;
-    let mut deferred = session.deferred_tool_catalog().await;
-    let db = Arc::new(hq_db::Database::open_memory().unwrap());
-    use hq_tools::HqTool as _;
-    let coder = hq_tools::github::coder::HqCoderTool::new(db, None);
-    deferred.push((
-        coder.name().to_string(),
-        coder.effective_hint().into_owned(),
-    ));
+    let deferred = session.deferred_tool_catalog().await;
     for ask in [
         "fix the typo on the footer of my website repo and open a pull request",
         "change the opening hours in my GitHub repo",
@@ -1177,7 +1169,7 @@ async fn a_phone_asking_for_a_code_change_is_pointed_at_the_coder() {
     ] {
         let named = crate::tool_hint::likely_tools(ask, &deferred);
         assert!(
-            named.contains(&"hq_coder".to_string()),
+            named.iter().any(|n| n.starts_with("github_")),
             "\"{ask}\" names {named:?}"
         );
     }

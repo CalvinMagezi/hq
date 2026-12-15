@@ -16,7 +16,7 @@ fn record() -> AppRecord {
     AppRecord {
         app_id: 5,
         client_id: CLIENT_ID.into(),
-        slug: "hq-coder-abc".into(),
+        slug: "hq-app-abc".into(),
         owner_login: OWNER.into(),
         owner_id: 42,
         owner_name: None,
@@ -163,7 +163,7 @@ async fn a_return_without_a_matching_state_never_reaches_github() {
 #[tokio::test]
 async fn a_replayed_return_is_refused() {
     let f = fixture(None).await;
-    conversion_ok(&f.server, "good-code", "hq-coder-abc").await;
+    conversion_ok(&f.server, "good-code", "hq-app-abc").await;
     let flows = Flows::default();
     let state = flows.begin();
     f.app.finish(&flows, &state, "good-code").await.unwrap();
@@ -188,7 +188,7 @@ async fn the_key_and_record_are_private_files_and_disconnect_removes_them() {
     let settings = f.app.disconnect().unwrap();
     assert_eq!(
         settings.as_deref(),
-        Some("https://github.com/settings/apps/hq-coder-abc")
+        Some("https://github.com/settings/apps/hq-app-abc")
     );
     assert!(!root.join(KEY_FILE).exists());
     assert!(!root.join(RECORD_FILE).exists());
@@ -201,7 +201,7 @@ async fn the_key_and_record_are_private_files_and_disconnect_removes_them() {
 #[tokio::test]
 async fn the_record_holds_no_secret() {
     let f = fixture(None).await;
-    conversion_ok(&f.server, "good-code", "hq-coder-abc").await;
+    conversion_ok(&f.server, "good-code", "hq-app-abc").await;
     f.app.exchange("good-code").await.unwrap();
     let saved = std::fs::read_to_string(f.app.store().root.join(RECORD_FILE)).unwrap();
     assert!(!saved.contains("PRIVATE KEY"));
@@ -225,18 +225,18 @@ async fn conversion_ok(server: &MockServer, code: &str, slug: &str) {
 #[tokio::test]
 async fn exchanging_a_code_stores_the_app() {
     let f = fixture(None).await;
-    conversion_ok(&f.server, "good-code", "hq-coder-abc").await;
+    conversion_ok(&f.server, "good-code", "hq-app-abc").await;
     Mock::given(method("GET"))
         .and(path(format!("/users/{OWNER}")))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"name": "Test Person"})))
         .mount(&f.server)
         .await;
     let made = f.app.exchange("good-code").await.unwrap();
-    assert_eq!(made.slug, "hq-coder-abc");
+    assert_eq!(made.slug, "hq-app-abc");
     assert_eq!(standing(Some(&made)), Standing::NeedsInstall);
     assert_eq!(
         made.install_url(),
-        "https://github.com/apps/hq-coder-abc/installations/new"
+        "https://github.com/apps/hq-app-abc/installations/new"
     );
     assert_eq!(
         made.author(),

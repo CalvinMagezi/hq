@@ -7,7 +7,6 @@ mod catalog;
 pub mod context;
 mod credits;
 mod drop_output;
-pub mod job_budget;
 pub mod r#loop;
 mod meter;
 pub mod routing;
@@ -62,8 +61,6 @@ pub struct SessionConfig {
     pub copilot_step_credits: bool,
     /// Append a short `[meter]` line after each tool step when the loop will call the model again.
     pub context_meter: bool,
-    /// Set for a coding job: this turn and its children draw on one limit, `max_budget_usd`.
-    pub job_budget: Option<Arc<job_budget::JobBudget>>,
 }
 
 /// Configuration for self-healing execution (AutoResearchClaw-inspired).
@@ -97,7 +94,6 @@ impl Default for SessionConfig {
             is_live_user_turn: false,
             copilot_step_credits: false,
             context_meter: true,
-            job_budget: None,
         }
     }
 }

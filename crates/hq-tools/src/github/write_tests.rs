@@ -468,7 +468,7 @@ fn connect_app(f: &Fixture, needs_reconnect: bool) {
         .save_record(&crate::github::app::AppRecord {
             app_id: 1,
             client_id: "Iv-test".into(),
-            slug: "hq-coder-abc".into(),
+            slug: "hq-app-abc".into(),
             owner_login: "o".into(),
             owner_id: 42,
             owner_name: Some("Test Person".into()),

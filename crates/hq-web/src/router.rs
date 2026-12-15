@@ -384,10 +384,6 @@ fn chat_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             "/api/threads/{thread_id}/stop",
             axum::routing::post(threads_api::stop_thread_handler),
         )
-        .route(
-            "/api/coder/{action}",
-            axum::routing::post(coder_api::control_handler),
-        )
         // The owner's "I checked this, it is safe": marks the tainted replies in view as reviewed.
         // No tool or MCP path reaches it (`tests/reviewed_stays_with_the_owner.rs`).
         .route(
@@ -681,10 +677,6 @@ fn task_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
 /// Work sessions, helper runs, the workbench and harness sessions.
 fn session_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
     router
-        .route(
-            "/api/edge-worker",
-            get(edge_worker_api::edge_worker_handler),
-        )
         .route(
             "/api/threads/{thread_id}/helper-runs",
             get(helper_runs_api::list_thread_runs_handler),

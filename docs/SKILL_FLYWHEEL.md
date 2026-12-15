@@ -197,9 +197,7 @@ Two more things follow from `requires.host`. A skill that names a computer is le
 ## Skills HQ ships
 
 Some skills come with HQ itself (`crates/hq-tools/assets/skills/`, listed in `BUILTIN_SKILLS` in
-`crates/hq-tools/src/skills/builtin.rs`). Each one declares when it applies. `edge-coding-worker`
-needs at least one repository in `github_write.repos`, so an install that cannot publish never
-sees it.
+`crates/hq-tools/src/skills/builtin.rs`). Each one declares when it applies.
 
 **Active.** A built-in is active when it applies and you have not turned it off. `hq` decides this
 once per process, from the config it loaded.
@@ -227,7 +225,7 @@ skill.
 ```yaml
 skills:
   builtin:
-    off: [edge-coding-worker]
+    off: [hq-task-brief]
 ```
 
 The next sync removes HQ's copy (only files that are exactly a text HQ shipped) and keeps its

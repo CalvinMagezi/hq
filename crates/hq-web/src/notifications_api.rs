@@ -754,40 +754,6 @@ fn note_helper_offer_answer(
     Ok(())
 }
 
-/// The owner allowing HQ Coder's first task, or one repository, from the Inbox. Only this route,
-/// which needs the owner's sign-in, can give that yes; no tool can.
-fn note_first_task_answer(
-    db: &hq_db::Database,
-    val_id: &str,
-    engagement: &str,
-) -> anyhow::Result<()> {
-    use hq_tools::github::dispatch::{is_first_task_key, kick};
-    if engagement != ENGAGEMENT_APPROVED {
-        return Ok(());
-    }
-    let key: Option<String> = db.with_conn(|c| {
-        Ok(c.query_row(
-            "SELECT dedup_key FROM value_items WHERE id = ?1",
-            [val_id],
-            |r| r.get(0),
-        )?)
-    })?;
-    if key.as_deref().is_some_and(is_first_task_key) {
-        hq_tools::github::app::AppClient::standard()?.confirm_first_task()?;
-        kick();
-    }
-    // A repository card from `hq_coder`: the yes confirms that repository, and the queue wakes so
-    // the job the owner asked for starts without another message.
-    if let Some(repo) = key
-        .as_deref()
-        .and_then(hq_tools::github::dispatch::repo_of_allow_key)
-    {
-        hq_tools::github::app::AppClient::standard()?.confirm_repository(repo)?;
-        kick();
-    }
-    Ok(())
-}
-
 /// Maps a client action to the value item's engagement.
 pub(crate) fn action_outcome(action: &str) -> Option<&'static str> {
     match action {
@@ -1191,9 +1157,6 @@ pub(crate) async fn notification_action_handler(
         }
         if let Err(e) = note_helper_offer_answer(&state.db, val_id, engagement) {
             warn!(id = %id, error = %e, "starting the offered helper setup failed");
-        }
-        if let Err(e) = note_first_task_answer(&state.db, val_id, engagement) {
-            warn!(id = %id, error = %e, "recording the first coding task's yes failed");
         }
         // The notes check's own items: an approval fixes the links, or allows doing so.
         let (vault, db) = (state.vault_path.clone(), state.db.clone());

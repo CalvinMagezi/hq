@@ -1,5 +1,5 @@
 //! `office_file`: make an office file smaller, from a chat. One tool with an `action`, like
-//! `hq_coder`, so a call that moves an original asks the owner and the rest do not.
+//! `harness_session_spawn`, so a call that moves an original asks the owner and the rest do not.
 //!
 //! The work is `hq-suite-adapter::api`, the same code the phone's bar and `hq suite` use. The tool
 //! lives in its own crate so that a change anywhere in the HQ Suite rebuilds this one small crate

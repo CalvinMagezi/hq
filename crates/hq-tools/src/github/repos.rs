@@ -288,7 +288,7 @@ impl AppClient {
         Ok(true)
     }
 
-    /// How `repo` stands for HQ Coder, read afresh: ready, waiting for the owner's yes, or out of
+    /// How `repo` stands for `hq-edge`, read afresh: ready, waiting for the owner's yes, or out of
     /// the App's reach with the words that say what to tap. A listing saved earlier is never
     /// the answer, so a repository made or added since then works the moment it exists.
     pub async fn repo_access(&self, repo: &str) -> Result<RepoAccess> {

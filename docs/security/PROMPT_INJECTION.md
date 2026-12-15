@@ -261,7 +261,7 @@ mark also still stamps the reply this turn writes, so the view keeps holding it 
 
 Starting a local coding helper asks `is_fresh` instead (`GovernedTool::launch_tainted`), in a chat the
 owner drives: `harness_session_spawn`, `harness_session_handoff`, `harness_session_resume`, the
-`origin_tainted` flag on a task a turn writes, and the `untrusted_turn` marker on an `hq_coder` call.
+`origin_tainted` flag on a task a turn writes, and the `untrusted_turn` marker on a helper call.
 The owner's fresh instruction naming a repository and a task is not held up by research from many
 turns ago, and the helper's own boundary (the sandbox, no credentials, `hq/*` branches, a merge that
 stays the owner's) is what limits it, not a card. A turn that reads outside text itself still asks

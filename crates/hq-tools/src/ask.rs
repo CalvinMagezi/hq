@@ -124,17 +124,6 @@ pub struct AskStart<'a> {
     /// The reply is the unattended coding worker: fewer tools, and confined sub-agents. It can
     /// only take power away.
     pub worker_preset: bool,
-    /// Set only by the dispatcher, through [`create_worker_ask_tool`]; no tool argument reaches it.
-    pub job: Option<&'a AskJob>,
-}
-
-/// The limits of the coding job a reply works on.
-#[derive(Debug, Clone, PartialEq)]
-pub struct AskJob {
-    pub task_id: String,
-    pub budget_usd: f64,
-    pub spent_usd: f64,
-    pub credit_ceiling: Option<f64>,
 }
 
 /// Implemented by hq-web, which owns the chat turns.
@@ -462,7 +451,6 @@ pub struct HqAskTool {
     db: Arc<Database>,
     runner: RunnerCell,
     limiter: RateLimiter,
-    job: Option<AskJob>,
 }
 
 #[async_trait]
@@ -612,7 +600,6 @@ impl HqAskTool {
                 model: req.model.as_deref(),
                 budget_usd: req.budget_usd,
                 worker_preset: req.worker_preset,
-                job: self.job.as_ref(),
             })
             .await;
         match started {
@@ -686,25 +673,9 @@ pub fn create_ask_tools_with(db: Arc<Database>, runner: RunnerCell) -> Vec<Box<d
             db: db.clone(),
             runner: runner.clone(),
             limiter: RateLimiter::new(ASKS_PER_WINDOW, RATE_WINDOW),
-            job: None,
         }),
         Box::new(HqAskResultTool { db, runner }),
     ]
-}
-
-/// `hq_ask` for one coding job. Only the dispatcher makes this, so a caller of the registered tool
-/// cannot name a job.
-pub(crate) fn create_worker_ask_tool(
-    db: Arc<Database>,
-    runner: RunnerCell,
-    job: AskJob,
-) -> Box<dyn HqTool> {
-    Box::new(HqAskTool {
-        db,
-        runner,
-        limiter: RateLimiter::new(ASKS_PER_WINDOW, RATE_WINDOW),
-        job: Some(job),
-    })
 }
 
 #[cfg(test)]

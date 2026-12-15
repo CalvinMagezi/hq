@@ -136,9 +136,6 @@ pub const NOTICE_KEYS: &[&str] = &[
     "disk-watchdog-",
     "self-apply-",
     "bash-sandbox-refusing-",
-    "edge-worker-dispatch-parked-",
-    "edge-worker-dispatch-model-",
-    "edge-worker-dispatch-budget-",
     "subagent-run-",
     "task-queue-alert-",
 ];
