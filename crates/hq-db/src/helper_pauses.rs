@@ -1,4 +1,4 @@
-//! Helpers that are paused (`sql/210_helper_pauses.sql`, `docs/security/JOB_ENVELOPES.md`).
+//! Helpers that are paused (`sql/211_helper_pauses.sql`, `docs/security/JOB_ENVELOPES.md`).
 //! Pausing only ever narrows what a helper may do, so a halt, the dollar cap and the owner's Pause
 //! all write here. Resuming widens it back, and only the owner's authenticated route calls
 //! [`resume`] (a test in `crates/hq-web/src/envelope_api.rs` fails if a

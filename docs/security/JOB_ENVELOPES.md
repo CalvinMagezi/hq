@@ -64,7 +64,7 @@ under one), the verdict and a short reason. It stays on the device (`docs/securi
 | Dollar cap | `envelope::sweep_pauses`, run by the supervisor sweep | At the cap, every helper of the card is paused, one question per helper, one log row |
 
 A paused helper is stopped, never killed: its worktree, branch and resume token are kept. The pause
-is in `helper_pauses` (sql 210), and it refuses new input (`desk_cap::refuse_if_paused` covers the
+is in `helper_pauses` (sql 211), and it refuses new input (`control::send` and `send_keys` cover the
 send paths), publishing and sandbox requests until the owner resumes it. The sweep tries again for a
 helper it could not stop.
 
