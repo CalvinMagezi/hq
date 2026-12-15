@@ -1,5 +1,10 @@
 # Nothing calls the automatic handover yet
 
+**Reason skipped:** The handover engine and its internal command landed first; wiring the session supervisor to raise a handover is a separate step.
+**Date:** 2026-12-15
+**Where:** `crates/hq-tools/src/harness_session/handover/`, the session supervisor
+**Remove when:** The supervisor calls `supervisor_command` on a stall, a declined lane failure, or an unreachable host.
+
 `harness_session_handover` (manual) and `handover::live::supervisor_command` (the internal command
 the automatic triggers use) exist and are tested, but the session supervisor does not call them: no
 sweep notices a stalled or failed lane, or a computer that dropped off, and raises a handover. The
