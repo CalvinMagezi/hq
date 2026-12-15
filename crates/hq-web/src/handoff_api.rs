@@ -52,6 +52,59 @@ pub(crate) async fn list_handler(State(state): State<Arc<WsState>>) -> Response 
     }
 }
 
+/// What `POST /api/handoffs/file-safe` did.
+#[derive(Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct FileSafe {
+    /// Notes filed.
+    pub(crate) filed: usize,
+    /// Tried and refused (a note already sits at the target, a file went missing): still waiting.
+    pub(crate) failed: usize,
+    /// Left for the owner's own look: the work read outside text, or it replaces a note.
+    pub(crate) left_for_you: usize,
+}
+
+/// Whether one tap for many may file this handoff: it adds a new note and read nothing from
+/// outside. Anything that replaces a note, or came from a session that read outside text, needs
+/// its own look.
+fn safe_to_file_in_bulk(h: &Handoff) -> bool {
+    h.state == HandoffState::Staged && !h.tainted && !h.replace_target && h.item_id.is_some()
+}
+
+/// `POST /api/handoffs/file-safe`: the owner's one tap for everything that waits and is safe to
+/// file together. Each handoff goes through the same path as its own Approve (the note is filed,
+/// then the inbox item is answered), so nothing is decided that the owner could not have decided
+/// one by one.
+pub(crate) async fn file_safe_handler(State(state): State<Arc<WsState>>) -> Response {
+    let rows = match state.db_blocking(|c| handoffs::staged(c, LIST_LIMIT)).await {
+        Ok(rows) => rows,
+        Err(e) => return ApiError::from(e).into_response(),
+    };
+    let mut done = FileSafe::default();
+    for h in &rows {
+        if !safe_to_file_in_bulk(h) {
+            done.left_for_you += 1;
+            continue;
+        }
+        let item = h.item_id.clone().unwrap_or_default();
+        if before_answer(&state, &item, "approve").await.is_err() {
+            done.failed += 1;
+            continue;
+        }
+        match crate::notifications_api::record_action(
+            &state.db,
+            &item,
+            crate::notifications_api::ENGAGEMENT_APPROVED,
+        ) {
+            Ok(_) => done.filed += 1,
+            Err(e) => {
+                tracing::warn!(handoff = %h.id, error = %e, "answering a filed handoff failed");
+                done.failed += 1;
+            }
+        }
+    }
+    Json(done).into_response()
+}
+
 /// Runs before an answer on an inbox item is recorded. If the item belongs to a handoff, Approve
 /// does what the handoff's tap does and Reject discards it; both happen first, so a tap that
 /// fails leaves the item unanswered and the owner can try again. Dismiss is "not now": the handoff
@@ -191,7 +244,17 @@ mod tests {
 
     /// Stages through the real tool, as a chat would, and returns the handoff and its item id.
     async fn stage(dir: &tempfile::TempDir, state: &WsState, target: &str) -> (String, String) {
-        write(dir, "Notebooks/Staging/plan.md", "# Plan\n");
+        stage_note(dir, state, "Notebooks/Staging/plan.md", target, false).await
+    }
+
+    async fn stage_note(
+        dir: &tempfile::TempDir,
+        state: &WsState,
+        note: &str,
+        target: &str,
+        replace: bool,
+    ) -> (String, String) {
+        write(dir, note, "# Plan\n");
         let tool = hq_tools::handoff::HandoffTool::new(
             Arc::new(state.db.clone()),
             dir.path().to_path_buf(),
@@ -199,8 +262,8 @@ mod tests {
         let out = tool
             .execute(json!({
                 "action": "stage", "kind": "document", "title": "Plan",
-                "summary": "Ready", "note": "Notebooks/Staging/plan.md",
-                "assumptions": ["Used UGX"], "target": target,
+                "summary": "Ready", "note": note,
+                "assumptions": ["Used UGX"], "target": target, "replace": replace,
             }))
             .await
             .unwrap();
@@ -286,6 +349,81 @@ mod tests {
         std::fs::remove_file(dir.path().join("Notebooks/Plans/plan.md")).unwrap();
         assert_eq!(act(&state, &item, "approve").await, 200);
         assert_eq!(handoff_state(&state, &id), HandoffState::Applied);
+    }
+
+    #[tokio::test]
+    async fn one_tap_files_the_safe_ones_and_leaves_a_replacement_for_a_look() {
+        let (dir, state) = state();
+        let (a, item_a) = stage_note(
+            &dir,
+            &state,
+            "Notebooks/Staging/a.md",
+            "Notebooks/P/a.md",
+            false,
+        )
+        .await;
+        let (b, _) = stage_note(
+            &dir,
+            &state,
+            "Notebooks/Staging/b.md",
+            "Notebooks/P/b.md",
+            false,
+        )
+        .await;
+        write(&dir, "Notebooks/P/old.md", "# Old\n");
+        let (c, _) = stage_note(
+            &dir,
+            &state,
+            "Notebooks/Staging/c.md",
+            "Notebooks/P/old.md",
+            true,
+        )
+        .await;
+        let res = file_safe_handler(State(state.clone())).await;
+        assert_eq!(res.status().as_u16(), 200);
+        assert_eq!(handoff_state(&state, &a), HandoffState::Applied);
+        assert_eq!(handoff_state(&state, &b), HandoffState::Applied);
+        assert_eq!(
+            handoff_state(&state, &c),
+            HandoffState::Staged,
+            "a replacement waits"
+        );
+        assert!(dir.path().join("Notebooks/P/a.md").is_file());
+        assert!(dir.path().join("Notebooks/Staging/c.md").is_file());
+        // Their inbox items are answered; a second tap files nothing more.
+        let pending =
+            hq_db::value_items::list_by_state(&state.db, hq_core::types::ValueState::Pending)
+                .unwrap();
+        assert!(!pending.iter().any(|i| format!("val_{}", i.id) == item_a));
+        let again = file_safe_handler(State(state.clone())).await;
+        assert_eq!(again.status().as_u16(), 200);
+    }
+
+    #[test]
+    fn a_tainted_or_replacing_handoff_is_never_filed_in_bulk() {
+        let mk = |tainted, replace| Handoff {
+            id: "h".into(),
+            kind: hq_core::handoff::Kind::Document,
+            title: "t".into(),
+            summary: "s".into(),
+            assumptions: vec![],
+            staged_path: Some("Notebooks/s.md".into()),
+            target_path: None,
+            replace_target: replace,
+            payload: json!({}),
+            project: None,
+            stage_key: None,
+            staged_by: "chat".into(),
+            tainted,
+            state: HandoffState::Staged,
+            item_id: Some("x".into()),
+            created_at: 1,
+            decided_at: None,
+            result: None,
+        };
+        assert!(safe_to_file_in_bulk(&mk(false, false)));
+        assert!(!safe_to_file_in_bulk(&mk(true, false)));
+        assert!(!safe_to_file_in_bulk(&mk(false, true)));
     }
 
     #[test]

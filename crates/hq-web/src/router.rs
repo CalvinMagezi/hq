@@ -712,6 +712,10 @@ fn session_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
         )
         // Owner-only: what waits for the owner's one tap (`docs/HANDOFFS.md`).
         .route("/api/handoffs", get(handoff_api::list_handler))
+        .route(
+            "/api/handoffs/file-safe",
+            post(handoff_api::file_safe_handler),
+        )
         // The desktop says a device waits for its digits; it only informs, nothing here pairs.
         .route(
             "/api/desktop/pairing-pending",
