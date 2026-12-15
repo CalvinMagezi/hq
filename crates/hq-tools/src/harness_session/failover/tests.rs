@@ -260,7 +260,10 @@ async fn a_host_that_cannot_look_at_the_folder_means_no_move() {
     let Outcome::Declined(why) = out else {
         panic!("moved without being able to show nothing ran");
     };
-    assert!(why.contains("cannot show nothing ran"), "{why}");
+    assert!(
+        why.contains("could not look at what the helper changed"),
+        "{why}"
+    );
 }
 
 #[tokio::test]

@@ -356,7 +356,11 @@ async fn try_attempt(
             Work::Some(why) => {
                 return Ok(Outcome::Worked(format!("it had already done work: {why}")));
             }
-            Work::Unknown(why) => return Ok(decline(format!("HQ cannot show nothing ran: {why}"))),
+            Work::Unknown(why) => {
+                return Ok(decline(format!(
+                    "HQ could not look at what the helper changed ({why}), so it left the work where it is; ask for it on another lane if you want it moved"
+                )));
+            }
         }
     }
     let tried: Vec<String> = chain
