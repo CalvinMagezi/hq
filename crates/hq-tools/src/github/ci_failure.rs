@@ -335,6 +335,55 @@ pub(crate) async fn ci_failure_tail(args: &Value) -> Result<Value> {
     Ok(report(&repo, commit.as_deref(), jobs))
 }
 
+/// The failure tail of a pull request's CI, for the reactive `pr_watch` wake.
+pub(crate) async fn tail_for_pr(repo_name: &str, number: u64) -> Result<Value> {
+    ci_failure_tail(&json!({ "repo": repo_name, "pr": number })).await
+}
+
+/// Runs the failed jobs of every failed run of `sha` again (`rerun-failed-jobs`), and returns how
+/// many runs were asked. Uses the local `gh` login only: with none, nothing is re-run and the
+/// caller reports it. Bounded by [`MAX_RUNS`].
+pub(crate) async fn rerun_failed(repo_name: &str, sha: &str) -> Result<usize> {
+    if !super::is_valid_repo(repo_name)
+        || sha.is_empty()
+        || !sha.chars().all(|c| c.is_ascii_hexdigit())
+    {
+        bail!("not a repository and commit I can re-run");
+    }
+    if which::which("gh").is_err() {
+        bail!("`gh` is not installed on this machine, so CI cannot be re-run from here");
+    }
+    let path = format!("repos/{repo_name}/actions/runs?head_sha={sha}&per_page={MAX_LIMIT}");
+    let body: Value = serde_json::from_str(&read_api(&path).await?)?;
+    let ids: Vec<u64> = body["workflow_runs"]
+        .as_array()
+        .map(|runs| {
+            runs.iter()
+                .filter(|r| {
+                    r["conclusion"]
+                        .as_str()
+                        .is_some_and(|c| FAILED.contains(&c))
+                })
+                .filter_map(|r| r["id"].as_u64())
+                .take(MAX_RUNS)
+                .collect()
+        })
+        .unwrap_or_default();
+    if ids.is_empty() {
+        bail!("no failed run of that commit was found to re-run");
+    }
+    for id in &ids {
+        let argv = [
+            "api".to_string(),
+            "--method".into(),
+            "POST".into(),
+            format!("repos/{repo_name}/actions/runs/{id}/rerun-failed-jobs"),
+        ];
+        run_capped("gh", &argv, COMMAND_TIMEOUT, 2_000).await?;
+    }
+    Ok(ids.len())
+}
+
 #[cfg(test)]
 #[path = "ci_failure_tests.rs"]
 mod tests;

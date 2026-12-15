@@ -23,6 +23,7 @@ use hq_core::config::PublishConfig;
 use hq_core::merge_check::{CheckState, PrChecks, parse_pr_ref};
 use hq_core::types::{PR_WATCH_SOURCE, ValueItem, ValueKind};
 use hq_db::Database;
+use hq_db::pr_watch_wakes as wakes;
 use hq_db::pr_watches::{self, PrWatch, WatchedPr};
 use serde_json::{Value, json};
 
@@ -396,10 +397,12 @@ fn settle(db: &Database, w: &PrWatch, read: Read, now: i64, swept: &mut Swept) -
                 Event::Red
             };
             say(db, w, event, &read, now, swept)?;
+            queue_wakes(db, w, &read, now);
             end(db, w, status, now, swept)?;
         }
         Decision::EarlyRed => {
             say(db, w, Event::EarlyRed, &read, now, swept)?;
+            queue_wakes(db, w, &read, now);
             pr_watches::record_read(db, &w.id, &read.prs, now + POLL_SECS, true)?;
         }
         Decision::Keep if now >= w.expires_at => {
@@ -412,6 +415,59 @@ fn settle(db: &Database, w: &PrWatch, read: Read, now: i64, swept: &mut Swept) -
         }
     }
     Ok(())
+}
+
+/// Leaves a wake for the owning chat for every pull request that settled failed or, once the whole
+/// watch is green, passed. The table keeps one row per pull request, outcome, commit and attempt,
+/// so a second sweep, a second watch or a restart wakes nothing twice. A watch with no chat wakes
+/// nobody. What the wake says and does is `wake` and the web driver's business; nothing read from
+/// CI is stored here, only check names and the commit.
+fn queue_wakes(db: &Database, w: &PrWatch, read: &Read, now: i64) {
+    let Some(thread) = w.owner_thread.as_deref() else {
+        return;
+    };
+    let all_ok = read.prs.iter().all(|p| is_ok(&p.state));
+    for (p, c) in read.prs.iter().zip(&read.checks) {
+        let Some(c) = c else { continue };
+        let (outcome, checks) = match p.state.as_str() {
+            "failed" => (
+                wakes::FAILED,
+                c.checks
+                    .iter()
+                    .filter(|k| k.state == CheckState::Failed)
+                    .map(|k| shown_check(&k.name))
+                    .collect::<Vec<_>>(),
+            ),
+            "passed" if all_ok => (wakes::GREEN, Vec::new()),
+            _ => continue,
+        };
+        let others: Vec<String> = read
+            .prs
+            .iter()
+            .filter(|o| !(o.repo == p.repo && o.number == p.number))
+            .map(|o| format!("{}#{}", o.repo, o.number))
+            .collect();
+        let attempt = wakes::reruns(db, &p.repo, p.number, &c.head_sha).unwrap_or(0);
+        let added = wakes::add(
+            db,
+            &wakes::NewWake {
+                watch_id: &w.id,
+                owner_thread: Some(thread),
+                repo: &p.repo,
+                number: p.number,
+                outcome,
+                sha: &c.head_sha,
+                attempt,
+                checks: &checks,
+                others: &others,
+                host: w.host.as_deref(),
+                now,
+            },
+        );
+        if let Err(e) = added {
+            tracing::warn!(watch = %w.short_ref(), error = %e, "pr-watch: could not queue a wake");
+        }
+    }
 }
 
 /// A read that failed: try again soon, and give up after [`UNREADABLE_AFTER_SECS`] or at the time
@@ -466,11 +522,22 @@ fn end(db: &Database, w: &PrWatch, status: &str, now: i64, swept: &mut Swept) ->
 
 pub struct PrWatchTool {
     db: Arc<Database>,
+    /// The web chat this tool's session answers: where a settled watch wakes a turn.
+    owner_thread: Option<String>,
 }
 
 impl PrWatchTool {
     pub fn new(db: Arc<Database>) -> Self {
-        Self { db }
+        Self {
+            db,
+            owner_thread: None,
+        }
+    }
+
+    /// Binds the watches this tool makes to the web chat that asked for them.
+    pub fn with_owner_thread(mut self, thread: Option<String>) -> Self {
+        self.owner_thread = thread;
+        self
     }
 }
 
@@ -618,6 +685,7 @@ impl PrWatchTool {
                 created_at: now,
                 expires_at: now + minutes * 60,
                 first_check_at: now + POLL_SECS,
+                owner_thread: self.owner_thread.as_deref(),
             },
             MAX_OPEN,
         )?;
@@ -746,6 +814,9 @@ impl HqTool for PrWatchTool {
         }
     }
 }
+
+pub mod react;
+pub mod wake;
 
 #[cfg(test)]
 mod tests;

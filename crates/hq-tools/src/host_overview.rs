@@ -488,6 +488,14 @@ mod tests;
 /// reads lane quotas and harness specs, so it lives above `agent_host` and callers use this
 /// function instead of `agent_host::tools::create_host_tools` alone.
 pub fn create_host_tools_with_extras(db: Arc<Database>) -> Vec<Box<dyn HqTool>> {
+    create_host_tools_in_chat(db, None)
+}
+
+/// The same tools for a session that answers one web chat, so a `pr_watch` it makes wakes that chat.
+pub fn create_host_tools_in_chat(
+    db: Arc<Database>,
+    owner_thread: Option<String>,
+) -> Vec<Box<dyn HqTool>> {
     let mut tools = crate::agent_host::tools::create_host_tools(db.clone());
     tools.push(Box::new(HostOverviewTool::new(db.clone())));
     tools.push(Box::new(crate::lane_quotas::LaneQuotasTool::new(
@@ -507,6 +515,8 @@ pub fn create_host_tools_with_extras(db: Arc<Database>) -> Vec<Box<dyn HqTool>> 
     ));
     tools.push(Box::new(crate::my_tool::MyTool::new(db.clone())));
     tools.push(Box::new(crate::pr_merge::PrMergeTool::new(db.clone())));
-    tools.push(Box::new(crate::pr_watch::PrWatchTool::new(db)));
+    tools.push(Box::new(
+        crate::pr_watch::PrWatchTool::new(db).with_owner_thread(owner_thread),
+    ));
     tools
 }

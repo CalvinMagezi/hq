@@ -206,8 +206,16 @@ impl TurnRecord {
     }
 
     pub(super) fn with_driver(driver: Value) -> Self {
+        // A start whose prompt carries outside text (CI output) names its source, and the turn
+        // begins tainted: the governance rules for a turn that read outside content apply from
+        // step one.
+        let screen_taint = driver
+            .get("untrusted_source")
+            .and_then(Value::as_str)
+            .map(str::to_string);
         Self {
             driver: Some(driver),
+            screen_taint,
             ..Self::default()
         }
     }
