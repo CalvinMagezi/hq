@@ -26,6 +26,7 @@ pub fn session_of_key(key: &str) -> Option<&str> {
 
 /// Refuses new input to a desk that is paused at its cap.
 pub fn refuse_if_paused(db: &Database, session_id: &str) -> Result<()> {
+    crate::harness_session::envelope::refuse_if_paused(db, session_id)?;
     let id = session_id.to_string();
     if db.with_conn(move |c| desk_caps::is_paused(c, &id))? {
         bail!(

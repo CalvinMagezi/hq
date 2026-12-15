@@ -151,6 +151,7 @@ pub(super) async fn publish_for(
         bail!("publishing for helpers is turned off (agent_host.publish.enabled)");
     }
     check_text(title, body)?;
+    super::envelope::refuse_if_paused(db, session_id)?;
     let wt = worktree_of(db, session_id)?;
     if published_today(db, session_id)? >= i64::from(cfg.per_day()) {
         bail!(
