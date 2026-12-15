@@ -9,6 +9,7 @@
 pub mod arg_check;
 pub mod files;
 pub mod office;
+pub mod office_qa;
 pub mod pictures;
 pub mod registry;
 pub mod tool_rank;
