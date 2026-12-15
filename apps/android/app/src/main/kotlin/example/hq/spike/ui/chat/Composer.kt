@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,7 +34,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -42,6 +45,7 @@ import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
 import example.hq.spike.ui.theme.HqKeyboard
+import example.hq.spike.ui.theme.CursorAt
 import example.hq.spike.ui.theme.rememberFieldText
 
 private val FieldShape = RoundedCornerShape(24.dp)
@@ -49,7 +53,7 @@ private val ChipShape = RoundedCornerShape(12.dp)
 
 /** The message box with Plus, Send and the chips above it. While HQ writes, Send turns into Stop in the same place. Enter adds a line; only the button sends. */
 @Composable
-fun Composer(state: ChatUiState, actions: ChatActions, onVoice: () -> Unit = {}) {
+fun Composer(state: ChatUiState, actions: ChatActions, onVoice: (Int, Int) -> Unit = { _, _ -> }) {
     Column(
         Modifier.fillMaxWidth().background(Mts.Surface000).drawBehind { drawLine(Mts.Hairline, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }
             .padding(start = 8.dp, top = 8.dp, end = 8.dp, bottom = 16.dp),
@@ -58,6 +62,7 @@ fun Composer(state: ChatUiState, actions: ChatActions, onVoice: () -> Unit = {})
         if (state.files.isNotEmpty()) FileChips(state.files, actions)
         state.replyingTo?.let { id -> ReplyBar(state.findMessage(id), actions.onCancelReply) }
         if (state.offRecord) OffRecordLine()
+        if (state.dictation.active) DictationLine(state.dictation.phase)
         if (state.contexts.isNotEmpty() || state.editing != null) ItemChips(state, actions)
         MessageRow(state, actions, onVoice)
     }
@@ -142,7 +147,7 @@ private fun sizeWords(size: Long): String = when {
 }
 
 @Composable
-private fun MessageRow(state: ChatUiState, actions: ChatActions, onVoice: () -> Unit) {
+private fun MessageRow(state: ChatUiState, actions: ChatActions, onVoice: (Int, Int) -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.Bottom) {
         Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Add to this chat", onClick = actions.onOpenAdd).semantics { contentDescription = "Add to this chat" }, contentAlignment = Alignment.Center) {
             Icon(HqIcons.Plus, null, Modifier.size(24.dp), tint = Mts.Ink)
@@ -159,16 +164,19 @@ private fun MessageRow(state: ChatUiState, actions: ChatActions, onVoice: () -> 
         LaunchedEffect(state.composerSent) {
             if (ComposerCues.sentSince(sentWhenShown, state.composerSent)) { focusManager.clearFocus(); keyboard?.hide() }
         }
-        val field = rememberFieldText(state.draft, actions.onDraft)
+        val listening = state.dictation.active
+        val field = rememberFieldText(state.draft, actions.onDraft, CursorAt(state.dictation.rev, state.dictation.cursor))
         BasicTextField(
-            value = field.value, onValueChange = field.onChange, textStyle = HqType.Body.copy(color = Mts.Ink),
+            value = field.value, onValueChange = field.onChange, readOnly = listening, textStyle = HqType.Body.copy(color = Mts.Ink),
             cursorBrush = SolidColor(Mts.Ink), maxLines = MAX_LINES,
             modifier = Modifier.weight(1f).focusRequester(focus).heightIn(min = 48.dp).clip(FieldShape).background(Mts.Surface100)
                 .border(1.dp, Mts.Line, FieldShape).padding(horizontal = 16.dp, vertical = 11.dp),
             decorationBox = { inner ->
                 Box {
-                    if (state.draft.isEmpty()) Text(state.topics.page?.let { stringResource(R.string.topic_composer_label, it.topic.name) } ?: stringResource(R.string.chat_message_hq), style = HqType.Body, color = Mts.InkMuted, maxLines = 1)
+                    if (state.draft.isEmpty()) Text(if (listening) stringResource(R.string.chat_voice_listening_hint) else state.topics.page?.let { stringResource(R.string.topic_composer_label, it.topic.name) } ?: stringResource(R.string.chat_message_hq), style = HqType.Body, color = Mts.InkMuted, maxLines = 1)
                     inner()
+                    // While the words are being written a tap on the box ends listening; the next tap puts the cursor where it is wanted.
+                    if (listening) Box(Modifier.matchParentSize().clickable(role = Role.Button, onClickLabel = stringResource(R.string.chat_voice_stop), indication = null, interactionSource = remember { MutableInteractionSource() }, onClick = actions.onStopDictating))
                 }
             },
             keyboardOptions = HqKeyboard.Sentences,
@@ -176,15 +184,22 @@ private fun MessageRow(state: ChatUiState, actions: ChatActions, onVoice: () -> 
         // Off the record sits by the send button; an edit keeps the edited message's marks, so it is not offered then.
         if (state.editing == null) OffRecordToggle(state.offRecord, actions.onToggleOffRecord)
         val tick = rememberTick()
-        // Three controls at rest: Plus, the field, and one button that is voice, send or stop.
-        when (ChatSlot.sendKey(state.running, state.draft, state.files.isNotEmpty() || state.editing != null, canQueue = state.editing == null)) {
+        // Three controls at rest: Plus, the field, and one button that is voice, send or stop. With words in the box the microphone stays beside
+        // Send so the owner can add more where the cursor is. While the microphone listens, the one button is the one that ends it.
+        val selection = field.value.selection
+        if (listening) {
+            DictationStopButton { tick(); actions.onStopDictating() }
+        } else when (ChatSlot.sendKey(state.running, state.draft, state.files.isNotEmpty() || state.editing != null, canQueue = state.editing == null)) {
             SendKey.Stop -> StopButton { tick(); actions.onStop() }
             SendKey.StopAndSend -> {
                 StopButton { tick(); actions.onStop() }
                 SendButton(state.canSend) { tick(); actions.onSend() }
             }
-            SendKey.Send -> SendButton(state.canSend) { tick(); actions.onSend() }
-            SendKey.Voice -> VoiceButton(onVoice)
+            SendKey.Send -> {
+                VoiceButton { onVoice(selection.min, selection.max) }
+                SendButton(state.canSend) { tick(); actions.onSend() }
+            }
+            SendKey.Voice -> VoiceButton { onVoice(selection.min, selection.max) }
         }
     }
 }
@@ -210,6 +225,26 @@ private fun VoiceButton(onVoice: () -> Unit) {
     ) {
         Icon(HqIcons.Mic, null, Modifier.size(24.dp), tint = Mts.Ink)
     }
+}
+
+/** Ends dictation. Ringed in green while the microphone is open, so it cannot be mistaken for HQ's Stop or for Send. */
+@Composable
+private fun DictationStopButton(onStop: () -> Unit) {
+    val label = stringResource(R.string.chat_voice_stop)
+    Box(
+        Modifier.size(48.dp).clip(CircleShape).background(Mts.Surface200).border(2.dp, Mts.BrandGreen, CircleShape)
+            .clickable(role = Role.Button, onClickLabel = label, onClick = onStop).semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.size(16.dp).background(Mts.Ink, RoundedCornerShape(4.dp)))
+    }
+}
+
+/** One line above the box while the microphone is on, read out by TalkBack when it appears. */
+@Composable
+private fun DictationLine(phase: DictationPhase) {
+    val text = stringResource(if (phase == DictationPhase.Starting) R.string.chat_voice_starting else R.string.chat_voice_listening)
+    Text(text, style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.padding(horizontal = 16.dp).semantics { liveRegion = LiveRegionMode.Polite })
 }
 
 @Composable

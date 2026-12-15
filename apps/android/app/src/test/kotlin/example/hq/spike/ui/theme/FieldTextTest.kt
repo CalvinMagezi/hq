@@ -73,6 +73,28 @@ class FieldTextTest {
         assertEquals(listOf("Hello there"), heard)
     }
 
+    @Test fun dictationPutsTheCursorWhereTheNewWordsEnd() {
+        var placed by mutableStateOf(CursorAt(0, 12))
+        draft = "Meet at noon"
+        rule.setContent {
+            val field = rememberFieldText(draft, { draft = it }, placed)
+            BasicTextField(value = field.value, onValueChange = field.onChange)
+        }
+        rule.waitForIdle()
+        assertEquals(12, cursor()?.start)
+        // Words dictated into the middle: the cursor lands after them, not at the end of the box.
+        draft = "Meet tomorrow at noon"
+        placed = CursorAt(1, 13)
+        rule.waitForIdle()
+        assertEquals("Meet tomorrow at noon", text())
+        assertEquals(13, cursor()?.start)
+        assertEquals(13, cursor()?.end)
+        // The same count again places nothing: the cursor the owner moves to is left alone.
+        draft = "Meet tomorrow at noon!"
+        rule.waitForIdle()
+        assertEquals(22, cursor()?.start)
+    }
+
     @Test fun onlyAChangeFromOutsideCountsAsOne() {
         assertTrue(outsideChange(seen = "a", now = "xyz", held = "a"))
         assertFalse("the draft caught up with what was typed", outsideChange(seen = "a", now = "ab", held = "ab"))

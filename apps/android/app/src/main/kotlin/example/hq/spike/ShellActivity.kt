@@ -148,18 +148,34 @@ class ShellActivity : ComponentActivity() {
         search.actions.onOpen(searchSources(), start)
     }
 
+    /** Where the words go once the microphone is allowed: the cursor (or selection) the owner left in the message box. */
+    private var dictateFrom = Int.MAX_VALUE
+    private var dictateTo = Int.MAX_VALUE
+
+    private val askMic = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) chat.actions.onDictate(dictateFrom, dictateTo) else chat.actions.onNotice(getString(R.string.chat_voice_denied))
+    }
+
     /**
-     * The composer's mic. With the speech model on the phone it opens the assistant sheet in place (the same screen "Hey HQ"
-     * opens, with its own microphone ask); without it, Settings > Phone assistant, where the model is fetched.
+     * The composer's mic: listens and writes the words into the message box where the cursor is, on this phone with the speech model
+     * (the same recogniser as the voice sheet; nothing is sent anywhere). Without the model it opens Settings > Phone assistant, where
+     * the model is fetched, rather than use any recogniser that is not on the phone. Holding Home still opens the voice sheet.
      */
-    private fun speakToHq() {
-        if (example.hq.spike.voice.VoiceModels(this).ready()) {
-            startActivity(example.hq.spike.voice.VoiceActivity.intent(this))
+    private fun speakToHq(from: Int, to: Int) {
+        if (!chat.canDictate()) {
+            chat.actions.onNotice(getString(R.string.chat_voice_needs_model))
+            settings.actions.onOpen()
+            settings.actions.onPage(SettingsPage.Assistant)
             return
         }
-        chat.actions.onNotice(getString(R.string.chat_voice_needs_model))
-        settings.actions.onOpen()
-        settings.actions.onPage(SettingsPage.Assistant)
+        if (androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            chat.actions.onDictate(from, to)
+            return
+        }
+        dictateFrom = from
+        dictateTo = to
+        example.hq.spike.voice.AssistantRole.markMicAsked(this)
+        askMic.launch(android.Manifest.permission.RECORD_AUDIO)
     }
 
     /** Which first-run screen opens, decided in onCreate before hq starts (its first answer would mark the app as used). */
@@ -297,6 +313,8 @@ class ShellActivity : ComponentActivity() {
         stoppedAt = System.currentTimeMillis()
         AppLock.leftAt = stoppedAt
         chat.left()
+        // A turn of the screen recreates this activity and dictation carries on; leaving the app ends it.
+        if (!isChangingConfigurations) chat.stopDictating()
         example.hq.spike.ui.shell.ResumePoint.keep(this, lastPlace)
         Thread { example.hq.spike.update.Updater.leftApp(applicationContext) }.start()
         super.onStop()

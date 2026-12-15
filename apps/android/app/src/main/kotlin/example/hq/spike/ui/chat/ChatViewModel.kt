@@ -49,6 +49,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val sentContexts = mutableMapOf<String, List<ContextRef>>()
     private val sentFiles = mutableMapOf<String, List<PendingFile>>()
     private val composer = ComposerController(app, client, _state, viewModelScope)
+    private val dictation = ComposerDictation(app, _state, viewModelScope, keep = { text -> setDraft(text) })
     private val exporter = NoteExporter(app, client, viewModelScope)
     private val sessions = SessionsController(app, client, _state, viewModelScope)
     private val noteFiles = NoteFileController(app, client, _state, viewModelScope)
@@ -83,7 +84,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     var isGithubConnected: () -> Boolean = { false }
 
     val actions = ChatActions(
-        onDraft = ::setDraft, onSend = ::send, onRetrySend = ::retrySend, onRemoveQueued = ::removeQueued, onQuickReply = ::quickReply, onQuickOther = ::replyTo, onNowPick = ::pickNow, onNowAnswer = ::answerNow, onStop = ::stop, onRetry = ::retry,
+        onDraft = ::setDraft, onDictate = dictation::start, onStopDictating = dictation::stop, onSend = ::send, onRetrySend = ::retrySend, onRemoveQueued = ::removeQueued, onQuickReply = ::quickReply, onQuickOther = ::replyTo, onNowPick = ::pickNow, onNowAnswer = ::answerNow, onStop = ::stop, onRetry = ::retry,
         onBackToMain = ::backToMain, onOpenChat = ::openThread,
         onUndo = ::noticeAction, onDismissNotice = { _state.update { it.copy(notice = null) } },
         onNotice = { text -> _state.update { it.copy(notice = Notice(text)) } },
@@ -254,6 +255,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         s.afterEdit(drafts.read(draftKey(s.threadId)))
 
     override fun onCleared() {
+        dictation.release()
         drafts.flush()
         super.onCleared()
     }
@@ -790,6 +792,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     fun focusComposer() = _state.update { it.copy(focusDraft = it.focusDraft + 1) }
 
     private fun focusServed() = _state.update { if (it.focusServed == it.focusDraft) it else it.copy(focusServed = it.focusDraft) }
+
+    /** The app went out of sight for good (not a turn of the screen): the microphone is only ever open in front of the owner. */
+    fun stopDictating() = dictation.stop()
+
+    /** True when the speech model is on the phone, so the microphone can dictate here and nothing goes off it. */
+    fun canDictate(): Boolean = dictation.available()
 
     fun checkAssistantOffer() = localOffers.checkAssistant()
 
