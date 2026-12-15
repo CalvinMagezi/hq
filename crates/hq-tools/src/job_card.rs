@@ -75,7 +75,7 @@ pub fn describe(args: &Value) -> Option<String> {
          - Computer: {host}, and only that one\n\
          - Folder: {folder} (helpers work in a git worktree of it, and write only there)\n\
          - May publish to: {repo}, branch {branch}, and nowhere else\n\
-         - Time: {mins} minutes, then helpers are stopped\n\
+         - Time: {time}, then helpers are stopped\n\
          - Helpers: at most {helpers}\n\n\
          Helpers run in the strict sandbox: none of your logins, only the network hosts the sandbox \
          allows plus package registries, and none of the repository's ignored files (such as .env). \
@@ -87,7 +87,7 @@ pub fn describe(args: &Value) -> Option<String> {
         registries = hq_core::job_card::REGISTRY_WARNING,
         repo = c.repo(),
         branch = c.branch(),
-        mins = c.time_limit_secs() / 60,
+        time = time_words(c.time_limit_secs()),
         helpers = c.max_helpers(),
     ))
 }
@@ -107,6 +107,16 @@ impl JobCardTool {
         scope_of(args).ok_or_else(|| {
             anyhow::anyhow!("a job card belongs to the owner's own chat, and this call has none")
         })
+    }
+}
+
+/// "90 minutes", "8 hours", "2 days": what the owner reads for a time limit.
+fn time_words(secs: i64) -> String {
+    let mins = secs / 60;
+    match mins {
+        m if m < 120 => format!("{m} minutes"),
+        m if m < 48 * 60 => format!("{} hours", m / 60),
+        m => format!("{} days", m / (24 * 60)),
     }
 }
 
@@ -140,8 +150,8 @@ impl HqTool for JobCardTool {
                 "folder": { "type": "string", "description": "start: the repository's full path on that computer. Helpers work in a git worktree of it and write only there." },
                 "repo": { "type": "string", "description": "start: the one repository the job may publish to, <owner>/<repo>." },
                 "branch": { "type": "string", "description": "start: the one branch it may push, a plain name such as hq/my-job. Never a pattern or the default branch." },
-                "time_limit_minutes": { "type": "integer", "description": "start: how long the job may run (default 240, at most 720)." },
-                "max_helpers": { "type": "integer", "description": "start: how many helpers it may start (default 3, at most 10). This is the job's spend limit." }
+                "time_limit_minutes": { "type": "integer", "description": "start: how long the job may run (default 480, at most 4320, which is 72 hours)." },
+                "max_helpers": { "type": "integer", "description": "start: how many helpers it may start (default 3, at most 10)." }
             }
         })
     }

@@ -16,14 +16,16 @@ use crate::publish_check::{
 };
 
 /// The time a job may run when the owner's words name none.
-pub const DEFAULT_TIME_SECS: i64 = 4 * 60 * 60;
+pub const DEFAULT_TIME_SECS: i64 = 8 * 60 * 60;
 /// The longest a card may last. A job that needs more is a second card the owner approves again.
-pub const MAX_TIME_SECS: i64 = 12 * 60 * 60;
+pub const MAX_TIME_SECS: i64 = 72 * 60 * 60;
 /// Helpers a card allows when it names no number.
 pub const DEFAULT_HELPERS: i64 = 3;
 /// The most helpers one card may start. A helper spends its lane's allowance, so this is the
 /// spend limit HQ can enforce in code (`docs/techdebt/job-card-spend-is-helper-count.md`).
 pub const MAX_HELPERS: i64 = 10;
+/// The most a card may allow its helpers to spend, in US cents. A bigger number is a typo.
+pub const MAX_SPEND_CAP_CENTS: i64 = 1_000 * 100;
 
 /// Hosts a job's helper may reach besides the model and HQ: package registries only. Everything
 /// else the strict sandbox denies, and a helper asks for it with `sandbox_request` as before.
@@ -57,6 +59,7 @@ pub struct JobCard {
     branch: String,
     time_limit_secs: i64,
     max_helpers: i64,
+    spend_cap_cents: Option<i64>,
 }
 
 impl JobCard {
@@ -91,7 +94,7 @@ impl JobCard {
         let time = time_limit_secs.unwrap_or(DEFAULT_TIME_SECS);
         if !(60..=MAX_TIME_SECS).contains(&time) {
             return Err(format!(
-                "time_limit_secs is between 60 and {MAX_TIME_SECS} (12 hours)"
+                "time_limit_secs is between 60 and {MAX_TIME_SECS} (72 hours)"
             ));
         }
         let helpers = max_helpers.unwrap_or(DEFAULT_HELPERS);
@@ -106,7 +109,23 @@ impl JobCard {
             binding,
             time_limit_secs: time,
             max_helpers: helpers,
+            spend_cap_cents: None,
         })
+    }
+
+    /// The card with a dollar cap, in US cents. Used while a card is being made from the owner's
+    /// approved fields; a held card has no way to change it.
+    pub fn with_spend_cap_cents(mut self, cents: Option<i64>) -> Result<Self, String> {
+        if let Some(c) = cents
+            && !(1..=MAX_SPEND_CAP_CENTS).contains(&c)
+        {
+            return Err(format!(
+                "spend_cap_usd is between 0.01 and {}",
+                MAX_SPEND_CAP_CENTS / 100
+            ));
+        }
+        self.spend_cap_cents = cents;
+        Ok(self)
     }
 
     pub fn folder(&self) -> &str {
@@ -132,6 +151,11 @@ impl JobCard {
 
     pub fn max_helpers(&self) -> i64 {
         self.max_helpers
+    }
+
+    /// What the card's helpers may spend in all, in US cents, or `None` for no dollar cap.
+    pub fn spend_cap_cents(&self) -> Option<i64> {
+        self.spend_cap_cents
     }
 
     /// Whether `cwd` is the card's folder or inside it.

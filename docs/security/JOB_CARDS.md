@@ -12,7 +12,7 @@ me X and tell me when it is done"; HQ asks once, then helpers do the work withou
   worktree of it, under the host's HQ folder (`<HQ folder>/worktrees/<repository>/<session>`, made by
   `hq_host::worktree::add_with`), on the card's one branch,
 - the one **repository** (`<owner>/<repo>`) and the one **branch** it may publish to,
-- a **time limit** (default 4 hours, at most 12) and a cap on **helpers** (default 3, at most 10),
+- a **time limit** (default 8 hours, at most 72) and a cap on **helpers** (default 3, at most 10),
   which is the spend limit HQ can enforce today (`docs/techdebt/job-card-spend-is-helper-count.md`),
 - a plain line that the package registries a helper may reach could also be sent data
   (`docs/techdebt/job-card-registries-accept-uploads.md`).
