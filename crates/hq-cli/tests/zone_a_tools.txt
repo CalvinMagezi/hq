@@ -13,7 +13,6 @@
 # handoff only stages a finished note under Notebooks/ and files one owner card; nothing is applied until the owner taps Approve, and the apply code is unreachable from any tool.
 # Add a line only after deciding the tool needs no approval.
 # pr_watch only reads pull request checks through the owner's computer and posts one chat line and one notification when they settle: no model call, at most 10 watches, closed to unattended turns (`requires_live_user_turn`), and the text it writes carries only repository names and numbers.
-# harness_session_handover moves an existing helper's work to another helper (or hq-edge) on the same branch using the gated publish flow when crossing hosts; it refuses helper callers and requires connector_may_drive.
 agent_delegate
 agent_message_send
 agent_read_inbox
@@ -33,7 +32,6 @@ harness_session_attach
 harness_session_failover
 harness_session_goal
 harness_session_handoff
-harness_session_handover
 harness_session_link
 harness_session_mode
 harness_session_keep
