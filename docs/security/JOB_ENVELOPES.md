@@ -1,0 +1,55 @@
+# Job envelopes
+
+A job card (`docs/security/JOB_CARDS.md`) is the envelope: one yes from the owner for one job, and
+inside it helpers work without asking. This page is the contract that decides, for any one action,
+whether the envelope covers it. Plan: the zero-friction helper autonomy note of 2026-12-15 (phase 4,
+pillars 2, 3 and 5), which generalises `docs/plans/unattended-work.md` W3.
+
+Code: `crates/hq-core/src/envelope.rs` (pure, no database), `crates/hq-db/src/envelope_audit.rs`.
+
+## The question
+
+`JobCard::covers(action, scope)` answers one of four things:
+
+| Answer | Meaning | What the caller does |
+|--------|---------|----------------------|
+| `Covered` | The card allows it | Goes on without asking, and appends the action to the audit log |
+| `Outside` | The card does not reach it: another repository, a branch that is not the card's, the helper cap, the dollar cap, the time limit, a grant the classifier would ask about | Asks the owner as it always did |
+| `Owner` | The floor: the owner decides, card or no card | Asks the owner. No card setting changes this |
+| `Halt` | Nothing a job of this kind has a reason to try: a secret file, a login folder, a raw network address | Pauses the helper and tells the owner once |
+
+`Scope` is what is true now (card age, helpers started, cents spent), set by the caller from the
+clock and the database. An `Action` is built by Rust from what the runtime observed: the host a
+spawn names, the repository the host saw on the worktree's `origin`, the decision `grants::classify`
+made. No text a model wrote reaches it.
+
+## The floor
+
+Always autonomous, logged when a card is in force, and never dependent on a card or its clock:
+edits, commits, builds, tests and lints in a helper's worktree; steering, restarting and stopping
+helpers; vault notes and task updates.
+
+Always the owner's, whatever the card says (`owner_floor`, a table that only grows): merging or
+pushing to a default or release branch, raising what a job may spend, a message under the owner's
+name, a delete outside a helper's worktree, a change to HQ's own rules, logins or paired computers.
+
+Reading a secret file is not a question for the owner mid-run: it halts the helper.
+
+## Sandbox grants
+
+The envelope never widens `grants::classify`. `Approve` is covered, `Ask` and `Refuse` are outside,
+except that a refusal for credentials or the home folder, and any request for a raw IP address, are a
+halt. Presets by stack, and what the owner's profile approves, stay where they are.
+
+## Limits of a card
+
+- Time: default 8 hours, at most 72. An expired card covers nothing from its time on, swept or not.
+- Helpers: default 3, at most 10.
+- Dollars: optional, in US cents, at most $1,000 (`JobCard::with_spend_cap_cents`).
+
+## The log
+
+`envelope_audit` is append-only: its triggers refuse any update, and any delete of a row younger than
+90 days (`envelope_audit::prune` is the one way a row leaves). A row names the card, the helper, the
+kind of action, a target that is a repository, branch, host or grant kind (never a secret or a path
+under one), the verdict and a short reason. It stays on the device (`docs/security/ADOPTION_DATA.md`).
