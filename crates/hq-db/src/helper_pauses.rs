@@ -1,4 +1,4 @@
-//! Helpers that are paused (`sql/210_helper_pauses.sql`, `docs/security/JOB_ENVELOPES.md`).
+//! Helpers that are paused (`sql/211_helper_pauses.sql`, `docs/security/JOB_ENVELOPES.md`).
 //! Pausing only ever narrows what a helper may do, so a halt, the dollar cap and the owner's Pause
 //! all write here. Resuming widens it back, and only the owner's authenticated route calls
 //! [`resume`] (a test in `crates/hq-web/src/envelope_api.rs` fails if a
@@ -78,6 +78,24 @@ pub fn resume(db: &Database, session: &str, now: i64) -> Result<bool> {
             params![session, now],
         )? > 0)
     })
+}
+
+/// [`is_paused`] on an open connection.
+pub fn is_paused_conn(c: &rusqlite::Connection, session: &str) -> Result<bool> {
+    Ok(c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM helper_pauses WHERE session_id = ?1 AND resumed_at IS NULL)",
+        params![session],
+        |r| r.get(0),
+    )?)
+}
+
+/// [`resume_team`] on an open connection.
+pub fn resume_team_conn(c: &rusqlite::Connection, root: &str, now: i64) -> Result<usize> {
+    Ok(c.execute(
+        "UPDATE helper_pauses SET resumed_at = ?2
+         WHERE resumed_at IS NULL AND (session_id = ?1 OR root = ?1)",
+        params![root, now],
+    )?)
 }
 
 /// Lifts the pause of `root` and of every helper paused with its team. Owner routes only. Returns

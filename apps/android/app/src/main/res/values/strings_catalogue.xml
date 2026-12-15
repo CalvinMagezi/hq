@@ -3366,6 +3366,9 @@
     <string name="helpers_follow_open">Open the chat</string>
     <string name="helpers_follow_failed">Couldn\'t start the chat.</string>
     <string name="helpers_stop_named">Stop %1$s</string>
+    <string name="helpers_pause_named">Pause %1$s</string>
+    <string name="helpers_pause_hint">Stops it without losing its work. Resume brings it back with its conversation, and its team with it.</string>
+    <string name="helpers_pause_failed">Couldn\'t pause %1$s.</string>
     <string name="helpers_stop_all_pick">Which computers</string>
     <string name="helpers_stop_all_every">Every computer HQ can reach · %1$s helpers</string>
     <string name="helpers_stop_all_one">%1$s · %2$s helpers</string>

@@ -236,3 +236,118 @@ fn the_owner_resuming_lifts_the_pause() {
     assert!(refuse_if_paused(&db, "h1").is_ok());
     let _ = json!({});
 }
+
+#[test]
+fn the_brief_names_what_ran_what_was_held_and_what_it_cost() {
+    let db = db();
+    let t = chrono::Utc::now().timestamp();
+    let c = card(&db, Some(500), t);
+    session(&db, &c, "h1", "stopped");
+    let spawn = Action::SpawnHelper {
+        host: "",
+        cwd: "/work/app",
+    };
+    check(&db, &c, None, &spawn, t + 1);
+    check(&db, &c, Some("h1"), &Action::Merge, t + 2);
+    let main = Action::PushBranch {
+        repo: "acme/app",
+        branch: "main",
+    };
+    check(&db, &c, Some("h1"), &main, t + 3);
+    db.with_conn(|conn| {
+        registry::record_event(
+            conn,
+            "h1",
+            "publish",
+            "h1",
+            Some(r#"{"repo":"acme/app","branch":"hq/build","url":"https://github.com/acme/app/pull/7"}"#),
+        )
+    })
+    .unwrap();
+    pause(
+        &db,
+        "h1",
+        Some(&c.id),
+        helper_pauses::BY_ANOMALY,
+        "x",
+        t + 4,
+    );
+    let b = brief::of(&db, &c, t + 600);
+    for must in [
+        "Job on acme/app (branch hq/build): running for 10 minutes",
+        "1 helper started of 3 allowed",
+        "https://github.com/acme/app/pull/7",
+        "Done without asking you: 1 helper start",
+        "Left to you, nothing was done: 1 push, 1 merge",
+        "Paused: 1 helper",
+        "Spent $0.00 of $5.00",
+    ] {
+        assert!(b.text.contains(must), "{must}\n{}", b.text);
+    }
+    assert_eq!(
+        b.json["pull_requests"][0],
+        "https://github.com/acme/app/pull/7"
+    );
+    assert!(!b.text.contains('\u{2014}'));
+    // Over, the brief says why and when.
+    job_cards::end_card(&db, &c.id, "ended by the owner", t + 900).unwrap();
+    let done = brief::of(&db, &c, t + 5000);
+    assert!(
+        done.text
+            .contains("ended after 15 minutes (ended by the owner)"),
+        "{}",
+        done.text
+    );
+}
+
+#[test]
+fn an_expired_card_raises_one_quiet_brief() {
+    let db = db();
+    let t = chrono::Utc::now().timestamp() - 7200;
+    let c = card(&db, None, t);
+    let swept = super::super::job_card::sweep(&db, t + 3601);
+    assert_eq!(swept.cards, 1);
+    let kinds: Vec<String> = db
+        .with_conn(|conn| {
+            let mut s =
+                conn.prepare("SELECT kind FROM value_items WHERE source_task = 'job-brief'")?;
+            let rows = s.query_map([], |r| r.get(0))?;
+            Ok(rows.collect::<rusqlite::Result<Vec<String>>>()?)
+        })
+        .unwrap();
+    assert_eq!(kinds, ["fyi"]);
+    assert!(job_cards::ended(&db, &c.id).unwrap().is_some());
+}
+
+#[tokio::test]
+async fn the_owner_pauses_a_lead_with_its_team_and_one_resume_lifts_them_all() {
+    let db = db();
+    let c = card(&db, None, 1000);
+    for id in ["lead", "w1", "other"] {
+        session(&db, &c, id, "stopped");
+    }
+    db.with_conn(|conn| {
+        Ok(conn.execute(
+            "UPDATE harness_sessions SET parent_session_id = 'lead', status = 'running' WHERE id = 'w1'",
+            [],
+        )?)
+    })
+    .unwrap();
+    let out = owner::pause(&db, "lead", 1100).unwrap();
+    assert_eq!(out.paused, ["lead", "w1"]);
+    assert!(is_paused(&db, "lead") && is_paused(&db, "w1"));
+    assert!(!is_paused(&db, "other"));
+    assert!(owner::pause(&db, "ghost", 1100).is_err());
+    // A paused helper is not brought back by the generic resume.
+    assert!(
+        super::super::control::resume(&db, "lead", None)
+            .await
+            .is_err()
+    );
+    let (_, _failed) = owner::resume(&db, "lead", 1200).await.unwrap();
+    assert!(!is_paused(&db, "lead") && !is_paused(&db, "w1"));
+    assert!(
+        owner::resume(&db, "lead", 1300).await.is_err(),
+        "nothing left to resume"
+    );
+}

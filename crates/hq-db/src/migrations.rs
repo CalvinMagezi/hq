@@ -69,6 +69,7 @@ const RENAMED: &[(&str, &str)] = &[
     ("152_hot_path_indexes", "150_hot_path_indexes"),
     ("158_vault_repairs", "157_vault_repairs"),
     ("159_session_strict", "157_session_strict"),
+    ("211_helper_pauses", "210_helper_pauses"),
 ];
 
 /// One migration and its `schema_version` row commit together, under the write
