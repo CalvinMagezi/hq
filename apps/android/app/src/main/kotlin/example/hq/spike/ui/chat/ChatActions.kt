@@ -8,6 +8,9 @@ import example.hq.spike.ui.chat.blocks.ChartSpec
 /** Everything the chat screen can ask for. A plain bag of functions, so the screen can also be drawn from a fixed state. */
 class ChatActions(
     val onDraft: (String) -> Unit = {},
+    /** The microphone: listens and writes the words into the box at the cursor (the selection's start and end), and stops again. */
+    val onDictate: (Int, Int) -> Unit = { _, _ -> },
+    val onStopDictating: () -> Unit = {},
     val onSend: () -> Unit = {},
     val onRetrySend: (String) -> Unit = {},
     /** Removes a message still waiting on the phone to be sent. */

@@ -21,9 +21,16 @@ class FieldText(val value: TextFieldValue, val onChange: (TextFieldValue) -> Uni
  * merely lags a keystroke behind the field, so a letter typed fast is not taken back.
  */
 @Composable
-fun rememberFieldText(text: String, onText: (String) -> Unit): FieldText {
+fun rememberFieldText(text: String, placed: CursorAt? = null, onText: (String) -> Unit): FieldText {
     val held = remember { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
     val seen = remember { arrayOf(text) }
+    // Dictation writes words into the middle of the box and says where the cursor goes; a new count puts it there, once.
+    val placedRev = remember { intArrayOf(placed?.rev ?: 0) }
+    if (placed != null && placed.rev != placedRev[0]) {
+        placedRev[0] = placed.rev
+        held.value = TextFieldValue(text, TextRange(placed.at.coerceIn(0, text.length)))
+        seen[0] = text
+    }
     if (text != seen[0]) {
         if (outsideChange(seen[0], text, held.value.text)) held.value = TextFieldValue(text, TextRange(text.length))
         seen[0] = text
@@ -34,6 +41,9 @@ fun rememberFieldText(text: String, onText: (String) -> Unit): FieldText {
         if (typed) onText(next.text)
     }
 }
+
+/** Where the cursor goes when the text is set from outside: [rev] goes up each time, [at] is the place. */
+class CursorAt(val rev: Int, val at: Int)
 
 /** True when a change from outside should put the cursor at the end: the String moved and the field does not already hold it. Kept apart so a test can pin the rule. */
 internal fun outsideChange(seen: String, now: String, held: String): Boolean = now != seen && now != held

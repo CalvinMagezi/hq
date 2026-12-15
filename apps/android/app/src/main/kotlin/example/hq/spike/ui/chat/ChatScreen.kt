@@ -87,8 +87,8 @@ fun ChatScreen(
     needs: @Composable () -> Unit = {},
     /** True when [needs] draws an approval card; it then takes the slot, and an offer waits. */
     hasNeeds: Boolean = false,
-    /** The composer's mic: opens the voice sheet, or the page that sets it up. */
-    onVoice: () -> Unit = {},
+    /** The composer's mic: dictates into the message box from the cursor (the selection's start and end), or opens the page that sets the speech model up. */
+    onVoice: (Int, Int) -> Unit = { _, _ -> },
     /** The "While you were away" card above the conversation, when updates came in unread. */
     away: @Composable () -> Unit = {},
     /** Calls POST /api/chat/threads/{id}/reviewed from the latest tainted reply. */

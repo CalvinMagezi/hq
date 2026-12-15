@@ -44,15 +44,15 @@ class Ears(app: Context) {
      * Listens until a pause ends the request, [stop] is set, or the time limit; returns what was said. Each caller
      * owns its [stop] flag, so ending one request never ends another. With [wait] false a busy microphone throws
      * [Busy] at once instead of queueing. With [patient] true a short pause does not end the request: it ends after
-     * [PATIENT_PAUSE_MS] with no new words, or when [stop] is set, so a person who stops to think is not cut off.
+     * [Patience.pauseMs] with no new words, or when [stop] is set, so a person who stops to think is not cut off.
      */
     // Every caller holds the microphone permission: the voice screen asks for it, and Android checks dictation callers.
     @SuppressLint("MissingPermission")
-    suspend fun hear(stop: AtomicBoolean, wait: Boolean = true, patient: Boolean = false, onRecording: () -> Unit, onPartial: (String) -> Unit, onLoad: (Load) -> Unit = {}): String =
+    suspend fun hear(stop: AtomicBoolean, wait: Boolean = true, patient: Boolean = false, patience: Patience = Patience.Default, onRecording: () -> Unit, onPartial: (String) -> Unit, onLoad: (Load) -> Unit = {}): String =
         withContext(Dispatchers.IO) {
             if (wait) micLock.lock() else if (!micLock.tryLock()) throw Busy()
             try {
-                hearLocked(stop, patient, onRecording, onPartial, onLoad) { isActive }
+                hearLocked(stop, patient, patience, onRecording, onPartial, onLoad) { isActive }
             } finally {
                 micLock.unlock()
             }
@@ -62,7 +62,7 @@ class Ears(app: Context) {
     enum class Load { Waiting, Slow, Ready }
 
     /** [onRecording] fires once the microphone really records; opening it takes up to a second on a budget phone. */
-    private fun hearLocked(stop: AtomicBoolean, patient: Boolean, onRecording: () -> Unit, onPartial: (String) -> Unit, onLoad: (Load) -> Unit, active: () -> Boolean): String {
+    private fun hearLocked(stop: AtomicBoolean, patient: Boolean, patience: Patience, onRecording: () -> Unit, onPartial: (String) -> Unit, onLoad: (Load) -> Unit, active: () -> Boolean): String {
         val loader = if (recognizer == null) Thread({ runCatching { synchronized(prepareLock) { if (recognizer == null) recognizer = OnlineRecognizer(null, config(models.stt)) } } }, "ears-load").also { it.start() } else null
         val minBuffer = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuffer, BUFFER_BYTES))
@@ -83,7 +83,7 @@ class Ears(app: Context) {
             var shown = ""
             var streamAt = 0L
             var changedAt = 0L
-            val longest = if (patient) LONGEST_PATIENT_MS else LONGEST_REQUEST_MS
+            val longest = if (patient) patience.longestMs else LONGEST_REQUEST_MS
             while (active() && !stop.get() && SystemClock.elapsedRealtime() - started < longest) {
                 val engine = recognizer
                 if (engine == null) {
@@ -110,8 +110,8 @@ class Ears(app: Context) {
                     if (patient) {
                         // Our own pause rule instead of the engine's: nothing said for a while ends it, a pause after words waits longer.
                         val quiet = SystemClock.elapsedRealtime() - changedAt
-                        if (text.isBlank() && SystemClock.elapsedRealtime() - streamAt > NOTHING_SAID_MS) break
-                        if (text.isNotBlank() && quiet > PATIENT_PAUSE_MS) break
+                        if (text.isBlank() && SystemClock.elapsedRealtime() - streamAt > patience.nothingMs) break
+                        if (text.isNotBlank() && quiet > patience.pauseMs) break
                     } else if (engine.isEndpoint(st)) break
                 }
                 n = mic.read(chunk, 0, chunk.size)
@@ -145,11 +145,6 @@ class Ears(app: Context) {
         /** Three seconds of 16-bit audio, so a slow decode never makes Android drop what was said meanwhile. */
         const val BUFFER_BYTES = RATE * 2 * 3
         const val LONGEST_REQUEST_MS = 30_000L
-        /** A person who is composing a message talks for longer, with pauses; a minute per tap, then one tap carries on. */
-        const val LONGEST_PATIENT_MS = 60_000L
-        /** With nobody speaking after the words, this long ends a patient request. The engine's own rule is one second. */
-        const val PATIENT_PAUSE_MS = 2_000L
-        const val NOTHING_SAID_MS = 5_000L
         /** Past this the label falls back to Getting ready and the oldest audio is dropped. */
         const val SLOW_LOAD_MS = 2_500L
         const val BACKLOG_CHUNKS = 30
@@ -191,6 +186,21 @@ class Ears(app: Context) {
             val cased = if (trimmed.any { it.isLowerCase() }) trimmed else trimmed.lowercase()
             return if (capital) cased.replaceFirstChar { it.titlecase() } else cased
         }
+    }
+}
+
+/**
+ * How long a patient request waits: [pauseMs] after the last words, [nothingMs] when nothing was said at all, [longestMs] in total.
+ * The engine's own rule is a one-second pause. The voice sheet checks the words before they go, so it ends on a short pause; the
+ * message box has a Stop button, so it keeps listening through long pauses and only gives up when it has been forgotten.
+ */
+class Patience(val pauseMs: Long, val nothingMs: Long, val longestMs: Long) {
+    companion object {
+        /** A person who is composing a message talks for longer, with pauses; a minute per tap, then one tap carries on. */
+        val Default = Patience(pauseMs = 2_000L, nothingMs = 5_000L, longestMs = 60_000L)
+
+        /** Dictating into the message box: ended by Stop, or by a quiet stretch (20 s) once words were said, 10 s when none were, or three minutes. */
+        val Typing = Patience(pauseMs = 20_000L, nothingMs = 10_000L, longestMs = 180_000L)
     }
 }
 
