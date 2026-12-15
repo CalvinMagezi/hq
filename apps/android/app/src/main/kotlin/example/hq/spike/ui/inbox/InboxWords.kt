@@ -162,6 +162,7 @@ object InboxWords {
         "bash" -> "HQ wants to run a command"
         "web_fetch" -> "HQ wants to open a web page"
         "task_delete" -> "HQ wants to delete a task"
+        "harness_session_spawn" -> "HQ wants to start a helper"
         else -> "HQ wants to use a tool"
     }
 

@@ -1,0 +1,1 @@
+**Starting a helper asks in plain words.** The request to start a helper now says "HQ wants to start claude-total on laptop" and lists the helper, computer, folder, branch, task, goal and mode on the card, in the phone and the web app, instead of showing raw JSON under "HQ wants to use a tool". The exact request is still there under "Show the exact request".

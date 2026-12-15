@@ -376,13 +376,19 @@ internal fun MessageQuoteBox(quote: MessageQuote, modifier: Modifier = Modifier)
 @Composable
 internal fun SummaryBox(rows: List<example.hq.spike.data.HqClient.SummaryRow>) {
     val shape = RoundedCornerShape(12.dp)
-    Column(Modifier.fillMaxWidth().clip(shape).background(Mts.Surface000).border(1.dp, Mts.Hairline, shape).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.fillMaxWidth().clip(shape).background(Mts.Surface000).border(1.dp, Mts.Hairline, shape).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         for (row in rows) {
-            Text(row.label, style = SmallText, color = Mts.InkMuted)
-            Text(row.value, style = HqType.BodySm.copy(fontFamily = FontFamily.Monospace), color = Mts.Ink)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(row.label, style = SmallText, color = Mts.InkMuted)
+                // Sentences read as words; paths, commands and values keep a fixed-width face so nothing is misread.
+                val style = if (row.label in PROSE_ROWS) HqType.BodySm else HqType.BodySm.copy(fontFamily = FontFamily.Monospace)
+                Text(row.value, style = style, color = Mts.Ink)
+            }
         }
     }
 }
+
+private val PROSE_ROWS = setOf("Helper", "Goal", "Mode", "Task")
 
 /** Whether [card] needs an owner decision (as opposed to an update, silenced item, or fleet-handled helper request). */
 private fun needsOwnerAnswer(card: InboxCard): Boolean =
@@ -853,19 +859,23 @@ fun InboxDetails(card: InboxCard, answer: Answer?, offline: Boolean, actions: In
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text(card.title, style = HqType.H2.copy(fontSize = 26.sp, lineHeight = 32.sp), color = Mts.Ink)
             card.quote?.let { QuoteLine(it, card.createdAt) }
-            card.tool?.let { tool ->
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Mts.Surface100).border(1.dp, Mts.Hairline, RoundedCornerShape(12.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(stringResource(R.string.approval_quote_inbox), style = HqType.BodySmBold, color = Mts.Ink)
-                    Text(tool, style = HqType.BodySm.copy(fontFamily = FontFamily.Monospace), color = Mts.Ink)
-                    card.toolArgs?.let { Text(it, style = HqType.BodySm.copy(fontFamily = FontFamily.Monospace), color = Mts.Ink) }
+            // A card with facts shows them first, each whole; the raw call is tucked away under "Show the exact request".
+            if (card.summary.isNotEmpty()) {
+                SummaryBox(card.summary)
+                if (card.tainted) Text(stringResource(R.string.approval_tainted_note), style = HqType.BodySm, color = Mts.Amber)
+                if (card.tool != null) Text(stringResource(R.string.approval_in_words), style = HqType.BodySmBold, color = Mts.Ink)
+            } else {
+                card.tool?.let { tool ->
+                    RawRequest(tool, card.toolArgs, open = true)
+                    Text(stringResource(R.string.approval_in_words), style = HqType.BodySmBold, color = Mts.Ink)
                 }
-                Text(stringResource(R.string.approval_in_words), style = HqType.BodySmBold, color = Mts.Ink)
             }
             if (card.kind == CardKind.SandboxGrant && card.sandboxGrant != null) {
                 SandboxGrantBody(card.sandboxGrant)
             } else {
                 Text(if (card.kind == CardKind.SignIn) signInBody(card) else card.fullBody.ifEmpty { card.body }, style = HqType.Body, color = Mts.InkMuted)
             }
+            if (card.summary.isNotEmpty()) card.tool?.let { RawRequest(it, card.toolArgs, open = false) }
             card.fileName?.let { name -> FileButton(name, card, actions) }
             if (card.canAllow || card.kind == CardKind.Approval) {
                 Outcome(HqIcons.Check, Mts.BrandBlue, "If you allow it", "HQ records your yes. What asked then goes ahead.")
@@ -879,6 +889,32 @@ fun InboxDetails(card: InboxCard, answer: Answer?, offline: Boolean, actions: In
         Column(Modifier.fillMaxWidth().background(Mts.Surface100).drawBehind { drawLine(Mts.Hairline, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }.padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 24.dp)) {
             (answer as? Answer.Failed)?.let { Text(it.reason, style = HqType.BodySm, color = Mts.Amber, modifier = Modifier.padding(bottom = 8.dp)) }
             AnswerRow(card, answer, offline, actions, onTakeLook = onTakeLook, onDetailsPage = true, starters = starters)
+        }
+    }
+}
+
+/** The tool call exactly as it will run. Open on its own when there is nothing else to read, otherwise a collapsed disclosure. */
+@Composable
+private fun RawRequest(tool: String, args: String?, open: Boolean) {
+    var shown by rememberSaveable(tool, args) { mutableStateOf(open) }
+    val shape = RoundedCornerShape(12.dp)
+    Column(Modifier.fillMaxWidth().clip(shape).background(Mts.Surface100).border(1.dp, Mts.Hairline, shape), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (open) {
+            Text(stringResource(R.string.approval_quote_inbox), style = HqType.BodySmBold, color = Mts.Ink, modifier = Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp))
+        } else {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClickLabel = if (shown) "Hide" else "Show") { shown = !shown }.padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(stringResource(R.string.approval_show_call), style = HqType.BodySmBold, color = Mts.BrandBlue, modifier = Modifier.weight(1f))
+                Text(if (shown) "−" else "+", style = HqType.BodySmBold, color = Mts.InkMuted)
+            }
+        }
+        if (shown) {
+            Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(tool, style = HqType.BodySm.copy(fontFamily = FontFamily.Monospace), color = Mts.Ink)
+                args?.let { Text(it, style = HqType.BodySm.copy(fontFamily = FontFamily.Monospace), color = Mts.Ink) }
+            }
         }
     }
 }
