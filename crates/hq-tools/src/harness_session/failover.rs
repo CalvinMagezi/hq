@@ -334,6 +334,33 @@ pub async fn attempt_from_driver(
     attempt(db, cfg, &current, &failure, host).await
 }
 
+/// Sessions a move is running for right now, so the supervisor and a Drive turn that both see the
+/// same failure cannot start two replacements.
+static IN_FLIGHT: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+struct FlightGuard(String);
+
+impl FlightGuard {
+    fn take(id: &str) -> Option<FlightGuard> {
+        // Tests reuse session ids across separate databases, one per test thread.
+        #[cfg(test)]
+        let id = &format!("{:?}:{id}", std::thread::current().id());
+        let mut held = IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner());
+        if held.iter().any(|h| h == id) {
+            return None;
+        }
+        held.push(id.to_string());
+        Some(FlightGuard(id.to_string()))
+    }
+}
+
+impl Drop for FlightGuard {
+    fn drop(&mut self) {
+        let mut held = IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner());
+        held.retain(|h| h != &self.0);
+    }
+}
+
 async fn try_attempt(
     db: &Arc<Database>,
     cfg: &HqConfig,
@@ -368,6 +395,17 @@ async fn try_attempt(
     let Some(row) = db.with_conn(|c| registry::get(c, &row.id))? else {
         return Ok(decline("the session is gone"));
     };
+    let Some(_flight) = FlightGuard::take(&row.id) else {
+        return Ok(decline("a move of this session is already under way"));
+    };
+    // A session that was already moved is not moved again from a stale copy of its row.
+    let id = row.id.clone();
+    let events = db
+        .with_conn(move |c| registry::list_events(c, &id, 500))
+        .unwrap_or_default();
+    if events.iter().any(|e| e.kind == EVENT_TO) {
+        return Ok(decline("this session was already moved to another lane"));
+    }
     let Some(brief) = brief_for(db, &row) else {
         return Ok(decline("HQ has no brief to start the work again from"));
     };

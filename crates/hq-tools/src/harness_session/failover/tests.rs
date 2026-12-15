@@ -541,3 +541,65 @@ async fn a_lane_that_failed_before_any_work_rests_but_one_that_worked_does_not()
     assert_eq!(c.kind, "quota");
     assert_eq!(c.reason, Kind::Quota.words());
 }
+
+#[tokio::test]
+async fn a_session_already_moved_is_not_moved_again_from_a_stale_row() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-twice");
+    let (_dir, host) = scripted(0, 0);
+    let first = attempt(&db, &config(), &row, &auth_failure(), Arc::new(host)).await;
+    assert!(matches!(first, Outcome::Moved(_)), "{first:?}");
+    let (_dir, host) = scripted(0, 0);
+    let second = attempt(&db, &config(), &row, &auth_failure(), Arc::new(host)).await;
+    assert!(
+        matches!(second, Outcome::Declined(why) if why.contains("already moved")),
+        "a second move must be declined"
+    );
+}
+
+#[tokio::test]
+async fn driver_failover_refuses_when_the_screen_shows_no_lane_failure() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-fine");
+    let (_dir, host) = scripted(0, 0);
+    let result = attempt_from_driver(
+        &db,
+        &config(),
+        &row,
+        "working on the task...\n> ",
+        &driver_chat(),
+        Arc::new(host),
+    )
+    .await;
+    assert!(matches!(result, Outcome::Declined(r) if r.contains("does not show")));
+}
+
+#[tokio::test]
+async fn driver_failover_refuses_outside_a_driver_turn_and_after_work() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-work");
+    let mut chat = driver_chat();
+    chat.driver_turn = false;
+    let (_dir, host) = scripted(0, 0);
+    let r = attempt_from_driver(
+        &db,
+        &config(),
+        &row,
+        "Invalid API key\n",
+        &chat,
+        Arc::new(host),
+    )
+    .await;
+    assert!(matches!(r, Outcome::Declined(_)));
+    let (_dir, host) = scripted(2, 0);
+    let r = attempt_from_driver(
+        &db,
+        &config(),
+        &row,
+        "Invalid API key · Please run /login\n",
+        &driver_chat(),
+        Arc::new(host),
+    )
+    .await;
+    assert!(matches!(r, Outcome::Worked(_)), "{r:?}");
+}
