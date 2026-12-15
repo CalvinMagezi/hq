@@ -13,7 +13,8 @@ me X and tell me when it is done"; HQ asks once, then helpers do the work withou
   `hq_host::worktree::add_with`), on the card's one branch,
 - the one **repository** (`<owner>/<repo>`) and the one **branch** it may publish to,
 - a **time limit** (default 8 hours, at most 72) and a cap on **helpers** (default 3, at most 10),
-  which is the spend limit HQ can enforce today (`docs/techdebt/job-card-spend-is-helper-count.md`),
+  and an optional **dollar cap** (`spend_cap_usd`, summed from the helpers' recorded costs; see
+  `docs/security/JOB_ENVELOPES.md`),
 - a plain line that the package registries a helper may reach could also be sent data
   (`docs/techdebt/job-card-registries-accept-uploads.md`).
 
@@ -64,5 +65,5 @@ same chat sees, uses and ends the card, and no argument can name another chat. A
 
 ## Left out
 
-Dollar metering, a job panel in the apps, resumed turns carrying more than the one approved call,
+A job panel in the apps, resumed turns carrying more than the one approved call,
 registries that accept only downloads, and non-GitHub hosts: `docs/techdebt/job-card-*.md`.
