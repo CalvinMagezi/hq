@@ -1,6 +1,7 @@
 mod agent;
 mod agent_host;
 mod agent_routing;
+mod autonomy;
 mod backends;
 mod backup;
 mod bridge;
@@ -49,6 +50,7 @@ pub use agent_host::{
     desktop_terminals_dir, detect_overrides_dir, native_host_dir, valid_allow_domain,
 };
 pub use agent_routing::RoutingConfig;
+pub use autonomy::AutonomyConfig;
 pub use backends::{
     BACKENDS_SCHEMA_VERSION, BackendEntry, BackendKind, BackendsConfig, KEEP_LOADED, LENT_OFF_FILE,
     SHARED_MODEL_ENDPOINT, SHARED_MODEL_KEY_ENV, SHARED_MODELS_FILE, SharedBackend, WireApi,

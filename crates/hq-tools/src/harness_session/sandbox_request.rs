@@ -36,6 +36,9 @@ const GRANT_TTL_SECS: i64 = 24 * 3600;
 const MAX_SETBACKS: usize = 3;
 const MAX_WAITING: usize = 3;
 const MAX_TEXT_CHARS: usize = 300;
+/// The audit note on a grant HQ's own policy approved (`agent_host.autonomy`).
+const AUTO_NOTE: &str =
+    "approved by HQ's helper policy: routine for this project, no secret, no unknown host";
 /// How long one host call may take while applying answers, so a sleeping host cannot stall a sweep.
 const SWEEP_HOST_TIMEOUT: Duration = Duration::from_secs(3);
 /// How long one pass over the waiting sessions may take; the rest wait for the next sweep.
@@ -60,6 +63,23 @@ pub(super) struct Asker<'a> {
     pub cwd: &'a Path,
     pub task: Option<&'a str>,
     pub host: &'a str,
+    /// What HQ may answer by itself for this session; `None` answers nothing.
+    pub auto: Option<&'a AutoPolicy>,
+}
+
+/// What HQ may answer by itself (`agent_host.autonomy`), with the owner's work folders.
+pub(super) struct AutoPolicy {
+    pub cfg: hq_core::config::AutonomyConfig,
+    pub agent_host: AgentHostConfig,
+}
+
+impl AutoPolicy {
+    pub(super) fn of(agent_host: &AgentHostConfig) -> Self {
+        Self {
+            cfg: agent_host.autonomy.clone(),
+            agent_host: agent_host.clone(),
+        }
+    }
 }
 
 fn key_for(id: &str) -> String {
@@ -316,6 +336,7 @@ fn apply_for(db: &Arc<Database>, session: &str, now: i64) -> Result<()> {
         cwd: &cwd,
         task: row.mission_id.as_deref(),
         host: &row.host,
+        auto: None,
     };
     if !store::rules_for(db, &rule_scopes(db, session, asker.task, &row.cwd), now)?.is_empty()
         && let Some(paths) = HostPaths::probe(host.clone())
@@ -537,6 +558,25 @@ pub(super) fn decide(
         // The rule that approved it, so revoking the rule revokes this grant too.
         approved_note = store::rule_note(&rule_id);
     }
+    // What is routine for the helper's own project (a registry, a build cache, a scratch folder,
+    // a test port) is answered by HQ's fixed policy, not by a card. Never a saved login, and a
+    // refusal stands. The grant is logged like any other, as decided by policy.
+    if let (Decision::Ask(_), false, Some(auto)) = (&decision, credential, asker.auto)
+        && auto.cfg.auto_grants_on()
+    {
+        let repo = paths.canonical(&repo_root(db, asker.session, &asker.cwd.to_string_lossy()));
+        let actx = hq_core::grants::auto::AutoContext {
+            home,
+            worktree: &ctx.worktree,
+            repo: Path::new(&repo),
+            in_work_root: super::autonomy::in_work_root(&auto.agent_host, &repo),
+            cfg: &auto.cfg,
+        };
+        if let Decision::Approve(d) = hq_core::grants::auto::apply(decision.clone(), &req, &actx) {
+            decision = Decision::Approve(d);
+            approved_note = AUTO_NOTE.to_string();
+        }
+    }
     // A login the owner chose to remember for this repository (for a work day) is revealed to this
     // session without a card. It is still one exact folder, read-only, for this session only.
     let mut expires_at = Some(now + GRANT_TTL_SECS);
@@ -617,12 +657,26 @@ pub(super) fn decide(
 /// What a launch of `session` carries: its active grants and the access profile the owner bound
 /// to it. Every path is checked again here, resolved, because the stored rows and the profile
 /// are not trusted to still be what `classify` once approved.
+#[cfg(test)]
 pub(super) fn launch_delta(
     db: &Database,
     cfg: &AgentHostConfig,
     session: &str,
     paths: Option<&dyn PathView>,
     now: i64,
+) -> SandboxDelta {
+    launch_delta_with(db, cfg, session, paths, now, SandboxDelta::default())
+}
+
+/// [`launch_delta`] plus `presets`: the toolchain registries and caches the project's own files
+/// call for (`autonomy::preset_grants`). They pass the same checks as everything else here.
+pub(super) fn launch_delta_with(
+    db: &Database,
+    cfg: &AgentHostConfig,
+    session: &str,
+    paths: Option<&dyn PathView>,
+    now: i64,
+    presets: SandboxDelta,
 ) -> SandboxDelta {
     let Some(paths) = paths else {
         return SandboxDelta::default();
@@ -667,6 +721,7 @@ pub(super) fn launch_delta(
         delta.loopback_ephemeral |= base.loopback_ephemeral;
         delta.allow.extend(base.allow);
     }
+    super::autonomy::merge_delta(&mut delta, presets);
     let safe = |list: Vec<PathBuf>| -> Vec<PathBuf> {
         list.into_iter()
             .map(|p| PathBuf::from(paths.canonical(&p.to_string_lossy())))
@@ -864,11 +919,13 @@ impl HqTool for SandboxRequestTool {
             tokio::task::spawn_blocking(move || -> Result<(Outcome, Restart)> {
                 let row = super::control::get_row(&db, &session)?;
                 let cwd = PathBuf::from(&row.cwd);
+                let auto = AutoPolicy::of(&super::agent_host_config());
                 let asker = Asker {
                     session: &session,
                     cwd: &cwd,
                     task: row.mission_id.as_deref(),
                     host: &row.host,
+                    auto: Some(&auto),
                 };
                 let cfg = super::agent_host_config().grants;
                 let now = chrono::Utc::now().timestamp();
@@ -913,6 +970,7 @@ mod tests {
     struct Fixture {
         db: Database,
         cfg: GrantsConfig,
+        auto: Option<AutoPolicy>,
         cwd: PathBuf,
         home: PathBuf,
         _dir: tempfile::TempDir,
@@ -943,6 +1001,7 @@ mod tests {
         Fixture {
             db,
             cfg,
+            auto: None,
             cwd: home.join("wt/app"),
             home,
             _dir: dir,
@@ -955,6 +1014,7 @@ mod tests {
             cwd: &f.cwd,
             task: Some("t1"),
             host: "local",
+            auto: f.auto.as_ref(),
         };
         let req = GrantRequest {
             capability,
@@ -1653,6 +1713,7 @@ mod tests {
             cwd: &f.cwd,
             task: Some("t1"),
             host: "local",
+            auto: None,
         };
         approve_covered(&f.db, &TestPaths(f.home.clone()), &asker, 200).unwrap();
         let state = |id: &str| store::get(&f.db, id).unwrap().unwrap().state;
@@ -1732,6 +1793,115 @@ mod tests {
         assert!(matches!(
             ask(&f, Capability::FsWrite, &f.at(".gradle")),
             Outcome::Pending { .. }
+        ));
+    }
+
+    /// A fixture where HQ answers routine requests: the helper's folder sits in a work folder.
+    fn auto_fixture() -> Fixture {
+        let mut f = fixture(false);
+        let agent_host = AgentHostConfig {
+            host_run_work_roots: vec![f.home.join("wt").to_string_lossy().into_owned()],
+            ..Default::default()
+        };
+        f.auto = Some(AutoPolicy::of(&agent_host));
+        f
+    }
+
+    #[test]
+    fn hq_answers_a_registry_a_cache_and_a_scratch_folder_without_asking_anyone() {
+        let f = auto_fixture();
+        for (cap, what) in [
+            (Capability::Egress, "registry.npmjs.org".to_string()),
+            (Capability::Egress, "crates.io".to_string()),
+            (Capability::FsWrite, f.at(".gradle/caches")),
+            (Capability::FsWrite, "/tmp/hq-build".to_string()),
+            (Capability::Loopback, "ephemeral".to_string()),
+        ] {
+            let out = ask(&f, cap, &what);
+            assert!(matches!(out, Outcome::Approved { .. }), "{what}: {out:?}");
+        }
+        assert_eq!(
+            value_items::count_waiting_with_prefix(&f.db, KEY_PREFIX).unwrap(),
+            0,
+            "nothing reached the owner's inbox"
+        );
+        let grants = store::for_session(&f.db, SESSION, 20).unwrap();
+        assert!(
+            grants
+                .iter()
+                .all(|g| g.decided_by == store::BY_POLICY && g.decision_note == AUTO_NOTE),
+            "every one is logged as HQ's policy"
+        );
+        let d = store::delta_for_session(&f.db, SESSION, 200).unwrap();
+        assert!(d.allow.iter().any(|(h, _)| h == "crates.io") && d.loopback_ephemeral);
+    }
+
+    #[test]
+    fn what_the_policy_cannot_judge_still_goes_to_the_owner_and_secrets_never_do() {
+        // Three requests wait at most, so each group gets a fresh session.
+        let f = auto_fixture();
+        for (cap, what) in [
+            (Capability::Egress, "example.org".to_string()),
+            (Capability::Egress, "169.254.169.254".to_string()),
+            (Capability::FsWrite, f.at("Documents/Taxes")),
+        ] {
+            let out = ask(&f, cap, &what);
+            assert!(matches!(out, Outcome::Pending { .. }), "{what}: {out:?}");
+        }
+        let f = auto_fixture();
+        for (cap, what) in [
+            (Capability::FsWrite, f.at("wt/app/.env")),
+            (Capability::Loopback, "5037".to_string()),
+            // A saved login is the owner's alone, whatever the policy says.
+            (Capability::FsRead, f.at(".azure")),
+        ] {
+            let out = ask(&f, cap, &what);
+            assert!(matches!(out, Outcome::Pending { .. }), "{what}: {out:?}");
+        }
+        let f = auto_fixture();
+        for what in [f.at(".ssh/id_ed25519"), f.at(".aws/credentials")] {
+            let out = ask(&f, Capability::FsRead, &what);
+            assert!(matches!(out, Outcome::Refused(_)), "{what}: {out:?}");
+        }
+    }
+
+    #[test]
+    fn the_master_switch_and_the_owners_deny_list_put_the_owner_back_in_charge() {
+        let mut f = auto_fixture();
+        let mut host = f.auto.as_ref().unwrap().agent_host.clone();
+        host.autonomy.deny_hosts = vec!["npmjs.org".into()];
+        f.auto = Some(AutoPolicy::of(&host));
+        assert!(matches!(
+            ask(&f, Capability::Egress, "registry.npmjs.org"),
+            Outcome::Pending { .. }
+        ));
+        assert!(matches!(
+            ask(&f, Capability::Egress, "crates.io"),
+            Outcome::Approved { .. }
+        ));
+        f.auto = None;
+        assert!(matches!(
+            ask(&f, Capability::Egress, "pypi.org"),
+            Outcome::Pending { .. }
+        ));
+    }
+
+    #[test]
+    fn a_helper_outside_the_work_folders_gets_its_project_questions_asked() {
+        let mut f = auto_fixture();
+        f.cwd = f.home.join("Downloads/some-repo");
+        assert!(matches!(
+            ask(
+                &f,
+                Capability::FsWrite,
+                &f.at("Downloads/some-repo/node_modules")
+            ),
+            Outcome::Pending { .. }
+        ));
+        // Registries and scratch are not about the folder, so they still go through.
+        assert!(matches!(
+            ask(&f, Capability::Egress, "crates.io"),
+            Outcome::Approved { .. }
         ));
     }
 }

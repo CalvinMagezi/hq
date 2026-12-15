@@ -369,6 +369,7 @@ mod tests {
                 "azure-dev",
                 "mobile-dev",
                 "node-build",
+                "python-build",
                 "rust-build",
                 "terraform"
             ]

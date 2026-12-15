@@ -10,6 +10,7 @@
 //! through `host_send`.
 
 pub mod answer;
+mod autonomy;
 mod brief;
 pub mod category;
 pub mod checkout;
