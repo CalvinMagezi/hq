@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -52,6 +53,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -256,24 +258,26 @@ private fun ReaderReady(phase: ReaderPhase.Ready, actions: NotesActions, ask: No
         example.hq.spike.ui.chat.blocks.LocalNotePath provides note.path,
         example.hq.spike.ui.chat.blocks.LocalBlocksRevision provides revision,
     ) {
+    var blocksOpen by remember(note.path) { mutableStateOf(false) }
+    var commentsOpen by remember(note.path) { mutableStateOf(false) }
+    // Reading down hides the foot of the page (previous/next and the Ask HQ dock); a pull back up, the top of the note, or a draft brings it back.
+    val chrome = remember(note.path) { ReadingChrome() }
+    val spot = remember(note.path) { actions.scrollOf(note.path) }
+    val list = rememberLazyListState(spot?.first ?: 0, spot?.second ?: 0)
+    val atTop by remember(list) { androidx.compose.runtime.derivedStateOf { list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0 } }
+    val footShown = chrome.shown || atTop
+    // Path, the row of ways to work on the note, topics, tags and why it exists: they scroll away with the note instead of sitting over it.
+    val header: @Composable () -> Unit = {
+        PathBar(VaultNav.folderOf(note.path), lastIsCurrent = false, onOpen = actions.onOpenFolder, onSheet = { actions.onPathSheet(true) })
+        ReaderHeader(note, actions, onAsk, ask.onOpenTurn, onBlocks = { blocksOpen = true }, onComments = if (kind != null) { { commentsOpen = true } } else null)
+    }
     Column(Modifier.fillMaxSize()) {
         TopBar(note.title, phase.edited.ifBlank { null }, actions.onBack, if (chatBack) stringResource(R.string.place_chat) else null) {
             GreenPill(stringResource(R.string.note_editor_edit), Modifier.padding(end = 4.dp), onClick = actions.onEdit)
             IconAction(HqIcons.MoreVertical, stringResource(R.string.tasks_more), iconSize = 24.dp) { actions.onMenu(true) }
         }
-        PathBar(VaultNav.folderOf(note.path), lastIsCurrent = false, onOpen = actions.onOpenFolder, onSheet = { actions.onPathSheet(true) })
         if (VaultRules.markOf(note.review) == ReviewMark.Changed) ChangedBar(actions.onKeep)
         suiteSourceOf(note.body)?.let { SuiteBar(it, actions.onNotice, actions.onReload) }
-        var blocksOpen by remember(note.path) { mutableStateOf(false) }
-        var commentsOpen by remember(note.path) { mutableStateOf(false) }
-        Row(Modifier.padding(horizontal = 8.dp)) {
-            androidx.compose.material3.TextButton({ blocksOpen = true }, Modifier.heightIn(min = 48.dp)) {
-                Text(stringResource(R.string.docblocks_open), style = HqType.BodySm, color = Mts.BrandBlue)
-            }
-            if (kind != null) androidx.compose.material3.TextButton({ commentsOpen = true }, Modifier.heightIn(min = 48.dp)) {
-                Text(stringResource(R.string.comments_open), style = HqType.BodySm, color = Mts.BrandBlue)
-            }
-        }
         if (blocksOpen) {
             HoldReload(actions.onHoldReload)
             DocBlocksEditor(note.path) { changed -> blocksOpen = false; if (changed) actions.onReload() }
@@ -282,16 +286,17 @@ private fun ReaderReady(phase: ReaderPhase.Ready, actions: NotesActions, ask: No
             HoldReload(actions.onHoldReload)
             CommentsDialog(note.path) { commentsOpen = false }
         }
-        ReaderHeader(note, actions, onAsk, ask.onOpenTurn)
         if (kind == "slides") {
+            header()
             SlidesView(note.path, note.hash, actions.onNotice, actions.onHoldReload, Modifier.weight(1f))
         } else {
+            val listen = remember(chrome) { chrome.connection }
             // Lazy, so a long note opens by drawing the screenful in view, not every block of it.
-            SelectionContainer(Modifier.weight(1f)) { NoteBody(note.path, blocks, handlers, note.truncated, actions) }
+            SelectionContainer(Modifier.weight(1f).nestedScroll(listen)) { NoteBody(note.path, blocks, handlers, note.truncated, actions, list, header) }
         }
-        NeighbourRow(beside, actions.onStep)
+        AnimatedVisibility(footShown) { NeighbourRow(beside, actions.onStep) }
         // The question goes to the chat thread in use with this note attached; the answer comes back as a card above the field.
-        NoteAskDock(NoteAsks.cardFor(ask.cards, note.path), onAsk = { q -> ask.onAsk(note.path, note.title, q) }, onOpenChat = ask.onOpenChat)
+        NoteAskDock(NoteAsks.cardFor(ask.cards, note.path), onAsk = { q -> ask.onAsk(note.path, note.title, q) }, onOpenChat = ask.onOpenChat, collapsed = !footShown)
     }
     }
 }
@@ -313,14 +318,19 @@ private fun ChangedBar(onKeep: () -> Unit) {
     }
 }
 
-/** Under the bar: Ask HQ, the note's tags as read-only chips (each one starts a search with that tag), and the line that says why the note exists. */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+/**
+ * One row under the path, scrolling sideways: Ask HQ, the two ways to work on the note, the topics it is in, a way to add another, and the tags as
+ * read-only chips (each one starts a search with that tag). Then the line that says why the note exists. It is the first thing in the note's list, so it
+ * scrolls away as the reader goes down instead of holding three rows over the text.
+ */
 @Composable
-private fun ReaderHeader(note: NoteSheet, actions: NotesActions, onAsk: () -> Unit, onOpenTurn: (String) -> Unit) {
+private fun ReaderHeader(note: NoteSheet, actions: NotesActions, onAsk: () -> Unit, onOpenTurn: (String) -> Unit, onBlocks: () -> Unit, onComments: (() -> Unit)?) {
     val openSearch = example.hq.spike.ui.shell.LocalOpenSearch.current
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             ReaderChip(HqIcons.Spark, stringResource(R.string.notes_ask_hq), Mts.BrandBlue, onAsk)
+            androidx.compose.material3.TextButton(onBlocks, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.docblocks_open), style = HqType.BodySm, color = Mts.BrandBlue, maxLines = 1) }
+            if (onComments != null) androidx.compose.material3.TextButton(onComments, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.comments_open), style = HqType.BodySm, color = Mts.BrandBlue, maxLines = 1) }
             // The topics this note is in, and a way to add it to another. Both wait for HQ to say it has topics on.
             note.topics?.let { inTopics ->
                 inTopics.forEach { t -> TopicChip(t) { actions.onOpenTopic(t) } }
@@ -337,7 +347,7 @@ private fun ReaderHeader(note: NoteSheet, actions: NotesActions, onAsk: () -> Un
             // A note a chat turn wrote leads back to that turn; one a task or an import wrote has nothing to open.
             val turn = note.turn
             val open = if (turn == null) Modifier else Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClickLabel = stringResource(R.string.vault_why_open)) { onOpenTurn(turn) }
-            Box(open, contentAlignment = Alignment.CenterStart) {
+            Box(open.padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
                 Text(why, style = HqType.Caption, color = if (turn == null) Mts.InkMuted else Mts.BrandBlue, modifier = Modifier.padding(top = 2.dp, bottom = 4.dp))
             }
         }
@@ -358,16 +368,17 @@ private fun ReaderChip(icon: androidx.compose.ui.graphics.vector.ImageVector, la
     }
 }
 
-private val ReaderPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 32.dp)
+/** Only top and bottom: the header uses the full width, and each block carries its own 16 dp at the sides. */
+private val ReaderPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 32.dp)
+private val ReaderSide = 16.dp
 
 @Composable
-private fun NoteBody(path: String, blocks: List<Block>, handlers: BlockActions, truncated: Boolean, actions: NotesActions) {
-    val spot = remember(path) { actions.scrollOf(path) }
-    val list = rememberLazyListState(spot?.first ?: 0, spot?.second ?: 0)
+private fun NoteBody(path: String, blocks: List<Block>, handlers: BlockActions, truncated: Boolean, actions: NotesActions, list: androidx.compose.foundation.lazy.LazyListState, header: @Composable () -> Unit) {
     DisposableEffect(path) { onDispose { actions.onScrolled(path, list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset) } }
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = ReaderPadding) {
-        itemsIndexed(blocks) { i, block -> Box(Modifier.padding(top = blockGap(blocks, i))) { BlockView(block, handlers) } }
-        if (truncated) item { Text(stringResource(R.string.notes_this_note_is_long), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(top = 12.dp)) }
+        item(key = "header") { androidx.compose.foundation.text.selection.DisableSelection { Column { header() } } }
+        itemsIndexed(blocks) { i, block -> Box(Modifier.padding(start = ReaderSide, end = ReaderSide, top = blockGap(blocks, i) + if (i == 0) 8.dp else 0.dp)) { BlockView(block, handlers) } }
+        if (truncated) item { Text(stringResource(R.string.notes_this_note_is_long), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(start = ReaderSide, end = ReaderSide, top = 12.dp)) }
     }
 }
 
