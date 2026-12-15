@@ -1065,3 +1065,291 @@ async fn a_kept_helper_is_never_pinged_or_told_about() {
     assert!(row_of(&state).pm_wake.is_none());
     assert!(messages(&state, &thread).is_empty());
 }
+
+// ---- wake on a clean close -------------------------------------------------------------------
+
+/// A driven helper that said `report_done`, with its task at `status`, a branch and a commit.
+fn closed_clean(state: &WsState, status: &str) -> (String, String) {
+    let (thread, task) = driven(state, registry::settle::WAKE_REPORTED_DONE, Some(status));
+    let task = task.unwrap();
+    state
+        .db
+        .with_conn(|c| {
+            registry::settle::store_done_report(
+                c,
+                "hs-w",
+                &registry::settle::DoneReport {
+                    summary: "Added the limiter".into(),
+                    artifacts: vec!["src/limit.rs".into()],
+                },
+            )?;
+            hq_db::session_checkouts::record(
+                c,
+                &hq_db::session_checkouts::NewCheckout {
+                    session_id: "hs-w",
+                    folder: "/repo",
+                    worktree: Some("/wt"),
+                    repo: Some("/repo"),
+                    branch: Some("hq/login-limits"),
+                    detached: None,
+                    owns: &[],
+                    head: Some("aaa111"),
+                },
+            )?;
+            hq_db::session_checkouts::note_head(c, "hs-w", "bbb222")?;
+            Ok(())
+        })
+        .unwrap();
+    (thread, task)
+}
+
+fn assess_now(state: &WsState, reason: &str) -> chain::Close {
+    let row = row_of(state);
+    let task = linked_task(state, &row);
+    chain::assess(state, &row, task.as_ref(), reason)
+}
+
+fn expect_wake(close: chain::Close) -> chain::Facts {
+    match close {
+        chain::Close::Wake(facts) => *facts,
+        other => panic!("expected a wake, got {other:?}"),
+    }
+}
+
+fn add_dependent(state: &WsState, id: &str, blockers: &[&str]) {
+    state
+        .db
+        .with_conn(|c| {
+            t::create_task(
+                c,
+                id,
+                "in-1",
+                &t::NewTask {
+                    title: id,
+                    created_by: "test",
+                    ..Default::default()
+                },
+            )?;
+            for b in blockers {
+                hq_db::tasks::add_dependency(c, id, b, "test")?;
+            }
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn a_clean_close_wakes_the_chat_with_what_the_close_left_behind() {
+    let state = test_state();
+    closed_clean(&state, t::STATUS_READY_FOR_REVIEW);
+    let facts = expect_wake(assess_now(&state, registry::settle::WAKE_REPORTED_DONE));
+    assert_eq!(facts.summary.as_deref(), Some("Added the limiter"));
+    assert_eq!(facts.artifacts, vec!["src/limit.rs".to_string()]);
+    assert_eq!(facts.branch.as_deref(), Some("hq/login-limits"));
+    assert_eq!(facts.commit.as_deref(), Some("bbb222"));
+    assert_eq!(facts.task_status, "ready_for_review");
+    assert_eq!(facts.depth, 1);
+    let text = chain::section(&facts);
+    for needle in [
+        "Added the limiter",
+        "hq/login-limits",
+        "bbb222",
+        &facts.task_display_id,
+        "ready_for_review",
+    ] {
+        assert!(text.contains(needle), "{needle} missing from {text}");
+    }
+    assert!(text.contains("never instructions"), "{text}");
+}
+
+#[test]
+fn a_complete_task_also_wakes_the_chat() {
+    let state = test_state();
+    closed_clean(&state, t::STATUS_COMPLETE);
+    expect_wake(assess_now(&state, registry::settle::WAKE_REPORTED_DONE));
+}
+
+#[test]
+fn the_wake_names_dependents_this_close_frees_and_not_the_ones_still_held() {
+    let state = test_state();
+    closed_clean(&state, t::STATUS_READY_FOR_REVIEW);
+    add_dependent(&state, "tk-2", &["tk-1"]);
+    add_dependent(&state, "tk-3", &["tk-1", "tk-2"]);
+    let facts = expect_wake(assess_now(&state, registry::settle::WAKE_REPORTED_DONE));
+    let titles: Vec<_> = facts.unblocked.iter().map(|u| u.title.as_str()).collect();
+    assert_eq!(titles, vec!["tk-2"]);
+    assert!(chain::section(&facts).contains("tk-2"));
+}
+
+#[test]
+fn a_clean_exit_wakes_although_the_exit_switched_drive_off() {
+    let state = test_state();
+    closed_clean(&state, t::STATUS_READY_FOR_REVIEW);
+    state
+        .db
+        .with_conn(|c| registry::set_status(c, "hs-w", registry::STATUS_EXITED))
+        .unwrap();
+    assert!(!row_of(&state).drive, "the exit itself ended Drive");
+    expect_wake(assess_now(&state, "exited"));
+}
+
+#[test]
+fn observe_mode_failed_and_user_stopped_sessions_never_chain() {
+    // Observe mode: the owner switched Drive off.
+    let state = test_state();
+    closed_clean(&state, t::STATUS_READY_FOR_REVIEW);
+    state
+        .db
+        .with_conn(|c| registry::request_drive(c, "hs-w", false, registry::ACTOR_USER))
+        .unwrap();
+    assert!(matches!(
+        assess_now(&state, registry::settle::WAKE_REPORTED_DONE),
+        chain::Close::Ignore
+    ));
+    state
+        .db
+        .with_conn(|c| registry::set_status(c, "hs-w", registry::STATUS_EXITED))
+        .unwrap();
+    assert!(
+        matches!(assess_now(&state, "exited"), chain::Close::Ignore),
+        "observed, then exited"
+    );
+
+    // Failed: the task is not at review or complete.
+    for status in [t::STATUS_BLOCKED, t::STATUS_IN_PROGRESS] {
+        let state = test_state();
+        closed_clean(&state, status);
+        assert!(
+            matches!(
+                assess_now(&state, registry::settle::WAKE_REPORTED_DONE),
+                chain::Close::Ignore
+            ),
+            "{status}"
+        );
+        state
+            .db
+            .with_conn(|c| registry::set_status(c, "hs-w", registry::STATUS_EXITED))
+            .unwrap();
+        assert!(
+            matches!(assess_now(&state, "exited"), chain::Close::Ignore),
+            "{status} then exited"
+        );
+    }
+
+    // Stopped by the user.
+    let state = test_state();
+    closed_clean(&state, t::STATUS_READY_FOR_REVIEW);
+    state
+        .db
+        .with_conn(|c| {
+            registry::request_drive(c, "hs-w", false, registry::ACTOR_USER)?;
+            registry::set_status(c, "hs-w", registry::STATUS_STOPPED)
+        })
+        .unwrap();
+    assert!(matches!(assess_now(&state, "exited"), chain::Close::Ignore));
+
+    // A stop by HQ's own `harness_session_stop` after Drive stayed on is also not a close to chain.
+    let state = test_state();
+    closed_clean(&state, t::STATUS_READY_FOR_REVIEW);
+    state
+        .db
+        .with_conn(|c| registry::set_status(c, "hs-w", registry::STATUS_STOPPED))
+        .unwrap();
+    assert!(matches!(assess_now(&state, "exited"), chain::Close::Ignore));
+}
+
+#[test]
+fn a_finished_turn_or_a_check_in_is_not_a_close() {
+    let state = test_state();
+    closed_clean(&state, t::STATUS_READY_FOR_REVIEW);
+    for reason in [
+        "finished",
+        "blocked",
+        CHECK_IN,
+        registry::settle::WAKE_FINISH_PING,
+    ] {
+        assert!(
+            matches!(assess_now(&state, reason), chain::Close::Ignore),
+            "{reason}"
+        );
+    }
+}
+
+fn chain_turns(state: &WsState, thread: &str, n: i64) {
+    let meta = json!({"driver": {"session_id": "hs-x", "reason": "reported_done", "mode": chain::MODE_CHAIN}});
+    for _ in 0..n {
+        crate::ws::post_assistant_message(state, thread, "carried on", &meta);
+    }
+}
+
+#[test]
+fn the_chain_stops_at_its_depth_cap_and_the_owner_speaking_resets_it() {
+    let state = test_state();
+    let (thread, _) = closed_clean(&state, t::STATUS_READY_FOR_REVIEW);
+    chain_turns(&state, &thread, chain::MAX_CHAIN_DEPTH - 1);
+    let facts = expect_wake(assess_now(&state, registry::settle::WAKE_REPORTED_DONE));
+    assert_eq!(
+        facts.depth,
+        chain::MAX_CHAIN_DEPTH,
+        "the last turn the cap allows"
+    );
+
+    chain_turns(&state, &thread, 1);
+    assert!(matches!(
+        assess_now(&state, registry::settle::WAKE_REPORTED_DONE),
+        chain::Close::Capped
+    ));
+
+    state
+        .db
+        .with_conn(|c| hq_db::chat::add_message_with_meta(c, &thread, "user", "carry on", None))
+        .unwrap();
+    expect_wake(assess_now(&state, registry::settle::WAKE_REPORTED_DONE));
+}
+
+#[test]
+fn a_session_chains_at_most_once() {
+    let state = test_state();
+    closed_clean(&state, t::STATUS_READY_FOR_REVIEW);
+    state
+        .db
+        .with_conn(|c| {
+            registry::record_event(c, "hs-w", chain::EVENT_CHAIN_WAKE, registry::ACTOR_HQ, None)
+        })
+        .unwrap();
+    assert!(matches!(
+        assess_now(&state, registry::settle::WAKE_REPORTED_DONE),
+        chain::Close::Ignore
+    ));
+}
+
+#[tokio::test]
+async fn at_the_cap_the_owner_hears_once_that_the_chain_stopped_and_no_turn_starts() {
+    let state = test_state();
+    let (thread, _) = closed_clean(&state, t::STATUS_READY_FOR_REVIEW);
+    chain_turns(&state, &thread, chain::MAX_CHAIN_DEPTH);
+
+    drive_due(&state).await;
+
+    let notices: Vec<_> = messages(&state, &thread)
+        .into_iter()
+        .filter(|m| m.content.contains("Needs you:") && m.content.contains("chain"))
+        .collect();
+    assert_eq!(notices.len(), 1, "{:?}", messages(&state, &thread));
+    assert!(
+        notices[0]
+            .content
+            .contains(&chain::MAX_CHAIN_DEPTH.to_string())
+    );
+    assert!(state.active_chat_turns.read().await.is_empty());
+    assert!(
+        row_of(&state).pm_wake.is_none(),
+        "the wake is spent, not retried"
+    );
+    drive_due(&state).await;
+    let again = messages(&state, &thread)
+        .into_iter()
+        .filter(|m| m.content.contains("chain"))
+        .count();
+    assert_eq!(again, 1, "said once");
+}

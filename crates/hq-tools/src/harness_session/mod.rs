@@ -28,6 +28,7 @@ mod parent_reporter;
 pub use helper_guide::HELPER_GUIDE;
 pub use parent_reporter::{ParentReporter, install_parent_reporter};
 pub mod dismiss;
+pub mod edge;
 pub mod error_screen;
 pub mod events;
 pub mod failover;
@@ -139,7 +140,7 @@ pub fn poll_hosts_with(
     resolve: impl Fn(&str) -> anyhow::Result<Host>,
 ) -> HostPoll {
     let mut polled = HostPoll::new();
-    for row in rows {
+    for row in rows.iter().filter(|r| !edge::is_edge(r)) {
         polled.entry(row.host.clone()).or_insert_with(|| {
             resolve(&row.host)
                 .map_err(|e| e.to_string())
@@ -152,6 +153,10 @@ pub fn poll_hosts_with(
 /// An agent whose process ended counts as gone even while the host still lists
 /// its pane: a one-shot run ends that way, and nothing is left to drive.
 pub fn liveness(polled: &HostPoll, row: &HarnessSessionRow) -> Liveness {
+    // A native session has no pane: it is alive while this process drives it.
+    if edge::is_edge(row) {
+        return edge::agent_info(row).map_or(Liveness::Gone, |a| Liveness::Alive(Box::new(a)));
+    }
     match polled.get(&row.host) {
         Some(Ok(agents)) => agents
             .iter()
@@ -179,7 +184,7 @@ pub fn exited_pane(polled: &HostPoll, row: &HarnessSessionRow) -> Option<AgentIn
 /// suffix leave this much room for the harness name.
 const MAX_HARNESS_IN_ID: usize = 18;
 
-fn new_session_id(harness: &str) -> String {
+pub(crate) fn new_session_id(harness: &str) -> String {
     let nanos = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
     let slug: String = harness
         .chars()
@@ -189,7 +194,13 @@ fn new_session_id(harness: &str) -> String {
         })
         .take(MAX_HARNESS_IN_ID)
         .collect();
-    format!("hs-{slug}-{:x}", nanos as u64 & 0xff_ffff_ffff)
+    // The clock can repeat on a coarse timer; the counter keeps two starts in one process apart.
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!(
+        "hs-{slug}-{:x}",
+        (nanos as u64).wrapping_add(seq) & 0xff_ffff_ffff
+    )
 }
 
 pub use connector_notice::*;

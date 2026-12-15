@@ -1,0 +1,340 @@
+//! `github_read` action `ci_failure_tail`: what failed in CI, in a few lines.
+//!
+//! A failed run's log is mostly noise (runner setup, passing steps, timestamps, colour codes), and
+//! reading it by hand through the `api` action costs a worker many calls and a full spill. This
+//! finds the failed jobs and steps from the jobs list, fetches each failed job's log, and keeps
+//! only the failing step's own lines, at most [`MAX_TAIL_LINES`] per job and [`MAX_TOTAL_CHARS`] in
+//! all, so the reply never spills. No model takes part: the same log always gives the same tail.
+
+use anyhow::{Context, Result, bail};
+use regex::Regex;
+use serde_json::{Value, json};
+use std::sync::LazyLock;
+
+use super::{
+    COMMAND_TIMEOUT, ENDPOINT, MAX_DIFF_CHARS, MAX_LIMIT, TRUNCATED_MARK, app, app_token, number,
+    path_repo, read_api, repo, run_capped, step_for_path, text,
+};
+
+/// Lines kept for one failed job.
+pub(crate) const MAX_TAIL_LINES: usize = 150;
+/// A line longer than this is cut, so one minified bundle cannot fill the reply.
+const MAX_LINE_CHARS: usize = 300;
+/// All tail text in one reply, across jobs.
+const MAX_TOTAL_CHARS: usize = 24_000;
+/// Failed jobs reported in one reply; the rest are counted in `omitted_jobs`.
+const MAX_JOBS: usize = 10;
+/// Failed runs whose jobs are read.
+const MAX_RUNS: usize = 5;
+/// What a job keeps once the total budget is nearly gone.
+const MIN_JOB_LINES: usize = 10;
+
+const FAILED: [&str; 2] = ["failure", "timed_out"];
+/// Groups the runner writes around every job, passing or not.
+const SETUP_GROUPS: [&str; 14] = [
+    "Runner Image",
+    "Operating System",
+    "Runner Image Provisioner",
+    "GITHUB_TOKEN Permissions",
+    "Secret source",
+    "Prepare workflow directory",
+    "Prepare all required actions",
+    "Getting action download info",
+    "Download action repository",
+    "Complete job",
+    "Set up job",
+    "Post job cleanup",
+    "Initialize containers",
+    "Cleaning up orphan processes",
+];
+
+static ANSI: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]").unwrap());
+static STAMP: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^\u{feff}?\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z ?").unwrap()
+});
+
+/// One failed job, as the reply shows it.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct JobTail {
+    pub name: String,
+    pub failed_step: Option<String>,
+    pub conclusion: String,
+    pub tail_lines: Vec<String>,
+    pub truncated: bool,
+}
+
+impl JobTail {
+    fn to_json(&self) -> Value {
+        json!({
+            "name": self.name,
+            "failed_step": self.failed_step,
+            "conclusion": self.conclusion,
+            "tail_lines": self.tail_lines,
+            "truncated": self.truncated,
+        })
+    }
+}
+
+/// A log line with the runner's timestamp and colour codes removed.
+fn clean_line(raw: &str) -> String {
+    let no_cr = raw.trim_end_matches(['\r', '\n']);
+    let no_stamp = STAMP.replace(no_cr, "");
+    let plain = ANSI.replace_all(&no_stamp, "");
+    let mut line = plain.trim_end().to_string();
+    if line.chars().count() > MAX_LINE_CHARS {
+        line = line.chars().take(MAX_LINE_CHARS).collect::<String>() + " [cut]";
+    }
+    line
+}
+
+fn group_title(line: &str) -> Option<&str> {
+    line.strip_prefix("##[group]")
+}
+
+fn is_setup_group(title: &str) -> bool {
+    SETUP_GROUPS.iter().any(|g| title.starts_with(g))
+}
+
+/// The failing step's lines of one job log, and whether older lines were dropped for the cap.
+///
+/// The section runs from the `##[group]` that opens before the first `##[error]` up to the last
+/// `##[error]` line before the next group (the runner's own post steps). With no `##[error]` at
+/// all the log's end is kept, minus the runner's setup and cleanup groups.
+pub(crate) fn failing_tail(log: &str, max_lines: usize) -> (Vec<String>, bool) {
+    let lines: Vec<String> = log.lines().map(clean_line).collect();
+    let is_error = |l: &String| l.starts_with("##[error]");
+    let kept = match lines.iter().position(is_error) {
+        Some(first) => {
+            let start = lines[..first]
+                .iter()
+                .rposition(|l| group_title(l).is_some())
+                .unwrap_or(0);
+            let end = lines[first..]
+                .iter()
+                .position(|l| group_title(l).is_some())
+                .map_or(lines.len(), |p| first + p);
+            let last_error = lines[first..end]
+                .iter()
+                .rposition(is_error)
+                .map(|p| first + p);
+            lines[start..=last_error.unwrap_or(first)].to_vec()
+        }
+        None => without_setup(&lines),
+    };
+    let kept: Vec<String> = kept
+        .into_iter()
+        .filter(|l| l != "##[endgroup]" && !l.trim().is_empty())
+        .collect();
+    let truncated = kept.len() > max_lines;
+    let from = kept.len().saturating_sub(max_lines);
+    (kept[from..].to_vec(), truncated)
+}
+
+/// Every line outside the runner's setup and cleanup groups.
+fn without_setup(lines: &[String]) -> Vec<String> {
+    let mut in_setup = false;
+    let mut out = Vec::new();
+    for line in lines {
+        if let Some(title) = group_title(line) {
+            in_setup = is_setup_group(title);
+        } else if line == "##[endgroup]" {
+            in_setup = false;
+            continue;
+        }
+        if !in_setup && !line.starts_with("Current runner version") {
+            out.push(line.clone());
+        }
+    }
+    out
+}
+
+/// The jobs of a run's jobs list that failed, each with its first failed step, paired with
+/// the log fetched for it by `log_of`.
+pub(crate) fn failed_job_entries(jobs: &Value) -> Vec<(Option<u64>, JobTail)> {
+    let list = jobs["jobs"].as_array().cloned().unwrap_or_default();
+    list.iter()
+        .filter_map(|job| {
+            let conclusion = job["conclusion"].as_str()?;
+            if !FAILED.contains(&conclusion) {
+                return None;
+            }
+            let failed_step = job["steps"].as_array().and_then(|steps| {
+                steps
+                    .iter()
+                    .find(|s| {
+                        s["conclusion"]
+                            .as_str()
+                            .is_some_and(|c| FAILED.contains(&c))
+                    })
+                    .and_then(|s| s["name"].as_str().map(str::to_string))
+            });
+            let tail = JobTail {
+                name: job["name"].as_str().unwrap_or("(unnamed job)").to_string(),
+                failed_step,
+                conclusion: conclusion.to_string(),
+                tail_lines: Vec::new(),
+                truncated: false,
+            };
+            Some((job["id"].as_u64(), tail))
+        })
+        .collect()
+}
+
+/// Shrinks the jobs so their tail text fits `MAX_TOTAL_CHARS`, keeping the end of each tail
+/// (where the error is). Earlier jobs keep the most; none drops below `MIN_JOB_LINES` lines
+/// unless it had fewer.
+pub(crate) fn fit_budget(jobs: &mut [JobTail], budget: usize) {
+    let mut left = budget;
+    for job in jobs.iter_mut() {
+        let mut keep = job.tail_lines.len();
+        let size = |lines: &[String]| lines.iter().map(|l| l.chars().count() + 1).sum::<usize>();
+        while keep > MIN_JOB_LINES.min(job.tail_lines.len())
+            && size(&job.tail_lines[job.tail_lines.len() - keep..]) > left
+        {
+            keep -= 1;
+        }
+        if keep < job.tail_lines.len() {
+            job.tail_lines.drain(..job.tail_lines.len() - keep);
+            job.truncated = true;
+        }
+        left = left.saturating_sub(size(&job.tail_lines));
+    }
+}
+
+/// The reply for the jobs found.
+pub(crate) fn report(repo: &str, commit: Option<&str>, mut jobs: Vec<JobTail>) -> Value {
+    let omitted = jobs.len().saturating_sub(MAX_JOBS);
+    jobs.truncate(MAX_JOBS);
+    fit_budget(&mut jobs, MAX_TOTAL_CHARS);
+    let mut reply = json!({
+        "repo": repo,
+        "jobs": jobs.iter().map(JobTail::to_json).collect::<Vec<_>>(),
+    });
+    if let Some(sha) = commit {
+        reply["commit"] = json!(sha);
+    }
+    if omitted > 0 {
+        reply["omitted_jobs"] = json!(omitted);
+    }
+    reply
+}
+
+fn run_id_arg(args: &Value) -> Result<Option<u64>> {
+    match args.get("run_id") {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_u64()
+            .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+            .map(Some)
+            .context("`run_id` must be a number"),
+    }
+}
+
+/// The PR number: `pr`, or `number` as the other actions name it.
+fn pr_arg(args: &Value) -> Result<Option<String>> {
+    match args.get("pr") {
+        None | Some(Value::Null) => match args.get("number") {
+            None | Some(Value::Null) => Ok(None),
+            _ => number(args).map(Some),
+        },
+        Some(_) => number(&json!({ "number": args["pr"] })).map(Some),
+    }
+}
+
+/// A GET with room for a whole job log, which a normal read would cut at 100,000 characters.
+async fn read_big(path: &str) -> Result<String> {
+    if which::which("gh").is_ok() {
+        let argv = ["api".into(), "--method".into(), "GET".into(), path.into()];
+        return run_capped("gh", &argv, COMMAND_TIMEOUT, MAX_DIFF_CHARS).await;
+    }
+    let app = app::AppClient::standard()?;
+    let token = match path_repo(path) {
+        Some(repo) => app_token(&app, &repo, step_for_path(path)).await?,
+        None => None,
+    };
+    let secret = token.as_ref().map(app::AppToken::secret);
+    super::http_get_as(path, "application/vnd.github+json", MAX_DIFF_CHARS, secret).await
+}
+
+/// Where the failed runs are: one run, or every run of a commit, a branch or a pull request.
+async fn runs_to_read(repo: &str, args: &Value) -> Result<(Option<String>, Vec<u64>)> {
+    if let Some(id) = run_id_arg(args)? {
+        return Ok((None, vec![id]));
+    }
+    let sha = match (pr_arg(args)?, text(args, "ref")) {
+        (Some(n), _) => {
+            let pull: Value =
+                serde_json::from_str(&read_api(&format!("repos/{repo}/pulls/{n}")).await?)?;
+            pull["head"]["sha"]
+                .as_str()
+                .context("GitHub returned no head commit for that pull request")?
+                .to_string()
+        }
+        (None, Some(git_ref)) => {
+            if !ENDPOINT.is_match(git_ref) || git_ref.contains("..") {
+                bail!("`ref` must be a plain branch, tag or commit");
+            }
+            let commit: Value =
+                serde_json::from_str(&read_api(&format!("repos/{repo}/commits/{git_ref}")).await?)?;
+            commit["sha"]
+                .as_str()
+                .context("GitHub returned no commit")?
+                .to_string()
+        }
+        (None, None) => bail!("give `run_id`, `pr` or `ref`"),
+    };
+    let path = format!("repos/{repo}/actions/runs?head_sha={sha}&per_page={MAX_LIMIT}");
+    let body: Value = serde_json::from_str(&read_api(&path).await?)?;
+    let ids = body["workflow_runs"]
+        .as_array()
+        .map(|runs| {
+            runs.iter()
+                .filter(|r| {
+                    r["conclusion"]
+                        .as_str()
+                        .is_some_and(|c| FAILED.contains(&c))
+                })
+                .filter_map(|r| r["id"].as_u64())
+                .take(MAX_RUNS)
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok((Some(sha), ids))
+}
+
+/// The action: failed jobs of the named run, commit, branch or pull request, each cut to the
+/// failing step's tail. Passing CI answers an empty `jobs` list.
+pub(crate) async fn ci_failure_tail(args: &Value) -> Result<Value> {
+    let repo = repo(args)?;
+    let (commit, runs) = runs_to_read(&repo, args).await?;
+    let mut jobs = Vec::new();
+    for run in runs {
+        let listing: Value = serde_json::from_str(
+            &read_api(&format!(
+                "repos/{repo}/actions/runs/{run}/jobs?per_page={MAX_LIMIT}"
+            ))
+            .await?,
+        )?;
+        for (id, mut tail) in failed_job_entries(&listing) {
+            let log = match id {
+                Some(id) => read_big(&format!("repos/{repo}/actions/jobs/{id}/logs")).await,
+                None => Err(anyhow::anyhow!("the job has no id")),
+            };
+            match log {
+                Ok(log) => {
+                    let cut = log.ends_with(TRUNCATED_MARK);
+                    let (lines, truncated) = failing_tail(&log, MAX_TAIL_LINES);
+                    tail.tail_lines = lines;
+                    tail.truncated = truncated || cut;
+                }
+                Err(e) => tail.tail_lines = vec![format!("(log not readable: {e})")],
+            }
+            jobs.push(tail);
+        }
+    }
+    Ok(report(&repo, commit.as_deref(), jobs))
+}
+
+#[cfg(test)]
+#[path = "ci_failure_tests.rs"]
+mod tests;
