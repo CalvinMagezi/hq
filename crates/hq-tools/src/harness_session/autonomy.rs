@@ -22,7 +22,7 @@ const SCRATCH_ENV: &str = "TMPDIR";
 /// Whether `path` is inside one of the owner's work folders: the usual places projects live plus
 /// `agent_host.host_run_work_roots`. Decided by name only, like the commands that run with no card.
 pub(crate) fn in_work_root(cfg: &AgentHostConfig, path: &str) -> bool {
-    crate::host_run::is_work_folder(path, &cfg.host_run_work_roots)
+    hq_core::work_folder::is_work_folder(path, &cfg.host_run_work_roots)
 }
 
 /// Whether a caller bound to a list of folders may start a helper in `folder` with no card: the
