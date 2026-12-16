@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "Agent HQ Browser Bridge (Slice 0)",
+  "version": "0.1.0",
+  "description": "Native Messaging bridge prototype connecting Chrome profiles to Agent HQ.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxduQqJyTZZoTKyqYr4mBEAVTTezZVqfm3h4re4U7PKaHwBFY0Q5Ywxb7Pp3OCXKSYiaEb1/k3Zqt6k4dsR4T3UlbyKrqScVF4hXdTDqJCtrBvy/RYDI/5qJ3tvPDykCT2B+BGZln+h2/3fJTqGwniXB/nCSDM/Jn2aetZcBS4zSdl5TnEkUEPIONld99vFtvXixQbVBAzGVkyLjXBt/YgmXx3dPoHBrGTg9PbtjgDo3I0DAZZMi2KwuiW6efioBegIcplenVn/oNjlE9vrkDTz1Hg3yQh4SUvcxMurEitWxZeKdPrqdbN6DzS5+OXQy3RreYHKiGcJxXpampyuxLFwIDAQAB",
+  "permissions": [
+    "nativeMessaging",
+    "debugger",
+    "tabs",
+    "alarms",
+    "storage"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "name": "online.agenthq.browser",
+  "description": "Agent HQ Chrome Native Messaging Bridge (Slice 0)",
+  "path": "/ABSOLUTE/PATH/TO/packages/chrome-extension/hq-chrome-bridge.sh",
+  "type": "stdio",
+  "allowed_origins": [
+    "chrome-extension://jddbookhelkaogbnogonmockhfhafpbn/"
+  ]
+}
