@@ -1305,7 +1305,7 @@ async fn the_task_comment_names_the_choice_and_what_was_passed_over() {
         .unwrap()
         .unwrap();
     let mut cfg = config();
-    cfg.agent_host.routing.code.push("opencode".into());
+    cfg.agent_host.routing.code.push("antigravity".into());
     let (_dir, host) = scripted(0, 0);
     let out = attempt_from_driver(
         &db,
@@ -1331,7 +1331,7 @@ async fn exclude_only_narrows_the_choice() {
     let db = Arc::new(Database::open_memory().unwrap());
     let row = failed_session(&db, "hs-excl");
     let mut cfg = config();
-    cfg.agent_host.routing.code.push("opencode".into());
+    cfg.agent_host.routing.code.push("antigravity".into());
     let (_dir, host) = scripted(0, 0);
     let out = attempt_from_driver(
         &db,
@@ -1382,7 +1382,7 @@ async fn exclude_cannot_pin_a_single_remaining_healthy_lane() {
     let db = Arc::new(Database::open_memory().unwrap());
     let row = failed_session(&db, "hs-pin4");
     let mut cfg = config();
-    cfg.agent_host.routing.code.push("opencode".into());
+    cfg.agent_host.routing.code.push("antigravity".into());
     let (_dir, host) = scripted(0, 0);
     let out = attempt_from_driver(
         &db,
@@ -1391,7 +1391,7 @@ async fn exclude_cannot_pin_a_single_remaining_healthy_lane() {
         AUTH,
         &driver_chat(),
         Arc::new(host),
-        &["codex".to_string(), "opencode".to_string()],
+        &["codex".to_string(), "antigravity".to_string()],
     )
     .await;
     assert!(
