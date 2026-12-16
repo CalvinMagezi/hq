@@ -215,6 +215,78 @@ pub(super) fn is_job_session(db: &Database, session: &str) -> bool {
     job_cards::is_job_session(db, session).unwrap_or(false)
 }
 
+/// Whether `repo` has an active standing repository grant (`repo:<owner>/<name>`) in
+/// `sandbox_grants` at `now`.
+pub fn has_repo_grant(db: &Database, repo: &str, now: i64) -> bool {
+    let repo = repo.trim();
+    if repo.is_empty() {
+        return false;
+    }
+    let scope = format!("{}{repo}", hq_db::sandbox_grants::REPO_SCOPE);
+    if hq_db::sandbox_grants::rules_for(db, &[scope], now)
+        .map(|rules| !rules.is_empty())
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    hq_db::sandbox_grants::all_rules(db, now)
+        .map(|rules| {
+            rules.iter().any(|g| {
+                g.scope == "repo"
+                    && (g.repo.eq_ignore_ascii_case(repo)
+                        || g.session_id
+                            .strip_prefix(hq_db::sandbox_grants::REPO_SCOPE)
+                            .is_some_and(|r| r.eq_ignore_ascii_case(repo)))
+            })
+        })
+        .unwrap_or(false)
+}
+
+/// Whether an active job card for `scope` covers pushing `branch` to `repo` at `now`.
+/// Fails closed (`false`) on any missing scope, expired/ended card, or lookup error.
+pub fn covers_repo_branch(
+    db: &Database,
+    scope: Option<&str>,
+    repo: &str,
+    branch: &str,
+    now: i64,
+) -> bool {
+    use hq_core::envelope::Action;
+    let Some(scope) = scope
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != NO_CHAT)
+    else {
+        return false;
+    };
+    let Ok(Some(row)) = job_cards::active_for_scope(db, scope, now) else {
+        return false;
+    };
+    let push = Action::PushBranch { repo, branch };
+    super::envelope::check(db, &row, None, &push, now).is_covered()
+}
+
+/// Whether `repo` (and optionally `branch`) is covered at `now` by either an active standing
+/// repository grant in `sandbox_grants` or an active job card for `scope`.
+pub fn covers_repo_or_grant(
+    db: &Database,
+    scope: Option<&str>,
+    repo: &str,
+    branch: Option<&str>,
+    now: i64,
+) -> bool {
+    if has_repo_grant(db, repo, now) {
+        return true;
+    }
+    match branch {
+        Some(b) => covers_repo_branch(db, scope, repo, b, now),
+        None => scope
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != NO_CHAT)
+            .and_then(|s| job_cards::active_for_scope(db, s, now).ok().flatten())
+            .is_some_and(|row| row.repo.eq_ignore_ascii_case(repo.trim())),
+    }
+}
+
 /// Whether publishing `branch` of `repo` (as the host observed the worktree's `origin`) is already
 /// allowed by the card `session` started under. Any doubt is `false`, and the owner is asked as
 /// before: a card in force that names exactly this repository and this branch is the only yes.

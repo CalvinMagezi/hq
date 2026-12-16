@@ -229,6 +229,9 @@ fn test_empty_paths_denies_everything() {
         allow_defer: true,
         taint: TaintTracker::new(),
         note_provenance: None,
+        allowed_repos: None,
+        auto_fix_rounds: AutoFixRoundTracker::new(),
+        job_scope: None,
     };
     assert!(!tool.is_path_allowed("/any/path"));
 }
@@ -251,6 +254,9 @@ async fn test_bypass_permissions_skips_path_check() {
         allow_defer: true,
         taint: TaintTracker::new(),
         note_provenance: None,
+        allowed_repos: None,
+        auto_fix_rounds: AutoFixRoundTracker::new(),
+        job_scope: None,
     };
     let result = tool
         .execute("id", serde_json::json!({"file_path": "/outside/any/path"}))
@@ -278,6 +284,9 @@ async fn test_dont_ask_denies_non_readonly_tool() {
         allow_defer: true,
         taint: TaintTracker::new(),
         note_provenance: None,
+        allowed_repos: None,
+        auto_fix_rounds: AutoFixRoundTracker::new(),
+        job_scope: None,
     };
     let result = tool.execute("id", serde_json::json!({})).await.unwrap();
     assert!(result.content[0].text.contains("DontAsk"));
@@ -340,6 +349,9 @@ fn test_symlinked_allowed_path_resolves_existing_files() {
         allow_defer: true,
         taint: TaintTracker::new(),
         note_provenance: None,
+        allowed_repos: None,
+        auto_fix_rounds: AutoFixRoundTracker::new(),
+        job_scope: None,
     };
 
     // Existing file reached through the symlink: canonicalize() resolves
@@ -378,6 +390,9 @@ fn test_denied_path_wins_over_broader_allowed_root() {
         allow_defer: true,
         taint: TaintTracker::new(),
         note_provenance: None,
+        allowed_repos: None,
+        auto_fix_rounds: AutoFixRoundTracker::new(),
+        job_scope: None,
     };
 
     assert!(!tool.is_path_allowed(secret.to_str().unwrap()));
@@ -412,6 +427,9 @@ async fn test_denial_notifier_fires_once_per_distinct_reason() {
         allow_defer: true,
         taint: TaintTracker::new(),
         note_provenance: None,
+        allowed_repos: None,
+        auto_fix_rounds: AutoFixRoundTracker::new(),
+        job_scope: None,
     };
 
     // Same denial twice: only the first should notify.
@@ -500,6 +518,9 @@ fn governed_slow_tool(sleep_ms: u64, declared_timeout_ms: Option<u64>) -> Govern
         allow_defer: true,
         taint: TaintTracker::new(),
         note_provenance: None,
+        allowed_repos: None,
+        auto_fix_rounds: AutoFixRoundTracker::new(),
+        job_scope: None,
     }
 }
 
@@ -1513,6 +1534,9 @@ fn governed_named(name: &'static str, allowed: PathBuf, mode: PermissionMode) ->
         allow_defer: true,
         taint: TaintTracker::new(),
         note_provenance: None,
+        allowed_repos: None,
+        auto_fix_rounds: AutoFixRoundTracker::new(),
+        job_scope: None,
     }
 }
 

@@ -569,6 +569,10 @@ impl SessionBuilder {
         guardian.protect_vault(vault_path);
         guardian.set_owner_approval(self.owner_approval.clone());
         guardian.set_note_provenance(note_provenance);
+        guardian.set_allowed_repos(Some(self.config.github_write.repos.clone()));
+        if let Some(thread) = self.identity.as_ref().and_then(|i| i.web_thread()) {
+            guardian.set_job_scope(Some(format!("web:{thread}")));
+        }
         guardian.set_taint(taint);
 
         // Apply session profile: drop tools whose policy exceeds the profile tier.

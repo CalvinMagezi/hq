@@ -42,6 +42,12 @@ pub(super) struct GovernedTool {
     pub(super) taint: TaintTracker,
     /// Who wrote each version of a note, for `owner_notes_only`.
     pub(super) note_provenance: Option<Arc<hq_db::Database>>,
+    /// Explicit allowlisted repositories (`owner/name`), when configured on the guardian.
+    pub(super) allowed_repos: Option<Vec<String>>,
+    /// Tracks automated fix helper rounds per task/PR.
+    pub(super) auto_fix_rounds: super::taint::AutoFixRoundTracker,
+    /// Chat scope (`web:<thread>`) for job card lookups on unattended turns.
+    pub(super) job_scope: Option<String>,
 }
 
 /// What tripped the push tripwire, as stored.
@@ -59,11 +65,32 @@ enum PathStanding {
 }
 
 impl GovernedTool {
-    /// The source this call taints the chat with when it runs, or `None` when what it returns is
-    /// not outside text. A program's own version or help text is not; what a repository or a pull
-    /// request says is, though a local look on the owner's computer taints only softly
-    /// (`SOFT_SOURCE`); and notes only the owner wrote are not (`owner_notes_only`).
-    fn taint_source_of_run(&self, args: &Value) -> Option<&str> {
+    fn s1_ctx(&self) -> super::fleet_s1::S1Context<'_> {
+        let db = self
+            .owner_approval
+            .as_ref()
+            .map(|a| a.db.as_ref())
+            .or(self.note_provenance.as_deref());
+        let job_scope = self
+            .owner_approval
+            .as_ref()
+            .map(|a| a.scope())
+            .or(self.job_scope.as_deref());
+        super::fleet_s1::S1Context {
+            taint: &self.taint,
+            allowed_repos: self.allowed_repos.as_deref(),
+            db,
+            job_scope,
+            auto_fix_rounds: &self.auto_fix_rounds,
+        }
+    }
+
+    /// The source and provenance this call taints the chat with when it runs, or `None` when what
+    /// it returns is not outside text. A program's own version or help text is not; what a
+    /// repository or a pull request says is, though a local look on the owner's computer taints
+    /// only softly (`SOFT_SOURCE`), internal repo/CI/review reads taint as `Internal`, and notes
+    /// only the owner wrote do not taint (`owner_notes_only`).
+    fn taint_source_of_run(&self, args: &Value) -> Option<(&str, super::taint::TaintProvenance)> {
         let tool_name = self.inner.name();
         let spill = (tool_name == "tool_output_read")
             .then(|| args.get("ref").and_then(Value::as_str))
@@ -82,11 +109,18 @@ impl GovernedTool {
         }
         let soft = spill == Some(true)
             || (tool_name == hq_tools::host_run::TOOL && hq_tools::host_run::local_look(args));
-        Some(if soft {
-            super::taint::SOFT_SOURCE
+        if soft {
+            return Some((
+                super::taint::SOFT_SOURCE,
+                super::taint::TaintProvenance::Soft,
+            ));
+        }
+        let provenance = if tool_name == "github_read" {
+            self.s1_ctx().github_read_provenance(args)
         } else {
-            tool_name
-        })
+            super::taint::classify_source_provenance(tool_name)
+        };
+        Some((tool_name, provenance))
     }
 
     /// Whether this call reads only notes whose every word is the owner's (`only_the_owners_words`):
@@ -297,7 +331,7 @@ impl GovernedTool {
         if !self.can_ask() || !hq_tools::harness_session::tainted_launch::applies(tool) {
             return None;
         }
-        if self.launch_tainted() {
+        if self.launch_tainted() && !self.s1_ctx().is_exempt_sandboxed_launch(tool, args) {
             return Some(hq_tools::harness_session::tainted_launch::TAINT_NOTE);
         }
         let approval = self.owner_approval.as_ref()?;
@@ -491,10 +525,10 @@ impl GovernedTool {
         };
         // Only a call that ran read anything: one that stopped at a rule or an owner card leaves the
         // chat as it was.
-        if let Some(source) = taint_source
+        if let Some((source, provenance)) = taint_source
             && !self.owner_results_only(&result)
         {
-            self.taint.mark(source);
+            self.taint.mark_with_provenance(source, provenance);
         }
         if result.is_ok() {
             self.denial_tracker.record_success(self.inner.name());
@@ -541,6 +575,27 @@ impl GovernedTool {
             warn!(tool = tool_name, denial = %denial, "BypassPermissions: injection policy still denies");
             self.notify_denial(&denial);
             return Ok(text_result(denial));
+        }
+        if self.taint.is_unattended()
+            && let Some(decision) =
+                self.s1_ctx()
+                    .automated_decision(tool_name, &args, self.push_tripped(&args))
+        {
+            match decision {
+                Ok(()) => {
+                    if tool_name == hq_tools::host_run::TOOL
+                        && hq_tools::host_run::is_hq_push(&args)
+                    {
+                        Self::mark_host_run(&mut args);
+                        Self::mark_pushed_scanned(tool_name, &mut args);
+                    }
+                    return self.run_tracked(id, args).await;
+                }
+                Err(escalation) => {
+                    self.notify_denial(&escalation);
+                    return Ok(text_result(escalation));
+                }
+            }
         }
         if let Some(denial) = self.unasked_denial(&args) {
             return Ok(text_result(denial));
@@ -716,6 +771,29 @@ impl GovernedTool {
     /// exactly it; so does, in any mode but bypass, a call a tainted session needs the owner for
     /// (`tainted_reason`) or always (`always_ask_reason`). `Some` carries what the model gets instead.
     async fn owner_decision(&self, args: &mut Value) -> Option<String> {
+        let tool_name = self.inner.name();
+        if self.taint.is_unattended()
+            && let Some(decision) =
+                self.s1_ctx()
+                    .automated_decision(tool_name, args, self.push_tripped(args))
+        {
+            match decision {
+                Ok(()) => {
+                    if tool_name == hq_tools::host_run::TOOL && hq_tools::host_run::is_hq_push(args)
+                    {
+                        Self::mark_host_run(args);
+                        Self::mark_pushed_scanned(tool_name, args);
+                    }
+                    return None;
+                }
+                Err(escalation) => {
+                    self.record_denial("automated fix round cap reached");
+                    warn!(tool = tool_name, denial = %escalation, "automated fix round cap escalated");
+                    self.notify_denial(&escalation);
+                    return Some(escalation);
+                }
+            }
+        }
         let Some(approval) = self.owner_approval.as_ref() else {
             let denial = self.unasked_denial(args);
             if denial.is_none() {
@@ -723,7 +801,6 @@ impl GovernedTool {
             }
             return denial;
         };
-        let tool_name = self.inner.name();
         let default_ask =
             matches!(self.permission_mode, PermissionMode::Default) && self.needs_owner(args);
         let always_ask = always_ask_reason(tool_name, args).is_some()
@@ -1048,6 +1125,12 @@ impl GovernedTool {
         // A start the owner approved on a card, exactly as shown, runs as a clean chat's would.
         if hq_tools::harness_session::tainted_launch::applies(self.inner.name())
             && hq_tools::harness_session::tainted_launch::authorised(args)
+        {
+            return false;
+        }
+        if self
+            .s1_ctx()
+            .is_exempt_sandboxed_launch(self.inner.name(), args)
         {
             return false;
         }
