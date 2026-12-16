@@ -315,12 +315,17 @@ mod tests {
             desk(c, "t1");
             assert_eq!(count_active_unparented(c)?, 0);
             assert_eq!(count_active_unparented_for_harness(c, "claude")?, 0);
+            assert!(count_active_unparented_by_harness(c)?.is_empty());
             // Even if something forced it driven, it holds no Drive slot.
             c.execute("UPDATE harness_sessions SET drive = 1", [])?;
             assert_eq!(count_driven_running(c)?, 0);
             launched(c, "hs-worker");
             assert_eq!(count_active_unparented(c)?, 1);
             assert_eq!(count_active_unparented_for_harness(c, "claude")?, 1);
+            assert_eq!(
+                count_active_unparented_by_harness(c)?.get("claude"),
+                Some(&1)
+            );
             Ok(())
         })
         .unwrap();

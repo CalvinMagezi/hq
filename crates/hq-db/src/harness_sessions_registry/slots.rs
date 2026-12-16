@@ -94,3 +94,45 @@ pub fn seconds_since_event(conn: &Connection, id: &str, kind: &str) -> Result<Op
         |r| r.get(0),
     )?)
 }
+
+/// SQL predicate for sessions that count toward live spawn caps and lane load: running,
+/// unparented, not a desktop pane, and not idle or done. A session no sweep has seen yet
+/// (`last_agent_status IS NULL`) counts, so a fresh start is never missed.
+const ACTIVE_UNPARENTED_WHERE: &str = "status = 'running' \
+    AND parent_session_id IS NULL AND origin <> 'desktop' \
+    AND (last_agent_status IS NULL OR last_agent_status NOT IN ('idle', 'done'))";
+
+/// Running sessions with no parent whose agent is not idle or done. A session no sweep has seen
+/// yet (no status) counts, so a fresh start is never missed. Idle sessions left open for days
+/// do not.
+pub fn count_active_unparented(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row(
+        &format!("SELECT COUNT(*) FROM harness_sessions WHERE {ACTIVE_UNPARENTED_WHERE}"),
+        [],
+        |r| r.get(0),
+    )?)
+}
+
+/// `count_active_unparented` for one harness.
+pub fn count_active_unparented_for_harness(conn: &Connection, harness: &str) -> Result<i64> {
+    Ok(conn.query_row(
+        &format!(
+            "SELECT COUNT(*) FROM harness_sessions WHERE {ACTIVE_UNPARENTED_WHERE} AND harness = ?1"
+        ),
+        params![harness],
+        |r| r.get(0),
+    )?)
+}
+
+/// `count_active_unparented` grouped by harness name.
+pub fn count_active_unparented_by_harness(
+    conn: &Connection,
+) -> Result<std::collections::BTreeMap<String, i64>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT harness, COUNT(*) FROM harness_sessions WHERE {ACTIVE_UNPARENTED_WHERE} GROUP BY harness"
+    ))?;
+    let counts = stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(counts)
+}

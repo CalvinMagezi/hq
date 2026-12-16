@@ -266,16 +266,16 @@ pub fn pick_with(
     })
 }
 
-/// Running sessions per agent name.
+/// Active unparented sessions per agent name, matching `spawn_limits`.
 fn running_by_agent(db: &Database) -> std::collections::HashMap<String, usize> {
     let rows = db
-        .with_conn(|c| registry::list(c, Some(registry::STATUS_RUNNING), 500))
+        .with_conn(registry::count_active_unparented_by_harness)
         .unwrap_or_default();
     let mut counts = std::collections::HashMap::new();
-    for row in rows {
+    for (harness, count) in rows {
         *counts
-            .entry(super::spec::canonical_name(&row.harness).to_string())
-            .or_insert(0) += 1;
+            .entry(super::spec::canonical_name(&harness).to_string())
+            .or_insert(0) += count.max(0) as usize;
     }
     counts
 }
@@ -958,5 +958,117 @@ mod db_tests {
         assert_eq!(c.harness, "codex", "{c:?}");
         assert!(c.reason.contains("demoted for reliability"), "{}", c.reason);
         assert!(c.then.contains(&"claude-code".to_string()));
+    }
+
+    fn seed_non_counting_sessions(db: &Database, harness: &str) {
+        seed(db, "hs-idle", harness);
+        seed(db, "hs-done", harness);
+        seed(db, "hs-desktop", harness);
+        seed(db, "hs-child", harness);
+        db.with_conn(|c| {
+            registry::set_seen(c, "hs-idle", "idle")?;
+            registry::set_seen(c, "hs-done", "done")?;
+            registry::set_origin(c, "hs-desktop", registry::ORIGIN_DESKTOP)?;
+            registry::set_seen(c, "hs-desktop", "working")?;
+            registry::set_seen(c, "hs-child", "working")?;
+            c.execute(
+                "UPDATE harness_sessions SET parent_session_id = 'hs-root' WHERE id = 'hs-child'",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn idle_done_desktop_and_parented_sessions_do_not_eat_lane_cap() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        seed_non_counting_sessions(&db, "claude-code");
+
+        let mut cfg = HqConfig::default();
+        cfg.agent_host
+            .spawn_limits
+            .max_live_per_harness
+            .insert("claude-code".into(), 1);
+
+        let lanes = lanes_for(&db, &cfg, &host(), Purpose::Code, None);
+        let claude = lanes.iter().find(|l| l.name == "claude-code").unwrap();
+        assert_eq!(claude.running, 0, "{claude:?}");
+        assert!(claude.unusable.is_none(), "{claude:?}");
+        let spawn_count = db
+            .with_conn(|c| registry::count_active_unparented_for_harness(c, "claude-code"))
+            .unwrap();
+        assert_eq!(spawn_count, 0);
+
+        let c = resolve_auto(&db, &cfg, &host(), Some(Purpose::Code), &[], None).unwrap();
+        assert_eq!(c.harness, "claude-code", "{c:?}");
+
+        // Adding one active working unparented session hits the cap in both choose and spawn_limits.
+        seed(&db, "hs-work", "claude-code");
+        db.with_conn(|c| registry::set_seen(c, "hs-work", "working"))
+            .unwrap();
+
+        let lanes = lanes_for(&db, &cfg, &host(), Purpose::Code, None);
+        let claude = lanes.iter().find(|l| l.name == "claude-code").unwrap();
+        assert_eq!(claude.running, 1, "{claude:?}");
+        assert!(
+            claude
+                .unusable
+                .as_deref()
+                .is_some_and(|w| w.contains("live cap")),
+            "{claude:?}"
+        );
+        let spawn_count = db
+            .with_conn(|c| registry::count_active_unparented_for_harness(c, "claude-code"))
+            .unwrap();
+        assert_eq!(spawn_count, 1);
+
+        let c = resolve_auto(&db, &cfg, &host(), Some(Purpose::Code), &[], None).unwrap();
+        assert_eq!(c.harness, "codex", "{c:?}");
+        assert!(
+            skipped_why(&c, "claude-code").is_some_and(|w| w.contains("live cap")),
+            "{c:?}"
+        );
+        let err = crate::harness_session::spawn_limits::reserve(
+            &db,
+            &cfg.agent_host.spawn_limits,
+            &cfg.budgets,
+            "claude-code",
+            1_800_000_000,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("lane claude-code is full"), "{err}");
+    }
+
+    #[test]
+    fn idle_done_desktop_and_parented_sessions_do_not_trigger_spread_after() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        seed_non_counting_sessions(&db, "claude-code");
+
+        let mut cfg = HqConfig::default();
+        cfg.agent_host.routing.spread_after = 2;
+
+        let c = resolve_auto(&db, &cfg, &host(), Some(Purpose::Code), &[], None).unwrap();
+        assert_eq!(c.harness, "claude-code", "{c:?}");
+
+        // Two active working unparented sessions cross spread_after = 2 and match spawn_limits.
+        for id in ["hs-work-1", "hs-work-2"] {
+            seed(&db, id, "claude-code");
+            db.with_conn(|c| registry::set_seen(c, id, "working"))
+                .unwrap();
+        }
+
+        let lanes = lanes_for(&db, &cfg, &host(), Purpose::Code, None);
+        let claude = lanes.iter().find(|l| l.name == "claude-code").unwrap();
+        assert_eq!(claude.running, 2, "{claude:?}");
+        let spawn_count = db
+            .with_conn(|c| registry::count_active_unparented_for_harness(c, "claude-code"))
+            .unwrap();
+        assert_eq!(spawn_count, 2);
+
+        let c = resolve_auto(&db, &cfg, &host(), Some(Purpose::Code), &[], None).unwrap();
+        assert_eq!(c.harness, "codex", "{c:?}");
+        assert!(c.reason.contains("already runs 2"), "{}", c.reason);
     }
 }
