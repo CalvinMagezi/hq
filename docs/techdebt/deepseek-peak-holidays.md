@@ -1,3 +1,7 @@
 # DeepSeek peak rate ignores Chinese public holidays
 
-`peak_multiplier` in `crates/hq-llm/src/models.rs` charges the peak rate on every weekday. DeepSeek bills holidays at the off-peak rate, so HQ over-reports on those days. There is no holiday calendar in HQ.
+**Reason skipped:** HQ has no holiday calendar. DeepSeek bills holidays off-peak, so HQ over-reports on those days.
+
+**Where:** `peak_multiplier` in `crates/hq-llm/src/models.rs`.
+
+**Date:** 2026-12-16
