@@ -1,8 +1,13 @@
 //! Claude Code: the login Claude Code itself keeps, sent to Anthropic's usage endpoint.
 
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+
 use chrono::{DateTime, Utc};
 use hq_core::quota::{Confidence, LaneQuota, QuotaSource, QuotaWindow, WindowKind};
+use serde::Deserialize;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use super::{HTTP_TIMEOUT, LOCAL_CMD_TIMEOUT, OUTPUT_CAP_BYTES, clamp_percent, run_capture};
 
@@ -11,10 +16,42 @@ const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
 const BETA_HEADER: &str = "oauth-2025-04-20";
 const KEYCHAIN_SERVICE: &str = "Claude Code-credentials";
 
+/// One Claude Code profile lane with its own `CLAUDE_CONFIG_DIR`.
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct ProfileSpec {
+    pub lane: String,
+    #[serde(default)]
+    pub config_dir: Option<String>,
+}
+
 /// The login as the credentials file or keychain item stores it. `Debug` is deliberately absent.
 struct Login {
     token: String,
     plan: Option<String>,
+}
+
+/// Derives Claude Code's macOS Keychain service name for `config_dir` (`CLAUDE_CONFIG_DIR`).
+///
+/// Matches Claude Code's runtime behavior: when `CLAUDE_CONFIG_DIR` is unset or empty, the
+/// default `"Claude Code-credentials"` item is used; otherwise the first 8 lowercase hex
+/// characters of `SHA-256(config_dir)` (raw string, unnormalized) are appended with a hyphen.
+pub(crate) fn keychain_service(config_dir: Option<&str>) -> String {
+    match config_dir.filter(|d| !d.is_empty()) {
+        None => KEYCHAIN_SERVICE.to_string(),
+        Some(dir) => {
+            let digest = Sha256::digest(dir.as_bytes());
+            format!(
+                "{KEYCHAIN_SERVICE}-{:02x}{:02x}{:02x}{:02x}",
+                digest[0], digest[1], digest[2], digest[3]
+            )
+        }
+    }
+}
+
+fn keychain_argv(service: &str) -> Vec<String> {
+    ["security", "find-generic-password", "-s", service, "-w"]
+        .map(String::from)
+        .to_vec()
 }
 
 fn parse_login(raw: &str) -> Option<Login> {
@@ -28,28 +65,38 @@ fn parse_login(raw: &str) -> Option<Login> {
     (!token.is_empty()).then_some(Login { token, plan })
 }
 
-fn from_keychain() -> Option<String> {
+fn from_keychain(service: &str) -> Option<String> {
     if !cfg!(target_os = "macos") {
         return None;
     }
-    let argv = [
-        "security",
-        "find-generic-password",
-        "-s",
-        KEYCHAIN_SERVICE,
-        "-w",
-    ]
-    .map(String::from)
-    .to_vec();
+    let argv = keychain_argv(service);
     run_capture(&argv, None, LOCAL_CMD_TIMEOUT, OUTPUT_CAP_BYTES)
         .ok()
         .map(|c| c.stdout)
 }
 
-fn from_file() -> Option<String> {
-    let home = std::env::var_os("HOME")?;
-    let path = std::path::Path::new(&home).join(".claude/.credentials.json");
+fn credentials_path(config_dir: Option<&str>, home: Option<&OsStr>) -> Option<PathBuf> {
+    match config_dir.filter(|d| !d.is_empty()) {
+        Some(dir) => Some(Path::new(dir).join(".credentials.json")),
+        None => Some(Path::new(home?).join(".claude/.credentials.json")),
+    }
+}
+
+fn from_file(config_dir: Option<&str>) -> Option<String> {
+    let home = std::env::var_os("HOME");
+    let path = credentials_path(config_dir, home.as_deref())?;
     std::fs::read_to_string(path).ok()
+}
+
+fn load_login_with<K, F>(config_dir: Option<&str>, read_keychain: K, read_file: F) -> Option<Login>
+where
+    K: FnOnce(&str) -> Option<String>,
+    F: FnOnce(Option<&str>) -> Option<String>,
+{
+    let service = keychain_service(config_dir);
+    read_keychain(&service)
+        .and_then(|raw| parse_login(&raw))
+        .or_else(|| read_file(config_dir).and_then(|raw| parse_login(&raw)))
 }
 
 fn window(label: &str, kind: WindowKind, node: Option<&Value>) -> QuotaWindow {
@@ -84,30 +131,34 @@ pub(crate) fn parse_usage(body: &Value) -> Option<Vec<QuotaWindow>> {
     ])
 }
 
-fn unknown(reason: &str) -> LaneQuota {
-    LaneQuota::unknown(LANE, QuotaSource::Api, reason)
+fn unknown(lane: &str, reason: &str) -> LaneQuota {
+    LaneQuota::unknown(lane, QuotaSource::Api, reason)
 }
 
-pub(crate) fn read() -> LaneQuota {
-    let Some(login) = from_keychain()
-        .and_then(|raw| parse_login(&raw))
-        .or_else(|| from_file().and_then(|raw| parse_login(&raw)))
-    else {
-        return unknown("no Claude Code login found on this machine");
+fn read_profile_with<K, F, H>(
+    lane: &str,
+    config_dir: Option<&str>,
+    read_keychain: K,
+    read_file: F,
+    fetch_usage: H,
+) -> LaneQuota
+where
+    K: FnOnce(&str) -> Option<String>,
+    F: FnOnce(Option<&str>) -> Option<String>,
+    H: FnOnce(&str) -> Result<Value, String>,
+{
+    let Some(login) = load_login_with(config_dir, read_keychain, read_file) else {
+        return unknown(lane, "no Claude Code login found on this machine");
     };
-    let headers = [
-        ("Authorization", format!("Bearer {}", login.token)),
-        ("anthropic-beta", BETA_HEADER.to_string()),
-    ];
-    let body = match super::http_get_json(USAGE_URL, &headers, HTTP_TIMEOUT) {
+    let body = match fetch_usage(&login.token) {
         Ok(b) => b,
-        Err(e) => return unknown(&format!("usage endpoint: {e}")),
+        Err(e) => return unknown(lane, &format!("usage endpoint: {e}")),
     };
     let Some(windows) = parse_usage(&body) else {
-        return unknown("usage endpoint answered in an unknown shape");
+        return unknown(lane, "usage endpoint answered in an unknown shape");
     };
     LaneQuota {
-        lane: LANE.into(),
+        lane: lane.into(),
         account: login.plan,
         windows,
         source: QuotaSource::Api,
@@ -115,6 +166,20 @@ pub(crate) fn read() -> LaneQuota {
         confidence: Confidence::Live,
         reason: None,
     }
+}
+
+pub(crate) fn read_profile(lane: &str, config_dir: Option<&str>) -> LaneQuota {
+    read_profile_with(lane, config_dir, from_keychain, from_file, |token| {
+        let headers = [
+            ("Authorization", format!("Bearer {token}")),
+            ("anthropic-beta", BETA_HEADER.to_string()),
+        ];
+        super::http_get_json(USAGE_URL, &headers, HTTP_TIMEOUT)
+    })
+}
+
+pub(crate) fn read() -> LaneQuota {
+    read_profile(LANE, None)
 }
 
 #[cfg(test)]
@@ -158,5 +223,136 @@ mod tests {
             ("t-fake", Some("max"))
         );
         assert!(parse_login("{}").is_none());
+    }
+
+    #[test]
+    fn keychain_service_name_matches_claude_code_derivation() {
+        // Default (unset or empty CLAUDE_CONFIG_DIR) uses the unsuffixed service name.
+        assert_eq!(keychain_service(None), "Claude Code-credentials");
+        assert_eq!(keychain_service(Some("")), "Claude Code-credentials");
+
+        // Non-empty CLAUDE_CONFIG_DIR appends the first 8 lowercase hex chars of SHA-256 of the
+        // raw string (no path normalization, no tilde expansion, even when pointing at ~/.claude).
+        assert_eq!(
+            keychain_service(Some("/Users/example/.claude-total")),
+            "Claude Code-credentials-17aea30f"
+        );
+        assert_eq!(
+            keychain_service(Some("/Users/example/.claude-total/")),
+            "Claude Code-credentials-426b9f6c"
+        );
+        assert_eq!(
+            keychain_service(Some("/Users/example/.claude")),
+            "Claude Code-credentials-402b469b"
+        );
+        assert_eq!(
+            keychain_service(Some("~/fake-claude-dir")),
+            "Claude Code-credentials-823a7900"
+        );
+    }
+
+    #[test]
+    fn keychain_argv_targets_the_derived_service_name() {
+        let svc = keychain_service(Some("/Users/example/.claude-total"));
+        assert_eq!(
+            keychain_argv(&svc),
+            vec![
+                "security",
+                "find-generic-password",
+                "-s",
+                "Claude Code-credentials-17aea30f",
+                "-w",
+            ]
+        );
+    }
+
+    #[test]
+    fn credentials_file_path_isolates_custom_profile_from_default() {
+        let home = Some(OsStr::new("/Users/example"));
+        assert_eq!(
+            credentials_path(None, home),
+            Some(PathBuf::from("/Users/example/.claude/.credentials.json"))
+        );
+        assert_eq!(
+            credentials_path(Some(""), home),
+            Some(PathBuf::from("/Users/example/.claude/.credentials.json"))
+        );
+        assert_eq!(
+            credentials_path(Some("/Users/example/.claude-total"), home),
+            Some(PathBuf::from(
+                "/Users/example/.claude-total/.credentials.json"
+            ))
+        );
+    }
+
+    #[test]
+    fn custom_profile_quota_lookup_targets_suffixed_keychain_item_only() {
+        let default_raw =
+            r#"{"claudeAiOauth":{"accessToken":"t-default","subscriptionType":"pro"}}"#;
+        let profile_raw = r#"{"claudeAiOauth":{"accessToken":"t-total","subscriptionType":"max"}}"#;
+        let expected_service = "Claude Code-credentials-17aea30f";
+
+        // Custom profile reads the suffixed item and returns its own lane and token.
+        let mut queried_services = Vec::new();
+        let mut used_token = None;
+        let q = read_profile_with(
+            "claude-total",
+            Some("/Users/example/.claude-total"),
+            |svc| {
+                queried_services.push(svc.to_string());
+                match svc {
+                    s if s == expected_service => Some(profile_raw.to_string()),
+                    "Claude Code-credentials" => Some(default_raw.to_string()),
+                    _ => None,
+                }
+            },
+            |_| None,
+            |token| {
+                used_token = Some(token.to_string());
+                Ok(fixture("claude_usage.json"))
+            },
+        );
+        assert_eq!(queried_services, vec![expected_service]);
+        assert_eq!(used_token.as_deref(), Some("t-total"));
+        assert_eq!(q.lane, "claude-total");
+        assert_eq!(q.account.as_deref(), Some("max"));
+        assert_eq!(q.confidence, Confidence::Live);
+
+        // When the suffixed item is absent, a custom profile MUST NOT fall back to the default
+        // "Claude Code-credentials" item.
+        let mut queried_missing = Vec::new();
+        let missing = read_profile_with(
+            "claude-total",
+            Some("/Users/example/.claude-total"),
+            |svc| {
+                queried_missing.push(svc.to_string());
+                (svc == "Claude Code-credentials").then(|| default_raw.to_string())
+            },
+            |_| None,
+            |_| unreachable!("must not call usage endpoint without profile login"),
+        );
+        assert_eq!(queried_missing, vec![expected_service]);
+        assert_eq!(missing.lane, "claude-total");
+        assert_eq!(missing.confidence, Confidence::Unknown);
+
+        // Default (non-suffixed) profile reads the default "Claude Code-credentials" item.
+        let mut queried_default = Vec::new();
+        let default_q = read_profile_with(
+            LANE,
+            None,
+            |svc| {
+                queried_default.push(svc.to_string());
+                (svc == "Claude Code-credentials").then(|| default_raw.to_string())
+            },
+            |_| None,
+            |token| {
+                assert_eq!(token, "t-default");
+                Ok(fixture("claude_usage.json"))
+            },
+        );
+        assert_eq!(queried_default, vec!["Claude Code-credentials"]);
+        assert_eq!(default_q.lane, "claude");
+        assert_eq!(default_q.account.as_deref(), Some("pro"));
+        assert_eq!(default_q.confidence, Confidence::Live);
     }
 }

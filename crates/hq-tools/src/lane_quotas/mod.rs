@@ -20,7 +20,9 @@ use hq_db::lane_quota_samples as store;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::agent_host::{self, Host, HostBackend, QuotaAsk, QuotaProfile, blocking};
+use crate::agent_host::{
+    self, ClaudeQuotaProfile, Host, HostBackend, QuotaAsk, QuotaProfile, blocking,
+};
 use crate::lane_pace::{self as pace, Pace};
 use hq_tool_api::registry::HqTool;
 use hq_tool_api::util::arg_str;
@@ -93,6 +95,29 @@ pub fn profiles(cfg: &HqConfig) -> Vec<QuotaProfile> {
                 lane: name.clone(),
                 command: q.command.clone(),
                 timeout_secs: q.timeout_secs,
+            })
+        })
+        .collect()
+}
+
+/// Claude Code profiles with their own `CLAUDE_CONFIG_DIR` (and no custom `quota.command`),
+/// so the host reads each account's own suffixed Keychain item instead of the default one.
+pub fn claude_profiles(cfg: &HqConfig) -> Vec<ClaudeQuotaProfile> {
+    cfg.agent_host
+        .harness_profiles
+        .iter()
+        .filter_map(|(name, p)| {
+            if p.quota.is_some() || !matches!(p.base.as_str(), "claude-code" | "claude") {
+                return None;
+            }
+            let dir = p
+                .env
+                .get("CLAUDE_CONFIG_DIR")
+                .filter(|v| !v.is_empty())?
+                .clone();
+            Some(ClaudeQuotaProfile {
+                lane: name.clone(),
+                config_dir: Some(dir),
             })
         })
         .collect()
@@ -289,6 +314,7 @@ pub fn read_hosts(
                 lane: opts.lane.clone(),
                 disabled: q.disabled_lanes(),
                 custom: profiles(cfg),
+                claude_profiles: claude_profiles(cfg),
             };
             std::thread::scope(|scope| {
                 let workers: Vec<_> = owned

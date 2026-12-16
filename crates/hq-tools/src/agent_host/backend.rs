@@ -17,6 +17,15 @@ pub struct QuotaProfile {
     pub timeout_secs: u64,
 }
 
+/// A Claude Code profile with its own `CLAUDE_CONFIG_DIR`, in the shape `host.quota` takes under
+/// `claude_profiles`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ClaudeQuotaProfile {
+    pub lane: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub config_dir: Option<String>,
+}
+
 /// What `host.quota` is asked: one lane or all, the kinds the owner turned off, and the profile
 /// readers. The host skips what it is told to and never gets a credential.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -24,6 +33,8 @@ pub struct QuotaAsk {
     pub lane: Option<String>,
     pub disabled: Vec<String>,
     pub custom: Vec<QuotaProfile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub claude_profiles: Vec<ClaudeQuotaProfile>,
 }
 
 /// A program to run once on a host, in a pane of its own that is read and then removed: how

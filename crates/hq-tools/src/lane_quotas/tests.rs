@@ -204,6 +204,40 @@ fn profile_readers_and_disabled_lanes_go_to_the_host_as_the_host_expects() {
         sent["custom"],
         json!([{ "lane": "gateway", "command": ["/bin/echo", "hi"], "timeout_secs": 7 }])
     );
+    assert!(sent.get("claude_profiles").is_none());
+}
+
+#[test]
+fn claude_profiles_with_config_dir_go_to_the_host_and_get_their_own_lane() {
+    let db = Database::open_memory().unwrap();
+    let fake = Fake::new();
+    fake.say(&[]);
+    let mut c = cfg();
+    c.agent_host.harness_profiles = serde_yaml::from_str(
+        "claude-total:\n  base: claude-code\n  env:\n    CLAUDE_CONFIG_DIR: /Users/example/.claude-total\nplain:\n  base: claude-code\n",
+    )
+    .unwrap();
+    read_hosts(&db, &c, &[fake.host("h")], &ask_now(), now()).unwrap();
+    let sent: Value = serde_json::from_str(
+        fake.calls()
+            .lines()
+            .next()
+            .unwrap()
+            .trim_start_matches("quota "),
+    )
+    .unwrap();
+    assert_eq!(
+        sent["claude_profiles"],
+        json!([{ "lane": "claude-total", "config_dir": "/Users/example/.claude-total" }])
+    );
+    assert_eq!(
+        gate::lane_for(&c.agent_host, "claude-total").as_deref(),
+        Some("claude-total")
+    );
+    assert_eq!(
+        gate::lane_for(&c.agent_host, "plain").as_deref(),
+        Some("claude")
+    );
 }
 
 #[test]

@@ -25,8 +25,8 @@ fn lane_of_kind(kind: &str) -> Option<&'static str> {
 }
 
 /// The quota lane a harness name or profile draws on. A profile with its own `quota.command`
-/// is its own lane; any other profile shares its base's login. `None` means HQ has no reading
-/// for it and never gates it.
+/// or a Claude profile with its own `CLAUDE_CONFIG_DIR` is its own lane; any other profile shares
+/// its base's login. `None` means HQ has no reading for it and never gates it.
 pub fn lane_for(cfg: &AgentHostConfig, harness: &str) -> Option<String> {
     let profile = cfg.harness_profiles.get(harness).or_else(|| {
         cfg.harness_profiles
@@ -34,6 +34,14 @@ pub fn lane_for(cfg: &AgentHostConfig, harness: &str) -> Option<String> {
     });
     match profile {
         Some(p) if p.quota.is_some() => Some(harness.to_string()),
+        Some(p)
+            if lane_of_kind(&p.base) == Some("claude")
+                && p.env
+                    .get("CLAUDE_CONFIG_DIR")
+                    .is_some_and(|v| !v.is_empty()) =>
+        {
+            Some(harness.to_string())
+        }
         Some(p) => lane_of_kind(&p.base).map(str::to_string),
         None => lane_of_kind(harness).map(str::to_string),
     }
