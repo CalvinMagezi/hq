@@ -13,6 +13,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// What kind of work an LLM call served. Stored in `task_outcomes.origin`.
 pub mod origin {
     pub const CHAT: &str = "chat";
+    /// A chat turn HQ started itself (a helper's report, a wake, a follow-up). A budget or filter
+    /// on `chat` covers it, as any `<origin>.<kind>` is covered by `<origin>`.
+    pub const CHAT_AUTO: &str = "chat.auto";
     pub const BACKGROUND: &str = "background";
     pub const SUBAGENT: &str = "subagent";
     pub const MEMORY: &str = "memory";

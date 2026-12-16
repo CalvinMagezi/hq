@@ -42,6 +42,8 @@ pub struct UsageRow {
     pub input_tokens: i64,
     pub output_tokens: i64,
     pub cache_read_tokens: i64,
+    /// Already counted inside `output_tokens`.
+    pub reasoning_tokens: i64,
     pub cost_usd: f64,
 }
 
@@ -61,6 +63,7 @@ pub fn sum_rows(rows: &[UsageRow]) -> UsageRow {
         input_tokens: acc.input_tokens + r.input_tokens,
         output_tokens: acc.output_tokens + r.output_tokens,
         cache_read_tokens: acc.cache_read_tokens + r.cache_read_tokens,
+        reasoning_tokens: acc.reasoning_tokens + r.reasoning_tokens,
         cost_usd: acc.cost_usd + r.cost_usd,
     })
 }
@@ -71,7 +74,8 @@ pub fn grouped_usage(conn: &Connection, since: i64, group: GroupBy) -> Result<Ve
                 COALESCE(SUM(success = 0), 0),
                 COALESCE(SUM(cost_source = 'unpriced'), 0),
                 COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0),
-                COALESCE(SUM(cache_read_tokens), 0), COALESCE(SUM(cost_usd), 0.0)
+                COALESCE(SUM(cache_read_tokens), 0), COALESCE(SUM(cost_usd), 0.0),
+                COALESCE(SUM(reasoning_tokens), 0)
          FROM task_outcomes
          WHERE recorded_at >= ?1
          GROUP BY k
@@ -90,6 +94,7 @@ pub fn grouped_usage(conn: &Connection, since: i64, group: GroupBy) -> Result<Ve
                 output_tokens: row.get(5)?,
                 cache_read_tokens: row.get(6)?,
                 cost_usd: row.get(7)?,
+                reasoning_tokens: row.get(8)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -179,7 +184,7 @@ fn scope_clause(scope: &BudgetScope) -> (&'static str, Option<&str>) {
         BudgetScope::Provider(v) => ("AND provider = ?3", Some(v)),
         // The provider may report a dated snapshot of the model that was asked for.
         BudgetScope::Model(v) => ("AND (model = ?3 OR model LIKE ?3 || '-%')", Some(v)),
-        BudgetScope::Origin(v) => ("AND origin = ?3", Some(v)),
+        BudgetScope::Origin(v) => ("AND (origin = ?3 OR origin LIKE ?3 || '.%')", Some(v)),
     }
 }
 
@@ -361,6 +366,16 @@ mod tests {
         o.cost_source = source.into();
         o.origin = origin.into();
         insert(conn, &o).unwrap();
+    }
+
+    #[test]
+    fn spend_under_an_origin_includes_its_kinds() {
+        let conn = db();
+        put(&conn, NOW, "table", "chat", 1.0, 0);
+        put(&conn, NOW, "table", "chat.auto", 2.0, 0);
+        put(&conn, NOW, "table", "chatter", 4.0, 0);
+        let scope = BudgetScope::Origin("chat".into());
+        assert_eq!(scope_spend(&conn, &scope, NOW, NOW + 1).unwrap(), 3.0);
     }
 
     #[test]

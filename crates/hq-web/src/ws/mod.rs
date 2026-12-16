@@ -1094,7 +1094,10 @@ impl ChatTurn {
             &message,
             hq_agent::session_presets::chat_harness_instructions(&cwd),
             cwd.clone(),
-            self.session_config(&config),
+            hq_agent::session::SessionConfig {
+                hq_started: automated,
+                ..self.session_config(&config)
+            },
             hooks,
         )
         .await;
