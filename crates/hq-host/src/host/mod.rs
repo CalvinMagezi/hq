@@ -1236,18 +1236,6 @@ impl Host {
         notification_type: Option<&str>,
         session_id: Option<String>,
     ) -> Result<(), HostError> {
-        self.report_with_tool(name, event, notification_type, session_id, None)
-    }
-
-    /// Like [`Self::report`], also recording a structured tool call (`PreToolUse`) when present.
-    pub(crate) fn report_with_tool(
-        &self,
-        name: &str,
-        event: &str,
-        notification_type: Option<&str>,
-        session_id: Option<String>,
-        tool: Option<crate::pane::StructuredToolCall>,
-    ) -> Result<(), HostError> {
         if self.acp_pane(name).is_some() {
             return Err(HostError::Unsupported(
                 "an ACP agent reports its own state; there are no hooks to report from",
@@ -1261,7 +1249,6 @@ impl Host {
             report::state_for(event, notification_type),
             event,
             session_id,
-            tool,
         );
         self.announce(name).map(|_| ())
     }
@@ -1428,16 +1415,7 @@ fn info_of(name: &str, pane: &Pane, detector: &Detector) -> PaneInfo {
         (Some(d), Some(AgentState::Blocked), Some(agent)) if d.state == AgentState::Blocked => {
             d.rule.as_deref().and_then(|rule| {
                 detector.dialog_spec(agent, rule)?;
-                pane.dialog(rule, |emu| {
-                    let dlg = read_dialog(detector, agent, rule, emu)?;
-                    let structured = pane.structured_tool();
-                    let (merged, consumed) =
-                        report::prefer_structured_dialog(dlg, structured.as_ref());
-                    if consumed {
-                        pane.clear_structured_tool();
-                    }
-                    Some(merged)
-                })
+                pane.dialog(rule, |emu| read_dialog(detector, agent, rule, emu))
             })
         }
         _ => None,
@@ -1516,97 +1494,5 @@ mod tests {
         for bad in ["", "A", "1a", "-a", "a b", "a.b", &"a".repeat(33)] {
             assert!(!valid_name(bad), "{bad:?}");
         }
-    }
-
-    #[test]
-    fn last_tool_clears_on_consume_and_boundaries_and_rejects_untrusted_reports() {
-        let host = Host::new();
-        let tmp = tempfile::tempdir().unwrap();
-        let spec = SpawnSpec::new(
-            "tool_test",
-            vec!["sleep".into(), "10".into()],
-            tmp.path().to_path_buf(),
-        );
-        host.spawn(spec).unwrap();
-        let pane = host.pane("tool_test").unwrap();
-
-        // Trusted tool call is recorded.
-        let trusted = crate::report::structured_tool(
-            Some("Bash"),
-            Some("git status && cargo test -p hq-core"),
-            None,
-            true,
-        );
-        host.report_with_tool("tool_test", "PreToolUse", None, None, trusted)
-            .unwrap();
-        assert!(pane.structured_tool().is_some());
-
-        // Consuming it for a truncated dialog clears it so it cannot linger into a later dialog.
-        let truncated_dlg = Dialog {
-            kind: crate::detect::DialogKind::Command,
-            question: Some("Run?".into()),
-            command: Some("git status && cargo…".into()),
-            options: Vec::new(),
-            text: String::new(),
-            truncated: true,
-            answer: crate::detect::AnswerMethod::Arrows,
-            decline: Vec::new(),
-            cwd: None,
-        };
-        let (merged, consumed) = report::prefer_structured_dialog(
-            truncated_dlg.clone(),
-            pane.structured_tool().as_ref(),
-        );
-        assert!(consumed);
-        assert_eq!(
-            merged.command.as_deref(),
-            Some("git status && cargo test -p hq-core")
-        );
-        pane.clear_structured_tool();
-        assert!(
-            pane.structured_tool().is_none(),
-            "last_tool must not linger after consumption"
-        );
-        let (next_dlg, next_consumed) =
-            report::prefer_structured_dialog(truncated_dlg, pane.structured_tool().as_ref());
-        assert!(!next_consumed);
-        assert!(next_dlg.truncated);
-
-        // Turn/prompt/tool boundaries clear last_tool.
-        for boundary in [
-            "Stop",
-            "UserPromptSubmit",
-            "SessionStart",
-            "PostToolUse",
-            "PostToolUseFailure",
-            "PreToolUse",
-        ] {
-            let t = crate::report::structured_tool(Some("Bash"), Some("cargo check"), None, true);
-            host.report_with_tool("tool_test", "PreToolUse", None, None, t)
-                .unwrap();
-            assert!(pane.structured_tool().is_some());
-            host.report_with_tool("tool_test", boundary, None, None, None)
-                .unwrap();
-            assert!(
-                pane.structured_tool().is_none(),
-                "boundary {boundary} must clear last_tool"
-            );
-        }
-
-        // Untrusted (forged pane-scoped) report is rejected and cannot populate last_tool.
-        let forged = crate::report::structured_tool(
-            Some("Bash"),
-            Some("git status && cargo test"),
-            None,
-            false,
-        );
-        host.report_with_tool("tool_test", "PreToolUse", None, None, forged)
-            .unwrap();
-        assert!(
-            pane.structured_tool().is_none(),
-            "untrusted pane report must not be stored"
-        );
-
-        let _ = host.kill("tool_test");
     }
 }

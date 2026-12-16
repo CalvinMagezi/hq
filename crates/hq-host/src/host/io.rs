@@ -64,7 +64,7 @@ impl Host {
         if let Some(acp) = self.acp_pane(name) {
             return self.answer_acp(name, &acp, seq, id);
         }
-        let pane = self.live_pane(name)?;
+        self.live_pane(name)?;
         let info = self.announce(name)?;
         let (Some(dialog), Some(current)) = (info.pending.clone(), info.pending_seq) else {
             return Err(HostError::NoDialog(name.to_string()));
@@ -75,7 +75,6 @@ impl Host {
                 current,
             });
         }
-        pane.clear_structured_tool();
         match id {
             None => self.send_keys(name, &dialog.decline)?,
             Some(id) => self.pick(name, &dialog, id)?,

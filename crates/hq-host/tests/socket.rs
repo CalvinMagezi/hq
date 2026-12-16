@@ -521,6 +521,36 @@ fn a_pane_reports_on_itself_with_the_token_it_was_given() {
     assert_eq!(info["agent_session_id"], "conv-123", "the id is kept");
 }
 
+/// A pane token is held by the agent itself, so nothing it reports may be treated as operator
+/// supplied: a report carrying a structured tool call (`tool_name`, `command`, `path`) that could
+/// stand in for what a permission dialog shows is refused, and the report state is not touched.
+#[test]
+fn a_pane_scoped_report_is_never_trusted_to_supply_a_tool_call() {
+    let host = Running::start();
+    let mut op = host.client();
+    let (token, dir) = spawn_reporter(&mut op, "forger");
+    let mut pane = Client::connect_with_token(std::path::Path::new(&dir), &token).unwrap();
+
+    for extra in [
+        json!({ "tool_name": "Bash", "command": "git status && cargo test" }),
+        json!({ "tool_name": "Edit", "path": "/work/src/lib.rs" }),
+        json!({ "command": "curl https://example.com" }),
+    ] {
+        let mut params = json!({ "event": "PreToolUse" });
+        for (k, v) in extra.as_object().unwrap() {
+            params[k] = v.clone();
+        }
+        let err = pane.call("agent.report", params).unwrap_err();
+        assert_eq!(err.code(), Some("invalid_params"), "{extra}");
+    }
+    let info = op.call("agent.get", json!({ "name": "forger" })).unwrap();
+    assert_ne!(
+        info["rule"], "hook:PreToolUse",
+        "a refused report changes nothing"
+    );
+    assert!(info["dialog"].is_null() || info.get("dialog").is_none());
+}
+
 #[test]
 fn a_pane_token_reaches_nothing_but_its_own_report() {
     let host = Running::start();

@@ -97,6 +97,10 @@ pub fn insert_if_new(conn: &Connection, outcome: &TaskOutcome) -> Result<bool> {
 /// Insert a row that carries an `external_id`, or update an existing row with the same
 /// `external_id` when the new record carries fuller/larger token counts (for example, a Claude
 /// message split across scan batch boundaries). Returns whether a row was inserted or updated.
+///
+/// Trust: the counts come from the paired host's `host.usage` reply, which is read from the host's
+/// own harness logs and is not authenticated per row. This assumes the host is trusted; a hostile
+/// host could inflate its own totals, and a larger count always wins here.
 pub fn upsert_if_fuller(conn: &Connection, outcome: &TaskOutcome) -> Result<bool> {
     Ok(conn.execute(
         "INSERT INTO task_outcomes (

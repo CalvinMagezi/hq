@@ -319,25 +319,11 @@ fn write_private(path: &Path, value: &Value) -> std::io::Result<()> {
 pub fn report_params(hook_input: &str) -> Option<Value> {
     let v: Value = serde_json::from_str(hook_input).ok()?;
     let text = |key: &str| v.get(key).and_then(Value::as_str);
-    let mut out = json!({
+    Some(json!({
         "event": text("hook_event_name")?,
         "session_id": text("session_id"),
         "notification_type": text("notification_type"),
-    });
-    if let Some(tool) = text("tool_name") {
-        out["tool_name"] = json!(tool);
-    }
-    if let Some(cmd) = v.pointer("/tool_input/command").and_then(Value::as_str) {
-        out["command"] = json!(cmd);
-    }
-    if let Some(path) = v
-        .pointer("/tool_input/file_path")
-        .or_else(|| v.pointer("/tool_input/notebook_path"))
-        .and_then(Value::as_str)
-    {
-        out["path"] = json!(path);
-    }
-    Some(out)
+    }))
 }
 
 #[cfg(test)]
@@ -536,19 +522,5 @@ mod tests {
         sweep_agent_files(dir, &["keep".to_string()]);
         assert!(dir.join("hooks/keep.json").exists() && dir.join("mcp/keep.json").exists());
         assert!(!dir.join("hooks/stray.json").exists() && !dir.join("mcp/stray.json").exists());
-    }
-
-    #[test]
-    fn report_params_extracts_structured_pre_tool_use_command_and_path() {
-        let bash = r#"{"hook_event_name":"PreToolUse","session_id":"s1","tool_name":"Bash","tool_input":{"command":"git status && cargo test -p hq-core"}}"#;
-        let p = report_params(bash).unwrap();
-        assert_eq!(p["event"], "PreToolUse");
-        assert_eq!(p["tool_name"], "Bash");
-        assert_eq!(p["command"], "git status && cargo test -p hq-core");
-
-        let edit = r#"{"hook_event_name":"PreToolUse","session_id":"s1","tool_name":"Edit","tool_input":{"file_path":"/work/src/lib.rs"}}"#;
-        let p = report_params(edit).unwrap();
-        assert_eq!(p["tool_name"], "Edit");
-        assert_eq!(p["path"], "/work/src/lib.rs");
     }
 }
