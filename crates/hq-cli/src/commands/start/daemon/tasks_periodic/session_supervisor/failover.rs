@@ -56,7 +56,16 @@ pub(super) async fn try_move(
             tracing::info!(session = %row.id, %why, "session-supervisor: a failover move is waiting on its replacement");
             Tried::Pending
         }
-        Outcome::AlreadyMoved(_) => Tried::Moved,
+        Outcome::AlreadyMoved(moved) => {
+            // `attempt` declines already-moved sessions directly; if this variant ever arrives
+            // here, the work is already on the replacement so do not alert the owner.
+            tracing::debug!(
+                session = %row.id,
+                to = %moved.session,
+                "session-supervisor: session was already moved"
+            );
+            Tried::Moved
+        }
         Outcome::NoLane { why, routing } => {
             tracing::info!(session = %row.id, %why, "session-supervisor: no lane could take a failed helper");
             record_event(

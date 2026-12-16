@@ -491,22 +491,25 @@ fn skipped_words(routing: &Value) -> String {
 }
 
 /// The session that took over from `row`, following moves to the newest one. `None` when `row`
-/// was never moved.
+/// was never moved. Queries specifically for `EVENT_TO` so busy sessions with many events cannot
+/// hide an earlier move behind a fixed event-window limit.
 pub fn already_moved(db: &Arc<Database>, row: &HarnessSessionRow) -> Option<Moved> {
     let mut current = row.clone();
     let mut last: Option<Moved> = None;
     for _ in 0..MAX_CHAIN {
         let id = current.id.clone();
-        let events = db
-            .with_conn(move |c| registry::list_events(c, &id, 500))
-            .unwrap_or_default();
-        let detail: Value = events
-            .iter()
-            .rev()
-            .find(|e| e.kind == EVENT_TO)
-            .and_then(|e| e.detail.as_deref())
-            .and_then(|d| serde_json::from_str(d).ok())?;
-        let to = detail["to"].as_str()?.to_string();
+        let Some(detail) = db
+            .with_conn(move |c| registry::latest_event_of(c, &id, &[EVENT_TO]))
+            .ok()
+            .flatten()
+            .and_then(|(e, _)| e.detail)
+            .and_then(|d| serde_json::from_str::<Value>(&d).ok())
+        else {
+            break;
+        };
+        let Some(to) = detail["to"].as_str().map(str::to_string) else {
+            break;
+        };
         let next = db.with_conn(|c| registry::get(c, &to)).ok().flatten();
         let harness = detail["harness_to"].as_str().unwrap_or_default();
         last = Some(Moved {
@@ -521,24 +524,32 @@ pub fn already_moved(db: &Arc<Database>, row: &HarnessSessionRow) -> Option<Move
             Some(n) if n.id != current.id => current = n,
             _ => break,
         }
-        // Only keep walking when the replacement was itself moved.
-        let nid = current.id.clone();
-        let moved_again = db
-            .with_conn(move |c| registry::list_events(c, &nid, 500))
-            .unwrap_or_default()
-            .iter()
-            .any(|e| e.kind == EVENT_TO);
-        if !moved_again {
-            break;
-        }
     }
     last
 }
 
-/// Whether a lane was turned down by the spawn limits rather than failing to start. Those errors
-/// are HQ's own fixed words.
-fn refused_by_limits(text: &str) -> bool {
-    text.contains("live cap") || text.contains("limit") || text.contains("budget")
+/// Safe fixed reason when a lane was turned down by HQ's spawn limits or budgets.
+/// Returns `None` for any other error so raw CLI or stderr text is never persisted or echoed.
+fn limit_reason(text: &str) -> Option<&'static str> {
+    if text.contains("max_live_per_harness")
+        || (text.contains("lane ") && text.contains(" is full"))
+    {
+        Some("its lane live limit was reached")
+    } else if text.contains("max_live_sessions") || text.contains("live cap") {
+        Some("the live session limit was reached")
+    } else if text.contains("max_spawns_per_hour") || text.contains("rate limit") {
+        Some("the hourly start limit was reached")
+    } else if text.contains("budget") && text.contains("is used up") {
+        Some("the harness budget is used up")
+    } else {
+        None
+    }
+}
+
+/// Canonical, case-folded lane name for matching `exclude` entries and tried lanes.
+fn canonical_lane(name: &str) -> String {
+    let lower = name.trim().to_ascii_lowercase();
+    super::spec::canonical_name(&lower).to_string()
 }
 
 fn decline(why: impl Into<String>) -> Outcome {
@@ -752,10 +763,11 @@ async fn try_attempt(
     };
     // A session that was already moved is not moved again from a stale copy of its row.
     let id = row.id.clone();
-    let events = db
-        .with_conn(move |c| registry::list_events(c, &id, 500))
-        .unwrap_or_default();
-    if let Some(moved) = events.iter().rev().find(|e| e.kind == EVENT_TO) {
+    if let Some((moved, _)) = db
+        .with_conn(move |c| registry::latest_event_of(c, &id, &[EVENT_TO]))
+        .ok()
+        .flatten()
+    {
         let to = moved
             .detail
             .as_deref()
@@ -839,10 +851,7 @@ async fn try_attempt(
     // Nothing was changed, so the screen is the lane's trouble and not the agent's own output:
     // rest the lane, so routing does not send the next start straight back to it.
     super::fallback::cool_down_for(db, host.name(), &row.harness, failure.kind, failure.words());
-    let tried: Vec<String> = chain
-        .iter()
-        .map(|r| super::spec::canonical_name(&r.harness).to_string())
-        .collect();
+    let tried: Vec<String> = chain.iter().map(|r| canonical_lane(&r.harness)).collect();
     let ctx = {
         let db2 = db.clone();
         agent_host::blocking(move || Context::load(&db2, purpose)).await?
@@ -869,23 +878,37 @@ async fn try_attempt(
         })
         .await?
     };
-    let excluded: Vec<String> = exclude
-        .iter()
-        .map(|e| super::spec::canonical_name(e.trim()).to_string())
-        .collect();
+    let excluded: Vec<String> = exclude.iter().map(|e| canonical_lane(e)).collect();
     // Lanes taken out before routing looks: the work already failed there, or the caller asked
-    // for them to be left out. Narrowing only; nothing here can add or prefer a lane.
+    // for them to be left out. Narrowing only; nothing here can add or prefer a lane, and a
+    // caller cannot exclude every other healthy lane to pin the one remaining lane.
     let mut rejected: Vec<(String, String)> = Vec::new();
     let mut usable: Vec<Lane> = Vec::new();
+    let mut healthy_before_exclude = 0usize;
+    let mut healthy_after_exclude = 0usize;
     for lane in &lanes {
-        let canon = super::spec::canonical_name(&lane.name).to_string();
+        let canon = canonical_lane(&lane.name);
         if tried.contains(&canon) {
             rejected.push((lane.name.clone(), "the work already failed there".into()));
-        } else if excluded.contains(&canon) {
-            rejected.push((lane.name.clone(), "left out by the caller".into()));
         } else {
-            usable.push(lane.clone());
+            let is_healthy = lane.unusable.is_none();
+            if is_healthy {
+                healthy_before_exclude += 1;
+            }
+            if excluded.contains(&canon) {
+                rejected.push((lane.name.clone(), "left out by the caller".into()));
+            } else {
+                if is_healthy {
+                    healthy_after_exclude += 1;
+                }
+                usable.push(lane.clone());
+            }
         }
+    }
+    if healthy_before_exclude >= 2 && healthy_after_exclude == 1 {
+        return Ok(decline(
+            "exclude cannot narrow multiple healthy lanes down to a single forced lane",
+        ));
     }
     let Some(choice) = pick_with(&usable, cfg.agent_host.routing.spread(), &avoid, &ctx) else {
         let mut why: Vec<String> = usable
@@ -967,7 +990,12 @@ async fn try_attempt(
                 first_slot = Some((at, slot));
                 break;
             }
-            Err(e) => refused.push((lane.clone(), e.to_string())),
+            Err(e) => {
+                let reason = limit_reason(&e.to_string())
+                    .unwrap_or("it could not reserve a slot")
+                    .to_string();
+                refused.push((lane.clone(), reason));
+            }
         }
     }
     let Some((first_at, first_slot)) = first_slot else {
@@ -1113,14 +1141,15 @@ async fn try_attempt(
     };
     let walk = fall_through(db, host.name(), eligible[first_at..].to_vec(), try_lane).await;
     let mut passed_over = refused;
-    // What a failed start printed is not copied: a lane that was unavailable gets fixed words.
+    // What a failed start printed is not copied: every reason is mapped to fixed words so raw
+    // CLI or stderr text is never persisted or echoed.
     let start_words = |e: &anyhow::Error| {
         let text = e.to_string();
         match super::fallback::unavailable_kind(&text) {
             Some(kind) => kind.words().to_string(),
-            // A slot the limits refused is already in fixed words; a failed start is not.
-            None if refused_by_limits(&text) => text,
-            None => "it could not be started".to_string(),
+            None => limit_reason(&text)
+                .unwrap_or("it could not be started")
+                .to_string(),
         }
     };
     passed_over.extend(

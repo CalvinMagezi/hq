@@ -34,7 +34,7 @@ impl HqTool for HarnessSessionFailoverTool {
                 "exclude": {
                     "type": "array",
                     "items": { "type": "string" },
-                    "description": "Lanes to leave out of the choice. This only narrows: HQ still picks the lane from the routing order, and a lane named here is never a preferred target."
+                    "description": "Lanes to leave out of the choice (case-insensitive). This only narrows and cannot pin a single remaining lane when multiple healthy lanes exist: HQ still picks from the routing order."
                 }
             },
             "required": ["session_id"]
@@ -46,6 +46,22 @@ impl HqTool for HarnessSessionFailoverTool {
     }
 
     async fn execute(&self, args: Value) -> Result<Value> {
+        self.execute_with(
+            args,
+            |name| agent_host::host(Some(name)),
+            hq_core::config::HqConfig::load,
+        )
+        .await
+    }
+}
+
+impl HarnessSessionFailoverTool {
+    async fn execute_with(
+        &self,
+        args: Value,
+        resolve_host: impl FnOnce(&str) -> Result<agent_host::Host>,
+        load_cfg: impl FnOnce() -> Result<hq_core::config::HqConfig>,
+    ) -> Result<Value> {
         let chat = self
             .chat
             .as_ref()
@@ -77,11 +93,11 @@ impl HqTool for HarnessSessionFailoverTool {
         {
             bail!("the session is not the running session this Drive turn controls");
         }
-        let host = agent_host::host(Some(&row.host))?;
+        let host = resolve_host(&row.host)?;
         let screen_host = host.clone();
         let target = row.agent_name.clone();
         let screen = agent_host::blocking(move || screen_host.read(&target, 40)).await??;
-        let cfg = hq_core::config::HqConfig::load()?;
+        let cfg = load_cfg()?;
         let outcome =
             failover::attempt_from_driver(&db, &cfg, &row, &screen, chat, host, &exclude).await;
         match outcome {
@@ -130,5 +146,150 @@ fn record_decline(db: &Arc<Database>, id: &str, why: &str, routing: Option<&Valu
         )
     }) {
         tracing::warn!(error = %e, "failover: could not record the decline");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent_host::scripted::ScriptedHost;
+    use hq_core::config::HqConfig;
+    use hq_db::harness_sessions_registry::{self as registry, NewSession, Placement};
+    use std::os::unix::fs::PermissionsExt;
+
+    fn driver_chat() -> WatchingChat {
+        WatchingChat {
+            thread: "th-1".into(),
+            driver_turn: true,
+            drive_new: false,
+            drive_after_untrusted: false,
+            from_ask: false,
+        }
+    }
+
+    fn seed_driven(db: &Arc<Database>, id: &str) {
+        db.with_conn(|c| {
+            registry::insert(
+                c,
+                &NewSession {
+                    id,
+                    harness: "claude-code",
+                    label: "test",
+                    cwd: "/t",
+                    mission_id: None,
+                    placement: Placement {
+                        host: "local",
+                        agent_name: id,
+                        workspace_id: "w1",
+                        pane_id: "w1:p1",
+                    },
+                    purpose: None,
+                },
+            )?;
+            registry::watch_from_chat(c, id, "th-1", true)?;
+            hq_db::session_briefs::record(c, id, "fix the bug")?;
+            hq_db::session_checkouts::record(
+                c,
+                &hq_db::session_checkouts::NewCheckout {
+                    session_id: id,
+                    folder: "/t",
+                    worktree: None,
+                    repo: None,
+                    branch: None,
+                    detached: None,
+                    owns: &[],
+                    head: Some("abc"),
+                },
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    fn screen_host(screen: &str) -> (tempfile::TempDir, agent_host::Host) {
+        let dir = tempfile::tempdir().unwrap();
+        let tree =
+            r#"{"id":"x","result":{"branch":null,"head":"abc","changed":0,"ahead":0,"behind":0}}"#;
+        let script = format!(
+            "#!/bin/sh\ncase \"$*\" in\n  *\"agent read\"*) printf '%s' '{}' ;;\n  *\"worktree status\"*) printf '%s' '{tree}' ;;\n  *) exit 2 ;;\nesac\n",
+            screen.replace('\'', "")
+        );
+        let path = dir.path().join("scripted-host");
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (
+            dir,
+            Arc::new(ScriptedHost::new(path).without_binary_preflight()),
+        )
+    }
+
+    fn declined_details(db: &Arc<Database>, id: &str) -> Vec<Value> {
+        let id = id.to_string();
+        db.with_conn(move |c| registry::list_events(c, &id, 50))
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.kind == "failover_declined")
+            .filter_map(|e| e.detail.and_then(|d| serde_json::from_str(&d).ok()))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn tool_path_records_failover_declined_on_no_lane() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        seed_driven(&db, "hs-tool-nl");
+        let (_dir, host) = screen_host("Invalid API key · Please run /login\n");
+        let mut cfg = HqConfig::default();
+        cfg.agent_host.routing.code = vec!["claude-code".into(), "codex".into(), "cursor".into()];
+        let tool = HarnessSessionFailoverTool {
+            db: db.clone(),
+            chat: Some(driver_chat()),
+        };
+        let err = tool
+            .execute_with(
+                json!({"session_id": "hs-tool-nl", "exclude": ["codex", "cursor"]}),
+                |_| Ok(host),
+                || Ok(cfg),
+            )
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("Routing:"), "{err}");
+
+        let declined = declined_details(&db, "hs-tool-nl");
+        assert_eq!(declined.len(), 1, "{declined:?}");
+        assert_eq!(declined[0]["via"], "drive_tool");
+        assert!(declined[0]["why"].as_str().is_some_and(|w| !w.is_empty()));
+        let skipped = declined[0]["routing"]["skipped"].as_array().unwrap();
+        assert!(
+            skipped.iter().any(|s| s["harness"] == "codex"),
+            "{skipped:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn tool_path_records_failover_declined_on_declined_outcome() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        seed_driven(&db, "hs-tool-dec");
+        let (_dir, host) = screen_host("working normally...\n> ");
+        let cfg = HqConfig::default();
+        let tool = HarnessSessionFailoverTool {
+            db: db.clone(),
+            chat: Some(driver_chat()),
+        };
+        let err = tool
+            .execute_with(
+                json!({"session_id": "hs-tool-dec"}),
+                |_| Ok(host),
+                || Ok(cfg),
+            )
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("does not show"), "{err}");
+
+        let declined = declined_details(&db, "hs-tool-dec");
+        assert_eq!(declined.len(), 1, "{declined:?}");
+        assert_eq!(declined[0]["via"], "drive_tool");
+        assert!(declined[0]["routing"].is_null(), "{declined:?}");
     }
 }

@@ -1304,10 +1304,12 @@ async fn the_task_comment_names_the_choice_and_what_was_passed_over() {
         .with_conn(|c| registry::get(c, &row.id))
         .unwrap()
         .unwrap();
+    let mut cfg = config();
+    cfg.agent_host.routing.code.push("opencode".into());
     let (_dir, host) = scripted(0, 0);
     let out = attempt_from_driver(
         &db,
-        &config(),
+        &cfg,
         &row,
         AUTH,
         &driver_chat(),
@@ -1328,10 +1330,12 @@ async fn the_task_comment_names_the_choice_and_what_was_passed_over() {
 async fn exclude_only_narrows_the_choice() {
     let db = Arc::new(Database::open_memory().unwrap());
     let row = failed_session(&db, "hs-excl");
+    let mut cfg = config();
+    cfg.agent_host.routing.code.push("opencode".into());
     let (_dir, host) = scripted(0, 0);
     let out = attempt_from_driver(
         &db,
-        &config(),
+        &cfg,
         &row,
         AUTH,
         &driver_chat(),
@@ -1350,6 +1354,208 @@ async fn exclude_only_narrows_the_choice() {
             .iter()
             .any(|s| s["harness"] == "codex" && s["why"] == "left out by the caller")
     );
+}
+
+#[tokio::test]
+async fn exclude_cannot_pin_a_single_remaining_healthy_lane() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-pin");
+    let (_dir, host) = scripted(0, 0);
+    // Routing has claude-code (failed), codex, cursor. Excluding codex leaves only cursor forced.
+    let out = attempt_from_driver(
+        &db,
+        &config(),
+        &row,
+        AUTH,
+        &driver_chat(),
+        Arc::new(host),
+        &["codex".to_string()],
+    )
+    .await;
+    assert!(
+        matches!(out, Outcome::Declined(ref w) if w.contains("single forced lane")),
+        "{out:?}"
+    );
+    assert_eq!(status_of(&db, "hs-pin"), registry::STATUS_RUNNING);
+
+    // Same guard with 4 lanes when 2 of 3 healthy lanes are excluded.
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-pin4");
+    let mut cfg = config();
+    cfg.agent_host.routing.code.push("opencode".into());
+    let (_dir, host) = scripted(0, 0);
+    let out = attempt_from_driver(
+        &db,
+        &cfg,
+        &row,
+        AUTH,
+        &driver_chat(),
+        Arc::new(host),
+        &["codex".to_string(), "opencode".to_string()],
+    )
+    .await;
+    assert!(
+        matches!(out, Outcome::Declined(ref w) if w.contains("single forced lane")),
+        "{out:?}"
+    );
+}
+
+#[tokio::test]
+async fn exclude_matching_is_case_insensitive_and_resolves_aliases() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-case");
+    let mut cfg = HqConfig::default();
+    cfg.agent_host.routing.code = vec![
+        "claude-code".into(),
+        "codex".into(),
+        "cursor".into(),
+        "antigravity".into(),
+    ];
+    let (_dir, host) = scripted(0, 0);
+    let out = attempt_from_driver(
+        &db,
+        &cfg,
+        &row,
+        AUTH,
+        &driver_chat(),
+        Arc::new(host),
+        &["  CoDeX  ".to_string()],
+    )
+    .await;
+    let Outcome::Moved(moved) = out else {
+        panic!("{out:?}");
+    };
+    assert_eq!(moved.harness, "cursor");
+    assert!(
+        moved.routing["skipped"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["harness"] == "codex" && s["why"] == "left out by the caller"),
+        "{:?}",
+        moved.routing
+    );
+
+    // Mixed-case alias "AGY" resolves to "antigravity" and triggers the single-forced-lane guard.
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-alias");
+    let (_dir, host) = scripted(0, 0);
+    let out = attempt_from_driver(
+        &db,
+        &cfg,
+        &row,
+        AUTH,
+        &driver_chat(),
+        Arc::new(host),
+        &["CODEX".to_string(), "AGY".to_string()],
+    )
+    .await;
+    assert!(
+        matches!(out, Outcome::Declined(ref w) if w.contains("single forced lane")),
+        "{out:?}"
+    );
+}
+
+#[tokio::test]
+async fn raw_cli_error_mentioning_limit_is_never_persisted_or_echoed() {
+    assert_eq!(
+        limit_reason("stderr: secret_token=abc123 exceeded memory limit"),
+        None
+    );
+    assert_eq!(
+        limit_reason("cli error: budget flag missing for /Users/secret/path"),
+        None
+    );
+    assert!(
+        limit_reason("2 sessions outside a team are already active (at most 1, agent_host.spawn_limits.max_live_sessions)")
+            .is_some()
+    );
+
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-rawerr");
+    let task = link_task(&db, "hs-rawerr");
+    let row = HarnessSessionRow {
+        mission_id: Some(task.clone()),
+        ..row
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let sentinel = "SECRET_CLI_STDERR_TOKEN_999";
+    let script = format!(
+        "#!/bin/sh\ncase \"$*\" in\n  *\"worktree status\"*) printf '%s' '{}' ;;\n  *\"workspace close\"*) printf '%s' '{OK}' ;;\n  *\"workspace create\"*) echo '{sentinel}: exceeded memory limit and budget' >&2; exit 1 ;;\n  *) exit 2 ;;\nesac\n",
+        status(0, 0)
+    );
+    let path = dir.path().join("scripted-host");
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let host = ScriptedHost::new(path).without_binary_preflight();
+
+    let out = attempt_from_driver(
+        &db,
+        &config(),
+        &row,
+        SIGN_IN,
+        &driver_chat(),
+        Arc::new(host),
+        &[],
+    )
+    .await;
+    let Outcome::NoLane { why, routing } = out else {
+        panic!("expected NoLane: {out:?}");
+    };
+    assert!(!why.contains(sentinel), "raw stderr leaked in why: {why}");
+    let routing_str = routing.to_string();
+    assert!(
+        !routing_str.contains(sentinel),
+        "raw stderr leaked in routing: {routing_str}"
+    );
+    let events = db
+        .with_conn(|c| registry::list_events(c, "hs-rawerr", 100))
+        .unwrap();
+    for ev in &events {
+        let d = ev.detail.as_deref().unwrap_or_default();
+        assert!(
+            !d.contains(sentinel),
+            "raw stderr leaked in event {}: {d}",
+            ev.kind
+        );
+    }
+    let comments = db
+        .with_conn(|c| hq_db::tasks::list_comments(c, &task))
+        .unwrap();
+    for c in &comments {
+        assert!(
+            !c.body.contains(sentinel),
+            "raw stderr leaked in task comment: {}",
+            c.body
+        );
+    }
+}
+
+#[test]
+fn already_moved_finds_move_behind_more_than_500_later_events() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-busy");
+    db.with_conn(|c| {
+        registry::record_event(
+            c,
+            "hs-busy",
+            EVENT_TO,
+            "hq",
+            Some(
+                &json!({"to": "hs-next", "harness_to": "codex", "routing": {"harness": "codex"}})
+                    .to_string(),
+            ),
+        )?;
+        for i in 0..520 {
+            registry::record_event(c, "hs-busy", "heartbeat", "hq", Some(&format!("{i}")))?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    let moved =
+        already_moved(&db, &row).expect("move event must not be hidden by 520 later events");
+    assert_eq!(moved.session, "hs-next");
+    assert_eq!(moved.harness, "codex");
 }
 
 #[tokio::test]
