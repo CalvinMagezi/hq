@@ -298,6 +298,7 @@ impl AgentSession {
                 active_backend,
                 ..
             } = out;
+            self.turn_backend = active_backend.clone();
 
             if !content.is_empty() {
                 last_text = content.clone();

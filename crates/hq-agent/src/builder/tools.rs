@@ -306,6 +306,14 @@ impl SessionBuilder {
             vault_path.to_path_buf(),
         ));
 
+        // A second opinion from another model family, read from `advisor:` in the config.
+        if let Some(ref db) = shared_db {
+            tools.extend(hq_tools::advisor::create_advisor_tools(
+                db.clone(),
+                &self.config,
+            ));
+        }
+
         // Shortcut tools — lightweight wrappers for Weak/relay sessions.
         // Must be registered before the profile filter so Weak sessions have tools.
         if let Some(ref db) = shared_db {

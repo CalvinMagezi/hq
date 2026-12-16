@@ -195,7 +195,10 @@ impl AgentSession {
     /// is dropped before this session's own are added; otherwise it could name itself as another
     /// session or a connector. The MCP gateway does the same for its callers.
     pub(super) fn attested_arguments(&self, arguments: &serde_json::Value) -> serde_json::Value {
-        use hq_tools::provenance::{NATIVE_AGENT_ARG, NATIVE_LEASES_ARG, NATIVE_SESSION_ARG};
+        use hq_tools::provenance::{
+            NATIVE_AGENT_ARG, NATIVE_BACKEND_ARG, NATIVE_LEASES_ARG, NATIVE_MODEL_ARG,
+            NATIVE_RUN_ARG, NATIVE_SESSION_ARG, NATIVE_TAINTED_ARG,
+        };
 
         let mut args = arguments.clone();
         let Some(object) = args.as_object_mut() else {
@@ -207,6 +210,17 @@ impl AgentSession {
             NATIVE_AGENT_ARG.into(),
             self.config.agent_name.clone().into(),
         );
+        // Which model is running this turn, and which turn it is: `hq_advise` picks another model
+        // family and counts its calls per turn from these.
+        object.insert(NATIVE_RUN_ARG.into(), self.run_id.clone().into());
+        object.insert(NATIVE_BACKEND_ARG.into(), self.turn_backend.clone().into());
+        object.insert(
+            NATIVE_MODEL_ARG.into(),
+            self.last_resolved_model.clone().unwrap_or_default().into(),
+        );
+        // A session that cannot say counts as tainted, as the skill review does.
+        let tainted = self.taint.as_ref().is_none_or(|t| t.is_hard_tainted());
+        object.insert(NATIVE_TAINTED_ARG.into(), tainted.into());
         let leases = self
             .held_leases
             .lock()

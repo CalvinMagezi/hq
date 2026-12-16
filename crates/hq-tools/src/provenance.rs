@@ -25,6 +25,15 @@ pub const NATIVE_AGENT_ARG: &str = "_hq_native_agent";
 /// Set by a native agent session: ids of the task leases it was handed, newest last. Whether any
 /// is still live, and on which task, is read from the database when a write is recorded.
 pub const NATIVE_LEASES_ARG: &str = "_hq_native_leases";
+/// Set by a native agent session: the backend that ran the turn's last model call.
+pub const NATIVE_BACKEND_ARG: &str = "_hq_native_backend";
+/// Set by a native agent session: the model that backend answered with.
+pub const NATIVE_MODEL_ARG: &str = "_hq_native_model";
+/// Set by a native agent session: one id per agent turn (`hq_advise` counts its calls by it).
+pub const NATIVE_RUN_ARG: &str = "_hq_native_run";
+/// Set by a native agent session: whether it has read content an outsider could have written
+/// (`true` also when the session cannot tell). `hq_advise` sends nothing out when it is.
+pub const NATIVE_TAINTED_ARG: &str = "_hq_native_tainted";
 /// Everything a native session sets starts with this; the gateway drops all of it from callers.
 pub const NATIVE_ARG_PREFIX: &str = "_hq_native_";
 

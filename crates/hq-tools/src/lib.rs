@@ -17,6 +17,7 @@ pub mod lane_quotas;
 pub mod presence;
 pub mod subagent_runs;
 
+pub mod advisor;
 pub mod agent_host;
 pub mod approval_note;
 pub mod brand;

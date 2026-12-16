@@ -225,7 +225,8 @@ fn should_fail_over(err: &anyhow::Error) -> bool {
     }
 }
 
-fn backend_class(entry: &BackendEntry) -> ProviderClass {
+/// How a backend bills: per token, or nothing per call (local or flat-rate).
+pub fn backend_class(entry: &BackendEntry) -> ProviderClass {
     match entry.kind {
         BackendKind::GithubCopilotApi
         | BackendKind::GithubCopilotCli

@@ -249,6 +249,9 @@ pub struct AgentSession {
     /// counted as the hint being followed. Never sent anywhere.
     pub(super) last_hinted: Vec<String>,
     pub last_resolved_model: Option<String>,
+    /// The backend that answered the current turn's last model call, which may be a fallback.
+    /// Attested to tools (`hq_advise` asks a different model family than this one).
+    pub(super) turn_backend: String,
     pub session_id: String,
     pub(super) telemetry_db: Option<Arc<hq_db::Database>>,
     /// Skill hint index, used to auto-load matching skills on the first user
@@ -340,6 +343,7 @@ impl AgentSession {
             turn_recall: None,
             last_hinted: Vec::new(),
             last_resolved_model: None,
+            turn_backend: String::new(),
             session_id: uuid::Uuid::new_v4().to_string(),
             telemetry_db: None,
             skill_index: None,
