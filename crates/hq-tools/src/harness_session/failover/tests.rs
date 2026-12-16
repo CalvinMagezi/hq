@@ -174,6 +174,10 @@ fn scripted_failing(changed: usize, ahead: u32, fails: u32) -> (tempfile::TempDi
         ("worktree status", status(changed, ahead)),
         ("workspace close", OK.to_string()),
         ("agent start", OK.to_string()),
+        (
+            "agent list",
+            r#"{"id":"x","result":{"agents":[]}}"#.to_string(),
+        ),
         ("agent get", agent("hs-x")),
         ("agent prompt", OK.to_string()),
     ];
@@ -1004,4 +1008,183 @@ async fn an_explicit_model_goes_with_the_work() {
         .unwrap();
     assert_eq!(new.model.as_deref(), Some("gpt-5"));
     assert!(calls(&dir).contains("gpt-5"), "{}", calls(&dir));
+}
+
+/// Puts `hook` (shell `case` arms) ahead of the scripted host's own answers.
+fn prepend_arms(dir: &tempfile::TempDir, hook: &str) {
+    let path = dir.path().join("scripted-host");
+    let script = std::fs::read_to_string(&path).unwrap();
+    let marker = "case \"$*\" in\n";
+    let (first, rest) = script.split_once(marker).unwrap();
+    std::fs::write(&path, format!("{first}{marker}{hook}{rest}")).unwrap();
+}
+
+/// The host lists a live agent called `name` (and nothing else).
+fn lists_live_agent(dir: &tempfile::TempDir, name: &str) {
+    let listed = format!(
+        r#"{{"id":"x","result":{{"agents":[{{"agent":"codex","agent_status":"working","cwd":"/t","name":"{name}","pane_id":"w7:p1","workspace_id":"w7","tab_id":"w7:t1","state_change_seq":1}}]}}}}"#
+    );
+    prepend_arms(
+        dir,
+        &format!("  *\"agent list\"*) printf '%s' '{listed}'; exit 0 ;;\n"),
+    );
+}
+
+fn reopen_attempt(db: &Arc<Database>, id: &str, tries: i64) {
+    db.with_conn(|c| {
+        for _ in 0..tries {
+            failover_attempts::begin(c, id, &auth_failure().to_json(), 1)?;
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
+fn attempt_status(db: &Arc<Database>, id: &str) -> failover_attempts::Attempt {
+    db.with_conn(|c| failover_attempts::get(c, id))
+        .unwrap()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_retry_waits_for_a_launch_still_starting_on_another_lane() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-cross");
+    let nonce = failover_attempts::nonce_for("hs-cross");
+    // The first try was cut off; its launch on cursor is live on the host and has no row yet.
+    reopen_attempt(&db, "hs-cross", 1);
+    let (dir, host) = scripted(0, 0);
+    lists_live_agent(&dir, &format!("hs-cursor-{nonce}"));
+    let host: Host = Arc::new(host);
+
+    let out = attempt(&db, &config(), &row, &auth_failure(), host.clone()).await;
+    assert!(matches!(out, Outcome::Pending(_)), "{out:?}");
+    assert!(
+        !calls(&dir).contains("workspace create"),
+        "no second replacement beside the live one: {}",
+        calls(&dir)
+    );
+    let a = attempt_status(&db, "hs-cross");
+    assert_eq!(
+        (a.status.as_str(), a.tries),
+        (failover_attempts::STARTED, 1)
+    );
+    assert_eq!(status_of(&db, "hs-cross"), registry::STATUS_RUNNING);
+
+    // Once that launch has its row, the move is that session.
+    plain_session(&db, &format!("hs-cursor-{nonce}"), "cursor");
+    let out = attempt(&db, &config(), &row, &auth_failure(), host).await;
+    let Outcome::Moved(moved) = out else {
+        panic!("not moved: {out:?}");
+    };
+    assert_eq!(moved.session, format!("hs-cursor-{nonce}"));
+    assert!(!calls(&dir).contains("workspace create"));
+    assert_eq!(
+        attempt_status(&db, "hs-cross").status,
+        failover_attempts::MOVED
+    );
+}
+
+#[tokio::test]
+async fn a_retry_that_cannot_list_the_host_waits_instead_of_guessing() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-blind");
+    reopen_attempt(&db, "hs-blind", 1);
+    let (dir, host) = scripted(0, 0);
+    prepend_arms(&dir, "  *\"agent list\"*) echo down >&2; exit 1 ;;\n");
+
+    let out = attempt(&db, &config(), &row, &auth_failure(), Arc::new(host)).await;
+
+    assert!(matches!(out, Outcome::Pending(_)), "{out:?}");
+    assert!(!calls(&dir).contains("workspace create"));
+    assert_eq!(
+        attempt_status(&db, "hs-blind").status,
+        failover_attempts::STARTED
+    );
+}
+
+#[tokio::test]
+async fn a_retry_on_an_already_stopped_source_goes_ahead_when_its_folder_is_gone() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-gone");
+    // The first try looked, found nothing changed, stopped the session and was cut off.
+    reopen_attempt(&db, "hs-gone", 1);
+    db.with_conn(|c| registry::set_status(c, "hs-gone", registry::STATUS_STOPPED))
+        .unwrap();
+    let row = HarnessSessionRow {
+        status: registry::STATUS_STOPPED.into(),
+        ..row
+    };
+    let (dir, host) = scripted(0, 0);
+    prepend_arms(
+        &dir,
+        "  *\"worktree status\"*) echo 'no such folder' >&2; exit 1 ;;\n",
+    );
+
+    let out = attempt(&db, &config(), &row, &auth_failure(), Arc::new(host)).await;
+
+    let Outcome::Moved(moved) = out else {
+        panic!("a stopped source is not left because it cannot be read: {out:?}");
+    };
+    assert_eq!(moved.harness, "codex");
+    let a = attempt_status(&db, "hs-gone");
+    assert_eq!(
+        (a.status.as_str(), a.tries),
+        (failover_attempts::MOVED, 2),
+        "{a:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_failure_after_the_replacement_started_is_never_settled_as_declined() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-late");
+    let task = link_task(&db, "hs-late");
+    let row = HarnessSessionRow {
+        mission_id: Some(task),
+        ..row
+    };
+    // Only the move's own task comment fails, after the replacement is up.
+    db.with_conn(|c| {
+        c.execute_batch(
+            "CREATE TRIGGER no_move_comment BEFORE INSERT ON task_comments
+             WHEN NEW.body LIKE 'HQ moved this work%'
+             BEGIN SELECT RAISE(ABORT, 'comments are down'); END",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let (_dir, host) = scripted(0, 0);
+    let host: Host = Arc::new(host);
+
+    let out = attempt(&db, &config(), &row, &auth_failure(), host.clone()).await;
+
+    assert!(matches!(out, Outcome::Pending(_)), "{out:?}");
+    let nonce = failover_attempts::nonce_for("hs-late");
+    let replacement = db
+        .with_conn(|c| failover_attempts::landed_replacement(c, &nonce))
+        .unwrap()
+        .expect("the replacement exists");
+    assert_eq!(
+        attempt_status(&db, "hs-late").status,
+        failover_attempts::STARTED,
+        "not declined: the next pass can still finish it"
+    );
+    assert!(
+        !kinds(&db, "hs-late").contains(&EVENT_TO.to_string())
+            && !kinds(&db, &replacement).contains(&EVENT_FROM.to_string()),
+        "nothing of the move is half written"
+    );
+
+    db.with_conn(|c| Ok(c.execute_batch("DROP TRIGGER no_move_comment")?))
+        .unwrap();
+    let out = attempt(&db, &config(), &row, &auth_failure(), host).await;
+    let Outcome::Moved(moved) = out else {
+        panic!("not finished: {out:?}");
+    };
+    assert_eq!(moved.session, replacement, "the same session, not a second");
+    assert_eq!(
+        attempt_status(&db, "hs-late").status,
+        failover_attempts::MOVED
+    );
 }

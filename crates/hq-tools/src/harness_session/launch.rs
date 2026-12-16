@@ -1199,6 +1199,18 @@ pub(crate) async fn spawn_on(
     host: Host,
     req: SpawnRequest<'_>,
 ) -> Result<Value> {
+    spawn_on_as(db, host, req, None).await
+}
+
+/// `spawn_on` with the tail of the new session's id fixed by the caller. A retry of the same start
+/// then names the same session: if the first try's launch landed after its caller gave up, the
+/// second cannot record another one beside it.
+pub(crate) async fn spawn_on_as(
+    db: &Arc<Database>,
+    host: Host,
+    req: SpawnRequest<'_>,
+    id_tail: Option<&str>,
+) -> Result<Value> {
     let harness = resolve(req.harness)?.with_model(req.model)?;
     let purpose = purpose_for(&harness, req.purpose)?;
     check_observe(req.observe.len(), req.mission_id.is_some())?;
@@ -1236,7 +1248,10 @@ pub(crate) async fn spawn_on(
         goal: goal_text.as_deref(),
         done_criteria: done_text.as_deref(),
     };
-    let session_id = new_session_id(&harness.name);
+    let session_id = match id_tail {
+        Some(tail) => session_id_with_tail(&harness.name, tail),
+        None => new_session_id(&harness.name),
+    };
     // A helper under a job card is linked and held to the strict sandbox before anything is made.
     // The slot goes back unless the helper really starts (any early return drops it).
     let job_slot = super::job_card::reserve(db, &session_id, chrono::Utc::now().timestamp())?;

@@ -36,6 +36,7 @@ pub mod host_jobs;
 pub mod lane_health;
 
 pub mod envelope_audit;
+pub mod failover_attempts;
 pub mod handoffs;
 pub mod helper_pauses;
 pub mod host_outages;

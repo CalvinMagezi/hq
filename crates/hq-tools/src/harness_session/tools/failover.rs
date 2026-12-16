@@ -72,7 +72,9 @@ impl HqTool for HarnessSessionFailoverTool {
                 "harness": moved.harness,
                 "failed_harness": moved.from_harness
             })),
-            failover::Outcome::Declined(why) | failover::Outcome::Worked(why) => bail!(why),
+            failover::Outcome::Declined(why)
+            | failover::Outcome::Worked(why)
+            | failover::Outcome::Pending(why) => bail!(why),
         }
     }
 }

@@ -289,7 +289,8 @@ pub(super) async fn screen_failure(
     resolve: &HostResolver,
 ) -> bool {
     match failover::try_move(db, cfg, row, failure, resolve).await {
-        failover::Tried::Moved => true,
+        // A replacement is on its way: nothing to raise now, and the owner hears if it is not.
+        failover::Tried::Moved | failover::Tried::Pending => true,
         failover::Tried::Declined(why) => {
             alert_error_screen(db, row, seq, failure, Some(&why));
             true
