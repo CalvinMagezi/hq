@@ -702,6 +702,45 @@ mod tests {
     }
 
     #[test]
+    fn failover_attempts_reach_a_fresh_and_an_existing_database() {
+        let has_table = |c: &rusqlite::Connection| -> bool {
+            c.query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name = 'failover_attempts'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap()
+                > 0
+        };
+        let fresh = rusqlite::Connection::open_in_memory().unwrap();
+        super::run(&fresh).unwrap();
+        assert!(has_table(&fresh));
+
+        // A database from before the table, holding a session, rolls forward and keeps it.
+        let existing = rusqlite::Connection::open_in_memory().unwrap();
+        let idx = super::MIGRATIONS
+            .iter()
+            .position(|(v, _)| *v == "219_failover_attempts")
+            .unwrap();
+        super::apply(&existing, &super::MIGRATIONS[..idx]).unwrap();
+        assert!(!has_table(&existing));
+        existing
+            .execute(
+                "INSERT INTO harness_sessions (id, harness, label, host, agent_name, workspace_id, pane_id, cwd, logfile, purpose)
+                 VALUES ('hs-a-1', 'codex', 'x', 'laptop', 'a', 'w', 'p', '/w', '', 'code')",
+                [],
+            )
+            .unwrap();
+        super::run(&existing).unwrap();
+        assert!(has_table(&existing));
+        let sessions: i64 = existing
+            .query_row("SELECT COUNT(*) FROM harness_sessions", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(sessions, 1, "existing sessions are kept");
+        super::run(&existing).unwrap();
+    }
+
+    #[test]
     fn web_device_tokens_reach_a_fresh_and_an_existing_database() {
         let tables = |c: &rusqlite::Connection| -> i64 {
             c.query_row(

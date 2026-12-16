@@ -749,6 +749,8 @@ async fn supervise(
             tracing::warn!(error = %e, "session-supervisor: could not restore Drive for a resumed task")
         }
     }
+    // A failover move the sweep timeout cut off is finished or reported before this sweep's work.
+    failover::recover_interrupted(db, sweep.config.as_deref(), &resolve).await;
     // Messages that can no longer arrive (older than their 24 hours) are told to their senders.
     hq_tools::harness_session::finish_record::note_undelivered(db, None);
     let running = db.with_conn(|c| registry::list(c, Some(registry::STATUS_RUNNING), 100))?;

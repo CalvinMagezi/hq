@@ -4,6 +4,7 @@
 //! find the host, ask, write down what came of it.
 
 use super::*;
+use hq_db::failover_attempts;
 use hq_tools::harness_session::failover::{self, Failure, Outcome};
 
 /// What came of an attempt to move a failed helper.
@@ -64,4 +65,139 @@ pub(super) async fn try_move(
 /// The sentence the owner's item adds when HQ tried and could not move the work.
 pub(super) fn declined_line(why: &str) -> String {
     format!(" HQ tried to move the work to another lane first and could not: {why}.")
+}
+
+/// How long a move may be under way before a sweep looks at it again. The sweep that began it is
+/// cut off at 60 seconds, and a launch that outlived it can still land after that.
+const RECOVER_AFTER_SECS: i64 = 120;
+/// A move that is still not done after this long is reported, not retried.
+const GIVE_UP_AFTER_SECS: i64 = 15 * 60;
+/// Tries (the first included) before a move is reported instead of retried.
+const MAX_TRIES: i64 = 3;
+/// Moves one sweep looks at, so recovery cannot use up the sweep it runs in.
+const MAX_PER_SWEEP: usize = 2;
+
+/// Finds moves the 60-second sweep timeout cut off (`failover_attempts` rows still `started`) and
+/// finishes each: the replacement that landed is adopted, otherwise the move is tried again, and
+/// when it cannot be finished the owner is told. A retry names the same replacement session, so it
+/// never starts a second one for the same failed helper.
+pub(super) async fn recover_interrupted(
+    db: &Database,
+    cfg: Option<&HqConfig>,
+    resolve: &HostResolver,
+) {
+    let started = match db.with_conn(failover_attempts::list_started) {
+        Ok(rows) => rows,
+        Err(e) => {
+            tracing::warn!(error = %e, "session-supervisor: could not read the failover attempts");
+            return;
+        }
+    };
+    let now = chrono::Utc::now().timestamp();
+    let mut looked_at = 0;
+    for attempt in started {
+        // A move that is still running in this process is not interrupted.
+        if failover::in_flight(&attempt.session_id) || now - attempt.started_at < RECOVER_AFTER_SECS
+        {
+            continue;
+        }
+        if looked_at >= MAX_PER_SWEEP {
+            break;
+        }
+        looked_at += 1;
+        recover_one(db, cfg, resolve, &attempt, now).await;
+    }
+}
+
+async fn recover_one(
+    db: &Database,
+    cfg: Option<&HqConfig>,
+    resolve: &HostResolver,
+    attempt: &failover_attempts::Attempt,
+    now: i64,
+) {
+    let id = attempt.session_id.clone();
+    let row = db.with_conn(|c| registry::get(c, &id)).ok().flatten();
+    let failure = Failure::from_json(&attempt.failure);
+    let (Some(row), Some(failure)) = (row, failure) else {
+        end(db, attempt, now, "the failed session or its record is gone");
+        return;
+    };
+    let give_up = cfg.is_none()
+        || attempt.tries >= MAX_TRIES
+        || now - attempt.started_at > GIVE_UP_AFTER_SECS;
+    if give_up {
+        // Out of tries: no new replacement is started, but one that landed is still adopted.
+        let nonce = attempt.nonce.clone();
+        let landed = db
+            .with_conn(move |c| failover_attempts::landed_replacement(c, &nonce))
+            .ok()
+            .flatten();
+        if landed.is_none() {
+            let why = "the move was cut off and did not finish after repeated tries";
+            end(db, attempt, now, why);
+            report_unfinished(db, &row, &failure, why);
+            return;
+        }
+    }
+    let why = match try_move(db, cfg, &row, &failure, resolve).await {
+        Tried::Moved => {
+            tracing::info!(session = %row.id, tries = attempt.tries, "session-supervisor: an interrupted failover move was finished");
+            return;
+        }
+        Tried::Declined(why) => why,
+        Tried::Worked => "it had already done work, so its screen is its own output".to_string(),
+    };
+    let settled = db
+        .with_conn(|c| failover_attempts::get(c, &attempt.session_id))
+        .ok()
+        .flatten();
+    // `try_move` settles what it decided. Still `started` means it never reached the move (the
+    // host did not answer, say), which is tried again until the move is out of time.
+    if settled.is_some_and(|a| a.status == failover_attempts::STARTED) {
+        if !give_up {
+            return;
+        }
+        end(db, attempt, now, &why);
+    }
+    report_unfinished(db, &row, &failure, &why);
+}
+
+fn end(db: &Database, attempt: &failover_attempts::Attempt, now: i64, why: &str) {
+    let (id, why) = (attempt.session_id.clone(), why.to_string());
+    let _ = db.with_conn(move |c| {
+        failover_attempts::settle(c, &id, failover_attempts::GAVE_UP, None, Some(&why), now)
+    });
+}
+
+/// The owner's item for a move that was cut off and could not be finished: what happened to the
+/// work and what to do, in HQ's own words.
+fn report_unfinished(
+    db: &Database,
+    row: &registry::HarnessSessionRow,
+    failure: &Failure,
+    why: &str,
+) {
+    record_event(
+        db,
+        &row.id,
+        "failover_interrupted",
+        serde_json::json!({ "why": why, "kind": failure.kind.as_str() }),
+    );
+    let label = session_label(row);
+    let item = ValueItem::new(
+        "session-supervisor",
+        ValueKind::ActionNeeded,
+        format!("Moving helper '{label}' to another lane did not finish"),
+        format!(
+            "Session {} on {} stopped because {}. HQ began moving its work to another lane, the move was cut off, and it could not be finished: {why}. The work is not running; start it again on another lane with `harness_session_resume` or a new `harness_session_spawn`.",
+            row.id,
+            row.host,
+            failure.words(),
+        ),
+    )
+    .with_dedup_key(format!("session-failover-interrupted-{}", row.id));
+    let _ = hq_db::value_items::emit(db, &item);
+    alerts::refresh_digest(db);
+    tracing::warn!(session = %row.id, %why, "session-supervisor: an interrupted failover move could not be finished");
 }

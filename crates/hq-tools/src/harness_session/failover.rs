@@ -19,13 +19,14 @@ use std::sync::Arc;
 use anyhow::Result;
 use hq_core::config::HqConfig;
 use hq_db::Database;
+use hq_db::failover_attempts;
 use hq_db::harness_sessions_registry::{self as registry, HarnessSessionRow};
 use serde_json::{Value, json};
 
 use super::choose::{Choice, Context, Lane, lanes_for_with, pick_with};
 use super::lane_walk::{Try, fall_through};
 use super::spawn_limits::{Reservation, reserve};
-use super::{GoalText, NewWatch, Purpose, SpawnRequest, error_screen};
+use super::{GoalText, NewWatch, Purpose, SpawnRequest, error_screen, spawn_on_as};
 use crate::agent_host::{self, Host, HostBackend, WorktreeBase};
 
 /// Event on the replacement session: where the work came from.
@@ -124,6 +125,28 @@ pub struct Failure {
 }
 
 impl Failure {
+    /// What `failover_attempts` keeps, so a move cut off mid-way can be tried again from it.
+    pub fn to_json(&self) -> String {
+        json!({
+            "kind": self.kind.as_str(),
+            "line": self.line,
+            "broad": self.broad,
+            "keychain": self.keychain,
+        })
+        .to_string()
+    }
+
+    /// The failure `to_json` kept; `None` when the stored text is not one.
+    pub fn from_json(text: &str) -> Option<Failure> {
+        let v: Value = serde_json::from_str(text).ok()?;
+        Some(Failure {
+            kind: Kind::parse(v["kind"].as_str()?)?,
+            line: v["line"].as_str().unwrap_or_default().to_string(),
+            broad: v["broad"].as_bool().unwrap_or(false),
+            keychain: v["keychain"].as_bool().unwrap_or(false),
+        })
+    }
+
     /// The reason in plain words, for the task comment and the chat line.
     pub fn words(&self) -> &'static str {
         match self.keychain {
@@ -417,9 +440,48 @@ pub async fn attempt(
     failure: &Failure,
     host: Host,
 ) -> Outcome {
-    match try_attempt(db, cfg, row, failure, host).await {
+    // Held for the whole move, so the supervisor, a Drive turn and a recovery pass that all see
+    // the same failure cannot start two replacements.
+    let Some(_flight) = FlightGuard::take(&row.id) else {
+        return decline("a move of this session is already under way");
+    };
+    let outcome = match try_attempt(db, cfg, row, failure, host).await {
         Ok(outcome) => outcome,
         Err(e) => decline(format!("the move failed: {e}")),
+    };
+    // An attempt this call began and did not finish as a move is over: the caller reports it. Only
+    // a move whose future was dropped stays `started`, which is what `recover` looks for.
+    if let Outcome::Declined(why) | Outcome::Worked(why) = &outcome {
+        settle(db, &row.id, failover_attempts::DECLINED, None, Some(why));
+    }
+    outcome
+}
+
+fn settle(
+    db: &Arc<Database>,
+    id: &str,
+    status: &str,
+    replacement: Option<&str>,
+    note: Option<&str>,
+) {
+    let (id, status, replacement, note) = (
+        id.to_string(),
+        status.to_string(),
+        replacement.map(str::to_string),
+        note.map(str::to_string),
+    );
+    let now = chrono::Utc::now().timestamp();
+    if let Err(e) = db.with_conn(move |c| {
+        failover_attempts::settle(
+            c,
+            &id,
+            &status,
+            replacement.as_deref(),
+            note.as_deref(),
+            now,
+        )
+    }) {
+        tracing::warn!(error = %e, "failover: could not settle the attempt record");
     }
 }
 
@@ -474,6 +536,17 @@ impl FlightGuard {
     }
 }
 
+/// Whether a move of `id` is running in this process right now.
+pub fn in_flight(id: &str) -> bool {
+    #[cfg(test)]
+    let id = &format!("{:?}:{id}", std::thread::current().id());
+    IN_FLIGHT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .any(|h| h == id)
+}
+
 impl Drop for FlightGuard {
     fn drop(&mut self) {
         let mut held = IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner());
@@ -515,16 +588,34 @@ async fn try_attempt(
     let Some(row) = db.with_conn(|c| registry::get(c, &row.id))? else {
         return Ok(decline("the session is gone"));
     };
-    let Some(_flight) = FlightGuard::take(&row.id) else {
-        return Ok(decline("a move of this session is already under way"));
-    };
     // A session that was already moved is not moved again from a stale copy of its row.
     let id = row.id.clone();
     let events = db
         .with_conn(move |c| registry::list_events(c, &id, 500))
         .unwrap_or_default();
-    if events.iter().any(|e| e.kind == EVENT_TO) {
+    if let Some(moved) = events.iter().rev().find(|e| e.kind == EVENT_TO) {
+        let to = moved
+            .detail
+            .as_deref()
+            .and_then(|d| serde_json::from_str::<Value>(d).ok())
+            .and_then(|v| v["to"].as_str().map(str::to_string));
+        settle(db, &row.id, failover_attempts::MOVED, to.as_deref(), None);
         return Ok(decline("this session was already moved to another lane"));
+    }
+    // A move cut off earlier may have started its replacement before it was dropped: that session
+    // is the move. Starting another beside it is what this record exists to prevent.
+    let nonce = failover_attempts::nonce_for(&row.id);
+    let landed = {
+        let nonce = nonce.clone();
+        db.with_conn(move |c| failover_attempts::landed_replacement(c, &nonce))?
+    };
+    if let Some(new_id) = landed {
+        let to = db
+            .with_conn(|c| registry::get(c, &new_id))?
+            .map_or_else(|| "another lane".to_string(), |r| r.harness);
+        let id = row.id.clone();
+        let checkout = db.with_conn(move |c| hq_db::session_checkouts::get(c, &id))?;
+        return finish_move(db, &row, failure, &new_id, &to, checkout.as_ref());
     }
     let Some(brief) = brief_for(db, &row) else {
         return Ok(decline("HQ has no brief to start the work again from"));
@@ -653,6 +744,20 @@ async fn try_attempt(
         }));
     };
 
+    // Written before the failed session is stopped or anything is started: if this future is
+    // dropped from here on (the supervisor's sweep timeout), the next sweep finds the row.
+    let began = {
+        let (id, text, now) = (
+            row.id.clone(),
+            failure.to_json(),
+            chrono::Utc::now().timestamp(),
+        );
+        db.with_conn(move |c| failover_attempts::begin(c, &id, &text, now))?
+    };
+    if began.status == failover_attempts::MOVED {
+        return Ok(decline("this session was already moved to another lane"));
+    }
+
     // Where it writes, from the record. An existing clean worktree stays attached to the retry.
     let id = row.id.clone();
     let checkout = db.with_conn(move |c| hq_db::session_checkouts::get(c, &id))?;
@@ -720,8 +825,8 @@ async fn try_attempt(
     // refuse is passed over, not rested.
     let held = std::sync::Mutex::new(Some(first_slot));
     let try_lane = |lane: String| {
-        let (held, limits, observed, folder, owns, base, policy, brief, row, model) = (
-            &held, &limits, &observed, &folder, &owns, &base, &policy, &brief, &row, &model,
+        let (held, limits, observed, folder, owns, base, policy, brief, row, model, nonce) = (
+            &held, &limits, &observed, &folder, &owns, &base, &policy, &brief, &row, &model, &nonce,
         );
         let (watch, host) = (&watch, &host);
         async move {
@@ -738,7 +843,7 @@ async fn try_attempt(
                     Err(e) => return Try::Skipped(e.to_string()),
                 },
             };
-            let started = super::spawn_on(
+            let started = spawn_on_as(
                 db,
                 host.clone(),
                 SpawnRequest {
@@ -762,6 +867,7 @@ async fn try_attempt(
                     owns,
                     policy: policy.as_deref(),
                 },
+                Some(nonce.as_str()),
             )
             .await;
             drop(slot);
@@ -796,7 +902,29 @@ async fn try_attempt(
     if new_id.is_empty() {
         return Ok(decline("the new session did not report an id"));
     }
-    if let Some(c) = checkout.as_ref().filter(|c| c.worktree.is_some()) {
+    finish_move(
+        db,
+        &row,
+        failure,
+        &new_id,
+        &choice.harness,
+        checkout.as_ref(),
+    )
+}
+
+/// The replacement `new_id` is running: hand it the failed session's checkout, write the move on
+/// both sessions and the task, wake the chat, and close the attempt record. No await in here, so a
+/// dropped future cannot leave it half done.
+fn finish_move(
+    db: &Arc<Database>,
+    row: &HarnessSessionRow,
+    failure: &Failure,
+    new_id: &str,
+    to_harness: &str,
+    checkout: Option<&hq_db::session_checkouts::Checkout>,
+) -> Result<Outcome> {
+    let new_id = new_id.to_string();
+    if let Some(c) = checkout.filter(|c| c.worktree.is_some()) {
         let (new_id, old_id, c) = (new_id.clone(), row.id.clone(), c.clone());
         db.with_conn(move |conn| {
             hq_db::session_checkouts::record(
@@ -829,7 +957,7 @@ async fn try_attempt(
             )
         })?;
     }
-    let moves = chain.len();
+    let moves = lineage(db, row).len();
     let from_detail = json!({
         "from": row.id,
         "harness_from": row.harness,
@@ -841,7 +969,7 @@ async fn try_attempt(
     .to_string();
     let to_detail = json!({
         "to": new_id,
-        "harness_to": choice.harness,
+        "harness_to": to_harness,
         "kind": failure.kind.as_str(),
         "cause": failure.keychain.then_some(CAUSE_KEYCHAIN),
     })
@@ -850,11 +978,11 @@ async fn try_attempt(
     let comment = format!(
         "HQ moved this work from {} to {} because {} before it changed anything. Session `{}` took over; nothing was asked of the owner.",
         row.harness,
-        choice.harness,
+        to_harness,
         failure.words(),
         new_id
     );
-    let new2 = new_id.clone();
+    let (new2, now) = (new_id.clone(), chrono::Utc::now().timestamp());
     db.with_conn(move |c| {
         registry::record_event(c, &new2, EVENT_FROM, "hq", Some(&from_detail))?;
         registry::record_event(c, &old_id, EVENT_TO, "hq", Some(&to_detail))?;
@@ -863,11 +991,12 @@ async fn try_attempt(
         }
         // The chat hears it as one plain line, never as a turn to steer.
         registry::set_wake(c, &new2, registry::WAKE_MOVED)?;
+        failover_attempts::settle(c, &old_id, failover_attempts::MOVED, Some(&new2), None, now)?;
         Ok(())
     })?;
     Ok(Outcome::Moved(Moved {
         session: new_id,
-        harness: choice.harness,
+        harness: to_harness.to_string(),
         from_harness: row.harness.clone(),
     }))
 }

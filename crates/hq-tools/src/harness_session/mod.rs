@@ -188,16 +188,26 @@ pub fn exited_pane(polled: &HostPoll, row: &HarnessSessionRow) -> Option<AgentIn
 /// suffix leave this much room for the harness name.
 const MAX_HARNESS_IN_ID: usize = 18;
 
-pub(crate) fn new_session_id(harness: &str) -> String {
-    let nanos = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
-    let slug: String = harness
+/// A session id whose tail is fixed by the caller (ten hex digits, see
+/// `hq_db::failover_attempts::nonce_for`), so a retried start names the same session.
+pub(crate) fn session_id_with_tail(harness: &str, tail: &str) -> String {
+    format!("hs-{}-{tail}", harness_slug(harness))
+}
+
+fn harness_slug(harness: &str) -> String {
+    harness
         .chars()
         .map(|c| match c.to_ascii_lowercase() {
             c @ ('a'..='z' | '0'..='9' | '-') => c,
             _ => '-',
         })
         .take(MAX_HARNESS_IN_ID)
-        .collect();
+        .collect()
+}
+
+pub(crate) fn new_session_id(harness: &str) -> String {
+    let nanos = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
+    let slug = harness_slug(harness);
     // The clock can repeat on a coarse timer; the counter keeps two starts in one process apart.
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

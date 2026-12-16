@@ -131,10 +131,10 @@ fn owner_items(db: &Database) -> i64 {
 async fn a_helper_stopped_at_a_usage_limit_with_nothing_changed_moves_without_asking() {
     let tmp = tempfile::tempdir().unwrap();
     let db = Database::open_memory().unwrap();
-    let task = seed_failing(&db, "hs-old");
+    let task = seed_failing(&db, "hs-old-a");
     let host = host(
         tmp.path(),
-        "hs-old",
+        "hs-old-a",
         "done",
         "Error: You've hit your usage limit. Try again at 9pm.",
         0,
@@ -164,11 +164,11 @@ async fn a_helper_stopped_at_a_usage_limit_with_nothing_changed_moves_without_as
 async fn the_same_failure_after_work_was_done_is_not_a_lane_problem() {
     let tmp = tempfile::tempdir().unwrap();
     let db = Database::open_memory().unwrap();
-    seed_failing(&db, "hs-old");
+    seed_failing(&db, "hs-old-b");
     // Two changed files: the screen's words are the helper's own output.
     let host = host(
         tmp.path(),
-        "hs-old",
+        "hs-old-b",
         "done",
         "Fixed the tests. The old code printed: rate limit exceeded",
         2,
@@ -185,10 +185,10 @@ async fn the_same_failure_after_work_was_done_is_not_a_lane_problem() {
 async fn a_sign_in_failure_that_cannot_move_still_reaches_the_owner_with_the_reason() {
     let tmp = tempfile::tempdir().unwrap();
     let db = Database::open_memory().unwrap();
-    seed_failing(&db, "hs-old");
+    seed_failing(&db, "hs-old-c");
     let host = host(
         tmp.path(),
-        "hs-old",
+        "hs-old-c",
         "done",
         "Invalid API key · Please run /login",
         0,
@@ -207,10 +207,10 @@ async fn a_sign_in_failure_that_cannot_move_still_reaches_the_owner_with_the_rea
 async fn a_helper_whose_process_died_at_a_sandbox_failure_is_started_again_on_the_next_lane() {
     let tmp = tempfile::tempdir().unwrap();
     let db = Database::open_memory().unwrap();
-    seed_failing(&db, "hs-old");
+    seed_failing(&db, "hs-old-d");
     let host = host(
         tmp.path(),
-        "hs-old",
+        "hs-old-d",
         "exited",
         "sandbox-exec: sandbox_apply: Operation not permitted",
         0,
@@ -220,7 +220,7 @@ async fn a_helper_whose_process_died_at_a_sandbox_failure_is_started_again_on_th
 
     let all = sessions(&db);
     let events: Vec<_> = db
-        .with_conn(|c| registry::list_events(c, "hs-old", 50))
+        .with_conn(|c| registry::list_events(c, "hs-old-d", 50))
         .unwrap()
         .into_iter()
         .map(|e| (e.kind, e.detail))
@@ -411,4 +411,182 @@ async fn a_broad_auth_phrase_after_real_work_raises_nothing_and_moves_nothing() 
 
     assert_eq!(sessions(&db).len(), 1);
     assert_eq!(owner_items(&db), 0);
+}
+
+/// Makes the host's `workspace create` slow while `dir/slow` exists (`dir/entered` appears when it
+/// is reached) and, with `dir/fail`, fail afterwards: the start a cut-off sweep leaves behind.
+fn slow_start(dir: &Path) {
+    let path = dir.join("scripted-host");
+    let script = std::fs::read_to_string(&path).unwrap();
+    let hook = "d=\"$(dirname \"$0\")\"\ncase \"$*\" in *\"workspace create\"*) if [ -f \"$d/slow\" ]; then touch \"$d/entered\"; sleep 1; [ -f \"$d/fail\" ] && exit 2; fi ;; esac\n";
+    let (first, rest) = script.split_once("case \"$*\" in").unwrap();
+    std::fs::write(&path, format!("{first}{hook}case \"$*\" in{rest}")).unwrap();
+}
+
+/// Runs a sweep and drops it as soon as the host is asked to start the replacement, the way the
+/// daemon's 60-second timeout drops one mid-move.
+async fn sweep_cut_off_mid_move(db: &Database, host: &ScriptedHost, dir: &Path) {
+    let entered = dir.join("entered");
+    tokio::select! {
+        _ = sweep_with_failover(db, host) => panic!("the sweep finished before the move was cut off"),
+        _ = async { while !entered.exists() { tokio::time::sleep(Duration::from_millis(10)).await } } => {}
+    }
+}
+
+/// What the supervisor does first on its next pass, two minutes on. The rest of the pass is left
+/// out: the scripted host does not list the replacement, so a full pass would read it as gone.
+async fn next_pass(db: &Database, host: &ScriptedHost) {
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE failover_attempts SET started_at = started_at - 200",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let host = host.clone();
+    let resolve: HostResolver = Arc::new(move |_| Ok(Arc::new(host.clone()) as Host));
+    failover::recover_interrupted(db, Some(&config()), &resolve).await;
+}
+
+fn attempt_of(db: &Database, id: &str) -> hq_db::failover_attempts::Attempt {
+    db.with_conn(|c| hq_db::failover_attempts::get(c, id))
+        .unwrap()
+        .expect("an attempt was recorded")
+}
+
+#[tokio::test]
+async fn a_move_cut_off_after_its_replacement_started_is_adopted_not_doubled() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = Database::open_memory().unwrap();
+    let task = seed_failing(&db, "hs-cut-a");
+    let host = host(
+        tmp.path(),
+        "hs-cut-a",
+        "done",
+        "Error: You've hit your usage limit. Try again at 9pm.",
+        0,
+    );
+    slow_start(tmp.path());
+    std::fs::write(tmp.path().join("slow"), "").unwrap();
+
+    sweep_cut_off_mid_move(&db, &host, tmp.path()).await;
+    assert_eq!(attempt_of(&db, "hs-cut-a").status, "started");
+    // The launch runs on its own task and lands after its caller is gone, with nothing written
+    // on either session about the move.
+    for _ in 0..200 {
+        if sessions(&db).len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(sessions(&db).len(), 2, "the replacement landed");
+    let new = sessions(&db)[1].0.clone();
+    let landed = db.with_conn(|c| registry::get(c, &new)).unwrap().unwrap();
+    assert_eq!(landed.pm_wake, None, "the move was never written down");
+
+    next_pass(&db, &host).await;
+
+    let all = sessions(&db);
+    assert_eq!(all.len(), 2, "no second replacement: {all:?}");
+    let after = attempt_of(&db, "hs-cut-a");
+    assert_eq!(after.status, "moved");
+    assert_eq!(after.replacement_id.as_deref(), Some(new.as_str()));
+    let landed = db.with_conn(|c| registry::get(c, &new)).unwrap().unwrap();
+    assert_eq!(landed.pm_wake.as_deref(), Some(registry::WAKE_MOVED));
+    assert_eq!(landed.owner_thread.as_deref(), Some("th-1"));
+    assert_eq!(owner_items(&db), 0, "the owner is not asked");
+    assert!(task_state(&db, &task).1 >= 1, "the task shows the move");
+
+    // Later passes find nothing left to do.
+    next_pass(&db, &host).await;
+    assert_eq!(sessions(&db).len(), 2);
+}
+
+#[tokio::test]
+async fn a_move_cut_off_before_anything_started_is_retried_once_on_the_next_pass() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = Database::open_memory().unwrap();
+    seed_failing(&db, "hs-cut-b");
+    let host = host(
+        tmp.path(),
+        "hs-cut-b",
+        "done",
+        "Error: You've hit your usage limit. Try again at 9pm.",
+        0,
+    );
+    slow_start(tmp.path());
+    std::fs::write(tmp.path().join("slow"), "").unwrap();
+    std::fs::write(tmp.path().join("fail"), "").unwrap();
+
+    sweep_cut_off_mid_move(&db, &host, tmp.path()).await;
+    // Let the abandoned launch finish and clean up after itself.
+    tokio::time::sleep(Duration::from_millis(1800)).await;
+    assert_eq!(
+        sessions(&db).len(),
+        1,
+        "nothing landed: {:?}",
+        sessions(&db)
+    );
+    assert_eq!(attempt_of(&db, "hs-cut-b").status, "started");
+    std::fs::remove_file(tmp.path().join("slow")).unwrap();
+
+    // Too soon: the first launch could still land, so the next pass leaves it alone.
+    sweep_with_failover(&db, &host).await;
+    assert_eq!(sessions(&db).len(), 1);
+
+    next_pass(&db, &host).await;
+
+    let all = sessions(&db);
+    assert_eq!(all.len(), 2, "exactly one replacement: {all:?}");
+    assert_eq!(all[1].1, "codex");
+    assert_eq!(attempt_of(&db, "hs-cut-b").status, "moved");
+    assert_eq!(attempt_of(&db, "hs-cut-b").tries, 2);
+    assert_eq!(owner_items(&db), 0);
+}
+
+#[tokio::test]
+async fn a_move_that_keeps_being_cut_off_is_reported_to_the_owner() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = Database::open_memory().unwrap();
+    seed_failing(&db, "hs-cut-c");
+    let host = host(tmp.path(), "hs-cut-c", "idle", "A quiet helper", 0);
+    let failure = hq_tools::harness_session::failover::classify(
+        "Error: You've hit your usage limit. Try again at 9pm.",
+    )
+    .unwrap();
+    db.with_conn(|c| {
+        for _ in 0..3 {
+            hq_db::failover_attempts::begin(c, "hs-cut-c", &failure.to_json(), 1)?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(attempt_of(&db, "hs-cut-c").tries, 3);
+
+    sweep_with_failover(&db, &host).await;
+
+    assert_eq!(sessions(&db).len(), 1, "no replacement was started");
+    assert_eq!(attempt_of(&db, "hs-cut-c").status, "gave_up");
+    let body: String = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT body FROM value_items WHERE dedup_key = 'session-failover-interrupted-hs-cut-c'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert!(
+        body.contains("cut off") && body.contains("usage or rate limit"),
+        "{body}"
+    );
+    assert!(
+        !body.contains("9pm"),
+        "screen text is never repeated: {body}"
+    );
+
+    // Said once: another pass changes nothing.
+    sweep_with_failover(&db, &host).await;
+    assert_eq!(sessions(&db).len(), 1);
 }
