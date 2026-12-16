@@ -205,7 +205,7 @@ fn drain(mut pipe: impl Read + Send + 'static) -> mpsc::Receiver<(Vec<u8>, bool)
 fn text_of(rx: &mpsc::Receiver<(Vec<u8>, bool)>) -> (String, bool) {
     match rx.recv_timeout(DRAIN_WAIT) {
         Ok((bytes, dropped)) => (
-            hq_core::redact::redact_secrets(&String::from_utf8_lossy(&bytes)),
+            crate::secrets::redact_output(&String::from_utf8_lossy(&bytes)),
             dropped,
         ),
         Err(_) => (String::new(), true),
@@ -463,5 +463,21 @@ mod tests {
         let argv = words(&["echo", &format!("ghp_{}", "a1B2c3D4e5F6".repeat(3))]);
         let err = run(&ask(&argv, &cwd_of(&dir), None)).unwrap_err();
         assert!(err.message().contains("secrets"), "{}", err.message());
+    }
+
+    #[test]
+    fn delivered_secret_in_host_command_output_is_redacted_with_var_name() {
+        let dir = tmp();
+        let secret = "hq_delivered_secret_value_987654321";
+        crate::secrets::global_redactor().register("CUSTOM_API_KEY", secret);
+        let argv = words(&[
+            "sh",
+            "-c",
+            "printf 'leak=%s%s' hq_delivered_secret_ value_987654321",
+        ]);
+        let r = run(&ask(&argv, &cwd_of(&dir), None)).unwrap();
+        assert_eq!(r.stdout, "leak=[REDACTED:CUSTOM_API_KEY]");
+        assert!(!r.stdout.contains(secret));
+        crate::secrets::global_redactor().clear();
     }
 }

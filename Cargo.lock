@@ -5040,6 +5040,7 @@ dependencies = [
  "url",
  "vt100",
  "which",
+ "zeroize",
 ]
 
 [[package]]
@@ -5624,6 +5625,7 @@ dependencies = [
  "hq-edge",
  "hq-export",
  "hq-finance",
+ "hq-host",
  "hq-llm",
  "hq-mcp",
  "hq-memory",

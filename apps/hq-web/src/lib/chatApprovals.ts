@@ -1,5 +1,6 @@
 import { isFleetHandled, type NotificationItem } from './notificationsApi'
 import { isSandboxGrantNotification, parseSandboxGrantNotification } from './sandboxGrantsApi'
+import { SECRET_REQUEST_SOURCE } from './secretsApi'
 
 const SAID = 'You said:'
 
@@ -8,6 +9,7 @@ export const OTHER_CHAT_LIMIT = 3
 
 /** Whether a notification waits for an owner decision (as opposed to a dismiss-only update or fleet-handled helper item). */
 export function needsOwnerAnswer(item: NotificationItem): boolean {
+  if (item.category === SECRET_REQUEST_SOURCE) return false
   if (item.kind !== 'action_needed' || item.silenced || isFleetHandled(item)) return false
   if (item.metadata.dialog && !item.metadata.dialog.answered) return true
   return item.actions.some((a) => a !== 'dismiss' && a !== 'acknowledge')

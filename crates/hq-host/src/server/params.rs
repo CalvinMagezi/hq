@@ -1,0 +1,295 @@
+//! RPC request parameter schemas and bounds for the host control socket.
+
+use crate::detect::AgentState;
+use crate::host::ReadSource;
+use crate::spawn_params::McpParams;
+use serde::Deserialize;
+use serde_json::Value;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use super::DEFAULT_WAIT_TIMEOUT_MS;
+
+/// Most paths one `host.realpath` call resolves.
+pub(super) const MAX_REALPATHS: usize = 64;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Named {
+    pub(super) name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct WorktreeAddParams {
+    /// A folder in the repository; the worktree is of the repository it is in.
+    pub(super) repo: String,
+    /// Names the worktree's folder.
+    pub(super) session: String,
+    pub(super) branch: Option<String>,
+    pub(super) detached: Option<String>,
+    /// Where a new branch starts; the folder's current commit when absent.
+    pub(super) from: Option<String>,
+    /// Leave out the ignored files `.worktreeinclude` names; an older host refuses the field.
+    #[serde(default)]
+    pub(super) no_copy: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct WorktreeRemoveParams {
+    pub(super) path: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct WorktreeStatusParams {
+    pub(super) path: String,
+    /// A commit or ref to count commits ahead of and behind.
+    pub(super) against: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct WorktreePublishParams {
+    pub(super) path: String,
+    pub(super) branch: String,
+    pub(super) title: String,
+    #[serde(default)]
+    pub(super) body: String,
+    pub(super) repo_slug: Option<String>,
+    /// Run every check and report, push nothing.
+    #[serde(default)]
+    pub(super) check_only: bool,
+    pub(super) max_files: usize,
+    pub(super) max_bytes: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PrChecksParams {
+    pub(super) repo: String,
+    pub(super) number: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ExecParams {
+    pub(super) argv: Vec<String>,
+    pub(super) cwd: String,
+    #[serde(default)]
+    pub(super) timeout_secs: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PrMergeParams {
+    pub(super) repo: String,
+    pub(super) number: u64,
+    /// The commit the owner approved. Without it the host only reports readiness.
+    pub(super) approved_sha: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct AnswerParams {
+    pub(super) name: String,
+    /// The dialog's number, from `pending_seq`.
+    pub(super) seq: u64,
+    pub(super) option: Option<u32>,
+    #[serde(default)]
+    pub(super) decline: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SpawnParams {
+    pub(super) name: String,
+    pub(super) argv: Vec<String>,
+    pub(super) cwd: PathBuf,
+    pub(super) agent: Option<String>,
+    pub(super) resume_argv: Option<Vec<String>>,
+    #[serde(default)]
+    pub(super) env: std::collections::BTreeMap<String, String>,
+    pub(super) rows: Option<u16>,
+    pub(super) cols: Option<u16>,
+    pub(super) scrollback_rows: Option<usize>,
+    pub(super) sandbox: Option<crate::sandbox::SandboxSpec>,
+    pub(super) idle_ttl_secs: Option<u64>,
+    /// `pty` (the default) or `acp`.
+    pub(super) transport: Option<String>,
+    /// HQ's MCP address and the session's token, for an ACP agent.
+    pub(super) mcp: Option<McpParams>,
+    /// The model an ACP agent is switched to once its session is open.
+    pub(super) model: Option<String>,
+    /// What the starter says about the agent: who started it, for what. Shown with the agent.
+    #[serde(default)]
+    pub(super) meta: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PollParams {
+    pub(super) after: Option<u64>,
+    pub(super) timeout_ms: Option<u64>,
+}
+
+/// The longest an `agent.wait` may hold a connection, whatever the caller asks.
+pub(super) const MAX_WAIT_TIMEOUT_MS: u64 = 10 * 60 * 1000;
+
+pub(super) fn clamp_wait(requested: Option<u64>) -> Duration {
+    Duration::from_millis(
+        requested
+            .unwrap_or(DEFAULT_WAIT_TIMEOUT_MS)
+            .min(MAX_WAIT_TIMEOUT_MS),
+    )
+}
+
+/// How long an `events.poll` waits when the caller names no timeout, and the
+/// most it may be asked to wait.
+pub(super) const DEFAULT_POLL_MS: u64 = 25_000;
+pub(super) const MAX_POLL_MS: u64 = 60_000;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct McpConfigParams {
+    pub(super) name: String,
+    pub(super) agent: String,
+    pub(super) url: String,
+    pub(super) token: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct HookFlagsParams {
+    pub(super) name: String,
+    pub(super) agent: String,
+    /// The command policy the agent runs under, enforced by a Claude Code hook.
+    #[serde(default)]
+    pub(super) policy: Option<Value>,
+    /// Whether the agent runs without the owner's own MCP servers: `true` for a strict helper,
+    /// `false` to lift it, absent to leave it as it was (a restart).
+    #[serde(default)]
+    pub(super) isolate: Option<bool>,
+}
+
+/// Largest command policy an agent's hook is given.
+pub(super) const MAX_POLICY_BYTES: usize = 64 * 1024;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SetDetectParams {
+    pub(super) name: String,
+    pub(super) agent: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SetResumeParams {
+    pub(super) name: String,
+    pub(super) argv: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ReportParams {
+    pub(super) name: Option<String>,
+    pub(super) event: String,
+    pub(super) notification_type: Option<String>,
+    pub(super) session_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CredentialsParams {
+    pub(super) name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ResumeParams {
+    pub(super) name: String,
+    #[serde(default)]
+    pub(super) env: std::collections::BTreeMap<String, String>,
+    /// HQ's MCP address and the session's token, for an ACP agent being brought back.
+    #[serde(default)]
+    pub(super) mcp: Option<McpParams>,
+}
+
+#[derive(Deserialize, Default, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum SourceParam {
+    Visible,
+    Recent,
+    #[default]
+    RecentUnwrapped,
+    Styled,
+}
+
+impl From<SourceParam> for ReadSource {
+    fn from(p: SourceParam) -> Self {
+        match p {
+            SourceParam::Visible => ReadSource::Visible,
+            SourceParam::Styled => ReadSource::Styled,
+            SourceParam::Recent => ReadSource::Recent,
+            SourceParam::RecentUnwrapped => ReadSource::RecentUnwrapped,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ReadParams {
+    pub(super) name: String,
+    #[serde(default)]
+    pub(super) source: SourceParam,
+    pub(super) lines: Option<usize>,
+}
+
+/// Lines an `agent.read_since` returns when the caller names no number, and the most it may ask for.
+pub(super) const DEFAULT_SINCE_LINES: usize = 200;
+pub(super) const MAX_SINCE_LINES: usize = 5_000;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ReadSinceParams {
+    pub(super) name: String,
+    pub(super) cursor: Option<String>,
+    pub(super) lines: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TextParams {
+    pub(super) name: String,
+    pub(super) text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct KeysParams {
+    pub(super) name: String,
+    pub(super) keys: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ResizeParams {
+    pub(super) name: String,
+    pub(super) rows: u16,
+    pub(super) cols: u16,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct WaitParams {
+    pub(super) name: String,
+    pub(super) until: String,
+    pub(super) timeout_ms: Option<u64>,
+    pub(super) quiet_ms: Option<u64>,
+    /// For `until: "state"`: the states to wait for.
+    #[serde(default)]
+    pub(super) states: Vec<AgentState>,
+    /// For `until: "state"`: how long the state must hold.
+    pub(super) stable_ms: Option<u64>,
+}

@@ -302,6 +302,18 @@ pub trait HostBackend: Send + Sync + std::fmt::Debug {
         })
     }
 
+    /// Delivers owner-submitted secrets to a git-ignored env file on this host (`secret.deliver`).
+    /// Only the built-in host supports this. Returns metadata only.
+    fn deliver_secrets(
+        &self,
+        _ask: &super::SecretDeliverAsk,
+    ) -> Result<super::SecretDeliverOutcome, AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!("host '{}' cannot accept secret delivery", self.name()),
+        })
+    }
+
     /// The commit `target`'s folder is at; `None` outside a repository.
     fn head(&self, _target: &str) -> Result<Option<GitHead>, AgentHostError> {
         Err(AgentHostError::Api {
@@ -680,6 +692,12 @@ impl<T: HostBackend + ?Sized> HostBackend for Arc<T> {
     }
     fn tool_clear(&self, name: &str) -> Result<(), AgentHostError> {
         (**self).tool_clear(name)
+    }
+    fn deliver_secrets(
+        &self,
+        ask: &super::SecretDeliverAsk,
+    ) -> Result<super::SecretDeliverOutcome, AgentHostError> {
+        (**self).deliver_secrets(ask)
     }
     fn head(&self, target: &str) -> Result<Option<GitHead>, AgentHostError> {
         (**self).head(target)

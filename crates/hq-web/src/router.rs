@@ -557,6 +557,18 @@ fn task_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
         // Folders the owner approved for connector and handoff-key sessions. Owner only.
         .route("/api/sandbox-grants", get(sandbox_grants_api::list_handler))
         .route(
+            "/api/secrets/pending",
+            get(secrets_api::list_pending_handler),
+        )
+        .route(
+            "/api/secrets/fulfill/{id}",
+            post(secrets_api::fulfill_handler),
+        )
+        .route(
+            "/api/secrets/cancel/{id}",
+            post(secrets_api::cancel_handler),
+        )
+        .route(
             "/api/sandbox-grants/summary",
             get(sandbox_grants_api::summary_handler),
         )

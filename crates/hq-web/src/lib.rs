@@ -67,6 +67,7 @@ mod restart_api;
 mod router;
 mod routine_runner;
 mod sandbox_grants_api;
+mod secrets_api;
 mod security_headers;
 mod session_driver;
 mod session_folders_api;
@@ -153,6 +154,10 @@ pub struct WsState {
     pub(crate) active_chat_turns: ws::ChatTurnMap,
     /// Requests sent to a phone and not yet settled (device tools).
     pub(crate) device_actions: Arc<hq_tools::device_actions::DeviceActionStore>,
+    /// Zero-knowledge pending secret requests (`secret_request` tool + `/api/secrets/*`).
+    pub(crate) secret_requests: Arc<hq_tools::secret_intake::SecretRequestStore>,
+    /// Optional injectable host deliverer for tests; defaults to `HostSecretDeliverer`.
+    pub(crate) secret_deliverer: Option<Arc<dyn secrets_api::SecretDeliverer>>,
     pub(crate) device_action_rate: device_actions_api::RateWindow,
     /// Web Push, when `web_push` is on and its key could be loaded.
     pub(crate) web_push: Option<Arc<web_push::WebPush>>,
@@ -214,6 +219,8 @@ impl WsState {
             connector_cfg: None,
             active_chat_turns: Arc::new(tokio::sync::RwLock::new(std::collections::HashMap::new())),
             device_actions: Arc::default(),
+            secret_requests: Arc::default(),
+            secret_deliverer: None,
             device_action_rate: Default::default(),
             web_push: None,
             reply_notices: Default::default(),

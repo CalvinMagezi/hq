@@ -1265,6 +1265,15 @@ impl HostBackend for NativeBackend {
             .map(|_| ())
     }
 
+    fn deliver_secrets(
+        &self,
+        ask: &super::SecretDeliverAsk,
+    ) -> Result<super::SecretDeliverOutcome, AgentHostError> {
+        let params = serde_json::to_value(ask).map_err(|e| bad_reply("secret.deliver", e))?;
+        let v = self.call("secret.deliver", params)?;
+        serde_json::from_value(v).map_err(|e| bad_reply("secret.deliver", e))
+    }
+
     fn head(&self, target: &str) -> Result<Option<GitHead>, AgentHostError> {
         let v = self.call("agent.head", json!({ "name": target }))?;
         serde_json::from_value(v.get("head").cloned().unwrap_or(Value::Null))

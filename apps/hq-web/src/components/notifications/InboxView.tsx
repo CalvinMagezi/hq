@@ -1,7 +1,16 @@
 import { Link } from '@tanstack/react-router'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, ChevronDown, ChevronRight, RefreshCw, Search } from 'lucide-react'
 import { Fragment, useState } from 'react'
 import { Panes, PaneHead } from '~/components/ui/Panes'
+import { SecretRequestCard } from '~/components/ui/SecretRequestCard'
+import {
+  PENDING_SECRETS_QUERY_KEY,
+  SECRET_REQUEST_SOURCE,
+  listPendingSecrets,
+  secretReceiptText,
+  type SecretResolution,
+} from '~/lib/secretsApi'
 import { groupByDay } from '~/lib/inboxCard'
 import type { InboxTab, NotificationActionOpts, NotificationItem, SilenceTopic } from '~/lib/notificationsApi'
 import { t, tn, type StringKey } from '~/strings'
@@ -154,14 +163,35 @@ function ActivitySwitch({ tab, unread, onTab }: { tab: InboxTab; unread: number;
 
 /** The Inbox on the design's panes: tabs, search and the list on the left, the open item on the right. */
 export function InboxView(p: InboxViewProps) {
+  const queryClient = useQueryClient()
   const embedded = p.embedded
   const now = p.now ?? Date.now()
   const counts = countByKind(p.tab === 'all' ? p.items : [])
   const shown = p.tab === 'all' && p.filter !== 'all' ? p.items.filter((n) => updateKind(n) === p.filter) : p.items
   const searching = p.query.trim() !== ''
+  const pendingSecretsQuery = useQuery({
+    queryKey: PENDING_SECRETS_QUERY_KEY,
+    queryFn: listPendingSecrets,
+    enabled: p.tab === 'pending',
+    refetchInterval: 4000,
+    retry: false,
+  })
+  const [secretReceipts, setSecretReceipts] = useState<SecretResolution[]>([])
+  const resolvedSecretIds = new Set(secretReceipts.map((r) => r.request_id))
+  const pendingSecrets = (pendingSecretsQuery.data ?? []).filter(
+    (req) => !resolvedSecretIds.has(req.request_id),
+  )
+  const handleSecretResolved = (res: SecretResolution) => {
+    setSecretReceipts((prev) =>
+      prev.some((r) => r.request_id === res.request_id) ? prev : [...prev, res],
+    )
+    void queryClient.invalidateQueries({ queryKey: PENDING_SECRETS_QUERY_KEY })
+    p.onRefresh()
+  }
   const tabCount = (id: InboxTab) => (id === 'pending' ? p.needsCount : id === 'all' ? p.updatesCount : 0)
   // Requests from helpers fold into one quiet row under the owner's own.
-  const { mine, helpers: fromHelpers } = p.tab === 'pending' ? splitHelpers(p.items) : { mine: p.items, helpers: [] }
+  const { mine: rawMine, helpers: fromHelpers } = p.tab === 'pending' ? splitHelpers(p.items) : { mine: p.items, helpers: [] }
+  const mine = rawMine.filter((n) => n.category !== SECRET_REQUEST_SOURCE)
 
   const list = (
     <>
@@ -237,6 +267,23 @@ export function InboxView(p: InboxViewProps) {
           <div className="hq-inbox-list">
             <NotifyCard />
             <HandoffDesk items={mine} onDone={p.onRefresh} />
+            {secretReceipts.map((res) => (
+              <section
+                key={res.request_id}
+                className="a-card"
+                data-testid="secret-request-receipt"
+                aria-label={t('secret_receipt_label')}
+              >
+                <p className="text-xs break-words">{secretReceiptText(res)}</p>
+              </section>
+            ))}
+            {pendingSecrets.map((req) => (
+              <SecretRequestCard
+                key={req.request_id}
+                request={req}
+                onResolved={handleSecretResolved}
+              />
+            ))}
             {mine.map((n) => (
               <NotificationCard key={n.id} notification={n} selected={n.id === p.selected?.id} onAction={p.onAction} onAnswered={p.onAnswered} loadingAction={p.loadingAction} />
             ))}
@@ -308,7 +355,7 @@ export function InboxView(p: InboxViewProps) {
           </>
         )}
         {shown.length === 0 && searching && <Empty>{t('inbox_none_found')}</Empty>}
-        {mine.length === 0 && !searching && p.tab === 'pending' && p.checkedAt && (
+        {mine.length === 0 && pendingSecrets.length === 0 && secretReceipts.length === 0 && !searching && p.tab === 'pending' && p.checkedAt && (
           <div className="a-empty">
             <span className="a-empty-ic">
               <Check className="a-ic" aria-hidden="true" />

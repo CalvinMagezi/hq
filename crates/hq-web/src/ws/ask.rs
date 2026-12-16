@@ -205,6 +205,7 @@ async fn start_ask_turn(state: &Arc<WsState>, req: &AskStart<'_>) -> Result<Stri
         spoken: None,
         offer: None,
         device: None,
+        secret_requests: state.secret_requests.clone(),
     };
     let abort = spawn_supervised(turn, config, req.question.to_string(), history, Vec::new());
     turns.insert(
@@ -368,6 +369,7 @@ mod tests {
             spoken: None,
             offer: None,
             device: None,
+            secret_requests: state.secret_requests.clone(),
         }
     }
 

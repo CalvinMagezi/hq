@@ -122,6 +122,10 @@ pub struct NativeHqHooks {
     /// Where `PermissionMode::Default` asks the owner before a call that needs them. Set by a
     /// surface the owner drives (web chat, a relay chat); `None` never asks.
     pub owner_approval: Option<Arc<crate::governance::OwnerApproval>>,
+    /// Zero-knowledge pending secret request store for `secret_request`.
+    pub secret_requests: Option<Arc<hq_tools::secret_intake::SecretRequestStore>>,
+    /// Optional hook invoked when `secret_request` creates a pending request.
+    pub on_secret_request: Option<crate::governance::SecretCreatedCallback>,
     /// The phone this turn came from, when it reported its zone and clock. Only then are the
     /// device tools (calendar) offered.
     pub device_link: Option<Arc<hq_tools::device_actions::DeviceLink>>,
@@ -265,6 +269,12 @@ fn native_builder(
         base_builder = base_builder.pinned_model(model.clone());
     }
     base_builder = base_builder.owner_approval(hooks.owner_approval.clone());
+    if hooks.secret_requests.is_some() {
+        base_builder = base_builder.secret_requests(
+            hooks.secret_requests.clone(),
+            hooks.on_secret_request.clone(),
+        );
+    }
     if let Some(link) = &hooks.device_link {
         base_builder = base_builder.device_actions(link.clone());
     }

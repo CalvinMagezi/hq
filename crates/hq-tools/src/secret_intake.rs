@@ -1,0 +1,627 @@
+//! Zero-knowledge pending secret request store.
+//!
+//! Stores metadata only (never raw secret values), enforces single-use delivery and TTL expiry,
+//! and notifies waiting `secret_request` tool calls with a metadata-only resolution.
+
+use chrono::{DateTime, TimeDelta, Utc};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::path::{Component, Path};
+use std::sync::{Arc, Mutex, MutexGuard};
+use tokio::sync::watch;
+
+/// Inbox / ValueItem source for pending secret requests.
+pub const SECRET_REQUEST_SOURCE: &str = "secret-request";
+/// Default env file relative to `cwd`.
+pub const DEFAULT_ENV_FILE: &str = ".env.local";
+/// Default TTL for a pending secret request (15 minutes).
+pub const DEFAULT_TTL_SECS: u64 = 900;
+/// Minimum allowed TTL (30 seconds).
+pub const MIN_TTL_SECS: u64 = 30;
+/// Maximum allowed TTL (1 hour).
+pub const MAX_TTL_SECS: u64 = 3600;
+/// Maximum vars in one secret request.
+pub const MAX_SECRET_VARS: usize = 32;
+/// Maximum open pending requests kept at once.
+pub const MAX_PENDING_REQUESTS: usize = 64;
+/// How long resolved records are kept in memory so repeat calls get `410 Gone` instead of `404`.
+const RESOLVED_KEEP_SECS: i64 = 3600;
+
+/// Clock seam so tests can advance time deterministically without sleeping.
+pub trait Clock: Send + Sync {
+    fn now(&self) -> DateTime<Utc>;
+}
+
+pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now(&self) -> DateTime<Utc> {
+        Utc::now()
+    }
+}
+
+/// One requested variable's metadata (never a value).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecretVarSpec {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub optional: bool,
+}
+
+/// Input to create a pending secret request.
+#[derive(Debug, Clone)]
+pub struct SecretRequestCreate {
+    pub thread_id: Option<String>,
+    pub host: String,
+    pub target_kind: String,
+    pub cwd: String,
+    pub env_file: String,
+    pub vars: Vec<SecretVarSpec>,
+    pub reason: String,
+    pub ttl_secs: u64,
+}
+
+/// Public metadata view of a pending secret request (returned to Web UI / Inbox).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingSecretView {
+    pub request_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
+    pub host: String,
+    pub target_kind: String,
+    pub cwd: String,
+    pub env_file: String,
+    pub vars: Vec<SecretVarSpec>,
+    pub reason: String,
+    pub created_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+}
+
+/// Terminal state of a secret request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SecretStatus {
+    Delivered,
+    Cancelled,
+    Expired,
+}
+
+/// Metadata-only resolution returned to the waiting `secret_request` tool and HTTP caller.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecretResolution {
+    pub status: SecretStatus,
+    pub request_id: String,
+    pub vars_delivered: Vec<String>,
+    pub target_summary: String,
+}
+
+/// Errors returned by [`SecretRequestStore`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SecretStoreError {
+    NotFound,
+    Gone(&'static str),
+    Invalid(String),
+}
+
+impl std::fmt::Display for SecretStoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotFound => write!(f, "secret request not found"),
+            Self::Gone(why) => write!(f, "secret request is no longer active ({why})"),
+            Self::Invalid(msg) => write!(f, "{msg}"),
+        }
+    }
+}
+
+impl std::error::Error for SecretStoreError {}
+
+enum Phase {
+    Pending,
+    Delivering,
+    Resolved(SecretResolution, DateTime<Utc>),
+}
+
+struct Record {
+    view: PendingSecretView,
+    phase: Phase,
+    tx: watch::Sender<Option<SecretResolution>>,
+}
+
+/// Validates a POSIX environment variable name: `[A-Za-z_][A-Za-z0-9_]*`.
+pub fn is_valid_var_name(name: &str) -> bool {
+    if name.is_empty() || name.len() > 128 {
+        return false;
+    }
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Validates a relative `env_file` path without traversal.
+pub fn validate_env_file_path(env_file: &str) -> Result<String, String> {
+    let trimmed = env_file.trim();
+    if trimmed.is_empty() {
+        return Err("env_file cannot be empty".into());
+    }
+    if trimmed.contains('\0')
+        || trimmed.contains('\n')
+        || trimmed.contains('\r')
+        || trimmed.contains('\\')
+    {
+        return Err("env_file contains invalid characters".into());
+    }
+    let path = Path::new(trimmed);
+    if path.is_absolute() {
+        return Err("env_file must be relative to cwd".into());
+    }
+    let mut parts = Vec::new();
+    for comp in path.components() {
+        match comp {
+            Component::Normal(p) => parts.push(p.to_string_lossy().into_owned()),
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err("env_file cannot contain path traversal".into());
+            }
+        }
+    }
+    if parts.is_empty() {
+        return Err("env_file must name a file".into());
+    }
+    Ok(parts.join("/"))
+}
+
+/// Builds a concise metadata-only target summary (`host:repo/env_file`).
+pub fn target_summary(host: &str, cwd: &str, env_file: &str) -> String {
+    let repo = Path::new(cwd)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(cwd);
+    format!("{host}:{repo}/{env_file}")
+}
+
+/// Dedup key used for the Inbox `ValueItem` paired with a secret request.
+pub fn dedup_key(thread_id: Option<&str>, request_id: &str) -> String {
+    match thread_id {
+        Some(tid) if !tid.is_empty() => format!("{SECRET_REQUEST_SOURCE}:web:{tid}:{request_id}"),
+        _ => format!("{SECRET_REQUEST_SOURCE}:global:{request_id}"),
+    }
+}
+
+/// In-memory zero-knowledge store for pending secret requests.
+pub struct SecretRequestStore {
+    clock: Arc<dyn Clock>,
+    records: Mutex<HashMap<String, Record>>,
+}
+
+impl Default for SecretRequestStore {
+    fn default() -> Self {
+        Self::with_clock(Arc::new(SystemClock))
+    }
+}
+
+impl SecretRequestStore {
+    pub fn with_clock(clock: Arc<dyn Clock>) -> Self {
+        Self {
+            clock,
+            records: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, Record>> {
+        self.records.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn sweep_locked(map: &mut HashMap<String, Record>, now: DateTime<Utc>) {
+        let mut drop_ids = Vec::new();
+        for (id, rec) in map.iter_mut() {
+            match &rec.phase {
+                Phase::Pending if now >= rec.view.expires_at => {
+                    let res = SecretResolution {
+                        status: SecretStatus::Expired,
+                        request_id: rec.view.request_id.clone(),
+                        vars_delivered: Vec::new(),
+                        target_summary: target_summary(
+                            &rec.view.host,
+                            &rec.view.cwd,
+                            &rec.view.env_file,
+                        ),
+                    };
+                    let _ = rec.tx.send(Some(res.clone()));
+                    rec.phase = Phase::Resolved(res, now);
+                }
+                Phase::Resolved(_, resolved_at)
+                    if (now - *resolved_at).num_seconds() > RESOLVED_KEEP_SECS =>
+                {
+                    drop_ids.push(id.clone());
+                }
+                _ => {}
+            }
+        }
+        for id in drop_ids {
+            map.remove(&id);
+        }
+    }
+
+    /// Creates a new pending secret request (metadata only) and returns a watch receiver
+    /// that resolves once the request is delivered, cancelled, or expired.
+    pub fn create(
+        &self,
+        req: SecretRequestCreate,
+    ) -> Result<(PendingSecretView, watch::Receiver<Option<SecretResolution>>), SecretStoreError>
+    {
+        if req.target_kind != "repo_env" {
+            return Err(SecretStoreError::Invalid(format!(
+                "unsupported target_kind {:?}; only \"repo_env\" is supported",
+                req.target_kind
+            )));
+        }
+        let host = req.host.trim();
+        if host.is_empty() {
+            return Err(SecretStoreError::Invalid("host is required".into()));
+        }
+        let cwd = req.cwd.trim();
+        if cwd.is_empty() || cwd.contains('\0') {
+            return Err(SecretStoreError::Invalid("cwd is required".into()));
+        }
+        let env_file = validate_env_file_path(&req.env_file).map_err(SecretStoreError::Invalid)?;
+        let reason = req.reason.trim();
+        if reason.is_empty() {
+            return Err(SecretStoreError::Invalid("reason is required".into()));
+        }
+        if req.vars.is_empty() || req.vars.len() > MAX_SECRET_VARS {
+            return Err(SecretStoreError::Invalid(format!(
+                "vars must contain between 1 and {MAX_SECRET_VARS} items"
+            )));
+        }
+        let mut seen = HashSet::new();
+        let mut clean_vars = Vec::with_capacity(req.vars.len());
+        for v in req.vars {
+            let name = v.name.trim().to_string();
+            if !is_valid_var_name(&name) {
+                return Err(SecretStoreError::Invalid(format!(
+                    "invalid variable name {:?}",
+                    v.name
+                )));
+            }
+            if !seen.insert(name.clone()) {
+                return Err(SecretStoreError::Invalid(format!(
+                    "duplicate variable name {name:?}"
+                )));
+            }
+            clean_vars.push(SecretVarSpec {
+                name,
+                label: v
+                    .label
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty()),
+                optional: v.optional,
+            });
+        }
+
+        let ttl = req.ttl_secs.clamp(MIN_TTL_SECS, MAX_TTL_SECS) as i64;
+        let now = self.clock.now();
+        let mut map = self.lock();
+        Self::sweep_locked(&mut map, now);
+
+        let open_count = map
+            .values()
+            .filter(|r| matches!(r.phase, Phase::Pending | Phase::Delivering))
+            .count();
+        if open_count >= MAX_PENDING_REQUESTS {
+            return Err(SecretStoreError::Invalid(
+                "too many pending secret requests; resolve or cancel existing ones first".into(),
+            ));
+        }
+
+        let request_id = uuid::Uuid::new_v4().simple().to_string();
+        let view = PendingSecretView {
+            request_id: request_id.clone(),
+            thread_id: req.thread_id.filter(|s| !s.trim().is_empty()),
+            host: host.to_string(),
+            target_kind: req.target_kind,
+            cwd: cwd.to_string(),
+            env_file,
+            vars: clean_vars,
+            reason: reason.to_string(),
+            created_at: now,
+            expires_at: now + TimeDelta::seconds(ttl),
+        };
+        let (tx, rx) = watch::channel(None);
+        map.insert(
+            request_id,
+            Record {
+                view: view.clone(),
+                phase: Phase::Pending,
+                tx,
+            },
+        );
+        Ok((view, rx))
+    }
+
+    /// Lists all active pending requests (oldest first), sweeping expired ones first.
+    pub fn list_pending(&self) -> Vec<PendingSecretView> {
+        let now = self.clock.now();
+        let mut map = self.lock();
+        Self::sweep_locked(&mut map, now);
+        let mut pending: Vec<PendingSecretView> = map
+            .values()
+            .filter(|r| matches!(r.phase, Phase::Pending))
+            .map(|r| r.view.clone())
+            .collect();
+        pending.sort_by_key(|v| v.created_at);
+        pending
+    }
+
+    /// Atomically claims a pending request for delivery (single-use enforcement).
+    /// Returns `Gone` if expired, already delivered, cancelled, or currently delivering.
+    pub fn begin_fulfill(
+        &self,
+        request_id: &str,
+        provided_var_names: &[String],
+    ) -> Result<PendingSecretView, SecretStoreError> {
+        let now = self.clock.now();
+        let mut map = self.lock();
+        Self::sweep_locked(&mut map, now);
+
+        let rec = map.get_mut(request_id).ok_or(SecretStoreError::NotFound)?;
+        match &rec.phase {
+            Phase::Pending => {}
+            Phase::Delivering => return Err(SecretStoreError::Gone("already_in_progress")),
+            Phase::Resolved(res, _) => {
+                let why = match res.status {
+                    SecretStatus::Expired => "expired",
+                    SecretStatus::Delivered => "already_delivered",
+                    SecretStatus::Cancelled => "cancelled",
+                };
+                return Err(SecretStoreError::Gone(why));
+            }
+        }
+
+        let allowed: HashSet<&str> = rec.view.vars.iter().map(|v| v.name.as_str()).collect();
+        let provided: HashSet<&str> = provided_var_names.iter().map(String::as_str).collect();
+        for name in &provided {
+            if !allowed.contains(name) {
+                return Err(SecretStoreError::Invalid(format!(
+                    "unexpected variable {name:?} not requested by this card"
+                )));
+            }
+        }
+        for spec in &rec.view.vars {
+            if !spec.optional && !provided.contains(spec.name.as_str()) {
+                return Err(SecretStoreError::Invalid(format!(
+                    "missing required variable {:?}",
+                    spec.name
+                )));
+            }
+        }
+        if provided.is_empty() {
+            return Err(SecretStoreError::Invalid(
+                "at least one variable value must be provided".into(),
+            ));
+        }
+
+        rec.phase = Phase::Delivering;
+        Ok(rec.view.clone())
+    }
+
+    /// Completes a claimed delivery and notifies the waiting tool with metadata only.
+    pub fn complete_fulfill(
+        &self,
+        request_id: &str,
+        vars_delivered: Vec<String>,
+        target_summary_str: String,
+    ) -> SecretResolution {
+        let now = self.clock.now();
+        let mut map = self.lock();
+        let resolution = SecretResolution {
+            status: SecretStatus::Delivered,
+            request_id: request_id.to_string(),
+            vars_delivered,
+            target_summary: target_summary_str,
+        };
+        if let Some(rec) = map.get_mut(request_id) {
+            let _ = rec.tx.send(Some(resolution.clone()));
+            rec.phase = Phase::Resolved(resolution.clone(), now);
+        }
+        resolution
+    }
+
+    /// Reverts a claimed delivery back to `Pending` (or `Expired` if TTL lapsed) when host RPC fails.
+    pub fn abort_fulfill(&self, request_id: &str) {
+        let now = self.clock.now();
+        let mut map = self.lock();
+        if let Some(rec) = map.get_mut(request_id)
+            && matches!(rec.phase, Phase::Delivering)
+        {
+            if now >= rec.view.expires_at {
+                let res = SecretResolution {
+                    status: SecretStatus::Expired,
+                    request_id: rec.view.request_id.clone(),
+                    vars_delivered: Vec::new(),
+                    target_summary: target_summary(
+                        &rec.view.host,
+                        &rec.view.cwd,
+                        &rec.view.env_file,
+                    ),
+                };
+                let _ = rec.tx.send(Some(res.clone()));
+                rec.phase = Phase::Resolved(res, now);
+            } else {
+                rec.phase = Phase::Pending;
+            }
+        }
+    }
+
+    /// Cancels an active pending request. Returns `Gone` if already used or expired.
+    pub fn cancel(&self, request_id: &str) -> Result<SecretResolution, SecretStoreError> {
+        let now = self.clock.now();
+        let mut map = self.lock();
+        Self::sweep_locked(&mut map, now);
+
+        let rec = map.get_mut(request_id).ok_or(SecretStoreError::NotFound)?;
+        match &rec.phase {
+            Phase::Pending => {}
+            Phase::Delivering => return Err(SecretStoreError::Gone("already_in_progress")),
+            Phase::Resolved(res, _) => {
+                let why = match res.status {
+                    SecretStatus::Expired => "expired",
+                    SecretStatus::Delivered => "already_delivered",
+                    SecretStatus::Cancelled => "cancelled",
+                };
+                return Err(SecretStoreError::Gone(why));
+            }
+        }
+
+        let res = SecretResolution {
+            status: SecretStatus::Cancelled,
+            request_id: rec.view.request_id.clone(),
+            vars_delivered: Vec::new(),
+            target_summary: target_summary(&rec.view.host, &rec.view.cwd, &rec.view.env_file),
+        };
+        let _ = rec.tx.send(Some(res.clone()));
+        rec.phase = Phase::Resolved(res.clone(), now);
+        Ok(res)
+    }
+
+    /// Marks an open request as expired if it is still pending (called when the tool's wait times out).
+    pub fn expire_if_pending(&self, request_id: &str) -> Option<SecretResolution> {
+        let now = self.clock.now();
+        let mut map = self.lock();
+        let rec = map.get_mut(request_id)?;
+        match &rec.phase {
+            Phase::Pending => {
+                let res = SecretResolution {
+                    status: SecretStatus::Expired,
+                    request_id: rec.view.request_id.clone(),
+                    vars_delivered: Vec::new(),
+                    target_summary: target_summary(
+                        &rec.view.host,
+                        &rec.view.cwd,
+                        &rec.view.env_file,
+                    ),
+                };
+                let _ = rec.tx.send(Some(res.clone()));
+                rec.phase = Phase::Resolved(res.clone(), now);
+                Some(res)
+            }
+            Phase::Resolved(res, _) => Some(res.clone()),
+            Phase::Delivering => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicI64, Ordering};
+
+    struct FakeClock(AtomicI64);
+
+    impl FakeClock {
+        fn new(ts: i64) -> Self {
+            Self(AtomicI64::new(ts))
+        }
+        fn advance(&self, secs: i64) {
+            self.0.fetch_add(secs, Ordering::SeqCst);
+        }
+    }
+
+    impl Clock for FakeClock {
+        fn now(&self) -> DateTime<Utc> {
+            DateTime::from_timestamp(self.0.load(Ordering::SeqCst), 0).unwrap()
+        }
+    }
+
+    fn sample_req() -> SecretRequestCreate {
+        SecretRequestCreate {
+            thread_id: Some("t1".into()),
+            host: "laptop".into(),
+            target_kind: "repo_env".into(),
+            cwd: "/srv/work/app".into(),
+            env_file: DEFAULT_ENV_FILE.into(),
+            vars: vec![
+                SecretVarSpec {
+                    name: "STRIPE_KEY".into(),
+                    label: Some("Stripe API Key".into()),
+                    optional: false,
+                },
+                SecretVarSpec {
+                    name: "WEBHOOK_SECRET".into(),
+                    label: None,
+                    optional: true,
+                },
+            ],
+            reason: "Needed for local dev server".into(),
+            ttl_secs: 60,
+        }
+    }
+
+    #[test]
+    fn single_use_enforcement_and_resolution_notification() {
+        let clock = Arc::new(FakeClock::new(1_700_000_000));
+        let store = SecretRequestStore::with_clock(clock);
+        let (view, rx) = store.create(sample_req()).unwrap();
+        assert_eq!(store.list_pending().len(), 1);
+
+        // Missing required var is rejected.
+        assert!(matches!(
+            store.begin_fulfill(&view.request_id, &["WEBHOOK_SECRET".into()]),
+            Err(SecretStoreError::Invalid(_))
+        ));
+
+        // Claiming once succeeds; second claim gets Gone.
+        store
+            .begin_fulfill(&view.request_id, &["STRIPE_KEY".into()])
+            .unwrap();
+        assert!(matches!(
+            store.begin_fulfill(&view.request_id, &["STRIPE_KEY".into()]),
+            Err(SecretStoreError::Gone(_))
+        ));
+
+        let res = store.complete_fulfill(
+            &view.request_id,
+            vec!["STRIPE_KEY".into()],
+            "laptop:app/.env.local".into(),
+        );
+        assert_eq!(res.status, SecretStatus::Delivered);
+        assert_eq!(rx.borrow().as_ref(), Some(&res));
+
+        // Subsequent fulfill or cancel returns Gone.
+        assert!(matches!(
+            store.begin_fulfill(&view.request_id, &["STRIPE_KEY".into()]),
+            Err(SecretStoreError::Gone("already_delivered"))
+        ));
+        assert!(matches!(
+            store.cancel(&view.request_id),
+            Err(SecretStoreError::Gone("already_delivered"))
+        ));
+    }
+
+    #[test]
+    fn ttl_expiry_returns_gone() {
+        let clock = Arc::new(FakeClock::new(1_700_000_000));
+        let store = SecretRequestStore::with_clock(clock.clone());
+        let (view, rx) = store.create(sample_req()).unwrap();
+
+        clock.advance(61);
+        assert!(store.list_pending().is_empty());
+        assert_eq!(
+            rx.borrow().as_ref().map(|r| r.status),
+            Some(SecretStatus::Expired)
+        );
+        assert!(matches!(
+            store.begin_fulfill(&view.request_id, &["STRIPE_KEY".into()]),
+            Err(SecretStoreError::Gone("expired"))
+        ));
+        assert!(matches!(
+            store.cancel(&view.request_id),
+            Err(SecretStoreError::Gone("expired"))
+        ));
+    }
+}
