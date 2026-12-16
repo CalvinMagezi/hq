@@ -462,31 +462,6 @@ impl HarnessSessionSpawnTool {
             &asker,
         )
         .await?;
-        macro_rules! launch {
-            ($cwd:expr, $lane:expr) => {
-                crate::harness_session::SpawnRequest {
-                    origin: Some(origin),
-                    host: Some(host.as_str()).filter(|h| !h.is_empty()),
-                    harness: $lane,
-                    prompt: Some(prompt.as_str()).filter(|p| !p.is_empty()),
-                    cwd: $cwd,
-                    label: &label,
-                    mission_id: Some(task_id.as_str()).filter(|t| !t.is_empty()),
-                    watch: self.chat.as_ref().map(|c| c.new_watch(&args)),
-                    parent: team.as_ref().map(|(root, depth)| (root.as_str(), *depth)),
-                    goal: crate::harness_session::GoalText {
-                        goal: Some(goal.as_str()).filter(|g| !g.is_empty()),
-                        done_criteria: Some(done.as_str()).filter(|d| !d.is_empty()),
-                    },
-                    purpose,
-                    observe: &observe,
-                    model,
-                    worktree: worktree.clone(),
-                    owns: &owns,
-                    policy: policy.as_deref(),
-                }
-            };
-        }
         // A start that joins no team claims a slot here, after any folder approval, and keeps
         // it only until the session row is written, so a waiting approval never blocks others.
         let slot = match &team {
@@ -499,7 +474,6 @@ impl HarnessSessionSpawnTool {
             )?),
             Some(_) => None,
         };
-        let mut note = start.note;
         let plan = crate::harness_session::quota_gate::Plan::with_extra(
             &self.db,
             &cfg,
@@ -517,92 +491,144 @@ impl HarnessSessionSpawnTool {
             true => plan.chain[0].clone(),
             false => plan.chain[plan.begin].clone(),
         };
-        let mut started_lane = first_lane.clone();
-        let mut report = crate::harness_session::spawn_on(
-            &self.db,
-            host_handle.clone(),
-            launch!(&start.path, &first_lane),
-        )
-        .await;
-        // A remote host cannot be asked whether a folder exists; its launch error says so, and
-        // nothing was started, so the one retry is in the machine's own HQ folder.
-        if let (Err(e), Some(asked), None) = (&report, requested, &note)
-            && crate::harness_session::is_missing_dir_error(e)
-        {
-            let fallback = choose_start_dir(
-                &host_handle,
-                None,
-                &cfg,
-                &host,
-                bound,
-                (&label, &harness),
-                &asker,
-            )
-            .await?;
-            note = Some(format!(
-                "{asked} does not exist on host '{}', so the session started in {} instead.",
-                host_handle.name(),
-                fallback.path.display()
-            ));
-            report = crate::harness_session::spawn_on(
-                &self.db,
-                host_handle.clone(),
-                launch!(&fallback.path, &first_lane),
-            )
-            .await;
-        }
+        // The folder a try starts in and the note about it. A remote host cannot be asked whether
+        // a folder exists; its launch error says so, and nothing was started, so the one retry is
+        // in the machine's own HQ folder.
+        let folder = std::sync::Mutex::new((start.path.clone(), start.note));
+        let attempt = {
+            let (this, args, cfg, host, harness, label) =
+                (self, &args, &cfg, &host, &harness, &label);
+            let (prompt, task_id, goal, done) = (&prompt, &task_id, &goal, &done);
+            let (observe, owns, worktree, policy, team) =
+                (&observe, &owns, &worktree, &policy, &team);
+            let (host_handle, asker, folder) = (&host_handle, &asker, &folder);
+            // Defined here so it names the borrowed copies above, not the originals.
+            macro_rules! launch {
+                ($cwd:expr, $lane:expr) => {
+                    crate::harness_session::SpawnRequest {
+                        origin: Some(origin),
+                        host: Some(host.as_str()).filter(|h| !h.is_empty()),
+                        harness: $lane,
+                        prompt: Some(prompt.as_str()).filter(|p| !p.is_empty()),
+                        cwd: $cwd,
+                        label: &label,
+                        mission_id: Some(task_id.as_str()).filter(|t| !t.is_empty()),
+                        watch: self.chat.as_ref().map(|c| c.new_watch(&args)),
+                        parent: team.as_ref().map(|(root, depth)| (root.as_str(), *depth)),
+                        goal: crate::harness_session::GoalText {
+                            goal: Some(goal.as_str()).filter(|g| !g.is_empty()),
+                            done_criteria: Some(done.as_str()).filter(|d| !d.is_empty()),
+                        },
+                        purpose,
+                        observe: &observe,
+                        model,
+                        worktree: worktree.clone(),
+                        owns: &owns,
+                        policy: policy.as_deref(),
+                    }
+                };
+            }
+            move |lane: String| async move {
+                let lane = &lane;
+                let path = folder.lock().unwrap_or_else(|e| e.into_inner()).0.clone();
+                let report = crate::harness_session::spawn_on(
+                    &this.db,
+                    host_handle.clone(),
+                    launch!(&path, lane),
+                )
+                .await;
+                let retry = report
+                    .as_ref()
+                    .err()
+                    .is_some_and(crate::harness_session::is_missing_dir_error)
+                    && folder.lock().unwrap_or_else(|e| e.into_inner()).1.is_none();
+                let (true, Some(asked)) = (retry, requested) else {
+                    return crate::harness_session::lane_walk::Try::from(report);
+                };
+                let fallback = match choose_start_dir(
+                    host_handle,
+                    None,
+                    cfg,
+                    host,
+                    bound,
+                    (label, harness),
+                    asker,
+                )
+                .await
+                {
+                    Ok(fallback) => fallback,
+                    Err(e) => return crate::harness_session::lane_walk::Try::Failed(e),
+                };
+                let note = format!(
+                    "{asked} does not exist on host '{}', so the session started in {} instead.",
+                    host_handle.name(),
+                    fallback.path.display()
+                );
+                *folder.lock().unwrap_or_else(|e| e.into_inner()) =
+                    (fallback.path.clone(), Some(note));
+                crate::harness_session::spawn_on(
+                    &this.db,
+                    host_handle.clone(),
+                    launch!(&fallback.path, lane),
+                )
+                .await
+                .into()
+            }
+        };
         // A lane skipped for its quota is a fallback too, whether or not the start then worked.
         let mut fell_back = plan
             .skipped_reason()
             .filter(|_| !pinned)
             .map(|why| json!({ "from": harness, "to": first_lane, "reason": why }));
-        // The owner approved this agent; another lane's start would not be what they saw (the
-        // tainted-launch card says whether it can be isolated, and another lane might not be).
-        if !pinned
-            && let Err(first) = &report
-            && crate::harness_session::fallback::lane_unavailable(&first.to_string())
-        {
-            let why = match plan.skipped_reason() {
-                Some(quota) => format!("{quota}; {first_lane}: {first}"),
-                None => first.to_string(),
-            };
-            rest_failed_lane(
+        let mut started_lane = first_lane.clone();
+        let report = if pinned {
+            // The owner approved this agent; another lane's start would not be what they saw (the
+            // tainted-launch card says whether it can be isolated, and another lane might not be).
+            match attempt(first_lane.clone()).await {
+                crate::harness_session::lane_walk::Try::Started(report) => Ok(report),
+                crate::harness_session::lane_walk::Try::Failed(e) => Err(e),
+                crate::harness_session::lane_walk::Try::Skipped(why) => Err(anyhow::anyhow!(why)),
+            }
+        } else {
+            let open = plan.any_open();
+            let lanes: Vec<String> = plan
+                .chain
+                .iter()
+                .skip(plan.begin)
+                .enumerate()
+                .filter(|(at, lane)| *at == 0 || !(open && plan.is_blocked(lane)))
+                .map(|(_, lane)| lane.clone())
+                .collect();
+            let walk = crate::harness_session::lane_walk::fall_through(
                 &self.db,
                 host_handle.name(),
-                &first_lane,
-                &first.to_string(),
-            );
-            let open = plan.any_open();
-            for lane in plan.chain.iter().skip(plan.begin + 1) {
-                if open && plan.is_blocked(lane) {
-                    continue;
-                }
-                let tried = crate::harness_session::spawn_on(
-                    &self.db,
-                    host_handle.clone(),
-                    launch!(&start.path, lane),
-                )
-                .await;
-                match tried {
-                    Ok(started) => {
+                lanes,
+                attempt,
+            )
+            .await;
+            let first_error = walk.passed_over.first().map(|(_, e)| e.to_string());
+            match (walk.started, walk.stopped) {
+                (Some((lane, report)), _) => {
+                    if let Some(first) = first_error {
+                        let why = match plan.skipped_reason() {
+                            Some(quota) => format!("{quota}; {first_lane}: {first}"),
+                            None => first,
+                        };
                         fell_back = Some(json!({ "from": harness, "to": lane, "reason": why }));
-                        started_lane = lane.clone();
-                        report = Ok(started);
-                        break;
                     }
-                    Err(e)
-                        if crate::harness_session::fallback::lane_unavailable(&e.to_string()) =>
-                    {
-                        rest_failed_lane(&self.db, host_handle.name(), lane, &e.to_string());
-                        continue;
-                    }
-                    Err(e) => {
-                        report = Err(e);
-                        break;
-                    }
+                    started_lane = lane;
+                    Ok(report)
                 }
+                (None, Some((_, e))) => Err(e),
+                (None, None) => Err(walk
+                    .passed_over
+                    .into_iter()
+                    .next()
+                    .map(|(_, e)| e)
+                    .unwrap_or_else(|| anyhow::anyhow!("no lane could start the session"))),
             }
-        }
+        };
+        let note = folder.into_inner().unwrap_or_else(|e| e.into_inner()).1;
         drop(slot);
         let mut report = report?;
         if let Some(fell_back) = fell_back {
@@ -753,14 +779,6 @@ impl HarnessSessionSpawnTool {
             .unwrap_or_else(|| "edge".to_string());
         crate::harness_session::notify_connector_start(&self.db, args, &report, &brief, &cwd);
         Ok(report)
-    }
-}
-
-/// Rests a lane whose start failed with a sign-in or limit error, so the next automatic pick
-/// passes it over for a while.
-fn rest_failed_lane(db: &Database, host: &str, lane: &str, error: &str) {
-    if let Some(kind) = crate::harness_session::fallback::unavailable_kind(error) {
-        crate::harness_session::fallback::cool_down(db, host, lane, kind);
     }
 }
 
@@ -1138,6 +1156,7 @@ mod native_spawn_tests {
 #[cfg(test)]
 mod rest_tests {
     use super::*;
+    use crate::harness_session::lane_walk::rest_failed_lane;
 
     #[test]
     fn a_start_refused_for_its_login_or_limit_rests_the_lane_but_a_full_host_does_not() {
