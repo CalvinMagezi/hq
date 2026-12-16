@@ -586,7 +586,15 @@ impl HarnessSessionSpawnTool {
             // tainted-launch card says whether it can be isolated, and another lane might not be).
             match attempt(first_lane.clone()).await {
                 crate::harness_session::lane_walk::Try::Started(report) => Ok(report),
-                crate::harness_session::lane_walk::Try::Failed(e) => Err(e),
+                crate::harness_session::lane_walk::Try::Failed(e) => {
+                    crate::harness_session::lane_walk::rest_failed_lane(
+                        &self.db,
+                        host_handle.name(),
+                        &first_lane,
+                        &e.to_string(),
+                    );
+                    Err(e)
+                }
                 crate::harness_session::lane_walk::Try::Skipped(why) => Err(anyhow::anyhow!(why)),
             }
         } else {

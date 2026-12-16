@@ -87,6 +87,7 @@ mod tests {
 
     fn window(kind: WindowKind, used: Option<f64>, resets: Option<DateTime<Utc>>) -> QuotaWindow {
         QuotaWindow {
+            pool: None,
             label: "w".into(),
             kind,
             used_percent: used,

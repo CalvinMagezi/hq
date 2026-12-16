@@ -104,14 +104,27 @@ pub(super) fn cool_down(db: &Database, host: &str, lane: &str, kind: Kind) {
     cool_down_for(db, host, lane, kind, kind.words());
 }
 
+/// Words in the launch errors of `preflight` for an agent that never came up.
+const STARTUP_MARKERS: &[&str] = &["did not start on host", "ended as soon as it started"];
+
+/// Whether `error` says the agent's process never came up.
+pub(crate) fn startup_failed(error: &str) -> bool {
+    STARTUP_MARKERS.iter().any(|m| error.contains(m))
+}
+
 /// `cool_down` with the reason in `words` (a fixed sentence, never agent output).
 pub(super) fn cool_down_for(db: &Database, host: &str, lane: &str, kind: Kind, words: &str) {
+    rest(db, host, lane, kind.as_str(), words);
+}
+
+/// Stores one cooldown under the lane's canonical name.
+pub(super) fn rest(db: &Database, host: &str, lane: &str, kind: &str, words: &str) {
     let lane = super::spec::canonical_name(lane);
     if let Err(e) = hq_db::lane_health::record_cooldown(
         db,
         host,
         lane,
-        kind.as_str(),
+        kind,
         words,
         None,
         chrono::Utc::now().timestamp(),

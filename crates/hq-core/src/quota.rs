@@ -40,6 +40,9 @@ pub enum WindowKind {
 /// One allowance window of a lane.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QuotaWindow {
+    /// The model pool this limit meters, for a lane with several. `None` limits the whole lane.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pool: Option<String>,
     pub label: String,
     pub kind: WindowKind,
     /// `None` when the source does not say; never defaulted to zero.

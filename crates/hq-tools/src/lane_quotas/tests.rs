@@ -53,6 +53,7 @@ fn reading(lane: &str, used: f64, observed: DateTime<Utc>) -> LaneQuota {
         lane: lane.into(),
         account: Some("seat".into()),
         windows: vec![QuotaWindow {
+            pool: None,
             label: "week".into(),
             kind: WindowKind::Weekly,
             used_percent: Some(used),

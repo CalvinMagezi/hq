@@ -130,6 +130,7 @@ mod tests {
             lane: lane.into(),
             account: Some("seat".into()),
             windows: vec![QuotaWindow {
+                pool: None,
                 label: "week".into(),
                 kind: hq_core::quota::WindowKind::Weekly,
                 used_percent: Some(used),

@@ -11,13 +11,18 @@
 //! preferred, so a fan-out uses the fleet and not one lane. A reviewer avoids the agents whose
 //! work it reviews when another is usable. Naming a harness skips all of this.
 //!
+//! Two more orderings come first and last. An agent with a fresh reading that shows room goes ahead
+//! of one HQ knows nothing about. An agent that draws on the same meter as HQ's own brain (the
+//! primary backend, read from the config at each pick) is reserved: it is chosen only when no
+//! other can take the work, and naming it still works.
+//!
 //! The pick is plain code over the config, the registry and the stored quota readings. No model
 //! chooses, and nothing here leaves the machine.
 
 use std::sync::Arc;
 
 use anyhow::{Result, bail};
-use hq_core::config::HqConfig;
+use hq_core::config::{BackendKind, HqConfig};
 use hq_db::Database;
 use hq_db::harness_sessions_registry as registry;
 use serde_json::{Value, json};
@@ -130,6 +135,11 @@ pub struct Lane {
     /// `report_blocked`, no messages to its parent), so HQ would hear nothing back from it. Set
     /// only while the order is the built-in guess: an order the owner wrote stands as written.
     pub silent: bool,
+    /// True when a fresh live reading shows this agent has room (`lane_gate::verified`).
+    pub verified: bool,
+    /// `Some(why)` when the agent shares a meter with HQ's brain: it is used only when no other
+    /// agent can take the work.
+    pub reserved: Option<String>,
 }
 
 /// The agent chosen, why, what was passed over, and the usable agents after it (tried in turn if
@@ -181,6 +191,16 @@ pub fn pick_with(
     let mut usable: Vec<&Lane> = lanes.iter().filter(|l| l.unusable.is_none()).collect();
     let mut reason = String::from("first usable agent in your routing list");
     // Stable: agents keep their order inside each group.
+    let (known, unknown): (Vec<&Lane>, Vec<&Lane>) = usable.iter().partition(|l| l.verified);
+    if !known.is_empty()
+        && let Some(first) = usable.first().filter(|l| !l.verified)
+    {
+        reason = format!(
+            "{} has no live quota reading with room, so {} goes first",
+            first.name, known[0].name
+        );
+        usable = known.into_iter().chain(unknown).collect();
+    }
     let (calm, pressed): (Vec<&Lane>, Vec<&Lane>) =
         usable.iter().partition(|l| l.pressure.is_none());
     if !calm.is_empty()
@@ -231,6 +251,28 @@ pub fn pick_with(
         usable = apart.into_iter().chain(shared).collect();
         reason = "first usable agent that did not write the work it reviews".to_string();
     }
+    // Last, so no other ordering or load spreading can move a reserved agent forward.
+    let (open, reserved): (Vec<&Lane>, Vec<&Lane>) =
+        usable.iter().partition(|l| l.reserved.is_none());
+    let mut held: Vec<&Lane> = Vec::new();
+    let mut skipped = skipped;
+    if !open.is_empty() && !reserved.is_empty() {
+        if let Some(first) = usable.first().filter(|l| l.reserved.is_some()) {
+            reason = format!(
+                "{} is {}, so {} goes first",
+                first.name,
+                first.reserved.as_deref().unwrap_or_default(),
+                open[0].name
+            );
+        }
+        skipped.extend(
+            reserved
+                .iter()
+                .filter_map(|l| Some((l.name.clone(), l.reserved.clone()?))),
+        );
+        usable = open;
+        held = reserved;
+    }
     let first = usable.first()?;
     let chosen = if spread_after > 0 && first.running >= spread_after {
         // Everything under the line wins, else whichever is least loaded (the earlier on a tie).
@@ -255,6 +297,7 @@ pub fn pick_with(
     let then = usable
         .iter()
         .filter(|l| l.name != chosen.name)
+        .chain(&held)
         .map(|l| l.name.clone())
         .collect();
     Some(Choice {
@@ -264,6 +307,42 @@ pub fn pick_with(
         then,
         fallback: None,
     })
+}
+
+/// The meter HQ's brain draws on, when a fleet agent can share it.
+#[derive(Clone, Copy)]
+enum BrainMeter {
+    Copilot,
+    OpenCode,
+}
+
+/// The meter of the primary backend in `cfg`. A model lent by a paired computer shares none.
+fn brain_meter(cfg: &HqConfig) -> Option<BrainMeter> {
+    let primary = cfg
+        .backends
+        .chain_order()
+        .into_iter()
+        .filter_map(|n| cfg.backends.backend(&n))
+        .find(|b| b.enabled)?;
+    let meter = match primary.kind {
+        BackendKind::GithubCopilotApi | BackendKind::GithubCopilotCli => BrainMeter::Copilot,
+        BackendKind::OpencodeGo => BrainMeter::OpenCode,
+        _ => return None,
+    };
+    cfg.lent_in_front().is_none().then_some(meter)
+}
+
+/// Whether the agent `name` spends from `meter`, by the login its profile runs on.
+fn shares_meter(cfg: &HqConfig, name: &str, meter: BrainMeter) -> bool {
+    match meter {
+        BrainMeter::Copilot => {
+            crate::lane_gate::lane_for(&cfg.agent_host, name).as_deref() == Some("copilot")
+        }
+        BrainMeter::OpenCode => {
+            let profiles = &cfg.agent_host.harness_profiles;
+            profiles.get(name).map_or(name, |p| p.base.as_str()) == "opencode"
+        }
+    }
 }
 
 /// Active unparented sessions per agent name, matching `spawn_limits`.
@@ -308,7 +387,7 @@ fn why_not(
         return Some("not installed on this host".to_string());
     }
     if !host.checks_binaries()
-        && let Some(why) = remote_gap(db, host.name(), &harness.name)
+        && let Some(why) = remote_gap(db, host.name(), super::spec::canonical_name(&harness.name))
     {
         return Some(why);
     }
@@ -343,6 +422,8 @@ fn remote_gap(db: &Database, host: &str, harness: &str) -> Option<String> {
 /// Why `harness` on `host` sits out for now: it failed recently in a way another try would share.
 fn cooling_down(db: &Database, host: &str, harness: &str) -> Option<String> {
     let now = chrono::Utc::now().timestamp();
+    // Cooldowns are written under the canonical name, whatever the routing list calls the agent.
+    let harness = super::spec::canonical_name(harness);
     let c = hq_db::lane_health::active_for(db, host, harness, now)
         .ok()
         .flatten()?;
@@ -390,7 +471,8 @@ pub fn lanes_for_with(
             order.push(name.clone());
         }
     }
-    order
+    let brain = brain_meter(cfg);
+    let mut lanes: Vec<Lane> = order
         .into_iter()
         .map(|name| {
             let running = counts.get(&canon(&name)).copied().unwrap_or(0);
@@ -401,7 +483,14 @@ pub fn lanes_for_with(
             let silent = built_in
                 && super::spec::resolve_in(&cfg.agent_host, &name)
                     .is_ok_and(|h| !(host.accepts_mcp() && super::launch::wants_session_mcp(&h)));
-            let pressure = crate::lane_gate::lane_for(&cfg.agent_host, &name)
+            let quota_lane = crate::lane_gate::lane_for(&cfg.agent_host, &name);
+            let verified = quota_lane.as_ref().is_some_and(|lane| {
+                crate::lane_gate::verified(&cfg.quota, &stored, host.name(), lane, now)
+            });
+            let reserved = brain
+                .filter(|meter| shares_meter(cfg, &name, *meter))
+                .map(|_| "reserved for HQ's own brain".to_string());
+            let pressure = quota_lane
                 .and_then(|lane| {
                     crate::lane_gate::pressure(&cfg.quota, &stored, host.name(), &lane, now)
                 })
@@ -414,9 +503,14 @@ pub fn lanes_for_with(
                 pressure,
                 unreliable,
                 silent,
+                verified,
+                reserved,
             }
         })
-        .collect()
+        .collect();
+    // Also ordered here, for the callers that take the first usable lane without `pick_with`.
+    lanes.sort_by_key(|l| l.reserved.is_some());
+    lanes
 }
 
 /// The agent for a start that names none, or an error saying what each candidate lacked.
@@ -485,6 +579,8 @@ mod tests {
             pressure: None,
             unreliable: None,
             silent: false,
+            verified: false,
+            reserved: None,
         }
     }
 
@@ -774,6 +870,7 @@ mod db_tests {
             lane: lane.into(),
             account: None,
             windows: vec![QuotaWindow {
+                pool: None,
                 label: "week".into(),
                 kind: WindowKind::Weekly,
                 used_percent: Some(used),
@@ -1070,5 +1167,116 @@ mod db_tests {
         let c = resolve_auto(&db, &cfg, &host(), Some(Purpose::Code), &[], None).unwrap();
         assert_eq!(c.harness, "codex", "{c:?}");
         assert!(c.reason.contains("already runs 2"), "{}", c.reason);
+    }
+
+    fn brain_cfg(primary: &str) -> HqConfig {
+        let mut cfg = HqConfig {
+            backends: serde_yaml::from_str(&format!(
+                "primary: {primary}\nbackends:\n  - name: copilot\n    kind: github-copilot-api\n  - name: router\n    kind: openrouter\n"
+            ))
+            .unwrap(),
+            ..Default::default()
+        };
+        cfg.agent_host.harness_profiles.insert(
+            "copilot-lean".into(),
+            hq_core::config::HarnessProfileConfig {
+                base: "github-copilot".into(),
+                ..Default::default()
+            },
+        );
+        cfg.agent_host.routing.code = vec![
+            "github-copilot".into(),
+            "copilot-lean".into(),
+            "codex".into(),
+        ];
+        cfg
+    }
+
+    #[test]
+    fn the_brains_meter_is_reserved_until_nothing_else_can_work() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        let pick = |cfg: &HqConfig| resolve_auto(&db, cfg, &host(), None, &[], None).unwrap();
+        let cfg = brain_cfg("copilot");
+        let c = pick(&cfg);
+        assert_eq!(c.harness, "codex", "{c:?}");
+        assert_eq!(
+            c.then,
+            ["github-copilot", "copilot-lean"],
+            "last resort only"
+        );
+        assert!(skipped_why(&c, "copilot-lean").is_some_and(|w| w.contains("brain")));
+        // A busy agent is not an exhausted one.
+        for i in 0..3 {
+            seed(&db, &format!("hs-x{i}"), "codex");
+        }
+        assert_eq!(pick(&cfg).harness, "codex");
+        // Switching the brain releases the agent at once.
+        assert_eq!(pick(&brain_cfg("router")).harness, "github-copilot");
+        let mut alone = cfg;
+        alone.agent_host.routing.code = vec!["copilot-lean".into()];
+        assert_eq!(pick(&alone).harness, "copilot-lean");
+    }
+
+    #[test]
+    fn an_alias_in_the_routing_list_sees_its_own_cooldown() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        let mut cfg = HqConfig::default();
+        cfg.agent_host.routing.code = vec!["agy".into(), "codex".into()];
+        let h = host();
+        crate::harness_session::lane_walk::rest_failed_lane(
+            &db,
+            h.name(),
+            "agy",
+            "Authentication required",
+        );
+        let c = resolve_auto(&db, &cfg, &h, None, &[], None).unwrap();
+        assert_eq!(c.harness, "codex", "{c:?}");
+    }
+
+    #[test]
+    fn an_agent_that_never_came_up_rests() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        let h = host();
+        crate::harness_session::lane_walk::rest_failed_lane(
+            &db,
+            h.name(),
+            "claude-code",
+            "harness 'claude-code' did not start on host 'local' within 30s",
+        );
+        let c = resolve_auto(&db, &HqConfig::default(), &h, None, &[], None).unwrap();
+        assert!(skipped_why(&c, "claude-code").is_some_and(|w| w.contains("did not start")));
+    }
+
+    #[test]
+    fn a_live_reading_with_room_ranks_ahead_of_an_unknown_one() {
+        use hq_core::quota::{Confidence, LaneQuota, QuotaSource, QuotaWindow, WindowKind};
+        let db = Arc::new(Database::open_memory().unwrap());
+        let mut cfg = HqConfig::default();
+        cfg.agent_host.routing.code = vec!["claude-code".into(), "codex".into()];
+        let h = host();
+        let q = LaneQuota {
+            lane: "codex".into(),
+            account: None,
+            windows: vec![QuotaWindow {
+                pool: None,
+                label: "week".into(),
+                kind: WindowKind::Weekly,
+                used_percent: Some(5.0),
+                remaining: None,
+                resets_at: Some(chrono::Utc::now() + chrono::Duration::days(6)),
+            }],
+            source: QuotaSource::Api,
+            observed_at: chrono::Utc::now(),
+            confidence: Confidence::Live,
+            reason: None,
+        };
+        db.with_conn(|c| hq_db::lane_quota_samples::insert(c, h.name(), &q))
+            .unwrap();
+        let pick = |cfg: &HqConfig| resolve_auto(&db, cfg, &h, None, &[], None).unwrap();
+        let c = pick(&cfg);
+        assert_eq!(c.harness, "codex", "{c:?}");
+        assert!(c.reason.contains("no live quota reading"), "{c:?}");
+        cfg.quota.enabled = false;
+        assert_eq!(pick(&cfg).harness, "claude-code");
     }
 }

@@ -71,6 +71,7 @@ pub(crate) fn parse_seat(body: &Value) -> Option<Seat> {
 fn credits_window(seat: &Seat) -> QuotaWindow {
     let used = clamp_percent(PERCENT_SCALE - seat.percent_remaining);
     QuotaWindow {
+        pool: None,
         label: "premium requests".into(),
         kind: WindowKind::Credits,
         used_percent: used,

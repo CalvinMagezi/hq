@@ -1,0 +1,1 @@
+- `harness: "auto"` now keeps the agent that shares a meter with HQ's own brain (for example GitHub Copilot) for last, ranks agents with a live quota reading that shows room ahead of unknown ones, judges an agent with several model pools by its healthiest pool, and rests an agent that never came up. The scorecard counts `agy` and `antigravity` as one helper.

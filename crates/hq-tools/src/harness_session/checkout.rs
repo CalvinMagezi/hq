@@ -248,6 +248,9 @@ pub fn tracked(db: &Arc<Database>, session_id: &str) -> bool {
         .is_some()
 }
 
+/// How far back a repeated commit is looked for.
+const EVENTS_SCANNED: usize = 500;
+
 /// Notes the commit a session's folder is at after a finished turn. True when it is a commit
 /// the session made since the last one noted: it is recorded as a `commit` event once.
 pub fn note_commit(db: &Arc<Database>, session_id: &str, head: &GitHead) -> bool {
@@ -259,12 +262,39 @@ pub fn note_commit(db: &Arc<Database>, session_id: &str, head: &GitHead) -> bool
     if before.is_none() {
         return false;
     }
+    record_commit(db, session_id, head);
+    true
+}
+
+/// Logs `head` as the session's own commit when it moved past where the session started, without
+/// marking it noted, so the finished turn still names it. For a report made before that turn.
+pub fn log_commit(db: &Arc<Database>, session_id: &str, head: &GitHead) {
+    let id = session_id.to_string();
+    let start = db
+        .with_conn(move |c| checkouts::get(c, &id))
+        .ok()
+        .flatten()
+        .and_then(|c| c.start_head);
+    if start.is_some_and(|s| s != head.sha) {
+        record_commit(db, session_id, head);
+    }
+}
+
+/// One `commit` event per sha.
+fn record_commit(db: &Arc<Database>, session_id: &str, head: &GitHead) {
     let detail =
         json!({ "sha": head.sha, "subject": head.subject, "branch": head.branch }).to_string();
-    let id = session_id.to_string();
-    let _ = db
-        .with_conn(move |c| registry::record_event(c, &id, "commit", "supervisor", Some(&detail)));
-    true
+    let _ = db.with_conn(|c| {
+        let logged = registry::list_events(c, session_id, EVENTS_SCANNED)?
+            .iter()
+            .any(|e| {
+                e.kind == "commit" && e.detail.as_deref().is_some_and(|d| d.contains(&head.sha))
+            });
+        if !logged {
+            registry::record_event(c, session_id, "commit", "supervisor", Some(&detail))?;
+        }
+        Ok(())
+    });
 }
 
 /// "committed 1a2b3c4 (subject) on branch b": how a commit is named to whoever watches.
@@ -273,5 +303,53 @@ pub fn commit_line(head: &GitHead) -> String {
     match &head.branch {
         Some(b) => format!("committed {short} \"{}\" on branch {b}", head.subject),
         None => format!("committed {short} \"{}\"", head.subject),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_commit_logged_at_the_report_is_still_named_by_the_turn_and_counted_once() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        db.with_conn(|c| {
+            registry::insert(
+                c,
+                &registry::NewSession {
+                    id: "hs-w",
+                    harness: "codex",
+                    label: "w",
+                    cwd: "/w",
+                    mission_id: None,
+                    placement: registry::Placement {
+                        host: "local",
+                        agent_name: "hs-w",
+                        workspace_id: "w1",
+                        pane_id: "w1:p1",
+                    },
+                    purpose: None,
+                },
+            )
+        })
+        .unwrap();
+        record(&db, "hs-w", "/w", None, &[], Some("aaa"));
+        let head = |sha: &str| GitHead {
+            sha: sha.into(),
+            subject: "work".into(),
+            branch: None,
+        };
+        let commits = || {
+            db.with_conn(|c| registry::list_events(c, "hs-w", EVENTS_SCANNED))
+                .unwrap()
+                .iter()
+                .filter(|e| e.kind == "commit")
+                .count()
+        };
+        log_commit(&db, "hs-w", &head("aaa"));
+        assert_eq!(commits(), 0, "the commit it started at is not its own");
+        log_commit(&db, "hs-w", &head("bbb"));
+        assert!(note_commit(&db, "hs-w", &head("bbb")));
+        assert_eq!(commits(), 1);
     }
 }

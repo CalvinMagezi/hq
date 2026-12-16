@@ -40,6 +40,7 @@ pub(crate) fn parse_rows(text: &str) -> Vec<QuotaWindow> {
                 None => format!("{left}% left, resets {reset_text}"),
             };
             Some(QuotaWindow {
+                pool: Some(cols[0].to_string()).filter(|p| !p.is_empty()),
                 label: format!("{} {}", cols[0], cols[1]).trim().to_string(),
                 kind: kind_of(cols[1]),
                 used_percent: clamp_percent(PERCENT_SCALE - left),
@@ -91,6 +92,7 @@ mod tests {
         .unwrap();
         let w = parse_rows(&text);
         assert_eq!(w.len(), 2);
+        assert_eq!(w[0].pool.as_deref(), Some("flash"));
         assert_eq!(w[0].kind, WindowKind::FiveHour);
         assert_eq!(w[0].used_percent, Some(27.0));
         assert!(w[0].resets_at.is_some());

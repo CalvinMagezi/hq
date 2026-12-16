@@ -72,6 +72,7 @@ where
                 walk.passed_over.push((lane.clone(), e));
             }
             Try::Failed(e) => {
+                rest_failed_lane(db, host, &lane, &e.to_string());
                 walk.stopped = Some((lane.clone(), e));
                 break;
             }
@@ -80,10 +81,14 @@ where
     walk
 }
 
-/// Rests a lane whose start failed with a sign-in or limit error, so the next automatic pick
-/// passes it over for a while.
+/// Rests a lane whose start failed with a sign-in or limit error, or whose agent never came up,
+/// so the next automatic pick passes it over for a while.
 pub(super) fn rest_failed_lane(db: &Database, host: &str, lane: &str, error: &str) {
     if let Some(kind) = super::fallback::unavailable_kind(error) {
         super::fallback::cool_down(db, host, lane, kind);
+    } else if super::fallback::startup_failed(error) {
+        // The table knows three kinds; "would not launch" is the sandbox one, with its own words.
+        let kind = hq_db::lane_health::KIND_SANDBOX;
+        super::fallback::rest(db, host, lane, kind, "it did not start");
     }
 }

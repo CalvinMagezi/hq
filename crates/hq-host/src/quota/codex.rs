@@ -48,6 +48,7 @@ fn window(node: &Value, now: DateTime<Utc>) -> Option<(QuotaWindow, bool)> {
     // A window that already reset says nothing about the new one.
     let lapsed = resets_at.is_some_and(|r| r <= now);
     let w = QuotaWindow {
+        pool: None,
         label: label_of(minutes),
         kind: kind_of(minutes),
         used_percent: Some(used),

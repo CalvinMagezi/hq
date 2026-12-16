@@ -594,8 +594,16 @@ impl Default for SpawnLimitsConfig {
 impl SpawnLimitsConfig {
     /// The live-session cap of one harness, when the owner set one.
     pub fn live_for_harness(&self, harness: &str) -> Option<usize> {
+        use crate::harness_alias::canonical_name;
+        let canon = canonical_name(harness);
         self.max_live_per_harness
             .get(harness)
+            .or_else(|| {
+                self.max_live_per_harness
+                    .iter()
+                    .find(|(k, _)| canonical_name(k) == canon)
+                    .map(|(_, v)| v)
+            })
             .map(|n| (*n).clamp(1, CEILING_SPAWN_LIVE_SESSIONS) as usize)
     }
     pub fn live_sessions(&self) -> usize {
