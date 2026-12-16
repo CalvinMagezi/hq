@@ -206,23 +206,29 @@ pub(super) async fn check(
         }
         Look::Stalled(still) => {
             let mut tried = None;
-            if cfg.is_some_and(|c| c.agent_host.failover.enabled && c.agent_host.failover.on_stall)
-            {
-                // A lane that cannot sign in or ran out sits still too: move the work when HQ can
-                // show nothing was done, and otherwise say so.
-                if let Some(failure) = hq_tools::harness_session::failover::classify(screen) {
-                    match super::failover::try_move(db, cfg, row, &failure, resolve).await {
-                        super::failover::Tried::Moved => return,
-                        super::failover::Tried::Declined(why) => tried = Some(why),
-                        super::failover::Tried::Worked => {}
-                    }
-                } else if can_redirect(agent)
-                    && redirects_sent(db, &row.id) < MAX_REDIRECTS
-                    && redirect(db, row, still, resolve).await
-                {
-                    // It has been spoken to; the clock runs again before anyone else hears.
-                    return;
+            // A lane that cannot sign in or ran out sits still too, and typing a prompt into a login
+            // screen only makes it worse: look at the screen before any redirect.
+            let failure = hq_tools::harness_session::failover::classify(screen);
+            let mut redirectable = failure.is_none();
+            let acts = cfg
+                .is_some_and(|c| c.agent_host.failover.enabled && c.agent_host.failover.on_stall);
+            if let Some(failure) = failure.as_ref().filter(|_| acts) {
+                // Move the work when HQ can show nothing was done, and otherwise say so.
+                match super::failover::try_move(db, cfg, row, failure, resolve).await {
+                    super::failover::Tried::Moved => return,
+                    super::failover::Tried::Declined(why) => tried = Some(why),
+                    // A broad phrase after real work is ordinary output, so the helper may be nudged.
+                    super::failover::Tried::Worked => redirectable = failure.broad,
                 }
+            }
+            if redirectable
+                && acts
+                && can_redirect(agent)
+                && redirects_sent(db, &row.id) < MAX_REDIRECTS
+                && redirect(db, row, still, resolve).await
+            {
+                // It has been spoken to; the clock runs again before anyone else hears.
+                return;
             }
             tell(db, row, agent, screen, still, tried.as_deref());
         }

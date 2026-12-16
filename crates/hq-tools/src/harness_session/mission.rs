@@ -54,6 +54,10 @@ pub enum Event {
     /// The agent stopped at an authentication or API error screen. Its turn did not run, so this
     /// is not `Finished`: the task is blocked and the error line (the note) says why.
     ErrorScreen,
+    /// The agent could not save a refreshed login to the Keychain (usually its sandbox blocking the
+    /// write). Like `ErrorScreen`, nothing ran and the task is blocked, but the owner's sign-in is
+    /// not known to be bad, so the words must not say it is.
+    LoginRefreshFailed,
     Stopped,
     /// The helper itself reported (`report_blocked`) that it cannot go on without something from
     /// the owner, so the task is blocked and says what it needs instead of sitting in progress.
@@ -319,7 +323,9 @@ fn target(
             Some((&[t::STATUS_IN_PROGRESS], t::STATUS_BLOCKED))
         }
         // Nothing ran, whatever else is working on the task: the owner has to fix the login.
-        Event::ErrorScreen => Some((&[t::STATUS_IN_PROGRESS], t::STATUS_BLOCKED)),
+        Event::ErrorScreen | Event::LoginRefreshFailed => {
+            Some((&[t::STATUS_IN_PROGRESS], t::STATUS_BLOCKED))
+        }
         // The helper said so itself, so a long-horizon task and a running sibling do not hold it.
         Event::ReportedBlocked => Some((&[t::STATUS_IN_PROGRESS], t::STATUS_BLOCKED)),
         Event::BlockedAtLaunch if !siblings_running => {
@@ -377,6 +383,7 @@ fn close_lease(conn: &Connection, session: &HarnessSessionRow, event: Event) -> 
         | Event::RunEnded
         | Event::ReportedDone
         | Event::ErrorScreen
+        | Event::LoginRefreshFailed
         | Event::ReportedBlocked => t::END_RELEASED,
         Event::Exited | Event::RunFailed | Event::Stopped | Event::BlockedAtLaunch => {
             t::END_SESSION_ENDED
@@ -444,6 +451,14 @@ fn blocked_reason(
                 .map(|line| format!("{base}; the agent's error line: \"{line}\""))
                 .filter(|r| r.chars().count() <= t::MAX_BLOCK_TEXT_CHARS);
             quoted.unwrap_or(base)
+        }
+        Event::LoginRefreshFailed => {
+            let base = format!(
+                "{who} could not save a refreshed login to the Keychain, so nothing ran. The owner's sign-in is not known to be invalid: the sandbox most likely blocked the write"
+            );
+            note.map(|line| format!("{base}; the agent's error line: \"{line}\""))
+                .filter(|r| r.chars().count() <= t::MAX_BLOCK_TEXT_CHARS)
+                .unwrap_or(base)
         }
         Event::ReportedBlocked => {
             let base = format!("{who} reported it is blocked");
@@ -524,6 +539,12 @@ fn comment(session: &HarnessSessionRow, event: Event, moved: Option<&Task>) -> O
         ),
         Event::ErrorScreen => format!(
             "{who} stopped at an authentication or API error screen; its screen is in `harness_session_logs`."
+        ),
+        Event::LoginRefreshFailed if moved.is_some() => format!(
+            "{who} could not save a refreshed login to the Keychain, so nothing ran and the task is blocked (not ready for review). The sign-in itself may be fine: the sandbox most likely blocked the write. Allow Keychain access for that helper or sign in on that machine, then resume the session (`harness_session_resume`); its screen is in `harness_session_logs`."
+        ),
+        Event::LoginRefreshFailed => format!(
+            "{who} could not save a refreshed login to the Keychain; its screen is in `harness_session_logs`."
         ),
         Event::ReportedBlocked if moved.is_some() => format!(
             "{who} reported it cannot go on, so the task is blocked and waiting on the owner. What it needs is in the blocked reason; the session is still running and picks up when its access or answer arrives."
@@ -769,6 +790,34 @@ mod tests {
                 .unwrap()
                 .contains("not ready for review")
         );
+    }
+
+    #[test]
+    fn a_keychain_refresh_failure_blocks_the_task_without_calling_the_login_invalid() {
+        let (db, task) = setup();
+        let s = session(&db, "hs-key", Some(&task));
+        apply(&db, &s, Event::Launched);
+        let link = db
+            .with_conn(|c| {
+                record_with_note(
+                    c,
+                    &s,
+                    Event::LoginRefreshFailed,
+                    Some("Could not refresh your login: can't save to the Keychain"),
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert!(link.moved);
+        assert_eq!(status(&db, &task), t::STATUS_BLOCKED);
+        let reason = db
+            .with_conn(|c| Ok(t::get_task(c, &task)?.unwrap().blocked_reason))
+            .unwrap()
+            .unwrap();
+        assert!(reason.contains("Keychain"), "{reason}");
+        assert!(!reason.contains("authentication or API error"), "{reason}");
+        let comment = comments(&db, &task).pop().unwrap();
+        assert!(comment.contains("may be fine"), "{comment}");
     }
 
     #[test]

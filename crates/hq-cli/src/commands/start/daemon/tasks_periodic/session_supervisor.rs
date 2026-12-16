@@ -555,7 +555,8 @@ async fn sweep_alive(
         AgentStatus::Blocked if dismissed => {}
         AgentStatus::Blocked => {
             let rule = fleet.block_rule(db, row, driver_grace);
-            alert_blocked(db, row, agent, screen, resolve, rule)
+            let lanes = (sweep.config.as_deref(), resolve);
+            alert_blocked(db, row, agent, screen, lanes, rule).await
         }
         AgentStatus::Done => {
             let lanes = (sweep.config.as_deref(), resolve);

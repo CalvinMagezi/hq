@@ -170,20 +170,10 @@ pub(super) async fn alert_finished(
     // A login, key, limit or sandbox failure goes quiet like a finished turn, but nothing ran: the
     // work moves to the next lane when HQ can show it changed nothing, and only otherwise does the
     // owner hear of it. A limit or sandbox phrase on a turn that did change things is just output.
-    if let Some(failure) = hq_tools::harness_session::failover::classify(screen) {
-        use hq_tools::harness_session::failover::Kind;
-        match failover::try_move(db, cfg, row, &failure, resolve).await {
-            failover::Tried::Moved => return,
-            failover::Tried::Declined(why) => {
-                alert_error_screen(db, row, seq, &failure.line, Some(&why));
-                return;
-            }
-            failover::Tried::Worked if failure.kind == Kind::Auth => {
-                alert_error_screen(db, row, seq, &failure.line, None);
-                return;
-            }
-            failover::Tried::Worked => {}
-        }
+    if let Some(failure) = hq_tools::harness_session::failover::classify(screen)
+        && screen_failure(db, row, seq, &failure, cfg, resolve).await
+    {
+        return;
     }
     let owns = db
         .with_conn(|c| hq_db::session_checkouts::get(c, &row.id))
@@ -286,6 +276,36 @@ fn lead_is_running(db: &Database, row: &registry::HarnessSessionRow) -> bool {
         .is_some_and(|lead| lead.status == registry::STATUS_RUNNING)
 }
 
+/// Moves a helper whose screen shows a login, limit or sandbox failure to the next lane, or tells
+/// the owner why it could not. True when that was the whole answer and the caller has nothing more
+/// to do; false when the screen turned out to be the helper's own output after real work, and the
+/// state is to be handled as it would be without the match.
+pub(super) async fn screen_failure(
+    db: &Database,
+    row: &registry::HarnessSessionRow,
+    seq: u64,
+    failure: &hq_tools::harness_session::failover::Failure,
+    cfg: Option<&HqConfig>,
+    resolve: &HostResolver,
+) -> bool {
+    match failover::try_move(db, cfg, row, failure, resolve).await {
+        failover::Tried::Moved => true,
+        failover::Tried::Declined(why) => {
+            alert_error_screen(db, row, seq, failure, Some(&why));
+            true
+        }
+        // A broad phrase after real work is ordinary output, never an error to raise.
+        failover::Tried::Worked
+            if failure.kind == hq_tools::harness_session::failover::Kind::Auth
+                && !failure.broad =>
+        {
+            alert_error_screen(db, row, seq, failure, None);
+            true
+        }
+        failover::Tried::Worked => false,
+    }
+}
+
 /// The agent sits at an authentication or API error screen the host reported as `done`. The task
 /// is blocked with the error line, never sent to review, and the owner hears it needs them: no
 /// helper can fix its own login.
@@ -293,10 +313,16 @@ fn alert_error_screen(
     db: &Database,
     row: &registry::HarnessSessionRow,
     seq: u64,
-    error_line: &str,
+    failure: &hq_tools::harness_session::failover::Failure,
     tried: Option<&str>,
 ) {
-    let link = record_on_task_with_note(db, row, Event::ErrorScreen, Some(error_line));
+    let error_line = failure.line.as_str();
+    let event = if failure.keychain {
+        Event::LoginRefreshFailed
+    } else {
+        Event::ErrorScreen
+    };
+    let link = record_on_task_with_note(db, row, event, Some(error_line));
     record_event(
         db,
         &row.id,
@@ -310,12 +336,23 @@ fn alert_error_screen(
     }
     report_to_observers(db, row, "error", "stopped at an error screen", &excerpt);
     let label = session_label(row);
+    let (title, what) = match failure.keychain {
+        // The sign-in is not known to be bad here, so the owner is not told to fix it.
+        true => (
+            format!("Harness session '{label}' could not refresh its login"),
+            "could not save a refreshed login to the Keychain, so nothing ran. That is usually the helper's sandbox blocking the Keychain write, and the sign-in itself may still be valid. Allow Keychain access for helpers on that machine, or sign in there once, then resume it with `harness_session_resume`",
+        ),
+        false => (
+            format!("Harness session '{label}' cannot sign in"),
+            "stopped at an authentication or API error, so nothing ran. Fix the login or key on that machine, then resume it with `harness_session_resume`",
+        ),
+    };
     let item = ValueItem::new(
         "session-supervisor",
         ValueKind::ActionNeeded,
-        format!("Harness session '{label}' cannot sign in"),
+        title,
         format!(
-            "Session {} on {} stopped at an authentication or API error, so nothing ran. Fix the login or key on that machine, then resume it with `harness_session_resume`. Its screen is in `harness_session_logs`.{}{}",
+            "Session {} on {} {what}. Its screen is in `harness_session_logs`.{}{}",
             row.id,
             row.host,
             tried.map_or_else(String::new, failover::declined_line),
@@ -354,12 +391,12 @@ pub(super) fn report_to_observers(
     }
 }
 
-pub(super) fn alert_blocked(
+pub(super) async fn alert_blocked(
     db: &Database,
     row: &registry::HarnessSessionRow,
     agent: &AgentInfo,
     screen: &str,
-    resolve: &HostResolver,
+    (cfg, resolve): (Option<&HqConfig>, &HostResolver),
     rule: BlockRule,
 ) {
     let (id, seq) = (row.id.clone(), agent.state_change_seq);
@@ -369,6 +406,13 @@ pub(super) fn alert_blocked(
             raise_unanswered(db, row, agent, screen, rule);
             return;
         }
+    }
+    // A sign-in or limit dialog is not something a person or the command policy can answer for
+    // the helper: ask whether another lane can take the work before anything is typed into it.
+    if let Some(failure) = hq_tools::harness_session::failover::classify(screen)
+        && screen_failure(db, row, seq, &failure, cfg, resolve).await
+    {
+        return;
     }
     record_block(db, row, agent);
     let note = match by_policy(db, row, agent, screen, resolve, rule) {

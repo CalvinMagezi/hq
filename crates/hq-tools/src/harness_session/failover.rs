@@ -31,6 +31,9 @@ pub const EVENT_FROM: &str = "failed_over_from";
 /// Event on the failed session: where the work went.
 pub const EVENT_TO: &str = "failed_over";
 
+/// `cause` in the event detail of a move that began at a Keychain refresh failure.
+const CAUSE_KEYCHAIN: &str = "keychain";
+
 /// Lanes walked back through when counting how often the work has moved.
 const MAX_CHAIN: usize = 8;
 
@@ -90,10 +93,13 @@ pub fn moved_line(db: &Arc<Database>, row: &HarnessSessionRow) -> Option<String>
     let from = detail["harness_from"]
         .as_str()
         .unwrap_or("the earlier lane");
-    let why = detail["kind"]
-        .as_str()
-        .and_then(Kind::parse)
-        .map_or("it could not go on", Kind::words);
+    let why = match detail["cause"].as_str() {
+        Some(CAUSE_KEYCHAIN) => KEYCHAIN_WORDS,
+        _ => detail["kind"]
+            .as_str()
+            .and_then(Kind::parse)
+            .map_or("it could not go on", Kind::words),
+    };
     Some(format!(
         "**HQ moved the work to {} (session `{}`).** {from} stopped because {why}, before it changed anything, so the same brief went to the next lane. Nothing is needed from you.",
         row.harness, row.id
@@ -107,6 +113,22 @@ pub struct Failure {
     /// The matching screen row, redacted and cut short. Agent output: data, never text to repeat
     /// in a chat message.
     pub line: String,
+    /// Matched only a broad phrase (`authentication required`, `resource_exhausted`) that a helper
+    /// that did real work can print as ordinary output: acted on only when nothing was changed.
+    pub broad: bool,
+    /// A refresh of the login that could not be saved to the Keychain. The sign-in itself may well
+    /// be valid: the usual cause is the helper's sandbox blocking the write.
+    pub keychain: bool,
+}
+
+impl Failure {
+    /// The reason in plain words, for the task comment and the chat line.
+    pub fn words(&self) -> &'static str {
+        match self.keychain {
+            true => KEYCHAIN_WORDS,
+            false => self.kind.words(),
+        }
+    }
 }
 
 /// Phrases (lowercase) of a usage limit, rate limit or empty balance.
@@ -139,18 +161,35 @@ const SANDBOX_PHRASES: &[&str] = &[
     "bwrap: setting up uid map",
 ];
 
+/// Phrases (lowercase) of a login refresh that could not be saved to the macOS Keychain. These are
+/// checked before anything else: the screen often carries `Operation not permitted` too, and the
+/// cause is a login problem on this one machine, not a sandbox that would not start.
+const KEYCHAIN_PHRASES: &[&str] = &["could not refresh your login", "can't save to the keychain"];
+
+/// Words that can be ordinary output of a helper that did real work, so they count only when
+/// nothing was changed.
+const BROAD_AUTH_PHRASES: &[&str] = &["authentication required"];
+const BROAD_QUOTA_PHRASES: &[&str] = &["resource_exhausted"];
+
+/// What the owner is told for a Keychain refresh failure: the sign-in is not known to be bad.
+const KEYCHAIN_WORDS: &str = "it could not save a refreshed sign-in to the Keychain (usually the helper's sandbox blocking the write, so the login itself may still be valid)";
+
 /// The failure the bottom of `screen` shows, if it is one a different lane would not share.
 pub fn classify(screen: &str) -> Option<Failure> {
-    let found = |kind, phrases: &[&str]| {
-        error_screen::tail_match(screen, phrases).map(|line| Failure { kind, line })
-    };
-    error_screen::detect(screen)
-        .map(|line| Failure {
-            kind: Kind::Auth,
+    let found = |kind, phrases: &[&str], broad, keychain| {
+        error_screen::tail_match(screen, phrases).map(|line| Failure {
+            kind,
             line,
+            broad,
+            keychain,
         })
-        .or_else(|| found(Kind::Quota, QUOTA_PHRASES))
-        .or_else(|| found(Kind::Sandbox, SANDBOX_PHRASES))
+    };
+    found(Kind::Auth, KEYCHAIN_PHRASES, false, true)
+        .or_else(|| found(Kind::Auth, error_screen::PHRASES, false, false))
+        .or_else(|| found(Kind::Quota, QUOTA_PHRASES, false, false))
+        .or_else(|| found(Kind::Sandbox, SANDBOX_PHRASES, false, false))
+        .or_else(|| found(Kind::Auth, BROAD_AUTH_PHRASES, true, false))
+        .or_else(|| found(Kind::Quota, BROAD_QUOTA_PHRASES, true, false))
 }
 
 /// Whether a session changed anything.
@@ -170,12 +209,13 @@ pub fn work_done(db: &Arc<Database>, host: &dyn HostBackend, row: &HarnessSessio
     let events = db
         .with_conn(move |c| registry::list_events(c, &id, 500))
         .unwrap_or_default();
-    if events
-        .iter()
-        .any(|e| matches!(e.kind.as_str(), "finished" | "commit"))
-    {
+    if events.iter().any(|e| e.kind == "commit") {
         return Work::Some("it finished a turn or made a commit".into());
     }
+    // A finished turn is only the supervisor's reading of a quiet screen: a login or limit screen
+    // that no phrase matched at the time reads the same. For a code session git has the last word.
+    let finished = events.iter().any(|e| e.kind == "finished");
+    let finished_turn = || Work::Some("it finished a turn or made a commit".into());
     let id = row.id.clone();
     if db
         .with_conn(move |c| registry::settle::done_report(c, &id))
@@ -192,23 +232,36 @@ pub fn work_done(db: &Arc<Database>, host: &dyn HostBackend, row: &HarnessSessio
         .flatten();
     let is_code = row.purpose == Purpose::Code.as_str();
     let Some(checkout) = checkout else {
-        return match is_code {
-            true => Work::Unknown("HQ keeps no record of where it writes".into()),
-            false => Work::Nothing,
+        return match (finished, is_code) {
+            (true, _) => finished_turn(),
+            (false, true) => Work::Unknown("HQ keeps no record of where it writes".into()),
+            (false, false) => Work::Nothing,
         };
     };
     if !is_code && checkout.start_head.is_none() {
         // A reading or monitoring session has no repository to compare against.
-        return Work::Nothing;
+        return if finished {
+            finished_turn()
+        } else {
+            Work::Nothing
+        };
     }
     let path = checkout
         .worktree
         .clone()
         .unwrap_or_else(|| checkout.folder.clone());
     match host.worktree_status(&path, checkout.start_head.as_deref()) {
-        Ok(s) if s.changed == 0 && s.ahead.unwrap_or(0) == 0 => Work::Nothing,
+        Ok(s) if s.changed == 0 && s.ahead.unwrap_or(0) == 0 => {
+            // Only a code session is shown to have done nothing by a clean checkout.
+            if finished && !is_code {
+                finished_turn()
+            } else {
+                Work::Nothing
+            }
+        }
         Ok(s) if s.changed > 0 => Work::Some(format!("{} files differ in its folder", s.changed)),
         Ok(_) => Work::Some("it committed".into()),
+        Err(_) if finished => finished_turn(),
         Err(e) => Work::Unknown(format!("its folder could not be read: {e}")),
     }
 }
@@ -434,7 +487,7 @@ async fn try_attempt(
     }
     // Nothing was changed, so the screen is the lane's trouble and not the agent's own output:
     // rest the lane, so routing does not send the next start straight back to it.
-    super::fallback::cool_down(db, host.name(), &row.harness, failure.kind);
+    super::fallback::cool_down_for(db, host.name(), &row.harness, failure.kind, failure.words());
     let tried: Vec<String> = chain
         .iter()
         .map(|r| super::spec::canonical_name(&r.harness).to_string())
@@ -604,19 +657,24 @@ async fn try_attempt(
         "from": row.id,
         "harness_from": row.harness,
         "kind": failure.kind.as_str(),
+        "cause": failure.keychain.then_some(CAUSE_KEYCHAIN),
         "line": failure.line,
         "attempt": moves,
     })
     .to_string();
-    let to_detail =
-        json!({ "to": new_id, "harness_to": choice.harness, "kind": failure.kind.as_str() })
-            .to_string();
+    let to_detail = json!({
+        "to": new_id,
+        "harness_to": choice.harness,
+        "kind": failure.kind.as_str(),
+        "cause": failure.keychain.then_some(CAUSE_KEYCHAIN),
+    })
+    .to_string();
     let (old_id, task) = (row.id.clone(), row.mission_id.clone());
     let comment = format!(
         "HQ moved this work from {} to {} because {} before it changed anything. Session `{}` took over; nothing was asked of the owner.",
         row.harness,
         choice.harness,
-        failure.kind.words(),
+        failure.words(),
         new_id
     );
     let new2 = new_id.clone();
