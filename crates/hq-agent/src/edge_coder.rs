@@ -101,6 +101,33 @@ impl Spend {
     }
 }
 
+/// Records spend updates and live tool-call activity from a coder child's event stream.
+pub(crate) fn note_envelope(
+    session_id: &str,
+    spend: &Spend,
+    envelope: &hq_core::types::SessionEventEnvelope,
+) {
+    spend.note(&envelope.run_id, &envelope.kind);
+    match &envelope.kind {
+        EnvelopeKind::Session(SessionEvent::ToolStart {
+            tool_name,
+            arguments,
+            ..
+        }) => {
+            hq_tools::harness_session::edge::logs::append_tool_call(
+                session_id, tool_name, arguments,
+            );
+        }
+        EnvelopeKind::Session(SessionEvent::Error(err)) => {
+            hq_tools::harness_session::edge::logs::append(
+                session_id,
+                &format!("coder error: {err}"),
+            );
+        }
+        _ => {}
+    }
+}
+
 fn service(config: &HqConfig, db: &Arc<Database>, checkout: &Path) -> Result<AgentService> {
     let provider = crate::builder::provider_for(config)?;
     let session_config = crate::session::SessionConfig {
@@ -150,7 +177,10 @@ impl Coder for AgentCoder {
         let spend = Arc::new(Spend::default());
         let sink = {
             let spend = spend.clone();
-            Arc::new(move |e: hq_core::types::SessionEventEnvelope| spend.note(&e.run_id, &e.kind))
+            let sid = run.session_id.clone();
+            Arc::new(move |e: hq_core::types::SessionEventEnvelope| {
+                note_envelope(&sid, &spend, &e);
+            })
         };
         let ctx = ChildExecContext {
             envelope_sink: Some(sink),
@@ -266,5 +296,46 @@ mod tests {
         assert_eq!((tin, tout), (350, 20));
         assert!((usd - 0.05).abs() < 1e-9);
         assert_eq!(model.as_deref(), Some("m"));
+    }
+
+    #[test]
+    fn note_envelope_logs_coder_tool_calls_to_edge_logs() {
+        let sid = format!("hs-edge-coder-log-{}", uuid::Uuid::new_v4());
+        let spend = Spend::default();
+        let send = |kind: EnvelopeKind| {
+            let env = hq_core::types::SessionEventEnvelope {
+                run_id: "r1".into(),
+                parent_run_id: None,
+                seq: 0,
+                source: hq_core::types::EventSource::Child("r1".into()),
+                kind,
+            };
+            note_envelope(&sid, &spend, &env);
+        };
+        send(EnvelopeKind::Session(SessionEvent::ToolStart {
+            tool_name: "read_file".into(),
+            tool_call_id: "c1".into(),
+            arguments: serde_json::json!({ "path": "src/lib.rs" }),
+        }));
+        send(EnvelopeKind::Session(SessionEvent::ToolStart {
+            tool_name: "grep".into(),
+            tool_call_id: "c2".into(),
+            arguments: serde_json::json!({ "pattern": "TODO", "path": "src/" }),
+        }));
+        send(EnvelopeKind::Session(SessionEvent::ToolStart {
+            tool_name: "edit_file".into(),
+            tool_call_id: "c3".into(),
+            arguments: serde_json::json!({ "path": "src/lib.rs", "new_text": "SECRET" }),
+        }));
+        let lines = hq_tools::harness_session::edge::logs::tail(&sid, 10);
+        assert_eq!(lines.len(), 3);
+        assert!(lines[0].contains("tool read_file src/lib.rs"));
+        assert!(lines[1].contains("tool grep \"TODO\" in src/"));
+        assert!(lines[2].contains("tool edit_file src/lib.rs"));
+        assert!(!lines[2].contains("SECRET"));
+        assert_eq!(
+            hq_tools::harness_session::edge::logs::files_touched(&sid),
+            vec!["src/lib.rs"]
+        );
     }
 }

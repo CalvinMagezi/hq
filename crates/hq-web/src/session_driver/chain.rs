@@ -24,8 +24,9 @@ pub(super) struct Facts {
     pub artifacts: Vec<String>,
     pub branch: Option<String>,
     pub commit: Option<String>,
-    pub task_display_id: String,
-    pub task_status: String,
+    pub pr_url: Option<String>,
+    pub task_display_id: Option<String>,
+    pub task_status: Option<String>,
     pub unblocked: Vec<Unblocked>,
     /// This wake's place in the chain, counting from 1.
     pub depth: i64,
@@ -90,20 +91,27 @@ pub(super) fn assess(
     task: Option<&Task>,
     reason: &str,
 ) -> Close {
-    let (Some(task), Some(thread)) = (task, row.owner_thread.as_deref()) else {
+    let Some(thread) = row.owner_thread.as_deref() else {
         return Close::Ignore;
     };
-    let ended = reason == "exited";
-    if !(ended || reason == registry::settle::WAKE_REPORTED_DONE)
-        || !matches!(
-            task.status.as_str(),
-            t::STATUS_READY_FOR_REVIEW | t::STATUS_COMPLETE
-        )
-        || !hq_tools::harness_session::Purpose::parse(&row.purpose)
-            .map_or(true, |p| p.does_the_tasks_work())
-    {
-        return Close::Ignore;
+    let is_edge_terminal = reason == registry::WAKE_EDGE_TERMINAL;
+    if !is_edge_terminal {
+        let Some(task) = task else {
+            return Close::Ignore;
+        };
+        let ended = reason == "exited";
+        if !(ended || reason == registry::settle::WAKE_REPORTED_DONE)
+            || !matches!(
+                task.status.as_str(),
+                t::STATUS_READY_FOR_REVIEW | t::STATUS_COMPLETE
+            )
+            || !hq_tools::harness_session::Purpose::parse(&row.purpose)
+                .map_or(true, |p| p.does_the_tasks_work())
+        {
+            return Close::Ignore;
+        }
     }
+    let ended = reason == "exited" || is_edge_terminal;
     // A stopped or lost session is the owner's or HQ's decision, never a close that finished.
     let status_ok = match row.status.as_str() {
         registry::STATUS_RUNNING => !ended,
@@ -114,6 +122,17 @@ pub(super) fn assess(
         if !status_ok || !driven_until_close(c, row) {
             return Ok(Close::Ignore);
         }
+        let edge_row = if is_edge_terminal {
+            let Some(er) = hq_db::edge_sessions::get(c, &row.id)? else {
+                return Ok(Close::Ignore);
+            };
+            if er.phase != "ready_for_review" {
+                return Ok(Close::Ignore);
+            }
+            Some(er)
+        } else {
+            None
+        };
         let already = registry::list_events(c, &row.id, 500)?
             .iter()
             .any(|e| e.kind == EVENT_CHAIN_WAKE);
@@ -126,28 +145,37 @@ pub(super) fn assess(
         }
         let report = registry::settle::done_report(c, &row.id)?;
         let checkout = hq_db::session_checkouts::get(c, &row.id)?;
-        let unblocked = t::list_dependents(c, &task.id)?
-            .into_iter()
-            .filter(|d| {
-                d.initiative_id == task.initiative_id
-                    && d.status != t::STATUS_COMPLETE
-                    && d.blocked_by.iter().all(|b| *b == task.display_id)
-            })
-            .map(|d| Unblocked {
-                display_id: d.display_id,
-                title: d.title,
-            })
-            .collect();
+        let unblocked = match task {
+            Some(task) => t::list_dependents(c, &task.id)?
+                .into_iter()
+                .filter(|d| {
+                    d.initiative_id == task.initiative_id
+                        && d.status != t::STATUS_COMPLETE
+                        && d.blocked_by.iter().all(|b| *b == task.display_id)
+                })
+                .map(|d| Unblocked {
+                    display_id: d.display_id,
+                    title: d.title,
+                })
+                .collect(),
+            None => Vec::new(),
+        };
+        let branch = checkout
+            .as_ref()
+            .and_then(|c| c.branch.clone())
+            .or_else(|| edge_row.as_ref().map(|e| e.branch.clone()));
+        let pr_url = edge_row.and_then(|e| e.pr_url);
         Ok(Close::Wake(Box::new(Facts {
             summary: report
                 .as_ref()
                 .map(|r| registry::settle::one_line(&r.summary, SUMMARY_CHARS))
                 .filter(|s| !s.is_empty()),
             artifacts: report.map(|r| r.artifacts).unwrap_or_default(),
-            branch: checkout.as_ref().and_then(|c| c.branch.clone()),
+            branch,
             commit: checkout.and_then(|c| c.last_head),
-            task_display_id: task.display_id.clone(),
-            task_status: task.status.clone(),
+            pr_url,
+            task_display_id: task.map(|t| t.display_id.clone()),
+            task_status: task.map(|t| t.status.clone()),
             unblocked,
             depth: depth + 1,
         })))
@@ -160,15 +188,20 @@ pub(super) fn assess(
 /// merge or a sandbox widening still stops at its approval card.
 pub(super) fn section(f: &Facts) -> String {
     let mut text = format!(
-        "Wake on close (HQ's own records, not typed by the user): this is chained turn {} of at most {MAX_CHAIN_DEPTH} since the owner last wrote in this chat.\n\
-         - Task {} is {}.\n",
-        f.depth, f.task_display_id, f.task_status
+        "Wake on close (HQ's own records, not typed by the user): this is chained turn {} of at most {MAX_CHAIN_DEPTH} since the owner last wrote in this chat.\n",
+        f.depth
     );
+    if let (Some(id), Some(status)) = (&f.task_display_id, &f.task_status) {
+        text.push_str(&format!("- Task {id} is {status}.\n"));
+    }
     match (&f.branch, &f.commit) {
         (Some(b), Some(c)) => text.push_str(&format!("- Branch `{b}`, head commit `{c}`.\n")),
         (Some(b), None) => text.push_str(&format!("- Branch `{b}`, no commit recorded.\n")),
         (None, Some(c)) => text.push_str(&format!("- Head commit `{c}`, no branch recorded.\n")),
         (None, None) => text.push_str("- No branch or commit was recorded for it.\n"),
+    }
+    if let Some(pr) = &f.pr_url {
+        text.push_str(&format!("- Pull request: {pr}\n"));
     }
     if let Some(summary) = &f.summary {
         text.push_str(&format!(

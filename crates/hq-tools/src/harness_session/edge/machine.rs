@@ -174,6 +174,7 @@ impl Machine {
         self.db
             .with_conn(move |c| hq_db::edge_sessions::set_phase(c, &id, word))
             .map_err(fail)?;
+        super::logs::append(&self.session_id, &format!("phase -> {word}"));
         self.event("phase", json!({ "phase": word }));
         self.check_stop(phase)
     }
@@ -265,9 +266,23 @@ impl Machine {
                 model: model.clone(),
                 attempt,
             };
+            super::logs::append(
+                &self.session_id,
+                &format!(
+                    "coder started (attempt {attempt}, model {})",
+                    model.as_deref().unwrap_or("router")
+                ),
+            );
             match self.steps.code(run).await {
                 Ok(done) => {
                     self.spend(&done);
+                    super::logs::append(
+                        &self.session_id,
+                        &format!(
+                            "coder done ({}, {} in / {} out, ${:.4})",
+                            done.model, done.tokens_in, done.tokens_out, done.cost_usd
+                        ),
+                    );
                     let trimmed = done.summary.trim();
                     if super::escalate::is_flag(Some(trimmed)) {
                         return Err(Halt::Failed(trimmed.to_string()));
@@ -342,11 +357,24 @@ impl Machine {
                 body: &body,
             })
             .await
-            .map_err(|e| Halt::Failed(format!("{e:#}")))?;
+            .map_err(|e| {
+                super::logs::append(&self.session_id, &format!("publish failed: {e:#}"));
+                Halt::Failed(format!("{e:#}"))
+            })?;
         let (id, u) = (self.session_id.clone(), url.clone());
         self.db
             .with_conn(move |c| hq_db::edge_sessions::record_pr(c, &id, &u))
             .map_err(fail)?;
+        let files = super::logs::files_touched(&self.session_id);
+        let suffix = if files.is_empty() {
+            String::new()
+        } else {
+            format!(" ({} file(s))", files.len())
+        };
+        super::logs::append(
+            &self.session_id,
+            &format!("published {} -> {url}{suffix}", row.branch),
+        );
         self.event("pr", json!({ "url": url }));
         Ok(())
     }
@@ -365,11 +393,16 @@ impl Machine {
         self.db
             .with_conn(move |c| hq_db::edge_sessions::set_checkout(c, &id, &p))
             .map_err(fail)?;
+        super::logs::append(&self.session_id, &format!("cloned {}", row.repo));
         if let Some(sha) = &row.start_sha {
             self.steps
                 .resume_branch(&path, &row.branch, sha)
                 .await
                 .map_err(|e| Halt::Failed(format!("could not continue {}: {e:#}", row.branch)))?;
+            super::logs::append(
+                &self.session_id,
+                &format!("resumed branch {} at {sha}", row.branch),
+            );
             self.event(
                 "resumed_branch",
                 json!({ "branch": row.branch, "sha": sha }),
@@ -409,6 +442,9 @@ impl Machine {
                 .ci_tail(&row.repo, &row.branch)
                 .await
                 .map_err(|e| Halt::Failed(format!("could not read the CI failure: {e:#}")))?;
+            if let Some(first_line) = tail.lines().find(|l| !l.trim().is_empty()) {
+                super::logs::append(&self.session_id, &format!("ci failure: {first_line}"));
+            }
             let id = self.session_id.clone();
             let attempt = self
                 .db
@@ -431,18 +467,27 @@ impl Machine {
 
     async fn wait_ci(&self) -> Step<Ci> {
         let row = self.row().map_err(fail)?;
+        let mut noted_running = false;
         for _ in 0..self.limits.max_polls {
             self.check_stop(Phase::WaitingCi)?;
             match self.steps.ci(&row.repo, &row.branch).await {
-                Ok(Ci::Running) => tokio::time::sleep(self.limits.poll).await,
+                Ok(Ci::Running) => {
+                    if !noted_running {
+                        super::logs::append(&self.session_id, "ci check: running");
+                        noted_running = true;
+                    }
+                    tokio::time::sleep(self.limits.poll).await
+                }
                 Ok(done) => {
-                    self.event(
-                        "ci",
-                        json!({ "result": format!("{done:?}").to_lowercase() }),
-                    );
+                    let result = format!("{done:?}").to_lowercase();
+                    super::logs::append(&self.session_id, &format!("ci check: {result}"));
+                    self.event("ci", json!({ "result": result }));
                     return Ok(done);
                 }
-                Err(e) => return Err(Halt::Failed(format!("could not read CI: {e:#}"))),
+                Err(e) => {
+                    super::logs::append(&self.session_id, &format!("ci check error: {e:#}"));
+                    return Err(Halt::Failed(format!("could not read CI: {e:#}")));
+                }
             }
         }
         Err(Halt::Failed(format!(
@@ -525,10 +570,22 @@ impl Machine {
         let _ = self.db.with_conn(move |c| {
             // A stop already settled the row as stopped; it stays so.
             if registry::get(c, &id)?.is_some_and(|r| r.status == registry::STATUS_RUNNING) {
+                let _ = registry::set_wake(c, &id, registry::WAKE_EDGE_TERMINAL)?;
                 registry::set_status(c, &id, &status)?;
             }
             Ok(())
         });
+    }
+
+    fn save_log_snapshot(&self) {
+        let snap = super::logs::snapshot_text(&self.session_id);
+        if snap.is_empty() {
+            return;
+        }
+        let id = self.session_id.clone();
+        let _ = self
+            .db
+            .with_conn(move |c| registry::set_last_snapshot(c, &id, &snap));
     }
 
     fn finish_ready(&self) {
@@ -537,12 +594,15 @@ impl Machine {
             .db
             .with_conn(move |c| hq_db::edge_sessions::set_phase(c, &id, "ready_for_review"));
         let pr = self.row().ok().and_then(|r| r.pr_url).unwrap_or_default();
+        let spend = self.spend_line();
+        super::logs::append(
+            &self.session_id,
+            &format!("ready_for_review: {pr} ({spend})"),
+        );
+        self.save_log_snapshot();
         self.event("ready_for_review", json!({ "pr": pr }));
         self.set_task("ready_for_review", None);
-        self.comment(format!(
-            "Ready for review: {pr}\nSpend: {}",
-            self.spend_line()
-        ));
+        self.comment(format!("Ready for review: {pr}\nSpend: {spend}"));
         self.settle(registry::STATUS_EXITED);
     }
 
@@ -552,13 +612,16 @@ impl Machine {
             hq_db::edge_sessions::set_phase(c, &id, "blocked")?;
             hq_db::edge_sessions::set_blocked(c, &id, &r)
         });
+        let spend = self.spend_line();
+        super::logs::append(&self.session_id, &format!("blocked: {reason} ({spend})"));
+        self.save_log_snapshot();
         self.event("blocked", json!({ "reason": reason }));
         let clipped: String = reason
             .chars()
             .take(hq_db::tasks::MAX_BLOCK_TEXT_CHARS)
             .collect();
         self.set_task("blocked", Some(&clipped));
-        self.comment(format!("Blocked: {reason}\nSpend: {}", self.spend_line()));
+        self.comment(format!("Blocked: {reason}\nSpend: {spend}"));
         self.settle(registry::STATUS_EXITED);
     }
 
@@ -569,10 +632,13 @@ impl Machine {
             hq_db::edge_sessions::set_phase(c, &id, "blocked")?;
             hq_db::edge_sessions::set_blocked(c, &id, &r)
         });
+        let spend = self.spend_line();
+        super::logs::append(&self.session_id, &format!("stopped during {at} ({spend})"));
+        self.save_log_snapshot();
         self.event("stopped", json!({ "during": at.as_str() }));
         // Asked to stop is not a failure: the task goes back to the queue.
         self.set_task("to_do", None);
-        self.comment(format!("Stopped during {at}. Spend: {}", self.spend_line()));
+        self.comment(format!("Stopped during {at}. Spend: {spend}"));
         self.settle(registry::STATUS_STOPPED);
     }
 }

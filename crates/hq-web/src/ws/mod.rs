@@ -843,14 +843,18 @@ pub(crate) fn post_assistant_message(
         })
         .inspect_err(|e| tracing::warn!(thread_id, "could not save session update: {e}"))
         .ok()?;
-    // A notice about a helper is chat history, never a reply to the owner: it alerts only when it
-    // asks them something (`Needs you:`).
+    // A notice about a helper is chat history, never a reply to the owner unless it asks them
+    // something (`Needs you:`) or explicitly carries `for_owner: true` (e.g. edge completion).
+    let for_owner = meta
+        .get("for_owner")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     state.broadcast(
         &json!({
             "type": "turn_end",
             "thread_id": thread_id,
             "message_id": saved.message_id,
-            "for_owner": false,
+            "for_owner": for_owner,
             "needs_owner": crate::reply_notice::asks_owner(content),
         })
         .to_string(),

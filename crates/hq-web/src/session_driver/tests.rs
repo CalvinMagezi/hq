@@ -1147,14 +1147,14 @@ fn a_clean_close_wakes_the_chat_with_what_the_close_left_behind() {
     assert_eq!(facts.artifacts, vec!["src/limit.rs".to_string()]);
     assert_eq!(facts.branch.as_deref(), Some("hq/login-limits"));
     assert_eq!(facts.commit.as_deref(), Some("bbb222"));
-    assert_eq!(facts.task_status, "ready_for_review");
+    assert_eq!(facts.task_status.as_deref(), Some("ready_for_review"));
     assert_eq!(facts.depth, 1);
     let text = chain::section(&facts);
     for needle in [
         "Added the limiter",
         "hq/login-limits",
         "bbb222",
-        &facts.task_display_id,
+        facts.task_display_id.as_deref().unwrap(),
         "ready_for_review",
     ] {
         assert!(text.contains(needle), "{needle} missing from {text}");
@@ -1352,4 +1352,218 @@ async fn at_the_cap_the_owner_hears_once_that_the_chain_stopped_and_no_turn_star
         .filter(|m| m.content.contains("chain"))
         .count();
     assert_eq!(again, 1, "said once");
+}
+
+fn edge_terminal_session(
+    state: &WsState,
+    id: &str,
+    phase: &str,
+    status: &str,
+    pr_url: Option<&str>,
+    blocked_reason: Option<&str>,
+    driven: bool,
+) -> String {
+    let thread = state
+        .db
+        .with_conn(|c| Ok(hq_db::chat::create_thread(c, "Edge", "user", "user")?.thread_id))
+        .unwrap();
+    state
+        .db
+        .with_conn(|c| {
+            registry::insert(
+                c,
+                &registry::NewSession {
+                    id,
+                    harness: hq_tools::harness_session::edge::HARNESS,
+                    label: "edge example/app",
+                    cwd: "edge-work/hs-edge",
+                    mission_id: None,
+                    placement: registry::Placement {
+                        host: hq_tools::harness_session::edge::HOST,
+                        agent_name: id,
+                        workspace_id: "",
+                        pane_id: "",
+                    },
+                    purpose: None,
+                },
+            )?;
+            registry::set_goal(c, id, Some(GOAL), Some(DONE), registry::ACTOR_HQ)?;
+            registry::set_owner(c, id, Some(&thread))?;
+            if driven {
+                registry::set_drive(c, id, true)?;
+                registry::record_event(c, id, registry::EVENT_DRIVE_ON, registry::ACTOR_HQ, None)?;
+            }
+            hq_db::edge_sessions::insert(c, id, "example/app", "hq/fix-log", None, phase, 3)?;
+            hq_db::edge_sessions::add_spend(c, id, 1200, 350, 0.0123)?;
+            if let Some(url) = pr_url {
+                hq_db::edge_sessions::record_pr(c, id, url)?;
+            }
+            if let Some(reason) = blocked_reason {
+                hq_db::edge_sessions::set_blocked(c, id, reason)?;
+            }
+            registry::set_wake(c, id, registry::WAKE_EDGE_TERMINAL)?;
+            registry::set_status(c, id, status)?;
+            Ok(())
+        })
+        .unwrap();
+    hq_tools::harness_session::edge::logs::record_files_touched(
+        id,
+        &["src/log.rs".into(), "src/lib.rs".into()],
+    );
+    thread
+}
+
+#[tokio::test]
+async fn edge_ready_for_review_posts_structured_summary_notifies_and_chains_when_driven() {
+    let state = test_state();
+    let id = format!("hs-edge-ready-{}", uuid::Uuid::new_v4());
+    let thread = edge_terminal_session(
+        &state,
+        &id,
+        "ready_for_review",
+        registry::STATUS_EXITED,
+        Some("https://github.com/example/app/pull/42"),
+        None,
+        true,
+    );
+    let mut rx = state.tx.subscribe();
+
+    // Even without a linked task, a driven hq-edge ready_for_review closes cleanly for chain wake.
+    let row = state
+        .db
+        .with_conn(|c| registry::get(c, &id))
+        .unwrap()
+        .unwrap();
+    let facts = expect_wake(chain::assess(
+        &state,
+        &row,
+        None,
+        registry::WAKE_EDGE_TERMINAL,
+    ));
+    assert_eq!(facts.branch.as_deref(), Some("hq/fix-log"));
+    assert_eq!(
+        facts.pr_url.as_deref(),
+        Some("https://github.com/example/app/pull/42")
+    );
+
+    drive_due(&state).await;
+
+    let msgs = messages(&state, &thread);
+    assert!(
+        msgs.iter().any(|m| {
+            m.content.contains("ready_for_review")
+                && m.content.contains("https://github.com/example/app/pull/42")
+                && m.content.contains("src/log.rs")
+                && m.content.contains("$0.0123")
+        }),
+        "expected structured ready_for_review summary, got: {msgs:?}"
+    );
+    assert!(
+        !msgs
+            .iter()
+            .any(|m| m.content.contains("Drive switched off")),
+        "guard must not post Drive switched off for hq-edge terminal wake: {msgs:?}"
+    );
+    let mut saw_for_owner = false;
+    while let Ok(frame) = rx.try_recv() {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&frame)
+            && v["type"] == "turn_end"
+            && v["thread_id"] == thread
+            && v["for_owner"] == true
+        {
+            saw_for_owner = true;
+        }
+    }
+    assert!(
+        saw_for_owner,
+        "ready_for_review summary should emit for_owner: true so background push fires"
+    );
+}
+
+#[tokio::test]
+async fn edge_blocked_posts_needs_you_summary_with_reason_and_does_not_chain() {
+    let state = test_state();
+    let id = format!("hs-edge-blocked-{}", uuid::Uuid::new_v4());
+    let thread = edge_terminal_session(
+        &state,
+        &id,
+        "blocked",
+        registry::STATUS_EXITED,
+        None,
+        Some("refused out-of-scope edit in .github/workflows/ci.yml"),
+        true,
+    );
+    let mut rx = state.tx.subscribe();
+
+    let row = state
+        .db
+        .with_conn(|c| registry::get(c, &id))
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        chain::assess(&state, &row, None, registry::WAKE_EDGE_TERMINAL),
+        chain::Close::Ignore
+    ));
+
+    drive_due(&state).await;
+
+    let msgs = messages(&state, &thread);
+    assert_eq!(msgs.len(), 1, "{msgs:?}");
+    let body = &msgs[0].content;
+    assert!(body.contains("Needs you:"), "{body}");
+    assert!(body.contains("blocked"), "{body}");
+    assert!(body.contains(".github/workflows/ci.yml"), "{body}");
+    assert!(body.contains("$0.0123"), "{body}");
+    assert!(!body.contains("Drive switched off"), "{body}");
+
+    let mut saw_needs_owner = false;
+    while let Ok(frame) = rx.try_recv() {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&frame)
+            && v["type"] == "turn_end"
+            && v["thread_id"] == thread
+            && v["needs_owner"] == true
+        {
+            saw_needs_owner = true;
+        }
+    }
+    assert!(
+        saw_needs_owner,
+        "blocked summary must emit needs_owner: true for background push"
+    );
+}
+
+#[tokio::test]
+async fn edge_stopped_posts_quiet_summary_without_alerting_or_chaining() {
+    let state = test_state();
+    let id = format!("hs-edge-stopped-{}", uuid::Uuid::new_v4());
+    let thread = edge_terminal_session(
+        &state,
+        &id,
+        "blocked",
+        registry::STATUS_STOPPED,
+        None,
+        Some("stopped on request during editing"),
+        true,
+    );
+    let mut rx = state.tx.subscribe();
+
+    drive_due(&state).await;
+
+    let msgs = messages(&state, &thread);
+    assert_eq!(msgs.len(), 1, "{msgs:?}");
+    let body = &msgs[0].content;
+    assert!(body.contains("stopped"), "{body}");
+    assert!(body.contains("$0.0123"), "{body}");
+    assert!(!body.contains("Needs you:"), "{body}");
+    assert!(!body.contains("Drive switched off"), "{body}");
+
+    while let Ok(frame) = rx.try_recv() {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&frame)
+            && v["type"] == "turn_end"
+            && v["thread_id"] == thread
+        {
+            assert_eq!(v["for_owner"], false);
+            assert_eq!(v["needs_owner"], false);
+        }
+    }
 }

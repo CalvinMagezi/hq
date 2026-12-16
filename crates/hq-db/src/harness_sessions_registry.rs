@@ -20,6 +20,10 @@ pub const WAKE_MOVED: &str = "moved";
 pub const WAKE_HANDED_OVER: &str = "handed_over";
 /// A helper lost with its computer was started again where it left off.
 pub const WAKE_RESUMED: &str = "resumed";
+/// A native `hq-edge` session reached a terminal state (`ready_for_review`, `blocked`, or
+/// `stopped`), so the owning chat gets a structured summary and (for a driven clean close) wakes
+/// HQ before Drive goes off.
+pub const WAKE_EDGE_TERMINAL: &str = "edge_terminal";
 
 pub const STATUS_RUNNING: &str = "running";
 pub const STATUS_EXITED: &str = "exited";
