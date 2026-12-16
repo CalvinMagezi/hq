@@ -146,12 +146,14 @@ impl HqTool for ReportDoneTool {
             })?;
             // A commit made in the turn that reports is logged now: the session may be closed
             // before the supervisor sees that turn finish.
-            match crate::agent_host::host(Some(&row.host))
+            let head = crate::agent_host::host(Some(&row.host))
                 .and_then(|host| Ok(host.head(&row.agent_name)?))
-            {
-                Ok(Some(head)) => super::checkout::log_commit(&db, &session, &head),
-                Ok(None) => {}
-                Err(e) => tracing::debug!(session = %session, error = %e, "head not read"),
+                .unwrap_or_else(|e| {
+                    tracing::debug!(session = %session, error = %e, "head not read");
+                    None
+                });
+            if let Some(head) = &head {
+                super::checkout::log_commit(&db, &session, head);
             }
             // The report is on the task as a comment; the record carries it, labelled as the
             // helper's, with the commit and files HQ can read for itself.
@@ -159,7 +161,10 @@ impl HqTool for ReportDoneTool {
                 &db,
                 &row,
                 super::finish_record::When::Reported,
-                &Default::default(),
+                &super::finish_record::Observed {
+                    head: head.as_ref(),
+                    ..Default::default()
+                },
             );
             Ok(json!({
                 "recorded": "done",

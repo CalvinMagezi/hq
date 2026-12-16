@@ -264,7 +264,14 @@ fn lane_refusal(
     let Some(cap) = limits.live_for_harness(harness) else {
         return Ok(None);
     };
-    let live = db.with_conn(|c| registry::count_active_unparented_for_harness(c, harness))?
+    // Sessions are stored under the name they were asked for, so both names of a lane count.
+    let canon = crate::harness_alias::canonical_name(harness);
+    let live = db
+        .with_conn(registry::count_active_unparented_by_harness)?
+        .iter()
+        .filter(|(name, _)| crate::harness_alias::canonical_name(name) == canon)
+        .map(|(_, n)| n)
+        .sum::<i64>()
         + in_flight as i64;
     if live < cap as i64 {
         return Ok(None);

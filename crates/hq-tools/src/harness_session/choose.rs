@@ -332,16 +332,17 @@ fn brain_meter(cfg: &HqConfig) -> Option<BrainMeter> {
     cfg.lent_in_front().is_none().then_some(meter)
 }
 
-/// Whether the agent `name` spends from `meter`, by the login its profile runs on.
+/// Whether the agent `name` spends from `meter`, by the program its profile runs. A profile with
+/// its own quota reader is still the same subscription, so that does not set it apart.
 fn shares_meter(cfg: &HqConfig, name: &str, meter: BrainMeter) -> bool {
+    let profiles = &cfg.agent_host.harness_profiles;
+    let base = profiles
+        .get(name)
+        .or_else(|| profiles.get(super::spec::canonical_name(name)))
+        .map_or(name, |p| p.base.as_str());
     match meter {
-        BrainMeter::Copilot => {
-            crate::lane_gate::lane_for(&cfg.agent_host, name).as_deref() == Some("copilot")
-        }
-        BrainMeter::OpenCode => {
-            let profiles = &cfg.agent_host.harness_profiles;
-            profiles.get(name).map_or(name, |p| p.base.as_str()) == "opencode"
-        }
+        BrainMeter::Copilot => matches!(base, "github-copilot" | "copilot"),
+        BrainMeter::OpenCode => base == "opencode",
     }
 }
 
@@ -1181,6 +1182,10 @@ mod db_tests {
             "copilot-lean".into(),
             hq_core::config::HarnessProfileConfig {
                 base: "github-copilot".into(),
+                quota: Some(hq_core::config::QuotaCommandConfig {
+                    command: vec!["true".into()],
+                    timeout_secs: 1,
+                }),
                 ..Default::default()
             },
         );
