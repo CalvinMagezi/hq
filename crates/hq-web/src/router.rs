@@ -826,6 +826,11 @@ fn session_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             "/api/harness-sessions/{id}/unwatch",
             post(sessions_api::unwatch_handler),
         )
+        .route(
+            "/api/harness-sessions/{id}/diff",
+            get(edge_api::diff_handler),
+        )
+        .route("/api/edge/network", post(edge_api::network_handler))
 }
 
 /// The Gmail hook, the JSON 404s and `/mcp`. Merged last: these wildcard routes must come after every specific route.
@@ -858,6 +863,7 @@ pub fn create_router(state: Arc<WsState>) -> Router {
     hq_tool_api::office::set_note_listener(Some(Box::new(move |note, revision| {
         announcer.announce_note(note, revision);
     })));
+    edge_api::install_progress_listener(state.clone());
     notifications_watch::spawn_notifications_watcher(state.clone());
     web_push::spawn_dispatcher(state.clone());
     reply_notice::spawn(state.clone());

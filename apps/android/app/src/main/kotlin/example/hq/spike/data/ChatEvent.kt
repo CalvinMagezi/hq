@@ -1,6 +1,49 @@
 package example.hq.spike.data
 
+import org.json.JSONArray
 import org.json.JSONObject
+
+/** One changed file in a structured `hq-edge` diff summary. */
+data class EdgeDiffFile(
+    val path: String,
+    val added: Int,
+    val removed: Int,
+    val outOfScope: Boolean = false,
+    val hunks: List<String> = emptyList(),
+) {
+    companion object {
+        fun from(o: JSONObject): EdgeDiffFile = EdgeDiffFile(
+            path = o.optString("path", ""),
+            added = o.optInt("added", 0),
+            removed = o.optInt("removed", 0),
+            outOfScope = o.optBoolean("out_of_scope", false),
+            hunks = o.optJSONArray("hunks").strings(),
+        )
+    }
+}
+
+/** Structured compact diff summary returned by Rust `hq-edge`. */
+data class EdgeDiffSummary(
+    val totalAdded: Int = 0,
+    val totalRemoved: Int = 0,
+    val files: List<EdgeDiffFile> = emptyList(),
+) {
+    val hasOutOfScope: Boolean get() = files.any { it.outOfScope }
+    val isEmpty: Boolean get() = files.isEmpty()
+
+    companion object {
+        fun from(o: JSONObject?): EdgeDiffSummary? {
+            if (o == null) return null
+            val arr: JSONArray? = o.optJSONArray("files")
+            val files = (0 until (arr?.length() ?: 0)).mapNotNull { i -> arr?.optJSONObject(i)?.let(EdgeDiffFile::from) }
+            return EdgeDiffSummary(
+                totalAdded = o.optInt("total_added", 0),
+                totalRemoved = o.optInt("total_removed", 0),
+                files = files,
+            )
+        }
+    }
+}
 
 /** What the server broadcasts on `/ws`, for every chat. Filter on [threadId]. */
 sealed interface ChatEvent {
@@ -51,6 +94,22 @@ sealed interface ChatEvent {
     /** HQ asks the phone to do something on the device and report back; [payload] is the action's own fields. */
     data class DeviceAction(val actionId: String, val threadId: String?, val name: String, val version: Int, val payload: JSONObject, val expiresAt: String?) : ChatEvent
 
+    /** Live progress event pushed from the local Rust `hq-edge` state machine over `/ws` (zero polling). */
+    data class EdgeProgress(
+        val sessionId: String,
+        val phase: String,
+        val repo: String,
+        val branch: String,
+        val filesTouched: List<String>,
+        val filesTouchedCount: Int,
+        val startedAtSec: Long,
+        val prUrl: String?,
+        val blockedReason: String?,
+        val ownerThread: String?,
+        val networkPaused: Boolean,
+        val diffSummary: EdgeDiffSummary?,
+    ) : ChatEvent
+
     companion object {
         /** Reads one frame. Frames this app does not use (credits, other tabs' bookkeeping) give null. */
         fun parse(frame: String): ChatEvent? {
@@ -80,8 +139,28 @@ sealed interface ChatEvent {
                 "reply_so_far" -> ReplySoFar(thread, o.optBoolean("running", false), o.optString("content"), o.optStringOrNull("message_id"))
                 "device_action" -> deviceAction(o)
                 "note_changed" -> o.optStringOrNull("path")?.let { NoteEdited(it,o.optStringOrNull("hash")) }
+                "edge:progress" -> edgeProgress(o)
                 else -> null
             }
+        }
+
+        fun edgeProgress(o: JSONObject): EdgeProgress? {
+            val id = o.optString("session_id").takeIf { it.isNotEmpty() } ?: return null
+            val files = o.optJSONArray("files_touched").strings()
+            return EdgeProgress(
+                sessionId = id,
+                phase = o.optString("phase", "cloning"),
+                repo = o.optString("repo", ""),
+                branch = o.optString("branch", ""),
+                filesTouched = files,
+                filesTouchedCount = o.optInt("files_touched_count", files.size),
+                startedAtSec = o.optLong("started_at", 0L),
+                prUrl = o.optStringOrNull("pr_url"),
+                blockedReason = o.optStringOrNull("blocked_reason"),
+                ownerThread = o.optStringOrNull("owner_thread"),
+                networkPaused = o.optBoolean("network_paused", false),
+                diffSummary = EdgeDiffSummary.from(o.optJSONObject("diff_summary")),
+            )
         }
 
         /** One `device_action` frame, or the same shape from the pending list; null when it has no id or payload. */

@@ -131,6 +131,15 @@ private fun HelperPageView(card: HelperCard, open: HelperOpen, ui: HelpersUi, ac
             card.unsandboxed?.let { Text(HelperWords.unsandboxedBadge(example.hq.spike.ui.shell.rememberWords(), it), style = HqType.BodySmBold, color = Mts.DangerText) }
             if (card.state == HelperState.NeedsOk && card.ask != null) AskBanner(card, actions.onSeeAsk)
             RightNow(card, open, ui)
+            open.edgeDiff?.let { diff ->
+                EdgeDiffCard(
+                    summary = diff,
+                    prUrl = open.edgePrUrl,
+                    branch = open.edgeBranch,
+                    onApproveMerge = actions.onApproveMerge,
+                    onFollowUp = actions.onFollow,
+                )
+            }
             if (running && card.state != HelperState.Offline) {
                 QuickReplies(open.sending, actions.onQuick)
                 MessageRow(open, actions)

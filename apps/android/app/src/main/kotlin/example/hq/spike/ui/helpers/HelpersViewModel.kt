@@ -36,6 +36,8 @@ import example.hq.spike.data.followHelper
 import example.hq.spike.data.renameHelper
 import example.hq.spike.data.startHelper
 import example.hq.spike.data.LaneReport
+import example.hq.spike.data.EdgeDiffSummary
+import example.hq.spike.data.edgeDiff
 import example.hq.spike.data.helperHosts
 import example.hq.spike.data.laneQuotas
 import example.hq.spike.data.SandboxGrant
@@ -109,6 +111,9 @@ data class HelperOpen(
     val grantsSummary: SandboxSummaryResponse? = null,
     val grantsError: String? = null,
     val revokingGrantId: String? = null,
+    val edgeDiff: EdgeDiffSummary? = null,
+    val edgePrUrl: String? = null,
+    val edgeBranch: String? = null,
 )
 
 data class HelperLine(val text: String)
@@ -220,6 +225,7 @@ class HelpersActions(
     val onGrantRevoke: (String) -> Unit = {},
     val onStopEverythingAsk: (Boolean) -> Unit = {},
     val onStopEverything: () -> Unit = {},
+    val onApproveMerge: () -> Unit = {},
 )
 
 class HelpersViewModel(app: Application) : AndroidViewModel(app) {
@@ -263,6 +269,7 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
         onRename = { r -> editOpen { it.copy(rename = r?.let(HelperWords::typedLabel), menu = false) } },
         onSaveRename = ::saveRename,
         onFollow = ::follow,
+        onApproveMerge = ::approveMerge,
         onFollowedHandled = { _state.update { it.copy(followed = null) } },
         onStartOpen = ::openStart,
         onStartClose = { _state.update { it.copy(start = null) } },
@@ -459,8 +466,58 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
     private fun open(id: String) {
         val card = _state.value.cards.firstOrNull { it.id == id } ?: return
         val page = if (card.state == HelperState.NeedsOk && card.ask != null) HelperPage.Ask else HelperPage.Detail
-        _state.update { it.copy(open = HelperOpen(id, page)) }
+        val liveEdge = HqServices.get(getApplication()).edgeProgress.sessions.value[id]
+        _state.update {
+            it.copy(
+                open = HelperOpen(
+                    id = id,
+                    page = page,
+                    edgeDiff = liveEdge?.diffSummary,
+                    edgePrUrl = liveEdge?.prUrl,
+                    edgeBranch = liveEdge?.branch,
+                ),
+            )
+        }
         watchScreen(id)
+        loadEdgeDiffIfNeeded(id)
+    }
+
+    private fun loadEdgeDiffIfNeeded(id: String) {
+        val row = _state.value.rows.firstOrNull { it.id == id } ?: return
+        if (row.harness != "hq-edge") return
+        viewModelScope.launch {
+            val diff = try { client.edgeDiff(id) } catch (_: HqUnavailable) { null } ?: return@launch
+            editFor(id) {
+                it.copy(
+                    edgeDiff = diff.summary,
+                    edgePrUrl = diff.prUrl ?: it.edgePrUrl,
+                    edgeBranch = diff.branch.ifBlank { it.edgeBranch },
+                )
+            }
+        }
+    }
+
+    /** Routes the owner from the diff card into HQ's `pr_merge` approval flow in chat (never silent merge). */
+    private fun approveMerge() {
+        val o = _state.value.open ?: return
+        val pr = o.edgePrUrl?.takeIf { it.isNotBlank() } ?: return
+        viewModelScope.launch {
+            val thread = try { client.followHelper(o.id) } catch (e: HqUnavailable) {
+                say(HelperWords.followFailed(w(), e.status))
+                return@launch
+            }
+            if (thread.isBlank()) {
+                say(HelperWords.followFailed(w(), null))
+                return@launch
+            }
+            val prompt = w().s(R.string.edge_diff_merge_prompt, pr)
+            HqServices.get(getApplication()).connection.sendChat(
+                content = prompt,
+                threadId = thread,
+                clientId = "edge-merge-${System.currentTimeMillis()}",
+            )
+            if (_state.value.open?.id == o.id) _state.update { it.copy(followed = thread) }
+        }
     }
 
     /** Opens a helper from outside the list (an Inbox card): its own page, loading the list first when it does not have it yet. */

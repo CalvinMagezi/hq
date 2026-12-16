@@ -6136,4 +6136,35 @@
     <string name="usage_hours_minutes">%1$s h %2$s min</string>
     <string name="usage_minutes">%1$s min</string>
     <string name="usage_none">No app use to show yet.</string>
+    <string name="channel_edge_progress_name">Coding worker progress</string>
+    <string name="channel_edge_progress_description">Live progress updates while a coding worker runs on this phone</string>
+    <string name="edge_phase_cloning">Cloning</string>
+    <string name="edge_phase_editing">Editing</string>
+    <string name="edge_phase_publishing">Publishing PR</string>
+    <string name="edge_phase_waiting_ci">Waiting for CI</string>
+    <string name="edge_phase_diagnosing_ci">Checking CI</string>
+    <string name="edge_phase_fixing_ci">Fixing CI</string>
+    <string name="edge_phase_ready_for_review">Ready for review</string>
+    <string name="edge_phase_blocked">Blocked</string>
+    <string name="edge_phase_handed_over">Handed over</string>
+    <string name="edge_phase_paused_offline">Paused (offline)</string>
+    <string name="edge_action_steer">Steer</string>
+    <string name="edge_action_steer_hint">Tell the worker what to do next</string>
+    <string name="edge_action_stop">Stop</string>
+    <string name="edge_action_review_diff">Review Diff</string>
+    <string name="edge_action_open_chat">Open Chat</string>
+    <string name="edge_steer_sent">Sent to worker</string>
+    <string name="edge_stop_sent">Worker stopped</string>
+    <string name="edge_action_failed">Could not reach worker</string>
+    <string name="edge_diff_title">Changes</string>
+    <string name="edge_diff_empty">No file changes recorded yet.</string>
+    <string name="edge_diff_out_of_scope">Out of scope</string>
+    <string name="edge_diff_out_of_scope_banner">Some changed files are outside the requested scope.</string>
+    <string name="edge_diff_approve_merge">Approve &amp; Merge</string>
+    <string name="edge_diff_follow_up">Send follow-up</string>
+    <plurals name="edge_diff_files_count">
+        <item quantity="one">%1$s file</item>
+        <item quantity="other">%1$s files</item>
+    </plurals>
+    <string name="edge_diff_merge_prompt">Please run pr_merge to review and merge %1$s.</string>
 </resources>

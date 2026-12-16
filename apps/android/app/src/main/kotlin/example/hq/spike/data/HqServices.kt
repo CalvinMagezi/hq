@@ -64,6 +64,10 @@ class HqServices private constructor(private val app: Context) {
     val status: StateFlow<Connection> = _status
 
     private val network = NetworkWatch(app)
+    val edgeProgress = example.hq.spike.edge.EdgeProgressCoordinator(app)
+    val edgeNetwork = example.hq.spike.edge.EdgeNetworkController(scope) { online ->
+        background.notifyEdgeNetwork(online)
+    }
 
     @Volatile private var healthy = false
     @Volatile private var aiFailure: AiStatus? = null
@@ -82,6 +86,8 @@ class HqServices private constructor(private val app: Context) {
 
     init {
         deviceActions.start(scope, connection)
+        edgeProgress.start(scope, connection.events)
+        edgeNetwork.start(app)
         scope.launch(Dispatchers.IO) { client.warmUp() }
         scope.launch {
             while (true) {

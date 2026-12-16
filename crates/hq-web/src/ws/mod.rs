@@ -151,6 +151,10 @@ async fn handle_ws(socket: WebSocket, state: Arc<WsState>) {
     let lock = Arc::new(crate::app_lock_gate::SocketLock::default());
     // Frames for this socket alone, such as the refusal of a message sent into a locked chat.
     let (own_tx, mut own_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    // Push any active hq-edge progress snapshots immediately so clients never need to poll.
+    for frame in crate::edge_api::active_progress_frames(&state) {
+        let _ = own_tx.send(frame);
+    }
 
     let send_state = state.clone();
     let send_lock = lock.clone();

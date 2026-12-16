@@ -237,7 +237,23 @@ impl Machine {
             .map_err(fail)?;
         super::logs::append(&self.session_id, &format!("phase -> {word}"));
         self.event("phase", json!({ "phase": word }));
+        super::progress::emit_for_session(&self.db, &self.session_id);
         self.check_stop(phase)
+    }
+
+    async fn wait_if_offline(&self, at: Phase) -> Step<()> {
+        if super::progress::is_network_online() {
+            return Ok(());
+        }
+        super::logs::append(&self.session_id, "paused: waiting for network");
+        self.event("network_paused", json!({ "phase": at.as_str() }));
+        super::progress::emit_for_session(&self.db, &self.session_id);
+        super::progress::wait_for_network().await;
+        self.check_stop(at)?;
+        super::logs::append(&self.session_id, "resumed: network restored");
+        self.event("network_resumed", json!({ "phase": at.as_str() }));
+        super::progress::emit_for_session(&self.db, &self.session_id);
+        Ok(())
     }
 
     fn check_stop(&self, at: Phase) -> Step<()> {
@@ -488,6 +504,7 @@ impl Machine {
             "diff_stats",
             stats.compact(&super::scope::parse_list(&row.approved_out_of_scope)),
         );
+        super::progress::emit_for_session(&self.db, &self.session_id);
         let scope = Scope::from_json(&row.scope);
         let approved = super::scope::parse_list(&row.approved_out_of_scope);
         let outside = scope.out_of_scope(&stats, &approved);
@@ -594,6 +611,7 @@ impl Machine {
     }
 
     async fn publish_once(&self, goal: &str) -> Result<(), PublishError> {
+        self.wait_if_offline(Phase::Publishing).await?;
         let row = self.row().map_err(fail)?;
         let branch = row
             .branch
@@ -660,6 +678,7 @@ impl Machine {
             &format!("published {} -> {url}{suffix}", row.branch),
         );
         self.event("pr", json!({ "url": url }));
+        super::progress::emit_for_session(&self.db, &self.session_id);
         Ok(())
     }
 
@@ -714,6 +733,7 @@ impl Machine {
     /// Clones the repository, records the checkout and the network bytes it cost, and, for a
     /// takeover, puts the checkout on the branch it continues.
     async fn clone_checkout(&self, row: &hq_db::edge_sessions::EdgeRow) -> Step<PathBuf> {
+        self.wait_if_offline(Phase::Cloning).await?;
         let path = self
             .steps
             .clone_repo(&self.session_id, &row.repo)
@@ -829,6 +849,7 @@ impl Machine {
                         json!({ "attempt": attempt, "summary": clip(&done.summary) }),
                     );
                     patches = self.snapshot(&baseline).await?;
+                    super::progress::emit_for_session(&self.db, &self.session_id);
                     self.save_checkpoint(Phase::Publishing, attempt, &patches, &baseline)?;
                     stage = Stage::Publish;
                 }
@@ -836,6 +857,7 @@ impl Machine {
                     self.enter(Phase::Publishing)?;
                     if self.publish(goal, attempt).await? {
                         patches = self.snapshot(&baseline).await?;
+                        super::progress::emit_for_session(&self.db, &self.session_id);
                     }
                     self.save_checkpoint(Phase::WaitingCi, attempt, &patches, &baseline)?;
                     stage = Stage::Wait;
@@ -867,6 +889,7 @@ impl Machine {
                     }
                     let row = self.row().map_err(fail)?;
                     self.enter(Phase::DiagnosingCi)?;
+                    self.wait_if_offline(Phase::DiagnosingCi).await?;
                     let tail = self
                         .steps
                         .ci_tail(&row.repo, &row.branch)
@@ -894,6 +917,7 @@ impl Machine {
                         json!({ "attempt": attempt, "summary": clip(&done.summary) }),
                     );
                     patches = self.snapshot(&baseline).await?;
+                    super::progress::emit_for_session(&self.db, &self.session_id);
                     self.save_checkpoint(Phase::Publishing, attempt, &patches, &baseline)?;
                     stage = Stage::Publish;
                 }
@@ -906,6 +930,7 @@ impl Machine {
         let mut noted_running = false;
         for _ in 0..self.limits.max_polls {
             self.check_stop(Phase::WaitingCi)?;
+            self.wait_if_offline(Phase::WaitingCi).await?;
             match self.steps.ci(&row.repo, &row.branch).await {
                 Ok(Ci::Running) => {
                     if !noted_running {
@@ -1039,6 +1064,7 @@ impl Machine {
         self.drop_checkpoint();
         let (diff, diff_line) = self.completion_diff();
         self.event("ready_for_review", json!({ "pr": pr, "diff": diff }));
+        super::progress::emit_for_session(&self.db, &self.session_id);
         self.set_task("ready_for_review", None);
         self.comment(format!("Ready for review: {pr}\n{diff_line}Spend: {spend}"));
         self.settle(registry::STATUS_EXITED);
@@ -1077,6 +1103,7 @@ impl Machine {
         super::logs::append(&self.session_id, &format!("blocked: {reason} ({spend})"));
         self.save_log_snapshot();
         self.event("blocked", json!({ "reason": reason }));
+        super::progress::emit_for_session(&self.db, &self.session_id);
         let clipped: String = reason
             .chars()
             .take(hq_db::tasks::MAX_BLOCK_TEXT_CHARS)
@@ -1101,6 +1128,7 @@ impl Machine {
         super::logs::append(&self.session_id, &format!("stopped during {at} ({spend})"));
         self.save_log_snapshot();
         self.event("stopped", json!({ "during": at.as_str() }));
+        super::progress::emit_for_session(&self.db, &self.session_id);
         // Asked to stop is not a failure: the task goes back to the queue.
         self.set_task("to_do", None);
         self.comment(format!("Stopped during {at}. Spend: {spend}"));

@@ -19,6 +19,7 @@ pub mod live;
 pub mod logs;
 pub mod machine;
 pub mod phase;
+pub mod progress;
 #[cfg(test)]
 mod resume_tests;
 pub mod scope;
@@ -518,6 +519,10 @@ pub fn view(db: &Arc<Database>, id: &str) -> Option<Value> {
     let pending = db
         .with_conn(move |c| hq_db::edge_sessions::pending_steering(c, &key))
         .unwrap_or(0);
+    let files_touched = logs::files_touched(id);
+    let phase_terminal = Phase::parse(&row.phase)
+        .map(|p| p.is_terminal())
+        .unwrap_or(false);
     Some(json!({
         "phase": row.phase,
         "repo": row.repo,
@@ -535,9 +540,39 @@ pub fn view(db: &Arc<Database>, id: &str) -> Option<Value> {
         "driving": is_driving(id),
         "scope": scope::Scope::from_json(&row.scope).paths(),
         "scope_drift": drift::load(&row),
-        "diff": scope::parse_stats(row.diff_stats.as_deref())
-            .map(|s| s.compact(&scope::parse_list(&row.approved_out_of_scope))),
+        "diff": diff_payload(&row),
+        "files_touched": files_touched,
+        "network_paused": !phase_terminal && !progress::is_network_online(),
     }))
+}
+
+/// The compact diff of a session plus `out_of_scope`, every changed path outside the declared
+/// scope (approved or not, `approved_out_of_scope` says which), so a client badges files without
+/// re-implementing the scope rules.
+pub(crate) fn diff_payload(row: &hq_db::edge_sessions::EdgeRow) -> Option<Value> {
+    let stats = scope::parse_stats(row.diff_stats.as_deref())?;
+    let mut out = stats.compact(&scope::parse_list(&row.approved_out_of_scope));
+    out["out_of_scope"] = json!(scope::Scope::from_json(&row.scope).out_of_scope(&stats, &[]));
+    Some(out)
+}
+
+/// Returns live progress snapshots for every `hq-edge` session currently driven by this process.
+pub fn active_progress_snapshots(db: &Arc<Database>) -> Vec<progress::EdgeProgressEvent> {
+    let ids: Vec<String> = running().keys().cloned().collect();
+    ids.into_iter()
+        .filter_map(|id| progress::snapshot_for_session(db, &id))
+        .collect()
+}
+
+/// Applies a host/Android network connectivity update, notifies active edge sessions so they
+/// pause or resume cleanly without retry storms, and returns the affected active session IDs.
+pub fn notify_network(db: &Arc<Database>, online: bool) -> Vec<String> {
+    progress::set_network_online(online);
+    let ids: Vec<String> = running().keys().cloned().collect();
+    for id in &ids {
+        progress::emit_for_session(db, id);
+    }
+    ids
 }
 
 /// `harness_session_send`: held for the next coder turn. A session in a phase that uses no model

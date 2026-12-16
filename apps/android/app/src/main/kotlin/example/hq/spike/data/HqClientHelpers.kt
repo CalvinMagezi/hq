@@ -80,3 +80,36 @@ suspend fun HqClient.helperHosts(): List<HqClient.HelperHost> = send(authed("/ap
     val every = root.optJSONArray("harnesses").strings()
     root.optJSONArray("hosts").objects().mapNotNull { h -> h.optStringOrNull("host")?.let { HqClient.HelperHost(it, h.optBoolean("reachable", false), h.optStringOrNull("error"), h.optJSONArray("agents")?.strings() ?: every) } }
 }
+
+/** Structured diff response returned by `GET /api/harness-sessions/{id}/diff`. */
+data class EdgeDiffResponse(
+    val sessionId: String,
+    val repo: String,
+    val branch: String,
+    val phase: String,
+    val prUrl: String?,
+    val summary: EdgeDiffSummary,
+)
+
+/** Reads the compact structured diff summary for an `hq-edge` session. */
+suspend fun HqClient.edgeDiff(id: String): EdgeDiffResponse =
+    send(authed("/api/harness-sessions/${java.net.URLEncoder.encode(id, "UTF-8")}/diff").build()) { text ->
+        val o = JSONObject(text)
+        EdgeDiffResponse(
+            sessionId = o.optString("session_id", id),
+            repo = o.optString("repo", ""),
+            branch = o.optString("branch", ""),
+            phase = o.optString("phase", ""),
+            prUrl = o.optStringOrNull("pr_url"),
+            summary = EdgeDiffSummary.from(o.optJSONObject("diff_summary")) ?: EdgeDiffSummary(),
+        )
+    }
+
+/** Notifies the local Rust daemon when Android loses or regains network connectivity. */
+suspend fun HqClient.notifyEdgeNetwork(online: Boolean) {
+    send(
+        authed("/api/edge/network")
+            .post(JSONObject().put("online", online).toString().toRequestBody("application/json".toMediaType()))
+            .build(),
+    ) { }
+}
