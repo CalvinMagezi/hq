@@ -17,7 +17,7 @@ pub fn wire_model(provider: SetupProvider) -> &'static str {
     let model = provider.cheap_model();
     match provider {
         SetupProvider::OpenRouter => model,
-        SetupProvider::Anthropic | SetupProvider::Google => {
+        SetupProvider::Anthropic | SetupProvider::Google | SetupProvider::OpencodeGo => {
             model.split_once('/').map_or(model, |(_, m)| m)
         }
     }
@@ -30,6 +30,12 @@ fn client_for(provider: SetupProvider, key: &str) -> Box<dyn LlmProvider> {
         SetupProvider::Google => Box::new(OpenRouterProvider::new_with_base(
             key,
             crate::openai_compat::GEMINI_OPENAI_BASE_URL,
+        )),
+        SetupProvider::OpencodeGo => Box::new(OpenRouterProvider::new_with_base(
+            key,
+            hq_core::config::BackendKind::OpencodeGo
+                .default_endpoint()
+                .expect("opencode-go has a default endpoint"),
         )),
     }
 }
@@ -75,6 +81,7 @@ mod tests {
     fn direct_providers_drop_the_router_vendor_prefix() {
         assert_eq!(wire_model(SetupProvider::Anthropic), "claude-haiku-5.5");
         assert_eq!(wire_model(SetupProvider::Google), "gemini-2.5-flash");
+        assert_eq!(wire_model(SetupProvider::OpencodeGo), "deepseek-v4.1-flash");
         assert_eq!(
             wire_model(SetupProvider::OpenRouter),
             SetupProvider::OpenRouter.cheap_model()

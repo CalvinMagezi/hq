@@ -1277,7 +1277,7 @@
     <string name="sethint_version">Install HQ as an app, and the version you have</string>
     <string name="sethint_data">What this browser used this month, and the saved copy</string>
     <string name="sethint_signout">Wipes what this browser saved</string>
-    <string name="sethint_keys">API keys for OpenRouter, Anthropic and Google AI, and which AI answers</string>
+    <string name="sethint_keys">API keys for OpenRouter, Anthropic, Google AI and OpenCode Go, and which AI answers</string>
     <string name="sethint_messaging">Telegram and Discord, for chats only</string>
     <string name="sethint_devices">Sign in another device, or sign one out</string>
     <string name="sethint_github">Connect your own GitHub App for code work</string>
@@ -3498,6 +3498,15 @@
     <string name="spend_svc_says">The service says</string>
     <string name="spend_svc_balance">%1$s left</string>
     <string name="spend_svc_key_left">Key limit left</string>
+    <string name="usage_window_heading">Allowance</string>
+    <string name="usage_window_rolling">5 hours</string>
+    <string name="usage_window_weekly">Week</string>
+    <string name="usage_window_monthly">Month</string>
+    <string name="usage_window_used">%1$s used</string>
+    <string name="usage_window_resets">Resets %1$s</string>
+    <string name="usage_window_rate_limited">Limit reached</string>
+    <string name="usage_window_chip">%1$s %2$s</string>
+    <string name="usage_window_chip_title">%1$s (%2$s): %3$s used</string>
     <string name="spend_svc_service_totals">Today %1$s · This week %2$s · This month %3$s</string>
     <string name="spend_svc_record">HQ\'s own record</string>
     <string name="spend_svc_rate">Rate limit, from its last answer</string>
@@ -3543,7 +3552,7 @@
     <string name="settings_key_not_set">Not set</string>
     <string name="settings_key_where_runs">Set where HQ runs. Change it there, then restart HQ.</string>
     <string name="settings_key_replace">Replace</string>
-    <string name="settings_key_note">Only the OpenRouter, Anthropic and Google AI keys can change from here. The others are set where HQ runs. A new key is checked with the service before it is saved. HQ keeps it where HQ runs and never shows it again.</string>
+    <string name="settings_key_note">Only the OpenRouter, Anthropic, Google AI and OpenCode Go keys can change from here. The others are set where HQ runs. A new key is checked with the service before it is saved. HQ keeps it where HQ runs and never shows it again.</string>
     <string name="settings_key_no_token">Changing a key from the web needs a web token where HQ runs.</string>
     <string name="settings_key_add_title">Add your %1$s key</string>
     <string name="settings_key_replace_title">Replace your %1$s key</string>

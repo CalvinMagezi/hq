@@ -1,6 +1,13 @@
 import { hqJson } from './hqAuth'
 
-export type SetupProviderId = 'open_router' | 'anthropic' | 'google'
+export type SetupProviderId = 'open_router' | 'anthropic' | 'google' | 'opencode_go'
+
+export const PROVIDER_KEY_URLS: Record<SetupProviderId, string> = {
+  open_router: 'https://openrouter.ai/keys',
+  anthropic: 'https://console.anthropic.com/settings/keys',
+  google: 'https://aistudio.google.com/apikey',
+  opencode_go: 'https://opencode.ai',
+}
 
 export interface SetupProviderInfo {
   id: SetupProviderId

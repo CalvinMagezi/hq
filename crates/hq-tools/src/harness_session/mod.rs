@@ -1,7 +1,7 @@
 //! Harness-agnostic session manager: spawn, monitor, steer, stop, and resume
 //! long-lived external agent CLIs inside the host, on this machine or on a
 //! remote host, tracked in the `harness_sessions` table. Two categories run
-//! there (`category.rs`): coding agents (claude-code, cursor, opencode, pi,
+//! there (`category.rs`): coding agents (claude-code, cursor, pi,
 //! kimi, codex, qwen, antigravity, github-copilot) and general-purpose agents
 //! (hermes, openclaw), which never take code work.
 //!

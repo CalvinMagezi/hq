@@ -16,6 +16,7 @@ const SILICONFLOW_BASE_URL: &str = "https://api.siliconflow.cn/v1";
 const NOVITA_BASE_URL: &str = "https://api.novita.ai/v3/openai";
 const MOONSHOT_BASE_URL: &str = "https://api.moonshot.ai/v1";
 const KIMI_CODE_BASE_URL: &str = "https://api.kimi.com/coding/v1";
+const OPENCODE_GO_BASE_URL: &str = "https://opencode.ai/inference/go/openai/v1";
 const OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
 
 /// Which key (if any) should activate the Kimi Code subscription provider.
@@ -45,6 +46,7 @@ fn config_key(cfg: Option<&hq_core::config::HqConfig>, env: &str) -> Option<Stri
         "DEEPSEEK_API_KEY" => &cfg.deepseek_api_key,
         "OPENAI_API_KEY" => &cfg.openai_api_key,
         "KIMI_CODE_API_KEY" => &cfg.kimi_code_api_key,
+        "OPENCODE_GO_API_KEY" => &cfg.opencode_go_api_key,
         "ANTHROPIC_API_KEY" => &cfg.anthropic_api_key,
         "GEMINI_API_KEY" => &cfg.google_ai_api_key,
         _ => return None,
@@ -59,6 +61,7 @@ const CONFIG_BACKED_KEYS: &[&str] = &[
     "DEEPSEEK_API_KEY",
     "OPENAI_API_KEY",
     "KIMI_CODE_API_KEY",
+    "OPENCODE_GO_API_KEY",
     "ANTHROPIC_API_KEY",
     "GEMINI_API_KEY",
 ];
@@ -326,6 +329,22 @@ const PROVIDERS: &[ProviderSpec] = &[
             // groq/cerebras on health and latency instead of losing on cost.
             ("notification", "kimi-for-coding", Free),
             ("nudge", "kimi-for-coding", Free),
+        ],
+    },
+    ProviderSpec {
+        name: "opencode-go",
+        key: KeyRule::NonEmpty("OPENCODE_GO_API_KEY"),
+        client: Client::Base(OPENCODE_GO_BASE_URL),
+        daily_token_limit: 0,
+        routes: &[
+            (
+                "opencode-go/deepseek-v4.1-flash",
+                "deepseek-v4.1-flash",
+                Standard,
+            ),
+            ("opencode-go/glm-5.3-flash", "glm-5.3-flash", Standard),
+            ("opencode-go/glm-5.3", "glm-5.3", Standard),
+            ("opencode-go/deepseek-v4-pro", "deepseek-v4-pro", Standard),
         ],
     },
     ProviderSpec {

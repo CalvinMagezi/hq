@@ -127,6 +127,9 @@ pub(super) fn fallbacks_of(cfg: &HqConfig, lane: &str) -> Vec<String> {
     };
     let mut seen = vec![lane.to_string()];
     for next in &profile.fallback {
+        if super::spec::is_retired_opencode_in(&cfg.agent_host, next) {
+            continue;
+        }
         if !seen.contains(next) {
             seen.push(next.clone());
         }
@@ -144,7 +147,7 @@ mod tests {
         cfg.agent_host.harness_profiles.insert(
             lane.to_string(),
             HarnessProfileConfig {
-                base: "opencode".into(),
+                base: "cursor".into(),
                 fallback: fallback.iter().map(|s| s.to_string()).collect(),
                 ..Default::default()
             },
@@ -242,5 +245,18 @@ mod tests {
         let cfg = with_fallback("a", &["a", "b", "b", "c", "d", "e", "f"]);
         assert_eq!(fallbacks_of(&cfg, "a"), ["b", "c", "d", "e"]);
         assert!(fallbacks_of(&cfg, "unknown").is_empty());
+    }
+
+    #[test]
+    fn retired_opencode_fallbacks_are_skipped() {
+        let mut cfg = with_fallback("a", &["opencode", "opencode-lean", "custom-oc", "b"]);
+        cfg.agent_host.harness_profiles.insert(
+            "custom-oc".into(),
+            HarnessProfileConfig {
+                base: "opencode".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(fallbacks_of(&cfg, "a"), ["b"]);
     }
 }

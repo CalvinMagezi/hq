@@ -579,9 +579,9 @@ mod tests {
 
     #[test]
     fn an_agent_that_cannot_report_back_goes_behind_one_that_can() {
-        let lanes = [mute("pi"), mute("antigravity"), lane("opencode", 0, None)];
+        let lanes = [mute("pi"), mute("antigravity"), lane("codex", 0, None)];
         let c = pick(&lanes, 3, &[]).unwrap();
-        assert_eq!(c.harness, "opencode");
+        assert_eq!(c.harness, "codex");
         assert!(
             c.reason.contains("pi has no HQ tools to report back with"),
             "{}",

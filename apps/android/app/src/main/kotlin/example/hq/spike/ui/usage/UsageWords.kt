@@ -72,6 +72,7 @@ object UsageWords {
             "cerebras" in h -> "Cerebras"
             "moonshot" in h -> "Moonshot"
             "kimi" in h || "kimi" in k -> "Kimi Code"
+            "opencode.ai" in h || "opencode" in k -> "OpenCode Go"
             h in LOCAL_HOSTS -> "This phone"
             h.isNotBlank() -> h.removePrefix("api.")
             else -> backend.replaceFirstChar(Char::uppercase).ifBlank { "Not set" }
@@ -258,10 +259,18 @@ object UsageWords {
         if (svc.provider == COPILOT) copilotLine(w, copilot)?.let { return it }
         val row = svc.row
         val who = short(svc.provider)
+        val tightest = tightestWindow(row.obj("provider"))
         val number = leftText(row.obj("provider"))?.let { w.s(R.string.usage_line_left, who, it) }
+            ?: tightest?.let { w.s(R.string.usage_window_chip, who, "${it.usedPercent.roundToInt()}%") }
             ?: todayAmount(row)?.let { w.s(R.string.usage_line_today, who, usd(it)) }
         fun words(status: String) = w.s(R.string.usage_line_status, who, statusWords(w, status))
         val status = row.text("status").orEmpty()
+        val windowTone = when {
+            tightest == null -> LineTone.Good
+            tightest.rateLimited || tightest.usedPercent >= 100.0 -> LineTone.Danger
+            tightest.usedPercent >= 80.0 -> LineTone.Warn
+            else -> LineTone.Good
+        }
         return when (status) {
             "local" -> UsageLine(w.s(R.string.usage_line_local), LineTone.Good, ChipTarget.AiService)
             // The service answered, but it says nothing is left: that is not "Working", whatever number follows.
@@ -270,8 +279,8 @@ object UsageWords {
             "no_key", "error" -> UsageLine(words(status), LineTone.Warn, ChipTarget.AiService)
             "refused" -> number?.let { UsageLine(it, LineTone.Good, ChipTarget.AiService) } ?: UsageLine(words(status), LineTone.Warn, ChipTarget.AiService)
             // A service that reports no balance still works; "does not report a balance" is for the usage page, so the head says "Working".
-            "ok", "subscription", "ledger_only" -> UsageLine(number ?: words(if (status == "ledger_only") "ok" else status), LineTone.Good, ChipTarget.AiService)
-            else -> number?.let { UsageLine(it, LineTone.Good, ChipTarget.AiService) }
+            "ok", "subscription", "ledger_only" -> UsageLine(number ?: words(if (status == "ledger_only") "ok" else status), if (tightest != null) windowTone else LineTone.Good, ChipTarget.AiService)
+            else -> number?.let { UsageLine(it, windowTone, ChipTarget.AiService) }
         }
     }
 
@@ -311,13 +320,44 @@ object UsageWords {
     /** What the service cost today: the provider's figure when it gives one, else HQ's own record when that is more than nothing. */
     fun todayAmount(row: JSONObject?): Double? = row.obj("provider").obj("spend").num("today") ?: row.obj("ledger").num("today")?.takeIf { it > 0 }
 
-    /** What is left on a service that has a balance or a cap, else what it cost today. */
+    /** One allowance window reported by a subscription provider (e.g. OpenCode Go). */
+    data class AllowanceWindow(val name: String, val usedPercent: Double, val resetsAt: String?, val rateLimited: Boolean)
+
+    fun windows(reading: JSONObject?): List<AllowanceWindow> =
+        reading.arr("windows").items().mapNotNull { w ->
+            val name = w.text("name") ?: return@mapNotNull null
+            val pct = w.num("used_percent") ?: return@mapNotNull null
+            AllowanceWindow(name, pct, w.text("resets_at"), w.optBoolean("rate_limited", false))
+        }
+
+    fun tightestWindow(reading: JSONObject?): AllowanceWindow? =
+        windows(reading).maxWithOrNull(compareBy<AllowanceWindow> { it.rateLimited }.thenBy { it.usedPercent })
+
+    fun windowLabel(w: Words, name: String): String = when (name.lowercase(Locale.ROOT)) {
+        "rolling" -> w.s(R.string.usage_window_rolling)
+        "weekly" -> w.s(R.string.usage_window_weekly)
+        "monthly" -> w.s(R.string.usage_window_monthly)
+        else -> name
+    }
+
+    /** What is left on a service that has a balance or a cap, else its tightest allowance window, else what it cost today. */
     private fun providerChip(provider: String, row: JSONObject?): BalanceChip? {
-        val left = leftText(row.obj("provider"))
+        val reading = row.obj("provider")
+        val left = leftText(reading)
+        val tightest = tightestWindow(reading)
         val today = todayAmount(row)
         return when {
             row.text("status") == "empty" && left != null -> BalanceChip("${short(provider)} $left left", "$provider: $left left", ChipTarget.AiService, ChipTone.Exceeded)
             left != null -> BalanceChip("${short(provider)} $left left", "$provider: $left left", ChipTarget.AiService)
+            tightest != null -> {
+                val pct = tightest.usedPercent.roundToInt()
+                val tone = when {
+                    tightest.rateLimited || tightest.usedPercent >= 100.0 -> ChipTone.Exceeded
+                    tightest.usedPercent >= 80.0 -> ChipTone.Warning
+                    else -> ChipTone.Normal
+                }
+                BalanceChip("${short(provider)} $pct%", "$provider: $pct% used", ChipTarget.AiService, tone)
+            }
             today != null -> BalanceChip("${short(provider)} ${usd(today)} today", "$provider: ${usd(today)} today", ChipTarget.AiService)
             else -> null
         }

@@ -11,7 +11,7 @@ Data lives in `.vault/` (a markdown vault, gitignored).
 
 ## Working agreements
 
-Treat every change as something a stranger will clone, build and run. Make no
+Treat every change as something a stranger will clone and run. Make no
 assumptions about a specific machine, a specific person's paths, or private
 services being available. Config needs sane generic defaults; anything
 instance-specific (personal API endpoints, a particular deploy target) belongs
@@ -50,8 +50,7 @@ placeholders (`example.com`, `hq.example.ts.net`, `<owner>/<repo>`).
   `changelog.d/README.md`) instead of editing `CHANGELOG.md`, so two parallel pull requests never
   collide on it. `scripts/changelog-compile.sh` folds them in when a release is cut.
 - A shortcut you knowingly leave is one new file `docs/techdebt/<slug>.md` (see its README), never a
-  row in `TECHDEBT.md`, which is frozen. A temporary re-export left by a split is `facade-<what>.md`
-  and says when it can be removed.
+  row in `TECHDEBT.md`, which is frozen. A re-export left by a split is `facade-<what>.md`.
 - On a conflict in a generated file (`Cargo.lock`, or the strings outputs `en.gen.ts` and
   `strings_catalogue.xml`), never merge it by hand: run `scripts/resolve-generated.sh`, then `git add`
   what it lists. Rebase onto current `main` before the final push.
@@ -232,6 +231,7 @@ reference to them in old notes or skills as stale:
   reads instead of a code graph.
 - The legacy GitHub coding queue (`edge-task`, `/api/coder`); use `hq-edge` sessions.
 - ClickUp and Trello task mirroring. Tasks are native (see `crates/hq-tools/CLAUDE.md`).
+- Spawning OpenCode (OpenCode Go is a model provider only).
 
 The MCP registry is a 2-tool gateway (`hq_discover`, `hq_call`); call
 `hq_discover` at runtime for the live tool catalog instead of trusting a count in

@@ -934,3 +934,168 @@ fn a_model_that_cannot_see_gets_a_line_of_words_on_the_tool_result_instead() {
             .contains("cannot see pictures")
     );
 }
+
+#[test]
+fn opencode_host_predicate_requires_exact_opencode_ai_host() {
+    assert!(super::is_opencode_go_host(
+        "https://opencode.ai/inference/go/openai/v1"
+    ));
+    assert!(!super::is_opencode_go_host(
+        "https://api.opencode.ai/inference/go/openai/v1"
+    ));
+    assert!(!super::is_opencode_go_host(
+        "https://opencode.ai.example.com/v1"
+    ));
+    assert!(!super::is_opencode_go_host("https://openrouter.ai/api/v1"));
+}
+
+#[test]
+fn opencode_session_id_is_stable_across_turns_of_one_conversation() {
+    let mk = |role, content: &str| ChatMessage {
+        role,
+        content: content.to_string(),
+        tool_calls: vec![],
+        tool_call_id: None,
+        reasoning_content: None,
+        image_parts: vec![],
+    };
+    let turn1 = ChatRequest {
+        model: "deepseek-v4.1-flash".to_string(),
+        messages: vec![
+            mk(hq_core::types::MessageRole::System, "system prompt v1"),
+            mk(hq_core::types::MessageRole::User, "hello world"),
+        ],
+        ..Default::default()
+    };
+    let turn2 = ChatRequest {
+        model: "deepseek-v4.1-flash".to_string(),
+        messages: vec![
+            mk(hq_core::types::MessageRole::System, "system prompt v2"),
+            mk(hq_core::types::MessageRole::User, "hello world"),
+            mk(hq_core::types::MessageRole::Assistant, "hi there"),
+            mk(hq_core::types::MessageRole::User, "follow-up question"),
+        ],
+        ..Default::default()
+    };
+    let other_conv = ChatRequest {
+        model: "deepseek-v4.1-flash".to_string(),
+        messages: vec![mk(hq_core::types::MessageRole::User, "different topic")],
+        ..Default::default()
+    };
+    assert_eq!(
+        super::opencode_session_id(&turn1),
+        super::opencode_session_id(&turn2)
+    );
+    assert_ne!(
+        super::opencode_session_id(&turn1),
+        super::opencode_session_id(&other_conv)
+    );
+}
+
+#[tokio::test]
+async fn opencode_chat_and_stream_send_headers_and_preserve_reasoning_and_errors() {
+    use wiremock::matchers::{header, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    let req = ChatRequest {
+        model: "deepseek-v4.1-flash".to_string(),
+        messages: vec![ChatMessage {
+            role: hq_core::types::MessageRole::User,
+            content: "ping".to_string(),
+            tool_calls: vec![],
+            tool_call_id: None,
+            reasoning_content: None,
+            image_parts: vec![],
+        }],
+        ..Default::default()
+    };
+    let expected_session = super::opencode_session_id(&req);
+
+    // 1. Buffered chat: verifies x-opencode-session, User-Agent, reasoning_content.
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .and(header("x-opencode-session", expected_session.as_str()))
+        .and(header("user-agent", super::OPENCODE_USER_AGENT))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "chatcmpl-1",
+            "model": "deepseek-v4.1-flash",
+            "choices": [{
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": "pong",
+                    "reasoning_content": "thinking..."
+                },
+                "finish_reason": "stop"
+            }],
+            "usage": {"prompt_tokens": 5, "completion_tokens": 2}
+        })))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+
+    let provider = super::OpenRouterProvider::new_with_base("test-key", &server.uri())
+        .with_opencode_headers_for_test();
+    let resp = provider.chat(&req).await.expect("buffered chat succeeds");
+    assert_eq!(resp.message.content, "pong");
+    assert_eq!(
+        resp.message.reasoning_content.as_deref(),
+        Some("thinking...")
+    );
+
+    // 2. Streaming chat: verifies x-opencode-session, User-Agent, and reasoning_content SSE delta.
+    let sse = concat!(
+        "data: {\"id\":\"c1\",\"model\":\"deepseek-v4.1-flash\",\"created\":1,\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"step 1\"}}]}\n\n",
+        "data: {\"id\":\"c1\",\"model\":\"deepseek-v4.1-flash\",\"created\":1,\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n",
+        "data: [DONE]\n\n"
+    );
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .and(header("x-opencode-session", expected_session.as_str()))
+        .and(header("user-agent", super::OPENCODE_USER_AGENT))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(sse),
+        )
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+
+    let chunks: Vec<_> = provider
+        .chat_stream(&req)
+        .await
+        .expect("stream starts")
+        .collect::<Vec<_>>()
+        .await
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()
+        .expect("stream succeeds");
+    assert!(
+        chunks
+            .iter()
+            .any(|c| matches!(c, StreamChunk::Reasoning(r) if r == "step 1"))
+    );
+    assert!(
+        chunks
+            .iter()
+            .any(|c| matches!(c, StreamChunk::Text(t) if t == "ok"))
+    );
+
+    // 3. 403 error body is preserved (e.g. EntitlementError or region setting message).
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(ResponseTemplate::new(403).set_body_json(serde_json::json!({
+            "error": {"message": "Enable Global under Settings > Privacy > Regions"}
+        })))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+
+    let err = provider.chat(&req).await.expect_err("403 must fail");
+    assert!(
+        err.to_string().contains("Settings > Privacy > Regions"),
+        "expected provider error message to be preserved, got: {err}"
+    );
+}

@@ -47,7 +47,7 @@ import { useRefreshOn } from '~/lib/useRefreshOn'
 import { usePrintInLight } from '~/lib/printTheme'
 import { visibleTimer } from '~/lib/visibleTimer'
 import { openrouterChipLabel, openrouterChipTitle, type OpenRouterUsageResponse } from '~/lib/openrouterUsageApi'
-import { budgetChipLabel, budgetChipTitle, type BudgetsResponse } from '~/lib/usageApi'
+import { budgetChipLabel, budgetChipTitle, providerWindowChip, type BudgetsResponse, type ProvidersResponse } from '~/lib/usageApi'
 import { chipLabel, chipTitle, type CopilotUsage } from '~/lib/copilotUsageApi'
 import { hasWebToken, hqJson, needsSignIn, onSignInChange, refuseSignIn, signedOutElsewhere, takeSignInArrival, wasSignedOut } from '~/lib/hqAuth'
 import { lastKnownEdition, setEdition, useEdition } from '~/lib/edition'
@@ -164,6 +164,7 @@ function useChip() {
   // exiting, and effects never run there.
   const [data, setData] = useState<CopilotUsage | undefined>(undefined)
   const [openrouter, setOpenrouter] = useState<OpenRouterUsageResponse | undefined>(undefined)
+  const [providers, setProviders] = useState<ProvidersResponse | undefined>(undefined)
   const [budgets, setBudgets] = useState<BudgetsResponse | undefined>(undefined)
   const load = useCallback(() => {
     hqJson<CopilotUsage>('/api/copilot-usage')
@@ -171,6 +172,9 @@ function useChip() {
       .catch(() => undefined)
     hqJson<OpenRouterUsageResponse>('/api/openrouter-usage')
       .then(setOpenrouter)
+      .catch(() => undefined)
+    hqJson<ProvidersResponse>('/api/usage/providers')
+      .then(setProviders)
       .catch(() => undefined)
     hqJson<BudgetsResponse>('/api/budgets')
       .then(setBudgets)
@@ -185,11 +189,18 @@ function useChip() {
   }, [load])
   useRefreshOn(['budget:change', 'settings:change'], load)
   const copilotLabel = chipLabel(data)
+  const windowChip = providerWindowChip(providers)
   // A budget that needs attention outranks a balance: it is the thing about to block a call.
   const budgetLabel = budgetChipLabel(budgets)
-  const label = budgetLabel ?? copilotLabel ?? openrouterChipLabel(openrouter)
-  const title = budgetLabel ? budgetChipTitle(budgets) : copilotLabel ? chipTitle(data) : openrouterChipTitle(openrouter)
-  return { label, title, limit: Boolean(budgetLabel), to: '/settings/spending' as const }
+  const label = budgetLabel ?? copilotLabel ?? openrouterChipLabel(openrouter) ?? windowChip?.label ?? null
+  const title = budgetLabel
+    ? budgetChipTitle(budgets)
+    : copilotLabel
+      ? chipTitle(data)
+      : openrouterChipLabel(openrouter)
+        ? openrouterChipTitle(openrouter)
+        : (windowChip?.title ?? '')
+  return { label, title, limit: Boolean(budgetLabel) || (!copilotLabel && !openrouterChipLabel(openrouter) && Boolean(windowChip?.warn)), to: '/settings/spending' as const }
 }
 
 function CopilotChip({ state, chip }: { state: ConnectionState; chip: ReturnType<typeof useChip> }) {

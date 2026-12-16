@@ -4,7 +4,7 @@ import { hasWebToken } from "~/lib/hqAuth";
 import { useSharedConnection } from "~/lib/connection";
 import type { ProviderKeyRow } from "~/lib/settingsApi";
 import {
-  SETUP_PROVIDERS,
+  PROVIDER_KEY_URLS,
   keyState,
   replaceProviderKey,
   type SetupProviderId,
@@ -40,7 +40,7 @@ function KeyForm({
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const keyUrl = SETUP_PROVIDERS.find((p) => p.id === provider)?.keyUrl;
+  const keyUrl = PROVIDER_KEY_URLS[provider];
   const inputId = `provider-key-${provider}`;
 
   const submit = async (e: FormEvent) => {

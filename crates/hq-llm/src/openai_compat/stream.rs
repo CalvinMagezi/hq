@@ -11,37 +11,63 @@ use tokio_stream::Stream;
 use super::wire::classify_openai_error;
 use crate::provider::{LlmError, StreamChunk};
 
+/// One decoded SSE frame, carrying the typed OpenAI chunk plus any non-standard
+/// reasoning delta (`reasoning_content` / `reasoning`) that `async-openai` drops.
+pub(super) struct SseFrame {
+    pub(super) response: CreateChatCompletionStreamResponse,
+    pub(super) reasoning: Option<String>,
+}
+
+impl From<CreateChatCompletionStreamResponse> for SseFrame {
+    fn from(response: CreateChatCompletionStreamResponse) -> Self {
+        Self {
+            response,
+            reasoning: None,
+        }
+    }
+}
+
 /// Deserialize one raw SSE data payload into a typed stream chunk, patching
 /// in a missing `object` field first: GitHub Copilot's `/chat/completions`
 /// proxy omits it entirely (live-verified), but async-openai's
 /// `CreateChatCompletionStreamResponse` declares it a required `String`, so
 /// every chunk from Copilot would otherwise fail deserialization. A no-op
 /// for compliant payloads that already carry the field.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn parse_stream_chunk(
     payload: &str,
 ) -> serde_json::Result<CreateChatCompletionStreamResponse> {
+    parse_sse_frame(payload).map(|f| f.response)
+}
+
+/// Like [`parse_stream_chunk`], also preserving `choices[0].delta.reasoning_content`
+/// (or `reasoning`) for models such as DeepSeek and GLM on OpenCode Go.
+pub(super) fn parse_sse_frame(payload: &str) -> serde_json::Result<SseFrame> {
     let mut value: serde_json::Value = serde_json::from_str(payload)?;
+    let reasoning = value
+        .pointer("/choices/0/delta/reasoning_content")
+        .or_else(|| value.pointer("/choices/0/delta/reasoning"))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
     if let Some(obj) = value.as_object_mut() {
         obj.entry("object")
             .or_insert_with(|| serde_json::json!("chat.completion.chunk"));
     }
-    serde_json::from_value(value)
+    let response = serde_json::from_value(value)?;
+    Ok(SseFrame {
+        response,
+        reasoning,
+    })
 }
 
 /// Where the raw SSE reader leaves the provider-billed cost of the call, which the typed chunk
 /// cannot carry. Set before the chunk holding `usage` is sent, so the consumer sees it in time.
 pub(super) type CostSidecar = Arc<Mutex<Option<f64>>>;
 
-/// The pinned, `Send` upstream stream of raw OpenAI stream chunks.
+/// The pinned, `Send` upstream stream of raw OpenAI stream frames.
 type OpenAiResponseStream = Pin<
-    Box<
-        dyn Stream<
-                Item = std::result::Result<
-                    CreateChatCompletionStreamResponse,
-                    async_openai::error::OpenAIError,
-                >,
-            > + Send,
-    >,
+    Box<dyn Stream<Item = std::result::Result<SseFrame, async_openai::error::OpenAIError>> + Send>,
 >;
 
 /// Streaming state for [`finalize_openai_stream`]. Keeps the terminal `Done` /
@@ -70,39 +96,29 @@ enum OpenAiStreamPhase {
 /// `finish_reason` was observed. A premature EOF (no `finish_reason`) instead
 /// yields a typed [`LlmError::Network`] truncation error and never a `Done`, so
 /// the unified consumer treats it as a failed turn rather than a clean finish.
-pub(super) fn finalize_openai_stream<S>(
+pub(super) fn finalize_openai_stream<S, T>(
     inner: S,
     fallback_model: String,
 ) -> impl Stream<Item = Result<StreamChunk>> + Send
 where
-    S: Stream<
-            Item = std::result::Result<
-                CreateChatCompletionStreamResponse,
-                async_openai::error::OpenAIError,
-            >,
-        > + Send
-        + 'static,
+    T: Into<SseFrame> + Send + 'static,
+    S: Stream<Item = std::result::Result<T, async_openai::error::OpenAIError>> + Send + 'static,
 {
     finalize_openai_stream_with_cost(inner, fallback_model, None)
 }
 
 /// [`finalize_openai_stream`] that also reports the provider-billed cost left in `sidecar`.
-pub(super) fn finalize_openai_stream_with_cost<S>(
+pub(super) fn finalize_openai_stream_with_cost<S, T>(
     inner: S,
     fallback_model: String,
     sidecar: Option<CostSidecar>,
 ) -> impl Stream<Item = Result<StreamChunk>> + Send
 where
-    S: Stream<
-            Item = std::result::Result<
-                CreateChatCompletionStreamResponse,
-                async_openai::error::OpenAIError,
-            >,
-        > + Send
-        + 'static,
+    T: Into<SseFrame> + Send + 'static,
+    S: Stream<Item = std::result::Result<T, async_openai::error::OpenAIError>> + Send + 'static,
 {
     let phase = OpenAiStreamPhase::Active {
-        inner: Box::pin(inner),
+        inner: Box::pin(inner.map(|item| item.map(Into::into))),
         buffer: VecDeque::new(),
         finish_seen: false,
         last_model: fallback_model,
@@ -225,7 +241,11 @@ async fn advance_openai_stream(
                     ));
                 }
                 match inner.next().await {
-                    Some(Ok(response)) => {
+                    Some(Ok(frame)) => {
+                        let SseFrame {
+                            response,
+                            reasoning,
+                        } = frame;
                         // The requested/resolved model (`fallback_model`, seeded into
                         // `last_model` at construction) is authoritative: it's what
                         // the router/chain actually resolved and dispatched to. Some
@@ -242,6 +262,9 @@ async fn advance_openai_stream(
                         }
                         if response.choices.iter().any(|c| c.finish_reason.is_some()) {
                             finish_seen = true;
+                        }
+                        if let Some(reasoning) = reasoning {
+                            buffer.push_back(Ok(StreamChunk::Reasoning(reasoning)));
                         }
                         buffer.extend(stream_response_to_chunks(&response, &last_model));
                         if let Some(billing) = response

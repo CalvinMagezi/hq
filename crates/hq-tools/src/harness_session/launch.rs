@@ -1475,7 +1475,7 @@ mod launch_status_tests {
     #[test]
     fn every_terminal_harness_the_host_can_connect_is_handed_session_tools() {
         let cfg = hq_core::config::AgentHostConfig::default();
-        for name in ["claude-code", "github-copilot", "codex", "opencode"] {
+        for name in ["claude-code", "github-copilot", "codex"] {
             assert!(wants_session_mcp(&resolved(&cfg, name)), "{name}");
         }
         // No per-run way to add a server from outside: they get it over ACP or not at all.
@@ -1496,7 +1496,7 @@ mod launch_status_tests {
     fn an_acp_profile_is_handed_session_tools_only_when_it_asks() {
         use hq_core::config::HarnessProfileConfig;
         let mut cfg = hq_core::config::AgentHostConfig::default();
-        for (name, base, ask) in [("a", "opencode", false), ("b", "cursor", true)] {
+        for (name, base, ask) in [("a", "github-copilot", false), ("b", "cursor", true)] {
             cfg.harness_profiles.insert(
                 name.into(),
                 HarnessProfileConfig {
@@ -1509,7 +1509,7 @@ mod launch_status_tests {
         }
         assert!(
             !wants_session_mcp(&resolved(&cfg, "a")),
-            "opencode over ACP never got a pty connection, and does not without asking"
+            "github-copilot over ACP does not get a pty connection without asking"
         );
         assert!(wants_session_mcp(&resolved(&cfg, "b")));
     }

@@ -12,7 +12,6 @@ const DEFAULT_CODE: &[&str] = &[
     "claude-code",
     "codex",
     "cursor",
-    "opencode",
     "github-copilot",
     "antigravity",
     "pi",
@@ -23,7 +22,6 @@ const DEFAULT_CODE: &[&str] = &[
 const DEFAULT_LIGHT: &[&str] = &[
     "pi",
     "antigravity",
-    "opencode",
     "github-copilot",
     "cursor",
     "codex",

@@ -19,6 +19,9 @@ data class SpentFigure(val label: String, val amount: String)
  */
 data class DailyLimit(val title: String, val used: String, val fraction: Float, val meter: String, val tone: LineTone, val stand: String, val reset: String?)
 
+/** One allowance window on the usage sheet: "5 hours", "12% used", bar fraction, tone, and reset text. */
+data class WindowRow(val label: String, val used: String, val fraction: Float, val tone: LineTone, val reset: String?)
+
 /**
  * Everything the usage sheet says, read from what the usage routes already answered. A field is null or empty when HQ has no
  * source for it, and the sheet then leaves that row out instead of guessing: [left] is what is left on the service, [spent] the
@@ -37,6 +40,7 @@ data class UsageDetail(
     val local: Boolean,
     val localNote: String?,
     val limit: DailyLimit?,
+    val windows: List<WindowRow> = emptyList(),
 )
 
 /** The words of the usage sheet and the More menu's spending line, built from a [UsageSnapshot] the way the usage line is. */
@@ -73,19 +77,47 @@ object UsageSheetWords {
         val left = if (plan) s.copilot.obj("quota").num("remaining")?.let(UsageWords::compact) else UsageWords.leftText(row.obj("provider"))
         val leftWords = left?.let { w.s(if (plan) R.string.usage_sheet_left_requests else R.string.usage_sheet_left) }
         val (spent, fromRecord) = if (plan) emptyList<SpentFigure>() to false else spentFigures(w, row)
+        val windows = windowRows(w, row.obj("provider"), now, zone)
         return UsageDetail(
             provider = provider,
             model = model,
             left = left,
             leftWords = leftWords,
-            status = if (left == null) UsageWords.statusWords(w, status).takeIf { it.isNotBlank() } else null,
+            status = if (left == null && windows.isEmpty()) UsageWords.statusWords(w, status).takeIf { it.isNotBlank() } else null,
             spent = spent,
             spentNote = if (fromRecord && spent.isNotEmpty()) w.s(R.string.usage_sheet_record) else null,
             local = false,
             localNote = null,
             limit = dailyLimit(w, s.budgets, chain.firstOrNull()?.backend, now, zone),
+            windows = windows,
         )
     }
+
+    private fun windowRows(w: Words, reading: JSONObject?, now: Instant, zone: ZoneId): List<WindowRow> =
+        UsageWords.windows(reading).map { win ->
+            val pct = "${win.usedPercent.roundToInt()}%"
+            val usedText = w.s(R.string.usage_window_used, pct)
+            val used = if (win.rateLimited) "$usedText · ${w.s(R.string.usage_window_rate_limited)}" else usedText
+            val tone = when {
+                win.rateLimited || win.usedPercent >= PERCENT -> LineTone.Danger
+                win.usedPercent >= 80.0 -> LineTone.Warn
+                else -> LineTone.Good
+            }
+            val reset = win.resetsAt?.let { iso ->
+                runCatching { Instant.parse(iso) }.getOrNull()?.let { at ->
+                    val hours = maxOf(0.0, (at.epochSecond - now.epochSecond) / SECONDS_PER_HOUR)
+                    val whenText = if (hours < 24.0) SettingsWords.span(w, hours) else w.clock(at, zone)
+                    w.s(R.string.usage_window_resets, whenText)
+                }
+            }
+            WindowRow(
+                label = UsageWords.windowLabel(w, win.name),
+                used = used,
+                fraction = (win.usedPercent / PERCENT).coerceIn(0.0, 1.0).toFloat(),
+                tone = tone,
+                reset = reset,
+            )
+        }
 
     /**
      * Today, this week and this month. The provider's own figures when it gives any (a figure it leaves out is left out here too),

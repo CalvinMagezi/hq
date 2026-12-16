@@ -5,6 +5,7 @@ use crate::config::HqConfig;
 pub const CHEAP_OPENROUTER_MODEL: &str = "openai/gpt-6-luna";
 pub const CHEAP_ANTHROPIC_MODEL: &str = "anthropic/claude-haiku-5.5";
 pub const CHEAP_GOOGLE_MODEL: &str = "google/gemini-2.5-flash";
+pub const CHEAP_OPENCODE_GO_MODEL: &str = "opencode-go/deepseek-v4.1-flash";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -13,6 +14,7 @@ pub enum SetupProvider {
     OpenRouter,
     Anthropic,
     Google,
+    OpencodeGo,
 }
 
 impl SetupProvider {
@@ -23,6 +25,7 @@ impl SetupProvider {
             Self::OpenRouter => CHEAP_OPENROUTER_MODEL,
             Self::Anthropic => CHEAP_ANTHROPIC_MODEL,
             Self::Google => CHEAP_GOOGLE_MODEL,
+            Self::OpencodeGo => CHEAP_OPENCODE_GO_MODEL,
         }
     }
 
@@ -31,6 +34,7 @@ impl SetupProvider {
             Self::OpenRouter => config.openrouter_api_key = Some(key),
             Self::Anthropic => config.anthropic_api_key = Some(key),
             Self::Google => config.google_ai_api_key = Some(key),
+            Self::OpencodeGo => config.opencode_go_api_key = Some(key),
         }
     }
 
@@ -41,15 +45,17 @@ impl SetupProvider {
             Self::OpenRouter => "OPENROUTER_API_KEY",
             Self::Anthropic => "ANTHROPIC_API_KEY",
             Self::Google => "GEMINI_API_KEY",
+            Self::OpencodeGo => "OPENCODE_GO_API_KEY",
         }
     }
 
-    /// The name a person types or a payload carries: `openrouter`, `anthropic` or `google`.
+    /// The name a person types or a payload carries: `openrouter`, `anthropic`, `google` or `opencode_go`.
     pub fn word(self) -> &'static str {
         match self {
             Self::OpenRouter => "openrouter",
             Self::Anthropic => "anthropic",
             Self::Google => "google",
+            Self::OpencodeGo => "opencode_go",
         }
     }
 }
@@ -58,12 +64,18 @@ impl std::str::FromStr for SetupProvider {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.trim().to_ascii_lowercase().replace('_', "").as_str() {
+        match s
+            .trim()
+            .to_ascii_lowercase()
+            .replace(['_', '-'], "")
+            .as_str()
+        {
             "openrouter" => Ok(Self::OpenRouter),
             "anthropic" => Ok(Self::Anthropic),
             "google" => Ok(Self::Google),
+            "opencodego" => Ok(Self::OpencodeGo),
             _ => Err(format!(
-                "{s:?} is not a provider HQ can set up: use openrouter, anthropic or google"
+                "{s:?} is not a provider HQ can set up: use openrouter, anthropic, google or opencode_go"
             )),
         }
     }
@@ -119,6 +131,7 @@ pub struct KeyedProviders {
     pub openrouter: bool,
     pub anthropic: bool,
     pub google: bool,
+    pub opencode_go: bool,
 }
 
 impl KeyedProviders {
@@ -136,11 +149,12 @@ impl KeyedProviders {
             anthropic: set(&config.anthropic_api_key) || in_env(&["ANTHROPIC_API_KEY"]),
             google: set(&config.google_ai_api_key)
                 || in_env(&["GOOGLE_AI_API_KEY", "GEMINI_API_KEY"]),
+            opencode_go: set(&config.opencode_go_api_key) || in_env(&["OPENCODE_GO_API_KEY"]),
         }
     }
 
     fn any(self) -> bool {
-        self.openrouter || self.anthropic || self.google
+        self.openrouter || self.anthropic || self.google || self.opencode_go
     }
 
     fn has(self, provider: SetupProvider) -> bool {
@@ -148,6 +162,7 @@ impl KeyedProviders {
             SetupProvider::OpenRouter => self.openrouter,
             SetupProvider::Anthropic => self.anthropic,
             SetupProvider::Google => self.google,
+            SetupProvider::OpencodeGo => self.opencode_go,
         }
     }
 }
@@ -158,6 +173,7 @@ fn cheap_model_provider(model: &str) -> Option<SetupProvider> {
         SetupProvider::OpenRouter,
         SetupProvider::Anthropic,
         SetupProvider::Google,
+        SetupProvider::OpencodeGo,
     ]
     .into_iter()
     .find(|p| p.cheap_model() == model)
@@ -283,6 +299,7 @@ mod tests {
         openrouter: false,
         anthropic: true,
         google: false,
+        opencode_go: false,
     };
 
     #[test]

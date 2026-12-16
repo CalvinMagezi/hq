@@ -36,6 +36,8 @@ pub enum BackendKind {
     Openrouter,
     /// Kimi Code subscription (OpenAI-compatible transport, `api.kimi.com/coding`).
     KimiCode,
+    /// OpenCode Go subscription (OpenAI-compatible transport, `opencode.ai/inference/go`).
+    OpencodeGo,
     /// GitHub Copilot CLI harness (`gh copilot`). Buffered, limited capabilities.
     GithubCopilotCli,
     /// Generic OpenAI-compatible HTTP endpoint (DeepSeek, Novita, Fireworks, …).
@@ -68,6 +70,7 @@ impl BackendKind {
         match self {
             BackendKind::Openrouter => Some("OPENROUTER_API_KEY"),
             BackendKind::KimiCode => Some("KIMI_CODE_API_KEY"),
+            BackendKind::OpencodeGo => Some("OPENCODE_GO_API_KEY"),
             BackendKind::AnthropicCompatible => Some("ANTHROPIC_API_KEY"),
             BackendKind::OpenaiCompatible => Some("OPENAI_API_KEY"),
             BackendKind::GithubCopilotCli | BackendKind::GithubCopilotApi => None,
@@ -84,6 +87,7 @@ impl BackendKind {
         match self {
             BackendKind::Openrouter => Some("https://openrouter.ai/api/v1"),
             BackendKind::KimiCode => Some("https://api.kimi.com/coding/v1"),
+            BackendKind::OpencodeGo => Some("https://opencode.ai/inference/go/openai/v1"),
             BackendKind::AnthropicCompatible => Some("https://api.anthropic.com/v1"),
             BackendKind::GithubCopilotApi => Some("https://api.githubcopilot.com"),
             BackendKind::OpenaiCompatible | BackendKind::GithubCopilotCli => None,
@@ -546,6 +550,23 @@ mod tests {
             Some("https://api.githubcopilot.com")
         );
         assert!(BackendKind::GithubCopilotApi.is_api());
+    }
+
+    #[test]
+    fn opencode_go_serializes_and_has_expected_defaults() {
+        let json = serde_json::to_string(&BackendKind::OpencodeGo).unwrap();
+        assert_eq!(json, "\"opencode-go\"");
+        let parsed: BackendKind = serde_json::from_str("\"opencode-go\"").unwrap();
+        assert_eq!(parsed, BackendKind::OpencodeGo);
+        assert_eq!(
+            BackendKind::OpencodeGo.default_endpoint(),
+            Some("https://opencode.ai/inference/go/openai/v1")
+        );
+        assert_eq!(
+            BackendKind::OpencodeGo.config_key_env(),
+            Some("OPENCODE_GO_API_KEY")
+        );
+        assert!(BackendKind::OpencodeGo.is_api());
     }
 
     #[test]

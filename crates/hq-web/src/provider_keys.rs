@@ -14,7 +14,7 @@ use std::sync::Arc;
 use axum::Json;
 use axum::extract::State;
 use axum::response::IntoResponse;
-use hq_core::config::HqConfig;
+use hq_core::config::{BackendEntry, BackendKind, HqConfig, WireApi};
 use hq_core::setup_provider::SetupProvider;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -41,6 +41,22 @@ fn env_names(provider: SetupProvider) -> &'static [&'static str] {
         SetupProvider::Anthropic => &["HQ_ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY"],
         // GOOGLE_AI_API_KEY is left out: the router prefers GEMINI_API_KEY, which HQ fills from config.
         SetupProvider::Google => &["HQ_GOOGLE_AI_API_KEY", "GEMINI_API_KEY"],
+        SetupProvider::OpencodeGo => &["HQ_OPENCODE_GO_API_KEY", "OPENCODE_GO_API_KEY"],
+    }
+}
+
+fn opencode_go_backend_entry() -> BackendEntry {
+    BackendEntry {
+        name: "opencode-go".to_string(),
+        kind: BackendKind::OpencodeGo,
+        endpoint: None,
+        credential_env: None,
+        model: Some("deepseek-v4.1-flash".to_string()),
+        effort: None,
+        wire: WireApi::default(),
+        enabled: true,
+        unix_socket: None,
+        prompted_tools: false,
     }
 }
 
@@ -95,7 +111,17 @@ async fn replace_key_at(
             }
             provider.set_key(c, key);
             c.apply_cloud_key_flip(true);
-        })
+        })?;
+        if provider == SetupProvider::OpencodeGo {
+            let saved = HqConfig::load_from_path(&path)?;
+            if saved.backends.backend("opencode-go").is_none() {
+                hq_core::config::model_switch::declare_backend_at(
+                    &path,
+                    &opencode_go_backend_entry(),
+                )?;
+            }
+        }
+        Ok::<(), anyhow::Error>(())
     })
     .await
     .map_err(ApiError::internal)?
@@ -109,6 +135,7 @@ fn provider_name(provider: SetupProvider) -> &'static str {
         SetupProvider::OpenRouter => "OpenRouter",
         SetupProvider::Anthropic => "Anthropic",
         SetupProvider::Google => "Google",
+        SetupProvider::OpencodeGo => "OpenCode Go",
     }
 }
 
@@ -148,10 +175,11 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use tower::ServiceExt;
 
-    const PROVIDERS: [SetupProvider; 3] = [
+    const PROVIDERS: [SetupProvider; 4] = [
         SetupProvider::OpenRouter,
         SetupProvider::Anthropic,
         SetupProvider::Google,
+        SetupProvider::OpencodeGo,
     ];
 
     const PATH: &str = "/api/settings/provider-key";
@@ -211,6 +239,75 @@ mod tests {
         assert_eq!(saved.openrouter_api_key.as_deref(), Some(OLD_KEY));
         assert_eq!(saved.anthropic_api_key.as_deref(), Some(NEW_KEY));
         assert_eq!(saved.default_model, CHOSEN_MODEL);
+    }
+
+    #[tokio::test]
+    async fn opencode_go_key_declares_backend_without_changing_primary_or_fallbacks() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yaml");
+        std::fs::write(
+            &path,
+            format!(
+                concat!(
+                    "openrouter_api_key: {old}\n",
+                    "default_model: {model}\n",
+                    "backends:\n",
+                    "  version: 1\n",
+                    "  primary: copilot\n",
+                    "  fallbacks:\n",
+                    "    - openrouter\n",
+                    "  backends:\n",
+                    "    - name: copilot\n",
+                    "      kind: github-copilot-api\n",
+                    "      model: claude-sonnet-4.6\n",
+                    "    - name: openrouter\n",
+                    "      kind: openrouter\n",
+                    "      model: openai/gpt-6-luna\n",
+                ),
+                old = OLD_KEY,
+                model = CHOSEN_MODEL,
+            ),
+        )
+        .unwrap();
+
+        let body = replace_key_at(&path, SetupProvider::OpencodeGo, NEW_KEY, &no_env, accepts)
+            .await
+            .unwrap();
+        assert_eq!(body, json!({"ok": true, "provider": "opencode_go"}));
+        assert!(!body.to_string().contains(NEW_KEY));
+
+        let saved = HqConfig::load_from_path(&path).unwrap();
+        assert_eq!(saved.opencode_go_api_key.as_deref(), Some(NEW_KEY));
+        assert_eq!(saved.backends.primary, "copilot");
+        assert_eq!(saved.backends.fallbacks, vec!["openrouter".to_string()]);
+        let entry = saved
+            .backends
+            .backend("opencode-go")
+            .expect("opencode-go backend declared");
+        assert_eq!(entry.kind, BackendKind::OpencodeGo);
+        assert_eq!(entry.model.as_deref(), Some("deepseek-v4.1-flash"));
+
+        // Replacing the key a second time does not duplicate the backend entry.
+        replace_key_at(
+            &path,
+            SetupProvider::OpencodeGo,
+            "sk-newer-333",
+            &no_env,
+            accepts,
+        )
+        .await
+        .unwrap();
+        let saved2 = HqConfig::load_from_path(&path).unwrap();
+        assert_eq!(saved2.opencode_go_api_key.as_deref(), Some("sk-newer-333"));
+        assert_eq!(
+            saved2
+                .backends
+                .backends
+                .iter()
+                .filter(|b| b.name == "opencode-go")
+                .count(),
+            1
+        );
     }
 
     #[tokio::test]

@@ -1,6 +1,6 @@
 import { queryOptions } from '@tanstack/react-query'
 import { hqJson } from './hqAuth'
-import { limitChip } from './spendLimits'
+import { limitChip, serviceName } from './spendLimits'
 import { t, type StringKey } from '~/strings'
 
 export type BudgetState = 'ok' | 'warning' | 'exceeded'
@@ -82,10 +82,18 @@ export interface LedgerWindows {
   unpriced_calls: number
 }
 
+export interface UsageWindow {
+  name: string
+  used_percent: number
+  resets_at?: string | null
+  rate_limited?: boolean
+}
+
 export interface ProviderReading {
   balance: { amount: number; currency: string } | null
   spend: { today: number | null; week: number | null; month: number | null } | null
   limit_remaining: number | null
+  windows?: UsageWindow[]
 }
 
 export interface RateLimitReading {
@@ -181,4 +189,48 @@ const CHIP_TITLE: Record<BudgetPeriod, StringKey> = {
 export function budgetChipTitle(r: BudgetsResponse | undefined): string {
   const worst = [...(r?.budgets ?? [])].filter((b) => b.state !== 'ok').sort((a, b) => b.pct - a.pct)[0]
   return worst ? t(CHIP_TITLE[worst.period], { spent: usd(worst.spent_usd), limit: usd(worst.limit_usd), pct: pct(worst.pct) }) : t('row_spending')
+}
+
+const WINDOW_LABELS: Record<string, StringKey> = {
+  rolling: 'usage_window_rolling',
+  weekly: 'usage_window_weekly',
+  monthly: 'usage_window_monthly',
+}
+
+export function windowLabel(name: string): string {
+  const key = WINDOW_LABELS[name.toLowerCase()]
+  return key ? t(key) : name
+}
+
+/** Pick the tightest allowance window: a rate-limited window first, then highest percent used. */
+export function tightestWindow(windows: UsageWindow[] | undefined): UsageWindow | null {
+  if (!windows || windows.length === 0) return null
+  return [...windows].sort((a, b) => {
+    const aLim = a.rate_limited ? 1 : 0
+    const bLim = b.rate_limited ? 1 : 0
+    if (aLim !== bLim) return bLim - aLim
+    return b.used_percent - a.used_percent
+  })[0] ?? null
+}
+
+/** Tightest allowance-window chip across providers (e.g. OpenCode Go). */
+export function providerWindowChip(
+  r: ProvidersResponse | undefined,
+): { label: string; title: string; warn: boolean } | null {
+  for (const row of r?.backends ?? []) {
+    const w = tightestWindow(row.provider?.windows)
+    if (!w) continue
+    const service = serviceName(row.backend)
+    const used = pct(w.used_percent)
+    return {
+      label: t('usage_window_chip', { service, pct: used }),
+      title: t('usage_window_chip_title', {
+        service,
+        window: windowLabel(w.name),
+        pct: used,
+      }),
+      warn: Boolean(w.rate_limited) || w.used_percent >= 80,
+    }
+  }
+  return null
 }

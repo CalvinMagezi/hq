@@ -26,10 +26,12 @@ import {
   providersQuery,
   saveBudgets,
   usd,
+  windowLabel,
   type BudgetDef,
   type BudgetStatus,
   type Driver,
   type ProviderRow,
+  type UsageWindow,
 } from '~/lib/usageApi'
 
 const MAX_BAR_PCT = 100
@@ -293,6 +295,39 @@ const totals = (w: { today: number; week: number; month: number }) =>
 
 const outOf = (left: number | null, max: number | null) => (left === null ? null : { left: formatCompact(left), max: max === null ? '' : formatCompact(max) })
 
+function formatWindowReset(iso: string | null | undefined): string | null {
+  if (!iso) return null
+  const ms = Date.parse(iso)
+  if (!Number.isFinite(ms)) return null
+  const hours = Math.max(0, (ms - Date.now()) / MS_PER_HOUR)
+  if (hours < 24) return spanWords(hours)
+  return new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(ms))
+}
+
+function AllowanceWindows({ windows }: { windows: UsageWindow[] }) {
+  return (
+    <div className="flex flex-col gap-2 pt-1" data-testid="allowance-windows">
+      {windows.map((w) => {
+        const calm = !w.rate_limited && w.used_percent < 80
+        const reset = formatWindowReset(w.resets_at)
+        const used = t('usage_window_used', { pct: pct(w.used_percent) })
+        return (
+          <div key={w.name} className="flex flex-col gap-1">
+            <div className="st-fact-row a-body-sm">
+              <span>{windowLabel(w.name)}</span>
+              <span className={calm ? 'a-muted' : 'a-warn-t'}>
+                {w.rate_limited ? `${used} · ${t('usage_window_rate_limited')}` : used}
+              </span>
+            </div>
+            <Bar value={w.used_percent} calm={calm} />
+            {reset && <p className="a-muted a-body-sm">{t('usage_window_resets', { when: reset })}</p>}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 function ProviderCard({ p }: { p: ProviderRow }) {
   const name = serviceName(p.backend)
   const r = p.provider
@@ -322,6 +357,7 @@ function ProviderCard({ p }: { p: ProviderRow }) {
           <p className="a-muted a-body-sm">{t('spend_svc_says')}</p>
           {r?.balance && <p>{t('spend_svc_balance', { amount: usd(r.balance.amount) })}</p>}
           {r?.limit_remaining !== null && r?.limit_remaining !== undefined && <Fact label={t('spend_svc_key_left')}>{usd(r.limit_remaining)}</Fact>}
+          {r?.windows && r.windows.length > 0 && <AllowanceWindows windows={r.windows} />}
           {r?.spend && <p>{totals({ today: r.spend.today ?? 0, week: r.spend.week ?? 0, month: r.spend.month ?? 0 })}</p>}
           <Fact label={t('spend_svc_record')}>{totals(p.ledger)}</Fact>
         </>

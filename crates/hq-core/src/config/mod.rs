@@ -186,6 +186,10 @@ pub struct HqConfig {
     /// platform key already read from `KIMI_API_KEY`.
     pub kimi_code_api_key: Option<String>,
 
+    /// OpenCode Go subscription API key (billed against the opencode.ai Go
+    /// subscription quota).
+    pub opencode_go_api_key: Option<String>,
+
     /// Base URL of a self-hosted SearxNG instance (see
     /// `scripts/setup-searxng.sh`). Optional: when set it is tried before the
     /// built-in search engine. Unset by default, since `web_search` works
@@ -554,6 +558,7 @@ impl Default for HqConfig {
             deepseek_api_key: None,
             openai_api_key: None,
             kimi_code_api_key: None,
+            opencode_go_api_key: None,
             searxng_url: None,
             web_search_native: true,
             web_search_peer: None,
@@ -812,12 +817,14 @@ impl HqConfig {
         set(&self.openrouter_api_key)
             || set(&self.anthropic_api_key)
             || set(&self.google_ai_api_key)
+            || set(&self.opencode_go_api_key)
             || !self.providers.is_empty()
             || from_env(&[
                 "OPENROUTER_API_KEY",
                 "ANTHROPIC_API_KEY",
                 "GOOGLE_AI_API_KEY",
                 "GEMINI_API_KEY",
+                "OPENCODE_GO_API_KEY",
             ])
     }
 
