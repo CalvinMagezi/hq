@@ -730,20 +730,21 @@ impl HarnessSessionSpawnTool {
             crate::harness_session::edge::HARNESS,
             chrono::Utc::now().timestamp(),
         )?;
+        let watch = self.chat.as_ref().map(|c| c.new_watch(args));
         let report = match env_override {
-            Some(env) => crate::harness_session::edge::spawn_with(&self.db, args, env).await,
-            None => crate::harness_session::edge::spawn(&self.db, args).await,
+            Some(env) => {
+                crate::harness_session::edge::spawn_with_watch(&self.db, args, env, watch).await
+            }
+            None => crate::harness_session::edge::spawn_watched(&self.db, args, watch).await,
         };
         drop(slot);
-        let report = report?;
+        let mut report = report?;
         crate::harness_session::tag_origin(&self.db, &report, origin);
         mark_native_spawn(&self.db, &report, args);
-        if let (Some(chat), Some(id)) = (self.chat.as_ref(), report["session_id"].as_str()) {
-            let mut watch = chat.new_watch(args);
-            watch.drive = false;
-            let _ = self
-                .db
-                .with_conn(|c| crate::harness_session::start_watch(c, id, watch));
+        if self.chat.is_some()
+            && let Some(id) = report["session_id"].as_str().map(str::to_string)
+        {
+            report = crate::harness_session::launch::with_watch_state(&self.db, &id, report);
         }
         let brief =
             crate::harness_session::connector_brief(args, &["prompt", "goal", "done_criteria"]);
@@ -1360,5 +1361,117 @@ mod edge_guard_tests {
         .unwrap_err()
         .to_string();
         assert!(second_err.contains("helpers"), "{second_err}");
+    }
+
+    /// A `Steps` stub that parks on `clone_repo` until dropped, so tests can inspect the live
+    /// registry row before the machine finishes.
+    struct HoldSteps(Arc<tokio::sync::Notify>);
+
+    #[async_trait]
+    impl crate::harness_session::edge::machine::Steps for HoldSteps {
+        async fn clone_repo(&self, _workspace: &str, _repo: &str) -> Result<std::path::PathBuf> {
+            self.0.notified().await;
+            anyhow::bail!("cancelled")
+        }
+        fn models(&self) -> Vec<String> {
+            Vec::new()
+        }
+        async fn code(
+            &self,
+            _: crate::harness_session::edge::machine::CoderRun,
+        ) -> Result<crate::harness_session::edge::machine::CoderDone> {
+            anyhow::bail!("unused")
+        }
+        async fn publish(
+            &self,
+            _: crate::harness_session::edge::machine::Publish<'_>,
+        ) -> Result<String> {
+            anyhow::bail!("unused")
+        }
+        async fn ci(&self, _: &str, _: &str) -> Result<crate::harness_session::edge::machine::Ci> {
+            anyhow::bail!("unused")
+        }
+        async fn ci_tail(&self, _: &str, _: &str) -> Result<String> {
+            anyhow::bail!("unused")
+        }
+    }
+
+    #[tokio::test]
+    async fn start_edge_auto_enables_drive_from_chat_and_respects_drive_false() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        let thread = db
+            .with_conn(|c| Ok(hq_db::chat::create_thread(c, "Edge", "user", "user")?.thread_id))
+            .unwrap();
+        let cfg = hq_core::config::HqConfig::default();
+        let tool = HarnessSessionSpawnTool {
+            db: db.clone(),
+            chat: Some(crate::harness_session::WatchingChat {
+                thread: thread.clone(),
+                drive_new: true,
+                driver_turn: false,
+                drive_after_untrusted: false,
+                from_ask: false,
+            }),
+        };
+
+        let hold = Arc::new(tokio::sync::Notify::new());
+        let env = || crate::harness_session::edge::Env {
+            steps: Arc::new(HoldSteps(hold.clone())),
+            allowed_repos: vec!["example/app".into()],
+            limits: crate::harness_session::edge::machine::Limits::default(),
+        };
+
+        // Omitting `drive` with a goal and done criteria auto-enables Drive.
+        let driven_args = json!({
+            "repo": "example/app",
+            "goal": "Fix the plant log truncation bug in src/log.rs",
+            "done_criteria": "Unit test passes and CI is green on the pull request"
+        });
+        let driven = tool
+            .start_edge_with(&cfg, &driven_args, Some(env()))
+            .await
+            .unwrap();
+        let driven_id = driven["session_id"].as_str().unwrap().to_string();
+        assert_eq!(driven["watched_by_thread"], thread);
+        assert_eq!(driven["drive"], true);
+        assert_eq!(driven["mode"], "drive");
+        let row = db
+            .with_conn(|c| registry::get(c, &driven_id))
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.owner_thread.as_deref(), Some(thread.as_str()));
+        assert!(
+            row.drive,
+            "hq-edge spawned from chat should auto-enable Drive"
+        );
+
+        // Explicit `drive: false` binds the chat in observe mode.
+        let observe_args = json!({
+            "repo": "example/app",
+            "goal": "Fix the plant log truncation bug in src/log.rs",
+            "done_criteria": "Unit test passes and CI is green on the pull request",
+            "drive": false
+        });
+        let observed = tool
+            .start_edge_with(&cfg, &observe_args, Some(env()))
+            .await
+            .unwrap();
+        let observed_id = observed["session_id"].as_str().unwrap().to_string();
+        assert_eq!(observed["watched_by_thread"], thread);
+        assert_eq!(observed["drive"], false);
+        assert_eq!(observed["mode"], "observe");
+        let obs_row = db
+            .with_conn(|c| registry::get(c, &observed_id))
+            .unwrap()
+            .unwrap();
+        assert_eq!(obs_row.owner_thread.as_deref(), Some(thread.as_str()));
+        assert!(
+            !obs_row.drive,
+            "drive: false must keep hq-edge in observe mode"
+        );
+
+        // Clean up background tasks.
+        let _ = crate::harness_session::edge::stop(&db, &driven_id);
+        let _ = crate::harness_session::edge::stop(&db, &observed_id);
     }
 }

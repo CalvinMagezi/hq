@@ -860,6 +860,33 @@ pub fn logs_since(
         tail["note"] = json!(note);
         Ok(tail)
     };
+    if super::edge::is_edge(&row) {
+        let running = row.status == registry::STATUS_RUNNING;
+        let has_buf = !super::edge::logs::tail(session_id, 1).is_empty();
+        if !running && !has_buf {
+            return fallback(
+                "the session is not running, so there is no cursor: this is its last output",
+            );
+        }
+        let read = super::edge::logs::since(session_id, cursor, lines);
+        let mut report = json!({
+            "session_id": session_id,
+            "source": if running { "live" } else { "snapshot" },
+            "lines": read.lines,
+            "screen": read.screen,
+            "next": read.next,
+        });
+        if read.skipped > 0 {
+            report["skipped"] = json!(read.skipped);
+        }
+        if read.reset {
+            report["reset"] = json!(true);
+            report["note"] = json!(
+                "the cursor could not be placed (the output it marks is gone), so these are the newest lines"
+            );
+        }
+        return Ok(report);
+    }
     if row.status != registry::STATUS_RUNNING {
         return fallback(
             "the session is not running, so there is no cursor: this is its last output",
@@ -905,6 +932,22 @@ pub(super) fn tail_log_with(
     read: impl FnOnce(&HarnessSessionRow) -> Option<(String, &'static str)>,
 ) -> Result<Value> {
     let row = get_row(db, session_id)?;
+    if super::edge::is_edge(&row) {
+        let buf = super::edge::logs::tail(session_id, lines);
+        if !buf.is_empty() || row.status == registry::STATUS_RUNNING {
+            let source = if row.status == registry::STATUS_RUNNING {
+                "live"
+            } else {
+                "snapshot"
+            };
+            return Ok(json!({
+                "session_id": session_id,
+                "source": source,
+                "host_source": Value::Null,
+                "lines": buf,
+            }));
+        }
+    }
     let live = (row.status == registry::STATUS_RUNNING)
         .then(|| read(&row))
         .flatten();

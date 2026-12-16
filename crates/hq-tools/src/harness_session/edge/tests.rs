@@ -983,3 +983,180 @@ async fn coder_emitting_local_build_needed_before_publish_parks_for_branch_witho
         .unwrap();
     assert_eq!(t.waiting_on.as_deref(), Some(WAITING_ON_BRANCH));
 }
+
+#[tokio::test]
+async fn live_activity_logs_are_served_by_tail_log_and_logs_since_with_cursor() {
+    let db = db();
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let script = Script {
+        gate: Some(gate.clone()),
+        ci: Mutex::new(vec![Ci::Running, Ci::Passed].into()),
+        ..Default::default()
+    };
+    let env = Env {
+        steps: Arc::new(script),
+        allowed_repos: vec!["example/app".into()],
+        limits: limits(),
+    };
+    let report = spawn_with(
+        &db,
+        &json!({ "repo": "example/app", "prompt": "fix the plant log" }),
+        env,
+    )
+    .await
+    .unwrap();
+    let id = report["session_id"].as_str().unwrap().to_string();
+
+    // Wait until the machine reaches `editing` and pauses on the gate.
+    for _ in 0..200 {
+        if edge(&db, &id).phase == "editing" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+
+    // While running, `logs_since` with "" returns timestamped activity lines and a cursor.
+    let first = crate::harness_session::logs_since(&db, &id, "", 50).unwrap();
+    assert_eq!(first["source"], "live");
+    let first_lines: Vec<String> = first["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_string())
+        .collect();
+    assert!(
+        first_lines.iter().any(|l| l.contains("cloning")),
+        "expected cloning phase in live logs: {first_lines:?}"
+    );
+    assert!(
+        first_lines.iter().any(|l| l.contains("editing")),
+        "expected editing phase in live logs: {first_lines:?}"
+    );
+    let cursor = first["next"].as_str().unwrap().to_string();
+    assert!(!cursor.is_empty());
+
+    // Calling again immediately with `cursor` returns no duplicate lines.
+    let empty = crate::harness_session::logs_since(&db, &id, &cursor, 50).unwrap();
+    assert_eq!(empty["lines"].as_array().unwrap().len(), 0);
+    assert_eq!(empty["next"], cursor);
+
+    // Let the machine finish publishing and CI.
+    gate.notify_one();
+    finished(&id).await;
+
+    // `tail_log` returns the full activity log including publish + CI + ready_for_review.
+    let tail = crate::harness_session::tail_log(&db, &id, 100).unwrap();
+    let tail_lines: Vec<String> = tail["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_string())
+        .collect();
+    assert!(
+        tail_lines.iter().any(|l| l.contains("publishing")),
+        "expected publishing phase: {tail_lines:?}"
+    );
+    assert!(
+        tail_lines
+            .iter()
+            .any(|l| l.contains("https://github.com/example/app/pull/7")),
+        "expected PR url in publish log: {tail_lines:?}"
+    );
+    assert!(
+        tail_lines
+            .iter()
+            .any(|l| l.contains("ci") && l.contains("passed")),
+        "expected CI summary in logs: {tail_lines:?}"
+    );
+    assert!(
+        tail_lines.iter().any(|l| l.contains("ready_for_review")),
+        "expected ready_for_review line: {tail_lines:?}"
+    );
+    // Also persisted as the session snapshot for post-restart reads.
+    let snap = db
+        .with_conn(|c| registry::last_snapshot(c, &id))
+        .unwrap()
+        .unwrap_or_default();
+    assert!(
+        snap.contains("ready_for_review"),
+        "snapshot missing logs: {snap}"
+    );
+}
+
+#[tokio::test]
+async fn terminal_states_set_edge_terminal_wake_on_watched_sessions() {
+    let db = db();
+    let thread = db
+        .with_conn(|c| Ok(hq_db::chat::create_thread(c, "EdgeWake", "user", "user")?.thread_id))
+        .unwrap();
+    let watch = || {
+        Some(crate::harness_session::NewWatch {
+            thread: &thread,
+            drive: true,
+            opted_out: false,
+        })
+    };
+
+    // 1. ready_for_review
+    let env = Env {
+        steps: Arc::new(Script::default()),
+        allowed_repos: vec!["example/app".into()],
+        limits: limits(),
+    };
+    let report = spawn_with_watch(
+        &db,
+        &json!({
+            "repo": "example/app",
+            "goal": "Fix the plant log truncation bug in src/log.rs",
+            "done_criteria": "Unit test passes and CI is green on the pull request"
+        }),
+        env,
+        watch(),
+    )
+    .await
+    .unwrap();
+    let ready_id = report["session_id"].as_str().unwrap().to_string();
+    finished(&ready_id).await;
+    let ready_row = db
+        .with_conn(|c| registry::get(c, &ready_id))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        ready_row.pm_wake.as_deref(),
+        Some(registry::WAKE_EDGE_TERMINAL),
+        "ready_for_review must set WAKE_EDGE_TERMINAL"
+    );
+
+    // 2. blocked (clone failure)
+    let env_fail = Env {
+        steps: Arc::new(Script {
+            clone_error: Some("out-of-scope edit in .github/workflows/ci.yml".into()),
+            ..Default::default()
+        }),
+        allowed_repos: vec!["example/app".into()],
+        limits: limits(),
+    };
+    let fail_report = spawn_with_watch(
+        &db,
+        &json!({
+            "repo": "example/app",
+            "goal": "Fix the plant log truncation bug in src/log.rs",
+            "done_criteria": "Unit test passes and CI is green on the pull request"
+        }),
+        env_fail,
+        watch(),
+    )
+    .await
+    .unwrap();
+    let blocked_id = fail_report["session_id"].as_str().unwrap().to_string();
+    finished(&blocked_id).await;
+    let blocked_row = db
+        .with_conn(|c| registry::get(c, &blocked_id))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        blocked_row.pm_wake.as_deref(),
+        Some(registry::WAKE_EDGE_TERMINAL),
+        "blocked must set WAKE_EDGE_TERMINAL"
+    );
+}

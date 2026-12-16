@@ -223,6 +223,10 @@ async fn handle_due(
         broadcast_sync(state, &thread);
         return;
     }
+    if reason == registry::WAKE_EDGE_TERMINAL {
+        handle_edge_terminal(state, &row, task.as_ref(), &thread, cfg).await;
+        return;
+    }
     match chain::assess(state, &row, task.as_ref(), &reason) {
         chain::Close::Ignore => {}
         chain::Close::Capped => {
@@ -331,6 +335,141 @@ async fn handle_due(
         }
     }
     broadcast_sync(state, &thread);
+}
+
+/// Handles a native `hq-edge` session reaching a terminal state (`ready_for_review`, `blocked`,
+/// or `stopped`): posts a concise structured summary to the originating chat thread and, on a
+/// driven clean close, wakes HQ via the `#1257` chain seam instead of letting `guard` post a
+/// generic "Drive switched off" message.
+async fn handle_edge_terminal(
+    state: &Arc<WsState>,
+    row: &HarnessSessionRow,
+    task: Option<&Task>,
+    thread: &str,
+    cfg: &hq_core::config::AgentHostConfig,
+) {
+    let edge_row = state
+        .db
+        .with_conn(|c| hq_db::edge_sessions::get(c, &row.id))
+        .ok()
+        .flatten();
+    let Some(er) = edge_row else {
+        broadcast_sync(state, thread);
+        return;
+    };
+    if er.phase == "handed_over" {
+        broadcast_sync(state, thread);
+        return;
+    }
+    let outcome = if row.status == registry::STATUS_STOPPED {
+        "stopped"
+    } else if er.phase == "ready_for_review" {
+        "ready_for_review"
+    } else {
+        "blocked"
+    };
+    let already_posted = state
+        .db
+        .with_conn(|c| {
+            Ok(registry::list_events(c, &row.id, 500)?
+                .iter()
+                .any(|e| e.kind == "edge_summary_posted"))
+        })
+        .unwrap_or(false);
+    if !already_posted {
+        let files = hq_tools::harness_session::edge::logs::files_touched(&row.id);
+        let summary = edge_terminal_summary(row, &er, task, outcome, &files);
+        let notify_owner = outcome == "ready_for_review";
+        crate::ws::post_assistant_message(
+            state,
+            thread,
+            &summary,
+            &json!({
+                "for_owner": notify_owner,
+                "driver": {
+                    "session_id": row.id,
+                    "reason": registry::WAKE_EDGE_TERMINAL,
+                    "mode": MODE_UPDATE,
+                    "outcome": outcome,
+                }
+            }),
+        );
+        let _ = state.db.with_conn(|c| {
+            registry::record_event(
+                c,
+                &row.id,
+                "edge_summary_posted",
+                registry::ACTOR_HQ,
+                Some(outcome),
+            )
+        });
+    }
+    if outcome == "ready_for_review" {
+        match chain::assess(state, row, task, registry::WAKE_EDGE_TERMINAL) {
+            chain::Close::Wake(facts) => {
+                chain_wake(
+                    state,
+                    row,
+                    task,
+                    thread,
+                    registry::WAKE_EDGE_TERMINAL,
+                    &facts,
+                    cfg,
+                )
+                .await;
+                return;
+            }
+            chain::Close::Capped => {
+                chain_capped(state, row, task, thread);
+                return;
+            }
+            chain::Close::Ignore => {}
+        }
+    }
+    broadcast_sync(state, thread);
+}
+
+fn edge_terminal_summary(
+    row: &HarnessSessionRow,
+    er: &hq_db::edge_sessions::EdgeRow,
+    task: Option<&Task>,
+    outcome: &str,
+    files: &[String],
+) -> String {
+    let (name, task_note) = (session_name(row), task_sentence(task));
+    let headline = match outcome {
+        "ready_for_review" => format!("**Session {name} is ready for review.**{task_note}"),
+        "stopped" => format!("**Session {name} stopped.**{task_note}"),
+        _ => format!("**Needs you: session {name} is blocked.**{task_note}"),
+    };
+    let mut lines = vec![headline, format!("- Outcome: {outcome}")];
+    if let Some(pr) = er.pr_url.as_deref().filter(|s| !s.is_empty()) {
+        lines.push(format!("- PR: {pr}"));
+    }
+    if !files.is_empty() {
+        const SHOW: usize = 12;
+        let shown: Vec<&str> = files.iter().take(SHOW).map(String::as_str).collect();
+        let extra = files.len().saturating_sub(SHOW);
+        let list = if extra > 0 {
+            format!("{} (+{extra} more)", shown.join(", "))
+        } else {
+            shown.join(", ")
+        };
+        lines.push(format!("- Files touched: {list}"));
+    }
+    lines.push(format!(
+        "- Spend: {} in / {} out, ${:.4}, {} fix attempt(s)",
+        er.tokens_in, er.tokens_out, er.cost_usd, er.fix_attempts
+    ));
+    if let Some(reason) = er
+        .blocked_reason
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+    {
+        let clipped = registry::settle::one_line(reason, 300);
+        lines.push(format!("- Reason: {clipped}"));
+    }
+    lines.join("\n")
 }
 
 /// The chain reached its depth cap: the owner is told once, in words that ask for them, and the

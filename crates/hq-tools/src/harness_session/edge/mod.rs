@@ -12,6 +12,7 @@
 
 pub mod escalate;
 pub mod live;
+pub mod logs;
 pub mod machine;
 pub mod phase;
 #[cfg(test)]
@@ -232,7 +233,17 @@ impl Takeover {
 /// Starts an edge session: validates, writes both rows, and starts the machine in the background.
 /// Returns the same shape other harnesses do (`session_id`, `harness`, `host`, ...).
 pub async fn spawn_with(db: &Arc<Database>, args: &Value, env: Env) -> Result<Value> {
-    spawn_with_escalator(db, args, env, None).await
+    spawn_inner(db, args, env, None, None).await
+}
+
+/// [`spawn_with`] with an optional chat watch bound before the machine starts.
+pub async fn spawn_with_watch(
+    db: &Arc<Database>,
+    args: &Value,
+    env: Env,
+    watch: Option<crate::harness_session::NewWatch<'_>>,
+) -> Result<Value> {
+    spawn_inner(db, args, env, None, watch).await
 }
 
 /// [`spawn_with`] with an optional escalator run immediately if the session blocks on
@@ -242,6 +253,16 @@ pub async fn spawn_with_escalator(
     args: &Value,
     env: Env,
     escalator: Option<Arc<dyn escalate::Escalator>>,
+) -> Result<Value> {
+    spawn_inner(db, args, env, escalator, None).await
+}
+
+async fn spawn_inner(
+    db: &Arc<Database>,
+    args: &Value,
+    env: Env,
+    escalator: Option<Arc<dyn escalate::Escalator>>,
+    watch: Option<crate::harness_session::NewWatch<'_>>,
 ) -> Result<Value> {
     if let h @ 1.. = arg(args, "host").len()
         && arg(args, "host") != HOST
@@ -339,6 +360,7 @@ pub async fn spawn_with_escalator(
             label,
             cwd,
         );
+        let watch_owned = watch.map(|w| (w.thread.to_string(), w.drive, w.opted_out));
         let fixes = i64::from(env.limits.max_fixes);
         db.with_conn(move |c| {
             registry::insert(
@@ -374,7 +396,19 @@ pub async fn spawn_with_escalator(
                 "spawned",
                 "hq",
                 Some(&json!({ "repo": repo, "branch": branch }).to_string()),
-            )
+            )?;
+            if let Some((thread, drive, opted_out)) = &watch_owned {
+                crate::harness_session::start_watch(
+                    c,
+                    &id,
+                    crate::harness_session::NewWatch {
+                        thread,
+                        drive: *drive,
+                        opted_out: *opted_out,
+                    },
+                )?;
+            }
+            Ok(())
         })?;
     }
     if takeover.is_some() {
@@ -383,6 +417,7 @@ pub async fn spawn_with_escalator(
             hq_db::edge_sessions::set_takeover(c, &id, t.sha.as_deref(), t.pr_url.as_deref())
         })?;
     }
+    logs::append(&id, &format!("spawned on {repo} (branch {branch})"));
     let machine = Arc::new(Machine {
         db: db.clone(),
         steps: env.steps,
@@ -427,14 +462,24 @@ pub async fn spawn_with_escalator(
 
 /// `harness_session_spawn` for `harness: "hq-edge"`, with the steps the host process installed.
 pub async fn spawn(db: &Arc<Database>, args: &Value) -> Result<Value> {
+    spawn_watched(db, args, None).await
+}
+
+/// [`spawn`] with an optional chat watch bound before the machine starts.
+pub async fn spawn_watched(
+    db: &Arc<Database>,
+    args: &Value,
+    watch: Option<crate::harness_session::NewWatch<'_>>,
+) -> Result<Value> {
     let Some(backend) = live::backend() else {
         bail!("hq-edge needs HQ's coder loop, which this process has not installed");
     };
-    spawn_with_escalator(
+    spawn_inner(
         db,
         args,
         backend.env()?,
         Some(Arc::new(escalate::LiveEscalator { db: db.clone() })),
+        watch,
     )
     .await
 }

@@ -97,6 +97,15 @@ impl Steps for Live {
                 "title": p.title, "body": p.body, "workspace": p.workspace,
             }))
             .await?;
+        let mut touched = Vec::new();
+        for key in ["written", "deleted"] {
+            for path in reply[key].as_array().into_iter().flatten() {
+                if let Some(s) = path.as_str() {
+                    touched.push(s.to_string());
+                }
+            }
+        }
+        crate::harness_session::edge::logs::record_files_touched(p.workspace, &touched);
         match reply["pull_request"].as_str() {
             Some(url) => Ok(url.to_string()),
             None => bail!("github_write opened no pull request"),
