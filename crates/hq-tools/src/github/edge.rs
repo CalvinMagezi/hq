@@ -17,11 +17,17 @@ use std::sync::Arc;
 pub struct Live {
     coder: Arc<dyn Coder>,
     write_repos: Vec<String>,
+    /// Bytes each session's clone downloaded, by workspace, until the machine reads them.
+    downloaded: std::sync::Mutex<std::collections::HashMap<String, u64>>,
 }
 
 impl Live {
     pub fn new(coder: Arc<dyn Coder>, write_repos: Vec<String>) -> Self {
-        Self { coder, write_repos }
+        Self {
+            coder,
+            write_repos,
+            downloaded: Default::default(),
+        }
     }
 }
 
@@ -49,10 +55,29 @@ impl Steps for Live {
         let reply = GithubCloneTool
             .execute(json!({ "repo": repo, "refresh": true, "workspace": workspace }))
             .await?;
-        reply["path"]
+        let path = reply["path"]
             .as_str()
             .map(PathBuf::from)
-            .context("github_clone returned no path")
+            .context("github_clone returned no path")?;
+        // A checkout served from disk cost no network; a fresh download is about the size of
+        // what it unpacked to (the archive travels compressed, so this is an upper bound).
+        let bytes = match reply["cached"].as_bool() {
+            Some(true) => 0,
+            _ => crate::harness_session::edge::cache::dir_size(&path),
+        };
+        self.downloaded
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(workspace.to_string(), bytes);
+        Ok(path)
+    }
+
+    async fn clone_bytes(&self, workspace: &str) -> u64 {
+        self.downloaded
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(workspace)
+            .unwrap_or(0)
     }
 
     async fn resume_branch(

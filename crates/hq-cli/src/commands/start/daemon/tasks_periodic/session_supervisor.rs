@@ -320,6 +320,7 @@ pub async fn run_session_supervisor(db: &Database, config: &HqConfig) -> Result<
     end_unsandboxed(db, config).await;
     end_job_cards(db).await;
     promote_waiting_edge(db).await;
+    resume_and_dispatch_edge(db).await;
     swept
 }
 
@@ -336,6 +337,21 @@ async fn promote_waiting_edge(db: &Database) {
             "session-supervisor: hq-edge work promoted or paused"
         ),
         Err(e) => tracing::warn!(error = %e, "session-supervisor: hq-edge promotion failed"),
+    }
+}
+
+/// Picks up `hq-edge` sessions a restart cut off (from their checkpoint, not a fresh clone) and
+/// starts the requests queued while the machine was offline once the network answers. Cheap when
+/// there is nothing to do: two queries.
+async fn resume_and_dispatch_edge(db: &Database) {
+    let db = Arc::new(db.clone());
+    let (resumed, started) = hq_tools::harness_session::edge::sweep(&db).await;
+    if !(resumed.is_empty() && started.is_empty()) {
+        tracing::info!(
+            resumed = resumed.len(),
+            dispatched = started.len(),
+            "session-supervisor: hq-edge sessions resumed or dispatched"
+        );
     }
 }
 

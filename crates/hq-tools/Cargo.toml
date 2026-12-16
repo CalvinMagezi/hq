@@ -33,6 +33,9 @@ async-trait = { workspace = true }
 reqwest = { workspace = true }
 url = { workspace = true }
 sha2 = { workspace = true }
+# Pure-Rust git for the hq-edge repository cache (shallow clone, delta fetch). The network client
+# is the blocking one over rustls; no libgit2, no libcurl.
+gix = { version = "0.90", default-features = false, features = ["sha1", "blocking-network-client", "blocking-http-transport-reqwest-rust-tls", "worktree-mutation"] }
 # Hand-tuned SHA-256 for the Mojeek proof of work; already in the tree through rustls.
 ring = "0.17"
 hex = { workspace = true }

@@ -20,6 +20,7 @@ pub mod copilot_usage_samples;
 pub mod desk_caps;
 pub mod desk_waits;
 pub mod dialog_alerts;
+pub mod edge_checkpoints;
 pub mod edge_sessions;
 pub mod fetch_sites;
 pub mod fleet_digest;

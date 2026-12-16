@@ -12,6 +12,7 @@ mod context_fold;
 mod copilot_usage;
 mod decisions;
 mod disk_watchdog;
+mod edge_cache;
 mod github_write;
 mod governance;
 mod harness;
@@ -72,6 +73,7 @@ pub use decisions::{
     SITE_TASK_PLACEMENT,
 };
 pub use disk_watchdog::DiskWatchdogConfig;
+pub use edge_cache::EdgeCacheConfig;
 pub use github_write::GithubWriteConfig;
 pub use governance::*;
 pub use harness::*;
@@ -350,6 +352,10 @@ pub struct HqConfig {
     #[serde(default)]
     pub usage_ledger: UsageLedgerConfig,
 
+    /// The `hq-edge` repository cache (size cap, location).
+    #[serde(default)]
+    pub edge_cache: EdgeCacheConfig,
+
     /// claude.ai custom connector over OAuth. Off by default.
     #[serde(default)]
     pub mcp_connector: McpConnectorConfig,
@@ -589,6 +595,7 @@ impl Default for HqConfig {
             suite: SuiteConfig::default(),
             context_fold: ContextFoldConfig::default(),
             usage_ledger: UsageLedgerConfig::default(),
+            edge_cache: EdgeCacheConfig::default(),
             mcp_connector: McpConnectorConfig::default(),
             web_push: WebPushConfig::default(),
             bridge: BridgeServicesConfig::default(),
