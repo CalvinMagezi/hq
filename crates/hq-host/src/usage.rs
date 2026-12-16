@@ -267,7 +267,7 @@ fn parse_pi_line(line: &str, session: &PiSession) -> Option<UsageDelta> {
     let billed_usd = usage
         .pointer("/cost/total")
         .and_then(Value::as_f64)
-        .filter(|c| *c > 0.0);
+        .filter(|c| c.is_finite() && *c > 0.0);
     Some(UsageDelta {
         harness: "pi".to_string(),
         source_id: format!("{}:{}", session.id, str_at(&v, "/id")?),

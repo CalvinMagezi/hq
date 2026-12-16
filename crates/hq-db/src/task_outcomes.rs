@@ -94,6 +94,60 @@ pub fn insert_if_new(conn: &Connection, outcome: &TaskOutcome) -> Result<bool> {
     Ok(execute_insert(conn, outcome)? > 0)
 }
 
+/// Insert a row that carries an `external_id`, or update an existing row with the same
+/// `external_id` when the new record carries fuller/larger token counts (for example, a Claude
+/// message split across scan batch boundaries). Returns whether a row was inserted or updated.
+pub fn upsert_if_fuller(conn: &Connection, outcome: &TaskOutcome) -> Result<bool> {
+    Ok(conn.execute(
+        "INSERT INTO task_outcomes (
+            session_id, turn_idx, model, provider, task_hint,
+            latency_ms, input_tokens, output_tokens, cost_usd,
+            success, error_class, quality_score,
+            tool_calls_issued, tool_calls_succeeded, recorded_at,
+            cache_read_tokens, cache_write_tokens, reasoning_tokens, cost_source, origin,
+            provider_cost_usd, external_id
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
+                  ?16, ?17, ?18, ?19, ?20, ?21, ?22)
+         ON CONFLICT(external_id) WHERE external_id IS NOT NULL DO UPDATE SET
+            input_tokens = excluded.input_tokens,
+            output_tokens = excluded.output_tokens,
+            cache_read_tokens = excluded.cache_read_tokens,
+            cache_write_tokens = excluded.cache_write_tokens,
+            reasoning_tokens = excluded.reasoning_tokens,
+            cost_usd = excluded.cost_usd,
+            provider_cost_usd = excluded.provider_cost_usd,
+            cost_source = excluded.cost_source,
+            recorded_at = MAX(task_outcomes.recorded_at, excluded.recorded_at)
+         WHERE COALESCE(excluded.output_tokens, 0) > COALESCE(task_outcomes.output_tokens, 0)
+            OR (COALESCE(excluded.output_tokens, 0) = COALESCE(task_outcomes.output_tokens, 0)
+                AND COALESCE(excluded.input_tokens, 0) > COALESCE(task_outcomes.input_tokens, 0))",
+        params![
+            outcome.session_id,
+            outcome.turn_idx,
+            outcome.model,
+            outcome.provider,
+            outcome.task_hint,
+            outcome.latency_ms,
+            outcome.input_tokens,
+            outcome.output_tokens,
+            outcome.cost_usd,
+            outcome.success as i64,
+            outcome.error_class,
+            outcome.quality_score,
+            outcome.tool_calls_issued,
+            outcome.tool_calls_succeeded,
+            outcome.recorded_at,
+            outcome.cache_read_tokens,
+            outcome.cache_write_tokens,
+            outcome.reasoning_tokens,
+            outcome.cost_source,
+            outcome.origin,
+            outcome.provider_cost_usd,
+            outcome.external_id,
+        ],
+    )? > 0)
+}
+
 fn execute_insert(conn: &Connection, outcome: &TaskOutcome) -> Result<usize> {
     Ok(conn.execute(
         "INSERT INTO task_outcomes (

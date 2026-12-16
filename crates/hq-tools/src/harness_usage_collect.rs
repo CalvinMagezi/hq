@@ -10,7 +10,7 @@ use anyhow::Result;
 use chrono::NaiveDateTime;
 use hq_db::Database;
 use hq_db::harness_sessions_registry::{HarnessSessionRow, STATUS_RUNNING, list};
-use hq_db::task_outcomes::{TaskOutcome, insert_if_new};
+use hq_db::task_outcomes::{TaskOutcome, upsert_if_fuller};
 use hq_llm::cost::{ProviderClass, price_call};
 use rusqlite::{Connection, OpenFlags, params};
 
@@ -96,7 +96,7 @@ fn record(
         let tx = conn.unchecked_transaction()?;
         let mut new = 0;
         for e in events {
-            if insert_if_new(&tx, &outcome_for(e, sessions))? {
+            if upsert_if_fuller(&tx, &outcome_for(e, sessions))? {
                 new += 1;
             }
         }
@@ -319,6 +319,35 @@ pub fn host_cursors(
     })
 }
 
+/// Earliest plausible harness usage timestamp (2020-01-01T00:00:00Z).
+const MIN_VALID_TS: i64 = 1_577_836_800;
+/// Maximum future clock skew accepted on remote `host.usage` timestamps (24 hours).
+const MAX_FUTURE_SKEW_SECS: i64 = 86_400;
+/// Maximum byte length of remote cursor keys and string identifiers.
+const MAX_CURSOR_KEY_LEN: usize = 512;
+const MAX_FIELD_LEN: usize = 256;
+/// Maximum cursor entries accepted from one remote `host.usage` reply.
+const MAX_CURSORS_PER_REPLY: usize = 500;
+
+fn valid_remote_ts(ts: i64, now: i64) -> bool {
+    ts >= MIN_VALID_TS && ts <= now.saturating_add(MAX_FUTURE_SKEW_SECS)
+}
+
+fn valid_remote_cursor_key(path: &str) -> bool {
+    !path.is_empty()
+        && path.len() <= MAX_CURSOR_KEY_LEN
+        && !path.bytes().any(|b| b < 0x20 || b == 0x7f)
+        && !Path::new(path)
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+}
+
+fn valid_remote_cursor(cursor: hq_host::UsageCursor, now: i64) -> bool {
+    cursor.offset >= 0
+        && cursor.mtime >= 0
+        && cursor.mtime <= now.saturating_add(MAX_FUTURE_SKEW_SECS)
+}
+
 /// Ingests one `host.usage` delta batch shipped from `hq-host` into `task_outcomes` (matching
 /// active/recent `harness_sessions` so `helper_scorecard` populates real `total_tokens` and
 /// `total_cost_usd`) and advances the saved cursors for `host_name`.
@@ -327,12 +356,26 @@ pub fn ingest_host_deltas(
     host_name: &str,
     reply: &hq_host::UsageDeltasReply,
 ) -> Result<ScanReport> {
+    let now = chrono::Utc::now().timestamp();
     let sessions = db.with_conn(|c| list(c, None, SESSION_LIST_LIMIT))?;
     let events: Vec<HarnessUsageEvent> = reply
         .events
         .iter()
         .filter_map(|d| {
             let harness = known_harness(&d.harness)?;
+            if d.source_id.is_empty()
+                || d.source_id.len() > MAX_FIELD_LEN
+                || d.session_ref.len() > MAX_FIELD_LEN
+                || d.model.len() > MAX_FIELD_LEN
+                || !valid_remote_ts(d.ts, now)
+            {
+                return None;
+            }
+            if let Some(usd) = d.billed_usd
+                && (!usd.is_finite() || usd < 0.0)
+            {
+                return None;
+            }
             Some(HarnessUsageEvent {
                 harness,
                 source_id: d.source_id.clone(),
@@ -353,9 +396,14 @@ pub fn ingest_host_deltas(
         .collect();
     let calls_recorded = record(db, &events, &sessions)?;
     let prefix = host_cursor_prefix(host_name);
-    for (path, cursor) in &reply.cursors {
+    let mut sources_read = 0;
+    for (path, cursor) in reply.cursors.iter().take(MAX_CURSORS_PER_REPLY) {
+        if !valid_remote_cursor_key(path) || !valid_remote_cursor(*cursor, now) {
+            continue;
+        }
         let key = PathBuf::from(format!("{prefix}{path}"));
         save_state(db, &key, cursor.offset, cursor.mtime)?;
+        sources_read += 1;
     }
     if calls_recorded > 0
         && let Err(e) = crate::desk_cap::enforce(db)
@@ -363,7 +411,7 @@ pub fn ingest_host_deltas(
         tracing::warn!(error = %e, "harness usage: desk caps were not checked");
     }
     Ok(ScanReport {
-        sources_read: reply.cursors.len(),
+        sources_read,
         calls_recorded,
     })
 }
@@ -873,5 +921,149 @@ mod tests {
             .expect("scorecard row for claude-code");
         assert_eq!(row.total_tokens, 12_000);
         assert!(row.total_cost_usd > 0.0, "expected positive cost_usd");
+    }
+
+    #[test]
+    fn ingest_host_deltas_rejects_invalid_billed_usd_timestamps_and_cursor_keys() {
+        let db = Database::open_memory().unwrap();
+        let now = chrono::Utc::now().timestamp();
+        let mk_event = |id: &str, ts: i64, billed_usd: Option<f64>| hq_host::UsageDelta {
+            harness: "pi".to_string(),
+            source_id: id.to_string(),
+            session_ref: "s1".to_string(),
+            cwd: Some("/w".to_string()),
+            ts,
+            model: "claude-haiku-5.5".to_string(),
+            input_tokens: 100,
+            output_tokens: 50,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
+            reasoning_tokens: 0,
+            billed_usd,
+        };
+
+        let mut cursors = std::collections::BTreeMap::new();
+        cursors.insert(
+            String::new(),
+            hq_host::UsageCursor {
+                offset: 10,
+                mtime: now,
+            },
+        );
+        cursors.insert(
+            "../etc/passwd".to_string(),
+            hq_host::UsageCursor {
+                offset: 10,
+                mtime: now,
+            },
+        );
+        cursors.insert(
+            "bad\nkey".to_string(),
+            hq_host::UsageCursor {
+                offset: 10,
+                mtime: now,
+            },
+        );
+        cursors.insert(
+            "x".repeat(MAX_CURSOR_KEY_LEN + 1),
+            hq_host::UsageCursor {
+                offset: 10,
+                mtime: now,
+            },
+        );
+        cursors.insert(
+            "/valid/neg-offset.jsonl".to_string(),
+            hq_host::UsageCursor {
+                offset: -1,
+                mtime: now,
+            },
+        );
+        cursors.insert(
+            "/valid/future-mtime.jsonl".to_string(),
+            hq_host::UsageCursor {
+                offset: 10,
+                mtime: now + 10 * 86_400,
+            },
+        );
+        cursors.insert(
+            "/valid/ok.jsonl".to_string(),
+            hq_host::UsageCursor {
+                offset: 256,
+                mtime: now,
+            },
+        );
+
+        let reply = hq_host::UsageDeltasReply {
+            events: vec![
+                mk_event("neg-usd", now, Some(-0.5)),
+                mk_event("nan-usd", now, Some(f64::NAN)),
+                mk_event("inf-usd", now, Some(f64::INFINITY)),
+                mk_event("old-ts", 100, Some(0.01)),
+                mk_event("future-ts", now + 10 * 86_400, Some(0.01)),
+                mk_event("", now, Some(0.01)),
+                mk_event("valid-ok", now, Some(0.02)),
+            ],
+            cursors,
+            has_more: false,
+        };
+
+        let report = ingest_host_deltas(&db, "remote1", &reply).unwrap();
+        assert_eq!(report.calls_recorded, 1, "only the valid event is recorded");
+        assert_eq!(report.sources_read, 1, "only the valid cursor is saved");
+        let saved = host_cursors(&db, "remote1").unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved.get("/valid/ok.jsonl").map(|c| c.offset), Some(256));
+    }
+
+    #[test]
+    fn claude_message_split_across_batches_updates_to_final_token_counts() {
+        let db = Database::open_memory().unwrap();
+        register(&db, "hs-split", "claude-code", "/w");
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join(".claude/projects/-w/s1.jsonl");
+        let now_rfc3339 = chrono::Utc::now().to_rfc3339();
+        let line1 = format!(
+            r#"{{"type":"assistant","sessionId":"s1","cwd":"/w","timestamp":"{now_rfc3339}","message":{{"id":"msg-split","model":"claude-haiku-5.5","usage":{{"input_tokens":10,"output_tokens":12,"cache_read_input_tokens":100,"cache_creation_input_tokens":5}}}}}}"#
+        );
+        let line2 = format!(
+            r#"{{"type":"assistant","sessionId":"s1","cwd":"/w","timestamp":"{now_rfc3339}","message":{{"id":"msg-split","model":"claude-haiku-5.5","usage":{{"input_tokens":10,"output_tokens":240,"cache_read_input_tokens":100,"cache_creation_input_tokens":5}}}}}}"#
+        );
+        write(&file, &[&line1, &line2]);
+
+        // Batch 1 (limit=1) reads only line 1 (12 output tokens).
+        let c0 = host_cursors(&db, "macbook").unwrap();
+        let batch1 = hq_host::usage::scan_deltas(home.path(), &c0, 1);
+        assert_eq!(batch1.events.len(), 1);
+        assert!(batch1.has_more);
+        assert_eq!(batch1.events[0].output_tokens, 12);
+        let r1 = ingest_host_deltas(&db, "macbook", &batch1).unwrap();
+        assert_eq!(r1.calls_recorded, 1);
+
+        // Batch 2 resumes from saved cursor and reads line 2 (240 output tokens) for the same msg.
+        let c1 = host_cursors(&db, "macbook").unwrap();
+        let batch2 = hq_host::usage::scan_deltas(home.path(), &c1, 10);
+        assert_eq!(batch2.events.len(), 1);
+        assert_eq!(batch2.events[0].output_tokens, 240);
+        let r2 = ingest_host_deltas(&db, "macbook", &batch2).unwrap();
+        assert_eq!(r2.calls_recorded, 1);
+
+        // Re-ingesting the smaller batch 1 must NOT downgrade the stored row.
+        let downgrade = ingest_host_deltas(&db, "macbook", &batch1).unwrap();
+        assert_eq!(downgrade.calls_recorded, 0);
+
+        let (count, output): (i64, i64) = db
+            .with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT COUNT(*), COALESCE(SUM(output_tokens), 0) FROM task_outcomes WHERE external_id = 'claude-code:msg-split'",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(count, 1, "still one row for the split message");
+        assert_eq!(
+            output, 240,
+            "updated to the fuller/final output token count"
+        );
     }
 }

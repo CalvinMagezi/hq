@@ -513,7 +513,7 @@ impl Conn {
         {
             return Response::err(id, &e.code, e.message);
         }
-        match self.call(&req.method, params) {
+        match self.call(&req.method, params, scope) {
             Ok(v) => Response::ok(id, v),
             Err(e) => Response::err(id, &e.code, e.message),
         }
@@ -547,7 +547,7 @@ impl Conn {
         Ok((scope, reply))
     }
 
-    fn call(&self, method: &str, params: Value) -> Result<Value, ErrorBody> {
+    fn call(&self, method: &str, params: Value, scope: &Scope) -> Result<Value, ErrorBody> {
         match method {
             "host.status" => {
                 let agents = self.host.list();
@@ -767,7 +767,7 @@ impl Conn {
             }
             "events.poll" => self.poll_events(&params),
             m if m.starts_with("desktop.") || m.starts_with("e2e.") => self.desk_arm(m, &params),
-            m if m.starts_with("agent.") => self.agent_call(m, &params),
+            m if m.starts_with("agent.") => self.agent_call(m, &params, scope),
             other => Err(body("unknown_method", format!("no method {other:?}"))),
         }
     }
@@ -827,7 +827,7 @@ impl Conn {
         Ok(json!({ "events": events, "last_seq": poll.last_seq, "lost": poll.lost }))
     }
 
-    fn agent_call(&self, method: &str, params: &Value) -> Result<Value, ErrorBody> {
+    fn agent_call(&self, method: &str, params: &Value, scope: &Scope) -> Result<Value, ErrorBody> {
         let host = &self.host;
         match method {
             "agent.spawn" => {
@@ -904,10 +904,15 @@ impl Conn {
                 let name = p
                     .name
                     .ok_or_else(|| body("invalid_params", "agent.report needs a name"))?;
+                // Only operator-authenticated (host-originated) reports are trusted to supply
+                // structured tool calls for truncated-dialog substitution. Pane-scoped calls
+                // (e.g. `hq host report` from inside the sandbox) can be forged by the agent.
+                let trusted = matches!(scope, Scope::Operator);
                 let tool = crate::report::structured_tool(
                     p.tool_name.as_deref(),
                     p.command.as_deref(),
                     p.path.as_deref(),
+                    trusted,
                 );
                 done(host.report_with_tool(
                     &name,

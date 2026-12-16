@@ -1253,19 +1253,26 @@ impl Policy {
         }
         let mut rules = Vec::new();
         for cmd in &line.commands {
-            if let Some(place) = place
-                && cmd.words.first().map(String::as_str) == Some("git")
-            {
-                match in_folder::check_git_targets(self, cmd, place) {
-                    in_folder::GitTargetCheck::InFolder => {}
-                    in_folder::GitTargetCheck::AllowedCommonDir(sub) => {
-                        rules.push(format!("git {sub} (parent repo git common-dir)"));
-                        continue;
-                    }
-                    in_folder::GitTargetCheck::Outside => {
-                        return Decision::Escalate {
-                            reason: "git targets a path outside the session's folder".into(),
-                        };
+            if cmd.words.first().map(String::as_str) == Some("git") {
+                if in_folder::has_dangerous_git_flag(cmd) {
+                    return Decision::Escalate {
+                        reason:
+                            "git uses a flag that can read or write outside the session's folder"
+                                .into(),
+                    };
+                }
+                if let Some(place) = place {
+                    match in_folder::check_git_targets(self, cmd, place) {
+                        in_folder::GitTargetCheck::InFolder => {}
+                        in_folder::GitTargetCheck::AllowedCommonDir(sub) => {
+                            rules.push(format!("git {sub} (parent repo git common-dir)"));
+                            continue;
+                        }
+                        in_folder::GitTargetCheck::Outside => {
+                            return Decision::Escalate {
+                                reason: "git targets a path outside the session's folder".into(),
+                            };
+                        }
                     }
                 }
             }

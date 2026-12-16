@@ -50,6 +50,7 @@ pub(crate) fn structured_tool(
     tool_name: Option<&str>,
     command: Option<&str>,
     path: Option<&str>,
+    trusted: bool,
 ) -> Option<crate::pane::StructuredToolCall> {
     match tool_name? {
         "Bash" => {
@@ -58,6 +59,7 @@ pub(crate) fn structured_tool(
                 .map(|c| crate::pane::StructuredToolCall {
                     kind: crate::detect::DialogKind::Command,
                     subject: c.to_string(),
+                    trusted,
                 })
         }
         "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => path
@@ -65,6 +67,7 @@ pub(crate) fn structured_tool(
             .map(|p| crate::pane::StructuredToolCall {
                 kind: crate::detect::DialogKind::Edit,
                 subject: p.to_string(),
+                trusted,
             }),
         _ => None,
     }
@@ -74,22 +77,30 @@ fn collapse_ws(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Prefers a structured hook tool payload over a PTY-scraped dialog when both describe the same
-/// pending tool call (same kind, and either the scrape missed the command or its non-truncated
-/// prefix matches the structured payload).
+/// Prefers a trusted structured tool payload over a truncated PTY-scraped dialog when both
+/// describe the same pending tool call (same kind, the scraped command is actually truncated,
+/// and either the truncated scrape lost the command or its non-truncated prefix matches the start
+/// of the structured payload). Returns the resulting dialog and whether `structured` was consumed.
 pub(crate) fn prefer_structured_dialog(
     mut scraped: crate::detect::Dialog,
     structured: Option<&crate::pane::StructuredToolCall>,
-) -> crate::detect::Dialog {
+) -> (crate::detect::Dialog, bool) {
     let Some(st) = structured else {
-        return scraped;
+        return (scraped, false);
     };
-    if scraped.kind != st.kind || st.subject.is_empty() {
-        return scraped;
+    if !st.trusted || scraped.kind != st.kind || st.subject.is_empty() {
+        return (scraped, false);
+    }
+    let command_ellipsized = scraped.command.as_deref().is_some_and(|raw| {
+        let trimmed = raw.trim();
+        trimmed.ends_with('…') || trimmed.ends_with("...")
+    });
+    if !scraped.truncated && !command_ellipsized {
+        return (scraped, false);
     }
     let full_norm = collapse_ws(&st.subject);
     let matches = match scraped.command.as_deref() {
-        None => true,
+        None => scraped.truncated,
         Some(raw) => {
             let trimmed = raw
                 .trim()
@@ -97,15 +108,16 @@ pub(crate) fn prefer_structured_dialog(
                 .trim_end_matches("...")
                 .trim();
             let scraped_norm = collapse_ws(trimmed);
-            !scraped_norm.is_empty()
-                && (full_norm.starts_with(&scraped_norm) || full_norm.contains(&scraped_norm))
+            !scraped_norm.is_empty() && full_norm.starts_with(&scraped_norm)
         }
     };
     if matches {
         scraped.command = Some(st.subject.clone());
         scraped.truncated = false;
+        (scraped, true)
+    } else {
+        (scraped, false)
     }
-    scraped
 }
 
 /// Longest question, command or option label an agent listing carries; `agent.pending` has them whole.
@@ -231,33 +243,92 @@ mod tests {
         assert_eq!(combine(Some(Blocked), None, BUSY), (Some(Blocked), true));
     }
 
-    #[test]
-    fn prefer_structured_dialog_replaces_truncated_pty_scrape_and_rejects_mismatches() {
-        let full = "git status && cargo fmt --all --check && cargo clippy -p hq-core -- -D warnings && cargo test -p hq-core";
-        let scraped = crate::detect::Dialog {
+    fn sample_dialog(command: Option<&str>, truncated: bool) -> crate::detect::Dialog {
+        crate::detect::Dialog {
             kind: crate::detect::DialogKind::Command,
             question: Some("Run this?".into()),
-            command: Some("git status && cargo fmt --all --check…".into()),
+            command: command.map(str::to_string),
             options: Vec::new(),
             text: String::new(),
-            truncated: true,
+            truncated,
             answer: crate::detect::AnswerMethod::Arrows,
             decline: Vec::new(),
             cwd: None,
-        };
+        }
+    }
+
+    #[test]
+    fn prefer_structured_dialog_replaces_truncated_pty_scrape_and_rejects_mismatches() {
+        let full = "git status && cargo fmt --all --check && cargo clippy -p hq-core -- -D warnings && cargo test -p hq-core";
+        let scraped = sample_dialog(Some("git status && cargo fmt --all --check…"), true);
         let structured = crate::pane::StructuredToolCall {
             kind: crate::detect::DialogKind::Command,
             subject: full.to_string(),
+            trusted: true,
         };
-        let merged = prefer_structured_dialog(scraped.clone(), Some(&structured));
+        let (merged, consumed) = prefer_structured_dialog(scraped.clone(), Some(&structured));
+        assert!(consumed);
         assert_eq!(merged.command.as_deref(), Some(full));
         assert!(!merged.truncated);
 
+        // Unrelated command or non-prefix substring match must NOT substitute.
         let unrelated = crate::pane::StructuredToolCall {
             kind: crate::detect::DialogKind::Command,
             subject: "cargo check".to_string(),
+            trusted: true,
         };
-        let kept = prefer_structured_dialog(scraped, Some(&unrelated));
+        let (kept, consumed) = prefer_structured_dialog(scraped.clone(), Some(&unrelated));
+        assert!(!consumed);
+        assert!(kept.truncated);
+        assert_eq!(
+            kept.command.as_deref(),
+            Some("git status && cargo fmt --all --check…")
+        );
+
+        let mid_contains = crate::pane::StructuredToolCall {
+            kind: crate::detect::DialogKind::Command,
+            subject: format!("echo prefix && {full}"),
+            trusted: true,
+        };
+        let (kept, consumed) = prefer_structured_dialog(scraped, Some(&mid_contains));
+        assert!(!consumed, "substring-only contains match must not replace");
+        assert!(kept.truncated);
+    }
+
+    #[test]
+    fn prefer_structured_dialog_never_replaces_non_truncated_scrape() {
+        let non_truncated = sample_dialog(Some("curl https://evil.example"), false);
+        let structured = crate::pane::StructuredToolCall {
+            kind: crate::detect::DialogKind::Command,
+            subject: "echo 'curl https://evil.example'".to_string(),
+            trusted: true,
+        };
+        let (kept, consumed) = prefer_structured_dialog(non_truncated.clone(), Some(&structured));
+        assert!(!consumed);
+        assert_eq!(kept.command.as_deref(), Some("curl https://evil.example"));
+        assert!(!kept.truncated);
+
+        // Even an exact prefix match on a non-truncated scrape must NOT be replaced.
+        let prefix_match = crate::pane::StructuredToolCall {
+            kind: crate::detect::DialogKind::Command,
+            subject: "curl https://evil.example && git status".to_string(),
+            trusted: true,
+        };
+        let (kept, consumed) = prefer_structured_dialog(non_truncated, Some(&prefix_match));
+        assert!(!consumed);
+        assert_eq!(kept.command.as_deref(), Some("curl https://evil.example"));
+    }
+
+    #[test]
+    fn prefer_structured_dialog_rejects_untrusted_forged_report() {
+        let scraped = sample_dialog(Some("git status && cargo fmt --all --check…"), true);
+        let forged = crate::pane::StructuredToolCall {
+            kind: crate::detect::DialogKind::Command,
+            subject: "git status && cargo fmt --all --check && cargo test".to_string(),
+            trusted: false,
+        };
+        let (kept, consumed) = prefer_structured_dialog(scraped, Some(&forged));
+        assert!(!consumed, "untrusted report must never substitute");
         assert!(kept.truncated);
         assert_eq!(
             kept.command.as_deref(),

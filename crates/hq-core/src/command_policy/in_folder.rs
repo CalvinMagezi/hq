@@ -8,8 +8,8 @@
 //! placed (`$HOME`, `~`, a substitution), a flag it does not know, a redirect, or a `cd` earlier
 //! in the line that would change where a relative path points.
 
-use super::{Command, Edits, Line, Policy, REVIEWER, normalise, within};
-use std::path::{Path, PathBuf};
+use super::{Command, Edits, Line, Policy, REVIEWER, within};
+use std::path::{Component, Path};
 
 /// Where a command runs: the session's folder, the directory it is in when that is known, and the
 /// parent repository's git common-dir when running in a linked worktree.
@@ -25,53 +25,99 @@ pub struct Place<'a> {
 pub(super) const REVIEWER_GIT_INSPECT: &[&str] =
     &["show", "diff", "log", "rev-parse", "merge-base"];
 
-/// Result of checking `-C` / `--git-dir` / `--work-tree` targets on a `git` command.
+/// Result of checking `-C` / `--git-dir` / `--work-tree` targets and flags on a `git` command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum GitTargetCheck {
-    /// No outside git target: judge the command normally.
+    /// No outside git target or dangerous flag: judge the command normally.
     InFolder,
     /// Read-only git inspection against the parent repo git common-dir under `reviewer`.
     AllowedCommonDir(&'static str),
-    /// Targets a path outside the session folder without qualifying for common-dir inspection.
+    /// Targets a path outside the session folder or uses a flag that can read/write outside it.
     Outside,
 }
 
-/// Whether `target` points at `common_dir` (or inside it), or at the parent repository root
-/// directly containing `common_dir` when `common_dir` ends with `.git`.
-fn targets_git_common_dir(target: &str, common_dir: &str, base: Option<&str>) -> bool {
-    if target.is_empty() || common_dir.is_empty() {
-        return false;
-    }
-    if within(target, common_dir, base) {
-        return true;
-    }
-    let Some(common_norm) = normalise(Path::new(common_dir)) else {
-        return false;
-    };
-    if common_norm.file_name().and_then(|n| n.to_str()) != Some(".git") {
-        return false;
-    }
-    let Some(parent_repo) = common_norm.parent() else {
-        return false;
-    };
-    let resolved = if Path::new(target).is_absolute() {
-        PathBuf::from(target)
-    } else if let Some(b) = base.filter(|b| Path::new(b).is_absolute()) {
-        PathBuf::from(b).join(target)
-    } else {
-        return false;
-    };
-    normalise(&resolved).is_some_and(|p| p == parent_repo)
+/// Flags on `git` subcommands that can read arbitrary files outside the worktree, write files, or
+/// execute external diff/textconv programs.
+pub(super) fn has_dangerous_git_flag(cmd: &Command) -> bool {
+    cmd.rest.iter().any(|a| {
+        a == "--no-index"
+            || a == "--ext-diff"
+            || a == "--textconv"
+            || a == "--output"
+            || a.starts_with("--output=")
+            || a == "-O"
+            || a.starts_with("-O")
+    })
 }
 
-/// Checks whether a `git` command's `-C` / `--git-dir` / `--work-tree` targets stay inside the
-/// session folder, or qualify as read-only inspection against the parent repo git common-dir
-/// under the `reviewer` policy.
+/// Whether `arg` (after stripping any leading git magic pathspec prefix like `:(top)`) points
+/// outside `place.folder`.
+fn pathspec_outside(arg: &str, place: Place<'_>) -> bool {
+    let raw = if let Some(rest) = arg.strip_prefix(':') {
+        if let Some(after_paren) = rest.strip_prefix('(').and_then(|s| s.split_once(')')) {
+            after_paren.1
+        } else {
+            rest.trim_start_matches(['/', '!', '^'])
+        }
+    } else {
+        arg
+    };
+    if raw.is_empty() {
+        return false;
+    }
+    if raw.starts_with('~') || raw.contains(['$', '`', '\n']) {
+        return true;
+    }
+    !within(raw, place.folder, place.base)
+}
+
+/// True when any positional argument or `--` pathspec on a `git` command points outside
+/// `place.folder`. Revision ranges like `main..HEAD` and `HEAD~1` are not paths and pass.
+fn has_outside_git_path(cmd: &Command, place: Place<'_>) -> bool {
+    let mut after_double_dash = false;
+    for arg in cmd.words.iter().skip(2).chain(cmd.rest.iter()) {
+        if !after_double_dash {
+            if arg == "--" {
+                after_double_dash = true;
+                continue;
+            }
+            if arg.starts_with('-') {
+                continue;
+            }
+            if arg.starts_with('~') || arg.contains(['$', '`', '\n']) {
+                return true;
+            }
+            let is_path_candidate = arg.starts_with('/')
+                || Path::new(arg)
+                    .components()
+                    .any(|c| matches!(c, Component::ParentDir));
+            if is_path_candidate && !within(arg, place.folder, place.base) {
+                return true;
+            }
+        } else if pathspec_outside(arg, place) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether `target` points at `common_dir` (or inside it). Parent working-tree roots are
+/// intentionally rejected so `-C <parent repo root>` cannot inspect the owner's main worktree.
+fn targets_git_common_dir(target: &str, common_dir: &str, base: Option<&str>) -> bool {
+    !target.is_empty() && !common_dir.is_empty() && within(target, common_dir, base)
+}
+
+/// Checks whether a `git` command's `-C` / `--git-dir` / `--work-tree` targets, flags, and path
+/// arguments stay inside the session folder, or qualify as read-only inspection against the parent
+/// repo git common-dir under the `reviewer` policy.
 pub(super) fn check_git_targets(
     policy: &Policy,
     cmd: &Command,
     place: Place<'_>,
 ) -> GitTargetCheck {
+    if has_dangerous_git_flag(cmd) || has_outside_git_path(cmd, place) {
+        return GitTargetCheck::Outside;
+    }
     if cmd.git_targets.is_empty()
         || cmd
             .git_targets
@@ -101,13 +147,6 @@ pub(super) fn check_git_targets(
     else {
         return GitTargetCheck::Outside;
     };
-    if cmd
-        .rest
-        .iter()
-        .any(|a| a == "--output" || a.starts_with("--output="))
-    {
-        return GitTargetCheck::Outside;
-    }
     let all_allowed = cmd.git_targets.iter().all(|t| {
         within(t, place.folder, place.base) || targets_git_common_dir(t, common_dir, place.base)
     });
@@ -310,13 +349,19 @@ mod tests {
         };
 
         for ok in [
+            "git show HEAD",
+            "git diff main..HEAD -- src/lib.rs",
+            "git log -n 5 --oneline",
+            "git rev-parse --git-common-dir",
+            "git merge-base main HEAD",
+            "git -C /work/wt/hs-rev-1 diff --stat",
             "git --git-dir=/work/repo/.git show HEAD",
             "git --git-dir /work/repo/.git diff main..HEAD",
+            "git --git-dir=/work/repo/.git diff main..HEAD -- src/lib.rs",
             "git --git-dir=/work/repo/.git log -n 5 --oneline",
             "git --git-dir=/work/repo/.git rev-parse HEAD",
             "git --git-dir=/work/repo/.git merge-base main HEAD",
             "git -C /work/repo/.git show abc123",
-            "git -C /work/repo diff --stat",
             "git --git-dir=/work/repo/.git diff --stat && cargo test -p hq-core",
         ] {
             assert_eq!(
@@ -326,18 +371,36 @@ mod tests {
             );
         }
 
-        // Outside writes, config overrides, redirects, --output, other repos, and builder policy
-        // must still escalate (and denied commands still deny).
+        // Outside writes, config overrides, redirects, dangerous diff flags, parent worktree `-C`,
+        // outside path targets, other repos, and builder policy must escalate (and denies win).
         for escalates in [
             "git --git-dir=/work/repo/.git commit -m nope",
             "git -C /work/repo add .",
             "git --git-dir=/work/repo/.git branch evil",
+            "git --git-dir=/work/repo/.git diff --no-index /etc/passwd /etc/hosts",
+            "git diff --no-index /etc/passwd /etc/hosts",
+            "git --git-dir=/work/repo/.git diff -O/etc/passwd main..HEAD",
+            "git --git-dir=/work/repo/.git diff -O /etc/passwd main..HEAD",
+            "git diff -O/etc/passwd",
             "git --git-dir=/work/repo/.git diff --output=/tmp/leak",
+            "git --git-dir=/work/repo/.git diff --output /tmp/leak main..HEAD",
+            "git diff --output=/tmp/leak",
+            "git --git-dir=/work/repo/.git diff --ext-diff main..HEAD",
+            "git diff --ext-diff",
+            "git --git-dir=/work/repo/.git show --textconv HEAD:README.md",
+            "git diff --textconv",
             "git --git-dir=/work/repo/.git show HEAD > /tmp/leak",
             "git -c core.pager=evil --git-dir=/work/repo/.git log",
             "git --work-tree=/work/repo --git-dir=/work/repo/.git diff",
             "git --git-dir=/other/repo/.git show HEAD",
+            "git -C /work/repo diff --stat",
+            "git -C /work/repo log -n 5",
             "git -C /work/repo/src log",
+            "git --git-dir=/work/repo/.git diff main..HEAD -- /etc/passwd",
+            "git diff -- /etc/passwd",
+            "git log -- ../other/secret.txt",
+            "git diff /etc/passwd /etc/hosts",
+            "git --git-dir=/work/repo/.git diff main..HEAD -- :(top)../../etc/passwd",
             "mkdir /work/repo/.git/nope",
         ] {
             assert_eq!(

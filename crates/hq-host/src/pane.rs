@@ -132,11 +132,15 @@ pub(crate) struct Reported {
     pub event: String,
 }
 
-/// Structured command or file path reported by a `PreToolUse` hook before a dialog appears.
+/// Structured command or file path reported before a dialog appears.
+/// Only host-originated / operator-authenticated payloads (`trusted: true`) may substitute a
+/// truncated PTY scrape; pane-scoped `hq host report` payloads originate inside the agent sandbox
+/// and are untrusted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StructuredToolCall {
     pub kind: crate::detect::DialogKind,
     pub subject: String,
+    pub trusted: bool,
 }
 
 /// A dialog read off the screen, and what the screen was when it was read.
@@ -429,16 +433,33 @@ impl Pane {
             *lock(&self.session_id) = Some(id);
         }
         if let Some(t) = tool {
-            if !t.subject.is_empty() && t.subject.len() <= crate::detect::MAX_DIALOG_BYTES {
+            if t.trusted
+                && !t.subject.is_empty()
+                && t.subject.len() <= crate::detect::MAX_DIALOG_BYTES
+            {
                 *lock(&self.last_tool) = Some(t);
+            } else {
+                *lock(&self.last_tool) = None;
             }
-        } else if matches!(event, "Stop" | "UserPromptSubmit" | "SessionStart") {
+        } else if matches!(
+            event,
+            "Stop"
+                | "UserPromptSubmit"
+                | "SessionStart"
+                | "PreToolUse"
+                | "PostToolUse"
+                | "PostToolUseFailure"
+        ) {
             *lock(&self.last_tool) = None;
         }
     }
 
     pub(crate) fn structured_tool(&self) -> Option<StructuredToolCall> {
         lock(&self.last_tool).clone()
+    }
+
+    pub(crate) fn clear_structured_tool(&self) {
+        *lock(&self.last_tool) = None;
     }
 
     pub(crate) fn set_state_seq(&self, seq: u64) {
