@@ -291,6 +291,13 @@ fn keyed_provider_items(cfg: &HqConfig, env: EnvLookup<'_>, items: &mut Vec<Egre
             &["KIMI_CODE_API_KEY", "KIMI_API_KEY"][..],
             &["api.kimi.com", "api.moonshot.ai"][..],
         ),
+        (
+            "opencode-go",
+            "OpenCode Go",
+            &cfg.opencode_go_api_key,
+            &["OPENCODE_GO_API_KEY"][..],
+            &["opencode.ai"][..],
+        ),
     ] {
         if present(value, env, vars) {
             let carries = if id == "openrouter" {
@@ -362,6 +369,7 @@ fn backend_items(cfg: &HqConfig, items: &mut Vec<EgressItem>) {
                     .unwrap_or_else(|| match kind {
                         BackendKind::Openrouter => "openrouter.ai".into(),
                         BackendKind::KimiCode => "api.kimi.com".into(),
+                        BackendKind::OpencodeGo => "opencode.ai".into(),
                         BackendKind::AnthropicCompatible => "api.anthropic.com".into(),
                         _ => String::new(),
                     });

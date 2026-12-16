@@ -231,8 +231,15 @@ pub fn insert_backend(content: &str, entry: &super::BackendEntry) -> anyhow::Res
 /// Declare a new backend in `~/.hq/config.yaml`. The result is parsed back to confirm the entry
 /// is there before the file is replaced, and the previous file is kept next to it.
 pub fn declare_backend(entry: &super::BackendEntry) -> anyhow::Result<()> {
-    let path = HqConfig::config_file_path();
-    let content = std::fs::read_to_string(&path)
+    declare_backend_at(&HqConfig::config_file_path(), entry)
+}
+
+/// Declare a new backend in the config file at `path`.
+pub fn declare_backend_at(
+    path: &std::path::Path,
+    entry: &super::BackendEntry,
+) -> anyhow::Result<()> {
+    let content = std::fs::read_to_string(path)
         .map_err(|e| anyhow::anyhow!("cannot read {}: {e}", path.display()))?;
     let updated = insert_backend(&content, entry)?;
     let parsed: serde_yaml::Value = serde_yaml::from_str(&updated)
@@ -249,7 +256,7 @@ pub fn declare_backend(entry: &super::BackendEntry) -> anyhow::Result<()> {
     }
     let backup = path.with_extension("yaml.bak-model-switch");
     crate::fs_private::write_private(&backup, &content)?;
-    super::safe_write::write_config_text(&path, &updated)?;
+    super::safe_write::write_config_text(path, &updated)?;
     Ok(())
 }
 

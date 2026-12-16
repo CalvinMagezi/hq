@@ -25,6 +25,7 @@ use crate::provider::{ChatRequest, ChatResponse, LlmError, LlmProvider, StreamCh
 #[derive(Debug, Clone, Default)]
 pub struct ConfigCredentials {
     pub kimi_code: Option<String>,
+    pub opencode_go: Option<String>,
     pub openrouter: Option<String>,
     pub anthropic: Option<String>,
     pub openai: Option<String>,
@@ -40,6 +41,7 @@ impl ConfigCredentials {
         };
         Self {
             kimi_code: clean(&config.kimi_code_api_key),
+            opencode_go: clean(&config.opencode_go_api_key),
             openrouter: clean(&config.openrouter_api_key),
             anthropic: clean(&config.anthropic_api_key),
             openai: clean(&config.openai_api_key),
@@ -70,6 +72,7 @@ pub fn resolve_credential(entry: &BackendEntry, creds: &ConfigCredentials) -> Op
     let fallback = match entry.kind {
         _ if !entry.may_use_config_key() => None,
         BackendKind::KimiCode => creds.kimi_code.clone(),
+        BackendKind::OpencodeGo => creds.opencode_go.clone(),
         BackendKind::Openrouter => creds.openrouter.clone(),
         BackendKind::AnthropicCompatible => creds.anthropic.clone(),
         BackendKind::OpenaiCompatible => creds.openai.clone(),
@@ -168,7 +171,10 @@ fn build_api_provider(
                 .with_http_client(socket_client(entry)?);
             Ok(Some(with_prompted_tools(entry, Arc::new(provider))))
         }
-        BackendKind::Openrouter | BackendKind::KimiCode | BackendKind::OpenaiCompatible => {
+        BackendKind::Openrouter
+        | BackendKind::KimiCode
+        | BackendKind::OpencodeGo
+        | BackendKind::OpenaiCompatible => {
             let endpoint = endpoint()?;
             Ok(resolve_credential(entry, creds).map(|key| {
                 let provider =
@@ -221,9 +227,10 @@ fn should_fail_over(err: &anyhow::Error) -> bool {
 
 fn backend_class(entry: &BackendEntry) -> ProviderClass {
     match entry.kind {
-        BackendKind::GithubCopilotApi | BackendKind::GithubCopilotCli | BackendKind::KimiCode => {
-            ProviderClass::Flat
-        }
+        BackendKind::GithubCopilotApi
+        | BackendKind::GithubCopilotCli
+        | BackendKind::KimiCode
+        | BackendKind::OpencodeGo => ProviderClass::Flat,
         _ => ProviderClass::of_endpoint(entry.resolved_endpoint().as_deref()),
     }
 }

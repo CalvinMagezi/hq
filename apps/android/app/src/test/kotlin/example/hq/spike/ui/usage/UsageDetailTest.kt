@@ -248,4 +248,26 @@ class UsageDetailTest {
             text.split(Regex("(?<=[.!?])\\s+")).forEach { assertTrue(it, it.trim().split(Regex("\\s+")).size <= 15) }
         }
     }
+
+    @Test fun opencodeGoAllowanceWindowsRenderAllThreeAndTightestChip() {
+        val provider = """{"balance":null,"spend":null,"limit_remaining":null,"windows":[
+            {"name":"rolling","used_percent":12,"resets_at":"2026-10-14T11:00:00Z"},
+            {"name":"weekly","used_percent":85,"resets_at":"2026-10-19T00:00:00Z"},
+            {"name":"monthly","used_percent":40,"resets_at":"2026-11-01T00:00:00Z"}
+        ]}"""
+        val snap = UsageSnapshot(
+            settings = settings("opencode.ai", "deepseek-v4.1-flash"),
+            providers = row("ok", provider),
+        )
+        val d = detail(snap)!!
+        assertEquals("OpenCode Go", d.provider)
+        assertEquals(listOf("5 hours", "Week", "Month"), d.windows.map { it.label })
+        assertEquals(listOf("12% used", "85% used", "40% used"), d.windows.map { it.used })
+        assertEquals(listOf(LineTone.Good, LineTone.Warn, LineTone.Good), d.windows.map { it.tone })
+        assertTrue(d.windows.all { it.reset != null })
+
+        val chip = UsageWords.chip(testWords(), snap)!!
+        assertEquals("OpenCode Go 85%", chip.label)
+        assertEquals(ChipTone.Warning, chip.tone)
+    }
 }

@@ -73,6 +73,7 @@ fun UsageSheet(detail: UsageDetail, onSpending: () -> Unit, onService: () -> Uni
             Who(detail)
             detail.status?.let { Text(it, style = HqType.BodySm, color = Mts.InkMuted) }
             detail.localNote?.let { Text(it, style = HqType.BodySm, color = Mts.InkMuted) }
+            if (detail.windows.isNotEmpty()) AllowanceWindows(detail.windows)
             if (detail.spent.isNotEmpty()) Spent(detail.spent, detail.spentNote)
             detail.limit?.let { Limit(it) }
             Column {
@@ -153,6 +154,26 @@ private fun Limit(l: DailyLimit) {
         }
         Text(l.stand, style = Small, color = if (l.tone == LineTone.Good) Mts.InkMuted else toneColor(l.tone))
         l.reset?.let { Text(it, style = Small, color = Mts.InkMuted) }
+    }
+}
+
+/** Subscription allowance windows (5 hours, Week, Month), reusing the existing meter tones. */
+@Composable
+private fun AllowanceWindows(windows: List<WindowRow>) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.testTag("usage-windows")) {
+        Text(stringResource(R.string.usage_window_heading).uppercase(), style = HqType.Group, color = Mts.InkMuted)
+        windows.forEach { win ->
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(win.label, style = HqType.BodySmBold, color = Mts.Ink, modifier = Modifier.weight(1f))
+                    Text(win.used, style = Small, color = if (win.tone == LineTone.Good) Mts.InkMuted else toneColor(win.tone))
+                }
+                Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(Mts.Surface200)) {
+                    Box(Modifier.fillMaxWidth(win.fraction).fillMaxHeight().background(toneColor(win.tone), RoundedCornerShape(4.dp)))
+                }
+                win.reset?.let { Text(it, style = Small, color = Mts.InkMuted) }
+            }
+        }
     }
 }
 

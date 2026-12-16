@@ -53,6 +53,8 @@ pub struct OpenRouterProvider {
     responses_api: bool,
     /// How long a raw stream may go without a byte before it counts as stalled.
     stream_idle: Duration,
+    #[cfg(test)]
+    opencode_host_override: bool,
 }
 
 impl OpenRouterProvider {
@@ -80,6 +82,8 @@ impl OpenRouterProvider {
             thinking_effort: None,
             responses_api: false,
             stream_idle: crate::http::STREAM_IDLE_TIMEOUT,
+            #[cfg(test)]
+            opencode_host_override: false,
         }
     }
 
@@ -108,6 +112,12 @@ impl OpenRouterProvider {
         self
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_opencode_headers_for_test(mut self) -> Self {
+        self.opencode_host_override = true;
+        self
+    }
+
     fn is_kimi_family(&self) -> bool {
         self.api_base.contains("moonshot") || self.api_base.contains("kimi")
     }
@@ -124,6 +134,29 @@ impl OpenRouterProvider {
 
     fn is_copilot_endpoint(&self) -> bool {
         self.api_base.contains("githubcopilot.com")
+    }
+
+    fn is_opencode_go_endpoint(&self) -> bool {
+        #[cfg(test)]
+        if self.opencode_host_override {
+            return true;
+        }
+        is_opencode_go_host(&self.api_base)
+    }
+
+    /// Attach OpenCode Go's required session and user-agent headers when the
+    /// endpoint host is exactly `opencode.ai`. A no-op for every other host.
+    fn attach_opencode_headers(
+        &self,
+        builder: reqwest::RequestBuilder,
+        request: &ChatRequest,
+    ) -> reqwest::RequestBuilder {
+        if !self.is_opencode_go_endpoint() {
+            return builder;
+        }
+        builder
+            .header("x-opencode-session", opencode_session_id(request))
+            .header("User-Agent", OPENCODE_USER_AGENT)
     }
 
     /// Attach GitHub's editor-attribution headers when posting to a Copilot
@@ -248,6 +281,39 @@ impl OpenRouterProvider {
             );
         }
     }
+}
+
+/// `User-Agent` sent to OpenCode Go (required instead of the HTTP library default).
+pub(crate) const OPENCODE_USER_AGENT: &str = concat!("agent-hq/", env!("CARGO_PKG_VERSION"));
+
+/// True only when `api_base` parses as a URL whose host is exactly `opencode.ai`.
+pub(crate) fn is_opencode_go_host(api_base: &str) -> bool {
+    reqwest::Url::parse(api_base)
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.eq_ignore_ascii_case("opencode.ai")))
+        .unwrap_or(false)
+}
+
+/// Stable per-conversation `x-opencode-session` value derived from the model
+/// and the first non-system message. Because `ChatRequest` carries no explicit
+/// conversation id, hashing the model plus the opening non-system turn keeps
+/// the session id identical across all follow-up turns of one conversation.
+pub(crate) fn opencode_session_id(request: &ChatRequest) -> String {
+    let first_turn = request
+        .messages
+        .iter()
+        .find(|m| m.role != MessageRole::System)
+        .map(|m| m.content.as_str())
+        .unwrap_or("");
+    let payload = format!("{}\0{first_turn}", request.model);
+    let digest = hq_core::approval_key::hmac_sha256(b"opencode-go-session-v1", payload.as_bytes());
+    let mut id = String::with_capacity(3 + 32);
+    id.push_str("hq-");
+    for byte in &digest[..16] {
+        use std::fmt::Write;
+        let _ = write!(&mut id, "{byte:02x}");
+    }
+    id
 }
 
 /// Puts a cache breakpoint on the message before the newest turn-context note. The note changes

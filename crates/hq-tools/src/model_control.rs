@@ -821,6 +821,77 @@ mod tests {
         assert!(lent().front.is_none());
     }
 
+    #[tokio::test]
+    async fn opencode_go_appears_in_picker_and_switches_freely_with_copilot_catalog() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yaml");
+        std::fs::write(
+            &path,
+            concat!(
+                "default_model: x\n",
+                "backends:\n",
+                "  version: 1\n",
+                "  primary: opencode-go\n",
+                "  fallbacks:\n",
+                "    - copilot\n",
+                "  backends:\n",
+                "  - name: opencode-go\n",
+                "    kind: opencode-go\n",
+                "    model: deepseek-v4.1-flash\n",
+                "    enabled: true\n",
+                "  - name: copilot\n",
+                "    kind: github-copilot-api\n",
+                "    model: claude-sonnet-5\n",
+                "    enabled: true\n",
+            ),
+        )
+        .unwrap();
+        unsafe { std::env::set_var("HQ_CONFIG_PATH", &path) };
+        let home = dir.path().join("home");
+        unsafe { std::env::set_var("HOME", &home) };
+        let catalog = vec![catalog_model(
+            "claude-sonnet-5-1m",
+            &["/v1/messages", "/chat/completions"],
+        )];
+
+        // Appears in GET /api/models (picker::build_list) and is active.
+        let cfg = HqConfig::load().unwrap();
+        let list = picker::build_list(
+            &cfg,
+            &picker::Catalog {
+                models: catalog.clone(),
+                fetched_at: None,
+                stale: false,
+                error: None,
+            },
+            &picker::Lent::default(),
+        );
+        assert_eq!(list.active_backend, "opencode-go");
+        assert!(list.chain.iter().any(|row| {
+            row["backend"] == "opencode-go"
+                && row["model"] == "deepseek-v4.1-flash"
+                && row["active"] == true
+        }));
+
+        // Picking a Copilot catalog model still works when opencode-go is primary.
+        let to_copilot = switch_primary("claude-sonnet-5-1m", Some(&catalog))
+            .await
+            .unwrap();
+        assert!(to_copilot.changed);
+        assert_eq!(to_copilot.backend, "claude-sonnet-5-1m");
+        assert_eq!(
+            HqConfig::load().unwrap().backends.primary,
+            "claude-sonnet-5-1m"
+        );
+
+        // Picking opencode-go again switches primary back cleanly.
+        let back = switch_primary("opencode-go", Some(&catalog)).await.unwrap();
+        assert!(back.changed);
+        assert_eq!(back.backend, "opencode-go");
+        assert_eq!(HqConfig::load().unwrap().backends.primary, "opencode-go");
+        assert_eq!(back.active_model, "deepseek-v4.1-flash");
+    }
+
     #[test]
     fn the_switch_tool_needs_a_live_user_turn_and_the_catalog_tool_is_read_only() {
         assert!(ModelSwitchTool.requires_live_user_turn());

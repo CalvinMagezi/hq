@@ -553,6 +553,7 @@ object SettingsWords {
         "open_router" -> "https://openrouter.ai/keys"
         "anthropic" -> "https://console.anthropic.com/settings/keys"
         "google" -> "https://aistudio.google.com/apikey"
+        "opencode_go" -> "https://opencode.ai"
         else -> null
     }
 
@@ -803,7 +804,7 @@ object SettingsWords {
     /** "openrouter" reads "OpenRouter"; a name nobody mapped is only capitalised. */
     fun serviceName(id: String): String = SERVICE_NAMES[id.lowercase()] ?: id.replaceFirstChar(Char::uppercase)
 
-    private val SERVICE_NAMES = mapOf("openrouter" to "OpenRouter", "anthropic" to "Anthropic", "openai" to "OpenAI", "google" to "Google", "ollama" to "Ollama", "copilot" to "GitHub Copilot")
+    private val SERVICE_NAMES = mapOf("openrouter" to "OpenRouter", "anthropic" to "Anthropic", "openai" to "OpenAI", "google" to "Google", "ollama" to "Ollama", "copilot" to "GitHub Copilot", "opencode-go" to "OpenCode Go", "opencode_go" to "OpenCode Go")
 
     /** "provider:openrouter" reads "OpenRouter only", "model:anthropic/claude-x" reads "claude-x only", and a global budget reads "All AI spending". */
     fun scopeTitle(w: Words, scope: String): String = when {

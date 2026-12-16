@@ -1,15 +1,15 @@
 //! Chat and streaming transport: the LlmProvider impl, Responses POST, and raw SSE.
 
 use anyhow::{Context, Result};
-use async_openai::types::{ChatCompletionStreamOptions, CreateChatCompletionStreamResponse};
+use async_openai::types::ChatCompletionStreamOptions;
 use async_trait::async_trait;
 use futures::StreamExt;
 use std::pin::Pin;
 use tokio_stream::Stream;
 
 use super::stream::{
-    CostSidecar, finalize_openai_stream, finalize_openai_stream_with_cost, parse_stream_chunk,
-    stream_with_truncation_retry,
+    CostSidecar, SseFrame, finalize_openai_stream, finalize_openai_stream_with_cost,
+    parse_sse_frame, stream_with_truncation_retry,
 };
 use super::wire::{build_request, classify_openai_error, parse_flexible_response};
 use super::{
@@ -31,6 +31,25 @@ fn with_referer(
     }
 }
 
+fn extract_error_message(body: &str, fallback: &str) -> String {
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return fallback.to_string();
+    }
+    if let Ok(json) = serde_json::from_str::<serde_json::Value>(trimmed)
+        && let Some(msg) = json
+            .pointer("/error/message")
+            .or_else(|| json.get("message"))
+            .or_else(|| json.get("error"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    {
+        return msg[..msg.floor_char_boundary(300)].to_string();
+    }
+    trimmed[..trimmed.floor_char_boundary(300)].to_string()
+}
+
 #[async_trait]
 impl LlmProvider for OpenRouterProvider {
     fn name(&self) -> &str {
@@ -41,7 +60,7 @@ impl LlmProvider for OpenRouterProvider {
         if self.responses_api {
             let body = crate::responses::build_body(request, false);
             let json: serde_json::Value = self
-                .post_responses(&body, None)
+                .post_responses(&body, request, None)
                 .await?
                 .json()
                 .await
@@ -68,8 +87,9 @@ impl LlmProvider for OpenRouterProvider {
                     .header("X-Title", "Agent HQ"),
                 hq_core::config::http_referer().as_deref(),
             );
+            let builder = self.attach_copilot_headers(builder);
             let resp = self
-                .attach_copilot_headers(builder)
+                .attach_opencode_headers(builder, request)
                 .json(&body)
                 .send()
                 .await
@@ -87,31 +107,53 @@ impl LlmProvider for OpenRouterProvider {
                 return Err(LlmError::RateLimit { retry_after: None }.into());
             }
             if status == 402 {
+                let text = resp.text().await.unwrap_or_default();
                 return Err(LlmError::Auth {
                     status: 402,
-                    message: "Model requires payment or insufficient credits".to_string(),
+                    message: extract_error_message(
+                        &text,
+                        "Model requires payment or insufficient credits",
+                    ),
                 }
                 .into());
             }
             if status == 401 || status == 403 {
+                let text = resp.text().await.unwrap_or_default();
                 return Err(LlmError::Auth {
                     status,
-                    message: "Unauthorized".to_string(),
+                    message: extract_error_message(&text, "Unauthorized"),
                 }
                 .into());
             }
             if (500..600).contains(&status) {
+                let text = resp.text().await.unwrap_or_default();
+                let fallback = format!("OpenRouter returned {status}");
                 return Err(LlmError::ServerError {
                     status,
-                    message: format!("OpenRouter returned {status}"),
+                    message: extract_error_message(&text, &fallback),
                 }
                 .into());
             }
 
-            let parsed: serde_json::Value = resp
-                .json()
+            let raw_body = resp
+                .text()
                 .await
                 .map_err(|e| LlmError::Other(anyhow::anyhow!("failed to read response: {e}")))?;
+            let parsed: serde_json::Value = match serde_json::from_str(&raw_body) {
+                Ok(v) => v,
+                Err(_) if !(200..300).contains(&status) => {
+                    return Err(LlmError::Other(anyhow::anyhow!(
+                        "HTTP {status}: {}",
+                        extract_error_message(&raw_body, "request failed")
+                    ))
+                    .into());
+                }
+                Err(e) => {
+                    return Err(
+                        LlmError::Other(anyhow::anyhow!("failed to read response: {e}")).into(),
+                    );
+                }
+            };
 
             // Check for API-level errors in the response body
             if let Some(err) = parsed.get("error") {
@@ -229,10 +271,10 @@ impl LlmProvider for OpenRouterProvider {
         // client cannot carry extra fields, so stream raw SSE into the same
         // finalizer instead. Copilot needs the raw path for a different
         // reason (see `is_copilot_endpoint`), not body fixups.
-        if self.is_kimi_family() || self.is_copilot_endpoint() {
+        if self.is_kimi_family() || self.is_copilot_endpoint() || self.is_opencode_go_endpoint() {
             let mut body = serde_json::to_value(&oai_request).context("serialize request")?;
             self.mutate_body_for_endpoint(&mut body, request);
-            let inner = self.raw_sse_stream(body, None).await?;
+            let inner = self.raw_sse_stream(body, request, None).await?;
             return Ok(Box::pin(finalize_openai_stream(
                 inner,
                 request.model.clone(),
@@ -249,7 +291,9 @@ impl LlmProvider for OpenRouterProvider {
                 let model = request.model.clone();
                 async move {
                     let sidecar = CostSidecar::default();
-                    let inner = self.raw_sse_stream(body, Some(sidecar.clone())).await?;
+                    let inner = self
+                        .raw_sse_stream(body, request, Some(sidecar.clone()))
+                        .await?;
                     Ok(Box::pin(finalize_openai_stream_with_cost(
                         inner,
                         model,
@@ -311,6 +355,7 @@ impl OpenRouterProvider {
     async fn post_responses(
         &self,
         body: &serde_json::Value,
+        request: &ChatRequest,
         header_wait: Option<std::time::Duration>,
     ) -> Result<reqwest::Response> {
         let (api_base, auth_token) = self.copilot_aware_credential().await;
@@ -323,12 +368,13 @@ impl OpenRouterProvider {
                 .post(&url)
                 .header("Authorization", format!("Bearer {auth_token}"))
                 .header("Content-Type", "application/json");
-            let request = self.attach_copilot_headers(builder).json(body);
+            let builder = self.attach_copilot_headers(builder);
+            let request_builder = self.attach_opencode_headers(builder, request).json(body);
             let sent = match header_wait {
-                Some(wait) => crate::http::send_within(request, wait)
+                Some(wait) => crate::http::send_within(request_builder, wait)
                     .await
                     .map_err(crate::http::Stalled::into_error)?,
-                None => request.send().await,
+                None => request_builder.send().await,
             };
             let resp = sent.map_err(|e| LlmError::from_request_error(&e))?;
             let status = resp.status().as_u16();
@@ -354,7 +400,7 @@ impl OpenRouterProvider {
     ) -> Result<Pin<Box<dyn Stream<Item = Result<StreamChunk>> + Send>>> {
         let body = crate::responses::build_body(request, true);
         let resp = self
-            .post_responses(&body, Some(crate::http::STREAM_START_TIMEOUT))
+            .post_responses(&body, request, Some(crate::http::STREAM_START_TIMEOUT))
             .await?;
         let idle = self.stream_idle;
         let (tx, rx) = tokio::sync::mpsc::channel::<Result<StreamChunk>>(64);
@@ -426,13 +472,11 @@ impl OpenRouterProvider {
     async fn raw_sse_stream(
         &self,
         body: serde_json::Value,
+        request: &ChatRequest,
         sidecar: Option<CostSidecar>,
     ) -> Result<
         tokio_stream::wrappers::ReceiverStream<
-            std::result::Result<
-                CreateChatCompletionStreamResponse,
-                async_openai::error::OpenAIError,
-            >,
+            std::result::Result<SseFrame, async_openai::error::OpenAIError>,
         >,
     > {
         use async_openai::error::OpenAIError;
@@ -449,8 +493,9 @@ impl OpenRouterProvider {
                 .header("Content-Type", "application/json")
                 .header("Accept", "text/event-stream")
                 .timeout(STREAM_TOTAL_TIMEOUT);
+            let builder = self.attach_copilot_headers(builder);
             let resp = crate::http::send_within(
-                self.attach_copilot_headers(builder).json(&body),
+                self.attach_opencode_headers(builder, request).json(&body),
                 crate::http::STREAM_START_TIMEOUT,
             )
             .await
@@ -463,16 +508,21 @@ impl OpenRouterProvider {
                 return Err(LlmError::RateLimit { retry_after: None }.into());
             }
             if status == 402 {
+                let text = resp.text().await.unwrap_or_default();
                 return Err(LlmError::Auth {
                     status: 402,
-                    message: "Model requires payment or insufficient credits".to_string(),
+                    message: extract_error_message(
+                        &text,
+                        "Model requires payment or insufficient credits",
+                    ),
                 }
                 .into());
             }
             if status == 401 || status == 403 {
+                let text = resp.text().await.unwrap_or_default();
                 return Err(LlmError::Auth {
                     status,
-                    message: "Unauthorized".to_string(),
+                    message: extract_error_message(&text, "Unauthorized"),
                 }
                 .into());
             }
@@ -502,10 +552,10 @@ impl OpenRouterProvider {
             break resp;
         };
 
-        let (tx, rx) = tokio::sync::mpsc::channel::<
-            std::result::Result<CreateChatCompletionStreamResponse, OpenAIError>,
-        >(64);
+        let (tx, rx) = tokio::sync::mpsc::channel::<std::result::Result<SseFrame, OpenAIError>>(64);
         let idle = self.stream_idle;
+        // Reasoning counts as output and so blocks failover, so other providers keep dropping it.
+        let keep_reasoning = self.is_opencode_go_endpoint();
         tokio::spawn(async move {
             let mut byte_stream = resp.bytes_stream();
             let mut buf: Vec<u8> = Vec::new();
@@ -543,9 +593,12 @@ impl OpenRouterProvider {
                             if let Some(cell) = sidecar.as_ref() {
                                 note_billed_cost(cell, payload);
                             }
-                            match parse_stream_chunk(payload) {
-                                Ok(chunk) => {
-                                    if tx.send(Ok(chunk)).await.is_err() {
+                            match parse_sse_frame(payload) {
+                                Ok(mut frame) => {
+                                    if !keep_reasoning {
+                                        frame.reasoning = None;
+                                    }
+                                    if tx.send(Ok(frame)).await.is_err() {
                                         return;
                                     }
                                 }

@@ -85,6 +85,12 @@ fn key_presence(config: &HqConfig, env_set: &dyn Fn(&str) -> bool) -> Value {
             &config.google_ai_api_key,
             env_set
         ),
+        editable_key(
+            "OpenCode Go",
+            SetupProvider::OpencodeGo,
+            &config.opencode_go_api_key,
+            env_set
+        ),
         fixed_key(
             "DeepSeek",
             &config.deepseek_api_key,

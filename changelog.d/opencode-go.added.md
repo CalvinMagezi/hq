@@ -1,0 +1,1 @@
+**OpenCode Go as a model provider.** You can now add an OpenCode Go API key in Settings (web and Android), pick `opencode-go` (`deepseek-v4.1-flash`) alongside GitHub Copilot and other backends, and see your 5-hour, weekly, and monthly allowance windows and reset times on the Usage screen and home balance chip.

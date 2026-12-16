@@ -115,6 +115,11 @@ pub(crate) fn keyed_providers(
         openrouter: has(&OPENROUTER, &["OPENROUTER_API_KEY"]),
         anthropic: has(&ANTHROPIC, &["ANTHROPIC_API_KEY"]),
         google: has(&GOOGLE_AI, &["GOOGLE_AI_API_KEY", "GEMINI_API_KEY"]),
+        opencode_go: config
+            .opencode_go_api_key
+            .as_deref()
+            .is_some_and(|k| !k.trim().is_empty())
+            || env_has(&["OPENCODE_GO_API_KEY"]),
     }
 }
 

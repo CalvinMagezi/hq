@@ -15,7 +15,7 @@ use hq_llm::backend_chain::{ConfigCredentials, resolve_credential};
 use hq_llm::provider::LlmError;
 use hq_llm::provider_usage::{
     Adapter, ProviderReading, adapter_for, read_anthropic_admin, read_deepseek, read_moonshot,
-    read_openrouter,
+    read_opencode_go, read_openrouter,
 };
 use hq_llm::router::ANTHROPIC_API_PROVIDER;
 use serde::Serialize;
@@ -29,6 +29,7 @@ use crate::error::ApiError;
 const CACHE_TTL: Duration = Duration::from_secs(60);
 const DEFAULT_OPENROUTER_BASE: &str = "https://openrouter.ai/api/v1";
 const DEFAULT_ANTHROPIC_BASE: &str = "https://api.anthropic.com/v1";
+const DEFAULT_OPENCODE_GO_BASE: &str = "https://opencode.ai/inference/go/openai/v1";
 
 type Fetched = Result<ProviderReading, Failure>;
 
@@ -86,6 +87,10 @@ fn is_anthropic_api(entry: &BackendEntry) -> bool {
 fn is_empty(reading: &ProviderReading) -> bool {
     reading.balance.as_ref().is_some_and(|b| b.amount <= 0.0)
         || reading.limit_remaining.is_some_and(|left| left <= 0.0)
+        || reading
+            .windows
+            .iter()
+            .any(|w| w.rate_limited || w.used_percent >= 100.0)
 }
 
 fn row(
@@ -159,6 +164,10 @@ async fn fetch_for(
         Adapter::AnthropicAdmin => {
             let base = endpoint.as_deref().unwrap_or(DEFAULT_ANTHROPIC_BASE);
             read_anthropic_admin(base, key, now).await
+        }
+        Adapter::OpencodeGo => {
+            let base = endpoint.as_deref().unwrap_or(DEFAULT_OPENCODE_GO_BASE);
+            read_opencode_go(base, key).await
         }
         Adapter::Subscription | Adapter::Local | Adapter::LedgerOnly => {
             Ok(ProviderReading::default())
@@ -386,6 +395,7 @@ mod tests {
             }),
             spend: None,
             limit_remaining,
+            windows: Vec::new(),
         }
     }
 
@@ -411,5 +421,43 @@ mod tests {
             "ok",
             "a provider that reports no balance is not empty"
         );
+    }
+
+    #[test]
+    fn a_rate_limited_or_full_allowance_window_marks_the_provider_empty() {
+        use hq_llm::provider_usage::UsageWindow;
+
+        let ok_windows = ProviderReading {
+            windows: vec![UsageWindow {
+                name: "rolling".into(),
+                used_percent: 42.0,
+                resets_at: None,
+                rate_limited: false,
+            }],
+            ..ProviderReading::default()
+        };
+        assert_eq!(status_of(ok_windows), "ok");
+
+        let full_window = ProviderReading {
+            windows: vec![UsageWindow {
+                name: "weekly".into(),
+                used_percent: 100.0,
+                resets_at: None,
+                rate_limited: false,
+            }],
+            ..ProviderReading::default()
+        };
+        assert_eq!(status_of(full_window), "empty");
+
+        let limited_window = ProviderReading {
+            windows: vec![UsageWindow {
+                name: "rolling".into(),
+                used_percent: 88.0,
+                resets_at: None,
+                rate_limited: true,
+            }],
+            ..ProviderReading::default()
+        };
+        assert_eq!(status_of(limited_window), "empty");
     }
 }

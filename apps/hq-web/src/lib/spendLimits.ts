@@ -26,6 +26,8 @@ const SERVICE_NAMES: Record<string, string> = {
   copilot: 'GitHub Copilot',
   groq: 'Groq',
   openai: 'OpenAI',
+  'opencode-go': 'OpenCode Go',
+  opencode_go: 'OpenCode Go',
 }
 
 export const serviceName = (id: string): string => SERVICE_NAMES[id.toLowerCase()] ?? id

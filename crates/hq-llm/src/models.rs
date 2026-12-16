@@ -214,7 +214,12 @@ pub fn calculate_cost_with_cache(
 }
 
 /// Models DeepSeek bills at the peak rate, by the time of the call.
-const PEAK_PRICED_MODELS: &[&str] = &["deepseek-flash", "deepseek-v4-flash", "deepseek-v4-pro"];
+const PEAK_PRICED_MODELS: &[&str] = &[
+    "deepseek-flash",
+    "deepseek-v4-flash",
+    "deepseek-v4.1-flash",
+    "deepseek-v4-pro",
+];
 const PEAK_MULTIPLIER: f64 = 2.0;
 /// Peak hours in UTC, start inclusive and end exclusive, Monday to Friday.
 const PEAK_HOURS_UTC: [(u32, u32); 2] = [(1, 4), (6, 10)];
@@ -526,6 +531,14 @@ static KNOWN_MODELS: &[ModelInfo] = &[
         cache_read_cost_per_million: 0.003,
         cache_write_cost_per_million: 0.0,
     },
+    ModelInfo {
+        id: "deepseek-v4.1-flash",
+        context_window: 1_048_576,
+        input_cost_per_million: 0.15,
+        output_cost_per_million: 0.6,
+        cache_read_cost_per_million: 0.003,
+        cache_write_cost_per_million: 0.0,
+    },
     // Real, current id for DeepSeek-V4.1-Flash (shipped 2026-09-10); same
     // pricing as the legacy "deepseek-v4-flash" id above, which DeepSeek's
     // own docs say now temporarily routes to this same model.
@@ -587,9 +600,25 @@ static KNOWN_MODELS: &[ModelInfo] = &[
         cache_read_cost_per_million: 0.0,
         cache_write_cost_per_million: 0.0,
     },
-    // Zhipu GLM (free tier)
+    // Zhipu GLM (free tier / OpenCode Go flat subscription)
     ModelInfo {
         id: "glm-4.7-flash",
+        context_window: 200_000,
+        input_cost_per_million: 0.0,
+        output_cost_per_million: 0.0,
+        cache_read_cost_per_million: 0.0,
+        cache_write_cost_per_million: 0.0,
+    },
+    ModelInfo {
+        id: "glm-5.3-flash",
+        context_window: 200_000,
+        input_cost_per_million: 0.0,
+        output_cost_per_million: 0.0,
+        cache_read_cost_per_million: 0.0,
+        cache_write_cost_per_million: 0.0,
+    },
+    ModelInfo {
+        id: "glm-5.3",
         context_window: 200_000,
         input_cost_per_million: 0.0,
         output_cost_per_million: 0.0,
@@ -769,6 +798,21 @@ mod tests {
             peak_multiplier("deepseek-chat", at("2026-12-16T07:00:00Z")),
             1.0
         );
+        assert_eq!(
+            peak_multiplier("deepseek-v4.1-flash", at("2026-12-16T07:00:00Z")),
+            2.0
+        );
+        assert_eq!(
+            peak_multiplier("deepseek-v4.1-flash", at("2026-12-16T10:00:00Z")),
+            1.0
+        );
+        let flash = get_model_info("deepseek-v4.1-flash").expect("deepseek-v4.1-flash known");
+        assert!((flash.input_cost_per_million - 0.15).abs() < 1e-9);
+        assert!((flash.cache_read_cost_per_million - 0.003).abs() < 1e-9);
+        assert!((flash.output_cost_per_million - 0.60).abs() < 1e-9);
+        assert!(get_model_info("glm-5.3-flash").is_some());
+        assert!(get_model_info("glm-5.3").is_some());
+        assert!(get_model_info("deepseek-v4-pro").is_some());
         let cost = off_peak_cost("deepseek-flash", 1_000_000, 1_000_000, 500_000, 0);
         assert!((cost - 0.6765).abs() < 1e-9, "{cost}");
     }

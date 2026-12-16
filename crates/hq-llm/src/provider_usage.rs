@@ -31,6 +31,8 @@ pub enum Adapter {
     Moonshot,
     /// Anthropic's organization cost report. Needs an admin key the owner opts into.
     AnthropicAdmin,
+    /// OpenCode Go subscription usage windows (`GET /inference/go/v1/usage`).
+    OpencodeGo,
     /// A subscription quota read elsewhere (`/api/copilot-usage`).
     Subscription,
     /// Runs on the owner's hardware; nothing is billed.
@@ -47,10 +49,12 @@ pub fn adapter_for(kind: BackendKind, endpoint: Option<&str>, has_admin_key: boo
             Adapter::Subscription
         }
         BackendKind::Openrouter => Adapter::OpenRouter,
+        BackendKind::OpencodeGo => Adapter::OpencodeGo,
         BackendKind::AnthropicCompatible if host == "api.anthropic.com" && has_admin_key => {
             Adapter::AnthropicAdmin
         }
         _ if host.contains("openrouter.ai") => Adapter::OpenRouter,
+        _ if host == "opencode.ai" => Adapter::OpencodeGo,
         _ if host == "api.deepseek.com" => Adapter::Deepseek,
         _ if host == "api.moonshot.ai" || host == "api.moonshot.cn" => Adapter::Moonshot,
         _ if host.contains("githubcopilot.com") => Adapter::Subscription,
@@ -85,6 +89,22 @@ pub struct Spend {
     pub month: Option<f64>,
 }
 
+/// One allowance window reported by a subscription provider (for example OpenCode Go's
+/// rolling 5-hour, weekly and monthly windows).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct UsageWindow {
+    /// Window key: `"rolling"`, `"weekly"`, or `"monthly"`.
+    pub name: String,
+    /// Percentage of the window used, 0 to 100.
+    pub used_percent: f64,
+    /// ISO 8601 timestamp when the window resets, when reported.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resets_at: Option<String>,
+    /// True when the provider marks this window as `rate-limited`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rate_limited: bool,
+}
+
 /// One successful read of a provider's own figures.
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub struct ProviderReading {
@@ -92,6 +112,9 @@ pub struct ProviderReading {
     pub spend: Option<Spend>,
     /// What is left of a spend cap on the key, when the provider has one.
     pub limit_remaining: Option<f64>,
+    /// Allowance windows reported by a subscription provider.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub windows: Vec<UsageWindow>,
 }
 
 async fn get_json(url: &str, headers: &[(&str, &str)], label: &str) -> Result<Value, LlmError> {
@@ -146,6 +169,7 @@ pub fn openrouter_reading(u: &OpenRouterUsage) -> ProviderReading {
             month: u.usage_monthly,
         }),
         limit_remaining: u.limit_remaining,
+        windows: Vec::new(),
     }
 }
 
@@ -306,6 +330,70 @@ pub async fn read_anthropic_admin(
     Ok(ProviderReading {
         spend: Some(parse_cost_report(&pages, now)),
         ..ProviderReading::default()
+    })
+}
+
+// ─── OpenCode Go ────────────────────────────────────────────────────
+
+/// `GET https://opencode.ai/inference/go/v1/usage`:
+/// `{"usage":{"rolling":{"status":"ok","percent":12,"resetsAt":"ISO8601"},"weekly":{...},"monthly":{...}}}`.
+pub fn parse_opencode_go_usage(body: &Value) -> Option<ProviderReading> {
+    let usage = body.get("usage")?.as_object()?;
+    let mut windows = Vec::new();
+    for key in ["rolling", "weekly", "monthly"] {
+        let Some(obj) = usage.get(key).and_then(Value::as_object) else {
+            continue;
+        };
+        let Some(used_percent) = obj.get("percent").and_then(parse_money) else {
+            continue;
+        };
+        let resets_at = obj
+            .get("resetsAt")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let rate_limited = obj
+            .get("status")
+            .and_then(Value::as_str)
+            .is_some_and(|s| s.eq_ignore_ascii_case("rate-limited"));
+        windows.push(UsageWindow {
+            name: key.to_string(),
+            used_percent,
+            resets_at,
+            rate_limited,
+        });
+    }
+    (!windows.is_empty()).then_some(ProviderReading {
+        windows,
+        ..ProviderReading::default()
+    })
+}
+
+fn opencode_go_usage_url(base: &str) -> String {
+    let trimmed = base.trim_end_matches('/');
+    if let Some(prefix) = trimmed.strip_suffix("/openai/v1") {
+        format!("{prefix}/v1/usage")
+    } else {
+        format!("{trimmed}/v1/usage")
+    }
+}
+
+pub async fn read_opencode_go(base: &str, key: &str) -> Result<ProviderReading, LlmError> {
+    let url = opencode_go_usage_url(base);
+    let body = get_json(
+        &url,
+        &[
+            ("Authorization", &bearer(key)),
+            ("User-Agent", crate::openai_compat::OPENCODE_USER_AGENT),
+        ],
+        "OpenCode Go",
+    )
+    .await?;
+    parse_opencode_go_usage(&body).ok_or_else(|| {
+        LlmError::Other(anyhow::anyhow!(
+            "OpenCode Go usage response had no usage windows"
+        ))
     })
 }
 
@@ -492,5 +580,61 @@ mod tests {
             .unwrap();
         let s = r.spend.unwrap();
         assert_eq!((s.today, s.month), (Some(2.5), Some(3.5)));
+    }
+
+    #[tokio::test]
+    async fn opencode_go_usage_reads_windows_and_maps_auth_errors() {
+        assert_eq!(
+            adapter_for(
+                BackendKind::OpencodeGo,
+                Some("https://opencode.ai/inference/go/openai/v1"),
+                false
+            ),
+            Adapter::OpencodeGo
+        );
+        assert_eq!(
+            opencode_go_usage_url("https://opencode.ai/inference/go/openai/v1"),
+            "https://opencode.ai/inference/go/v1/usage"
+        );
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/usage"))
+            .and(header("authorization", "Bearer good-key"))
+            .and(header("user-agent", crate::openai_compat::OPENCODE_USER_AGENT))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "usage": {
+                    "rolling": {"status": "ok", "percent": 12, "resetsAt": "2026-12-16T18:00:00Z"},
+                    "weekly": {"status": "ok", "percent": 45, "resetsAt": "2026-12-21T00:00:00Z"},
+                    "monthly": {"status": "rate-limited", "percent": 100, "resetsAt": "2027-01-01T00:00:00Z"}
+                }
+            })))
+            .mount(&server)
+            .await;
+
+        let reading = read_opencode_go(&format!("{}/openai/v1", server.uri()), "good-key")
+            .await
+            .unwrap();
+        assert_eq!(reading.windows.len(), 3);
+        assert_eq!(reading.windows[0].name, "rolling");
+        assert_eq!(reading.windows[0].used_percent, 12.0);
+        assert_eq!(
+            reading.windows[0].resets_at.as_deref(),
+            Some("2026-12-16T18:00:00Z")
+        );
+        assert!(!reading.windows[0].rate_limited);
+        assert!(reading.windows[2].rate_limited);
+        assert_eq!(reading.windows[2].used_percent, 100.0);
+
+        Mock::given(method("GET"))
+            .and(path("/v1/usage"))
+            .and(header("authorization", "Bearer no-sub"))
+            .respond_with(ResponseTemplate::new(403).set_body_json(json!({
+                "error": "EntitlementError"
+            })))
+            .mount(&server)
+            .await;
+        let err = read_opencode_go(&server.uri(), "no-sub").await.unwrap_err();
+        assert!(matches!(err, LlmError::Auth { status: 403, .. }));
     }
 }
