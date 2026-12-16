@@ -255,6 +255,9 @@ pub struct SessionBuilder {
     /// (relay native paths) that want volunteered mid-turn notes pushed to the
     /// chat. `None` = the tool reports "not available" and never panics.
     child_progress_sink: Option<crate::native_hq::ProgressSink>,
+    /// Internal repo event that triggered an automated turn (CI failure on an `hq/*` PR or
+    /// `report_review` verdict on a tracked task), set by the runtime only.
+    internal_repo_event: Option<crate::governance::InternalRepoEvent>,
 }
 
 impl SessionBuilder {
@@ -290,6 +293,7 @@ impl SessionBuilder {
             child_parent_turn_id: None,
             child_completion_sink: None,
             child_progress_sink: None,
+            internal_repo_event: None,
         }
     }
 
@@ -505,6 +509,13 @@ impl SessionBuilder {
         self
     }
 
+    /// Attach the internal repository event that triggered an automated turn (CI failure on an
+    /// `hq/*` PR or `report_review` verdict on a tracked task). Set by the runtime only.
+    pub fn internal_repo_event(mut self, event: crate::governance::InternalRepoEvent) -> Self {
+        self.internal_repo_event = Some(event);
+        self
+    }
+
     /// Mark a turn the owner's answer to a parked request started. It has an owner to ask, so it
     /// is not [`Self::unattended`], but nobody typed it, so every rule that withholds something
     /// from a turn nobody typed applies (`TaintTracker::is_not_typed`, `Provenance::Automated`).
@@ -638,6 +649,9 @@ impl SessionBuilder {
         }
         if self.unattended {
             taint.set_unattended();
+        }
+        if let Some(event) = self.internal_repo_event.take() {
+            taint.set_internal_repo_event(event);
         }
         if self.resumed_by_answer {
             taint.set_resumed_by_answer();

@@ -217,6 +217,10 @@ pub(super) fn is_job_session(db: &Database, session: &str) -> bool {
 
 /// Whether `repo` has an active standing repository grant (`repo:<owner>/<name>`) in
 /// `sandbox_grants` at `now`.
+///
+/// Only explicit repository-scoped standing rules (`session_id = "repo:<owner>/<name>"`) grant
+/// access here; grants scoped to an individual session or a different repo/path never leak across
+/// sessions.
 pub fn has_repo_grant(db: &Database, repo: &str, now: i64) -> bool {
     let repo = repo.trim();
     if repo.is_empty() {
@@ -229,14 +233,15 @@ pub fn has_repo_grant(db: &Database, repo: &str, now: i64) -> bool {
     {
         return true;
     }
+    // Case-insensitive match strictly on the explicit `repo:<owner>/<name>` standing-rule scope,
+    // never on an unrelated session's `repo` column.
     hq_db::sandbox_grants::all_rules(db, now)
         .map(|rules| {
             rules.iter().any(|g| {
                 g.scope == "repo"
-                    && (g.repo.eq_ignore_ascii_case(repo)
-                        || g.session_id
-                            .strip_prefix(hq_db::sandbox_grants::REPO_SCOPE)
-                            .is_some_and(|r| r.eq_ignore_ascii_case(repo)))
+                    && g.session_id
+                        .strip_prefix(hq_db::sandbox_grants::REPO_SCOPE)
+                        .is_some_and(|r| r.trim().eq_ignore_ascii_case(repo))
             })
         })
         .unwrap_or(false)

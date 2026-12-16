@@ -1,19 +1,25 @@
-//! Unit tests covering every acceptance criterion for HQ-FLEET-001 (S1):
-//! 1. Internal vs external taint provenance.
-//! 2. Sandboxed `harness_session_spawn` / `harness_session_resume` on allowlisted/granted repos
-//!    with `hq/*` branches (or detached review worktrees) without per-launch owner approval cards
-//!    when chat taint is clean or internal-only, while keeping approval mandatory for
-//!    `sandbox: off/none`, non-allowlisted repos, non-`hq/*` branches, invalid policies, external
-//!    taint, and merges.
-//! 3. Bounded automated helper spawns (max 2 fix rounds per task/PR, escalating on round 3) and
-//!    pushes to the existing `hq/*` branch on internal repo events (CI failure on `hq/*` PR or
-//!    `report_review` verdict on a tracked task) when covered by an active `job_card` or repository
-//!    grant, while keeping web-tainted automated turns blocked.
+//! Unit tests covering HQ-FLEET-001 (S1) and all pre-PR review regression findings:
+//! 1. Internal vs external taint provenance:
+//!    - `github_read` internal metadata/CI allowlist, repo/endpoint agreement, untrusted comment/PR
+//!      refusal.
+//!    - `vault_read` provenance (owner-only -> Clean, internal recorded -> Internal, imported/unknown
+//!      /unrecorded -> External).
+//!    - `host_run` workspace command in verified repo -> Internal; cloud/gh/sensitive/unverified ->
+//!      External.
+//!    - `harness_session_logs` sandboxed allowlisted session -> Internal; unknown/unsandboxed/other
+//!      -> External.
+//! 2. Sandboxed `harness_session_spawn` / `harness_session_resume` on verified allowlisted/granted
+//!    repos with `hq/*` branches (or detached review worktrees) without per-launch owner approval
+//!    cards when chat taint is clean or internal-only, while refusing unverified model-supplied
+//!    `repo`/`cwd` and default-branch (`main`/`master`) writes.
+//! 3. Bounded automated helper spawns persisted in SQLite across guardian rebuilds (max 2 fix
+//!    rounds per task/PR, escalating on round 3), `github_write` branch alignment, verified `cwd`
+//!    on automated `host_run` pushes, and blocking web-tainted automated turns.
 
 use super::*;
 use crate::governance::{
-    AutoFixRoundTracker, INTERNAL_CI_FAILURE_SOURCE, INTERNAL_REVIEW_VERDICT_SOURCE,
-    InternalRepoEvent, MAX_AUTO_FIX_ROUNDS, OwnerApproval, TaintProvenance, ToolGuardian,
+    INTERNAL_CI_FAILURE_SOURCE, INTERNAL_REVIEW_VERDICT_SOURCE, InternalRepoEvent,
+    MAX_AUTO_FIX_ROUNDS, OwnerApproval, TaintProvenance, ToolGuardian, classify_source_provenance,
 };
 use crate::tools::AgentTool;
 use async_trait::async_trait;
@@ -21,6 +27,7 @@ use hq_core::types::{PermissionMode, SecurityProfile, ToolResult};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use tempfile::TempDir;
 
 const CHAT_SCOPE: &str = "web:s1-test";
 const ALLOWLISTED_REPO: &str = "acme/app";
@@ -76,6 +83,19 @@ async fn run_tool(
     (ran, text)
 }
 
+/// Create a real local directory with a `.git/config` pointing `origin` at `repo_slug`.
+fn make_git_repo(repo_slug: &str) -> TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let git_dir = dir.path().join(".git");
+    std::fs::create_dir_all(&git_dir).unwrap();
+    std::fs::write(
+        git_dir.join("config"),
+        format!("[core]\n\trepositoryformatversion = 0\n[remote \"origin\"]\n\turl = https://github.com/{repo_slug}.git\n"),
+    )
+    .unwrap();
+    dir
+}
+
 fn chat_guardian(db: &Arc<Database>, allowed_repos: Vec<&str>) -> ToolGuardian {
     let mut g = ToolGuardian::new(
         vec![PathBuf::from("/tmp")],
@@ -83,16 +103,18 @@ fn chat_guardian(db: &Arc<Database>, allowed_repos: Vec<&str>) -> ToolGuardian {
         PermissionMode::Default,
     );
     g.set_owner_approval(Some(OwnerApproval::new(db.clone(), CHAT_SCOPE)));
+    g.set_note_provenance(Some(db.clone()));
     g.set_allowed_repos(Some(
         allowed_repos.into_iter().map(str::to_string).collect(),
     ));
     g
 }
 
+/// Build a brand-new unattended guardian with its own fresh in-memory `AutoFixRoundTracker`
+/// (proving round caps persist in SQLite across guardian rebuilds).
 fn unattended_guardian(
     db: &Arc<Database>,
     allowed_repos: Vec<&str>,
-    rounds: AutoFixRoundTracker,
     event: InternalRepoEvent,
 ) -> ToolGuardian {
     let mut g = ToolGuardian::new(
@@ -105,7 +127,6 @@ fn unattended_guardian(
     g.set_allowed_repos(Some(
         allowed_repos.into_iter().map(str::to_string).collect(),
     ));
-    g.set_auto_fix_rounds(rounds);
     g.taint().set_unattended();
     g.taint().set_internal_repo_event(event);
     g
@@ -125,12 +146,12 @@ fn add_repo_grant(db: &Database, repo: &str) {
     .unwrap();
 }
 
-fn add_active_job_card(db: &Database, repo: &str, branch: &str) {
+fn add_active_job_card(db: &Database, folder: &str, repo: &str, branch: &str) {
     let now = chrono::Utc::now().timestamp();
     hq_db::job_cards::create(
         db,
         CHAT_SCOPE,
-        ("/work/app", "local", repo, branch),
+        (folder, "local", repo, branch),
         (3600, 4),
         now,
     )
@@ -141,6 +162,7 @@ fn insert_session(
     db: &Database,
     id: &str,
     purpose: &str,
+    folder: &str,
     repo: &str,
     branch: Option<&str>,
     detached: Option<&str>,
@@ -152,7 +174,7 @@ fn insert_session(
                 id,
                 harness: "claude-code",
                 label: "worker",
-                cwd: "/work/app",
+                cwd: folder,
                 mission_id: None,
                 placement: hq_db::harness_sessions_registry::Placement {
                     host: "local",
@@ -167,7 +189,7 @@ fn insert_session(
             c,
             &hq_db::session_checkouts::NewCheckout {
                 session_id: id,
-                folder: "/work/app",
+                folder,
                 worktree: Some("/work/wt"),
                 repo: Some(repo),
                 branch,
@@ -181,10 +203,10 @@ fn insert_session(
     .unwrap();
 }
 
-fn valid_spawn_args(repo: &str, branch: &str) -> Value {
+fn valid_spawn_args(cwd: &str, repo: &str, branch: &str) -> Value {
     json!({
         "harness": "claude-code",
-        "cwd": "/work/app",
+        "cwd": cwd,
         "repo": repo,
         "purpose": "code",
         "policy": "builder",
@@ -193,77 +215,255 @@ fn valid_spawn_args(repo: &str, branch: &str) -> Value {
     })
 }
 
-// ── Criterion 1: Internal vs External taint provenance ─────────────────────────────────────────
+// ── Criterion 1 + Findings 3 & 4: Strict Internal vs External taint provenance ───────────────────
 
 #[tokio::test]
-async fn internal_reads_are_distinguished_from_external_web_reads() {
+async fn github_read_provenance_is_internal_only_for_verified_allowlisted_metadata_and_ci() {
     let db = Arc::new(Database::open_memory().unwrap());
 
-    // github_read on allowlisted repo -> Internal
-    let g = chat_guardian(&db, vec![ALLOWLISTED_REPO]);
-    let (ran, _) = run_tool(
-        &g,
-        "github_read",
-        true,
+    // Internal metadata / CI actions on allowlisted repo -> Internal
+    for args in [
         json!({"action": "ci_failure_tail", "repo": ALLOWLISTED_REPO, "pr": 12}),
-    )
-    .await;
-    assert!(ran);
-    assert_eq!(g.taint().provenance(), TaintProvenance::Internal);
-    assert!(g.taint().is_tainted());
-    assert!(g.taint().is_internal_only());
-    assert!(!g.taint().is_external_tainted());
-
-    // github_read via api endpoint on allowlisted repo -> Internal
-    let g_api = chat_guardian(&db, vec![ALLOWLISTED_REPO]);
-    let (ran, _) = run_tool(
-        &g_api,
-        "github_read",
-        true,
-        json!({"action": "api", "endpoint": "repos/acme/app/pulls/12"}),
-    )
-    .await;
-    assert!(ran);
-    assert_eq!(g_api.taint().provenance(), TaintProvenance::Internal);
-
-    // github_read on non-allowlisted repo -> External
-    let g_other = chat_guardian(&db, vec![ALLOWLISTED_REPO]);
-    let (ran, _) = run_tool(
-        &g_other,
-        "github_read",
-        true,
-        json!({"action": "pr_view", "repo": OTHER_REPO, "number": 1}),
-    )
-    .await;
-    assert!(ran);
-    assert_eq!(g_other.taint().provenance(), TaintProvenance::External);
-    assert!(g_other.taint().is_external_tainted());
-    assert!(!g_other.taint().is_internal_only());
-
-    // harness_session_logs, host_run, vault_read -> Internal
-    for tool in ["harness_session_logs", "host_run", "vault_read"] {
+        json!({"action": "run_list", "repo": ALLOWLISTED_REPO}),
+        json!({"action": "wait_ci", "repo": ALLOWLISTED_REPO, "ref": "hq/fix-ci"}),
+        json!({"action": "repo_view", "repo": ALLOWLISTED_REPO}),
+        json!({"action": "api", "endpoint": "repos/acme/app/actions/runs"}),
+        json!({"action": "api", "repo": ALLOWLISTED_REPO, "endpoint": "repos/acme/app/commits/abc/check-runs"}),
+        json!({"action": "api", "endpoint": "repos/acme/app"}),
+    ] {
         let g = chat_guardian(&db, vec![ALLOWLISTED_REPO]);
-        g.taint().mark(tool);
+        let (ran, _) = run_tool(&g, "github_read", true, args.clone()).await;
+        assert!(ran);
         assert_eq!(
             g.taint().provenance(),
             TaintProvenance::Internal,
-            "{tool} must be Internal"
+            "expected Internal for {args}"
         );
-        assert!(g.taint().is_internal_only(), "{tool}");
-        assert!(!g.taint().is_external_tainted(), "{tool}");
     }
 
-    // web_fetch, web_search -> External
-    for tool in ["web_fetch", "web_search"] {
+    // Repo/endpoint mismatch, non-allowlisted repo, and third-party PR/issue/comment endpoints -> External
+    for args in [
+        // Repo and endpoint disagree (Finding 3)
+        json!({"action": "api", "repo": ALLOWLISTED_REPO, "endpoint": "repos/other/untrusted/actions/runs"}),
+        json!({"action": "ci_failure_tail", "repo": ALLOWLISTED_REPO, "endpoint": "repos/other/untrusted/actions/runs"}),
+        // Untrusted PR/issue/comment bodies on allowlisted repo
+        json!({"action": "pr_view", "repo": ALLOWLISTED_REPO, "number": 12}),
+        json!({"action": "issue_view", "repo": ALLOWLISTED_REPO, "number": 5}),
+        json!({"action": "issue_list", "repo": ALLOWLISTED_REPO}),
+        json!({"action": "pr_list", "repo": ALLOWLISTED_REPO}),
+        json!({"action": "search", "repo": ALLOWLISTED_REPO, "query": "foo"}),
+        json!({"action": "file", "repo": ALLOWLISTED_REPO, "path": "README.md"}),
+        json!({"action": "api", "endpoint": "repos/acme/app/pulls/12"}),
+        json!({"action": "api", "endpoint": "repos/acme/app/issues/12/comments"}),
+        json!({"action": "api", "endpoint": "repos/acme/app/commits/abc/comments"}),
+        // Non-allowlisted repo even for CI action
+        json!({"action": "ci_failure_tail", "repo": OTHER_REPO, "pr": 1}),
+        json!({"action": "api", "endpoint": "repos/other/untrusted/actions/runs"}),
+    ] {
         let g = chat_guardian(&db, vec![ALLOWLISTED_REPO]);
-        g.taint().mark(tool);
+        let (ran, _) = run_tool(&g, "github_read", true, args.clone()).await;
+        assert!(ran);
         assert_eq!(
             g.taint().provenance(),
             TaintProvenance::External,
-            "{tool} must be External"
+            "expected External for {args}"
         );
-        assert!(g.taint().is_external_tainted(), "{tool}");
-        assert!(!g.taint().is_internal_only(), "{tool}");
+    }
+}
+
+#[tokio::test]
+async fn vault_read_host_run_and_harness_session_logs_require_verified_provenance() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let vault = tempfile::tempdir().unwrap();
+    let repo_dir = make_git_repo(ALLOWLISTED_REPO);
+    let other_dir = make_git_repo(OTHER_REPO);
+
+    // Bare source names fail closed to External (only runtime event sources default to Internal).
+    for bare in [
+        "vault_read",
+        "host_run",
+        "harness_session_logs",
+        "github_read",
+    ] {
+        assert_eq!(
+            classify_source_provenance(bare),
+            TaintProvenance::External,
+            "bare {bare} must fail closed to External"
+        );
+    }
+    assert_eq!(
+        classify_source_provenance(INTERNAL_CI_FAILURE_SOURCE),
+        TaintProvenance::Internal
+    );
+    assert_eq!(
+        classify_source_provenance(INTERNAL_REVIEW_VERDICT_SOURCE),
+        TaintProvenance::Internal
+    );
+
+    // 1. vault_read:
+    //    - owner-only note -> Clean
+    //    - recorded agent-written note -> Internal
+    //    - imported note or unrecorded note -> External
+    let owner_path = "owner.md";
+    let agent_path = "agent.md";
+    let imported_path = "imported.md";
+    let unrecorded_path = "unrecorded.md";
+    std::fs::write(vault.path().join(owner_path), "owner text").unwrap();
+    std::fs::write(vault.path().join(agent_path), "agent summary").unwrap();
+    std::fs::write(vault.path().join(imported_path), "clipped web page").unwrap();
+    std::fs::write(vault.path().join(unrecorded_path), "mystery file").unwrap();
+
+    db.with_conn(|c| {
+        hq_db::provenance::record(
+            c,
+            owner_path,
+            &hq_db::search::content_hash("owner text"),
+            &hq_db::provenance::Attribution {
+                actor_id: Some("owner"),
+                source_kind: Some(hq_db::provenance::SourceKind::Human),
+                ..Default::default()
+            },
+        )?;
+        hq_db::provenance::record(
+            c,
+            agent_path,
+            &hq_db::search::content_hash("agent summary"),
+            &hq_db::provenance::Attribution {
+                actor_id: Some("hq"),
+                source_kind: Some(hq_db::provenance::SourceKind::Agent),
+                ..Default::default()
+            },
+        )?;
+        hq_db::provenance::record(
+            c,
+            imported_path,
+            &hq_db::search::content_hash("clipped web page"),
+            &hq_db::provenance::Attribution {
+                actor_id: Some("importer"),
+                source_kind: Some(hq_db::provenance::SourceKind::Imported),
+                ..Default::default()
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+
+    for (path, expected) in [
+        (owner_path, TaintProvenance::Clean),
+        (agent_path, TaintProvenance::Internal),
+        (imported_path, TaintProvenance::External),
+        (unrecorded_path, TaintProvenance::External),
+    ] {
+        let mut g = chat_guardian(&db, vec![ALLOWLISTED_REPO]);
+        g.protect_vault(vault.path());
+        let (ran, _) = run_tool(&g, "vault_read", true, json!({"path": path})).await;
+        assert!(ran);
+        assert_eq!(
+            g.taint().provenance(),
+            expected,
+            "vault_read({path}) provenance mismatch"
+        );
+    }
+
+    // 2. host_run:
+    //    - workspace command in verified allowlisted repo -> Internal
+    //    - workspace command in non-allowlisted repo -> External
+    //    - sensitive command (curl) -> External
+    let g_ws = chat_guardian(&db, vec![ALLOWLISTED_REPO]);
+    let cwd_ok = repo_dir.path().to_str().unwrap();
+    assert_eq!(
+        g_ws.govern(Box::new(StubTool {
+            name: "host_run",
+            read_only: false
+        }))
+        .name(),
+        "host_run"
+    );
+    // Use BypassPermissions + owner_approval so StubTool runs directly and we observe taint_source_of_run.
+    let mut g_ok = ToolGuardian::new(
+        vec![PathBuf::from("/tmp"), repo_dir.path().to_path_buf()],
+        SecurityProfile::Standard,
+        PermissionMode::BypassPermissions,
+    );
+    g_ok.set_owner_approval(Some(OwnerApproval::new(db.clone(), CHAT_SCOPE)));
+    g_ok.set_note_provenance(Some(db.clone()));
+    g_ok.set_allowed_repos(Some(vec![ALLOWLISTED_REPO.into()]));
+    let (ran, text) = run_tool(
+        &g_ok,
+        "host_run",
+        false,
+        json!({"host": "local", "cwd": cwd_ok, "argv": ["cargo", "test"]}),
+    )
+    .await;
+    assert!(ran, "host_run in verified repo should run: {text}");
+    assert_eq!(g_ok.taint().provenance(), TaintProvenance::Internal);
+
+    let mut g_bad_repo = ToolGuardian::new(
+        vec![PathBuf::from("/tmp"), other_dir.path().to_path_buf()],
+        SecurityProfile::Standard,
+        PermissionMode::BypassPermissions,
+    );
+    g_bad_repo.set_owner_approval(Some(OwnerApproval::new(db.clone(), CHAT_SCOPE)));
+    g_bad_repo.set_note_provenance(Some(db.clone()));
+    g_bad_repo.set_allowed_repos(Some(vec![ALLOWLISTED_REPO.into()]));
+    let (ran, text) = run_tool(
+        &g_bad_repo,
+        "host_run",
+        false,
+        json!({"host": "local", "cwd": other_dir.path().to_str().unwrap(), "argv": ["cargo", "test"]}),
+    )
+    .await;
+    assert!(ran, "host_run in other repo should run: {text}");
+    assert_eq!(g_bad_repo.taint().provenance(), TaintProvenance::External);
+
+    // 3. harness_session_logs:
+    //    - sandboxed session on allowlisted repo -> Internal
+    //    - session on non-allowlisted repo or unknown session -> External
+    insert_session(
+        &db,
+        "hs-ok",
+        "code",
+        cwd_ok,
+        ALLOWLISTED_REPO,
+        Some(HQ_BRANCH),
+        None,
+    );
+    insert_session(
+        &db,
+        "hs-other",
+        "code",
+        other_dir.path().to_str().unwrap(),
+        OTHER_REPO,
+        Some(HQ_BRANCH),
+        None,
+    );
+
+    let g_logs_ok = chat_guardian(&db, vec![ALLOWLISTED_REPO]);
+    let (ran, _) = run_tool(
+        &g_logs_ok,
+        "harness_session_logs",
+        true,
+        json!({"session_id": "hs-ok"}),
+    )
+    .await;
+    assert!(ran);
+    assert_eq!(g_logs_ok.taint().provenance(), TaintProvenance::Internal);
+
+    for bad_id in ["hs-other", "hs-unknown"] {
+        let g_logs_bad = chat_guardian(&db, vec![ALLOWLISTED_REPO]);
+        let (ran, _) = run_tool(
+            &g_logs_bad,
+            "harness_session_logs",
+            true,
+            json!({"session_id": bad_id}),
+        )
+        .await;
+        assert!(ran);
+        assert_eq!(
+            g_logs_bad.taint().provenance(),
+            TaintProvenance::External,
+            "harness_session_logs({bad_id}) must be External"
+        );
     }
 }
 
@@ -274,98 +474,199 @@ fn taint_provenance_escalates_internal_to_external_and_never_downgrades() {
     let h = heard.clone();
     t.on_first_mark(Box::new(move |s| h.lock().unwrap().push(s.to_string())));
 
-    t.mark("vault_read");
+    t.mark(INTERNAL_CI_FAILURE_SOURCE);
     assert_eq!(t.provenance(), TaintProvenance::Internal);
-    assert_eq!(t.source().as_deref(), Some("vault_read"));
+    assert_eq!(t.source().as_deref(), Some(INTERNAL_CI_FAILURE_SOURCE));
 
     // Another internal read does not replace or re-fire hook.
-    t.mark("harness_session_logs");
+    t.mark(INTERNAL_REVIEW_VERDICT_SOURCE);
     assert_eq!(t.provenance(), TaintProvenance::Internal);
-    assert_eq!(t.source().as_deref(), Some("vault_read"));
+    assert_eq!(t.source().as_deref(), Some(INTERNAL_CI_FAILURE_SOURCE));
 
     // External read escalates from Internal -> External and fires hook again.
     t.mark("web_fetch");
     assert_eq!(t.provenance(), TaintProvenance::External);
     assert_eq!(t.source().as_deref(), Some("web_fetch"));
-    assert_eq!(*heard.lock().unwrap(), vec!["vault_read", "web_fetch"]);
+    assert_eq!(
+        *heard.lock().unwrap(),
+        vec![INTERNAL_CI_FAILURE_SOURCE, "web_fetch"]
+    );
 
     // Subsequent internal read never downgrades External.
-    t.mark("host_run");
+    t.mark(INTERNAL_REVIEW_VERDICT_SOURCE);
     assert_eq!(t.provenance(), TaintProvenance::External);
     assert_eq!(t.source().as_deref(), Some("web_fetch"));
 }
 
-// ── Criterion 2: Unasked sandboxed launches on internal-only taint ─────────────────────────────
+// ── Criterion 2 + Finding 6: Verified repo/cwd and worktree target checks ──────────────────────
 
 #[tokio::test]
-async fn internal_only_taint_permits_sandboxed_hq_branch_spawn_and_review_without_approval_card() {
+async fn internal_only_taint_permits_sandboxed_hq_branch_spawn_and_review_on_verified_repo() {
     let db = Arc::new(Database::open_memory().unwrap());
+    let repo_dir = make_git_repo(ALLOWLISTED_REPO);
+    let cwd = repo_dir.path().to_str().unwrap();
 
-    for internal_source in [
-        "harness_session_logs",
-        "host_run",
-        "vault_read",
-        INTERNAL_CI_FAILURE_SOURCE,
-    ] {
-        let g = chat_guardian(&db, vec![ALLOWLISTED_REPO]);
-        g.taint().mark(internal_source);
+    let g = chat_guardian(&db, vec![ALLOWLISTED_REPO]);
+    g.taint().mark(INTERNAL_CI_FAILURE_SOURCE);
 
-        // Code helper on allowlisted repo + hq/* branch + normal sandbox + builder policy
-        let (ran, text) = run_tool(
-            &g,
-            "harness_session_spawn",
-            false,
-            valid_spawn_args(ALLOWLISTED_REPO, HQ_BRANCH),
-        )
-        .await;
-        assert!(ran, "{internal_source}: expected spawn to run: {text}");
-        let parsed: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(parsed["narrowed"], false, "{internal_source}: not narrowed");
+    // Code helper on verified allowlisted repo + hq/* branch + normal sandbox + builder policy
+    let (ran, text) = run_tool(
+        &g,
+        "harness_session_spawn",
+        false,
+        valid_spawn_args(cwd, ALLOWLISTED_REPO, HQ_BRANCH),
+    )
+    .await;
+    assert!(ran, "expected verified spawn to run: {text}");
+    let parsed: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(parsed["narrowed"], false);
 
-        // Review helper on allowlisted repo + detached review worktree + reviewer policy
-        let (ran, text) = run_tool(
-            &g,
-            "harness_session_spawn",
-            false,
-            json!({
-                "harness": "claude-code",
-                "cwd": "/work/app",
-                "repo": ALLOWLISTED_REPO,
-                "purpose": "review",
-                "policy": "reviewer",
-                "worktree": { "detached": "HEAD" },
-                "prompt": "Review the PR diff.",
-            }),
-        )
-        .await;
-        assert!(
-            ran,
-            "{internal_source}: expected detached review spawn to run: {text}"
-        );
-    }
+    // Review helper on verified allowlisted repo + detached review worktree + reviewer policy
+    let (ran, text) = run_tool(
+        &g,
+        "harness_session_spawn",
+        false,
+        json!({
+            "harness": "claude-code",
+            "cwd": cwd,
+            "purpose": "review",
+            "policy": "reviewer",
+            "worktree": { "detached": "HEAD" },
+            "prompt": "Review the PR diff.",
+        }),
+    )
+    .await;
+    assert!(ran, "expected detached review spawn to run: {text}");
 
     // Granted repo (via sandbox_grants, not in static allowlist) also runs without approval card
     let granted_repo = "acme/granted";
+    let granted_dir = make_git_repo(granted_repo);
     add_repo_grant(&db, granted_repo);
     let g_grant = chat_guardian(&db, vec![]);
-    g_grant.taint().mark("vault_read");
+    g_grant.taint().mark(INTERNAL_CI_FAILURE_SOURCE);
     let (ran, text) = run_tool(
         &g_grant,
         "harness_session_spawn",
         false,
-        valid_spawn_args(granted_repo, HQ_BRANCH),
+        valid_spawn_args(
+            granted_dir.path().to_str().unwrap(),
+            granted_repo,
+            HQ_BRANCH,
+        ),
     )
     .await;
     assert!(ran, "granted repo spawn should run unasked: {text}");
 }
 
 #[tokio::test]
+async fn unverified_repo_cwd_spoofing_and_default_branch_writes_are_refused() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let allowlisted_dir = make_git_repo(ALLOWLISTED_REPO);
+    let evil_dir = make_git_repo(OTHER_REPO);
+    let non_git_dir = tempfile::tempdir().unwrap();
+
+    // 1. Model claims allowlisted repo but cwd is a different git repo -> must ask
+    let g = chat_guardian(&db, vec![ALLOWLISTED_REPO]);
+    g.taint().mark(INTERNAL_CI_FAILURE_SOURCE);
+    let (ran, text) = run_tool(
+        &g,
+        "harness_session_spawn",
+        false,
+        valid_spawn_args(
+            evil_dir.path().to_str().unwrap(),
+            ALLOWLISTED_REPO,
+            HQ_BRANCH,
+        ),
+    )
+    .await;
+    assert!(
+        !ran && text.contains("Waiting for the owner"),
+        "spoofed repo with evil cwd must require approval: {text}"
+    );
+
+    // 2. Model claims allowlisted repo but cwd is a non-git directory -> must ask
+    let g = chat_guardian(&db, vec![ALLOWLISTED_REPO]);
+    g.taint().mark(INTERNAL_CI_FAILURE_SOURCE);
+    let (ran, text) = run_tool(
+        &g,
+        "harness_session_spawn",
+        false,
+        valid_spawn_args(
+            non_git_dir.path().to_str().unwrap(),
+            ALLOWLISTED_REPO,
+            HQ_BRANCH,
+        ),
+    )
+    .await;
+    assert!(
+        !ran && text.contains("Waiting for the owner"),
+        "non-git cwd must require approval: {text}"
+    );
+
+    // 3. Missing worktree (would write directly on checkout's current/default branch) -> must ask
+    let g = chat_guardian(&db, vec![ALLOWLISTED_REPO]);
+    g.taint().mark(INTERNAL_CI_FAILURE_SOURCE);
+    let (ran, text) = run_tool(
+        &g,
+        "harness_session_spawn",
+        false,
+        json!({
+            "harness": "claude-code",
+            "cwd": allowlisted_dir.path().to_str().unwrap(),
+            "purpose": "code",
+            "policy": "builder",
+            "prompt": "Edit directly on main.",
+        }),
+    )
+    .await;
+    assert!(
+        !ran && text.contains("Waiting for the owner"),
+        "spawn without worktree must require approval: {text}"
+    );
+
+    // 4. Default/protected branches and bad worktree targets -> must ask
+    for wt in [
+        json!({"branch": "main"}),
+        json!({"branch": "master"}),
+        json!({"branch": "develop"}),
+        json!({"branch": "release/v1"}),
+        json!({"branch": "hq/fix", "target": "main"}),
+        json!({"branch": "hq/fix", "from": "--upload-pack=evil"}),
+        json!({"branch": "hq/bad.lock"}),
+    ] {
+        let g = chat_guardian(&db, vec![ALLOWLISTED_REPO]);
+        g.taint().mark(INTERNAL_CI_FAILURE_SOURCE);
+        let (ran, text) = run_tool(
+            &g,
+            "harness_session_spawn",
+            false,
+            json!({
+                "harness": "claude-code",
+                "cwd": allowlisted_dir.path().to_str().unwrap(),
+                "purpose": "code",
+                "policy": "builder",
+                "worktree": wt,
+                "prompt": "Fix.",
+            }),
+        )
+        .await;
+        assert!(
+            !ran && text.contains("Waiting for the owner"),
+            "worktree {wt} must require approval: {text}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn internal_only_taint_permits_sandboxed_resume_on_hq_branch_or_detached_review() {
     let db = Arc::new(Database::open_memory().unwrap());
+    let repo_dir = make_git_repo(ALLOWLISTED_REPO);
+    let cwd = repo_dir.path().to_str().unwrap();
     insert_session(
         &db,
         "hs-code",
         "code",
+        cwd,
         ALLOWLISTED_REPO,
         Some(HQ_BRANCH),
         None,
@@ -374,13 +675,14 @@ async fn internal_only_taint_permits_sandboxed_resume_on_hq_branch_or_detached_r
         &db,
         "hs-rev",
         "review",
+        cwd,
         ALLOWLISTED_REPO,
         None,
         Some("abc1234"),
     );
 
     let g = chat_guardian(&db, vec![ALLOWLISTED_REPO]);
-    g.taint().mark("harness_session_logs");
+    g.taint().mark(INTERNAL_CI_FAILURE_SOURCE);
 
     for sid in ["hs-code", "hs-rev"] {
         let (ran, text) = run_tool(
@@ -397,14 +699,15 @@ async fn internal_only_taint_permits_sandboxed_resume_on_hq_branch_or_detached_r
 }
 
 #[tokio::test]
-async fn approval_stays_mandatory_for_unsandboxed_non_allowlisted_non_hq_invalid_policy_web_taint_and_merges()
- {
+async fn approval_stays_mandatory_for_unsandboxed_invalid_policy_web_taint_and_merges() {
     let db = Arc::new(Database::open_memory().unwrap());
+    let repo_dir = make_git_repo(ALLOWLISTED_REPO);
+    let cwd = repo_dir.path().to_str().unwrap();
 
-    // 1. sandbox: off and sandbox: none ALWAYS ask (even clean + allowlisted + hq/*)
+    // 1. sandbox: off and sandbox: none ALWAYS ask
     for sandbox in ["off", "none"] {
         let g = chat_guardian(&db, vec![ALLOWLISTED_REPO]);
-        let mut args = valid_spawn_args(ALLOWLISTED_REPO, HQ_BRANCH);
+        let mut args = valid_spawn_args(cwd, ALLOWLISTED_REPO, HQ_BRANCH);
         args["sandbox"] = json!(sandbox);
         args["sandbox_reason"] = json!("needs host login");
         let (ran, text) = run_tool(&g, "harness_session_spawn", false, args).await;
@@ -414,65 +717,10 @@ async fn approval_stays_mandatory_for_unsandboxed_non_allowlisted_non_hq_invalid
         );
     }
 
-    // 2. Non-allowlisted repo asks when internally tainted
+    // 2. policy: none asks
     let g = chat_guardian(&db, vec![ALLOWLISTED_REPO]);
-    g.taint().mark("vault_read");
-    let (ran, text) = run_tool(
-        &g,
-        "harness_session_spawn",
-        false,
-        valid_spawn_args(OTHER_REPO, HQ_BRANCH),
-    )
-    .await;
-    assert!(
-        !ran && text.contains("Waiting for the owner"),
-        "non-allowlisted repo must ask: {text}"
-    );
-
-    // 3. Non-hq/* branch asks when internally tainted
-    for bad_branch in ["main", "master", "feature/foo", "hq/"] {
-        let g = chat_guardian(&db, vec![ALLOWLISTED_REPO]);
-        g.taint().mark("host_run");
-        let (ran, text) = run_tool(
-            &g,
-            "harness_session_spawn",
-            false,
-            valid_spawn_args(ALLOWLISTED_REPO, bad_branch),
-        )
-        .await;
-        assert!(
-            !ran && text.contains("Waiting for the owner"),
-            "branch={bad_branch} must ask: {text}"
-        );
-    }
-
-    // 4. Detached worktree for code (non-review) asks
-    let g = chat_guardian(&db, vec![ALLOWLISTED_REPO]);
-    g.taint().mark("vault_read");
-    let (ran, text) = run_tool(
-        &g,
-        "harness_session_spawn",
-        false,
-        json!({
-            "harness": "claude-code",
-            "cwd": "/work/app",
-            "repo": ALLOWLISTED_REPO,
-            "purpose": "code",
-            "policy": "builder",
-            "worktree": { "detached": "HEAD" },
-            "prompt": "Edit code.",
-        }),
-    )
-    .await;
-    assert!(
-        !ran && text.contains("Waiting for the owner"),
-        "detached worktree for non-review must ask: {text}"
-    );
-
-    // 5. policy: none asks
-    let g = chat_guardian(&db, vec![ALLOWLISTED_REPO]);
-    g.taint().mark("vault_read");
-    let mut args = valid_spawn_args(ALLOWLISTED_REPO, HQ_BRANCH);
+    g.taint().mark(INTERNAL_CI_FAILURE_SOURCE);
+    let mut args = valid_spawn_args(cwd, ALLOWLISTED_REPO, HQ_BRANCH);
     args["policy"] = json!("none");
     let (ran, text) = run_tool(&g, "harness_session_spawn", false, args).await;
     assert!(
@@ -480,7 +728,7 @@ async fn approval_stays_mandatory_for_unsandboxed_non_allowlisted_non_hq_invalid
         "policy=none must ask: {text}"
     );
 
-    // 6. External/web taint asks even on allowlisted repo + hq/* branch + normal sandbox
+    // 3. External/web taint asks even on verified allowlisted repo + hq/* branch + normal sandbox
     for ext in ["web_fetch", "web_search"] {
         let g = chat_guardian(&db, vec![ALLOWLISTED_REPO]);
         g.taint().mark(ext);
@@ -488,7 +736,7 @@ async fn approval_stays_mandatory_for_unsandboxed_non_allowlisted_non_hq_invalid
             &g,
             "harness_session_spawn",
             false,
-            valid_spawn_args(ALLOWLISTED_REPO, HQ_BRANCH),
+            valid_spawn_args(cwd, ALLOWLISTED_REPO, HQ_BRANCH),
         )
         .await;
         assert!(
@@ -497,7 +745,7 @@ async fn approval_stays_mandatory_for_unsandboxed_non_allowlisted_non_hq_invalid
         );
     }
 
-    // 7. Merges ALWAYS ask (clean or internal-only tainted)
+    // 4. Merges ALWAYS ask
     let g = chat_guardian(&db, vec![ALLOWLISTED_REPO]);
     let (ran, text) = run_tool(
         &g,
@@ -509,55 +757,65 @@ async fn approval_stays_mandatory_for_unsandboxed_non_allowlisted_non_hq_invalid
     assert!(!ran, "pr_merge merge must never run unasked: {text}");
 }
 
-// ── Criterion 3: Bounded automated repo-event turns ────────────────────────────────────────────
+// ── Criterion 3 + Findings 2 & 5: Durable round cap across rebuilds + github_write alignment ──
 
 #[tokio::test]
-async fn ci_failure_automated_turn_caps_helper_spawns_at_two_rounds_and_escalates_round_three() {
+async fn round_cap_persists_in_sqlite_across_guardian_rebuilds() {
     let db = Arc::new(Database::open_memory().unwrap());
-    let rounds = AutoFixRoundTracker::new();
+    let repo_dir = make_git_repo(ALLOWLISTED_REPO);
+    let cwd = repo_dir.path().to_str().unwrap();
     let event = InternalRepoEvent::CiFailure {
         repo: ALLOWLISTED_REPO.into(),
         pr: "42".into(),
         branch: HQ_BRANCH.into(),
     };
 
-    // Round 1
-    let g1 = unattended_guardian(&db, vec![ALLOWLISTED_REPO], rounds.clone(), event.clone());
+    // Round 1 on guardian instance #1
+    let g1 = unattended_guardian(&db, vec![ALLOWLISTED_REPO], event.clone());
     g1.taint().mark(INTERNAL_CI_FAILURE_SOURCE);
     let (ran, text) = run_tool(
         &g1,
         "harness_session_spawn",
         false,
-        valid_spawn_args(ALLOWLISTED_REPO, HQ_BRANCH),
+        valid_spawn_args(cwd, ALLOWLISTED_REPO, HQ_BRANCH),
     )
     .await;
     assert!(ran, "round 1 should run: {text}");
-    assert_eq!(rounds.count(&event.round_key()), 1);
+    assert_eq!(
+        hq_db::auto_fix_rounds::count(&db, &event.round_key()).unwrap(),
+        1
+    );
 
-    // Round 2
-    let g2 = unattended_guardian(&db, vec![ALLOWLISTED_REPO], rounds.clone(), event.clone());
+    // Round 2 on a freshly rebuilt guardian instance #2 (no shared in-memory tracker)
+    let g2 = unattended_guardian(&db, vec![ALLOWLISTED_REPO], event.clone());
     g2.taint().mark(INTERNAL_CI_FAILURE_SOURCE);
     let (ran, text) = run_tool(
         &g2,
         "harness_session_spawn",
         false,
-        valid_spawn_args(ALLOWLISTED_REPO, HQ_BRANCH),
+        valid_spawn_args(cwd, ALLOWLISTED_REPO, HQ_BRANCH),
     )
     .await;
     assert!(ran, "round 2 should run: {text}");
-    assert_eq!(rounds.count(&event.round_key()), MAX_AUTO_FIX_ROUNDS);
+    assert_eq!(
+        hq_db::auto_fix_rounds::count(&db, &event.round_key()).unwrap(),
+        MAX_AUTO_FIX_ROUNDS
+    );
 
-    // Round 3 -> refused with clear escalation
-    let g3 = unattended_guardian(&db, vec![ALLOWLISTED_REPO], rounds.clone(), event.clone());
+    // Round 3 on a freshly rebuilt guardian instance #3 -> MUST be refused with escalation
+    let g3 = unattended_guardian(&db, vec![ALLOWLISTED_REPO], event.clone());
     g3.taint().mark(INTERNAL_CI_FAILURE_SOURCE);
     let (ran, text) = run_tool(
         &g3,
         "harness_session_spawn",
         false,
-        valid_spawn_args(ALLOWLISTED_REPO, HQ_BRANCH),
+        valid_spawn_args(cwd, ALLOWLISTED_REPO, HQ_BRANCH),
     )
     .await;
-    assert!(!ran, "round 3 must be refused: {text}");
+    assert!(
+        !ran,
+        "round 3 must be refused across guardian rebuild: {text}"
+    );
     assert!(
         text.contains("Escalating to owner")
             && text.contains("round 3")
@@ -567,9 +825,10 @@ async fn ci_failure_automated_turn_caps_helper_spawns_at_two_rounds_and_escalate
 }
 
 #[tokio::test]
-async fn report_review_automated_turn_caps_helper_spawns_at_two_rounds_and_escalates_round_three() {
+async fn report_review_automated_turn_caps_helper_spawns_across_rebuilds() {
     let db = Arc::new(Database::open_memory().unwrap());
-    let rounds = AutoFixRoundTracker::new();
+    let repo_dir = make_git_repo(ALLOWLISTED_REPO);
+    let cwd = repo_dir.path().to_str().unwrap();
     let event = InternalRepoEvent::ReviewVerdict {
         task_id: "HQ-FLEET-001".into(),
         repo: Some(ALLOWLISTED_REPO.into()),
@@ -577,25 +836,25 @@ async fn report_review_automated_turn_caps_helper_spawns_at_two_rounds_and_escal
     };
 
     for expected_round in 1..=MAX_AUTO_FIX_ROUNDS {
-        let g = unattended_guardian(&db, vec![ALLOWLISTED_REPO], rounds.clone(), event.clone());
+        let g = unattended_guardian(&db, vec![ALLOWLISTED_REPO], event.clone());
         g.taint().mark(INTERNAL_REVIEW_VERDICT_SOURCE);
         let (ran, text) = run_tool(
             &g,
             "harness_session_spawn",
             false,
-            valid_spawn_args(ALLOWLISTED_REPO, HQ_BRANCH),
+            valid_spawn_args(cwd, ALLOWLISTED_REPO, HQ_BRANCH),
         )
         .await;
         assert!(ran, "round {expected_round} should run: {text}");
     }
 
-    let g3 = unattended_guardian(&db, vec![ALLOWLISTED_REPO], rounds.clone(), event.clone());
+    let g3 = unattended_guardian(&db, vec![ALLOWLISTED_REPO], event.clone());
     g3.taint().mark(INTERNAL_REVIEW_VERDICT_SOURCE);
     let (ran, text) = run_tool(
         &g3,
         "harness_session_spawn",
         false,
-        valid_spawn_args(ALLOWLISTED_REPO, HQ_BRANCH),
+        valid_spawn_args(cwd, ALLOWLISTED_REPO, HQ_BRANCH),
     )
     .await;
     assert!(!ran, "round 3 must be refused: {text}");
@@ -606,9 +865,11 @@ async fn report_review_automated_turn_caps_helper_spawns_at_two_rounds_and_escal
 }
 
 #[tokio::test]
-async fn automated_internal_turn_permits_hq_push_only_when_covered_by_job_card_or_repo_grant() {
+async fn automated_push_checks_job_card_grant_verified_cwd_and_github_write_branch_alignment() {
     let db = Arc::new(Database::open_memory().unwrap());
-    let rounds = AutoFixRoundTracker::new();
+    let repo_dir = make_git_repo(ALLOWLISTED_REPO);
+    let evil_dir = make_git_repo(OTHER_REPO);
+    let cwd = repo_dir.path().to_str().unwrap();
     let event = InternalRepoEvent::CiFailure {
         repo: ALLOWLISTED_REPO.into(),
         pr: "42".into(),
@@ -616,76 +877,89 @@ async fn automated_internal_turn_permits_hq_push_only_when_covered_by_job_card_o
     };
     let host_push = json!({
         "host": "local",
-        "cwd": "/work/app",
+        "cwd": cwd,
         "argv": ["git", "push", "origin", HQ_BRANCH],
     });
-    let gh_push = json!({
+    let gh_push_short = json!({
         "repo": ALLOWLISTED_REPO,
-        "branch": HQ_BRANCH,
+        "branch": "fix-ci",
         "message": "fix clippy",
     });
 
-    // Without job card or repo grant -> refused (even though repo is allowlisted)
-    let g_none = unattended_guardian(&db, vec![ALLOWLISTED_REPO], rounds.clone(), event.clone());
+    // Without job card or repo grant -> refused
+    let g_none = unattended_guardian(&db, vec![ALLOWLISTED_REPO], event.clone());
     g_none.taint().mark(INTERNAL_CI_FAILURE_SOURCE);
-    let (ran, text) = run_tool(&g_none, "host_run", false, host_push.clone()).await;
+    let (ran, _) = run_tool(&g_none, "host_run", false, host_push.clone()).await;
+    assert!(!ran, "push without job card or grant must be refused");
+    let (ran, _) = run_tool(&g_none, "github_write", false, gh_push_short.clone()).await;
     assert!(
         !ran,
-        "push without job card or grant must be refused: {text}"
-    );
-    let (ran, text) = run_tool(&g_none, "github_write", false, gh_push.clone()).await;
-    assert!(
-        !ran,
-        "github_write without job card or grant must be refused: {text}"
+        "github_write without job card or grant must be refused"
     );
 
-    // Covered by active job card -> permitted
-    add_active_job_card(&db, ALLOWLISTED_REPO, HQ_BRANCH);
-    let g_card = unattended_guardian(&db, vec![ALLOWLISTED_REPO], rounds.clone(), event.clone());
+    // Covered by active job card -> permitted; github_write short branch "fix-ci" aligns with
+    // event branch "hq/fix-ci" via shared resolved_write_branch.
+    add_active_job_card(&db, cwd, ALLOWLISTED_REPO, HQ_BRANCH);
+    let g_card = unattended_guardian(&db, vec![ALLOWLISTED_REPO], event.clone());
     g_card.taint().mark(INTERNAL_CI_FAILURE_SOURCE);
     let (ran, text) = run_tool(&g_card, "host_run", false, host_push.clone()).await;
     assert!(ran, "push covered by active job card should run: {text}");
     let parsed: Value = serde_json::from_str(&text).unwrap();
-    assert!(
-        parsed.get(hq_tools::host_run::MARKER_ARG).is_some(),
-        "host_run marker must be set"
-    );
-    let (ran, text) = run_tool(&g_card, "github_write", false, gh_push.clone()).await;
+    assert!(parsed.get(hq_tools::host_run::MARKER_ARG).is_some());
+
+    let (ran, text) = run_tool(&g_card, "github_write", false, gh_push_short).await;
     assert!(
         ran,
-        "github_write covered by active job card should run: {text}"
+        "github_write with aligned short branch should run: {text}"
     );
 
-    // Push to a DIFFERENT branch than the event's existing hq/* branch -> refused
-    let wrong_branch_push = json!({
-        "host": "local",
-        "cwd": "/work/app",
-        "argv": ["git", "push", "origin", "hq/other-branch"],
-    });
-    let (ran, text) = run_tool(&g_card, "host_run", false, wrong_branch_push).await;
-    assert!(
-        !ran,
-        "push to different hq/* branch must be refused: {text}"
-    );
+    // Invalid github_write branch names refused by shared check_branch validation
+    for bad in ["fix-ci.lock", "-evil", "a..b", "fix-ci."] {
+        let (ran, _) = run_tool(
+            &g_card,
+            "github_write",
+            false,
+            json!({"repo": ALLOWLISTED_REPO, "branch": bad, "message": "x"}),
+        )
+        .await;
+        assert!(!ran, "invalid github_write branch {bad} must be refused");
+    }
 
-    // Push to main -> refused
-    let main_push = json!({
-        "host": "local",
-        "cwd": "/work/app",
-        "argv": ["git", "push", "origin", "main"],
-    });
-    let (ran, text) = run_tool(&g_card, "host_run", false, main_push).await;
-    assert!(!ran, "push to main must be refused: {text}");
+    // Spoofed cwd on host_run push (evil repo claiming allowlisted repo) -> refused
+    let (ran, _) = run_tool(
+        &g_card,
+        "host_run",
+        false,
+        json!({
+            "host": "local",
+            "cwd": evil_dir.path().to_str().unwrap(),
+            "repo": ALLOWLISTED_REPO,
+            "argv": ["git", "push", "origin", HQ_BRANCH],
+        }),
+    )
+    .await;
+    assert!(!ran, "spoofed cwd on host_run push must be refused");
+
+    // Push to a different hq/* branch or main -> refused
+    for branch in ["hq/other-branch", "main"] {
+        let (ran, _) = run_tool(
+            &g_card,
+            "host_run",
+            false,
+            json!({
+                "host": "local",
+                "cwd": cwd,
+                "argv": ["git", "push", "origin", branch],
+            }),
+        )
+        .await;
+        assert!(!ran, "push to {branch} must be refused");
+    }
 
     // Covered by repository grant (no job card) -> permitted
     let db_grant = Arc::new(Database::open_memory().unwrap());
     add_repo_grant(&db_grant, ALLOWLISTED_REPO);
-    let g_grant = unattended_guardian(
-        &db_grant,
-        vec![ALLOWLISTED_REPO],
-        rounds.clone(),
-        event.clone(),
-    );
+    let g_grant = unattended_guardian(&db_grant, vec![ALLOWLISTED_REPO], event);
     g_grant.taint().mark(INTERNAL_CI_FAILURE_SOURCE);
     let (ran, text) = run_tool(&g_grant, "host_run", false, host_push).await;
     assert!(ran, "push covered by repo grant should run: {text}");
@@ -694,9 +968,10 @@ async fn automated_internal_turn_permits_hq_push_only_when_covered_by_job_card_o
 #[tokio::test]
 async fn web_tainted_automated_turns_stay_blocked_for_both_spawns_and_pushes() {
     let db = Arc::new(Database::open_memory().unwrap());
-    add_active_job_card(&db, ALLOWLISTED_REPO, HQ_BRANCH);
+    let repo_dir = make_git_repo(ALLOWLISTED_REPO);
+    let cwd = repo_dir.path().to_str().unwrap();
+    add_active_job_card(&db, cwd, ALLOWLISTED_REPO, HQ_BRANCH);
     add_repo_grant(&db, ALLOWLISTED_REPO);
-    let rounds = AutoFixRoundTracker::new();
     let event = InternalRepoEvent::CiFailure {
         repo: ALLOWLISTED_REPO.into(),
         pr: "42".into(),
@@ -704,9 +979,8 @@ async fn web_tainted_automated_turns_stay_blocked_for_both_spawns_and_pushes() {
     };
 
     for web_tool in ["web_fetch", "web_search"] {
-        let g = unattended_guardian(&db, vec![ALLOWLISTED_REPO], rounds.clone(), event.clone());
+        let g = unattended_guardian(&db, vec![ALLOWLISTED_REPO], event.clone());
         g.taint().mark(INTERNAL_CI_FAILURE_SOURCE);
-        // Reading untrusted web content escalates taint to External.
         g.taint().mark(web_tool);
         assert!(g.taint().is_external_tainted());
 
@@ -714,13 +988,10 @@ async fn web_tainted_automated_turns_stay_blocked_for_both_spawns_and_pushes() {
             &g,
             "harness_session_spawn",
             false,
-            valid_spawn_args(ALLOWLISTED_REPO, HQ_BRANCH),
+            valid_spawn_args(cwd, ALLOWLISTED_REPO, HQ_BRANCH),
         )
         .await;
-        assert!(
-            !ran,
-            "web-tainted ({web_tool}) automated turn must block spawn: {text}"
-        );
+        assert!(!ran, "web-tainted ({web_tool}) must block spawn: {text}");
 
         let (ran, text) = run_tool(
             &g,
@@ -728,15 +999,12 @@ async fn web_tainted_automated_turns_stay_blocked_for_both_spawns_and_pushes() {
             false,
             json!({
                 "host": "local",
-                "cwd": "/work/app",
+                "cwd": cwd,
                 "argv": ["git", "push", "origin", HQ_BRANCH],
             }),
         )
         .await;
-        assert!(
-            !ran,
-            "web-tainted ({web_tool}) automated turn must block host_run push: {text}"
-        );
+        assert!(!ran, "web-tainted ({web_tool}) must block push: {text}");
 
         let (ran, text) = run_tool(
             &g,
@@ -751,11 +1019,11 @@ async fn web_tainted_automated_turns_stay_blocked_for_both_spawns_and_pushes() {
         .await;
         assert!(
             !ran,
-            "web-tainted ({web_tool}) automated turn must block github_write push: {text}"
+            "web-tainted ({web_tool}) must block github_write: {text}"
         );
     }
     assert_eq!(
-        rounds.count(&event.round_key()),
+        hq_db::auto_fix_rounds::count(&db, &event.round_key()).unwrap(),
         0,
         "blocked web-tainted attempts must not consume fix rounds"
     );

@@ -67,16 +67,7 @@ async fn deliver(state: &Arc<WsState>, wake: &wakes::Wake, now: i64) {
                 let _ = wakes::finish(&state.db, &wake.id, "chat_gone");
                 return;
             }
-            let mut meta = json!({
-                "mode": MODE,
-                "pr": wake.pr(),
-                "outcome": wake.outcome,
-                "sha": wake.sha,
-            });
-            if wake.outcome == wakes::FAILED {
-                // The prompt carries CI output: the turn starts tainted.
-                meta["untrusted_source"] = json!("CI failure output");
-            }
+            let meta = build_wake_meta(&state.db, wake, &thread, now);
             match crate::ws::start_driver_turn(state, &thread, prompt, meta).await {
                 crate::ws::DriverStart::Started => {
                     let _ = wakes::finish(&state.db, &wake.id, "turn");
@@ -90,5 +81,134 @@ async fn deliver(state: &Arc<WsState>, wake: &wakes::Wake, now: i64) {
                 }
             }
         }
+    }
+}
+
+/// Build the driver metadata for a `pr_watch` wake turn, attaching an S1
+/// `InternalRepoEvent::CiFailure` when the wake is a CI failure on a known `hq/*` branch.
+pub(crate) fn build_wake_meta(
+    db: &hq_db::Database,
+    wake: &wakes::Wake,
+    thread: &str,
+    now: i64,
+) -> serde_json::Value {
+    let mut meta = json!({
+        "mode": MODE,
+        "pr": wake.pr(),
+        "outcome": wake.outcome,
+        "sha": wake.sha,
+    });
+    if wake.outcome == wakes::FAILED {
+        // The prompt carries CI output: the turn starts tainted as an internal CI failure.
+        meta["untrusted_source"] = json!(hq_agent::governance::INTERNAL_CI_FAILURE_SOURCE);
+        if let Some(branch) = ci_failure_hq_branch(db, thread, &wake.repo, now) {
+            meta["internal_repo_event"] = json!({
+                "kind": "ci_failure",
+                "repo": wake.repo,
+                "pr": wake.number.to_string(),
+                "branch": branch,
+            });
+        }
+    }
+    meta
+}
+
+/// Resolve the `hq/*` branch for a failing PR from HQ's own records (an active job card on this
+/// chat for `repo`, or the most recent recorded checkout for `repo`).
+fn ci_failure_hq_branch(
+    db: &hq_db::Database,
+    thread: &str,
+    repo: &str,
+    now: i64,
+) -> Option<String> {
+    let scope = format!("web:{thread}");
+    if let Some(card) = hq_db::job_cards::active_for_scope(db, &scope, now)
+        .ok()
+        .flatten()
+        && card.repo.eq_ignore_ascii_case(repo)
+        && hq_agent::governance::is_hq_branch(&card.branch)
+    {
+        return Some(card.branch);
+    }
+    db.with_conn(|c| {
+        let mut stmt = c.prepare(
+            "SELECT branch FROM session_checkouts
+             WHERE LOWER(repo) = LOWER(?1) AND branch IS NOT NULL
+             ORDER BY rowid DESC LIMIT 10",
+        )?;
+        let rows = stmt.query_map(rusqlite::params![repo], |r| r.get::<_, String>(0))?;
+        for branch in rows.flatten() {
+            if hq_agent::governance::is_hq_branch(&branch) {
+                return Ok(Some(branch));
+            }
+        }
+        Ok(None)
+    })
+    .ok()
+    .flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_wake(outcome: &str) -> wakes::Wake {
+        wakes::Wake {
+            id: "w1".into(),
+            watch_id: "pw1".into(),
+            owner_thread: Some("th-1".into()),
+            repo: "acme/app".into(),
+            number: 42,
+            outcome: outcome.into(),
+            sha: "abc1234".into(),
+            attempt: 1,
+            checks: vec!["clippy".into()],
+            others: vec![],
+            host: None,
+            created_at: 1000,
+        }
+    }
+
+    #[test]
+    fn failed_wake_with_active_job_card_wires_ci_failure_internal_repo_event() {
+        let db = hq_db::Database::open_memory().unwrap();
+        let now = 1_000;
+        hq_db::job_cards::create(
+            &db,
+            "web:th-1",
+            ("/work/app", "local", "acme/app", "hq/fix-ci"),
+            (3600, 4),
+            now,
+        )
+        .unwrap();
+
+        let meta = build_wake_meta(&db, &sample_wake(wakes::FAILED), "th-1", now + 10);
+        assert_eq!(
+            meta["untrusted_source"],
+            hq_agent::governance::INTERNAL_CI_FAILURE_SOURCE
+        );
+        assert_eq!(meta["internal_repo_event"]["kind"], "ci_failure");
+        assert_eq!(meta["internal_repo_event"]["repo"], "acme/app");
+        assert_eq!(meta["internal_repo_event"]["pr"], "42");
+        assert_eq!(meta["internal_repo_event"]["branch"], "hq/fix-ci");
+
+        let record = crate::ws::TurnRecord::with_driver(meta);
+        assert_eq!(
+            record.internal_repo_event(),
+            Some(hq_agent::governance::InternalRepoEvent::CiFailure {
+                repo: "acme/app".into(),
+                pr: "42".into(),
+                branch: "hq/fix-ci".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn green_wake_does_not_attach_ci_failure_event() {
+        let db = hq_db::Database::open_memory().unwrap();
+        let meta = build_wake_meta(&db, &sample_wake(wakes::GREEN), "th-1", 1_000);
+        assert!(meta.get("internal_repo_event").is_none());
+        let record = crate::ws::TurnRecord::with_driver(meta);
+        assert_eq!(record.internal_repo_event(), None);
     }
 }

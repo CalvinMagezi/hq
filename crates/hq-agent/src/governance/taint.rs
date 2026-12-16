@@ -86,17 +86,13 @@ pub enum TaintProvenance {
     External,
 }
 
-/// Internal read tools whose output is classified as `TaintProvenance::Internal` by default.
-/// Note: `github_read` is classified as `Internal` only when targeting an allowlisted/granted
-/// repository (checked in `GovernedTool::taint_source_of_run`); bare `"github_read"` fails closed
-/// to `External`.
-const INTERNAL_SOURCE_NAMES: &[&str] = &[
-    "harness_session_logs",
-    "host_run",
-    "vault_read",
-    INTERNAL_CI_FAILURE_SOURCE,
-    INTERNAL_REVIEW_VERDICT_SOURCE,
-];
+/// Runtime-set internal repo event sources whose default provenance is `TaintProvenance::Internal`.
+///
+/// Tool outputs (`github_read`, `vault_read`, `host_run`, `harness_session_logs`) fail closed to
+/// `External` here and are only classified as `Internal` in `GovernedTool::taint_source_of_run`
+/// after verifying their repository, note provenance, or session scope.
+const INTERNAL_SOURCE_NAMES: &[&str] =
+    &[INTERNAL_CI_FAILURE_SOURCE, INTERNAL_REVIEW_VERDICT_SOURCE];
 
 /// Classify a source string into its default [`TaintProvenance`].
 pub fn classify_source_provenance(source: &str) -> TaintProvenance {
@@ -109,17 +105,14 @@ pub fn classify_source_provenance(source: &str) -> TaintProvenance {
     }
 }
 
-/// Whether `branch` is a valid `hq/*` branch name.
+/// Whether `branch` is a valid `hq/*` branch name (validated with the same rules as `github_write`
+/// and host publish).
 pub fn is_hq_branch(branch: &str) -> bool {
     let trimmed = branch.trim();
     let Some(rest) = trimmed.strip_prefix("hq/") else {
         return false;
     };
-    !rest.is_empty()
-        && !rest.contains("..")
-        && !rest.starts_with('/')
-        && !rest.ends_with('/')
-        && !rest.chars().any(|c| c.is_whitespace() || c.is_control())
+    hq_core::publish_check::check_branch(rest).is_ok()
 }
 
 /// An internal repository event that triggered an automated turn.

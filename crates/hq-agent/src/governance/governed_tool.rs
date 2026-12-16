@@ -115,11 +115,9 @@ impl GovernedTool {
                 super::taint::TaintProvenance::Soft,
             ));
         }
-        let provenance = if tool_name == "github_read" {
-            self.s1_ctx().github_read_provenance(args)
-        } else {
-            super::taint::classify_source_provenance(tool_name)
-        };
+        let provenance = self
+            .s1_ctx()
+            .tool_provenance(tool_name, args, self.vault_root.as_deref());
         Some((tool_name, provenance))
     }
 

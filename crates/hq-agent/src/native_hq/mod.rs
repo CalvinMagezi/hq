@@ -132,6 +132,9 @@ pub struct NativeHqHooks {
     /// it. HQ records it against the session so a note this turn writes can lead back to the turn
     /// and the reply can list what it changed. Never set for a turn HQ started itself.
     pub turn_message: Option<String>,
+    /// Internal repository event that triggered an automated turn (CI failure on an `hq/*` PR or
+    /// `report_review` verdict on a tracked task), set by the runtime only.
+    pub internal_repo_event: Option<crate::governance::InternalRepoEvent>,
 }
 
 /// What the turn note carries about topics: the card when there is one, else the index. Never both,
@@ -261,6 +264,9 @@ fn native_builder(
         .unattended(hooks.unattended)
         .resumed_by_answer(hooks.resumed_by_answer)
         .ask_turn(hooks.ask_turn);
+    if let Some(event) = hooks.internal_repo_event.clone() {
+        base_builder = base_builder.internal_repo_event(event);
+    }
     if let Some(model) = &hooks.pinned_model {
         base_builder = base_builder.pinned_model(model.clone());
     }

@@ -522,4 +522,50 @@ fn covers_repo_branch_and_repo_grant_respect_scope_branch_and_expiry() {
         Some("hq/fix"),
         now + 600
     ));
+
+    // A grant belonging to an unrelated session or a different repo scope must NEVER grant access
+    // even if its `repo` metadata column names the target repo.
+    let isolated = "acme/isolated";
+    hq_db::sandbox_grants::file(
+        &db,
+        &hq_db::sandbox_grants::NewGrant {
+            session_id: "hs-other-session",
+            task_id: None,
+            host: "local",
+            repo: isolated,
+            capability: "egress",
+            resource: "registry.npmjs.org:443",
+            delta: &hq_core::grants::SandboxDelta::default(),
+            state: hq_db::sandbox_grants::ACTIVE,
+            decided_by: hq_db::sandbox_grants::BY_OWNER,
+            helper_reason: "test",
+            decision_note: "session-scoped grant",
+            expires_at: Some(now + 500),
+        },
+        now,
+    )
+    .unwrap();
+    hq_db::sandbox_grants::file(
+        &db,
+        &hq_db::sandbox_grants::NewGrant {
+            session_id: "repo:other/unrelated",
+            task_id: None,
+            host: "local",
+            repo: isolated,
+            capability: "egress",
+            resource: "registry.npmjs.org:443",
+            delta: &hq_core::grants::SandboxDelta::default(),
+            state: hq_db::sandbox_grants::ACTIVE,
+            decided_by: hq_db::sandbox_grants::BY_OWNER,
+            helper_reason: "test",
+            decision_note: "different repo scope",
+            expires_at: Some(now + 500),
+        },
+        now,
+    )
+    .unwrap();
+    assert!(
+        !has_repo_grant(&db, isolated, now + 10),
+        "unrelated session or mismatched repo scope must not grant access"
+    );
 }
