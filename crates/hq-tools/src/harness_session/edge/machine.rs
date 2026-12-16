@@ -621,7 +621,9 @@ impl Machine {
             .take(hq_db::tasks::MAX_BLOCK_TEXT_CHARS)
             .collect();
         self.set_task("blocked", Some(&clipped));
-        self.comment(format!("Blocked: {reason}\nSpend: {spend}"));
+        self.comment(format!(
+            "Blocked: {reason}\nSpend: {spend}\nAsk the owner how to proceed, or retry once the cause is fixed."
+        ));
         self.settle(registry::STATUS_EXITED);
     }
 
