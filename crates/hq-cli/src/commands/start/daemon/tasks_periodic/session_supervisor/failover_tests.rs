@@ -590,3 +590,80 @@ async fn a_move_that_keeps_being_cut_off_is_reported_to_the_owner() {
     sweep_with_failover(&db, &host).await;
     assert_eq!(sessions(&db).len(), 1);
 }
+
+#[tokio::test]
+async fn supervisor_records_failover_declined_when_no_lane_is_available() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = Database::open_memory().unwrap();
+    seed_failing(&db, "hs-nolane");
+    let host = host(
+        tmp.path(),
+        "hs-nolane",
+        "done",
+        "Invalid API key · Please run /login",
+        0,
+    );
+    let mut cfg = config();
+    // Only the failed lane is configured, so routing has no other lane to move to.
+    cfg.agent_host.routing.code = vec!["claude-code".into()];
+    let resolve: HostResolver = Arc::new(move |_| Ok(Arc::new(host.clone()) as Host));
+    let mut sweep = Sweep::within(TEST_HOST_BUDGET);
+    sweep.config = Some(Arc::new(cfg));
+    supervise(&db, None, resolve, sweep).await.unwrap();
+
+    assert_eq!(sessions(&db).len(), 1);
+    assert_eq!(owner_items(&db), 1);
+    let declined: Vec<serde_json::Value> = db
+        .with_conn(|c| registry::list_events(c, "hs-nolane", 50))
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.kind == "failover_declined")
+        .filter_map(|e| e.detail.and_then(|d| serde_json::from_str(&d).ok()))
+        .collect();
+    assert_eq!(declined.len(), 1, "{declined:?}");
+    assert_eq!(declined[0]["kind"], "auth");
+    assert!(declined[0]["why"].as_str().is_some_and(|w| !w.is_empty()));
+    let skipped = declined[0]["routing"]["skipped"].as_array().unwrap();
+    assert!(
+        skipped.iter().any(|s| s["harness"] == "claude-code"),
+        "{skipped:?}"
+    );
+}
+
+#[tokio::test]
+async fn supervisor_records_failover_declined_when_failover_is_declined() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = Database::open_memory().unwrap();
+    seed_failing(&db, "hs-disabled");
+    let host = host(
+        tmp.path(),
+        "hs-disabled",
+        "done",
+        "Invalid API key · Please run /login",
+        0,
+    );
+    let mut cfg = config();
+    cfg.agent_host.failover.enabled = false;
+    let resolve: HostResolver = Arc::new(move |_| Ok(Arc::new(host.clone()) as Host));
+    let mut sweep = Sweep::within(TEST_HOST_BUDGET);
+    sweep.config = Some(Arc::new(cfg));
+    supervise(&db, None, resolve, sweep).await.unwrap();
+
+    assert_eq!(sessions(&db).len(), 1);
+    assert_eq!(owner_items(&db), 1);
+    let declined: Vec<serde_json::Value> = db
+        .with_conn(|c| registry::list_events(c, "hs-disabled", 50))
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.kind == "failover_declined")
+        .filter_map(|e| e.detail.and_then(|d| serde_json::from_str(&d).ok()))
+        .collect();
+    assert_eq!(declined.len(), 1, "{declined:?}");
+    assert_eq!(declined[0]["kind"], "auth");
+    assert!(
+        declined[0]["why"]
+            .as_str()
+            .is_some_and(|w| w.contains("switched off")),
+        "{declined:?}"
+    );
+}

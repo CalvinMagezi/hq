@@ -3280,6 +3280,41 @@ async fn failover_is_not_available_outside_a_driver_turn() {
 }
 
 #[tokio::test]
+async fn failover_on_an_already_moved_session_names_the_replacement() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    seed_watched(&db, "hs-old", Some(goal_text()));
+    db.with_conn(|c| {
+        hq_db::harness_sessions_registry::record_event(
+            c,
+            "hs-old",
+            "failed_over",
+            "hq",
+            Some(
+                &json!({"to": "hs-new", "harness_to": "codex", "routing": {"harness": "codex"}})
+                    .to_string(),
+            ),
+        )
+    })
+    .unwrap();
+    let out = tool(&db, Some(driver_chat()), "harness_session_failover")
+        .execute(json!({"session_id": "hs-old", "exclude": ["cursor"]}))
+        .await
+        .unwrap();
+    assert_eq!(out["status"], "already_failed_over");
+    assert_eq!(out["session_id"], "hs-new");
+    assert_eq!(out["routing"]["harness"], "codex");
+}
+
+#[test]
+fn failover_schema_offers_a_narrowing_exclude_list() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let t = tool(&db, Some(driver_chat()), "harness_session_failover");
+    let p = t.parameters();
+    assert_eq!(p["properties"]["exclude"]["type"], "array");
+    assert_eq!(p["required"], json!(["session_id"]));
+}
+
+#[tokio::test]
 async fn an_ask_reply_cannot_turn_drive_on() {
     let db = Arc::new(Database::open_memory().unwrap());
     seed_watched(&db, "hs-ask-m", Some(goal_text()));
