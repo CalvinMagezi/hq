@@ -187,7 +187,10 @@ fn covers(scope: &BudgetScope, req: &GateRequest<'_>) -> bool {
         BudgetScope::Global => true,
         BudgetScope::Provider(p) => p == req.provider,
         BudgetScope::Model(m) => m == req.model,
-        BudgetScope::Origin(o) => o == req.origin,
+        BudgetScope::Origin(o) => req
+            .origin
+            .strip_prefix(o.as_str())
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('.')),
     }
 }
 
@@ -270,6 +273,18 @@ mod tests {
     use hq_llm::cost::ProviderClass;
 
     const MODEL: &str = "anthropic/claude-haiku-5.5";
+
+    #[test]
+    fn a_limit_on_chat_also_covers_the_turns_hq_started() {
+        let chat = BudgetScope::Origin("chat".into());
+        let origin = |origin| GateRequest {
+            origin,
+            ..req("haiku", ProviderClass::Metered, None)
+        };
+        assert!(covers(&chat, &origin("chat")));
+        assert!(covers(&chat, &origin("chat.auto")));
+        assert!(!covers(&chat, &origin("chatter")));
+    }
 
     fn db_with_spend(origin: &str, usd: f64) -> Arc<Database> {
         let db = Arc::new(Database::open_memory().unwrap());

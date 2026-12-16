@@ -56,6 +56,11 @@ pub struct Driver {
     pub avg_input_tokens: f64,
     /// Share of prompt tokens served from the provider's cache; low means the prefix keeps changing.
     pub cache_hit_rate: Option<f64>,
+    /// Prompt tokens the provider did not have cached, which are the dear ones.
+    pub uncached_input_tokens: i64,
+    pub output_tokens: i64,
+    /// Thinking, already counted inside `output_tokens`.
+    pub reasoning_tokens: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -73,6 +78,9 @@ fn drivers_of(rows: Vec<UsageRow>) -> Vec<Driver> {
                 0.0
             },
             cache_hit_rate: r.cache_hit_rate(),
+            uncached_input_tokens: (r.input_tokens - r.cache_read_tokens).max(0),
+            output_tokens: r.output_tokens,
+            reasoning_tokens: r.reasoning_tokens,
             name: r.key,
             usd: r.cost_usd,
             calls: r.calls,

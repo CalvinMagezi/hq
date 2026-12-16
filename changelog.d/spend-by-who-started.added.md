@@ -1,0 +1,1 @@
+**Spend shows who started a turn.** Turns HQ starts itself are now recorded as `chat.auto`, apart from the ones you type, and the spend breakdown shows uncached input, output and thinking tokens. A limit on chat still covers both.

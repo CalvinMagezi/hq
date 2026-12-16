@@ -57,6 +57,8 @@ pub struct SessionConfig {
     /// whose `requires_live_user_turn()` is `true`; `AgentSession::execute_tool`
     /// re-checks it as a backstop.
     pub is_live_user_turn: bool,
+    /// HQ started this chat turn itself; only the spend ledger reads it.
+    pub hq_started: bool,
     /// Emit `StepCredits` after each step served by Copilot (web chat only, since it costs one HTTP call per step).
     pub copilot_step_credits: bool,
     /// Append a short `[meter]` line after each tool step when the loop will call the model again.
@@ -92,6 +94,7 @@ impl Default for SessionConfig {
             agent_name: "hq".to_string(),
             background_review: true,
             is_live_user_turn: false,
+            hq_started: false,
             copilot_step_credits: false,
             context_meter: true,
         }
@@ -408,6 +411,8 @@ impl AgentSession {
     pub(super) fn ledger_origin(&self) -> &'static str {
         if self.parent_run_id.is_some() {
             hq_llm::origin::SUBAGENT
+        } else if self.config.hq_started {
+            hq_llm::origin::CHAT_AUTO
         } else if self.config.is_live_user_turn {
             hq_llm::origin::CHAT
         } else {

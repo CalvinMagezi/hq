@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use chrono::{DateTime, Duration, Utc};
 use hq_db::Database;
-use hq_db::usage_ledger::{GroupBy, grouped_usage};
+use hq_db::usage_ledger::{GroupBy, grouped_usage, sum_rows};
 use rusqlite::{Connection, params};
 
 use super::{Better, Measure, Unit};
@@ -83,10 +83,14 @@ fn cache_share(db: &Database, i: &Inputs) -> Measure {
     let read = |days: i64| -> anyhow::Result<Option<(f64, i64, i64)>> {
         let from = (i.now - Duration::days(days)).timestamp();
         let rows = db.with_conn(|c| grouped_usage(c, from, GroupBy::Origin))?;
-        Ok(rows.into_iter().find(|r| r.key == "chat").and_then(|r| {
-            r.cache_hit_rate()
-                .map(|rate| (rate * 100.0, r.calls, r.input_tokens / r.calls.max(1)))
-        }))
+        // Turns HQ started itself (`chat.auto`) are chat too.
+        let chat: Vec<_> = rows
+            .into_iter()
+            .filter(|r| r.key == "chat" || r.key.starts_with("chat."))
+            .collect();
+        let r = sum_rows(&chat);
+        Ok(r.cache_hit_rate()
+            .map(|rate| (rate * 100.0, r.calls, r.input_tokens / r.calls.max(1))))
     };
     match (read(i.window_days), read(1)) {
         (Ok(Some((pct, calls, avg))), day) => {
