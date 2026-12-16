@@ -203,6 +203,42 @@ pub fn calculate_cost_with_cache(
     cache_read_tokens: u32,
     cache_write_tokens: u32,
 ) -> f64 {
+    peak_multiplier(model_id, chrono::Utc::now())
+        * off_peak_cost(
+            model_id,
+            input_tokens,
+            output_tokens,
+            cache_read_tokens,
+            cache_write_tokens,
+        )
+}
+
+/// Models DeepSeek bills at the peak rate, by the time of the call.
+const PEAK_PRICED_MODELS: &[&str] = &["deepseek-flash", "deepseek-v4-flash", "deepseek-v4-pro"];
+const PEAK_MULTIPLIER: f64 = 2.0;
+/// Peak hours in UTC, start inclusive and end exclusive, Monday to Friday.
+const PEAK_HOURS_UTC: [(u32, u32); 2] = [(1, 4), (6, 10)];
+
+fn peak_multiplier(model_id: &str, at: chrono::DateTime<chrono::Utc>) -> f64 {
+    use chrono::{Datelike, Timelike};
+    let weekday = at.weekday().number_from_monday() <= 5;
+    let peak_hour = PEAK_HOURS_UTC
+        .iter()
+        .any(|&(from, to)| (from..to).contains(&at.hour()));
+    if weekday && peak_hour && PEAK_PRICED_MODELS.contains(&model_id) {
+        PEAK_MULTIPLIER
+    } else {
+        1.0
+    }
+}
+
+fn off_peak_cost(
+    model_id: &str,
+    input_tokens: u32,
+    output_tokens: u32,
+    cache_read_tokens: u32,
+    cache_write_tokens: u32,
+) -> f64 {
     match get_model_info(model_id) {
         Some(info) => {
             let fresh_input = input_tokens.saturating_sub(cache_read_tokens);
@@ -473,21 +509,21 @@ static KNOWN_MODELS: &[ModelInfo] = &[
         cache_read_cost_per_million: 0.0,
         cache_write_cost_per_million: 0.0,
     },
-    // DeepSeek direct API (api.deepseek.com)
+    // DeepSeek direct API (api.deepseek.com). Off-peak prices; see `peak_multiplier`.
     ModelInfo {
         id: "deepseek-v4-pro",
         context_window: 1_048_576,
-        input_cost_per_million: 0.28,
-        output_cost_per_million: 0.42,
-        cache_read_cost_per_million: 0.028,
+        input_cost_per_million: 0.66,
+        output_cost_per_million: 1.98,
+        cache_read_cost_per_million: 0.022,
         cache_write_cost_per_million: 0.0,
     },
     ModelInfo {
         id: "deepseek-v4-flash",
         context_window: 1_048_576,
-        input_cost_per_million: 0.14,
-        output_cost_per_million: 0.28,
-        cache_read_cost_per_million: 0.014,
+        input_cost_per_million: 0.15,
+        output_cost_per_million: 0.6,
+        cache_read_cost_per_million: 0.003,
         cache_write_cost_per_million: 0.0,
     },
     // Real, current id for DeepSeek-V4.1-Flash (shipped 2026-09-10); same
@@ -496,9 +532,9 @@ static KNOWN_MODELS: &[ModelInfo] = &[
     ModelInfo {
         id: "deepseek-flash",
         context_window: 1_048_576,
-        input_cost_per_million: 0.14,
-        output_cost_per_million: 0.28,
-        cache_read_cost_per_million: 0.014,
+        input_cost_per_million: 0.15,
+        output_cost_per_million: 0.6,
+        cache_read_cost_per_million: 0.003,
         cache_write_cost_per_million: 0.0,
     },
     ModelInfo {
@@ -709,6 +745,32 @@ mod tests {
 
         let unknown = calculate_cost("unknown", 100, 100);
         assert_eq!(unknown, 0.0);
+    }
+
+    #[test]
+    fn deepseek_is_dearer_in_weekday_peak_hours_only() {
+        let at = |s: &str| s.parse::<chrono::DateTime<chrono::Utc>>().unwrap();
+        // 2026-12-16 is a Wednesday, 2026-12-19 a Saturday.
+        for (time, expected) in [
+            ("2026-12-16T00:59:59Z", 1.0),
+            ("2026-12-16T01:00:00Z", 2.0),
+            ("2026-12-16T04:00:00Z", 1.0),
+            ("2026-12-16T09:59:59Z", 2.0),
+            ("2026-12-16T10:00:00Z", 1.0),
+            ("2026-12-19T07:00:00Z", 1.0),
+        ] {
+            assert_eq!(
+                peak_multiplier("deepseek-flash", at(time)),
+                expected,
+                "{time}"
+            );
+        }
+        assert_eq!(
+            peak_multiplier("deepseek-chat", at("2026-12-16T07:00:00Z")),
+            1.0
+        );
+        let cost = off_peak_cost("deepseek-flash", 1_000_000, 1_000_000, 500_000, 0);
+        assert!((cost - 0.6765).abs() < 1e-9, "{cost}");
     }
 
     #[test]
