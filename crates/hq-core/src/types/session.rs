@@ -38,6 +38,26 @@ pub enum SessionEvent {
     TurnEnd {
         turn: u32,
     },
+    /// `hq_advise` is asking. `advisor` and `family` are empty when no model is asked.
+    AdvisorStart {
+        call_id: String,
+        advisor: String,
+        family: String,
+        lens: String,
+    },
+    /// The same call is over. Every `AdvisorStart` gets one, whatever happened.
+    AdvisorEnd {
+        call_id: String,
+        advisor: String,
+        family: String,
+        lens: String,
+        /// The advisor's verdict, or `refused`, `declined`, `unavailable`, `error`, `cancelled`.
+        verdict: String,
+        headline: String,
+        points: Vec<String>,
+        blind_spots: Vec<String>,
+        duration_ms: u64,
+    },
     Error(String),
     /// A message the owner sent while the reply was running just reached the model, at the next
     /// step. `text` is what the model was given, several waiting messages joined by a blank line.

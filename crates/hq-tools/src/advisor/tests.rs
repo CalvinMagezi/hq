@@ -7,6 +7,7 @@ use hq_llm::provider::{ChatRequest, ChatResponse, LlmProvider, StreamChunk};
 use hq_llm::{InstrumentedProvider, Instruments, OutcomeEvent, TaskOutcomeSink};
 
 use super::*;
+use hq_core::types::SessionEvent;
 
 /// A backend that answers with a fixed reply (or error) and remembers what it was asked.
 struct Fake {
@@ -1041,4 +1042,59 @@ backends:
     on.advisor.enabled = true;
     let tools = create_advisor_tools(Arc::new(Database::open_memory().unwrap()), &on);
     assert_eq!(tools.len(), 1);
+}
+
+/// Runs `args` as a session would and returns the events the call sent.
+async fn events_of(advisor: &AdvisorTool, args: Value) -> Vec<SessionEvent> {
+    let seen = Mutex::new(Vec::new());
+    let _ = observed(
+        "tc-1",
+        |e| seen.lock().unwrap().push(e),
+        advisor.execute(args),
+    )
+    .await;
+    seen.into_inner().unwrap()
+}
+
+#[tokio::test]
+async fn a_call_sends_a_start_and_an_end_under_one_id_however_it_ends() {
+    let other = Fake::says(GOOD);
+    let advisor = tool(vec![candidate("alt", "gpt-6.1-terra", &other)]);
+    let answered = events_of(&advisor, call("run-1", "main", "claude-opus-5.5")).await;
+    let [
+        SessionEvent::AdvisorStart {
+            call_id: a,
+            advisor: model,
+            ..
+        },
+        SessionEvent::AdvisorEnd {
+            call_id: b,
+            verdict,
+            points,
+            ..
+        },
+    ] = answered.as_slice()
+    else {
+        panic!("{answered:?}");
+    };
+    assert_eq!((a.as_str(), b.as_str()), ("tc-1", "tc-1"));
+    assert_eq!(model, "gpt-6.1-terra");
+    assert_eq!(verdict, "concerns");
+    assert_eq!(points.len(), 2);
+
+    let mut tainted = call("run-2", "main", "claude-opus-5.5");
+    tainted[NATIVE_TAINTED_ARG] = json!(true);
+    let mut empty = call("run-3", "main", "claude-opus-5.5");
+    empty["question"] = json!("");
+    for (args, expected) in [(tainted, "refused"), (empty, "error")] {
+        let events = events_of(&advisor, args).await;
+        let [
+            SessionEvent::AdvisorStart { .. },
+            SessionEvent::AdvisorEnd { verdict, .. },
+        ] = events.as_slice()
+        else {
+            panic!("{events:?}");
+        };
+        assert_eq!(verdict, expected);
+    }
 }
