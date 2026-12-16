@@ -855,3 +855,131 @@ async fn a_takeover_that_cannot_reach_its_branch_blocks_with_the_reason() {
             .contains("could not continue hq/tk-9"),
     );
 }
+
+#[tokio::test]
+async fn coder_emitting_local_build_needed_after_publish_escalates_immediately_at_block_time() {
+    use super::escalate::{Escalator, reason};
+    use std::sync::Mutex;
+
+    struct RecordingEscalator {
+        promoted: Mutex<Vec<(String, String)>>,
+    }
+    #[async_trait]
+    impl Escalator for RecordingEscalator {
+        async fn reachable_host(&self) -> Option<String> {
+            Some("laptop".into())
+        }
+        async fn promote(&self, session_id: &str, host: &str) -> Result<Value> {
+            self.promoted
+                .lock()
+                .unwrap()
+                .push((session_id.into(), host.into()));
+            Ok(json!({ "handover": "moved", "to_session": "hs-laptop-42" }))
+        }
+    }
+
+    let db = db();
+    let task = task(&db);
+    let script = Script::default();
+    // First edit succeeds and publishes a PR, CI fails, then the fix coder emits local_build_needed.
+    *script.ci.lock().unwrap() = vec![Ci::Failed].into();
+    *script.code_results.lock().unwrap() = vec![
+        Ok(CoderDone {
+            summary: "initial edit".into(),
+            model: "m".into(),
+            tokens_in: 10,
+            tokens_out: 5,
+            cost_usd: 0.01,
+        }),
+        Ok(CoderDone {
+            summary: reason("needs Xcode to build iOS target"),
+            model: "m".into(),
+            tokens_in: 10,
+            tokens_out: 5,
+            cost_usd: 0.01,
+        }),
+    ]
+    .into();
+    let esc = Arc::new(RecordingEscalator {
+        promoted: Mutex::default(),
+    });
+    let env = Env {
+        steps: Arc::new(script),
+        allowed_repos: vec!["example/app".into()],
+        limits: limits(),
+    };
+    let report = spawn_with_escalator(
+        &db,
+        &json!({ "repo": "example/app", "task_id": task, "prompt": "fix iOS build" }),
+        env,
+        Some(esc.clone()),
+    )
+    .await
+    .unwrap();
+    let id = report["session_id"].as_str().unwrap().to_string();
+    finished(&id).await;
+    // Machine escalated immediately at block time without waiting for supervisor sweep.
+    let calls = esc.promoted.lock().unwrap().clone();
+    assert_eq!(calls, vec![(id.clone(), "laptop".into())]);
+    let row = edge(&db, &id);
+    assert_eq!(row.phase, "handed_over");
+}
+
+#[tokio::test]
+async fn coder_emitting_local_build_needed_before_publish_parks_for_branch_without_publishing() {
+    use super::escalate::{Escalator, WAITING_ON_BRANCH, reason};
+    use std::sync::Mutex;
+
+    struct NeverPromote {
+        calls: Mutex<usize>,
+    }
+    #[async_trait]
+    impl Escalator for NeverPromote {
+        async fn reachable_host(&self) -> Option<String> {
+            Some("laptop".into())
+        }
+        async fn promote(&self, _session_id: &str, _host: &str) -> Result<Value> {
+            *self.calls.lock().unwrap() += 1;
+            Ok(json!({ "handover": "moved", "to_session": "hs-x" }))
+        }
+    }
+
+    let db = db();
+    let task_id = task(&db);
+    let script = Script::default();
+    *script.code_results.lock().unwrap() = vec![Ok(CoderDone {
+        summary: reason("requires local macOS SDK"),
+        model: "m".into(),
+        tokens_in: 10,
+        tokens_out: 5,
+        cost_usd: 0.01,
+    })]
+    .into();
+    let esc = Arc::new(NeverPromote {
+        calls: Mutex::new(0),
+    });
+    let env = Env {
+        steps: Arc::new(script),
+        allowed_repos: vec!["example/app".into()],
+        limits: limits(),
+    };
+    let report = spawn_with_escalator(
+        &db,
+        &json!({ "repo": "example/app", "task_id": task_id, "prompt": "build macOS app" }),
+        env,
+        Some(esc.clone()),
+    )
+    .await
+    .unwrap();
+    let id = report["session_id"].as_str().unwrap().to_string();
+    finished(&id).await;
+    assert_eq!(*esc.calls.lock().unwrap(), 0);
+    let row = edge(&db, &id);
+    assert_eq!(row.phase, "blocked");
+    assert!(row.pr_url.is_none());
+    let t = db
+        .with_conn(|c| hq_db::tasks::get_task(c, &task_id))
+        .unwrap()
+        .unwrap();
+    assert_eq!(t.waiting_on.as_deref(), Some(WAITING_ON_BRANCH));
+}

@@ -14,6 +14,10 @@ earlier. Wiring the supervisor to write a heartbeat on every sweep and to call `
 on a stall, a lane failure that `failover` declined (work already done) and a host unreachable past
 `DEFAULT_GRACE_SECS` is the next step. Remove this note when it lands.
 
+The one exception is `hq-edge` work parked on `local_build_needed`: the sweep calls
+`edge::escalate::promote_waiting` each tick, so a computer that comes back takes it. Nothing yet
+sets the flag by itself: the coder or a step has to fail with `escalate::reason(..)`.
+
 Also not covered by a test that touches real git: `Live::wip_commit` (runs `git add -A` and
 `git commit --no-verify` in the worktree, this computer only) and `resume_branch` in
 `github/edge.rs`.

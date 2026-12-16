@@ -271,6 +271,16 @@ pub fn same_error_elsewhere(
     Ok(n > 0)
 }
 
+/// Whether `session_id` has already been handed over (`outcome = 'moved'`).
+pub fn was_handed_over(conn: &Connection, session_id: &str) -> Result<bool> {
+    let n: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM task_handovers WHERE from_session = ?1 AND outcome = 'moved'",
+        params![session_id],
+        |r| r.get(0),
+    )?;
+    Ok(n > 0)
+}
+
 /// How many handovers the task has had, newest first, for the audit view.
 pub fn list_handovers(conn: &Connection, task_id: &str) -> Result<Vec<serde_json::Value>> {
     let mut stmt = conn.prepare(

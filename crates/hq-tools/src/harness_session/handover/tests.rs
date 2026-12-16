@@ -865,3 +865,119 @@ async fn wip_staging_skips_secret_looking_untracked_files_and_keeps_tracked_edit
     );
     let _ = std::fs::remove_dir_all(&d);
 }
+#[tokio::test]
+async fn a_finished_edge_session_flagged_local_build_needed_still_moves_to_the_laptop() {
+    let (db, task, _) = setup("hq-edge");
+    db.with_conn(|c| {
+        hq_db::edge_sessions::insert(
+            c,
+            "hs-old",
+            "example/app",
+            "hq/tk-ho-1",
+            Some(&task),
+            "blocked",
+            3,
+        )?;
+        hq_db::edge_sessions::set_blocked(
+            c,
+            "hs-old",
+            &crate::harness_session::edge::escalate::reason("needs the iOS toolchain"),
+        )?;
+        registry::set_status(c, "hs-old", registry::STATUS_EXITED)
+    })
+    .unwrap();
+    let mut l = looked(0, 0);
+    l.checkout = None;
+    l.edge_pushed = true;
+    let world = Fake::new(&db, Some(l));
+    let cause = Cause::LaneFailure {
+        kind: "local_build_needed".into(),
+        sig: None,
+    };
+    let report = handover(&db, &world, req(None, cause)).await.unwrap();
+    moved(&report);
+    assert_eq!(world.calls(), ["stop", "start claude-code"]);
+    assert_eq!(world.plan().path, Path::EdgeToLaptop);
+    // Without the flag the same finished session is refused, as before.
+    let (db, _, _) = setup("hq-edge");
+    db.with_conn(|c| registry::set_status(c, "hs-old", registry::STATUS_EXITED))
+        .unwrap();
+    let world = Fake::new(&db, Some(looked(0, 0)));
+    assert!(handover(&db, &world, req(None, quota())).await.is_err());
+}
+
+#[tokio::test]
+async fn edge_to_laptop_resolves_real_repo_folder_instead_of_edge_work_placeholder() {
+    let (db, task, _) = setup("hq-edge");
+    db.with_conn(|c| {
+        // Synthetic placeholder stored by edge::spawn_with.
+        c.execute(
+            "UPDATE harness_sessions SET cwd = 'edge-work/hs-old' WHERE id = 'hs-old'",
+            [],
+        )?;
+        hq_db::edge_sessions::insert(
+            c,
+            "hs-old",
+            "example/app",
+            "hq/tk-ho-1",
+            Some(&task),
+            "blocked",
+            3,
+        )?;
+        hq_db::edge_sessions::set_blocked(
+            c,
+            "hs-old",
+            &crate::harness_session::edge::escalate::reason("needs xcode"),
+        )?;
+        // A prior session on the target host (`local` in Fake) worked in /srv/work/app.
+        registry::insert(
+            c,
+            &registry::NewSession {
+                id: "hs-prior",
+                harness: "claude-code",
+                label: "prior",
+                cwd: "/srv/work/app",
+                mission_id: Some(&task),
+                placement: registry::Placement {
+                    host: "local",
+                    agent_name: "hs-prior",
+                    workspace_id: "w0",
+                    pane_id: "w0:p0",
+                },
+                purpose: None,
+            },
+        )?;
+        hq_db::session_checkouts::record(
+            c,
+            &hq_db::session_checkouts::NewCheckout {
+                session_id: "hs-prior",
+                folder: "/srv/work/app",
+                worktree: Some("/srv/work/wt/hs-prior"),
+                repo: Some("/srv/work/app"),
+                branch: Some("hq/tk-ho-1"),
+                detached: None,
+                owns: &[],
+                head: Some("abc1234"),
+            },
+        )
+    })
+    .unwrap();
+    let mut l = looked(0, 0);
+    l.checkout = None;
+    l.edge_pushed = true;
+    let world = Fake::new(&db, Some(l));
+    let cause = Cause::LaneFailure {
+        kind: "local_build_needed".into(),
+        sig: None,
+    };
+    let report = handover(&db, &world, req(None, cause)).await.unwrap();
+    moved(&report);
+    assert_eq!(world.plan().folder, "/srv/work/app");
+    assert!(!world.plan().folder.starts_with("edge-work/"));
+    // Edge row also transitioned to handed_over.
+    let edge = db
+        .with_conn(|c| hq_db::edge_sessions::get(c, "hs-old"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(edge.phase, "handed_over");
+}

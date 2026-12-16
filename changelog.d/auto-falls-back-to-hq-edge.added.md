@@ -1,0 +1,3 @@
+**`auto` falls back to HQ's own coding worker.** A code start that leaves the agent to HQ still prefers a healthy coding lane on a paired computer. When the computer does not answer, or every one of its coding lanes is resting, over its limit or past its quota line, and the work targets a GitHub repository HQ may write to, HQ starts `hq-edge` on this machine and says why in the reply. If the work is not on such a repository it refuses and tells you what to pass.
+
+**Work that needs your computer goes back to it.** An `hq-edge` session that stops because a build needs a real computer is handed to a paired computer that answers, on the same branch and pull request. With none reachable it waits, nothing lost, and moves when one comes back.

@@ -123,6 +123,69 @@ pub fn mark_removed(c: &Connection, session_id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Finds a real repository folder previously used on `host` for `task_id` or `repo` (`owner/name`),
+/// preferring the main repository root (`session_checkouts.repo`) over `folder` / `cwd`.
+/// Ignores synthetic `edge-work/...` placeholders and relative paths.
+pub fn find_repo_folder_on_host(
+    c: &Connection,
+    host: &str,
+    task_id: &str,
+    repo: Option<&str>,
+) -> Result<Option<String>> {
+    fn is_real_path(p: &str) -> bool {
+        let trimmed = p.trim();
+        !trimmed.is_empty()
+            && !trimmed.starts_with("edge-work/")
+            && (trimmed.starts_with('/')
+                || (trimmed.len() >= 3
+                    && trimmed.as_bytes()[0].is_ascii_alphabetic()
+                    && trimmed.as_bytes()[1] == b':'
+                    && matches!(trimmed.as_bytes()[2], b'/' | b'\\')))
+    }
+
+    // 1. A prior non-edge session on the same task and target host.
+    let mut stmt = c.prepare(
+        "SELECT COALESCE(sc.repo, sc.folder, hs.cwd)
+         FROM harness_sessions hs
+         LEFT JOIN session_checkouts sc ON sc.session_id = hs.id
+         WHERE hs.mission_id = ?1 AND hs.host = ?2 AND hs.harness != 'hq-edge'
+         ORDER BY hs.updated_at DESC, hs.created_at DESC
+         LIMIT 20",
+    )?;
+    let rows = stmt
+        .query_map(params![task_id, host], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if let Some(found) = rows.into_iter().find(|p| is_real_path(p)) {
+        return Ok(Some(found));
+    }
+
+    // 2. Any prior non-edge session on the target host whose repo/folder basename matches `repo`.
+    let Some(repo_name) = repo
+        .and_then(|r| r.rsplit('/').next())
+        .filter(|s| !s.is_empty())
+    else {
+        return Ok(None);
+    };
+    let mut stmt = c.prepare(
+        "SELECT COALESCE(sc.repo, sc.folder, hs.cwd)
+         FROM harness_sessions hs
+         LEFT JOIN session_checkouts sc ON sc.session_id = hs.id
+         WHERE hs.host = ?1 AND hs.harness != 'hq-edge'
+         ORDER BY hs.updated_at DESC, hs.created_at DESC
+         LIMIT 100",
+    )?;
+    let rows = stmt
+        .query_map(params![host], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows.into_iter().find(|p| {
+        is_real_path(p)
+            && p.trim_end_matches(['/', '\\'])
+                .rsplit(['/', '\\'])
+                .next()
+                .is_some_and(|base| base.eq_ignore_ascii_case(repo_name))
+    }))
+}
+
 /// A running coding session that writes straight into a folder (no worktree of its own).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Writer {
