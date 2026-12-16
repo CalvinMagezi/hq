@@ -16,6 +16,8 @@ use std::sync::Arc;
 pub const PENDING: &str = "pending";
 pub const APPROVED: &str = "approved";
 pub const DECLINED: &str = "declined";
+/// Nobody answered and nobody will: the session ended or has no driving turn.
+pub const CLOSED: &str = "closed";
 
 /// Option numbers HQ answers with.
 const OPTION_APPROVE: u32 = 1;
@@ -69,6 +71,36 @@ pub fn raise(
     Ok((drift, true))
 }
 
+/// Whether the session can still act on an answer.
+fn live(db: &Database, row: &EdgeRow) -> Result<bool> {
+    let id = row.session_id.clone();
+    let session = db.with_conn(move |c| registry::get(c, &id))?;
+    Ok(!row.stop_requested && session.is_some_and(|s| s.status == registry::STATUS_RUNNING))
+}
+
+/// Ends a pending escalation unanswered, with `why`. False when there was none, or an answer won.
+pub fn close(db: &Database, session_id: &str, why: &str) -> Result<bool> {
+    let id = session_id.to_string();
+    let Some(mut drift) = db
+        .with_conn(move |c| edge_sessions::get(c, &id))?
+        .and_then(|row| load(&row))
+        .filter(|d| d.status == PENDING)
+    else {
+        return Ok(false);
+    };
+    drift.status = CLOSED.into();
+    drift.note = Some(why.to_string());
+    let (id, text) = (session_id.to_string(), serde_json::to_string(&drift)?);
+    let detail = json!({ "seq": drift.seq, "why": why }).to_string();
+    db.with_conn(move |c| {
+        let won = edge_sessions::decide_scope_drift(c, &id, &text, None)?;
+        if won {
+            registry::record_event(c, &id, "scope_drift_closed", "hq-edge", Some(&detail))?;
+        }
+        Ok(won)
+    })
+}
+
 /// The pending escalation of `session_id` as `harness_session_pending` shows it, or `None` when
 /// the session has none.
 pub fn pending(db: &Arc<Database>, session_id: &str) -> Result<Option<Value>> {
@@ -79,6 +111,9 @@ pub fn pending(db: &Arc<Database>, session_id: &str) -> Result<Option<Value>> {
     let Some(drift) = load(&row).filter(|d| d.status == PENDING) else {
         return Ok(None);
     };
+    if !live(db, &row)? {
+        return Ok(None);
+    }
     let declared = scope::Scope::from_json(&row.scope);
     Ok(Some(json!({
         "session_id": session_id,
@@ -122,6 +157,9 @@ pub fn decide(
             "session {session_id} is at a different decision now (number {}); read it again with harness_session_pending",
             drift.seq
         );
+    }
+    if !live(db, &row)? {
+        bail!("session {session_id} has ended or is stopping; nothing will be published");
     }
     let (approve, note) = match choice {
         Choice::Option(OPTION_APPROVE) => (true, None),

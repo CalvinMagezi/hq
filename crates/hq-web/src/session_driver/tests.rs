@@ -1690,3 +1690,53 @@ fn review_session_with_verdict_attaches_internal_repo_event_to_driver_meta() {
         })
     );
 }
+
+/// A watched edge session holding its push, with the scope wake pending.
+fn held_edge_session(state: &WsState, id: &str, driven: bool) -> String {
+    let thread = edge_terminal_session(
+        state,
+        id,
+        "publishing",
+        registry::STATUS_RUNNING,
+        None,
+        None,
+        driven,
+    );
+    state
+        .db
+        .with_conn(|c| {
+            hq_db::edge_sessions::set_scope_drift(
+                c,
+                id,
+                r#"{"seq":1,"files":["a"],"stats":{},"status":"pending"}"#,
+            )?;
+            registry::set_wake(c, id, registry::WAKE_EDGE_SCOPE_DRIFT)
+        })
+        .unwrap();
+    thread
+}
+
+#[tokio::test]
+async fn a_scope_drift_with_no_driver_turn_closes_without_telling_the_owner() {
+    for (driven, turns) in [(false, 0), (true, MAX_DRIVE_TURNS_PER_DAY)] {
+        let state = test_state();
+        let id = format!("hs-edge-held-{}", uuid::Uuid::new_v4());
+        let thread = held_edge_session(&state, &id, driven);
+        let drove = json!({"driver": {"session_id": id, "mode": "drive"}});
+        for _ in 0..turns {
+            crate::ws::post_assistant_message(&state, &thread, "step", &drove);
+        }
+        let before = messages(&state, &thread).len();
+
+        drive_due(&state).await;
+
+        assert_eq!(messages(&state, &thread).len(), before);
+        let row = state
+            .db
+            .with_conn(|c| hq_db::edge_sessions::get(c, &id))
+            .unwrap()
+            .unwrap();
+        let drift = hq_tools::harness_session::edge::drift::load(&row).unwrap();
+        assert_eq!(drift.status, "closed", "driven {driven}");
+    }
+}

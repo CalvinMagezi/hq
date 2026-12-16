@@ -227,6 +227,22 @@ async fn handle_due(
         handle_edge_terminal(state, &row, task.as_ref(), &thread, cfg).await;
         return;
     }
+    // A scope decision is HQ's alone: with no driving turn to take it, the session blocks
+    // and its terminal summary tells the chat once.
+    if reason == registry::WAKE_EDGE_SCOPE_DRIFT {
+        if !row.drive {
+            close_drift(state, &row.id, "Drive is off for this session");
+            return;
+        }
+        if drive_turns_today(state, &row.id) >= MAX_DRIVE_TURNS_PER_DAY {
+            close_drift(
+                state,
+                &row.id,
+                "HQ reached its daily driver turns on this session",
+            );
+            return;
+        }
+    }
     match chain::assess(state, &row, task.as_ref(), &reason) {
         chain::Close::Ignore => {}
         chain::Close::Capped => {
@@ -322,6 +338,14 @@ async fn handle_due(
         }
         // The wake is dropped, not handed back, or it would be refused on every pass.
         crate::ws::DriverStart::Refused => {
+            if reason == registry::WAKE_EDGE_SCOPE_DRIFT {
+                close_drift(
+                    state,
+                    &row.id,
+                    "this chat is read-only and HQ does not steer from it",
+                );
+                return;
+            }
             if reason != CHECK_IN {
                 let note = format!(
                     "{}\n\nNothing was sent: this chat belongs to a read-only question from an MCP client, and HQ does not steer sessions from there.",
@@ -809,6 +833,13 @@ pub(crate) fn chat_is_open(state: &WsState, thread_id: &str) -> bool {
         Ok(None) => false,
         // Unknown is not gone: keep the session and try again next pass.
         Err(_) => true,
+    }
+}
+
+fn close_drift(state: &WsState, session_id: &str, why: &str) {
+    let why = format!("no scope decision: {why}; nothing was pushed");
+    if let Err(e) = hq_tools::harness_session::edge::drift::close(&state.db, session_id, &why) {
+        tracing::warn!(session = %session_id, error = %e, "could not close a scope decision");
     }
 }
 

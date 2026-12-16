@@ -130,7 +130,7 @@ pub trait Steps: Send + Sync {
     async fn code(&self, run: CoderRun) -> Result<CoderDone>;
     /// What the checkout changed against the base commit (files and `+`/`-` lines), read before
     /// anything is pushed. `None` means this backend cannot tell, and the push goes ahead
-    /// unchecked. A failure here never stops a publish: `publish` reports the same problems.
+    /// unchecked. An error stops the publish only when the session declared a scope.
     async fn preview(&self, _workspace: &str, _repo: &str) -> Result<Option<DiffStats>> {
         Ok(None)
     }
@@ -157,8 +157,8 @@ pub struct Limits {
     pub scope_max_polls: u32,
 }
 
-/// Times HQ may decline a push for leaving the declared scope before the session blocks.
-const MAX_SCOPE_DECLINES: u32 = 2;
+/// The decline of one push, for leaving the declared scope, that blocks the session.
+const MAX_SCOPE_DECLINES: u32 = 3;
 /// HQ is woken again about an unanswered escalation after this many looks (an hour at the
 /// default pause).
 const SCOPE_REWAKE_POLLS: u32 = 720;
@@ -419,7 +419,7 @@ impl Machine {
                 }
                 Err(PublishError::Scope(steering)) => {
                     scope_rounds += 1;
-                    if scope_rounds > MAX_SCOPE_DECLINES {
+                    if scope_rounds >= MAX_SCOPE_DECLINES {
                         return Err(Halt::Failed(format!(
                             "HQ declined the edits outside the declared scope {MAX_SCOPE_DECLINES} times and they are still there, nothing was pushed"
                         )));
@@ -435,12 +435,20 @@ impl Machine {
                     .with_conn(move |c| hq_db::edge_sessions::queue_steering(c, &id, &note))
                     .map_err(fail)?;
             }
+            // A fix round sent back must still see the failure it is fixing.
+            let tail = match attempt {
+                0 => None,
+                _ => {
+                    let row = self.row().map_err(fail)?;
+                    self.steps.ci_tail(&row.repo, &row.branch).await.ok()
+                }
+            };
             self.enter(if attempt == 0 {
                 Phase::Editing
             } else {
                 Phase::FixingCi
             })?;
-            let done = self.code(goal, None, report, attempt).await?;
+            let done = self.code(goal, tail, report, attempt).await?;
             self.event(
                 "coder_done",
                 json!({ "attempt": attempt, "round": syntax_rounds + scope_rounds, "summary": clip(&done.summary) }),
@@ -461,7 +469,13 @@ impl Machine {
             Ok(None) => return Ok(None),
             Err(e) => {
                 super::logs::append(&self.session_id, &format!("diff preview failed: {e:#}"));
-                return Ok(None);
+                // With a scope declared, an unchecked push is not safe.
+                if Scope::from_json(&row.scope).is_empty() {
+                    return Ok(None);
+                }
+                return Err(PublishError::Halt(Halt::Failed(format!(
+                    "could not check the edits against the declared scope, nothing was pushed: {e:#}"
+                ))));
             }
         };
         // Stored whole; the compact form is what events and the completion payload carry.
@@ -495,11 +509,9 @@ impl Machine {
                 json!({ "seq": raised.seq, "scope": scope.paths(), "out_of_scope": outside, "diff": raised.stats }),
             );
         }
-        for look in 0..self.limits.scope_max_polls {
+        let mut look = 0;
+        loop {
             self.check_stop(Phase::Publishing)?;
-            if look % SCOPE_REWAKE_POLLS == 0 {
-                self.wake_hq();
-            }
             let now = self.row().map_err(fail)?;
             if let Some(d) = drift::load(&now).filter(|d| d.seq == raised.seq) {
                 match d.status.as_str() {
@@ -522,19 +534,56 @@ impl Machine {
                             d.files.join(", ")
                         )));
                     }
+                    drift::CLOSED => {
+                        return Err(PublishError::Halt(Halt::Failed(d.note.unwrap_or_default())));
+                    }
                     _ => {}
                 }
             }
+            let unanswerable = if !self.has_driver()? {
+                Some("no chat drives this session (none watches it, or Drive is off)")
+            } else if look >= self.limits.scope_max_polls {
+                Some("HQ did not answer in time")
+            } else {
+                None
+            };
+            if let Some(why) = unanswerable {
+                let why = format!(
+                    "no scope decision for {} file(s) outside the declared scope ({}): {why}; nothing was pushed",
+                    outside.len(),
+                    outside.join(", ")
+                );
+                // False means an answer arrived first: the next look reads it.
+                if drift::close(&self.db, &self.session_id, &why).map_err(fail)? {
+                    return Err(PublishError::Halt(Halt::Failed(why)));
+                }
+                continue;
+            }
+            if look % SCOPE_REWAKE_POLLS == 0 {
+                self.wake_hq();
+            }
+            look += 1;
             tokio::time::sleep(self.limits.scope_poll).await;
         }
-        Err(PublishError::Halt(Halt::Failed(format!(
-            "HQ did not answer the scope decision for {} file(s) outside the declared scope; nothing was pushed",
-            outside.len()
-        ))))
     }
 
-    /// Tells the driving turn a scope decision waits for it. A session nobody watches has no
-    /// driving turn; the pending decision still answers to `harness_session_answer`.
+    /// Whether a driving turn exists to answer an escalation.
+    fn has_driver(&self) -> Step<bool> {
+        let id = self.session_id.clone();
+        let row = self
+            .db
+            .with_conn(move |c| registry::get(c, &id))
+            .map_err(fail)?;
+        Ok(row.is_some_and(|r| r.drive && r.owner_thread.is_some()))
+    }
+
+    fn close_drift(&self, why: &str) {
+        if let Err(e) = drift::close(&self.db, &self.session_id, why) {
+            tracing::warn!(session = %self.session_id, error = %e, "could not close the scope decision");
+        }
+    }
+
+    /// Tells the driving turn a scope decision waits for it.
     fn wake_hq(&self) {
         let id = self.session_id.clone();
         let woke = self
@@ -1018,6 +1067,7 @@ impl Machine {
     }
 
     fn finish_blocked(&self, reason: &str) {
+        self.close_drift(reason);
         let (id, r) = (self.session_id.clone(), reason.to_string());
         let _ = self.db.with_conn(move |c| {
             hq_db::edge_sessions::set_phase(c, &id, "blocked")?;
@@ -1040,6 +1090,7 @@ impl Machine {
 
     pub fn finish_stopped(&self, at: Phase) {
         let reason = format!("stopped on request during {at}");
+        self.close_drift(&reason);
         let (id, r) = (self.session_id.clone(), reason.clone());
         let _ = self.db.with_conn(move |c| {
             hq_db::edge_sessions::set_phase(c, &id, "blocked")?;

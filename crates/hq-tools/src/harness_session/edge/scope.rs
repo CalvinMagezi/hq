@@ -6,7 +6,7 @@
 //! [`Scope`], or with every file inside it, the push goes ahead. Otherwise the session pauses and
 //! HQ's driving turn decides (see `drift`).
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -179,16 +179,26 @@ impl Scope {
         Scope(out)
     }
 
-    /// The declared scope of a spawn: its `owns` argument plus any `Scope:` or `Owns:` line in the
-    /// texts it was given (the prompt, the task title and description).
+    /// The declared scope of a spawn: its `owns` argument when given, else the `Scope:` or `Owns:`
+    /// lines in the texts it was given (the prompt, the task title and description). A declaration
+    /// naming only unusable paths is an error, never a silently unguarded session.
     pub fn declared(args: &Value, texts: &[&str]) -> Result<Self> {
         let mut paths = crate::harness_session::checkout::parse_owns(args)?;
-        for text in texts {
-            for line in text.lines() {
-                paths.extend(scope_line(line));
-            }
+        if paths.is_empty() {
+            paths = texts
+                .iter()
+                .flat_map(|t| t.lines())
+                .flat_map(scope_line)
+                .collect();
         }
-        Ok(Scope::new(paths))
+        let scope = Scope::new(&paths);
+        if scope.is_empty() && !paths.is_empty() {
+            bail!(
+                "the declared scope ({}) names no usable path: give folders or files inside the repository in `owns`, or leave the scope out",
+                paths.join(", ")
+            );
+        }
+        Ok(scope)
     }
 
     pub fn from_json(text: &str) -> Self {
@@ -232,23 +242,59 @@ impl Scope {
     }
 }
 
-/// The paths a `Scope:` or `Owns:` line names, comma or space separated. Bullets, bold markers
-/// and quote marks before the label are ignored.
+/// The paths a `Scope:` or `Owns:` line names. Bullets, bold markers and quote marks before the
+/// label are ignored. In a list item of several words only path-shaped words count, so prose does
+/// not become a scope; a lone word (`Scope: src`) is taken as a path.
 fn scope_line(line: &str) -> Vec<String> {
     let line = line.trim().trim_start_matches(['-', '*', '>', ' ', '#']);
-    let line = line.trim_start_matches("**");
     let lower = line.to_ascii_lowercase();
-    for label in ["scope:", "owns:", "target scope:", "target directories:"] {
-        if lower.starts_with(label) {
-            return line[label.len()..]
-                .trim_start_matches("**")
-                .split([',', ';', ' '])
-                .filter(|s| !s.trim().is_empty())
-                .map(str::to_string)
-                .collect();
-        }
+    let Some(label) = ["scope:", "owns:", "target scope:", "target directories:"]
+        .into_iter()
+        .find(|l| lower.starts_with(l))
+    else {
+        return Vec::new();
+    };
+    let value = line[label.len()..].trim_start_matches("** ");
+    let mut out = Vec::new();
+    for item in value.split([',', ';']) {
+        let words: Vec<&str> = item
+            .split_whitespace()
+            .map(clean_word)
+            .filter(|w| !w.is_empty())
+            .collect();
+        let lone = words.len() == 1;
+        out.extend(
+            words
+                .into_iter()
+                .filter(|w| lone || path_shaped(w))
+                .map(str::to_string),
+        );
     }
-    Vec::new()
+    out
+}
+
+/// A word without the quoting and sentence punctuation around it.
+fn clean_word(word: &str) -> &str {
+    let word = word.trim_matches(['`', '"', '\'', '(', ')', ':']);
+    match word.chars().all(|c| c == '.') {
+        true => word,
+        false => word
+            .trim_end_matches('.')
+            .trim_end_matches(['`', '"', '\'', ')']),
+    }
+}
+
+/// A slash, or a file name with an extension (`e.g` and `v1.2` are neither).
+fn path_shaped(word: &str) -> bool {
+    if word.contains('/') {
+        return true;
+    }
+    word.rsplit_once('.').is_some_and(|(stem, ext)| {
+        stem.len() != 1
+            && ext.len() <= 8
+            && ext.chars().all(|c| c.is_ascii_alphanumeric())
+            && ext.chars().any(|c| c.is_ascii_alphabetic())
+    })
 }
 
 /// The files `previous` approved plus `more`, in order and without repeats.
@@ -333,16 +379,32 @@ mod tests {
         let text =
             "Fix it.\n- **Scope:** `src/log`, docs/guide.md\nowns: crates/b/\nNot scope: elsewhere";
         let s = Scope::declared(&args, &[text, text]).unwrap();
-        assert_eq!(
-            s.paths(),
-            ["crates/a", "src/log", "docs/guide.md", "crates/b"]
-        );
+        assert_eq!(s.paths(), ["crates/a"], "task text never widens `owns`");
+        let s = Scope::declared(&json!({}), &[text, text]).unwrap();
+        assert_eq!(s.paths(), ["src/log", "docs/guide.md", "crates/b"]);
         assert!(
             Scope::declared(&json!({}), &["just a goal"])
                 .unwrap()
                 .is_empty()
         );
         assert!(Scope::declared(&json!({ "owns": ["../x"] }), &[]).is_err());
+    }
+
+    #[test]
+    fn prose_is_not_a_scope_and_punctuation_is_dropped() {
+        let read = |t: &str| Scope::declared(&json!({}), &[t]).unwrap().paths().to_vec();
+        assert!(read("Scope: only the logger module, e.g. errors.").is_empty());
+        assert_eq!(read("Scope: the files in src/log."), ["src/log"]);
+        assert_eq!(read("Scope: src, Cargo.toml."), ["src", "Cargo.toml"]);
+        assert_eq!(read("Scope: src/a, /etc"), ["src/a"]);
+    }
+
+    #[test]
+    fn a_declaration_with_no_usable_path_is_refused() {
+        for line in ["Scope: /x", "Owns: *", "Scope: ../up, **"] {
+            assert!(Scope::declared(&json!({}), &[line]).is_err(), "{line}");
+        }
+        assert!(Scope::declared(&json!({ "owns": ["*"] }), &[]).is_err());
     }
 
     #[test]

@@ -78,7 +78,8 @@ Before `hq-edge` pushes, the machine reads what the checkout changed against the
 modified and deleted, and the lines added and removed in each. No model is involved.
 
 A session declares the paths it may edit with `owns` or a `Scope:`, `Owns:`, `Target scope:` or
-`Target directories:` line in its prompt or task. A path matches a folder and everything under
+`Target directories:` line in its prompt or task. `owns` wins over such lines, only path-shaped
+words of a line count, and a declaration naming no usable path refuses the start. A path matches a folder and everything under
 it. With no scope, or with every changed file inside it, the push goes out at once.
 
 When a changed file is outside the scope, the session holds the push and raises a scope-drift
@@ -89,10 +90,12 @@ decision on itself. The owner's phone gets no card: HQ's driving turn is woken
 - option 1 approves. The push goes out, and the pull request body and the completion summary list
   the out-of-scope files.
 - option 2, or `decline` with a message, returns the coder to editing (or fixing CI) with the
-  message as steering. Nothing is pushed. HQ may decline twice; a third drift blocks the session.
+  message as steering. Nothing is pushed. The third decline of one push blocks the session.
 
-An unanswered decision blocks the session after `Limits::scope_max_polls` looks (about 24 hours),
-with nothing pushed. The `ready_for_review` event and `harness_session_status` carry the compact
+With nobody to decide (no chat watches the session, Drive is off, or the chat's daily driver turns
+are used up) the session blocks at once. An unanswered decision blocks it after
+`Limits::scope_max_polls` looks (about 24 hours). Either way nothing is pushed. A diff that cannot
+be read also blocks a session that declared a scope. The `ready_for_review` event and `harness_session_status` carry the compact
 diff: files, `+`/`-` lines and the files HQ approved outside the scope.
 
 ## Why taint does not gate it
