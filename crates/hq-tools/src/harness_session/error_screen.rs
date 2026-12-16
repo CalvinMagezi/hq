@@ -9,7 +9,7 @@ const TAIL_ROWS: usize = 25;
 const MAX_LINE_CHARS: usize = 200;
 
 /// Phrases (lowercase) an agent CLI prints when its credentials or the API refuse it.
-const PHRASES: &[&str] = &[
+pub(super) const PHRASES: &[&str] = &[
     "authentication_error",
     "apikeyhelper",
     "invalid api key",
@@ -20,6 +20,14 @@ const PHRASES: &[&str] = &[
     "not logged in",
     "select login method",
     "invalid x-api-key",
+    "failed to refresh oauth token",
+    "please sign in again",
+    "sign in again with /login",
+    "run `grok login`",
+    "run `codex login`",
+    "oauth session expired or revoked",
+    "your session has expired",
+    "refresh token was rejected",
 ];
 
 /// The error line when the bottom of `screen` shows an authentication or API-key failure.
@@ -28,22 +36,61 @@ pub fn detect(screen: &str) -> Option<String> {
     tail_match(screen, PHRASES)
 }
 
-/// The freshest of the last rows of `screen` that holds one of `phrases` (lowercase), redacted
-/// and cut short.
+/// Text as a person reads it: curly quotes straight, runs of whitespace and the box-drawing
+/// characters of a bordered panel turned into one space, and no leading or trailing space.
+fn collapse(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut gap = false;
+    for ch in text.chars() {
+        let ch = match ch {
+            '\u{2018}' | '\u{2019}' => '\'',
+            '\u{201c}' | '\u{201d}' => '"',
+            c => c,
+        };
+        if ch.is_whitespace() || ('\u{2500}'..='\u{257f}').contains(&ch) {
+            gap = !out.is_empty();
+            continue;
+        }
+        if gap {
+            out.push(' ');
+            gap = false;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// The freshest place in the last rows of `screen` that holds one of `phrases` (lowercase),
+/// redacted and cut short.
+///
+/// A row is tried first. Then the rows are joined and whitespace-collapsed, so a phrase the
+/// terminal wrapped over several rows (at a space, or inside a word) is still found.
 pub(super) fn tail_match(screen: &str, phrases: &[&str]) -> Option<String> {
-    let rows: Vec<&str> = screen
+    let rows: Vec<String> = screen
         .lines()
-        .map(str::trim)
+        .map(collapse)
         .filter(|l| !l.is_empty())
         .collect();
     let tail = &rows[rows.len().saturating_sub(TAIL_ROWS)..];
     // The last matching row is the freshest.
-    let line = tail.iter().rev().find(|row| {
-        let lower = row.to_lowercase();
+    let row = tail.iter().rev().find(|row| {
+        let lower = row.to_ascii_lowercase();
         phrases.iter().any(|p| lower.contains(p))
-    })?;
+    });
+    if let Some(row) = row {
+        return Some(clip(row));
+    }
+    [" ", ""].into_iter().find_map(|sep| {
+        let joined = tail.join(sep);
+        let lower = joined.to_ascii_lowercase();
+        let at = phrases.iter().filter_map(|p| lower.rfind(p)).max()?;
+        Some(clip(&joined[at..]))
+    })
+}
+
+fn clip(line: &str) -> String {
     let line: String = line.chars().take(MAX_LINE_CHARS).collect();
-    Some(hq_core::redact::redact_secrets(&line))
+    hq_core::redact::redact_secrets(&line)
 }
 
 #[cfg(test)]
@@ -85,5 +132,16 @@ mod tests {
         let key = format!("sk-{}", "abcdefghijklmnopqrstuvwxyz0123456789");
         let line = detect(&format!("Invalid API key {key}\n")).unwrap();
         assert!(!line.contains("abcdefghijklmnop"), "{line}");
+    }
+
+    #[test]
+    fn a_phrase_wrapped_over_rows_or_boxed_is_found() {
+        for screen in [
+            "Error: Failed to refresh OAuth token. Please sign in\nagain with /login to continue.\n> ",
+            "│ Your session has      │\n│ expired. Run /login.  │\n",
+            "Failed to refresh\n   OAuth   token\n",
+        ] {
+            assert!(detect(screen).is_some(), "{screen:?}");
+        }
     }
 }

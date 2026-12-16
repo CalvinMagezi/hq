@@ -26,6 +26,15 @@ const UNAVAILABLE_MARKERS: &[&str] = &[
     "credit",
     "too many agents",
     "429",
+    "refresh oauth token",
+    "sign in again",
+    "run `grok login`",
+    "run `codex login`",
+    "oauth session expired",
+    "session has expired",
+    "refresh token was rejected",
+    "usage limit",
+    "resource_exhausted",
 ];
 
 /// Words in a start error that mean the login was refused (the rest of the markers are limits).
@@ -36,7 +45,30 @@ const AUTH_MARKERS: &[&str] = &[
     "please log in",
     "login required",
     "apikeyhelper",
+    "refresh oauth token",
+    "sign in again",
+    "run `grok login`",
+    "run `codex login`",
+    "oauth session expired",
+    "session has expired",
+    "refresh token was rejected",
 ];
+
+/// A login that could not be refreshed or saved to the Keychain. The sandbox's `Operation not
+/// permitted` is often on the same line, which makes it a sign-in problem on this machine and not
+/// a sandbox that would not start; a path that only mentions the word is not one.
+fn keychain_failure(lower: &str) -> bool {
+    lower.contains("could not refresh your login")
+        || (lower.contains("keychain")
+            && [
+                "operation not permitted",
+                "can't save",
+                "cannot save",
+                "refresh",
+            ]
+            .iter()
+            .any(|m| lower.contains(m)))
+}
 
 /// Sandbox startup errors are lane-specific too, and should be reported as such in lane health.
 const SANDBOX_MARKERS: &[&str] = &["sandbox-exec", "operation not permitted"];
@@ -47,7 +79,7 @@ pub(super) const MAX_FALLBACKS: usize = 4;
 /// Whether `error` says the lane is unavailable rather than the request being wrong.
 pub(crate) fn lane_unavailable(error: &str) -> bool {
     let error = error.to_ascii_lowercase();
-    UNAVAILABLE_MARKERS.iter().any(|m| error.contains(m))
+    keychain_failure(&error) || UNAVAILABLE_MARKERS.iter().any(|m| error.contains(m))
 }
 
 /// What kind of lane problem `error` is, for a cooldown. `None` for the agent cap, which says
@@ -57,7 +89,7 @@ pub(crate) fn unavailable_kind(error: &str) -> Option<Kind> {
     if !lane_unavailable(&lower) {
         return None;
     }
-    if AUTH_MARKERS.iter().any(|m| lower.contains(m)) {
+    if keychain_failure(&lower) || AUTH_MARKERS.iter().any(|m| lower.contains(m)) {
         return Some(Kind::Auth);
     }
     if SANDBOX_MARKERS.iter().any(|m| lower.contains(m)) {
@@ -69,13 +101,18 @@ pub(crate) fn unavailable_kind(error: &str) -> Option<Kind> {
 /// Rests `lane` on `host` for a while after it failed with `kind`, so automatic routing passes it
 /// over. Fixed words only: nothing the agent printed is stored.
 pub(super) fn cool_down(db: &Database, host: &str, lane: &str, kind: Kind) {
+    cool_down_for(db, host, lane, kind, kind.words());
+}
+
+/// `cool_down` with the reason in `words` (a fixed sentence, never agent output).
+pub(super) fn cool_down_for(db: &Database, host: &str, lane: &str, kind: Kind, words: &str) {
     let lane = super::spec::canonical_name(lane);
     if let Err(e) = hq_db::lane_health::record_cooldown(
         db,
         host,
         lane,
         kind.as_str(),
-        kind.words(),
+        words,
         None,
         chrono::Utc::now().timestamp(),
     ) {
@@ -154,6 +191,50 @@ mod tests {
             unavailable_kind("sandbox-exec: Operation not permitted"),
             Some(Kind::Sandbox)
         );
+    }
+
+    #[test]
+    fn a_keychain_refresh_failure_is_a_login_problem_never_a_sandbox_one() {
+        for error in [
+            "Could not refresh your login: can't save to the Keychain, then /login",
+            "security: SecKeychainItemModify: Operation not permitted",
+            "claude: cannot save to the Keychain: operation not permitted",
+        ] {
+            assert!(lane_unavailable(error), "{error}");
+            assert_eq!(unavailable_kind(error), Some(Kind::Auth), "{error}");
+        }
+        // A bare sandbox failure and a path that mentions the word stay what they were.
+        assert_eq!(
+            unavailable_kind("sandbox-exec: Operation not permitted"),
+            Some(Kind::Sandbox)
+        );
+        assert_eq!(
+            unavailable_kind("folder /repo/keychain-app does not exist"),
+            None
+        );
+    }
+
+    #[test]
+    fn verified_login_and_limit_phrases_are_lane_problems_of_the_right_kind() {
+        for error in [
+            "Failed to refresh OAuth token",
+            "Please sign in again",
+            "Sign in again with /login",
+            "Run `grok login`",
+            "Run `codex login`",
+            "OAuth session expired or revoked",
+            "Your session has expired",
+            "Refresh token was rejected",
+        ] {
+            assert_eq!(unavailable_kind(error), Some(Kind::Auth), "{error}");
+        }
+        for error in [
+            "You've hit your usage limit",
+            "Usage limit reached",
+            "RESOURCE_EXHAUSTED",
+        ] {
+            assert_eq!(unavailable_kind(error), Some(Kind::Quota), "{error}");
+        }
     }
 
     #[test]

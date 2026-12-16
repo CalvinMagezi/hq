@@ -30,6 +30,96 @@ fn a_refused_sign_in_a_limit_and_a_dead_sandbox_are_told_apart() {
     }
 }
 
+/// Claude Code's Keychain refresh failure as the terminal draws it, at several widths.
+const KEYCHAIN_WIDE: &str = "> /status\n\n  Could not refresh your login: can't save to the Keychain (security: SecKeychainItemModify: Operation not permitted). Quit and start claude again, then /login\n\n> ";
+const KEYCHAIN_WRAPPED: &str = "> /status\n\n  Could not refresh your login: can't save to the\n  Keychain (security: SecKeychainItemModify: Operation\n  not permitted). Quit and start claude again, then\n  /login\n\n> ";
+const KEYCHAIN_SPLIT_MID_WORD: &str = "  Could not refresh your login: can't save to the Keych\n  ain. Quit and start claude again, then /login\n";
+
+#[test]
+fn every_verified_login_and_limit_phrase_is_a_failure_of_the_right_kind() {
+    for (screen, kind) in [
+        (
+            "Failed to refresh OAuth token. Run /login to sign in again.\n",
+            Kind::Auth,
+        ),
+        ("Please sign in again.\n> ", Kind::Auth),
+        ("Session expired. Sign in again with /login\n", Kind::Auth),
+        ("Not signed in. Run `grok login` to continue.\n", Kind::Auth),
+        ("Run `codex login` to authenticate\n", Kind::Auth),
+        ("Your OAuth session expired or revoked.\n", Kind::Auth),
+        ("Your session has expired. Please wait.\n", Kind::Auth),
+        (
+            "Error: refresh token was rejected by the server\n",
+            Kind::Auth,
+        ),
+        ("Authentication required\n", Kind::Auth),
+        (
+            "You\u{2019}ve hit your usage limit. Try again at 9pm.\n",
+            Kind::Quota,
+        ),
+        ("Usage limit reached. Resets at 9pm.\n", Kind::Quota),
+        ("RESOURCE_EXHAUSTED: quota check failed\n", Kind::Quota),
+    ] {
+        let got = classify(screen).unwrap_or_else(|| panic!("no failure in {screen:?}"));
+        assert_eq!(got.kind, kind, "{screen:?}");
+    }
+}
+
+#[test]
+fn a_phrase_wrapped_over_several_rows_is_still_found() {
+    for (screen, kind) in [
+        (
+            "  Failed to refresh OAuth\n  token. Run /login to\n  continue.\n",
+            Kind::Auth,
+        ),
+        ("  Your session has\n  expired.\n", Kind::Auth),
+        ("  Run `codex\n  login` to sign in\n", Kind::Auth),
+        (
+            "  Error: You've hit your\n  usage limit. Try later.\n",
+            Kind::Quota,
+        ),
+        ("  Error: Refresh token was\n  rejected\n", Kind::Auth),
+    ] {
+        let got = classify(screen).unwrap_or_else(|| panic!("no failure in {screen:?}"));
+        assert_eq!(got.kind, kind, "{screen:?}");
+    }
+}
+
+#[test]
+fn claudes_keychain_refresh_failure_is_a_sign_in_problem_never_a_sandbox_one() {
+    for screen in [KEYCHAIN_WIDE, KEYCHAIN_WRAPPED, KEYCHAIN_SPLIT_MID_WORD] {
+        let got = classify(screen).unwrap_or_else(|| panic!("no failure in {screen:?}"));
+        assert_eq!(got.kind, Kind::Auth, "{screen:?}");
+        assert!(got.keychain, "{screen:?}");
+        assert!(!got.broad);
+        assert!(got.line.contains("Could not refresh"), "{}", got.line);
+        assert!(
+            got.words().contains("Keychain") && !got.words().contains("refused"),
+            "{}",
+            got.words()
+        );
+    }
+    // A sandbox phrase on the same screen does not turn it into a sandbox startup failure.
+    let both = format!("sandbox-exec: sandbox_apply: Operation not permitted\n{KEYCHAIN_WIDE}");
+    let got = classify(&both).unwrap();
+    assert_eq!((got.kind, got.keychain), (Kind::Auth, true));
+    // An ordinary refused login keeps its own words.
+    let plain = classify("Invalid API key · Please run /login\n").unwrap();
+    assert!(!plain.keychain);
+    assert_eq!(plain.words(), Kind::Auth.words());
+}
+
+#[test]
+fn broad_phrases_are_marked_so_only_a_session_that_did_nothing_acts_on_them() {
+    for screen in ["Authentication required\n", "RESOURCE_EXHAUSTED\n"] {
+        assert!(classify(screen).unwrap().broad, "{screen:?}");
+    }
+    assert!(!classify("Invalid API key\n").unwrap().broad);
+    // A specific phrase on the same screen wins over a broad one.
+    let both = classify("Authentication required\nPlease run /login\n").unwrap();
+    assert!(!both.broad);
+}
+
 #[test]
 fn failover_cap_defaults_to_two_moves() {
     assert_eq!(HqConfig::default().agent_host.failover.max_moves(), 2);
@@ -390,12 +480,47 @@ async fn a_commit_or_a_finished_turn_counts_as_work() {
     let row = failed_session(&db, "hs-two");
     db.with_conn(|c| registry::record_event(c, "hs-two", "finished", "supervisor", None))
         .unwrap();
-    let (_dir, host) = scripted(0, 0);
+    let (_dir, host) = scripted(1, 0);
     let out = attempt(&db, &config(), &row, &auth_failure(), Arc::new(host)).await;
     assert!(
         matches!(out, Outcome::Worked(_)),
-        "a finished turn: {out:?}"
+        "a finished turn that left a changed file: {out:?}"
     );
+
+    let row = failed_session(&db, "hs-three");
+    db.with_conn(|c| registry::record_event(c, "hs-three", "commit", "supervisor", None))
+        .unwrap();
+    let (_dir, host) = scripted(0, 0);
+    let out = attempt(&db, &config(), &row, &auth_failure(), Arc::new(host)).await;
+    assert!(matches!(out, Outcome::Worked(_)), "a commit event: {out:?}");
+}
+
+#[tokio::test]
+async fn a_bare_finished_event_on_a_clean_code_checkout_does_not_block_failover() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-bare");
+    db.with_conn(|c| registry::record_event(c, "hs-bare", "finished", "supervisor", None))
+        .unwrap();
+    let (_dir, host) = scripted(0, 0);
+    assert_eq!(work_done(&db, &host, &row), Work::Nothing);
+    // The same event on a folder HQ cannot read stays work: it cannot show otherwise.
+    let broken = tempfile::tempdir().unwrap();
+    let path = broken.path().join("scripted-host");
+    std::fs::write(&path, "#!/bin/sh\nexit 2\n").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let unreadable = ScriptedHost::new(path).without_binary_preflight();
+    assert!(matches!(work_done(&db, &unreadable, &row), Work::Some(_)));
+    // A session that never made a checkout record keeps the old reading too.
+    let row = failed_session(&db, "hs-nocheckout");
+    db.with_conn(|c| {
+        c.execute(
+            "DELETE FROM session_checkouts WHERE session_id = 'hs-nocheckout'",
+            [],
+        )?;
+        registry::record_event(c, "hs-nocheckout", "finished", "supervisor", None)
+    })
+    .unwrap();
+    assert!(matches!(work_done(&db, &host, &row), Work::Some(_)));
 }
 
 #[tokio::test]

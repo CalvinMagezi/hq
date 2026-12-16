@@ -303,3 +303,112 @@ async fn a_helper_stuck_on_a_usage_limit_that_changed_nothing_moves_when_it_sits
     assert_eq!(all[1].1, "codex");
     assert_eq!(event_count(&db, "hs-lim", "stall_redirect"), 0);
 }
+
+const LOGIN_WRAPPED: &str =
+    "Error: Failed to refresh OAuth token. Please sign in\nagain with /login to continue.";
+
+#[tokio::test]
+async fn a_helper_blocked_at_a_login_screen_moves_instead_of_being_asked_about() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = Database::open_memory().unwrap();
+    seed_failing(&db, "hs-blk");
+    let host = host(tmp.path(), "hs-blk", "blocked", LOGIN_WRAPPED, 0);
+
+    sweep_with_failover(&db, &host).await;
+
+    let all = sessions(&db);
+    assert_eq!(all.len(), 2, "{all:?}");
+    assert_eq!(all[1].1, "codex");
+    assert_eq!(owner_items(&db), 0);
+}
+
+#[tokio::test]
+async fn an_idle_login_screen_is_moved_and_never_typed_into() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = Database::open_memory().unwrap();
+    seed_failing(&db, "hs-idl");
+    let host = host(tmp.path(), "hs-idl", "idle", LOGIN_WRAPPED, 0);
+
+    sweep_stalled(&db, &host).await;
+    sweep_stalled(&db, &host).await;
+
+    assert_eq!(event_count(&db, "hs-idl", "stall_redirect"), 0);
+    assert_eq!(sessions(&db).len(), 2, "{:?}", sessions(&db));
+}
+
+#[tokio::test]
+async fn a_login_screen_after_an_earlier_bare_finished_event_still_moves_on_a_clean_checkout() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = Database::open_memory().unwrap();
+    seed_failing(&db, "hs-fin");
+    db.with_conn(|c| {
+        registry::record_event(
+            c,
+            "hs-fin",
+            "finished",
+            registry::ACTOR_HQ,
+            Some("{\"seq\":1}"),
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let host = host(tmp.path(), "hs-fin", "done", LOGIN_WRAPPED, 0);
+
+    sweep_with_failover(&db, &host).await;
+
+    assert_eq!(sessions(&db).len(), 2, "{:?}", sessions(&db));
+    assert_eq!(owner_items(&db), 0);
+}
+
+#[tokio::test]
+async fn a_keychain_refresh_failure_tells_the_owner_about_the_keychain_not_a_bad_login() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = Database::open_memory().unwrap();
+    seed_failing(&db, "hs-key");
+    let host = host(
+        tmp.path(),
+        "hs-key",
+        "done",
+        "Could not refresh your login: can't save to the\nKeychain. Please run /login again.",
+        0,
+    );
+    let resolve: HostResolver = Arc::new(move |_| Ok(Arc::new(host.clone()) as Host));
+    supervise(&db, None, resolve, Sweep::within(TEST_HOST_BUDGET))
+        .await
+        .unwrap();
+
+    let (title, body): (String, String) = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT title, body FROM value_items WHERE dedup_key LIKE 'session-error-screen-%'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
+        .unwrap();
+    assert!(title.contains("could not refresh its login"), "{title}");
+    assert!(
+        body.contains("Keychain") && body.contains("sandbox"),
+        "{body}"
+    );
+    assert!(!body.contains("Fix the login or key"), "{body}");
+}
+
+#[tokio::test]
+async fn a_broad_auth_phrase_after_real_work_raises_nothing_and_moves_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = Database::open_memory().unwrap();
+    seed_failing(&db, "hs-wrk");
+    let host = host(
+        tmp.path(),
+        "hs-wrk",
+        "done",
+        "Added the guard. The endpoint now answers: authentication required",
+        2,
+    );
+
+    sweep_with_failover(&db, &host).await;
+
+    assert_eq!(sessions(&db).len(), 1);
+    assert_eq!(owner_items(&db), 0);
+}
