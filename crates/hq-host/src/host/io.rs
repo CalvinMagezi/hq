@@ -2,6 +2,45 @@
 
 use super::*;
 
+/// Whether `id` looks like an agent's conversation id: letters, digits, `-`, `_`
+/// and `.`, at most `max_chars`, and not starting with `-` (which a
+/// command line would read as a flag).
+pub(super) fn valid_session_id(id: &str, max_chars: usize) -> bool {
+    !id.is_empty()
+        && id.len() <= max_chars
+        && !id.starts_with('-')
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// `text` without the bracketed-paste start and end sequences.
+pub(super) fn without_paste_markers(text: &str) -> String {
+    let (start, end) = (
+        String::from_utf8_lossy(BRACKETED_PASTE_START),
+        String::from_utf8_lossy(BRACKETED_PASTE_END),
+    );
+    let mut clean = text.to_string();
+    // Removing one can join the pieces around it into another, so repeat.
+    while clean.contains(start.as_ref()) || clean.contains(end.as_ref()) {
+        clean = clean.replace(start.as_ref(), "").replace(end.as_ref(), "");
+    }
+    clean
+}
+
+/// `arg` as one shell word.
+pub(super) fn shell_quote(arg: &str) -> String {
+    let plain = !arg.is_empty()
+        && arg
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/._-+=:@%".contains(c));
+    if plain {
+        arg.to_string()
+    } else {
+        format!("'{}'", arg.replace('\'', "'\\''"))
+    }
+}
+
 impl Host {
     /// Reads the pane's screen with the rules of agent kind `kind` from now on (`None` stops),
     /// for a shell that someone started an agent in. A pane started as an agent keeps its own

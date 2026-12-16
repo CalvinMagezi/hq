@@ -81,9 +81,58 @@ pub(super) fn record(db: &Arc<Database>, session_id: &str, policy: &Policy) {
     }
 }
 
+/// Resolves a linked worktree's parent repository git common-dir from `<folder>/.git`
+/// (`gitdir:` + `commondir`) when `folder` exists locally.
+pub fn linked_git_common_dir(folder: &str) -> Option<String> {
+    let project = std::path::Path::new(folder);
+    let pointer = std::fs::read_to_string(project.join(".git")).ok()?;
+    let gitdir_raw = pointer.trim().strip_prefix("gitdir:")?.trim();
+    let gitdir = project.join(gitdir_raw).canonicalize().ok()?;
+    let common_raw = std::fs::read_to_string(gitdir.join("commondir")).ok()?;
+    let common = gitdir.join(common_raw.trim()).canonicalize().ok()?;
+    gitdir
+        .starts_with(&common)
+        .then(|| common.to_string_lossy().into_owned())
+}
+
+/// Resolves the parent repository git common-dir for `session_id`: prefers the recorded main
+/// repository folder from `session_checkouts.repo` (works even when the session runs on a remote
+/// host whose filesystem the hub cannot read), falling back to `<folder>/.git` locally.
+pub fn git_common_dir_for(db: &Database, session_id: &str, folder: &str) -> Option<String> {
+    let id = session_id.to_string();
+    let from_db = db
+        .with_conn(move |c| hq_db::session_checkouts::get(c, &id))
+        .ok()
+        .flatten()
+        .and_then(|co| co.repo)
+        .map(|r| r.trim().to_string())
+        .filter(|r| !r.is_empty())
+        .map(|repo| {
+            let p = std::path::Path::new(&repo);
+            if p.file_name().and_then(|n| n.to_str()) == Some(".git") {
+                repo
+            } else {
+                p.join(".git").to_string_lossy().into_owned()
+            }
+        });
+    from_db.or_else(|| linked_git_common_dir(folder))
+}
+
 /// What `policy` says about a dialog, or `None` for a kind it does not judge (a question, a
 /// trust dialog): those always go to the owner.
 pub fn judge(policy: &Policy, dialog: &PendingDialog, folder: &str) -> Option<Decision> {
+    let common = linked_git_common_dir(folder);
+    judge_with_common_dir(policy, dialog, folder, common.as_deref())
+}
+
+/// Like [`judge`], with an explicit parent repository git common-dir (e.g. from
+/// [`git_common_dir_for`]).
+pub fn judge_with_common_dir(
+    policy: &Policy,
+    dialog: &PendingDialog,
+    folder: &str,
+    git_common_dir: Option<&str>,
+) -> Option<Decision> {
     let subject = dialog.command.as_deref().unwrap_or_default();
     let decision = match dialog.kind.as_str() {
         "command" => policy.decide_in(
@@ -91,6 +140,7 @@ pub fn judge(policy: &Policy, dialog: &PendingDialog, folder: &str) -> Option<De
             Some(cp::in_folder::Place {
                 folder,
                 base: dialog.cwd.as_deref(),
+                git_common_dir,
             }),
         ),
         "edit" | "path" => policy.decide_path(subject, folder, dialog.cwd.as_deref()),
@@ -158,7 +208,8 @@ pub fn act(
     dialog: &PendingDialog,
     seq: u64,
 ) -> Option<Acted> {
-    let decision = judge(policy, dialog, &row.cwd)?;
+    let common = git_common_dir_for(db, &row.id, &row.cwd);
+    let decision = judge_with_common_dir(policy, dialog, &row.cwd, common.as_deref())?;
     let (choice, acted) = match &decision {
         Decision::Allow { .. } => match yes_option(dialog) {
             Some(id) => (Some(Choice::Option(id)), Acted::Allowed { option: id }),
@@ -485,5 +536,49 @@ mod tests {
         let rm_msg = denial_message(&builder, "rm -r");
         assert!(rm_msg.contains("command_request"), "{rm_msg}");
         assert!(!rm_msg.contains("harness_session_publish"), "{rm_msg}");
+    }
+
+    #[test]
+    fn reviewer_judge_resolves_parent_git_common_dir_from_checkout_and_worktree() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let gitdir = root.join("main/.git/worktrees/rev1");
+        std::fs::create_dir_all(&gitdir).unwrap();
+        std::fs::write(gitdir.join("commondir"), "../..\n").unwrap();
+        let wt = root.join("wt/rev1");
+        std::fs::create_dir_all(&wt).unwrap();
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", gitdir.display())).unwrap();
+
+        let reviewer = hq_core::command_policy::resolve("reviewer", &Default::default())
+            .unwrap()
+            .unwrap();
+        let common = root.join("main/.git");
+        let dialog = PendingDialog {
+            kind: "command".into(),
+            question: Some("Run this?".into()),
+            command: Some(format!("git --git-dir={} show HEAD", common.display())),
+            options: vec![],
+            truncated: false,
+            text: None,
+            cwd: None,
+        };
+        assert_eq!(
+            judge(&reviewer, &dialog, &wt.to_string_lossy()).map(|d| d.as_str()),
+            Some("allow")
+        );
+
+        let outside_write = PendingDialog {
+            kind: "edit".into(),
+            question: Some("Edit file?".into()),
+            command: Some(common.join("config").to_string_lossy().into_owned()),
+            options: vec![],
+            truncated: false,
+            text: None,
+            cwd: None,
+        };
+        assert_eq!(
+            judge(&reviewer, &outside_write, &wt.to_string_lossy()).map(|d| d.as_str()),
+            Some("escalate")
+        );
     }
 }

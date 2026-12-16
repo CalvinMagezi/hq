@@ -197,6 +197,12 @@ pub(super) struct ReportParams {
     pub(super) event: String,
     pub(super) notification_type: Option<String>,
     pub(super) session_id: Option<String>,
+    #[serde(default)]
+    pub(super) tool_name: Option<String>,
+    #[serde(default)]
+    pub(super) command: Option<String>,
+    #[serde(default)]
+    pub(super) path: Option<String>,
 }
 
 #[derive(Deserialize)]

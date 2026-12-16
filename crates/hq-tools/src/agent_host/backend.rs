@@ -491,6 +491,18 @@ pub trait HostBackend: Send + Sync + std::fmt::Debug {
         })
     }
 
+    /// Incremental local harness token/cost usage deltas from this host (`host.usage`).
+    fn usage_deltas(
+        &self,
+        _cursors: &std::collections::BTreeMap<String, hq_host::UsageCursor>,
+        _limit: usize,
+    ) -> Result<hq_host::UsageDeltasReply, AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!("host '{}' cannot report harness usage deltas", self.name()),
+        })
+    }
+
     fn no_workspace(&self) -> AgentHostError {
         AgentHostError::Api {
             code: "unsupported".into(),
@@ -711,6 +723,13 @@ impl<T: HostBackend + ?Sized> HostBackend for Arc<T> {
     }
     fn quota(&self, ask: &QuotaAsk) -> Result<Vec<LaneQuota>, AgentHostError> {
         (**self).quota(ask)
+    }
+    fn usage_deltas(
+        &self,
+        cursors: &std::collections::BTreeMap<String, hq_host::UsageCursor>,
+        limit: usize,
+    ) -> Result<hq_host::UsageDeltasReply, AgentHostError> {
+        (**self).usage_deltas(cursors, limit)
     }
     fn awaiting(&self) -> Result<Vec<AwaitingAgent>, AgentHostError> {
         (**self).awaiting()

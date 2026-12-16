@@ -645,6 +645,21 @@ impl ScriptedHost {
         super::parse_quotas(&v)
     }
 
+    /// The script gets the request as one JSON argument and prints the `host.usage` reply.
+    pub fn usage_deltas(
+        &self,
+        cursors: &std::collections::BTreeMap<String, hq_host::UsageCursor>,
+        limit: usize,
+    ) -> Result<hq_host::UsageDeltasReply, AgentHostError> {
+        let params = serde_json::to_string(&serde_json::json!({
+            "cursors": cursors,
+            "limit": limit,
+        }))
+        .map_err(|e| bad_reply("usage", e))?;
+        let v = self.json(&["usage", &params], self.command_timeout)?;
+        serde_json::from_value(v).map_err(|e| bad_reply("usage", e))
+    }
+
     pub fn head(&self, target: &str) -> Result<Option<GitHead>, AgentHostError> {
         let v = self.json(&["agent", "head", target], self.command_timeout)?;
         serde_json::from_value(v.get("head").cloned().unwrap_or(Value::Null))
@@ -865,6 +880,13 @@ impl HostBackend for ScriptedHost {
     }
     fn quota(&self, ask: &QuotaAsk) -> Result<Vec<LaneQuota>, AgentHostError> {
         ScriptedHost::quota(self, ask)
+    }
+    fn usage_deltas(
+        &self,
+        cursors: &std::collections::BTreeMap<String, hq_host::UsageCursor>,
+        limit: usize,
+    ) -> Result<hq_host::UsageDeltasReply, AgentHostError> {
+        ScriptedHost::usage_deltas(self, cursors, limit)
     }
     fn with_launch_bound_dyn(&self, bound: Duration) -> Host {
         Arc::new(self.clone().with_launch_bound(bound))

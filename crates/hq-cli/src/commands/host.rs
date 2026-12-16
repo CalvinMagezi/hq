@@ -663,28 +663,33 @@ const MAX_HOOK_INPUT: u64 = 64 * 1024;
 /// A hook must not hold up the agent, so the host gets this long to answer.
 const REPORT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// `hq host report`: forwards a Claude Code hook event to the host. It runs
-/// inside an agent's pane with the pane's own token, and it never fails or
-/// prints, so a missing host cannot disturb the agent.
-fn report(dir: Option<PathBuf>) -> Result<()> {
-    use std::io::Read;
+/// Best-effort forward of a Claude Code hook payload to `agent.report`. Never fails or prints.
+fn send_report(dir: Option<PathBuf>, input: &str) {
     let token = std::env::var(hq_host::PANE_TOKEN_ENV).ok();
     let dir = dir.or_else(|| std::env::var_os(hq_host::RUN_DIR_ENV).map(PathBuf::from));
     let (Some(token), Some(dir)) = (token, dir) else {
-        return Ok(());
+        return;
     };
-    let mut input = String::new();
-    let _ = std::io::stdin()
-        .take(MAX_HOOK_INPUT)
-        .read_to_string(&mut input);
-    let Some(params) = hq_host::report_params(&input) else {
-        return Ok(());
+    let Some(params) = hq_host::report_params(input) else {
+        return;
     };
     let sent = Client::connect_pane(&dir, &token).and_then(|mut c| {
         c.set_timeout(Some(REPORT_TIMEOUT));
         c.call("agent.report", params)
     });
     drop(sent);
+}
+
+/// `hq host report`: forwards a Claude Code hook event to the host. It runs
+/// inside an agent's pane with the pane's own token, and it never fails or
+/// prints, so a missing host cannot disturb the agent.
+fn report(dir: Option<PathBuf>) -> Result<()> {
+    use std::io::Read;
+    let mut input = String::new();
+    let _ = std::io::stdin()
+        .take(MAX_HOOK_INPUT)
+        .read_to_string(&mut input);
+    send_report(dir, &input);
     Ok(())
 }
 
@@ -711,6 +716,10 @@ fn policy_check(file: Option<&str>) -> Result<()> {
         .and_then(|bytes| serde_json::from_slice(&bytes).ok());
     if let Some(verdict) = policy_verdict(policy.as_ref(), input) {
         println!("{verdict}");
+    } else if let Some(raw) = input {
+        // Not denied: ship the full structured tool payload to the host so any permission dialog
+        // that follows prefers it over a truncated PTY scrape.
+        send_report(None, raw);
     }
     Ok(())
 }

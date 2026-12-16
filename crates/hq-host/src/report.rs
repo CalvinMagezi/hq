@@ -45,6 +45,118 @@ pub fn combine(
     }
 }
 
+/// Maps structured `PreToolUse` hook fields to a [`crate::pane::StructuredToolCall`].
+pub(crate) fn structured_tool(
+    tool_name: Option<&str>,
+    command: Option<&str>,
+    path: Option<&str>,
+) -> Option<crate::pane::StructuredToolCall> {
+    match tool_name? {
+        "Bash" => {
+            command
+                .filter(|c| !c.trim().is_empty())
+                .map(|c| crate::pane::StructuredToolCall {
+                    kind: crate::detect::DialogKind::Command,
+                    subject: c.to_string(),
+                })
+        }
+        "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => path
+            .filter(|p| !p.trim().is_empty())
+            .map(|p| crate::pane::StructuredToolCall {
+                kind: crate::detect::DialogKind::Edit,
+                subject: p.to_string(),
+            }),
+        _ => None,
+    }
+}
+
+fn collapse_ws(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Prefers a structured hook tool payload over a PTY-scraped dialog when both describe the same
+/// pending tool call (same kind, and either the scrape missed the command or its non-truncated
+/// prefix matches the structured payload).
+pub(crate) fn prefer_structured_dialog(
+    mut scraped: crate::detect::Dialog,
+    structured: Option<&crate::pane::StructuredToolCall>,
+) -> crate::detect::Dialog {
+    let Some(st) = structured else {
+        return scraped;
+    };
+    if scraped.kind != st.kind || st.subject.is_empty() {
+        return scraped;
+    }
+    let full_norm = collapse_ws(&st.subject);
+    let matches = match scraped.command.as_deref() {
+        None => true,
+        Some(raw) => {
+            let trimmed = raw
+                .trim()
+                .trim_end_matches('…')
+                .trim_end_matches("...")
+                .trim();
+            let scraped_norm = collapse_ws(trimmed);
+            !scraped_norm.is_empty()
+                && (full_norm.starts_with(&scraped_norm) || full_norm.contains(&scraped_norm))
+        }
+    };
+    if matches {
+        scraped.command = Some(st.subject.clone());
+        scraped.truncated = false;
+    }
+    scraped
+}
+
+/// Longest question, command or option label an agent listing carries; `agent.pending` has them whole.
+const SUMMARY_CHARS: usize = 300;
+
+fn shortened(text: &str) -> (String, bool) {
+    match text.char_indices().nth(SUMMARY_CHARS) {
+        Some((cut, _)) => (format!("{}…", &text[..cut]), true),
+        None => (text.to_string(), false),
+    }
+}
+
+/// A dialog as the wire carries it. The summary in every agent listing leaves out the full text
+/// and shortens long fields, so a list of many blocked agents stays small.
+pub(crate) fn dialog_json(d: &crate::detect::Dialog, full: bool) -> serde_json::Value {
+    let mut cut = d.truncated;
+    let mut short = |text: &str| {
+        if full {
+            return text.to_string();
+        }
+        let (s, was_cut) = shortened(text);
+        cut |= was_cut;
+        s
+    };
+    let question = d.question.as_deref().map(&mut short);
+    let command = d.command.as_deref().map(&mut short);
+    let options: Vec<serde_json::Value> = d
+        .options
+        .iter()
+        .map(|o| {
+            serde_json::json!({ "id": o.id, "label": short(&o.label), "remember": o.remember,
+                    "typed": o.typed, "selected": o.selected })
+        })
+        .collect();
+    let mut v = serde_json::json!({
+        "kind": d.kind.as_str(),
+        "question": question,
+        "command": command,
+        "options": options,
+        "truncated": cut,
+    });
+    if let Some(cwd) = &d.cwd {
+        v["cwd"] = serde_json::json!(cwd);
+    }
+    if full {
+        v["text"] = serde_json::json!(d.text);
+        v["decline_keys"] = serde_json::json!(d.decline);
+    }
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,5 +229,39 @@ mod tests {
             (Some(Idle), false)
         );
         assert_eq!(combine(Some(Blocked), None, BUSY), (Some(Blocked), true));
+    }
+
+    #[test]
+    fn prefer_structured_dialog_replaces_truncated_pty_scrape_and_rejects_mismatches() {
+        let full = "git status && cargo fmt --all --check && cargo clippy -p hq-core -- -D warnings && cargo test -p hq-core";
+        let scraped = crate::detect::Dialog {
+            kind: crate::detect::DialogKind::Command,
+            question: Some("Run this?".into()),
+            command: Some("git status && cargo fmt --all --check…".into()),
+            options: Vec::new(),
+            text: String::new(),
+            truncated: true,
+            answer: crate::detect::AnswerMethod::Arrows,
+            decline: Vec::new(),
+            cwd: None,
+        };
+        let structured = crate::pane::StructuredToolCall {
+            kind: crate::detect::DialogKind::Command,
+            subject: full.to_string(),
+        };
+        let merged = prefer_structured_dialog(scraped.clone(), Some(&structured));
+        assert_eq!(merged.command.as_deref(), Some(full));
+        assert!(!merged.truncated);
+
+        let unrelated = crate::pane::StructuredToolCall {
+            kind: crate::detect::DialogKind::Command,
+            subject: "cargo check".to_string(),
+        };
+        let kept = prefer_structured_dialog(scraped, Some(&unrelated));
+        assert!(kept.truncated);
+        assert_eq!(
+            kept.command.as_deref(),
+            Some("git status && cargo fmt --all --check…")
+        );
     }
 }

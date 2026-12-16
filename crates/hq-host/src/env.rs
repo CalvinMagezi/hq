@@ -60,6 +60,62 @@ pub fn pane_env(extra: &[(String, String)]) -> Vec<(String, String)> {
     env
 }
 
+/// Environment variables to inject into a linked git worktree spawn when `sccache` is installed
+/// on `search_path`: `RUSTC_WRAPPER=sccache` and a shared `SCCACHE_DIR` so parallel worktrees
+/// reuse compiled Rust artifacts instead of rebuilding from scratch.
+///
+/// Returns empty when `cwd` is not a linked worktree or `sccache` is not found on `search_path`.
+pub fn sccache_worktree_env_with(
+    cwd: &std::path::Path,
+    search_path: &std::ffi::OsStr,
+    host_sccache_dir: Option<&std::path::Path>,
+    xdg_cache_home: Option<&std::path::Path>,
+    home: Option<&std::path::Path>,
+) -> Vec<(String, String)> {
+    if crate::linked_git::linked_git_dirs(cwd).is_none() {
+        return Vec::new();
+    }
+    if which::which_in("sccache", Some(search_path), std::path::Path::new("/")).is_err() {
+        return Vec::new();
+    }
+    let mut out = vec![("RUSTC_WRAPPER".to_string(), "sccache".to_string())];
+    let cache_dir = host_sccache_dir
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(std::path::Path::to_path_buf)
+        .or_else(|| {
+            xdg_cache_home
+                .filter(|p| !p.as_os_str().is_empty())
+                .map(|p| p.join("hq-sccache"))
+        })
+        .or_else(|| {
+            home.filter(|p| !p.as_os_str().is_empty())
+                .map(|p| p.join(".cache").join("hq-sccache"))
+        });
+    if let Some(dir) = cache_dir {
+        out.push((
+            "SCCACHE_DIR".to_string(),
+            dir.to_string_lossy().into_owned(),
+        ));
+    }
+    out
+}
+
+/// Detects `sccache` on the host's `search_path` and returns worktree cache environment variables
+/// (`RUSTC_WRAPPER=sccache` and shared `SCCACHE_DIR`) when `cwd` is a linked git worktree.
+pub fn sccache_worktree_env(cwd: &std::path::Path) -> Vec<(String, String)> {
+    let path = crate::exec::search_path();
+    let host_sccache = std::env::var_os("SCCACHE_DIR").map(std::path::PathBuf::from);
+    let xdg_cache = std::env::var_os("XDG_CACHE_HOME").map(std::path::PathBuf::from);
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    sccache_worktree_env_with(
+        cwd,
+        &path,
+        host_sccache.as_deref(),
+        xdg_cache.as_deref(),
+        home.as_deref(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,5 +177,84 @@ mod tests {
         assert_eq!(get("TERM"), Some("dumb"));
         assert_eq!(get("HQ_SESSION_ID"), Some("hs-1"));
         assert_eq!(get("SSH_AUTH_SOCK"), Some("/tmp/agent.sock"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sccache_is_injected_for_linked_worktrees_only_when_present_on_path() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+
+        // Create a linked worktree and a plain checkout.
+        let gitdir = root.join("main/.git/worktrees/wt1");
+        std::fs::create_dir_all(&gitdir).unwrap();
+        std::fs::write(gitdir.join("commondir"), "../..\n").unwrap();
+        let wt = root.join("wt1");
+        std::fs::create_dir_all(&wt).unwrap();
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", gitdir.display())).unwrap();
+        let plain = root.join("plain");
+        std::fs::create_dir_all(plain.join(".git")).unwrap();
+
+        // Bin dir with executable sccache, and an empty bin dir.
+        let bin_with = root.join("bin-with");
+        let bin_empty = root.join("bin-empty");
+        std::fs::create_dir_all(&bin_with).unwrap();
+        std::fs::create_dir_all(&bin_empty).unwrap();
+        let sccache = bin_with.join("sccache");
+        std::fs::write(&sccache, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&sccache, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let home = root.join("home");
+        // Present + linked worktree => injects RUSTC_WRAPPER=sccache and shared SCCACHE_DIR.
+        let got = sccache_worktree_env_with(&wt, bin_with.as_os_str(), None, None, Some(&home));
+        assert_eq!(
+            got,
+            vec![
+                ("RUSTC_WRAPPER".to_string(), "sccache".to_string()),
+                (
+                    "SCCACHE_DIR".to_string(),
+                    home.join(".cache/hq-sccache")
+                        .to_string_lossy()
+                        .into_owned(),
+                ),
+            ]
+        );
+
+        // Host SCCACHE_DIR wins over default.
+        let custom = root.join("shared-sccache");
+        let got_custom =
+            sccache_worktree_env_with(&wt, bin_with.as_os_str(), Some(&custom), None, Some(&home));
+        assert_eq!(
+            got_custom[1],
+            (
+                "SCCACHE_DIR".to_string(),
+                custom.to_string_lossy().into_owned()
+            )
+        );
+
+        // Missing sccache => injects nothing.
+        assert!(
+            sccache_worktree_env_with(&wt, bin_empty.as_os_str(), None, None, Some(&home))
+                .is_empty()
+        );
+
+        // Plain checkout (not a worktree) => injects nothing even when sccache is present.
+        assert!(
+            sccache_worktree_env_with(&plain, bin_with.as_os_str(), None, None, Some(&home))
+                .is_empty()
+        );
+
+        // Caller explicit override wins in pane_env.
+        let mut extra = got;
+        extra.push(("RUSTC_WRAPPER".to_string(), String::new()));
+        let final_env = pane_env(&extra);
+        let wrapper = final_env
+            .iter()
+            .rev()
+            .find(|(k, _)| k == "RUSTC_WRAPPER")
+            .map(|(_, v)| v.as_str());
+        assert_eq!(wrapper, Some(""));
     }
 }

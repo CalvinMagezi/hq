@@ -675,10 +675,10 @@ impl Host {
         let token = token::random_hex().map_err(|e| HostError::Io(e.to_string()))?;
         // The session's secret for an agent that reads it from its environment. It comes from the
         // file written at launch, so a restart has it again; what the starter sets wins.
-        let mut extra = match (lock(&self.run_dir).as_ref(), spec.agent.as_deref()) {
-            (Some(dir), Some(agent)) => crate::hooks::session_mcp_env(dir, &spec.name, agent),
-            _ => Vec::new(),
-        };
+        let mut extra = crate::env::sccache_worktree_env(&spec.cwd);
+        if let (Some(dir), Some(agent)) = (lock(&self.run_dir).as_ref(), spec.agent.as_deref()) {
+            extra.extend(crate::hooks::session_mcp_env(dir, &spec.name, agent));
+        }
         extra.extend(spec.env.iter().cloned());
         let mut env = pane_env(&extra);
         env.push((PANE_TOKEN_ENV.to_string(), token.clone()));
@@ -800,7 +800,9 @@ impl Host {
             return Err(HostError::TooLarge("the command line"));
         }
         let _slot = self.reserve_slot(&spec.name)?;
-        let mut env = pane_env(&spec.env);
+        let mut acp_extra = crate::env::sccache_worktree_env(&spec.cwd);
+        acp_extra.extend(spec.env.iter().cloned());
+        let mut env = pane_env(&acp_extra);
         let confined = match spec.sandbox.as_ref().filter(|s| s.mode == Mode::Process) {
             Some(sb) => {
                 let run_dir = lock(&self.run_dir).clone();
@@ -1234,6 +1236,18 @@ impl Host {
         notification_type: Option<&str>,
         session_id: Option<String>,
     ) -> Result<(), HostError> {
+        self.report_with_tool(name, event, notification_type, session_id, None)
+    }
+
+    /// Like [`Self::report`], also recording a structured tool call (`PreToolUse`) when present.
+    pub(crate) fn report_with_tool(
+        &self,
+        name: &str,
+        event: &str,
+        notification_type: Option<&str>,
+        session_id: Option<String>,
+        tool: Option<crate::pane::StructuredToolCall>,
+    ) -> Result<(), HostError> {
         if self.acp_pane(name).is_some() {
             return Err(HostError::Unsupported(
                 "an ACP agent reports its own state; there are no hooks to report from",
@@ -1242,11 +1256,12 @@ impl Host {
         let pane = self.pane(name)?;
         // An id that is not a plain token is dropped, not stored: it ends up in
         // the agent's restart command line.
-        let session_id = session_id.filter(|id| valid_session_id(id));
+        let session_id = session_id.filter(|id| io::valid_session_id(id, MAX_SESSION_ID_CHARS));
         pane.record_report(
             report::state_for(event, notification_type),
             event,
             session_id,
+            tool,
         );
         self.announce(name).map(|_| ())
     }
@@ -1332,44 +1347,7 @@ fn acp_records(acp: &AcpRegistry) -> Vec<PaneRecord> {
         .collect()
 }
 
-/// Whether `id` looks like an agent's conversation id: letters, digits, `-`, `_`
-/// and `.`, at most `MAX_SESSION_ID_CHARS`, and not starting with `-` (which a
-/// command line would read as a flag).
-fn valid_session_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= MAX_SESSION_ID_CHARS
-        && !id.starts_with('-')
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-}
-
-/// `text` without the bracketed-paste start and end sequences.
-fn without_paste_markers(text: &str) -> String {
-    let (start, end) = (
-        String::from_utf8_lossy(BRACKETED_PASTE_START),
-        String::from_utf8_lossy(BRACKETED_PASTE_END),
-    );
-    let mut clean = text.to_string();
-    // Removing one can join the pieces around it into another, so repeat.
-    while clean.contains(start.as_ref()) || clean.contains(end.as_ref()) {
-        clean = clean.replace(start.as_ref(), "").replace(end.as_ref(), "");
-    }
-    clean
-}
-
-/// `arg` as one shell word.
-fn shell_quote(arg: &str) -> String {
-    let plain = !arg.is_empty()
-        && arg
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "/._-+=:@%".contains(c));
-    if plain {
-        arg.to_string()
-    } else {
-        format!("'{}'", arg.replace('\'', "'\\''"))
-    }
-}
+use io::shell_quote;
 
 fn spec_of(rec: PaneRecord, env: Vec<(String, String)>) -> SpawnSpec {
     let mut spec = SpawnSpec::new(rec.name, rec.resume_argv.clone(), rec.cwd);
@@ -1448,9 +1426,13 @@ fn info_of(name: &str, pane: &Pane, detector: &Detector) -> PaneInfo {
     // The dialog comes from the screen rule that saw it, even when a hook decided the state.
     let pending = match (&detection, state, pane.detect_kind().as_deref()) {
         (Some(d), Some(AgentState::Blocked), Some(agent)) if d.state == AgentState::Blocked => {
+            let structured = pane.structured_tool();
             d.rule.as_deref().and_then(|rule| {
                 detector.dialog_spec(agent, rule)?;
-                pane.dialog(rule, |emu| read_dialog(detector, agent, rule, emu))
+                pane.dialog(rule, |emu| {
+                    read_dialog(detector, agent, rule, emu)
+                        .map(|dlg| report::prefer_structured_dialog(dlg, structured.as_ref()))
+                })
             })
         }
         _ => None,

@@ -275,6 +275,99 @@ pub fn scan(db: &Database, home: &Path) -> Result<ScanReport> {
     Ok(report)
 }
 
+fn known_harness(name: &str) -> Option<&'static str> {
+    match name {
+        "claude-code" => Some("claude-code"),
+        "codex" => Some("codex"),
+        "pi" => Some("pi"),
+        "kimi" => Some("kimi"),
+        "opencode" => Some("opencode"),
+        "github-copilot" => Some("github-copilot"),
+        _ => None,
+    }
+}
+
+fn host_cursor_prefix(host_name: &str) -> String {
+    format!("host:{host_name}:")
+}
+
+/// Returns the saved file cursors for `host_name` from `harness_usage_files`.
+pub fn host_cursors(
+    db: &Database,
+    host_name: &str,
+) -> Result<std::collections::BTreeMap<String, hq_host::UsageCursor>> {
+    let prefix = host_cursor_prefix(host_name);
+    let like = format!("{prefix}%");
+    db.with_conn(|conn| {
+        let mut stmt =
+            conn.prepare("SELECT path, size, mtime FROM harness_usage_files WHERE path LIKE ?1")?;
+        let rows = stmt.query_map(params![like], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)?,
+            ))
+        })?;
+        let mut out = std::collections::BTreeMap::new();
+        for row in rows {
+            let (full_key, offset, mtime) = row?;
+            if let Some(rel) = full_key.strip_prefix(&prefix) {
+                out.insert(rel.to_string(), hq_host::UsageCursor { offset, mtime });
+            }
+        }
+        Ok(out)
+    })
+}
+
+/// Ingests one `host.usage` delta batch shipped from `hq-host` into `task_outcomes` (matching
+/// active/recent `harness_sessions` so `helper_scorecard` populates real `total_tokens` and
+/// `total_cost_usd`) and advances the saved cursors for `host_name`.
+pub fn ingest_host_deltas(
+    db: &Database,
+    host_name: &str,
+    reply: &hq_host::UsageDeltasReply,
+) -> Result<ScanReport> {
+    let sessions = db.with_conn(|c| list(c, None, SESSION_LIST_LIMIT))?;
+    let events: Vec<HarnessUsageEvent> = reply
+        .events
+        .iter()
+        .filter_map(|d| {
+            let harness = known_harness(&d.harness)?;
+            Some(HarnessUsageEvent {
+                harness,
+                source_id: d.source_id.clone(),
+                session_ref: d.session_ref.clone(),
+                cwd: d.cwd.clone(),
+                ts: d.ts,
+                model: d.model.clone(),
+                usage: hq_llm::cost::Usage {
+                    input: d.input_tokens,
+                    output: d.output_tokens,
+                    cache_read: d.cache_read_tokens,
+                    cache_write: d.cache_write_tokens,
+                    reasoning: d.reasoning_tokens,
+                    billed_usd: d.billed_usd,
+                },
+            })
+        })
+        .collect();
+    let calls_recorded = record(db, &events, &sessions)?;
+    let prefix = host_cursor_prefix(host_name);
+    for (path, cursor) in &reply.cursors {
+        let key = PathBuf::from(format!("{prefix}{path}"));
+        save_state(db, &key, cursor.offset, cursor.mtime)?;
+    }
+    if calls_recorded > 0
+        && let Err(e) = crate::desk_cap::enforce(db)
+    {
+        tracing::warn!(error = %e, "harness usage: desk caps were not checked");
+    }
+    Ok(ScanReport {
+        sources_read: reply.cursors.len(),
+        calls_recorded,
+    })
+}
+
 fn scan_sources(db: &Database, home: &Path) -> Result<ScanReport> {
     let sessions = db.with_conn(|c| list(c, None, SESSION_LIST_LIMIT))?;
     let mut report = ScanReport::default();
@@ -721,5 +814,64 @@ mod tests {
             None,
             "an exited session has an end"
         );
+    }
+
+    #[test]
+    fn ingest_host_deltas_populates_task_outcomes_and_helper_scorecard() {
+        let db = Database::open_memory().unwrap();
+        register(&db, "hs-remote-1", "claude-code", "/remote/wt/s1");
+        let now = chrono::Utc::now().timestamp();
+        let mut cursors = std::collections::BTreeMap::new();
+        cursors.insert(
+            "/Users/dev/.claude/projects/demo/s1.jsonl".to_string(),
+            hq_host::UsageCursor {
+                offset: 512,
+                mtime: now,
+            },
+        );
+        let reply = hq_host::UsageDeltasReply {
+            events: vec![hq_host::UsageDelta {
+                harness: "claude-code".to_string(),
+                source_id: "msg-remote-1".to_string(),
+                session_ref: "cs-remote-1".to_string(),
+                cwd: Some("/remote/wt/s1".to_string()),
+                ts: now,
+                model: "anthropic/claude-haiku-5.5".to_string(),
+                input_tokens: 10_000,
+                output_tokens: 2_000,
+                cache_read_tokens: 4_000,
+                cache_write_tokens: 500,
+                reasoning_tokens: 0,
+                billed_usd: None,
+            }],
+            cursors,
+            has_more: false,
+        };
+
+        let report = ingest_host_deltas(&db, "macbook", &reply).unwrap();
+        assert_eq!(report.calls_recorded, 1);
+        assert_eq!(report.sources_read, 1);
+
+        // Cursors are persisted under the host prefix and re-ingestion is idempotent.
+        let saved = host_cursors(&db, "macbook").unwrap();
+        assert_eq!(
+            saved
+                .get("/Users/dev/.claude/projects/demo/s1.jsonl")
+                .map(|c| c.offset),
+            Some(512)
+        );
+        let repeat = ingest_host_deltas(&db, "macbook", &reply).unwrap();
+        assert_eq!(repeat.calls_recorded, 0);
+
+        // helper_scorecard rolls up the ingested task_outcomes into real tokens and USD.
+        let rows = db
+            .with_conn(|c| hq_db::helper_scorecard::rollup(c, 30, None))
+            .unwrap();
+        let row = rows
+            .iter()
+            .find(|r| r.harness == "claude-code")
+            .expect("scorecard row for claude-code");
+        assert_eq!(row.total_tokens, 12_000);
+        assert!(row.total_cost_usd > 0.0, "expected positive cost_usd");
     }
 }

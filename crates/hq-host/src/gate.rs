@@ -24,7 +24,7 @@ pub const GATE_DENIED_EXIT: i32 = 64;
 /// `host.exec` runs one command with the machine's own logins; HQ asks for it only after the owner
 /// approved that exact command on a card (`host_run`), and the key is already as powerful as a
 /// shell (`agent.spawn`).
-const ALLOWED: [&str; 56] = [
+const ALLOWED: &[&str] = &[
     "host.status",
     "host.update_check",
     "host.update_apply",
@@ -33,6 +33,7 @@ const ALLOWED: [&str; 56] = [
     "host.realpath",
     "host.lockdown",
     "host.quota",
+    "host.usage",
     "host.workspace",
     "host.dirs",
     "host.mkdir",

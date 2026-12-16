@@ -132,6 +132,13 @@ pub(crate) struct Reported {
     pub event: String,
 }
 
+/// Structured command or file path reported by a `PreToolUse` hook before a dialog appears.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StructuredToolCall {
+    pub kind: crate::detect::DialogKind,
+    pub subject: String,
+}
+
 /// A dialog read off the screen, and what the screen was when it was read.
 struct DialogRead {
     bytes: u64,
@@ -174,6 +181,9 @@ pub(crate) struct Pane {
     detect_as: Mutex<Option<String>>,
     /// What the agent last said about itself through a hook.
     reported: Mutex<Option<Reported>>,
+    /// The last structured tool call (`PreToolUse`) reported by a hook, preferred over a
+    /// truncated PTY scrape when a matching dialog appears.
+    last_tool: Mutex<Option<StructuredToolCall>>,
     /// The agent's own id for its conversation, as its hooks reported it.
     session_id: Mutex<Option<String>>,
     /// The dialog last read off the screen, kept until the output or the size changes.
@@ -290,6 +300,7 @@ impl Pane {
             resume_argv: Mutex::new(None),
             detect_as: Mutex::new(None),
             reported: Mutex::new(None),
+            last_tool: Mutex::new(None),
             session_id: Mutex::new(None),
             dialog_read: Mutex::new(None),
             dialog_seq: Mutex::new(None),
@@ -406,6 +417,7 @@ impl Pane {
         state: Option<crate::detect::AgentState>,
         event: &str,
         session_id: Option<String>,
+        tool: Option<StructuredToolCall>,
     ) {
         if let Some(state) = state {
             *lock(&self.reported) = Some(Reported {
@@ -416,6 +428,17 @@ impl Pane {
         if let Some(id) = session_id.filter(|id| !id.is_empty()) {
             *lock(&self.session_id) = Some(id);
         }
+        if let Some(t) = tool {
+            if !t.subject.is_empty() && t.subject.len() <= crate::detect::MAX_DIALOG_BYTES {
+                *lock(&self.last_tool) = Some(t);
+            }
+        } else if matches!(event, "Stop" | "UserPromptSubmit" | "SessionStart") {
+            *lock(&self.last_tool) = None;
+        }
+    }
+
+    pub(crate) fn structured_tool(&self) -> Option<StructuredToolCall> {
+        lock(&self.last_tool).clone()
     }
 
     pub(crate) fn set_state_seq(&self, seq: u64) {
