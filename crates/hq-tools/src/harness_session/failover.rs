@@ -22,7 +22,9 @@ use hq_db::Database;
 use hq_db::harness_sessions_registry::{self as registry, HarnessSessionRow};
 use serde_json::{Value, json};
 
-use super::choose::{Context, Lane, lanes_for_with, pick_with};
+use super::choose::{Choice, Context, Lane, lanes_for_with, pick_with};
+use super::lane_walk::{Try, fall_through};
+use super::spawn_limits::{Reservation, reserve};
 use super::{GoalText, NewWatch, Purpose, SpawnRequest, error_screen};
 use crate::agent_host::{self, Host, HostBackend, WorktreeBase};
 
@@ -319,6 +321,70 @@ fn brief_for(db: &Arc<Database>, row: &HarnessSessionRow) -> Option<String> {
     })
 }
 
+/// The agents a delegated worker may run as: its delegator's own and the ones the owner opened to
+/// teams. `None` for work nobody delegated, which may use any lane of the routing order.
+fn delegation_allowed(
+    db: &Arc<Database>,
+    cfg: &HqConfig,
+    row: &HarnessSessionRow,
+) -> Option<Vec<String>> {
+    let parent = row.parent_session_id.clone()?;
+    let parent = db.with_conn(|c| registry::get(c, &parent)).ok().flatten()?;
+    let mut allowed = vec![parent.harness];
+    allowed.extend(cfg.agent_host.teams.harnesses.iter().cloned());
+    Some(allowed)
+}
+
+/// The failed session is stopped and no lane took over: record it on the session and its task, in
+/// fixed words, and tell the caller (who tells the owner).
+fn stranded(
+    db: &Arc<Database>,
+    row: &HarnessSessionRow,
+    failure: &Failure,
+    lanes: &[String],
+    why: &[(String, String)],
+) -> Outcome {
+    let tried = match lanes.is_empty() {
+        true => "no lane".to_string(),
+        false => lanes.join(", "),
+    };
+    let words = |w: &str| match super::fallback::unavailable_kind(w) {
+        Some(kind) => kind.words().to_string(),
+        None => "it could not be started".to_string(),
+    };
+    let list: Vec<String> = why
+        .iter()
+        .map(|(l, w)| format!("{l} ({})", words(w)))
+        .collect();
+    let message = format!(
+        "no other lane could take it over: {}. The work is not running; {} stopped because {}",
+        list.join(", "),
+        row.harness,
+        failure.kind.words()
+    );
+    let detail = json!({ "kind": failure.kind.as_str(), "lanes": lanes }).to_string();
+    let (id, task, text) = (row.id.clone(), row.mission_id.clone(), message.clone());
+    let recorded = db.with_conn(move |c| {
+        registry::record_event(c, &id, "failover_failed", "hq", Some(&detail))?;
+        if let Some(task) = task {
+            hq_db::tasks::add_comment(
+                c,
+                &task,
+                "harness-session",
+                &format!(
+                    "HQ stopped session `{id}` and tried {tried}: {text}. It needs the owner."
+                ),
+                None,
+            )?;
+        }
+        Ok(())
+    });
+    if let Err(e) = recorded {
+        tracing::warn!(session = %row.id, error = %e, "failover: could not record that no lane took over");
+    }
+    decline(message)
+}
+
 /// What `attempt` did.
 #[derive(Debug)]
 pub enum Outcome {
@@ -496,17 +562,34 @@ async fn try_attempt(
         let db2 = db.clone();
         agent_host::blocking(move || Context::load(&db2, purpose)).await?
     };
+    // What the work was started under, kept on the replacement: a delegated worker stays inside
+    // the lanes its team allows, a reviewer keeps avoiding the agents of the sessions it watches,
+    // and an explicit model is not dropped.
+    let allowed = delegation_allowed(db, cfg, &row);
+    let observed = {
+        let id = row.id.clone();
+        db.with_conn(move |c| registry::observed_by(c, &id))?
+    };
+    let avoid: Vec<String> = observed
+        .iter()
+        .filter_map(|id| db.with_conn(|c| registry::get(c, id)).ok().flatten())
+        .map(|r| r.harness)
+        .collect();
+    let model = row.model.clone();
     let lanes: Vec<Lane> = {
         let (db2, cfg2, host2, ctx2) = (db.clone(), cfg.clone(), host.clone(), ctx.clone());
-        agent_host::blocking(move || lanes_for_with(&db2, &cfg2, &*host2, purpose, None, &ctx2))
-            .await?
+        let allowed2 = allowed.clone();
+        agent_host::blocking(move || {
+            lanes_for_with(&db2, &cfg2, &*host2, purpose, allowed2.as_deref(), &ctx2)
+        })
+        .await?
     };
     let usable: Vec<Lane> = lanes
         .iter()
         .filter(|l| !tried.contains(&super::spec::canonical_name(&l.name).to_string()))
         .cloned()
         .collect();
-    let Some(choice) = pick_with(&usable, cfg.agent_host.routing.spread(), &[], &ctx) else {
+    let Some(choice) = pick_with(&usable, cfg.agent_host.routing.spread(), &avoid, &ctx) else {
         let why: Vec<String> = usable
             .iter()
             .map(|l| {
@@ -520,6 +603,53 @@ async fn try_attempt(
         return Ok(decline(match why.is_empty() {
             true => "no other lane is in the routing order".to_string(),
             false => format!("no other lane can take it: {}", why.join(", ")),
+        }));
+    };
+    // The lanes to try, best first. One that cannot run the model the work was asked to use is not
+    // eligible: the model is kept, never dropped quietly.
+    let mut eligible: Vec<String> = Vec::new();
+    let mut refused: Vec<(String, String)> = Vec::new();
+    for lane in std::iter::once(&choice.harness).chain(choice.then.iter()) {
+        match super::spec::resolve(lane).and_then(|h| h.with_model(model.as_deref())) {
+            Ok(_) => eligible.push(lane.clone()),
+            Err(_) => refused.push((lane.clone(), "it cannot run the model asked for".into())),
+        }
+    }
+    let now = chrono::Utc::now().timestamp();
+    // Everything that can say no is asked before the failed session is stopped, so a refusal
+    // leaves the work where it is and running.
+    if let Some(task) = row.mission_id.as_deref()
+        && let Ok(task) = db.with_conn(|c| super::mission::resolve_task(c, task))
+        && let Err(e) = super::grant_guard::check_spawn_replacing(
+            db,
+            &task,
+            purpose == Purpose::Code,
+            now,
+            Some(&row.id),
+        )
+    {
+        return Ok(decline(e.to_string()));
+    }
+    // The failed session is about to stop, so it does not count against the live limit.
+    let mut limits = cfg.agent_host.spawn_limits.clone();
+    if row.status == registry::STATUS_RUNNING && row.parent_session_id.is_none() {
+        limits.max_live_sessions = limits.max_live_sessions.saturating_add(1);
+    }
+    let mut first_slot: Option<(usize, Reservation)> = None;
+    for (at, lane) in eligible.iter().enumerate() {
+        match reserve(db, &limits, &cfg.budgets, lane, now) {
+            Ok(slot) => {
+                first_slot = Some((at, slot));
+                break;
+            }
+            Err(e) => refused.push((lane.clone(), e.to_string())),
+        }
+    }
+    let Some((first_at, first_slot)) = first_slot else {
+        let why: Vec<String> = refused.iter().map(|(l, w)| format!("{l} ({w})")).collect();
+        return Ok(decline(match why.is_empty() {
+            true => "no other lane could take it".to_string(),
+            false => format!("no other lane could take it: {}", why.join(", ")),
         }));
     };
 
@@ -586,32 +716,79 @@ async fn try_attempt(
         .parent_session_id
         .as_deref()
         .map(|p| (p, row.spawn_depth));
-    let report = super::spawn_on(
-        db,
-        host.clone(),
-        SpawnRequest {
-            origin: Some(row.origin.as_str()),
-            host: Some(row.host.as_str()),
-            harness: &choice.harness,
-            prompt: Some(brief.as_str()),
-            cwd: Path::new(&folder),
-            label: &row.label,
-            mission_id: row.mission_id.as_deref(),
-            watch,
-            parent,
-            goal: GoalText {
-                goal: row.goal.as_deref(),
-                done_criteria: row.done_criteria.as_deref(),
-            },
-            purpose: Some(purpose),
-            observe: &[],
-            model: None,
-            worktree: base,
-            owns: &owns,
-            policy: policy.as_deref(),
-        },
-    )
-    .await?;
+    // The first lane already holds its slot; a later one claims its own, and one the limits
+    // refuse is passed over, not rested.
+    let held = std::sync::Mutex::new(Some(first_slot));
+    let try_lane = |lane: String| {
+        let (held, limits, observed, folder, owns, base, policy, brief, row, model) = (
+            &held, &limits, &observed, &folder, &owns, &base, &policy, &brief, &row, &model,
+        );
+        let (watch, host) = (&watch, &host);
+        async move {
+            let slot = match held.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                Some(slot) => slot,
+                None => match reserve(
+                    db,
+                    limits,
+                    &cfg.budgets,
+                    &lane,
+                    chrono::Utc::now().timestamp(),
+                ) {
+                    Ok(slot) => slot,
+                    Err(e) => return Try::Skipped(e.to_string()),
+                },
+            };
+            let started = super::spawn_on(
+                db,
+                host.clone(),
+                SpawnRequest {
+                    origin: Some(row.origin.as_str()),
+                    host: Some(row.host.as_str()),
+                    harness: &lane,
+                    prompt: Some(brief.as_str()),
+                    cwd: Path::new(folder),
+                    label: &row.label,
+                    mission_id: row.mission_id.as_deref(),
+                    watch: *watch,
+                    parent,
+                    goal: GoalText {
+                        goal: row.goal.as_deref(),
+                        done_criteria: row.done_criteria.as_deref(),
+                    },
+                    purpose: Some(purpose),
+                    observe: observed,
+                    model: model.as_deref(),
+                    worktree: base.clone(),
+                    owns,
+                    policy: policy.as_deref(),
+                },
+            )
+            .await;
+            drop(slot);
+            Try::from(started)
+        }
+    };
+    let walk = fall_through(db, host.name(), eligible[first_at..].to_vec(), try_lane).await;
+    let mut passed_over = refused;
+    passed_over.extend(
+        walk.passed_over
+            .iter()
+            .map(|(l, e)| (l.clone(), e.to_string())),
+    );
+    if let Some((lane, e)) = &walk.stopped {
+        passed_over.push((lane.clone(), e.to_string()));
+    }
+    let Some((lane, report)) = walk.started else {
+        // The failed session is stopped and nothing took over. Say so where the owner looks, in
+        // fixed words (never what a screen or an error printed), instead of leaving the work
+        // with no session and no record.
+        let lanes: Vec<String> = passed_over.iter().map(|(l, _)| l.clone()).collect();
+        return Ok(stranded(db, &row, failure, &lanes, &passed_over));
+    };
+    let choice = Choice {
+        harness: lane,
+        ..choice
+    };
     let new_id = report["session_id"]
         .as_str()
         .unwrap_or_default()

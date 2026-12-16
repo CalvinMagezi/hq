@@ -43,12 +43,13 @@ fn counts(db: &Database, row: &registry::HarnessSessionRow, now: i64) -> Option<
 /// Sessions of the task that are still owed access: running, and either a request is waiting
 /// or an approved grant has not been applied by a restart yet. A stopped or finished session is
 /// not owed anything: a grant already applied and used is spent for a replacement either way.
-fn owed(db: &Database, task: &str, now: i64) -> Vec<Holder> {
+fn owed(db: &Database, task: &str, now: i64, replacing: Option<&str>) -> Vec<Holder> {
     let rows = db
         .with_conn(|c| registry::list_for_mission(c, task))
         .unwrap_or_default();
     rows.iter()
         .filter(|r| r.status == registry::STATUS_RUNNING)
+        .filter(|r| replacing != Some(r.id.as_str()))
         .filter_map(|r| counts(db, r, now))
         .filter(|h| h.pending > 0 || store::restart_due(db, &h.id).unwrap_or(false))
         .collect()
@@ -58,10 +59,23 @@ fn owed(db: &Database, task: &str, now: i64) -> Vec<Holder> {
 /// names it. Reviews, monitors and research sessions replace nobody, so they are never refused.
 /// `task` is the resolved task id the new session would work on.
 pub(super) fn check_spawn(db: &Database, task: &str, writes_code: bool, now: i64) -> Result<()> {
+    check_spawn_replacing(db, task, writes_code, now, None)
+}
+
+/// [`check_spawn`] for a start that is about to stop `replacing` and take its place (a move to
+/// another lane): that session's own wait is ended on purpose, so it is not counted. Another
+/// running session of the task that is owed access still refuses.
+pub(super) fn check_spawn_replacing(
+    db: &Database,
+    task: &str,
+    writes_code: bool,
+    now: i64,
+    replacing: Option<&str>,
+) -> Result<()> {
     if !writes_code {
         return Ok(());
     }
-    let held = owed(db, task, now);
+    let held = owed(db, task, now, replacing);
     if held.is_empty() {
         return Ok(());
     }

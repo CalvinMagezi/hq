@@ -163,17 +163,25 @@ fn status(changed: usize, ahead: u32) -> String {
 
 /// A host that answers a start, a stop and a look at the folder, and logs every call.
 fn scripted(changed: usize, ahead: u32) -> (tempfile::TempDir, ScriptedHost) {
+    scripted_failing(changed, ahead, 0)
+}
+
+/// Like [`scripted`], but the first `fails` workspace creations die with a sign-in error, so the
+/// lanes tried first cannot start.
+fn scripted_failing(changed: usize, ahead: u32, fails: u32) -> (tempfile::TempDir, ScriptedHost) {
     let dir = tempfile::tempdir().unwrap();
     let replies = [
         ("worktree status", status(changed, ahead)),
         ("workspace close", OK.to_string()),
-        ("workspace create", CREATED.to_string()),
         ("agent start", OK.to_string()),
         ("agent get", agent("hs-x")),
         ("agent prompt", OK.to_string()),
     ];
     let mut script =
         String::from("#!/bin/sh\necho \"$@\" >> \"$(dirname \"$0\")/calls.log\"\ncase \"$*\" in\n");
+    script.push_str(&format!(
+        "  *\"workspace create\"*) n=$(cat \"$(dirname \"$0\")/n\" 2>/dev/null || echo 0); echo $((n+1)) > \"$(dirname \"$0\")/n\"; if [ \"$n\" -lt {fails} ]; then echo 'Authentication required' >&2; exit 1; fi; printf '%s' '{CREATED}'; exit 0 ;;\n"
+    ));
     for (needle, out) in replies {
         script.push_str(&format!(
             "  *\"{needle}\"*) printf '%s' '{out}'; exit 0 ;;\n"
@@ -727,4 +735,273 @@ async fn driver_failover_refuses_outside_a_driver_turn_and_after_work() {
     )
     .await;
     assert!(matches!(r, Outcome::Worked(_)), "{r:?}");
+}
+
+fn link_task(db: &Arc<Database>, session: &str) -> String {
+    db.with_conn(|c| {
+        let init = hq_db::tasks::create_initiative(c, "in-1", "personal", None, "HQ", "hq", "HQ")?;
+        let t = hq_db::tasks::create_task(
+            c,
+            "tk-1",
+            &init.id,
+            &hq_db::tasks::NewTask {
+                title: "t",
+                description: "d",
+                created_by: "test",
+                ..Default::default()
+            },
+        )?;
+        c.execute(
+            "UPDATE harness_sessions SET mission_id = ?1 WHERE id = ?2",
+            [&t.id, session],
+        )?;
+        Ok(t.id)
+    })
+    .unwrap()
+}
+
+const SIGN_IN: &str = "Invalid API key · Please run /login\n";
+
+fn plain_session(db: &Arc<Database>, id: &str, harness: &str) {
+    db.with_conn(|c| {
+        registry::insert(
+            c,
+            &NewSession {
+                id,
+                harness,
+                label: "other",
+                cwd: "/t",
+                mission_id: None,
+                placement: Placement {
+                    host: "local",
+                    agent_name: id,
+                    workspace_id: "w2",
+                    pane_id: "w2:p1",
+                },
+                purpose: None,
+            },
+        )
+    })
+    .unwrap();
+}
+
+fn status_of(db: &Arc<Database>, id: &str) -> String {
+    db.with_conn(|c| registry::get(c, id))
+        .unwrap()
+        .unwrap()
+        .status
+}
+
+fn kinds(db: &Arc<Database>, id: &str) -> Vec<String> {
+    db.with_conn(|c| registry::list_events(c, id, 100))
+        .unwrap()
+        .into_iter()
+        .map(|e| e.kind)
+        .collect()
+}
+
+#[tokio::test]
+async fn a_replacement_that_will_not_start_falls_through_to_the_next_lane() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-old");
+    // codex fails to start; cursor takes the work.
+    let (_dir, host) = scripted_failing(0, 0, 1);
+    let out = attempt_from_driver(
+        &db,
+        &config(),
+        &row,
+        SIGN_IN,
+        &driver_chat(),
+        Arc::new(host),
+    )
+    .await;
+    let Outcome::Moved(moved) = out else {
+        panic!("not moved: {out:?}");
+    };
+    assert_eq!(moved.harness, "cursor");
+    assert_eq!(status_of(&db, "hs-old"), registry::STATUS_STOPPED);
+}
+
+#[tokio::test]
+async fn when_every_lane_fails_the_failure_is_left_for_the_owner() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-old");
+    let task = link_task(&db, "hs-old");
+    let row = HarnessSessionRow {
+        mission_id: Some(task.clone()),
+        ..row
+    };
+    let (_dir, host) = scripted_failing(0, 0, 9);
+    let out = attempt_from_driver(
+        &db,
+        &config(),
+        &row,
+        SIGN_IN,
+        &driver_chat(),
+        Arc::new(host),
+    )
+    .await;
+    let Outcome::Declined(why) = out else {
+        panic!("expected a refusal: {out:?}");
+    };
+    assert!(why.contains("codex") && why.contains("cursor"), "{why}");
+    assert!(kinds(&db, "hs-old").contains(&"failover_failed".to_string()));
+    let comments = db
+        .with_conn(|c| hq_db::tasks::list_comments(c, &task))
+        .unwrap();
+    assert!(
+        comments
+            .iter()
+            .any(|c| c.body.contains("no other lane could take it over")),
+        "{comments:?}"
+    );
+}
+
+#[tokio::test]
+async fn limits_are_checked_before_the_old_session_is_stopped() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-old");
+    plain_session(&db, "hs-other", "pi");
+    let mut cfg = config();
+    // Two live sessions outside a team; the replacement would make a third.
+    cfg.agent_host.spawn_limits.max_live_sessions = 1;
+    let (dir, host) = scripted(0, 0);
+    let out = attempt_from_driver(&db, &cfg, &row, SIGN_IN, &driver_chat(), Arc::new(host)).await;
+    assert!(matches!(out, Outcome::Declined(_)), "{out:?}");
+    assert_eq!(status_of(&db, "hs-old"), registry::STATUS_RUNNING);
+    assert!(!calls(&dir).contains("workspace close"), "{}", calls(&dir));
+}
+
+#[tokio::test]
+async fn the_replacement_takes_the_slot_of_the_session_it_replaces() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-old");
+    let mut cfg = config();
+    // The failed session is the only live one: its replacement is not a second.
+    cfg.agent_host.spawn_limits.max_live_sessions = 1;
+    let (_dir, host) = scripted(0, 0);
+    let out = attempt_from_driver(&db, &cfg, &row, SIGN_IN, &driver_chat(), Arc::new(host)).await;
+    assert!(matches!(out, Outcome::Moved(_)), "{out:?}");
+}
+
+#[tokio::test]
+async fn a_delegated_worker_stays_inside_the_lanes_its_team_allows() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    plain_session(&db, "hs-lead", "codex");
+    let row = failed_session(&db, "hs-old");
+    db.with_conn(|c| registry::set_parent(c, "hs-old", "hs-lead", 1))
+        .unwrap();
+    let row = db
+        .with_conn(|c| registry::get(c, &row.id))
+        .unwrap()
+        .unwrap();
+    let (_dir, host) = scripted(0, 0);
+    // The routing order is claude-code, codex, cursor: only codex (the delegator's) is allowed.
+    let Outcome::Moved(moved) = attempt_from_driver(
+        &db,
+        &config(),
+        &row,
+        SIGN_IN,
+        &driver_chat(),
+        Arc::new(host),
+    )
+    .await
+    else {
+        panic!("not moved");
+    };
+    assert_eq!(moved.harness, "codex");
+
+    // The only allowed lane is the one that just failed: nothing else may take it.
+    let db = Arc::new(Database::open_memory().unwrap());
+    plain_session(&db, "hs-lead", "claude-code");
+    let row = failed_session(&db, "hs-old");
+    db.with_conn(|c| registry::set_parent(c, "hs-old", "hs-lead", 1))
+        .unwrap();
+    let row = db
+        .with_conn(|c| registry::get(c, &row.id))
+        .unwrap()
+        .unwrap();
+    let (_dir, host) = scripted(0, 0);
+    let out = attempt_from_driver(
+        &db,
+        &config(),
+        &row,
+        SIGN_IN,
+        &driver_chat(),
+        Arc::new(host),
+    )
+    .await;
+    assert!(matches!(out, Outcome::Declined(_)), "{out:?}");
+    assert_eq!(status_of(&db, "hs-old"), registry::STATUS_RUNNING);
+}
+
+#[tokio::test]
+async fn a_reviewer_still_avoids_the_agent_that_wrote_the_work_it_reviews() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    plain_session(&db, "hs-writer", "codex");
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE harness_sessions SET cwd = '/elsewhere' WHERE id = 'hs-writer'",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    failed_session(&db, "hs-old");
+    link_task(&db, "hs-old");
+    let row = db
+        .with_conn(|c| registry::get(c, "hs-old"))
+        .unwrap()
+        .unwrap();
+    db.with_conn(|c| registry::add_observed(c, "hs-old", &["hs-writer".to_string()], None))
+        .unwrap();
+    let (_dir, host) = scripted(0, 0);
+    let out = attempt_from_driver(
+        &db,
+        &config(),
+        &row,
+        SIGN_IN,
+        &driver_chat(),
+        Arc::new(host),
+    )
+    .await;
+    let Outcome::Moved(moved) = out else {
+        panic!("not moved: {out:?}");
+    };
+    assert_eq!(moved.harness, "cursor", "codex wrote the work");
+    let watched = db
+        .with_conn(|c| registry::observed_by(c, &moved.session))
+        .unwrap();
+    assert_eq!(watched, vec!["hs-writer".to_string()]);
+}
+
+#[tokio::test]
+async fn an_explicit_model_goes_with_the_work() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-old");
+    db.with_conn(|c| registry::set_model(c, "hs-old", "gpt-5"))
+        .unwrap();
+    let row = db
+        .with_conn(|c| registry::get(c, &row.id))
+        .unwrap()
+        .unwrap();
+    let (dir, host) = scripted(0, 0);
+    let Outcome::Moved(moved) = attempt_from_driver(
+        &db,
+        &config(),
+        &row,
+        SIGN_IN,
+        &driver_chat(),
+        Arc::new(host),
+    )
+    .await
+    else {
+        panic!("not moved");
+    };
+    let new = db
+        .with_conn(|c| registry::get(c, &moved.session))
+        .unwrap()
+        .unwrap();
+    assert_eq!(new.model.as_deref(), Some("gpt-5"));
+    assert!(calls(&dir).contains("gpt-5"), "{}", calls(&dir));
 }
