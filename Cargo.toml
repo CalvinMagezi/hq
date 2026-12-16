@@ -9,6 +9,7 @@ members = [
     "crates/hq-mods",
     "crates/hq-tunnel",
     "crates/hq-edge",
+    "crates/hq-syntax",
     "crates/hq-core",
     "crates/hq-vault",
     "crates/hq-db",
@@ -179,6 +180,7 @@ hq-relay = { path = "crates/hq-relay" }
 hq-mcp = { path = "crates/hq-mcp" }
 hq-tools = { path = "crates/hq-tools" }
 hq-tool-api = { path = "crates/hq-tool-api" }
+hq-syntax = { path = "crates/hq-syntax" }
 hq-tools-office = { path = "crates/hq-tools-office" }
 hq-tools-web = { path = "crates/hq-tools-web" }
 hq-tools-coding = { path = "crates/hq-tools-coding" }

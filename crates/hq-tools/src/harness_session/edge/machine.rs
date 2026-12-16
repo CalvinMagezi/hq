@@ -39,6 +39,9 @@ pub struct CoderRun {
     pub model: Option<String>,
     /// 0 for the first edit, 1.. for fixes.
     pub attempt: u32,
+    /// The syntax gate's report when the last push was refused: the files, lines and columns the
+    /// coder must repair before the push is tried again.
+    pub syntax: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -66,6 +69,25 @@ impl std::fmt::Display for ModelUnavailable {
 }
 
 impl std::error::Error for ModelUnavailable {}
+
+/// `github_write` refused to push because a changed file does not parse. Nothing was pushed; the
+/// machine hands `report` back to the coder instead of treating the session as failed.
+#[derive(Debug)]
+pub struct SyntaxRejected {
+    pub report: String,
+}
+
+impl std::fmt::Display for SyntaxRejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "syntax check failed, nothing was pushed. Fix these and publish again:\n{}",
+            self.report
+        )
+    }
+}
+
+impl std::error::Error for SyntaxRejected {}
 
 pub struct Publish<'a> {
     pub workspace: &'a str,
@@ -113,6 +135,8 @@ pub struct Limits {
     pub poll: Duration,
     /// CI checks made while a run stays `running`.
     pub max_polls: u32,
+    /// Times the coder is sent back to repair files the syntax gate refused, per publish.
+    pub max_syntax_fixes: u32,
 }
 
 impl Default for Limits {
@@ -121,6 +145,7 @@ impl Default for Limits {
             max_fixes: 3,
             poll: Duration::from_secs(30),
             max_polls: 120,
+            max_syntax_fixes: 2,
         }
     }
 }
@@ -217,7 +242,13 @@ impl Machine {
 
     /// Runs the coder once, resting a model that is unavailable and trying the next, and records
     /// what the run cost whatever happens next.
-    async fn code(&self, goal: &str, ci_tail: Option<String>, attempt: u32) -> Step<CoderDone> {
+    async fn code(
+        &self,
+        goal: &str,
+        ci_tail: Option<String>,
+        syntax: Option<String>,
+        attempt: u32,
+    ) -> Step<CoderDone> {
         let row = self.row().map_err(fail)?;
         let checkout = PathBuf::from(row.checkout_path.clone().unwrap_or_default());
         let id = self.session_id.clone();
@@ -265,6 +296,7 @@ impl Machine {
                 steering: steering.clone(),
                 model: model.clone(),
                 attempt,
+                syntax: syntax.clone(),
             };
             super::logs::append(
                 &self.session_id,
@@ -328,7 +360,44 @@ impl Machine {
         );
     }
 
-    async fn publish(&self, goal: &str) -> Step<()> {
+    /// Publishes, and when the syntax gate refuses the push sends the coder back with the report,
+    /// up to `max_syntax_fixes` times. `attempt` keeps the coder's run numbering.
+    async fn publish(&self, goal: &str, attempt: u32) -> Step<()> {
+        let mut rounds = 0;
+        loop {
+            let rejected = match self.publish_once(goal).await {
+                Err(PublishError::Syntax(r)) => r,
+                Err(PublishError::Halt(h)) => return Err(h),
+                Ok(()) => return Ok(()),
+            };
+            rounds += 1;
+            self.event(
+                "syntax_rejected",
+                json!({ "round": rounds, "of": self.limits.max_syntax_fixes, "report": clip(&rejected.report) }),
+            );
+            if rounds > self.limits.max_syntax_fixes {
+                return Err(Halt::Failed(format!(
+                    "the syntax check still fails after {} repair attempt(s), nothing was pushed:\n{}",
+                    self.limits.max_syntax_fixes, rejected.report
+                )));
+            }
+            self.enter(if attempt == 0 {
+                Phase::Editing
+            } else {
+                Phase::FixingCi
+            })?;
+            let done = self
+                .code(goal, None, Some(rejected.report), attempt)
+                .await?;
+            self.event(
+                "coder_done",
+                json!({ "attempt": attempt, "syntax_round": rounds, "summary": clip(&done.summary) }),
+            );
+            self.enter(Phase::Publishing)?;
+        }
+    }
+
+    async fn publish_once(&self, goal: &str) -> Result<(), PublishError> {
         let row = self.row().map_err(fail)?;
         let branch = row
             .branch
@@ -346,7 +415,7 @@ impl Machine {
             "Opened by HQ's native edge harness (session {}). CI is the check; a person merges.\n\n{}",
             self.session_id, goal
         );
-        let url = self
+        let url = match self
             .steps
             .publish(Publish {
                 workspace: &self.session_id,
@@ -357,10 +426,16 @@ impl Machine {
                 body: &body,
             })
             .await
-            .map_err(|e| {
+        {
+            Ok(url) => url,
+            Err(e) => {
                 super::logs::append(&self.session_id, &format!("publish failed: {e:#}"));
-                Halt::Failed(format!("{e:#}"))
-            })?;
+                return Err(match e.downcast::<SyntaxRejected>() {
+                    Ok(rejected) => PublishError::Syntax(rejected),
+                    Err(other) => PublishError::Halt(Halt::Failed(format!("{other:#}"))),
+                });
+            }
+        };
         let (id, u) = (self.session_id.clone(), url.clone());
         self.db
             .with_conn(move |c| hq_db::edge_sessions::record_pr(c, &id, &u))
@@ -410,14 +485,14 @@ impl Machine {
         }
         // editing
         self.enter(Phase::Editing)?;
-        let done = self.code(goal, None, 0).await?;
+        let done = self.code(goal, None, None, 0).await?;
         self.event(
             "coder_done",
             json!({ "attempt": 0, "summary": clip(&done.summary) }),
         );
         // publishing
         self.enter(Phase::Publishing)?;
-        self.publish(goal).await?;
+        self.publish(goal, 0).await?;
         loop {
             self.enter(Phase::WaitingCi)?;
             match self.wait_ci().await? {
@@ -455,13 +530,13 @@ impl Machine {
                 json!({ "attempt": attempt, "of": self.limits.max_fixes }),
             );
             self.enter(Phase::FixingCi)?;
-            let done = self.code(goal, Some(tail), attempt as u32).await?;
+            let done = self.code(goal, Some(tail), None, attempt as u32).await?;
             self.event(
                 "coder_done",
                 json!({ "attempt": attempt, "summary": clip(&done.summary) }),
             );
             self.enter(Phase::Publishing)?;
-            self.publish(goal).await?;
+            self.publish(goal, attempt as u32).await?;
         }
     }
 
@@ -642,6 +717,17 @@ impl Machine {
         self.set_task("to_do", None);
         self.comment(format!("Stopped during {at}. Spend: {spend}"));
         self.settle(registry::STATUS_STOPPED);
+    }
+}
+
+enum PublishError {
+    Syntax(SyntaxRejected),
+    Halt(Halt),
+}
+
+impl From<Halt> for PublishError {
+    fn from(h: Halt) -> Self {
+        PublishError::Halt(h)
     }
 }
 

@@ -20,6 +20,7 @@ hq-tools = { workspace = true }
 hq-tools-coding = { workspace = true }
 hq-tools-web = { workspace = true }
 hq-tool-api = { workspace = true }
+hq-syntax = { workspace = true }
 hq-memory = { workspace = true }
 tokio = { workspace = true }
 serde = { workspace = true, features = ["rc"] }

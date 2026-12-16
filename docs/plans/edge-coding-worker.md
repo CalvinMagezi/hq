@@ -44,6 +44,14 @@ child sub-agent can now be confined with `allowed_paths`.
   tool made there, so a person's later push to that branch is never rewritten. A push identical
   to the branch adds no commit. Branch protection on the default branch is a cheap server-side
   backstop.
+- **Nothing that does not parse is pushed.** Before it publishes, `github_write` parses every changed
+  file of a supported language (Dart, TypeScript and JavaScript, Rust, Python, Kotlin, JSON, YAML,
+  TOML; `crates/hq-syntax`, tree-sitter) and refuses the push when one has an ERROR or MISSING
+  node. The reply lists `file:line:column`, the message and the line. Deleted files and other
+  extensions pass; a YAML file with `{{` (a template) is not checked. The `hq-edge` machine hands
+  the report to the coder and publishes again, at most twice (`max_syntax_fixes`), then blocks the
+  session with the report. A tree-sitter grammar can reject valid code (known: Kotlin's one-line
+  `interface X { fun f(): T }`), see `docs/techdebt/syntax-gate-grammar-false-positives.md`.
 - **Records the worker cannot touch.** The base commit and the commits pushed per branch live in
   `<hq dir>/github/<owner>/<repo>/` (`base.json`, `pushed.json`), which `governance::secrets`
     denies to every file tool. A worker can therefore neither point a push at another commit nor

@@ -250,6 +250,7 @@ const OTHER_CRATES: &[&str] = &[
     "hq-pack",
     "hq-rights",
     "hq-sandbox",
+    "hq-syntax",
     "hq-tunnel",
     "hq-update",
     "hq-vault",

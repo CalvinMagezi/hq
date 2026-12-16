@@ -34,6 +34,8 @@ pub const INPROCESS_BACKEND: &str = "hq";
 /// All a confined child may call: the tools its path limit actually binds, and its own children.
 const CONFINED_CHILD_TOOLS: &[&str] = &[
     "read_file",
+    "document_outline",
+    "read_symbol",
     "write_file",
     "edit_file",
     "file_edit_batch",
@@ -822,6 +824,8 @@ impl AgentService {
         let mut tools: Vec<Box<dyn crate::tools::AgentTool>> = vec![
             Box::new(crate::coding::BashTool::new(self.bash_settings.clone())),
             Box::new(crate::coding::ReadTool::new(state_cache.clone())),
+            Box::new(crate::coding::DocumentOutlineTool),
+            Box::new(crate::coding::ReadSymbolTool::new(state_cache.clone())),
             Box::new(crate::coding::WriteTool::new(
                 state_cache.clone(),
                 history.clone(),

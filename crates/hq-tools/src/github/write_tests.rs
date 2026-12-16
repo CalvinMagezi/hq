@@ -797,3 +797,39 @@ async fn a_redirect_is_never_followed_with_the_write_token() {
     assert!(err.to_string().contains("301"), "{err}");
     assert!(elsewhere.received_requests().await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn a_file_that_does_not_parse_is_refused_with_its_place_before_github_is_called() {
+    let f = Fixture::new();
+    fs::create_dir_all(f.dest.join("src")).unwrap();
+    fs::write(f.dest.join("src/a.rs"), "fn main() {\n    let x = ;\n}\n").unwrap();
+    fs::write(f.dest.join("src/ok.py"), "def ok():\n    return 1\n").unwrap();
+    fs::write(f.dest.join("notes.md"), "# ( not code\n").unwrap();
+    let server = MockServer::start().await;
+    let err = f
+        .tool(&server)
+        .run(parse(&args("fix", "m")).unwrap(), TOKEN.into())
+        .await
+        .unwrap_err();
+    let rejected = err
+        .downcast_ref::<crate::harness_session::edge::machine::SyntaxRejected>()
+        .expect("a typed refusal the edge machine can act on");
+    assert!(
+        rejected.report.starts_with("src/a.rs:2:11: syntax error"),
+        "{}",
+        rejected.report
+    );
+    assert!(!rejected.report.contains("ok.py") && !rejected.report.contains("notes.md"));
+    assert!(err.to_string().contains("nothing was pushed"), "{err}");
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn valid_files_unsupported_extensions_and_deletions_pass_the_syntax_gate() {
+    let f = Fixture::new();
+    fs::create_dir_all(f.dest.join("src")).unwrap();
+    fs::write(f.dest.join("src/a.rs"), "fn main() {}\n").unwrap();
+    fs::write(f.dest.join("notes.md"), "# ( not code\n").unwrap();
+    fs::remove_file(f.dest.join("edit.txt")).unwrap();
+    syntax_gate(&f.changes().unwrap()).await.unwrap();
+}
