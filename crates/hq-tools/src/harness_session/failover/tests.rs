@@ -1463,7 +1463,7 @@ async fn raw_cli_error_mentioning_limit_is_never_persisted_or_echoed() {
         None
     );
     assert_eq!(
-        limit_reason("cli error: budget flag missing for /Users/secret/path"),
+        limit_reason("cli error: budget flag missing for /Users/example/path"),
         None
     );
     assert!(
