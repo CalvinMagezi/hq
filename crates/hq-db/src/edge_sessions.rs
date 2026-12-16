@@ -30,9 +30,11 @@ pub struct EdgeRow {
     pub stop_requested: bool,
     /// The commit of the branch this session took over from another helper (a handover).
     pub start_sha: Option<String>,
+    /// Bytes pulled over the network by the repository clone and fetches.
+    pub bytes_transferred: i64,
 }
 
-const COLS: &str = "session_id, repo, branch, task_id, phase, checkout_path, pr_url, fix_attempts, max_fixes, model, tokens_in, tokens_out, cost_usd, blocked_reason, stop_requested, start_sha";
+const COLS: &str = "session_id, repo, branch, task_id, phase, checkout_path, pr_url, fix_attempts, max_fixes, model, tokens_in, tokens_out, cost_usd, blocked_reason, stop_requested, start_sha, bytes_transferred";
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<EdgeRow> {
     Ok(EdgeRow {
@@ -52,6 +54,7 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<EdgeRow> {
         blocked_reason: r.get(13)?,
         stop_requested: r.get::<_, i64>(14)? != 0,
         start_sha: r.get(15)?,
+        bytes_transferred: r.get(16)?,
     })
 }
 
@@ -203,6 +206,32 @@ pub fn blocked_with_reason_prefix(conn: &Connection, prefix: &str) -> Result<Vec
     ))?;
     Ok(stmt
         .query_map(params![prefix], row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+/// Forgets why a session blocked, when it is picked up again from its checkpoint.
+pub fn clear_blocked(conn: &Connection, session_id: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE edge_sessions SET blocked_reason = NULL, updated_at = datetime('now')
+         WHERE session_id = ?1",
+        params![session_id],
+    )?;
+    Ok(())
+}
+
+/// Sessions the registry still calls running that have a checkpoint and are not over: what a
+/// restart leaves behind. Whether this process drives one is for the caller to check.
+pub fn interrupted(conn: &Connection) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT e.session_id FROM edge_sessions e
+         JOIN edge_checkpoints k ON k.session_id = e.session_id
+         JOIN harness_sessions h ON h.id = e.session_id
+         WHERE h.status = 'running' AND e.stop_requested = 0
+           AND e.phase NOT IN ('ready_for_review', 'blocked', 'handed_over')
+         ORDER BY e.updated_at, e.session_id",
+    )?;
+    Ok(stmt
+        .query_map([], |r| r.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?)
 }
 

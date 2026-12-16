@@ -10,11 +10,17 @@
 //!
 //! Plan: the edge harness slices of `docs/plans/edge-coding-worker.md`.
 
+pub mod cache;
+#[cfg(test)]
+mod cache_tests;
 pub mod escalate;
 pub mod live;
 pub mod logs;
 pub mod machine;
 pub mod phase;
+#[cfg(test)]
+mod resume_tests;
+pub mod snapshot;
 #[cfg(test)]
 mod tests;
 
@@ -230,6 +236,27 @@ impl Takeover {
     }
 }
 
+/// Runs `machine` to the end on its own task and keeps it in the table of live sessions meanwhile.
+fn drive_in_background(machine: Arc<Machine>, goal: String) {
+    let id = machine.session_id.clone();
+    let mut table = running();
+    let (m, key) = (machine.clone(), id.clone());
+    let handle = tokio::spawn(async move {
+        // Wait for the table entry below, so a very fast run cannot finish before it exists.
+        drop(running());
+        let end = m.drive(&goal).await;
+        running().remove(&key);
+        tracing::info!(session = %key, phase = %end, "hq-edge session ended");
+    });
+    table.insert(
+        id,
+        Running {
+            machine,
+            abort: handle.abort_handle(),
+        },
+    );
+}
+
 /// Starts an edge session: validates, writes both rows, and starts the machine in the background.
 /// Returns the same shape other harnesses do (`session_id`, `harness`, `host`, ...).
 pub async fn spawn_with(db: &Arc<Database>, args: &Value, env: Env) -> Result<Value> {
@@ -425,24 +452,7 @@ async fn spawn_inner(
         session_id: id.clone(),
         escalator,
     });
-    {
-        let mut table = running();
-        let (m, key) = (machine.clone(), id.clone());
-        let handle = tokio::spawn(async move {
-            // Wait for the table entry below, so a very fast run cannot finish before it exists.
-            drop(running());
-            let end = m.drive(&goal).await;
-            running().remove(&key);
-            tracing::info!(session = %key, phase = %end, "hq-edge session ended");
-        });
-        table.insert(
-            id.clone(),
-            Running {
-                machine,
-                abort: handle.abort_handle(),
-            },
-        );
-    }
+    drive_in_background(machine, goal);
     if let Some(slot) = job_slot {
         slot.hand_off();
         crate::harness_session::job_card::settle(db, &id, true);
@@ -474,10 +484,11 @@ pub async fn spawn_watched(
     let Some(backend) = live::backend() else {
         bail!("hq-edge needs HQ's coder loop, which this process has not installed");
     };
-    spawn_inner(
+    spawn_or_queue(
         db,
         args,
-        backend.env()?,
+        &TcpProbe,
+        || backend.env(),
         Some(Arc::new(escalate::LiveEscalator { db: db.clone() })),
         watch,
     )
@@ -509,6 +520,7 @@ pub fn view(db: &Arc<Database>, id: &str) -> Option<Value> {
         "tokens_out": row.tokens_out,
         "cost_usd": row.cost_usd,
         "blocked_reason": row.blocked_reason,
+        "bytes_transferred": row.bytes_transferred,
         "pending_steering": pending,
         "driving": is_driving(id),
     }))
@@ -581,4 +593,175 @@ pub fn stop(db: &Arc<Database>, id: &str) -> Result<Value> {
     Ok(
         json!({ "session_id": id, "status": "stopped", "phase": "blocked", "stopped_during": row.phase }),
     )
+}
+
+/// Picks up a session that a restart or a network drop cut off, from its checkpoint instead of
+/// from a fresh clone. A session still driven here, one with no checkpoint and one the owner
+/// stopped or that was handed over cannot be resumed. A session that blocked (a dropped network
+/// blocks it) is reopened: its reason is cleared and its task goes back to work.
+pub fn resume(db: &Arc<Database>, id: &str, setup: Env) -> Result<Value> {
+    if is_driving(id) {
+        bail!("session {id} is already running");
+    }
+    let row = edge_row(db, id)?;
+    if row.stop_requested || row.phase == Phase::HandedOver.as_str() {
+        bail!("session {id} was stopped or handed over; start a new one");
+    }
+    if row.phase == Phase::ReadyForReview.as_str() {
+        bail!("session {id} already finished");
+    }
+    let key = id.to_string();
+    let Some(cp) = db.with_conn(move |c| hq_db::edge_checkpoints::load(c, &key))? else {
+        bail!("session {id} has no checkpoint to resume from");
+    };
+    let key = id.to_string();
+    let goal = db
+        .with_conn(move |c| registry::get(c, &key))?
+        .and_then(|r| r.goal)
+        .ok_or_else(|| anyhow::anyhow!("session {id} has no goal to resume"))?;
+    let key = id.to_string();
+    db.with_conn(move |c| {
+        hq_db::edge_sessions::clear_blocked(c, &key)?;
+        registry::set_status(c, &key, registry::STATUS_RUNNING)?;
+        registry::record_event(c, &key, "resume_requested", "hq", None)
+    })?;
+    let machine = Arc::new(Machine {
+        db: db.clone(),
+        steps: setup.steps,
+        limits: setup.limits,
+        session_id: id.to_string(),
+        escalator: None,
+    });
+    drive_in_background(machine, goal);
+    Ok(
+        json!({ "session_id": id, "status": "running", "resumed_from": cp.phase, "attempt": cp.attempt }),
+    )
+}
+
+/// Sessions marked running whose process is gone (this one restarted): they have a checkpoint
+/// and nothing drives them. Resumes each; returns their ids.
+pub fn resume_interrupted(
+    db: &Arc<Database>,
+    mut setup_for: impl FnMut() -> Result<Env>,
+) -> Vec<String> {
+    let ids = db
+        .with_conn(hq_db::edge_sessions::interrupted)
+        .unwrap_or_default();
+    let mut resumed = Vec::new();
+    for id in ids.into_iter().filter(|id| !is_driving(id)) {
+        match setup_for().and_then(|setup| resume(db, &id, setup)) {
+            Ok(_) => resumed.push(id),
+            Err(e) => tracing::warn!(session = %id, error = %e, "hq-edge: could not resume"),
+        }
+    }
+    resumed
+}
+
+/// Whether the machine can reach the network that hq-edge needs (GitHub).
+#[async_trait::async_trait]
+pub trait Connectivity: Send + Sync {
+    async fn online(&self) -> bool;
+}
+
+/// The real probe: can a TCP connection to GitHub's HTTPS port open within a few seconds.
+pub struct TcpProbe;
+
+#[async_trait::async_trait]
+impl Connectivity for TcpProbe {
+    async fn online(&self) -> bool {
+        let connect = tokio::net::TcpStream::connect(("api.github.com", 443));
+        matches!(
+            tokio::time::timeout(std::time::Duration::from_secs(3), connect).await,
+            Ok(Ok(_))
+        )
+    }
+}
+
+/// Starts a session now when online. Offline, the request is kept in the local queue and
+/// [`dispatch_queued`] starts it once the network is back.
+pub async fn spawn_or_queue(
+    db: &Arc<Database>,
+    args: &Value,
+    net: &dyn Connectivity,
+    setup_for: impl FnOnce() -> Result<Env>,
+    escalator: Option<Arc<dyn escalate::Escalator>>,
+    watch: Option<crate::harness_session::NewWatch<'_>>,
+) -> Result<Value> {
+    if net.online().await {
+        return spawn_inner(db, args, setup_for()?, escalator, watch).await;
+    }
+    if [arg(args, "prompt"), arg(args, "goal"), arg(args, "task_id")]
+        .iter()
+        .all(|t| t.is_empty())
+    {
+        bail!("give hq-edge something to do: `prompt`, `goal` or a task");
+    }
+    let repo = arg(args, "repo");
+    let repo = (!repo.is_empty()).then(|| repo.to_string());
+    let (text, r) = (args.to_string(), repo.clone());
+    let queue_id =
+        db.with_conn(move |c| hq_db::edge_checkpoints::enqueue(c, &text, r.as_deref()))?;
+    Ok(json!({
+        "queued": true,
+        "queue_id": queue_id,
+        "status": "queued_offline",
+        "repo": repo,
+        "note": "No network right now. The request is saved on this machine and starts by itself when the network is back.",
+    }))
+}
+
+/// Starts every queued request, oldest first, when online. A request that fails stays queued for
+/// the next sweep until it has used its attempts. Returns the session ids started.
+pub async fn dispatch_queued(
+    db: &Arc<Database>,
+    net: &dyn Connectivity,
+    mut setup_for: impl FnMut() -> Result<Env>,
+) -> Vec<String> {
+    let pending = db
+        .with_conn(hq_db::edge_checkpoints::pending)
+        .unwrap_or_default();
+    if pending.is_empty() || !net.online().await {
+        return Vec::new();
+    }
+    let mut started = Vec::new();
+    for q in pending {
+        let result = match serde_json::from_str::<Value>(&q.args) {
+            Err(e) => Err(anyhow::anyhow!("the saved request is unreadable: {e}")),
+            Ok(args) => match setup_for() {
+                Ok(setup) => spawn_with(db, &args, setup).await,
+                Err(e) => Err(e),
+            },
+        };
+        let qid = q.id;
+        match result {
+            Ok(report) => {
+                let sid = report["session_id"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string();
+                let s = sid.clone();
+                let _ = db.with_conn(move |c| hq_db::edge_checkpoints::mark_dispatched(c, qid, &s));
+                started.push(sid);
+            }
+            Err(e) => {
+                let msg = format!("{e:#}");
+                let _ = db.with_conn(move |c| {
+                    hq_db::edge_checkpoints::mark_attempt_failed(c, qid, &msg, false)
+                });
+            }
+        }
+    }
+    started
+}
+
+/// What the supervisor runs each tick: picks up sessions a restart cut off, and starts requests
+/// that were queued while offline once the network answers. Two cheap queries when idle. Returns
+/// (resumed session ids, dispatched session ids).
+pub async fn sweep(db: &Arc<Database>) -> (Vec<String>, Vec<String>) {
+    let Some(backend) = live::backend() else {
+        return (Vec::new(), Vec::new());
+    };
+    let resumed = resume_interrupted(db, || backend.env());
+    let started = dispatch_queued(db, &TcpProbe, || backend.env()).await;
+    (resumed, started)
 }

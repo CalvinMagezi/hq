@@ -6,6 +6,7 @@
 //! publishing, polling CI and reading the failing tail are plain function calls through [`Steps`].
 
 use super::phase::Phase;
+use super::snapshot::{self, Baseline, FilePatch};
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
 use hq_db::Database;
@@ -104,6 +105,11 @@ pub struct Publish<'a> {
 #[async_trait]
 pub trait Steps: Send + Sync {
     async fn clone_repo(&self, workspace: &str, repo: &str) -> Result<PathBuf>;
+    /// Bytes the last `clone_repo` for `workspace` pulled over the network (0 when it was served
+    /// from a local cache). Shown as `bytes_transferred` on the session.
+    async fn clone_bytes(&self, _workspace: &str) -> u64 {
+        0
+    }
     /// Puts the checkout on `branch` at `sha`, for a session that takes over work another helper
     /// pushed. Only called for a handover; a plain session never needs it.
     async fn resume_branch(
@@ -162,6 +168,16 @@ pub struct Machine {
     pub session_id: String,
     /// Optional escalator run immediately when the session blocks with `local_build_needed:`.
     pub escalator: Option<Arc<dyn super::escalate::Escalator>>,
+}
+
+/// Where the machine is in its walk; a checkpoint's phase maps back onto one of these.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    Clone,
+    Edit,
+    Publish,
+    Wait,
+    Diagnose,
 }
 
 enum Halt {
@@ -361,14 +377,15 @@ impl Machine {
     }
 
     /// Publishes, and when the syntax gate refuses the push sends the coder back with the report,
-    /// up to `max_syntax_fixes` times. `attempt` keeps the coder's run numbering.
-    async fn publish(&self, goal: &str, attempt: u32) -> Step<()> {
+    /// up to `max_syntax_fixes` times. `attempt` keeps the coder's run numbering. Returns `true`
+    /// when a syntax repair round edited the checkout, so the caller refreshes its checkpoint.
+    async fn publish(&self, goal: &str, attempt: u32) -> Step<bool> {
         let mut rounds = 0;
         loop {
             let rejected = match self.publish_once(goal).await {
                 Err(PublishError::Syntax(r)) => r,
                 Err(PublishError::Halt(h)) => return Err(h),
-                Ok(()) => return Ok(()),
+                Ok(()) => return Ok(rounds > 0),
             };
             rounds += 1;
             self.event(
@@ -454,20 +471,60 @@ impl Machine {
         Ok(())
     }
 
-    async fn run(&self, goal: &str) -> Step<Phase> {
-        // cloning
-        self.enter(Phase::Cloning)?;
-        self.set_task("in_progress", None);
+    fn load_checkpoint(&self) -> Option<hq_db::edge_checkpoints::Checkpoint> {
+        let id = self.session_id.clone();
+        self.db
+            .with_conn(move |c| hq_db::edge_checkpoints::load(c, &id))
+            .ok()
+            .flatten()
+    }
+
+    /// Writes the resume point: the phase to restart from and what the coder has changed so far.
+    fn save_checkpoint(
+        &self,
+        phase: Phase,
+        attempt: u32,
+        patches: &[FilePatch],
+        baseline: &Baseline,
+    ) -> Step<()> {
         let row = self.row().map_err(fail)?;
+        let cp = hq_db::edge_checkpoints::Checkpoint {
+            session_id: self.session_id.clone(),
+            phase: phase.as_str().to_string(),
+            branch: row.branch,
+            attempt: i64::from(attempt),
+            patches: serde_json::to_string(patches).map_err(|e| fail(e.into()))?,
+            baseline: serde_json::to_string(baseline).map_err(|e| fail(e.into()))?,
+        };
+        self.db
+            .with_conn(move |c| hq_db::edge_checkpoints::save(c, &cp))
+            .map_err(fail)
+    }
+
+    fn drop_checkpoint(&self) {
+        let id = self.session_id.clone();
+        let _ = self
+            .db
+            .with_conn(move |c| hq_db::edge_checkpoints::delete(c, &id));
+    }
+
+    /// Clones the repository, records the checkout and the network bytes it cost, and, for a
+    /// takeover, puts the checkout on the branch it continues.
+    async fn clone_checkout(&self, row: &hq_db::edge_sessions::EdgeRow) -> Step<PathBuf> {
         let path = self
             .steps
             .clone_repo(&self.session_id, &row.repo)
             .await
             .map_err(|e| Halt::Failed(format!("{e:#}")))?;
+        let bytes = self.steps.clone_bytes(&self.session_id).await;
         let (id, p) = (self.session_id.clone(), path.display().to_string());
         self.db
-            .with_conn(move |c| hq_db::edge_sessions::set_checkout(c, &id, &p))
+            .with_conn(move |c| {
+                hq_db::edge_sessions::set_checkout(c, &id, &p)?;
+                hq_db::edge_checkpoints::add_bytes(c, &id, bytes)
+            })
             .map_err(fail)?;
+        self.event("clone", json!({ "bytes_transferred": bytes }));
         super::logs::append(&self.session_id, &format!("cloned {}", row.repo));
         if let Some(sha) = &row.start_sha {
             self.steps
@@ -483,60 +540,161 @@ impl Machine {
                 json!({ "branch": row.branch, "sha": sha }),
             );
         }
-        // editing
-        self.enter(Phase::Editing)?;
-        let done = self.code(goal, None, None, 0).await?;
-        self.event(
-            "coder_done",
-            json!({ "attempt": 0, "summary": clip(&done.summary) }),
-        );
-        // publishing
-        self.enter(Phase::Publishing)?;
-        self.publish(goal, 0).await?;
+        Ok(path)
+    }
+
+    /// The checkout of a resumed session: the folder it left if that is still there, else a fresh
+    /// clone (served by the repository cache, so a delta) with the saved patches replayed.
+    async fn ensure_checkout(&self, cp: &hq_db::edge_checkpoints::Checkpoint) -> Step<()> {
+        let row = self.row().map_err(fail)?;
+        if row
+            .checkout_path
+            .as_deref()
+            .is_some_and(|p| std::path::Path::new(p).is_dir())
+        {
+            return Ok(());
+        }
+        let path = self.clone_checkout(&row).await?;
+        let patches: Vec<FilePatch> = serde_json::from_str(&cp.patches)
+            .map_err(|e| Halt::Failed(format!("the checkpoint's patches are unreadable: {e}")))?;
+        let n = patches.len();
+        tokio::task::spawn_blocking(move || snapshot::apply(&path, &patches))
+            .await
+            .map_err(|e| Halt::Failed(e.to_string()))?
+            .map_err(|e| Halt::Failed(format!("{e:#}")))?;
+        self.event("restored", json!({ "patches": n, "from": cp.phase }));
+        Ok(())
+    }
+
+    /// What the coder changed since the clone, kept in the checkpoint.
+    async fn snapshot(&self, baseline: &Baseline) -> Step<Vec<FilePatch>> {
+        let row = self.row().map_err(fail)?;
+        let dir = PathBuf::from(row.checkout_path.unwrap_or_default());
+        let base = baseline.clone();
+        tokio::task::spawn_blocking(move || snapshot::diff(&dir, &base))
+            .await
+            .map_err(|e| Halt::Failed(e.to_string()))
+    }
+
+    async fn run(&self, goal: &str) -> Step<Phase> {
+        let resumed = self.load_checkpoint();
+        let mut baseline: Baseline = resumed
+            .as_ref()
+            .and_then(|cp| serde_json::from_str(&cp.baseline).ok())
+            .unwrap_or_default();
+        let mut patches: Vec<FilePatch> = resumed
+            .as_ref()
+            .and_then(|cp| serde_json::from_str(&cp.patches).ok())
+            .unwrap_or_default();
+        let mut attempt = resumed.as_ref().map_or(0, |cp| cp.attempt.max(0) as u32);
+        let mut stage = match resumed.as_ref().map(|cp| cp.phase.as_str()) {
+            Some("editing") => Stage::Edit,
+            Some("publishing") => Stage::Publish,
+            Some("waiting_ci") => Stage::Wait,
+            Some("diagnosing_ci" | "fixing_ci") => Stage::Diagnose,
+            _ => Stage::Clone,
+        };
+        if let (Some(cp), false) = (&resumed, stage == Stage::Clone) {
+            self.event(
+                "resumed",
+                json!({ "from": cp.phase, "attempt": cp.attempt }),
+            );
+            self.set_task("in_progress", None);
+            if stage != Stage::Wait {
+                self.ensure_checkout(cp).await?;
+            }
+        }
         loop {
-            self.enter(Phase::WaitingCi)?;
-            match self.wait_ci().await? {
-                Ci::Passed => return Ok(Phase::ReadyForReview),
-                Ci::None => {
-                    self.event("ci", json!({ "result": "none" }));
-                    return Ok(Phase::ReadyForReview);
+            match stage {
+                Stage::Clone => {
+                    self.enter(Phase::Cloning)?;
+                    self.set_task("in_progress", None);
+                    let row = self.row().map_err(fail)?;
+                    let path = self.clone_checkout(&row).await?;
+                    let dir = path.clone();
+                    baseline = tokio::task::spawn_blocking(move || snapshot::baseline(&dir))
+                        .await
+                        .map_err(|e| Halt::Failed(e.to_string()))?;
+                    self.save_checkpoint(Phase::Editing, 0, &[], &baseline)?;
+                    stage = Stage::Edit;
                 }
-                Ci::Running => unreachable!("wait_ci loops while CI runs"),
-                Ci::Failed => {}
+                Stage::Edit => {
+                    self.enter(Phase::Editing)?;
+                    let done = self.code(goal, None, None, attempt).await?;
+                    self.event(
+                        "coder_done",
+                        json!({ "attempt": attempt, "summary": clip(&done.summary) }),
+                    );
+                    patches = self.snapshot(&baseline).await?;
+                    self.save_checkpoint(Phase::Publishing, attempt, &patches, &baseline)?;
+                    stage = Stage::Publish;
+                }
+                Stage::Publish => {
+                    self.enter(Phase::Publishing)?;
+                    if self.publish(goal, attempt).await? {
+                        patches = self.snapshot(&baseline).await?;
+                    }
+                    self.save_checkpoint(Phase::WaitingCi, attempt, &patches, &baseline)?;
+                    stage = Stage::Wait;
+                }
+                Stage::Wait => {
+                    self.enter(Phase::WaitingCi)?;
+                    match self.wait_ci().await? {
+                        Ci::Passed => return Ok(Phase::ReadyForReview),
+                        Ci::None => {
+                            self.event("ci", json!({ "result": "none" }));
+                            return Ok(Phase::ReadyForReview);
+                        }
+                        Ci::Running => unreachable!("wait_ci loops while CI runs"),
+                        Ci::Failed => {}
+                    }
+                    let row = self.row().map_err(fail)?;
+                    if row.fix_attempts >= i64::from(self.limits.max_fixes) {
+                        return Err(Halt::Failed(format!(
+                            "CI still fails on {} after {} fix attempts",
+                            row.branch, row.fix_attempts
+                        )));
+                    }
+                    stage = Stage::Diagnose;
+                }
+                Stage::Diagnose => {
+                    // After a long wait the folder may be gone: get it back before a fix needs it.
+                    if let Some(cp) = self.load_checkpoint() {
+                        self.ensure_checkout(&cp).await?;
+                    }
+                    let row = self.row().map_err(fail)?;
+                    self.enter(Phase::DiagnosingCi)?;
+                    let tail = self
+                        .steps
+                        .ci_tail(&row.repo, &row.branch)
+                        .await
+                        .map_err(|e| {
+                            Halt::Failed(format!("could not read the CI failure: {e:#}"))
+                        })?;
+                    if let Some(first_line) = tail.lines().find(|l| !l.trim().is_empty()) {
+                        super::logs::append(&self.session_id, &format!("ci failure: {first_line}"));
+                    }
+                    let id = self.session_id.clone();
+                    attempt = self
+                        .db
+                        .with_conn(move |c| hq_db::edge_sessions::count_fix(c, &id))
+                        .map_err(fail)? as u32;
+                    self.event(
+                        "fix_attempt",
+                        json!({ "attempt": attempt, "of": self.limits.max_fixes }),
+                    );
+                    self.save_checkpoint(Phase::FixingCi, attempt, &patches, &baseline)?;
+                    self.enter(Phase::FixingCi)?;
+                    let done = self.code(goal, Some(tail), None, attempt).await?;
+                    self.event(
+                        "coder_done",
+                        json!({ "attempt": attempt, "summary": clip(&done.summary) }),
+                    );
+                    patches = self.snapshot(&baseline).await?;
+                    self.save_checkpoint(Phase::Publishing, attempt, &patches, &baseline)?;
+                    stage = Stage::Publish;
+                }
             }
-            let row = self.row().map_err(fail)?;
-            if row.fix_attempts >= i64::from(self.limits.max_fixes) {
-                return Err(Halt::Failed(format!(
-                    "CI still fails on {} after {} fix attempts",
-                    row.branch, row.fix_attempts
-                )));
-            }
-            self.enter(Phase::DiagnosingCi)?;
-            let tail = self
-                .steps
-                .ci_tail(&row.repo, &row.branch)
-                .await
-                .map_err(|e| Halt::Failed(format!("could not read the CI failure: {e:#}")))?;
-            if let Some(first_line) = tail.lines().find(|l| !l.trim().is_empty()) {
-                super::logs::append(&self.session_id, &format!("ci failure: {first_line}"));
-            }
-            let id = self.session_id.clone();
-            let attempt = self
-                .db
-                .with_conn(move |c| hq_db::edge_sessions::count_fix(c, &id))
-                .map_err(fail)?;
-            self.event(
-                "fix_attempt",
-                json!({ "attempt": attempt, "of": self.limits.max_fixes }),
-            );
-            self.enter(Phase::FixingCi)?;
-            let done = self.code(goal, Some(tail), None, attempt as u32).await?;
-            self.event(
-                "coder_done",
-                json!({ "attempt": attempt, "summary": clip(&done.summary) }),
-            );
-            self.enter(Phase::Publishing)?;
-            self.publish(goal, attempt as u32).await?;
         }
     }
 
@@ -675,6 +833,7 @@ impl Machine {
             &format!("ready_for_review: {pr} ({spend})"),
         );
         self.save_log_snapshot();
+        self.drop_checkpoint();
         self.event("ready_for_review", json!({ "pr": pr }));
         self.set_task("ready_for_review", None);
         self.comment(format!("Ready for review: {pr}\nSpend: {spend}"));
@@ -709,6 +868,7 @@ impl Machine {
             hq_db::edge_sessions::set_phase(c, &id, "blocked")?;
             hq_db::edge_sessions::set_blocked(c, &id, &r)
         });
+        self.drop_checkpoint();
         let spend = self.spend_line();
         super::logs::append(&self.session_id, &format!("stopped during {at} ({spend})"));
         self.save_log_snapshot();

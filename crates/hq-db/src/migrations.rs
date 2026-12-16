@@ -650,6 +650,58 @@ mod tests {
     }
 
     #[test]
+    fn edge_checkpoints_reach_a_fresh_and_an_existing_database() {
+        let objects = |c: &rusqlite::Connection| -> i64 {
+            c.query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table'
+                 AND name IN ('edge_checkpoints','edge_offline_queue')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        let has_bytes = |c: &rusqlite::Connection| -> bool {
+            c.prepare("SELECT bytes_transferred FROM edge_sessions")
+                .is_ok()
+        };
+        let fresh = rusqlite::Connection::open_in_memory().unwrap();
+        super::run(&fresh).unwrap();
+        assert_eq!(objects(&fresh), 2);
+        assert!(has_bytes(&fresh));
+
+        // A database from before the checkpoints, with a live edge session in it.
+        let existing = rusqlite::Connection::open_in_memory().unwrap();
+        let idx = super::MIGRATIONS
+            .iter()
+            .position(|(v, _)| *v == "218_edge_checkpoints")
+            .unwrap();
+        super::apply(&existing, &super::MIGRATIONS[..idx]).unwrap();
+        existing
+            .execute_batch(
+                "INSERT INTO edge_sessions (session_id, repo, branch, phase)
+                 VALUES ('hs-old', 'o/r', 'hq/x', 'editing');",
+            )
+            .unwrap();
+        assert_eq!(objects(&existing), 0);
+        assert!(!has_bytes(&existing));
+        super::run(&existing).unwrap();
+        assert_eq!(objects(&existing), 2);
+        let (phase, bytes): (String, i64) = existing
+            .query_row(
+                "SELECT phase, bytes_transferred FROM edge_sessions WHERE session_id = 'hs-old'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            (phase.as_str(), bytes),
+            ("editing", 0),
+            "the session row is kept"
+        );
+        super::run(&existing).unwrap();
+    }
+
+    #[test]
     fn web_device_tokens_reach_a_fresh_and_an_existing_database() {
         let tables = |c: &rusqlite::Connection| -> i64 {
             c.query_row(
