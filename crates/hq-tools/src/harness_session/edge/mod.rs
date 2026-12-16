@@ -549,7 +549,7 @@ pub fn view(db: &Arc<Database>, id: &str) -> Option<Value> {
 /// The compact diff of a session plus `out_of_scope`, every changed path outside the declared
 /// scope (approved or not, `approved_out_of_scope` says which), so a client badges files without
 /// re-implementing the scope rules.
-pub(crate) fn diff_payload(row: &hq_db::edge_sessions::EdgeRow) -> Option<Value> {
+pub fn diff_payload(row: &hq_db::edge_sessions::EdgeRow) -> Option<Value> {
     let stats = scope::parse_stats(row.diff_stats.as_deref())?;
     let mut out = stats.compact(&scope::parse_list(&row.approved_out_of_scope));
     out["out_of_scope"] = json!(scope::Scope::from_json(&row.scope).out_of_scope(&stats, &[]));
@@ -640,7 +640,7 @@ pub fn stop(db: &Arc<Database>, id: &str) -> Result<Value> {
     };
     machine.finish_stopped(phase);
     Ok(
-        json!({ "session_id": id, "status": "stopped", "phase": "blocked", "stopped_during": row.phase }),
+        json!({ "session_id": id, "status": "stopped", "phase": "stopped", "stopped_during": row.phase }),
     )
 }
 

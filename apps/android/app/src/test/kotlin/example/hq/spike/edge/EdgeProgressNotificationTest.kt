@@ -52,9 +52,10 @@ class EdgeProgressNotificationTest {
             Triple("fixing_ci", 3, 80),
             Triple("ready_for_review", 4, 100),
             Triple("blocked", 3, 100),
+            Triple("stopped", 3, 100),
         )
         for ((phase, expectedStage, expectedProgress) in cases) {
-            val terminal = phase == "ready_for_review" || phase == "blocked"
+            val terminal = phase == "ready_for_review" || phase == "blocked" || phase == "stopped"
             val model = EdgeProgressNotification.mapState(
                 context,
                 event(phase = phase, blockedReason = if (phase == "blocked") "CI failed" else null),
@@ -121,7 +122,7 @@ class EdgeProgressNotificationTest {
     }
 
     @Test
-    @Config(sdk = [35])
+    @Config(sdk = [36])
     fun api36UsesProgressStyleLiveUpdatesWithFiveSegments() {
         assertTrue(EdgeProgressNotification.usesProgressStyle(36))
         assertFalse(EdgeProgressNotification.usesProgressStyle(35))
@@ -140,6 +141,9 @@ class EdgeProgressNotificationTest {
         assertEquals("CI", activeSpec.shortCriticalText)
         assertEquals(5, activeSpec.segments.size)
         assertEquals(100, activeSpec.segments.sumOf { it.length })
+        val built = EdgeProgressNotification.build(context, event(phase = "waiting_ci"), nowMs = nowMs, sdkInt = 36)
+        assertEquals(Notification.ProgressStyle::class.java.name, built.extras.getString(Notification.EXTRA_TEMPLATE))
+        assertTrue(built.extras.getBoolean("android.requestPromotedOngoing"))
         assertTrue(activeModel.showQuickActions)
         assertFalse(activeModel.showCompletionActions)
 

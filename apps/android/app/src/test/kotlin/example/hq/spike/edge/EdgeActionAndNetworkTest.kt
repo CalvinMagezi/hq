@@ -87,6 +87,24 @@ class EdgeActionAndNetworkTest {
     }
 
     @Test
+    fun networkControllerResendsAStateTheDaemonDidNotTake() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val taken = CountDownLatch(1)
+        var attempts = 0
+        val controller = EdgeNetworkController(scope, firstRetryMs = 1L) { _ ->
+            attempts++
+            check(attempts > 2) { "daemon unreachable" }
+            taken.countDown()
+        }
+
+        controller.onNetworkStateChanged(true)
+
+        assertTrue(taken.await(3, TimeUnit.SECONDS))
+        assertEquals(3, attempts)
+        scope.cancel()
+    }
+
+    @Test
     fun networkControllerNotifiesDaemonOnLossAndRecoveryWithoutRetryStorms() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val sent = mutableListOf<Boolean>()
@@ -135,7 +153,6 @@ class EdgeActionAndNetworkTest {
         coordinator.onEvent(parsed!!)
 
         assertEquals(1, posted.size)
-        assertEquals(0, coordinator.wakeLocksHeld)
         assertTrue(coordinator.isCpuIdle("hs-edge-9"))
         assertEquals(5, coordinator.diffFor("hs-edge-9")?.totalAdded)
 

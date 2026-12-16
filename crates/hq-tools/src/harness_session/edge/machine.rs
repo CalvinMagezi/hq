@@ -964,7 +964,7 @@ impl Machine {
             Ok(phase) => phase,
             Err(Halt::Stopped(at)) => {
                 self.finish_stopped(at);
-                return Phase::Blocked;
+                return Phase::Stopped;
             }
             Err(Halt::Failed(reason)) => {
                 self.finish_blocked(&reason);
@@ -1120,7 +1120,7 @@ impl Machine {
         self.close_drift(&reason);
         let (id, r) = (self.session_id.clone(), reason.clone());
         let _ = self.db.with_conn(move |c| {
-            hq_db::edge_sessions::set_phase(c, &id, "blocked")?;
+            hq_db::edge_sessions::set_phase(c, &id, Phase::Stopped.as_str())?;
             hq_db::edge_sessions::set_blocked(c, &id, &r)
         });
         self.drop_checkpoint();

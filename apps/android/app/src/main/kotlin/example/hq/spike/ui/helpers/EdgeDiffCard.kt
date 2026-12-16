@@ -33,9 +33,11 @@ import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
 
 private val DiffMono = HqType.Caption.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 16.sp)
-private val AddedBg = Color(0x1A16A34A)
-private val RemovedBg = Color(0x1ADC2626)
-private val OutOfScopeBg = Color(0x26D97706)
+private const val LINE_TINT = 0.10f
+private const val SCOPE_TINT = 0.15f
+private val AddedBg = Mts.BrandGreen.copy(alpha = LINE_TINT)
+private val RemovedBg = Mts.DangerText.copy(alpha = LINE_TINT)
+private val OutOfScopeBg = Mts.Amber.copy(alpha = SCOPE_TINT)
 
 /**
  * Compact native Compose diff card for an `hq-edge` session.
@@ -93,8 +95,8 @@ fun EdgeDiffCard(
                     Text(
                         text = pluralStringResource(
                             R.plurals.edge_diff_files_count,
-                            summary.files.size,
-                            summary.files.size.toString(),
+                            summary.filesChanged,
+                            summary.filesChanged.toString(),
                         ),
                         style = HqType.Caption,
                         color = Mts.InkMuted,
@@ -142,6 +144,10 @@ fun EdgeDiffCard(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 summary.files.forEach { file ->
                     DiffFileRow(file)
+                }
+                val notListed = summary.filesChanged - summary.files.size
+                if (notListed > 0) {
+                    Text(stringResource(R.string.edge_diff_not_listed, notListed.toString()), style = HqType.Caption, color = Mts.InkMuted)
                 }
             }
         }
@@ -206,8 +212,12 @@ private fun DiffFileRow(file: EdgeDiffFile) {
                     )
                 }
             }
-            Text(text = "+${file.added}", style = DiffMono, color = Mts.BrandGreen)
-            Text(text = "-${file.removed}", style = DiffMono, color = Mts.DangerText)
+            if (file.uncounted) {
+                Text(stringResource(R.string.edge_diff_uncounted), style = HqType.Caption, color = Mts.InkMuted)
+            } else {
+                Text(text = "+${file.added}", style = DiffMono, color = Mts.BrandGreen)
+                Text(text = "-${file.removed}", style = DiffMono, color = Mts.DangerText)
+            }
         }
         if (file.hunks.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {

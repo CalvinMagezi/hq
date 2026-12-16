@@ -6,11 +6,12 @@ import android.app.PendingIntent
 import android.app.RemoteInput
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import androidx.annotation.RequiresApi
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput as CompatRemoteInput
 import example.hq.spike.AlertPoster
@@ -19,6 +20,7 @@ import example.hq.spike.R
 import example.hq.spike.ShellActivity
 import example.hq.spike.data.ChatEvent
 import example.hq.spike.ui.shell.Links
+import example.hq.spike.ui.theme.Mts
 
 /** Pure specification of one API 36 `Notification.ProgressStyle` segment (5 stages: Clone -> Edit -> PR -> CI -> Review). */
 data class ProgressSegmentSpec(
@@ -84,30 +86,44 @@ object EdgeProgressNotification {
     private const val SEGMENT_COUNT = 5
     private const val SDK_AUTH_ACTION = 31
 
-    private const val COLOR_BRAND = 0xFF2563EB.toInt()
-    private const val COLOR_GREEN = 0xFF16A34A.toInt()
-    private const val COLOR_AMBER = 0xFFD97706.toInt()
-    private const val COLOR_RED = 0xFFDC2626.toInt()
-    private const val COLOR_TRACK = 0xFF94A3B8.toInt()
+    private val COLOR_BRAND = Mts.BrandBlue.toArgb()
+    private val COLOR_GREEN = Mts.BrandGreen.toArgb()
+    private val COLOR_AMBER = Mts.Amber.toArgb()
+    private val COLOR_RED = Mts.Danger.toArgb()
+    private val COLOR_TRACK = Mts.Line.toArgb()
+
+    /** Carries the session id on a posted progress notification, so a reconnect can check it. */
+    const val EXTRA_SESSION = "edge_session_id"
+    /** `Notification.EXTRA_REQUEST_PROMOTED_ONGOING`, named here because compileSdk 36.0 lacks it. */
+    private const val EXTRA_PROMOTED = "android.requestPromotedOngoing"
 
     fun notificationId(sessionId: String): Int = ID_BASE + Math.abs(sessionId.hashCode() % ID_SPAN)
 
+    /** A separate id for the short "sent" note, so it never replaces the progress notification. */
+    fun feedbackId(sessionId: String): Int = notificationId(sessionId) + ID_SPAN
+
     /** Formats elapsed duration compactly (`12s`, `3m 05s`, `1h 02m`). */
-    fun formatElapsed(elapsedMs: Long): String {
+    fun formatElapsed(context: Context, elapsedMs: Long): String {
         val totalSec = (elapsedMs / 1000L).coerceAtLeast(0L)
         val hours = totalSec / 3600L
         val mins = (totalSec % 3600L) / 60L
         val secs = totalSec % 60L
         return when {
-            hours > 0L -> "${hours}h %02dm".format(mins)
-            mins > 0L -> "${mins}m %02ds".format(secs)
-            else -> "${secs}s"
+            hours > 0L -> context.getString(R.string.edge_elapsed_hours, hours.toString(), "%02d".format(mins))
+            mins > 0L -> context.getString(R.string.edge_elapsed_minutes, mins.toString(), "%02d".format(secs))
+            else -> context.getString(R.string.edge_elapsed_seconds, secs.toString())
         }
     }
 
+    /** Nothing runs after these. [GONE] stands for a session HQ no longer knows. */
+    fun isTerminalPhase(phase: String): Boolean =
+        phase == "ready_for_review" || phase == "blocked" || phase == "handed_over" || phase == "stopped" || phase == GONE
+
+    const val GONE = "gone"
+
     /** Power discipline: never hold a wake lock during `waiting_ci` or terminal phases. */
     fun isCpuIdlePhase(phase: String): Boolean =
-        phase == "waiting_ci" || phase == "ready_for_review" || phase == "blocked" || phase == "handed_over"
+        phase == "waiting_ci" || isTerminalPhase(phase)
 
     fun mapState(
         context: Context,
@@ -115,17 +131,18 @@ object EdgeProgressNotification {
         nowMs: Long = System.currentTimeMillis(),
     ): EdgeNotificationModel {
         val startedAtMs = if (event.startedAtSec > 0L) event.startedAtSec * 1000L else nowMs
-        val elapsedText = formatElapsed((nowMs - startedAtMs).coerceAtLeast(0L))
-        val (stageIndex, progress, terminal, baseLabelRes, shortStatus, accent) = when (event.phase) {
-            "cloning" -> PhaseSpec(0, 10, false, R.string.edge_phase_cloning, "Clone", COLOR_BRAND)
-            "editing" -> PhaseSpec(1, 30, false, R.string.edge_phase_editing, "Edit", COLOR_BRAND)
-            "publishing" -> PhaseSpec(2, 50, false, R.string.edge_phase_publishing, "PR", COLOR_BRAND)
-            "waiting_ci" -> PhaseSpec(3, 70, false, R.string.edge_phase_waiting_ci, "CI", COLOR_BRAND)
-            "diagnosing_ci" -> PhaseSpec(3, 75, false, R.string.edge_phase_diagnosing_ci, "CI", COLOR_AMBER)
-            "fixing_ci" -> PhaseSpec(3, 80, false, R.string.edge_phase_fixing_ci, "Fix CI", COLOR_AMBER)
-            "ready_for_review" -> PhaseSpec(4, 100, true, R.string.edge_phase_ready_for_review, "Review", COLOR_GREEN)
-            "handed_over" -> PhaseSpec(4, 100, true, R.string.edge_phase_handed_over, "Handed", COLOR_TRACK)
-            else -> PhaseSpec(3, 100, true, R.string.edge_phase_blocked, "Blocked", COLOR_RED)
+        val elapsedText = formatElapsed(context, (nowMs - startedAtMs).coerceAtLeast(0L))
+        val (stageIndex, progress, terminal, baseLabelRes, shortRes, accent) = when (event.phase) {
+            "cloning" -> PhaseSpec(0, 10, false, R.string.edge_phase_cloning, R.string.edge_short_clone, COLOR_BRAND)
+            "editing" -> PhaseSpec(1, 30, false, R.string.edge_phase_editing, R.string.edge_short_edit, COLOR_BRAND)
+            "publishing" -> PhaseSpec(2, 50, false, R.string.edge_phase_publishing, R.string.edge_short_pr, COLOR_BRAND)
+            "waiting_ci" -> PhaseSpec(3, 70, false, R.string.edge_phase_waiting_ci, R.string.edge_short_ci, COLOR_BRAND)
+            "diagnosing_ci" -> PhaseSpec(3, 75, false, R.string.edge_phase_diagnosing_ci, R.string.edge_short_ci, COLOR_AMBER)
+            "fixing_ci" -> PhaseSpec(3, 80, false, R.string.edge_phase_fixing_ci, R.string.edge_short_fix_ci, COLOR_AMBER)
+            "ready_for_review" -> PhaseSpec(4, 100, true, R.string.edge_phase_ready_for_review, R.string.edge_short_review, COLOR_GREEN)
+            "handed_over" -> PhaseSpec(4, 100, true, R.string.edge_phase_handed_over, R.string.edge_short_handed, COLOR_TRACK)
+            "stopped" -> PhaseSpec(3, 100, true, R.string.edge_phase_stopped, R.string.edge_short_stopped, COLOR_TRACK)
+            else -> PhaseSpec(3, 100, true, R.string.edge_phase_blocked, R.string.edge_short_blocked, COLOR_RED)
         }
         val ongoing = !terminal
         val paused = ongoing && event.networkPaused
@@ -158,7 +175,7 @@ object EdgeProgressNotification {
             cpuIdlePhase = isCpuIdlePhase(event.phase),
             title = title,
             phaseLabel = phaseLabel,
-            shortStatus = if (paused) "Offline" else shortStatus,
+            shortStatus = context.getString(if (paused) R.string.edge_short_offline else shortRes),
             body = body,
             filesTouchedCount = event.filesTouchedCount,
             elapsedText = elapsedText,
@@ -191,7 +208,7 @@ object EdgeProgressNotification {
             val segColor = when {
                 i < model.stageIndex -> COLOR_GREEN
                 i == model.stageIndex -> model.accentColor
-                else -> Color.LTGRAY
+                else -> COLOR_TRACK
             }
             ProgressSegmentSpec(id = i, length = SEGMENT_LEN, color = segColor)
         }
@@ -248,6 +265,10 @@ object EdgeProgressNotification {
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(AlertPoster.publicVersion(context, AlertPoster.EDGE_PROGRESS))
             .setContentIntent(tap)
+            .addExtras(Bundle().apply {
+                putString(EXTRA_SESSION, model.sessionId)
+                putBoolean(EXTRA_PROMOTED, model.ongoing)
+            })
 
         if (model.showQuickActions) {
             val remoteInput = RemoteInput.Builder(EdgeActionReceiver.KEY_STEER_TEXT)
@@ -303,6 +324,7 @@ object EdgeProgressNotification {
             .setPublicVersion(AlertPoster.publicVersion(context, AlertPoster.EDGE_PROGRESS))
             .setContentIntent(tap)
             .setColor(model.accentColor)
+            .addExtras(Bundle().apply { putString(EXTRA_SESSION, model.sessionId) })
 
         if (model.ongoing) {
             builder.setProgress(MAX_PROGRESS, model.progress, false)
@@ -367,7 +389,7 @@ object EdgeProgressNotification {
         val progress: Int,
         val terminal: Boolean,
         val labelRes: Int,
-        val shortStatus: String,
+        val shortRes: Int,
         val accent: Int,
     )
 }

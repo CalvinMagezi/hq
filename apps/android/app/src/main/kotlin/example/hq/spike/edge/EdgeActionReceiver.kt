@@ -57,7 +57,10 @@ class EdgeActionReceiver : BroadcastReceiver() {
                     .setOnlyAlertOnce(true)
                     .setTimeoutAfter(FEEDBACK_TIMEOUT_MS)
                     .build()
-                nm?.notify(EdgeProgressNotification.notificationId(sessionId), feedback)
+                nm?.notify(EdgeProgressNotification.feedbackId(sessionId), feedback)
+                // Posting the live notification again ends the reply field's spinner.
+                val liveId = EdgeProgressNotification.notificationId(sessionId)
+                nm?.activeNotifications?.firstOrNull { it.id == liveId }?.let { nm.notify(liveId, it.notification) }
             } finally {
                 pending?.finish()
             }

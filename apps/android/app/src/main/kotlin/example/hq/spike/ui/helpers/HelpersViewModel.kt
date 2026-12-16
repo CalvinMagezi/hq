@@ -112,6 +112,8 @@ data class HelperOpen(
     val grantsError: String? = null,
     val revokingGrantId: String? = null,
     val edgeDiff: EdgeDiffSummary? = null,
+    /** Opened from "Review Diff": the diff card goes above everything else. */
+    val diffFirst: Boolean = false,
     val edgePrUrl: String? = null,
     val edgeBranch: String? = null,
 )
@@ -411,6 +413,14 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         viewModelScope.launch { pollWhileShown(POLL_MS) { if (!frozen) refresh() } }
+        // An open diff card follows the live stream.
+        viewModelScope.launch {
+            HqServices.get(getApplication()).edgeProgress.sessions.collect { live ->
+                val ev = live[_state.value.open?.id] ?: return@collect
+                val diff = ev.diffSummary ?: return@collect
+                if (!frozen) editOpen { if (it.id == ev.sessionId) it.copy(edgeDiff = diff, edgePrUrl = ev.prUrl ?: it.edgePrUrl) else it }
+            }
+        }
     }
 
     fun freeze(fixed: HelpersUi) {
@@ -463,15 +473,16 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(line = HelperLine(text)) }
     }
 
-    private fun open(id: String) {
+    private fun open(id: String, diffFirst: Boolean = false) {
         val card = _state.value.cards.firstOrNull { it.id == id } ?: return
-        val page = if (card.state == HelperState.NeedsOk && card.ask != null) HelperPage.Ask else HelperPage.Detail
+        val page = if (!diffFirst && card.state == HelperState.NeedsOk && card.ask != null) HelperPage.Ask else HelperPage.Detail
         val liveEdge = HqServices.get(getApplication()).edgeProgress.sessions.value[id]
         _state.update {
             it.copy(
                 open = HelperOpen(
                     id = id,
                     page = page,
+                    diffFirst = diffFirst,
                     edgeDiff = liveEdge?.diffSummary,
                     edgePrUrl = liveEdge?.prUrl,
                     edgeBranch = liveEdge?.branch,
@@ -521,11 +532,11 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Opens a helper from outside the list (an Inbox card): its own page, loading the list first when it does not have it yet. */
-    fun openSession(id: String) {
-        if (_state.value.cards.any { it.id == id }) { open(id); return }
+    fun openSession(id: String, diffFirst: Boolean = false) {
+        if (_state.value.cards.any { it.id == id }) { open(id, diffFirst); return }
         viewModelScope.launch {
             refresh()
-            if (_state.value.cards.any { it.id == id }) open(id) else say(w().s(R.string.helpers_not_in_list))
+            if (_state.value.cards.any { it.id == id }) open(id, diffFirst) else say(w().s(R.string.helpers_not_in_list))
         }
     }
 

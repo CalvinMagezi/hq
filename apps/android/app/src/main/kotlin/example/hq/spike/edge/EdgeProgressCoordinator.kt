@@ -1,5 +1,7 @@
 package example.hq.spike.edge
 
+import android.app.Notification
+import android.app.NotificationManager
 import android.content.Context
 import example.hq.spike.data.ChatEvent
 import example.hq.spike.data.EdgeDiffSummary
@@ -27,9 +29,6 @@ class EdgeProgressCoordinator(
     private val _sessions = MutableStateFlow<Map<String, ChatEvent.EdgeProgress>>(emptyMap())
     val sessions: StateFlow<Map<String, ChatEvent.EdgeProgress>> = _sessions
 
-    /** Always 0: this coordinator never acquires a WakeLock in any phase, including `waiting_ci`. */
-    val wakeLocksHeld: Int get() = 0
-
     /** Starts collecting live daemon events; zero timers or polling loops are created. */
     fun start(scope: CoroutineScope, events: Flow<ChatEvent>) {
         scope.launch {
@@ -51,6 +50,21 @@ class EdgeProgressCoordinator(
             current + (event.sessionId to merged)
         }
         postNotification(context, _sessions.value[event.sessionId] ?: event)
+    }
+
+    /**
+     * Clears ongoing notifications whose session ended while the socket was down, since HQ replays
+     * only running sessions. [phaseOf] answers null when HQ could not be asked, which keeps the notice.
+     */
+    suspend fun reconcile(phaseOf: suspend (String) -> String?) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        manager.activeNotifications
+            .filter { it.notification.flags and Notification.FLAG_ONGOING_EVENT != 0 }
+            .mapNotNull { it.notification.extras.getString(EdgeProgressNotification.EXTRA_SESSION) }
+            .forEach { id ->
+                val phase = phaseOf(id) ?: return@forEach
+                if (EdgeProgressNotification.isTerminalPhase(phase)) EdgeProgressNotification.cancel(context, id)
+            }
     }
 
     /** Latest cached diff summary for [sessionId], if received over the stream. */

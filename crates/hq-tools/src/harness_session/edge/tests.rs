@@ -491,7 +491,7 @@ async fn stop_cancels_a_running_coder_and_hands_the_task_back() {
     assert_eq!(report["status"], "stopped");
     assert!(!is_driving(&id));
     let row = edge(&db, &id);
-    assert_eq!(row.phase, "blocked");
+    assert_eq!(row.phase, "stopped");
     assert_eq!(
         row.blocked_reason.as_deref(),
         Some("stopped on request during editing")

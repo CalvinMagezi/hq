@@ -10,6 +10,7 @@ data class EdgeDiffFile(
     val removed: Int,
     val outOfScope: Boolean = false,
     val hunks: List<String> = emptyList(),
+    val uncounted: Boolean = false,
 ) {
     companion object {
         fun from(o: JSONObject): EdgeDiffFile = EdgeDiffFile(
@@ -18,6 +19,7 @@ data class EdgeDiffFile(
             removed = o.optInt("removed", 0),
             outOfScope = o.optBoolean("out_of_scope", false),
             hunks = o.optJSONArray("hunks").strings(),
+            uncounted = o.optBoolean("uncounted", false),
         )
     }
 }
@@ -27,6 +29,8 @@ data class EdgeDiffSummary(
     val totalAdded: Int = 0,
     val totalRemoved: Int = 0,
     val files: List<EdgeDiffFile> = emptyList(),
+    /** Every changed file; [files] lists only the first ones. */
+    val filesChanged: Int = files.size,
 ) {
     val hasOutOfScope: Boolean get() = files.any { it.outOfScope }
     val isEmpty: Boolean get() = files.isEmpty()
@@ -40,6 +44,7 @@ data class EdgeDiffSummary(
                 totalAdded = o.optInt("total_added", 0),
                 totalRemoved = o.optInt("total_removed", 0),
                 files = files,
+                filesChanged = o.optInt("files_changed", files.size),
             )
         }
     }

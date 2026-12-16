@@ -5,8 +5,11 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 
 /**
@@ -17,14 +20,28 @@ import kotlinx.coroutines.launch
  * storms or redundant daemon calls.
  */
 class EdgeNetworkController(
-    private val scope: CoroutineScope,
+    scope: CoroutineScope,
+    private val firstRetryMs: Long = FIRST_RETRY_MS,
     private val notifyDaemon: suspend (Boolean) -> Unit,
 ) {
     private val _online = MutableStateFlow(true)
     val online: StateFlow<Boolean> = _online
 
-    @Volatile
-    private var lastSent: Boolean? = null
+    /** The state the daemon should hear. A new one replaces a failing older one, and a repeat is dropped. */
+    private val desired = MutableStateFlow<Boolean?>(null)
+
+    init {
+        scope.launch { desired.filterNotNull().collectLatest { deliver(it) } }
+    }
+
+    private suspend fun deliver(online: Boolean) {
+        var wait = firstRetryMs
+        // A lost "online" would leave edge sessions paused for good, so it is resent until HQ takes it.
+        while (runCatching { notifyDaemon(online) }.isFailure) {
+            delay(wait)
+            wait = minOf(wait * 2, MAX_RETRY_MS)
+        }
+    }
 
     @Volatile
     private var registered = false
@@ -70,13 +87,14 @@ class EdgeNetworkController(
      */
     fun onNetworkStateChanged(isOnline: Boolean) {
         _online.value = isOnline
-        if (lastSent == isOnline) return
-        lastSent = isOnline
-        scope.launch {
-            runCatching { notifyDaemon(isOnline) }
-        }
+        desired.value = isOnline
     }
 
     private fun isValidated(caps: NetworkCapabilities?): Boolean =
         caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+
+    private companion object {
+        const val FIRST_RETRY_MS = 1_000L
+        const val MAX_RETRY_MS = 30_000L
+    }
 }

@@ -84,10 +84,19 @@ class HqServices private constructor(private val app: Context) {
     private var stepFloor = 0
     private var stepMovedAt = System.currentTimeMillis()
 
+    private suspend fun edgePhase(id: String): String? = try {
+        client.edgeDiff(id).phase
+    } catch (e: HqUnavailable) {
+        if (e.status == HTTP_NOT_FOUND) example.hq.spike.edge.EdgeProgressNotification.GONE else null
+    }
+
     init {
         deviceActions.start(scope, connection)
         edgeProgress.start(scope, connection.events)
         edgeNetwork.start(app)
+        scope.launch {
+            connection.connected.collect { up -> if (up) edgeProgress.reconcile(::edgePhase) }
+        }
         scope.launch(Dispatchers.IO) { client.warmUp() }
         scope.launch {
             while (true) {
@@ -198,6 +207,7 @@ class HqServices private constructor(private val app: Context) {
         const val CHAT_OUTBOX_FILE = "chat_outbox.json"
         private const val LIVE_POLL_MS = 5_000L
         private const val DOWN_POLL_MS = 1_000L
+        private const val HTTP_NOT_FOUND = 404
         private const val START_POLL_MS = 250L
         private const val CLOSE_WATCH_MS = 20_000L
 
