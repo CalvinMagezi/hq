@@ -16,7 +16,7 @@ The `"key"` in `manifest.json` is an RSA-2048 SubjectPublicKeyInfo public key ge
 | `manifest.json` | MV3 manifest with pinned public `"key"` and minimal permissions (`nativeMessaging`, `debugger`, `tabs`, `alarms`, `storage`) |
 | `background.js` | Service worker handling `hello`, `ping`/`pong` keep-alive, `cdp_probe`, and exponential reconnect backoff |
 | `online.agenthq.browser.json` | macOS Native Messaging host manifest template pinned to `chrome-extension://jddbookhelkaogbnogonmockhfhafpbn/` |
-| `hq-chrome-bridge.sh` | Executable wrapper invoked by Chrome (`exec "$HQ_BIN" chrome-bridge "$@"`) |
+| `hq-chrome-bridge.sh` | Wrapper for an installed `hq` (`$HQ_BIN`, default `~/bin/hq`); the runbook below generates its own for a fresh build |
 
 ## macOS Live Verification Runbook
 
@@ -26,37 +26,33 @@ Run these steps on the host macOS machine (outside the sandbox):
 
 ```bash
 cargo build --release -p hq-cli
-export HQ_BIN="$(pwd)/target/release/hq"
+REPO_ROOT="$(pwd)"
+HQ_BUILT="$REPO_ROOT/target/release/hq"
+"$HQ_BUILT" chrome-bridge --help
 ```
 
 ### 2. Install the Native Messaging Host Manifest
 
-Chrome requires an absolute path (no `~`) in `"path"`:
+Chrome does not see your shell's environment, and an installed `~/bin/hq` may predate `chrome-bridge`. Write a local wrapper that names the binary you just built, and point the manifest at it. Both paths must be absolute (no `~`). Run this in the same terminal as step 1:
 
 ```bash
-REPO_ROOT="$(pwd)"
 HOST_DIR="$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts"
+WRAPPER="$HOST_DIR/hq-chrome-bridge-dev.sh"
 mkdir -p "$HOST_DIR"
-chmod +x "$REPO_ROOT/packages/chrome-extension/hq-chrome-bridge.sh"
+printf '#!/bin/sh\nexec "%s" chrome-bridge "$@"\n' "$HQ_BUILT" > "$WRAPPER"
+chmod 755 "$WRAPPER"
 
-sed "s|/ABSOLUTE/PATH/TO|$REPO_ROOT|g" \
+sed "s|/ABSOLUTE/PATH/TO/packages/chrome-extension/hq-chrome-bridge.sh|$WRAPPER|" \
   "$REPO_ROOT/packages/chrome-extension/online.agenthq.browser.json" \
   > "$HOST_DIR/online.agenthq.browser.json"
 ```
 
-If `hq` is not at `~/bin/hq`, symlink or copy it there (or edit `HQ_BIN` in `hq-chrome-bridge.sh`):
-
-```bash
-mkdir -p "$HOME/bin"
-ln -sf "$REPO_ROOT/target/release/hq" "$HOME/bin/hq"
-```
-
 ### 3. Start the Probe Server
 
-In a terminal:
+In the same terminal:
 
 ```bash
-"$HOME/bin/hq" chrome-bridge serve
+"$HQ_BUILT" chrome-bridge serve
 ```
 
 Verify socket permissions in a second terminal:
@@ -117,4 +113,4 @@ Expected: `ok: false` with `error.code: "restricted_tab"` and a clear message; t
 
 ### 7. Cleanup
 
-Type `quit` in the probe server terminal to stop the server and remove `~/.hq/chrome-bridge.sock`.
+Type `quit` in the probe server terminal to stop the server and remove `~/.hq/chrome-bridge.sock`. Then delete `online.agenthq.browser.json` and `hq-chrome-bridge-dev.sh` from the `NativeMessagingHosts` directory.
