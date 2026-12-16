@@ -969,7 +969,7 @@ impl Conn {
                 let text = host
                     .read(&p.name, p.source.into(), p.lines.unwrap_or(0))
                     .map_err(host_err)?;
-                let text = crate::secrets::redact_output(&text);
+                let text = crate::secrets::redact_delivered(&text);
                 let (text, truncated) = tail_that_fits(text);
                 Ok(json!({ "text": text, "truncated": truncated }))
             }

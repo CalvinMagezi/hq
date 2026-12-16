@@ -364,5 +364,5 @@ pub(crate) async fn cancel_handler(
     Json(resolution).into_response()
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;

@@ -213,13 +213,19 @@ pub fn redact_output(text: &str) -> String {
     hq_core::redact::redact_secrets(&first)
 }
 
+/// Scrubs only the delivered secrets (not generic credential shapes), for agent pane reads: those
+/// carry what the agent drew on screen verbatim, which `redact_output` would rewrite.
+pub fn redact_delivered(text: &str) -> String {
+    global_redactor().redact(text)
+}
+
 /// Scrubs a multi-line sequence (such as PTY scrollback/screen rows) as a single block so
 /// multi-line secrets spanning consecutive rows are redacted before splitting back into lines.
 pub fn redact_lines(lines: Vec<String>) -> Vec<String> {
     if lines.is_empty() {
         return lines;
     }
-    redact_output(&lines.join("\n"))
+    redact_delivered(&lines.join("\n"))
         .split('\n')
         .map(String::from)
         .collect()
