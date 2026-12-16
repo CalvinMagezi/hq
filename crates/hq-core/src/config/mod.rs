@@ -1,3 +1,4 @@
+mod advisor;
 mod agent;
 mod agent_host;
 mod agent_routing;
@@ -42,6 +43,7 @@ mod usage_ledger;
 mod vault_watch;
 mod web_push;
 
+pub use advisor::AdvisorConfig;
 pub use agent::*;
 pub use agent_host::{
     AgentHostConfig, FailoverConfig, HOST_SOCKET_FILE, HarnessProfileConfig, HostTransport,
@@ -360,6 +362,10 @@ pub struct HqConfig {
     #[serde(default)]
     pub edge_cache: EdgeCacheConfig,
 
+    /// The `hq_advise` tool: a second opinion from a different model family, mid-turn.
+    #[serde(default)]
+    pub advisor: AdvisorConfig,
+
     /// claude.ai custom connector over OAuth. Off by default.
     #[serde(default)]
     pub mcp_connector: McpConnectorConfig,
@@ -601,6 +607,7 @@ impl Default for HqConfig {
             context_fold: ContextFoldConfig::default(),
             usage_ledger: UsageLedgerConfig::default(),
             edge_cache: EdgeCacheConfig::default(),
+            advisor: AdvisorConfig::default(),
             mcp_connector: McpConnectorConfig::default(),
             web_push: WebPushConfig::default(),
             bridge: BridgeServicesConfig::default(),

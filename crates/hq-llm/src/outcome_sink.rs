@@ -22,6 +22,8 @@ pub mod origin {
     pub const SKILL_REVIEW: &str = "skill_review";
     /// A reviewer deciding whether a task's work is done (docs/plans/task-verification.md).
     pub const VERIFICATION: &str = "verification";
+    /// A second opinion the main agent asked for with `hq_advise`, from another model family.
+    pub const ADVISOR: &str = "advisor";
     pub const COMPACTION: &str = "compaction";
     pub const EMBEDDINGS: &str = "embeddings";
     /// The inbox triage that suggests tags for new notes with a model.
