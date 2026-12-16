@@ -864,7 +864,7 @@ async fn supervise(
             .and_then(|screen| hq_tools::harness_session::failover::classify(screen))
             && matches!(
                 failover::try_move(db, sweep.config.as_deref(), &row, &failure, &resolve).await,
-                failover::Tried::Moved
+                failover::Tried::Moved | failover::Tried::Pending
             )
         {
             continue;

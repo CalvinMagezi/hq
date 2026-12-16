@@ -215,7 +215,7 @@ pub(super) async fn check(
             if let Some(failure) = failure.as_ref().filter(|_| acts) {
                 // Move the work when HQ can show nothing was done, and otherwise say so.
                 match super::failover::try_move(db, cfg, row, failure, resolve).await {
-                    super::failover::Tried::Moved => return,
+                    super::failover::Tried::Moved | super::failover::Tried::Pending => return,
                     super::failover::Tried::Declined(why) => tried = Some(why),
                     // A broad phrase after real work is ordinary output, so the helper may be nudged.
                     super::failover::Tried::Worked => redirectable = failure.broad,

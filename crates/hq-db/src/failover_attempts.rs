@@ -104,9 +104,13 @@ pub fn settle(
 }
 
 /// The session a move already started for this attempt, if one landed: its id ends in the nonce.
+/// A live (`running`) one is preferred over any ended one, so a row an earlier launch left behind
+/// after failing late (stopped, exited) is never adopted while a working replacement exists; the
+/// newest ended one stands in only when nothing is live.
 pub fn landed_replacement(c: &Connection, nonce: &str) -> Result<Option<String>> {
     Ok(c.query_row(
-        "SELECT id FROM harness_sessions WHERE id LIKE 'hs-%-' || ?1 ORDER BY id LIMIT 1",
+        "SELECT id FROM harness_sessions WHERE id LIKE 'hs-%-' || ?1
+         ORDER BY (status = 'running') DESC, created_at DESC, id LIMIT 1",
         [nonce],
         |r| r.get(0),
     )
@@ -170,6 +174,51 @@ mod tests {
             assert_eq!(
                 landed_replacement(c, &nonce)?,
                 Some(format!("hs-codex-{nonce}"))
+            );
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_live_replacement_is_adopted_over_an_ended_one() {
+        use crate::harness_sessions_registry as reg;
+        let db = Database::open_memory().unwrap();
+        let nonce = nonce_for("hs-a-1");
+        let add = |c: &Connection, harness: &str, status: &str| -> Result<()> {
+            let id = format!("hs-{harness}-{nonce}");
+            reg::insert(
+                c,
+                &reg::NewSession {
+                    id: &id,
+                    harness,
+                    label: "x",
+                    cwd: "/w",
+                    mission_id: None,
+                    placement: reg::Placement {
+                        host: "laptop",
+                        agent_name: &id,
+                        workspace_id: "w",
+                        pane_id: "p",
+                    },
+                    purpose: None,
+                },
+            )?;
+            reg::set_status(c, &id, status)
+        };
+        db.with_conn(|c| {
+            // Ids sort the ended ones first, so only the status can put the live one ahead.
+            add(c, "aaa", reg::STATUS_STOPPED)?;
+            add(c, "bbb", reg::STATUS_EXITED)?;
+            assert_eq!(
+                landed_replacement(c, &nonce)?,
+                Some(format!("hs-aaa-{nonce}")),
+                "with nothing live, an ended one still stands for the move"
+            );
+            add(c, "zzz", reg::STATUS_RUNNING)?;
+            assert_eq!(
+                landed_replacement(c, &nonce)?,
+                Some(format!("hs-zzz-{nonce}"))
             );
             Ok(())
         })

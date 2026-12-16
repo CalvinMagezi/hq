@@ -13,6 +13,9 @@ pub(super) enum Tried {
     Moved,
     /// The session had already done work, so its screen is its own output and not a lane failure.
     Worked,
+    /// A replacement for this move is starting or exists; the attempt stays open and the next
+    /// recovery pass settles it. Nothing is raised to the owner meanwhile.
+    Pending,
     /// HQ did not move it, and why (HQ's own words, never screen text).
     Declined(String),
 }
@@ -49,6 +52,10 @@ pub(super) async fn try_move(
             tracing::debug!(session = %row.id, %why, "session-supervisor: not a lane failure");
             Tried::Worked
         }
+        Outcome::Pending(why) => {
+            tracing::info!(session = %row.id, %why, "session-supervisor: a failover move is waiting on its replacement");
+            Tried::Pending
+        }
         Outcome::Declined(why) => {
             tracing::info!(session = %row.id, %why, "session-supervisor: a failed helper was not moved");
             record_event(
@@ -67,8 +74,9 @@ pub(super) fn declined_line(why: &str) -> String {
     format!(" HQ tried to move the work to another lane first and could not: {why}.")
 }
 
-/// How long a move may be under way before a sweep looks at it again. The sweep that began it is
-/// cut off at 60 seconds, and a launch that outlived it can still land after that.
+/// How long a move may be under way before a sweep looks at it again: 120 seconds, twice the
+/// sweep's 60-second timeout. The sweep that began it is cut off at 60 seconds, and a launch that
+/// outlived it can still land after that, so a retry any sooner could meet it half way.
 const RECOVER_AFTER_SECS: i64 = 120;
 /// A move that is still not done after this long is reported, not retried.
 const GIVE_UP_AFTER_SECS: i64 = 15 * 60;
@@ -136,7 +144,7 @@ async fn recover_one(
         if landed.is_none() {
             let why = "the move was cut off and did not finish after repeated tries";
             end(db, attempt, now, why);
-            report_unfinished(db, &row, &failure, why);
+            report_unfinished(db, &row, &failure, why, true);
             return;
         }
     }
@@ -146,6 +154,9 @@ async fn recover_one(
             return;
         }
         Tried::Declined(why) => why,
+        Tried::Pending => {
+            "a replacement started but the move could not be written down".to_string()
+        }
         Tried::Worked => "it had already done work, so its screen is its own output".to_string(),
     };
     let settled = db
@@ -160,7 +171,8 @@ async fn recover_one(
         }
         end(db, attempt, now, &why);
     }
-    report_unfinished(db, &row, &failure, &why);
+    // A decline is HQ's own answer, not a cut-off move: it is worded as one.
+    report_unfinished(db, &row, &failure, &why, false);
 }
 
 fn end(db: &Database, attempt: &failover_attempts::Attempt, now: i64, why: &str) {
@@ -170,14 +182,21 @@ fn end(db: &Database, attempt: &failover_attempts::Attempt, now: i64, why: &str)
     });
 }
 
-/// The owner's item for a move that was cut off and could not be finished: what happened to the
-/// work and what to do, in HQ's own words.
+/// The owner's item for a move that did not finish: what happened to the work and what to do, in
+/// HQ's own words. `cut_off` is true only when the move was interrupted; a clean decline is not
+/// described that way.
 fn report_unfinished(
     db: &Database,
     row: &registry::HarnessSessionRow,
     failure: &Failure,
     why: &str,
+    cut_off: bool,
 ) {
+    let how = if cut_off {
+        "HQ began moving its work to another lane, the move was cut off, and it could not be finished"
+    } else {
+        "HQ tried to move its work to another lane and could not"
+    };
     record_event(
         db,
         &row.id,
@@ -190,7 +209,7 @@ fn report_unfinished(
         ValueKind::ActionNeeded,
         format!("Moving helper '{label}' to another lane did not finish"),
         format!(
-            "Session {} on {} stopped because {}. HQ began moving its work to another lane, the move was cut off, and it could not be finished: {why}. The work is not running; start it again on another lane with `harness_session_resume` or a new `harness_session_spawn`.",
+            "Session {} on {} stopped because {}. {how}: {why}. Check whether a helper is already running for it; if not, start the work again on another lane with `harness_session_resume` or a new `harness_session_spawn`.",
             row.id,
             row.host,
             failure.words(),

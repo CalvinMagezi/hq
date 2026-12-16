@@ -10,3 +10,9 @@ If the supervisor sweep is dropped after `spawn_on_as` made a fresh worktree and
 checkout apart from none. The worktree and branch stay on disk until the owner removes them.
 `failover_attempts` also guards a single process only: two daemons on one vault could still race
 (`FlightGuard` is in-process).
+
+A retry no longer starts a second replacement beside a launch still in its window: before it
+spawns, it lists the host for any live agent `hs-<lane>-<nonce>` on any lane and waits (the attempt
+stays `started`) if it finds one, or cannot tell. That check, like `in_flight`, is per host and per
+process: two daemons on one vault can still race, and a launch whose pane never gets a row is
+reported to the owner only after the move's fifteen minutes.

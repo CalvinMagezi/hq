@@ -418,6 +418,10 @@ pub enum Outcome {
     /// The session had already done work, so this was not a failure before the start. The caller
     /// treats the screen as the session's own output, not as a lane problem.
     Worked(String),
+    /// A replacement for this move is starting (a launch an earlier try began is still in its
+    /// window) or has started but the move could not be written down yet. The attempt stays
+    /// open for the next recovery pass, and the caller neither retries nor tells the owner.
+    Pending(String),
 }
 
 #[derive(Debug)]
@@ -447,6 +451,11 @@ pub async fn attempt(
     };
     let outcome = match try_attempt(db, cfg, row, failure, host).await {
         Ok(outcome) => outcome,
+        // Once a replacement exists the move is not declined: the attempt stays open and the
+        // next recovery pass adopts that replacement and writes the move down.
+        Err(e) if replacement_exists(db, &row.id) => Outcome::Pending(format!(
+            "a replacement started but the move could not be recorded: {e}"
+        )),
         Err(e) => decline(format!("the move failed: {e}")),
     };
     // An attempt this call began and did not finish as a move is over: the caller reports it. Only
@@ -455,6 +464,15 @@ pub async fn attempt(
         settle(db, &row.id, failover_attempts::DECLINED, None, Some(why));
     }
     outcome
+}
+
+/// Whether a session already stands for the move of `id`.
+fn replacement_exists(db: &Arc<Database>, id: &str) -> bool {
+    let nonce = failover_attempts::nonce_for(id);
+    db.with_conn(move |c| failover_attempts::landed_replacement(c, &nonce))
+        .ok()
+        .flatten()
+        .is_some()
 }
 
 fn settle(
@@ -536,7 +554,8 @@ impl FlightGuard {
     }
 }
 
-/// Whether a move of `id` is running in this process right now.
+/// Whether a move of `id` is running in this process right now. Per process only: another daemon
+/// on the same vault does not show here, so a `started` row it owns can look interrupted.
 pub fn in_flight(id: &str) -> bool {
     #[cfg(test)]
     let id = &format!("{:?}:{id}", std::thread::current().id());
@@ -552,6 +571,21 @@ impl Drop for FlightGuard {
         let mut held = IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner());
         held.retain(|h| h != &self.0);
     }
+}
+
+/// The agent on `host` that an earlier try started for the attempt with this `nonce`, on any lane
+/// (`hs-<lane>-<nonce>`), if its process still runs.
+fn live_replacement(
+    host: &dyn HostBackend,
+    nonce: &str,
+) -> Result<Option<String>, crate::agent_host::AgentHostError> {
+    let tail = format!("-{nonce}");
+    Ok(host
+        .agents()?
+        .into_iter()
+        .filter(|a| !a.exited)
+        .filter_map(|a| a.name)
+        .find(|n| n.starts_with("hs-") && n.ends_with(&tail)))
 }
 
 async fn try_attempt(
@@ -617,6 +651,29 @@ async fn try_attempt(
         let checkout = db.with_conn(move |c| hq_db::session_checkouts::get(c, &id))?;
         return finish_move(db, &row, failure, &new_id, &to, checkout.as_ref());
     }
+    // A retry of a move whose launch was cut off: that launch may be in its window still (its pane
+    // is up and its row not yet written), on any lane. Starting beside it would double the work.
+    let retry = {
+        let id = row.id.clone();
+        db.with_conn(move |c| failover_attempts::get(c, &id))?
+            .is_some_and(|a| a.status == failover_attempts::STARTED)
+    };
+    if retry {
+        let (host2, nonce2) = (host.clone(), nonce.clone());
+        match agent_host::blocking(move || live_replacement(&*host2, &nonce2)).await? {
+            Ok(None) => {}
+            Ok(Some(name)) => {
+                return Ok(Outcome::Pending(format!(
+                    "a replacement ({name}) from an earlier try is still starting"
+                )));
+            }
+            Err(e) => {
+                return Ok(Outcome::Pending(format!(
+                    "HQ could not tell whether an earlier try already started a replacement ({e})"
+                )));
+            }
+        }
+    }
     let Some(brief) = brief_for(db, &row) else {
         return Ok(decline("HQ has no brief to start the work again from"));
     };
@@ -635,6 +692,10 @@ async fn try_attempt(
             Work::Some(why) => {
                 return Ok(Outcome::Worked(format!("it had already done work: {why}")));
             }
+            // A retry of a stopped or exited source: the first try saw nothing changed before it
+            // stopped the session, and a stopped session changes nothing since. Its folder may be
+            // unreadable now (worktree gone, pane closed), which is not a reason to leave the work.
+            Work::Unknown(_) if retry && row.status != registry::STATUS_RUNNING => {}
             Work::Unknown(why) => {
                 return Ok(decline(format!(
                     "HQ could not look at what the helper changed ({why}), so it left the work where it is; ask for it on another lane if you want it moved"
@@ -913,8 +974,9 @@ async fn try_attempt(
 }
 
 /// The replacement `new_id` is running: hand it the failed session's checkout, write the move on
-/// both sessions and the task, wake the chat, and close the attempt record. No await in here, so a
-/// dropped future cannot leave it half done.
+/// both sessions and the task, wake the chat, and close the attempt record. No await in here, and
+/// every write is one transaction: a failure part way leaves nothing half done and the attempt
+/// still open, so a later pass adopts the replacement and writes the move again.
 fn finish_move(
     db: &Arc<Database>,
     row: &HarnessSessionRow,
@@ -923,40 +985,6 @@ fn finish_move(
     to_harness: &str,
     checkout: Option<&hq_db::session_checkouts::Checkout>,
 ) -> Result<Outcome> {
-    let new_id = new_id.to_string();
-    if let Some(c) = checkout.filter(|c| c.worktree.is_some()) {
-        let (new_id, old_id, c) = (new_id.clone(), row.id.clone(), c.clone());
-        db.with_conn(move |conn| {
-            hq_db::session_checkouts::record(
-                conn,
-                &hq_db::session_checkouts::NewCheckout {
-                    session_id: &new_id,
-                    folder: &c.folder,
-                    worktree: c.worktree.as_deref(),
-                    repo: c.repo.as_deref(),
-                    branch: c.branch.as_deref(),
-                    detached: c.detached.as_deref(),
-                    owns: &c.owns,
-                    head: c.start_head.as_deref(),
-                },
-            )?;
-            // Transfer ownership so stopping the old session later cannot remove the replacement's
-            // worktree.
-            hq_db::session_checkouts::record(
-                conn,
-                &hq_db::session_checkouts::NewCheckout {
-                    session_id: &old_id,
-                    folder: &c.folder,
-                    worktree: None,
-                    repo: c.repo.as_deref(),
-                    branch: c.branch.as_deref(),
-                    detached: c.detached.as_deref(),
-                    owns: &c.owns,
-                    head: c.start_head.as_deref(),
-                },
-            )
-        })?;
-    }
     let moves = lineage(db, row).len();
     let from_detail = json!({
         "from": row.id,
@@ -974,7 +1002,6 @@ fn finish_move(
         "cause": failure.keychain.then_some(CAUSE_KEYCHAIN),
     })
     .to_string();
-    let (old_id, task) = (row.id.clone(), row.mission_id.clone());
     let comment = format!(
         "HQ moved this work from {} to {} because {} before it changed anything. Session `{}` took over; nothing was asked of the owner.",
         row.harness,
@@ -982,20 +1009,61 @@ fn finish_move(
         failure.words(),
         new_id
     );
-    let (new2, now) = (new_id.clone(), chrono::Utc::now().timestamp());
-    db.with_conn(move |c| {
-        registry::record_event(c, &new2, EVENT_FROM, "hq", Some(&from_detail))?;
-        registry::record_event(c, &old_id, EVENT_TO, "hq", Some(&to_detail))?;
-        if let Some(task) = task {
-            hq_db::tasks::add_comment(c, &task, "harness-session", &comment, None)?;
-        }
-        // The chat hears it as one plain line, never as a turn to steer.
-        registry::set_wake(c, &new2, registry::WAKE_MOVED)?;
-        failover_attempts::settle(c, &old_id, failover_attempts::MOVED, Some(&new2), None, now)?;
-        Ok(())
+    let (old_id, task, new2) = (row.id.clone(), row.mission_id.clone(), new_id.to_string());
+    let moved_checkout = checkout.filter(|c| c.worktree.is_some()).cloned();
+    let now = chrono::Utc::now().timestamp();
+    db.with_conn(move |conn| {
+        hq_db::write_tx::atomically(conn, "failover_finish_move", || {
+            if let Some(c) = &moved_checkout {
+                hq_db::session_checkouts::record(
+                    conn,
+                    &hq_db::session_checkouts::NewCheckout {
+                        session_id: &new2,
+                        folder: &c.folder,
+                        worktree: c.worktree.as_deref(),
+                        repo: c.repo.as_deref(),
+                        branch: c.branch.as_deref(),
+                        detached: c.detached.as_deref(),
+                        owns: &c.owns,
+                        head: c.start_head.as_deref(),
+                    },
+                )?;
+                // Transfer ownership so stopping the old session later cannot remove the
+                // replacement's worktree.
+                hq_db::session_checkouts::record(
+                    conn,
+                    &hq_db::session_checkouts::NewCheckout {
+                        session_id: &old_id,
+                        folder: &c.folder,
+                        worktree: None,
+                        repo: c.repo.as_deref(),
+                        branch: c.branch.as_deref(),
+                        detached: c.detached.as_deref(),
+                        owns: &c.owns,
+                        head: c.start_head.as_deref(),
+                    },
+                )?;
+            }
+            registry::record_event(conn, &new2, EVENT_FROM, "hq", Some(&from_detail))?;
+            registry::record_event(conn, &old_id, EVENT_TO, "hq", Some(&to_detail))?;
+            if let Some(task) = &task {
+                hq_db::tasks::add_comment(conn, task, "harness-session", &comment, None)?;
+            }
+            // The chat hears it as one plain line, never as a turn to steer.
+            registry::set_wake(conn, &new2, registry::WAKE_MOVED)?;
+            failover_attempts::settle(
+                conn,
+                &old_id,
+                failover_attempts::MOVED,
+                Some(&new2),
+                None,
+                now,
+            )?;
+            Ok(())
+        })
     })?;
     Ok(Outcome::Moved(Moved {
-        session: new_id,
+        session: new_id.to_string(),
         harness: to_harness.to_string(),
         from_harness: row.harness.clone(),
     }))
