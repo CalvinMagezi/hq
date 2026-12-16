@@ -256,6 +256,8 @@ async fn github_read_provenance_is_internal_only_for_verified_allowlisted_metada
         json!({"action": "api", "endpoint": "repos/acme/app/pulls/12"}),
         json!({"action": "api", "endpoint": "repos/acme/app/issues/12/comments"}),
         json!({"action": "api", "endpoint": "repos/acme/app/commits/abc/comments"}),
+        json!({"action": "api", "endpoint": "repos/acme/app/commits/abc/pulls"}),
+        json!({"action": "api", "endpoint": "repos/acme/app/issues"}),
         // Non-allowlisted repo even for CI action
         json!({"action": "ci_failure_tail", "repo": OTHER_REPO, "pr": 1}),
         json!({"action": "api", "endpoint": "repos/other/untrusted/actions/runs"}),
@@ -267,6 +269,49 @@ async fn github_read_provenance_is_internal_only_for_verified_allowlisted_metada
             g.taint().provenance(),
             TaintProvenance::External,
             "expected External for {args}"
+        );
+    }
+}
+
+#[test]
+fn internal_github_api_subpath_is_a_strict_allowlist() {
+    for ok in [
+        "",
+        "actions/runs",
+        "actions/runs/123/logs",
+        "commits/abc123/status",
+        "commits/abc123/check-runs",
+        "commits/abc123/check-suites",
+        "branches",
+        "branches/hq/fix",
+        "git/refs",
+        "git/refs/heads/hq/fix",
+    ] {
+        assert!(
+            is_internal_github_api_subpath(ok),
+            "expected internal: {ok}"
+        );
+    }
+    for bad in [
+        "commits/abc123/pulls",
+        "commits/abc123/comments",
+        "commits/abc123",
+        "commits",
+        "statuses/abc123",
+        "check-runs/1",
+        "check-runs/1/annotations",
+        "issues",
+        "issues/12",
+        "issues/12/comments",
+        "pulls",
+        "pulls/12",
+        "pulls/12/files",
+        "actions/pulls",
+        "contents/README.md",
+    ] {
+        assert!(
+            !is_internal_github_api_subpath(bad),
+            "expected external: {bad}"
         );
     }
 }

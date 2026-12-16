@@ -1,4 +1,4 @@
-//! Durable per-PR / per-task automated fix round counter (`sql/219_auto_fix_rounds.sql`).
+//! Durable per-PR / per-task automated fix round counter (`sql/220_auto_fix_rounds.sql`).
 //!
 //! Backed by SQLite so the bounded automated fix round cap (e.g. max 2 rounds, refusing round 3)
 //! survives `ToolGuardian` rebuilds across turns and process restarts.

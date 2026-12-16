@@ -443,15 +443,20 @@ fn is_internal_github_api_subpath(subpath: &str) -> bool {
     }
     let lower = clean.to_ascii_lowercase();
     let segments: Vec<&str> = lower.split('/').collect();
-    if segments.contains(&"comments") {
+    // Anything touching issues, PRs or comments (including `commits/<sha>/pulls`) carries
+    // third-party text.
+    if segments
+        .iter()
+        .any(|s| matches!(*s, "pulls" | "issues" | "comments"))
+    {
         return false;
     }
-    matches!(
-        segments.first().copied(),
-        Some("actions" | "check-runs" | "check-suites" | "statuses" | "branches" | "commits")
-    ) || lower == "git/refs"
-        || lower.starts_with("git/refs/")
-        || lower.starts_with("git/ref/")
+    match segments.as_slice() {
+        ["actions", ..] | ["branches", ..] => true,
+        ["commits", r, "status" | "check-runs" | "check-suites"] => !r.is_empty(),
+        ["git", "refs" | "ref", ..] => true,
+        _ => false,
+    }
 }
 
 fn looks_like_repo_slug(s: &str) -> bool {
