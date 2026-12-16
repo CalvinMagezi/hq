@@ -8,7 +8,7 @@
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
@@ -93,19 +93,16 @@ pub fn default_socket_path() -> PathBuf {
 /// [`MAX_NATIVE_MESSAGE_BYTES`] before allocating the payload buffer.
 pub fn read_frame<R: Read>(reader: &mut R) -> Result<Option<Vec<u8>>, ChromeBridgeError> {
     let mut len_buf = [0u8; 4];
-    let mut read_so_far = 0;
-    while read_so_far < 4 {
-        match reader.read(&mut len_buf[read_so_far..])? {
-            0 if read_so_far == 0 => return Ok(None),
-            0 => {
-                return Err(ChromeBridgeError::Io(io::Error::new(
-                    io::ErrorKind::UnexpectedEof,
-                    "truncated 4-byte native messaging length prefix",
-                )));
-            }
-            n => read_so_far += n,
+    // The first byte distinguishes a clean EOF at a frame boundary from a truncated prefix.
+    loop {
+        match reader.read(&mut len_buf[..1]) {
+            Ok(0) => return Ok(None),
+            Ok(_) => break,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+            Err(err) => return Err(err.into()),
         }
     }
+    reader.read_exact(&mut len_buf[1..])?;
 
     let len = u32::from_le_bytes(len_buf) as usize;
     if len == 0 {
@@ -174,10 +171,11 @@ pub struct ProfileSnapshot {
 #[cfg(unix)]
 mod unix_impl {
     use super::*;
+    use serde_json::json;
     use std::collections::HashMap;
-    use std::fs::{self, Permissions};
+    use std::fs::{self, DirBuilder, Permissions};
     use std::net::Shutdown;
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::Path;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -186,6 +184,9 @@ mod unix_impl {
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     const ACCEPT_POLL: Duration = Duration::from_millis(50);
+
+    /// Upper bound on how long a write to a profile's socket may block.
+    const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 
     fn now_ms() -> u64 {
         SystemTime::now()
@@ -202,7 +203,73 @@ mod unix_impl {
         writer: Arc<Mutex<UnixStream>>,
     }
 
-    type PendingMap = Arc<Mutex<HashMap<String, mpsc::Sender<Value>>>>;
+    /// A request waiting for a reply: only the profile it was sent to may answer it.
+    type PendingMap = Arc<Mutex<HashMap<String, (String, mpsc::Sender<Value>)>>>;
+
+    type Profiles = Arc<Mutex<HashMap<String, ProfileEntry>>>;
+
+    /// A live connection, kept so shutdown can unblock and join its thread.
+    struct Conn {
+        stream: UnixStream,
+        handle: JoinHandle<()>,
+    }
+
+    /// Binds `socket_path` so the socket is never reachable with looser than `0600` permissions.
+    ///
+    /// The socket is bound inside a fresh `0700` staging directory next to the final path,
+    /// narrowed to `0600`, and only then renamed into place. A stale socket at the final path is
+    /// replaced, but any other kind of file there is refused. Returns the listener and the
+    /// identity (device, inode) of the bound socket.
+    fn bind_private(socket_path: &Path) -> Result<(UnixListener, (u64, u64)), ChromeBridgeError> {
+        static STAGE_SEQ: AtomicU64 = AtomicU64::new(0);
+
+        let parent = match socket_path.parent() {
+            Some(p) if !p.as_os_str().is_empty() => p,
+            _ => Path::new("."),
+        };
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(parent)?;
+
+        let stage = parent.join(format!(
+            ".hqcb-{}-{}-{}",
+            std::process::id(),
+            now_ms(),
+            STAGE_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        DirBuilder::new().mode(0o700).create(&stage)?;
+        let staged_sock = stage.join("s");
+
+        let result = (|| {
+            let listener = UnixListener::bind(&staged_sock)?;
+            fs::set_permissions(&staged_sock, Permissions::from_mode(SOCKET_MODE))?;
+            listener.set_nonblocking(true)?;
+            let meta = fs::symlink_metadata(&staged_sock)?;
+            let identity = (meta.dev(), meta.ino());
+
+            match fs::symlink_metadata(socket_path) {
+                Ok(existing) if existing.file_type().is_socket() => fs::remove_file(socket_path)?,
+                Ok(_) => {
+                    return Err(ChromeBridgeError::Io(io::Error::new(
+                        io::ErrorKind::AlreadyExists,
+                        format!(
+                            "{} exists and is not a socket; refusing to remove it",
+                            socket_path.display()
+                        ),
+                    )));
+                }
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                Err(err) => return Err(err.into()),
+            }
+            fs::rename(&staged_sock, socket_path)?;
+            Ok((listener, identity))
+        })();
+
+        let _ = fs::remove_file(&staged_sock);
+        let _ = fs::remove_dir(&stage);
+        result
+    }
 
     /// Multi-profile Unix domain socket probe server for Slice 0.
     ///
@@ -211,9 +278,11 @@ mod unix_impl {
     /// and can dispatch `ping` or `cdp_probe` requests to any connected profile.
     pub struct ProbeServer {
         socket_path: PathBuf,
+        socket_identity: (u64, u64),
         stop: Arc<AtomicBool>,
-        profiles: Arc<Mutex<HashMap<String, ProfileEntry>>>,
+        profiles: Profiles,
         pending: PendingMap,
+        conns: Arc<Mutex<Vec<Conn>>>,
         next_req_id: AtomicU64,
         accept_thread: Option<JoinHandle<()>>,
     }
@@ -221,41 +290,40 @@ mod unix_impl {
     impl ProbeServer {
         /// Binds a new probe server on `socket_path` with `0600` permissions.
         pub fn bind(socket_path: PathBuf) -> Result<Self, ChromeBridgeError> {
-            if let Some(parent) = socket_path.parent()
-                && !parent.as_os_str().is_empty()
-                && !parent.exists()
-            {
-                fs::create_dir_all(parent)?;
-                let _ = fs::set_permissions(parent, Permissions::from_mode(0o700));
-            }
-
-            if socket_path.exists() {
-                fs::remove_file(&socket_path)?;
-            }
-
-            let listener = UnixListener::bind(&socket_path)?;
-            fs::set_permissions(&socket_path, Permissions::from_mode(SOCKET_MODE))?;
-            listener.set_nonblocking(true)?;
+            let (listener, socket_identity) = bind_private(&socket_path)?;
 
             let stop = Arc::new(AtomicBool::new(false));
-            let profiles: Arc<Mutex<HashMap<String, ProfileEntry>>> =
-                Arc::new(Mutex::new(HashMap::new()));
+            let profiles: Profiles = Arc::new(Mutex::new(HashMap::new()));
             let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
+            let conns: Arc<Mutex<Vec<Conn>>> = Arc::new(Mutex::new(Vec::new()));
             let next_conn_id = Arc::new(AtomicU64::new(1));
 
             let stop_bg = Arc::clone(&stop);
             let profiles_bg = Arc::clone(&profiles);
             let pending_bg = Arc::clone(&pending);
+            let conns_bg = Arc::clone(&conns);
             let accept_thread = thread::spawn(move || {
                 while !stop_bg.load(Ordering::Relaxed) {
                     match listener.accept() {
                         Ok((stream, _addr)) => {
                             let _ = stream.set_nonblocking(false);
+                            let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
+                            let Ok(keep) = stream.try_clone() else {
+                                continue;
+                            };
                             let conn_id = next_conn_id.fetch_add(1, Ordering::Relaxed);
                             let p = Arc::clone(&profiles_bg);
                             let pend = Arc::clone(&pending_bg);
                             let s = Arc::clone(&stop_bg);
-                            thread::spawn(move || handle_connection(conn_id, stream, p, pend, s));
+                            let handle = thread::spawn(move || {
+                                handle_connection(conn_id, stream, p, pend, s)
+                            });
+                            let mut guard = conns_bg.lock().expect("conns lock poisoned");
+                            guard.retain(|c| !c.handle.is_finished());
+                            guard.push(Conn {
+                                stream: keep,
+                                handle,
+                            });
                         }
                         Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
                             thread::sleep(ACCEPT_POLL);
@@ -272,9 +340,11 @@ mod unix_impl {
 
             Ok(Self {
                 socket_path,
+                socket_identity,
                 stop,
                 profiles,
                 pending,
+                conns,
                 next_req_id: AtomicU64::new(1),
                 accept_thread: Some(accept_thread),
             })
@@ -352,12 +422,17 @@ mod unix_impl {
             let (tx, rx) = mpsc::channel();
             {
                 let mut pend = self.pending.lock().expect("pending lock poisoned");
-                pend.insert(req_id.to_string(), tx);
+                pend.insert(req_id.to_string(), (profile_id.to_string(), tx));
             }
 
             let write_res = {
                 let mut stream = writer.lock().expect("writer lock poisoned");
-                write_json_frame(&mut *stream, payload)
+                let res = write_json_frame(&mut *stream, payload);
+                if res.is_err() {
+                    // A timed-out write may have left half a frame on the wire.
+                    let _ = stream.shutdown(Shutdown::Both);
+                }
+                res
             };
             if let Err(err) = write_res {
                 let mut pend = self.pending.lock().expect("pending lock poisoned");
@@ -375,13 +450,35 @@ mod unix_impl {
             }
         }
 
-        /// Stops accepting new connections and removes the Unix socket file.
+        /// Stops accepting, closes every connection, joins all threads and removes the
+        /// socket file if it is still the one this server bound. Safe to call twice.
         pub fn shutdown(&mut self) {
-            self.stop.store(true, Ordering::Relaxed);
+            if self.stop.swap(true, Ordering::Relaxed) {
+                return;
+            }
             if let Some(handle) = self.accept_thread.take() {
                 let _ = handle.join();
             }
-            let _ = fs::remove_file(&self.socket_path);
+            let conns: Vec<Conn> =
+                std::mem::take(&mut *self.conns.lock().expect("conns lock poisoned"));
+            for conn in &conns {
+                let _ = conn.stream.shutdown(Shutdown::Both);
+            }
+            for conn in conns {
+                let _ = conn.handle.join();
+            }
+            self.profiles
+                .lock()
+                .expect("profiles lock poisoned")
+                .clear();
+            self.pending.lock().expect("pending lock poisoned").clear();
+
+            // A newer server may have replaced the socket at this path; leave it alone.
+            if fs::symlink_metadata(&self.socket_path)
+                .is_ok_and(|m| (m.dev(), m.ino()) == self.socket_identity)
+            {
+                let _ = fs::remove_file(&self.socket_path);
+            }
         }
     }
 
@@ -394,7 +491,7 @@ mod unix_impl {
     fn handle_connection(
         conn_id: u64,
         mut reader: UnixStream,
-        profiles: Arc<Mutex<HashMap<String, ProfileEntry>>>,
+        profiles: Profiles,
         pending: PendingMap,
         stop: Arc<AtomicBool>,
     ) {
@@ -448,6 +545,14 @@ mod unix_impl {
 
                     {
                         let mut guard = profiles.lock().expect("profiles lock poisoned");
+                        // A second hello with another profile_id on this connection replaces
+                        // the first registration, so the old entry cannot outlive its profile.
+                        if let Some(previous) = registered_profile.take()
+                            && previous != profile_id
+                            && guard.get(&previous).is_some_and(|e| e.conn_id == conn_id)
+                        {
+                            guard.remove(&previous);
+                        }
                         guard.insert(
                             profile_id.clone(),
                             ProfileEntry {
@@ -477,6 +582,7 @@ mod unix_impl {
                             .lock()
                             .expect("profiles lock poisoned")
                             .get_mut(pid)
+                            .filter(|e| e.conn_id == conn_id)
                     {
                         entry.last_seen_ms = now_ms();
                     }
@@ -493,7 +599,7 @@ mod unix_impl {
                 "pong" | "cdp_probe_result" | "tabs" => {
                     if let Some(pid) = registered_profile.as_deref() {
                         let mut guard = profiles.lock().expect("profiles lock poisoned");
-                        if let Some(entry) = guard.get_mut(pid) {
+                        if let Some(entry) = guard.get_mut(pid).filter(|e| e.conn_id == conn_id) {
                             entry.last_seen_ms = now_ms();
                             if msg_type == "tabs"
                                 && let Some(tabs) = msg.get("tabs").and_then(Value::as_array)
@@ -502,12 +608,13 @@ mod unix_impl {
                             }
                         }
                     }
-                    if let Some(req_id) = msg.get("id").and_then(Value::as_str) {
-                        let waiter = pending
-                            .lock()
-                            .expect("pending lock poisoned")
-                            .remove(req_id);
-                        if let Some(tx) = waiter {
+                    if let Some(req_id) = msg.get("id").and_then(Value::as_str)
+                        && let Some(pid) = registered_profile.as_deref()
+                    {
+                        let mut pend = pending.lock().expect("pending lock poisoned");
+                        if pend.get(req_id).is_some_and(|(owner, _)| owner == pid)
+                            && let Some((_, tx)) = pend.remove(req_id)
+                        {
                             let _ = tx.send(msg);
                         }
                     }
@@ -537,38 +644,61 @@ mod unix_impl {
     /// Connects to `socket_path`, forwards 4-byte LE JSON frames from `stdin`
     /// to the socket and from the socket to `stdout`, enforcing
     /// [`MAX_NATIVE_MESSAGE_BYTES`] in both directions.
+    ///
+    /// Returns as soon as either direction ends. A failure on the socket side
+    /// (server gone, oversize frame) returns without waiting for stdin, so the
+    /// caller can exit and Chrome sees the host disconnect; the thread blocked
+    /// on stdin is left to die with the process.
     pub fn run_stdio_bridge(socket_path: &Path) -> Result<(), ChromeBridgeError> {
-        let sock_write = UnixStream::connect(socket_path)?;
-        let sock_read = sock_write.try_clone()?;
+        #[derive(PartialEq)]
+        enum Side {
+            StdinToSocket,
+            SocketToStdout,
+        }
 
-        let sock_to_stdout = thread::spawn(move || -> Result<(), ChromeBridgeError> {
-            let mut reader = sock_read;
-            let stdout = io::stdout();
-            let mut out = stdout.lock();
-            while let Some(frame) = read_frame(&mut reader)? {
-                write_frame(&mut out, &frame)?;
-            }
-            Ok(())
+        let sock_write = UnixStream::connect(socket_path)?;
+        sock_write.set_write_timeout(Some(WRITE_TIMEOUT))?;
+        let sock_read = sock_write.try_clone()?;
+        let (done_tx, done_rx) = mpsc::channel::<(Side, Result<(), ChromeBridgeError>)>();
+
+        let tx_out = done_tx.clone();
+        let sock_to_stdout = thread::spawn(move || {
+            let res = (|| {
+                let mut reader = sock_read;
+                let stdout = io::stdout();
+                let mut out = stdout.lock();
+                while let Some(frame) = read_frame(&mut reader)? {
+                    write_frame(&mut out, &frame)?;
+                }
+                Ok(())
+            })();
+            let _ = tx_out.send((Side::SocketToStdout, res));
         });
 
-        let stdin = io::stdin();
-        let mut input = stdin.lock();
         let mut writer = sock_write;
-        let stdin_res = loop {
-            match read_frame(&mut input) {
-                Ok(Some(frame)) => {
-                    if let Err(err) = write_frame(&mut writer, &frame) {
-                        break Err(err);
-                    }
+        thread::spawn(move || {
+            let res = (|| {
+                let stdin = io::stdin();
+                let mut input = stdin.lock();
+                while let Some(frame) = read_frame(&mut input)? {
+                    write_frame(&mut writer, &frame)?;
                 }
-                Ok(None) => break Ok(()),
-                Err(err) => break Err(err),
-            }
-        };
+                Ok(())
+            })();
+            let _ = writer.shutdown(Shutdown::Both);
+            let _ = done_tx.send((Side::StdinToSocket, res));
+        });
 
-        let _ = writer.shutdown(Shutdown::Both);
-        let stdout_res = sock_to_stdout.join().unwrap_or(Ok(()));
-        stdin_res.and(stdout_res)
+        let Ok((side, res)) = done_rx.recv() else {
+            return Ok(());
+        };
+        if side == Side::SocketToStdout {
+            return res;
+        }
+        // Stdin ended: the socket is shut down, so the other direction finishes promptly.
+        let _ = sock_to_stdout.join();
+        let out_res = done_rx.recv().map_or(Ok(()), |(_, r)| r);
+        res.and(out_res)
     }
 }
 
@@ -578,6 +708,7 @@ pub use unix_impl::{ProbeServer, run_stdio_bridge};
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use std::io::Cursor;
 
     #[test]
@@ -776,5 +907,154 @@ mod tests {
         drop(client_b);
         server.shutdown();
         assert!(!sock_path.exists(), "socket should be removed on shutdown");
+    }
+
+    #[cfg(unix)]
+    fn short_tempdir() -> tempfile::TempDir {
+        tempfile::Builder::new()
+            .prefix("hqcb-")
+            .tempdir_in("/tmp")
+            .expect("tempdir")
+    }
+
+    #[cfg(unix)]
+    fn hello(stream: &mut std::os::unix::net::UnixStream, profile_id: &str) -> Value {
+        write_json_frame(
+            stream,
+            &json!({ "type": "hello", "profile_id": profile_id, "tabs": [] }),
+        )
+        .expect("send hello");
+        read_json_frame(stream).unwrap().expect("hello_ack")
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn repeated_hello_with_new_profile_id_drops_the_old_entry() {
+        use std::os::unix::net::UnixStream;
+
+        let dir = short_tempdir();
+        let sock_path = dir.path().join("cb.sock");
+        let mut server = ProbeServer::bind(sock_path.clone()).expect("bind");
+        let mut client = UnixStream::connect(&sock_path).unwrap();
+
+        assert_eq!(hello(&mut client, "first")["profile_id"], "first");
+        assert_eq!(hello(&mut client, "second")["profile_id"], "second");
+
+        let ids: Vec<String> = server
+            .profiles()
+            .into_iter()
+            .map(|p| p.profile_id)
+            .collect();
+        assert_eq!(ids, ["second"]);
+
+        drop(client);
+        for _ in 0..100 {
+            if server.profiles().is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(
+            server.profiles().is_empty(),
+            "closing the connection must clear the entry"
+        );
+        server.shutdown();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reply_from_a_different_profile_does_not_complete_a_pending_request() {
+        use std::os::unix::net::UnixStream;
+        use std::time::Duration;
+
+        let dir = short_tempdir();
+        let sock_path = dir.path().join("cb.sock");
+        let server = ProbeServer::bind(sock_path.clone()).expect("bind");
+        let mut victim = UnixStream::connect(&sock_path).unwrap();
+        let mut other = UnixStream::connect(&sock_path).unwrap();
+        hello(&mut victim, "victim");
+        hello(&mut other, "other");
+
+        // `other` answers every id it can guess; the request to `victim` must still time out.
+        let mut other_clone = other.try_clone().unwrap();
+        let spoofer = std::thread::spawn(move || {
+            for n in 1..=3 {
+                let _ = write_json_frame(
+                    &mut other_clone,
+                    &json!({ "type": "pong", "id": format!("ping-{n}") }),
+                );
+            }
+        });
+        let res = server.send_ping("victim", Duration::from_millis(500));
+        spoofer.join().unwrap();
+        assert!(
+            matches!(res, Err(ChromeBridgeError::Timeout(_))),
+            "got {res:?}"
+        );
+        drop((victim, other));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restart_reuses_the_path_and_profiles_reregister() {
+        use std::os::unix::net::UnixStream;
+
+        let dir = short_tempdir();
+        let sock_path = dir.path().join("cb.sock");
+
+        let mut first = ProbeServer::bind(sock_path.clone()).expect("bind first");
+        let mut client = UnixStream::connect(&sock_path).unwrap();
+        hello(&mut client, "p1");
+        assert_eq!(first.profiles().len(), 1);
+
+        first.shutdown();
+        assert!(!sock_path.exists());
+        assert!(
+            read_json_frame(&mut client).ok().flatten().is_none(),
+            "shutdown must close open connections"
+        );
+
+        let mut second = ProbeServer::bind(sock_path.clone()).expect("bind second");
+        let mut again = UnixStream::connect(&sock_path).unwrap();
+        assert_eq!(hello(&mut again, "p1")["type"], "hello_ack");
+        assert_eq!(second.profiles().len(), 1);
+
+        // Dropping the first (already shut down) server must not unlink the second's socket.
+        drop(first);
+        assert!(sock_path.exists());
+        second.shutdown();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bind_replaces_a_stale_socket_but_refuses_other_files() {
+        use std::os::unix::net::UnixListener;
+
+        let dir = short_tempdir();
+        let stale = dir.path().join("stale.sock");
+        drop(UnixListener::bind(&stale).unwrap());
+        assert!(
+            stale.exists(),
+            "dropping a listener leaves the socket file behind"
+        );
+        let mut server = ProbeServer::bind(stale.clone()).expect("stale socket is replaced");
+        server.shutdown();
+
+        let regular = dir.path().join("precious.txt");
+        std::fs::write(&regular, b"keep me").unwrap();
+        let err = ProbeServer::bind(regular.clone())
+            .err()
+            .expect("must refuse");
+        assert!(
+            matches!(err, ChromeBridgeError::Io(ref e) if e.kind() == io::ErrorKind::AlreadyExists)
+        );
+        assert_eq!(std::fs::read(&regular).unwrap(), b"keep me");
+
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".hqcb-"))
+            .collect();
+        assert!(leftovers.is_empty(), "staging directory must be cleaned up");
     }
 }

@@ -83,7 +83,7 @@ Confirm two distinct `profile_id` entries appear with their respective open `tab
 
 ### 5. Verify >2-Minute Idle Keep-Alive
 
-Leave both Chrome windows idle for more than 2 minutes (Chrome normally suspends MV3 service workers after ~30 seconds of inactivity; `background.js` runs a ~24s `chrome.alarms` keep-alive `ping`/`pong`).
+Leave both Chrome windows idle for more than 2 minutes (Chrome normally suspends MV3 service workers after ~30 seconds of inactivity. `chrome.alarms` has a 30-second minimum period in packed builds, so `background.js` sends a keep-alive `ping` every 30s, and the `pong` the server sends back is port traffic that resets the idle timer. The alarm alone is not what keeps the worker alive.)
 
 After >2 minutes, run in the probe server terminal:
 

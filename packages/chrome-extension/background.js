@@ -7,7 +7,15 @@ const KEEPALIVE_ALARM = "hq-bridge-keepalive";
 const RECONNECT_ALARM = "hq-bridge-reconnect";
 const BACKOFF_BASE_MS = 1000;
 const BACKOFF_MAX_MS = 30000;
-const KEEPALIVE_PERIOD_MINUTES = 0.4; // ~24s, under Chrome's 30s SW idle timeout
+// Packed builds clamp chrome.alarms to a 30s minimum, so the alarm alone cannot beat the
+// SW idle timeout. The `pong` the server sends in reply to each keep-alive `ping` is port
+// traffic, which is what resets the idle timer.
+const KEEPALIVE_PERIOD_MINUTES = 0.5;
+
+// Native-to-extension messages are capped near 1 MiB; keep the hello well below the
+// server's 900 KiB guard.
+const MAX_TABS_PAYLOAD_BYTES = 700 * 1024;
+const MAX_TAB_FIELD_CHARS = 512;
 
 const RESTRICTED_SCHEMES = [
   "chrome://",
@@ -17,10 +25,16 @@ const RESTRICTED_SCHEMES = [
   "edge://",
   "about:",
   "view-source:",
+  "chrome-untrusted://",
+  "chrome-error://",
+  "https://chrome.google.com/webstore",
+  "https://chromewebstore.google.com/",
 ];
 
 let nativePort = null;
+let connectPromise = null;
 let reconnectTimer = null;
+const attachedTabs = new Set();
 
 async function getProfileIdentity() {
   const stored = await chrome.storage.local.get([
@@ -52,15 +66,33 @@ async function setReconnectAttempt(attempt) {
   await chrome.storage.session.set({ reconnect_attempt: attempt });
 }
 
+// Returns { tabs, tab_count, tabs_truncated }: fields are clipped and the list is cut off
+// before its JSON size can push a message over the native messaging limit.
 async function listTabsSummary() {
-  const tabs = await chrome.tabs.query({});
-  return tabs.map((tab) => ({
-    id: tab.id ?? null,
-    window_id: tab.windowId ?? null,
-    active: Boolean(tab.active),
-    title: tab.title ?? "",
-    url: tab.url ?? "",
-  }));
+  const all = await chrome.tabs.query({});
+  const encoder = new TextEncoder();
+  const tabs = [];
+  let bytes = 2;
+  for (const tab of all) {
+    const entry = {
+      id: tab.id ?? null,
+      window_id: tab.windowId ?? null,
+      active: Boolean(tab.active),
+      title: (tab.title ?? "").slice(0, MAX_TAB_FIELD_CHARS),
+      url: (tab.url ?? "").slice(0, MAX_TAB_FIELD_CHARS),
+    };
+    const size = encoder.encode(JSON.stringify(entry)).length + 1;
+    if (bytes + size > MAX_TABS_PAYLOAD_BYTES) {
+      break;
+    }
+    bytes += size;
+    tabs.push(entry);
+  }
+  return {
+    tabs,
+    tab_count: all.length,
+    tabs_truncated: tabs.length < all.length,
+  };
 }
 
 function sendNative(message) {
@@ -78,19 +110,20 @@ function sendNative(message) {
 
 async function sendHello() {
   const { profile_id, profile_label } = await getProfileIdentity();
-  const tabs = await listTabsSummary();
+  const summary = await listTabsSummary();
   sendNative({
     type: "hello",
     profile_id,
     profile_label,
     extension_id: chrome.runtime.id,
-    tabs,
+    ...summary,
   });
 }
 
 function isRestrictedUrl(url) {
   if (!url) return false;
-  return RESTRICTED_SCHEMES.some((prefix) => url.startsWith(prefix));
+  const lower = url.toLowerCase();
+  return RESTRICTED_SCHEMES.some((prefix) => lower.startsWith(prefix));
 }
 
 async function handleCdpProbe(msg) {
@@ -136,6 +169,7 @@ async function handleCdpProbe(msg) {
   try {
     await chrome.debugger.attach(target, "1.3");
     attached = true;
+    attachedTabs.add(tabId);
 
     const evalResult = await chrome.debugger.sendCommand(
       target,
@@ -184,7 +218,8 @@ async function handleCdpProbe(msg) {
   } catch (err) {
     replyError("debugger_error", String(err?.message ?? err));
   } finally {
-    if (attached) {
+    // onDetach removes the tab when Chrome or the user already detached us.
+    if (attached && attachedTabs.delete(tabId)) {
       try {
         await chrome.debugger.detach(target);
       } catch (detachErr) {
@@ -218,12 +253,12 @@ async function handleNativeMessage(msg) {
       break;
     case "list_tabs": {
       const { profile_id } = await getProfileIdentity();
-      const tabs = await listTabsSummary();
+      const summary = await listTabsSummary();
       sendNative({
         type: "tabs",
         id: msg.id ?? null,
         profile_id,
-        tabs,
+        ...summary,
       });
       break;
     }
@@ -257,15 +292,29 @@ async function scheduleReconnect() {
   });
 }
 
-async function connectNative() {
+// Concurrent callers (boot, onInstalled, onStartup, alarms) share one in-flight attempt,
+// so only one native port is ever opened.
+function connectNative() {
   if (nativePort) {
-    return;
+    return Promise.resolve();
   }
+  if (!connectPromise) {
+    connectPromise = doConnectNative().finally(() => {
+      connectPromise = null;
+    });
+  }
+  return connectPromise;
+}
+
+async function doConnectNative() {
   if (reconnectTimer !== null) {
     clearTimeout(reconnectTimer);
     reconnectTimer = null;
   }
   await chrome.alarms.clear(RECONNECT_ALARM);
+  if (nativePort) {
+    return;
+  }
 
   let port;
   try {
@@ -294,9 +343,16 @@ async function connectNative() {
   await sendHello();
 }
 
+chrome.debugger.onDetach.addListener((source, reason) => {
+  if (source.tabId !== undefined) {
+    attachedTabs.delete(source.tabId);
+  }
+  console.warn("[hq-bridge] debugger detached:", source.tabId, reason);
+});
+
 async function ensureKeepAliveAlarm() {
   const existing = await chrome.alarms.get(KEEPALIVE_ALARM);
-  if (!existing) {
+  if (!existing || existing.periodInMinutes !== KEEPALIVE_PERIOD_MINUTES) {
     await chrome.alarms.create(KEEPALIVE_ALARM, {
       periodInMinutes: KEEPALIVE_PERIOD_MINUTES,
     });

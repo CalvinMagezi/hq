@@ -116,3 +116,71 @@ fn two_simultaneous_chrome_bridge_subprocesses_register_distinct_profiles() {
 
     server.shutdown();
 }
+
+#[test]
+fn bridge_without_a_server_exits_nonzero_and_keeps_stdout_clean() {
+    let dir = tempfile::Builder::new()
+        .prefix("hqcb-")
+        .tempdir_in("/tmp")
+        .expect("tempdir");
+    let sock = dir.path().join("absent.sock");
+
+    let out = Command::new(hq_bin())
+        .args([
+            "chrome-bridge",
+            "--socket",
+            sock.to_str().expect("utf8 path"),
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .expect("run hq chrome-bridge");
+
+    assert!(!out.status.success(), "no server must be a failure");
+    assert!(
+        out.stdout.is_empty(),
+        "stdout is the Native Messaging channel and must stay empty"
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("hq chrome-bridge:"),
+        "stderr should explain the failure: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn oversize_frame_from_the_socket_ends_the_bridge_without_reaching_stdout() {
+    use std::os::unix::net::UnixListener;
+
+    let dir = tempfile::Builder::new()
+        .prefix("hqcb-")
+        .tempdir_in("/tmp")
+        .expect("tempdir");
+    let sock = dir.path().join("fake.sock");
+    let listener = UnixListener::bind(&sock).expect("bind fake server");
+
+    let mut bridge = Command::new(hq_bin())
+        .args([
+            "chrome-bridge",
+            "--socket",
+            sock.to_str().expect("utf8 path"),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn hq chrome-bridge");
+    // stdin stays open: the bridge must exit on the socket-side failure alone.
+    let _stdin = bridge.stdin.take().unwrap();
+
+    let (mut conn, _) = listener.accept().expect("accept bridge");
+    let header = ((MAX_NATIVE_MESSAGE_BYTES + 1) as u32).to_le_bytes();
+    conn.write_all(&header).expect("send oversize header");
+    conn.flush().unwrap();
+
+    let out = bridge.wait_with_output().expect("wait for bridge");
+    assert!(!out.status.success(), "oversize frame must fail the bridge");
+    assert!(
+        out.stdout.is_empty(),
+        "oversize frame must never be forwarded to stdout"
+    );
+}
