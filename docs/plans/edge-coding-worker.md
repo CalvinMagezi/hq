@@ -71,6 +71,30 @@ child sub-agent can now be confined with `allowed_paths`.
   reviews it, so a repository a worker pushes to should hold no Actions secrets, or gate them
   behind an environment that needs approval.
 
+## The scope guard before a push
+
+Before `hq-edge` pushes, the machine reads what the checkout changed against the base commit
+(`github/preview.rs`, the same `changes` walk `github_write` pushes from): the files added,
+modified and deleted, and the lines added and removed in each. No model is involved.
+
+A session declares the paths it may edit with `owns` or a `Scope:`, `Owns:`, `Target scope:` or
+`Target directories:` line in its prompt or task. A path matches a folder and everything under
+it. With no scope, or with every changed file inside it, the push goes out at once.
+
+When a changed file is outside the scope, the session holds the push and raises a scope-drift
+decision on itself. The owner's phone gets no card: HQ's driving turn is woken
+(`edge_scope_drift`), reads it with `harness_session_pending` and answers with
+`harness_session_answer`:
+
+- option 1 approves. The push goes out, and the pull request body and the completion summary list
+  the out-of-scope files.
+- option 2, or `decline` with a message, returns the coder to editing (or fixing CI) with the
+  message as steering. Nothing is pushed. HQ may decline twice; a third drift blocks the session.
+
+An unanswered decision blocks the session after `Limits::scope_max_polls` looks (about 24 hours),
+with nothing pushed. The `ready_for_review` event and `harness_session_status` carry the compact
+diff: files, `+`/`-` lines and the files HQ approved outside the scope.
+
 ## Why taint does not gate it
 
 A worker reads repository text, issues and CI logs, all untrusted, so its session is always

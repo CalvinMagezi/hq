@@ -21,6 +21,7 @@ mod areas;
 mod changes;
 mod ci_failure;
 pub mod edge;
+mod preview;
 pub mod repos;
 mod tarball;
 pub mod vault_note;

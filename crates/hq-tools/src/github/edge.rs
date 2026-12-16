@@ -115,6 +115,14 @@ impl Steps for Live {
         self.coder.run(run).await
     }
 
+    async fn preview(
+        &self,
+        workspace: &str,
+        repo: &str,
+    ) -> Result<Option<crate::harness_session::edge::scope::DiffStats>> {
+        super::preview::diff_stats(workspace, repo).await.map(Some)
+    }
+
     async fn publish(&self, p: Publish<'_>) -> Result<String> {
         let reply = GithubWriteTool::new(self.write_repos.clone())
             .execute(json!({

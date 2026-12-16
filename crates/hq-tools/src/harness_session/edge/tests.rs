@@ -112,6 +112,8 @@ fn limits() -> Limits {
         poll: Duration::from_millis(1),
         max_polls: 5,
         max_syntax_fixes: 2,
+        scope_poll: Duration::from_millis(1),
+        scope_max_polls: 400,
     }
 }
 
