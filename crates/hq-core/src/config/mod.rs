@@ -43,7 +43,7 @@ mod usage_ledger;
 mod vault_watch;
 mod web_push;
 
-pub use advisor::AdvisorConfig;
+pub use advisor::{AdvisorConfig, MIN_INPUT_CHARS as ADVISOR_MIN_INPUT_CHARS};
 pub use agent::*;
 pub use agent_host::{
     AgentHostConfig, FailoverConfig, HOST_SOCKET_FILE, HarnessProfileConfig, HostTransport,
@@ -362,7 +362,7 @@ pub struct HqConfig {
     #[serde(default)]
     pub edge_cache: EdgeCacheConfig,
 
-    /// The `hq_advise` tool: a second opinion from a different model family, mid-turn.
+    /// The `hq_advise` tool: a second opinion from a different model family, mid-turn. Off by default.
     #[serde(default)]
     pub advisor: AdvisorConfig,
 

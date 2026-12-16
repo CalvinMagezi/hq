@@ -6,8 +6,7 @@ use hq_llm::provider::ChatRequest;
 
 /// Most tokens an advisor may answer with, however the call is made.
 pub const MAX_OUTPUT_TOKENS: u32 = 900;
-/// The least `max_input_chars` is ever read as, so a typo in the config cannot starve the advisor.
-const MIN_INPUT_CHARS: usize = 100;
+use hq_core::config::ADVISOR_MIN_INPUT_CHARS as MIN_INPUT_CHARS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lens {
@@ -154,24 +153,36 @@ fn message(role: MessageRole, content: String) -> ChatMessage {
     }
 }
 
+/// Characters that render as nothing, so `</brief\u{200b}ing_x>` would read as a fence to a model
+/// but not to a plain text match.
+fn is_invisible(c: char) -> bool {
+    matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{feff}')
+}
+
 /// Stop text inside a field from closing or opening a briefing tag, so it cannot step out of its
-/// fence. A zero-width space after the `<` keeps it readable and breaks the tag.
+/// fence. Control and invisible characters are dropped and a full-width `<` counts as `<`; then any
+/// `<` followed (past spaces and slashes) by `briefing` gets a zero-width space after it, which
+/// keeps it readable and breaks the tag.
 fn defang(text: &str) -> String {
-    let lower = text.to_ascii_lowercase();
-    let mut out = String::with_capacity(text.len());
+    let clean: String = text
+        .chars()
+        .filter(|&c| !is_invisible(c) && (!c.is_control() || matches!(c, '\n' | '\t' | '\r')))
+        .map(|c| if c == '\u{ff1c}' { '<' } else { c })
+        .collect();
+    let lower = clean.to_ascii_lowercase();
+    let mut out = String::with_capacity(clean.len());
     let mut at = 0;
     while let Some(found) = lower[at..].find('<') {
         let start = at + found;
-        out.push_str(&text[at..start]);
-        let rest = &lower[start + 1..];
-        let fenced = rest.starts_with("briefing_") || rest.starts_with("/briefing_");
+        out.push_str(&clean[at..start]);
+        let rest = lower[start + 1..].trim_start_matches(|c: char| c == '/' || c.is_whitespace());
         out.push('<');
-        if fenced {
+        if rest.starts_with("briefing") {
             out.push('\u{200b}');
         }
         at = start + 1;
     }
-    out.push_str(&text[at..]);
+    out.push_str(&clean[at..]);
     out
 }
 

@@ -62,11 +62,30 @@ pub fn from_config(config: &HqConfig) -> Vec<Candidate> {
     out
 }
 
+/// Families `family_of` names from a vendor word in the model id. Anything else it returns is the
+/// id's own first segment, which says nothing about who made the model.
+const KNOWN_FAMILIES: [&str; 10] = [
+    "anthropic",
+    "openai",
+    "google",
+    "meta",
+    "deepseek",
+    "alibaba",
+    "moonshot",
+    "mistral",
+    "zhipu",
+    "xai",
+];
+
 /// What is known about the model running the turn.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Active {
+    /// The turn's model family, only when it is a recognised one. `None` means it is not known, and
+    /// then no candidate can be called a different family.
     pub family: Option<String>,
     pub model: Option<String>,
+    /// The turn's backend name; a backend of that name is never asked.
+    pub backend: Option<String>,
 }
 
 impl Active {
@@ -82,12 +101,20 @@ impl Active {
                     .find(|c| c.backend == backend.trim())
                     .map(|c| c.model.clone())
             });
-        let family = model.as_deref().map(family_of).or_else(|| {
-            Some(backend.trim())
-                .filter(|b| !b.is_empty())
-                .map(family_of)
-        });
-        Self { family, model }
+        let backend = Some(backend.trim())
+            .filter(|b| !b.is_empty())
+            .map(str::to_string);
+        let known =
+            |name: &str| Some(family_of(name)).filter(|f| KNOWN_FAMILIES.contains(&f.as_str()));
+        let family = model
+            .as_deref()
+            .and_then(known)
+            .or_else(|| backend.as_deref().and_then(known));
+        Self {
+            family,
+            model,
+            backend,
+        }
     }
 }
 
@@ -136,13 +163,24 @@ pub fn plan<'a>(
             .as_deref()
             .is_some_and(|m| m.eq_ignore_ascii_case(&c.model))
     };
+    let same_backend = |c: &Candidate| {
+        active
+            .backend
+            .as_deref()
+            .is_some_and(|b| b.eq_ignore_ascii_case(&c.backend))
+    };
     let mut other = Vec::new();
     let mut same = Vec::new();
     for c in candidates
         .iter()
         .filter(|c| (!free_only || c.free) && usable(c))
     {
-        if active.family.is_none() || active.family.as_deref() != Some(c.family().as_str()) {
+        // An unknown turn family could be any family, so a candidate is never reported as a
+        // different one: it is a fallback, and it is not the backend or model running the turn.
+        if active.family.is_none() && (same_backend(c) || same_model(c)) {
+            continue;
+        }
+        if active.family.is_some() && active.family.as_deref() != Some(c.family().as_str()) {
             other.push(Pick {
                 candidate: c,
                 same_family: false,
