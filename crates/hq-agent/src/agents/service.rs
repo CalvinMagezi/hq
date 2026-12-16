@@ -678,20 +678,15 @@ impl AgentService {
         let role = req.role();
         let mut child_config = self.session_config.clone();
 
-        // Budget: a job's children draw on the job's one limit. Otherwise an explicit per-child
-        // cap, else a fraction of the parent's.
-        match (
-            &child_config.job_budget,
-            req.max_budget_usd,
-            child_config.max_budget_usd,
-        ) {
-            (Some(_), _, _) | (None, None, None) => {}
+        // Budget: an explicit per-child cap, else a fraction of the parent's.
+        match (req.max_budget_usd, child_config.max_budget_usd) {
+            (None, None) => {}
             // A model-chosen cap may lower the parent's but never raise it, so the owner's
             // per-run ceiling on a background parent holds for every child.
-            (None, Some(cap), parent) => {
+            (Some(cap), parent) => {
                 child_config.max_budget_usd = Some(parent.map_or(cap, |p| cap.min(p)));
             }
-            (None, None, Some(parent)) => {
+            (None, Some(parent)) => {
                 child_config.max_budget_usd = Some(parent * budget_fraction(role));
             }
         }

@@ -46,14 +46,6 @@ fn every_install(_: &HqConfig) -> bool {
 /// Every built-in skill. A test checks this list against `assets/skills/`.
 pub const BUILTIN_SKILLS: &[Shipped] = &[
     Shipped {
-        name: "edge-coding-worker",
-        files: &[(
-            SKILL_FILE,
-            include_str!("../../assets/skills/edge-coding-worker/SKILL.md"),
-        )],
-        applies: every_install,
-    },
-    Shipped {
         name: "hq-task-brief",
         files: &[(
             SKILL_FILE,
@@ -260,8 +252,8 @@ fn active_names() -> Vec<&'static str> {
         .unwrap_or_default()
 }
 
-/// Names compare without case: on a case-insensitive file system `Edge-Coding-Worker` is the
-/// same folder as `edge-coding-worker`, so a variant must never escape the built-in rules.
+/// Names compare without case: on a case-insensitive file system `Hq-Task-Brief` is the
+/// same folder as `hq-task-brief`, so a variant must never escape the built-in rules.
 fn shipped(name: &str) -> Option<&'static Shipped> {
     BUILTIN_SKILLS
         .iter()

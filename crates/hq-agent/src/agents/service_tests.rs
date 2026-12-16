@@ -228,8 +228,8 @@ fn child_session_gets_the_skill_catalog_and_load_skill_when_the_vault_has_skills
 }
 
 /// Built-ins reach a child through the catalog, not the vault: an active built-in is listed from
-/// the text embedded in the binary even when the vault holds no mirror of it. `edge-coding-worker`
-/// tells its confined `coder` child to `load_skill` the no-shell variant, so both must show.
+/// the text embedded in the binary even when the vault holds no mirror of it. A confined `coder`
+/// child is told to `load_skill` the no-shell variant, so both engineering skills must show.
 #[test]
 fn a_coder_child_in_a_vault_without_a_mirror_sees_the_active_built_ins() {
     use hq_tools::skill_model::shipped::active_for;

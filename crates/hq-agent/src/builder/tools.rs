@@ -404,18 +404,6 @@ impl SessionBuilder {
                 .and_then(|id| id.web_thread())
                 .map(str::to_string);
             let vault = Arc::new(vault);
-            if self.worker_checkouts.is_some() {
-                tools.push(Box::new(hq_tools::github::coder::CoderContextTool::new(
-                    db.clone(),
-                    vault.clone(),
-                )));
-            } else if self.owner_approval.is_some() {
-                // Only a chat the owner drives, where a job can wait for their approval.
-                tools.push(Box::new(hq_tools::github::coder::HqCoderTool::new(
-                    db.clone(),
-                    origin_thread.clone(),
-                )));
-            }
             let task_tools = hq_tools::tasks::create_task_tools_from_config(
                 vault_path.to_path_buf(),
                 vault,
@@ -524,8 +512,7 @@ impl SessionBuilder {
                 .with_bash_settings(self.bash_settings(vault_path))
                 .with_permission_mode(self.permission_mode.clone())
                 .with_owner_approval(self.owner_approval.clone())
-                .with_taint(taint.clone())
-                .confined_to(self.worker_checkouts.clone()),
+                .with_taint(taint.clone()),
             );
 
             let child_ctx = crate::agents::ChildExecContext {
@@ -598,7 +585,6 @@ impl SessionBuilder {
                     .iter()
                     .any(|p| t.name().starts_with(p.as_str()))
             })
-            .filter(|t| self.worker_checkouts.is_none() || super::WORKER_TOOLS.contains(&t.name()))
             .collect::<Vec<_>>();
         // Whatever the table says this kind of turn does not have, wherever the tool came from.
         let provenance = self.provenance();

@@ -87,7 +87,7 @@ private class Understood(private val w: Words, private val today: LocalDate) : V
 /** A new task in one line: the words HQ understood become chips, and Add task saves at once. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun QuickAddSheet(q: QuickState, today: LocalDate, edge: HqClient.EdgeWorker?, actions: TasksActions) {
+fun QuickAddSheet(q: QuickState, today: LocalDate, actions: TasksActions) {
     val w = rememberWords()
     val parsed = QuickAdd.parse(w, q.text, today)
     val focus = remember { FocusRequester() }
@@ -118,7 +118,7 @@ fun QuickAddSheet(q: QuickState, today: LocalDate, edge: HqClient.EdgeWorker?, a
                 }
                 Text(stringResource(R.string.tasks_words_hq_understood_are), style = SmallText, color = Mts.InkMuted)
             }
-            if (q.more) MoreFields(q, today, edge, actions) else QuickPills(q, edge, actions)
+            if (q.more) MoreFields(q, today, actions) else QuickPills(q, actions)
             q.error?.let { Text(it, style = HqType.BodySm, color = Mts.Amber) }
             Box(
                 Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape).background(Mts.BrandGreen).alpha(if (parsed.title.isBlank() || q.saving) 0.5f else 1f)
@@ -135,35 +135,18 @@ internal fun without(text: String, range: IntRange): String =
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun QuickPills(q: QuickState, edge: HqClient.EdgeWorker?, actions: TasksActions) {
+private fun QuickPills(q: QuickState, actions: TasksActions) {
     val w = rememberWords()
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Pill(w.s(R.string.tasks_today), false) { actions.onQuick(q.copy(text = (q.text.trim() + " today").trim())) }
         Pill(w.s(R.string.tasks_next_week), false) { actions.onQuick(q.copy(text = (q.text.trim() + " next week").trim())) }
         Pill(w.s(R.string.tasks_add_details), false) { actions.onQuick(q.copy(more = true)) }
-        if (edge.takesTasks()) Pill(w.s(R.string.tasks_let_hq_code), false) { actions.onQuick(q.copy(more = true, repo = edge?.repos?.singleOrNull())) }
     }
-}
-
-/** The worker is on and has a repository it may change. */
-private fun HqClient.EdgeWorker?.takesTasks() = this != null && enabled && repos.isNotEmpty()
-
-/** Which repository the edge worker should change, or none, which leaves the task for you. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun EdgeFields(q: QuickState, edge: HqClient.EdgeWorker, actions: TasksActions) {
-    val w = rememberWords()
-    Text(stringResource(R.string.tasks_edge_worker), style = HqType.Caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = Mts.InkMuted)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Pill(w.s(R.string.tasks_not_for_hq), q.repo == null) { actions.onQuick(q.copy(repo = null)) }
-        edge.repos.forEach { repo -> Pill(repo.substringAfter('/'), q.repo == repo) { actions.onQuick(q.copy(repo = repo)) } }
-    }
-    if (q.repo != null) Text(w.s(R.string.tasks_hq_codes_note, q.repo), style = SmallText, color = Mts.InkMuted)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun MoreFields(q: QuickState, today: LocalDate, edge: HqClient.EdgeWorker?, actions: TasksActions) {
+private fun MoreFields(q: QuickState, today: LocalDate, actions: TasksActions) {
     val w = rememberWords()
     val shape = RoundedCornerShape(12.dp)
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -182,7 +165,6 @@ private fun MoreFields(q: QuickState, today: LocalDate, edge: HqClient.EdgeWorke
             Pill(w.s(R.string.tasks_tomorrow), q.due == today.plusDays(1)) { actions.onQuick(q.copy(due = today.plusDays(1))) }
             Pill(w.s(R.string.tasks_next_week), q.due == TasksLogic.nextMonday(today)) { actions.onQuick(q.copy(due = TasksLogic.nextMonday(today))) }
         }
-        if (edge.takesTasks() && edge != null) EdgeFields(q, edge, actions)
         Text(stringResource(R.string.tasks_it_goes_to_your), style = SmallText, color = Mts.InkMuted)
     }
 }

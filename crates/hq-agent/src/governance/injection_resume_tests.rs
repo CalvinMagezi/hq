@@ -210,24 +210,6 @@ async fn a_resumed_turn_keeps_every_rule_that_refuses_a_turn_nobody_typed() {
             json!({"action": "fold", "name": "X", "messages": ["m:aaaa"]}),
             "topics",
         ),
-        (
-            "starting a coding job",
-            hq_tools::github::coder::CODER_TOOL,
-            json!({"action": "start", "job": "do it"}),
-            "does not start coding jobs",
-        ),
-        (
-            "retrying a coding job",
-            hq_tools::github::coder::CODER_TOOL,
-            json!({"action": "retry"}),
-            "does not start coding jobs",
-        ),
-        (
-            "a coding job's budget",
-            hq_tools::github::coder::CODER_TOOL,
-            json!({"action": "budget"}),
-            "does not start coding jobs",
-        ),
     ] {
         let (ran, text) = call(&turn, tool, false, args.clone()).await;
         assert!(!ran && text.contains(refused_text), "{name}: {text}");

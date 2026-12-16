@@ -751,7 +751,7 @@ pub(crate) enum Commands {
     #[command(subcommand)]
     Connector(ConnectorAction),
 
-    /// Connect your own GitHub App so HQ Coder can work on your repositories
+    /// Connect your own GitHub App so HQ can work on your repositories
     #[command(subcommand)]
     Github(commands::github::GithubAction),
 

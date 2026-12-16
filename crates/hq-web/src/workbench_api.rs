@@ -230,7 +230,7 @@ fn note_for_helper(state: &WsState, path: &str) -> Result<String, ApiError> {
     if !state.path_allowed(path) {
         return Err(refused());
     }
-    let file = hq_tools::github::coder::resolve_note(&state.vault_path, path)
+    let file = hq_tools::github::vault_note::resolve_note(&state.vault_path, path)
         .ok()
         .filter(|f| state.resolved_allowed(f))
         .ok_or_else(refused)?;

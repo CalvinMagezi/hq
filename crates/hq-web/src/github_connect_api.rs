@@ -163,7 +163,6 @@ pub(crate) fn owner_routes<S>(flow: Arc<BrowserFlow>) -> Router<S> {
         .route("/api/github/disconnect", post(disconnect))
         .route("/api/github/repos/scan", post(scan))
         .route("/api/github/repos/confirm", post(confirm))
-        .route("/api/github/first-task", post(confirm_first_task))
         .with_state(flow)
 }
 
@@ -227,14 +226,6 @@ async fn disconnect(State(flow): State<Arc<BrowserFlow>>) -> Result<Json<Value>,
         .disconnect()
         .map_err(|e| ApiError::internal(format!("could not remove the key: {e}")))?;
     Ok(Json(json!({"settings_url": settings_url})))
-}
-
-async fn confirm_first_task(State(flow): State<Arc<BrowserFlow>>) -> Result<Json<Value>, ApiError> {
-    let connected = flow
-        .client
-        .confirm_first_task()
-        .map_err(|e| ApiError::internal(format!("could not save that: {e}")))?;
-    Ok(Json(json!({"confirmed": connected})))
 }
 
 async fn scan(State(flow): State<Arc<BrowserFlow>>) -> Result<Json<Value>, ApiError> {

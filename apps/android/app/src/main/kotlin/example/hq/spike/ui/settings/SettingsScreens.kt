@@ -151,7 +151,7 @@ internal fun icon(key: String): ImageVector = when (key) {
     "shield" -> HqIcons.Shield
     PRIVACY_ROW -> HqIcons.Lock
     "gauge" -> HqIcons.Gauge
-    HQ_CODER_ROW -> HqIcons.Code
+    GITHUB_ROW -> HqIcons.Code
     SUGGESTS_ROW -> HqIcons.Spark
     MEMORY_ROW -> HqIcons.Notes
     TOPICS_ROW -> HqIcons.Topic

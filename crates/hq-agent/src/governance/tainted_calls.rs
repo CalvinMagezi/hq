@@ -233,48 +233,6 @@ pub(super) fn topic_refusal(
     })
 }
 
-/// Why a coding job call is refused to a turn nobody typed that still has an owner to ask (one an
-/// answer started), or `None`. Starting or retrying a job, a brief the model wrote and a budget are
-/// the owner's own requests in their own chat, so they are refused here by code, never asked: the
-/// owner can ask again from their chat. A turn with nobody to ask is refused them elsewhere
-/// ([`unasked_denial_for`]).
-pub(super) fn not_typed_refusal(tool: &str, args: &Value, taint: &TaintTracker) -> Option<String> {
-    (tool == hq_tools::github::coder::CODER_TOOL
-        && taint.is_resumed_by_answer()
-        && (coder_brief(args) || coder_unattended_start(args, taint)))
-    .then(|| {
-        "Not done: this turn was started by HQ to carry on after the owner's answer, not typed by \
-         them, so it does not start coding jobs, write their briefs or set their budgets. Say in \
-         your reply what you would start, and the owner can ask from their chat."
-            .to_string()
-    })
-}
-
-/// A coding job call that carries words the model wrote, or spends money. Only an unattended
-/// session is refused these ([`unasked_denial_for`]); the owner's own chat starts a job freely.
-fn coder_brief(args: &Value) -> bool {
-    const BRIEF_ARGS: [&str; 3] = ["job", "text", "notes"];
-    let action = args
-        .get("action")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let worded = |key: &str| match args.get(key) {
-        Some(Value::String(s)) => !s.trim().is_empty(),
-        Some(Value::Array(a)) => !a.is_empty(),
-        _ => false,
-    };
-    action == "budget" || BRIEF_ARGS.iter().any(|k| worded(k))
-}
-
-/// An unattended session starting or retrying a coding job, which the owner's chat may do freely.
-fn coder_unattended_start(args: &Value, taint: &TaintTracker) -> bool {
-    taint.is_not_typed()
-        && matches!(
-            args.get("action").and_then(Value::as_str),
-            Some("start" | "retry")
-        )
-}
-
 fn data_bytes(url: &url::Url) -> usize {
     url.path().len()
         + url.query().map_or(0, |q| q.len() + 1)
@@ -405,9 +363,7 @@ pub(super) fn unasked_denial_for(
     if driver_send_allowed(tool, taint) {
         return None;
     }
-    let hands_work_over = NO_ASK_DENIED_TOOLS.contains(&tool)
-        || (tool == hq_tools::github::coder::CODER_TOOL
-            && (coder_brief(args) || coder_unattended_start(args, taint)));
+    let hands_work_over = NO_ASK_DENIED_TOOLS.contains(&tool);
     let why = if hands_work_over {
         Some("would hand work to another agent".to_string())
     } else if taint.is_unattended() {
@@ -626,27 +582,6 @@ mod tests {
         assert_eq!(tainted_reason(create_tool, &create, &taint), None);
         taint.mark(read);
         assert!(tainted_reason(create_tool, &create, &taint).is_some());
-    }
-
-    #[test]
-    fn a_tainted_owner_chat_starts_a_coding_job_but_an_unattended_turn_never_does() {
-        let taint = tainted();
-        let start = json!({"action": "start", "repo": "o/r", "job": "x"});
-        assert_eq!(tainted_reason("hq_coder", &start, &taint), None);
-        let stored = json!({"action": "start", "repo": "o/r", "tasks": ["EKYUMA-4"]});
-        assert_eq!(tainted_reason("hq_coder", &stored, &taint), None);
-        assert_eq!(unasked_denial("hq_coder", &stored, &taint, false), None);
-        let budget = json!({"action": "budget", "task": "EKYUMA-4", "usd": 5});
-        assert!(unasked_denial("hq_coder", &budget, &taint, true).is_some());
-        taint.set_unattended();
-        assert!(unasked_denial("hq_coder", &start, &taint, true).is_some());
-        assert!(unasked_denial("hq_coder", &stored, &taint, false).is_some());
-        let taint = tainted();
-        let stop = json!({"action": "stop", "task": "EKYUMA-4"});
-        assert_eq!(tainted_reason("hq_coder", &stop, &taint), None);
-        let list = json!({"action": "list"});
-        assert_eq!(tainted_reason("hq_coder", &list, &taint), None);
-        assert_eq!(unasked_denial("hq_coder", &list, &taint, false), None);
     }
 
     #[test]

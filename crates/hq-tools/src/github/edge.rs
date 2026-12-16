@@ -127,6 +127,29 @@ impl Steps for Live {
     }
 }
 
+/// The repositories `hq-edge` may work in. With an App: those the person picked on GitHub (the
+/// installation is the allowlist; `github_write.repos` is for running without one). A connection
+/// that stopped working allows none, rather than falling back to the config list. Without an App:
+/// the config list.
+pub fn allowed_repos(
+    config: &hq_core::config::HqConfig,
+    app: &super::app::AppClient,
+) -> Vec<String> {
+    use super::app::{Standing, standing};
+    let narrow = &config.github_write.repos;
+    let Some(record) = app.store().load() else {
+        return narrow.clone();
+    };
+    if standing(Some(&record)) != Standing::Connected {
+        return Vec::new();
+    }
+    app.repositories()
+        .into_iter()
+        .filter(|r| r.picked())
+        .map(|r| r.repo)
+        .collect()
+}
+
 struct GithubBackend {
     coder: Arc<dyn Coder>,
 }
@@ -140,7 +163,7 @@ impl Backend for GithubBackend {
                 self.coder.clone(),
                 cfg.github_write.repos.clone(),
             )),
-            allowed_repos: super::dispatch::allowed_repos(&cfg, &app),
+            allowed_repos: allowed_repos(&cfg, &app),
             limits: Limits::default(),
         })
     }

@@ -971,7 +971,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun phoneRow(key: String) {
-        if (key == HQ_CODER_ROW) {
+        if (key == GITHUB_ROW) {
             _state.update { it.copy(open = false) }
             actions.onCodeFromPhone()
             return

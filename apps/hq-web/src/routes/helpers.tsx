@@ -1,7 +1,6 @@
 import { t } from '~/strings'
 import { createFileRoute, useParams } from '@tanstack/react-router'
 import { MoreHorizontal, PanelLeftClose, Plus, Terminal, TriangleAlert } from 'lucide-react'
-import { useNavigate } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
 import { NewAgentDialog } from '~/components/sessions/NewAgentDialog'
 import { LockdownBanner, StopAllDialog } from '~/components/sessions/EmergencyStop'
@@ -15,10 +14,7 @@ import { globalSessionsApi, workbenchApi, type HarnessSession, type WorkbenchHos
 import { useHQStore } from '~/store/hqStore'
 import { needsYouCount, workingCount } from '~/lib/workbench'
 import { GROUP_WORDS, HELPER_CHIPS, chipCounts, chipWords, finishedToArchive, groupHelpers, taskBanner, type HelperChip } from '~/lib/helperView'
-import { edgeWorkerApi, ownCardId, type EdgeRun } from '~/lib/edgeWorker'
-import { OwnRunCard } from '~/components/sessions/OwnRunCard'
 import { toastUndo } from '~/lib/toast'
-import { useThreadStore } from '~/store/threadStore'
 import { tn } from '~/strings'
 import { useSidebarLayout } from '~/components/sessions/useSidebarLayout'
 import { ErrorText } from '~/components/sessions/ErrorText'
@@ -35,7 +31,6 @@ const LIST_POLL_MS = 8_000
 const DETAIL_POLL_MS = 5_000
 /** Each computer is asked over the network, so its lockdown state is read less often. */
 const HOSTS_POLL_MS = 60_000
-const OWN_POLL_MS = 20_000
 
 interface SessionsSearch {
   id?: string
@@ -197,7 +192,6 @@ function AgentList({ away, offWhy, list, hosts, selectedId, showArchived, onShow
   const [busyId, setBusyId] = useState<string | null>(null)
   const [chip, setChip] = useState<HelperChip>('all')
   const [menuOpen, setMenuOpen] = useState(false)
-  const own = usePolled('edge-worker', () => edgeWorkerApi.runs(), OWN_POLL_MS, true, true, HELPER_EVENTS)
   const saved = useMemo(() => (away ? readSavedHelpers() : null), [away])
   const live = away ? null : list.data
   useEffect(() => {
@@ -253,10 +247,8 @@ function AgentList({ away, offWhy, list, hosts, selectedId, showArchived, onShow
     return <ErrorText className="p-4">{list.error ?? t('helpers_load_failed')}</ErrorText>
   }
 
-  const ownRuns = own.data ?? []
-  const showOwn = ownRuns.length > 0 || (own.data !== undefined && sessions.length > 0)
   const shown = sessions.filter((s) => !s.archived).length
-  const empty = shown === 0 && ownRuns.length === 0
+  const empty = shown === 0
   const menuItem = (label: string, run: () => void, disabled = false) => (
     <button
       type="button"
@@ -363,39 +355,12 @@ function AgentList({ away, offWhy, list, hosts, selectedId, showArchived, onShow
             </ul>
           </section>
         ))}
-        {chip === 'all' && showOwn && <OwnWork runs={ownRuns} onChanged={() => void own.refresh()} />}
       </div>
       <button type="button" disabled={away !== null} title={offWhy ?? undefined} onClick={onNew} className="a-fab">
         <Plus className="a-ic" aria-hidden="true" />
         {t('helpers_start_a_helper')}
       </button>
     </>
-  )
-}
-
-/** What HQ itself is doing for tasks, with the owner's controls on each job. */
-function OwnWork({ runs, onChanged }: { runs: EdgeRun[]; onChanged: () => void }) {
-  const navigate = useNavigate()
-  return (
-    <section aria-label={t('helpers_own_work')} data-group="own">
-      <SectionTitle count={runs.length}>{t('helpers_own_work')}</SectionTitle>
-      {runs.length === 0 && <p className="a-body-sm a-muted px-4 py-2">{t('helpers_own_none')}</p>}
-      <ul className="flex flex-col gap-3 px-4">
-        {runs.map((run) => (
-          <li key={ownCardId(run)}>
-            <OwnRunCard
-              run={run}
-              onChanged={onChanged}
-              onOpenChat={() => {
-                if (!run.thread_id) return
-                useThreadStore.getState().setActiveThread(run.thread_id)
-                void navigate({ to: '/chat' })
-              }}
-            />
-          </li>
-        ))}
-      </ul>
-    </section>
   )
 }
 

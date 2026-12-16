@@ -21,7 +21,6 @@ mod approval_rules_api;
 mod chat_folders_api;
 mod chat_reviewed_api;
 mod chat_uploads;
-mod coder_api;
 mod copilot_signin_api;
 mod copilot_usage_api;
 mod desk_cap_api;
@@ -30,7 +29,6 @@ mod device_actions_api;
 mod device_auth;
 mod devices_door;
 mod dialog_answer;
-mod edge_worker_api;
 mod envelope_api;
 mod error;
 mod fetch_sites_api;
@@ -359,10 +357,6 @@ pub fn install_ask_runner(state: &Arc<WsState>) {
             failed,
             "failed hq_ask questions whose reply died with the last process"
         );
-    }
-    hq_tools::github::dispatch::spawn_kick_listener(Arc::new(state.db.clone()));
-    if failed > 0 {
-        hq_tools::github::dispatch::kick();
     }
     if !hq_tools::ask::install_runner(Arc::new(ws::WebAskRunner::new(state))) {
         tracing::warn!("an hq_ask runner was already installed; keeping it");

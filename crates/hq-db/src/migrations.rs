@@ -579,6 +579,11 @@ mod tests {
         // The statements again, with a main chat in place (the migration itself has run once).
         thread("main", "main", 0);
         let (_, sql) = super::MIGRATIONS[idx];
+        // The statements also name `coder_jobs`, which a later migration drops.
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS coder_jobs (phase TEXT, origin_thread TEXT)",
+        )
+        .unwrap();
         conn.execute_batch(sql).unwrap();
         assert_eq!(owner_of(&conn, "hs-old"), "main");
         assert_eq!(
@@ -596,27 +601,52 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM chat_threads", [], |r| r.get(0))
             .unwrap();
         assert_eq!(chats, 4, "no chat is removed");
+    }
 
-        // A coder job still working reports to the main chat too; a finished one does not.
-        conn.execute_batch(
-            "PRAGMA foreign_keys = OFF;
-             INSERT INTO coder_jobs (task_id, repo, budget_usd, phase, origin_thread, created_at, updated_at)
-               VALUES ('tk-w', 'o/r', 1, 'working', 'old', 'a', 'a'),
-                      ('tk-d', 'o/r', 1, 'done', 'old', 'a', 'a');
-             PRAGMA foreign_keys = ON;",
-        )
-        .unwrap();
-        conn.execute_batch(sql).unwrap();
-        let origin = |id: &str| -> String {
-            conn.query_row(
-                "SELECT origin_thread FROM coder_jobs WHERE task_id = ?1",
-                [id],
-                |r| r.get(0),
+    #[test]
+    fn the_retired_coder_job_table_is_dropped_on_fresh_and_existing_databases() {
+        let has_table = |c: &rusqlite::Connection| -> bool {
+            c.query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('coder_jobs','idx_coder_jobs_phase')",
+                [],
+                |r| r.get::<_, i64>(0),
             )
             .unwrap()
+                > 0
         };
-        assert_eq!(origin("tk-w"), "main");
-        assert_eq!(origin("tk-d"), "old");
+        let fresh = rusqlite::Connection::open_in_memory().unwrap();
+        super::run(&fresh).unwrap();
+        assert!(!has_table(&fresh));
+
+        // A database from before the retirement, holding a job row.
+        let existing = rusqlite::Connection::open_in_memory().unwrap();
+        let idx = super::MIGRATIONS
+            .iter()
+            .position(|(v, _)| *v == "217_retire_coder_jobs")
+            .unwrap();
+        super::apply(&existing, &super::MIGRATIONS[..idx]).unwrap();
+        assert!(has_table(&existing));
+        existing
+            .execute_batch(
+                "PRAGMA foreign_keys = OFF;
+                 INSERT INTO initiatives (id, space_id, name, slug, id_prefix)
+                   VALUES ('in-1', 'personal', 'Work', 'work', 'W');
+                 INSERT INTO coder_jobs (task_id, repo, budget_usd, created_at, updated_at)
+                   VALUES ('tk-1', 'o/r', 1, 'a', 'a');
+                 PRAGMA foreign_keys = ON;",
+            )
+            .unwrap();
+        super::run(&existing).unwrap();
+        assert!(!has_table(&existing));
+        let initiatives: i64 = existing
+            .query_row(
+                "SELECT COUNT(*) FROM initiatives WHERE id = 'in-1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(initiatives, 1, "the rest of the database is kept");
+        super::run(&existing).unwrap();
     }
 
     #[test]

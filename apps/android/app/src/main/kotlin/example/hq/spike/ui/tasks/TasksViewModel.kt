@@ -108,8 +108,6 @@ data class TasksUi(
     val filterOpen: Boolean = false,
     /** The briefing page for an initiative, while it is open. */
     val briefing: BriefingUi? = null,
-    /** The edge worker, read when the new-task sheet opens; null until then or when HQ did not say. */
-    val edge: HqClient.EdgeWorker? = null,
     /** While you were away: what HQ's checks did in the last 24 hours, on this phone and on a server HQ. */
     val away: AwayUi = AwayUi(),
     /** The words of this screen; the view model and the screen both set it, and no list shows without it. */
@@ -746,7 +744,6 @@ class TasksViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Opening the sheet also asks HQ whether its edge worker takes tasks, so the sheet can offer it. */
     private fun quick(q: QuickState?) {
         val now = _state.value.quick
         val opening = now == null && q != null
@@ -754,11 +751,6 @@ class TasksViewModel(app: Application) : AndroidViewModel(app) {
         if (q == null) quickPark.closing(now)
         val shown = if (opening && q != null) quickPark.opening(q) else q
         _state.update { it.copy(quick = shown) }
-        if (!opening) return
-        viewModelScope.launch {
-            val edge = try { client.edgeWorker() } catch (e: HqUnavailable) { null }
-            _state.update { it.copy(edge = edge ?: it.edge) }
-        }
     }
 
     private fun saveQuick() {
@@ -768,25 +760,16 @@ class TasksViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(quick = q.copy(saving = true, error = null)) }
         viewModelScope.launch {
             try {
-                val body = JSONObject().put("title", parsed.title).put("created_by", "operator").put("external_id", "${q.key}-${listOf(q.text, q.notes, q.priority, q.due, q.repo).hashCode()}")
+                val body = JSONObject().put("title", parsed.title).put("created_by", "operator").put("external_id", "${q.key}-${listOf(q.text, q.notes, q.priority, q.due).hashCode()}")
                 (q.priority ?: parsed.priority)?.let { body.put("priority", it) }
                 parsed.startDate?.let { body.put("start_date", it.toString()) }
                 q.due?.let { body.put("due_date", it.toString()) }
-                val edge = _state.value.edge
-                val repo = q.repo?.takeIf { edge != null && it in edge.repos }
-                val description = TasksLogic.edgeDescription(repo, q.notes)
+                val description = q.notes.trim()
                 if (description.isNotBlank()) body.put("description", description)
-                if (repo != null && edge != null) body.put("tags", org.json.JSONArray(listOf(edge.tag)))
                 parsed.initiative?.let { body.put("initiative", it.replaceFirstChar { c -> c.uppercase() }) }
                 client.createTask(body)
                 _state.update { it.copy(quick = null) }
-                say(
-                    when {
-                        repo != null -> w().s(R.string.tasks_task_added_edge)
-                        q.repo != null -> w().s(R.string.tasks_task_added_no_code, q.repo)
-                        else -> w().s(R.string.tasks_task_added)
-                    },
-                )
+                say(w().s(R.string.tasks_task_added))
                 refresh()
             } catch (e: HqUnavailable) {
                 _state.update { it.copy(quick = it.quick?.copy(saving = false, error = why(e, R.string.tasks_add_sub_no_reply))) }

@@ -142,7 +142,7 @@ function SettingsLayout() {
     else if (home && wide) void navigate({ to: LANDING_PATH, replace: true })
   }, [hash, home, wide, navigate])
 
-  // Lite has no HQ Coder, so it is never asked.
+  // Lite has no GitHub integration, so it is never asked.
   const github = githubTrail(useQuery({ queryKey: GITHUB_QUERY_KEY, queryFn: githubApi.status, enabled: !lite, retry: false }).data)
   const trailing = useTrailing(hub, phone, backup, github)
   const needsLook = [

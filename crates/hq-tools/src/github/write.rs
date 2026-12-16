@@ -1,6 +1,6 @@
 //! `github_write`: a tarball checkout's changes as an `hq/` branch and a pull request, nothing more.
 //! A worker reads untrusted repository text by design, so instead of a taint gate everything
-//! published is scanned for credentials (see `docs/plans/edge-coding-worker.md`).
+//! published is scanned for credentials (see `docs/plans/edge-coding-worker.md`, the `hq-edge` harness).
 
 use std::path::{Path, PathBuf};
 

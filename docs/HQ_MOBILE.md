@@ -192,21 +192,19 @@ computer" through the share sheet) and a **Scan the code** button that opens the
 sheet asks HQ again when the owner comes back to it. See "One command, for the phone app" in
 [JOIN_A_MACHINE.md](JOIN_A_MACHINE.md).
 
-**Start a helper.** The sheet lists HQ Coder and then the agents the chosen computer really has:
+**Start a helper.** The sheet lists the agents the chosen computer really has:
 each computer looks along the PATH its agents start with (`host.programs`), and a computer too old to answer lists every agent HQ knows. Any helper can start
 connected to a note (added to its first message, up to 8000 characters), a task (the task records
 its work) or a repository (named in its first message). With a task attached, the words are
 optional.
 
-**HQ Coder.** The start sheet also offers HQ's own worker, which needs no
-computer. After GitHub's install page, "Back to HQ" (`hq://helpers/github`) reopens the sheet, which
-says the connection worked. Connect GitHub makes the person's own private GitHub App in a Custom Tab; its key stays in
-`<hq dir>/github/` on the phone (mode 0600, outside the vault), and nobody else, the HQ project
-included, holds a way in. HQ fetches the repository, a sub-agent edits it, GitHub's CI tests the `hq/`
-branch and the person reviews and merges. A repository whose workflows use secrets, or that has a
-preview host, waits for the owner's confirmation. The same sheet, also under Settings, takes the job:
-pick a repository, say what should change and press Start, with the task's budget in view. Pressing
-Start is the owner's yes to the first task. Plan and phone results:
+**Coding on GitHub from HQ itself.** Connect GitHub makes the person's own private GitHub App in a
+Custom Tab; its key stays in `<hq dir>/github/` on the phone (mode 0600, outside the vault), and
+nobody else, the HQ project included, holds a way in. After GitHub's install page, "Back to HQ"
+(`hq://helpers/github`) reopens the sheet, which says the connection worked. HQ's own coding
+worker is the `hq-edge` harness (`harness_session_spawn` with `harness: "hq-edge"`): it fetches the
+repository, edits it, GitHub's CI tests the `hq/` branch and the person reviews and merges. The old
+phone start button and job controls for the retired queue are gone. Plan:
 [plans/mobile-helpers.md](plans/mobile-helpers.md).
 
 ## The bridge on the phone

@@ -134,7 +134,7 @@ pub(super) fn bind(record: &SharedRecord, state: &Arc<WsState>) {
     port_of(record).lock().state = Some(Arc::downgrade(state));
 }
 
-/// Hands a steer directly to a running turn's existing session inbox (used by HQ Coder steer).
+/// Hands a steer directly to a running turn's existing session inbox (used by a chat steer).
 pub(super) fn inject(record: &SharedRecord, text: String) {
     let port = port_of(record);
     let mut inner = port.lock();

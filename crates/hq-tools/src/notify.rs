@@ -35,7 +35,6 @@ const MAX_DEDUP_CHARS: usize = 200;
 /// model cannot take a key and suppress the alert HQ raises for a blocked helper.
 pub const RESERVED_DEDUP_PREFIXES: &[&str] = &[
     "device-sign-in:",
-    "edge-worker-dispatch",
     "session-blocked-",
     "session-finished-",
     "fleet-digest-",

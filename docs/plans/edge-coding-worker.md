@@ -1,5 +1,8 @@
 # Edge coding worker
 
+> **Retired.** The `hq_coder` tool, the `edge-task` queue and its daemon task were removed in slice 5 of the edge harness work. Coding on GitHub from HQ is now `harness_session_spawn` with `harness: "hq-edge"` (`crates/hq-tools/src/harness_session/edge/`). Kept as a record of the design.
+
+
 HQ's own agent loop doing small coding tasks on a phone, with no laptop and no third-party coding
 agent. The phone fetches a repository, a sub-agent edits it with HQ's file tools, and the result
 goes back to GitHub as a branch and a pull request. CI on that pull request is the test runner:

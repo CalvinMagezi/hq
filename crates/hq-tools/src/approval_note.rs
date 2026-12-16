@@ -108,7 +108,6 @@ pub fn title_for(tool: &str, args: &Value) -> Option<String> {
         crate::job_card::TOOL => "run one long job without asking at every step",
         crate::e2e::TOOL => "test a web app in a browser",
         crate::helper_setup::TOOL => "install coding helpers",
-        crate::github::coder::CODER_TOOL => "start or change a coding job",
         crate::harness_session::unsandboxed::SPAWN_TOOL => {
             return Some(if crate::harness_session::unsandboxed::requested(args) {
                 "HQ wants to start a helper with its sandbox off".into()

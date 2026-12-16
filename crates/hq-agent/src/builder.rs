@@ -56,29 +56,6 @@ impl SessionProfile {
     }
 }
 
-/// All the unattended coding worker's own turn may call. It reads text anyone may have written, so
-/// this is a list of what it needs and not of what to take away: a new tool stays out by default.
-pub const WORKER_TOOLS: &[&str] = &[
-    "load_skill",
-    "task_get",
-    "task_claim",
-    "task_heartbeat",
-    "task_release",
-    "task_comment_add",
-    "task_comment_list",
-    "github_clone",
-    "github_read",
-    "github_write",
-    "coder_context",
-    "tool_output_read",
-    "spawn_subagents",
-    "subagent_run_status",
-    "subagent_run_result",
-    "subagent_run_list",
-    "report_progress",
-    "notify_owner",
-];
-
 /// Tools that survive the `SessionProfile` filter regardless of their
 /// `tool_policy()`.
 ///
@@ -246,8 +223,6 @@ pub struct SessionBuilder {
     session_profile: SessionProfile,
     /// Tools whose name starts with one of these are left out of the session.
     tool_deny_prefixes: Vec<String>,
-    /// Set for an unattended coding worker: the folder its sub-agents are confined to.
-    worker_checkouts: Option<PathBuf>,
     /// Why the session counts as having read untrusted text before its first tool call.
     untrusted_input: Option<String>,
     /// Taint an earlier turn's reply left in the model's view; see [`Self::inherited_taint`].
@@ -301,7 +276,6 @@ impl SessionBuilder {
             identity: None,
             session_profile: SessionProfile::Standard,
             tool_deny_prefixes: Vec::new(),
-            worker_checkouts: None,
             untrusted_input: None,
             inherited_taint: None,
             seen_urls_thread: None,
@@ -481,13 +455,6 @@ impl SessionBuilder {
     /// the profile or policy would otherwise allow.
     pub fn deny_tool_prefixes(mut self, prefixes: Vec<String>) -> Self {
         self.tool_deny_prefixes = prefixes;
-        self
-    }
-
-    /// The unattended coding worker: its own turn has only [`WORKER_TOOLS`], and every sub-agent
-    /// it starts is confined to `checkouts`, with file tools and no shell.
-    pub fn worker_preset(mut self, checkouts: PathBuf) -> Self {
-        self.worker_checkouts = Some(checkouts);
         self
     }
 
@@ -730,11 +697,7 @@ impl SessionBuilder {
             .flatten();
         // A read-only session cannot write a plan, so it is not told to.
         let plans_in_hq = self.permission_mode != PermissionMode::DontAsk
-            && prompt::plans_in_hq(
-                &governed_registry.names().collect(),
-                self.subagent_depth,
-                self.worker_checkouts.is_some(),
-            );
+            && prompt::plans_in_hq(&governed_registry.names().collect(), self.subagent_depth);
         let weak_catalog = matches!(self.session_profile, SessionProfile::Weak)
             .then(|| governed_registry.catalog_block_by_category())
             .filter(|b| !b.is_empty());

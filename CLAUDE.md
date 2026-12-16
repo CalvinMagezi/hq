@@ -230,6 +230,7 @@ reference to them in old notes or skills as stale:
   store), `hq-crypto`, `hq-calendar`, `hq-sync`, `hq-tui` and `hq-codegraph`.
   Email goes through the `gws` CLI; agents orient with `grep` and line-range
   reads instead of a code graph.
+- The legacy GitHub coding queue (`edge-task`, `/api/coder`); use `hq-edge` sessions.
 - ClickUp and Trello task mirroring. Tasks are native (see `crates/hq-tools/CLAUDE.md`).
 
 The MCP registry is a 2-tool gateway (`hq_discover`, `hq_call`); call

@@ -33,7 +33,7 @@ data class SettingsSnapshot(
     val forecast: JSONObject? = null,
     /** What HQ says about the vault (/api/vault-status): its path and, from a build that has it, how many notes are indexed. */
     val vault: JSONObject? = null,
-    /** Where the GitHub connection stands (/api/github). Null from an HQ without HQ Coder. */
+    /** Where the GitHub connection stands (/api/github). Null from an HQ without GitHub support. */
     val github: JSONObject? = null,
 )
 
@@ -41,7 +41,7 @@ data class SettingsSnapshot(
 enum class SettingsPage { Home, Safety, Keys, Messaging, Devices, Spending, About, Background, KeepRunning, Notifications, Origins, Computers, CaptureWidgets, SetupApp, PairApp, Technical, Noticed, Update, Assistant, Calendar, Contacts, Finance, Suggests, Reminders, Memory, Access, Topics, Privacy }
 
 /** The Settings row that opens the GitHub connection. */
-const val HQ_CODER_ROW = "github"
+const val GITHUB_ROW = "github"
 
 /** The Settings row that opens What HQ suggests; its line is fixed, it needs nothing from HQ to be worded. */
 const val SUGGESTS_ROW = "suggests"
@@ -245,7 +245,7 @@ object SettingsWords {
         HomeRowSpec(SettingsPage.Messaging, "chat", R.string.row_messaging),
         HomeRowSpec(SettingsPage.Devices, "phone", R.string.devices_title),
         HomeRowSpec(SettingsPage.Computers, "computer", R.string.settings_page_computers),
-        HomeRowSpec(null, HQ_CODER_ROW, R.string.row_github),
+        HomeRowSpec(null, GITHUB_ROW, R.string.row_github),
         HomeRowSpec(SettingsPage.Topics, TOPICS_ROW, R.string.topic_set_title),
     )
 
@@ -401,7 +401,7 @@ object SettingsWords {
     /** Pages whose line comes from this phone, not from HQ. */
     private val LOCAL_PAGES = setOf(SettingsPage.About, SettingsPage.Update, SettingsPage.Technical, SettingsPage.Privacy, SettingsPage.Background, SettingsPage.Devices)
 
-    /** Who GitHub is connected to, or the step that is left; what HQ Coder is, while HQ has not said. */
+    /** Who GitHub is connected to, or the step that is left; default wording while HQ has not said. */
     fun githubStatus(w: Words, g: JSONObject?): String = when (g?.optString("standing")) {
         "connected" -> w.s(R.string.github_connected_as, g.text("owner").orEmpty())
         "needs_install" -> w.s(R.string.trail_github_install)

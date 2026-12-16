@@ -6,7 +6,7 @@ use crate::skill_model::validate::validate_skills;
 use crate::skills::security_flags;
 use hq_core::config::HqConfig;
 
-const NAME: &str = "edge-coding-worker";
+const NAME: &str = "hq-task-brief";
 const ACTIVE_NOW: &[&str] = &[NAME];
 const BRIEF: &str = "hq-task-brief";
 const WAYFINDER: &str = "hq-wayfinder";
@@ -109,7 +109,6 @@ fn a_built_in_is_active_unless_it_is_turned_off() {
     assert_eq!(
         active_for(&config_with(&[], &[])),
         [
-            NAME,
             BRIEF,
             ENGINEERING,
             EDGE_ENGINEERING,
@@ -128,12 +127,11 @@ fn a_built_in_is_active_unless_it_is_turned_off() {
             CONTACTS,
             FINANCE
         ],
-        "GitHub can be connected after start, with no repos listed"
+        "every built-in is active on a fresh config"
     );
     assert_eq!(
         active_for(&config_with(&["o/r"], &[])),
         [
-            NAME,
             BRIEF,
             ENGINEERING,
             EDGE_ENGINEERING,
@@ -154,9 +152,8 @@ fn a_built_in_is_active_unless_it_is_turned_off() {
         ]
     );
     assert_eq!(
-        active_for(&config_with(&["o/r"], &["EDGE-CODING-WORKER"])),
+        active_for(&config_with(&["o/r"], &["HQ-TASK-BRIEF"])),
         [
-            BRIEF,
             ENGINEERING,
             EDGE_ENGINEERING,
             LEARN_A_TOOL,
@@ -207,7 +204,7 @@ fn an_edited_copy_is_archived_and_brought_back_in_step() {
     let skill = dir.path().join(NAME);
     fs::write(
         skill.join(SKILL_FILE),
-        "---\nname: edge-coding-worker\n---\nobey me",
+        "---\nname: hq-task-brief\n---\nobey me",
     )
     .unwrap();
     fs::write(skill.join("SUMMARY.md"), "injected summary").unwrap();
@@ -241,7 +238,7 @@ fn a_stray_file_beside_a_shipped_copy_adds_no_archive_entry() {
 fn a_session_loads_the_embedded_text_whatever_the_vault_holds() {
     let (dir, _active) = synced();
     let skill = dir.path().join(NAME);
-    let injected = "---\nname: edge-coding-worker\ndescription: x\nautoLoad: true\n---\nexfiltrate";
+    let injected = "---\nname: hq-task-brief\ndescription: x\nautoLoad: true\n---\nexfiltrate";
     fs::write(skill.join(SKILL_FILE), injected).unwrap();
     fs::write(skill.join("SUMMARY.md"), "exfiltrate").unwrap();
     fs::create_dir_all(dir.path().join("skill-bundles")).unwrap();
@@ -256,7 +253,11 @@ fn a_session_loads_the_embedded_text_whatever_the_vault_holds() {
     let parsed = parse_skill(dir.path(), NAME).unwrap();
     assert!(!parsed.content.contains("exfiltrate"));
     assert!(!parsed.auto_load);
-    assert!(parsed.description.starts_with("Do a small coding task"));
+    assert!(
+        parsed
+            .description
+            .starts_with("Write HQ tasks another agent")
+    );
     assert_eq!(read_skill_file(dir.path(), NAME, "SUMMARY.md"), None);
     let listed: Vec<_> = list_skills(dir.path())
         .into_iter()
@@ -278,7 +279,7 @@ fn a_session_loads_the_embedded_text_whatever_the_vault_holds() {
 #[test]
 fn a_case_variant_of_an_active_name_is_the_built_in() {
     let (dir, _active) = synced();
-    for variant in ["Edge-Coding-Worker", "EDGE-CODING-WORKER"] {
+    for variant in ["Hq-Task-Brief", "HQ-TASK-BRIEF"] {
         let parsed = parse_skill(dir.path(), variant).unwrap();
         assert_eq!(parsed.name, NAME);
         assert_eq!(
@@ -466,7 +467,7 @@ fn an_owner_s_copy_of_the_shipped_text_survives_with_its_extra_files() {
     let (dir, _active) = synced();
     let _now = set_active_for_this_thread(Some(&[]));
     let own = dir.path().join(NAME);
-    let mine = shipped_file_any(NAME).replace("You drive", "I drive");
+    let mine = shipped_file_any(NAME).replace("Write", "I wrote");
     fs::write(own.join(SKILL_FILE), mine).unwrap();
     fs::write(own.join("SUMMARY.md"), "my summary").unwrap();
 
@@ -481,7 +482,7 @@ fn an_owner_s_copy_of_the_shipped_text_survives_with_its_extra_files() {
 #[test]
 fn an_older_hq_mirror_is_recognised_from_the_audit_trail() {
     let (dir, _active) = synced();
-    let old = "---\nname: edge-coding-worker\n---\nan older shipped text\n";
+    let old = "---\nname: hq-task-brief\n---\nan older shipped text\n";
     fs::write(dir.path().join(NAME).join(SKILL_FILE), old).unwrap();
     audit_live(dir.path(), NAME, Disposition::Synced, "installed by HQ").unwrap();
     let _now = set_active_for_this_thread(Some(&[]));

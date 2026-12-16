@@ -118,13 +118,7 @@ private fun Feed(ui: HelpersUi, actions: HelpersActions) {
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 104.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (ui.unanswered) item(key = "unanswered") { example.hq.spike.ui.shell.NotAnsweringLine(stringResource(R.string.helpers_offline_line), actions.onRefresh) }
         if (shown.isEmpty() && ui.loaded && !ui.unanswered) item { Text(emptyWords(ui.filter), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(vertical = 8.dp)) }
-        val own = live.filter { it.own }
-        val others = live.filter { !it.own }
-        items(others, key = { it.id }) { HelperCardView(it, actions) }
-        if (own.isNotEmpty()) {
-            item(key = "own-title") { Text(stringResource(R.string.helpers_own_work).uppercase(), style = HqType.Group, color = Mts.InkMuted, modifier = Modifier.asHeading().padding(top = 8.dp)) }
-            items(own, key = { it.id }) { HelperCardView(it, actions) }
-        }
+        items(live, key = { it.id }) { HelperCardView(it, actions) }
         if (past.isNotEmpty()) {
             val open = ui.finishedOpen || ui.filter == HelperFilter.Finished
             item(key = "finished") { FinishedRow(past, open) { actions.onToggleFinished() } }
@@ -147,18 +141,16 @@ private fun HelperCardView(c: HelperCard, actions: HelpersActions) {
     val waiting = c.state == HelperState.NeedsOk
     Column(
         Modifier.fillMaxWidth().clip(shape).background(Mts.Surface100).border(1.dp, if (waiting) Mts.Amber else Mts.Hairline, shape)
-            .then(if (c.own) Modifier.drawBehind { drawRect(Mts.BrandIndigo, size = Size(OWN_RULE.toPx(), size.height)) } else Modifier)
             .clickable(role = Role.Button, onClickLabel = stringResource(R.string.inbox_open_helper)) { actions.onOpen(c.id) }.padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
             Text(c.title, style = HqType.BodyBold.copy(fontSize = 17.sp), color = Mts.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            StatePill(c.state, c.own)
+            StatePill(c.state)
         }
         Text(listOf(stringResource(R.string.helpers_agent_where, c.agent, c.where), c.time).filter { it.isNotBlank() }.joinToString(" · "), style = HqType.BodySm, color = Mts.InkMuted)
         c.unsandboxed?.let { Text(HelperWords.unsandboxedBadge(example.hq.spike.ui.shell.rememberWords(), it), style = HqType.NavLabel, color = Mts.DangerText) }
         Text(c.line, style = HqType.BodySm, color = Mts.Ink)
-        c.job?.let { Text(HelperWords.jobLine(example.hq.spike.ui.shell.rememberWords(), it), style = HqType.BodySm, color = Mts.InkMuted) }
         if (c.state == HelperState.Working) WorkingBar()
         if (waiting && c.ask != null && HelperWords.canAnswerInline(c.ask)) {
             if (c.ask.kind == AskKind.Command) Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Mts.Surface000).padding(horizontal = 10.dp, vertical = 8.dp)) {
@@ -204,7 +196,7 @@ internal fun OutlineButton(label: String, modifier: Modifier = Modifier, enabled
 }
 
 @Composable
-internal fun StatePill(state: HelperState, own: Boolean = false) {
+internal fun StatePill(state: HelperState) {
     val (color, spin) = when (state) {
         HelperState.NeedsOk -> Mts.Amber to false
         HelperState.Working -> Mts.BrandBlue to true
@@ -216,7 +208,7 @@ internal fun StatePill(state: HelperState, own: Boolean = false) {
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         if (spin) Spinner(14, color)
-        Text(HelperWords.stateWords(example.hq.spike.ui.shell.rememberWords(), state, own), style = HqType.NavLabel, color = color)
+        Text(HelperWords.stateWords(example.hq.spike.ui.shell.rememberWords(), state), style = HqType.NavLabel, color = color)
     }
 }
 
@@ -241,7 +233,7 @@ private fun PastRow(c: HelperCard, onClick: () -> Unit) {
     val shape = RoundedCornerShape(12.dp)
     Column(Modifier.fillMaxWidth().clip(shape).border(1.dp, Mts.Hairline, shape).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp)) {
         Text(c.title, style = HqType.BodyBold, color = Mts.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Text(listOf(HelperWords.stateWords(example.hq.spike.ui.shell.rememberWords(), c.state, c.own), c.agent, c.time).filter { it.isNotBlank() }.joinToString(" · "), style = HqType.BodySm, color = Mts.InkMuted)
+        Text(listOf(HelperWords.stateWords(example.hq.spike.ui.shell.rememberWords(), c.state), c.agent, c.time).filter { it.isNotBlank() }.joinToString(" · "), style = HqType.BodySm, color = Mts.InkMuted)
         if (c.generic && c.folder.isNotBlank()) Text(c.folder, style = SmallText, color = Mts.InkMuted)
     }
 }

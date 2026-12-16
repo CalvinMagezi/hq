@@ -1,5 +1,8 @@
 # Reading a whole repository from the phone
 
+> **Retired.** The `hq_coder` tool, the `edge-task` queue and its daemon task were removed in slice 5 of the edge harness work. Coding on GitHub from HQ is now `harness_session_spawn` with `harness: "hq-edge"` (`crates/hq-tools/src/harness_session/edge/`). Kept as a record of the design.
+
+
 Study and first build, 2026-12-08. The daily flow: on a low-end Android phone (a Galaxy A32), have HQ get a repository onto the phone, then fan out helpers to read it and come back with a deep analysis. Everything below was run, not guessed, except where it says "estimate" or "only the A32 can confirm".
 
 ## What already existed (and one correction)

@@ -22,7 +22,7 @@ const mk = (id: string, over: Partial<NotificationItem> = {}): NotificationItem 
 })
 
 describe('chat approvals filtering and safety', () => {
-  test('approvalsForThread includes every owner-answer item with chat === threadId (dialogs, commands, coder, skill holds)', () => {
+  test('approvalsForThread includes every owner-answer item with chat === threadId (dialogs, commands, skill holds)', () => {
     const dialog = mk('dlg', {
       chat: 'th-1',
       actions: ['dismiss'],
@@ -40,12 +40,11 @@ describe('chat approvals filtering and safety', () => {
       },
     })
     const cmd = mk('cmd', { chat: 'th-1', metadata: { extra: { source_task: 'session-command' } } })
-    const coder = mk('coder', { chat: 'th-1', metadata: { extra: { source_task: 'edge-worker-dispatch' } } })
     const notice = mk('notice', { chat: 'th-1', actions: ['dismiss'] })
     const otherThread = mk('other', { chat: 'th-2' })
 
-    const matched = approvalsForThread([dialog, cmd, coder, notice, otherThread], 'th-1')
-    expect(matched.map((i) => i.id)).toEqual(['dlg', 'cmd', 'coder'])
+    const matched = approvalsForThread([dialog, cmd, notice, otherThread], 'th-1')
+    expect(matched.map((i) => i.id)).toEqual(['dlg', 'cmd'])
     expect(needsOwnerAnswer(notice)).toBe(false)
   })
 

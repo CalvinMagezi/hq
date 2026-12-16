@@ -120,8 +120,6 @@ data class HelpersUi(
     val loaded: Boolean = false,
     val offline: Boolean = false,
     val rows: List<HelperRow> = emptyList(),
-    /** HQ's own edge worker on this phone: its newest runs, shown with the helpers. */
-    val edgeRuns: List<HqClient.EdgeRun> = emptyList(),
     /** What each blocked helper is asking, read from its screen. */
     val asks: Map<String, BlockedPrompt> = emptyMap(),
     /** The last words on each working helper's screen, for the line under its title. */
@@ -131,15 +129,8 @@ data class HelpersUi(
     val open: HelperOpen? = null,
     val start: StartForm? = null,
     val githubOpen: Boolean = false,
-    /** The ask id of the coding job whose page is open. */
-    val openJob: String? = null,
-    val jobNote: String = "",
     val github: HqClient.GithubLink? = null,
     val githubError: String? = null,
-    val taskBudgetUsd: Double = 0.0,
-    val githubRepo: String? = null,
-    val githubJob: String = "",
-    val githubStarted: Boolean = false,
     /** The owner just came back from connecting GitHub, so the sheet says it worked. */
     val githubJustConnected: Boolean = false,
     /** This phone's HQ runs in standby, which takes no queued work. */
@@ -153,11 +144,11 @@ data class HelpersUi(
 ) {
     val cards: List<HelperCard> get() {
         val w = words ?: return emptyList()
-        return (rows.filter { !it.archived }.map { HelperWords.card(w, it, asks[it.id], now, lastWords[it.id]) } + edgeRuns.map { HelperWords.edgeCard(w, it, now) })
+        return rows.filter { !it.archived }.map { HelperWords.card(w, it, asks[it.id], now, lastWords[it.id]) }
             .sortedWith(HelperWords.order)
     }
     /** HQ did not answer and no list was ever read, so a blank screen would read as "no helpers". */
-    val unanswered: Boolean get() = loaded && offline && rows.isEmpty() && edgeRuns.isEmpty()
+    val unanswered: Boolean get() = loaded && offline && rows.isEmpty()
     fun count(filter: HelperFilter) = cards.count { matches(it, filter) }
     val openCard: HelperCard? get() = open?.let { o -> cards.firstOrNull { it.id == o.id } }
 }
@@ -213,14 +204,7 @@ class HelpersActions(
     val onGithubInstall: () -> Unit = {},
     val onGithubConfirm: (String) -> Unit = {},
     val onGithubDisconnect: () -> Unit = {},
-    val onGithubRepo: (String) -> Unit = {},
-    val onGithubJob: (String) -> Unit = {},
-    val onGithubStart: () -> Unit = {},
     val onGithubTurnOn: () -> Unit = {},
-    val onJobClose: () -> Unit = {},
-    val onJobNote: (String) -> Unit = {},
-    val onJobControl: (String) -> Unit = {},
-    val onJobChat: () -> Unit = {},
     val onGrantsOpen: () -> Unit = {},
     val onGrantsClose: () -> Unit = {},
     val onGrantsRefresh: () -> Unit = {},
@@ -283,20 +267,13 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
         onAttachClear = { kind -> _state.update { s -> s.copy(start = s.start?.withAttached(kind, null)?.copy(error = null)) } },
         onDismissLine = { _state.update { it.copy(line = null) } },
         onGithubOpen = { _state.update { it.copy(githubOpen = true, githubError = null) }; refreshGithub() },
-        onGithubClose = { _state.update { it.copy(githubOpen = false, githubStarted = false, githubJustConnected = false) } },
+        onGithubClose = { _state.update { it.copy(githubOpen = false, githubJustConnected = false) } },
         onGithubRefresh = ::refreshGithub,
         onGithubConnect = { awaitingGithub = true; githubCall { openGithub(client.postJson("/api/github/connect").optString("url")) } },
         onGithubInstall = { awaitingGithub = true; _state.value.github?.installUrl?.let(::openGithub) },
         onGithubConfirm = { repo -> githubCall { client.postJson("/api/github/repos/confirm", JSONObject().put("repo", repo)) } },
         onGithubDisconnect = { githubCall { openGithub(client.postJson("/api/github/disconnect").optString("settings_url")) } },
-        onGithubRepo = { r -> _state.update { it.copy(githubRepo = r) } },
-        onGithubJob = { j -> _state.update { it.copy(githubJob = j, githubStarted = false, githubError = null) } },
-        onGithubStart = ::startGithubJob,
         onGithubTurnOn = ::turnOnHq,
-        onJobClose = { _state.update { it.copy(openJob = null, jobNote = "") } },
-        onJobNote = { n -> _state.update { it.copy(jobNote = n) } },
-        onJobControl = ::controlJob,
-        onJobChat = ::openJobChat,
         onGrantsOpen = ::openGrants,
         onGrantsClose = { editOpen { it.copy(grantsOpen = false, grantsError = null) } },
         onGrantsRefresh = ::refreshGrants,
@@ -304,13 +281,6 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
         onStopEverythingAsk = ::askStopEverything,
         onStopEverything = ::stopEverything,
     )
-
-    private fun openRun() = _state.value.let { s -> s.edgeRuns.firstOrNull { it.askId == s.openJob } }
-
-    private fun openJobChat() {
-        val thread = openRun()?.threadId ?: return
-        _state.update { it.copy(openJob = null, jobNote = "", followed = thread) }
-    }
 
     private fun openGrants() {
         val id = _state.value.open?.id ?: return
@@ -370,43 +340,6 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** One of the owner's controls on a job, by the action names of `POST /api/coder/{action}`. */
-    private fun controlJob(action: String) {
-        val run = openRun() ?: return
-        val body = org.json.JSONObject().put("task", run.taskId).put("text", _state.value.jobNote.trim())
-        viewModelScope.launch {
-            try {
-                client.postJson("/api/coder/$action", body)
-                _state.update { it.copy(jobNote = "", githubError = null) }
-                refresh()
-            } catch (e: HqUnavailable) {
-                _state.update { it.copy(githubError = w().s(R.string.github_failed)) }
-            }
-        }
-    }
-
-    private fun startGithubJob() {
-        val s = _state.value
-        val link = s.github ?: return
-        val repo = HelperWords.chosenRepo(s.githubRepo, link.repos.filter { it.picked }.map { it.repo }) ?: return
-        val job = s.githubJob.trim()
-        if (job.isEmpty() || startingJob) return
-        startingJob = true
-        githubCall {
-            try {
-                // Pressing Start with the budget in view is the owner's yes to the first task.
-                if (!link.firstTaskConfirmed) client.postJson("/api/github/first-task")
-                client.createTask(HelperWords.githubTask(repo, job))
-                _state.update { it.copy(githubJob = "", githubStarted = true) }
-            } finally {
-                startingJob = false
-            }
-        }
-    }
-
-    /** A second tap while the first is on its way would queue, and pay for, the job twice. */
-    private var startingJob = false
-
     private fun turnOnHq() {
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             try {
@@ -434,11 +367,10 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 work()
                 val link = client.github()
-                val budget = client.edgeWorker().taskBudgetUsd
                 val paused = hqPaused()
-                val arrived = awaitingGithub && HelperWords.coderReady(link)
+                val arrived = awaitingGithub && HelperWords.githubConnected(link)
                 if (arrived) awaitingGithub = false
-                _state.update { it.copy(github = link, taskBudgetUsd = budget, hqPaused = paused, githubError = null, githubJustConnected = it.githubJustConnected || arrived) }
+                _state.update { it.copy(github = link, hqPaused = paused, githubError = null, githubJustConnected = it.githubJustConnected || arrived) }
             } catch (e: HqUnavailable) {
                 _state.update { it.copy(githubError = w().s(R.string.github_failed)) }
             }
@@ -476,8 +408,6 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun refresh() = refreshLock.withLock {
         val started = generation
         val rows = try { client.helpers() } catch (e: HqUnavailable) { null }
-        // The worker's runs are extra: when HQ does not say, the list keeps the last ones it had.
-        val edge = if (rows != null) try { client.edgeWorker().runs } catch (e: HqUnavailable) { null } else null
         if (frozen) return@withLock
         if (rows == null) {
             _state.update { it.copy(loaded = true, offline = true) }
@@ -492,7 +422,7 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
         val read = screens.mapNotNull { (id, lines) -> rows.first { it.id == id }.takeIf { it.agentStatus == "blocked" }?.let { HelperWords.blocked(lines)?.let { a -> id to a } } }.toMap()
         val asks = HelperWords.visibleAsks(read, answered, System.currentTimeMillis())
         val words = screens.mapNotNull { (id, lines) -> HelperWords.lastWords(lines)?.let { id to it } }.toMap()
-        _state.update { it.copy(loaded = true, offline = false, rows = rows, edgeRuns = edge ?: it.edgeRuns, asks = asks, lastWords = words, now = LocalDateTime.now(ZoneOffset.UTC)) }
+        _state.update { it.copy(loaded = true, offline = false, rows = rows, asks = asks, lastWords = words, now = LocalDateTime.now(ZoneOffset.UTC)) }
         val open = _state.value.open
         if (open != null && rows.none { it.id == open.id && !it.archived }) close()
     }
@@ -504,11 +434,6 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun open(id: String) {
-        // A run of HQ's own worker has no terminal to show: it opens its job page.
-        if (id.startsWith(HelperWords.EDGE_PREFIX)) {
-            _state.update { it.copy(openJob = id.removePrefix(HelperWords.EDGE_PREFIX)) }
-            return
-        }
         val card = _state.value.cards.firstOrNull { it.id == id } ?: return
         val page = if (card.state == HelperState.NeedsOk && card.ask != null) HelperPage.Ask else HelperPage.Detail
         _state.update { it.copy(open = HelperOpen(id, page)) }
@@ -770,11 +695,9 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
         s.copy(start = next.copy(harness = HelperWords.fitHarness(f.harness, next.chosenAgents())))
     }
 
-    /** HQ Coder's only repositories are the ones the App may touch, so a repository picked for another helper does not carry over. */
     private fun chooseHarness(harness: String) = _state.update { s ->
         val f = s.start ?: return@update s
-        val coderChanged = (harness == HelperWords.HQ_CODER) != (f.harness == HelperWords.HQ_CODER)
-        s.copy(start = f.copy(harness = harness, error = null, repo = if (coderChanged) null else f.repo, picking = if (coderChanged) null else f.picking))
+        s.copy(start = f.copy(harness = harness, error = null))
     }
 
     private var pickJob: Job? = null
@@ -804,33 +727,8 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
         AttachKind.Repo -> HelperWords.repoChoices(query, _state.value.github?.repos.orEmpty().filter { it.picked }.map { it.repo })
     }
 
-    /** HQ Coder takes the job on HQ itself: a task keeps its own words, otherwise the words typed here become one. */
-    private fun submitCoder(f: StartForm) {
-        val link = _state.value.github ?: return
-        val repo = HelperWords.coderRepo(f, link) ?: return
-        if (f.busy) return
-        val body = JSONObject().put("repo", repo)
-        if (f.task != null) body.put("tasks", org.json.JSONArray().put(f.task.id)) else body.put("job", f.job.trim())
-        f.note?.let { body.put("notes", org.json.JSONArray().put(it.id)) }
-        _state.update { it.copy(start = f.copy(busy = true, error = null)) }
-        viewModelScope.launch {
-            try {
-                // Pressing Start with the budget in view is the owner's yes to the first task.
-                if (!link.firstTaskConfirmed) client.postJson("/api/github/first-task")
-                client.postJson("/api/coder/start", body)
-                _state.update { it.copy(start = null) }
-                say(w().s(R.string.helpers_coder_started))
-                refresh()
-            } catch (e: HqUnavailable) {
-                val why = if (e.status == HTTP_CONFLICT) R.string.helpers_coder_public_note else R.string.github_failed
-                _state.update { s -> s.copy(start = s.start?.copy(busy = false, error = w().s(why))) }
-            }
-        }
-    }
-
     private fun submitStart() {
         val f = _state.value.start ?: return
-        if (f.harness == HelperWords.HQ_CODER) { submitCoder(f); return }
         val host = f.host
         if (f.busy || !HelperWords.canStartHelper(f) || host == null) return
         _state.update { it.copy(start = f.copy(busy = true, error = null)) }
@@ -862,7 +760,6 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
         const val SCREEN_MS = 5_000L
         const val LINE_MS = 4_000L
         const val PICK_PAUSE_MS = 250L
-        const val HTTP_CONFLICT = 409
         const val TASK_COMPLETE = "complete"
         /** More lines than the poll reads, so the check never shares the poll's cached read. */
         const val CHECK_LINES = 81

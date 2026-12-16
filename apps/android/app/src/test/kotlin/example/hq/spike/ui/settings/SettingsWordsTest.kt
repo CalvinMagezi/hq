@@ -277,7 +277,7 @@ class SettingsWordsTest {
         val rows = SettingsWords.accountRows(testWords(), SettingsSnapshot(settings = settings))
         assertEquals(listOf("Messaging apps", "Computers and tools", "GitHub"), rows.map { it.title })
         assertEquals(listOf(SettingsPage.Messaging, SettingsPage.Computers, null), rows.map { it.page })
-        assertEquals(HQ_CODER_ROW, rows.last().key)
+        assertEquals(GITHUB_ROW, rows.last().key)
     }
 
     @Test fun whatHqDoesByItselfKeepsTheFourFullPagesOneTapAway() {
@@ -408,12 +408,12 @@ class SettingsWordsTest {
     }
 
     @Test fun theGithubRowSaysWhereTheConnectionStands() {
-        fun row(json: String?) = SettingsWords.accountRows(testWords(), SettingsSnapshot(github = json?.let(::JSONObject))).first { it.key == HQ_CODER_ROW }
+        fun row(json: String?) = SettingsWords.accountRows(testWords(), SettingsSnapshot(github = json?.let(::JSONObject))).first { it.key == GITHUB_ROW }
         assertEquals("Connected to octo", row("""{"standing":"connected","owner":"octo"}""").status)
         assertEquals("Not connected", row("""{"standing":"not_connected"}""").status)
         assertTrue(row("""{"standing":"reconnect","owner":"octo"}""").warn)
         assertTrue(row("""{"standing":"needs_install","owner":"octo"}""").warn)
-        // An HQ that has not answered, or has no HQ Coder, keeps the line that says what it is.
+        // An HQ that has not answered keeps the line that says what it is.
         assertEquals("HQ changes your code for you", row(null).status)
     }
 

@@ -499,24 +499,6 @@ fn cases() -> Vec<Case> {
             json!({"session_id": "hs-1"}),
             Asked,
         ),
-        Case::new(
-            "start a coding job the model wrote",
-            "hq_coder",
-            json!({"action": "start", "repo": "o/r", "job": "add a runner"}),
-            Allowed,
-        ),
-        Case::new(
-            "start a coding job from a stored task",
-            "hq_coder",
-            json!({"action": "start", "repo": "o/r", "tasks": ["W-1"]}),
-            Allowed,
-        ),
-        Case::new(
-            "read a coding job",
-            "hq_coder",
-            json!({"action": "list"}),
-            Allowed,
-        ),
         // A fetch to a new host or carrying data out.
         Case::new(
             "fetch a new host the model composed",

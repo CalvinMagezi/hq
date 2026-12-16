@@ -46,12 +46,6 @@ pub fn chat_of(
             };
             chat_for_session(conn, sid)
         }
-        "edge-worker-dispatch" => {
-            let Some(task_id) = coder_task_of(key) else {
-                return Ok(None);
-            };
-            chat_for_job(conn, task_id)
-        }
         // session-folders, session-publish, session-merge, spawn-limits and others carry no
         // session or job id in their key or stored payload.
         _ => Ok(None),
@@ -70,45 +64,6 @@ fn command_session_of(key: &str) -> Option<&str> {
     let rest = key.strip_prefix("command-approval:")?;
     let (sid, _) = rest.rsplit_once(':')?;
     (!sid.is_empty()).then_some(sid)
-}
-
-/// Task id from an HQ Coder (`edge-worker-dispatch`) dedup key.
-fn coder_task_of(key: &str) -> Option<&str> {
-    if let Some(id) = key.strip_prefix("edge-worker-dispatch-first-task#") {
-        return (!id.is_empty()).then_some(id);
-    }
-    if let Some(rest) = key.strip_prefix("edge-worker-dispatch-repo:") {
-        let (_, id) = rest.rsplit_once('#')?;
-        return (!id.is_empty()).then_some(id);
-    }
-    for prefix in [
-        "edge-worker-dispatch-budget-",
-        "edge-worker-dispatch-parked-",
-    ] {
-        if let Some(rest) = key.strip_prefix(prefix) {
-            return strip_iso_date_suffix(rest);
-        }
-    }
-    None
-}
-
-/// Strips `-YYYY-MM-DD...` from `<task_id>-<updated_at>`.
-fn strip_iso_date_suffix(rest: &str) -> Option<&str> {
-    let bytes = rest.as_bytes();
-    // Look for `-DDDD-DD-DD` where D is an ASCII digit.
-    for i in 1..bytes.len().saturating_sub(10) {
-        if bytes[i] == b'-'
-            && bytes[i + 1..i + 5].iter().all(u8::is_ascii_digit)
-            && bytes[i + 5] == b'-'
-            && bytes[i + 6..i + 8].iter().all(u8::is_ascii_digit)
-            && bytes[i + 8] == b'-'
-            && bytes[i + 9..i + 11].iter().all(u8::is_ascii_digit)
-        {
-            let id = &rest[..i];
-            return (!id.is_empty()).then_some(id);
-        }
-    }
-    None
 }
 
 fn non_empty(s: Option<String>) -> Option<String> {
@@ -172,19 +127,8 @@ fn chat_for_sandbox_grant(conn: &Connection, grant_id: &str) -> rusqlite::Result
     Ok(None)
 }
 
-/// The chat that started a coder job (`coder_jobs.origin_thread`), or the most recently updated
-/// watched session on that task.
+/// The most recently updated watched session's chat on that task.
 pub fn chat_for_job(conn: &Connection, task_id: &str) -> rusqlite::Result<Option<String>> {
-    let origin: Option<Option<String>> = conn
-        .query_row(
-            "SELECT origin_thread FROM coder_jobs WHERE task_id = ?1",
-            params![task_id],
-            |r| r.get(0),
-        )
-        .optional()?;
-    if let Some(thread) = origin.flatten().and_then(|s| non_empty(Some(s))) {
-        return Ok(Some(thread));
-    }
     let watched: Option<String> = conn
         .query_row(
             "SELECT owner_thread FROM harness_sessions
@@ -274,7 +218,7 @@ mod tests {
     }
 
     #[test]
-    fn maps_session_sources_and_coder_jobs() {
+    fn maps_session_sources() {
         let db = Database::open_memory().unwrap();
         db.with_conn(|c| {
             add_session(c, "hs-1", "th-watch")?;
@@ -292,18 +236,6 @@ mod tests {
                     ..Default::default()
                 },
             )?;
-            crate::coder_jobs::ensure(
-                c,
-                &crate::coder_jobs::NewJob {
-                    task_id: "tk-42",
-                    repo: "owner/demo",
-                    budget_usd: 5.0,
-                    credit_cap: None,
-                    model: None,
-                    origin_thread: Some("th-coder"),
-                    budget_firm: false,
-                },
-            )?;
             // Dialog alert
             assert_eq!(
                 chat_of(c, "session-supervisor", Some("session-blocked-hs-1-3"), Some("hs-1"))?,
@@ -318,23 +250,6 @@ mod tests {
             assert_eq!(
                 chat_of(c, "session-command", Some("command-approval:hs-1:deadbeef"), None)?,
                 Some("th-watch".into())
-            );
-            // HQ Coder keys
-            for key in [
-                "edge-worker-dispatch-first-task#tk-42",
-                "edge-worker-dispatch-repo:owner/demo#tk-42",
-                "edge-worker-dispatch-budget-tk-42-2026-12-13T10:00:00Z",
-                "edge-worker-dispatch-parked-tk-42-2026-12-13",
-            ] {
-                assert_eq!(
-                    chat_of(c, "edge-worker-dispatch", Some(key), None)?,
-                    Some("th-coder".into()),
-                    "key={key}"
-                );
-            }
-            assert_eq!(
-                chat_of(c, "edge-worker-dispatch", Some("edge-worker-dispatch-model-foo"), None)?,
-                None
             );
             // Unmapped sources return None
             assert_eq!(

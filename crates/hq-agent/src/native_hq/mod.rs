@@ -97,8 +97,6 @@ pub struct NativeHqHooks {
     pub skip_memory_ingestion: bool,
     /// Name prefixes of tools this turn must not see at all.
     pub deny_tool_prefixes: Vec<String>,
-    /// This turn is the unattended coding worker (see `SessionBuilder::worker_preset`).
-    pub worker_preset: bool,
     /// Start the turn tainted, naming why (see `SessionBuilder::untrusted_input`).
     pub untrusted_input: Option<String>,
     /// Start the turn tainted because HQ's own earlier reply in view was written after an
@@ -238,9 +236,6 @@ fn native_builder(
     }
     if !hooks.deny_tool_prefixes.is_empty() {
         base_builder = base_builder.deny_tool_prefixes(hooks.deny_tool_prefixes.clone());
-    }
-    if hooks.worker_preset {
-        base_builder = base_builder.worker_preset(hq_tools::github::clone_root());
     }
     if let Some(thread) = hooks.identity.as_ref().and_then(|i| i.web_thread()) {
         base_builder = base_builder.thread_seen_urls(thread);

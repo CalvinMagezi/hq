@@ -1,5 +1,8 @@
 # Mobile helpers: coding with HQ when the phone is the only computer
 
+> **Retired.** The `hq_coder` tool, the `edge-task` queue and its daemon task were removed in slice 5 of the edge harness work. Coding on GitHub from HQ is now `harness_session_spawn` with `harness: "hq-edge"` (`crates/hq-tools/src/harness_session/edge/`). Kept as a record of the design.
+
+
 Status: plan. The coding engine is built (the edge coding worker); this plan makes it a standard
 part of HQ, switched on and safe by default, and replaces the token setup with a one-tap GitHub
 connection that puts no third party, the HQ project included, between a person and their code.
