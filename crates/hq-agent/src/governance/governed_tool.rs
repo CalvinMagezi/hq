@@ -389,7 +389,7 @@ impl GovernedTool {
         };
 
         match tool_name {
-            "read_file" | "read" => {
+            "read_file" | "read" | "read_symbol" => {
                 let mut guard = self.files_read.lock().expect("files_read lock poisoned");
                 guard.insert(file_path);
                 None

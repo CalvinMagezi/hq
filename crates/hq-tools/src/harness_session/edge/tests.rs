@@ -1,4 +1,6 @@
-use super::machine::{Ci, CoderDone, CoderRun, Limits, ModelUnavailable, Publish, Steps};
+use super::machine::{
+    Ci, CoderDone, CoderRun, Limits, ModelUnavailable, Publish, Steps, SyntaxRejected,
+};
 use super::*;
 use crate::harness_session::failover::Kind;
 use async_trait::async_trait;
@@ -15,6 +17,8 @@ struct Script {
     code_runs: Mutex<Vec<CoderRun>>,
     code_results: Mutex<VecDeque<Result<CoderDone>>>,
     publishes: AtomicUsize,
+    /// How many publishes the syntax gate refuses before one goes through.
+    syntax_rejects: AtomicUsize,
     clones: AtomicUsize,
     models: Vec<String>,
     clone_error: Option<String>,
@@ -71,6 +75,16 @@ impl Steps for Script {
     async fn publish(&self, p: Publish<'_>) -> Result<String> {
         self.publishes.fetch_add(1, Ordering::SeqCst);
         assert!(!p.branch.starts_with("hq/"), "github_write adds the prefix");
+        let refused = self
+            .syntax_rejects
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok();
+        if refused {
+            return Err(SyntaxRejected {
+                report: "src/a.rs:2:11: syntax error: unexpected `=`".into(),
+            }
+            .into());
+        }
         Ok("https://github.com/example/app/pull/7".into())
     }
     async fn ci(&self, _repo: &str, branch: &str) -> Result<Ci> {
@@ -97,6 +111,7 @@ fn limits() -> Limits {
         max_fixes: 3,
         poll: Duration::from_millis(1),
         max_polls: 5,
+        max_syntax_fixes: 2,
     }
 }
 
@@ -283,6 +298,70 @@ async fn a_ci_failure_feeds_only_the_failing_tail_to_a_fix_and_publishes_again()
         .collect();
     assert_eq!(attempts.len(), 1);
     assert!(attempts[0].1.contains("\"attempt\":1"));
+}
+
+#[tokio::test]
+async fn a_refused_syntax_check_sends_the_report_to_the_coder_before_anything_is_pushed() {
+    let db = db();
+    let script = Arc::new(Script {
+        syntax_rejects: AtomicUsize::new(1),
+        ..Default::default()
+    });
+    let id = start(&db, script.clone(), prompt_args(json!({})))
+        .await
+        .unwrap();
+    finished(&id).await;
+
+    assert_eq!(
+        phases(&db, &id),
+        [
+            "cloning",
+            "editing",
+            "publishing",
+            "editing",
+            "publishing",
+            "waiting_ci"
+        ]
+    );
+    let runs = script.code_runs.lock().unwrap();
+    assert_eq!(runs.len(), 2);
+    assert_eq!(runs[0].syntax, None);
+    assert!(runs[1].syntax.as_deref().unwrap().contains("src/a.rs:2:11"));
+    assert_eq!(runs[1].ci_tail, None);
+    assert_eq!(script.publishes.load(Ordering::SeqCst), 2);
+    let row = edge(&db, &id);
+    assert_eq!(
+        (row.phase.as_str(), row.fix_attempts),
+        ("ready_for_review", 0),
+        "a syntax repair is not a CI fix"
+    );
+    let rejected: Vec<_> = events(&db, &id)
+        .into_iter()
+        .filter(|(k, _)| k == "syntax_rejected")
+        .collect();
+    assert_eq!(rejected.len(), 1);
+}
+
+#[tokio::test]
+async fn a_syntax_error_the_coder_cannot_repair_blocks_with_the_report() {
+    let db = db();
+    let script = Arc::new(Script {
+        syntax_rejects: AtomicUsize::new(10),
+        ..Default::default()
+    });
+    let id = start(&db, script.clone(), prompt_args(json!({})))
+        .await
+        .unwrap();
+    finished(&id).await;
+
+    let row = edge(&db, &id);
+    assert_eq!(row.phase, "blocked");
+    let reason = row.blocked_reason.unwrap();
+    assert!(reason.contains("nothing was pushed"), "{reason}");
+    assert!(reason.contains("src/a.rs:2:11"), "{reason}");
+    // One edit plus two repairs, and three refused pushes.
+    assert_eq!(script.code_runs.lock().unwrap().len(), 3);
+    assert_eq!(script.publishes.load(Ordering::SeqCst), 3);
 }
 
 #[tokio::test]

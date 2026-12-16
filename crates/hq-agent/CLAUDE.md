@@ -54,3 +54,9 @@ Notes for working under `crates/hq-agent/`, moved out of the root `CLAUDE.md` so
   for that, and with `context_fold.stable_prompt` the memories, concept matches and the deferred-tool
   list ride in the turn note (without it they still sit at the end of the system message). `crates/hq-agent/src/builder/cache_prefix_tests.rs` builds two turns and
   compares the fronts; add a case there when a new line enters the system message.
+- **Reading a file by its declarations.** `document_outline` and `read_symbol`
+  (`crates/hq-agent/src/coding/ast.rs`) sit on `crates/hq-syntax` (tree-sitter: Dart, TypeScript,
+  JavaScript, Rust, Python, Kotlin, JSON, YAML, TOML). They are in the sub-agent toolset
+  (`build_inprocess_tools`, `CONFINED_CHILD_TOOLS`), path-bound like `read_file` in
+  `governance/paths.rs`, and an explorer keeps them. `read_symbol` counts as a read for `edit_file`.
+  Other languages answer "use read_file".

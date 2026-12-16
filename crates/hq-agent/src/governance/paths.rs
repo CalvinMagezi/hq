@@ -6,6 +6,8 @@ const DEFAULT_SEARCH_ROOT: &str = ".";
 /// Tools that interact with the filesystem and need path checks.
 pub(super) const PATH_TOOLS: &[&str] = &[
     "read_file",
+    "document_outline",
+    "read_symbol",
     "write_file",
     "edit_file",
     "find_files",
@@ -79,7 +81,8 @@ pub(super) const SECRET_CHECKED_ARG_KEYS: &[&str] =
 /// Which argument keys contain file paths for each tool.
 pub(super) fn path_args_for_tool(tool_name: &str) -> &[&str] {
     match tool_name {
-        "read_file" | "write_file" | "edit_file" | "rollback_file" => &["file_path"],
+        "read_file" | "document_outline" | "read_symbol" | "write_file" | "edit_file"
+        | "rollback_file" => &["file_path"],
         "find_files" | "list_dir" | "grep" => &["path"],
         _ => &[],
     }

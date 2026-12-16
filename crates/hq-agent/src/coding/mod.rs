@@ -2,12 +2,14 @@
 
 use hq_core::types::{ToolResult, ToolResultContent};
 
+mod ast;
 mod bash;
 mod file_io;
 mod rollback;
 mod search;
 mod search_fallback;
 
+pub use ast::{DocumentOutlineTool, ReadSymbolTool};
 pub use bash::BashTool;
 pub use file_io::{EditTool, ReadTool, WriteTool};
 pub use rollback::RollbackTool;

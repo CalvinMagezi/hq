@@ -14,6 +14,7 @@ use super::app::{AppClient, Step, Store};
 use super::changes::{Change, changes};
 use super::tarball::{Base, load_base};
 use super::{API_HOST_URL, InFlight, USER_AGENT, clone_root, records_root, repo, text};
+use crate::harness_session::edge::machine::SyntaxRejected;
 use hq_tool_api::registry::HqTool;
 
 /// The token's own variable, never the read-only `GH_TOKEN` or `GITHUB_TOKEN`.
@@ -147,6 +148,7 @@ impl GithubWriteTool {
         if found.is_empty() {
             bail!("nothing changed since commit {}", base.commit);
         }
+        syntax_gate(&found).await?;
         let api = Api::new(&self.api_base, &request.repo, token)?;
         let pushed = publish(&api, &request, &base, &found, &records).await?;
         // Even when nothing new was pushed: an earlier call may have pushed and then failed to open it.
@@ -156,6 +158,31 @@ impl GithubWriteTool {
         };
         Ok(reply(&request, pushed.as_ref(), &found, pr))
     }
+}
+
+/// Parses every changed file of a supported language and refuses the push, before anything leaves
+/// the machine, when one has an ERROR or MISSING node. The report goes back to the coder as a
+/// typed `SyntaxRejected` so the edge machine can send it back to repair the files.
+async fn syntax_gate(found: &[Change]) -> Result<()> {
+    let files: Vec<(String, Vec<u8>)> = found
+        .iter()
+        .filter_map(|c| Some((c.path.clone(), c.content.clone()?)))
+        .filter(|(path, _)| hq_syntax::Lang::from_path(path).is_some())
+        .collect();
+    if files.is_empty() {
+        return Ok(());
+    }
+    let broken = tokio::task::spawn_blocking(move || {
+        hq_syntax::check_files(files.iter().map(|(p, c)| (p.as_str(), c.as_slice())))
+    })
+    .await?;
+    if broken.is_empty() {
+        return Ok(());
+    }
+    Err(SyntaxRejected {
+        report: hq_syntax::render(&broken),
+    }
+    .into())
 }
 
 /// A validated call: everything here may be published.

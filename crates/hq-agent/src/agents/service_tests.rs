@@ -357,7 +357,14 @@ fn an_explorer_has_only_tools_that_look() {
                 "{denied} in {looking:?}"
             );
         }
-        for kept in ["read_file", "find_files", "grep", "list_dir"] {
+        for kept in [
+            "read_file",
+            "document_outline",
+            "read_symbol",
+            "find_files",
+            "grep",
+            "list_dir",
+        ] {
             assert!(
                 looking.iter().any(|n| n == kept),
                 "{kept} missing: {looking:?}"
