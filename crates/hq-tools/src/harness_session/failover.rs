@@ -366,6 +366,7 @@ fn stranded(
     failure: &Failure,
     lanes: &[String],
     why: &[(String, String)],
+    routing: Value,
 ) -> Outcome {
     let tried = match lanes.is_empty() {
         true => "no lane".to_string(),
@@ -385,7 +386,8 @@ fn stranded(
         row.harness,
         failure.kind.words()
     );
-    let detail = json!({ "kind": failure.kind.as_str(), "lanes": lanes }).to_string();
+    let detail =
+        json!({ "kind": failure.kind.as_str(), "lanes": lanes, "routing": routing }).to_string();
     let (id, task, text) = (row.id.clone(), row.mission_id.clone(), message.clone());
     let recorded = db.with_conn(move |c| {
         registry::record_event(c, &id, "failover_failed", "hq", Some(&detail))?;
@@ -405,7 +407,10 @@ fn stranded(
     if let Err(e) = recorded {
         tracing::warn!(session = %row.id, error = %e, "failover: could not record that no lane took over");
     }
-    decline(message)
+    Outcome::NoLane {
+        why: message,
+        routing,
+    }
 }
 
 /// What `attempt` did.
@@ -415,6 +420,11 @@ pub enum Outcome {
     Moved(Moved),
     /// HQ did not move it; the reason in a few words, for the log. The caller tells the owner.
     Declined(String),
+    /// HQ did not move it because no lane could take it. `routing` is `Choice::to_json` shape:
+    /// the lane picked (if any), the reason and every lane passed over with why.
+    NoLane { why: String, routing: Value },
+    /// The session was moved earlier; this is the session the work runs on now.
+    AlreadyMoved(Moved),
     /// The session had already done work, so this was not a failure before the start. The caller
     /// treats the screen as the session's own output, not as a lane problem.
     Worked(String),
@@ -429,6 +439,106 @@ pub struct Moved {
     pub session: String,
     pub harness: String,
     pub from_harness: String,
+    /// What routing decided: the chosen lane, the reason and every skipped lane with why.
+    pub routing: Value,
+}
+
+/// `Choice::to_json` for the lane that finally took the work (or none), with every lane passed
+/// over on the way added to the skipped list.
+fn routing_json(
+    choice: Option<&Choice>,
+    chosen: Option<&str>,
+    rejected: &[(String, String)],
+) -> Value {
+    let mut c = choice.cloned().unwrap_or_else(|| Choice {
+        harness: String::new(),
+        reason: "no lane could take the work".into(),
+        skipped: Vec::new(),
+        then: Vec::new(),
+        fallback: None,
+    });
+    if let Some(chosen) = chosen {
+        c.harness = chosen.to_string();
+    }
+    c.skipped.extend(rejected.iter().cloned());
+    let mut out = c.to_json();
+    if chosen.is_none() {
+        out["harness"] = Value::Null;
+    }
+    out
+}
+
+/// The skipped lanes in words for a task comment.
+fn skipped_words(routing: &Value) -> String {
+    let list: Vec<String> = routing["skipped"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|s| {
+                    format!(
+                        "{} ({})",
+                        s["harness"].as_str().unwrap_or("?"),
+                        s["why"].as_str().unwrap_or("?")
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    match list.is_empty() {
+        true => "none".to_string(),
+        false => list.join(", "),
+    }
+}
+
+/// The session that took over from `row`, following moves to the newest one. `None` when `row`
+/// was never moved.
+pub fn already_moved(db: &Arc<Database>, row: &HarnessSessionRow) -> Option<Moved> {
+    let mut current = row.clone();
+    let mut last: Option<Moved> = None;
+    for _ in 0..MAX_CHAIN {
+        let id = current.id.clone();
+        let events = db
+            .with_conn(move |c| registry::list_events(c, &id, 500))
+            .unwrap_or_default();
+        let detail: Value = events
+            .iter()
+            .rev()
+            .find(|e| e.kind == EVENT_TO)
+            .and_then(|e| e.detail.as_deref())
+            .and_then(|d| serde_json::from_str(d).ok())?;
+        let to = detail["to"].as_str()?.to_string();
+        let next = db.with_conn(|c| registry::get(c, &to)).ok().flatten();
+        let harness = detail["harness_to"].as_str().unwrap_or_default();
+        last = Some(Moved {
+            session: to,
+            harness: next
+                .as_ref()
+                .map_or_else(|| harness.to_string(), |n| n.harness.clone()),
+            from_harness: current.harness.clone(),
+            routing: detail["routing"].clone(),
+        });
+        match next {
+            Some(n) if n.id != current.id => current = n,
+            _ => break,
+        }
+        // Only keep walking when the replacement was itself moved.
+        let nid = current.id.clone();
+        let moved_again = db
+            .with_conn(move |c| registry::list_events(c, &nid, 500))
+            .unwrap_or_default()
+            .iter()
+            .any(|e| e.kind == EVENT_TO);
+        if !moved_again {
+            break;
+        }
+    }
+    last
+}
+
+/// Whether a lane was turned down by the spawn limits rather than failing to start. Those errors
+/// are HQ's own fixed words.
+fn refused_by_limits(text: &str) -> bool {
+    text.contains("live cap") || text.contains("limit") || text.contains("budget")
 }
 
 fn decline(why: impl Into<String>) -> Outcome {
@@ -444,12 +554,23 @@ pub async fn attempt(
     failure: &Failure,
     host: Host,
 ) -> Outcome {
+    attempt_with_exclude(db, cfg, row, failure, host, &[]).await
+}
+
+async fn attempt_with_exclude(
+    db: &Arc<Database>,
+    cfg: &HqConfig,
+    row: &HarnessSessionRow,
+    failure: &Failure,
+    host: Host,
+    exclude: &[String],
+) -> Outcome {
     // Held for the whole move, so the supervisor, a Drive turn and a recovery pass that all see
     // the same failure cannot start two replacements.
     let Some(_flight) = FlightGuard::take(&row.id) else {
         return decline("a move of this session is already under way");
     };
-    let outcome = match try_attempt(db, cfg, row, failure, host).await {
+    let outcome = match try_attempt(db, cfg, row, failure, host, exclude).await {
         Ok(outcome) => outcome,
         // Once a replacement exists the move is not declined: the attempt stays open and the
         // next recovery pass adopts that replacement and writes the move down.
@@ -460,7 +581,7 @@ pub async fn attempt(
     };
     // An attempt this call began and did not finish as a move is over: the caller reports it. Only
     // a move whose future was dropped stays `started`, which is what `recover` looks for.
-    if let Outcome::Declined(why) | Outcome::Worked(why) = &outcome {
+    if let Outcome::Declined(why) | Outcome::Worked(why) | Outcome::NoLane { why, .. } = &outcome {
         settle(db, &row.id, failover_attempts::DECLINED, None, Some(why));
     }
     outcome
@@ -512,6 +633,7 @@ pub async fn attempt_from_driver(
     screen: &str,
     chat: &super::WatchingChat,
     host: Host,
+    exclude: &[String],
 ) -> Outcome {
     if !chat.driver_turn || chat.from_ask {
         return decline("failover is permitted only during a Drive turn");
@@ -520,6 +642,11 @@ pub async fn attempt_from_driver(
     let Ok(Some(current)) = current else {
         return decline("the session is gone");
     };
+    if current.owner_thread.as_deref() == Some(chat.thread.as_str())
+        && let Some(moved) = already_moved(db, &current)
+    {
+        return Outcome::AlreadyMoved(moved);
+    }
     if current.owner_thread.as_deref() != Some(chat.thread.as_str())
         || !current.drive
         || current.status != registry::STATUS_RUNNING
@@ -531,7 +658,7 @@ pub async fn attempt_from_driver(
             "the session screen does not show an authentication, quota or sandbox startup failure",
         );
     };
-    attempt(db, cfg, &current, &failure, host).await
+    attempt_with_exclude(db, cfg, &current, &failure, host, exclude).await
 }
 
 /// Sessions a move is running for right now, so the supervisor and a Drive turn that both see the
@@ -594,6 +721,7 @@ async fn try_attempt(
     row: &HarnessSessionRow,
     failure: &Failure,
     host: Host,
+    exclude: &[String],
 ) -> Result<Outcome> {
     let fo = &cfg.agent_host.failover;
     if !fo.enabled {
@@ -649,7 +777,12 @@ async fn try_attempt(
             .map_or_else(|| "another lane".to_string(), |r| r.harness);
         let id = row.id.clone();
         let checkout = db.with_conn(move |c| hq_db::session_checkouts::get(c, &id))?;
-        return finish_move(db, &row, failure, &new_id, &to, checkout.as_ref());
+        let routing = json!({
+            "harness": to,
+            "reason": "adopted a replacement an earlier try started before it was cut off",
+            "skipped": [],
+        });
+        return finish_move(db, &row, failure, &new_id, &to, checkout.as_ref(), routing);
     }
     // A retry of a move whose launch was cut off: that launch may be in its window still (its pane
     // is up and its row not yet written), on any lane. Starting beside it would double the work.
@@ -736,13 +869,26 @@ async fn try_attempt(
         })
         .await?
     };
-    let usable: Vec<Lane> = lanes
+    let excluded: Vec<String> = exclude
         .iter()
-        .filter(|l| !tried.contains(&super::spec::canonical_name(&l.name).to_string()))
-        .cloned()
+        .map(|e| super::spec::canonical_name(e.trim()).to_string())
         .collect();
+    // Lanes taken out before routing looks: the work already failed there, or the caller asked
+    // for them to be left out. Narrowing only; nothing here can add or prefer a lane.
+    let mut rejected: Vec<(String, String)> = Vec::new();
+    let mut usable: Vec<Lane> = Vec::new();
+    for lane in &lanes {
+        let canon = super::spec::canonical_name(&lane.name).to_string();
+        if tried.contains(&canon) {
+            rejected.push((lane.name.clone(), "the work already failed there".into()));
+        } else if excluded.contains(&canon) {
+            rejected.push((lane.name.clone(), "left out by the caller".into()));
+        } else {
+            usable.push(lane.clone());
+        }
+    }
     let Some(choice) = pick_with(&usable, cfg.agent_host.routing.spread(), &avoid, &ctx) else {
-        let why: Vec<String> = usable
+        let mut why: Vec<String> = usable
             .iter()
             .map(|l| {
                 format!(
@@ -752,10 +898,34 @@ async fn try_attempt(
                 )
             })
             .collect();
-        return Ok(decline(match why.is_empty() {
-            true => "no other lane is in the routing order".to_string(),
-            false => format!("no other lane can take it: {}", why.join(", ")),
-        }));
+        why.extend(
+            rejected
+                .iter()
+                .filter(|(_, w)| w.starts_with("left out"))
+                .map(|(l, w)| format!("{l} ({w})")),
+        );
+        let mut all = rejected.clone();
+        all.extend(
+            usable
+                .iter()
+                .map(|l| (l.name.clone(), l.unusable.clone().unwrap_or_default())),
+        );
+        return Ok(Outcome::NoLane {
+            why: match why.is_empty() {
+                true => "no other lane is in the routing order".to_string(),
+                false => format!("no other lane can take it: {}", why.join(", ")),
+            },
+            routing: routing_json(None, None, &all),
+        });
+    };
+    let choice = Choice {
+        skipped: choice
+            .skipped
+            .iter()
+            .cloned()
+            .chain(rejected.iter().cloned())
+            .collect(),
+        ..choice
     };
     // The lanes to try, best first. One that cannot run the model the work was asked to use is not
     // eligible: the model is kept, never dropped quietly.
@@ -780,7 +950,10 @@ async fn try_attempt(
             Some(&row.id),
         )
     {
-        return Ok(decline(e.to_string()));
+        return Ok(Outcome::NoLane {
+            why: e.to_string(),
+            routing: routing_json(Some(&choice), None, &refused),
+        });
     }
     // The failed session is about to stop, so it does not count against the live limit.
     let mut limits = cfg.agent_host.spawn_limits.clone();
@@ -799,10 +972,13 @@ async fn try_attempt(
     }
     let Some((first_at, first_slot)) = first_slot else {
         let why: Vec<String> = refused.iter().map(|(l, w)| format!("{l} ({w})")).collect();
-        return Ok(decline(match why.is_empty() {
-            true => "no other lane could take it".to_string(),
-            false => format!("no other lane could take it: {}", why.join(", ")),
-        }));
+        return Ok(Outcome::NoLane {
+            why: match why.is_empty() {
+                true => "no other lane could take it".to_string(),
+                false => format!("no other lane could take it: {}", why.join(", ")),
+            },
+            routing: routing_json(Some(&choice), None, &refused),
+        });
     };
 
     // Written before the failed session is stopped or anything is started: if this future is
@@ -937,21 +1113,33 @@ async fn try_attempt(
     };
     let walk = fall_through(db, host.name(), eligible[first_at..].to_vec(), try_lane).await;
     let mut passed_over = refused;
+    // What a failed start printed is not copied: a lane that was unavailable gets fixed words.
+    let start_words = |e: &anyhow::Error| {
+        let text = e.to_string();
+        match super::fallback::unavailable_kind(&text) {
+            Some(kind) => kind.words().to_string(),
+            // A slot the limits refused is already in fixed words; a failed start is not.
+            None if refused_by_limits(&text) => text,
+            None => "it could not be started".to_string(),
+        }
+    };
     passed_over.extend(
         walk.passed_over
             .iter()
-            .map(|(l, e)| (l.clone(), e.to_string())),
+            .map(|(l, e)| (l.clone(), start_words(e))),
     );
     if let Some((lane, e)) = &walk.stopped {
-        passed_over.push((lane.clone(), e.to_string()));
+        passed_over.push((lane.clone(), start_words(e)));
     }
     let Some((lane, report)) = walk.started else {
         // The failed session is stopped and nothing took over. Say so where the owner looks, in
         // fixed words (never what a screen or an error printed), instead of leaving the work
         // with no session and no record.
         let lanes: Vec<String> = passed_over.iter().map(|(l, _)| l.clone()).collect();
-        return Ok(stranded(db, &row, failure, &lanes, &passed_over));
+        let routing = routing_json(Some(&choice), None, &passed_over);
+        return Ok(stranded(db, &row, failure, &lanes, &passed_over, routing));
     };
+    let routing = routing_json(Some(&choice), Some(&lane), &passed_over);
     let choice = Choice {
         harness: lane,
         ..choice
@@ -970,6 +1158,7 @@ async fn try_attempt(
         &new_id,
         &choice.harness,
         checkout.as_ref(),
+        routing,
     )
 }
 
@@ -984,6 +1173,7 @@ fn finish_move(
     new_id: &str,
     to_harness: &str,
     checkout: Option<&hq_db::session_checkouts::Checkout>,
+    routing: Value,
 ) -> Result<Outcome> {
     let moves = lineage(db, row).len();
     let from_detail = json!({
@@ -993,6 +1183,7 @@ fn finish_move(
         "cause": failure.keychain.then_some(CAUSE_KEYCHAIN),
         "line": failure.line,
         "attempt": moves,
+        "routing": routing,
     })
     .to_string();
     let to_detail = json!({
@@ -1000,14 +1191,21 @@ fn finish_move(
         "harness_to": to_harness,
         "kind": failure.kind.as_str(),
         "cause": failure.keychain.then_some(CAUSE_KEYCHAIN),
+        "routing": routing,
     })
     .to_string();
+    let reason = routing["reason"]
+        .as_str()
+        .unwrap_or("adopted a replacement an earlier try started");
     let comment = format!(
-        "HQ moved this work from {} to {} because {} before it changed anything. Session `{}` took over; nothing was asked of the owner.",
+        "HQ moved this work from {} to {} because {} before it changed anything. Session `{}` took over; nothing was asked of the owner. Routing: {} ({}). Passed over: {}.",
         row.harness,
         to_harness,
         failure.words(),
-        new_id
+        new_id,
+        to_harness,
+        reason,
+        skipped_words(&routing)
     );
     let (old_id, task, new2) = (row.id.clone(), row.mission_id.clone(), new_id.to_string());
     let moved_checkout = checkout.filter(|c| c.worktree.is_some()).cloned();
@@ -1066,6 +1264,7 @@ fn finish_move(
         session: new_id.to_string(),
         harness: to_harness.to_string(),
         from_harness: row.harness.clone(),
+        routing,
     }))
 }
 

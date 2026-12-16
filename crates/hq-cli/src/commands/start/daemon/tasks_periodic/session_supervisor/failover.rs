@@ -56,6 +56,17 @@ pub(super) async fn try_move(
             tracing::info!(session = %row.id, %why, "session-supervisor: a failover move is waiting on its replacement");
             Tried::Pending
         }
+        Outcome::AlreadyMoved(_) => Tried::Moved,
+        Outcome::NoLane { why, routing } => {
+            tracing::info!(session = %row.id, %why, "session-supervisor: no lane could take a failed helper");
+            record_event(
+                db,
+                &row.id,
+                "failover_declined",
+                serde_json::json!({ "why": why, "kind": failure.kind.as_str(), "routing": routing }),
+            );
+            Tried::Declined(why)
+        }
         Outcome::Declined(why) => {
             tracing::info!(session = %row.id, %why, "session-supervisor: a failed helper was not moved");
             record_event(

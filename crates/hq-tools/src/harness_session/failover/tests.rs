@@ -287,6 +287,7 @@ async fn a_driver_can_fail_over_a_zero_commit_auth_failure_and_cool_down_the_lan
         "Invalid API key · Please run /login\n",
         &driver_chat(),
         Arc::new(host),
+        &[],
     )
     .await;
     let Outcome::Moved(moved) = result else {
@@ -311,6 +312,7 @@ async fn a_driver_can_fail_over_a_zero_commit_auth_failure_and_cool_down_the_lan
         "Invalid API key · Please run /login\n",
         &driver_chat(),
         Arc::new(host),
+        &[],
     )
     .await;
     let Outcome::Moved(retry) = retry else {
@@ -333,6 +335,7 @@ async fn driver_failover_refuses_a_session_not_owned_by_that_drive_turn() {
         "Invalid API key · Please run /login\n",
         &other,
         Arc::new(host),
+        &[],
     )
     .await;
     assert!(
@@ -368,6 +371,7 @@ async fn driver_failover_keeps_the_same_clean_worktree_for_the_replacement() {
         "sandbox-exec: sandbox_apply: Operation not permitted\n",
         &driver_chat(),
         Arc::new(host),
+        &[],
     )
     .await;
     let Outcome::Moved(moved) = outcome else {
@@ -399,6 +403,7 @@ async fn a_helper_that_failed_before_any_work_moves_to_the_next_lane() {
         "Invalid API key · Please run /login\n",
         &driver_chat(),
         Arc::new(host),
+        &[],
     )
     .await;
     let Outcome::Moved(moved) = out else {
@@ -452,6 +457,7 @@ async fn work_that_already_changed_a_file_is_never_moved() {
         "Invalid API key · Please run /login\n",
         &driver_chat(),
         Arc::new(host),
+        &[],
     )
     .await;
     let Outcome::Worked(why) = out else {
@@ -482,6 +488,7 @@ async fn a_commit_or_a_finished_turn_counts_as_work() {
         "Invalid API key · Please run /login\n",
         &driver_chat(),
         Arc::new(host),
+        &[],
     )
     .await;
     assert!(
@@ -592,6 +599,7 @@ async fn a_lane_is_tried_once_and_the_moves_are_capped() {
         "Invalid API key · Please run /login\n",
         &driver_chat(),
         Arc::new(h),
+        &[],
     )
     .await
     else {
@@ -610,6 +618,7 @@ async fn a_lane_is_tried_once_and_the_moves_are_capped() {
         "Invalid API key · Please run /login\n",
         &driver_chat(),
         Arc::new(h),
+        &[],
     )
     .await;
     assert!(
@@ -627,6 +636,7 @@ async fn a_lane_is_tried_once_and_the_moves_are_capped() {
         "Invalid API key · Please run /login\n",
         &driver_chat(),
         Arc::new(h),
+        &[],
     )
     .await
     else {
@@ -645,10 +655,11 @@ async fn a_lane_is_tried_once_and_the_moves_are_capped() {
         "Invalid API key · Please run /login\n",
         &driver_chat(),
         Arc::new(h),
+        &[],
     )
     .await;
     assert!(
-        matches!(out, Outcome::Declined(ref w) if w.contains("no other lane")),
+        matches!(out, Outcome::NoLane { ref why, .. } if why.contains("no other lane")),
         "every lane has failed once: {out:?}"
     );
 }
@@ -706,6 +717,7 @@ async fn driver_failover_refuses_when_the_screen_shows_no_lane_failure() {
         "working on the task...\n> ",
         &driver_chat(),
         Arc::new(host),
+        &[],
     )
     .await;
     assert!(matches!(result, Outcome::Declined(r) if r.contains("does not show")));
@@ -725,6 +737,7 @@ async fn driver_failover_refuses_outside_a_driver_turn_and_after_work() {
         "Invalid API key\n",
         &chat,
         Arc::new(host),
+        &[],
     )
     .await;
     assert!(matches!(r, Outcome::Declined(_)));
@@ -736,6 +749,7 @@ async fn driver_failover_refuses_outside_a_driver_turn_and_after_work() {
         "Invalid API key · Please run /login\n",
         &driver_chat(),
         Arc::new(host),
+        &[],
     )
     .await;
     assert!(matches!(r, Outcome::Worked(_)), "{r:?}");
@@ -817,6 +831,7 @@ async fn a_replacement_that_will_not_start_falls_through_to_the_next_lane() {
         SIGN_IN,
         &driver_chat(),
         Arc::new(host),
+        &[],
     )
     .await;
     let Outcome::Moved(moved) = out else {
@@ -843,11 +858,13 @@ async fn when_every_lane_fails_the_failure_is_left_for_the_owner() {
         SIGN_IN,
         &driver_chat(),
         Arc::new(host),
+        &[],
     )
     .await;
-    let Outcome::Declined(why) = out else {
+    let Outcome::NoLane { why, routing } = out else {
         panic!("expected a refusal: {out:?}");
     };
+    assert_eq!(routing["skipped"].as_array().map(Vec::len), Some(3));
     assert!(why.contains("codex") && why.contains("cursor"), "{why}");
     assert!(kinds(&db, "hs-old").contains(&"failover_failed".to_string()));
     let comments = db
@@ -870,8 +887,17 @@ async fn limits_are_checked_before_the_old_session_is_stopped() {
     // Two live sessions outside a team; the replacement would make a third.
     cfg.agent_host.spawn_limits.max_live_sessions = 1;
     let (dir, host) = scripted(0, 0);
-    let out = attempt_from_driver(&db, &cfg, &row, SIGN_IN, &driver_chat(), Arc::new(host)).await;
-    assert!(matches!(out, Outcome::Declined(_)), "{out:?}");
+    let out = attempt_from_driver(
+        &db,
+        &cfg,
+        &row,
+        SIGN_IN,
+        &driver_chat(),
+        Arc::new(host),
+        &[],
+    )
+    .await;
+    assert!(matches!(out, Outcome::NoLane { .. }), "{out:?}");
     assert_eq!(status_of(&db, "hs-old"), registry::STATUS_RUNNING);
     assert!(!calls(&dir).contains("workspace close"), "{}", calls(&dir));
 }
@@ -884,7 +910,16 @@ async fn the_replacement_takes_the_slot_of_the_session_it_replaces() {
     // The failed session is the only live one: its replacement is not a second.
     cfg.agent_host.spawn_limits.max_live_sessions = 1;
     let (_dir, host) = scripted(0, 0);
-    let out = attempt_from_driver(&db, &cfg, &row, SIGN_IN, &driver_chat(), Arc::new(host)).await;
+    let out = attempt_from_driver(
+        &db,
+        &cfg,
+        &row,
+        SIGN_IN,
+        &driver_chat(),
+        Arc::new(host),
+        &[],
+    )
+    .await;
     assert!(matches!(out, Outcome::Moved(_)), "{out:?}");
 }
 
@@ -908,6 +943,7 @@ async fn a_delegated_worker_stays_inside_the_lanes_its_team_allows() {
         SIGN_IN,
         &driver_chat(),
         Arc::new(host),
+        &[],
     )
     .await
     else {
@@ -933,9 +969,10 @@ async fn a_delegated_worker_stays_inside_the_lanes_its_team_allows() {
         SIGN_IN,
         &driver_chat(),
         Arc::new(host),
+        &[],
     )
     .await;
-    assert!(matches!(out, Outcome::Declined(_)), "{out:?}");
+    assert!(matches!(out, Outcome::NoLane { .. }), "{out:?}");
     assert_eq!(status_of(&db, "hs-old"), registry::STATUS_RUNNING);
 }
 
@@ -967,6 +1004,7 @@ async fn a_reviewer_still_avoids_the_agent_that_wrote_the_work_it_reviews() {
         SIGN_IN,
         &driver_chat(),
         Arc::new(host),
+        &[],
     )
     .await;
     let Outcome::Moved(moved) = out else {
@@ -997,6 +1035,7 @@ async fn an_explicit_model_goes_with_the_work() {
         SIGN_IN,
         &driver_chat(),
         Arc::new(host),
+        &[],
     )
     .await
     else {
@@ -1187,4 +1226,224 @@ async fn a_failure_after_the_replacement_started_is_never_settled_as_declined() 
         attempt_status(&db, "hs-late").status,
         failover_attempts::MOVED
     );
+}
+
+const AUTH: &str = "Invalid API key · Please run /login\n";
+
+#[tokio::test]
+async fn a_move_stores_the_whole_routing_choice_on_both_sessions() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-route");
+    let (_dir, host) = scripted(0, 0);
+    let out = attempt_from_driver(
+        &db,
+        &config(),
+        &row,
+        AUTH,
+        &driver_chat(),
+        Arc::new(host),
+        &[],
+    )
+    .await;
+    let Outcome::Moved(moved) = out else {
+        panic!("{out:?}");
+    };
+    assert_eq!(moved.routing["harness"], "codex");
+    assert!(
+        moved.routing["reason"]
+            .as_str()
+            .is_some_and(|r| !r.is_empty())
+    );
+    let skipped = moved.routing["skipped"].as_array().unwrap();
+    assert!(
+        skipped
+            .iter()
+            .any(|s| s["harness"] == "claude-code" && s["why"].as_str().is_some()),
+        "{skipped:?}"
+    );
+    let detail = |id: &str, kind: &str| -> Value {
+        let id = id.to_string();
+        let events = db
+            .with_conn(move |c| registry::list_events(c, &id, 500))
+            .unwrap();
+        let e = events.iter().find(|e| e.kind == kind).unwrap();
+        serde_json::from_str(e.detail.as_deref().unwrap()).unwrap()
+    };
+    assert_eq!(detail(&moved.session, EVENT_FROM)["routing"], moved.routing);
+    assert_eq!(detail("hs-route", EVENT_TO)["routing"], moved.routing);
+}
+
+#[tokio::test]
+async fn the_task_comment_names_the_choice_and_what_was_passed_over() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-comment");
+    let task = db
+        .with_conn(|c| {
+            c.execute(
+                "INSERT INTO initiatives (id, space_id, name, slug, id_prefix) VALUES ('in-1', 'personal', 'Work', 'work', 'W')",
+                [],
+            )?;
+            let t = hq_db::tasks::create_task(
+                c,
+                "tk-1",
+                "in-1",
+                &hq_db::tasks::NewTask {
+                    title: "t",
+                    created_by: "test",
+                    ..Default::default()
+                },
+            )?;
+            c.execute(
+                "UPDATE harness_sessions SET mission_id = ?1 WHERE id = 'hs-comment'",
+                [&t.id],
+            )?;
+            Ok(t.id)
+        })
+        .unwrap();
+    let row = db
+        .with_conn(|c| registry::get(c, &row.id))
+        .unwrap()
+        .unwrap();
+    let (_dir, host) = scripted(0, 0);
+    let out = attempt_from_driver(
+        &db,
+        &config(),
+        &row,
+        AUTH,
+        &driver_chat(),
+        Arc::new(host),
+        &["cursor".to_string()],
+    )
+    .await;
+    assert!(matches!(out, Outcome::Moved(_)), "{out:?}");
+    let comments = db
+        .with_conn(|c| hq_db::tasks::list_comments(c, &task))
+        .unwrap();
+    let text = comments.iter().map(|c| c.body.clone()).collect::<String>();
+    assert!(text.contains("Routing: codex"), "{text}");
+    assert!(text.contains("cursor (left out by the caller)"), "{text}");
+}
+
+#[tokio::test]
+async fn exclude_only_narrows_the_choice() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-excl");
+    let (_dir, host) = scripted(0, 0);
+    let out = attempt_from_driver(
+        &db,
+        &config(),
+        &row,
+        AUTH,
+        &driver_chat(),
+        Arc::new(host),
+        &["codex".to_string()],
+    )
+    .await;
+    let Outcome::Moved(moved) = out else {
+        panic!("{out:?}");
+    };
+    assert_eq!(moved.harness, "cursor", "codex is left out, not preferred");
+    assert!(
+        moved.routing["skipped"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["harness"] == "codex" && s["why"] == "left out by the caller")
+    );
+}
+
+#[tokio::test]
+async fn an_unknown_exclude_name_changes_nothing() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-unk");
+    let (_dir, host) = scripted(0, 0);
+    let out = attempt_from_driver(
+        &db,
+        &config(),
+        &row,
+        AUTH,
+        &driver_chat(),
+        Arc::new(host),
+        &["nope".to_string()],
+    )
+    .await;
+    assert!(matches!(out, Outcome::Moved(m) if m.harness == "codex"));
+}
+
+#[tokio::test]
+async fn a_decline_lists_every_rejected_lane() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-none");
+    let (_dir, host) = scripted(0, 0);
+    let out = attempt_from_driver(
+        &db,
+        &config(),
+        &row,
+        AUTH,
+        &driver_chat(),
+        Arc::new(host),
+        &["codex".to_string(), "cursor".to_string()],
+    )
+    .await;
+    let Outcome::NoLane { why, routing } = out else {
+        panic!("{out:?}");
+    };
+    assert!(why.contains("codex") && why.contains("cursor"), "{why}");
+    assert!(routing["harness"].is_null());
+    let names: Vec<&str> = routing["skipped"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|s| s["harness"].as_str())
+        .collect();
+    for lane in ["claude-code", "codex", "cursor"] {
+        assert!(names.contains(&lane), "{lane} missing from {names:?}");
+    }
+}
+
+#[tokio::test]
+async fn failing_over_an_already_moved_session_returns_its_replacement() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = failed_session(&db, "hs-twice");
+    let (_dir, host) = scripted(0, 0);
+    let Outcome::Moved(first) = attempt_from_driver(
+        &db,
+        &config(),
+        &row,
+        AUTH,
+        &driver_chat(),
+        Arc::new(host),
+        &[],
+    )
+    .await
+    else {
+        panic!("first move");
+    };
+    let old = db
+        .with_conn(|c| registry::get(c, "hs-twice"))
+        .unwrap()
+        .unwrap();
+    let (_dir, host) = scripted(0, 0);
+    let again = attempt_from_driver(
+        &db,
+        &config(),
+        &old,
+        AUTH,
+        &driver_chat(),
+        Arc::new(host),
+        &[],
+    )
+    .await;
+    let Outcome::AlreadyMoved(m) = again else {
+        panic!("{again:?}");
+    };
+    assert_eq!(m.session, first.session);
+    assert_eq!(m.harness, first.harness);
+    assert_eq!(m.routing, first.routing);
+    // Another chat does not learn where a session went.
+    let mut other = driver_chat();
+    other.thread = "someone-else".into();
+    let (_dir, host) = scripted(0, 0);
+    let denied = attempt_from_driver(&db, &config(), &old, AUTH, &other, Arc::new(host), &[]).await;
+    assert!(matches!(denied, Outcome::Declined(_)), "{denied:?}");
 }
