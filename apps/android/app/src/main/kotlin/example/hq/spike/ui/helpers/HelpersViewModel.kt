@@ -35,7 +35,9 @@ import example.hq.spike.data.stopHelper
 import example.hq.spike.data.followHelper
 import example.hq.spike.data.renameHelper
 import example.hq.spike.data.startHelper
+import example.hq.spike.data.LaneReport
 import example.hq.spike.data.helperHosts
+import example.hq.spike.data.laneQuotas
 import example.hq.spike.data.SandboxGrant
 import example.hq.spike.data.SandboxSummaryResponse
 import example.hq.spike.data.sandboxGrantRules
@@ -138,6 +140,8 @@ data class HelpersUi(
     val line: HelperLine? = null,
     /** Set while the Stop everything question is on screen. */
     val stopEverything: StopEverythingUi? = null,
+    /** What is left of each coding agent's allowance, as last read; null until the first answer. */
+    val lanes: LaneReport? = null,
     val now: LocalDateTime = LocalDateTime.now(ZoneOffset.UTC),
     /** The catalogue reader the cards' words come from; the view model sets it and the screen sets it for fixtures. */
     val words: Words? = null,
@@ -149,6 +153,8 @@ data class HelpersUi(
     }
     /** HQ did not answer and no list was ever read, so a blank screen would read as "no helpers". */
     val unanswered: Boolean get() = loaded && offline && rows.isEmpty()
+    /** The lane list at the top of the All view: allowance, load and the next step per coding agent. */
+    val laneBoard: LaneBoard get() = Lanes.board(lanes, rows)
     fun count(filter: HelperFilter) = cards.count { matches(it, filter) }
     val openCard: HelperCard? get() = open?.let { o -> cards.firstOrNull { it.id == o.id } }
 }
@@ -223,6 +229,7 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
     private var lineJob: Job? = null
     private val answering = mutableSetOf<String>()
     private val refreshLock = Mutex()
+    private var lanesAt = 0L
     @Volatile private var generation = 0
     /** For each helper answered from here: the dialog that was answered, hidden until the screen shows a different one. */
     private val answered = mutableMapOf<String, Pair<List<String>, Long>>()
@@ -425,6 +432,18 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(loaded = true, offline = false, rows = rows, asks = asks, lastWords = words, now = LocalDateTime.now(ZoneOffset.UTC)) }
         val open = _state.value.open
         if (open != null && rows.none { it.id == open.id && !it.archived }) close()
+        readLanes()
+    }
+
+    /** The allowances change slowly and the server answers from stored readings, so once a minute is plenty; a failure keeps the last list. */
+    private fun readLanes() {
+        val now = System.currentTimeMillis()
+        if (now - lanesAt < LANES_MS) return
+        lanesAt = now
+        viewModelScope.launch {
+            val report = try { client.laneQuotas() } catch (e: HqUnavailable) { null }
+            if (!frozen && report != null) _state.update { it.copy(lanes = report) }
+        }
     }
 
     private fun editOpen(change: (HelperOpen) -> HelperOpen) = _state.update { s -> s.open?.let { s.copy(open = change(it)) } ?: s }
@@ -758,6 +777,7 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
     private companion object {
         const val POLL_MS = 8_000L
         const val SCREEN_MS = 5_000L
+        const val LANES_MS = 60_000L
         const val LINE_MS = 4_000L
         const val PICK_PAUSE_MS = 250L
         const val TASK_COMPLETE = "complete"

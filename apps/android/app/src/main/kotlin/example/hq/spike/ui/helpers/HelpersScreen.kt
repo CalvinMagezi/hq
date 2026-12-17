@@ -117,6 +117,8 @@ private fun Feed(ui: HelpersUi, actions: HelpersActions) {
     example.hq.spike.ui.shell.ReselectEffect(example.hq.spike.ui.shell.Place.Helpers, list)
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 104.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (ui.unanswered) item(key = "unanswered") { example.hq.spike.ui.shell.NotAnsweringLine(stringResource(R.string.helpers_offline_line), actions.onRefresh) }
+        val board = ui.laneBoard
+        if (ui.filter == HelperFilter.All && ui.loaded && !ui.unanswered && (board.lines.isNotEmpty() || board.quiet.isNotEmpty())) item(key = "lanes") { LanesBlock(board, onShowNeeds = { actions.onFilter(HelperFilter.Needs) }) }
         if (shown.isEmpty() && ui.loaded && !ui.unanswered) item { Text(emptyWords(ui.filter), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(vertical = 8.dp)) }
         items(live, key = { it.id }) { HelperCardView(it, actions) }
         if (past.isNotEmpty()) {
