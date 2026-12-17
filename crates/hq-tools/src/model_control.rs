@@ -368,15 +368,22 @@ impl HqTool for ModelSwitchTool {
          message; switching back is the same call with the previous name. The model must already \
          be a declared backend, or a chat model that `copilot_models` lists as enabled: then a backend \
          is declared for it automatically by reusing an existing Copilot backend's endpoint and \
-         credential (the config is backed up first). Only use it when the user asks for a model change; \
-         a switch waits for the owner's approval."
+         credential (the config is backed up first). `background` instead sets the cheaper model that \
+         takes compaction and unattended background turns (a backend name or model id; \"off\" turns the \
+         split off), with optional `compaction`, `background` and `chat_auto` switches for what it takes; \
+         it never touches the primary. Only use it when the user asks for a model change; a change \
+         waits for the owner's approval."
     }
 
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "model": { "type": "string", "description": "Backend name or model id. Omit to list the chain." }
+                "model": { "type": "string", "description": "Backend name or model id. Omit to list the chain." },
+                "background": { "type": "string", "description": "Backend name or model id for compaction and background turns, or \"off\". Leaves the primary alone." },
+                "compaction": { "type": "boolean", "description": "With `background`: the cheaper model also compacts context." },
+                "background_turns": { "type": "boolean", "description": "With `background`: it takes turns nobody typed." },
+                "chat_auto": { "type": "boolean", "description": "With `background`: it takes turns HQ started to steer coding sessions." }
             }
         })
     }
@@ -390,6 +397,12 @@ impl HqTool for ModelSwitchTool {
     }
 
     async fn execute(&self, args: Value) -> Result<Value> {
+        if let Some(wanted) = background_arg(&args) {
+            if !crate::owner_attestation::granted(&args) {
+                bail!(crate::owner_attestation::REFUSED);
+            }
+            return apply_background(wanted, &args).await;
+        }
         let config = HqConfig::load().unwrap_or_default();
         let before = resolve_session_model(&config);
         let chain: Vec<Value> = config
@@ -431,8 +444,57 @@ impl HqTool for ModelSwitchTool {
     }
 }
 
+/// The `background` argument when the call sets it; an empty string or "off" turns the split off.
+pub fn background_arg(args: &Value) -> Option<&str> {
+    let wanted = args.get("background").and_then(Value::as_str)?.trim();
+    Some(if wanted.eq_ignore_ascii_case("off") {
+        ""
+    } else {
+        wanted
+    })
+}
+
+async fn apply_background(wanted: &str, args: &Value) -> Result<Value> {
+    let flag = |key: &str| args.get(key).and_then(Value::as_bool);
+    let current = HqConfig::load()
+        .unwrap_or_default()
+        .backends
+        .background_scope;
+    let scope = hq_core::config::BackgroundScope {
+        compaction: flag("compaction").unwrap_or(current.compaction),
+        background: flag("background_turns").unwrap_or(current.background),
+        chat_auto: flag("chat_auto").unwrap_or(current.chat_auto),
+    };
+    let out = set_background(Some(wanted), Some(scope), None).await?;
+    Ok(json!({
+        "changed": true,
+        "background": out.backend,
+        "model": out.model,
+        "takes": {
+            "compaction": out.scope.compaction,
+            "background_turns": out.scope.background,
+            "chat_auto": out.scope.chat_auto,
+        },
+        "applies": "globally, from the next turn",
+        "declared_new_backend": out.declared,
+    }))
+}
+
 /// What a `model_switch` call would do, for the owner's approval card.
 pub fn describe_switch(args: &Value) -> Option<String> {
+    if let Some(wanted) = background_arg(args) {
+        return Some(if wanted.is_empty() {
+            "If approved, it turns off the cheaper background model: compaction and background turns \
+             run on the primary model again. The config file is backed up first."
+                .to_string()
+        } else {
+            format!(
+                "If approved, `{wanted}` takes context compaction and turns nobody is watching \
+                 (the primary model still answers you). The config file is backed up first; turning \
+                 it off is the same call with `off`."
+            )
+        });
+    }
     let name = args.get("model").and_then(Value::as_str)?.trim();
     if name.is_empty() {
         return None;
@@ -664,6 +726,35 @@ mod tests {
         assert!(!matches_filter(&embed, None, Some("chat")));
         assert!(!matches_filter(&astra, Some("claude"), None));
         assert!(matches_filter(&embed, None, None));
+    }
+
+    #[test]
+    fn background_is_read_from_the_call_and_off_means_empty() {
+        assert_eq!(background_arg(&json!({})), None);
+        assert_eq!(
+            background_arg(&json!({"background": " haiku "})),
+            Some("haiku")
+        );
+        assert_eq!(background_arg(&json!({"background": "OFF"})), Some(""));
+        assert!(
+            describe_switch(&json!({"background": "haiku"}))
+                .unwrap()
+                .contains("`haiku`")
+        );
+        assert!(
+            describe_switch(&json!({"background": "off"}))
+                .unwrap()
+                .contains("turns off")
+        );
+    }
+
+    #[test]
+    fn a_background_change_without_the_owners_approval_is_refused() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let out = rt.block_on(ModelSwitchTool.execute(json!({"background": "haiku"})));
+        assert!(out.is_err());
     }
 
     #[test]
