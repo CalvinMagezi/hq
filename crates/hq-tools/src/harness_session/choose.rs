@@ -14,7 +14,7 @@
 //! Two more orderings come first and last. An agent with a fresh reading that shows room goes ahead
 //! of one HQ knows nothing about, and among those the one with the most allowance left goes first
 //! (in bands of 10 points, so a 2 point difference never moves anyone; `lane_gate::remaining_pct`).
-//! Within one band a review prefers the lane that fits the code under review: the stacks the owner
+//! Within one band a build prefers the lane whose past builds fared best on the owner's own work (first CI result, rework: `builder_outcomes`), and a review the lane that fits the code under review: the stacks the owner
 //! listed as its strengths and what its past reviews of that stack earned (`review_outcomes`). An agent that draws on the same meter as HQ's own brain (the
 //! primary backend, read from the config at each pick) is never picked, and `launch_session`
 //! refuses it by name too (`brain_guard::refuse`). With `spawn_limits.brain_meter_cap` off it is
@@ -80,6 +80,9 @@ pub struct Context {
     pub ceilings: HashMap<String, Weight>,
     /// When each agent (canonical name) last started a session for this purpose, Unix seconds.
     pub last_run: HashMap<String, i64>,
+    /// What each builder lane earned on the owner's own work (`builder_outcomes`), by canonical
+    /// agent, each in [-20, 20] and 0 until a lane has three outcomes. Loaded for code work only.
+    pub builder_scores: HashMap<String, i32>,
 }
 
 impl Context {
@@ -98,6 +101,13 @@ impl Context {
                 tracing::warn!(error = %e, "helper scorecard unavailable, routing without reliability demotion");
                 Vec::new()
             });
+        let builder_scores = if purpose == Purpose::Code {
+            let now = chrono::Utc::now().timestamp();
+            db.with_conn(|c| Ok(hq_db::builder_outcomes::scores(c, now)))
+                .unwrap_or_default()
+        } else {
+            HashMap::new()
+        };
         let review_scores = if purpose == Purpose::Review {
             let now = chrono::Utc::now().timestamp();
             db.with_conn(|c| Ok(hq_db::review_outcomes::scores(c, now)))
@@ -119,6 +129,7 @@ impl Context {
             review: None,
             review_scores,
             last_run,
+            builder_scores,
             ..Self::default()
         }
     }
@@ -185,6 +196,15 @@ impl Context {
             })
             .sum();
         (sum / tags.len().max(1) as i32).clamp(
+            -hq_db::review_outcomes::MAX_SCORE,
+            hq_db::review_outcomes::MAX_SCORE,
+        )
+    }
+
+    /// What this agent's past builds earned on the owner's own work, 0 with no record.
+    pub fn builder_score(&self, harness: &str) -> i32 {
+        let canon = super::spec::canonical_name(harness);
+        self.builder_scores.get(canon).copied().unwrap_or(0).clamp(
             -hq_db::review_outcomes::MAX_SCORE,
             hq_db::review_outcomes::MAX_SCORE,
         )
@@ -260,7 +280,9 @@ pub struct Lane {
     pub expiring_pct: Option<u8>,
     /// How well the stacks the owner listed for this agent fit the code under review.
     pub stack_affinity: i32,
-    /// What this agent's past reviews of that code earned (`review_outcomes`), in [-20, 20].
+    /// What this agent's record earned for this kind of start, in [-20, 20]: its past reviews of
+    /// that code (`review_outcomes`) for a review, how its past builds fared on the owner's own
+    /// work (`builder_outcomes`) for code. Only ever a tie-break inside an allowance band.
     pub review_score: i32,
     /// `Some(why)` when the agent shares a meter with HQ's brain: it is used only when no other
     /// agent can take the work.
@@ -544,7 +566,7 @@ fn why_first(was: &Lane, now: &Lane, ctx: &Context) -> String {
         );
     }
     format!(
-        "{} fits the code under review better (stack fit {}, review record {}), so it goes first",
+        "{} has the better record for this work (stack fit {}, record {}), so it goes first",
         now.name, now.stack_affinity, now.review_score
     )
 }
@@ -731,7 +753,12 @@ pub fn lanes_for_with(
                     .unwrap_or_default();
                 super::review_profile::affinity(profile, strengths)
             });
-            let review_score = ctx.review_score(&name);
+            // A review is scored on its past reviews of this kind of code, a build on how the
+            // lane's past builds fared on the owner's own work.
+            let review_score = match purpose {
+                Purpose::Code => ctx.builder_score(&name),
+                _ => ctx.review_score(&name),
+            };
             let reserved = super::brain_guard::reserved_why(cfg, &name);
             let metered = super::metered::is_metered(&cfg.agent_host, &name);
             let unusable = match &reserved {
@@ -1200,7 +1227,7 @@ mod tests {
         let c = pick(&lanes, 3, &[]).unwrap();
         assert_eq!(c.harness, "codex");
         assert!(
-            c.reason.contains("fits the code under review"),
+            c.reason.contains("has the better record for this work"),
             "{}",
             c.reason
         );
@@ -1973,6 +2000,39 @@ mod db_tests {
                 .harness,
             "claude-code"
         );
+    }
+
+    #[test]
+    fn a_lane_whose_builds_fared_better_goes_first_inside_a_band_for_code_only() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        let mut cfg = HqConfig::default();
+        cfg.agent_host.routing.code = vec!["claude-code".into(), "codex".into()];
+        cfg.agent_host.routing.review = vec!["claude-code".into(), "codex".into()];
+        let h = host();
+        live_reading(&db, h.name(), "claude", 52.0);
+        live_reading(&db, h.name(), "codex", 55.0);
+        let ctx = Context {
+            purpose: Some(Purpose::Code),
+            builder_scores: [("codex".to_string(), 12), ("claude-code".to_string(), -4)].into(),
+            ..Context::default()
+        };
+        let c = resolve_auto_with(&db, &cfg, &h, Some(Purpose::Code), &[], None, &ctx).unwrap();
+        assert_eq!(c.harness, "codex", "{c:?}");
+        assert!(c.reason.contains("better record"), "{}", c.reason);
+        // Allowance still comes first: a band more left beats a better record.
+        let fresh = Arc::new(Database::open_memory().unwrap());
+        live_reading(&fresh, h.name(), "claude", 10.0);
+        live_reading(&fresh, h.name(), "codex", 55.0);
+        let c = resolve_auto_with(&fresh, &cfg, &h, Some(Purpose::Code), &[], None, &ctx).unwrap();
+        assert_eq!(c.harness, "claude-code");
+        // A review does not read builder scores.
+        let review = Context {
+            purpose: Some(Purpose::Review),
+            ..ctx
+        };
+        let c =
+            resolve_auto_with(&db, &cfg, &h, Some(Purpose::Review), &[], None, &review).unwrap();
+        assert_eq!(c.harness, "claude-code", "{c:?}");
     }
 
     fn seat(base: &str, key: &str, dir: &str) -> hq_core::config::HarnessProfileConfig {
