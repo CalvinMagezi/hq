@@ -428,6 +428,7 @@ fn a_base_record_without_a_real_commit_id_is_ignored() {
         let base = Base {
             repo: "o/r".into(),
             commit: commit.into(),
+            git_ref: None,
             files: Vec::new(),
         };
         fs::write(
@@ -732,4 +733,48 @@ fn tarball_bench_times_a_real_unpack() {
     );
     let map = crate::github::areas::describe(&unpacked.files);
     println!("reading map ({} bytes): {map}", map.to_string().len());
+}
+
+#[tokio::test]
+async fn fetch_ref_resolves_the_named_branch_and_records_it() {
+    let mut tar = Vec::new();
+    file(&mut tar, &format!("{TOP}/README.md"), b"hello");
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/repos/o/r/commits/hq/fix"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(format!("{SHA}\n")))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/repos/o/r/tarball/{SHA}")))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(gzip(&finish(tar))))
+        .mount(&server)
+        .await;
+    let root = tempfile::tempdir().unwrap();
+    let dest = root.path().join("o/r");
+    let fetched = fetch_ref(
+        &format!("{}/", server.uri()),
+        "o/r",
+        Some("hq/fix"),
+        &dest,
+        &records(&root),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(fetched.base.git_ref.as_deref(), Some("hq/fix"));
+    assert_eq!(
+        load_base(&records(&root)).unwrap().git_ref.as_deref(),
+        Some("hq/fix")
+    );
+}
+
+#[test]
+fn check_ref_refuses_odd_names() {
+    assert!(check_ref("hq/secret-intake-s3").is_ok());
+    for bad in ["", "-x", "/x", "a..b", "a//b", "x/", "a b", "x?y", "x#y"] {
+        assert!(check_ref(bad).is_err(), "{bad:?}");
+    }
 }

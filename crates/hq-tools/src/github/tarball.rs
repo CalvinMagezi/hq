@@ -33,6 +33,7 @@ const MAX_UNPACK_TIME: Duration = Duration::from_secs(300);
 /// Leftovers of a fetch that was killed are swept once they are this old.
 const STALE_AFTER: Duration = Duration::from_secs(3600);
 const COMMIT_SHA_LEN: usize = 40;
+const MAX_REF_LEN: usize = 200;
 const COPY_BUF: usize = 64 * 1024;
 /// Files up to this size are scanned for credential shapes as they are written.
 const MAX_SCANNED_BYTES: u64 = 5 * MIB;
@@ -88,6 +89,9 @@ pub(crate) struct BaseFile {
 pub(crate) struct Base {
     pub repo: String,
     pub commit: String,
+    /// The branch or ref the checkout was fetched at; `None` for the default branch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_ref: Option<String>,
     pub files: Vec<BaseFile>,
 }
 
@@ -158,8 +162,7 @@ fn client() -> Result<reqwest::Client> {
         .build()?)
 }
 
-/// Resolves the default branch's commit, downloads its tarball and unpacks it at `dest`, which
-/// must not exist yet, recording the base in `records`. Both appear only when every entry passed.
+#[cfg(test)]
 pub(crate) async fn fetch(
     api_base: &str,
     repo: &str,
@@ -167,8 +170,39 @@ pub(crate) async fn fetch(
     records: &Path,
     token: Option<&str>,
 ) -> Result<Fetched> {
+    fetch_ref(api_base, repo, None, dest, records, token).await
+}
+
+/// A ref a caller may name: letters, digits and `-_./`, no `..`, not starting with `-` or `/`.
+pub(crate) fn check_ref(name: &str) -> Result<()> {
+    let ok = !name.is_empty()
+        && name.len() <= MAX_REF_LEN
+        && !name.starts_with(['-', '/'])
+        && !name.ends_with('/')
+        && !name.contains("..")
+        && !name.contains("//")
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/'));
+    if !ok {
+        bail!("`branch` must be a plain branch name, tag or commit id");
+    }
+    Ok(())
+}
+
+/// Resolves the commit of `git_ref` (the default branch when `None`), downloads its tarball and
+/// unpacks it at `dest`, which must not exist yet, recording the base in `records`. Both appear
+/// only when every entry passed.
+pub(crate) async fn fetch_ref(
+    api_base: &str,
+    repo: &str,
+    git_ref: Option<&str>,
+    dest: &Path,
+    records: &Path,
+    token: Option<&str>,
+) -> Result<Fetched> {
     let client = client()?;
-    let commit = resolve_commit(&client, api_base, repo, token).await?;
+    let commit = resolve_commit(&client, api_base, repo, git_ref, token).await?;
     let parent = dest.parent().context("the clone folder has no parent")?;
     tokio::fs::create_dir_all(parent).await?;
     sweep_leftovers(parent);
@@ -187,6 +221,7 @@ pub(crate) async fn fetch(
     let base = Base {
         repo: repo.to_string(),
         commit,
+        git_ref: git_ref.map(str::to_string),
         files: unpacked.files,
     };
     fs::write(&record_tmp.path, serde_json::to_vec_pretty(&base)?)?;
@@ -241,9 +276,13 @@ async fn resolve_commit(
     client: &reqwest::Client,
     api_base: &str,
     repo: &str,
+    git_ref: Option<&str>,
     token: Option<&str>,
 ) -> Result<String> {
-    let url = format!("{api_base}repos/{repo}/commits/HEAD");
+    let url = format!(
+        "{api_base}repos/{repo}/commits/{}",
+        git_ref.unwrap_or("HEAD")
+    );
     let resp = authed(client, &url, ACCEPT_SHA, token).send().await?;
     let status = resp.status();
     let body = resp.text().await?;

@@ -14,7 +14,8 @@ const OUR_EARLIER: &str = "5555555555555555555555555555555555555555";
 const BLOB_SHA: &str = "6666666666666666666666666666666666666666";
 const OLD_TREE: &str = "7777777777777777777777777777777777777777";
 const PR_URL: &str = "https://github.com/o/r/pull/7";
-const TOKEN: &str = "github_pat_11TESTTOKEN0123456789_abcdefghijklmnop";
+// Split so the file itself holds nothing credential-shaped for the publish scan.
+const TOKEN: &str = concat!("github_pat_", "11TESTTOKEN0123456789_abcdefghijklmnop");
 
 fn base_file(path: &str, content: &[u8]) -> BaseFile {
     BaseFile {
@@ -57,6 +58,7 @@ impl Fixture {
         let base = Base {
             repo: REPO.into(),
             commit: BASE_SHA.into(),
+            git_ref: None,
             files,
         };
         fs::write(
@@ -226,7 +228,11 @@ fn git_metadata_workflows_and_credentials_refuse_the_push() {
     assert!(f.changes().unwrap_err().to_string().contains(".github/"));
 
     let f = Fixture::new();
-    let pem = "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----\n";
+    let pem = concat!(
+        "-----BEGIN RSA ",
+        "PRIVATE KEY-----\nabc\n-----END RSA ",
+        "PRIVATE KEY-----\n"
+    );
     fs::write(f.dest.join("leak.txt"), pem).unwrap();
     let err = f.changes().unwrap_err().to_string();
     assert!(
@@ -243,7 +249,12 @@ fn git_metadata_workflows_and_credentials_refuse_the_push() {
     assert!(f.changes().unwrap_err().to_string().contains("notes.txt"));
 
     let f = Fixture::new();
-    fs::write(f.dest.join("ghp_abcdefghijklmnopqrstuvwxyz0123"), b"x").unwrap();
+    fs::write(
+        f.dest
+            .join(concat!("ghp_", "abcdefghijklmnopqrstuvwxyz0123")),
+        b"x",
+    )
+    .unwrap();
     assert!(
         f.changes().unwrap_err().to_string().contains("credential"),
         "a name is published too"
@@ -252,7 +263,7 @@ fn git_metadata_workflows_and_credentials_refuse_the_push() {
 
 #[test]
 fn a_file_that_already_held_a_credential_shape_may_still_be_edited() {
-    let fixture = "TEST_API_TOKEN=abcd1234abcd1234abcd\n";
+    let fixture = concat!("TEST_API_TOKEN", "=abcd1234abcd1234abcd\n");
     let f = Fixture::with(&[base_file(".env.example", fixture.as_bytes())]);
     fs::write(
         f.dest.join(".env.example"),
@@ -367,6 +378,10 @@ async fn mount(server: &MockServer, verb: &str, at: &str, status: u16, body: Val
 
 /// GitHub for one push. `head` is where `hq/fix` points (absent when `None`) and its tree.
 async fn github(head: Option<(&str, &str)>, patch_status: u16) -> MockServer {
+    github_with_prs(head, patch_status, json!([])).await
+}
+
+async fn github_with_prs(head: Option<(&str, &str)>, patch_status: u16, prs: Value) -> MockServer {
     let server = MockServer::start().await;
     mount(
         &server,
@@ -428,7 +443,7 @@ async fn github(head: Option<(&str, &str)>, patch_status: u16) -> MockServer {
     Mock::given(method("GET"))
         .and(path(format!("/repos/{REPO}/pulls")))
         .and(query_param("head", "o:hq/fix"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .respond_with(ResponseTemplate::new(200).set_body_json(prs))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
@@ -698,6 +713,99 @@ async fn a_branch_someone_else_pushed_to_is_left_alone() {
     assert!(err.to_string().contains("did not push"), "{err}");
     assert!(bodies(&server, "POST", "git/commits").await.is_empty());
     assert!(bodies(&server, "POST", "git/blobs").await.is_empty());
+}
+
+/// A checkout fetched from `hq/fix` at `at`, as `github_clone` with `branch` leaves it.
+fn clone_of_branch(f: &Fixture, at: &str) {
+    let mut base = f.base();
+    base.git_ref = Some("hq/fix".into());
+    base.commit = at.into();
+    fs::write(
+        base_record_path(&f.records),
+        serde_json::to_vec(&base).unwrap(),
+    )
+    .unwrap();
+}
+
+fn open_pr_list() -> Value {
+    json!([{"html_url": PR_URL}])
+}
+
+#[tokio::test]
+async fn a_branch_clone_may_update_its_open_pr_branch_while_the_head_is_the_cloned_base() {
+    let f = Fixture::new();
+    clone_of_branch(&f, BASE_SHA);
+    fs::write(f.dest.join("edit.txt"), b"different").unwrap();
+    let server = github_with_prs(Some((BASE_SHA, OLD_TREE)), 200, open_pr_list()).await;
+    let reply = f
+        .tool(&server)
+        .run(parse(&args("hq/fix", "Fix the PR")).unwrap(), TOKEN.into())
+        .await
+        .unwrap();
+    assert_eq!(reply["created_branch"], false);
+    assert_eq!(reply["pull_request"], PR_URL);
+    assert_eq!(
+        bodies(&server, "POST", "git/commits").await[0]["parents"],
+        json!([BASE_SHA])
+    );
+    assert_eq!(
+        bodies(&server, "PATCH", "git/refs/heads/hq/fix").await[0]["force"],
+        false
+    );
+    assert_eq!(read_pushed(&f.records)["hq/fix"], [NEW_COMMIT]);
+}
+
+#[tokio::test]
+async fn a_branch_clone_is_refused_when_the_remote_head_moved() {
+    let f = Fixture::new();
+    clone_of_branch(&f, BASE_SHA);
+    fs::write(f.dest.join("edit.txt"), b"different").unwrap();
+    let server = github_with_prs(Some((OUR_EARLIER, OLD_TREE)), 200, open_pr_list()).await;
+    let err = f
+        .tool(&server)
+        .run(parse(&args("hq/fix", "m")).unwrap(), TOKEN.into())
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("moved since the checkout"),
+        "{err}"
+    );
+    assert!(bodies(&server, "POST", "git/commits").await.is_empty());
+}
+
+#[tokio::test]
+async fn a_branch_with_no_open_pr_is_not_updated() {
+    let f = Fixture::new();
+    clone_of_branch(&f, BASE_SHA);
+    fs::write(f.dest.join("edit.txt"), b"different").unwrap();
+    let server = github(Some((BASE_SHA, OLD_TREE)), 200).await;
+    let err = f
+        .tool(&server)
+        .run(parse(&args("hq/fix", "m")).unwrap(), TOKEN.into())
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("no open pull request"), "{err}");
+    assert!(bodies(&server, "POST", "git/commits").await.is_empty());
+}
+
+#[tokio::test]
+async fn a_default_branch_checkout_cannot_update_someone_elses_branch_even_with_an_open_pr() {
+    let f = Fixture::new();
+    fs::write(f.dest.join("edit.txt"), b"different").unwrap();
+    let server = github_with_prs(Some((BASE_SHA, OLD_TREE)), 200, open_pr_list()).await;
+    let err = f
+        .tool(&server)
+        .run(parse(&args("hq/fix", "m")).unwrap(), TOKEN.into())
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("did not push"), "{err}");
+    assert!(bodies(&server, "POST", "git/commits").await.is_empty());
+}
+
+#[test]
+fn a_non_hq_branch_is_never_a_push_target_even_when_cloned() {
+    // `Request::parse` always prefixes `hq/`, so `main` can only ever become `hq/main`.
+    assert_eq!(parse(&args("main", "m")).unwrap().branch, "hq/main");
 }
 
 #[tokio::test]

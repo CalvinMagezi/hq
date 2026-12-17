@@ -360,8 +360,15 @@ struct Pushed {
     created_branch: bool,
 }
 
-/// Where the branch is now, refusing one whose head is not a commit this tool made there.
-async fn branch_head(api: &Api, req: &Request, records: &Path) -> Result<Option<String>> {
+/// Where the branch is now, refusing one whose head is not a commit this tool made there, unless
+/// the checkout was fetched from this very branch, the branch has not moved since, and a pull
+/// request is open for it: the way to fix an open `hq/` pull request from a fresh checkout.
+async fn branch_head(
+    api: &Api,
+    req: &Request,
+    base: &Base,
+    records: &Path,
+) -> Result<Option<String>> {
     let head = api
         .call(
             Method::GET,
@@ -373,12 +380,28 @@ async fn branch_head(api: &Api, req: &Request, records: &Path) -> Result<Option<
     let Some(head) = head else { return Ok(None) };
     let head = str_field(&head, "/object/sha")?.to_string();
     let ours = read_pushed(records);
-    if !ours
+    let is_ours = ours
         .get(&req.branch)
-        .is_some_and(|shas| shas.contains(&head))
-    {
+        .is_some_and(|shas| shas.contains(&head));
+    if is_ours {
+        return Ok(Some(head));
+    }
+    if base.git_ref.as_deref() != Some(req.branch.as_str()) {
         bail!(
-            "{} has commits this tool did not push; use a new branch name",
+            "{} has commits this tool did not push; use a new branch name, or github_clone it with `branch` to update it",
+            req.branch
+        );
+    }
+    if base.commit != head {
+        bail!(
+            "{} moved since the checkout (it was fetched at {}, the branch is at {head}); github_clone it again with refresh: true",
+            req.branch,
+            base.commit
+        );
+    }
+    if open_pr_url(api, req).await?.is_none() {
+        bail!(
+            "{} has no open pull request, so it is not updated",
             req.branch
         );
     }
@@ -395,7 +418,7 @@ async fn publish(
     records: &Path,
 ) -> Result<Option<Pushed>> {
     let base_tree = api.tree_of(&base.commit).await?;
-    let head = branch_head(api, req, records).await?;
+    let head = branch_head(api, req, base, records).await?;
     let tree = tree_entries(api, found).await?;
     let new_tree = api
         .need(
@@ -467,13 +490,20 @@ async fn tree_entries(api: &Api, found: &[Change]) -> Result<Vec<Value>> {
     Ok(tree)
 }
 
-/// The open pull request for the branch, or a new one against the default branch.
-async fn open_pr(api: &Api, req: &Request) -> Result<String> {
+async fn open_pr_url(api: &Api, req: &Request) -> Result<Option<String>> {
     let owner = req.repo.split('/').next().unwrap_or_default();
     let query = format!("pulls?state=open&head={owner}:{}", req.branch);
     let open = api.need(Method::GET, &query, None, &[200]).await?;
-    if let Some(url) = open.pointer("/0/html_url").and_then(Value::as_str) {
-        return Ok(url.to_string());
+    Ok(open
+        .pointer("/0/html_url")
+        .and_then(Value::as_str)
+        .map(str::to_string))
+}
+
+/// The open pull request for the branch, or a new one against the default branch.
+async fn open_pr(api: &Api, req: &Request) -> Result<String> {
+    if let Some(url) = open_pr_url(api, req).await? {
+        return Ok(url);
     }
     let info = api.need(Method::GET, "", None, &[200]).await?;
     let default_branch = str_field(&info, "/default_branch")?;
