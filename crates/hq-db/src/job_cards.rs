@@ -240,7 +240,10 @@ pub fn helpers_started(db: &Database, card: &str) -> Result<i64> {
 /// card already started its allowance, so two starts at once cannot pass the cap together.
 pub fn link_session(db: &Database, card: &CardRow, session: &str, now: i64) -> Result<bool> {
     db.with_conn(|c| {
-        let tx = c.unchecked_transaction()?;
+        // The count is read first and the slot written after it, so the write lock is taken first
+        // (`write_tx`): a second start at the same moment waits and then sees the first one's slot,
+        // where a deferred transaction made it fail with "database is locked".
+        let tx = crate::write_tx::immediate(c)?;
         // Slots count while a start is under way (`confirmed = 0`) and after it happened, so two
         // starts at once cannot both pass the cap; a start that fails gives its slot back.
         let started: i64 = tx.query_row(
@@ -507,6 +510,38 @@ mod tests {
             "a started helper keeps its slot"
         );
         assert_eq!(helpers_started(&db, &c.id).unwrap(), 2);
+    }
+
+    /// Mutation: `link_session` goes back to a deferred transaction. Starts that arrive together
+    /// then fail with "database is locked" instead of one waiting for the other, and the
+    /// `unwrap`s below fail; the card's cap of two must still hold.
+    #[test]
+    fn starts_at_the_same_moment_wait_their_turn_and_the_cap_holds() {
+        use std::sync::{Arc, Barrier};
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(Database::open(&dir.path().join("_data").join("vault.db")).unwrap());
+        // Many short rounds: the failure needs a commit to land between a start's first read and
+        // its write, which one round rarely shows.
+        for round in 0..40 {
+            let card = make(&db, &format!("s{round}"), 1000);
+            let barrier = Arc::new(Barrier::new(8));
+            let handles: Vec<_> = (0..8)
+                .map(|n| {
+                    let (db, card, barrier) = (db.clone(), card.clone(), barrier.clone());
+                    std::thread::spawn(move || {
+                        barrier.wait();
+                        link_session(&db, &card, &format!("h{round}-{n}"), 1001).unwrap()
+                    })
+                })
+                .collect();
+            let taken = handles
+                .into_iter()
+                .map(|h| h.join().unwrap())
+                .filter(|ok| *ok)
+                .count();
+            assert_eq!(taken, 2, "round {round}: exactly the card's two slots");
+            assert_eq!(helpers_started(&db, &card.id).unwrap(), 2);
+        }
     }
 
     #[test]
