@@ -380,6 +380,7 @@ export function InboxView(p: InboxViewProps) {
       list={list}
       showDetail={!!p.selected}
       listLabel={t('inbox_title')}
+      resizeKey="inbox"
       detailLabel={t('inbox_details')}
       detail={<NotificationDetail notification={p.selected} onAction={p.onAction} onAnswered={p.onAnswered} loadingAction={p.loadingAction} onOpenLink={p.onOpenLink} onSilence={p.onSilence} onLater={p.onLater} />}
     />

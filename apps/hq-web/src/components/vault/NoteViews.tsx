@@ -208,6 +208,7 @@ export function NoteLayout({ filePath, list, side, sideOpen, onToggleSide, onMor
             showDetail
             side={side}
             sideOpen={sideOpen}
+            resizeKey="notes"
             detailLabel={noteName(filePath)}
             detail={
                 <>

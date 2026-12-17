@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { Link, Outlet, useNavigate, useRouter, useRouterState } from '@tanstack/react-router'
 import { backToChatFrom, routeTrail } from '~/lib/routes'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -24,6 +24,8 @@ import { vaultKeys } from '~/lib/queries'
 import { noteTreeQuery } from '~/lib/queries'
 import { usePersistedState } from '~/lib/usePersistedState'
 import { Sheet } from '~/components/ui/Sheet'
+import { acceptWidth, Splitter } from '~/components/ui/Splitter'
+import { DETAIL_MIN } from '~/components/ui/Panes'
 import { t } from '~/strings'
 import {
   ancestorPaths,
@@ -52,6 +54,8 @@ const NOTEBOOKS = 'Notebooks'
 const WIDE_FROM = 1280
 /** From this width the tree is a panel beside the page; below it, a sheet. */
 const PANEL_FROM = 1024
+/** The folder panel's width in pixels: where it starts, and how far it may be dragged. */
+export const TREE_W = { def: 300, min: 200, max: 560 }
 /** How many opened folders are remembered on this device. */
 const REMEMBER = 200
 /** A crumb menu with more folders than this gets a filter field. */
@@ -353,6 +357,14 @@ export interface FolderTreeProps {
   onReveal: () => void
   /** Called when a row opens a page, so a sheet can close. */
   onNavigate?: () => void
+  /** The panel's drag handle: its width now, the widest it may go, and what to do on each change. Not for a sheet. */
+  resize?: {
+    width: number
+    max: () => number
+    onChange: (px: number) => void
+    onCommit: (px: number) => void
+    onReset: () => void
+  }
 }
 
 type TreeMenuProps = Pick<FolderTreeProps, 'showSystem' | 'onShowSystem' | 'onCollapseAll' | 'onReveal'>
@@ -497,7 +509,7 @@ function TreeRowView({ row, tabStop, current, onPath, onFocusRow, onToggle, onSh
 }
 
 /** The folders of the Vault as a tree: one tab stop, arrows move, and the open path is bold. */
-export function FolderTree({ root, loading, failed, current, open, showAll, showSystem, variant = 'panel', onToggle, onShowAll, onShowSystem, onCollapseAll, onReveal, onNavigate }: FolderTreeProps) {
+export function FolderTree({ root, loading, failed, current, open, showAll, showSystem, variant = 'panel', onToggle, onShowAll, onShowSystem, onCollapseAll, onReveal, onNavigate, resize }: FolderTreeProps) {
   const navigate = useNavigate()
   const rows = useMemo(() => treeRows(root, open, showAll, undefined, showSystem), [root, open, showAll, showSystem])
   const ancestors = useMemo(() => new Set(current ? ancestorPaths(`${current}/x`) : []), [current])
@@ -579,7 +591,12 @@ export function FolderTree({ root, loading, failed, current, open, showAll, show
   }
 
   return (
-    <aside id={variant === 'panel' ? 'vault-tree' : undefined} className={variant === 'sheet' ? 'vn-tree is-sheet' : 'vn-tree'} aria-label={t('notes_folders')}>
+    <aside
+      id={variant === 'panel' ? 'vault-tree' : undefined}
+      className={variant === 'sheet' ? 'vn-tree is-sheet' : 'vn-tree'}
+      aria-label={t('notes_folders')}
+      style={variant === 'panel' && resize ? ({ '--tree-w': `${resize.width}px` } as CSSProperties) : undefined}
+    >
       <div className="vn-tree-head">
         <h2 className="a-label">{t('notes_folders')}</h2>
         <TreeMenu showSystem={showSystem} onShowSystem={onShowSystem} onCollapseAll={onCollapseAll} onReveal={onReveal} />
@@ -633,6 +650,19 @@ export function FolderTree({ root, loading, failed, current, open, showAll, show
             />
           ))}
         </div>
+      )}
+      {variant === 'panel' && resize && (
+        <Splitter
+          className="vn-split"
+          label={t('vault_resize_tree')}
+          width={resize.width}
+          min={TREE_W.min}
+          max={resize.max}
+          pane="left"
+          onChange={resize.onChange}
+          onCommit={resize.onCommit}
+          onReset={resize.onReset}
+        />
       )}
       <div className="vn-tree-foot">
         <Link to="/notes/trash" className="vn-row vn-trash" onClick={onNavigate}>
@@ -701,6 +731,9 @@ export function VaultShell({ children }: { children?: ReactNode }) {
   const [pref, setPref] = usePersistedState<boolean | null>('hq-vault-tree', null, (v) => v === null || typeof v === 'boolean')
   const [showSystem, setShowSystem] = usePersistedState<boolean>('hq-vault-tree-system', false, (v) => typeof v === 'boolean')
   const [openList, setOpenList] = usePersistedState<string[]>('hq-vault-tree-open', [], Array.isArray)
+  const [treeSaved, setTreeSaved] = usePersistedState<number>('hq-vault-tree-w', TREE_W.def, acceptWidth)
+  const [treeLive, setTreeLive] = useState<number | null>(null)
+  const body = useRef<HTMLDivElement>(null)
   const [showAll, setShowAll] = useState<PathSet>(new Set())
   const [sheetOpen, setSheetOpen] = useState(false)
   const open = useMemo(() => new Set(openList), [openList])
@@ -771,6 +804,21 @@ export function VaultShell({ children }: { children?: ReactNode }) {
       onCollapseAll={() => setOpenList([])}
       onReveal={reveal}
       onNavigate={variant === 'sheet' ? () => setSheetOpen(false) : undefined}
+      resize={
+        variant === 'panel'
+          ? {
+              width: treeLive ?? treeSaved,
+              // The page beside it keeps room to read, however wide the folders are dragged.
+              max: () => Math.min(TREE_W.max, Math.max(0, (body.current?.clientWidth ?? 0) - DETAIL_MIN)),
+              onChange: setTreeLive,
+              onCommit: (px) => {
+                setTreeSaved(px)
+                setTreeLive(null)
+              },
+              onReset: () => setTreeSaved(TREE_W.def),
+            }
+          : undefined
+      }
     />
   )
 
@@ -790,7 +838,7 @@ export function VaultShell({ children }: { children?: ReactNode }) {
         onForward={history.forward}
         onChat={backToChatFrom(entered, pathname) ? () => router.history.back() : undefined}
       />
-      <div className="vn-body">
+      <div ref={body} className="vn-body">
         {treeMode === 'panel' && treeOpen && tree('panel')}
         <div className="vn-main">{children ?? <Outlet />}</div>
       </div>
