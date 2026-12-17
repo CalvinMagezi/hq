@@ -12,7 +12,10 @@
 //! work it reviews when another is usable. Naming a harness skips all of this.
 //!
 //! Two more orderings come first and last. An agent with a fresh reading that shows room goes ahead
-//! of one HQ knows nothing about. An agent that draws on the same meter as HQ's own brain (the
+//! of one HQ knows nothing about, and among those the one with the most allowance left goes first
+//! (in bands of 10 points, so a 2 point difference never moves anyone; `lane_gate::remaining_pct`).
+//! Within one band a review prefers the lane that fits the code under review: the stacks the owner
+//! listed as its strengths and what its past reviews of that stack earned (`review_outcomes`). An agent that draws on the same meter as HQ's own brain (the
 //! primary backend, read from the config at each pick) is never picked, and `launch_session`
 //! refuses it by name too (`refuse_shared_meter`). With `spawn_limits.brain_meter_cap` off it is
 //! only reserved: chosen when no other can take the work, and naming it works.
@@ -20,6 +23,8 @@
 //! The pick is plain code over the config, the registry and the stored quota readings. No model
 //! chooses, and nothing here leaves the machine.
 
+use std::cmp::Reverse;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::{Result, bail};
@@ -28,6 +33,7 @@ use hq_db::Database;
 use hq_db::harness_sessions_registry as registry;
 use serde_json::{Value, json};
 
+use super::review_profile::ReviewProfile;
 use super::{Harness, Purpose, quota_gate::Plan};
 use crate::agent_host::HostBackend;
 
@@ -53,6 +59,11 @@ pub struct Context {
     /// The purpose the pick is for, so a lane is judged on its record for that purpose only.
     /// `None` matches any purpose.
     pub purpose: Option<Purpose>,
+    /// The code a review is about, when the caller knows it (`review_profile`).
+    pub review: Option<ReviewProfile>,
+    /// Learned review scores by `(canonical agent, stack tag)` from `review_outcomes`, each in
+    /// [-20, 20] and 0 until a lane has three outcomes for that tag.
+    pub review_scores: HashMap<(String, String), i32>,
 }
 
 impl Context {
@@ -71,10 +82,48 @@ impl Context {
                 tracing::warn!(error = %e, "helper scorecard unavailable, routing without reliability demotion");
                 Vec::new()
             });
+        let review_scores = if purpose == Purpose::Review {
+            let now = chrono::Utc::now().timestamp();
+            db.with_conn(|c| Ok(hq_db::review_outcomes::scores(c, now)))
+                .unwrap_or_default()
+        } else {
+            HashMap::new()
+        };
         Self {
             scorecard,
             purpose: Some(purpose),
+            review: None,
+            review_scores,
         }
+    }
+
+    /// The same context for a review of the code `profile` describes.
+    pub fn for_review_of(mut self, profile: Option<ReviewProfile>) -> Self {
+        self.review = profile;
+        self
+    }
+
+    /// What this agent's past reviews of the code under review earned: the mean of its score for
+    /// each tag of the diff, 0 when there is no profile or no record.
+    pub fn review_score(&self, harness: &str) -> i32 {
+        let Some(profile) = &self.review else {
+            return 0;
+        };
+        let canon = super::spec::canonical_name(harness);
+        let tags = profile.tags();
+        let sum: i32 = tags
+            .iter()
+            .map(|t| {
+                self.review_scores
+                    .get(&(canon.to_string(), t.clone()))
+                    .copied()
+                    .unwrap_or(0)
+            })
+            .sum();
+        (sum / tags.len().max(1) as i32).clamp(
+            -hq_db::review_outcomes::MAX_SCORE,
+            hq_db::review_outcomes::MAX_SCORE,
+        )
     }
 
     /// Plain-language reason to demote `harness` behind reliable lanes for `purpose`, when the
@@ -138,6 +187,13 @@ pub struct Lane {
     pub silent: bool,
     /// True when a fresh live reading shows this agent has room (`lane_gate::verified`).
     pub verified: bool,
+    /// How much allowance a fresh live reading says is left, 0 to 100 (`lane_gate::remaining_pct`).
+    /// `None` when HQ has no fresh reading.
+    pub remaining_pct: Option<u8>,
+    /// How well the stacks the owner listed for this agent fit the code under review.
+    pub stack_affinity: i32,
+    /// What this agent's past reviews of that code earned (`review_outcomes`), in [-20, 20].
+    pub review_score: i32,
     /// `Some(why)` when the agent shares a meter with HQ's brain: it is used only when no other
     /// agent can take the work.
     pub reserved: Option<String>,
@@ -191,29 +247,15 @@ pub fn pick_with(
         .collect();
     let mut usable: Vec<&Lane> = lanes.iter().filter(|l| l.unusable.is_none()).collect();
     let mut reason = String::from("first usable agent in your routing list");
-    // Stable: agents keep their order inside each group.
-    let (known, unknown): (Vec<&Lane>, Vec<&Lane>) = usable.iter().partition(|l| l.verified);
-    if !known.is_empty()
-        && let Some(first) = usable.first().filter(|l| !l.verified)
+    // Allowance first: a lane with room and the most left, then one HQ knows nothing about, then
+    // one running out. The sort is stable, so equal lanes keep the owner's order, and the stricter
+    // groupings below still come ahead of it.
+    let before = usable.first().copied();
+    usable.sort_by_key(|l| rank_key(l));
+    if let (Some(was), Some(now)) = (before, usable.first().copied())
+        && was.name != now.name
     {
-        reason = format!(
-            "{} has no live quota reading with room, so {} goes first",
-            first.name, known[0].name
-        );
-        usable = known.into_iter().chain(unknown).collect();
-    }
-    let (calm, pressed): (Vec<&Lane>, Vec<&Lane>) =
-        usable.iter().partition(|l| l.pressure.is_none());
-    if !calm.is_empty()
-        && let Some(first) = usable.first().filter(|l| l.pressure.is_some())
-    {
-        reason = format!(
-            "{} is on course to run out of allowance ({}), so {} goes first",
-            first.name,
-            first.pressure.as_deref().unwrap_or_default(),
-            calm[0].name
-        );
-        usable = calm.into_iter().chain(pressed).collect();
+        reason = why_first(was, now);
     }
     // Bounded reliability demotion: a lane with >=3 runs and >40% crash or zero-diff exits goes
     // behind reliable lanes, never hard-blocked so it can recover.
@@ -246,8 +288,12 @@ pub fn pick_with(
         );
         usable = talking.into_iter().chain(silent).collect();
     }
-    let (apart, shared): (Vec<&Lane>, Vec<&Lane>) =
-        usable.iter().partition(|l| !avoid.contains(&l.name));
+    let writes = |l: &Lane| {
+        avoid
+            .iter()
+            .any(|a| super::spec::canonical_name(a) == super::spec::canonical_name(&l.name))
+    };
+    let (apart, shared): (Vec<&Lane>, Vec<&Lane>) = usable.iter().partition(|l| !writes(l));
     if !avoid.is_empty() && !apart.is_empty() && !shared.is_empty() {
         usable = apart.into_iter().chain(shared).collect();
         reason = "first usable agent that did not write the work it reviews".to_string();
@@ -308,6 +354,55 @@ pub fn pick_with(
         then,
         fallback: None,
     })
+}
+
+/// Where a lane stands for the allowance ordering, smallest first: `(group, headroom band, fit)`.
+/// Group 0 has a fresh reading with room, 1 has none, 2 is on course to run out. Inside a group
+/// the band is the allowance left in steps of 10 points (more first), and inside a band the better
+/// fit for the code under review goes first.
+pub fn rank_key(l: &Lane) -> (u8, Reverse<u8>, Reverse<i32>) {
+    let band = l.remaining_pct.map_or(u8::from(l.verified), |p| p / 10 + 1);
+    let group = match (l.pressure.is_some(), band) {
+        (true, _) => 2,
+        (false, 0) => 1,
+        (false, _) => 0,
+    };
+    (
+        group,
+        Reverse(band),
+        Reverse(l.stack_affinity + l.review_score),
+    )
+}
+
+/// Why `now` goes first when `was` led the owner's order.
+fn why_first(was: &Lane, now: &Lane) -> String {
+    let (a, b) = (rank_key(was), rank_key(now));
+    if was.pressure.is_some() && now.pressure.is_none() {
+        return format!(
+            "{} is on course to run out of allowance ({}), so {} goes first",
+            was.name,
+            was.pressure.as_deref().unwrap_or_default(),
+            now.name
+        );
+    }
+    if a.0 == 1 && b.0 == 0 {
+        return format!(
+            "{} has no live quota reading with room, so {} goes first",
+            was.name, now.name
+        );
+    }
+    if let (Some(x), Some(y)) = (was.remaining_pct, now.remaining_pct)
+        && a.1 != b.1
+    {
+        return format!(
+            "{} has {y}% of its allowance left against {x}% for {}, so {} goes first",
+            now.name, was.name, now.name
+        );
+    }
+    format!(
+        "{} fits the code under review better (stack fit {}, review record {}), so it goes first",
+        now.name, now.stack_affinity, now.review_score
+    )
 }
 
 /// The meter HQ's brain draws on, when a fleet agent can share it.
@@ -518,6 +613,20 @@ pub fn lanes_for_with(
             let verified = quota_lane.as_ref().is_some_and(|lane| {
                 crate::lane_gate::verified(&cfg.quota, &stored, host.name(), lane, now)
             });
+            let remaining_pct = quota_lane.as_ref().and_then(|lane| {
+                crate::lane_gate::remaining_pct(&cfg.quota, &stored, host.name(), lane, now)
+            });
+            let stack_affinity = ctx.review.as_ref().map_or(0, |profile| {
+                let strengths = cfg
+                    .agent_host
+                    .harness_profiles
+                    .get(&name)
+                    .or_else(|| cfg.agent_host.harness_profiles.get(&canon(&name)))
+                    .map(|p| p.strengths.as_slice())
+                    .unwrap_or_default();
+                super::review_profile::affinity(profile, strengths)
+            });
+            let review_score = ctx.review_score(&name);
             let reserved = brain
                 .filter(|meter| shares_meter(cfg, &name, *meter))
                 .map(|_| "reserved for HQ's own brain".to_string());
@@ -539,6 +648,9 @@ pub fn lanes_for_with(
                 unreliable,
                 silent,
                 verified,
+                remaining_pct,
+                stack_affinity,
+                review_score,
                 reserved,
             }
         })
@@ -612,6 +724,9 @@ mod tests {
             unreliable: None,
             silent: false,
             verified: false,
+            remaining_pct: None,
+            stack_affinity: 0,
+            review_score: 0,
             reserved: None,
         }
     }
@@ -732,6 +847,183 @@ mod tests {
         assert!(is_auto("") && is_auto(" Auto ") && !is_auto("codex"));
     }
 
+    fn with_room(name: &str, left: u8) -> Lane {
+        Lane {
+            remaining_pct: Some(left),
+            verified: true,
+            ..lane(name, 0, None)
+        }
+    }
+
+    #[test]
+    fn the_agent_with_the_most_allowance_left_beats_the_static_order() {
+        let lanes = [with_room("claude-code", 30), with_room("codex", 85)];
+        let c = pick(&lanes, 3, &[]).unwrap();
+        assert_eq!(c.harness, "codex");
+        assert!(
+            c.reason.contains("85%") && c.reason.contains("30%"),
+            "{}",
+            c.reason
+        );
+        assert_eq!(c.then, ["claude-code"]);
+        // Three lanes: most first, then the next most.
+        let three = [with_room("a", 10), with_room("b", 55), with_room("c", 90)];
+        let c = pick(&three, 3, &[]).unwrap();
+        assert_eq!(
+            (c.harness.as_str(), c.then),
+            ("c", vec!["b".to_string(), "a".to_string()])
+        );
+    }
+
+    #[test]
+    fn headroom_is_compared_in_bands_of_ten_so_small_gaps_never_move_anyone() {
+        // 82 and 88 share a band: the owner's order stands.
+        let same = [with_room("claude-code", 82), with_room("codex", 88)];
+        let c = pick(&same, 3, &[]).unwrap();
+        assert_eq!(c.harness, "claude-code");
+        assert_eq!(c.reason, "first usable agent in your routing list");
+        // 79 and 81 are two points apart but in different bands.
+        let apart = [with_room("claude-code", 79), with_room("codex", 81)];
+        assert_eq!(pick(&apart, 3, &[]).unwrap().harness, "codex");
+    }
+
+    #[test]
+    fn known_room_goes_ahead_of_unknown_and_unknown_ahead_of_running_out() {
+        let running_out = Lane {
+            remaining_pct: Some(95),
+            pressure: Some("week at 40%, heading for 140%".into()),
+            ..with_room("pressed", 95)
+        };
+        let lanes = [
+            running_out,
+            lane("unknown", 0, None),
+            with_room("known", 20),
+        ];
+        let c = pick(&lanes, 3, &[]).unwrap();
+        assert_eq!(c.harness, "known");
+        assert_eq!(c.then, ["unknown", "pressed"]);
+        // Without a known lane the unknown one still beats the one running out.
+        let two = [lanes[0].clone(), lanes[1].clone()];
+        assert_eq!(pick(&two, 3, &[]).unwrap().harness, "unknown");
+    }
+
+    #[test]
+    fn the_hard_tiers_still_come_before_allowance() {
+        // Reserved for HQ's brain: never ahead of an open lane, however much it has left.
+        let reserved = Lane {
+            reserved: Some("reserved for HQ's own brain".into()),
+            ..with_room("copilot", 99)
+        };
+        let c = pick(&[reserved, with_room("codex", 10)], 3, &[]).unwrap();
+        assert_eq!(c.harness, "codex");
+        // Cannot report back: behind one that can.
+        let silent = Lane {
+            silent: true,
+            ..with_room("pi", 99)
+        };
+        assert_eq!(
+            pick(&[silent, with_room("codex", 10)], 3, &[])
+                .unwrap()
+                .harness,
+            "codex"
+        );
+        // The builder's own agent, under either name, is avoided while another can review.
+        let writers = ["agy".to_string()];
+        let lanes = [with_room("antigravity", 99), with_room("codex", 10)];
+        let c = pick(&lanes, 3, &writers).unwrap();
+        assert_eq!(c.harness, "codex");
+        assert!(c.reason.contains("did not write"), "{}", c.reason);
+        // Alone, it still reviews.
+        assert_eq!(
+            pick(&lanes[..1], 3, &writers).unwrap().harness,
+            "antigravity"
+        );
+        // An unusable lane is never picked for its allowance.
+        let gone = Lane {
+            unusable: Some("not installed".into()),
+            ..with_room("cursor", 99)
+        };
+        assert_eq!(
+            pick(&[gone, with_room("codex", 10)], 3, &[])
+                .unwrap()
+                .harness,
+            "codex"
+        );
+    }
+
+    #[test]
+    fn a_crashing_agent_stays_behind_a_reliable_one_whatever_it_has_left() {
+        let lanes = [with_room("claude-code", 95), with_room("codex", 20)];
+        let ctx = Context {
+            purpose: Some(Purpose::Code),
+            scorecard: vec![scorecard_row("claude-code", "code", 3, 0.50, 0.0)],
+            ..Context::default()
+        };
+        let c = pick_with(&lanes, 3, &[], &ctx).unwrap();
+        assert_eq!(c.harness, "codex");
+        assert!(c.reason.contains("demoted for reliability"), "{}", c.reason);
+    }
+
+    #[test]
+    fn within_one_band_the_better_fit_for_the_code_goes_first() {
+        let fit = |name: &str, left: u8, affinity: i32, record: i32| Lane {
+            stack_affinity: affinity,
+            review_score: record,
+            ..with_room(name, left)
+        };
+        // Same band: the lane the owner listed for rust goes first.
+        let lanes = [fit("claude-code", 85, 0, 0), fit("codex", 88, 6, 0)];
+        let c = pick(&lanes, 3, &[]).unwrap();
+        assert_eq!(c.harness, "codex");
+        assert!(
+            c.reason.contains("fits the code under review"),
+            "{}",
+            c.reason
+        );
+        // A learned record moves it too, down as well as up.
+        let lanes = [fit("claude-code", 85, 0, -8), fit("codex", 85, 0, 0)];
+        assert_eq!(pick(&lanes, 3, &[]).unwrap().harness, "codex");
+        let lanes = [fit("claude-code", 85, 0, 0), fit("codex", 85, 0, 9)];
+        assert_eq!(pick(&lanes, 3, &[]).unwrap().harness, "codex");
+        // Fit is the tie-break, never more: a lane with a band less allowance does not win on it.
+        let lanes = [fit("claude-code", 85, 0, 0), fit("codex", 60, 9, 20)];
+        assert_eq!(pick(&lanes, 3, &[]).unwrap().harness, "claude-code");
+        // Equal fit and band: the owner's order, then spreading.
+        let lanes = [fit("claude-code", 85, 3, 3), fit("codex", 85, 3, 3)];
+        assert_eq!(pick(&lanes, 3, &[]).unwrap().harness, "claude-code");
+    }
+
+    #[test]
+    fn spreading_still_hands_a_busy_best_lane_to_the_next() {
+        let busy = Lane {
+            running: 3,
+            ..with_room("codex", 90)
+        };
+        let c = pick(&[busy, with_room("claude-code", 40)], 3, &[]).unwrap();
+        assert_eq!(c.harness, "claude-code");
+        assert!(c.reason.contains("already runs 3"), "{}", c.reason);
+    }
+
+    #[test]
+    fn a_review_score_is_the_mean_over_the_diffs_tags_and_zero_without_a_record() {
+        let profile = crate::harness_session::review_profile::from_numstat(
+            "40\t0\ta.rs\n20\t0\tb.ts\n1\t0\tsandbox/x.rs\n",
+        );
+        let mut scores = HashMap::new();
+        scores.insert(("codex".to_string(), "rust".to_string()), 12);
+        scores.insert(("codex".to_string(), "ts".to_string()), -6);
+        let ctx = Context {
+            review_scores: scores,
+            ..Context::default()
+        }
+        .for_review_of(profile);
+        // rust, ts and security: (12 - 6 + 0) / 3.
+        assert_eq!(ctx.review_score("codex"), 2);
+        assert_eq!(ctx.review_score("cursor"), 0);
+        // No profile, no opinion.
+        assert_eq!(Context::default().review_score("codex"), 0);
+    }
+
     fn scorecard_row(
         harness: &str,
         purpose: &str,
@@ -774,6 +1066,7 @@ mod tests {
         let ctx = Context {
             purpose: Some(Purpose::Code),
             scorecard: vec![scorecard_row("claude-code", "code", 3, 0.50, 0.0)],
+            ..Context::default()
         };
         let c = pick_with(&lanes, 3, &[], &ctx).unwrap();
         assert_eq!(c.harness, "codex");
@@ -788,6 +1081,7 @@ mod tests {
         let ctx_zero = Context {
             purpose: Some(Purpose::Code),
             scorecard: vec![scorecard_row("claude-code", "code", 4, 0.0, 0.45)],
+            ..Context::default()
         };
         assert_eq!(
             pick_with(&lanes, 3, &[], &ctx_zero).unwrap().harness,
@@ -801,6 +1095,7 @@ mod tests {
                 scorecard_row("claude-code", "code", 5, 0.60, 0.0),
                 scorecard_row("codex", "code", 5, 0.0, 0.60),
             ],
+            ..Context::default()
         };
         let c_all = pick_with(&lanes, 3, &[], &ctx_all).unwrap();
         assert_eq!(c_all.harness, "claude-code");
@@ -814,6 +1109,7 @@ mod tests {
         let ctx_few = Context {
             purpose: Some(Purpose::Code),
             scorecard: vec![scorecard_row("claude-code", "code", 2, 1.0, 1.0)],
+            ..Context::default()
         };
         assert_eq!(
             pick_with(&lanes, 3, &[], &ctx_few).unwrap().harness,
@@ -824,6 +1120,7 @@ mod tests {
         let ctx_at_line = Context {
             purpose: Some(Purpose::Code),
             scorecard: vec![scorecard_row("claude-code", "code", 5, 0.40, 0.40)],
+            ..Context::default()
         };
         assert_eq!(
             pick_with(&lanes, 3, &[], &ctx_at_line).unwrap().harness,
@@ -837,6 +1134,7 @@ mod tests {
         let ctx = Context {
             purpose: Some(Purpose::Review),
             scorecard: vec![scorecard_row("claude-code", "code", 5, 0.9, 0.0)],
+            ..Context::default()
         };
         assert_eq!(
             pick_with(&lanes, 3, &[], &ctx).unwrap().harness,
@@ -1326,6 +1624,137 @@ mod db_tests {
         );
         let c = resolve_auto(&db, &HqConfig::default(), &h, None, &[], None).unwrap();
         assert!(skipped_why(&c, "claude-code").is_some_and(|w| w.contains("did not start")));
+    }
+
+    fn live_reading(db: &Database, host: &str, lane: &str, used: f64) {
+        use hq_core::quota::{Confidence, LaneQuota, QuotaSource, QuotaWindow, WindowKind};
+        let q = LaneQuota {
+            lane: lane.into(),
+            account: None,
+            windows: vec![QuotaWindow {
+                pool: None,
+                label: "5 hours".into(),
+                kind: WindowKind::FiveHour,
+                used_percent: Some(used),
+                remaining: None,
+                resets_at: Some(chrono::Utc::now() + chrono::Duration::hours(3)),
+            }],
+            source: QuotaSource::Api,
+            observed_at: chrono::Utc::now(),
+            confidence: Confidence::Live,
+            reason: None,
+        };
+        db.with_conn(|c| hq_db::lane_quota_samples::insert(c, host, &q))
+            .unwrap();
+    }
+
+    #[test]
+    fn stored_readings_put_the_agent_with_more_left_first_and_show_what_is_left() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        let mut cfg = HqConfig::default();
+        cfg.agent_host.routing.code = vec!["claude-code".into(), "codex".into()];
+        let h = host();
+        live_reading(&db, h.name(), "claude", 70.0);
+        live_reading(&db, h.name(), "codex", 25.0);
+        let lanes = lanes_for(&db, &cfg, &h, Purpose::Code, None);
+        let left = |n: &str| lanes.iter().find(|l| l.name == n).unwrap().remaining_pct;
+        assert_eq!((left("claude-code"), left("codex")), (Some(30), Some(75)));
+        let c = resolve_auto(&db, &cfg, &h, None, &[], None).unwrap();
+        assert_eq!(c.harness, "codex", "{c:?}");
+        // Close in allowance (same band): the owner's order is back.
+        let close = Arc::new(Database::open_memory().unwrap());
+        live_reading(&close, h.name(), "claude", 70.0);
+        live_reading(&close, h.name(), "codex", 68.0);
+        let c = resolve_auto(&close, &cfg, &h, None, &[], None).unwrap();
+        assert_eq!(c.harness, "claude-code", "{c:?}");
+        // The sampler off: nothing is known, the owner's order stands.
+        cfg.quota.enabled = false;
+        live_reading(&db, h.name(), "claude", 99.0);
+        assert_eq!(
+            resolve_auto(&db, &cfg, &h, None, &[], None)
+                .unwrap()
+                .harness,
+            "claude-code"
+        );
+    }
+
+    #[test]
+    fn a_review_prefers_the_lane_the_owner_listed_for_the_stack_and_the_one_with_a_good_record() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        let mut cfg = HqConfig::default();
+        cfg.agent_host.routing.review = vec!["claude-code".into(), "codex".into()];
+        let h = host();
+        let profile = crate::harness_session::review_profile::from_numstat("80\t5\tsrc/lib.rs\n");
+        let ctx = || Context::load(&db, Purpose::Review).for_review_of(profile.clone());
+        let pick = |cfg: &HqConfig| {
+            resolve_auto_with(&db, cfg, &h, Some(Purpose::Review), &[], None, &ctx()).unwrap()
+        };
+        // No allowance readings, no strengths, no record: the owner's order.
+        assert_eq!(pick(&cfg).harness, "claude-code");
+        // The owner says codex is good at rust.
+        cfg.agent_host.harness_profiles.insert(
+            "codex".into(),
+            hq_core::config::HarnessProfileConfig {
+                base: "codex".into(),
+                strengths: vec!["rust".into()],
+                ..Default::default()
+            },
+        );
+        assert_eq!(pick(&cfg).harness, "codex");
+        // Allowance still comes first: claude has a band more left.
+        live_reading(&db, h.name(), "claude", 10.0);
+        live_reading(&db, h.name(), "codex", 60.0);
+        assert_eq!(pick(&cfg).harness, "claude-code");
+    }
+
+    #[test]
+    fn a_learned_record_from_settled_reviews_moves_the_pick() {
+        use hq_db::review_outcomes as ro;
+        let db = Arc::new(Database::open_memory().unwrap());
+        let mut cfg = HqConfig::default();
+        cfg.agent_host.routing.review = vec!["claude-code".into(), "codex".into()];
+        let h = host();
+        let now = chrono::Utc::now().timestamp();
+        db.with_conn(|c| {
+            for n in 0..4 {
+                let (rev, bld) = (format!("rev-{n}"), format!("bld-{n}"));
+                ro::open(
+                    c,
+                    &ro::NewRun {
+                        reviewer_session: &rev,
+                        builder_session: &bld,
+                        task_key: None,
+                        harness: "claude-code",
+                        stack_tags: &["rust".to_string()],
+                        now,
+                    },
+                )?;
+                ro::note_verdict(c, &rev, true)?;
+                ro::note_pr(c, &bld, "example/app", n + 1)?;
+                c.execute(
+                    "INSERT INTO pr_watches (id, prs, created_at, expires_at, next_check_at, status)
+                     VALUES (?1, ?2, ?3, ?3, ?3, 'green')",
+                    rusqlite::params![
+                        format!("w{n}"),
+                        format!(r#"[{{"repo":"example/app","number":{},"state":"failed"}}]"#, n + 1),
+                        now
+                    ],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        let profile = crate::harness_session::review_profile::from_numstat("80\t5\tsrc/lib.rs\n");
+        let ctx = Context::load(&db, Purpose::Review).for_review_of(profile.clone());
+        assert!(ctx.review_score("claude-code") < 0, "{ctx:?}");
+        let c = resolve_auto_with(&db, &cfg, &h, Some(Purpose::Review), &[], None, &ctx).unwrap();
+        assert_eq!(c.harness, "codex", "{c:?}");
+        // The same lane on a stack it has no record for is untouched.
+        let other = Context::load(&db, Purpose::Review).for_review_of(
+            crate::harness_session::review_profile::from_numstat("8\t1\tapp.py\n"),
+        );
+        let c = resolve_auto_with(&db, &cfg, &h, Some(Purpose::Review), &[], None, &other).unwrap();
+        assert_eq!(c.harness, "claude-code", "{c:?}");
     }
 
     #[test]

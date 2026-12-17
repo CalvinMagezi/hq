@@ -232,7 +232,8 @@ pub fn insert(conn: &Connection, s: &NewSession) -> Result<()> {
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, '', ?9, ?10)",
         params![
             s.id,
-            s.harness,
+            // One name per agent in every table that counts by agent (`agy` is `antigravity`).
+            hq_core::harness_alias::canonical_name(s.harness),
             s.label,
             s.placement.host,
             s.placement.agent_name,

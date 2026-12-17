@@ -366,6 +366,8 @@ async fn builder_done(
     let args = json!({
         "harness": "auto",
         "purpose": "review",
+        // Routes the review by the builder's diff and keeps it off the builder's own agent.
+        hq_tools::harness_session::review_profile::REVIEW_OF_ARG: row.id,
         "task_id": task.display_id,
         "cwd": scope.folder,
         "host": scope.host,
@@ -466,6 +468,14 @@ async fn review_reported(
         .ok()
         .flatten()
         .map(|text| parse_verdict(&text));
+    // The verdict is kept with the review so the pull request's CI can later score its lane.
+    let _ = ctx.db.with_conn(|c| {
+        hq_db::review_outcomes::note_verdict(
+            c,
+            &reviewer.id,
+            matches!(verdict, Some(Verdict::Approved)),
+        )
+    });
     let used = auto_fix_rounds::count(ctx.db, &round_key(task)).unwrap_or(MAX_FIX_ROUNDS);
     match step(verdict.as_ref(), used) {
         Action::Publish => {

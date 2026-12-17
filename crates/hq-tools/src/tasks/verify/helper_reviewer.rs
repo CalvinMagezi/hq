@@ -21,7 +21,7 @@ use hq_db::Database;
 use super::reviewer::{
     ReviewReply, ReviewRequest, Reviewer, SYSTEM_PROMPT, build_prompt, family_of,
 };
-use crate::harness_session::choose::Lane;
+use crate::harness_session::choose::{self, Lane};
 use crate::harness_session::review_run::{self, Ran};
 
 /// What the helper is told after the task and the evidence.
@@ -109,8 +109,9 @@ impl HelperReviewer {
                     .filter_map(|l| l.unusable.as_ref().map(|w| format!("{} ({w})", l.name)))
                     .collect();
                 let mut open: Vec<&Lane> = lanes.iter().filter(|l| l.unusable.is_none()).collect();
-                // As in `choose::pick`: a lane on course to run out of allowance goes last.
-                open.sort_by_key(|l| l.pressure.is_some());
+                // As in `choose::pick`: the lane with the most allowance left goes first, one HQ
+                // has no reading for next, and one on course to run out of allowance last.
+                open.sort_by_key(|l| choose::rank_key(l));
                 let usable: Vec<String> = open.iter().map(|l| l.name.clone()).collect();
                 let why_none = usable.is_empty().then(|| {
                     format!(
@@ -242,6 +243,9 @@ pub(crate) mod fake {
             unreliable: None,
             silent: false,
             verified: false,
+            remaining_pct: None,
+            stack_affinity: 0,
+            review_score: 0,
             reserved: None,
         }
     }
@@ -255,6 +259,9 @@ pub(crate) mod fake {
             unreliable: None,
             silent: false,
             verified: false,
+            remaining_pct: None,
+            stack_affinity: 0,
+            review_score: 0,
             reserved: None,
         }
     }

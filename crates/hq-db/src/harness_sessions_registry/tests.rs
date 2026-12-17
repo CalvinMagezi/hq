@@ -1332,3 +1332,19 @@ fn drive_the_owner_or_a_limit_switched_off_stays_off_when_the_task_runs_again() 
     })
     .unwrap();
 }
+
+#[test]
+fn an_alias_is_stored_under_the_canonical_agent_name() {
+    let db = Database::open_memory().unwrap();
+    db.with_conn(|c| {
+        add(c, "hs-agy", "agy")?;
+        add(c, "hs-ant", "antigravity")?;
+        let names: Vec<String> = c
+            .prepare("SELECT harness FROM harness_sessions ORDER BY id")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        assert_eq!(names, vec!["antigravity", "antigravity"]);
+        Ok(())
+    })
+    .unwrap();
+}

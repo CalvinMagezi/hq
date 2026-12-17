@@ -340,8 +340,10 @@ impl HarnessSessionSpawnTool {
             return self.start_edge(&args).await;
         }
         let mut chosen = None;
+        let mut review_profile = None;
         if crate::harness_session::choose::is_auto(&harness) {
-            let pick = self.choose_for(&args).await?;
+            let (pick, profile) = self.choose_for(&args).await?;
+            review_profile = profile;
             if pick.harness == crate::harness_session::edge::HARNESS {
                 // Every computer's coding lane was out: HQ's own edge worker takes it, on host
                 // `local`, for the repository the start targets.
@@ -649,7 +651,11 @@ impl HarnessSessionSpawnTool {
         }
         if let Some(chosen) = &chosen {
             report["chosen"] = chosen.to_json();
+            if let Some(profile) = &review_profile {
+                report["chosen"]["reviewing"] = profile.to_json();
+            }
         }
+        self.note_review(&args, &report, review_profile.as_ref());
         if let Some(note) = note {
             report["cwd_note"] = json!(note);
         }
@@ -669,6 +675,10 @@ impl HarnessSessionSpawnTool {
         crate::harness_session::notify_connector_start(&self.db, &args, &report, &brief, &cwd);
         Ok(report)
     }
+}
+
+fn is_review(args: &Value) -> bool {
+    args.get("purpose").and_then(Value::as_str) == Some("review")
 }
 
 impl HarnessSessionSpawnTool {
@@ -796,14 +806,25 @@ impl HarnessSessionSpawnTool {
 impl HarnessSessionSpawnTool {
     /// The agent for a start that named none (`agent_host.routing`); a reviewer avoids the agents
     /// of the sessions it observes. Runs synchronous host checks off the Tokio worker thread.
-    async fn choose_for(&self, args: &Value) -> Result<crate::harness_session::choose::Choice> {
+    ///
+    /// A review the pipeline starts for a builder (`_hq_review_of`, set by the runtime and never by
+    /// a model) also avoids the builder's own agent, and is routed by the code under review: the
+    /// profile of the builder's diff is read on the computer that holds it. The profile comes back
+    /// so the review can be recorded under its stacks.
+    async fn choose_for(
+        &self,
+        args: &Value,
+    ) -> Result<(
+        crate::harness_session::choose::Choice,
+        Option<crate::harness_session::review_profile::ReviewProfile>,
+    )> {
         let cfg = hq_core::config::HqConfig::load()?;
         let host = arg_str(args, "host");
         let host = crate::agent_host::host(Some(host.as_str()).filter(|h| !h.is_empty()))?;
         let purpose = crate::harness_session::Purpose::parse_opt(
             args.get("purpose").and_then(Value::as_str),
         )?;
-        let avoid: Vec<String> = arg_str_list(args, "observe")
+        let mut avoid: Vec<String> = arg_str_list(args, "observe")
             .into_iter()
             .filter_map(|id| {
                 self.db
@@ -813,15 +834,85 @@ impl HarnessSessionSpawnTool {
             })
             .map(|row| row.harness)
             .collect();
+        let builder = (purpose == Some(crate::harness_session::Purpose::Review))
+            .then(|| arg_str(args, crate::harness_session::review_profile::REVIEW_OF_ARG))
+            .filter(|id| !id.is_empty());
         let target = crate::harness_session::edge::target_for(&self.db, args);
         let db = self.db.clone();
         crate::agent_host::blocking(move || {
+            let mut profile = None;
+            if let Some(id) = &builder {
+                if let Ok(Some(row)) = db.with_conn(|c| registry::get(c, id)) {
+                    avoid.push(row.harness);
+                }
+                profile = db
+                    .with_conn(|c| hq_db::session_checkouts::get(c, id))
+                    .ok()
+                    .flatten()
+                    .and_then(|co| {
+                        let dir = co.worktree.as_deref().unwrap_or(&co.folder);
+                        crate::harness_session::review_profile::gather(
+                            &*host,
+                            dir,
+                            co.start_head.as_deref()?,
+                            co.last_head.as_deref()?,
+                        )
+                    });
+            }
             let up = crate::harness_session::choose_edge::host_up(&*host);
+            if profile.is_some() {
+                // A review never falls back to the edge worker, so it routes here directly.
+                let ctx = crate::harness_session::choose::Context::load(
+                    &db,
+                    crate::harness_session::Purpose::Review,
+                )
+                .for_review_of(profile.clone());
+                return crate::harness_session::choose::resolve_auto_with(
+                    &db, &cfg, &*host, purpose, &avoid, None, &ctx,
+                )
+                .map(|c| (c, profile));
+            }
             crate::harness_session::choose_edge::route(
                 &db, &cfg, &*host, up, purpose, &avoid, &target,
             )
+            .map(|c| (c, None))
         })
         .await?
+    }
+
+    /// Records a helper review the pipeline started, with the stacks of the code it reviews, so
+    /// its verdict and the pull request's CI can later score the agent that ran it.
+    fn note_review(
+        &self,
+        args: &Value,
+        report: &Value,
+        profile: Option<&crate::harness_session::review_profile::ReviewProfile>,
+    ) {
+        let builder = arg_str(args, crate::harness_session::review_profile::REVIEW_OF_ARG);
+        let (Some(reviewer), Some(harness)) =
+            (report["session_id"].as_str(), report["harness"].as_str())
+        else {
+            return;
+        };
+        if builder.is_empty() || !is_review(args) {
+            return;
+        }
+        let tags = profile.map(|p| p.tags()).unwrap_or_default();
+        let task = arg_str(args, "task_id");
+        let now = chrono::Utc::now().timestamp();
+        let _ = self.db.with_conn(|c| {
+            hq_db::review_outcomes::open(
+                c,
+                &hq_db::review_outcomes::NewRun {
+                    reviewer_session: reviewer,
+                    builder_session: &builder,
+                    task_key: Some(task.as_str()).filter(|t| !t.is_empty()),
+                    harness,
+                    stack_tags: &tags,
+                    now,
+                },
+            )
+        });
     }
 
     /// An `auto` start that fell back to `hq-edge`: starts it for the repository the router
