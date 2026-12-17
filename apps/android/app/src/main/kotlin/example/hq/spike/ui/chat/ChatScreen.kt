@@ -102,7 +102,8 @@ fun ChatScreen(
     val now = if (typing) emptyList() else NowSuggestions.forState(state, hasNeeds, problemBar != null, clock)
     // A reply that asks a question with buttons is the one thing to answer: no offer, ask or pill is drawn beside it.
     val asking = QuickReplies.asking(state.messages)
-    val slot = ChatSlot.pick(hasNeeds, state.offered?.offer, state.offerResult, state.localOffer, now.isNotEmpty(), asking)
+    val hasBrief = !typing && Briefs.shows(state, hasNeeds, problemBar != null)
+    val slot = ChatSlot.pick(hasNeeds, state.offered?.offer, state.offerResult, state.localOffer, now.isNotEmpty(), asking, hasBrief)
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             if (problemBar == null) example.hq.spike.ui.connection.ChatBanner(status, onStartHq, onAiKeys)
@@ -134,6 +135,7 @@ fun ChatScreen(
                         SlotItem.Approval -> needs()
                         SlotItem.Offer -> OfferSlot(state, actions)
                         SlotItem.LocalOffer -> state.localOffer?.let { LocalOfferSlot(it) { accepted -> actions.onLocalOfferAnswer(it.kind, accepted) } }
+                        SlotItem.Brief -> BriefSlot(state, actions.brief)
                         SlotItem.Now -> NowSlot(now, actions.onNowPick, actions.onNowAnswer)
                         SlotItem.None -> {}
                     }

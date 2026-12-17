@@ -2,8 +2,8 @@ package example.hq.spike.ui.chat
 
 import example.hq.spike.data.Offer
 
-/** What the one slot above the composer holds, in priority order: approval, offer, a client-side ask, what HQ says is pending. */
-enum class SlotItem { None, Approval, Offer, LocalOffer, Now }
+/** What the one slot above the composer holds, in priority order: approval, offer, a client-side ask, what HQ says is pending. A brief takes the slot from the pills. */
+enum class SlotItem { None, Approval, Offer, LocalOffer, Brief, Now }
 
 /** The three answers to an offer; [wire] is what `POST /api/offers/answer` takes. */
 enum class OfferAnswer(val wire: String) { Yes("yes"), NotNow("not_now"), Later("later") }
@@ -20,11 +20,12 @@ object ChatSlot {
      * While the newest reply is a question waiting on its buttons ([asking]) nothing but an approval takes the slot: two questions at once
      * leave the person guessing which one to answer, and the offer is not lost, it is simply not drawn yet.
      */
-    fun pick(hasApproval: Boolean, offered: Offer?, result: OfferResult?, localOffer: LocalOffer? = null, hasNow: Boolean = false, asking: Boolean = false): SlotItem = when {
+    fun pick(hasApproval: Boolean, offered: Offer?, result: OfferResult?, localOffer: LocalOffer? = null, hasNow: Boolean = false, asking: Boolean = false, hasBrief: Boolean = false): SlotItem = when {
         hasApproval -> SlotItem.Approval
         asking -> SlotItem.None
         offered != null || result != null -> SlotItem.Offer
         localOffer != null -> SlotItem.LocalOffer
+        hasBrief -> SlotItem.Brief
         hasNow -> SlotItem.Now
         else -> SlotItem.None
     }
