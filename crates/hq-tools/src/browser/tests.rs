@@ -146,3 +146,20 @@ fn the_tab_list_is_bounded_and_clipped() {
         MAX_TAB_FIELD
     );
 }
+
+#[tokio::test]
+async fn a_card_step_without_the_governance_marker_never_reaches_a_computer() {
+    let tool = BrowserTool::new();
+    let grant = json!({"action": "grant"});
+    let err = tool.execute(grant.clone()).await.unwrap_err().to_string();
+    assert!(err.contains("approval"), "{err}");
+    let mut forged = grant.clone();
+    forged[MARKER_ARG] = json!(hq_core::approval_key::args_digest(
+        &json!({"action": "revoke"})
+    ));
+    assert!(tool.execute(forged).await.is_err());
+    assert!(!authorised(&grant));
+    let mut marked = grant.clone();
+    marked[MARKER_ARG] = json!(hq_core::approval_key::args_digest(&grant));
+    assert!(authorised(&marked));
+}

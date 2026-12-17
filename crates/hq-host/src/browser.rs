@@ -279,13 +279,18 @@ fn read_params(params: &Value) -> Result<Value, Fail> {
     Ok(out)
 }
 
-/// Tiers 1 and 3 at the host. Tier 2 was settled by the owner's card before this call was made.
+/// Tiers 1, 2 and 3 at the host. The owner's card for Tier 2 is settled before the call, and the
+/// host checks the approval it left on the call.
 fn gate(op: &str, params: &Value) -> Result<(), Fail> {
     match browser_policy::classify(op, params) {
         Tier::Blocked => Err(fail("blocked", browser_policy::HARD_BLOCK_MESSAGE)),
         Tier::Granted if !GRANT.live() => Err(fail(
             "grant_required",
             "Acting in the browser needs the owner's grant. Call the `grant` action: it asks the owner on a card.",
+        )),
+        Tier::OwnerAsk if !browser_policy::approved(params) => Err(fail(
+            "approval_required",
+            "This call needs the owner's card first. It arrives only through the browser tool after the owner said yes.",
         )),
         _ => Ok(()),
     }

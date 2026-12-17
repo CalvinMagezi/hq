@@ -104,6 +104,25 @@ pub fn classify(action: &str, args: &Value) -> Tier {
     }
 }
 
+/// The key a Tier 2 call carries to the host: the digest of its other parameters. The `browser`
+/// tool sets it only after governance spent an owner card on exactly that call, and the host
+/// refuses a Tier 2 call without it, so a caller that skips the tool layer cannot start a grant
+/// or an upload by naming the method.
+pub const APPROVAL_PARAM: &str = "_hq_approval";
+
+/// The approval value for these host parameters (the `_hq_*` keys never count toward it).
+pub fn approval_for(params: &Value) -> String {
+    hq_core::approval_key::args_digest(params)
+}
+
+/// Whether `params` carry the approval that matches them.
+pub fn approved(params: &Value) -> bool {
+    params
+        .get(APPROVAL_PARAM)
+        .and_then(Value::as_str)
+        .is_some_and(|a| a == approval_for(params))
+}
+
 /// The owner's session grant for Tier 1 steps. It lives in the host, never in what the model
 /// sends, so a page or a prompt cannot forge one.
 #[derive(Default)]

@@ -209,7 +209,7 @@ fn acting_needs_a_live_grant_and_a_hard_block_is_never_sent() {
         answer(&s, "browser.act", &act).unwrap_err().0,
         "grant_required"
     );
-    answer(&s, "browser.grant", &json!({})).unwrap();
+    answer(&s, "browser.grant", &approved(json!({}))).unwrap();
     answer(&s, "browser.act", &act).unwrap();
     let cookie = json!({"step": {"kind": "fill", "ref": "e1", "text": "document.cookie"}});
     assert_eq!(answer(&s, "browser.act", &cookie).unwrap_err().0, "blocked");
@@ -256,4 +256,52 @@ fn a_reply_in_pieces_is_put_back_together() {
     let (code, _) = answer(&s, "browser.screenshot", &json!({})).unwrap_err();
     assert_eq!(code, "chunk_mismatch");
     ext.join().unwrap();
+}
+
+fn approved(mut params: Value) -> Value {
+    params[browser_policy::APPROVAL_PARAM] = json!(browser_policy::approval_for(&params));
+    params
+}
+
+#[test]
+fn a_grant_or_an_upload_without_the_cards_approval_is_refused_and_never_sent() {
+    let dir = short_dir();
+    let s = server(dir.path());
+    let ext = fake_extension(s.socket_path(), "p1", |_| json!({"ok": true, "result": {}}));
+    wait_for_profiles(&s, 1);
+    answer(&s, "browser.revoke", &json!({})).unwrap();
+    assert_eq!(
+        answer(&s, "browser.grant", &json!({})).unwrap_err().0,
+        "approval_required"
+    );
+    assert!(!GRANT.live(), "no grant started");
+    answer(&s, "browser.grant", &approved(json!({}))).unwrap();
+    let upload = json!({"step": {"kind": "upload", "ref": "e1", "files": ["/a/b.txt"]}});
+    let sensitive = json!({"step": {"kind": "click", "ref": "e1", "sensitive": true}});
+    for call in [&upload, &sensitive] {
+        assert_eq!(
+            answer(&s, "browser.act", call).unwrap_err().0,
+            "approval_required"
+        );
+    }
+    let mut forged = upload.clone();
+    forged[browser_policy::APPROVAL_PARAM] = json!("not-the-digest");
+    assert_eq!(
+        answer(&s, "browser.act", &forged).unwrap_err().0,
+        "approval_required"
+    );
+    let mut tampered = approved(upload.clone());
+    tampered["step"]["files"] = json!(["/etc/hosts"]);
+    assert_eq!(
+        answer(&s, "browser.act", &tampered).unwrap_err().0,
+        "approval_required"
+    );
+    answer(&s, "browser.act", &approved(sensitive)).unwrap();
+    answer(&s, "browser.revoke", &json!({})).unwrap();
+    drop(s);
+    assert_eq!(
+        ext.join().unwrap().len(),
+        1,
+        "only the approved step was sent"
+    );
 }

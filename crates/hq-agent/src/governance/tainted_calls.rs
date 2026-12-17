@@ -76,6 +76,10 @@ pub(super) fn always_ask_reason(tool: &str, args: &Value) -> Option<String> {
     {
         return Some("would start a coding agent with its sandbox off".into());
     }
+    // Starting the browser grant, an upload and a step marked sensitive are never silent.
+    if tool == hq_tools::browser::TOOL && hq_tools::browser::needs_owner_card(args) {
+        return Some("would act in the owner's own browser on a payment, deletion, upload, password or session grant".into());
+    }
     hq_tools::device_actions::always_ask_reason(tool, args)
 }
 

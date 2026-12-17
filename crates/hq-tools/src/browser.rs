@@ -31,6 +31,8 @@ use hq_tool_api::registry::HqTool;
 use hq_tool_api::util::arg_str;
 
 pub const TOOL: &str = "browser";
+/// Set by governance after the owner approved exactly this call (a digest of its arguments).
+pub const MARKER_ARG: &str = "_hq_native_browser";
 
 const ACTIONS: [&str; 14] = [
     "profiles",
@@ -79,6 +81,14 @@ pub fn output_taints(args: &Value) -> bool {
 /// Whether this call waits for an owner card before it runs (Tier 2).
 pub fn needs_owner_card(args: &Value) -> bool {
     browser_policy::classify(&action_of(args), args) == Tier::OwnerAsk
+}
+
+/// Whether the owner approved exactly this call: the marker governance sets after a spent
+/// approval carries the digest of the arguments it approved.
+pub fn authorised(args: &Value) -> bool {
+    args.get(MARKER_ARG)
+        .and_then(Value::as_str)
+        .is_some_and(|m| m == hq_core::approval_key::args_digest(args))
 }
 
 fn word(args: &Value, key: &str) -> String {
@@ -342,6 +352,9 @@ impl HqTool for BrowserTool {
         if let Some(why) = refusal(&args) {
             bail!(why);
         }
+        if needs_owner_card(&args) && !authorised(&args) {
+            bail!("This browser step needs the owner's approval on a card, and none was given.");
+        }
         let action = action_of(&args);
         let named = word(&args, "host");
         let host = if named.is_empty() {
@@ -349,7 +362,11 @@ impl HqTool for BrowserTool {
         } else {
             blocking(move || crate::agent_host::host(Some(&named))).await??
         };
-        let params = params_for(&action, &args);
+        let mut params = params_for(&action, &args);
+        if needs_owner_card(&args) {
+            let approval = browser_policy::approval_for(&params);
+            params[browser_policy::APPROVAL_PARAM] = json!(approval);
+        }
         blocking(move || {
             host.browser(&format!("browser.{action}"), &params)
                 .map(|r| shape(&action, r))

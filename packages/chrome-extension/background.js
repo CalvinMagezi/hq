@@ -606,6 +606,11 @@ async function cdpStep(tab, frameId, step) {
       return await cdpUpload(tab, frameId, step, target);
     }
     if (step.kind === "press") {
+      // The page applies the same approval rule to a real keystroke as to a synthetic one.
+      const check = await frameCall(tab.id, frameId, {
+        hq: "act", step: { kind: "press", ref: step.ref, key: step.key, sensitive: step.sensitive, dry: true },
+      });
+      if (!check?.ok) throw new CmdError(check?.code ?? "step_failed", check?.message ?? "the frame did not answer");
       return await cdpKey(target, step.key);
     }
     if (step.kind === "scroll" && !step.ref) {

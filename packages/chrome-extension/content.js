@@ -33,6 +33,8 @@
   const RISKY_NAME =
     /\b(pay|buy|purchase|place order|order now|checkout|delete|remove|erase|transfer|send money|confirm|unsubscribe|deactivate|close account)\b/i;
 
+  const SUBMIT_TYPES = new Set(["submit", "image"]);
+
   const ids = new WeakMap();
   const byNumber = new Map();
   let nextId = 1;
@@ -291,6 +293,20 @@
     return null;
   }
 
+  // Enter in a field submits its form through the form's submit buttons, so any of them named
+  // like a payment or a deletion makes the keystroke as risky as clicking that button.
+  function submitRisk(el) {
+    const form = el?.form || el?.closest?.("form");
+    if (!form?.querySelectorAll) return null;
+    for (const c of form.querySelectorAll("button, input")) {
+      const type = (c.getAttribute("type") || (c.tagName === "BUTTON" ? "submit" : "")).toLowerCase();
+      if (!SUBMIT_TYPES.has(type)) continue;
+      const name = nameOf(c);
+      if (RISKY_NAME.test(name)) return `form whose submit control is named "${name}"`;
+    }
+    return null;
+  }
+
   function rectOf(el) {
     const r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
     return r || { left: 0, top: 0, width: 1, height: 1 };
@@ -392,7 +408,7 @@
     const el = step.ref ? resolve(step.ref) : keyboard ? document.activeElement : null;
     if (step.ref && !el) return fail("not_found", `no element ${step.ref}: look again, the page changed`);
     if (!el && !scroll) return fail("invalid_params", `${step.kind} needs a ref`);
-    const risk = sensitiveReason(el);
+    const risk = sensitiveReason(el) || (keyboard && step.key === "Enter" ? submitRisk(el) : null);
     if (risk && step.sensitive !== true) {
       return fail("approval_required", `${risk} needs the owner's approval: repeat the step with sensitive: true`);
     }
@@ -401,6 +417,7 @@
       return { ok: true };
     }
     if (keyboard) {
+      if (step.dry === true) return { ok: true };
       pressKey(el || document.body, step.key || "");
       return { ok: true };
     }

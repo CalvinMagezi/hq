@@ -120,6 +120,31 @@ test("a control named like a payment or a deletion needs approval, a plain one d
   assert.equal(pay.clicks, 1);
 });
 
+test("Enter in a field whose form submits through a risky button needs approval", () => {
+  const pay = el("button", { type: "submit" }, "Pay now");
+  const cancel = el("button", { type: "button" }, "Delete draft");
+  const safe = el("button", { type: "submit" }, "Save");
+  const form = (...controls) => ({ querySelectorAll: () => controls });
+  const risky = el("input", { type: "text" });
+  risky.form = form(cancel, pay);
+  const plain = el("input", { type: "text" });
+  plain.form = form(cancel, safe);
+  const { ask, document } = page([risky, plain]);
+  ask("look");
+
+  document.activeElement = risky;
+  const refused = ask("act", { step: { kind: "press", ref: "e1", key: "Enter" } });
+  assert.equal(refused.code, "approval_required");
+  assert.match(refused.message, /Pay now/);
+  assert.ok(!risky.events.includes("keydown"), "the keystroke never reached the page");
+  assert.equal(ask("act", { step: { kind: "press", key: "Enter" } }).code, "approval_required");
+  assert.equal(ask("act", { step: { kind: "press", ref: "e1", key: "Enter", sensitive: true } }).ok, true);
+  assert.ok(risky.events.includes("keydown"));
+
+  assert.equal(ask("act", { step: { kind: "press", ref: "e2", key: "Enter" } }).ok, true);
+  assert.equal(ask("act", { step: { kind: "press", ref: "e1", key: "a" } }).ok, true);
+});
+
 test("a covered control asks for the trusted path instead of a fake click", () => {
   const btn = el("button", {}, "Next");
   const { ask, document } = page([btn]);

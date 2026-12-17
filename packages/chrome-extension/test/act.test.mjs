@@ -73,6 +73,26 @@ test("trusted goes straight to the debugger without a page step", async () => {
   assert.equal(ext.log.attach, 1);
 });
 
+test("a trusted Enter is checked by the page first and never dispatched when it needs approval", async () => {
+  const keyEvents = (ext) => ext.cdpCalls.filter((c) => c.method === "Input.dispatchKeyEvent");
+  const blocked = boot({
+    onFrame: frames({
+      act: (r) =>
+        r.step.dry
+          ? { ok: false, code: "approval_required", message: 'form whose submit control is named "Pay now" needs the owner\'s approval' }
+          : { ok: true },
+    }),
+  });
+  const res = await blocked.run({ op: "act", step: { kind: "press", ref: "e1", key: "Enter", trusted: true } });
+  assert.equal(res.error?.code ?? res.result?.error?.code, "approval_required");
+  assert.equal(keyEvents(blocked).length, 0, "no real keystroke");
+  assert.equal(blocked.log.detach, blocked.log.attach);
+
+  const allowed = boot({ onFrame: frames() });
+  await allowed.run({ op: "act", step: { kind: "press", ref: "e1", key: "Enter", trusted: true, sensitive: true } });
+  assert.equal(keyEvents(allowed).length, 2);
+});
+
 test("a cross-origin iframe target is aimed at the frame's place in the page", async () => {
   const ext = boot({
     frames: [
