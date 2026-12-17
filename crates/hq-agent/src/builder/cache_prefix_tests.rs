@@ -195,3 +195,36 @@ async fn an_appended_context_meter_leaves_earlier_messages_byte_identical() {
         after.messages.last().unwrap()
     ));
 }
+
+/// SOUL.md and MEMORY.md ship with `pinned: true` and also have sections of their own, so the
+/// prompt used to carry each twice. A note pinned by the owner still rides along once.
+#[tokio::test]
+async fn a_pinned_soul_is_in_the_prompt_once() {
+    let (dir, _db) = vault();
+    let sys = dir.path().join("_system");
+    std::fs::write(
+        sys.join("SOUL.md"),
+        "---\npinned: true\n---\n# Soul\n\nCANARY-SOUL-LINE you are HQ.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        sys.join("MEMORY.md"),
+        "---\npinned: true\n---\n# Agent Memory\n\nCANARY-MEMORY-LINE likes rooibos.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        sys.join("PREFERENCES.md"),
+        "---\npinned: true\n---\n# Preferences\n\nCANARY-PREF-LINE short replies.\n",
+    )
+    .unwrap();
+    let config = phone_config(dir.path());
+    let session = build(&config, |b| b).await;
+    let front = front_of(&session).await;
+    assert_eq!(front.matches("CANARY-SOUL-LINE").count(), 1);
+    assert_eq!(front.matches("CANARY-MEMORY-LINE").count(), 1);
+    assert_eq!(
+        front.matches("CANARY-PREF-LINE").count(),
+        1,
+        "a pin the prompt has no other section for stays"
+    );
+}
