@@ -260,7 +260,11 @@ at once (`BridgeSupervisor.sealGift`) and answers `provision_saved`, and only th
 `COPILOT_GITHUB_TOKEN` at once (`BridgeSupervisor.sealCopilot`) and answers `copilot_saved`, and only then does `hq` write the model to
 `config.yaml`. The code is `crates/hq-cli/src/commands/bridge_copilot.rs` and `apps/android/.../ui/firstrun/CopilotStep.kt`. The six digits
 are compared inside `hq`: the app forwards what was typed and never learns the right answer, so a
-"yes" button cannot be built on it. Unknown events are skipped, so a newer `hq` does not break an older
+"yes" button cannot be built on it. Registering the phone with an `hq edge` (`docs/EDGE.md`) adds the commands `edge_register` (the
+`link` of `hq edge invite`, and `replace` to swap an edge already recorded), `edge_status` and `edge_forget`, and the events `digits`
+(shown to the person at the edge, who types them there), `edge_registered` and `edge_status` (`registered`, `id`, `domain` and the
+`hostname` the phone is reached at), `edge_failed` (a `why`) and `edge_forgotten`. The helper must be restarted on the edge's relay
+(`--relay auto`) after a registration, or the edge cannot find the phone. The code is `crates/hq-cli/src/commands/bridge_edge.rs`. Unknown events are skipped, so a newer `hq` does not break an older
 app. The code is `crates/hq-cli/src/commands/bridge_control.rs` (the loop works over any reader and
 writer and is tested end to end with two machines) and `apps/android/.../bridge/BridgeWire.kt`.
 

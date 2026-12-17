@@ -1,0 +1,1 @@
+**The phone can register itself with an `hq edge`.** The phone's bridge helper takes `edge_register`, `edge_status` and `edge_forget`, the same registration as `hq bridge register`, with the six digits shown for the person at the edge to type. An edge already recorded is kept unless the app asks to replace it. The app screen follows separately.
