@@ -246,11 +246,11 @@ fn write_noise(part: &Path, size: u64) -> io::Result<()> {
     let mut buf = vec![0u8; CHUNK];
     let mut left = size;
     while left > 0 {
-        for word in buf.chunks_exact_mut(8) {
+        for word in buf.as_chunks_mut::<8>().0 {
             state ^= state >> 12;
             state ^= state << 25;
             state ^= state >> 27;
-            word.copy_from_slice(&state.wrapping_mul(0x2545_F491_4F6C_DD1D).to_le_bytes());
+            *word = state.wrapping_mul(0x2545_F491_4F6C_DD1D).to_le_bytes();
         }
         let n = left.min(CHUNK as u64) as usize;
         file.write_all(&buf[..n])?;
