@@ -32,9 +32,17 @@ pub struct EdgeRow {
     pub start_sha: Option<String>,
     /// Bytes pulled over the network by the repository clone and fetches.
     pub bytes_transferred: i64,
+    /// JSON list of the repository paths the session may edit; `[]` when none was declared.
+    pub scope: String,
+    /// JSON of the latest scope-drift escalation, if any.
+    pub scope_drift: Option<String>,
+    /// JSON list of out-of-scope files HQ approved.
+    pub approved_out_of_scope: String,
+    /// JSON of the diff the last publish preview found.
+    pub diff_stats: Option<String>,
 }
 
-const COLS: &str = "session_id, repo, branch, task_id, phase, checkout_path, pr_url, fix_attempts, max_fixes, model, tokens_in, tokens_out, cost_usd, blocked_reason, stop_requested, start_sha, bytes_transferred";
+const COLS: &str = "session_id, repo, branch, task_id, phase, checkout_path, pr_url, fix_attempts, max_fixes, model, tokens_in, tokens_out, cost_usd, blocked_reason, stop_requested, start_sha, bytes_transferred, scope, scope_drift, approved_out_of_scope, diff_stats";
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<EdgeRow> {
     Ok(EdgeRow {
@@ -55,6 +63,10 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<EdgeRow> {
         stop_requested: r.get::<_, i64>(14)? != 0,
         start_sha: r.get(15)?,
         bytes_transferred: r.get(16)?,
+        scope: r.get(17)?,
+        scope_drift: r.get(18)?,
+        approved_out_of_scope: r.get(19)?,
+        diff_stats: r.get(20)?,
     })
 }
 
@@ -99,6 +111,60 @@ pub fn set_takeover(
         params![start_sha, pr_url, session_id],
     )?;
     Ok(())
+}
+
+/// Stores the paths the session may edit, as a JSON list.
+pub fn set_scope(conn: &Connection, session_id: &str, scope_json: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE edge_sessions SET scope = ?1, updated_at = datetime('now') WHERE session_id = ?2",
+        params![scope_json, session_id],
+    )?;
+    Ok(())
+}
+
+/// Stores the latest publish preview's diff.
+pub fn set_diff_stats(conn: &Connection, session_id: &str, stats_json: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE edge_sessions SET diff_stats = ?1, updated_at = datetime('now') WHERE session_id = ?2",
+        params![stats_json, session_id],
+    )?;
+    Ok(())
+}
+
+/// Stores a scope-drift escalation as it is raised.
+pub fn set_scope_drift(conn: &Connection, session_id: &str, drift_json: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE edge_sessions SET scope_drift = ?1, updated_at = datetime('now') WHERE session_id = ?2",
+        params![drift_json, session_id],
+    )?;
+    Ok(())
+}
+
+/// Records HQ's decision on the pending escalation. Only a `pending` one is decided, so two
+/// answers cannot both win; an approval also widens the list of approved files in the same
+/// transaction. Returns whether this call made the decision.
+pub fn decide_scope_drift(
+    conn: &Connection,
+    session_id: &str,
+    drift_json: &str,
+    approved_json: Option<&str>,
+) -> Result<bool> {
+    tasks::in_write_tx(conn, |conn| {
+        let changed = conn.execute(
+            "UPDATE edge_sessions SET scope_drift = ?1, updated_at = datetime('now')
+             WHERE session_id = ?2 AND json_extract(scope_drift, '$.status') = 'pending'",
+            params![drift_json, session_id],
+        )?;
+        if changed > 0
+            && let Some(approved) = approved_json
+        {
+            conn.execute(
+                "UPDATE edge_sessions SET approved_out_of_scope = ?1 WHERE session_id = ?2",
+                params![approved, session_id],
+            )?;
+        }
+        Ok(changed > 0)
+    })
 }
 
 pub fn set_phase(conn: &Connection, session_id: &str, phase: &str) -> Result<()> {

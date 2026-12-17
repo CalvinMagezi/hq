@@ -13,6 +13,7 @@
 pub mod cache;
 #[cfg(test)]
 mod cache_tests;
+pub mod drift;
 pub mod escalate;
 pub mod live;
 pub mod logs;
@@ -20,6 +21,9 @@ pub mod machine;
 pub mod phase;
 #[cfg(test)]
 mod resume_tests;
+pub mod scope;
+#[cfg(test)]
+mod scope_tests;
 pub mod snapshot;
 #[cfg(test)]
 mod tests;
@@ -356,6 +360,8 @@ async fn spawn_inner(
                 anyhow::anyhow!("give hq-edge something to do: `prompt`, `goal` or a task")
             })?
     };
+    // The paths this session may edit: `owns`, or `Scope:` lines in the goal or the task.
+    let scope = scope::Scope::declared(args, &[goal.as_str(), task_text.as_str()])?;
     let id = crate::harness_session::new_session_id(HARNESS);
     let takeover = Takeover::parse(args, &repo)?;
     let branch = match (&job_card, &takeover.branch) {
@@ -377,6 +383,7 @@ async fn spawn_inner(
         d => d.to_string(),
     };
     {
+        let scope_json = scope.to_json();
         let (id, repo, branch, goal, done, task, label, cwd) = (
             id.clone(),
             repo.clone(),
@@ -417,6 +424,9 @@ async fn spawn_inner(
                 "cloning",
                 fixes,
             )?;
+            if scope_json != "[]" {
+                hq_db::edge_sessions::set_scope(c, &id, &scope_json)?;
+            }
             registry::record_event(
                 c,
                 &id,
@@ -523,6 +533,10 @@ pub fn view(db: &Arc<Database>, id: &str) -> Option<Value> {
         "bytes_transferred": row.bytes_transferred,
         "pending_steering": pending,
         "driving": is_driving(id),
+        "scope": scope::Scope::from_json(&row.scope).paths(),
+        "scope_drift": drift::load(&row),
+        "diff": scope::parse_stats(row.diff_stats.as_deref())
+            .map(|s| s.compact(&scope::parse_list(&row.approved_out_of_scope))),
     }))
 }
 

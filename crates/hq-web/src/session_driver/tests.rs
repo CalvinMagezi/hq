@@ -661,6 +661,60 @@ fn a_reported_block_and_a_stall_each_get_their_own_words() {
 }
 
 #[test]
+fn a_scope_drift_is_a_hq_decision_never_an_owner_card() {
+    let said = update_text(&row(false), None, registry::WAKE_EDGE_SCOPE_DRIFT);
+    assert!(
+        said.contains("Needs you") && said.contains("outside its declared scope"),
+        "{said}"
+    );
+    let prompt = driver_prompt(&row(true), None, registry::WAKE_EDGE_SCOPE_DRIFT, 8);
+    assert!(
+        prompt.contains("harness_session_pending")
+            && prompt.contains("harness_session_answer")
+            && prompt.contains("never an owner card"),
+        "{prompt}"
+    );
+}
+
+#[test]
+fn an_edge_summary_carries_the_diff_stats_and_the_files_hq_approved() {
+    let state = test_state();
+    let id = format!("hs-edge-diff-{}", uuid::Uuid::new_v4());
+    edge_terminal_session(
+        &state,
+        &id,
+        "ready_for_review",
+        registry::STATUS_EXITED,
+        Some("https://github.com/example/app/pull/42"),
+        None,
+        false,
+    );
+    let stats = r#"{"files":[{"path":"src/log.rs","kind":"modified","added":5,"removed":2},{"path":"docs/a.md","kind":"added","added":3,"removed":0}]}"#;
+    let er = state
+        .db
+        .with_conn(|c| {
+            hq_db::edge_sessions::set_diff_stats(c, &id, stats)?;
+            c.execute(
+                "UPDATE edge_sessions SET approved_out_of_scope = ?1 WHERE session_id = ?2",
+                rusqlite::params![r#"["docs/a.md"]"#, id],
+            )?;
+            Ok(hq_db::edge_sessions::get(c, &id)?.unwrap())
+        })
+        .unwrap();
+    let row = state
+        .db
+        .with_conn(|c| registry::get(c, &id))
+        .unwrap()
+        .unwrap();
+    let text = edge_terminal_summary(&row, &er, None, "ready_for_review", &[]);
+    assert!(text.contains("- Diff: 2 file(s), +8 / -2"), "{text}");
+    assert!(
+        text.contains("Out-of-scope files HQ approved: docs/a.md"),
+        "{text}"
+    );
+}
+
+#[test]
 fn a_reported_block_is_checked_for_unfinished_work_and_routine_follow_ups_are_not_asked_about() {
     let prompt = driver_prompt(&row(true), None, registry::WAKE_REPORTED_BLOCKED, 8);
     assert!(prompt.contains("did everything it could without the missing thing"));
@@ -1635,4 +1689,54 @@ fn review_session_with_verdict_attaches_internal_repo_event_to_driver_meta() {
             branch: Some("hq/fix-review".into()),
         })
     );
+}
+
+/// A watched edge session holding its push, with the scope wake pending.
+fn held_edge_session(state: &WsState, id: &str, driven: bool) -> String {
+    let thread = edge_terminal_session(
+        state,
+        id,
+        "publishing",
+        registry::STATUS_RUNNING,
+        None,
+        None,
+        driven,
+    );
+    state
+        .db
+        .with_conn(|c| {
+            hq_db::edge_sessions::set_scope_drift(
+                c,
+                id,
+                r#"{"seq":1,"files":["a"],"stats":{},"status":"pending"}"#,
+            )?;
+            registry::set_wake(c, id, registry::WAKE_EDGE_SCOPE_DRIFT)
+        })
+        .unwrap();
+    thread
+}
+
+#[tokio::test]
+async fn a_scope_drift_with_no_driver_turn_closes_without_telling_the_owner() {
+    for (driven, turns) in [(false, 0), (true, MAX_DRIVE_TURNS_PER_DAY)] {
+        let state = test_state();
+        let id = format!("hs-edge-held-{}", uuid::Uuid::new_v4());
+        let thread = held_edge_session(&state, &id, driven);
+        let drove = json!({"driver": {"session_id": id, "mode": "drive"}});
+        for _ in 0..turns {
+            crate::ws::post_assistant_message(&state, &thread, "step", &drove);
+        }
+        let before = messages(&state, &thread).len();
+
+        drive_due(&state).await;
+
+        assert_eq!(messages(&state, &thread).len(), before);
+        let row = state
+            .db
+            .with_conn(|c| hq_db::edge_sessions::get(c, &id))
+            .unwrap()
+            .unwrap();
+        let drift = hq_tools::harness_session::edge::drift::load(&row).unwrap();
+        assert_eq!(drift.status, "closed", "driven {driven}");
+    }
 }

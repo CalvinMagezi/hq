@@ -24,6 +24,10 @@ pub const WAKE_RESUMED: &str = "resumed";
 /// `stopped`), so the owning chat gets a structured summary and (for a driven clean close) wakes
 /// HQ before Drive goes off.
 pub const WAKE_EDGE_TERMINAL: &str = "edge_terminal";
+/// A native `hq-edge` session stopped before publishing because its edits left the scope it
+/// declared. HQ's driving turn decides (`harness_session_pending` / `harness_session_answer`);
+/// it is never an owner card.
+pub const WAKE_EDGE_SCOPE_DRIFT: &str = "edge_scope_drift";
 
 pub const STATUS_RUNNING: &str = "running";
 pub const STATUS_EXITED: &str = "exited";

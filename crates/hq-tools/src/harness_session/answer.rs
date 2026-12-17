@@ -57,6 +57,16 @@ const MESSAGE_WAIT: Duration = Duration::from_secs(20);
 /// The dialog `session_id` waits at, whole: its number, kind, question, command, options and text.
 pub fn pending(db: &Arc<Database>, session_id: &str) -> Result<Value> {
     let row = get_row(db, session_id)?;
+    // A native edge session has no pane: what it can wait on is a scope decision.
+    if super::edge::is_edge(&row) {
+        return Ok(super::edge::drift::pending(db, session_id)?.unwrap_or_else(|| {
+            json!({
+                "session_id": session_id,
+                "pending": null,
+                "note": "this native session is not waiting on a decision; follow it with harness_session_status",
+            })
+        }));
+    }
     let host = require_alive(&row)?;
     let read = match host.pending(&row.agent_name) {
         Ok(read) => read,
@@ -163,6 +173,14 @@ pub fn answer(
     chat: Option<&WatchingChat>,
 ) -> Result<Value> {
     let row = get_row_to_act(db, session_id)?;
+    if super::edge::is_edge(&row) {
+        let by = match who {
+            Answerer::Owner => "owner",
+            Answerer::Automated(label) => label,
+            Answerer::Policy => POLICY_LABEL,
+        };
+        return super::edge::drift::decide(db, session_id, seq, &choice, by);
+    }
     let host = require_alive(&row)?;
     answer_with(db, &host, &row, seq, choice, who, chat)
 }

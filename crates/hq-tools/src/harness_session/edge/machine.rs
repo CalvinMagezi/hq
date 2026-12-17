@@ -5,7 +5,9 @@
 //! each calls it once, in one scoped loop that sees the checkout and nothing else. Cloning,
 //! publishing, polling CI and reading the failing tail are plain function calls through [`Steps`].
 
+use super::drift;
 use super::phase::Phase;
+use super::scope::{DiffStats, Scope};
 use super::snapshot::{self, Baseline, FilePatch};
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
@@ -126,6 +128,12 @@ pub trait Steps: Send + Sync {
     /// the router picks one itself.
     fn models(&self) -> Vec<String>;
     async fn code(&self, run: CoderRun) -> Result<CoderDone>;
+    /// What the checkout changed against the base commit (files and `+`/`-` lines), read before
+    /// anything is pushed. `None` means this backend cannot tell, and the push goes ahead
+    /// unchecked. An error stops the publish only when the session declared a scope.
+    async fn preview(&self, _workspace: &str, _repo: &str) -> Result<Option<DiffStats>> {
+        Ok(None)
+    }
     /// Pushes `hq/<branch>` and opens or updates its pull request; returns the pull request URL.
     async fn publish(&self, p: Publish<'_>) -> Result<String>;
     async fn ci(&self, repo: &str, branch: &str) -> Result<Ci>;
@@ -143,7 +151,17 @@ pub struct Limits {
     pub max_polls: u32,
     /// Times the coder is sent back to repair files the syntax gate refused, per publish.
     pub max_syntax_fixes: u32,
+    /// Pause between looks at whether HQ answered a scope-drift escalation.
+    pub scope_poll: Duration,
+    /// Looks made before the session blocks, nothing pushed, for want of an answer.
+    pub scope_max_polls: u32,
 }
+
+/// The decline of one push, for leaving the declared scope, that blocks the session.
+const MAX_SCOPE_DECLINES: u32 = 3;
+/// HQ is woken again about an unanswered escalation after this many looks (an hour at the
+/// default pause).
+const SCOPE_REWAKE_POLLS: u32 = 720;
 
 impl Default for Limits {
     fn default() -> Self {
@@ -152,6 +170,8 @@ impl Default for Limits {
             poll: Duration::from_secs(30),
             max_polls: 120,
             max_syntax_fixes: 2,
+            scope_poll: Duration::from_secs(5),
+            scope_max_polls: 17_280,
         }
     }
 }
@@ -380,38 +400,197 @@ impl Machine {
     /// up to `max_syntax_fixes` times. `attempt` keeps the coder's run numbering. Returns `true`
     /// when a syntax repair round edited the checkout, so the caller refreshes its checkpoint.
     async fn publish(&self, goal: &str, attempt: u32) -> Step<bool> {
-        let mut rounds = 0;
+        let (mut syntax_rounds, mut scope_rounds) = (0, 0);
         loop {
-            let rejected = match self.publish_once(goal).await {
-                Err(PublishError::Syntax(r)) => r,
+            let (report, steering) = match self.publish_once(goal).await {
+                Err(PublishError::Syntax(r)) => {
+                    syntax_rounds += 1;
+                    self.event(
+                        "syntax_rejected",
+                        json!({ "round": syntax_rounds, "of": self.limits.max_syntax_fixes, "report": clip(&r.report) }),
+                    );
+                    if syntax_rounds > self.limits.max_syntax_fixes {
+                        return Err(Halt::Failed(format!(
+                            "the syntax check still fails after {} repair attempt(s), nothing was pushed:\n{}",
+                            self.limits.max_syntax_fixes, r.report
+                        )));
+                    }
+                    (Some(r.report), None)
+                }
+                Err(PublishError::Scope(steering)) => {
+                    scope_rounds += 1;
+                    if scope_rounds >= MAX_SCOPE_DECLINES {
+                        return Err(Halt::Failed(format!(
+                            "HQ declined the edits outside the declared scope {MAX_SCOPE_DECLINES} times and they are still there, nothing was pushed"
+                        )));
+                    }
+                    (None, Some(steering))
+                }
                 Err(PublishError::Halt(h)) => return Err(h),
-                Ok(()) => return Ok(rounds > 0),
+                Ok(()) => return Ok(syntax_rounds + scope_rounds > 0),
             };
-            rounds += 1;
-            self.event(
-                "syntax_rejected",
-                json!({ "round": rounds, "of": self.limits.max_syntax_fixes, "report": clip(&rejected.report) }),
-            );
-            if rounds > self.limits.max_syntax_fixes {
-                return Err(Halt::Failed(format!(
-                    "the syntax check still fails after {} repair attempt(s), nothing was pushed:\n{}",
-                    self.limits.max_syntax_fixes, rejected.report
-                )));
+            if let Some(note) = steering {
+                let id = self.session_id.clone();
+                self.db
+                    .with_conn(move |c| hq_db::edge_sessions::queue_steering(c, &id, &note))
+                    .map_err(fail)?;
             }
+            // A fix round sent back must still see the failure it is fixing.
+            let tail = match attempt {
+                0 => None,
+                _ => {
+                    let row = self.row().map_err(fail)?;
+                    self.steps.ci_tail(&row.repo, &row.branch).await.ok()
+                }
+            };
             self.enter(if attempt == 0 {
                 Phase::Editing
             } else {
                 Phase::FixingCi
             })?;
-            let done = self
-                .code(goal, None, Some(rejected.report), attempt)
-                .await?;
+            let done = self.code(goal, tail, report, attempt).await?;
             self.event(
                 "coder_done",
-                json!({ "attempt": attempt, "syntax_round": rounds, "summary": clip(&done.summary) }),
+                json!({ "attempt": attempt, "round": syntax_rounds + scope_rounds, "summary": clip(&done.summary) }),
             );
             self.enter(Phase::Publishing)?;
         }
+    }
+
+    /// Reads what is about to be pushed and, when it leaves the declared scope, pauses until HQ
+    /// answers. Returns the diff to report; `Err(PublishError::Scope)` carries the steering of a
+    /// decline. A session without a scope, or with every file inside it, never waits.
+    async fn scope_gate(
+        &self,
+        row: &hq_db::edge_sessions::EdgeRow,
+    ) -> Result<Option<DiffStats>, PublishError> {
+        let stats = match self.steps.preview(&self.session_id, &row.repo).await {
+            Ok(Some(stats)) => stats,
+            Ok(None) => return Ok(None),
+            Err(e) => {
+                super::logs::append(&self.session_id, &format!("diff preview failed: {e:#}"));
+                // With a scope declared, an unchecked push is not safe.
+                if Scope::from_json(&row.scope).is_empty() {
+                    return Ok(None);
+                }
+                return Err(PublishError::Halt(Halt::Failed(format!(
+                    "could not check the edits against the declared scope, nothing was pushed: {e:#}"
+                ))));
+            }
+        };
+        // Stored whole; the compact form is what events and the completion payload carry.
+        let full = serde_json::to_string(&stats).map_err(|e| fail(e.into()))?;
+        let id = self.session_id.clone();
+        self.db
+            .with_conn(move |c| hq_db::edge_sessions::set_diff_stats(c, &id, &full))
+            .map_err(fail)?;
+        self.event(
+            "diff_stats",
+            stats.compact(&super::scope::parse_list(&row.approved_out_of_scope)),
+        );
+        let scope = Scope::from_json(&row.scope);
+        let approved = super::scope::parse_list(&row.approved_out_of_scope);
+        let outside = scope.out_of_scope(&stats, &approved);
+        if outside.is_empty() {
+            return Ok(Some(stats));
+        }
+        let (raised, fresh) = drift::raise(&self.db, row, outside.clone(), &stats).map_err(fail)?;
+        super::logs::append(
+            &self.session_id,
+            &format!(
+                "paused before pushing: {} file(s) outside the declared scope: {}",
+                outside.len(),
+                outside.join(", ")
+            ),
+        );
+        if fresh {
+            self.event(
+                "scope_drift",
+                json!({ "seq": raised.seq, "scope": scope.paths(), "out_of_scope": outside, "diff": raised.stats }),
+            );
+        }
+        let mut look = 0;
+        loop {
+            self.check_stop(Phase::Publishing)?;
+            let now = self.row().map_err(fail)?;
+            if let Some(d) = drift::load(&now).filter(|d| d.seq == raised.seq) {
+                match d.status.as_str() {
+                    drift::APPROVED => {
+                        super::logs::append(
+                            &self.session_id,
+                            "HQ approved the out-of-scope files; publishing",
+                        );
+                        return Ok(Some(stats));
+                    }
+                    drift::DECLINED => {
+                        super::logs::append(&self.session_id, "HQ declined the out-of-scope files");
+                        let note = d
+                            .note
+                            .as_deref()
+                            .unwrap_or("Keep the change inside the declared scope.");
+                        return Err(PublishError::Scope(format!(
+                            "HQ declined publishing: these files are outside the declared scope ({}): {}. Nothing was pushed. Revert them to the base version (delete any file you added), keep the change inside the scope, and then finish. HQ's note: {note}",
+                            scope.paths().join(", "),
+                            d.files.join(", ")
+                        )));
+                    }
+                    drift::CLOSED => {
+                        return Err(PublishError::Halt(Halt::Failed(d.note.unwrap_or_default())));
+                    }
+                    _ => {}
+                }
+            }
+            let unanswerable = if !self.has_driver()? {
+                Some("no chat drives this session (none watches it, or Drive is off)")
+            } else if look >= self.limits.scope_max_polls {
+                Some("HQ did not answer in time")
+            } else {
+                None
+            };
+            if let Some(why) = unanswerable {
+                let why = format!(
+                    "no scope decision for {} file(s) outside the declared scope ({}): {why}; nothing was pushed",
+                    outside.len(),
+                    outside.join(", ")
+                );
+                // False means an answer arrived first: the next look reads it.
+                if drift::close(&self.db, &self.session_id, &why).map_err(fail)? {
+                    return Err(PublishError::Halt(Halt::Failed(why)));
+                }
+                continue;
+            }
+            if look % SCOPE_REWAKE_POLLS == 0 {
+                self.wake_hq();
+            }
+            look += 1;
+            tokio::time::sleep(self.limits.scope_poll).await;
+        }
+    }
+
+    /// Whether a driving turn exists to answer an escalation.
+    fn has_driver(&self) -> Step<bool> {
+        let id = self.session_id.clone();
+        let row = self
+            .db
+            .with_conn(move |c| registry::get(c, &id))
+            .map_err(fail)?;
+        Ok(row.is_some_and(|r| r.drive && r.owner_thread.is_some()))
+    }
+
+    fn close_drift(&self, why: &str) {
+        if let Err(e) = drift::close(&self.db, &self.session_id, why) {
+            tracing::warn!(session = %self.session_id, error = %e, "could not close the scope decision");
+        }
+    }
+
+    /// Tells the driving turn a scope decision waits for it.
+    fn wake_hq(&self) {
+        let id = self.session_id.clone();
+        let woke = self
+            .db
+            .with_conn(move |c| registry::set_wake(c, &id, registry::WAKE_EDGE_SCOPE_DRIFT))
+            .unwrap_or(false);
+        self.event("scope_drift_wake", json!({ "notified": woke }));
     }
 
     async fn publish_once(&self, goal: &str) -> Result<(), PublishError> {
@@ -428,10 +607,23 @@ impl Machine {
             .chars()
             .take(80)
             .collect();
-        let body = format!(
+        let stats = self.scope_gate(&row).await?;
+        let mut body = format!(
             "Opened by HQ's native edge harness (session {}). CI is the check; a person merges.\n\n{}",
             self.session_id, goal
         );
+        let approved = self.approved_in(stats.as_ref());
+        if !approved.is_empty() {
+            body.push_str(&format!(
+                "\n\nFiles outside the declared scope ({}), approved by HQ:\n{}",
+                Scope::from_json(&row.scope).paths().join(", "),
+                approved
+                    .iter()
+                    .map(|f| format!("- `{f}`"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            ));
+        }
         let url = match self
             .steps
             .publish(Publish {
@@ -469,6 +661,17 @@ impl Machine {
         );
         self.event("pr", json!({ "url": url }));
         Ok(())
+    }
+
+    /// The out-of-scope files HQ approved that this push still changes.
+    fn approved_in(&self, stats: Option<&DiffStats>) -> Vec<String> {
+        let (Some(stats), Ok(row)) = (stats, self.row()) else {
+            return Vec::new();
+        };
+        super::scope::parse_list(&row.approved_out_of_scope)
+            .into_iter()
+            .filter(|a| stats.files.iter().any(|f| &f.path == a))
+            .collect()
     }
 
     fn load_checkpoint(&self) -> Option<hq_db::edge_checkpoints::Checkpoint> {
@@ -834,13 +1037,37 @@ impl Machine {
         );
         self.save_log_snapshot();
         self.drop_checkpoint();
-        self.event("ready_for_review", json!({ "pr": pr }));
+        let (diff, diff_line) = self.completion_diff();
+        self.event("ready_for_review", json!({ "pr": pr, "diff": diff }));
         self.set_task("ready_for_review", None);
-        self.comment(format!("Ready for review: {pr}\nSpend: {spend}"));
+        self.comment(format!("Ready for review: {pr}\n{diff_line}Spend: {spend}"));
         self.settle(registry::STATUS_EXITED);
     }
 
+    /// The compact diff stats of what was published, and the lines that say so on the task.
+    fn completion_diff(&self) -> (serde_json::Value, String) {
+        let Ok(row) = self.row() else {
+            return (serde_json::Value::Null, String::new());
+        };
+        let Some(stats) = super::scope::parse_stats(row.diff_stats.as_deref()) else {
+            return (serde_json::Value::Null, String::new());
+        };
+        let approved: Vec<String> = super::scope::parse_list(&row.approved_out_of_scope)
+            .into_iter()
+            .filter(|a| stats.files.iter().any(|f| &f.path == a))
+            .collect();
+        let mut line = format!("Diff: {}\n", stats.line());
+        if !approved.is_empty() {
+            line.push_str(&format!(
+                "Out-of-scope files approved by HQ: {}\n",
+                approved.join(", ")
+            ));
+        }
+        (stats.compact(&approved), line)
+    }
+
     fn finish_blocked(&self, reason: &str) {
+        self.close_drift(reason);
         let (id, r) = (self.session_id.clone(), reason.to_string());
         let _ = self.db.with_conn(move |c| {
             hq_db::edge_sessions::set_phase(c, &id, "blocked")?;
@@ -863,6 +1090,7 @@ impl Machine {
 
     pub fn finish_stopped(&self, at: Phase) {
         let reason = format!("stopped on request during {at}");
+        self.close_drift(&reason);
         let (id, r) = (self.session_id.clone(), reason.clone());
         let _ = self.db.with_conn(move |c| {
             hq_db::edge_sessions::set_phase(c, &id, "blocked")?;
@@ -882,6 +1110,8 @@ impl Machine {
 
 enum PublishError {
     Syntax(SyntaxRejected),
+    /// HQ declined the out-of-scope files; the text is the steering for the coder.
+    Scope(String),
     Halt(Halt),
 }
 

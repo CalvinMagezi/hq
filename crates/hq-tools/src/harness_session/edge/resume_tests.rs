@@ -117,6 +117,8 @@ fn setup(rig: Rig) -> Env {
             max_syntax_fixes: 2,
             poll: Duration::from_millis(1),
             max_polls: 5,
+            scope_poll: Duration::from_millis(1),
+            scope_max_polls: 400,
         },
     }
 }
