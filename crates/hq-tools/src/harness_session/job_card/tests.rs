@@ -439,3 +439,133 @@ fn a_handed_over_slot_is_not_freed_by_a_drop() {
     settle(&db, "h9", false);
     assert!(!is_job_session(&db, "h9"), "a failed launch gives it back");
 }
+
+#[test]
+fn covers_repo_branch_and_repo_grant_respect_scope_branch_and_expiry() {
+    let db = db();
+    let now = 1_000;
+    let c = card(&db, CHAT, now);
+
+    // Active card covers its exact repo and branch for its chat scope.
+    assert!(covers_repo_branch(
+        &db,
+        Some(CHAT),
+        &c.repo,
+        &c.branch,
+        now + 10
+    ));
+    assert!(!covers_repo_branch(
+        &db,
+        Some("web:other"),
+        &c.repo,
+        &c.branch,
+        now + 10
+    ));
+    assert!(!covers_repo_branch(&db, None, &c.repo, &c.branch, now + 10));
+    assert!(!covers_repo_branch(
+        &db,
+        Some(CHAT),
+        "other/repo",
+        &c.branch,
+        now + 10
+    ));
+    assert!(!covers_repo_branch(
+        &db,
+        Some(CHAT),
+        &c.repo,
+        "hq/different",
+        now + 10
+    ));
+    assert!(!covers_repo_branch(
+        &db,
+        Some(CHAT),
+        &c.repo,
+        &c.branch,
+        c.ends_at + 1
+    ));
+
+    // Standing repository grant in sandbox_grants covers the repo regardless of chat scope.
+    let granted = "acme/granted";
+    assert!(!has_repo_grant(&db, granted, now));
+    assert!(!covers_repo_or_grant(
+        &db,
+        None,
+        granted,
+        Some("hq/fix"),
+        now
+    ));
+    hq_db::sandbox_grants::add_rule(
+        &db,
+        &format!("{}{granted}", hq_db::sandbox_grants::REPO_SCOPE),
+        "egress",
+        "registry.npmjs.org:443",
+        "standing grant",
+        now,
+        Some(now + 500),
+    )
+    .unwrap();
+    assert!(has_repo_grant(&db, granted, now + 10));
+    assert!(has_repo_grant(&db, "ACME/GRANTED", now + 10));
+    assert!(covers_repo_or_grant(
+        &db,
+        None,
+        granted,
+        Some("hq/fix"),
+        now + 10
+    ));
+    // Expired grant no longer covers.
+    assert!(!has_repo_grant(&db, granted, now + 600));
+    assert!(!covers_repo_or_grant(
+        &db,
+        None,
+        granted,
+        Some("hq/fix"),
+        now + 600
+    ));
+
+    // A grant belonging to an unrelated session or a different repo scope must NEVER grant access
+    // even if its `repo` metadata column names the target repo.
+    let isolated = "acme/isolated";
+    hq_db::sandbox_grants::file(
+        &db,
+        &hq_db::sandbox_grants::NewGrant {
+            session_id: "hs-other-session",
+            task_id: None,
+            host: "local",
+            repo: isolated,
+            capability: "egress",
+            resource: "registry.npmjs.org:443",
+            delta: &hq_core::grants::SandboxDelta::default(),
+            state: hq_db::sandbox_grants::ACTIVE,
+            decided_by: hq_db::sandbox_grants::BY_OWNER,
+            helper_reason: "test",
+            decision_note: "session-scoped grant",
+            expires_at: Some(now + 500),
+        },
+        now,
+    )
+    .unwrap();
+    hq_db::sandbox_grants::file(
+        &db,
+        &hq_db::sandbox_grants::NewGrant {
+            session_id: "repo:other/unrelated",
+            task_id: None,
+            host: "local",
+            repo: isolated,
+            capability: "egress",
+            resource: "registry.npmjs.org:443",
+            delta: &hq_core::grants::SandboxDelta::default(),
+            state: hq_db::sandbox_grants::ACTIVE,
+            decided_by: hq_db::sandbox_grants::BY_OWNER,
+            helper_reason: "test",
+            decision_note: "different repo scope",
+            expires_at: Some(now + 500),
+        },
+        now,
+    )
+    .unwrap();
+    assert!(
+        !has_repo_grant(&db, isolated, now + 10),
+        "unrelated session or mismatched repo scope must not grant access"
+    );
+}

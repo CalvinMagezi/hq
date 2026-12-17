@@ -331,6 +331,27 @@ pub fn only_the_owners_words(conn: &Connection, path: &str, raw: &str) -> Result
     Ok(others == 0)
 }
 
+/// Whether this version of the note and every recorded version in its history came strictly from
+/// internal sources (`human`, `agent`, `generated`, `system` — never `imported` or `unknown`).
+/// Unrecorded versions (edited outside HQ's tools or dropped without provenance) return `false`.
+pub fn only_internal_sources(conn: &Connection, path: &str, raw: &str) -> Result<bool> {
+    let path = path.trim_start_matches("./");
+    let hash = crate::search::content_hash(raw);
+    let Some(cur) = current(conn, path, &hash)? else {
+        return Ok(false);
+    };
+    if matches!(cur.source_kind, SourceKind::Imported | SourceKind::Unknown) {
+        return Ok(false);
+    }
+    let external: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM note_provenance
+          WHERE path = ?1 AND source_kind IN ('imported', 'unknown')",
+        params![path],
+        |r| r.get(0),
+    )?;
+    Ok(external == 0)
+}
+
 /// Records for a note, newest first. Redacted records are left out.
 pub fn history(conn: &Connection, path: &str, limit: usize) -> Result<Vec<Provenance>> {
     let mut stmt = conn.prepare(&format!(

@@ -207,16 +207,14 @@ impl Request {
                 "github_write may push only to the repositories in github_write.repos, and {repo} is not one"
             );
         }
-        let name = text(args, "branch").context("`branch` is required")?;
-        let name = name.strip_prefix(BRANCH_PREFIX).unwrap_or(name);
-        check_branch(name)?;
+        let branch = resolved_branch(args)?;
         let message = text(args, "message")
             .context("`message` is required")?
             .to_string();
         let first_line = message.lines().next().unwrap_or_default().to_string();
         let request = Self {
             repo,
-            branch: format!("{BRANCH_PREFIX}{name}"),
+            branch,
             title: text(args, "title").map_or(first_line, str::to_string),
             body: text(args, "body").unwrap_or_default().to_string(),
             open_pr: args.get("open_pr").and_then(Value::as_bool).unwrap_or(true),
@@ -253,6 +251,17 @@ impl Request {
         }
         Ok(())
     }
+}
+
+/// Resolve and validate the exact `hq/<branch>` ref that `github_write` will push.
+///
+/// Shared with governance so the branch check in `hq-agent` and `github_write` validate and
+/// normalize the exact same branch name.
+pub fn resolved_branch(args: &Value) -> Result<String> {
+    let name = text(args, "branch").context("`branch` is required")?;
+    let name = name.strip_prefix(BRANCH_PREFIX).unwrap_or(name);
+    check_branch(name)?;
+    Ok(format!("{BRANCH_PREFIX}{name}"))
 }
 
 fn check_branch(name: &str) -> Result<()> {

@@ -46,7 +46,7 @@ const SECRET_KEY_HINTS: &[&str] = &[
 pub(super) type SharedRecord = Arc<Mutex<TurnRecord>>;
 
 #[derive(Default)]
-pub(super) struct TurnRecord {
+pub(crate) struct TurnRecord {
     content: String,
     reasoning: String,
     steps: Vec<StepRecord>,
@@ -205,7 +205,7 @@ impl TurnRecord {
         self.topic = topic;
     }
 
-    pub(super) fn with_driver(driver: Value) -> Self {
+    pub(crate) fn with_driver(driver: Value) -> Self {
         // A start whose prompt carries outside text (CI output) names its source, and the turn
         // begins tainted: the governance rules for a turn that read outside content apply from
         // step one.
@@ -269,6 +269,42 @@ impl TurnRecord {
             d.get("routine_id")?.as_str()?.to_string(),
             d.get("planned_at")?.as_i64()?,
         ))
+    }
+
+    /// The internal repository event that triggered this automated driver turn (CI failure on an
+    /// `hq/*` PR or `report_review` verdict on a tracked task), if any. Set strictly by runtime
+    /// callers (`pr_watch_wake`, `session_driver`), never by user or model input.
+    pub(crate) fn internal_repo_event(&self) -> Option<hq_agent::governance::InternalRepoEvent> {
+        let ev = self.driver.as_ref()?.get("internal_repo_event")?;
+        let kind = ev.get("kind").and_then(Value::as_str)?;
+        let event = match kind {
+            "ci_failure" => hq_agent::governance::InternalRepoEvent::CiFailure {
+                repo: ev.get("repo").and_then(Value::as_str)?.trim().to_string(),
+                pr: ev.get("pr").and_then(Value::as_str)?.trim().to_string(),
+                branch: ev.get("branch").and_then(Value::as_str)?.trim().to_string(),
+            },
+            "review_verdict" => hq_agent::governance::InternalRepoEvent::ReviewVerdict {
+                task_id: ev
+                    .get("task_id")
+                    .and_then(Value::as_str)?
+                    .trim()
+                    .to_string(),
+                repo: ev
+                    .get("repo")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
+                branch: ev
+                    .get("branch")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
+            },
+            _ => return None,
+        };
+        event.is_valid().then_some(event)
     }
 
     /// Tools this reply called, in order.

@@ -33,6 +33,7 @@ mod approval_rules;
 #[cfg(test)]
 mod bypass_corpus_tests;
 mod egress;
+mod fleet_s1;
 pub mod folder_scope;
 mod governed_tool;
 mod injection;
@@ -57,7 +58,11 @@ pub use paths::system_temp_paths;
 use paths::{expand_with_canonical_forms, sensitive_denied_paths};
 pub use secret_request::{SECRET_REQUEST_TOOL, SecretCreatedCallback, SecretRequestTool};
 pub use secrets::{SecretTier, always_denied_roots, classify_path};
-pub use taint::{SOFT_SOURCE, TaintSink, TaintTracker, is_soft_source, is_untrusted_source};
+pub use taint::{
+    AutoFixRoundTracker, INTERNAL_CI_FAILURE_SOURCE, INTERNAL_REVIEW_VERDICT_SOURCE,
+    InternalRepoEvent, MAX_AUTO_FIX_ROUNDS, SOFT_SOURCE, TaintProvenance, TaintSink, TaintTracker,
+    classify_source_provenance, is_hq_branch, is_soft_source, is_untrusted_source,
+};
 pub use tainted_calls::fetch_site;
 pub use trackers::{DenialTracker, RepeatCallTracker};
 
@@ -184,6 +189,14 @@ pub struct ToolGuardian {
     /// Where note authorship is recorded, so a read of notes only the owner wrote leaves the chat
     /// clean (`owner_notes`). None: every note read taints.
     note_provenance: Option<Arc<hq_db::Database>>,
+    /// Explicit allowlisted repositories (`owner/name`), when configured on this guardian.
+    /// `None` falls back to `HqConfig::load().github_write.repos`.
+    allowed_repos: Option<Vec<String>>,
+    /// Tracks automated fix helper rounds per task/PR (capped at [`MAX_AUTO_FIX_ROUNDS`]).
+    auto_fix_rounds: AutoFixRoundTracker,
+    /// Chat scope (`web:<thread>`) for job card lookups on unattended turns that have no
+    /// `OwnerApproval` attached.
+    job_scope: Option<String>,
 }
 
 impl std::fmt::Debug for ToolGuardian {
@@ -260,6 +273,9 @@ impl ToolGuardian {
             allow_defer: true,
             taint: TaintTracker::new(),
             note_provenance: None,
+            allowed_repos: None,
+            auto_fix_rounds: AutoFixRoundTracker::new(),
+            job_scope: None,
         }
     }
 
@@ -300,6 +316,28 @@ impl ToolGuardian {
         self.owner_approval = approval;
     }
 
+    /// Set the allowlisted repositories (`owner/name`) for internal taint provenance and
+    /// sandboxed launch checks. `None` falls back to `HqConfig::load().github_write.repos`.
+    pub fn set_allowed_repos(&mut self, repos: Option<Vec<String>>) {
+        self.allowed_repos = repos;
+    }
+
+    /// Share an [`AutoFixRoundTracker`] across automated turns so the 2-round cap per task/PR
+    /// holds across turns.
+    pub fn set_auto_fix_rounds(&mut self, tracker: AutoFixRoundTracker) {
+        self.auto_fix_rounds = tracker;
+    }
+
+    /// The automated fix round tracker attached to this guardian.
+    pub fn auto_fix_rounds(&self) -> &AutoFixRoundTracker {
+        &self.auto_fix_rounds
+    }
+
+    /// Set the chat scope (`web:<thread>`) for active job card lookup on unattended turns.
+    pub fn set_job_scope(&mut self, scope: Option<String>) {
+        self.job_scope = scope;
+    }
+
     /// Create a guardian with `PermissionMode::Default` (convenience).
     pub fn with_default_mode(allowed_paths: Vec<PathBuf>, profile: SecurityProfile) -> Self {
         Self::new(allowed_paths, profile, PermissionMode::Default)
@@ -334,6 +372,9 @@ impl ToolGuardian {
             allow_defer: self.allow_defer,
             taint: self.taint.clone(),
             note_provenance: self.note_provenance.clone(),
+            allowed_repos: self.allowed_repos.clone(),
+            auto_fix_rounds: self.auto_fix_rounds.clone(),
+            job_scope: self.job_scope.clone(),
         })
     }
 

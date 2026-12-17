@@ -303,7 +303,9 @@ async fn handle_due(
         done.as_ref(),
         has_tools,
     );
-    match crate::ws::start_driver_turn(state, &thread, prompt, meta(MODE_DRIVE)).await {
+    let mut drive_meta = meta(MODE_DRIVE);
+    attach_review_verdict_event(state, &row, task.as_ref(), &thread, &mut drive_meta);
+    match crate::ws::start_driver_turn(state, &thread, prompt, drive_meta).await {
         crate::ws::DriverStart::Started => {
             if reason == WAKE_FINISHED || reason == registry::settle::WAKE_REPORTED_DONE {
                 let _ = state
@@ -522,7 +524,8 @@ async fn chain_wake(
             has_tools,
         )
     );
-    let meta = json!({"session_id": row.id, "reason": reason, "mode": chain::MODE_CHAIN, "depth": facts.depth});
+    let mut meta = json!({"session_id": row.id, "reason": reason, "mode": chain::MODE_CHAIN, "depth": facts.depth});
+    attach_review_verdict_event(state, row, task, thread, &mut meta);
     match crate::ws::start_driver_turn(state, thread, prompt, meta).await {
         crate::ws::DriverStart::Started => {
             let _ = state.db.with_conn(|c| {
@@ -1021,6 +1024,64 @@ pub(crate) fn driver_prompt_for(
         closing = closing,
         named = named,
     )
+}
+
+/// When a review helper session has filed a `report_review` verdict on a tracked task, attach the
+/// S1 `InternalRepoEvent::ReviewVerdict` and internal review taint source to the driver turn's
+/// metadata so governance bounds automated follow-up fixes to 2 rounds.
+pub(crate) fn attach_review_verdict_event(
+    state: &WsState,
+    row: &HarnessSessionRow,
+    task: Option<&Task>,
+    thread: &str,
+    meta: &mut serde_json::Value,
+) {
+    if row.purpose != "review" {
+        return;
+    }
+    let has_verdict = state
+        .db
+        .with_conn(|c| registry::settle::review_verdict_of(c, &row.id))
+        .ok()
+        .flatten()
+        .is_some();
+    if !has_verdict {
+        return;
+    }
+    let Some(task_id) = task
+        .map(|t| t.id.as_str())
+        .or(row.mission_id.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return;
+    };
+    let now = chrono::Utc::now().timestamp();
+    let scope = format!("web:{thread}");
+    let checkout = state
+        .db
+        .with_conn(|c| hq_db::session_checkouts::get(c, &row.id))
+        .ok()
+        .flatten();
+    let card = hq_db::job_cards::active_for_scope(&state.db, &scope, now)
+        .ok()
+        .flatten();
+    let repo = checkout
+        .as_ref()
+        .and_then(|c| c.repo.clone())
+        .or_else(|| card.as_ref().map(|c| c.repo.clone()));
+    let branch = checkout
+        .as_ref()
+        .and_then(|c| c.branch.clone())
+        .or_else(|| card.as_ref().map(|c| c.branch.clone()))
+        .filter(|b| hq_agent::governance::is_hq_branch(b));
+    meta["untrusted_source"] = json!(hq_agent::governance::INTERNAL_REVIEW_VERDICT_SOURCE);
+    meta["internal_repo_event"] = json!({
+        "kind": "review_verdict",
+        "task_id": task_id,
+        "repo": repo,
+        "branch": branch,
+    });
 }
 
 mod chain;

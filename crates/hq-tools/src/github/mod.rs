@@ -26,7 +26,7 @@ mod tarball;
 pub mod vault_note;
 mod write;
 
-pub use write::GithubWriteTool;
+pub use write::{GithubWriteTool, resolved_branch as resolved_write_branch};
 
 /// CI reads and the one bounded write the reactive `pr_watch` uses (see `crate::pr_watch::react`).
 pub mod ci {

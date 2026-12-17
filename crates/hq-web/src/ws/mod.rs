@@ -28,7 +28,8 @@ mod steer;
 mod thread;
 #[cfg(test)]
 mod topic_tests;
-use record::{SharedRecord, TurnRecord};
+use record::SharedRecord;
+pub(crate) use record::TurnRecord;
 use request::{ChatRequest, app_via, spoken_source, stored_text};
 pub(super) use thread::ThreadHistory;
 #[cfg(test)]
@@ -851,6 +852,7 @@ impl ChatTurn {
             screen_taint,
             user_message,
             owner_resume,
+            internal_repo_event,
         ) = {
             let record = self.record.lock().unwrap_or_else(|e| e.into_inner());
             (
@@ -860,6 +862,7 @@ impl ChatTurn {
                 record.screen_taint(),
                 record.user_message().map(str::to_string),
                 record.is_owner_resume_turn(),
+                record.internal_repo_event(),
             )
         };
         // The topic card for the owner's own message (`topics.route: card`): a few lines the turn
@@ -964,6 +967,7 @@ impl ChatTurn {
             topic_card,
             // Only the owner's typed message counts: a turn HQ started has no message to go back to.
             turn_message: user_message_id.filter(|_| self.is_owner_reply()),
+            internal_repo_event,
             ..Default::default()
         };
         // Same shared runner as the Telegram/Discord relays: session model, tool

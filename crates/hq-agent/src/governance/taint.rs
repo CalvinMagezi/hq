@@ -61,6 +61,173 @@ const UNTRUSTED_SOURCE_TOOLS: &[&str] = &[
 /// other source replaces it, and it is stored like any source, so a later turn knows it was soft.
 pub const SOFT_SOURCE: &str = "host_run_look";
 
+/// Source label for a CI failure wake on an internal repository.
+pub const INTERNAL_CI_FAILURE_SOURCE: &str = "CI failure output";
+
+/// Source label for a `report_review` verdict on a tracked task.
+pub const INTERNAL_REVIEW_VERDICT_SOURCE: &str = "report_review";
+
+/// Provenance class of the untrusted content a session has read.
+///
+/// Ordered from cleanest to most untrusted: `Clean < Soft < Internal < External`.
+/// A higher-risk read always escalates provenance; a lower-risk read never weakens it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub enum TaintProvenance {
+    /// No untrusted content has been read.
+    #[default]
+    Clean,
+    /// Local read-only look on the owner's computer (`host_run_look`).
+    Soft,
+    /// Internal repo/CI/review reads (`github_read` on allowlisted repos,
+    /// `harness_session_logs`, `host_run`, `vault_read`, or internal repo events).
+    Internal,
+    /// External untrusted reads (`web_fetch`, `web_search`, `github_read` on
+    /// non-allowlisted repos, email, remote MCP, device reads, or unknown sources).
+    External,
+}
+
+/// Runtime-set internal repo event sources whose default provenance is `TaintProvenance::Internal`.
+///
+/// Tool outputs (`github_read`, `vault_read`, `host_run`, `harness_session_logs`) fail closed to
+/// `External` here and are only classified as `Internal` in `GovernedTool::taint_source_of_run`
+/// after verifying their repository, note provenance, or session scope.
+const INTERNAL_SOURCE_NAMES: &[&str] =
+    &[INTERNAL_CI_FAILURE_SOURCE, INTERNAL_REVIEW_VERDICT_SOURCE];
+
+/// Classify a source string into its default [`TaintProvenance`].
+pub fn classify_source_provenance(source: &str) -> TaintProvenance {
+    if is_soft_source(source) {
+        TaintProvenance::Soft
+    } else if INTERNAL_SOURCE_NAMES.contains(&source) {
+        TaintProvenance::Internal
+    } else {
+        TaintProvenance::External
+    }
+}
+
+/// Whether `branch` is a valid `hq/*` branch name (validated with the same rules as `github_write`
+/// and host publish).
+pub fn is_hq_branch(branch: &str) -> bool {
+    let trimmed = branch.trim();
+    let Some(rest) = trimmed.strip_prefix("hq/") else {
+        return false;
+    };
+    hq_core::publish_check::check_branch(rest).is_ok()
+}
+
+/// An internal repository event that triggered an automated turn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InternalRepoEvent {
+    /// CI failure on an `hq/*` pull request (e.g. from `pr_watch_wake`).
+    CiFailure {
+        /// Repository slug (`owner/name`).
+        repo: String,
+        /// Pull request identifier (e.g. `"42"` or `"owner/repo#42"`).
+        pr: String,
+        /// Branch name (must be `hq/*`).
+        branch: String,
+    },
+    /// A `report_review` verdict on a tracked HQ task.
+    ReviewVerdict {
+        /// Tracked HQ task id.
+        task_id: String,
+        /// Repository slug (`owner/name`), if known.
+        repo: Option<String>,
+        /// Existing `hq/*` branch, if known.
+        branch: Option<String>,
+    },
+}
+
+impl InternalRepoEvent {
+    /// Stable key for bounding automated fix rounds per task or PR.
+    pub fn round_key(&self) -> String {
+        match self {
+            Self::CiFailure { repo, pr, .. } => format!("pr:{repo}#{pr}"),
+            Self::ReviewVerdict { task_id, .. } => format!("task:{task_id}"),
+        }
+    }
+
+    /// Human-readable label for escalation messages.
+    pub fn label(&self) -> String {
+        match self {
+            Self::CiFailure { repo, pr, .. } => format!("PR {repo}#{pr}"),
+            Self::ReviewVerdict { task_id, .. } => format!("task {task_id}"),
+        }
+    }
+
+    /// Repository slug carried by the event, if any.
+    pub fn repo(&self) -> Option<&str> {
+        match self {
+            Self::CiFailure { repo, .. } => Some(repo.as_str()).filter(|s| !s.trim().is_empty()),
+            Self::ReviewVerdict { repo, .. } => repo.as_deref().filter(|s| !s.trim().is_empty()),
+        }
+    }
+
+    /// Existing `hq/*` branch carried by the event, if any.
+    pub fn branch(&self) -> Option<&str> {
+        match self {
+            Self::CiFailure { branch, .. } => Some(branch.as_str()),
+            Self::ReviewVerdict { branch, .. } => branch.as_deref(),
+        }
+    }
+
+    /// Whether the event's metadata is well-formed (valid `hq/*` branch for CI failures, non-empty
+    /// task/PR ids).
+    pub fn is_valid(&self) -> bool {
+        match self {
+            Self::CiFailure { repo, pr, branch } => {
+                !repo.trim().is_empty() && !pr.trim().is_empty() && is_hq_branch(branch)
+            }
+            Self::ReviewVerdict {
+                task_id, branch, ..
+            } => !task_id.trim().is_empty() && branch.as_deref().is_none_or(is_hq_branch),
+        }
+    }
+}
+
+/// Maximum number of automated helper fix rounds per task or PR before escalating to the owner.
+pub const MAX_AUTO_FIX_ROUNDS: u32 = 2;
+
+/// Tracks how many automated fix helper spawns have been launched per task/PR.
+/// Shared across turns so round 3 is refused with a clear escalation.
+#[derive(Clone, Default, Debug)]
+pub struct AutoFixRoundTracker {
+    counts: Arc<Mutex<HashMap<String, u32>>>,
+}
+
+impl AutoFixRoundTracker {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Current round count for `key`.
+    pub fn count(&self, key: &str) -> u32 {
+        self.counts
+            .lock()
+            .expect("AutoFixRoundTracker lock poisoned")
+            .get(key)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Attempt to claim the next automated fix round for `key`.
+    /// Returns `Ok(round_number)` (1-based) if within [`MAX_AUTO_FIX_ROUNDS`],
+    /// or `Err(attempted_round)` when the cap is exhausted.
+    pub fn try_claim_round(&self, key: &str) -> Result<u32, u32> {
+        let mut guard = self
+            .counts
+            .lock()
+            .expect("AutoFixRoundTracker lock poisoned");
+        let current = guard.get(key).copied().unwrap_or(0);
+        if current >= MAX_AUTO_FIX_ROUNDS {
+            return Err(current + 1);
+        }
+        let next = current + 1;
+        guard.insert(key.to_string(), next);
+        Ok(next)
+    }
+}
+
 /// Whether `source` is [`SOFT_SOURCE`].
 pub fn is_soft_source(source: &str) -> bool {
     source == SOFT_SOURCE
@@ -99,7 +266,7 @@ pub type SeenHook = Box<dyn Fn(&[String]) + Send + Sync>;
 /// the owner named in their own messages, and whether anyone is there to ask.
 #[derive(Clone, Default)]
 pub struct TaintTracker {
-    source: Arc<Mutex<Option<String>>>,
+    state: Arc<Mutex<(Option<String>, TaintProvenance)>>,
     on_first_mark: Arc<Mutex<Option<MarkHook>>>,
     owner_hosts: Arc<Mutex<HashSet<String>>>,
     seen_urls: Arc<Mutex<HashSet<String>>>,
@@ -117,12 +284,16 @@ pub struct TaintTracker {
     spills: Arc<Mutex<HashMap<String, bool>>>,
     /// This session ran a cloud read or a cloud allow: the push tripwire, for a store that failed.
     cloud_use: Arc<AtomicBool>,
+    /// Internal repo event that triggered an automated turn (CI failure on `hq/*` PR or
+    /// `report_review` verdict on a tracked task), set by the runtime only.
+    internal_repo_event: Arc<Mutex<Option<InternalRepoEvent>>>,
 }
 
 impl std::fmt::Debug for TaintTracker {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TaintTracker")
             .field("source", &self.source())
+            .field("provenance", &self.provenance())
             .field("unattended", &self.is_unattended())
             .finish()
     }
@@ -133,12 +304,22 @@ impl TaintTracker {
         Self::default()
     }
 
-    /// Record that `tool_name` returned untrusted content. The first source is kept for the
-    /// denial message, except that a soft source ([`SOFT_SOURCE`]) gives way to the first hard one:
-    /// the chat is then hard tainted, and the hook hears the hard source too.
+    /// Record that `tool_name` returned untrusted content, classifying its provenance via
+    /// [`classify_source_provenance`]. A higher-risk provenance (`Soft < Internal < External`)
+    /// replaces a lower-risk one and notifies the mark hook again.
     pub fn mark(&self, tool_name: &str) {
+        self.mark_with_provenance(tool_name, classify_source_provenance(tool_name));
+    }
+
+    /// Record that `source` returned untrusted content with explicit [`TaintProvenance`].
+    /// Used by `GovernedTool` when provenance depends on arguments (e.g. `github_read` on an
+    /// allowlisted repo vs an arbitrary repo).
+    pub fn mark_with_provenance(&self, source: &str, provenance: TaintProvenance) {
+        if provenance == TaintProvenance::Clean {
+            return;
+        }
         self.fresh.store(true, Ordering::Relaxed);
-        self.set_source(tool_name);
+        self.set_source(source, provenance);
     }
 
     /// Start the turn tainted by what an earlier turn left in the model's view (its reply's
@@ -151,7 +332,7 @@ impl TaintTracker {
         if source == hq_db::thread_taint::UNREADABLE_SOURCE {
             self.fresh.store(true, Ordering::Relaxed);
         }
-        self.set_source(source);
+        self.set_source(source, classify_source_provenance(source));
     }
 
     /// Whether this turn itself read outside text (a tool result, or a prompt that carries it),
@@ -162,15 +343,15 @@ impl TaintTracker {
         self.fresh.load(Ordering::Relaxed)
     }
 
-    fn set_source(&self, tool_name: &str) {
+    fn set_source(&self, tool_name: &str, provenance: TaintProvenance) {
+        if provenance == TaintProvenance::Clean {
+            return;
+        }
         let fire = {
-            let mut guard = self.source.lock().expect("TaintTracker lock poisoned");
-            let replace = match guard.as_deref() {
-                None => true,
-                Some(current) => is_soft_source(current) && !is_soft_source(tool_name),
-            };
+            let mut guard = self.state.lock().expect("TaintTracker lock poisoned");
+            let replace = provenance > guard.1;
             if replace {
-                *guard = Some(tool_name.to_string());
+                *guard = (Some(tool_name.to_string()), provenance);
             }
             replace
         };
@@ -215,23 +396,63 @@ impl TaintTracker {
             .expect("TaintTracker lock poisoned") = Some(hook);
     }
 
-    /// The tool that first tainted this session, if any.
+    /// The highest-provenance tool that first tainted this session, if any.
     pub fn source(&self) -> Option<String> {
-        self.source
+        self.state
             .lock()
             .expect("TaintTracker lock poisoned")
+            .0
             .clone()
     }
 
+    /// The highest [`TaintProvenance`] recorded on this session so far.
+    pub fn provenance(&self) -> TaintProvenance {
+        self.state.lock().expect("TaintTracker lock poisoned").1
+    }
+
     pub fn is_tainted(&self) -> bool {
-        self.source().is_some()
+        self.provenance() != TaintProvenance::Clean
     }
 
     /// Whether anything but a soft read ([`SOFT_SOURCE`]) tainted the session: a web page, mail,
     /// another agent, an outside file, a command the owner approved. A soft taint still holds every
     /// outward-facing rule; it only lets one more local read-only look run with no card.
     pub fn is_hard_tainted(&self) -> bool {
-        self.source().is_some_and(|s| !is_soft_source(&s))
+        self.provenance() > TaintProvenance::Soft
+    }
+
+    /// Whether this session has read external untrusted content (e.g. `web_fetch`, `web_search`,
+    /// non-allowlisted `github_read`, email, remote MCP, or an unreadable taint record).
+    pub fn is_external_tainted(&self) -> bool {
+        self.provenance() == TaintProvenance::External
+    }
+
+    /// Whether this session is clean or tainted only by internal/soft repo, CI, review, or local
+    /// reads (never external untrusted web reads).
+    pub fn is_internal_only(&self) -> bool {
+        self.provenance() <= TaintProvenance::Internal
+    }
+
+    /// Mark an automated turn as triggered by an internal repository event (CI failure on an
+    /// `hq/*` PR or `report_review` verdict on a tracked task). Shared with sub-agents.
+    pub fn set_internal_repo_event(&self, event: InternalRepoEvent) {
+        *self
+            .internal_repo_event
+            .lock()
+            .expect("TaintTracker lock poisoned") = Some(event);
+    }
+
+    /// The internal repository event that triggered this turn, if any.
+    pub fn internal_repo_event(&self) -> Option<InternalRepoEvent> {
+        self.internal_repo_event
+            .lock()
+            .expect("TaintTracker lock poisoned")
+            .clone()
+    }
+
+    /// Whether this is an unattended automated turn triggered by a valid internal repo event.
+    pub fn is_internal_repo_event_turn(&self) -> bool {
+        self.is_unattended() && self.internal_repo_event().is_some_and(|e| e.is_valid())
     }
 
     /// Remember the hosts named in text the owner wrote themselves (their chat

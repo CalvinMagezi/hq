@@ -1567,3 +1567,72 @@ async fn edge_stopped_posts_quiet_summary_without_alerting_or_chaining() {
         }
     }
 }
+
+#[test]
+fn review_session_with_verdict_attaches_internal_repo_event_to_driver_meta() {
+    let state = test_state();
+    let thread = "th-rev-1";
+    let now = chrono::Utc::now().timestamp();
+    hq_db::job_cards::create(
+        &state.db,
+        &format!("web:{thread}"),
+        ("/work/app", "local", "acme/app", "hq/fix-review"),
+        (3600, 4),
+        now,
+    )
+    .unwrap();
+    state
+        .db
+        .with_conn(|c| {
+            registry::insert(
+                c,
+                &registry::NewSession {
+                    id: "hs-rev-1",
+                    harness: "claude-code",
+                    label: "review",
+                    cwd: "/work/app",
+                    mission_id: Some("HQ-FLEET-001"),
+                    placement: registry::Placement {
+                        host: "local",
+                        agent_name: "hs-rev-1",
+                        workspace_id: "w",
+                        pane_id: "p",
+                    },
+                    purpose: Some("review"),
+                },
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let row = state
+        .db
+        .with_conn(|c| registry::get(c, "hs-rev-1"))
+        .unwrap()
+        .unwrap();
+
+    // Before a verdict is recorded: nothing attached.
+    let mut meta_before = json!({"session_id": "hs-rev-1", "mode": MODE_DRIVE});
+    attach_review_verdict_event(&state, &row, None, thread, &mut meta_before);
+    assert!(meta_before.get("internal_repo_event").is_none());
+
+    // After `report_review` stores a verdict: ReviewVerdict event + internal source attached.
+    state
+        .db
+        .with_conn(|c| registry::settle::store_review_verdict(c, "hs-rev-1", r#"{"criteria":[]}"#))
+        .unwrap();
+    let mut meta_after = json!({"session_id": "hs-rev-1", "mode": MODE_DRIVE});
+    attach_review_verdict_event(&state, &row, None, thread, &mut meta_after);
+    assert_eq!(
+        meta_after["untrusted_source"],
+        hq_agent::governance::INTERNAL_REVIEW_VERDICT_SOURCE
+    );
+    let record = crate::ws::TurnRecord::with_driver(meta_after);
+    assert_eq!(
+        record.internal_repo_event(),
+        Some(hq_agent::governance::InternalRepoEvent::ReviewVerdict {
+            task_id: "HQ-FLEET-001".into(),
+            repo: Some("acme/app".into()),
+            branch: Some("hq/fix-review".into()),
+        })
+    );
+}
