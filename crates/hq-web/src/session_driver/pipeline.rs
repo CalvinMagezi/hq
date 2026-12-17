@@ -164,6 +164,11 @@ pub(super) trait Ops: Send + Sync {
         path: &str,
         against: Option<&str>,
     ) -> anyhow::Result<hq_tools::agent_host::WorktreeStatus>;
+    /// Why a new helper should wait for this computer to ease (its load or memory), when it says
+    /// so. `None` for a computer that is fine, cannot say, or is out of reach.
+    async fn machine_busy(&self, _host: &str) -> Option<String> {
+        None
+    }
 }
 
 pub(super) struct HostOps<'a>(pub &'a WsState);
@@ -186,6 +191,23 @@ impl Ops for HostOps<'_> {
         let (db, id) = (Arc::new(self.0.db.clone()), session.to_string());
         tokio::task::spawn_blocking(move || hq_tools::harness_session::stop(&db, &id)).await??;
         Ok(())
+    }
+
+    async fn machine_busy(&self, host: &str) -> Option<String> {
+        let limits = hq_core::config::HqConfig::load()
+            .map(|c| c.agent_host.spawn_limits)
+            .unwrap_or_default();
+        if !limits.hold_when_busy {
+            return None;
+        }
+        let host = host.to_string();
+        tokio::task::spawn_blocking(move || {
+            let load = hq_tools::agent_host::host(Some(&host)).ok()?.load()?;
+            hq_tools::agent_host::busy::busy_reason(&limits, &load)
+        })
+        .await
+        .ok()
+        .flatten()
     }
 
     async fn origin_repo(&self, host: &str, folder: &str) -> Option<String> {

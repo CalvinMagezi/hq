@@ -393,6 +393,7 @@ mod tests {
             count_harness_in_global: false,
             max_live_per_harness: Default::default(),
             brain_meter_cap: true,
+            ..SpawnLimitsConfig::default()
         }
     }
 

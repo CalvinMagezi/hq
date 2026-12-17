@@ -34,6 +34,21 @@ pub struct CodexQuotaProfile {
     pub home: Option<String>,
 }
 
+/// How busy a host is, as its `host.status` reports it (`load`). Every part is optional: a machine
+/// that cannot tell says nothing, which never counts as busy.
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+pub struct HostLoad {
+    #[serde(default)]
+    pub load_1m: Option<f64>,
+    #[serde(default)]
+    pub cpus: usize,
+    #[serde(default)]
+    pub memory_free_percent: Option<f64>,
+    /// macOS memory pressure: `normal`, `warn` or `critical`.
+    #[serde(default)]
+    pub pressure: Option<String>,
+}
+
 /// What `host.quota` is asked: one lane or all, the kinds the owner turned off, and the profile
 /// readers. The host skips what it is told to and never gets a credential.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -404,6 +419,11 @@ pub trait HostBackend: Send + Sync + std::fmt::Debug {
             code: "unsupported".into(),
             message: format!("host '{}' cannot run a setup command", self.name()),
         })
+    }
+
+    /// How busy the host is now. None when the host cannot say (an older host, or one out of reach).
+    fn load(&self) -> Option<HostLoad> {
+        None
     }
 
     /// `paths` with their links resolved as this host sees them, and the home directory there,
@@ -791,6 +811,9 @@ impl<T: HostBackend + ?Sized> HostBackend for Arc<T> {
     }
     fn realpaths(&self, paths: &[String]) -> Option<RealPaths> {
         (**self).realpaths(paths)
+    }
+    fn load(&self) -> Option<HostLoad> {
+        (**self).load()
     }
     fn egress_decisions(&self, name: &str) -> Option<Vec<EgressDecision>> {
         (**self).egress_decisions(name)

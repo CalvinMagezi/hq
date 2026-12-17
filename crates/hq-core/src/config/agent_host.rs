@@ -581,6 +581,26 @@ pub struct SpawnLimitsConfig {
     /// default; off, such an agent is only held back to last place when HQ picks one itself.
     #[serde(default = "default_brain_meter_cap")]
     pub brain_meter_cap: bool,
+    /// Hold a start HQ routes itself while the computer it would run on is swamped (see
+    /// `busy_load_per_core` and `busy_memory_free_percent`). The work is not refused for good: it
+    /// waits like any start that finds no free lane, and goes when the machine eases. Naming a
+    /// harness outright is never held. Default on.
+    #[serde(default = "super::default_true")]
+    pub hold_when_busy: bool,
+    /// Busy when the one-minute load per core is at or above this. Default 2.5.
+    #[serde(default = "default_busy_load_per_core")]
+    pub busy_load_per_core: f64,
+    /// Busy when the memory left is at or below this percent of all (or macOS reports critical
+    /// memory pressure). Default 7.
+    #[serde(default = "default_busy_memory_free_percent")]
+    pub busy_memory_free_percent: f64,
+}
+
+fn default_busy_load_per_core() -> f64 {
+    2.5
+}
+fn default_busy_memory_free_percent() -> f64 {
+    7.0
 }
 
 fn default_brain_meter_cap() -> bool {
@@ -602,6 +622,9 @@ impl Default for SpawnLimitsConfig {
             count_harness_in_global: false,
             max_live_per_harness: Default::default(),
             brain_meter_cap: default_brain_meter_cap(),
+            hold_when_busy: true,
+            busy_load_per_core: default_busy_load_per_core(),
+            busy_memory_free_percent: default_busy_memory_free_percent(),
         }
     }
 }

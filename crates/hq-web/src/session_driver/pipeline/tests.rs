@@ -26,6 +26,8 @@ pub(super) struct FakeOps {
     /// What `harness_session_publish` answers.
     pub(super) publish: StdMutex<Option<Value>>,
     pub(super) fail_spawn: bool,
+    /// What `machine_busy` answers: the reason a new helper should wait, or nothing.
+    pub(super) busy: StdMutex<Option<String>>,
     /// When set, a start fails with this text instead of "no host".
     pub(super) spawn_error: StdMutex<Option<String>>,
     pub(super) db: Option<Arc<Database>>,
@@ -109,6 +111,9 @@ impl Ops for FakeOps {
     }
     async fn unpushed(&self, _host: &str, _folder: &str, _branch: &str) -> Option<(String, u32)> {
         self.unpushed.lock().unwrap().clone()
+    }
+    async fn machine_busy(&self, _host: &str) -> Option<String> {
+        self.busy.lock().unwrap().clone()
     }
     async fn worktree(
         &self,
@@ -732,6 +737,41 @@ async fn work_that_no_lane_can_take_waits_and_starts_by_itself_when_one_is_free(
         "{started:?}"
     );
     assert!(hq_db::refill_waits::due(&db, i64::MAX).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_swamped_computer_holds_queued_work_and_lets_it_go_when_it_eases() {
+    let (db, card) = world();
+    grant_repo(&db);
+    new_task(&db, "tk-0", "task 0");
+    let ops = FakeOps {
+        db: Some(db.clone()),
+        busy: StdMutex::new(Some("its load is 20.0 on 8 cores".to_string())),
+        ..FakeOps::default()
+    };
+    let lines = slots::refill_from_queue(&ctx(&db, &ops, 3), &card, "in-1").await;
+    assert!(
+        ops.calls_to(SPAWN_TOOL).is_empty(),
+        "nothing started on a swamped machine"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("is busy (its load is 20.0")),
+        "{lines:?}"
+    );
+    let wait = hq_db::refill_waits::due(&db, i64::MAX).unwrap().remove(0);
+    // Still swamped: quiet. Eased: the work starts.
+    assert!(
+        slots::retry_one(&ctx_at(&db, &ops, wait.next_at), &wait)
+            .await
+            .is_empty()
+    );
+    *ops.busy.lock().unwrap() = None;
+    let wait = hq_db::refill_waits::due(&db, i64::MAX).unwrap().remove(0);
+    let lines = slots::retry_one(&ctx_at(&db, &ops, wait.next_at), &wait).await;
+    assert!(lines.iter().any(|l| l.starts_with("Started")), "{lines:?}");
+    assert_eq!(ops.calls_to(SPAWN_TOOL).len(), 1);
 }
 
 #[tokio::test]
