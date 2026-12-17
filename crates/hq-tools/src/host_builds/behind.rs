@@ -44,11 +44,12 @@ pub enum Stale {
 
 /// Whether a call's failure means the host is older than HQ, not that it is unreachable or broke.
 pub fn is_refusal(error: &AgentHostError) -> bool {
-    matches!(
-        error,
-        AgentHostError::Api { code, .. }
-            if matches!(code.as_str(), "host_too_old" | "gate_denied" | "unknown_method")
-    )
+    error.unknown_field().is_some()
+        || matches!(
+            error,
+            AgentHostError::Api { code, .. }
+                if matches!(code.as_str(), "host_too_old" | "gate_denied" | "unknown_method")
+        )
 }
 
 /// What the last look at `row` says. `None`: no fresh answer, so nothing is known (a host that is
@@ -231,6 +232,15 @@ mod tests {
         assert!(is_refusal(&api("host_too_old")));
         assert!(is_refusal(&api("unknown_method")));
         assert!(!is_refusal(&api("bad_request")));
+        // A field the host does not know is a host older than HQ; any other bad parameter is not.
+        let field = |message: &str| AgentHostError::Api {
+            code: "invalid_params".into(),
+            message: message.into(),
+        };
+        assert!(is_refusal(&field(
+            "unknown field `replace`, expected one of `path`"
+        )));
+        assert!(!is_refusal(&field("missing field `path`")));
         assert!(!is_refusal(&AgentHostError::Unreachable {
             host: "mac".into(),
             detail: "asleep".into()
