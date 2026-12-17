@@ -216,7 +216,14 @@ async fn published(
     done: &Value,
 ) -> Outcome {
     let url = done["url"].as_str().unwrap_or_default();
-    let watching = parse_pr_url(url).is_some_and(|(repo, n)| watch_pr(ctx, &repo, n, &scope.host));
+    let pr = parse_pr_url(url);
+    if let Some((repo, n)) = &pr {
+        // The approved review is tied to its pull request, so the CI result can score its lane.
+        let _ = ctx
+            .db
+            .with_conn(|c| hq_db::review_outcomes::note_pr(c, builder, repo, *n));
+    }
+    let watching = pr.is_some_and(|(repo, n)| watch_pr(ctx, &repo, n, &scope.host));
     set_task_status(ctx, task, t::STATUS_READY_FOR_REVIEW, None);
     if let Err(e) = ctx.ops.stop(builder).await {
         tracing::debug!(session = builder, error = %e, "pipeline: could not stop the published builder");

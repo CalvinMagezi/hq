@@ -34,6 +34,25 @@ sessions' agents when another is usable. The reply's `chosen` says which agent a
 was passed over. The agents after it are its fallbacks if it cannot sign in or is rate limited.
 Naming a `harness` skips all of this, so "use codex for this" is a per-task override.
 
+**Allowance first.** Among agents that can take the work, the one with the most allowance left goes
+first, read from the fresh live quota readings (`docs/LANE_QUOTAS.md`) in bands of 10 points, so two
+agents at 82% and 88% keep your order while one at 85% beats one at 30%. An agent HQ has no fresh
+reading for comes after those, and one on course to run out of its allowance comes last. The groups
+above (not installed, over its cap, cannot report back, shares the meter of HQ's own brain, wrote the
+work under review, crashes often) still come first.
+
+**A review is routed by the code.** When the pipeline starts a review for a builder, HQ reads the
+builder's diff on the computer that holds it (`git diff --numstat`, counts and paths only) and
+tags it: `rust`, `ts`, `kotlin`, `python`, `sql`, `docs`, plus `security` when a governance, auth,
+publish or sandbox path changed. Among agents with about the same allowance left, the review goes to
+the one you listed for that stack (`agent_host.harness_profiles.<agent>.strengths`, empty unless you
+write it) and then to the one whose past reviews of that stack earned the best record. The review
+goes to a different agent than the builder when another can take it. The record is plain counts:
+an approval whose pull request then passes CI is +1, one whose pull request fails CI is -1, and a
+review that asked for changes before an approval that passed is +1 (`review_outcomes`). A lane's score
+for a stack is smoothed, stays between -20 and +20, is 0 until it has three outcomes for that stack,
+and forgets outcomes after 90 days, so no lane is ever shut out for good.
+
 ```yaml
 agent_host:
   routing:

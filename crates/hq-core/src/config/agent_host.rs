@@ -817,6 +817,13 @@ pub struct HarnessProfileConfig {
     /// gateway, say). Optional.
     #[serde(default)]
     pub quota: Option<QuotaCommandConfig>,
+
+    /// Stack tags this lane is good at (`rust`, `ts`, `kotlin`, `python`, `sql`, `docs`). A review
+    /// of a diff in those stacks prefers it among lanes with about the same allowance left. Empty
+    /// means no opinion; HQ ships no guesses here, the owner's own record (`review_outcomes`) fills
+    /// the gap over time. A profile named like a built-in (`codex`) sets it for that agent.
+    #[serde(default)]
+    pub strengths: Vec<String>,
 }
 
 /// A command that prints one `LaneQuota` JSON object on stdout.

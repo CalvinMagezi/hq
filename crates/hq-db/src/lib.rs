@@ -76,6 +76,7 @@ pub mod pr_watches;
 pub mod provenance;
 pub mod push_subscriptions;
 pub mod reminders;
+pub mod review_outcomes;
 pub mod routines;
 pub mod sandbox_grants;
 pub mod search;

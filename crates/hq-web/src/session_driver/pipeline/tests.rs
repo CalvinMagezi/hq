@@ -325,6 +325,12 @@ async fn a_finished_builder_gets_one_detached_review_and_keeps_its_worktree() {
     assert_eq!(spawns[0]["purpose"], "review");
     assert_eq!(spawns[0]["worktree"]["detached"], HEAD);
     assert_eq!(spawns[0]["task_id"], task.display_id);
+    // The runtime tells the router which builder this review is for, so it can read the diff and
+    // keep the review off the builder's own agent.
+    assert_eq!(
+        spawns[0][hq_tools::harness_session::review_profile::REVIEW_OF_ARG],
+        "hs-b"
+    );
     assert!(ops.stopped().is_empty(), "the builder keeps its worktree");
     assert!(has_event(&db, &reviewer, EVENT_REVIEWER));
     // A second pass over the same wake starts nothing.
@@ -348,6 +354,21 @@ async fn an_approved_review_publishes_watches_and_stops_at_ready_for_review() {
         ..FakeOps::default()
     };
     let (task, reviewer) = reviewing(&db, &card, &ops).await;
+    // What the spawn tool does when it starts a review: open its record.
+    db.with_conn(|c| {
+        hq_db::review_outcomes::open(
+            c,
+            &hq_db::review_outcomes::NewRun {
+                reviewer_session: &reviewer,
+                builder_session: "hs-b",
+                task_key: Some(&task.display_id),
+                harness: "codex",
+                stack_tags: &["rust".to_string()],
+                now: NOW,
+            },
+        )
+    })
+    .unwrap();
     file_verdict(&db, &reviewer, &pass());
     let out = review_reported(
         &ctx(&db, &ops, 3),
@@ -367,6 +388,24 @@ async fn an_approved_review_publishes_watches_and_stops_at_ready_for_review() {
     assert_eq!(ops.stopped(), ["hs-b"]);
     assert!(out.freed && out.notices.is_empty());
     assert!(out.digest[0].contains(PR_URL));
+    // The review is kept with its verdict and the pull request it led to, for scoring its lane.
+    let kept: (Option<String>, Option<String>, Option<i64>) = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT verdict, repo, pr FROM review_runs WHERE reviewer_session = ?1",
+                [&reviewer],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(
+        kept,
+        (
+            Some("approved".into()),
+            Some("example/repo".into()),
+            Some(7)
+        )
+    );
     // Settled once: the same wake again does nothing.
     let again = review_reported(
         &ctx(&db, &ops, 3),

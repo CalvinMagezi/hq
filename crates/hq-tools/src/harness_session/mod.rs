@@ -66,6 +66,7 @@ mod quota_gate;
 pub mod report_blocked;
 pub mod report_done;
 pub mod report_review;
+pub mod review_profile;
 pub mod review_run;
 pub mod scorecard;
 pub mod spawn_card;

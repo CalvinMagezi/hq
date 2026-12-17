@@ -158,6 +158,27 @@ fn lane_window(windows: &[QuotaWindow], now: DateTime<Utc>) -> Option<(QuotaWind
         .min_by(|a, b| a.1.total_cmp(&b.1))
 }
 
+/// The use of the healthiest pool's worst window, from a fresh live reading of `lane` on `host`.
+fn fresh_used(
+    cfg: &QuotaConfig,
+    stored: &[Sample],
+    host: &str,
+    lane: &str,
+    now: DateTime<Utc>,
+) -> Option<f64> {
+    let max_age = Duration::minutes(cfg.interval_minutes.max(1) as i64 * STALE_AFTER_INTERVALS);
+    if !cfg.lane_enabled(lane) {
+        return None;
+    }
+    stored
+        .iter()
+        .find(|s| s.host == host && s.quota.lane == lane)
+        .filter(|s| s.quota.confidence == Confidence::Live)
+        .filter(|s| now - s.quota.observed_at <= max_age)
+        .and_then(|s| lane_window(&s.quota.windows, now))
+        .map(|(_, used)| used)
+}
+
 /// Whether a fresh live reading of `lane` on `host` shows room below the block line.
 pub fn verified(
     cfg: &QuotaConfig,
@@ -166,15 +187,21 @@ pub fn verified(
     lane: &str,
     now: DateTime<Utc>,
 ) -> bool {
-    let max_age = Duration::minutes(cfg.interval_minutes.max(1) as i64 * STALE_AFTER_INTERVALS);
-    cfg.lane_enabled(lane)
-        && stored
-            .iter()
-            .find(|s| s.host == host && s.quota.lane == lane)
-            .filter(|s| s.quota.confidence == Confidence::Live)
-            .filter(|s| now - s.quota.observed_at <= max_age)
-            .and_then(|s| lane_window(&s.quota.windows, now))
-            .is_some_and(|(_, used)| used < cfg.block_percent)
+    fresh_used(cfg, stored, host, lane, now).is_some_and(|used| used < cfg.block_percent)
+}
+
+/// How much allowance is left, 0 to 100, from a fresh live reading that shows room below the
+/// block line: 100 minus the use of the window closest to its limit. `None` for a stale, missing
+/// or unknown reading, so a guess never ranks a lane.
+pub fn remaining_pct(
+    cfg: &QuotaConfig,
+    stored: &[Sample],
+    host: &str,
+    lane: &str,
+    now: DateTime<Utc>,
+) -> Option<u8> {
+    let used = fresh_used(cfg, stored, host, lane, now).filter(|u| *u < cfg.block_percent)?;
+    Some((100.0 - used).round().clamp(0.0, 100.0) as u8)
 }
 
 /// A lane that is on course to run out before its allowance resets, from a fresh reading.
@@ -364,5 +391,23 @@ mod tests {
         let mut stale = fresh;
         stale[0].quota.confidence = Confidence::Stale;
         assert!(!verified(&cfg, &stale, "laptop", "agy", now));
+    }
+
+    #[test]
+    fn what_is_left_comes_only_from_a_fresh_reading_with_room() {
+        let (cfg, now) = (QuotaConfig::default(), Utc::now());
+        let fresh = sample(&[(None, 15.0)], now);
+        assert_eq!(remaining_pct(&cfg, &fresh, "laptop", "agy", now), Some(85));
+        // The window closest to its limit speaks for the lane.
+        let two = sample(&[(Some("claude"), 40.0), (Some("claude"), 70.0)], now);
+        assert_eq!(remaining_pct(&cfg, &two, "laptop", "agy", now), Some(30));
+        // No room, an old reading and another computer all say nothing.
+        let spent = sample(&[(None, 99.0)], now);
+        assert_eq!(remaining_pct(&cfg, &spent, "laptop", "agy", now), None);
+        let age = cfg.interval_minutes.max(1) as i64 * STALE_AFTER_INTERVALS + 1;
+        let mut old = fresh.clone();
+        old[0].quota.observed_at = now - Duration::minutes(age);
+        assert_eq!(remaining_pct(&cfg, &old, "laptop", "agy", now), None);
+        assert_eq!(remaining_pct(&cfg, &fresh, "desktop", "agy", now), None);
     }
 }
