@@ -217,6 +217,20 @@ impl BackendRegistry {
         &self.skipped
     }
 
+    /// The chain with the `background` backend in front and the normal chain behind it, so a
+    /// background backend that fails hands the call to the primary. `None` when it is unset or
+    /// did not construct.
+    pub fn build_background_chain(&self, background: &str) -> Option<ProviderChain> {
+        let head = self.get(background.trim())?;
+        let rest = self
+            .chain_order
+            .iter()
+            .filter(|n| n.as_str() != background.trim())
+            .filter_map(|n| self.get(n));
+        let backends: Vec<Arc<dyn SessionBackend>> = std::iter::once(head).chain(rest).collect();
+        Some(ProviderChain::new("background-chain", backends))
+    }
+
     /// Resolve the explicit primary + ordered fallbacks into a [`ProviderChain`].
     ///
     /// Fails if the declared primary is unavailable, or if no backend resolved.

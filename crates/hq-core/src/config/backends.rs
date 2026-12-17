@@ -230,6 +230,41 @@ pub struct BackendsConfig {
     /// Declared backend entries (the registry).
     #[serde(default)]
     pub backends: Vec<BackendEntry>,
+
+    /// Name of a cheaper backend for work nobody is watching live (compaction, background and
+    /// HQ-started turns, per `background_scope`). Empty means the primary does everything. The
+    /// primary and its fallbacks still follow it, so a failing background backend costs nothing.
+    #[serde(default)]
+    pub background: String,
+
+    /// Which kinds of work `background` takes.
+    #[serde(default)]
+    pub background_scope: BackgroundScope,
+}
+
+/// The kinds of work the `background` backend takes over from the primary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackgroundScope {
+    /// Context compaction and the summaries that stand in for old messages.
+    #[serde(default = "default_true")]
+    pub compaction: bool,
+    /// Turns nobody typed and nobody is watching (scheduled and memory work).
+    #[serde(default = "default_true")]
+    pub background: bool,
+    /// Turns HQ started on its own to steer coding sessions. Off by default: they decide what
+    /// helpers do, so the owner opts in.
+    #[serde(default)]
+    pub chat_auto: bool,
+}
+
+impl Default for BackgroundScope {
+    fn default() -> Self {
+        Self {
+            compaction: true,
+            background: true,
+            chat_auto: false,
+        }
+    }
 }
 
 /// The variable a shared model's backend names for its key. Never set: a model lent over the
@@ -318,11 +353,21 @@ impl Default for BackendsConfig {
             primary: String::new(),
             fallbacks: Vec::new(),
             backends: Vec::new(),
+            background: String::new(),
+            background_scope: BackgroundScope::default(),
         }
     }
 }
 
 impl BackendsConfig {
+    /// The backend named by `background`, when it is declared and enabled.
+    pub fn background_entry(&self) -> Option<&BackendEntry> {
+        let name = self.background.trim();
+        self.backends
+            .iter()
+            .find(|b| b.enabled && !name.is_empty() && b.name == name)
+    }
+
     /// Whether an explicit provider chain is configured (a non-empty primary and
     /// at least one declared backend).
     pub fn is_configured(&self) -> bool {

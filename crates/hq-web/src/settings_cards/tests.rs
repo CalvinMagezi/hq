@@ -39,6 +39,7 @@ fn list(copilot: Vec<Value>, note: Option<&str>) -> PickerList {
         note: note.map(str::to_string),
         copilot,
         chain: Vec::new(),
+        background: serde_json::json!({"backend": "", "model": null, "scope": {}}),
     }
 }
 
@@ -673,4 +674,32 @@ async fn a_rule_row_takes_a_tap_an_undo_and_refuses_a_stale_card() {
         .unwrap()
         .unwrap();
     assert_eq!(now_rule.status, hq_db::standing_rules::Status::Kept);
+}
+
+#[test]
+fn the_model_card_offers_a_background_model_and_its_switches_only_once_one_is_set() {
+    let mut cfg = config(
+        "alpha",
+        vec![
+            entry("alpha", "alpha-model", true),
+            entry("cheap", "cheap-model", true),
+        ],
+    );
+    let card = model::build(&cfg, &list(Vec::new(), None));
+    let bg = card.row("background_model").unwrap();
+    assert_eq!(bg.value, json!(""));
+    assert_eq!(options(bg)[0], "");
+    assert!(card.row("background_compaction").is_none());
+    cfg.backends.background = "cheap".into();
+    let card = model::build(&cfg, &list(Vec::new(), None));
+    assert_eq!(card.row("background_model").unwrap().value, json!("cheap"));
+    assert_eq!(
+        card.row("background_compaction").unwrap().value,
+        json!(true)
+    );
+    assert_eq!(card.row("background_turns").unwrap().value, json!(true));
+    assert_eq!(
+        card.row("background_hq_started").unwrap().value,
+        json!(false)
+    );
 }

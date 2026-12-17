@@ -260,6 +260,97 @@ pub fn declare_backend_at(
     Ok(())
 }
 
+/// The config text with `backends.background` set to `name` (empty clears it) and
+/// `backends.background_scope` set to `scope`, every other line as it was. The result is parsed
+/// back and must carry exactly those values, so a change can never leave a file HQ cannot load.
+fn rewrite_background(
+    content: &str,
+    name: &str,
+    scope: &super::BackgroundScope,
+) -> anyhow::Result<String> {
+    let lines: Vec<&str> = content.lines().collect();
+    let top = lines
+        .iter()
+        .position(|l| l.starts_with("backends:"))
+        .ok_or_else(|| anyhow::anyhow!("the config has no `backends:` section"))?;
+    let end = lines[top + 1..]
+        .iter()
+        .position(|l| !l.trim().is_empty() && indent_of(l) == 0)
+        .map_or(lines.len(), |n| top + 1 + n);
+    // Whole lines of the keys being replaced, at the section's own indent (2), with the nested
+    // lines of `background_scope` going with it.
+    let mut out: Vec<String> = Vec::with_capacity(lines.len() + 5);
+    let mut skipping_scope = false;
+    let mut anchor = None;
+    for (i, line) in lines.iter().enumerate() {
+        let inside = i > top && i < end;
+        let key_line = inside && indent_of(line) == 2;
+        if skipping_scope && inside && (line.trim().is_empty() || indent_of(line) > 2) {
+            continue;
+        }
+        skipping_scope = false;
+        if key_line && line.trim_start().starts_with("background_scope:") {
+            skipping_scope = true;
+            continue;
+        }
+        if key_line && line.trim_start().starts_with("background:") {
+            continue;
+        }
+        out.push((*line).to_string());
+        if key_line && line.trim_start().starts_with("primary:") {
+            anchor = Some(out.len());
+        }
+    }
+    let at = anchor.unwrap_or(top + 1);
+    let block = [
+        format!("  background: \"{name}\""),
+        "  background_scope:".to_string(),
+        format!("    compaction: {}", scope.compaction),
+        format!("    background: {}", scope.background),
+        format!("    chat_auto: {}", scope.chat_auto),
+    ];
+    out.splice(at..at, block);
+    let updated = out.join("\n") + "\n";
+    let parsed: serde_yaml::Value = serde_yaml::from_str(&updated)
+        .map_err(|e| anyhow::anyhow!("the edited config would not parse: {e}"))?;
+    let b = &parsed["backends"];
+    let landed = b["background"].as_str() == Some(name)
+        && b["background_scope"]["compaction"].as_bool() == Some(scope.compaction)
+        && b["background_scope"]["background"].as_bool() == Some(scope.background)
+        && b["background_scope"]["chat_auto"].as_bool() == Some(scope.chat_auto);
+    if !landed {
+        anyhow::bail!("the background setting did not land in the config; nothing was written");
+    }
+    Ok(updated)
+}
+
+/// Set the backend that takes background work, and what it takes, in `~/.hq/config.yaml`. An empty
+/// `name` turns the split off. The backend must be declared and enabled.
+pub fn set_background_backend(name: &str, scope: &super::BackgroundScope) -> anyhow::Result<()> {
+    set_background_backend_at(&HqConfig::config_file_path(), name, scope)
+}
+
+pub fn set_background_backend_at(
+    path: &std::path::Path,
+    name: &str,
+    scope: &super::BackgroundScope,
+) -> anyhow::Result<()> {
+    let content = std::fs::read_to_string(path)
+        .map_err(|e| anyhow::anyhow!("cannot read {}: {e}", path.display()))?;
+    if !name.is_empty() {
+        let config = HqConfig::load_from_path(path)?;
+        match config.backends.backend(name) {
+            Some(e) if e.enabled => {}
+            Some(_) => anyhow::bail!("backend '{name}' is disabled in config"),
+            None => anyhow::bail!("no backend named '{name}' in the chain"),
+        }
+    }
+    let updated = rewrite_background(&content, name, scope)?;
+    crate::fs_private::write_private(&path.with_extension("yaml.bak-model-switch"), &content)?;
+    super::safe_write::write_config_text(path, &updated)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{BackendEntry, BackendKind, WireApi};
@@ -280,6 +371,36 @@ mod tests {
             unix_socket: None,
             prompted_tools: false,
         }
+    }
+
+    #[test]
+    fn the_background_setting_is_written_replaced_and_cleared_without_touching_the_rest() {
+        let scope = super::super::BackgroundScope::default();
+        let once = rewrite_background(CONFIG, "luna", &scope).unwrap();
+        assert!(once.contains("# keep this comment") && once.contains("relay:\n  model: null"));
+        let cfg: super::super::BackendsConfig = serde_yaml::from_value(
+            serde_yaml::from_str::<serde_yaml::Value>(&once).unwrap()["backends"].clone(),
+        )
+        .unwrap();
+        assert_eq!(
+            (cfg.background.as_str(), cfg.primary.as_str()),
+            ("luna", "copilot")
+        );
+        assert!(cfg.background_scope.compaction && !cfg.background_scope.chat_auto);
+        let flipped = super::super::BackgroundScope {
+            compaction: false,
+            background: true,
+            chat_auto: true,
+        };
+        let twice = rewrite_background(&once, "copilot", &flipped).unwrap();
+        assert_eq!(
+            twice.matches("background:").count(),
+            2,
+            "one name line, one scope flag: {twice}"
+        );
+        let cleared = rewrite_background(&twice, "", &scope).unwrap();
+        assert!(cleared.contains("background: \"\""));
+        assert_eq!(cleared.matches("background_scope:").count(), 1);
     }
 
     #[test]

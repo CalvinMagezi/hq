@@ -29,7 +29,7 @@ use prompt::*;
 /// The model provider a session built from `config` talks to, with no ledger attached, for
 /// one-off checks such as `hq doctor`'s live model probe.
 pub fn provider_for(config: &HqConfig) -> Result<Arc<dyn LlmProvider>> {
-    Ok(provider::resolve_backends(config, None, None)?.provider)
+    Ok(provider::resolve_backends(config, None, None, provider::TurnKind::Live)?.provider)
 }
 
 /// Controls which tool tier is injected into a session.
@@ -641,14 +641,16 @@ impl SessionBuilder {
         let shared_db = hq_db::Database::open(&vault_path.join("_data/vault.db"))
             .ok()
             .map(Arc::new);
+        let mut session_config =
+            provider::resolve_session_config(&self.config, self.session_config_override.take())
+                .await;
+        let turn = provider::TurnKind::of(&session_config, self.subagent_depth);
         let backends = provider::resolve_backends(
             &self.config,
             self.provider_override.take(),
             shared_db.as_ref(),
+            turn,
         )?;
-        let mut session_config =
-            provider::resolve_session_config(&self.config, self.session_config_override.take())
-                .await;
         // Sub-agents report to a parent whose own review covers the work.
         if self.subagent_depth > 0 {
             session_config.background_review = false;

@@ -10,6 +10,29 @@ use tracing::info;
 use crate::backend::SessionBackend;
 use crate::session::SessionConfig;
 
+/// What a session is for, which decides whether the `background` backend takes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TurnKind {
+    /// Typed by the owner, or a sub-agent of such a turn: always the primary.
+    Live,
+    /// Started by HQ to steer coding sessions.
+    HqStarted,
+    /// Nobody typed it and nobody watches it.
+    Background,
+}
+
+impl TurnKind {
+    pub(super) fn of(config: &SessionConfig, subagent_depth: u32) -> Self {
+        if subagent_depth > 0 || config.is_live_user_turn {
+            Self::Live
+        } else if config.hq_started {
+            Self::HqStarted
+        } else {
+            Self::Background
+        }
+    }
+}
+
 /// The turn-driving chain (when `backends:` is configured) and the utility
 /// provider used for compaction and other side calls.
 pub(super) struct Backends {
@@ -23,6 +46,7 @@ pub(super) fn resolve_backends(
     config: &HqConfig,
     provider_override: Option<Arc<dyn LlmProvider>>,
     shared_db: Option<&Arc<hq_db::Database>>,
+    turn: TurnKind,
 ) -> Result<Backends> {
     // Every provider reports to the process-wide ledger and budget gate, so turns driven by a
     // configured backend chain are recorded as well as router calls.
@@ -41,19 +65,22 @@ pub(super) fn resolve_backends(
     // via `BackendUtilityProvider`. Building the chain before the provider is
     // what lets a chain-only config skip legacy provider construction
     // entirely (which would otherwise fail with no providers configured).
+    let mut background_utility: Option<Arc<dyn LlmProvider>> = None;
     let configured_chain: Option<Arc<crate::backend::ProviderChain>> = if config
         .backends
         .is_configured()
     {
-        match crate::backend::BackendRegistry::from_config(config)
-            .and_then(|registry| registry.build_chain())
-        {
-            Ok(chain) => {
+        match crate::backend::BackendRegistry::from_config(config).and_then(|registry| {
+            let chain = registry.build_chain()?;
+            Ok(route_background(config, &registry, turn, chain))
+        }) {
+            Ok((chain, utility)) => {
+                background_utility = utility;
                 info!(
                     backends = chain.len(),
                     "SessionBuilder: driving turns through configured backend chain"
                 );
-                Some(Arc::new(chain))
+                Some(chain)
             }
             Err(e) => {
                 // Non-fatal: fall back to the legacy adapter so a
@@ -86,6 +113,9 @@ pub(super) fn resolve_backends(
     let provider: Arc<dyn LlmProvider> = match provider_override {
         Some(p) => p,
         None => match &configured_chain {
+            Some(_) if background_utility.is_some() => background_utility
+                .take()
+                .unwrap_or_else(|| unreachable!("checked just above")),
             Some(chain) => chain.utility_provider().unwrap_or_else(|| {
                 Arc::new(crate::backend::BackendUtilityProvider::new(chain.clone()))
             }),
@@ -99,6 +129,44 @@ pub(super) fn resolve_backends(
         provider,
         has_override: has_provider_override,
     })
+}
+
+/// The turn chain and the utility provider once the `background` backend is taken into account:
+/// compaction goes through it when its scope says so, and a turn of a kind in scope is driven by
+/// it, with the normal chain behind. Everything else keeps `chain` as built.
+fn route_background(
+    config: &HqConfig,
+    registry: &crate::backend::BackendRegistry,
+    turn: TurnKind,
+    chain: crate::backend::ProviderChain,
+) -> (
+    Arc<crate::backend::ProviderChain>,
+    Option<Arc<dyn LlmProvider>>,
+) {
+    let scope = &config.backends.background_scope;
+    let background = config
+        .backends
+        .background_entry()
+        .and_then(|e| registry.build_background_chain(&e.name))
+        .map(Arc::new);
+    let Some(background) = background else {
+        return (Arc::new(chain), None);
+    };
+    let utility = scope
+        .compaction
+        .then(|| background.utility_provider())
+        .flatten();
+    let takes_turn = match turn {
+        TurnKind::Live => false,
+        TurnKind::HqStarted => scope.chat_auto,
+        TurnKind::Background => scope.background,
+    };
+    let turns = if takes_turn {
+        background
+    } else {
+        Arc::new(chain)
+    };
+    (turns, utility)
 }
 
 pub(super) async fn resolve_session_config(
@@ -309,5 +377,99 @@ pub(super) fn session_config_from_hq_config(config: &HqConfig) -> SessionConfig 
         background_review: config.reviews_skills_in_background(),
         context_meter: config.agent.context_meter,
         ..SessionConfig::default()
+    }
+}
+
+#[cfg(test)]
+mod background_route_tests {
+    use super::*;
+    use crate::backend::registry::construct_api_backend;
+    use hq_core::config::WireApi;
+
+    fn registry() -> crate::backend::BackendRegistry {
+        let api = |name: &str, model: &str| -> Arc<dyn SessionBackend> {
+            Arc::new(construct_api_backend(
+                name,
+                "http://localhost/v1",
+                "k",
+                Some(model.into()),
+                None,
+                WireApi::ChatCompletions,
+            ))
+        };
+        crate::backend::BackendRegistry::from_backends(
+            vec![
+                ("neon".into(), api("neon", "gemini-4-neon")),
+                ("haiku".into(), api("haiku", "claude-haiku-5.5")),
+            ],
+            "neon",
+        )
+    }
+
+    fn config(background: &str) -> HqConfig {
+        let mut cfg = HqConfig::default();
+        cfg.backends.primary = "neon".into();
+        cfg.backends.background = background.into();
+        for name in ["neon", "haiku"] {
+            cfg.backends.backends.push(hq_core::config::BackendEntry {
+                name: name.into(),
+                ..serde_yaml::from_str("name: x\nkind: openrouter").unwrap()
+            });
+        }
+        cfg
+    }
+
+    fn head(turn: TurnKind, cfg: &HqConfig) -> (String, bool) {
+        let reg = registry();
+        let chain = reg.build_chain().unwrap();
+        let (turns, utility) = route_background(cfg, &reg, turn, chain);
+        (turns.backends()[0].name().to_string(), utility.is_some())
+    }
+
+    #[test]
+    fn a_live_turn_always_stays_on_the_primary() {
+        let cfg = config("haiku");
+        assert_eq!(head(TurnKind::Live, &cfg).0, "neon");
+    }
+
+    #[test]
+    fn background_turns_move_and_hq_started_ones_only_when_opted_in() {
+        let mut cfg = config("haiku");
+        assert_eq!(head(TurnKind::Background, &cfg).0, "haiku");
+        assert_eq!(head(TurnKind::HqStarted, &cfg).0, "neon");
+        cfg.backends.background_scope.chat_auto = true;
+        assert_eq!(head(TurnKind::HqStarted, &cfg).0, "haiku");
+        cfg.backends.background_scope.background = false;
+        assert_eq!(head(TurnKind::Background, &cfg).0, "neon");
+    }
+
+    #[test]
+    fn the_primary_stays_behind_the_background_backend_and_nothing_is_set_by_default() {
+        let cfg = config("haiku");
+        let reg = registry();
+        let (turns, _) =
+            route_background(&cfg, &reg, TurnKind::Background, reg.build_chain().unwrap());
+        let names: Vec<_> = turns
+            .backends()
+            .iter()
+            .map(|b| b.name().to_string())
+            .collect();
+        assert_eq!(names, ["haiku", "neon"]);
+        assert_eq!(
+            head(TurnKind::Background, &config("")),
+            ("neon".into(), false)
+        );
+        assert_eq!(
+            head(TurnKind::Background, &config("gone")),
+            ("neon".into(), false)
+        );
+    }
+
+    #[test]
+    fn compaction_follows_its_own_switch() {
+        let mut cfg = config("haiku");
+        assert!(head(TurnKind::Live, &cfg).1);
+        cfg.backends.background_scope.compaction = false;
+        assert!(!head(TurnKind::Live, &cfg).1);
     }
 }

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::response::IntoResponse;
-use hq_tools::model_control::{picker_list, switch_primary};
+use hq_tools::model_control::{picker_list, set_background, switch_primary};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -59,5 +59,47 @@ pub(crate) async fn pick_handler(
         "active_model": out.active_model,
         "active_backend": out.backend,
         "applies": "from the next message",
+    })))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct BackgroundBody {
+    /// A model id or backend name; empty turns the split off; absent leaves it as it is.
+    model: Option<String>,
+    compaction: Option<bool>,
+    background: Option<bool>,
+    chat_auto: Option<bool>,
+}
+
+/// Choose the cheaper model for compaction and background turns, and what it takes over.
+pub(crate) async fn background_handler(
+    State(state): State<Arc<WsState>>,
+    Json(body): Json<BackgroundBody>,
+) -> Result<impl IntoResponse, ApiError> {
+    let name = body.model.as_deref().map(str::trim);
+    if name.is_some_and(|n| n.len() > 200 || n.chars().any(char::is_control)) {
+        return Err(ApiError::bad_request("Pick a model from the list."));
+    }
+    let current = hq_core::config::HqConfig::load()
+        .unwrap_or_default()
+        .backends
+        .background_scope;
+    let scope = hq_core::config::BackgroundScope {
+        compaction: body.compaction.unwrap_or(current.compaction),
+        background: body.background.unwrap_or(current.background),
+        chat_auto: body.chat_auto.unwrap_or(current.chat_auto),
+    };
+    let catalog = hq_tools::model_control::load_catalog(false).await;
+    let models = (!catalog.models.is_empty()).then_some(catalog.models);
+    let out = set_background(name, Some(scope), models.as_deref())
+        .await
+        .map_err(|e| ApiError::bad_request(e.to_string()))?;
+    state.announce_change(crate::CHANGE_SETTINGS);
+    Ok(Json(json!({
+        "ok": true,
+        "background_backend": out.backend,
+        "background_model": out.model,
+        "scope": out.scope,
+        "applies": "from the next session",
     })))
 }

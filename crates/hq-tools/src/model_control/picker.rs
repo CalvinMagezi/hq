@@ -133,6 +133,9 @@ pub struct PickerList {
     pub copilot: Vec<Value>,
     /// Every configured backend the Copilot list does not already show.
     pub chain: Vec<Value>,
+    /// The backend that takes compaction and background turns, and which kinds of work it takes.
+    /// `backend` is empty while the primary does everything.
+    pub background: Value,
 }
 
 /// The models paired computers lend this one, and which of them turns run on first right now.
@@ -175,6 +178,8 @@ pub fn build_list(config: &HqConfig, catalog: &Catalog, lent: &Lent) -> PickerLi
             .and_then(|b| b.model.clone())
             .unwrap_or_default(),
     };
+    let background = backends.background_entry();
+    let background_model = background.and_then(|b| b.model.clone());
     let copilot: Vec<Value> = catalog
         .models
         .iter()
@@ -192,6 +197,9 @@ pub fn build_list(config: &HqConfig, catalog: &Catalog, lent: &Lent) -> PickerLi
                 "active": lent.front.is_none()
                     && !primary_model.is_empty()
                     && m.id.eq_ignore_ascii_case(&primary_model),
+                "background": background_model
+                    .as_deref()
+                    .is_some_and(|b| m.id.eq_ignore_ascii_case(b)),
             })
         })
         .collect();
@@ -228,6 +236,7 @@ pub fn build_list(config: &HqConfig, catalog: &Catalog, lent: &Lent) -> PickerLi
                 "host": b.endpoint.as_deref().map(host_of),
                 "copilot": is_copilot_backend(b),
                 "active": lent.front.is_none() && b.name == backends.primary,
+                "background": b.name == backends.background.trim(),
             })
         });
     let chain: Vec<Value> = lent_rows.chain(configured_rows).collect();
@@ -251,6 +260,11 @@ pub fn build_list(config: &HqConfig, catalog: &Catalog, lent: &Lent) -> PickerLi
         }),
         copilot,
         chain,
+        background: json!({
+            "backend": background.map(|b| b.name.as_str()).unwrap_or_default(),
+            "model": background_model,
+            "scope": backends.background_scope,
+        }),
     }
 }
 
