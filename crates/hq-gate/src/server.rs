@@ -7,11 +7,12 @@ use crate::proto::{
 };
 use ed25519_dalek::{Signature, VerifyingKey};
 use rand::RngCore;
+use std::collections::HashMap;
 use std::io::Write;
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Time and count limits. The defaults are the protocol's; tests use shorter ones.
@@ -105,6 +106,33 @@ struct Shared {
     cfg: ServerConfig,
     handler: Arc<dyn Handler>,
     active: AtomicUsize,
+    /// When each key's accepted request was last written at `info`, so a poller that calls every
+    /// 25 seconds does not fill the host's log (see `announce_accepted`).
+    announced: Mutex<HashMap<String, Instant>>,
+}
+
+/// How often a key's accepted requests are written at `info`. The ones in between go to `debug`.
+const ANNOUNCE_EVERY: Duration = Duration::from_secs(10 * 60);
+
+/// Whether this accepted request is written at `info`: the first from a key, then one per
+/// `every`. A desktop that long-polls the host's event feed every 25 seconds made 8,000 identical
+/// lines a day, which pushed anything useful out of the log sheet's last 200 lines.
+fn announce_accepted(
+    seen: &Mutex<HashMap<String, Instant>>,
+    who: &str,
+    now: Instant,
+    every: Duration,
+) -> bool {
+    let Ok(mut seen) = seen.lock() else {
+        return true;
+    };
+    match seen.get(who) {
+        Some(last) if now.duration_since(*last) < every => false,
+        _ => {
+            seen.insert(who.to_string(), now);
+            true
+        }
+    }
 }
 
 /// One of the connection slots, given back when the connection's thread ends for any reason,
@@ -167,6 +195,7 @@ impl Listener {
             cfg: self.cfg,
             handler,
             active: AtomicUsize::new(0),
+            announced: Mutex::new(HashMap::new()),
         });
         for incoming in self.listener.incoming() {
             if self.stop.load(Ordering::SeqCst) {
@@ -271,7 +300,12 @@ fn authenticate(shared: &Shared, lines: &mut Lines, nonce: &[u8; NONCE_BYTES], i
         tracing::warn!(%ip, label = %entry.label, "gate: a listed key sent a signature that did not verify");
         return Auth::Failed("signature did not verify");
     }
-    tracing::info!(%ip, label = %entry.label, "gate request accepted");
+    let who = format!("{ip} {}", entry.label);
+    if announce_accepted(&shared.announced, &who, Instant::now(), ANNOUNCE_EVERY) {
+        tracing::info!(%ip, label = %entry.label, "gate request accepted");
+    } else {
+        tracing::debug!(%ip, label = %entry.label, "gate request accepted");
+    }
     Auth::Verified(request)
 }
 
@@ -296,4 +330,40 @@ fn find_key(shared: &Shared, key: &VerifyingKey, ip: IpAddr) -> Option<Authorize
     entries
         .into_iter()
         .find(|e| &e.key == key && (e.from.is_empty() || source_allowed(&e.from, ip)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_steady_poller_is_written_once_per_interval() {
+        let seen = Mutex::new(HashMap::new());
+        let every = Duration::from_secs(600);
+        let t0 = Instant::now();
+        assert!(
+            announce_accepted(&seen, "127.0.0.1 laptop", t0, every),
+            "first is written"
+        );
+        for n in 1..24 {
+            let at = t0 + Duration::from_secs(25 * n);
+            assert!(
+                !announce_accepted(&seen, "127.0.0.1 laptop", at, every),
+                "poll {n} is quiet"
+            );
+        }
+        assert!(
+            announce_accepted(&seen, "127.0.0.1 laptop", t0 + every, every),
+            "written again once the interval has passed"
+        );
+    }
+
+    #[test]
+    fn another_key_is_still_announced() {
+        let seen = Mutex::new(HashMap::new());
+        let every = Duration::from_secs(600);
+        let t0 = Instant::now();
+        assert!(announce_accepted(&seen, "127.0.0.1 laptop", t0, every));
+        assert!(announce_accepted(&seen, "10.0.0.2 phone", t0, every));
+    }
 }
