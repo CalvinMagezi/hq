@@ -7,13 +7,19 @@
 
 use hq_core::config::HqConfig;
 use hq_core::settings_cards::{Applied, Card, CardView, Change, Choice, Control, Row, Undo};
-use hq_tools::model_control::{PickerList, load_catalog, picker_list, switch_primary};
+use hq_tools::model_control::{
+    PickerList, load_catalog, picker_list, set_background, switch_primary,
+};
 use serde_json::{Value, json};
 
 use super::Refusal;
 use crate::WsState;
 
 const KEY: &str = "model";
+const BG_MODEL: &str = "background_model";
+const BG_COMPACTION: &str = "background_compaction";
+const BG_BACKGROUND: &str = "background_turns";
+const BG_CHAT_AUTO: &str = "background_hq_started";
 /// Most options on the card. The Settings page has the rest.
 const MAX_OPTIONS: usize = 6;
 const MAX_NAME: usize = 200;
@@ -77,16 +83,66 @@ pub(super) fn build(config: &HqConfig, list: &PickerList) -> CardView {
             push(id.to_string(), m["name"].as_str().unwrap_or(id).to_string());
         }
     }
-    CardView {
-        id: Card::Model.id().into(),
-        title: Card::Model.title().into(),
-        rows: vec![Row {
+    let scope = &config.backends.background_scope;
+    let mut background_options = vec![Choice {
+        value: String::new(),
+        label: "Same as the main model".into(),
+    }];
+    background_options.extend(options.iter().cloned());
+    let background = config.backends.background.trim();
+    let split = !background.is_empty();
+    let switch = |key: &str, label: &str, detail: &str, on: bool| Row {
+        key: key.into(),
+        label: label.into(),
+        detail: Some(detail.into()),
+        control: Control::Switch,
+        value: json!(on),
+    };
+    let mut rows = vec![
+        Row {
             key: KEY.into(),
             label: "Model".into(),
             detail: Some(format!("Now: {}", list.active_model)),
             control: Control::Choice { options },
             value: json!(primary),
-        }],
+        },
+        Row {
+            key: BG_MODEL.into(),
+            label: "Background model".into(),
+            detail: Some(
+                "A cheaper model for work nobody is watching live. The main model stays behind it if it fails."
+                    .into(),
+            ),
+            control: Control::Choice {
+                options: background_options,
+            },
+            value: json!(background),
+        },
+    ];
+    if split {
+        rows.push(switch(
+            BG_COMPACTION,
+            "Summaries of long chats",
+            "Compaction of old messages runs on the background model.",
+            scope.compaction,
+        ));
+        rows.push(switch(
+            BG_BACKGROUND,
+            "Scheduled and memory work",
+            "Turns nobody typed run on the background model.",
+            scope.background,
+        ));
+        rows.push(switch(
+            BG_CHAT_AUTO,
+            "Turns HQ starts itself",
+            "Steering coding sessions on its own. Off keeps these on the main model.",
+            scope.chat_auto,
+        ));
+    }
+    CardView {
+        id: Card::Model.id().into(),
+        title: Card::Model.title().into(),
+        rows,
         note: list.note.clone(),
         more: Card::Model.more_link().into(),
     }
@@ -116,6 +172,12 @@ pub(super) async fn view(_state: &WsState) -> CardView {
 }
 
 pub(super) async fn apply(state: &WsState, change: Change) -> Result<Applied, Refusal> {
+    if matches!(
+        change.key.as_str(),
+        BG_MODEL | BG_COMPACTION | BG_BACKGROUND | BG_CHAT_AUTO
+    ) {
+        return apply_background(state, change).await;
+    }
     if change.key != KEY {
         return Err(Refusal::UnknownRow);
     }
@@ -156,5 +218,75 @@ pub(super) async fn apply(state: &WsState, change: Change) -> Result<Applied, Re
         summary: format!("Model: {}", out.active_model),
         card,
         undo,
+    })
+}
+
+/// One of the background rows: the model that takes it, or one of the three kinds of work.
+async fn apply_background(state: &WsState, change: Change) -> Result<Applied, Refusal> {
+    let config = HqConfig::load().unwrap_or_default();
+    let current = config.backends.background.trim().to_string();
+    let mut scope = config.backends.background_scope.clone();
+    let (name, before, summary): (Option<String>, Value, String) = match change.key.as_str() {
+        BG_MODEL => {
+            let Some(value) = change
+                .value
+                .as_str()
+                .map(str::trim)
+                .filter(|n| n.len() <= MAX_NAME && !n.chars().any(char::is_control))
+            else {
+                return Err(Refusal::BadValue("pick a model from the card".into()));
+            };
+            (
+                Some(value.to_string()),
+                json!(current),
+                format!(
+                    "Background model: {}",
+                    if value.is_empty() { "off" } else { value }
+                ),
+            )
+        }
+        key => {
+            let Some(on) = change.value.as_bool() else {
+                return Err(Refusal::BadValue("this row is a switch".into()));
+            };
+            let slot = match key {
+                BG_COMPACTION => &mut scope.compaction,
+                BG_BACKGROUND => &mut scope.background,
+                _ => &mut scope.chat_auto,
+            };
+            let was = *slot;
+            *slot = on;
+            (
+                None,
+                json!(was),
+                format!("{key}: {}", if on { "on" } else { "off" }),
+            )
+        }
+    };
+    if let Some(expect) = &change.expect
+        && *expect != before
+    {
+        return Err(Refusal::Changed(Box::new(view(state).await)));
+    }
+    let catalog = load_catalog(false).await;
+    let models = (!catalog.models.is_empty()).then_some(catalog.models);
+    let out = set_background(name.as_deref(), Some(scope), models.as_deref())
+        .await
+        .map_err(|e| Refusal::Failed(e.to_string()))?;
+    state.announce_change(crate::CHANGE_SETTINGS);
+    let after = match change.key.as_str() {
+        BG_MODEL => json!(out.backend),
+        BG_COMPACTION => json!(out.scope.compaction),
+        BG_BACKGROUND => json!(out.scope.background),
+        _ => json!(out.scope.chat_auto),
+    };
+    Ok(Applied {
+        summary,
+        card: view(state).await,
+        undo: (before != after).then(|| Undo {
+            key: change.key.clone(),
+            value: before,
+            expect: after,
+        }),
     })
 }

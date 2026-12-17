@@ -559,6 +559,54 @@ pub async fn switch_primary(
     })
 }
 
+pub struct BackgroundOutcome {
+    /// The backend that takes background work now; empty when the split is off.
+    pub backend: String,
+    pub model: Option<String>,
+    pub scope: hq_core::config::BackgroundScope,
+    /// The backend declared for a catalog model that had none, when one was.
+    pub declared: Option<Value>,
+}
+
+/// Set which backend takes compaction and background turns (`name`: a backend or a catalog model
+/// id, declaring a backend for one that has none; `None` leaves it as it is, empty turns the split
+/// off) and what it takes (`scope`: `None` leaves it). Never touches the primary or the fallbacks.
+pub async fn set_background(
+    name: Option<&str>,
+    scope: Option<hq_core::config::BackgroundScope>,
+    catalog: Option<&[CopilotModelInfo]>,
+) -> Result<BackgroundOutcome> {
+    let _one_at_a_time = SWITCH_LOCK.lock().await;
+    let config = HqConfig::load().unwrap_or_default();
+    let scope = scope.unwrap_or_else(|| config.backends.background_scope.clone());
+    let mut declared = None;
+    let backend = match name.map(str::trim) {
+        None => config.backends.background.trim().to_string(),
+        Some("") => String::new(),
+        Some(wanted) => match resolve_model_arg(&config.backends, wanted) {
+            ModelResolution::Backend(b) => b,
+            ModelResolution::NoMatch(_) => {
+                let entry = declare_from_catalog(&config, wanted, catalog).await?;
+                declare_backend(&entry)?;
+                declared = Some(json!({"name": entry.name, "endpoint": entry.endpoint}));
+                entry.name
+            }
+        },
+    };
+    hq_core::config::model_switch::set_background_backend(&backend, &scope)?;
+    let after = HqConfig::load().unwrap_or_default();
+    let model = after
+        .backends
+        .background_entry()
+        .and_then(|b| b.model.clone());
+    Ok(BackgroundOutcome {
+        backend,
+        model,
+        scope,
+        declared,
+    })
+}
+
 /// The lent model `name` names (its computer's name or its model), if any.
 fn lent_named<'a>(
     lent: &'a picker::Lent,
