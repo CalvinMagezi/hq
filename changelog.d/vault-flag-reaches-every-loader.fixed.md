@@ -1,0 +1,1 @@
+**`--vault` now reaches every part of a command.** A few commands read the configuration a second time, so the vault named with `--vault` was ignored there; the bridge looked for the connector door under the default vault instead of the one asked for. The flag is now exported like `--config`, so every loader sees the same vault.
