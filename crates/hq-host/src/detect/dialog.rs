@@ -90,6 +90,10 @@ pub(super) struct RawDialog {
     command_block: Vec<String>,
     /// A line whose first capture is the command (or path), when there is no block.
     command_line: Option<String>,
+    /// Take the last such line, the one just above the options, instead of the first. For a
+    /// dialog whose body can hold the same words earlier (a file's content).
+    #[serde(default)]
+    command_line_last: bool,
     /// An option line: a `label` capture, and a `num` capture when options are numbered.
     option: String,
     /// The option line the cursor is on.
@@ -130,6 +134,7 @@ pub struct DialogSpec {
     question: Option<Regex>,
     command_block: Option<(Regex, Regex)>,
     command_line: Option<Regex>,
+    command_line_last: bool,
     option: Regex,
     selected: Option<Regex>,
     remember: Option<Regex>,
@@ -177,6 +182,7 @@ impl DialogSpec {
             question: optional(&raw.question)?,
             command_block,
             command_line: optional(&raw.command_line)?,
+            command_line_last: raw.command_line_last,
             option,
             selected: optional(&raw.selected)?,
             remember: optional(&raw.remember)?,
@@ -214,6 +220,10 @@ pub struct Dialog {
     pub text: String,
     /// The dialog was longer than `MAX_DIALOG_BYTES` (or its top was out of reach) and was cut.
     pub truncated: bool,
+    /// The command (or path) itself may be incomplete: it was capped, or the dialog's top was
+    /// out of reach so what was read is scrollback, not a dialog. `truncated` alone can be a long
+    /// diff or heredoc body whose command is whole, which a policy may still judge.
+    pub command_cut: bool,
     pub answer: AnswerMethod,
     pub decline: Vec<String>,
     pub cwd: Option<String>,
@@ -285,6 +295,34 @@ fn dedent(lines: &[&str]) -> String {
         .join("\n")
 }
 
+/// `text` cut to at most `max` bytes keeping its beginning and its end, where a dialog's question
+/// and options are, with a plain line saying how much was left out of the middle. Whether it was cut.
+fn cap_middle(text: &mut String, max: usize) -> bool {
+    if text.len() <= max {
+        return false;
+    }
+    let marker = |left: usize| format!("\n[... {left} bytes left out of the middle ...]\n");
+    let room = max.saturating_sub(marker(text.len()).len());
+    let (head, tail) = (room / 4, room - room / 4);
+    let mut head_end = head.min(text.len());
+    while !text.is_char_boundary(head_end) {
+        head_end -= 1;
+    }
+    let mut tail_start = text.len().saturating_sub(tail).max(head_end);
+    while !text.is_char_boundary(tail_start) {
+        tail_start += 1;
+    }
+    let left = tail_start - head_end;
+    let cut = format!(
+        "{}{}{}",
+        &text[..head_end],
+        marker(left),
+        &text[tail_start..]
+    );
+    *text = cut;
+    true
+}
+
 /// `text` cut to at most `max` bytes at a character boundary; whether it was cut.
 fn cap(text: &mut String, max: usize) -> bool {
     if text.len() <= max {
@@ -321,13 +359,14 @@ pub fn extract(spec: &DialogSpec, lines: &[String]) -> Option<Dialog> {
                 .is_some_and(|c| c.name("num").is_some())
         })
     };
-    let (top, mut truncated) = match (reach..footer)
+    let (top, top_unreachable) = match (reach..footer)
         .rev()
         .find(|&i| spec.top.is_match(&lines[i]) && !splits_list(i))
     {
         Some(i) => (i, false),
         None => (reach, true),
     };
+    let mut truncated = top_unreachable;
     let body: Vec<&str> = lines[top..footer].iter().map(|l| unbox(l)).collect();
     let kind = spec
         .kind_when
@@ -373,9 +412,14 @@ pub fn extract(spec: &DialogSpec, lines: &[String]) -> Option<Dialog> {
     // Box edges and rules carry nothing a reader needs.
     let readable: Vec<&str> = body.iter().copied().filter(|l| !is_rule(l)).collect();
     let mut text = dedent(&readable);
-    truncated |= cap(&mut text, MAX_DIALOG_BYTES);
+    truncated |= cap_middle(&mut text, MAX_DIALOG_BYTES);
+    // Without the dialog's top, what was read is scrollback: a marker found in it may belong to
+    // an earlier dialog, so the command cannot be trusted whole either.
+    let mut command_cut = top_unreachable;
     if let Some(c) = command.as_mut() {
-        truncated |= cap(c, MAX_DIALOG_BYTES);
+        let capped = cap(c, MAX_DIALOG_BYTES);
+        truncated |= capped;
+        command_cut |= capped;
     }
     let cwd = cwd_of(spec, &lines[..top]);
     Some(Dialog {
@@ -385,6 +429,7 @@ pub fn extract(spec: &DialogSpec, lines: &[String]) -> Option<Dialog> {
         options,
         text,
         truncated,
+        command_cut,
         answer: spec.answer,
         decline: spec.decline.clone(),
         cwd,
@@ -423,9 +468,11 @@ fn command_of(spec: &DialogSpec, body: &[&str]) -> Option<String> {
     if let Some((from, to)) = &spec.command_block
         && let Some(start) = body.iter().position(|l| from.is_match(l))
     {
+        // The last such line: a command that quotes the question ("Do you want to proceed?")
+        // inside itself must not end the block early, or only its first part would be judged.
         let end = body[start + 1..]
             .iter()
-            .position(|l| to.is_match(l))
+            .rposition(|l| to.is_match(l))
             .map_or(body.len(), |i| start + 1 + i);
         let block = dedent(&body[start + 1..end]);
         if !block.is_empty() {
@@ -433,11 +480,18 @@ fn command_of(spec: &DialogSpec, body: &[&str]) -> Option<String> {
         }
     }
     let re = spec.command_line.as_ref()?;
-    body.iter().find_map(|l| {
+    let capture = |l: &&str| {
         re.captures(l)
             .and_then(|c| c.get(1))
             .map(|m| m.as_str().trim().to_string())
-    })
+    };
+    // The last such line, the one just above the options, when the spec says a file body may
+    // hold the same words earlier and must not name the path the dialog is judged by.
+    if spec.command_line_last {
+        body.iter().rev().find_map(capture)
+    } else {
+        body.iter().find_map(capture)
+    }
 }
 
 #[cfg(test)]
@@ -525,6 +579,111 @@ typed = '(?i)what to do differently'
         assert!(d.truncated);
         assert!(d.text.len() <= MAX_DIALOG_BYTES);
         assert_eq!(d.options.len(), 1);
+    }
+
+    const CLAUDE_LIKE: &str = r#"
+kind = "other"
+kind_when = [{ kind = "command", line = '(?i)^\s*bash command\s*$' }, { kind = "edit", line = '(?i)^\s*(?:create|edit) file\s*$' }]
+top = '^─{20,}\s*$'
+footer = '(?i)esc to cancel'
+question = '(?i)^\s*do you want to\b'
+command_block = ['(?i)^\s*bash command\s*$', '(?i)^\s*do you want to proceed\?']
+command_line = '(?i)^\s*do you want to (?:create|edit) (.+?)\?\s*$'
+command_line_last = true
+option = '^ ?(?:❯ |  )\s*(?:(?P<num>\d+)\.\s+)?(?P<label>\S.*)$'
+selected = '^ ?❯'
+"#;
+
+    fn claude_dialog(header: &str, body: &[String], question: &str) -> Vec<String> {
+        let mut screen = vec!["─".repeat(30), format!(" {header}"), String::new()];
+        screen.extend(body.iter().map(|l| format!("   {l}")));
+        screen.extend(lines(&format!(
+            "\n {question}\n ❯ 1. Yes\n   2. Yes, and don't ask again\n   3. No\n Esc to cancel"
+        )));
+        screen
+    }
+
+    #[test]
+    fn a_long_body_cuts_the_text_in_the_middle_and_keeps_the_command_whole() {
+        // A 40 KB new file: far over the cap, with the path and the options at the bottom.
+        let body: Vec<String> = (0..800)
+            .map(|i| format!("+ line {i:04} of the new file ........................"))
+            .collect();
+        let screen = claude_dialog("Create file", &body, "Do you want to create src/big.rs?");
+        let d = extract(&spec(CLAUDE_LIKE), &screen).unwrap();
+        assert!(d.truncated, "the text was cut");
+        assert!(
+            !d.command_cut,
+            "the path is on one line near the options and is whole"
+        );
+        assert_eq!(d.command.as_deref(), Some("src/big.rs"));
+        assert!(d.text.len() <= MAX_DIALOG_BYTES);
+        assert!(d.text.contains("left out of the middle"));
+        assert!(
+            d.text.contains("Do you want to create src/big.rs?"),
+            "the question stays"
+        );
+        assert!(d.text.contains("3. No"), "the options stay");
+        assert_eq!(d.options.len(), 3);
+    }
+
+    #[test]
+    fn a_command_over_the_cap_or_a_missing_top_is_cut() {
+        let body: Vec<String> = (0..800)
+            .map(|i| format!("echo line {i:04} ................................"))
+            .collect();
+        let screen = claude_dialog("Bash command", &body, "Do you want to proceed?");
+        let d = extract(&spec(CLAUDE_LIKE), &screen).unwrap();
+        assert!(d.truncated && d.command_cut);
+        assert!(d.command.as_deref().unwrap().len() <= MAX_DIALOG_BYTES);
+
+        // The top is beyond the reach: what was read is scrollback, not the dialog.
+        let mut far = vec!["─".repeat(30), " Bash command".to_string()];
+        far.extend((0..MAX_DIALOG_LINES + 10).map(|i| format!("   echo {i}")));
+        far.extend(lines(
+            "\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n Esc to cancel",
+        ));
+        let d = extract(&spec(CLAUDE_LIKE), &far).unwrap();
+        assert!(d.truncated && d.command_cut);
+    }
+
+    #[test]
+    fn a_short_dialog_is_not_cut() {
+        let screen = claude_dialog(
+            "Bash command",
+            &["cargo test".to_string()],
+            "Do you want to proceed?",
+        );
+        let d = extract(&spec(CLAUDE_LIKE), &screen).unwrap();
+        assert!(!d.truncated && !d.command_cut);
+        assert_eq!(d.command.as_deref(), Some("cargo test"));
+    }
+
+    #[test]
+    fn words_that_quote_the_question_inside_the_dialog_do_not_move_what_is_judged() {
+        // A command that holds the question's own words must not end its block early, or only
+        // the part before them would be judged.
+        let body = vec![
+            "echo hi".to_string(),
+            "echo 'Do you want to proceed?'".to_string(),
+            "rm -rf build".to_string(),
+        ];
+        let screen = claude_dialog("Bash command", &body, "Do you want to proceed?");
+        let d = extract(&spec(CLAUDE_LIKE), &screen).unwrap();
+        assert!(
+            d.command.as_deref().unwrap().contains("rm -rf build"),
+            "{:?}",
+            d.command
+        );
+
+        // A file body that holds the edit question for another path does not name the path.
+        let body = vec![
+            "Do you want to create /etc/decoy?".to_string(),
+            "+ x".to_string(),
+        ];
+        let screen = claude_dialog("Create file", &body, "Do you want to create src/real.rs?");
+        let d = extract(&spec(CLAUDE_LIKE), &screen).unwrap();
+        assert_eq!(d.command.as_deref(), Some("src/real.rs"));
     }
 
     #[test]

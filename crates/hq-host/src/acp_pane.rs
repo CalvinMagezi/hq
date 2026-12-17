@@ -811,6 +811,7 @@ fn open_dialog(d: &hq_acp::Dialog) -> (Dialog, Vec<String>, Choice) {
         options,
         text: text.join("\n"),
         truncated: false,
+        command_cut: false,
         answer: AnswerMethod::Digit,
         decline: Vec::new(),
         cwd: None,
