@@ -96,9 +96,14 @@ class SecretRequestCardTest {
         rule.onNode(hasText("Delivered API_KEY -> studio:app/.env.local (not saved in chat)")).assertIsDisplayed()
     }
 
-    @Test fun theWindowIsSecureWhileTheCardIsUpAndRestoredWhenItGoes() {
+    @Test fun theWindowIsSecureOnlyOnceSomethingIsBeingTypedAndRestoredWhenTheCardGoes() {
         var open by mutableStateOf(true)
         rule.setContent { HqTheme { if (open) SecretRequestCard(request, { _, _ -> delivered }, { delivered }, {}) } }
+        // A card waiting with nothing typed leaves screenshots alone.
+        assertFalse(secure)
+        assertFalse(SecretEntryWindow.held(rule.activity.window))
+        rule.onNodeWithTag("secret-input-API_KEY").performTextInput("sk-test")
+        rule.waitForIdle()
         assertTrue(secure)
         assertTrue(SecretEntryWindow.held(rule.activity.window))
         rule.runOnIdle { open = false }
@@ -110,8 +115,10 @@ class SecretRequestCardTest {
     @Test fun submittingSwapsTheCardForItsReceiptAndRestoresTheWindow() {
         var receipt by mutableStateOf<SecretResolution?>(null)
         rule.setContent { HqTheme { receipt?.let { SecretReceiptCard(it) } ?: SecretRequestCard(request, { _, _ -> delivered }, { delivered }, { receipt = it }) } }
-        assertTrue(secure)
+        assertFalse(secure)
         rule.onNodeWithTag("secret-input-API_KEY").performTextInput("sk-test")
+        rule.waitForIdle()
+        assertTrue(secure)
         rule.onNodeWithTag("secret-deliver").performClick()
         rule.waitForIdle()
         rule.onNodeWithTag("secret-receipt").assertIsDisplayed()

@@ -17,6 +17,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -36,7 +37,7 @@ import kotlinx.coroutines.launch
 
 /**
  * The card that takes the values an agent asked for. One masked line per variable, shown only while its eye is on; the values go
- * to HQ once and are dropped here. While the card is on screen the window is kept out of screenshots and out of autofill.
+ * to HQ once and are dropped here. While a line is being typed in or holds a value the window is kept out of screenshots and out of autofill; a card with nothing typed leaves screenshots alone.
  */
 @Composable
 fun SecretRequestCard(
@@ -51,7 +52,7 @@ fun SecretRequestCard(
     val cancelFailed = stringResource(R.string.secret_request_cancel_failed)
     val model = remember(request.requestId) { SecretCardModel(request, deliverFailed, cancelFailed) }
     val scope = rememberCoroutineScope()
-    SecretEntryGuard()
+    SecretEntryGuard(model.needsSecureWindow)
     val shape = RoundedCornerShape(16.dp)
     Column(
         modifier.fillMaxWidth().testTag("secret-card").background(Mts.Surface100, shape).border(1.dp, Mts.Hairline, shape).padding(16.dp),
@@ -71,7 +72,7 @@ fun SecretRequestCard(
                 hint = stringResource(if (v.optional) R.string.secret_request_placeholder_optional else R.string.secret_request_placeholder),
                 show = v.name in model.revealed,
                 enabled = !model.busy,
-                fieldModifier = Modifier.testTag("secret-input-${v.name}"),
+                fieldModifier = Modifier.testTag("secret-input-${v.name}").onFocusChanged { model.focus(v.name, it.isFocused) },
                 showLabel = stringResource(R.string.secret_request_show, v.name),
                 hideLabel = stringResource(R.string.secret_request_hide, v.name),
                 onShow = { model.toggle(v.name) },
@@ -102,13 +103,13 @@ fun SecretReceiptCard(receipt: SecretResolution, modifier: Modifier = Modifier) 
     )
 }
 
-/** Holds the window secure for as long as the card is composed, and lets go when it is dismissed or answered. */
+/** Holds the window secure while [active] (a line is being typed in or holds a value), and lets go when it is not, or the card is dismissed or answered. */
 @Composable
-private fun SecretEntryGuard() {
+private fun SecretEntryGuard(active: Boolean) {
     val window = activityOf(LocalContext.current)?.window ?: return
-    DisposableEffect(window) {
-        SecretEntryWindow.hold(window)
-        onDispose { SecretEntryWindow.release(window) }
+    DisposableEffect(window, active) {
+        if (active) SecretEntryWindow.hold(window)
+        onDispose { if (active) SecretEntryWindow.release(window) }
     }
 }
 
