@@ -278,10 +278,11 @@ impl Rule {
         .find(|r| r.as_str() == s)
     }
 
-    /// Whether the hold is written down (a stored row and a ledger row). A slot that is off and a
-    /// day that is full are not news, and a pass runs every five minutes.
+    /// Whether the hold is written down (a stored row and a ledger row). A slot that is off, a
+    /// day that is full and a window that passed are not news, and a pass runs every five
+    /// minutes: writing them would add a row per slot on every first start of the day.
     pub fn records(self) -> bool {
-        !matches!(self, Rule::Off | Rule::Cap)
+        !matches!(self, Rule::Off | Rule::Cap | Rule::Late)
     }
 
     /// How the owner's own report names it.
@@ -1385,7 +1386,7 @@ mod tests {
         c.shown_today = 1;
         assert_eq!(pre_check(&c), Pre::Hold(Rule::Cap));
         assert!(!Rule::Off.records() && !Rule::Cap.records());
-        assert!(Rule::Late.records() && Rule::Empty.records() && Rule::BackOff.records());
+        assert!(!Rule::Late.records() && Rule::Empty.records() && Rule::BackOff.records());
     }
 
     #[test]

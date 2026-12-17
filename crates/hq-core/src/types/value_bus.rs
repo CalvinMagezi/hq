@@ -163,7 +163,13 @@ pub const DESK_WAIT_SOURCE: &str = "desk_agent_waiting";
 /// a call for being too old. It names the computer and the two builds, and it is shown on the
 /// owner's devices only. It counts against the nudge budget.
 pub const HOST_BEHIND_SOURCE: &str = "host_behind";
+/// Source of the morning, midday and evening briefs. Task titles are in the stored brief, so they
+/// are shown on the owner's devices only. They keep their own daily cap and back-off
+/// (`hq_core::briefs`), so they are not in the shared nudge budget: a quiet day's brief can never
+/// take the slot a broken backup needs, and a tip can never take a brief's.
+pub use crate::briefs::BRIEF_SOURCE;
 pub const DEVICE_ONLY_SOURCES: &[&str] = &[
+    BRIEF_SOURCE,
     crate::handoff::SOURCE,
     HOST_BEHIND_SOURCE,
     DESK_WAIT_SOURCE,
@@ -301,7 +307,8 @@ impl ValueItem {
 
 /// Whether `source` is one of the housekeeping sources the nudge budget covers.
 pub fn is_budgeted_source(source: &str) -> bool {
-    DEVICE_ONLY_SOURCES.contains(&source) || DIGEST_SOURCES.contains(&source)
+    source != BRIEF_SOURCE
+        && (DEVICE_ONLY_SOURCES.contains(&source) || DIGEST_SOURCES.contains(&source))
 }
 
 #[cfg(test)]

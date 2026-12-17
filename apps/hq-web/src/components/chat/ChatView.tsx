@@ -18,6 +18,7 @@ import { OutboxGroup } from './OutboxGroup'
 import { useChatOutbox } from './useChatOutbox'
 import { useDraft } from './draftStore'
 import { NowStrip } from './NowStrip'
+import { BriefStrip } from './BriefStrip'
 import { useFileDrop } from './useFileDrop'
 import { useThreadSessions } from './useThreadSessions'
 import { SessionsPanel, DrivingStrip } from './SessionsPanel'
@@ -223,6 +224,10 @@ export function ChatView({ active, threadId, openTopic }: Props) {
   const slotNow = (
     <NowStrip idle={!liveTurn && connected && input.trim().length === 0 && !stepsOn} onPick={pickNextStep} />
   )
+  // A live brief takes the slot and the Now strip steps back; with none, the strip is drawn as before.
+  const slotBrief = (
+    <BriefStrip idle={!liveTurn && connected && input.trim().length === 0 && !stepsOn} onSend={pickNextStep} fallback={slotNow} />
+  )
   const detail = (
     <div className="hq-chat-detail" {...drop.handlers}>
       {drop.dragging && (
@@ -333,7 +338,7 @@ export function ChatView({ active, threadId, openTopic }: Props) {
         sessionIds={watched.sessions.map((s) => s.id)}
         waiting={waitingForOwner}
         onKeepGoing={() => void handleSend(t('chat_keep_going'))}
-        otherwise={slotFold ?? slotOffer ?? slotNow}
+        otherwise={slotFold ?? slotOffer ?? slotBrief}
         reviewedThrough={reviewedThrough || undefined}
         streaming={!!liveTurn}
         onRefreshThread={activeThreadId ? async () => {

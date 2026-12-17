@@ -94,6 +94,37 @@ pub fn watching(db: &Database) -> Result<Vec<PrWatch>> {
     })
 }
 
+/// Pull requests whose watch settled at or after `since` (unix seconds), as `owner/repo#12` and
+/// `passed`, `failed` or `timed out`, newest first, at most `limit`. A watch the owner cancelled or
+/// that could not be read says nothing worth a line.
+pub fn settled_since(db: &Database, since: i64, limit: usize) -> Result<Vec<(String, String)>> {
+    db.with_conn(|c| {
+        let mut stmt = c.prepare(&format!(
+            "SELECT {COLUMNS} FROM pr_watches WHERE status IN ('green', 'red', 'expired') \
+             AND ended_at >= ?1 ORDER BY ended_at DESC LIMIT ?2"
+        ))?;
+        let watches = stmt
+            .query_map(
+                params![since, i64::try_from(limit).unwrap_or(i64::MAX)],
+                row,
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut out = Vec::new();
+        for w in watches {
+            let outcome = match w.status.as_str() {
+                GREEN => "passed",
+                RED => "failed",
+                _ => "timed out",
+            };
+            for pr in &w.prs {
+                out.push((format!("{}#{}", pr.repo, pr.number), outcome.to_string()));
+            }
+        }
+        out.truncate(limit);
+        Ok(out)
+    })
+}
+
 /// What a new watch needs.
 pub struct NewWatch<'a> {
     pub id: &'a str,

@@ -206,6 +206,7 @@ fn budget_used(c: &rusqlite::Connection, only: Option<&[&str]>) -> Result<usize>
             .iter()
             .chain(DIGEST_SOURCES)
             .copied()
+            .filter(|s| hq_core::types::is_budgeted_source(s))
             .collect(),
     };
     let marks = vec!["?"; sources.len()].join(",");
@@ -1578,6 +1579,38 @@ mod tests {
         insert(&db, &old).unwrap();
         let since = Utc::now() - chrono::Duration::hours(1);
         assert!(list_unpushed(&db, &since).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_briefs_neither_spend_nor_wait_on_the_shared_nudge_budget() {
+        use hq_core::types::{
+            BACKUP_DIGEST_SOURCE, BRIEF_SOURCE, NUDGE_DAILY_CAP, STALE_PASS_SOURCE,
+        };
+        let db = open_db();
+        for source in [BACKUP_DIGEST_SOURCE, STALE_PASS_SOURCE, "lane-quota"] {
+            emit(&db, &ValueItem::new(source, ValueKind::Fyi, "t", "b")).unwrap();
+        }
+        // The budget is spent, and a brief still goes through.
+        emit(
+            &db,
+            &ValueItem::new(BRIEF_SOURCE, ValueKind::Fyi, "Morning", "b"),
+        )
+        .unwrap();
+        assert_eq!(
+            list_by_state(&db, ValueState::Pending).unwrap().len(),
+            NUDGE_DAILY_CAP + 1
+        );
+        // And three briefs on an otherwise quiet day leave the whole budget to everything else.
+        let db = open_db();
+        for (i, slot) in ["morning", "midday", "evening"].into_iter().enumerate() {
+            let item = ValueItem::new(BRIEF_SOURCE, ValueKind::Fyi, slot, "b")
+                .with_dedup_key(format!("brief-day-{i}"));
+            emit(&db, &item).unwrap();
+        }
+        for source in [BACKUP_DIGEST_SOURCE, STALE_PASS_SOURCE, "lane-quota"] {
+            emit(&db, &ValueItem::new(source, ValueKind::Fyi, "t", "b")).unwrap();
+        }
+        assert_eq!(list_by_state(&db, ValueState::Pending).unwrap().len(), 6);
     }
 
     #[test]

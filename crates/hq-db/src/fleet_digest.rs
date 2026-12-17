@@ -57,6 +57,12 @@ fn day_bounds(day: NaiveDate) -> (DateTime<Utc>, DateTime<Utc>) {
 /// The day's counts, read from the event log.
 pub fn counts_for(conn: &Connection, day: NaiveDate) -> Result<Counts> {
     let (from, to) = day_bounds(day);
+    counts_between(conn, from, to)
+}
+
+/// The counts for any stretch of time, for a report that looks back a rolling 24 hours or since
+/// local midnight instead of one local day.
+pub fn counts_between(conn: &Connection, from: DateTime<Utc>, to: DateTime<Utc>) -> Result<Counts> {
     let (from, to) = (
         from.format(SQLITE_TIME).to_string(),
         to.format(SQLITE_TIME).to_string(),

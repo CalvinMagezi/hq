@@ -101,8 +101,8 @@ text" and is never offered as a kickoff.
 
 ### 4.4 When to say nothing
 
-Evaluated in this order, the first hit wins. Every hit writes one `nudge_ledger` row, outcome
-`withheld`, source `brief`, rule as named. Nothing else happens: no item, no notice, no push.
+Evaluated in this order, the first hit wins. Every hit except `off`, `cap` and `late` writes one `nudge_ledger` row, outcome
+`withheld`, source `brief`, rule as named (those three repeat every pass and are not news). Nothing else happens: no item, no notice, no push.
 
 | Rule name | Condition | Why |
 |---|---|---|
@@ -242,7 +242,7 @@ Routes (owner session only, never the MCP gateway, a source-scan test as `handof
 | `POST /api/briefs/{id}/skip` | Skip today |
 | `POST /api/briefs/{id}/undo` | Restores the state from before the last action |
 | `POST /api/briefs/{id}/kickoff` `{ids}` | Re-checks 4.5, returns `{prompt, ids}` or `{refused: reason}`. The prompt is a fixed template with ids only |
-| `POST /api/briefs/{id}/defer` `{id}` | "Tomorrow morning" for one suggestion |
+| `POST /api/briefs/{id}/suggestion` `{task, action}` | `defer` (tomorrow morning), `dismiss` (off for three days) or `restore` (undo either) for one overnight row |
 
 The inbox item for a brief: source `brief`, kind `Fyi`, dedup key `brief-<day>-<slot>`, TTL to owner
 midnight, `link` `brief:<id>`. Answering the item (the existing inbox answer route) acknowledges

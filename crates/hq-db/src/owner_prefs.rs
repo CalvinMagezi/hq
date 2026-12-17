@@ -40,8 +40,20 @@ pub const TOPICS_ENABLED: &str = "topics.enabled";
 /// (`web_push.quiet_hours_utc`, `reminders.quiet_hours`).
 pub const NOTIFY_QUIET_HOURS: &str = "notify.quiet_hours";
 
+/// When the three daily briefs are due, as `HH:MM` in the owner's own time, or `off`
+/// (`hq_core::briefs`). With no answer the slot's default time applies.
+pub const BRIEFS_MORNING: &str = "briefs.morning";
+pub const BRIEFS_MIDDAY: &str = "briefs.midday";
+pub const BRIEFS_EVENING: &str = "briefs.evening";
+/// Whether the evening brief suggests work that could run overnight (`true` or `false`, on unless
+/// turned off).
+pub const BRIEFS_SUGGEST_WORK: &str = "briefs.suggest_work";
+/// Whether a brief with nothing in it says so in one quiet line (`true` or `false`, off unless
+/// turned on).
+pub const BRIEFS_SAY_NOTHING: &str = "briefs.say_nothing";
+
 /// Every key that may be stored.
-pub const KNOWN: [&str; 9] = [
+pub const KNOWN: [&str; 14] = [
     TOPICS_ENABLED,
     MEMORY_LEARNING,
     MEMORY_CONSOLIDATION,
@@ -51,15 +63,21 @@ pub const KNOWN: [&str; 9] = [
     VAULT_AUTO_FIX,
     OWNER_TIMEZONE,
     NOTIFY_QUIET_HOURS,
+    BRIEFS_MORNING,
+    BRIEFS_MIDDAY,
+    BRIEFS_EVENING,
+    BRIEFS_SUGGEST_WORK,
+    BRIEFS_SAY_NOTHING,
 ];
 
 /// Whether `value` is one this key accepts.
 pub fn valid(key: &str, value: &str) -> bool {
     match key {
         CHAT_AUTO_TITLE | MEMORY_LEARNING | MEMORY_CONSOLIDATION | VAULT_AUTO_FIX
-        | TOPICS_ENABLED => {
+        | TOPICS_ENABLED | BRIEFS_SUGGEST_WORK | BRIEFS_SAY_NOTHING => {
             matches!(value, "true" | "false")
         }
+        BRIEFS_MORNING | BRIEFS_MIDDAY | BRIEFS_EVENING => hq_core::briefs::valid_slot_pref(value),
         HELPERS_ASK_LEVEL => matches!(value, "nothing" | "loses_work" | "everything"),
         FOCUS_MAX_LANES => matches!(value, "1" | "2" | "3" | "4" | "5"),
         OWNER_TIMEZONE => value.parse::<chrono_tz::Tz>().is_ok(),
