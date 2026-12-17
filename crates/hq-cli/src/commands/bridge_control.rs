@@ -13,6 +13,8 @@
 #[path = "bridge_copilot.rs"]
 mod copilot;
 pub use copilot::CopilotSetup;
+#[path = "bridge_edge.rs"]
+mod edge;
 #[path = "bridge_provision.rs"]
 mod provision;
 pub use provision::ProvisionSetup;
@@ -107,6 +109,14 @@ enum Command {
     /// The app sealed the token it was handed.
     CopilotSaved,
     CopilotCancel,
+    /// Register this phone with an `hq edge` from the link its `hq edge invite` shows
+    /// (`bridge_edge.rs`). The digits come back on the `digits` event.
+    EdgeRegister {
+        link: String,
+        replace: Option<bool>,
+    },
+    EdgeStatus,
+    EdgeForget,
     Quit,
 }
 
@@ -127,6 +137,7 @@ struct Slots {
     keep: Option<JoinHandle<()>>,
     provision: Option<JoinHandle<()>>,
     copilot: Option<JoinHandle<()>>,
+    edge: Option<JoinHandle<()>>,
     /// Pings run on their own until they answer or give up; shutdown ends the ones still going.
     pings: tokio::task::JoinSet<()>,
 }
@@ -308,6 +319,11 @@ impl Control {
             Command::CopilotSignin { host } => self.copilot_signin(host),
             Command::CopilotSaved => self.copilot_saved().await,
             Command::CopilotCancel => self.copilot_cancel(),
+            Command::EdgeRegister { link, replace } => {
+                self.edge_register(link, replace.unwrap_or(false))
+            }
+            Command::EdgeStatus => self.edge_status().await,
+            Command::EdgeForget => self.edge_forget().await,
             Command::Quit => return false,
         }
         true
@@ -323,6 +339,7 @@ impl Control {
             slots.keep.take(),
             slots.provision.take(),
             slots.copilot.take(),
+            slots.edge.take(),
         ];
         for task in tasks.into_iter().flatten() {
             task.abort();
@@ -398,6 +415,7 @@ impl Control {
             slots.join.take(),
             slots.provision.take(),
             slots.copilot.take(),
+            slots.edge.take(),
         ]
         .into_iter()
         .flatten()
@@ -1470,5 +1488,103 @@ mod tests {
         // A new sign-in can start at once: the cancelled one no longer holds the slot.
         phone.send(json!({"cmd": "copilot_signin"})).await;
         phone.until("copilot_code").await;
+    }
+
+    // ---- registering with an edge
+
+    #[tokio::test]
+    async fn a_phone_with_no_edge_says_so_and_forgets_nothing() {
+        let mut phone = Side::new("phone").await;
+        phone.send(json!({"cmd": "edge_status"})).await;
+        assert_eq!(phone.until("edge_status").await["registered"], false);
+        phone.send(json!({"cmd": "edge_forget"})).await;
+        assert_eq!(phone.until("edge_forgotten").await["changed"], false);
+    }
+
+    #[tokio::test]
+    async fn a_link_that_is_not_a_registration_link_fails_without_recording_anything() {
+        let mut phone = Side::new("phone").await;
+        phone
+            .send(json!({"cmd": "edge_register", "link": "not a link"}))
+            .await;
+        phone.until("edge_failed").await;
+        phone.send(json!({"cmd": "edge_status"})).await;
+        assert_eq!(phone.until("edge_status").await["registered"], false);
+    }
+
+    /// Hands out nothing: a registration link is enough to reach the guard under test.
+    struct Refusing;
+
+    impl hq_bridge::Registrar for Refusing {
+        fn accept(&self, _: &hq_bridge::Joiner) -> Result<Option<Value>> {
+            Err(anyhow!("not under test"))
+        }
+    }
+
+    /// A registration link as `hq edge invite` shows it, from a machine that is not the phone.
+    async fn invitation() -> (hq_bridge::OpenTicket, Bridge, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = Bridge::start(
+            hq_bridge::BridgeConfig {
+                key: dir.path().join("bridge.key"),
+                bind: vec![LOOPBACK.parse().unwrap()],
+                relay: RelayMode::Disabled,
+                name: "edge".into(),
+                with_addrs: true,
+                advertise: vec![],
+            },
+            Database::open_memory().unwrap(),
+            None,
+        )
+        .await
+        .unwrap();
+        let open = hq_bridge::OpenTicket::open(hq_bridge::PairingSpec {
+            purpose: hq_bridge::Purpose::Register,
+            card: bridge.card(),
+            registrar: Arc::new(Refusing),
+            bind: vec![LOOPBACK.parse().unwrap()],
+            relay: RelayMode::Disabled,
+            with_addrs: true,
+            advertise: vec![],
+            tuning: Tuning::default(),
+        })
+        .await
+        .unwrap();
+        (open, bridge, dir)
+    }
+
+    #[tokio::test]
+    async fn a_registered_phone_keeps_its_edge_unless_told_to_replace_it() {
+        let mut phone = Side::new("phone").await;
+        peers::edge_set(
+            &phone.db,
+            "aa",
+            "edge.example.com",
+            "bb.edge.example.com",
+            None,
+        )
+        .unwrap();
+        phone.send(json!({"cmd": "edge_status"})).await;
+        let status = phone.until("edge_status").await;
+        assert_eq!(status["hostname"], "bb.edge.example.com");
+
+        let (open, _edge, _dir) = invitation().await;
+        phone
+            .send(json!({"cmd": "edge_register", "link": open.ticket.link()}))
+            .await;
+        let failed = phone.until("edge_failed").await;
+        assert!(
+            failed["why"].as_str().unwrap().contains("already"),
+            "{failed}"
+        );
+        phone.send(json!({"cmd": "edge_status"})).await;
+        assert_eq!(
+            phone.until("edge_status").await["hostname"],
+            "bb.edge.example.com",
+            "the old edge is still recorded"
+        );
+
+        phone.send(json!({"cmd": "edge_forget"})).await;
+        assert_eq!(phone.until("edge_forgotten").await["changed"], true);
     }
 }
