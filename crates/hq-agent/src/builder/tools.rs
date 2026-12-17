@@ -244,6 +244,9 @@ impl SessionBuilder {
                 db.clone(),
                 Some(&self.config),
             ));
+            // "Build me X" as one plan: an initiative with slices, acceptance and waits. It starts
+            // nothing; the owner's job card is still the one yes before helpers run.
+            tools.extend(hq_tools::epic_plan::create_epic_plan_tools(db.clone()));
             // Reminders ring the owner's phone, so only the owner's own sessions set them.
             let origin = self
                 .identity

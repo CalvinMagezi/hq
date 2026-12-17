@@ -122,9 +122,16 @@ async fn the_last_slice_says_the_initiative_is_complete() {
     let candidate = with_pr(&db, &last);
     let ops = ops(&db, "MERGED");
     let out = take(&ctx(&db, &ops, 3), &candidate).await.unwrap();
+    assert_eq!(out.notices.len(), 1, "{out:?}");
     assert!(
-        out.digest.iter().any(|l| l.contains("All 2 slices")),
+        out.notices[0].contains("all 2 slices are merged"),
         "{out:?}"
+    );
+    assert!(out.notices[0].contains("First slice") && out.notices[0].contains("Second slice"));
+    assert!(
+        out.notices[0].contains("example/repo#7"),
+        "the table names the pull request: {}",
+        out.notices[0]
     );
     assert!(ops.calls_to(SPAWN_TOOL).is_empty());
 }
