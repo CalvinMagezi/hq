@@ -157,6 +157,85 @@ async fn a_repository_on_never_merge_is_refused_without_asking_the_host() {
     assert!(f.calls().is_empty(), "{}", f.calls());
 }
 
+impl Fixture {
+    async fn read(&self, cfg: &PublishConfig, n: u64) -> Readiness {
+        let host = self.host();
+        let open = move |_: Option<&str>| Ok(host.clone());
+        let mut hosts = Hosts {
+            open: &open,
+            made: HashMap::new(),
+        };
+        read_with(&self.db, cfg, self.repo, n, None, &mut hosts).await
+    }
+}
+
+#[tokio::test]
+async fn a_read_for_a_card_gives_the_facts_and_remembers_them_for_the_card() {
+    use hq_core::merge_check::Block;
+    let f = fixture("acme/read-for-card");
+    f.set(3, SHA);
+    let Readiness::Ready(o) = f.read(&PublishConfig::default(), 3).await else {
+        panic!("not ready");
+    };
+    assert_eq!(o.head_sha, SHA);
+    // The same read the card quotes: a merge call for it can be put to the owner.
+    let args = merge_call("acme/read-for-card", 3, SHA);
+    assert!(is_merge_of(&args, "ACME/read-for-card", 3, SHA));
+    assert!(!is_merge_of(&args, "acme/read-for-card", 3, NEW_SHA));
+    assert!(!is_merge_of(&args, "acme/read-for-card", 4, SHA));
+    assert!(card_text(&args).unwrap().unwrap().contains("Pull 3"));
+
+    // Each rule the host reports comes back as its kind, and the words stay with the host.
+    for (reason, want) in [
+        (
+            "the pull request is a draft; mark it ready for review first",
+            Block::Draft,
+        ),
+        (
+            "the pull request is not mergeable (conflicting); resolve conflicts first",
+            Block::Conflict,
+        ),
+        ("checks still running: lint", Block::NotGreen),
+        ("the pull request is merged, not open", Block::NotOpen),
+    ] {
+        f.set(5, SHA);
+        f.fail_read(5, reason);
+        match f.read(&PublishConfig::default(), 5).await {
+            Readiness::Blocked { block, .. } => assert_eq!(block, want, "{reason}"),
+            other => panic!("{reason}: {other:?}"),
+        }
+    }
+    assert_eq!(f.merges(), 0, "reading never merges: {}", f.calls());
+}
+
+#[tokio::test]
+async fn a_read_for_a_card_in_a_never_merge_repository_or_without_a_computer_says_so() {
+    let f = fixture("acme/read-never");
+    f.set(1, SHA);
+    let cfg = PublishConfig {
+        never_merge: vec!["acme/read-never".into()],
+        ..Default::default()
+    };
+    assert!(matches!(f.read(&cfg, 1).await, Readiness::NeverMerge));
+    assert!(f.calls().is_empty(), "{}", f.calls());
+
+    let open = |_: Option<&str>| -> Result<Host> { bail!("no computer is connected") };
+    let mut hosts = Hosts {
+        open: &open,
+        made: HashMap::new(),
+    };
+    let read = read_with(
+        &f.db,
+        &PublishConfig::default(),
+        "acme/read-never",
+        2,
+        None,
+        &mut hosts,
+    )
+    .await;
+    assert!(matches!(read, Readiness::NoHost(_)), "{read:?}");
+}
+
 #[tokio::test]
 async fn the_config_gate_for_helpers_does_not_block_the_owners_chat() {
     // `merge.enabled` is off and no repository is listed: a check still reads the pull request.

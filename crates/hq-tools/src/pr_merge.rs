@@ -304,6 +304,141 @@ async fn ask_host(host: &Host, ask: MergeAsk) -> Result<MergeOutcome> {
     blocking(move || host.pr_merge(&ask).map_err(host_refusal)).await?
 }
 
+/// Why a pull request could not be read as ready.
+enum NotReady {
+    /// `never_merge` repository.
+    NeverMerge(String),
+    /// No computer could be opened for it.
+    NoHost(anyhow::Error),
+    /// The host read it and refused, or answered for another pull request.
+    Refused(String),
+}
+
+impl std::fmt::Display for NotReady {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NeverMerge(why) | Self::Refused(why) => f.write_str(why),
+            Self::NoHost(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+/// Reads one pull request through its host and remembers what was read for the card.
+async fn read_one(
+    db: &Database,
+    cfg: &PublishConfig,
+    r: &Req,
+    host_arg: Option<&str>,
+    hosts: &mut Hosts<'_>,
+) -> std::result::Result<MergeOutcome, NotReady> {
+    if cfg.never_merges(&r.repo) {
+        return Err(NotReady::NeverMerge(format!(
+            "HQ never merges in {}: {NEVER_MERGE_REASON}",
+            r.repo
+        )));
+    }
+    let name = host_arg
+        .map(str::to_string)
+        .or_else(|| host_of_repo(db, &r.repo));
+    let host = hosts.get(name.as_deref()).map_err(NotReady::NoHost)?;
+    let read = MergeAsk {
+        repo: r.repo.clone(),
+        number: r.number,
+        approved_sha: None,
+    };
+    match ask_host(&host, read).await {
+        Ok(o) if o.repo.eq_ignore_ascii_case(&r.repo) && o.number == r.number => {
+            remember(&o, name.as_deref());
+            Ok(o)
+        }
+        Ok(_) => Err(NotReady::Refused(
+            "the host answered for a different pull request than the one asked about".into(),
+        )),
+        Err(e) => Err(NotReady::Refused(e.to_string())),
+    }
+}
+
+/// What a read of one pull request found, for a caller that acts on it without a model.
+#[derive(Debug)]
+pub enum Readiness {
+    /// Ready to merge as read; the read is remembered, so the approval card can quote it.
+    Ready(MergeOutcome),
+    /// A rule is broken. `reason` is the host's own wording and may carry text from the pull
+    /// request: show only `block`.
+    Blocked {
+        block: hq_core::merge_check::Block,
+        reason: String,
+    },
+    /// HQ's own rule: this repository's pull requests are never merged.
+    NeverMerge,
+    /// No computer could read it.
+    NoHost(String),
+}
+
+/// Reads one pull request exactly as `pr_merge` `check` does (same rules, same host choice,
+/// same remembered facts) and returns what it found as a value, so the green-CI path can raise
+/// the owner's merge card with no model turn. Merges nothing.
+pub async fn read_for_card(
+    db: &Database,
+    repo: &str,
+    number: u64,
+    host: Option<&str>,
+) -> Readiness {
+    let open = |name: Option<&str>| crate::agent_host::host(name);
+    let mut hosts = Hosts {
+        open: &open,
+        made: HashMap::new(),
+    };
+    let cfg = match HqConfig::load() {
+        Ok(c) => c.agent_host.publish,
+        Err(e) => return Readiness::NoHost(format!("HQ's settings could not be read: {e}")),
+    };
+    read_with(db, &cfg, repo, number, host, &mut hosts).await
+}
+
+async fn read_with(
+    db: &Database,
+    cfg: &PublishConfig,
+    repo: &str,
+    number: u64,
+    host: Option<&str>,
+    hosts: &mut Hosts<'_>,
+) -> Readiness {
+    let req = Req {
+        repo: repo.to_string(),
+        number,
+        sha: None,
+    };
+    match read_one(db, cfg, &req, host, hosts).await {
+        Ok(o) => Readiness::Ready(o),
+        Err(NotReady::NeverMerge(_)) => Readiness::NeverMerge,
+        Err(NotReady::NoHost(e)) => Readiness::NoHost(e.to_string()),
+        Err(NotReady::Refused(reason)) => Readiness::Blocked {
+            block: hq_core::merge_check::classify(&reason),
+            reason,
+        },
+    }
+}
+
+/// The arguments of the `merge` call for one pull request read at `sha`: what the card binds.
+pub fn merge_call(repo: &str, number: u64, sha: &str) -> Value {
+    json!({ "action": "merge", "prs": [{ "pr": format!("{repo}#{number}"), "sha": sha }] })
+}
+
+/// Whether `args` is a `merge` call for this pull request at this commit.
+pub fn is_merge_of(args: &Value, repo: &str, number: u64, sha: &str) -> bool {
+    changes_repository(args)
+        && requests(args).is_ok_and(|reqs| {
+            reqs.iter().any(|r| {
+                r.repo.eq_ignore_ascii_case(repo)
+                    && r.number == number
+                    && r.sha
+                        .as_deref()
+                        .is_some_and(|s| s.eq_ignore_ascii_case(sha))
+            })
+        })
+}
+
 /// Reads each pull request and says which are ready. Nothing is merged.
 async fn check_with(
     db: &Database,
@@ -315,39 +450,18 @@ async fn check_with(
     let (mut ready, mut refused) = (Vec::new(), Vec::new());
     for r in reqs {
         let shown = format!("{}#{}", r.repo, r.number);
-        if cfg.never_merges(&r.repo) {
-            refused.push(json!({
+        match read_one(db, cfg, r, host_arg, hosts).await {
+            Ok(o) => ready.push(json!({
                 "pr": shown,
-                "why": format!("HQ never merges in {}: {NEVER_MERGE_REASON}", r.repo),
-            }));
-            continue;
-        }
-        let name = host_arg
-            .map(str::to_string)
-            .or_else(|| host_of_repo(db, &r.repo));
-        let host = hosts.get(name.as_deref())?;
-        let read = MergeAsk {
-            repo: r.repo.clone(),
-            number: r.number,
-            approved_sha: None,
-        };
-        match ask_host(&host, read).await {
-            Ok(o) if o.repo.eq_ignore_ascii_case(&r.repo) && o.number == r.number => {
-                remember(&o, name.as_deref());
-                ready.push(json!({
-                    "pr": shown,
-                    "title": shown_title(&o.title),
-                    "branch": o.head_ref,
-                    "base": o.base,
-                    "sha": o.head_sha,
-                    "checks_passed": o.checks,
-                    "url": o.url,
-                }));
-            }
-            Ok(_) => refused.push(json!({
-                "pr": shown,
-                "why": "the host answered for a different pull request than the one asked about",
+                "title": shown_title(&o.title),
+                "branch": o.head_ref,
+                "base": o.base,
+                "sha": o.head_sha,
+                "checks_passed": o.checks,
+                "url": o.url,
             })),
+            // Opening the host failed: the whole call fails, as it always did.
+            Err(NotReady::NoHost(e)) => return Err(e),
             Err(e) => refused.push(json!({ "pr": shown, "why": e.to_string() })),
         }
     }

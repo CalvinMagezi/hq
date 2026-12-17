@@ -108,6 +108,56 @@ pub fn judge(f: &PrFacts) -> Result<(), String> {
     judge_checks(&f.checks)
 }
 
+/// Which rule [`judge`] broke, for a caller that must act on the kind and not on the wording. It
+/// reads the reason text back, so a test below pins every reason `judge` can give to a kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Block {
+    /// Merged or closed already: nothing is left to ask the owner.
+    NotOpen,
+    Draft,
+    Fork,
+    WrongBase,
+    Protected,
+    /// A merge conflict: the branch has to change before anyone can merge it.
+    Conflict,
+    /// GitHub has not worked out mergeability yet; the read is worth repeating shortly.
+    Computing,
+    MergeCommit,
+    /// A check failed, is still running, or none has reported: CI is not green (any more).
+    NotGreen,
+    /// A reason this list does not know (a host that words it differently).
+    Other,
+}
+
+/// The kind of rule a refusal reason from [`judge`] (or a host wrapping it) names.
+pub fn classify(reason: &str) -> Block {
+    let r = reason.to_ascii_lowercase();
+    if r.contains("not open") {
+        Block::NotOpen
+    } else if r.contains("is a draft") {
+        Block::Draft
+    } else if r.contains("comes from a fork") {
+        Block::Fork
+    } else if r.contains("not the default branch") {
+        Block::WrongBase
+    } else if r.contains("protected branch") {
+        Block::Protected
+    } else if r.contains("not mergeable (unknown)") {
+        Block::Computing
+    } else if r.contains("not mergeable") {
+        Block::Conflict
+    } else if r.contains("merge commit") {
+        Block::MergeCommit
+    } else if r.contains("checks failed")
+        || r.contains("checks still running")
+        || r.contains("no checks reported")
+    {
+        Block::NotGreen
+    } else {
+        Block::Other
+    }
+}
+
 fn judge_checks(checks: &[Check]) -> Result<(), String> {
     if checks.is_empty() {
         return Err("no checks reported, so HQ cannot tell the pull request is green".into());
@@ -350,6 +400,57 @@ mod tests {
             let why = judge(&f).unwrap_err();
             assert!(why.contains(want), "{want}: {why}");
         }
+    }
+
+    #[test]
+    fn every_reason_judge_gives_has_its_kind() {
+        type Case = (Box<dyn Fn(&mut PrFacts)>, Block);
+        let cases: Vec<Case> = vec![
+            (Box::new(|f| f.state = "MERGED".into()), Block::NotOpen),
+            (Box::new(|f| f.state = "CLOSED".into()), Block::NotOpen),
+            (Box::new(|f| f.is_draft = true), Block::Draft),
+            (Box::new(|f| f.cross_repository = true), Block::Fork),
+            (Box::new(|f| f.base = "develop".into()), Block::WrongBase),
+            (Box::new(|f| f.head_ref = "main".into()), Block::Protected),
+            (
+                Box::new(|f| f.mergeable = "CONFLICTING".into()),
+                Block::Conflict,
+            ),
+            (
+                Box::new(|f| f.mergeable = "UNKNOWN".into()),
+                Block::Computing,
+            ),
+            (Box::new(|f| f.merge_commits = 1), Block::MergeCommit),
+            (Box::new(|f| f.checks.clear()), Block::NotGreen),
+            (
+                Box::new(|f| {
+                    f.checks.push(Check {
+                        name: "lint".into(),
+                        state: CheckState::Failed,
+                    })
+                }),
+                Block::NotGreen,
+            ),
+            (
+                Box::new(|f| {
+                    f.checks.push(Check {
+                        name: "e2e".into(),
+                        state: CheckState::Pending,
+                    })
+                }),
+                Block::NotGreen,
+            ),
+        ];
+        for (mutate, want) in cases {
+            let mut f = green();
+            mutate(&mut f);
+            let why = judge(&f).unwrap_err();
+            assert_eq!(classify(&why), want, "{why}");
+            // A host wraps the reason in its own words; the kind survives.
+            let wrapped = format!("merge refused (refused): {why}. Fix what it names.");
+            assert_eq!(classify(&wrapped), want, "{wrapped}");
+        }
+        assert_eq!(classify("something new"), Block::Other);
     }
 
     #[test]
