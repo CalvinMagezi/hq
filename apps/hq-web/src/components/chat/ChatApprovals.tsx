@@ -3,6 +3,13 @@ import { ChevronRight, X } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApprovalCard } from '~/components/ui/ApprovalCard'
 import { SandboxGrantCard } from '~/components/ui/SandboxGrantCard'
+import { SecretRequestCard } from '~/components/ui/SecretRequestCard'
+import {
+  PENDING_SECRETS_QUERY_KEY,
+  listPendingSecrets,
+  secretReceiptText,
+  type SecretResolution,
+} from '~/lib/secretsApi'
 import { DialogAnswer, openDialog } from '~/components/notifications/DialogAnswer'
 import { SignOffActions, signOffKind } from '~/components/notifications/SignOffItem'
 import { ReviewedSafeButton } from './ReviewedSafeButton'
@@ -85,6 +92,14 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
     enabled: !!threadId,
     refetchInterval: POLL_MS,
   })
+  const pendingSecretsQuery = useQuery({
+    queryKey: PENDING_SECRETS_QUERY_KEY,
+    queryFn: listPendingSecrets,
+    enabled: !!threadId,
+    refetchInterval: POLL_MS,
+    retry: false,
+  })
+  const [secretReceipts, setSecretReceipts] = useState<SecretResolution[]>([])
   const [busy, setBusy] = useState<string | null>(null)
   const [errors, setErrors] = useState<Record<string, string | null>>({})
   // What the owner answered here, so the card stays in place with its outcome briefly instead of vanishing at once.
@@ -116,6 +131,7 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
       setOutcomes({})
       setDismissed({})
       setErrors({})
+      setSecretReceipts([])
       seenPending.current = new Set()
     }
     return clearTimers
@@ -186,7 +202,30 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
     void client.invalidateQueries({ queryKey: key })
   }
 
-  if (!threadId || (pending.length === 0 && otherPending.length === 0 && resolved.length === 0 && !waiting)) {
+  const resolvedSecretIds = new Set(secretReceipts.map((r) => r.request_id))
+  const threadSecrets = (pendingSecretsQuery.data ?? []).filter(
+    (req) =>
+      !resolvedSecretIds.has(req.request_id) &&
+      (!req.thread_id || req.thread_id === threadId),
+  )
+
+  const handleSecretResolved = (res: SecretResolution) => {
+    setSecretReceipts((prev) =>
+      prev.some((r) => r.request_id === res.request_id) ? prev : [...prev, res],
+    )
+    void client.invalidateQueries({ queryKey: PENDING_SECRETS_QUERY_KEY })
+    void client.invalidateQueries({ queryKey: key })
+  }
+
+  if (
+    !threadId ||
+    (pending.length === 0 &&
+      otherPending.length === 0 &&
+      resolved.length === 0 &&
+      threadSecrets.length === 0 &&
+      secretReceipts.length === 0 &&
+      !waiting)
+  ) {
     return otherwise ? <div className="hq-slot">{otherwise}</div> : null
   }
   return (
@@ -209,6 +248,23 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
               </button>
             </div>
           </section>
+        ))}
+        {secretReceipts.map((res) => (
+          <section
+            key={res.request_id}
+            className="a-card"
+            data-testid="secret-request-receipt"
+            aria-label={t('secret_receipt_label')}
+          >
+            <p className="text-xs break-words">{secretReceiptText(res)}</p>
+          </section>
+        ))}
+        {threadSecrets.map((req) => (
+          <SecretRequestCard
+            key={req.request_id}
+            request={req}
+            onResolved={handleSecretResolved}
+          />
         ))}
         {live.map((item) => (
           <ApprovalEntry

@@ -374,6 +374,38 @@ pub struct ExecAsk {
     pub timeout_secs: Option<u64>,
 }
 
+/// One secret variable to deliver over encrypted host RPC. `Debug` never prints the raw value.
+#[derive(Clone, PartialEq, Eq, Serialize)]
+pub struct SecretDeliverVar {
+    pub name: String,
+    pub value: String,
+}
+
+impl std::fmt::Debug for SecretDeliverVar {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SecretDeliverVar")
+            .field("name", &self.name)
+            .field("value", &"[REDACTED]")
+            .finish()
+    }
+}
+
+/// Zero-knowledge secret delivery payload sent over encrypted host RPC (`secret.deliver`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SecretDeliverAsk {
+    pub target_kind: String,
+    pub cwd: String,
+    pub env_file: String,
+    pub vars: Vec<SecretDeliverVar>,
+}
+
+/// Metadata-only outcome returned by `secret.deliver`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct SecretDeliverOutcome {
+    pub vars_delivered: Vec<String>,
+    pub target_summary: String,
+}
+
 /// One self-made tool for a host to run in its sandbox (`my_tool`). The host recomputes `digest`
 /// from the files and refuses a mismatch, so what runs is what the owner approved.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

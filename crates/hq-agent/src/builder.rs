@@ -214,6 +214,10 @@ pub struct SessionBuilder {
     permission_mode: PermissionMode,
     /// Where `PermissionMode::Default` asks the owner; set only for a chat the owner drives.
     owner_approval: Option<std::sync::Arc<crate::governance::OwnerApproval>>,
+    /// Zero-knowledge pending secret request store, when the surface supports secret intake.
+    secret_requests: Option<std::sync::Arc<hq_tools::secret_intake::SecretRequestStore>>,
+    /// Optional notification hook when a secret request is created.
+    on_secret_request: Option<crate::governance::SecretCreatedCallback>,
     /// If set, limits sub-agent spawning depth.
     subagent_depth: u32,
     /// Which interface this session serves.
@@ -272,6 +276,8 @@ impl SessionBuilder {
             security_profile: SecurityProfile::Guarded,
             permission_mode: PermissionMode::Default,
             owner_approval: None,
+            secret_requests: None,
+            on_secret_request: None,
             subagent_depth: 0,
             identity: None,
             session_profile: SessionProfile::Standard,
@@ -415,6 +421,17 @@ impl SessionBuilder {
         approval: Option<std::sync::Arc<crate::governance::OwnerApproval>>,
     ) -> Self {
         self.owner_approval = approval;
+        self
+    }
+
+    /// Attach the zero-knowledge secret request store for `secret_request`.
+    pub fn secret_requests(
+        mut self,
+        store: Option<std::sync::Arc<hq_tools::secret_intake::SecretRequestStore>>,
+        on_created: Option<crate::governance::SecretCreatedCallback>,
+    ) -> Self {
+        self.secret_requests = store;
+        self.on_secret_request = on_created;
         self
     }
 

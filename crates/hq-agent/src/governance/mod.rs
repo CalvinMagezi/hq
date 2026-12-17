@@ -40,6 +40,7 @@ mod owner_approval;
 mod owner_ask;
 pub mod parked;
 mod paths;
+mod secret_request;
 pub(crate) mod secrets;
 pub mod seen_urls;
 mod taint;
@@ -54,6 +55,7 @@ pub use owner_approval::{
 pub use owner_ask::{OWNER_ASK_TOOL, OwnerAskTool};
 pub use paths::system_temp_paths;
 use paths::{expand_with_canonical_forms, sensitive_denied_paths};
+pub use secret_request::{SECRET_REQUEST_TOOL, SecretCreatedCallback, SecretRequestTool};
 pub use secrets::{SecretTier, always_denied_roots, classify_path};
 pub use taint::{SOFT_SOURCE, TaintSink, TaintTracker, is_soft_source, is_untrusted_source};
 pub use tainted_calls::fetch_site;

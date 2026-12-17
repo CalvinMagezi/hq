@@ -1,0 +1,64 @@
+import { hqJson } from './hqAuth'
+
+export const PENDING_SECRETS_QUERY_KEY = ['pending-secrets'] as const
+export const SECRET_REQUEST_SOURCE = 'secret-request'
+
+export interface SecretVarSpec {
+  name: string
+  label?: string
+  optional?: boolean
+}
+
+export interface PendingSecretRequest {
+  request_id: string
+  thread_id?: string | null
+  host: string
+  target_kind: 'repo_env' | string
+  cwd: string
+  env_file: string
+  vars: SecretVarSpec[]
+  reason: string
+  created_at: string
+  expires_at: string
+}
+
+export interface SecretResolution {
+  status: 'delivered' | 'cancelled' | 'expired'
+  request_id: string
+  vars_delivered: string[]
+  target_summary: string
+}
+
+interface PendingSecretsResponse {
+  requests: PendingSecretRequest[]
+}
+
+export async function listPendingSecrets(): Promise<PendingSecretRequest[]> {
+  const res = await hqJson<PendingSecretsResponse>('/api/secrets/pending')
+  return res.requests ?? []
+}
+
+export async function fulfillSecretRequest(
+  id: string,
+  values: Record<string, string>,
+): Promise<SecretResolution> {
+  return hqJson<SecretResolution>(`/api/secrets/fulfill/${encodeURIComponent(id)}`, 'POST', {
+    values,
+  })
+}
+
+export async function cancelSecretRequest(id: string): Promise<SecretResolution> {
+  return hqJson<SecretResolution>(`/api/secrets/cancel/${encodeURIComponent(id)}`, 'POST')
+}
+
+/** Permanent metadata-only receipt line shown after fulfillment or cancellation. */
+export function secretReceiptText(res: SecretResolution): string {
+  if (res.status === 'delivered') {
+    const vars = res.vars_delivered.join(', ')
+    return `Delivered ${vars} -> ${res.target_summary} (not saved in chat)`
+  }
+  if (res.status === 'cancelled') {
+    return `Cancelled secret request for ${res.target_summary}`
+  }
+  return `Expired secret request for ${res.target_summary}`
+}

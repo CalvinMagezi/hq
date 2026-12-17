@@ -5,9 +5,8 @@
 use crate::detect::{AgentState, Dialog};
 use crate::error::HostError;
 use crate::exe_stamp::ExeStamp;
-use crate::host::{Host, McpEndpoint, PaneInfo, PaneStatus, ReadSource, SpawnSpec, Transport};
+use crate::host::{Host, McpEndpoint, PaneInfo, PaneStatus, SpawnSpec, Transport};
 use crate::proto::{ErrorBody, MAX_LINE_BYTES, PROTOCOL_VERSION, Request, Response};
-use crate::spawn_params::McpParams;
 use crate::token;
 use pane_token::confine_to_pane;
 use serde::Deserialize;
@@ -24,7 +23,9 @@ use std::time::{Duration, Instant};
 
 mod desk_arm;
 mod pane_token;
+mod params;
 mod wait;
+use params::*;
 
 const SOCKET_FILE: &str = "host.sock";
 /// The socket sandboxed agents get: pane tokens only, with its own connection
@@ -709,6 +710,23 @@ impl Conn {
                 crate::tool_run::call(&self.host, method, &params)
                     .map_err(|(code, message)| body(code, message))
             }
+            // Zero-knowledge secret delivery: writes to a git-ignored env file and registers in the output redactor.
+            "secret.deliver" => {
+                if let Some(lock) = self.host.lockdown_status() {
+                    return Err(body(
+                        "locked_down",
+                        format!(
+                            "this host is locked down ({}); nothing runs until it is unlocked there",
+                            lock.reason
+                        ),
+                    ));
+                }
+                let mut p: crate::secrets::DeliverRepoEnvRequest = parse(&params)?;
+                let root = self.workspace_root()?;
+                let outcome = crate::secrets::deliver_repo_env(&root, &mut p)
+                    .map_err(|e| body(e.code, e.message))?;
+                Ok(json!(outcome))
+            }
             "pr.merge" => {
                 let p: PrMergeParams = parse(&params)?;
                 let root = self.workspace_root()?;
@@ -951,6 +969,7 @@ impl Conn {
                 let text = host
                     .read(&p.name, p.source.into(), p.lines.unwrap_or(0))
                     .map_err(host_err)?;
+                let text = crate::secrets::redact_delivered(&text);
                 let (text, truncated) = tail_that_fits(text);
                 Ok(json!({ "text": text, "truncated": truncated }))
             }
@@ -961,7 +980,11 @@ impl Conn {
                     .read_since(&p.name, p.cursor.as_deref(), max)
                     .map_err(host_err)?;
                 // The reply must fit one line: drop the oldest new lines first, then screen rows.
-                let (mut lines, mut skipped, mut screen) = (read.lines, read.skipped, read.screen);
+                let (mut lines, mut skipped, mut screen) = (
+                    crate::secrets::redact_lines(read.lines),
+                    read.skipped,
+                    crate::secrets::redact_lines(read.screen),
+                );
                 let size = |l: &[String], s: &[String]| {
                     l.iter().chain(s).map(|x| x.len() + 8).sum::<usize>()
                 };
@@ -1061,290 +1084,6 @@ fn tail_that_fits(text: String) -> (String, bool) {
         start += newline + 1;
     }
     (text[start..].to_string(), true)
-}
-
-/// Most paths one `host.realpath` call resolves.
-const MAX_REALPATHS: usize = 64;
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Named {
-    name: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WorktreeAddParams {
-    /// A folder in the repository; the worktree is of the repository it is in.
-    repo: String,
-    /// Names the worktree's folder.
-    session: String,
-    branch: Option<String>,
-    detached: Option<String>,
-    /// Where a new branch starts; the folder's current commit when absent.
-    from: Option<String>,
-    /// Leave out the ignored files `.worktreeinclude` names; an older host refuses the field.
-    #[serde(default)]
-    no_copy: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WorktreeRemoveParams {
-    path: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WorktreeStatusParams {
-    path: String,
-    /// A commit or ref to count commits ahead of and behind.
-    against: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WorktreePublishParams {
-    path: String,
-    branch: String,
-    title: String,
-    #[serde(default)]
-    body: String,
-    repo_slug: Option<String>,
-    /// Run every check and report, push nothing.
-    #[serde(default)]
-    check_only: bool,
-    max_files: usize,
-    max_bytes: u64,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PrChecksParams {
-    repo: String,
-    number: u64,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ExecParams {
-    argv: Vec<String>,
-    cwd: String,
-    #[serde(default)]
-    timeout_secs: Option<u64>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PrMergeParams {
-    repo: String,
-    number: u64,
-    /// The commit the owner approved. Without it the host only reports readiness.
-    approved_sha: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct AnswerParams {
-    name: String,
-    /// The dialog's number, from `pending_seq`.
-    seq: u64,
-    option: Option<u32>,
-    #[serde(default)]
-    decline: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SpawnParams {
-    name: String,
-    argv: Vec<String>,
-    cwd: PathBuf,
-    agent: Option<String>,
-    resume_argv: Option<Vec<String>>,
-    #[serde(default)]
-    env: std::collections::BTreeMap<String, String>,
-    rows: Option<u16>,
-    cols: Option<u16>,
-    scrollback_rows: Option<usize>,
-    sandbox: Option<crate::sandbox::SandboxSpec>,
-    idle_ttl_secs: Option<u64>,
-    /// `pty` (the default) or `acp`.
-    transport: Option<String>,
-    /// HQ's MCP address and the session's token, for an ACP agent.
-    mcp: Option<McpParams>,
-    /// The model an ACP agent is switched to once its session is open.
-    model: Option<String>,
-    /// What the starter says about the agent: who started it, for what. Shown with the agent.
-    #[serde(default)]
-    meta: std::collections::BTreeMap<String, String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PollParams {
-    after: Option<u64>,
-    timeout_ms: Option<u64>,
-}
-
-/// The longest an `agent.wait` may hold a connection, whatever the caller asks.
-const MAX_WAIT_TIMEOUT_MS: u64 = 10 * 60 * 1000;
-
-fn clamp_wait(requested: Option<u64>) -> Duration {
-    Duration::from_millis(
-        requested
-            .unwrap_or(DEFAULT_WAIT_TIMEOUT_MS)
-            .min(MAX_WAIT_TIMEOUT_MS),
-    )
-}
-
-/// How long an `events.poll` waits when the caller names no timeout, and the
-/// most it may be asked to wait.
-const DEFAULT_POLL_MS: u64 = 25_000;
-const MAX_POLL_MS: u64 = 60_000;
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct McpConfigParams {
-    name: String,
-    agent: String,
-    url: String,
-    token: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct HookFlagsParams {
-    name: String,
-    agent: String,
-    /// The command policy the agent runs under, enforced by a Claude Code hook.
-    #[serde(default)]
-    policy: Option<Value>,
-    /// Whether the agent runs without the owner's own MCP servers: `true` for a strict helper,
-    /// `false` to lift it, absent to leave it as it was (a restart).
-    #[serde(default)]
-    isolate: Option<bool>,
-}
-
-/// Largest command policy an agent's hook is given.
-const MAX_POLICY_BYTES: usize = 64 * 1024;
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SetDetectParams {
-    name: String,
-    agent: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SetResumeParams {
-    name: String,
-    argv: Vec<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ReportParams {
-    name: Option<String>,
-    event: String,
-    notification_type: Option<String>,
-    session_id: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CredentialsParams {
-    name: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ResumeParams {
-    name: String,
-    #[serde(default)]
-    env: std::collections::BTreeMap<String, String>,
-    /// HQ's MCP address and the session's token, for an ACP agent being brought back.
-    #[serde(default)]
-    mcp: Option<McpParams>,
-}
-
-#[derive(Deserialize, Default, Clone, Copy)]
-#[serde(rename_all = "snake_case")]
-enum SourceParam {
-    Visible,
-    Recent,
-    #[default]
-    RecentUnwrapped,
-    Styled,
-}
-
-impl From<SourceParam> for ReadSource {
-    fn from(p: SourceParam) -> Self {
-        match p {
-            SourceParam::Visible => ReadSource::Visible,
-            SourceParam::Styled => ReadSource::Styled,
-            SourceParam::Recent => ReadSource::Recent,
-            SourceParam::RecentUnwrapped => ReadSource::RecentUnwrapped,
-        }
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ReadParams {
-    name: String,
-    #[serde(default)]
-    source: SourceParam,
-    lines: Option<usize>,
-}
-
-/// Lines an `agent.read_since` returns when the caller names no number, and the most it may ask for.
-const DEFAULT_SINCE_LINES: usize = 200;
-const MAX_SINCE_LINES: usize = 5_000;
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ReadSinceParams {
-    name: String,
-    cursor: Option<String>,
-    lines: Option<usize>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct TextParams {
-    name: String,
-    text: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct KeysParams {
-    name: String,
-    keys: Vec<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ResizeParams {
-    name: String,
-    rows: u16,
-    cols: u16,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WaitParams {
-    name: String,
-    until: String,
-    timeout_ms: Option<u64>,
-    quiet_ms: Option<u64>,
-    /// For `until: "state"`: the states to wait for.
-    #[serde(default)]
-    states: Vec<AgentState>,
-    /// For `until: "state"`: how long the state must hold.
-    stable_ms: Option<u64>,
 }
 
 /// What a restart would cut off: agents that are working or waiting, and plain commands.

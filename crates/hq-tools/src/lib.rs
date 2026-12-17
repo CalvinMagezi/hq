@@ -68,6 +68,7 @@ pub mod provenance;
 pub mod reminders;
 pub mod routines;
 pub mod scorecard;
+pub mod secret_intake;
 pub mod self_update;
 pub mod session_policy;
 pub mod session_search;

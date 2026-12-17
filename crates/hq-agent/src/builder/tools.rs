@@ -545,6 +545,14 @@ impl SessionBuilder {
                 approval.clone(),
                 taint.clone(),
             )));
+            if let Some(secret_store) = &self.secret_requests {
+                tools.push(Box::new(crate::governance::SecretRequestTool::new(
+                    secret_store.clone(),
+                    approval.clone(),
+                    taint.clone(),
+                    self.on_secret_request.clone(),
+                )));
+            }
         }
         tools
     }

@@ -5905,3 +5905,18 @@ host_ago_days:
 chat_approval_other_header: "Not from this chat"
 chat_reviewed_safe: "I checked this, it's safe"
 chat_reviewed_changed: "The chat changed, check again."
+
+# Secret requests: the card that takes a value an agent asked for (HQ-SECRET-001)
+secret_request_title: "Secret request"
+secret_request_target: "Target: {host} -> {path}"
+secret_request_optional: "optional"
+secret_request_placeholder_optional: "Optional value"
+secret_request_placeholder: "Enter secret value"
+secret_request_show: "Show {name}"
+secret_request_hide: "Hide {name}"
+secret_request_cancel: "Cancel"
+secret_request_deliver: "Save & Deliver"
+secret_request_delivering: "Delivering…"
+secret_request_deliver_failed: "Failed to deliver secrets"
+secret_request_cancel_failed: "Failed to cancel secret request"
+secret_receipt_label: "Secret delivery receipt"

@@ -104,6 +104,8 @@ mod report;
 #[cfg(unix)]
 mod sandbox;
 #[cfg(unix)]
+pub mod secrets;
+#[cfg(unix)]
 mod server;
 mod session_mcp;
 #[cfg(unix)]

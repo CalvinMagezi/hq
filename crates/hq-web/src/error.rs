@@ -16,6 +16,7 @@ pub(crate) enum ApiError {
     Forbidden(String),
     NotFound(String),
     Conflict(String),
+    Gone(String),
     Unprocessable(String),
     Unavailable(String),
     Internal(String),
@@ -44,6 +45,7 @@ impl ApiError {
             Self::Forbidden(_) => StatusCode::FORBIDDEN,
             Self::NotFound(_) => StatusCode::NOT_FOUND,
             Self::Conflict(_) => StatusCode::CONFLICT,
+            Self::Gone(_) => StatusCode::GONE,
             Self::Unprocessable(_) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
@@ -56,6 +58,7 @@ impl ApiError {
             | Self::Forbidden(m)
             | Self::NotFound(m)
             | Self::Conflict(m)
+            | Self::Gone(m)
             | Self::Unprocessable(m)
             | Self::Unavailable(m)
             | Self::Internal(m) => m,

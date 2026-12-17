@@ -1,0 +1,1 @@
+**Zero-knowledge secret intake for coding sessions.** Agents can now ask for API keys or tokens with `secret_request` and have you enter them in a masked card in chat or the Inbox. Values go straight to a git-ignored `.env` file on the target host with `0600` permissions, stay out of chat history and SQLite, and are redacted as `[REDACTED:<VAR>]` in host command and pane output.

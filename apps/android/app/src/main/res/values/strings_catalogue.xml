@@ -5890,4 +5890,17 @@
     <string name="chat_approval_other_header">Not from this chat</string>
     <string name="chat_reviewed_safe">I checked this, it\'s safe</string>
     <string name="chat_reviewed_changed">The chat changed, check again.</string>
+    <string name="secret_request_title">Secret request</string>
+    <string name="secret_request_target">Target: %1$s -&gt; %2$s</string>
+    <string name="secret_request_optional">optional</string>
+    <string name="secret_request_placeholder_optional">Optional value</string>
+    <string name="secret_request_placeholder">Enter secret value</string>
+    <string name="secret_request_show">Show %1$s</string>
+    <string name="secret_request_hide">Hide %1$s</string>
+    <string name="secret_request_cancel">Cancel</string>
+    <string name="secret_request_deliver">Save &amp; Deliver</string>
+    <string name="secret_request_delivering">Delivering…</string>
+    <string name="secret_request_deliver_failed">Failed to deliver secrets</string>
+    <string name="secret_request_cancel_failed">Failed to cancel secret request</string>
+    <string name="secret_receipt_label">Secret delivery receipt</string>
 </resources>
