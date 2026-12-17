@@ -122,6 +122,7 @@ async fn drive_due(state: &Arc<WsState>) {
     slots::rebalance(state, &cfg);
     settle::pass(state, &cfg).await;
     pipeline::sweep(state, &cfg).await;
+    pipeline::sweep_merged(state, &cfg).await;
     let every = checkin_minutes(&cfg);
     let due = match state
         .db

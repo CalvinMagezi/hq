@@ -58,7 +58,7 @@ Read from the task's comments, links and the three sessions' event logs.
 5. **Nothing happens on merge.** `pr_watch` sees `merged`, but I found no code in the pipeline or
    `pr_watch` that completes the task, records a checkpoint or starts the next slice. Task completion
    is the verifier (shadow mode on the Mac) or Calvin. Slots refill only when a pipeline step frees one
-   (publish or park), and only under a job card. Open (slice C).
+   (publish or park), and only under a job card. Fixed in slice C (`pipeline/merged.rs`).
 6. **No epic object above the task.** Initiatives and task waits exist, but nothing turns "build X" into
    an initiative with slices, lanes, acceptance and waits. The chat's model does it by hand each time.
    Open (slice E).
@@ -158,7 +158,7 @@ onward) are themselves the first epic to run through this flow once slices A to 
 |---|---|---|---|
 | A | Closed builder with unpublished commits is swept into review; publish remakes a removed worktree; reviewer is told the unverified list | It is the stall Calvin named; everything after it assumes work is not lost | In PR, unit tested |
 | B | Finish by evidence: a builder that finished a turn with a clean worktree and a commit, and has not reported after the usual pings, is treated as done. Covers tool-less lanes and a dropped MCP | Builder 1 above is this case | Open |
-| C | Merge closes the loop: a watched PR seen `merged` completes its task (checkpoint, `complete`) and frees a slot, so the next ready slice starts under a repo grant, no job card needed | Without it an epic stops after its first slice | Open |
+| C | Merge closes the loop: a watched PR seen `merged` completes its task and the next ready slice starts under the active job card and its caps; without a card the digest only names what is ready; the last slice says the initiative is complete | Without it an epic stops after its first slice | In PR, unit tested. A repo grant alone does not start work by itself: that stays behind the job card |
 | D | Unverified becomes work: items a review could not settle become child tasks (cap per slice), run by the same pipeline | Calvin's quoted "unverified" lines end up as work, not prose | Open |
 | E | `epic_plan`: one chat turn turns a request into an initiative, slices, waits, lanes, acceptance, and one plan card | The "ask once" front door; needs A to C to be safe | Open |
 | F | `verify` slice on the browser lane with evidence note and one-fix cap | Needs the Chrome extension tasks merged and Mac runs | Open |

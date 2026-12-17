@@ -23,11 +23,13 @@ use std::sync::Mutex;
 mod advisory;
 pub(crate) mod ci_fix;
 mod exit;
+mod merged;
 mod orphans;
 mod publish;
 mod scope;
 
 pub(super) use advisory::{advisory_waiting, advisory_wake};
+pub(super) use merged::sweep as sweep_merged;
 pub(super) use orphans::sweep;
 use scope::Scope;
 
@@ -150,6 +152,11 @@ pub(super) trait Ops: Send + Sync {
     async fn unpushed(&self, _host: &str, _folder: &str, _branch: &str) -> Option<(String, u32)> {
         None
     }
+    /// `OPEN`, `MERGED` or `CLOSED` for a pull request, read through the computer's own login.
+    /// `None` when it cannot be read now.
+    async fn pr_state(&self, _host: Option<&str>, _repo: &str, _number: u64) -> Option<String> {
+        None
+    }
     /// Uncommitted changes in a worktree and how far it is from `against`.
     async fn worktree(
         &self,
@@ -200,6 +207,26 @@ impl Ops for HostOps<'_> {
                 return None;
             }
             hq_tools::tasks::verify::artifact::parse_github_remote(out.stdout.trim())
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
+    async fn pr_state(&self, host: Option<&str>, repo: &str, number: u64) -> Option<String> {
+        use hq_tools::agent_host::{self, PrChecksAsk};
+        let (host, repo) = (host.map(String::from), repo.to_string());
+        tokio::task::spawn_blocking(move || {
+            let checks = agent_host::host(host.as_deref())
+                .ok()?
+                .pr_checks(&PrChecksAsk {
+                    repo: repo.clone(),
+                    number,
+                })
+                .ok()?;
+            // The host answers for the pull request asked about; anything else is not trusted.
+            (checks.repo.eq_ignore_ascii_case(&repo) && checks.number == number)
+                .then(|| checks.state.to_ascii_uppercase())
         })
         .await
         .ok()
@@ -948,6 +975,8 @@ fn deliver(state: &Arc<WsState>, thread: &str, session: &str, out: Outcome) {
     broadcast_sync(state, thread);
 }
 
+#[cfg(test)]
+mod merged_tests;
 #[cfg(test)]
 mod orphans_tests;
 #[cfg(test)]
