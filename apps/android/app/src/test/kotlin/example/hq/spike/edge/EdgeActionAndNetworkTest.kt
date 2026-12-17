@@ -138,12 +138,16 @@ class EdgeActionAndNetworkTest {
               "pr_url": "https://github.com/owner/hq/pull/12",
               "owner_thread": "th-1",
               "network_paused": false,
-              "diff_summary": {
-                "total_added": 5,
-                "total_removed": 2,
-                "files": [
-                  {"path": "src/a.rs", "added": 5, "removed": 2, "out_of_scope": false, "hunks": ["+fn ok() {}"]}
-                ]
+              "diff": {
+                "files": 2,
+                "added": 5,
+                "removed": 2,
+                "changed": [
+                  {"path": "src/a.rs", "kind": "modified", "added": 5, "removed": 2},
+                  {"path": "docs/b.md", "kind": "added", "added": 0, "removed": 0}
+                ],
+                "approved_out_of_scope": [],
+                "out_of_scope": ["src/a.rs"]
               }
             }
         """.trimIndent()
@@ -154,7 +158,10 @@ class EdgeActionAndNetworkTest {
 
         assertEquals(1, posted.size)
         assertTrue(coordinator.isCpuIdle("hs-edge-9"))
-        assertEquals(5, coordinator.diffFor("hs-edge-9")?.totalAdded)
+        val diff = coordinator.diffFor("hs-edge-9")
+        assertEquals(5, diff?.totalAdded)
+        assertEquals(2, diff?.filesChanged)
+        assertEquals(listOf(true, false), diff?.files?.map { it.outOfScope })
 
         val link = Links.parse("hq://helpers/hs-edge-9?diff=1")
         assertNotNull(link)

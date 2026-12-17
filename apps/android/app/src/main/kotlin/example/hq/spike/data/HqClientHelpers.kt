@@ -101,7 +101,7 @@ suspend fun HqClient.edgeDiff(id: String): EdgeDiffResponse =
             branch = o.optString("branch", ""),
             phase = o.optString("phase", ""),
             prUrl = o.optStringOrNull("pr_url"),
-            summary = EdgeDiffSummary.from(o.optJSONObject("diff_summary")) ?: EdgeDiffSummary(),
+            summary = EdgeDiffSummary.from(o.optJSONObject("diff")) ?: EdgeDiffSummary(),
         )
     }
 

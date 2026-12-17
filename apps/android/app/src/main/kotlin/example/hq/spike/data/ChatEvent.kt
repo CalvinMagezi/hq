@@ -3,7 +3,7 @@ package example.hq.spike.data
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** One changed file in a structured `hq-edge` diff summary. */
+/** One changed file in the `diff` payload of an `hq-edge` session. */
 data class EdgeDiffFile(
     val path: String,
     val added: Int,
@@ -11,20 +11,13 @@ data class EdgeDiffFile(
     val outOfScope: Boolean = false,
     val hunks: List<String> = emptyList(),
     val uncounted: Boolean = false,
-) {
-    companion object {
-        fun from(o: JSONObject): EdgeDiffFile = EdgeDiffFile(
-            path = o.optString("path", ""),
-            added = o.optInt("added", 0),
-            removed = o.optInt("removed", 0),
-            outOfScope = o.optBoolean("out_of_scope", false),
-            hunks = o.optJSONArray("hunks").strings(),
-            uncounted = o.optBoolean("uncounted", false),
-        )
-    }
-}
+)
 
-/** Structured compact diff summary returned by Rust `hq-edge`. */
+/**
+ * The compact `diff` payload Rust sends in `edge:progress` frames and `/api/harness-sessions/{id}/diff`:
+ * `files` (count), `added`, `removed`, `changed` (the listed files), `more`, `approx`, and `out_of_scope`
+ * (every changed path outside the declared scope).
+ */
 data class EdgeDiffSummary(
     val totalAdded: Int = 0,
     val totalRemoved: Int = 0,
@@ -38,13 +31,25 @@ data class EdgeDiffSummary(
     companion object {
         fun from(o: JSONObject?): EdgeDiffSummary? {
             if (o == null) return null
-            val arr: JSONArray? = o.optJSONArray("files")
-            val files = (0 until (arr?.length() ?: 0)).mapNotNull { i -> arr?.optJSONObject(i)?.let(EdgeDiffFile::from) }
+            val outside = o.optJSONArray("out_of_scope").strings().toSet()
+            val approx = o.optBoolean("approx", false)
+            val arr: JSONArray? = o.optJSONArray("changed")
+            val files = (0 until (arr?.length() ?: 0)).mapNotNull { i ->
+                val f = arr?.optJSONObject(i) ?: return@mapNotNull null
+                val path = f.optString("path", "")
+                EdgeDiffFile(
+                    path = path,
+                    added = f.optInt("added", 0),
+                    removed = f.optInt("removed", 0),
+                    outOfScope = path in outside,
+                    uncounted = approx,
+                )
+            }
             return EdgeDiffSummary(
-                totalAdded = o.optInt("total_added", 0),
-                totalRemoved = o.optInt("total_removed", 0),
+                totalAdded = o.optInt("added", 0),
+                totalRemoved = o.optInt("removed", 0),
                 files = files,
-                filesChanged = o.optInt("files_changed", files.size),
+                filesChanged = o.optInt("files", files.size),
             )
         }
     }
@@ -164,7 +169,7 @@ sealed interface ChatEvent {
                 blockedReason = o.optStringOrNull("blocked_reason"),
                 ownerThread = o.optStringOrNull("owner_thread"),
                 networkPaused = o.optBoolean("network_paused", false),
-                diffSummary = EdgeDiffSummary.from(o.optJSONObject("diff_summary")),
+                diffSummary = EdgeDiffSummary.from(o.optJSONObject("diff")),
             )
         }
 
