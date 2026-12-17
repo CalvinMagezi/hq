@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,11 +38,21 @@ class EdgeNetworkController(
     private suspend fun deliver(online: Boolean) {
         var wait = firstRetryMs
         // A lost "online" would leave edge sessions paused for good, so it is resent until HQ takes it.
-        while (runCatching { notifyDaemon(online) }.isFailure) {
+        while (!delivered(online)) {
             delay(wait)
             wait = minOf(wait * 2, MAX_RETRY_MS)
         }
     }
+
+    private suspend fun delivered(online: Boolean): Boolean =
+        try {
+            notifyDaemon(online)
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
 
     @Volatile
     private var registered = false
@@ -64,10 +75,11 @@ class EdgeNetworkController(
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
         manager = cm
         val initiallyOnline = isValidated(cm.getNetworkCapabilities(cm.activeNetwork))
-        onNetworkStateChanged(initiallyOnline)
         try {
             cm.registerDefaultNetworkCallback(callback)
             registered = true
+            // Only after registration succeeds: without a callback nothing would ever report recovery.
+            onNetworkStateChanged(initiallyOnline)
         } catch (_: SecurityException) {
             // Some OEM builds restrict network callbacks without extra state; stay online-assumed.
         } catch (_: RuntimeException) {

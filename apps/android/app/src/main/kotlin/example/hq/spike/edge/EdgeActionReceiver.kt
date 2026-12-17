@@ -15,6 +15,7 @@ import example.hq.spike.R
 import example.hq.spike.ServerProof
 import java.io.IOException
 import java.net.URL
+import java.net.URLEncoder
 import org.json.JSONObject
 
 /**
@@ -60,7 +61,9 @@ class EdgeActionReceiver : BroadcastReceiver() {
                 nm?.notify(EdgeProgressNotification.feedbackId(sessionId), feedback)
                 // Posting the live notification again ends the reply field's spinner.
                 val liveId = EdgeProgressNotification.notificationId(sessionId)
-                nm?.activeNotifications?.firstOrNull { it.id == liveId }?.let { nm.notify(liveId, it.notification) }
+                if (action == ACTION_STEER) {
+                    nm?.activeNotifications?.firstOrNull { it.id == liveId }?.let { nm.notify(liveId, it.notification) }
+                }
             } finally {
                 pending?.finish()
             }
@@ -75,10 +78,10 @@ class EdgeActionReceiver : BroadcastReceiver() {
 
     object LocalDaemonDispatcher : Dispatcher {
         override fun steer(context: Context, sessionId: String, text: String): Boolean =
-            post(context, "/api/harness-sessions/$sessionId/send", JSONObject().put("text", text))
+            post(context, "/api/harness-sessions/${URLEncoder.encode(sessionId, "UTF-8")}/send", JSONObject().put("text", text))
 
         override fun stop(context: Context, sessionId: String): Boolean =
-            post(context, "/api/harness-sessions/$sessionId/stop", JSONObject())
+            post(context, "/api/harness-sessions/${URLEncoder.encode(sessionId, "UTF-8")}/stop", JSONObject())
 
         private fun post(context: Context, path: String, body: JSONObject): Boolean {
             return try {

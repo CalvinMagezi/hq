@@ -105,6 +105,15 @@ pub(crate) async fn diff_handler(
 mod tests {
     use super::*;
 
+    /// Puts the process-global listener and network flag back, even if the test panics.
+    struct RestoreGlobals;
+    impl Drop for RestoreGlobals {
+        fn drop(&mut self) {
+            edge::progress::set_progress_listener(None);
+            edge::progress::set_network_online(true);
+        }
+    }
+
     fn state() -> Arc<WsState> {
         let vault = std::env::temp_dir().join(format!("hq-edge-api-test-{}", uuid::Uuid::new_v4()));
         Arc::new(WsState::new(vault, None))
@@ -112,6 +121,7 @@ mod tests {
 
     #[tokio::test]
     async fn network_handler_flips_online_state() {
+        let _restore = RestoreGlobals;
         let s = state();
         let resp = network_handler(State(s.clone()), Json(NetworkBody { online: false })).await;
         assert_eq!(resp.status(), axum::http::StatusCode::OK);
@@ -159,6 +169,7 @@ mod tests {
 
     #[tokio::test]
     async fn progress_listener_broadcasts_edge_progress_frame() {
+        let _restore = RestoreGlobals;
         let s = state();
         let mut rx = s.tx.subscribe();
         install_progress_listener(s);

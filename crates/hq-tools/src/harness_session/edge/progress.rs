@@ -120,6 +120,9 @@ pub fn set_network_online(online: bool) -> bool {
 pub async fn wait_for_network() {
     loop {
         let notified = NETWORK_NOTIFY.notified();
+        tokio::pin!(notified);
+        // notify_waiters only wakes registered waiters, so register before the re-check.
+        notified.as_mut().enable();
         if is_network_online() {
             return;
         }
@@ -150,5 +153,27 @@ mod tests {
         set_network_online(true);
         handle.await.unwrap();
         assert_eq!(woken.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn wait_for_network_returns_immediately_when_online() {
+        set_network_online(true);
+        tokio::time::timeout(std::time::Duration::from_millis(200), wait_for_network())
+            .await
+            .expect("online must not block");
+    }
+
+    #[tokio::test]
+    async fn wait_for_network_survives_flip_between_check_and_await() {
+        for _ in 0..50 {
+            set_network_online(false);
+            let waiter = tokio::spawn(wait_for_network());
+            tokio::task::yield_now().await;
+            set_network_online(true);
+            tokio::time::timeout(std::time::Duration::from_millis(500), waiter)
+                .await
+                .expect("wakeup lost")
+                .unwrap();
+        }
     }
 }
