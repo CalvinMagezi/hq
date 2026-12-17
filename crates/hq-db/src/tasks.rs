@@ -453,6 +453,9 @@ mod messages;
 mod now;
 mod org;
 mod origin;
+mod overview;
+#[cfg(test)]
+mod overview_tests;
 mod queue;
 mod refs;
 mod related;
@@ -491,6 +494,7 @@ pub use messages::*;
 pub use now::*;
 pub use org::*;
 pub use origin::{is_origin_tainted, mark_origin_tainted};
+pub use overview::overview;
 pub use queue::*;
 pub use refs::*;
 pub use related::*;
