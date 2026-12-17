@@ -99,4 +99,12 @@ class BridgeWireTest {
         assertFalse(JSONObject(BridgeWire.edgeRegister("hqpair://ticket/a")).has("replace"))
         assertEquals("edge_forget", JSONObject(BridgeWire.edgeForget()).getString("cmd"))
     }
+
+    @Test fun theConnectorCommandsAndEventsRoundTrip() {
+        val c = JSONObject(BridgeWire.connectorEnable(true))
+        assertEquals("connector_enable", c.getString("cmd"))
+        assertTrue(c.getBoolean("agree_to_ca_terms"))
+        assertEquals(BridgeEvent.ConnectorEnabled("https://x.edge.example.com", "http://127.0.0.1:5678"), parse("""{"event":"connector_enabled","public_url":"https://x.edge.example.com","consent_url":"http://127.0.0.1:5678"}"""))
+        assertEquals(BridgeEvent.ConnectorDisabled, parse("""{"event":"connector_disabled"}"""))
+    }
 }

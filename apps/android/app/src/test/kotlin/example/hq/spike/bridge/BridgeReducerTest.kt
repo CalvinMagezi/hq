@@ -117,4 +117,10 @@ class BridgeReducerTest {
         val stopped = BridgeReducer.stopped(fold(BridgeEvent.EdgeDigits("1")))
         assertTrue(stopped.edge is EdgeState.Failed)
     }
+
+    @Test fun theConnectorIsKnownOnlyWhileItIsOn() {
+        val on = fold(BridgeEvent.ConnectorEnabled("https://x.edge.example.com", "http://127.0.0.1:5678"))
+        assertEquals("https://x.edge.example.com", on.connector?.publicUrl)
+        assertNull(fold(BridgeEvent.ConnectorDisabled, from = on).connector)
+    }
 }

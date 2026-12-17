@@ -591,6 +591,27 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: python3 -I scripts/ci/pr-size.py --base "$BASE" --head "$HEAD" >> "$GITHUB_STEP_SUMMARY"
 
+  # A migration number another pull request has taken since this one was opened. Git merges two
+  # branches that add `NNN_*.sql` cleanly, so the unit test only fails after the second one lands.
+  # The checkout holds every branch as of this run, so the base is compared as it is now.
+  migrations:
+    name: Migration numbers
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compare with the base branch
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HQ_OFFLINE: "1"
+        run: |
+          sh scripts/check-migration-numbers-test.sh
+          sh scripts/check-migration-numbers.sh --base "origin/$BASE_REF"
+
   # The one check to require. It passes when every needed job passed or was skipped by the changes
   # job, and fails when any failed or was cancelled (a skipped job alone never fails it).
   ci-gate:
@@ -599,6 +620,7 @@ jobs:
     needs:
       - changes
       - rustfmt
+      - migrations
       - rust-lint
       - rust-test
       - rust-macos

@@ -63,6 +63,7 @@ pub mod note_keep;
 pub mod note_marks;
 pub mod notification_chat;
 pub mod now_suggestions;
+pub mod nudge_backoff;
 pub mod nudge_ledger;
 pub mod offers;
 pub mod owner_approvals;

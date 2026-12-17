@@ -147,6 +147,8 @@ object BridgeSupervisor {
         return sent
     }
     fun forgetEdge(): Boolean = send(BridgeWire.edgeForget())
+    fun enableConnector(): Boolean = send(BridgeWire.connectorEnable(agreeToCaTerms = true))
+    fun disableConnector(): Boolean = send(BridgeWire.connectorDisable())
     fun refreshEdge(): Boolean = send(BridgeWire.edgeStatus())
     fun dropEdgeResult() = flow.update(BridgeReducer::resetEdge)
     fun revoke(id: String): Boolean = send(BridgeWire.revoke(id))
@@ -264,6 +266,8 @@ object BridgeSupervisor {
         // The edge's relay is how the edge finds this phone, and the child reads its relay only when it starts.
         if (event is BridgeEvent.EdgeRegistered) setRelay(context, event.relay)
         if (event is BridgeEvent.EdgeForgotten && event.changed) setRelay(context, null)
+        // HQ reads the connector settings when it starts.
+        if (event is BridgeEvent.ConnectorEnabled || event is BridgeEvent.ConnectorDisabled) HubService.restartHq()
         if (event is BridgeEvent.Ready) {
             refreshPeers()
             refreshEdge()

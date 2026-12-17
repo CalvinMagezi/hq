@@ -15,5 +15,9 @@ in that order, once each, recording the file name (without `.sql`) in `schema_ve
 - **Numbers are consecutive.** `012` is shared by two old files and `006` was never used; those are
   the only exceptions (`KNOWN_SHARED_NUMBERS` and `KNOWN_MISSING_NUMBERS` in the same test), and
   nothing new belongs in either list.
+- **Catching a clash early.** `scripts/check-migration-numbers.sh` compares the migrations your
+  branch added with `origin/main` as it is now and says which number another branch has since
+  taken; `--fix` renames yours to the next free one. CI runs it on every pull request, so a stale
+  branch fails there before the unit test fails on `main`. Run it after every rebase.
 - **Finding the next number.** Run `scripts/next-migration-number.sh` for the next free `NNN`. Run
   it again after rebasing onto `main`, since another branch may have taken the number meanwhile.

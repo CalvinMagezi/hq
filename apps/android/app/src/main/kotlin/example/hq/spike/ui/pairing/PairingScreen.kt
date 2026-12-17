@@ -226,6 +226,7 @@ private fun Home(vm: PairingViewModel, ui: PairingUi, bridge: BridgeState) {
         if (bridge.edgeInfo != null) {
             Spacer(Modifier.height(12.dp))
             PillButton(PairingWords.EDGE_FORGET, primary = false, tag = "edge-forget") { vm.forgetEdge() }
+            ConnectorRow(vm, bridge)
         }
         Label("Paired with this phone")
         val peers = bridge.peers
@@ -283,6 +284,31 @@ private fun RelayDialog(current: String, onSave: (String?) -> Boolean, onClose: 
         dismissButton = { TextButton(onClick = onClose) { Text(PairingWords.RELAY_CANCEL, style = HqType.BodyBold, color = Mts.InkMuted) } },
         containerColor = Mts.Surface100,
     )
+}
+
+/** Turning the Claude connector on for the registered edge name, after the owner has read what it does. */
+@Composable
+private fun ConnectorRow(vm: PairingViewModel, bridge: BridgeState) {
+    var asking by remember { mutableStateOf(false) }
+    Spacer(Modifier.height(12.dp))
+    val on = bridge.connector
+    if (on == null) {
+        PillButton(PairingWords.CONNECTOR_ON, primary = false, tag = "connector-on") { asking = true }
+    } else {
+        Body(PairingWords.CONNECTOR_NEXT, Modifier.testTag("connector-next"))
+        Text(on.publicUrl + "/mcp", style = HqType.BodySm.copy(fontFamily = FontFamily.Monospace), color = Mts.Ink, modifier = Modifier.padding(vertical = 8.dp).testTag("connector-url"))
+        PillButton(PairingWords.CONNECTOR_OFF, primary = false, tag = "connector-off") { vm.disableConnector() }
+    }
+    if (asking) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { asking = false },
+            title = { Text(PairingWords.CONNECTOR_TITLE, style = HqType.BodyBold, color = Mts.Ink) },
+            text = { Text(PairingWords.CONNECTOR_TERMS, style = HqType.BodySm, color = Mts.InkMuted) },
+            confirmButton = { TextButton(onClick = { asking = false; vm.enableConnector() }, modifier = Modifier.testTag("connector-yes")) { Text(PairingWords.CONNECTOR_YES, style = HqType.BodyBold, color = Mts.BrandBlue) } },
+            dismissButton = { TextButton(onClick = { asking = false }) { Text(PairingWords.CONNECTOR_NO, style = HqType.BodyBold, color = Mts.InkMuted) } },
+            containerColor = Mts.Surface100,
+        )
+    }
 }
 
 /** Android may pause a sleeping app; the owner can allow this one to run freely (the same page as Settings, Keep running). */
