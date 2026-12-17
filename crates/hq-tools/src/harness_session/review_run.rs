@@ -132,6 +132,7 @@ fn review_request<'a>(
     lane: &'a str,
     prompt: &'a str,
     cwd: &'a std::path::Path,
+    worktree: Option<agent_host::WorktreeBase>,
 ) -> SpawnRequest<'a> {
     SpawnRequest {
         origin: None,
@@ -147,7 +148,7 @@ fn review_request<'a>(
         purpose: Some(Purpose::Review),
         observe: &[],
         model: None,
-        worktree: None,
+        worktree,
         owns: &[],
         policy: Some(command_policy::VERIFIER),
     }
@@ -155,12 +156,39 @@ fn review_request<'a>(
 
 /// Starts a review session on `lane` with `prompt` and waits up to `timeout` for its verdict.
 pub async fn run(db: &Arc<Database>, lane: &str, prompt: &str, timeout: Duration) -> Result<Ran> {
-    let host = agent_host::host(None).map_err(|e| anyhow::anyhow!("host unreachable: {e}"))?;
-    let dir = {
-        let (h, l) = (host.clone(), lane.to_string());
-        agent_host::blocking(move || workspace_start_dir(&h, None, LABEL, &l)).await??
+    run_in(db, lane, prompt, timeout, None).await
+}
+
+/// A commit of a repository a review reads, checked out detached for it alone.
+pub struct Checkout<'a> {
+    /// The host that holds the folder.
+    pub host: &'a str,
+    /// Any folder of the repository, such as the helper's own worktree.
+    pub repo_dir: &'a std::path::Path,
+    pub commit: &'a str,
+}
+
+/// [`run`], with the reviewer started in a detached worktree of `checkout` when one is given.
+pub async fn run_in(
+    db: &Arc<Database>,
+    lane: &str,
+    prompt: &str,
+    timeout: Duration,
+    checkout: Option<Checkout<'_>>,
+) -> Result<Ran> {
+    let host_name = checkout.as_ref().map(|c| c.host);
+    let host = agent_host::host(host_name).map_err(|e| anyhow::anyhow!("host unreachable: {e}"))?;
+    let dir = match &checkout {
+        Some(c) => c.repo_dir.to_path_buf(),
+        None => {
+            let (h, l) = (host.clone(), lane.to_string());
+            agent_host::blocking(move || workspace_start_dir(&h, None, LABEL, &l))
+                .await??
+                .path
+        }
     };
-    let report = spawn_on(db, host, review_request(lane, prompt, &dir.path)).await?;
+    let base = checkout.map(|c| agent_host::WorktreeBase::Detached(c.commit.to_string()));
+    let report = spawn_on(db, host, review_request(lane, prompt, &dir, base)).await?;
     let id = report["session_id"]
         .as_str()
         .ok_or_else(|| anyhow::anyhow!("the review session reported no id"))?
@@ -262,7 +290,7 @@ mod tests {
     #[test]
     fn a_review_session_is_read_only_belongs_to_no_task_and_is_never_the_workers() {
         let dir = std::path::Path::new("/tmp/review");
-        let req = review_request("codex", "p", dir);
+        let req = review_request("codex", "p", dir, None);
         assert_eq!(req.purpose, Some(Purpose::Review));
         assert!(req.mission_id.is_none() && req.parent.is_none() && req.worktree.is_none());
         assert!(req.owns.is_empty() && req.observe.is_empty());

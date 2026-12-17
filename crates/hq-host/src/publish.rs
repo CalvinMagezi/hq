@@ -54,6 +54,17 @@ pub struct Report {
     pub url: Option<String>,
     /// The pull request already existed for this branch.
     pub existing: bool,
+    /// The commit the checks ran on, which a review of this branch is keyed by.
+    pub head: String,
+    /// Lines added and removed across the whole change.
+    pub lines: u32,
+    /// Every changed line is a comment or blank, or every changed file is documentation.
+    pub docs_or_comments_only: bool,
+    /// The changed paths, as git lists them.
+    pub paths: Vec<String>,
+    /// The unified diff, only when it is small enough to read in one message.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diff: Option<String>,
 }
 
 struct Change {
@@ -117,6 +128,9 @@ pub fn publish_with(
         commits,
         url: None,
         existing: false,
+        head: head.clone(),
+        paths: changes.iter().map(|c| c.path.clone()).collect(),
+        ..facts_of(&path, &changes, &base)?
     };
     if req.check_only {
         return Ok(report);
@@ -148,6 +162,67 @@ fn check_replace(path: &Path, branch: &str, old: &str, base: &str) -> Result<(),
         ));
     }
     Ok(())
+}
+
+/// What a reviewer's risk sort needs: size, whether the change is only prose, and a small diff.
+fn facts_of(path: &Path, changes: &[Change], base: &str) -> Result<Report, WorktreeError> {
+    let fork = git(path, &["merge-base", base, "HEAD"])?;
+    let diff = git(
+        path,
+        &[
+            "diff",
+            "-U0",
+            "--no-renames",
+            "--no-textconv",
+            "--no-ext-diff",
+            &fork,
+            "HEAD",
+        ],
+    )?;
+    let (mut lines, mut code_lines) = (0u32, 0u32);
+    for l in diff.lines() {
+        let body = match (l.strip_prefix('+'), l.strip_prefix('-')) {
+            (Some(b), _) if !l.starts_with("+++") => b,
+            (_, Some(b)) if !l.starts_with("---") => b,
+            _ => continue,
+        };
+        lines += 1;
+        if !is_comment_or_blank(body) {
+            code_lines += 1;
+        }
+    }
+    let all_docs = changes
+        .iter()
+        .all(|c| hq_core::publish_check::is_doc_path(&c.path));
+    let small = diff.len() <= MAX_REVIEW_DIFF_BYTES;
+    Ok(Report {
+        repo: String::new(),
+        branch: String::new(),
+        base: String::new(),
+        files: 0,
+        bytes: 0,
+        commits: 0,
+        url: None,
+        existing: false,
+        head: String::new(),
+        lines,
+        docs_or_comments_only: all_docs || code_lines == 0,
+        paths: Vec::new(),
+        diff: small.then_some(diff),
+    })
+}
+
+const MAX_REVIEW_DIFF_BYTES: usize = 24 * 1024;
+/// Only openers that cannot start code: `#[derive]`, `*ptr` and `--x` are not here.
+const COMMENT_PREFIXES: [&str; 7] = ["//", "# ", "/*", "* ", "*/", "-- ", "<!--"];
+
+fn is_comment_or_blank(line: &str) -> bool {
+    let t = line.trim();
+    // Code after a closing `*/` makes the line code, not a comment.
+    if t.rfind("*/").is_some_and(|i| !t[i + 2..].trim().is_empty()) {
+        return false;
+    }
+    t.is_empty() || t == "#" || COMMENT_PREFIXES.iter().any(|p| t.starts_with(p))
 }
 
 fn check_text(req: &Request) -> Result<(), WorktreeError> {
@@ -958,5 +1033,29 @@ mod tests {
         let mut req = f.req("feat/x");
         req.path = &f.origin;
         assert!(matches!(f.publish(&req), Err(WorktreeError::Invalid(_))));
+    }
+
+    #[test]
+    fn a_check_only_report_carries_what_a_reviewer_sorts_by() {
+        let f = fixture();
+        f.commit("src/a.rs", "// only a note\n\n");
+        let mut req = f.req("feat/x");
+        req.check_only = true;
+        req.repo_slug = None;
+        let r = f.publish(&req).unwrap();
+        assert_eq!(r.head.len(), 40);
+        assert_eq!(r.paths, ["src/a.rs"]);
+        assert!(r.docs_or_comments_only && r.lines >= 1);
+        assert!(r.diff.as_deref().is_some_and(|d| d.contains("only a note")));
+        f.commit("src/b.rs", "#[derive(Debug)]\nstruct S;\n");
+        let r = f.publish(&req).unwrap();
+        assert!(!r.docs_or_comments_only, "an attribute is code");
+    }
+
+    #[test]
+    fn markdown_only_changes_count_as_docs() {
+        assert!(!is_comment_or_blank("*/ evil();"));
+        assert!(is_comment_or_blank("/* note */"));
+        assert!(is_comment_or_blank("   ") && !is_comment_or_blank("*p = 1;"));
     }
 }

@@ -147,6 +147,8 @@ struct Worktree {
     path: String,
     branch: String,
     task: Option<String>,
+    /// The agent that wrote the work, so its review is asked of another.
+    harness: String,
 }
 
 fn worktree_of(db: &Database, session_id: &str) -> Result<Worktree> {
@@ -168,6 +170,7 @@ fn worktree_of(db: &Database, session_id: &str) -> Result<Worktree> {
         path,
         branch,
         task: row.mission_id,
+        harness: row.harness,
     })
 }
 
@@ -202,10 +205,33 @@ pub(super) async fn publish_with(
     db: &Arc<Database>,
     cfg: &PublishConfig,
     session_id: &str,
+    text: (&str, &str),
+    replace: Option<&str>,
+    team: bool,
+    host: impl FnOnce(&str) -> Result<Host>,
+) -> Result<Value> {
+    let live: Arc<dyn pre_pr_review::Reviewers> = Arc::new(pre_pr_review::Live {
+        db: db.clone(),
+        cfg: if cfg.pre_pr_review.enabled {
+            hq_core::config::HqConfig::load().unwrap_or_default()
+        } else {
+            hq_core::config::HqConfig::default()
+        },
+    });
+    let pending = pre_pr_review::shared();
+    publish_reviewed(db, cfg, session_id, text, replace, team, host, (&live, pending)).await
+}
+
+/// [`publish_with`] with the reviewers passed in so a test can script them.
+pub(super) async fn publish_reviewed(
+    db: &Arc<Database>,
+    cfg: &PublishConfig,
+    session_id: &str,
     (title, body): (&str, &str),
     replace: Option<&str>,
     team: bool,
     host: impl FnOnce(&str) -> Result<Host>,
+    (reviewers, reviews): (&Arc<dyn pre_pr_review::Reviewers>, &pre_pr_review::Pending),
 ) -> Result<Value> {
     if !cfg.enabled {
         bail!("publishing for helpers is turned off (agent_host.publish.enabled)");
@@ -308,12 +334,35 @@ pub(super) async fn publish_with(
             ),
         }
     }
+    let subject = pre_pr_review::Subject {
+        session: session_id,
+        author_lane: &wt.harness,
+        task: wt.task.as_deref(),
+        host: &wt.host,
+        worktree: &wt.path,
+    };
+    let brief = pre_pr_review::Brief {
+        title,
+        body,
+        plan: &plan,
+    };
+    let review =
+        match pre_pr_review::run(db, &cfg.pre_pr_review, &subject, &brief, reviewers, reviews)
+            .await?
+        {
+            pre_pr_review::Gate::Refuse(refusal) => return Ok(refusal),
+            pre_pr_review::Gate::Proceed(review) => review,
+        };
     ask.check_only = false;
     ask.repo_slug = Some(plan.repo.clone());
     credit_body(cfg, &plan.repo, &mut ask.body);
     let done = call(db, &host, &ask).await?;
     record(db, session_id, &wt, &done);
-    Ok(published(&done))
+    let mut out = published(&done);
+    if let (Some(review), Some(map)) = (review, out.as_object_mut()) {
+        map.insert("review".into(), review);
+    }
+    Ok(out)
 }
 
 /// Puts the owner's contributor trailer last in the pull request description when the repository
@@ -1117,5 +1166,73 @@ mod tests {
             .unwrap();
         let said = f.publish(&asking()).await.unwrap();
         assert_eq!(said["status"], "pending_owner_approval");
+    }
+
+    struct Refusing;
+
+    #[async_trait]
+    impl pre_pr_review::Reviewers for Refusing {
+        async fn advise(
+            &self,
+            _: &str,
+            _: &str,
+            _: &pre_pr_review::Brief,
+        ) -> Result<pre_pr_review::Opinion> {
+            bail!("declined")
+        }
+        async fn lanes(&self) -> Result<Vec<pre_pr_review::Candidate>> {
+            Ok(vec![pre_pr_review::Candidate {
+                lane: "agy".into(),
+                family: "google".into(),
+                pressed: false,
+            }])
+        }
+        async fn helper(
+            &self,
+            lane: &pre_pr_review::Candidate,
+            _: &str,
+            _: &pre_pr_review::At,
+        ) -> Result<pre_pr_review::Opinion> {
+            Ok(pre_pr_review::Opinion {
+                approve: false,
+                findings: vec!["a.rs: missing check".into()],
+                reviewer: lane.lane.clone(),
+                family: lane.family.clone(),
+            })
+        }
+        fn family_of_lane(&self, _: &str) -> String {
+            "openai".into()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_review_that_wants_changes_stops_the_push() {
+        let plan = r#"{"repo":"acme/widgets","branch":"feat/x","base":"main","files":2,"bytes":10,"commits":1,"head":"abc123","lines":400,"paths":["src/a.rs"]}"#;
+        let f = fixture(DONE);
+        std::fs::write(f.dir.path().join("plan.json"), plan).unwrap();
+        let mut cfg = PublishConfig::default();
+        cfg.pre_pr_review.enabled = true;
+        let host = f.host();
+        let reviewers: Arc<dyn pre_pr_review::Reviewers> = Arc::new(Refusing);
+        let pending = pre_pr_review::Pending::default();
+        let out = publish_reviewed(
+            &f.db,
+            &cfg,
+            SESSION,
+            ("Add", "Because."),
+            None,
+            false,
+            |_| Ok(host),
+            (&reviewers, &pending),
+        )
+        .await
+        .unwrap();
+        assert_eq!(out["status"], "review_changes_needed");
+        assert_eq!(out["rounds_remaining"], 1);
+        let calls = std::fs::read_to_string(f.dir.path().join("calls.log")).unwrap();
+        assert!(
+            !calls.contains("check_only\":false"),
+            "nothing was pushed: {calls}"
+        );
     }
 }

@@ -381,6 +381,17 @@ pub struct PublishOutcome {
     pub url: Option<String>,
     #[serde(default)]
     pub existing: bool,
+    /// What the review gate reads; an older host sends none of it.
+    #[serde(default)]
+    pub head: String,
+    #[serde(default)]
+    pub lines: u32,
+    #[serde(default)]
+    pub docs_or_comments_only: bool,
+    #[serde(default)]
+    pub paths: Vec<String>,
+    #[serde(default)]
+    pub diff: Option<String>,
 }
 
 /// A pull request whose check status the host reads with its own `gh` login.

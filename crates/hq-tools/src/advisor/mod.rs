@@ -63,6 +63,38 @@ pub fn create_advisor_tools(db: Arc<Database>, config: &HqConfig) -> Vec<Box<dyn
     ))]
 }
 
+/// One advisor call made by HQ itself, not by a model's tool call: the pre-PR review of a small
+/// change. HQ writes the briefing, so the session counts as clean; `avoid_family` names the
+/// author's family so the answer comes from another one. Declined when `advisor.enabled` is off.
+pub async fn advise_once(
+    db: Arc<Database>,
+    config: &HqConfig,
+    run: &str,
+    avoid_family: &str,
+    briefing: (&str, &str, &str),
+) -> Result<Value> {
+    if !config.advisor.enabled {
+        return Ok(json!({ "status": "declined", "reason": "advisor.enabled is off" }));
+    }
+    let tool = AdvisorTool::new(
+        db,
+        config.advisor.clone(),
+        Candidates::Config(Box::new(config.clone()), OnceLock::new()),
+    );
+    let (question, context, my_take) = briefing;
+    let args = json!({
+        "question": question,
+        "context": context,
+        "my_take": my_take,
+        "lens": "adversarial",
+        "depth": "quick",
+        NATIVE_RUN_ARG: run,
+        NATIVE_TAINTED_ARG: false,
+        NATIVE_MODEL_ARG: avoid_family,
+    });
+    tool.execute(args).await
+}
+
 /// Where the backends come from: the config (built on first use), or a fixed list in a test.
 enum Candidates {
     Config(Box<HqConfig>, OnceLock<Vec<Candidate>>),
