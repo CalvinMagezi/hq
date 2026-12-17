@@ -23,6 +23,7 @@ use std::sync::Mutex;
 mod advisory;
 pub(crate) mod ci_fix;
 mod exit;
+mod followups;
 mod merged;
 mod orphans;
 mod publish;
@@ -75,6 +76,9 @@ const WAKE_EXITED: &str = "exited";
 pub(super) enum Verdict {
     Approved,
     ChangesNeeded(String),
+    /// Nothing failed, but the reviewer could not settle some points (`unclear`). A builder may be
+    /// able to show them once; after that they are follow-up work, not a reason to hold the work.
+    Unsettled(Vec<String>),
 }
 
 /// Approved only when every criterion passed and no flag went unjustified. A verdict that cannot
@@ -87,17 +91,15 @@ pub(super) fn parse_verdict(text: &str) -> Verdict {
     let Some(criteria) = v["criteria"].as_array().filter(|c| !c.is_empty()) else {
         return unreadable();
     };
-    let mut findings: Vec<String> = criteria
-        .iter()
-        .filter(|c| c["result"].as_str() != Some("pass"))
-        .map(|c| {
-            finding(
-                &c["text"],
-                &c["note"],
-                c["result"].as_str().unwrap_or("unclear"),
-            )
-        })
-        .collect();
+    let mut findings: Vec<String> = Vec::new();
+    let mut unsettled: Vec<String> = Vec::new();
+    for c in criteria {
+        match c["result"].as_str() {
+            Some("pass") => {}
+            Some("unclear") => unsettled.push(finding(&c["text"], &c["note"], "unclear")),
+            other => findings.push(finding(&c["text"], &c["note"], other.unwrap_or("unclear"))),
+        }
+    }
     if let Some(flags) = v["flags_addressed"].as_array() {
         findings.extend(
             flags
@@ -106,9 +108,13 @@ pub(super) fn parse_verdict(text: &str) -> Verdict {
                 .map(|f| finding(&f["kind"], &f["note"], "flag not justified")),
         );
     }
-    if findings.is_empty() {
+    if findings.is_empty() && unsettled.is_empty() {
         Verdict::Approved
+    } else if findings.is_empty() {
+        Verdict::Unsettled(unsettled)
     } else {
+        // Everything the review found is handed to the fix round, the unclear points with it.
+        findings.extend(unsettled);
         Verdict::ChangesNeeded(settle::one_line(&findings.join(" | "), FINDINGS_CHARS))
     }
 }
@@ -133,6 +139,9 @@ pub(super) enum Action {
 pub(super) fn step(verdict: Option<&Verdict>, fixes_used: u32) -> Action {
     match verdict {
         Some(Verdict::Approved) => Action::Publish,
+        // The builder gets one round to show what the review could not see; what is still unclear
+        // after that is filed as follow-up work and the change goes on.
+        Some(Verdict::Unsettled(_)) if fixes_used > 0 => Action::Publish,
         _ if fixes_used < MAX_FIX_ROUNDS => Action::Fix {
             round: fixes_used + 1,
         },
@@ -605,6 +614,9 @@ async fn review_reported(
             settled(ctx, &reviewer.id);
             let findings = match verdict {
                 Some(Verdict::ChangesNeeded(f)) => f,
+                Some(Verdict::Unsettled(points)) => {
+                    settle::one_line(&points.join(" | "), FINDINGS_CHARS)
+                }
                 _ => "the reviewer filed no readable verdict".to_string(),
             };
             fix(ctx, task, scope, &builder_id, &findings).await

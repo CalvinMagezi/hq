@@ -127,9 +127,16 @@ pub(super) async fn publish(
     builder: &str,
     reviewer: &str,
 ) -> Outcome {
+    let points = followups::points_of(ctx.db, reviewer);
+    let closing = if points.is_empty() {
+        "Reviewed by an independent helper with no open findings. Merging is left to the owner."
+            .to_string()
+    } else {
+        followups::body_note(&points)
+    };
     let mut args = json!({
         "title": format!("{}: {}", task.display_id, task.title),
-        "body": format!("{}\n\nReviewed by an independent helper with no open findings. Merging is left to the owner.", pr_summary(ctx, builder)),
+        "body": format!("{}\n\n{closing}", pr_summary(ctx, builder)),
         CALLER_SESSION_ARG: builder,
     });
     // A rebased branch replaces the push it came from, and only while the remote is still there.
@@ -140,7 +147,7 @@ pub(super) async fn publish(
     }
     let fault = match ctx.ops.call(PUBLISH_TOOL, args).await {
         Ok(v) if v["status"] == "published" => {
-            return published(ctx, task, scope, builder, &v).await;
+            return published(ctx, task, scope, (builder, reviewer), &v).await;
         }
         Ok(v) => {
             let said = v["message"]
@@ -230,7 +237,7 @@ async fn published(
     ctx: &Ctx<'_>,
     task: &Task,
     scope: &Scope,
-    builder: &str,
+    (builder, reviewer): (&str, &str),
     done: &Value,
 ) -> Outcome {
     let url = done["url"].as_str().unwrap_or_default();
@@ -267,8 +274,14 @@ async fn published(
             task.display_id
         ),
     };
+    let mut digest = vec![line];
+    digest.extend(followups::file(
+        ctx,
+        task,
+        &followups::points_of(ctx.db, reviewer),
+    ));
     Outcome {
-        digest: vec![line],
+        digest,
         freed: true,
         ..Outcome::default()
     }
