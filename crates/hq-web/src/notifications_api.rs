@@ -1210,6 +1210,9 @@ pub(crate) async fn notification_action_handler(
         }
     }
     info!(id = %id, action = %body.action, new_state = engagement, "notification action executed");
+    // The call waiting for this answer, inside its turn or parked, goes on now and not at its next poll.
+    hq_agent::governance::ring_answer_bell();
+    crate::owner_resume::look_now();
     state.broadcast(
         &serde_json::json!({
             "type": "notification:resolved",

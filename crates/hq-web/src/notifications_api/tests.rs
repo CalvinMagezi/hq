@@ -1519,3 +1519,57 @@ fn notifications_emit_top_level_chat_from_keys_and_tables_only() {
         serde_json::Value::Null
     );
 }
+
+/// Diagnostic, not a gate: how long the Allow tap spends in HQ itself on a store with a real amount of history.
+/// Run with `cargo test -p hq-web --lib -- --ignored --nocapture answer_handler_time`.
+#[tokio::test]
+#[ignore = "timing diagnostic; run by hand"]
+async fn answer_handler_time_on_a_store_with_history() {
+    use hq_core::types::{ValueItem, ValueKind};
+    use hq_db::value_items as vi;
+    let dir = tempfile::tempdir().unwrap();
+    let state = Arc::new(WsState::new(dir.path().to_path_buf(), None));
+    for n in 0..3000 {
+        let mut item = ValueItem::new("owner-approval", ValueKind::ActionNeeded, "Run it?", "b")
+            .with_dedup_key(format!("owner:old{n}"));
+        item.id = format!("feed{n:04}-0000");
+        vi::insert(&state.db, &item).unwrap();
+        vi::set_delivered(&state.db, &item.id).unwrap();
+        if n % 2 == 0 {
+            vi::approve_by_id(&state.db, &item.id).unwrap();
+        }
+    }
+    let mut item = ValueItem::new("owner-approval", ValueKind::ActionNeeded, "Run it?", "b")
+        .with_dedup_key("owner:now");
+    item.id = "beef0001-0000".into();
+    vi::insert(&state.db, &item).unwrap();
+    vi::set_delivered(&state.db, "beef0001-0000").unwrap();
+    let started = std::time::Instant::now();
+    let body = NotificationActionRequest {
+        action: "approve".into(),
+        starter: None,
+        minutes: None,
+        until: None,
+    };
+    let res = notification_action_handler(
+        State(state.clone()),
+        AxumPath("val_beef0001-0000".into()),
+        Json(body),
+    )
+    .await;
+    println!(
+        "answer handler: {:?} (status {})",
+        started.elapsed(),
+        res.status()
+    );
+    let started = std::time::Instant::now();
+    let list = aggregate_notifications(&state.db, None, None, 100, true).unwrap();
+    println!(
+        "list refetch (all, 100): {:?} ({} items)",
+        started.elapsed(),
+        list.notifications.len()
+    );
+    let started = std::time::Instant::now();
+    let _ = aggregate_notifications(&state.db, Some("pending"), None, 50, false).unwrap();
+    println!("pending refetch (50): {:?}", started.elapsed());
+}

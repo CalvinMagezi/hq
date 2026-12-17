@@ -35,11 +35,23 @@ const APPROVED: &str = "approved";
 /// Arguments longer than this are not repeated in the prompt: the model has the call in its history.
 const MAX_ARGS_CHARS: usize = 4000;
 
+/// Rung when the owner answers a request, so a parked call goes on now and not at the next tick.
+static ANSWERED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// Asks the watcher to look at the parked calls now. One ring is kept for a pass that is already running.
+pub(crate) fn look_now() {
+    ANSWERED.notify_one();
+}
+
 pub(crate) fn spawn_owner_resume(state: Arc<WsState>) {
     tokio::spawn(async move {
         let mut pass = tokio::time::interval(PASS_EVERY);
+        pass.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
-            pass.tick().await;
+            tokio::select! {
+                _ = pass.tick() => {}
+                () = ANSWERED.notified() => {}
+            }
             run_pass(&state, chrono::Utc::now().timestamp()).await;
         }
     });

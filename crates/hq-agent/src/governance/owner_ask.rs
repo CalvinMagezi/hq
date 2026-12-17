@@ -125,11 +125,18 @@ impl OwnerAskTool {
     async fn wait(&self, id: &str, limit: Duration) -> Result<Answer, String> {
         let deadline = tokio::time::Instant::now() + limit;
         loop {
+            let bell = super::owner_approval::answer_bell().notified();
+            tokio::pin!(bell);
+            bell.as_mut().enable();
             let answer = self.answer(id)?;
-            if answer != Answer::Waiting || tokio::time::Instant::now() >= deadline {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if answer != Answer::Waiting || left.is_zero() {
                 return Ok(answer);
             }
-            tokio::time::sleep(APPROVAL_POLL).await;
+            tokio::select! {
+                () = &mut bell => {}
+                () = tokio::time::sleep(APPROVAL_POLL.min(left)) => {}
+            }
         }
     }
 

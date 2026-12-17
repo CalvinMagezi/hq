@@ -51,7 +51,7 @@ mod trackers;
 use governed_tool::GovernedTool;
 pub use owner_approval::{
     AskedBecause, FolderCover, OwnerApproval, STREAK_NUDGE_AT, STREAK_TOOLS, STREAK_WINDOW_SECS,
-    Zone, approval_scope, needs_owner, owner_approval_prefix, zone_of,
+    Zone, approval_scope, needs_owner, owner_approval_prefix, ring_answer_bell, zone_of,
 };
 pub use owner_ask::{OWNER_ASK_TOOL, OwnerAskTool};
 pub use paths::system_temp_paths;
