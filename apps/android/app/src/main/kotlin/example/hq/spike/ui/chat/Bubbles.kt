@@ -161,6 +161,7 @@ fun ReplyBubble(
     ReplyCards(cards, message.createdAt.let { if (it.isBlank()) "just now" else ChatTime.since(it) }, blocks, Modifier.padding(top = 12.dp))
     // A notice is an owner-facing line, not an answer: it carries no footer.
     if (message.tools.isNotEmpty() && message.work.notice == null) QuietFooter(message.tools, if (onUsed != null && !lifted) ({ onUsed(message.id) }) else null)
+    AdviceChips(message.advice, Modifier.padding(top = 12.dp))
     blocks.onOpenTopic?.let { open -> if (message.work.fromTopics.isNotEmpty()) FromTopicChips(message.work.fromTopics, open) }
     // Only a saved reply knows its turn: the line asks HQ what Undo would do, so an old reply shows what is true now.
     // The copy lifted over the message sheet is for reading and copying: it draws none of the lines below that act (Undo, Forget, answer buttons, cards), which the real reply under it keeps.
@@ -261,6 +262,8 @@ fun LiveReplyBubble(live: LiveReply, blocks: BlockActions) = ReplyFrame {
         ) { live.steps.forEach { Step(it.line.text(), it.done) } }
     }
     if (live.text.isNotBlank()) ReplyBody(live.text, blocks, Modifier.padding(top = 8.dp), streaming = true)
+    AdviceRunningLine(live.advising, Modifier.padding(top = 8.dp))
+    AdviceChips(live.advice, Modifier.padding(top = 8.dp))
 }
 
 @Composable
