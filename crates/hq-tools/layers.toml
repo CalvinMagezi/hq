@@ -101,6 +101,7 @@ shortcuts = 18
 # 19: downstream of the tangle
 advisor = 19
 approval_note = 19
+briefs = 19
 calendar = 19
 capabilities = 19
 collection_tip = 19

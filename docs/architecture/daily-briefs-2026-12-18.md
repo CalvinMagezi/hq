@@ -101,8 +101,8 @@ text" and is never offered as a kickoff.
 
 ### 4.4 When to say nothing
 
-Evaluated in this order, the first hit wins. Every hit writes one `nudge_ledger` row, outcome
-`withheld`, source `brief`, rule as named. Nothing else happens: no item, no notice, no push.
+Evaluated in this order, the first hit wins. Every hit except `off`, `cap` and `late` writes one `nudge_ledger` row, outcome
+`withheld`, source `brief`, rule as named (those three repeat every pass and are not news). Nothing else happens: no item, no notice, no push.
 
 | Rule name | Condition | Why |
 |---|---|---|

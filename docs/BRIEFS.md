@@ -1,0 +1,44 @@
+# Daily briefs
+
+Three short cards a day: a morning look at what can be done today, a midday look at what moved, and an
+evening look back with up to three things a helper could take overnight. Design and the reasons for
+each choice: `docs/architecture/daily-briefs-2026-12-18.md`.
+
+## What it costs
+
+Nothing in tokens. The cards are assembled in Rust from the device's own tables (tasks, helpers,
+topics, checks, lane allowance) and stored as JSON. No model is called and nothing leaves the device:
+the source `brief` is in `DEVICE_ONLY_SOURCES`, so it is never web-pushed, and task titles from
+outside text are counted but never named. `hq usage briefs` shows shown, opened, held back by rule, and
+the model-call count (always 0).
+
+## When it speaks
+
+A daemon task (`briefs`) wakes every five minutes and reads the clock. A slot is due from its time
+until 180 minutes later in the owner's time zone (`owner.timezone`); a slot missed by more than that is
+skipped without a record. Defaults are 07:30, 12:30 and 18:30. Each slot builds once a day.
+
+A brief is held, and nothing is shown, when:
+
+| Rule | Meaning |
+|------|---------|
+| `empty` | Nothing to say (a new install, an empty vault) |
+| `nothing_new` | Midday found nothing new since the morning |
+| `no_change_since_last` | The same facts as the last brief within 20 hours |
+| `snoozed` | The owner pressed Skip today |
+| `back_off` | Three earlier briefs were left unopened: back to a morning probe after 14 days |
+| `off`, `late`, `cap` | Slot off, window missed, or the day's cap reached (not recorded) |
+
+Every hit except those last three writes a `withheld` row to the nudge ledger with the rule name.
+
+## Settings
+
+Owner preferences (`hq_db::owner_prefs`): `briefs.morning`, `briefs.midday`, `briefs.evening` (`HH:MM` or
+`off`), `briefs.suggest_work` and `briefs.say_nothing` (`true` or `false`). `daemon.daily_brief` is the
+master switch.
+
+## Budget
+
+Briefs have their own cap (at most the number of enabled slots, never more than three a day) and are
+not part of the shared nudge budget (`hq_core::types::is_budgeted_source`), so a brief never takes the
+slot a broken backup needs and a tip never takes a brief's.

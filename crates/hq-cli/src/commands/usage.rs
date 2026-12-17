@@ -36,12 +36,16 @@ fn render(db: &Database, sub: &str, now: i64, out: &mut dyn Write) -> Result<()>
         "origin" | "origins" => render_origins(db, now, out),
         "budgets" => render_budgets(db, now, out),
         "forecast" => render_forecast(db, now, out),
+        "briefs" | "brief" => render_briefs(db, now, out),
         _ => render_help(out),
     }
 }
 
 fn render_help(out: &mut dyn Write) -> Result<()> {
-    writeln!(out, "Usage: hq usage [summary|daily|origin|reconcile]\n")?;
+    writeln!(
+        out,
+        "Usage: hq usage [summary|daily|origin|budgets|forecast|briefs|reconcile]\n"
+    )?;
     writeln!(
         out,
         "  summary   Cost and tokens for the last {SUMMARY_WINDOW_DAYS} days, by model (default, same as `hq cost`)"
@@ -61,8 +65,32 @@ fn render_help(out: &mut dyn Write) -> Result<()> {
     )?;
     writeln!(
         out,
+        "  briefs    The morning, midday and evening briefs: shown, opened, held and why"
+    )?;
+    writeln!(
+        out,
         "  reconcile Compare the ledger with what OpenRouter says it billed"
     )?;
+    Ok(())
+}
+
+/// What the daily briefs did over the summary window. They make no model call, and this says so
+/// from the stored rows rather than from a promise.
+fn render_briefs(db: &Database, now: i64, out: &mut dyn Write) -> Result<()> {
+    let counts = hq_db::briefs::counts(db, now - SUMMARY_WINDOW_DAYS * SECS_PER_DAY)?;
+    writeln!(out, "Briefs, last {SUMMARY_WINDOW_DAYS} days\n")?;
+    writeln!(out, "Shown:          {}", counts.shown)?;
+    writeln!(out, "Opened:         {}", counts.acted)?;
+    writeln!(out, "Model calls:    0")?;
+    writeln!(out, "Average size:   {} bytes", counts.avg_bytes)?;
+    if counts.held.is_empty() {
+        writeln!(out, "Held back:      none")?;
+    } else {
+        writeln!(out, "Held back:")?;
+        for (rule, n) in &counts.held {
+            writeln!(out, "  {rule:<22}{n}")?;
+        }
+    }
     Ok(())
 }
 
@@ -513,6 +541,26 @@ mod tests {
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains("1 calls have no known price"), "{text}");
         assert!(text.contains("By origin:"), "{text}");
+    }
+
+    #[test]
+    fn the_briefs_report_says_no_model_calls_and_names_what_was_held() {
+        let db = Database::open_memory().unwrap();
+        let now = 1_800_000_000;
+        hq_db::briefs::insert_held(
+            &db,
+            "2026-12-17",
+            hq_core::briefs::Slot::Morning,
+            hq_core::briefs::Rule::Empty,
+            now - 60,
+        )
+        .unwrap();
+        let mut out = Vec::new();
+        render(&db, "briefs", now, &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("Model calls:    0"), "{text}");
+        assert!(text.contains("empty"), "{text}");
+        assert!(text.contains("Shown:          0"), "{text}");
     }
 
     #[test]
