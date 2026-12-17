@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
+use zeroize::Zeroizing;
 
 /// Words in one command.
 pub const MAX_ARGS: usize = 64;
@@ -202,12 +203,17 @@ fn drain(mut pipe: impl Read + Send + 'static) -> mpsc::Receiver<(Vec<u8>, bool)
     rx
 }
 
-fn text_of(rx: &mpsc::Receiver<(Vec<u8>, bool)>) -> (String, bool) {
+fn text_of(rx: &mpsc::Receiver<(Vec<u8>, bool)>, redact: bool) -> (String, bool) {
     match rx.recv_timeout(DRAIN_WAIT) {
-        Ok((bytes, dropped)) => (
-            crate::secrets::redact_output(&String::from_utf8_lossy(&bytes)),
-            dropped,
-        ),
+        Ok((bytes, dropped)) => {
+            let text = String::from_utf8_lossy(&bytes);
+            let text = if redact {
+                crate::secrets::redact_output(&text)
+            } else {
+                text.into_owned()
+            };
+            (text, dropped)
+        }
         Err(_) => (String::new(), true),
     }
 }
@@ -222,15 +228,41 @@ fn kill_group(pid: u32) {
 
 /// Runs the command and waits for it, up to its time limit.
 pub fn run(req: &Request) -> Result<Report, WorktreeError> {
+    run_in(req, None, &search_path(), true)
+}
+
+/// Like [`run`], but the output is returned as the command printed it, not scrubbed of secrets.
+/// Only for the host's own reads of a value it must hand on (the keychain lookup), whose output
+/// never reaches an RPC reply or a pane.
+pub(crate) fn run_unredacted(req: &Request, path: &OsString) -> Result<Report, WorktreeError> {
+    run_in(req, None, path, false)
+}
+
+/// Like [`run`], with `input` fed to the command's stdin (never its argv) and the programs looked
+/// up in `path`. The input buffer is wiped on every path: when a check refuses the command, when
+/// it cannot start, and once the command has read it or closed its stdin.
+pub(crate) fn run_with_input(
+    req: &Request,
+    input: Zeroizing<Vec<u8>>,
+    path: &OsString,
+) -> Result<Report, WorktreeError> {
+    run_in(req, Some(input), path, true)
+}
+
+fn run_in(
+    req: &Request,
+    mut input: Option<Zeroizing<Vec<u8>>>,
+    path: &OsString,
+    redact: bool,
+) -> Result<Report, WorktreeError> {
     check(req)?;
-    let path = search_path();
     let cwd = Path::new(req.cwd);
-    let program = find_program(&req.argv[0], &path, cwd)?;
+    let program = find_program(&req.argv[0], path, cwd)?;
     let mut cmd = Command::new(&program);
     cmd.args(&req.argv[1..])
         .current_dir(cwd)
         .env_clear()
-        .env("PATH", &path);
+        .env("PATH", path);
     for key in PASS_ENV {
         if let Some(v) = std::env::var_os(key) {
             cmd.env(key, v);
@@ -239,7 +271,9 @@ pub fn run(req: &Request) -> Result<Report, WorktreeError> {
     for (k, v) in FIXED_ENV {
         cmd.env(k, v);
     }
-    supervise(cmd, None, timeout_of(req), &program)
+    // From here `supervise` owns the bytes and wipes them; before this, `input` wipes on drop.
+    let input = input.as_mut().map(|z| std::mem::take(&mut **z));
+    supervise_with(cmd, input, timeout_of(req), &program, redact)
 }
 
 /// Starts a command whose program, arguments, folder and environment are already set, feeds it
@@ -247,11 +281,23 @@ pub fn run(req: &Request) -> Result<Report, WorktreeError> {
 /// so the limit ends everything it started; output capped and scrubbed of secrets. Shared with the
 /// sandboxed run of a self-made tool (`tool_run`).
 pub(crate) fn supervise(
-    mut cmd: Command,
+    cmd: Command,
     input: Option<Vec<u8>>,
     limit: Duration,
     program: &Path,
 ) -> Result<Report, WorktreeError> {
+    supervise_with(cmd, input, limit, program, true)
+}
+
+fn supervise_with(
+    mut cmd: Command,
+    input: Option<Vec<u8>>,
+    limit: Duration,
+    program: &Path,
+    redact: bool,
+) -> Result<Report, WorktreeError> {
+    // Wiped on every way out of here, including an early return.
+    let input = input.map(Zeroizing::new);
     cmd.stdin(if input.is_some() {
         Stdio::piped()
     } else {
@@ -301,8 +347,8 @@ pub(crate) fn supervise(
     // Anything the command left running goes with it.
     kill_group(child.id());
     let empty = || mpsc::channel().1;
-    let (stdout, cut_out) = text_of(&out.unwrap_or_else(empty));
-    let (stderr, cut_err) = text_of(&err.unwrap_or_else(empty));
+    let (stdout, cut_out) = text_of(&out.unwrap_or_else(empty), redact);
+    let (stderr, cut_err) = text_of(&err.unwrap_or_else(empty), redact);
     Ok(Report {
         program: program.display().to_string(),
         exit_code: status.and_then(|s| s.code()),

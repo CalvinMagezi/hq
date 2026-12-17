@@ -397,6 +397,12 @@ pub struct SecretDeliverAsk {
     pub cwd: String,
     pub env_file: String,
     pub vars: Vec<SecretDeliverVar>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub environment: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub service_name: Option<String>,
 }
 
 /// Metadata-only outcome returned by `secret.deliver`.

@@ -37,13 +37,24 @@ impl Drop for SecretVarValue {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub struct DeliverRepoEnvRequest {
     pub target_kind: String,
+    /// Required by the targets that run in a folder (`repo_env`, `convex_env`, `vercel_env`).
+    #[serde(default)]
     pub cwd: String,
     #[serde(default = "default_env_file")]
     pub env_file: String,
     pub vars: Vec<SecretVarValue>,
+    /// `development`, `preview` or `production`, for the deploy-platform targets.
+    #[serde(default)]
+    pub environment: Option<String>,
+    /// The helper session a `helper_env` delivery is staged for.
+    #[serde(default)]
+    pub session_id: Option<String>,
+    /// Scope name of a `host_keychain` entry.
+    #[serde(default)]
+    pub service_name: Option<String>,
 }
 
 fn default_env_file() -> String {
@@ -63,7 +74,7 @@ pub struct SecretDeliverError {
 }
 
 impl SecretDeliverError {
-    fn new(code: &'static str, message: impl Into<String>) -> Self {
+    pub(crate) fn new(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
@@ -435,7 +446,7 @@ pub(crate) fn upsert_env_content(existing: &str, vars: &[SecretVarValue]) -> Str
 }
 
 /// Atomically writes `content` to `target` with `0600` permissions using a sibling temp file.
-fn atomic_write_0600(target: &Path, content: &str) -> Result<(), SecretDeliverError> {
+pub(crate) fn atomic_write_0600(target: &Path, content: &str) -> Result<(), SecretDeliverError> {
     let parent = target.parent().ok_or_else(|| {
         SecretDeliverError::new("invalid_env_file", "env_file has no parent directory")
     })?;
@@ -514,25 +525,16 @@ pub fn deliver_repo_env(
     deliver_repo_env_with_redactor(workspace_root, req, global_redactor())
 }
 
-fn deliver_inner(
-    workspace_root: &Path,
-    req: &DeliverRepoEnvRequest,
-    redactor: &SecretRedactor,
-) -> Result<DeliverOutcome, SecretDeliverError> {
-    if req.target_kind != "repo_env" {
-        return Err(SecretDeliverError::new(
-            "unsupported_target",
-            format!("unsupported target_kind {:?}", req.target_kind),
-        ));
-    }
-    if req.vars.is_empty() || req.vars.len() > MAX_VARS {
+/// Checks the count, names and values of a delivery, whatever its target.
+pub(crate) fn validate_vars(vars: &[SecretVarValue]) -> Result<(), SecretDeliverError> {
+    if vars.is_empty() || vars.len() > MAX_VARS {
         return Err(SecretDeliverError::new(
             "invalid_vars",
             format!("vars must contain between 1 and {MAX_VARS} entries"),
         ));
     }
     let mut seen_names = HashSet::new();
-    for v in &req.vars {
+    for v in vars {
         if !is_valid_var_name(&v.name) {
             return Err(SecretDeliverError::new(
                 "invalid_var_name",
@@ -552,6 +554,21 @@ fn deliver_inner(
             ));
         }
     }
+    Ok(())
+}
+
+fn deliver_inner(
+    workspace_root: &Path,
+    req: &DeliverRepoEnvRequest,
+    redactor: &SecretRedactor,
+) -> Result<DeliverOutcome, SecretDeliverError> {
+    if req.target_kind != "repo_env" {
+        return Err(SecretDeliverError::new(
+            "unsupported_target",
+            format!("unsupported target_kind {:?}", req.target_kind),
+        ));
+    }
+    validate_vars(&req.vars)?;
 
     // Validate cwd is inside the allowed workspace root (rejects .., symlinks out, non-dirs).
     let real_cwd = crate::workspace::resolve_inside(workspace_root, Some(&req.cwd))
@@ -686,6 +703,7 @@ mod tests {
                     value: "has spaces & $sign".into(),
                 },
             ],
+            ..Default::default()
         };
 
         let out = deliver_repo_env_with_redactor(ws.path(), &mut req, &redactor).unwrap();
@@ -744,6 +762,7 @@ mod tests {
                 name: "SECRET".into(),
                 value: "val".into(),
             }],
+            ..Default::default()
         };
         let err =
             deliver_repo_env_with_redactor(ws.path(), &mut req_tracked, &redactor).unwrap_err();
@@ -758,6 +777,7 @@ mod tests {
                 name: "SECRET".into(),
                 value: "val".into(),
             }],
+            ..Default::default()
         };
         let err =
             deliver_repo_env_with_redactor(ws.path(), &mut req_unignored, &redactor).unwrap_err();
@@ -784,6 +804,7 @@ mod tests {
                 name: "SECRET".into(),
                 value: "val".into(),
             }],
+            ..Default::default()
         };
         let err = deliver_repo_env_with_redactor(ws.path(), &mut req_trav, &redactor).unwrap_err();
         assert_eq!(err.code, "invalid_env_file");
@@ -797,6 +818,7 @@ mod tests {
                 name: "SECRET".into(),
                 value: "val".into(),
             }],
+            ..Default::default()
         };
         let err =
             deliver_repo_env_with_redactor(ws.path(), &mut req_outside, &redactor).unwrap_err();
@@ -832,6 +854,7 @@ mod tests {
                 name: "SECRET_TOKEN".into(),
                 value: "should_not_be_written_123".into(),
             }],
+            ..Default::default()
         };
         let err =
             deliver_repo_env_with_redactor(ws.path(), &mut req_file_link, &redactor).unwrap_err();
@@ -848,6 +871,7 @@ mod tests {
                 name: "SECRET_TOKEN".into(),
                 value: "should_not_be_written_123".into(),
             }],
+            ..Default::default()
         };
         let err =
             deliver_repo_env_with_redactor(ws.path(), &mut req_dir_link, &redactor).unwrap_err();

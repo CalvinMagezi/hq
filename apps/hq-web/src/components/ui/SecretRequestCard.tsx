@@ -56,7 +56,7 @@ export function SecretRequestCard({ request, onResolved }: SecretRequestCardProp
   const hasAnyValue = request.vars.some((v) => Boolean(values[v.name]))
   const canSubmit = !busy && !missingRequired && hasAnyValue
 
-  const targetLine = t('secret_request_target', { host: request.host, path: `${request.cwd}/${request.env_file}` })
+  const targetLine = t('secret_request_target', { host: request.host, path: request.cwd ? `${request.cwd}/${request.env_file}` : request.env_file })
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()

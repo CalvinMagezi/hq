@@ -15,7 +15,7 @@ use hq_db::value_items;
 use hq_tools::secret_intake::{
     DEFAULT_ENV_FILE, DEFAULT_TTL_SECS, PendingSecretView, SECRET_REQUEST_SOURCE,
     SecretRequestCreate, SecretRequestStore, SecretResolution, SecretStatus, SecretVarSpec,
-    dedup_key, target_summary,
+    TARGET_KINDS, dedup_key, target_summary,
 };
 use serde_json::{Value, json};
 
@@ -27,7 +27,7 @@ pub const SECRET_REQUEST_TOOL: &str = "secret_request";
 
 const DESCRIPTION: &str = "Request secret environment variables from the owner via a masked \
 zero-knowledge card in Web chat and Inbox. The owner enters the values directly and HQ delivers \
-them straight to the target host's git-ignored env file without the model ever seeing the values. \
+them straight to the chosen target (a git-ignored env file, the host Keychain, a helper session's environment, or Convex or Vercel) without the model ever seeing the values. \
 Returns metadata only: { status: \"delivered\" | \"cancelled\" | \"expired\", request_id, \
 vars_delivered, target_summary }.";
 
@@ -73,14 +73,21 @@ impl SecretRequestTool {
         };
         let host = str_field("host").ok_or("`host` is required")?.to_string();
         let target_kind = str_field("target_kind")
-            .ok_or("`target_kind` is required (must be \"repo_env\")")?
+            .ok_or_else(|| {
+                format!(
+                    "`target_kind` is required (one of {})",
+                    TARGET_KINDS.join(", ")
+                )
+            })?
             .to_string();
-        if target_kind != "repo_env" {
+        if !TARGET_KINDS.contains(&target_kind.as_str()) {
             return Err(format!(
-                "unsupported `target_kind` {target_kind:?}; only \"repo_env\" is supported"
+                "unsupported `target_kind` {target_kind:?}; use one of {}",
+                TARGET_KINDS.join(", ")
             ));
         }
-        let cwd = str_field("cwd").ok_or("`cwd` is required")?.to_string();
+        // The store checks which kinds need a folder; the keychain and a helper's environment do not.
+        let cwd = str_field("cwd").unwrap_or_default().to_string();
         let env_file = str_field("env_file")
             .unwrap_or(DEFAULT_ENV_FILE)
             .to_string();
@@ -134,6 +141,9 @@ impl SecretRequestTool {
             vars,
             reason,
             ttl_secs,
+            environment: str_field("environment").map(str::to_string),
+            session_id: str_field("session_id").map(str::to_string),
+            service_name: str_field("service_name").map(str::to_string),
         })
     }
 
@@ -223,7 +233,7 @@ impl AgentTool for SecretRequestTool {
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
-            "required": ["host", "target_kind", "cwd", "vars", "reason"],
+            "required": ["host", "target_kind", "vars", "reason"],
             "properties": {
                 "host": {
                     "type": "string",
@@ -231,12 +241,25 @@ impl AgentTool for SecretRequestTool {
                 },
                 "target_kind": {
                     "type": "string",
-                    "enum": ["repo_env"],
-                    "description": "Delivery target kind (currently 'repo_env')"
+                    "enum": ["repo_env", "host_keychain", "helper_env", "convex_env", "vercel_env"],
+                    "description": "Where the values go: 'repo_env' (git-ignored env file), 'host_keychain' (OS Keychain, or an owner-only file on Linux), 'helper_env' (a named helper session's environment at spawn), 'convex_env' or 'vercel_env' (set through that CLI, value on stdin)"
                 },
                 "cwd": {
                     "type": "string",
-                    "description": "Absolute path to the repository directory on the target host"
+                    "description": "Absolute path to the project directory on the target host. Required for repo_env, convex_env and vercel_env"
+                },
+                "environment": {
+                    "type": "string",
+                    "enum": ["development", "preview", "production"],
+                    "description": "Deployment environment. Required for vercel_env; optional for convex_env (production uses --prod) and host_keychain"
+                },
+                "session_id": {
+                    "type": "string",
+                    "description": "Name of the helper session that will receive the values. Required for helper_env, which must be delivered before that helper starts"
+                },
+                "service_name": {
+                    "type": "string",
+                    "description": "Scope name of the keychain entry for host_keychain (default 'default')"
                 },
                 "env_file": {
                     "type": "string",
