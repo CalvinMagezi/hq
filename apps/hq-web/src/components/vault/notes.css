@@ -172,7 +172,7 @@ a.vn-crumb:hover,.vn-crumb-btn:hover{background:var(--surface-200);color:var(--i
 .vn-row.is-drop,.vn-tree-body.is-drop{outline:2px solid var(--brand-green);outline-offset:-2px;background:var(--surface-200)}
 .vn-row[draggable="true"]{cursor:grab}
 /* Ask HQ docked in a note: the field stays at the foot of the page, the reply card sits above it. */
-.hq-ask-dock{position:sticky;bottom:0;display:flex;flex-direction:column;gap:8px;padding:8px 0 calc(8px + env(safe-area-inset-bottom,0px));background:var(--surface-000)}
+.hq-ask-dock{position:sticky;bottom:0;display:flex;flex-direction:column;gap:8px;width:100%;max-width:var(--note-w,720px);margin:0 auto;padding:8px 16px calc(8px + env(safe-area-inset-bottom,0px));background:var(--surface-000)}
 .hq-ask-field{display:flex;gap:8px}
 .hq-ask-field .a-input{flex:1 1 0;min-width:0}
 .hq-ask-reply-head{display:flex;align-items:center;justify-content:space-between;gap:8px}

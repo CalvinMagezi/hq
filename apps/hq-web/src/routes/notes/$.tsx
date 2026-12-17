@@ -376,7 +376,7 @@ ${safeHtml}
                 {isMd && !editing && <NoteTasks path={filePath} />}
                 {isMd && !editing && parent !== null && siblings.data && <SiblingLinks parent={parent} entries={siblingEntries} current={filePath} />}
             </div>
-            {isMd && !editing && !lite && <AskDock path={filePath} />}
+            {isMd && !editing && !lite && <AskDock path={filePath} width={noteWidthCss(noteWidth)} />}
         </Suspense>
     )
 

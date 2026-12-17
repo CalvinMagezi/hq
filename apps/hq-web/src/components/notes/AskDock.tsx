@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useState, type CSSProperties, type FormEvent } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { Send, X } from 'lucide-react'
 import { useWS } from '~/context/WebSocketContext'
@@ -58,7 +58,8 @@ export function AskReply({ words, state, needsOk, onOpenChat, onClose }: ReplyPr
  * Ask HQ from inside a note. The question goes to the main chat as a message that names the note, and the answer comes
  * back here as a card with "Open in chat", so the note is never left to ask and the conversation still lives in the chat.
  */
-export function AskDock({ path }: { path: string }) {
+/** `width` is the note's column width in CSS (a length or `none`), so the field lines up with the text above it. */
+export function AskDock({ path, width }: { path: string; width?: string }) {
   const { send } = useWS()
   const navigate = useNavigate()
   const ask = useNoteAsks((s) => s.byNote[path])
@@ -83,7 +84,7 @@ export function AskDock({ path }: { path: string }) {
 
   const state = ask ? askState(ask, messages ?? [], liveContent) : null
   return (
-    <div className="hq-ask-dock">
+    <div className="hq-ask-dock" style={width ? ({ '--note-w': width } as CSSProperties) : undefined}>
       {ask && state && (
         <AskReply
           words={ask.words}
