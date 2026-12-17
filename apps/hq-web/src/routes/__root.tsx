@@ -25,6 +25,7 @@ import { AppLockGate } from '~/components/AppLockGate'
 import { openSignIn, SignedOutView, SignInPrompt } from '~/components/SignInPrompt'
 import { isCover, needsSignInPage, ownsSignedOut } from '~/lib/covers'
 import { titleWithWaiting } from '~/lib/inboxBadge'
+import { inDesktopShell, titleWithDetail, useDetailTitle } from '~/lib/docTitle'
 import { BalanceChip, HeaderTitle, placeFact, placeTitle } from '~/components/StatusLine'
 import { HeaderClock } from '~/components/HeaderClock'
 import { SavedStrip } from '~/components/SavedStrip'
@@ -322,9 +323,11 @@ function VaultShell({ embedded }: { embedded: boolean }) {
   // What waits for the person leads the title, so a browser tab (and the desktop app's Dock icon)
   // shows it without the page being open in front.
   const waiting = useHQStore((s) => s.pendingApprovalsCount)
+  const openItem = useDetailTitle()
   useEffect(() => {
-    document.title = titleWithWaiting(t('document_title', { place: placeTitle(pathname) }), waiting)
-  }, [pathname, waiting])
+    const place = titleWithDetail(t('document_title', { place: placeTitle(pathname) }), openItem, inDesktopShell())
+    document.title = titleWithWaiting(place, waiting)
+  }, [pathname, waiting, openItem])
 
   // Another tab of this HQ was refused and wiped the browser: this one shows nothing either.
   useEffect(() => listenForWipe(signedOutElsewhere), [])

@@ -48,12 +48,36 @@ export function isHello(v: unknown): v is Hello {
   return !!h && typeof h.hq_id === 'string' && h.hq_id.length > 0 && typeof h.version === 'string'
 }
 
-/** One hello. Resolves null when HQ did not answer with one (down, a proxy page, a timeout). */
-export async function fetchHello(signal?: AbortSignal): Promise<Hello | null> {
+let inflight: Promise<Hello | null> | null = null
+
+/**
+ * One hello. Resolves null when HQ did not answer with one (down, a proxy page, a timeout). Callers
+ * that ask while a hello is already on its way share it: at start-up the saved copy, the connection
+ * poll and the root all asked at once, three round trips (each one a trip to the phone) for one answer.
+ * A caller whose signal aborts stops waiting and gets null; the shared request carries on for the others.
+ */
+export function fetchHello(signal?: AbortSignal): Promise<Hello | null> {
+  if (signal?.aborted) return Promise.resolve(null)
+  inflight ??= askHello().finally(() => {
+    inflight = null
+  })
+  const shared = inflight
+  if (!signal) return shared
+  return new Promise((resolve) => {
+    const stop = () => resolve(null)
+    signal.addEventListener('abort', stop, { once: true })
+    void shared.then((hello) => {
+      signal.removeEventListener('abort', stop)
+      resolve(hello)
+    })
+  })
+}
+
+async function askHello(): Promise<Hello | null> {
   try {
     // The page's own first hello left from its head and may be answered already; one that failed is asked again.
-    const early = signal?.aborted ? null : takeEarlyHello()
-    const res = (await early?.catch(() => null)) ?? (await fetch(HELLO_URL, { signal, cache: 'no-store' }))
+    const early = takeEarlyHello()
+    const res = (await early?.catch(() => null)) ?? (await fetch(HELLO_URL, { cache: 'no-store' }))
     const mark = res.headers.get(UPSTREAM_GONE.header)
     youStopped = mark === YOU_STOPPED
     upstreamGone = mark === UPSTREAM_GONE.value || youStopped

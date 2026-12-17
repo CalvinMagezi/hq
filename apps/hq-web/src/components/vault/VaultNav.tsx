@@ -213,7 +213,7 @@ function UpLink({ up }: { up: string | null }) {
   )
   if (up === null) {
     return (
-      <span className="a-ib vn-up is-off" aria-disabled="true" aria-label={label}>
+      <span className="a-ib vn-up is-off" role="button" aria-disabled="true" aria-label={label}>
         {inner}
       </span>
     )
@@ -327,7 +327,7 @@ export function LocationBar({ path, isFile, extra, root, treeOpen, treeMode, onT
         className="a-ib vn-toggle"
         aria-pressed={sheet ? undefined : treeOpen}
         aria-haspopup={sheet ? 'dialog' : undefined}
-        aria-controls={sheet ? undefined : 'vault-tree'}
+        aria-controls={sheet || !treeOpen ? undefined : 'vault-tree'}
         aria-label={toggleLabel}
         title={`${toggleLabel} (Ctrl B)`}
         onClick={onToggleTree}

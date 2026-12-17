@@ -260,7 +260,7 @@ export function ChatView({ active, threadId, openTopic }: Props) {
           className="a-ib sm"
           aria-label={t('chat_pane_toggle')}
           aria-pressed={pane.open || !!topics.opened}
-          aria-controls="hq-pane-panel"
+          aria-controls={pane.open ? 'hq-pane-panel' : undefined}
           disabled={!activeThreadId}
           onClick={() => (topics.opened ? topics.close() : activeThreadId && panes().toggle(activeThreadId))}
         >

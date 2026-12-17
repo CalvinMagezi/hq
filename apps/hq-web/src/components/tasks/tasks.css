@@ -4,7 +4,7 @@
 .tk-viewmenu{display:inline-flex}
 .tk-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 16px;flex:none}
 .tk-bar .a-search{flex:1 1 200px}
-.tk-bar select{min-height:48px;max-width:100%}
+.tk-bar select{min-height:48px;max-width:100%;width:auto;flex:0 1 200px}
 @container app (min-width:768px){
   .tk-new{display:inline-flex}
   .tk-viewsw{display:inline-flex}

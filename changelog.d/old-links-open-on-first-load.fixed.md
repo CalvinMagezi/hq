@@ -1,0 +1,1 @@
+**Old links open where they should on a fresh page load.** A task link from a notification (`/tasks?task=...`) now opens that task, and `/vault`, `/usage`, `/sessions` and `/notifications` go to their new place, instead of showing the task list with nothing open or an empty page. This only affected a page that was loaded from scratch, not a click inside the app.

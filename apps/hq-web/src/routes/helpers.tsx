@@ -1,4 +1,5 @@
 import { t } from '~/strings'
+import { useNameTheTab } from '~/lib/docTitle'
 import { createFileRoute, useParams } from '@tanstack/react-router'
 import { MoreHorizontal, PanelLeftClose, Plus, Terminal, TriangleAlert } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
@@ -88,6 +89,7 @@ function WorkbenchPage() {
   }
   // The detail fetch is fresher than the list, and also covers an agent the list's filters hide.
   const selected: HarnessSession | null = detail.data ?? list.data?.find((s) => s.id === selectedId) ?? null
+  useNameTheTab(selected ? (selected.task?.title ?? selected.agent_name) : null)
 
   // Folding the list away only makes sense beside an open helper; below 1024 px a missing list would leave nothing to see.
   const folded = sidebar.collapsed && Boolean(selectedId)
@@ -267,15 +269,22 @@ function AgentList({ away, offWhy, list, hosts, selectedId, showArchived, onShow
 
   return (
     <>
-      <div className="a-pane-head">
+      <div className="a-pane-head a-head-cq">
         <h2 className="a-h3">{tn('helpers_count', shown)}</h2>
-        <button type="button" disabled={away !== null} title={offWhy ?? undefined} onClick={onNew} className="a-btn compact max-[767px]:hidden">
+        <button
+          type="button"
+          disabled={away !== null}
+          title={offWhy ?? t('helpers_start_a_helper')}
+          aria-label={t('helpers_start_a_helper')}
+          onClick={onNew}
+          className="a-btn compact a-wide-only"
+        >
           <Plus className="a-ic" aria-hidden="true" />
-          {t('helpers_start_a_helper')}
+          <span className="a-cq-label">{t('helpers_start_a_helper')}</span>
         </button>
         <StopEverythingButton onClick={onStopEverything} />
         {onCollapse && (
-          <button type="button" onClick={onCollapse} className="a-ib sm max-[1023px]:hidden" aria-label={t('helpers_collapse')}>
+          <button type="button" onClick={onCollapse} className="a-ib sm a-desk-only" aria-label={t('helpers_collapse')}>
             <PanelLeftClose className="a-ic" aria-hidden="true" />
           </button>
         )}

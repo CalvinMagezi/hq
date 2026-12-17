@@ -68,6 +68,11 @@ let linkCode: string | null = null
 // Set once a login link or a QR code brought this page, so the old address it carried opens Chat.
 let signInArrival = false
 
+/** The same answer without using it up, for the router's first look at the address. */
+export function peekSignInArrival(): boolean {
+  return signInArrival
+}
+
 /** Whether this page was opened by a login link or a one-time code; read once by the router. */
 export function takeSignInArrival(): boolean {
   const was = signInArrival

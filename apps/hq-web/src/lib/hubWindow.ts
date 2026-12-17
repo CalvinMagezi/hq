@@ -2,6 +2,7 @@
 // (B11), and `x-hq-hub: phone` when the HQ it shows is a paired phone's. Read once, from
 // /api/hello, which is open without a sign-in.
 
+import { takeEarlyHelloHeaders } from './earlyHello'
 import { useEffect, useState } from 'react'
 
 export const HUB_HEADER = { name: 'x-hq-window', value: 'hub' }
@@ -26,7 +27,8 @@ let known: Window | null = null
 let asking: Promise<Window> | null = null
 
 function ask(): Promise<Window> {
-  asking ??= fetch('/api/hello', { cache: 'no-store' })
+  // The page's first hello (started in its head) already carries the headers; asking again cost a round trip.
+  asking ??= (takeEarlyHelloHeaders() ?? fetch('/api/hello', { cache: 'no-store' }))
     .then((res) => {
       known = { hub: isHubResponse(res.headers), phone: isPhoneHubResponse(res.headers) }
       return known

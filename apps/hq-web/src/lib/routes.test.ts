@@ -143,3 +143,14 @@ test('Chat is the back button only on the first note of a visit that began in a 
   expect(backToChatFrom({ from: '/chatter', note }, note)).toBe(false)
   expect(backToChatFrom({ from: '', note }, note)).toBe(false)
 })
+
+describe('first load of an old address', () => {
+  test('currentHref gives the new address, or null for a current one', async () => {
+    const { currentHref } = await import('./routes')
+    expect(currentHref({ pathname: '/tasks', search: '?task=tk-1', hash: '' })).toBe('/tasks/tk-1')
+    expect(currentHref({ pathname: '/vault', search: '', hash: '' })).toBe('/notes')
+    expect(currentHref({ pathname: '/sessions', search: '?id=h-1', hash: '' })).toBe('/helpers/h-1')
+    expect(currentHref({ pathname: '/tasks', search: '', hash: '' })).toBeNull()
+    expect(currentHref({ pathname: '/chat', search: '', hash: '' })).toBeNull()
+  })
+})
