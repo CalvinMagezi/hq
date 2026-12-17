@@ -35,6 +35,7 @@ pub mod host_behind;
 pub mod host_builds;
 pub mod host_jobs;
 pub mod lane_health;
+pub mod secret_scrub;
 
 pub mod envelope_audit;
 pub mod failover_attempts;

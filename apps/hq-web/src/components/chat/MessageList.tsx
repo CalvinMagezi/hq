@@ -12,6 +12,7 @@ import { useStickToBottom } from './useStickToBottom'
 import { isMcpLocked } from './mcpLock'
 import type { MadeNote } from '~/lib/replySources'
 import { quickState } from '~/lib/quickReplies'
+import { findSecret } from '~/lib/secretGuard'
 import { buildRows } from '~/lib/workRows'
 import { feedRows, lookupMessages, type Feed, type FeedRow, type LoadOlder } from '~/lib/topicsFeed'
 import { WorkRow } from './WorkRow'
@@ -47,6 +48,8 @@ interface Props {
   onSave?: (message: ThreadMessage) => void
   /** Starts a task from a reply: a request goes in the composer. */
   onMakeTask?: (message: ThreadMessage) => void
+  /** Cuts a pasted secret out of every stored copy of this message. */
+  onScrub?: (message: ThreadMessage) => void
   /** Puts a suggestion's example in the composer, for the person to send or change. */
   onPick?: (text: string) => void
   /** Stops the running reply; the live line offers it after ten seconds. */
@@ -78,7 +81,7 @@ export function quotedFor(messages: ThreadMessage[], replyTo: string | undefined
 }
 
 /** The scrolling message history: older pages on demand, the live reply, and a jump-to-latest button. */
-export function MessageList({ threadId, messages, followSignal, onEdit, onRegenerate, onSave, onMakeTask, onPick, onStop, onOpenUsed, onOpenMade, onReply, onStar, onQuickReply, onQuickOther, workInfo, topics }: Props) {
+export function MessageList({ threadId, messages, followSignal, onEdit, onRegenerate, onSave, onMakeTask, onScrub, onPick, onStop, onOpenUsed, onOpenMade, onReply, onStar, onQuickReply, onQuickOther, workInfo, topics }: Props) {
   // Whether a reply is streaming, and how many steps it has: not its text, so the list does not redraw per token.
   const liveTurn = useLiveRunning(threadId)
   const liveSteps = useThreadStore((s) => (threadId ? s.live[threadId]?.toolSteps.length ?? 0 : 0))
@@ -103,14 +106,15 @@ export function MessageList({ threadId, messages, followSignal, onEdit, onRegene
   }, [followSignal, scrollToBottom])
 
   // Handlers are read at call time, so the object is made once and rows are not redrawn when the page is.
-  const latest = useRef({ onEdit, onRegenerate, onSave, onMakeTask, onOpenUsed, onOpenMade, onReply, onStar, onQuickReply, onQuickOther, fold: ui.fold })
-  latest.current = { onEdit, onRegenerate, onSave, onMakeTask, onOpenUsed, onOpenMade, onReply, onStar, onQuickReply, onQuickOther, fold: ui.fold }
+  const latest = useRef({ onEdit, onRegenerate, onSave, onMakeTask, onScrub, onOpenUsed, onOpenMade, onReply, onStar, onQuickReply, onQuickOther, fold: ui.fold })
+  latest.current = { onEdit, onRegenerate, onSave, onMakeTask, onScrub, onOpenUsed, onOpenMade, onReply, onStar, onQuickReply, onQuickOther, fold: ui.fold }
   const acts: RowActs = useMemo(
     () => ({
       edit: (m) => latest.current.onEdit(m),
       regenerate: () => latest.current.onRegenerate(),
       save: (m) => latest.current.onSave?.(m),
       makeTask: (m) => latest.current.onMakeTask?.(m),
+      scrub: (m) => latest.current.onScrub?.(m),
       openUsed: (m) => latest.current.onOpenUsed?.(m),
       openMade: (note) => latest.current.onOpenMade?.(note),
       reply: (m) => latest.current.onReply?.(m),
@@ -173,6 +177,7 @@ export function MessageList({ threadId, messages, followSignal, onEdit, onRegene
                   regenerate: canRegenerate && m === last && !inTopic,
                   save: !!onSave && m.role === 'assistant' && !liveTurn && saved && !m.driver,
                   makeTask: !!onMakeTask && m.role === 'assistant' && !liveTurn && saved && !m.driver,
+                  scrub: !!onScrub && !liveTurn && saved && !m.driver && (m.role === 'user' || findSecret(m.content) !== null),
                   reply: !!onReply && saved && !m.driver,
                   star: !!onStar && saved && !m.offRecord,
                   openUsed: !!onOpenUsed && m.role === 'assistant',

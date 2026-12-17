@@ -20,6 +20,7 @@ pub use chat_apps::set_discord_built;
 mod approval_rules_api;
 mod chat_folders_api;
 mod chat_reviewed_api;
+mod chat_scrub_api;
 mod chat_uploads;
 mod copilot_signin_api;
 mod copilot_usage_api;

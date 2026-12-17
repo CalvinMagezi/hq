@@ -22,7 +22,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +57,10 @@ private val ChipShape = RoundedCornerShape(12.dp)
 /** The message box with Plus, Send and the chips above it. While HQ writes, Send turns into Stop in the same place. Enter adds a line; only the button sends. */
 @Composable
 fun Composer(state: ChatUiState, actions: ChatActions, onVoice: (Int, Int) -> Unit = { _, _ -> }) {
+    // Something shaped like a key in the draft holds Send until the owner chooses what to do.
+    val found = remember(state.draft) { SecretGuard.find(state.draft) }
+    var sendAnywayFor by remember { mutableStateOf<String?>(null) }
+    val guarded = found != null && sendAnywayFor != state.draft
     Column(
         Modifier.fillMaxWidth().background(Mts.Surface000).drawBehind { drawLine(Mts.Hairline, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }
             .padding(start = 8.dp, top = 8.dp, end = 8.dp, bottom = 16.dp),
@@ -61,10 +68,11 @@ fun Composer(state: ChatUiState, actions: ChatActions, onVoice: (Int, Int) -> Un
     ) {
         if (state.files.isNotEmpty()) FileChips(state.files, actions)
         state.replyingTo?.let { id -> ReplyBar(state.findMessage(id), actions.onCancelReply) }
+        if (guarded && found != null) SecretGuardBanner(state.draft, found, actions.onDraft) { sendAnywayFor = state.draft }
         if (state.offRecord) OffRecordLine()
         if (state.dictation.active) DictationLine(state.dictation.phase)
         if (state.contexts.isNotEmpty() || state.editing != null) ItemChips(state, actions)
-        MessageRow(state, actions, onVoice)
+        MessageRow(state, actions, onVoice, sendHeld = guarded)
     }
 }
 
@@ -147,7 +155,7 @@ private fun sizeWords(size: Long): String = when {
 }
 
 @Composable
-private fun MessageRow(state: ChatUiState, actions: ChatActions, onVoice: (Int, Int) -> Unit) {
+private fun MessageRow(state: ChatUiState, actions: ChatActions, onVoice: (Int, Int) -> Unit, sendHeld: Boolean) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.Bottom) {
         Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Add to this chat", onClick = actions.onOpenAdd).semantics { contentDescription = "Add to this chat" }, contentAlignment = Alignment.Center) {
             Icon(HqIcons.Plus, null, Modifier.size(24.dp), tint = Mts.Ink)
@@ -193,11 +201,11 @@ private fun MessageRow(state: ChatUiState, actions: ChatActions, onVoice: (Int, 
             SendKey.Stop -> StopButton { tick(); actions.onStop() }
             SendKey.StopAndSend -> {
                 StopButton { tick(); actions.onStop() }
-                SendButton(state.canSend) { tick(); actions.onSend() }
+                SendButton(state.canSend && !sendHeld) { tick(); actions.onSend() }
             }
             SendKey.Send -> {
                 VoiceButton { onVoice(selection.min, selection.max) }
-                SendButton(state.canSend) { tick(); actions.onSend() }
+                SendButton(state.canSend && !sendHeld) { tick(); actions.onSend() }
             }
             SendKey.Voice -> VoiceButton { onVoice(selection.min, selection.max) }
         }
@@ -259,3 +267,28 @@ private fun StopButton(onStop: () -> Unit) {
 }
 
 private const val MAX_LINES = 6
+
+/** Shown while the draft holds something shaped like a key: ask HQ for a secret card instead, edit, or send anyway. */
+@Composable
+private fun SecretGuardBanner(draft: String, found: SecretGuard.Finding, onDraft: (String) -> Unit, onSendAnyway: () -> Unit) {
+    val removed = stringResource(R.string.secret_guard_removed)
+    val request = stringResource(R.string.secret_guard_card_request)
+    Column(Modifier.padding(horizontal = 16.dp).semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(stringResource(R.string.secret_guard_warning), style = HqType.Caption, color = Mts.DangerText)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            GuardAction(stringResource(R.string.secret_guard_use_card)) { onDraft(SecretGuard.withCardRequest(draft, removed, request)) }
+            GuardAction(stringResource(R.string.secret_guard_send_anyway), onClick = onSendAnyway)
+        }
+    }
+}
+
+@Composable
+private fun GuardAction(label: String, onClick: () -> Unit) {
+    Box(
+        Modifier.heightIn(min = 48.dp).clip(CircleShape).background(Mts.Surface200).border(1.dp, Mts.Hairline, CircleShape)
+            .clickable(role = Role.Button, onClickLabel = label, onClick = onClick).padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, style = HqType.ToolLine, color = Mts.Ink, maxLines = 1)
+    }
+}

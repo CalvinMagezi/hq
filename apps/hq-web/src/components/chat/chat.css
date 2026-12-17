@@ -21,6 +21,8 @@ dialog.hq-sheet.hq-chats-sheet{top:120px;max-height:none}
 .hq-comp{position:relative;flex:none;display:flex;flex-direction:column}
 /* The field draws the focus ring (`.a-comp-field:focus-within`), so the box inside it does not. */
 .hq-comp .a-comp-field textarea:focus-visible{outline:none}
+.hq-comp-secret{max-width:760px;margin:0 auto 8px}
+.hq-comp-secret-acts{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px}
 .hq-comp-note{display:flex;align-items:center;justify-content:center;gap:6px;max-width:760px;margin:0 auto 8px}
 /* "Enter sends" is a desktop setting: touch screens send with the button. */
 .hq-comp-enter{display:none}

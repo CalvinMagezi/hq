@@ -181,7 +181,7 @@ export function ChatView({ active, threadId, openTopic }: Props) {
     setReplyTo,
     focusInput,
   })
-  const { starMessage, saveReply, makeTaskFrom, togglePrivate, openMade } = useChatActions({
+  const { starMessage, saveReply, makeTaskFrom, scrubMessage, togglePrivate, openMade } = useChatActions({
     activeThreadId,
     setShelfOpen,
     draft,
@@ -302,6 +302,7 @@ export function ChatView({ active, threadId, openTopic }: Props) {
         onRegenerate={regenerate}
         onSave={saveReply}
         onMakeTask={makeTaskFrom}
+        onScrub={scrubMessage}
         onPick={(text) => draft.setText(text)}
         onStop={handleStop}
         onOpenUsed={setUsedFor}

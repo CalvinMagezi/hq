@@ -390,6 +390,11 @@ fn chat_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             "/api/chat/threads/{thread_id}/reviewed",
             post(chat_reviewed_api::reviewed_handler),
         )
+        // Owner only: cuts a pasted secret out of every stored copy (never takes the secret).
+        .route(
+            "/api/chat/messages/{id}/scrub-secret",
+            post(chat_scrub_api::scrub_secret_handler),
+        )
         .route(
             "/api/chat-folders/{thread}",
             get(chat_folders_api::list_handler),

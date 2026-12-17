@@ -3,7 +3,9 @@ import { useThreadStore, type ThreadMessage } from '~/store/threadStore'
 import { toastAlert, useToasts } from '~/lib/toast'
 import { makeTaskDraft, saveReplyToVault } from '~/lib/saveReply'
 import { t } from '~/strings'
-import { threadApi } from '~/lib/threadApi'
+import { threadApi, loadMessages } from '~/lib/threadApi'
+import { scrubSecret } from '~/lib/secretsApi'
+import { HqHttpError } from '~/lib/hqAuth'
 import { nextStarToast, rememberStarToast } from '~/lib/starToast'
 import { type MadeNote } from '~/lib/replySources'
 import { useVaultNoteStore } from '~/store/vaultNoteStore'
@@ -70,6 +72,30 @@ export function useChatActions({ activeThreadId, setShelfOpen, draft, focusInput
     focusInput()
   }
 
+  /**
+   * Cuts a pasted secret out of every stored copy, then reloads the chat so the bubble shows the
+   * placeholder. When nothing key-shaped is found the toast offers to remove the whole message.
+   */
+  const scrubMessage = (m: ThreadMessage, mode: 'auto' | 'full_message' = 'auto') => {
+    void scrubSecret(m.messageId, mode)
+      .then(async (out) => {
+        const n = out.scrubbed
+        useToasts.getState().push({
+          text: t('secret_scrub_done', { messages: n.messages, folds: n.fold_summaries, memories: n.memories, tools: n.tool_logs }),
+          kind: 'status',
+        })
+        await loadMessages(m.threadId)
+      })
+      .catch((e: unknown) => {
+        const nothingFound = e instanceof HqHttpError && e.status === 422 && mode === 'auto'
+        useToasts.getState().push({
+          text: nothingFound ? t('secret_scrub_nothing') : t('secret_scrub_failed'),
+          kind: 'alert',
+          action: nothingFound ? { label: t('secret_scrub_whole'), run: () => scrubMessage(m, 'full_message') } : undefined,
+        })
+      })
+  }
+
   /** The person closes the chat off from memory, or opens it again. It shows at once; if HQ refuses, it goes back. */
   const togglePrivate = () => {
     if (!activeThreadId) return
@@ -89,5 +115,5 @@ export function useChatActions({ activeThreadId, setShelfOpen, draft, focusInput
     else useVaultNoteStore.getState().openNote(note.path)
   }
 
-  return { starMessage, saveReply, makeTaskFrom, togglePrivate, openMade }
+  return { starMessage, saveReply, makeTaskFrom, scrubMessage, togglePrivate, openMade }
 }

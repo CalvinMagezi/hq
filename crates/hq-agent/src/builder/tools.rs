@@ -332,18 +332,17 @@ impl SessionBuilder {
         vault_path: &Path,
         db: &Arc<hq_db::Database>,
     ) -> Vec<Box<dyn hq_tools::HqTool>> {
-        let mut tools: Vec<Box<dyn hq_tools::HqTool>> = Vec::new();
-
         // Fold blocks and spill notes name these tools. They read every thread.
-        tools.push(Box::new(hq_tools::session_search::SessionSearchTool::new(
-            db.clone(),
-        )));
-        tools.push(Box::new(hq_tools::session_search::HistoryRestoreTool::new(
-            db.clone(),
-        )));
-        tools.push(Box::new(hq_tools::spill::ToolOutputReadTool::new(
-            vault_path.to_path_buf(),
-        )));
+        let mut tools: Vec<Box<dyn hq_tools::HqTool>> = vec![
+            Box::new(hq_tools::session_search::SessionSearchTool::new(db.clone())),
+            Box::new(hq_tools::session_search::HistoryRestoreTool::new(
+                db.clone(),
+            )),
+            Box::new(hq_tools::chat_scrub::ChatScrubSecretTool::new(db.clone())),
+            Box::new(hq_tools::spill::ToolOutputReadTool::new(
+                vault_path.to_path_buf(),
+            )),
+        ];
         // Opens one topic of the main chat, and tidies them when asked. Only while Topics is on, so a phone that never
         // turned it on pays nothing for it; it is a deferred tool, found by its hint or by
         // the topic list's own heading.

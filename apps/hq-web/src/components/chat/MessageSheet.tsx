@@ -1,4 +1,4 @@
-import { Check, Copy, FilePlus, GitBranch, ListChecks, Reply, Search, Star } from 'lucide-react'
+import { Check, Copy, Eraser, FilePlus, GitBranch, ListChecks, Reply, Search, Star } from 'lucide-react'
 import { t } from '~/strings'
 import { Sheet } from '../ui/Sheet'
 
@@ -11,12 +11,13 @@ interface Props {
   copied: boolean
   onSave?: () => void
   onMakeTask?: () => void
+  onScrub?: () => void
   onUsed?: () => void
   onFold?: () => void
 }
 
 /** What a touch screen offers on a message held down: the same actions as the row of buttons on a desktop, each a full-width row. */
-export function MessageSheet({ starred, onClose, onReply, onStar, onCopy, copied, onSave, onMakeTask, onUsed, onFold }: Props) {
+export function MessageSheet({ starred, onClose, onReply, onStar, onCopy, copied, onSave, onMakeTask, onScrub, onUsed, onFold }: Props) {
   // A row does its work and then the sheet goes away, so the thread is where the person left it.
   const act = (run: () => void) => () => {
     onClose()
@@ -51,6 +52,12 @@ export function MessageSheet({ starred, onClose, onReply, onStar, onCopy, copied
           <button type="button" className="a-row" onClick={act(onMakeTask)}>
             <ListChecks className="a-ic sm" aria-hidden="true" />
             <span className="a-row-main"><b>{t('chat_make_task')}</b></span>
+          </button>
+        )}
+        {onScrub && (
+          <button type="button" className="a-row" onClick={act(onScrub)}>
+            <Eraser className="a-ic sm" aria-hidden="true" />
+            <span className="a-row-main"><b>{t('secret_scrub_action')}</b></span>
           </button>
         )}
         {onFold && (
