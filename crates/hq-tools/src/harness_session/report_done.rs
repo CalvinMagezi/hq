@@ -16,22 +16,27 @@ use async_trait::async_trait;
 use hq_db::Database;
 use hq_db::harness_sessions_registry::HarnessSessionRow;
 use hq_db::harness_sessions_registry::settle::{
-    DoneReport, MAX_ARTIFACT_CHARS, MAX_ARTIFACTS, MAX_SUMMARY_CHARS, one_line, store_done_report,
+    DoneReport, MAX_ARTIFACT_CHARS, MAX_ARTIFACTS, MAX_SUMMARY_CHARS, MAX_UNSURE, MAX_UNSURE_CHARS,
+    one_line, store_done_report,
 };
 use hq_tool_api::registry::HqTool;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
 fn strings(args: &Value, key: &str) -> Vec<String> {
+    bounded(args, key, MAX_ARTIFACT_CHARS, MAX_ARTIFACTS)
+}
+
+fn bounded(args: &Value, key: &str, chars: usize, most: usize) -> Vec<String> {
     args.get(key)
         .and_then(Value::as_array)
         .map(|items| {
             items
                 .iter()
                 .filter_map(Value::as_str)
-                .map(|s| one_line(s, MAX_ARTIFACT_CHARS))
+                .map(|s| one_line(s, chars))
                 .filter(|s| !s.is_empty())
-                .take(MAX_ARTIFACTS)
+                .take(most)
                 .collect()
         })
         .unwrap_or_default()
@@ -55,6 +60,7 @@ pub(super) fn told(args: &Value) -> Result<Told> {
         report: DoneReport {
             summary,
             artifacts: strings(args, "artifacts"),
+            unsure: bounded(args, "unsure", MAX_UNSURE_CHARS, MAX_UNSURE),
         },
         not_saved: strings(args, "not_saved"),
     })
@@ -75,7 +81,16 @@ pub(super) fn done_note(report: &DoneReport) -> String {
                 .join(", ")
         )
     };
-    format!("The helper's own words: \"{}\"\n{outputs}", report.summary)
+    let unsure = unsure_line(report).map_or_else(String::new, |l| format!("\n{l}"));
+    format!(
+        "The helper's own words: \"{}\"\n{outputs}{unsure}",
+        report.summary
+    )
+}
+
+/// The choices the helper said it is not sure about, as one line; `None` when it listed none.
+pub(super) fn unsure_line(report: &DoneReport) -> Option<String> {
+    (!report.unsure.is_empty()).then(|| format!("Unsure about: {}.", report.unsure.join("; ")))
 }
 
 pub struct ReportDoneTool {
@@ -104,6 +119,11 @@ impl HqTool for ReportDoneTool {
                     "type": "array",
                     "items": { "type": "string" },
                     "description": "Where your output is: vault note paths, files, branches or pull request links. Only ones that exist."
+                },
+                "unsure": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "Up to three choices you made that you are not confident about, one short plain sentence each, with the alternative. Leave empty if none: do not pad."
                 },
                 "not_saved": {
                     "type": "array",
@@ -202,6 +222,28 @@ mod tests {
     }
 
     #[test]
+    fn unsure_choices_are_capped_at_three_and_named_in_the_note() {
+        let t = told(&json!({
+            "summary": "done",
+            "unsure": ["Used a trait, not an enum", "", "Kept the old name", "Skipped retries", "A fourth"],
+        }))
+        .unwrap();
+        assert_eq!(t.report.unsure.len(), 3, "empties dropped, then capped");
+        let note = done_note(&t.report);
+        assert!(
+            note.contains(
+                "Unsure about: Used a trait, not an enum; Kept the old name; Skipped retries."
+            ),
+            "{note}"
+        );
+        let none = told(&json!({ "summary": "done" })).unwrap();
+        assert!(
+            !done_note(&none.report).contains("Unsure"),
+            "no line when it listed none"
+        );
+    }
+
+    #[test]
     fn anything_listed_as_not_saved_is_kept_apart() {
         let t = told(&json!({ "summary": "done", "not_saved": ["note: 403 from the gateway"] }))
             .unwrap();
@@ -213,13 +255,15 @@ mod tests {
         let note = done_note(&DoneReport {
             summary: "Wrote the critique".into(),
             artifacts: vec!["Notebooks/Projects/X/Critique.md".into()],
+            ..Default::default()
         });
         assert!(note.contains("The helper's own words: \"Wrote the critique\""));
         assert!(note.contains("`Notebooks/Projects/X/Critique.md`"));
         assert!(
             done_note(&DoneReport {
                 summary: "ok".into(),
-                artifacts: vec![]
+                artifacts: vec![],
+                ..Default::default()
             })
             .contains("named no output")
         );

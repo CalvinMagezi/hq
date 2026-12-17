@@ -235,6 +235,7 @@ fn the_helpers_own_words_are_quoted_and_labelled_and_a_report_done_is_not_a_chec
             &settle::DoneReport {
                 summary: "Wrote the critique".into(),
                 artifacts: vec!["Notebooks/X/Critique.md".into()],
+                unsure: vec!["Read only the first page of the long note".into()],
             },
         )
     })
@@ -246,7 +247,7 @@ fn the_helpers_own_words_are_quoted_and_labelled_and_a_report_done_is_not_a_chec
     let cp = latest(&db, &task);
     assert!(
         cp.summary.contains(
-            "The helper said (report_done, not checked by HQ): \"Wrote the critique\" Output it named: Notebooks/X/Critique.md."
+            "The helper said (report_done, not checked by HQ): \"Wrote the critique\" Output it named: Notebooks/X/Critique.md. Unsure about: Read only the first page of the long note."
         ),
         "{}",
         cp.summary

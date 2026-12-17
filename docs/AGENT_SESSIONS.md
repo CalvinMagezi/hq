@@ -90,6 +90,28 @@ delegating with `harness: "auto"` chooses the same way among its own agent and t
   the last of those. Not covered: a `wait_for_host` set by the chat still only reminds; it does not
   run the work.
 
+### When a helper's connection drops (`harness_session::network_drop`)
+
+A coding agent that cannot reach its API prints a transport error ("Unable to connect to API", a
+stream that disconnected) and goes quiet or exits, which the host reads as a finished turn. Another
+lane would fail the same way, so this is not a failover. HQ holds the helper instead: it is not
+called finished, its task is not sent to review, the review pipeline and the chat are told nothing
+(an exited helper's `exited` wake is not written), and the stall redirect leaves it alone.
+
+- **Retries:** once HQ's probe (a TCP connection to the lane's own provider host, nothing sent) has
+  worked without a break for 5 seconds, then 30 seconds, 2 minutes and 5 minutes, and that long
+  since the last try, a live helper is told to carry on (a fixed line typed to it) and an exited one
+  is resumed with that line. The first sweep that sees the link up starts the clock, so the first
+  try comes about a minute after the link returns.
+- **The cap:** six tries without the helper doing new work (`finished`, `commit`, `report_done`), or six
+  hours. Then the task is blocked, the lead is told, and you get one item, "Helper ... lost its
+  connection and was parked". HQ does nothing more until you `harness_session_resume` it.
+- **What is read:** only the last rows of the screen, only phrases an agent CLI prints for its own
+  API call failing, and for a live helper only an error printed after HQ's last retry line.
+  A helper that already called `report_done` is never held.
+- **Events:** `net_hold`, `net_retry`, `net_released`, `net_parked`. Known limit: the probe runs on the
+  machine HQ runs on (`docs/techdebt/network-hold-probes-the-hub.md`).
+
 ### When a lane fails before it starts (`agent_host.failover`)
 
 A helper can stop at a sign-in that ran out, a usage or rate limit, or a sandbox that will not start

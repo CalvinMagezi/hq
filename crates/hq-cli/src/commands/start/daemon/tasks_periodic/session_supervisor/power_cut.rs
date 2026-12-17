@@ -23,7 +23,7 @@ const GAP_EVENTS: &[&str] = &["host_gap", "host_back", "host_unreachable"];
 /// Events that show the helper worked after the gap, so its end was its own.
 const WORK_EVENTS: &[&str] = &["finished", "commit", "report_done", "reported_done"];
 
-fn at(created: &str) -> Option<i64> {
+pub(super) fn at(created: &str) -> Option<i64> {
     chrono::NaiveDateTime::parse_from_str(created, "%Y-%m-%d %H:%M:%S")
         .ok()
         .map(|t| t.and_utc().timestamp())

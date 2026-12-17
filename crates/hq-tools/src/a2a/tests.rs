@@ -970,6 +970,7 @@ fn a_helpers_own_report_replaces_its_screen_in_what_the_lead_is_told() {
             &registry::settle::DoneReport {
                 summary: "Migrated the schema".into(),
                 artifacts: vec!["db/migrate.sql".into()],
+                ..Default::default()
             },
         )
     })

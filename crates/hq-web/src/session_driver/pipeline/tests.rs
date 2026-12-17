@@ -235,6 +235,7 @@ fn builder(db: &Database, id: &str, task: &Task) {
             &settle::DoneReport {
                 summary: "added the thing".into(),
                 artifacts: vec![],
+                ..Default::default()
             },
         )?;
         Ok(())
