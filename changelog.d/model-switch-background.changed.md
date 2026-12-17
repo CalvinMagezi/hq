@@ -1,0 +1,1 @@
+**Ask HQ to change the background model.** In chat, "use Haiku 5.5 for background work" now works like switching the main model: HQ shows one approval card, backs up the config and applies it from the next turn. `off` turns the split off. The primary model is never touched.

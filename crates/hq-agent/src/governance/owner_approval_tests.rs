@@ -780,6 +780,16 @@ fn listing_the_models_or_the_settings_asks_nobody_but_changing_them_does() {
         "config",
         &json!({"model": "sonnet"})
     ));
+    assert!(needs_owner(
+        "model_switch",
+        "config",
+        &json!({"background": "claude-haiku-5.5"})
+    ));
+    assert!(needs_owner(
+        "model_switch",
+        "config",
+        &json!({"background": "off"})
+    ));
     assert!(!needs_owner(
         "config_edit",
         "config",

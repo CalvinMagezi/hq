@@ -139,10 +139,11 @@ pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
         return hq_tools::pr_merge::changes_repository(args);
     }
     if tool == "model_switch" {
-        return args
-            .get("model")
-            .and_then(Value::as_str)
-            .is_some_and(|m| !m.trim().is_empty());
+        return hq_tools::model_control::background_arg(args).is_some()
+            || args
+                .get("model")
+                .and_then(Value::as_str)
+                .is_some_and(|m| !m.trim().is_empty());
     }
     if tool == hq_tools::task_lifecycle_settings::TOOL {
         return hq_tools::task_lifecycle_settings::changes_settings(
