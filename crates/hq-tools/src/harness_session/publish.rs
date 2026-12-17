@@ -184,7 +184,7 @@ pub(super) async fn publish_replacing(
             || !old.chars().all(|c| c.is_ascii_hexdigit()))
     {
         bail!(
-            "publish refused (refused): only an hq/* branch can replace the commit HQ pushed, named by its full id"
+            "publish refused (refused): only an hq/* branch can replace the commit HQ pushed, named by its full id; publish without replacing instead"
         );
     }
     let host = host(&wt.host)?;
