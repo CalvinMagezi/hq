@@ -186,6 +186,17 @@ pub fn set_signature(db: &Database, id: &str, signature: &str) -> Result<()> {
     })
 }
 
+/// Remembers why the watch's pull request failed: `infra` (a runner or network flake) or `real`.
+pub fn set_failure_kind(db: &Database, id: &str, kind: &str) -> Result<()> {
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE pr_watches SET failure_kind = ?2 WHERE id = ?1",
+            params![id, kind],
+        )?;
+        Ok(())
+    })
+}
+
 /// A watch by its short ref or full id, among the running ones. `Ok(None)` when nothing matches.
 pub fn find_running(db: &Database, reference: &str) -> Result<Option<PrWatch>> {
     let reference = reference.trim().trim_matches('`');

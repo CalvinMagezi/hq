@@ -88,6 +88,15 @@ pub async fn resolve(
     } else {
         words::classify(&tail)
     };
+    // Remembered on the watch, so the review that approved this work is not marked down for a flake.
+    if read_note.is_none() {
+        let kind = if matches!(class, FailureClass::Infra(_)) {
+            "infra"
+        } else {
+            "real"
+        };
+        let _ = pr_watches::set_failure_kind(db, &wake.watch_id, kind);
+    }
     let done = wakes::reruns(db, &wake.repo, wake.number, &wake.sha)?;
     // A re-run that cannot start falls through: HQ reports it rather than trying again by itself.
     if let Plan::Rerun { attempt } = words::plan(&class, done)
@@ -269,6 +278,55 @@ mod tests {
         };
         assert!(prompt.contains("re-ran it 2 times"), "{prompt}");
         assert_eq!(*ci.reruns.lock().unwrap(), 2, "never a third");
+    }
+
+    #[tokio::test]
+    async fn the_watch_remembers_whether_the_failure_was_a_flake_or_the_code() {
+        let kind_of = |db: &Database| -> Option<String> {
+            db.with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT failure_kind FROM pr_watches WHERE id = 'w'",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap()
+        };
+        for (line, want) in [
+            (
+                "##[error]The runner has received a shutdown signal.",
+                "infra",
+            ),
+            ("error[E0308]: mismatched types", "real"),
+        ] {
+            let db = Database::open_memory().unwrap();
+            let prs = [WatchedPr {
+                repo: "acme/widgets".into(),
+                number: 7,
+                state: "failed".into(),
+            }];
+            pr_watches::create(
+                &db,
+                &NewWatch {
+                    id: "w",
+                    prs: &prs,
+                    host: None,
+                    created_at: 1,
+                    expires_at: 100,
+                    first_check_at: 2,
+                    owner_thread: Some("th-1"),
+                    branch: None,
+                    task_id: None,
+                    last_signature: None,
+                },
+                5,
+            )
+            .unwrap();
+            resolve(&db, &fake(line, true), &wake("failed"), 10)
+                .await
+                .unwrap();
+            assert_eq!(kind_of(&db).as_deref(), Some(want), "{line}");
+        }
     }
 
     #[tokio::test]
