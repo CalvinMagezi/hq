@@ -96,10 +96,20 @@ impl HqTool for BudgetStatusTool {
             let mut estimated = false;
             let by_window = breakdown_days
                 .map(|days| {
-                    breakdown(&db, now, days, breakdown_limit).map(|d| {
-                        estimated = d.models.iter().chain(&d.origins).any(|r| r.usd_estimated > 0.0);
-                        json!({ "days": days, "groups": d })
-                    })
+                    let groups = breakdown(&db, now, days, breakdown_limit)?;
+                    estimated = groups
+                        .models
+                        .iter()
+                        .chain(&groups.origins)
+                        .any(|r| r.usd_estimated > 0.0);
+                    // Counts and token totals per chat turn, no content: first call against
+                    // follow-ups, and the first call by how long the chat had been quiet.
+                    let turns = db.with_conn(|c| {
+                        hq_db::turn_shape::chat_turn_shapes(c, now - days * 86_400)
+                    })?;
+                    Ok::<_, anyhow::Error>(
+                        json!({ "days": days, "groups": groups, "turns": turns }),
+                    )
                 })
                 .transpose()?;
             Ok(json!({
