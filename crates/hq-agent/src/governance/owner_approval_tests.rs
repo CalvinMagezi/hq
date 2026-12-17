@@ -923,6 +923,78 @@ async fn reading_the_pull_request_again_after_the_yes_asks_again() {
     );
 }
 
+#[tokio::test]
+async fn a_card_raised_with_no_model_is_the_same_card_the_yes_spends_once() {
+    let (db, approval) = approval();
+    let repo = "acme/raised";
+    hq_tools::pr_merge::remember(&read_pull_request(repo, "Add the thing"), Some("laptop"));
+    let args = merge_call(repo);
+
+    assert_eq!(
+        approval.raise_parked("pr_merge", &args).unwrap(),
+        Raised::Asked
+    );
+    assert_eq!(items_for(&db, "pr_merge"), 1);
+    let body = card_body(&db, &request_id(&db, "pr_merge"));
+    assert!(body.contains("acme/raised#3") && body.contains("checks passed: ci, lint"));
+    // Parked, so the owner's answer starts the resume turn.
+    assert_eq!(hq_db::parked_calls::list_parked(&db).unwrap().len(), 1);
+
+    // Asking again while it waits adds nothing.
+    assert_eq!(
+        approval.raise_parked("pr_merge", &args).unwrap(),
+        Raised::Waiting
+    );
+    assert_eq!(items_for(&db, "pr_merge"), 1);
+
+    // The yes is spent by the call being made, once, and not by raising.
+    assert!(value_items::approve_by_id(&db, &request_id(&db, "pr_merge")).unwrap());
+    assert_eq!(
+        approval.raise_parked("pr_merge", &args).unwrap(),
+        Raised::Answered,
+        "raising never spends the owner's yes"
+    );
+    assert!(approval.check("pr_merge", &args).await.is_none());
+    assert!(
+        approval.check("pr_merge", &args).await.is_some(),
+        "one yes lets one call through"
+    );
+}
+
+#[tokio::test]
+async fn a_card_for_a_pull_request_nobody_read_is_not_raised() {
+    let (db, approval) = approval();
+    let said = approval
+        .raise_parked("pr_merge", &merge_call("acme/never-read"))
+        .unwrap_err();
+    assert!(said.contains("action check first"), "{said}");
+    assert_eq!(items_for(&db, "pr_merge"), 0);
+}
+
+#[tokio::test]
+async fn a_card_for_a_chat_that_cannot_be_resumed_is_not_raised() {
+    let (db, approval) = unparkable_approval();
+    let repo = "acme/not-resumable";
+    hq_tools::pr_merge::remember(&read_pull_request(repo, "x"), None);
+    assert!(
+        approval
+            .raise_parked("pr_merge", &merge_call(repo))
+            .is_err()
+    );
+    // Nothing was put in the inbox for a call that could never run.
+    let like = format!("{KEY_PREFIX}:relay:telegram:42:pr_merge:%");
+    let n: i64 = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT COUNT(*) FROM value_items WHERE dedup_key LIKE ?1",
+                [like],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(n, 0);
+}
+
 // Tidying topics never waits for the owner: nothing is deleted or moved, each change is an event
 // the owner can undo, and the two actions that put HQ's words on screen are refused by code once
 // the chat read outside text (`tainted_calls::topic_refusal`).

@@ -2,7 +2,7 @@
 audience: owner
 order: 85
 summary: "Ask HQ to watch the CI of pull requests: it answers at once and pings you when they are green, fail or time out."
-updated: 2026-12-10
+updated: 2026-12-17
 ---
 
 # Watching CI
@@ -26,6 +26,19 @@ while it waits.
 - "Cancel the CI watch" stops one, or "cancel all the watches" stops every one. "What am I
   watching?" lists them.
 
+## When a pull request is green
+
+A watch that ends green for a pull request in the chat that made it does one more thing, with no
+model asked: HQ reads the pull request the way "merge it" would (open, not a draft, mergeable, no
+merge commits, every check passed) and puts **the merge card** in Needs you within about 15
+seconds, for exactly the commit it read, with one line in the chat saying so. HQ never merges on
+its own: the card is yours to allow or dismiss, and allowing it is what merges.
+
+If it cannot make a card you get one plain line saying why (a draft, a merge conflict, a branch
+HQ may not merge from, a repository you told HQ never to merge in, or no computer to read it
+through). A pull request merged or closed in the meantime gets nothing. If CI turned out not to be
+green after all, HQ watches it again, twice at most for that commit, and then says so.
+
 The line in the chat and the notification name the repository and the pull request numbers and what
 happened. They never carry a pull request title or text a check printed; ask HQ and it reads the
 failing checks for you.
@@ -41,4 +54,7 @@ failing checks for you.
 The tool is `pr_watch` in `crates/hq-tools/src/pr_watch.rs`, rows live in `pr_watches`
 (`crates/hq-db/src/pr_watches.rs`), and `hq_tools::pr_watch::sweep` runs on the daemon's
 session-supervisor tick (`tasks_periodic/pr_watch.rs`). The notification source is `pr_watch`,
-always pushed like a reminder.
+always pushed like a reminder. A green wake is answered in `crates/hq-web/src/pr_watch_wake/green.rs`:
+`hq_tools::pr_merge::read_for_card` reads, `OwnerApproval::raise_parked` raises the card and parks
+it (so the owner's Allow starts the usual resume turn that makes the merge call), and a card that
+already waits for the same pull request and commit is never made twice.

@@ -552,6 +552,53 @@ impl OwnerApproval {
         }
     }
 
+    /// Puts one call to the owner on a card now, with no model turn behind it, and parks it so the
+    /// owner's answer starts the same resume turn a parked call gets. Nothing waits and nothing
+    /// runs: the approval still has to be spent by the call being made again, exactly as shown.
+    ///
+    /// For HQ's own code to raise a question it already has the facts for (a green pull request
+    /// that is ready to merge). A card for the same call that is still waiting, already approved
+    /// or already declined is left alone and reported, so asking twice never makes two cards.
+    /// Only a chat that can be resumed (`web:<thread>`) takes one.
+    pub fn raise_parked(&self, tool: &str, args: &Value) -> Result<Raised, String> {
+        if !self.scope.starts_with(WEB_SCOPE_PREFIX) || self.scope == "web:new" {
+            return Err(
+                "this chat cannot be resumed, so a card made for it would never run".into(),
+            );
+        }
+        let stored = self.stored_text(tool, args)?;
+        let key = self.key(tool, args, stored.as_deref());
+        // Read without spending: an approval already given is the owner's, not ours to use.
+        match value_items::is_signed_approval(&self.db, &key) {
+            Ok(true) => return Ok(Raised::Answered),
+            Ok(false) => {}
+            Err(_) => return Err(lookup_failed()),
+        }
+        let latest =
+            value_items::latest_engagement_by_dedup(&self.db, &key).map_err(|_| lookup_failed())?;
+        match RequestState::from_latest(latest, chrono::Utc::now()) {
+            RequestState::Wait => return Ok(Raised::Waiting),
+            RequestState::Declined => return Ok(Raised::Answered),
+            RequestState::Ask => {}
+        }
+        let because = AskedBecause {
+            why: hq_db::owner_approvals::Why::Policy,
+            ..AskedBecause::default()
+        };
+        super::parked::reserve(self, tool, args, &key, false)?;
+        if let Err(refused) = self.ask(tool, args, &key, stored.as_deref(), because, None) {
+            super::parked::unreserve(self, &key);
+            return Err(refused);
+        }
+        if super::parked::park(self, tool, args, &key, false).is_none() {
+            super::parked::unreserve(self, &key);
+            return Err(
+                "this chat cannot be resumed, so a card made for it would never run".into(),
+            );
+        }
+        Ok(Raised::Asked)
+    }
+
     /// An approval covers the stored text the owner saw; a call whose text changed since then
     /// does not run on it.
     fn unchanged(&self, tool: &str, args: &Value, approved: Option<&str>) -> Option<String> {
@@ -762,6 +809,17 @@ fn streak_hint(requests: usize) -> String {
          can hand the job to a helper with harness_session_spawn, which works without one approval \
          per command. For a job with many steps, offer the helper before the next call."
     )
+}
+
+/// What [`OwnerApproval::raise_parked`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Raised {
+    /// A new card is waiting for the owner.
+    Asked,
+    /// The same call already has a card waiting.
+    Waiting,
+    /// The owner already answered this exact call (approved and not yet used, or declined).
+    Answered,
 }
 
 enum Gate {
