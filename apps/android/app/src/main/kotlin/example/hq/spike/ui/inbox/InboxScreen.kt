@@ -386,10 +386,10 @@ internal fun MessageQuoteBox(quote: MessageQuote, modifier: Modifier = Modifier)
 
 /** The facts of an approval, each whole: what the owner answers from the card. */
 @Composable
-internal fun SummaryBox(rows: List<example.hq.spike.data.HqClient.SummaryRow>) {
+internal fun SummaryBox(rows: List<example.hq.spike.data.HqClient.SummaryRow>, limit: Int = Int.MAX_VALUE) {
     val shape = RoundedCornerShape(12.dp)
     Column(Modifier.fillMaxWidth().clip(shape).background(Mts.Surface000).border(1.dp, Mts.Hairline, shape).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        for (row in rows) {
+        for (row in rows.take(limit)) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(row.label, style = SmallText, color = Mts.InkMuted)
                 // Sentences read as words; paths, commands and values keep a fixed-width face so nothing is misread.
@@ -397,8 +397,22 @@ internal fun SummaryBox(rows: List<example.hq.spike.data.HqClient.SummaryRow>) {
                 Text(row.value, style = style, color = Mts.Ink)
             }
         }
+        if (rows.size > limit) Text(stringResource(R.string.approval_more_facts, rows.size - limit), style = SmallText, color = Mts.InkMuted)
     }
 }
+
+/** The one line that says why a card is read before it is allowed: HQ's reason, else the old taint note. */
+@Composable
+internal fun ReadFirstNote(card: InboxCard) {
+    when {
+        card.readFirst == "outside_text" -> Text(stringResource(R.string.approval_read_outside), style = HqType.BodySm, color = Mts.Amber)
+        card.readFirst == "long_request" -> Text(stringResource(R.string.approval_read_long), style = HqType.BodySm, color = Mts.Amber)
+        card.tainted -> Text(stringResource(R.string.approval_tainted_note), style = HqType.BodySm, color = Mts.Amber)
+    }
+}
+
+/** A closed card shows this many facts; the rest are on the details page. */
+internal const val CARD_FACTS = 3
 
 private val PROSE_ROWS = setOf("Helper", "Goal", "Mode", "Task")
 
@@ -463,11 +477,11 @@ private fun NeedCard(
         } else if (card.sends != null) {
             MessageQuoteBox(card.sends)
         } else if (card.summary.isNotEmpty()) {
-            SummaryBox(card.summary)
-            if (card.tainted) Text(stringResource(R.string.approval_tainted_note), style = HqType.BodySm, color = Mts.Amber)
+            SummaryBox(card.summary, limit = CARD_FACTS)
+            ReadFirstNote(card)
         } else {
             Text(if (card.kind == CardKind.SignIn) signInBody(card) else card.body, style = HqType.BodySm.copy(fontSize = 15.sp, lineHeight = 22.sp), color = Mts.Ink, maxLines = BODY_LINES, overflow = TextOverflow.Ellipsis)
-            if (card.tainted) Text(stringResource(R.string.approval_tainted_note), style = HqType.BodySm, color = Mts.Amber)
+            ReadFirstNote(card)
         }
         if (card.tainted && !streaming && threadId != null && !through.isNullOrBlank() && onMarkReviewed != null) {
             ReviewedSafeButton(threadId, through, onMarkReviewed, streaming = streaming, onRefreshThread = onRefreshThread)
@@ -636,7 +650,7 @@ private fun AnswerRow(card: InboxCard, answer: Answer?, offline: Boolean, action
             TextButton("Not now", enabled = !sending && !offline) { actions.onNotNow(card) }
         } else if (card.kind == CardKind.Approval) {
             // Too long to approve from a card: it is read in full on the details page, which answers it.
-            PrimaryButton("Open", Modifier.weight(1f)) { actions.onDetails(card) }
+            PrimaryButton(stringResource(R.string.approval_review_allow), Modifier.weight(1f), maxLines = 2) { actions.onDetails(card) }
         } else {
             PrimaryButton(card.allowLabel.ifBlank { "Take a look" }, Modifier.weight(1f)) { onTakeLook(card) }
         }

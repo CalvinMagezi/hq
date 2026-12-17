@@ -35,6 +35,21 @@ class ApprovalRulesTest {
         assertNull(approvalFacts(meta("""{"project":"acme/widgets"}"""))?.rule)
     }
 
+    @Test fun theReadFirstRuleAndHqsWordsAreReadFromTheApproval() {
+        val a = approvalFacts(JSONObject("""{"approval":{"tool":"web_fetch","args":"{}","read_first":"outside_text","words":"Open https://a.example"}}"""))!!
+        assertEquals("outside_text", a.readFirst)
+        assertEquals(true, a.ruled)
+        assertEquals("Open https://a.example", a.words)
+        // HQ says there is nothing to read first: ruled, with no reason.
+        val clear = approvalFacts(JSONObject("""{"approval":{"tool":"web_fetch","args":"{}","read_first":null}}"""))!!
+        assertNull(clear.readFirst)
+        assertEquals(true, clear.ruled)
+        // An older HQ sends neither: the card keeps its old rule.
+        val old = approvalFacts(JSONObject("""{"approval":{"tool":"web_fetch","args":"{}"}}"""))!!
+        assertEquals(false, old.ruled)
+        assertNull(old.words)
+    }
+
     @Test fun theCardCarriesTheOfferFromTheItem() {
         assertEquals("acme/widgets:feat-a", InboxWords.card(item(HqClient.ApprovalFacts("host_run", "{}", false, null, rule = "acme/widgets:feat-a"))).rule)
         assertNull(InboxWords.card(item(HqClient.ApprovalFacts("host_run", "{}", false, null))).rule)

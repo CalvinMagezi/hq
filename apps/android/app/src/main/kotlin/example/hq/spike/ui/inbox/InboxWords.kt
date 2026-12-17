@@ -42,6 +42,8 @@ data class InboxCard(
     /** HQ's own word that allowing this takes something away, and the one verb for it. The card's words never decide this. */
     val loses: Boolean = false,
     val verb: String? = null,
+    /** Why this card must be opened before it can be allowed (`long_request` or `outside_text`), HQ's word; null when it can be allowed as it stands. */
+    val readFirst: String? = null,
     /** For an approval: the tool and its arguments, exactly as HQ sent them. */
     val tool: String? = null,
     val toolArgs: String? = null,
@@ -197,7 +199,7 @@ object InboxWords {
             }
             item.actions.any { it == "approve" || it == "reject" } -> {
                 val (quote, rest) = splitQuote(item.description)
-                val full = Plain.strip(rest.trim())
+                val full = Plain.strip((item.approval?.words ?: rest).trim())
                 val body = if (full.length > APPROVAL_BODY) full.take(APPROVAL_BODY).trimEnd() + "…" else full
                 val summary = item.approval?.summary.orEmpty()
                 // Answered from the card only when the card shows what is decided in full: HQ's summary of the call, or a body short enough
@@ -206,11 +208,17 @@ object InboxWords {
                 val tainted = taintedOpt == true
                 val hasSummary = summary.isNotEmpty()
                 val hasTaintInfo = taintedOpt != null
-                val inline = (hasSummary || hasTaintInfo) && (
-                    (hasSummary && !(tainted && item.approval?.loses == true)) ||
-                        (hasTaintInfo && !tainted && full.length <= APPROVAL_BODY)
-                    )
-                InboxCard(item.id, CardKind.Approval, Plain.strip(item.title.trim()), body, whereOf(item, null), item.createdAt, CardIcon.Info, null, inline, "Allow", item.link, askedBy(item, null), item.state, fullBody = full, loses = item.approval?.loses == true, verb = item.approval?.verb, tool = item.approval?.tool?.ifBlank { null }, toolArgs = item.approval?.args?.ifBlank { null }, site = item.approval?.site, pattern = item.approval?.pattern, quote = quote, threadId = item.approval?.threadId, sends = MessageQuotes.of(item.approval?.tool, item.approval?.args), summary = summary, rule = item.approval?.rule, tainted = tainted)
+                // HQ now decides this once for web and phone (`read_first`); an older HQ keeps the rule the card had.
+                val ruled = item.approval?.ruled == true
+                val inline = if (ruled) {
+                    item.approval?.readFirst == null
+                } else {
+                    (hasSummary || hasTaintInfo) && (
+                        (hasSummary && !(tainted && item.approval?.loses == true)) ||
+                            (hasTaintInfo && !tainted && full.length <= APPROVAL_BODY)
+                        )
+                }
+                InboxCard(item.id, CardKind.Approval, Plain.strip(item.title.trim()), body, whereOf(item, null), item.createdAt, CardIcon.Info, null, inline, "Allow", item.link, askedBy(item, null), item.state, fullBody = full, loses = item.approval?.loses == true, verb = item.approval?.verb, readFirst = item.approval?.readFirst, tool = item.approval?.tool?.ifBlank { null }, toolArgs = item.approval?.args?.ifBlank { null }, site = item.approval?.site, pattern = item.approval?.pattern, quote = quote, threadId = item.approval?.threadId, sends = MessageQuotes.of(item.approval?.tool, item.approval?.args), summary = summary, rule = item.approval?.rule, tainted = tainted)
             }
             else -> InboxCard(item.id, CardKind.Update, Plain.strip(item.title.trim()), Plain.strip(item.description.trim()), whereOf(item, null), item.createdAt, updateIcon(item), null, false, "", item.link, askedBy(item, null), item.state)
         }

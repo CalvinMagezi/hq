@@ -392,6 +392,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
                 answering = it.answering - card.id,
                 details = null,
                 line = InboxLine(if (choice.isAllow) "Allowed." else "Not now. Nothing was done."),
+                needs = it.needs.filter { n -> n.id !in card.ids },
             )
         }
         showResolved(card, choice.isAllow)
@@ -427,10 +428,12 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
             client.answerNotification(card.id, action ?: if (allow) "approve" else "reject")
         }
         val spoken = allow && card.kind == CardKind.Approval && card.quote != null && card.threadId != null
+        // The card leaves now, not after the refresh below has read the lists again: that read is several requests one after another.
         _state.update {
             it.copy(
                 answering = it.answering - card.id, details = null, line = InboxLine(if (allow) "Allowed." else "Not now. Nothing was done."),
                 allowed = if (spoken) Allowed(card, InboxWords.clock(java.time.OffsetDateTime.now().toString())) else it.allowed,
+                needs = it.needs.filter { n -> n.id !in card.ids },
             )
         }
         if (card.kind == CardKind.Approval || card.kind == CardKind.SandboxGrant || card.kind == CardKind.HelperAsks) showResolved(card, allow)
