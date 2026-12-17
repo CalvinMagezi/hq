@@ -311,6 +311,17 @@ pub fn carry_for(db: &Database, today: &str) -> Result<Vec<String>> {
     })
 }
 
+/// Every task put on a later brief, whatever day it leads.
+pub fn carried(db: &Database) -> Result<BTreeSet<String>> {
+    db.with_conn(|c| {
+        let ids = c
+            .prepare("SELECT task_id FROM brief_carry")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(ids)
+    })
+}
+
 pub fn carry_remove(db: &Database, task_id: &str) -> Result<()> {
     db.with_conn(|c| {
         c.execute(

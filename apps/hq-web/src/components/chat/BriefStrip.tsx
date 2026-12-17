@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { X } from 'lucide-react'
 import { t, tn, type StringKey } from '~/strings'
@@ -17,6 +17,8 @@ import {
 /** One call to the server. */
 type Step = { (): Promise<void> }
 
+/** How long the line after a tap stays before the slot is free again. */
+const RECEIPT_MS = 8000
 const REFRESH_MS = 2 * 60 * 1000
 /** Facts shown on the closed card, as on an approval card. */
 const CLOSED_ROWS = 3
@@ -185,6 +187,12 @@ export function BriefStrip({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [receipt, setReceipt] = useState<{ what: Receipt; id: string; undo: BriefAct | null } | null>(null)
+  // The line says what happened and goes by itself; a brief that is still live comes back with the next read.
+  useEffect(() => {
+    if (!receipt) return
+    const timer = setTimeout(() => setReceipt(null), RECEIPT_MS)
+    return () => clearTimeout(timer)
+  }, [receipt])
   if (!idle) return null
   const refresh = () => qc.invalidateQueries({ queryKey: BRIEF_QUERY_KEY })
   const run = async (what: Receipt, id: string, act: Step, undo: BriefAct | null) => {

@@ -6,6 +6,7 @@
 //! app sends as the owner's own chat message, so the job card and its Allow still appear. A test
 //! below fails if a tool, the agent or the MCP gateway names this module.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use axum::Json;
@@ -24,6 +25,24 @@ use crate::error::ApiError;
 /// A snooze with no time given, and the longest one.
 const DEFAULT_SNOOZE_HOURS: i64 = 3;
 const LONGEST_SNOOZE_HOURS: i64 = 24;
+
+/// The card as the apps draw it: a row the owner already moved to tomorrow or crossed off is gone
+/// at once, and a card left with nothing is no card.
+fn shown(mut s: Stored, hidden: &BTreeSet<String>) -> Option<Stored> {
+    let brief = s.brief.as_mut()?;
+    for g in &mut brief.groups {
+        g.rows
+            .retain(|r| r.start.as_ref().is_none_or(|t| !hidden.contains(t)));
+    }
+    brief.groups.retain(|g| !g.rows.is_empty());
+    brief.suggestions = brief
+        .groups
+        .iter()
+        .flat_map(|g| g.rows.iter())
+        .filter(|r| r.start.is_some())
+        .count();
+    (!brief.groups.is_empty()).then_some(s)
+}
 
 fn view(s: &Stored) -> Value {
     json!({
@@ -44,7 +63,10 @@ pub(crate) async fn current_handler(State(state): State<Arc<WsState>>) -> Respon
     let db = state.db.clone();
     let res = tokio::task::spawn_blocking(move || {
         let (today, _) = hq_tools::briefs::local_clock(&db, now);
-        store::current(&db, &today.format("%Y-%m-%d").to_string(), now.timestamp())
+        let found = store::current(&db, &today.format("%Y-%m-%d").to_string(), now.timestamp())?;
+        let mut hidden = store::dismissed(&db, now.timestamp())?;
+        hidden.extend(store::carried(&db)?);
+        Ok(found.and_then(|s| shown(s, &hidden)))
     })
     .await
     .map_err(|e| anyhow::anyhow!("{e}"))
