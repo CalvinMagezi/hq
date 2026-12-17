@@ -447,6 +447,8 @@ export const en = {
   more_menu: "Search, Spending and Settings",
   more_spending: "Spending · {balance}",
   more_search: "Search",
+  usage_line_left: "{provider} {amount} left",
+  usage_line_today: "{provider} {amount} today",
   helper_state_needs: "Needs your OK",
   helper_state_working: "Working on it",
   helper_state_ready: "Ready",

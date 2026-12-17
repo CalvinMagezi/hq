@@ -46,9 +46,11 @@ import { startDataCounter } from '~/lib/dataUsage'
 import { useRefreshOn } from '~/lib/useRefreshOn'
 import { usePrintInLight } from '~/lib/printTheme'
 import { visibleTimer } from '~/lib/visibleTimer'
-import { openrouterChipLabel, openrouterChipTitle, type OpenRouterUsageResponse } from '~/lib/openrouterUsageApi'
-import { budgetChipLabel, budgetChipTitle, providerWindowChip, type BudgetsResponse, type ProvidersResponse } from '~/lib/usageApi'
-import { chipLabel, chipTitle, type CopilotUsage } from '~/lib/copilotUsageApi'
+import type { OpenRouterUsageResponse } from '~/lib/openrouterUsageApi'
+import { budgetChipLabel, budgetChipTitle, type BudgetsResponse, type ProvidersResponse } from '~/lib/usageApi'
+import type { CopilotUsage } from '~/lib/copilotUsageApi'
+import { fetchSettings, type HqSettings } from '~/lib/settingsApi'
+import { serviceChips } from '~/lib/usageChip'
 import { hasWebToken, hqJson, needsSignIn, onSignInChange, refuseSignIn, signedOutElsewhere, takeSignInArrival, wasSignedOut } from '~/lib/hqAuth'
 import { lastKnownEdition, setEdition, useEdition } from '~/lib/edition'
 import { fetchHello } from '~/lib/hello'
@@ -166,6 +168,7 @@ function useChip() {
   const [openrouter, setOpenrouter] = useState<OpenRouterUsageResponse | undefined>(undefined)
   const [providers, setProviders] = useState<ProvidersResponse | undefined>(undefined)
   const [budgets, setBudgets] = useState<BudgetsResponse | undefined>(undefined)
+  const [settings, setSettings] = useState<HqSettings | undefined>(undefined)
   const load = useCallback(() => {
     hqJson<CopilotUsage>('/api/copilot-usage')
       .then(setData)
@@ -179,6 +182,9 @@ function useChip() {
     hqJson<BudgetsResponse>('/api/budgets')
       .then(setBudgets)
       .catch(() => undefined)
+    fetchSettings()
+      .then(setSettings)
+      .catch(() => undefined)
   }, [])
   // No timer: HQ says when a limit or a key changed, and the chip catches up when the tab is shown.
   useEffect(() => {
@@ -188,19 +194,13 @@ function useChip() {
     return () => document.removeEventListener('visibilitychange', onVisible)
   }, [load])
   useRefreshOn(['budget:change', 'settings:change'], load)
-  const copilotLabel = chipLabel(data)
-  const windowChip = providerWindowChip(providers)
   // A budget that needs attention outranks a balance: it is the thing about to block a call.
+  // Otherwise the chip speaks about the service HQ tries first, the way the phone's does.
   const budgetLabel = budgetChipLabel(budgets)
-  const label = budgetLabel ?? copilotLabel ?? openrouterChipLabel(openrouter) ?? windowChip?.label ?? null
-  const title = budgetLabel
-    ? budgetChipTitle(budgets)
-    : copilotLabel
-      ? chipTitle(data)
-      : openrouterChipLabel(openrouter)
-        ? openrouterChipTitle(openrouter)
-        : (windowChip?.title ?? '')
-  return { label, title, limit: Boolean(budgetLabel) || (!copilotLabel && !openrouterChipLabel(openrouter) && Boolean(windowChip?.warn)), to: '/settings/spending' as const }
+  const service = serviceChips({ settings, providers, copilot: data, openrouter })[0]
+  const label = budgetLabel ?? service?.label ?? null
+  const title = budgetLabel ? budgetChipTitle(budgets) : (service?.title ?? '')
+  return { label, title, limit: Boolean(budgetLabel) || Boolean(service?.warn), to: '/settings/spending' as const }
 }
 
 function CopilotChip({ state, chip }: { state: ConnectionState; chip: ReturnType<typeof useChip> }) {

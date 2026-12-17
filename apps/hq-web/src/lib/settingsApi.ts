@@ -7,6 +7,8 @@ interface SettingsBackend {
   model: string | null
   effort: string | null
   endpoint_host: string | null
+  /** Absent from a gateway that predates the field; read as on. */
+  enabled?: boolean
   primary: boolean
   fallback_position: number | null
 }
