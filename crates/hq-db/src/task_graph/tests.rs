@@ -819,3 +819,61 @@ fn scale_numbers() {
         "{n} tasks: postings {fast:?} for all ({edges} edges); every pair about {slow:?} for all"
     );
 }
+
+/// Timing, not a gate: what one `task_create` pays for its duplicate check on a big list.
+#[test]
+#[ignore = "timing only"]
+fn similar_to_text_numbers() {
+    let db = db();
+    let docs = synthetic_docs(3500, 250);
+    let text_of = |d: &Doc| -> String {
+        let mut words: Vec<&String> = d.term_counts.keys().collect();
+        words.sort();
+        words
+            .into_iter()
+            .map(|w| w.as_str())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    db.with_conn(|c| {
+        for d in &docs {
+            tasks::create_task(
+                c,
+                &d.id,
+                INIT,
+                &NewTask {
+                    title: "A task title about helpers",
+                    description: &text_of(d),
+                    created_by: "test",
+                    ..Default::default()
+                },
+            )?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    let probe = text_of(&docs[10]);
+    let t = std::time::Instant::now();
+    let hits = db
+        .with_conn(|c| similar_to_text(c, None, INIT, "A task title about helpers", &probe, &[]))
+        .unwrap();
+    println!(
+        "similar_to_text over 3500 tasks: {:?} ({} hits)",
+        t.elapsed(),
+        hits.len()
+    );
+    let t = std::time::Instant::now();
+    let _ = db.with_conn(load_rows).unwrap();
+    println!("loading rows alone: {:?}", t.elapsed());
+    let t = std::time::Instant::now();
+    let loaded = db.with_conn(load_docs).unwrap();
+    println!("rows and tokenizing: {:?}", t.elapsed());
+    let t = std::time::Instant::now();
+    let corpus = Corpus::new(loaded);
+    println!("corpus statistics and vectors: {:?}", t.elapsed());
+    let t = std::time::Instant::now();
+    let found = (1..corpus.docs.len())
+        .filter(|j| corpus.compare(0, *j).is_some())
+        .count();
+    println!("one doc against all: {:?} ({found} found)", t.elapsed());
+}
