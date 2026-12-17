@@ -231,7 +231,6 @@ reference to them in old notes or skills as stale:
   reads instead of a code graph.
 - The legacy GitHub coding queue (`edge-task`, `/api/coder`); use `hq-edge` sessions.
 - ClickUp and Trello task mirroring. Tasks are native (see `crates/hq-tools/CLAUDE.md`).
-- Spawning OpenCode (OpenCode Go is a model provider only).
 
 The MCP registry is a 2-tool gateway (`hq_discover`, `hq_call`); call
 `hq_discover` at runtime for the live tool catalog instead of trusting a count in

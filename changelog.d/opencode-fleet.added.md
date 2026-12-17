@@ -1,0 +1,1 @@
+**OpenCode is a fleet agent again, for quick reviews and light tasks.** It is back in the default routing lists and the quota view reads the OpenCode Go allowance (5 hours, week, month) with the key `opencode auth login` stored, in place of the Anthropic ledger.

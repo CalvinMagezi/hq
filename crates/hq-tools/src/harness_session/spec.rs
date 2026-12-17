@@ -85,33 +85,10 @@ pub enum Transport {
 const TRANSPORT_ACP: &str = "acp";
 const TRANSPORT_PTY: &str = "pty";
 
-/// Plain error returned whenever a caller or profile tries to launch OpenCode as a coding agent.
-pub const RETIRED_OPENCODE_ERROR: &str =
-    "OpenCode is retired as a spawnable coding agent; use OpenCode Go as a model provider only.";
-
-/// Whether `name` is one of the retired OpenCode coding-agent names.
-pub fn is_retired_opencode_name(name: &str) -> bool {
-    matches!(
-        name.trim().to_ascii_lowercase().as_str(),
-        "opencode" | "opencode-lean" | "opencode-acp"
-    )
-}
-
-/// Whether `name` itself, or the configured profile it names, targets the retired OpenCode agent.
-pub fn is_retired_opencode_in(cfg: &AgentHostConfig, name: &str) -> bool {
-    if is_retired_opencode_name(name) {
-        return true;
-    }
-    cfg.harness_profiles
-        .get(name)
-        .or_else(|| cfg.harness_profiles.get(canonical_name(name)))
-        .is_some_and(|p| is_retired_opencode_name(&p.base))
-}
-
 /// The arguments that start a built-in harness's ACP server, for the CLIs that have one.
 fn builtin_acp_args(kind: &str) -> Option<&'static [&'static str]> {
     match kind {
-        "agy" | "cursor" | "kimi" | "hermes" => Some(&["acp"]),
+        "opencode" | "agy" | "cursor" | "kimi" | "hermes" => Some(&["acp"]),
         "github-copilot" | "copilot" => Some(&["--acp", "--stdio"]),
         _ => None,
     }
@@ -218,6 +195,18 @@ pub const SPECS: &[HarnessSessionSpec] = &[
             "resume",
             "--last",
         ]),
+        token_pattern: None,
+        one_shot: None,
+        trust_pattern: None,
+        model_flag: Some("--model"),
+        prompt_flag: None,
+    },
+    HarnessSessionSpec {
+        harness: "opencode",
+        category: HarnessCategory::Coding,
+        kind: "opencode",
+        args: &[],
+        resume: ResumeStrategy::Args(&["--continue"]),
         token_pattern: None,
         one_shot: None,
         trust_pattern: None,
@@ -471,9 +460,6 @@ impl Harness {
 /// Resolve `name` against the profiles in `cfg`, then the built-in harnesses.
 /// A profile may share a built-in's name to replace how it launches.
 pub fn resolve_in(cfg: &AgentHostConfig, name: &str) -> Result<Harness> {
-    if is_retired_opencode_in(cfg, name) {
-        bail!("{RETIRED_OPENCODE_ERROR}");
-    }
     // An alias (`agy`) finds the profile written for the canonical name (`antigravity`) too.
     let profile = cfg
         .harness_profiles
@@ -559,7 +545,7 @@ pub fn resolve(name: &str) -> Result<Harness> {
 pub fn known_in(cfg: &AgentHostConfig) -> Vec<String> {
     let mut names = builtin_names();
     for profile in cfg.harness_profiles.keys() {
-        if !is_retired_opencode_in(cfg, profile) && !names.contains(profile) {
+        if !names.contains(profile) {
             names.push(profile.clone());
         }
     }
@@ -598,6 +584,7 @@ mod tests {
     #[test]
     fn an_acp_profile_starts_the_acp_server_of_its_base() {
         for (base, want) in [
+            ("opencode", vec!["opencode", "acp"]),
             ("kimi", vec!["kimi", "acp"]),
             ("github-copilot", vec!["copilot", "--acp", "--stdio"]),
             ("antigravity", vec!["agy", "acp"]),
@@ -725,38 +712,6 @@ mod tests {
         let mut wrapped = acp_profile("cursor", "acp");
         wrapped.harness_profiles.get_mut("p").unwrap().command = Some("wrapper".into());
         assert!(resolve_in(&wrapped, "p").is_err());
-    }
-
-    #[test]
-    fn opencode_names_and_profiles_are_refused_while_config_still_loads() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config.yaml");
-        let yaml = r#"
-agent_host:
-  harness_profiles:
-    opencode-lean:
-      base: opencode
-    opencode-acp:
-      base: opencode
-      transport: acp
-    my-custom:
-      base: opencode
-"#;
-        std::fs::write(&path, yaml).unwrap();
-        let parsed = hq_core::config::HqConfig::load_from_path(&path).unwrap();
-        let host_cfg = &parsed.agent_host;
-        for name in ["opencode", "opencode-lean", "opencode-acp", "my-custom"] {
-            let err = resolve_in(host_cfg, name).expect_err(name).to_string();
-            assert!(
-                err.contains("model provider only"),
-                "expected model-provider-only error for {name}, got: {err}"
-            );
-        }
-        assert!(
-            !known_in(host_cfg)
-                .iter()
-                .any(|n| n.contains("opencode") || n == "my-custom")
-        );
     }
 
     #[test]

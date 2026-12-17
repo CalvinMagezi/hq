@@ -392,6 +392,7 @@ mod tests {
             max_spawns_per_hour: per_hour,
             count_harness_in_global: false,
             max_live_per_harness: Default::default(),
+            brain_meter_cap: true,
         }
     }
 

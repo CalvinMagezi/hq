@@ -17,7 +17,7 @@ mod tests {
 
     #[test]
     fn a_ledger_lane_is_unknown_not_zero() {
-        let q = read("opencode");
+        let q = read("pi");
         assert_eq!(q.confidence, Confidence::Unknown);
         assert!(q.windows.is_empty());
     }

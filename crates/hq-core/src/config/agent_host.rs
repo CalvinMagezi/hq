@@ -571,6 +571,15 @@ pub struct SpawnLimitsConfig {
     /// Empty by default. Each value is clamped to 1..=500.
     #[serde(default)]
     pub max_live_per_harness: std::collections::BTreeMap<String, u32>,
+    /// Refuse every session start, resume and handoff whose agent draws on the same subscription
+    /// as HQ's own brain (GitHub Copilot while the brain runs on it, OpenCode Go likewise). On by
+    /// default; off, such an agent is only held back to last place when HQ picks one itself.
+    #[serde(default = "default_brain_meter_cap")]
+    pub brain_meter_cap: bool,
+}
+
+fn default_brain_meter_cap() -> bool {
+    true
 }
 
 fn default_spawn_max_live() -> u32 {
@@ -587,6 +596,7 @@ impl Default for SpawnLimitsConfig {
             max_spawns_per_hour: default_spawn_per_hour(),
             count_harness_in_global: false,
             max_live_per_harness: Default::default(),
+            brain_meter_cap: default_brain_meter_cap(),
         }
     }
 }
