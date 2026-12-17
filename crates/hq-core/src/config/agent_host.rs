@@ -824,6 +824,14 @@ pub struct HarnessProfileConfig {
     /// the gap over time. A profile named like a built-in (`codex`) sets it for that agent.
     #[serde(default)]
     pub strengths: Vec<String>,
+
+    /// A profile that runs on a login of its own (a Claude profile with `CLAUDE_CONFIG_DIR`, a
+    /// Codex profile with `CODEX_HOME`, or one with a `quota` command) is a second seat of its
+    /// base agent. HQ picks it right after the base agent when it chooses a lane itself, so a
+    /// new subscription is used with no routing list to edit. `false` keeps it for starts that
+    /// name it. Unset is `true`. A profile that shares its base's login is never added.
+    #[serde(default)]
+    pub auto_route: Option<bool>,
 }
 
 /// A command that prints one `LaneQuota` JSON object on stdout.

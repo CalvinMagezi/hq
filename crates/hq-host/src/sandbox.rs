@@ -63,6 +63,10 @@ const OUTER_READ_SHARED: &[&str] = &["/Users/Shared"];
 
 /// Other Claude profiles (`~/.claude-<name>`) hold their own logins.
 const OTHER_PROFILE_PREFIX: &str = ".claude-";
+/// Other Codex seats (`~/.codex-<name>`, a `CODEX_HOME` of a second subscription) likewise.
+const OTHER_CODEX_PREFIX: &str = ".codex-";
+const CODEX_HOME_ENV: &str = "CODEX_HOME";
+const DEFAULT_CODEX_DIR: &str = ".codex";
 /// Credential files directly under HOME.
 pub(crate) const SECRET_HOME_FILES: &[&str] = &[".netrc", ".npmrc", ".git-credentials"];
 /// Files and directories the operator's own tools run code from later, outside
@@ -528,6 +532,15 @@ fn claude_config(env: &[(String, String)]) -> Option<ClaudeConfig> {
     })
 }
 
+/// The Codex home a launch names with `CODEX_HOME`, when it is an existing absolute directory.
+fn codex_home(env: &[(String, String)]) -> Option<PathBuf> {
+    env.iter()
+        .find(|(k, _)| k == CODEX_HOME_ENV)
+        .map(|(_, v)| PathBuf::from(v))
+        .filter(|p| p.is_absolute() && p.is_dir())
+        .map(|p| p.canonicalize().unwrap_or(p))
+}
+
 pub(crate) fn home() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -560,6 +573,8 @@ struct Target<'a> {
     cwd: &'a Path,
     run_dir: &'a Path,
     claude: &'a ClaudeConfig,
+    /// The folder a Codex launch names with `CODEX_HOME`, when it names one.
+    codex_home: Option<&'a Path>,
     /// The user's home directory, resolved.
     home: &'a Path,
     /// The agent's kind, as the tables here name it.
@@ -643,6 +658,32 @@ fn other_agent_state_dirs(home: &Path, kind: Option<&str>) -> Vec<PathBuf> {
         .collect()
 }
 
+/// The Codex logins a launch must not see: every `~/.codex-<name>` seat except the one it runs
+/// on, and, for a Codex launch on a seat of its own, the default `~/.codex`, which is another
+/// account then. A seat whose `CODEX_HOME` lies elsewhere is protected by being named by no one.
+fn other_codex_seats(
+    home: &Path,
+    kind: Option<&str>,
+    own: Option<&Path>,
+) -> (Vec<PathBuf>, Option<PathBuf>) {
+    let own_home = if kind == Some("codex") { own } else { None };
+    let seats = std::fs::read_dir(home)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with(OTHER_CODEX_PREFIX)
+        })
+        .map(|e| e.path())
+        .filter(|p| own_home.is_none_or(|o| p.canonicalize().ok().as_deref() != Some(o)))
+        .collect();
+    let default = home.join(DEFAULT_CODEX_DIR);
+    let on_a_seat = own_home.is_some_and(|o| !o.starts_with(&default));
+    (seats, on_a_seat.then_some(default))
+}
+
 fn wall(spec: &SandboxSpec, t: &Target, bridge: Option<&Bridge>) -> Result<Wall, HostError> {
     let home = t.home;
     let claude_dir: &Path = &t.claude.dir;
@@ -670,6 +711,7 @@ fn wall(spec: &SandboxSpec, t: &Target, bridge: Option<&Bridge>) -> Result<Wall,
         .filter(|p| p.canonicalize().ok().as_deref() != Some(claude_dir));
     // With a profile's own config directory, the default ~/.claude is another account.
     let default_dir = (!t.claude.is_default).then(|| home.join(DEFAULT_CLAUDE_DIR));
+    let (other_codex, default_codex) = other_codex_seats(home, t.kind, t.codex_home);
     let credentials = if hide_credentials {
         under(home, SECRET_HOME_DIRS)
     } else {
@@ -688,6 +730,8 @@ fn wall(spec: &SandboxSpec, t: &Target, bridge: Option<&Bridge>) -> Result<Wall,
             .chain([home.join(HQ_HOME_DIR)])
             .chain(other_profiles)
             .chain(default_dir)
+            .chain(other_codex)
+            .chain(default_codex)
             .chain(other_agents),
     );
     // `confine` keeps only this agent's entries.
@@ -1318,6 +1362,7 @@ pub(crate) fn confine(
     let backend = backend()
         .ok_or_else(|| refuse("no sandbox program (sandbox-exec or bwrap) on this machine"))?;
     let claude = claude_config(env);
+    let codex_home = codex_home(env);
     let strict = spec.profile == Profile::Strict;
     // Under the strict profile the agent's own state directories are writable
     // (created if its first run has not made them yet, so there is something to
@@ -1429,6 +1474,7 @@ pub(crate) fn confine(
                 cwd,
                 run_dir,
                 claude: &claude,
+                codex_home: codex_home.as_deref(),
                 home: &home_path,
                 kind,
                 bwrap,
@@ -1619,6 +1665,7 @@ mod tests {
                 cwd: &self.project,
                 run_dir: &self.run_dir,
                 claude,
+                codex_home: None,
                 home: &self.home,
                 kind,
                 bwrap,
@@ -2266,6 +2313,45 @@ mod tests {
         assert!(
             hidden.contains(&f.home.join(".hq").as_path()),
             "HQ's directory is never revealed"
+        );
+    }
+
+    #[test]
+    fn a_codex_seat_sees_its_own_login_and_no_other_codex_account() {
+        let f = fixture();
+        let claude = f.claude();
+        let default = f.home.join(".codex");
+        let work = f.home.join(".codex-work");
+        let spare = f.home.join(".codex-spare");
+        for dir in [&default, &work, &spare] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let hidden_for = |kind: &str, own: Option<&Path>| -> Vec<PathBuf> {
+            let mut t = f.target_as(&claude, false, Some(kind));
+            t.codex_home = own;
+            policy(&spec_with(Profile::Open), &t, None, None)
+                .unwrap()
+                .hidden_dirs
+                .into_iter()
+                .map(|h| h.dir)
+                .collect()
+        };
+        let work_real = work.canonicalize().unwrap();
+        let on_work = hidden_for("codex", Some(&work_real));
+        assert!(!on_work.contains(&work_real), "its own seat stays open");
+        assert!(on_work.contains(&spare.canonicalize().unwrap()));
+        assert!(
+            on_work.contains(&default.canonicalize().unwrap()),
+            "the default login is another account on a seat"
+        );
+        let on_default = hidden_for("codex", None);
+        assert!(!on_default.contains(&default.canonicalize().unwrap()));
+        assert!(
+            on_default.contains(&work_real) && on_default.contains(&spare.canonicalize().unwrap())
+        );
+        let as_claude = hidden_for("claude", None);
+        assert!(
+            as_claude.contains(&work_real) && as_claude.contains(&default.canonicalize().unwrap())
         );
     }
 
