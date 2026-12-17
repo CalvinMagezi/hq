@@ -19,6 +19,10 @@ use hq_tool_api::util::{arg_str, generate_id};
 /// Longest title and longest free text (description, comment) the tasks scope may write.
 /// The scope has no rate limit, so these bound what one call can add to the owner's database.
 const SCOPED_TITLE_MAX: usize = 500;
+/// Set by `task_create_many` on each item it runs, so a batch does not pay the duplicate check once
+/// per item (about a third of a second each at a few thousand tasks). A `_hq_native_*` key: the
+/// gateway and native sessions drop it from callers, and it only ever turns the advice off.
+pub(super) const SKIP_ADVICE_ARG: &str = "_hq_native_skip_advice";
 const SCOPED_TEXT_MAX: usize = 20_000;
 
 /// Refuses a tasks-scope write whose `field` is longer than `max` characters.
@@ -238,12 +242,17 @@ impl HqTool for TaskCreateTool {
         if !crate::harness_session::writes_no_mail(&args) {
             notify_recipients(&self.vault_path, &task, None, self.settings.route_tags);
         }
+        let skip_advice = args.get(SKIP_ADVICE_ARG) == Some(&json!(true));
         let (links, advice) = self
             .db
             .with_conn(|c| {
                 Ok((
                     t::list_task_links(c, &task.id).unwrap_or_default(),
-                    advice_for_new_task(c, &task),
+                    if skip_advice {
+                        json!({})
+                    } else {
+                        advice_for_new_task(c, &task)
+                    },
                 ))
             })
             .unwrap_or_default();

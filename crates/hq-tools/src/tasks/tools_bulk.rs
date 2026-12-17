@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 
 use super::tools_lease::onboarding_hint;
-use super::tools_task::{TaskCreateTool, TaskUpdateTool};
+use super::tools_task::{SKIP_ADVICE_ARG, TaskCreateTool, TaskUpdateTool};
 use hq_tool_api::registry::HqTool;
 
 /// Most items one bulk call takes.
@@ -183,7 +183,10 @@ impl HqTool for TaskCreateManyTool {
                 .unwrap_or_default()
                 .to_string();
             let outcome = match resolve_refs(&mut spec, &made) {
-                Ok(()) => self.inner.execute(Value::Object(spec)).await,
+                Ok(()) => {
+                    spec.insert(SKIP_ADVICE_ARG.into(), json!(true));
+                    self.inner.execute(Value::Object(spec)).await
+                }
                 Err(e) => Err(e),
             };
             // A repeat of the same call finds the same tasks. A reused prefix finds someone else's: that is

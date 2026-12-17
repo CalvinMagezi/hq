@@ -33,6 +33,8 @@ pub(super) struct FakeOps {
     pub(super) origin: Option<String>,
     /// What the worktree of an exited builder looks like.
     pub(super) worktree: StdMutex<Option<hq_tools::agent_host::WorktreeStatus>>,
+    /// What a read of any pull request says: `OPEN`, `MERGED` or `CLOSED`.
+    pub(super) pr_state: StdMutex<Option<String>>,
     /// What the repository folder says of the branch: its tip and the commits no remote holds.
     pub(super) unpushed: StdMutex<Option<(String, u32)>>,
     /// Answers for `harness_session_publish`, in order; the last one repeats. Overrides `publish`.
@@ -101,6 +103,9 @@ impl Ops for FakeOps {
     }
     async fn origin_repo(&self, _host: &str, _folder: &str) -> Option<String> {
         self.origin.clone()
+    }
+    async fn pr_state(&self, _host: Option<&str>, _repo: &str, _number: u64) -> Option<String> {
+        self.pr_state.lock().unwrap().clone()
     }
     async fn unpushed(&self, _host: &str, _folder: &str, _branch: &str) -> Option<(String, u32)> {
         self.unpushed.lock().unwrap().clone()

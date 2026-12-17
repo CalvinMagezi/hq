@@ -355,6 +355,10 @@ pub struct MergeAsk {
     pub number: u64,
     /// The commit the owner approved. `None` only reads the pull request and merges nothing.
     pub approved_sha: Option<String>,
+    /// A `Co-authored-by` trailer the owner configured, for the host to put last in the squash
+    /// message. Only on the call that merges, and only for a repository the owner listed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub credit: Option<String>,
 }
 
 /// What the host found on the pull request, and whether it merged it.

@@ -37,6 +37,9 @@ pub struct GithubWriteTool {
     api_base: String,
     clones: PathBuf,
     records: PathBuf,
+    /// A test's own contributor identity; otherwise the owner's config file is read per call.
+    #[cfg(test)]
+    contributor: Option<hq_core::contributor::ContributorConfig>,
 }
 
 impl GithubWriteTool {
@@ -46,7 +49,18 @@ impl GithubWriteTool {
             api_base: API_HOST_URL.to_string(),
             clones: clone_root(),
             records: records_root(),
+            #[cfg(test)]
+            contributor: None,
         }
+    }
+
+    /// The owner's contributor trailer for `repo`, when they listed it.
+    fn credit_for(&self, repo: &str) -> Option<String> {
+        #[cfg(test)]
+        if let Some(c) = &self.contributor {
+            return c.credit_for(repo);
+        }
+        hq_core::contributor::configured_credit(repo)
     }
 
     #[cfg(test)]
@@ -56,6 +70,7 @@ impl GithubWriteTool {
             api_base,
             clones,
             records,
+            contributor: Some(Default::default()),
         }
     }
 }
@@ -105,6 +120,12 @@ impl HqTool for GithubWriteTool {
             false => self.repos.clone(),
         };
         let mut request = Request::parse(&args, &allowed)?;
+        if let Some(line) = self.credit_for(&request.repo) {
+            // Commits HQ writes itself carry the owner's contributor trailer, and so does the
+            // pull request description a squash merge may use.
+            request.message = hq_core::contributor::with_credit(&request.message, &line);
+            request.body = hq_core::contributor::with_credit(&request.body, &line);
+        }
         let Some(record) = record else {
             return self.run(request, env_token()?).await;
         };
