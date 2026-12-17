@@ -69,7 +69,7 @@ pub fn resolve(note_rel: &str, src: &str) -> Option<String> {
     IMAGE_EXTS.contains(&ext.as_str()).then(|| rel.to_string())
 }
 
-fn part_at<'a>(parts: &'a [Part], node: usize) -> Option<&'a Part> {
+fn part_at(parts: &[Part], node: usize) -> Option<&Part> {
     parts
         .iter()
         .find(|p| (p.head..p.end).contains(&node) && !(p.keeps_head && node == p.head))
