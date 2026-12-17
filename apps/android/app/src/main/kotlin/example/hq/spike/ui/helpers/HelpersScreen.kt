@@ -238,6 +238,8 @@ private fun PastRow(c: HelperCard, onClick: () -> Unit) {
         Text(c.title, style = HqType.BodyBold, color = Mts.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(listOf(HelperWords.stateWords(example.hq.spike.ui.shell.rememberWords(), c.state), c.agent, c.time).filter { it.isNotBlank() }.joinToString(" · "), style = HqType.BodySm, color = Mts.InkMuted)
         if (c.generic && c.folder.isNotBlank()) Text(c.folder, style = SmallText, color = Mts.InkMuted)
+        c.said?.let { Text(it, style = SmallText, color = Mts.InkMuted, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+        c.unsure?.let { Text(it, style = SmallText, color = Mts.Amber, maxLines = 3, overflow = TextOverflow.Ellipsis) }
     }
 }
 
