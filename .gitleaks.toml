@@ -14,6 +14,12 @@ description = "Four letters between PEM markers, in a test that a malformed key 
 regexTarget = "secret"
 regexes = ['''^-----BEGIN EC PRIVATE KEY-----\\nAAAA\\n-----END EC PRIVATE KEY''']
 
+[[allowlists]]
+description = "The pinned Chrome MV3 extension public key (RSA-2048, SPKI): it fixes the extension id and is not a secret"
+paths = ['''packages/chrome-extension/manifest\.json''']
+regexTarget = "secret"
+regexes = ['''^MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA''']
+
 # HQ's own secrets: a prefix and 64 hex characters (`hq_db::web_auth`, `bridge_setup`,
 # `session_tokens`, `mcp_connector`, `tasks::leases`). The redactor knows the same shapes
 # (`hq_core::redact`). Telegram bot tokens are covered by the default `telegram-bot-api-token`.
