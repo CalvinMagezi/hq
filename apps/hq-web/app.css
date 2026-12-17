@@ -396,6 +396,20 @@ dialog.hq-sheet::backdrop{background:var(--scrim)}
   .hq-panes.side-open .a-pane-side{display:flex;position:absolute;top:0;right:0;bottom:0;z-index:20;width:min(var(--side-w),100%);background:var(--surface-100);border-left:1px solid var(--hairline)}
 }
 
+/* A drag handle between panes (Splitter.tsx): a wide hit area over the border, a thin line when it is the target. */
+.hq-split{position:absolute;top:0;bottom:0;width:9px;z-index:30;cursor:col-resize;touch-action:none;outline:0}
+.hq-split::after{content:"";position:absolute;top:0;bottom:0;left:4px;width:2px;background:transparent;transition:background .12s}
+.hq-split:hover::after,.hq-split:focus-visible::after,.hq-split.is-dragging::after{background:var(--brand-green)}
+@media (pointer:coarse){.hq-split{display:none !important}}
+.hq-panes>.hq-split{display:none}
+.hq-split-list{left:calc(var(--list-w) - 5px)}
+.hq-split-side{right:calc(var(--side-w) - 4px)}
+@container app (min-width:1024px){.hq-panes:not(.no-list)>.hq-split-list{display:block}}
+@container app (min-width:1400px){.hq-panes.has-side>.hq-split-side{display:block}}
+/* The Vault's folder tree is its own panel beside the page. */
+.vn-split{right:-5px;display:none}
+@container app (min-width:1024px){.vn-split{display:block}}
+
 /* A table in a reply or a note (AlignedChatBlocks `ac-blk`): its size bar, then the table in its own sideways scroll. */
 .hq-blk{margin:8px 0;background:var(--surface-000);border:1px solid var(--hairline);border-radius:12px;overflow:hidden}
 .hq-blk-h{display:flex;align-items:center;gap:4px;min-height:48px;padding:0 4px 0 12px;border-bottom:1px solid var(--hairline);font:700 12px/16px var(--font-sans);color:var(--ink-muted)}

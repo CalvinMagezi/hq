@@ -1045,6 +1045,7 @@ function TasksPage() {
             listLabel={t('place_tasks')}
             detailLabel={selectedTask?.title ?? t('place_tasks')}
             sideLabel={t('inbox_details')}
+            resizeKey="tasks"
           />
 
           {!detailOpen && (

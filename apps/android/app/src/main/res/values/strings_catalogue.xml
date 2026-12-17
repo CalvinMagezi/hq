@@ -3979,6 +3979,9 @@
     <string name="vault_up">Up to %1$s</string>
     <string name="vault_tree_show">Show folders</string>
     <string name="vault_tree_hide">Hide folders</string>
+    <string name="vault_resize_tree">Folders width</string>
+    <string name="pane_resize_list">List width</string>
+    <string name="pane_resize_side">Details width</string>
     <string name="vault_trail_more">Folders above</string>
     <string name="vault_tree_label">Folders in the Vault</string>
     <string name="vault_tree_count_label">%1$s, %2$s notes</string>

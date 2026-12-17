@@ -120,6 +120,7 @@ function WorkbenchPage() {
         listLabel={t('helpers_list_aria')}
         detailLabel={t('place_helpers')}
         sideLabel={t('helpers_details_aria')}
+        resizeKey="helpers"
         detail={
           selectedId ? (
             selected ? (

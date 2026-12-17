@@ -456,6 +456,7 @@ export function ChatView({ active, threadId, openTopic }: Props) {
         showDetail
         sideOpen={pane.open || !!topicSide}
         className="hq-chat-panes"
+        resizeKey="chat"
       />
       {findOpen && <ChatFind onClose={() => setFindOpen(false)} onOpenChat={openThread} />}
       {shelfOpen && <ShelfSheet initialTab="saved" onClose={() => setShelfOpen(false)} onOpenChat={(id) => { setShelfOpen(false); openThread(id) }} />}
