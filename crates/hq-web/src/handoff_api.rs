@@ -37,8 +37,12 @@ pub(crate) fn view(h: &Handoff) -> Value {
         "staged_by": h.staged_by,
         "item_id": h.item_id.as_ref().map(|i| format!("val_{i}")),
         "created_at": h.created_at,
-        "tap": hq_core::handoff::tap_line(
-            h.target_path.as_deref(), h.replace_target, h.staged_path.as_deref()),
+        "tap": if h.kind.is_email() {
+            hq_core::handoff::EMAIL_TAP_LINE.to_string()
+        } else {
+            hq_core::handoff::tap_line(
+                h.target_path.as_deref(), h.replace_target, h.staged_path.as_deref())
+        },
     })
 }
 
@@ -65,9 +69,13 @@ pub(crate) struct FileSafe {
 
 /// Whether one tap for many may file this handoff: it adds a new note and read nothing from
 /// outside. Anything that replaces a note, or came from a session that read outside text, needs
-/// its own look.
+/// its own look. An email is never filed in bulk: its draft is the owner's own decision.
 fn safe_to_file_in_bulk(h: &Handoff) -> bool {
-    h.state == HandoffState::Staged && !h.tainted && !h.replace_target && h.item_id.is_some()
+    h.state == HandoffState::Staged
+        && h.kind.is_note()
+        && !h.tainted
+        && !h.replace_target
+        && h.item_id.is_some()
 }
 
 /// `POST /api/handoffs/file-safe`: the owner's one tap for everything that waits and is safe to

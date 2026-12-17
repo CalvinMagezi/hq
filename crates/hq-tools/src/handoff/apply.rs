@@ -64,6 +64,16 @@ pub async fn apply(
     db: Arc<Database>,
     id: &str,
 ) -> Result<Outcome, Refused> {
+    apply_with(vault, db, id, &super::email::GwsDrafts).await
+}
+
+/// [`apply`] with the mailbox named, so a test can use a recorder instead of `gws`.
+pub async fn apply_with(
+    vault: Arc<VaultClient>,
+    db: Arc<Database>,
+    id: &str,
+    drafts: &dyn super::email::Drafts,
+) -> Result<Outcome, Refused> {
     let h = load(&db, id)?;
     // Claim it before anything moves.
     let claimed = {
@@ -74,7 +84,7 @@ pub async fn apply(
     if !claimed {
         return Err(load(&db, id).err().unwrap_or(Refused::Unknown));
     }
-    match run(vault, db.clone(), &h).await {
+    match run(vault, db.clone(), &h, drafts).await {
         Ok(line) => {
             let (id, l) = (h.id.clone(), line.clone());
             let _ = db.with_conn(|c| handoffs::set_result(c, &id, &l));
@@ -107,7 +117,15 @@ pub fn discard(db: &Database, id: &str) -> Result<Outcome, Refused> {
     }
 }
 
-async fn run(vault: Arc<VaultClient>, db: Arc<Database>, h: &Handoff) -> Result<String> {
+async fn run(
+    vault: Arc<VaultClient>,
+    db: Arc<Database>,
+    h: &Handoff,
+    drafts: &dyn super::email::Drafts,
+) -> Result<String> {
+    if h.kind.is_email() {
+        return super::email::save_draft(h, drafts).await;
+    }
     if !h.kind.is_note() {
         bail!("this kind of handoff cannot be applied here");
     }
@@ -309,5 +327,81 @@ mod tests {
             apply(f.vault.clone(), f.db.clone(), "ho_nope").await,
             Err(Refused::Unknown)
         );
+    }
+
+    #[tokio::test]
+    async fn an_email_tap_saves_one_draft_and_a_repeat_saves_none() {
+        use super::super::email::Drafts;
+        use std::sync::Mutex;
+        struct Rec(Mutex<usize>);
+        #[async_trait::async_trait]
+        impl Drafts for Rec {
+            async fn create(&self, _: &str) -> Result<String> {
+                *self.0.lock().unwrap() += 1;
+                Ok("d1".into())
+            }
+        }
+        let f = fixture();
+        let new = NewHandoff {
+            kind: Kind::Email,
+            title: "Reply".into(),
+            summary: "s".into(),
+            assumptions: vec![],
+            staged_path: None,
+            target_path: None,
+            replace_target: false,
+            payload: json!({"to": ["a@example.com"], "cc": [], "subject": "Hi", "body": "Hello"}),
+            project: None,
+            stage_key: None,
+            staged_by: "chat".into(),
+            tainted: false,
+        };
+        let h =
+            f.db.with_conn(|c| Ok(handoffs::stage(c, &new, 1)?.0))
+                .unwrap();
+        let rec = Rec(Mutex::new(0));
+        let out = apply_with(f.vault.clone(), f.db.clone(), &h.id, &rec)
+            .await
+            .unwrap();
+        assert_eq!(out.state, State::Applied);
+        assert!(out.line.contains("Nothing was sent"));
+        let again = apply_with(f.vault.clone(), f.db.clone(), &h.id, &rec).await;
+        assert!(matches!(again, Err(Refused::Settled(State::Applied))));
+        assert_eq!(*rec.0.lock().unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_failed_draft_reopens_the_email_with_the_reason() {
+        use super::super::email::Drafts;
+        struct Down;
+        #[async_trait::async_trait]
+        impl Drafts for Down {
+            async fn create(&self, _: &str) -> Result<String> {
+                bail!("Gmail did not save the draft: not signed in")
+            }
+        }
+        let f = fixture();
+        let new = NewHandoff {
+            kind: Kind::Email,
+            title: "Reply".into(),
+            summary: "s".into(),
+            assumptions: vec![],
+            staged_path: None,
+            target_path: None,
+            replace_target: false,
+            payload: json!({"to": ["a@example.com"], "cc": [], "subject": "Hi", "body": "Hello"}),
+            project: None,
+            stage_key: None,
+            staged_by: "chat".into(),
+            tainted: false,
+        };
+        let h =
+            f.db.with_conn(|c| Ok(handoffs::stage(c, &new, 1)?.0))
+                .unwrap();
+        let err = apply_with(f.vault.clone(), f.db.clone(), &h.id, &Down)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Refused::Failed(ref w) if w.contains("not signed in")));
+        assert_eq!(state(&f, &h.id), State::Staged);
     }
 }

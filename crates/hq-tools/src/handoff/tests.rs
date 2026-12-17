@@ -213,10 +213,10 @@ async fn a_missing_note_and_oversized_words_are_refused() {
     assert!(err.to_string().contains("assumption"));
     let kind = f
         .tool
-        .execute(stage_args(json!({"kind": "email"})))
+        .execute(stage_args(json!({"kind": "invoice"})))
         .await
         .unwrap_err();
-    assert!(kind.to_string().contains("document or research"));
+    assert!(kind.to_string().contains("document, research or email"));
 }
 
 #[tokio::test]
@@ -268,4 +268,93 @@ async fn list_and_withdraw() {
         .await
         .unwrap();
     assert_eq!(again["withdrawn"], false);
+}
+
+fn email_args(extra: Value) -> Value {
+    let mut base = json!({
+        "action": "stage",
+        "kind": "email",
+        "title": "Reply to Amina about the quote",
+        "summary": "Draft reply with the revised quote.",
+        "to": ["amina@example.com"],
+        "subject": "Revised quote",
+        "body": "Hello Amina,\nThe revised quote is attached.\n",
+        "assumptions": ["Used the 18% VAT figure from the profile"],
+    });
+    base.as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    base
+}
+
+#[tokio::test]
+async fn an_email_shows_its_recipients_and_whole_body_and_stages_no_note() {
+    let f = fixture();
+    let out = f
+        .tool
+        .execute(email_args(json!({"cc": ["Bo@example.com"]})))
+        .await
+        .unwrap();
+    let h = handoff_of(&f, out["id"].as_str().unwrap());
+    assert_eq!(h.kind, Kind::Email);
+    assert!(h.staged_path.is_none() && h.target_path.is_none());
+    assert_eq!(h.payload["to"], json!(["amina@example.com"]));
+    let item = items(&f).pop().unwrap();
+    assert!(
+        item.body
+            .contains("To: amina@example.com\nCc: Bo@example.com\nSubject: Revised quote")
+    );
+    assert!(item.body.contains("The revised quote is attached."));
+    assert!(item.body.contains("Assumptions made:"));
+    assert!(item.body.contains("HQ does not send it"));
+    assert!(item.owner_only);
+    assert!(item.artifact_path.is_none());
+}
+
+#[tokio::test]
+async fn an_email_that_could_add_a_recipient_or_header_is_refused() {
+    let f = fixture();
+    for bad in [
+        json!({"to": ["a@example.com, b@example.com"]}),
+        json!({"to": ["a@example.com\nBcc: x@example.com"]}),
+        json!({"to": []}),
+        json!({"subject": "hi\u{7}there"}),
+        json!({"body": ""}),
+        json!({"body": "x".repeat(hq_core::handoff::MAX_EMAIL_BODY + 1)}),
+    ] {
+        assert!(
+            f.tool.execute(email_args(bad.clone())).await.is_err(),
+            "{bad}"
+        );
+    }
+    assert!(items(&f).is_empty());
+}
+
+#[tokio::test]
+async fn staging_an_email_again_under_its_key_replaces_the_older_card() {
+    let f = fixture();
+    f.tool
+        .execute(email_args(json!({"key": "amina"})))
+        .await
+        .unwrap();
+    f.tool
+        .execute(email_args(json!({"key": "amina", "body": "Shorter."})))
+        .await
+        .unwrap();
+    assert_eq!(items(&f).len(), 1);
+}
+
+#[tokio::test]
+async fn a_subject_with_line_breaks_is_folded_to_one_line() {
+    let f = fixture();
+    let out = f
+        .tool
+        .execute(email_args(json!({"subject": "Hi\r\nBcc: x@example.com"})))
+        .await
+        .unwrap();
+    let h = handoff_of(&f, out["id"].as_str().unwrap());
+    assert_eq!(h.payload["subject"], "Hi Bcc: x@example.com");
+    let m = super::email::build_message(&h.payload).unwrap();
+    let head = m.split("\r\n\r\n").next().unwrap();
+    assert!(!head.lines().any(|l| l.starts_with("Bcc:")), "{head}");
 }

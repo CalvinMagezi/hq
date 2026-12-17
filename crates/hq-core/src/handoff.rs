@@ -33,6 +33,13 @@ pub const MAX_ASSUMPTIONS: usize = 8;
 pub const MAX_ASSUMPTION: usize = 240;
 /// Longest project or client tag.
 pub const MAX_PROJECT: usize = 60;
+/// Most addresses on To, and on Cc, of one email.
+pub const MAX_RECIPIENTS: usize = 10;
+/// Longest email subject, in characters.
+pub const MAX_SUBJECT: usize = 200;
+/// Longest email body, in characters. The whole body is on the card, so the owner reads all of what
+/// would be drafted.
+pub const MAX_EMAIL_BODY: usize = 4000;
 
 /// What kind of work is waiting. Each kind says what the owner's tap does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -42,15 +49,19 @@ pub enum Kind {
     Document,
     /// A research brief with its citations, as a vault note. The tap files it.
     Research,
+    /// An email, with its recipients, subject and body on the card. The tap saves it as a draft in
+    /// the owner's Gmail. HQ never sends it: the owner presses Send there.
+    Email,
 }
 
 impl Kind {
-    pub const ALL: &'static [Kind] = &[Kind::Document, Kind::Research];
+    pub const ALL: &'static [Kind] = &[Kind::Document, Kind::Research, Kind::Email];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Kind::Document => "document",
             Kind::Research => "research",
+            Kind::Email => "email",
         }
     }
 
@@ -61,6 +72,11 @@ impl Kind {
     /// Whether the staged thing is a vault note the tap can move.
     pub fn is_note(self) -> bool {
         matches!(self, Kind::Document | Kind::Research)
+    }
+
+    /// Whether the tap leaves the vault (a draft in the owner's mailbox). Never filed in bulk.
+    pub fn is_email(self) -> bool {
+        matches!(self, Kind::Email)
     }
 }
 
@@ -237,6 +253,77 @@ pub fn tap_line(target: Option<&str>, replace: bool, staged: Option<&str>) -> St
     }
 }
 
+/// What the tap does for an email, said on the card before the owner presses Approve.
+pub const EMAIL_TAP_LINE: &str = "Approve saves this as a draft in your Gmail. HQ does not send it: you read it there and press Send.";
+
+/// One address, checked for the plain shape `name@host.tld`. Anything that could add a header line
+/// or a second recipient (spaces, commas, semicolons, angle brackets, quotes, control characters) is
+/// refused, so a model cannot slip an extra recipient or header into a draft.
+pub fn clean_address(raw: &str) -> Result<String, String> {
+    let a = raw.trim();
+    let bad = |c: char| c.is_whitespace() || c.is_control() || ",;<>()[]\\\"'".contains(c);
+    let ok = a.len() <= 254
+        && !a.chars().any(bad)
+        && a.split_once('@').is_some_and(|(user, host)| {
+            !user.is_empty()
+                && !host.contains('@')
+                && host.contains('.')
+                && !host.starts_with('.')
+                && !host.ends_with('.')
+        });
+    if ok {
+        Ok(a.to_string())
+    } else {
+        Err(format!(
+            "\"{a}\" is not a plain email address like name@example.com"
+        ))
+    }
+}
+
+/// A list of addresses: each checked, repeats dropped, at most [`MAX_RECIPIENTS`].
+pub fn clean_addresses<'a>(
+    raw: impl IntoIterator<Item = &'a str>,
+    what: &str,
+) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = Vec::new();
+    for a in raw {
+        let a = clean_address(a)?;
+        if !out.iter().any(|x| x.eq_ignore_ascii_case(&a)) {
+            out.push(a);
+        }
+    }
+    if out.len() > MAX_RECIPIENTS {
+        return Err(format!("{what} has more than {MAX_RECIPIENTS} addresses"));
+    }
+    Ok(out)
+}
+
+/// A subject on one plain line: whitespace folded, nothing that could start another header.
+pub fn clean_subject(raw: &str) -> Result<String, String> {
+    let s = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if s.is_empty() {
+        return Err("subject is required".into());
+    }
+    if s.chars().count() > MAX_SUBJECT {
+        return Err(format!("subject is longer than {MAX_SUBJECT} characters"));
+    }
+    if s.chars().any(char::is_control) {
+        return Err("subject must be plain text on one line".into());
+    }
+    Ok(s)
+}
+
+/// The email as the owner reads it on the card: who it goes to, the subject, then every word of the
+/// body, so what is shown is what would be drafted.
+pub fn email_view(to: &[String], cc: &[String], subject: &str, body: &str) -> String {
+    let mut out = format!("To: {}", to.join(", "));
+    if !cc.is_empty() {
+        out.push_str(&format!("\nCc: {}", cc.join(", ")));
+    }
+    out.push_str(&format!("\nSubject: {subject}\n\n{}", body.trim()));
+    out
+}
+
 /// Said on the card when the session that staged the work had read outside text.
 pub const TAINTED_LINE: &str = "Made after HQ read outside text (a web page, an email or a document). Read it before you keep it.";
 
@@ -349,6 +436,61 @@ mod tests {
         );
         assert!(plain.starts_with("Draft is ready.\n\nApprove"));
         assert!(plain.ends_with(TAINTED_LINE));
+    }
+
+    #[test]
+    fn an_address_is_plain_or_refused() {
+        assert_eq!(
+            clean_address(" a.b@example.com ").unwrap(),
+            "a.b@example.com"
+        );
+        for bad in [
+            "",
+            "no-at.example.com",
+            "a@b",
+            "a b@example.com",
+            "a@example.com, c@example.com",
+            "a@example.com;c@example.com",
+            "Name <a@example.com>",
+            "a@example.com\nBcc: x@example.com",
+            "a@@example.com",
+            "@example.com",
+        ] {
+            assert!(clean_address(bad).is_err(), "{bad:?} should be refused");
+        }
+    }
+
+    #[test]
+    fn addresses_drop_repeats_and_stop_at_ten() {
+        let two =
+            clean_addresses(["a@example.com", "A@example.com", "b@example.com"], "to").unwrap();
+        assert_eq!(two, ["a@example.com", "b@example.com"]);
+        let many: Vec<String> = (0..11).map(|i| format!("u{i}@example.com")).collect();
+        assert!(clean_addresses(many.iter().map(String::as_str), "to").is_err());
+    }
+
+    #[test]
+    fn a_subject_is_one_plain_line() {
+        assert_eq!(clean_subject("  Q4   plan ").unwrap(), "Q4 plan");
+        assert!(clean_subject("   ").is_err());
+        assert!(clean_subject("a\u{7}b").is_err());
+        assert!(clean_subject(&"x".repeat(MAX_SUBJECT + 1)).is_err());
+    }
+
+    #[test]
+    fn the_email_view_shows_every_recipient_and_the_whole_body() {
+        let v = email_view(
+            &["a@example.com".into()],
+            &["c@example.com".into()],
+            "Hello",
+            "Line one\nLine two\n",
+        );
+        assert_eq!(
+            v,
+            "To: a@example.com\nCc: c@example.com\nSubject: Hello\n\nLine one\nLine two"
+        );
+        assert!(Kind::parse("email").unwrap().is_email());
+        assert!(!Kind::Email.is_note());
     }
 
     #[test]

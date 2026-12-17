@@ -18,7 +18,7 @@ export function HandoffDesk({ items, onDone }: { items: NotificationItem[]; onDo
       .then((all) => {
         if (!live) return
         const shown = new Set(ids.split(','))
-        setSafe(all.filter((h) => h.item_id && shown.has(h.item_id) && !h.tainted && !h.replace).length)
+        setSafe(all.filter((h) => h.item_id && shown.has(h.item_id) && !h.tainted && !h.replace && h.kind !== 'email').length)
       })
       .catch(() => live && setSafe(0))
     return () => {
