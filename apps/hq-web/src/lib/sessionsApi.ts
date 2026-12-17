@@ -82,6 +82,8 @@ export interface HarnessSession extends WatchedSession {
   owner_thread: string | null
   /** Hidden from the default list; only a session that is not running can be archived. */
   archived: boolean
+  /** What a helper that has ended said with report_done, in its own words; absent while it runs (see `settle`). */
+  done_report?: { summary: string; artifacts: string[]; unsure?: string[] } | null
   /** Whether a running session's agent exists right now; null when its host could not be asked. */
   alive?: boolean | null
   /** False when the host is unreachable (the agent state is then unknown, not exited). */
