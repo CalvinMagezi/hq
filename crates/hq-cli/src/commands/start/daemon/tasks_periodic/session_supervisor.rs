@@ -262,7 +262,9 @@ fn llm_summarizer(timeout_secs: u64) -> Summarizer {
     Arc::new(move |text: String| -> SummaryFuture {
         Box::pin(async move {
             use hq_llm::LlmProvider;
-            let router = hq_llm::router::LlmRouter::from_env();
+            let router = hq_llm::router::LlmRouter::from_env_for(Some(
+                hq_core::config::BackgroundWork::Background,
+            ));
             let request = hq_llm::provider::ChatRequest {
                 model: "notification".to_string(),
                 messages: vec![ChatMessage {

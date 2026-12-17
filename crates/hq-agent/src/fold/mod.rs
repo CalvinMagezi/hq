@@ -369,9 +369,12 @@ impl LlmSummarizer {
         }
     }
 
-    /// The router from this machine's config, writing with `context_fold.model`.
+    /// The router from this machine's config, writing with `context_fold.model`. A fold is
+    /// compaction, so the `background` backend writes it when its scope covers compaction.
     pub fn from_config(cfg: &ContextFoldConfig) -> Self {
-        let router = Arc::new(hq_llm::router::LlmRouter::from_env()) as Arc<dyn LlmProvider>;
+        let router = Arc::new(hq_llm::router::LlmRouter::from_env_for(Some(
+            hq_core::config::BackgroundWork::Compaction,
+        ))) as Arc<dyn LlmProvider>;
         Self::new(router, cfg.model.clone())
     }
 }

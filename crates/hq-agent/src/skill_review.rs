@@ -253,8 +253,10 @@ pub async fn run(
     if !full && (loaded.is_empty() || !claim_light_slot()) {
         return Ok(Vec::new());
     }
-    let router = std::sync::Arc::new(hq_llm::router::LlmRouter::from_env())
-        as std::sync::Arc<dyn hq_llm::provider::LlmProvider>;
+    // Nobody waits on a review, so the `background` backend takes it when its scope says so.
+    let router = std::sync::Arc::new(hq_llm::router::LlmRouter::from_env_for(Some(
+        hq_core::config::BackgroundWork::Background,
+    ))) as std::sync::Arc<dyn hq_llm::provider::LlmProvider>;
     let llm = hq_memory::MemoryLlm::with_provider(router, "bulk".to_string());
     // An unreadable config holds every write rather than guessing it allows them.
     let write_approval =
