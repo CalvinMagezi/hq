@@ -212,6 +212,18 @@ pub fn get(db: &Database, id: &str) -> Result<Option<Stored>> {
     })
 }
 
+/// The brief an inbox item points at.
+pub fn by_item(db: &Database, item_id: &str) -> Result<Option<Stored>> {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            &format!("SELECT {COLS} FROM briefs WHERE item_id = ?1"),
+            params![item_id],
+            read,
+        )
+        .optional()?)
+    })
+}
+
 /// Moves a brief to `state` and remembers where it was, so [`undo`] can put it back. Only a
 /// built brief changes. `snooze_until` is for `snoozed`.
 pub fn act(

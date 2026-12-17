@@ -314,6 +314,49 @@ pub fn gather(db: &Database, config: &HqConfig, now: DateTime<Utc>, today: Naive
     s
 }
 
+/// Why a start tapped on a brief may not go ahead now, in plain words, or `Ok` when every task is
+/// still ready and a helper could take it. Everything the brief checked when it was built is read
+/// again, because the card may be hours old.
+pub fn recheck(
+    db: &Database,
+    config: &HqConfig,
+    now: DateTime<Utc>,
+    ids: &[String],
+) -> Result<(), String> {
+    let read = |what: &str| format!("HQ could not read {what} just now, so nothing was started.");
+    let skip =
+        hq_db::briefs::dismissed(db, now.timestamp()).map_err(|_| read("your task queue"))?;
+    let ready = ready_tasks(db, &skip).map_err(|_| read("your task queue"))?;
+    for id in ids {
+        if !ready.iter().any(|t| &t.id == id) {
+            return Err(format!("{id} is no longer ready to start."));
+        }
+    }
+    let installed = hq_db::helper_status::any_installed(db).map_err(|_| read("the helper list"))?;
+    let outages = hq_db::host_outages::list(db).map_err(|_| read("your computers"))?;
+    if !installed || !outages.is_empty() {
+        return Err("No connected computer is ready to run helpers right now.".to_string());
+    }
+    let running: i64 = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT COUNT(*) FROM harness_sessions WHERE status = 'running' \
+                 AND archived_at IS NULL AND origin <> 'desktop'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .map_err(|_| read("the running helpers"))?;
+    if running as usize >= briefs::BUSY_HELPERS {
+        return Err("Helpers are already busy; try again when one finishes.".to_string());
+    }
+    let mut s = Signals::default();
+    if allowance(db, config, now, &mut s).is_ok() && s.allowance_ok == Some(false) {
+        return Err("Every helper allowance is near its limit right now.".to_string());
+    }
+    Ok(())
+}
+
 fn ok_or_log(part: &str, f: impl FnOnce() -> Result<()>) {
     if let Err(e) = f() {
         tracing::warn!(part, error = %e, "briefs: could not read this part");

@@ -726,6 +726,20 @@ fn session_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             "/api/handoffs/file-safe",
             post(handoff_api::file_safe_handler),
         )
+        // Owner-only: the morning, midday and evening briefs (`docs/BRIEFS.md`).
+        .route("/api/briefs/current", get(briefs_api::current_handler))
+        .route("/api/briefs/{id}/ack", post(briefs_api::ack_handler))
+        .route("/api/briefs/{id}/skip", post(briefs_api::skip_handler))
+        .route("/api/briefs/{id}/snooze", post(briefs_api::snooze_handler))
+        .route("/api/briefs/{id}/undo", post(briefs_api::undo_handler))
+        .route(
+            "/api/briefs/{id}/kickoff",
+            post(briefs_api::kickoff_handler),
+        )
+        .route(
+            "/api/briefs/{id}/suggestion",
+            post(briefs_api::suggestion_handler),
+        )
         // The desktop says a device waits for its digits; it only informs, nothing here pairs.
         .route(
             "/api/desktop/pairing-pending",

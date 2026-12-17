@@ -1,3 +1,10 @@
+---
+audience: owner
+order: 83
+summary: "Three short cards a day, built on the device with no model."
+updated: 2026-12-17
+---
+
 # Daily briefs
 
 Three short cards a day: a morning look at what can be done today, a midday look at what moved, and an
@@ -42,3 +49,13 @@ master switch.
 Briefs have their own cap (at most the number of enabled slots, never more than three a day) and are
 not part of the shared nudge budget (`hq_core::types::is_budgeted_source`), so a brief never takes the
 slot a broken backup needs and a tip never takes a brief's.
+
+## Routes
+
+Owner session only, never an MCP tool (a source-scan test in `crates/hq-web/src/briefs_api/tests.rs`
+fails if a tool, the agent or the gateway names them): `GET /api/briefs/current`, and
+`POST /api/briefs/{id}/` `ack`, `skip`, `snooze`, `undo`, `kickoff` and `suggestion`. Answering the
+inbox item that points at a brief counts as handling it. `kickoff` starts nothing: it checks again
+that each task is still ready, a computer can run helpers, fewer than three helpers run and an
+allowance is left, then returns one fixed sentence naming task ids. The app sends that sentence as
+the owner's own chat message, so the job card and its Allow still come first.
