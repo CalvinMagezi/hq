@@ -29,6 +29,19 @@ class SecretCardModelTest {
         assertTrue(m.canSubmit)
     }
 
+    @Test fun theWindowNeedsToBeSecureOnlyWhileALineIsFocusedOrHoldsAValue() {
+        val m = SecretCardModel(request)
+        assertFalse(m.needsSecureWindow)
+        m.focus("API_KEY", true)
+        assertTrue(m.needsSecureWindow)
+        m.focus("API_KEY", false)
+        assertFalse(m.needsSecureWindow)
+        m.type("HOOK", "hook")
+        assertTrue(m.needsSecureWindow)
+        m.type("HOOK", "")
+        assertFalse(m.needsSecureWindow)
+    }
+
     @Test fun theEyeTogglesOneVariable() {
         val m = SecretCardModel(request)
         m.toggle("API_KEY")

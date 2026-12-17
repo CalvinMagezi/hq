@@ -1,0 +1,1 @@
+**A waiting secret request no longer blacks out your screenshots.** On the phone, the window used to block screenshots and show black in recents for as long as a secret card was on screen, even with nothing typed. It now blocks them only while you are typing in one of its lines or a value is waiting in it, and lets go as soon as the card is answered or dismissed.

@@ -48,6 +48,15 @@ class SecretCardModel(val request: PendingSecret, private val deliverFailed: Str
     var error by mutableStateOf<String?>(null)
         private set
 
+    /** The lines that hold the keyboard focus right now. */
+    private var focused by mutableStateOf<Set<String>>(emptySet())
+
+    fun focus(name: String, on: Boolean) { focused = if (on) focused + name else focused - name }
+
+    /** True while there is something to keep off screenshots: a line is being typed in, or a value is waiting in one. A card with nothing typed is not secret. */
+    val needsSecureWindow: Boolean
+        get() = focused.isNotEmpty() || values.values.any { it.isNotEmpty() }
+
     fun type(name: String, value: String) { values = values + (name to value) }
 
     fun toggle(name: String) { revealed = if (name in revealed) revealed - name else revealed + name }
