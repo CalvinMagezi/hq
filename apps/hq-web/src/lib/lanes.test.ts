@@ -95,3 +95,17 @@ test('picking a lane narrows the list to the helpers on it, and none picked leav
   expect(inLane(list, 'claude').map((s) => s.harness)).toEqual(['claude-code'])
   expect(inLane(list, 'copilot')).toHaveLength(1)
 })
+
+test('an ended helper shows what it said and what it was unsure about; a running one does not', async () => {
+  const { finishLines } = await import('./helperView')
+  const report = { summary: 'Split the parser.\n\nAdded tests.', artifacts: [], unsure: ['Kept the old name', ' '] }
+  const ended = finishLines({ status: 'exited', done_report: report })
+  expect(ended.said).toBe('It said: Split the parser. Added tests.')
+  expect(ended.unsure).toBe('Unsure about: Kept the old name')
+  expect(finishLines({ status: 'running', done_report: report })).toEqual({ said: null, unsure: null })
+  expect(finishLines({ status: 'exited', done_report: null })).toEqual({ said: null, unsure: null })
+  const long = finishLines({ status: 'stopped', done_report: { summary: 'x'.repeat(400), artifacts: [] } })
+  expect(long.said?.endsWith('...')).toBe(true)
+  expect(long.said?.length).toBeLessThan(190)
+  expect(long.unsure).toBeNull()
+})

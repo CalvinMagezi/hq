@@ -1979,6 +1979,8 @@ export const en = {
   lanes_only: "Showing {name} only",
   lanes_show_all: "Show every agent",
   lanes_pick: "Show only {name}",
+  helpers_finish_said: "It said: {said}",
+  helpers_finish_unsure: "Unsure about: {list}",
   lanes_aria: "Allowance and load per coding agent",
   helpers_filters_aria: "Filter the helpers",
   helpers_list_aria: "Coding tools",

@@ -3319,6 +3319,8 @@
     <string name="lanes_only">Showing %1$s only</string>
     <string name="lanes_show_all">Show every agent</string>
     <string name="lanes_pick">Show only %1$s</string>
+    <string name="helpers_finish_said">It said: %1$s</string>
+    <string name="helpers_finish_unsure">Unsure about: %1$s</string>
     <string name="lanes_aria">Allowance and load per coding agent</string>
     <string name="helpers_filters_aria">Filter the helpers</string>
     <string name="helpers_list_aria">Coding tools</string>
