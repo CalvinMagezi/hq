@@ -31,8 +31,11 @@ impl PictureSource for SessionPictures {
             .db
             .with_conn(move |c| registry::get(c, &id))?
             .context("that helper session is not known")?;
-        let host = agent_host::host(Some(&row.host))
-            .map_err(|e| anyhow::anyhow!("the helper's computer cannot be reached: {e}"))?;
+        let host = agent_host::host(Some(&row.host)).map_err(|e| {
+            anyhow::anyhow!(
+                "the helper's computer cannot be reached ({e}); check it is online, then try again"
+            )
+        })?;
         let pic = host.image(&row.agent_name, file).map_err(|e| {
             anyhow::anyhow!("the picture could not be read from the helper's folder: {e}")
         })?;
