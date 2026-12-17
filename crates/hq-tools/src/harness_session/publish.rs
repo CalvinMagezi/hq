@@ -244,7 +244,13 @@ async fn call(db: &Database, host: &Host, ask: &PublishAsk) -> Result<PublishOut
             Ok(done)
         }
         Err(e) => {
-            if crate::host_builds::behind::is_refusal(&e) {
+            // The same reading `host_builds::behind::is_refusal` has (which sits in a higher layer).
+            if e.unknown_field().is_some()
+                || matches!(
+                    e.code(),
+                    Some("unknown_method" | "gate_denied" | "host_too_old")
+                )
+            {
                 // Raises the out-of-date item with the way to update (`host_builds::behind`).
                 let _ = hq_db::host_builds::note_refused(db, &name, chrono::Utc::now().timestamp());
             }
