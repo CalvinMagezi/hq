@@ -93,10 +93,10 @@ function describe(r: LaneReading | null, nowMs: number): Pick<LaneRow, 'tone' | 
   }
   const left = Math.max(0, Math.round(100 - (w.used_percent ?? 0)))
   const resets = w.resets_at ? Math.max(0, (Date.parse(w.resets_at) - nowMs) / 1000) : null
-  const head = t('lanes_left', { pct: left, window: w.label })
+  const head = t('lanes_left', { pct: `${left}%`, window: w.label })
   const line = resets !== null && Number.isFinite(resets) ? `${head} · ${t('lanes_resets', { when: spanOf(resets) })}` : head
   const tone: LaneTone = w.block ? 'danger' : w.warn || w.pace?.status === 'over_pace' || w.pace?.status === 'over_pace_hard' ? 'warn' : 'ok'
-  const heading = !w.block && !w.warn && w.pace && w.pace.status !== 'on_pace' ? t('lanes_pace', { pct: Math.round(w.pace.projected_percent) }) : null
+  const heading = !w.block && !w.warn && w.pace && w.pace.status !== 'on_pace' ? t('lanes_pace', { pct: `${Math.round(w.pace.projected_percent)}%` }) : null
   const old = r.confidence === 'stale' ? t('lanes_old', { when: spanOf(r.age_seconds) }) : null
   return { tone, line, note: [heading, old].filter(Boolean).join(' · ') || null }
 }

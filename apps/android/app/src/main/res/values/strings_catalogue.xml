@@ -3292,10 +3292,10 @@
     <string name="helpers_chip_working">Working</string>
     <string name="helpers_chip_finished">Finished</string>
     <string name="lanes_title">Allowances</string>
-    <string name="lanes_left">%1$s% left of %2$s</string>
+    <string name="lanes_left">%1$s left of %2$s</string>
     <string name="lanes_resets">resets in %1$s</string>
     <string name="lanes_unread">Allowance can\'t be read</string>
-    <string name="lanes_pace">Heading for %1$s% by the reset</string>
+    <string name="lanes_pace">Heading for %1$s by the reset</string>
     <string name="lanes_old">last read %1$s ago</string>
     <plurals name="lanes_running">
         <item quantity="one">%1$s running</item>
