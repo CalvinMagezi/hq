@@ -88,6 +88,14 @@ pub enum UpdateOp {
 /// The sentence that goes beside a host whose running code is older than what is installed.
 pub const STALE_HOST_NOTE: &str = "A newer hq is installed on this machine than the one this host is running, so fixes made since it started (folder trust, sandbox, dialogs) are not in effect. Restart the host service when no agent is mid-task (rerun scripts/install-hq.sh with HQ_RESTART_HOST=1); that stops the agents it runs, and they stay resumable.";
 
+/// A picture file a host read from an agent's folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostPicture {
+    /// `image/png`, `image/jpeg` or `image/webp`, from the file's first bytes.
+    pub mime: String,
+    pub bytes: Vec<u8>,
+}
+
 /// What HQ needs from whatever hosts coding agents: the host protocol today, a
 /// built-in host later. Calls block, like the host protocol they wrap, so async
 /// callers use [`super::blocking`].
@@ -332,6 +340,19 @@ pub trait HostBackend: Send + Sync + std::fmt::Debug {
         Err(AgentHostError::Api {
             code: "unsupported".into(),
             message: format!("host '{}' cannot look at files", self.name()),
+        })
+    }
+
+    /// One picture file from inside `target`'s folder (png, jpeg or webp, at most 8 MB), for a
+    /// document a helper's picture goes into. Never looks outside that folder. An older host
+    /// refuses the call.
+    fn image(&self, _target: &str, _path: &str) -> Result<HostPicture, AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!(
+                "host '{}' cannot hand over a picture yet; update it",
+                self.name()
+            ),
         })
     }
 
@@ -733,6 +754,9 @@ impl<T: HostBackend + ?Sized> HostBackend for Arc<T> {
         paths: &[String],
     ) -> Result<Vec<hq_host::FileFact>, AgentHostError> {
         (**self).files(target, paths)
+    }
+    fn image(&self, target: &str, path: &str) -> Result<HostPicture, AgentHostError> {
+        (**self).image(target, path)
     }
     fn quota(&self, ask: &QuotaAsk) -> Result<Vec<LaneQuota>, AgentHostError> {
         (**self).quota(ask)

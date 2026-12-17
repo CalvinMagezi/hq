@@ -62,6 +62,7 @@ office_edit
 office_export
 office_file
 office_open
+office_part
 pr_watch
 remind_cancel
 remind_create

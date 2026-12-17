@@ -90,7 +90,12 @@ impl HqTool for OfficeEditTool {
          cells, writes nothing and returns a preview with a `token`; call again with the same \
          arguments and that `token` to apply it. `focus` (`note`, optional `block`, `row`, `col`) \
          is what the owner has selected, if they passed it; it is only a pointer and is echoed \
-         back. Call `office_export` afterwards to refresh the file the owner opens."
+         back. Parts: `parts` lists a note's parts by key (`section:Budget`, `card:Q3 results`, \
+         `sheet:Stock`), each with a `hash` and a `state` (empty, drafting, filled); `part` reads one; \
+         `replace_part` (`part`, `hash`, `markdown`) writes under a section's or card's heading, or the \
+         whole sheet, tile or plot block. A part is found by its name, not its position, so other \
+         people's edits elsewhere do not make it stale. `slots` lists the pictures a note links and which \\
+         files are not there yet (the alt text says what the picture should show). Call `office_export` afterwards to refresh the file the owner opens."
     }
 
     fn parameters(&self) -> Value {
@@ -161,6 +166,11 @@ impl HqTool for OfficeEditTool {
                 "add_column: the value every row starts with (not a formula).",
             ),
             ("card", "integer", "Card number from 0, from `cards`."),
+            (
+                "part",
+                "string",
+                "part, replace_part: the part's key from `parts`, such as `section:Budget`, `card:Q3 results` or `sheet:Stock`.",
+            ),
             (
                 "after_card",
                 "integer",

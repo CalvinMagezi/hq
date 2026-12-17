@@ -155,6 +155,13 @@ pub fn create_default_registry(
     tools.extend(convert::create_convert_tools(vault_path.clone()));
     tools.extend(prose_lint::create_prose_lint_tools());
     #[cfg(feature = "suite")]
+    {
+        // A helper's `office_part picture` reads the file through the host that runs it.
+        hq_tool_api::office::set_picture_source(Some(
+            hq_tools::harness_session::pictures::picture_source(db.clone()),
+        ));
+    }
+    #[cfg(feature = "suite")]
     tools.extend(hq_tools_office::create_office_tools(
         vault_path.clone(),
         hq_tools::provenance::office_seam(Some(&db), &vault_path),

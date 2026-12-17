@@ -1,10 +1,10 @@
 use super::transport::Transport;
 use super::{
     AgentHostError, AgentInfo, AgentStatus, AnswerOutcome, AwaitingAgent, ExecAsk, ExecOutcome,
-    GitHead, Host, HostBackend, HostEvent, HostEvents, INVALID_KEYS_CODE, LaunchRequest, Launched,
-    LogsSince, MergeAsk, MergeOutcome, PendingRead, PrChecks, PrChecksAsk, PromptOutcome,
-    PublishAsk, PublishOutcome, QuotaAsk, UpdateOp, WorktreeBase, WorktreeInfo, WorktreeRemoved,
-    WorktreeStatus, bad_reply, parse_quotas, shell_line, validate_keys,
+    GitHead, Host, HostBackend, HostEvent, HostEvents, HostPicture, INVALID_KEYS_CODE,
+    LaunchRequest, Launched, LogsSince, MergeAsk, MergeOutcome, PendingRead, PrChecks, PrChecksAsk,
+    PromptOutcome, PublishAsk, PublishOutcome, QuotaAsk, UpdateOp, WorktreeBase, WorktreeInfo,
+    WorktreeRemoved, WorktreeStatus, bad_reply, parse_quotas, shell_line, validate_keys,
 };
 use hq_core::quota::LaneQuota;
 use hq_host::{Client, ClientError};
@@ -1319,6 +1319,24 @@ impl HostBackend for NativeBackend {
         let v = self.call("agent.files", json!({ "name": target, "paths": paths }))?;
         serde_json::from_value(v.get("files").cloned().unwrap_or(Value::Null))
             .map_err(|e| bad_reply("agent.files", e))
+    }
+
+    fn image(&self, target: &str, path: &str) -> Result<HostPicture, AgentHostError> {
+        use base64::Engine as _;
+        let v = self.call("agent.image", json!({ "name": target, "path": path }))?;
+        let mime = v
+            .get("mime")
+            .and_then(Value::as_str)
+            .ok_or_else(|| bad_reply("agent.image", "no type"))?
+            .to_string();
+        let data = v
+            .get("data")
+            .and_then(Value::as_str)
+            .ok_or_else(|| bad_reply("agent.image", "no data"))?;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .map_err(|e| bad_reply("agent.image", e))?;
+        Ok(HostPicture { mime, bytes })
     }
 
     fn awaiting(&self) -> Result<Vec<AwaitingAgent>, AgentHostError> {

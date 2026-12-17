@@ -184,6 +184,8 @@ pub const SESSION_ALLOWLIST: &[&str] = &[
     // The one write into the vault: a new note beside what the task names, or an appended section
     // to a note it names. Never an overwrite or a delete, and nothing outside the task's notes.
     "context_note_write",
+    // Fill one part of a document HQ opened for fan-out: only the part the helper holds a lease on.
+    "office_part",
 ];
 
 /// What an agent the owner runs by hand in a desktop pane may call with the session secret HQ gave
@@ -2076,6 +2078,8 @@ mod tests {
             "harness_session_subscribe",
             "harness_session_unsubscribe",
             "harness_session_wait",
+            // Reviewed: reaches only the part a helper holds a lease on, in a note HQ opened.
+            "office_part",
             "report_blocked",
             "report_done",
             "report_review",

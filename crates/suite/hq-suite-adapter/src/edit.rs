@@ -46,6 +46,10 @@ pub const ACTIONS: &[&str] = &[
     "set_card_style",
     "add_tile",
     "add_plot",
+    "parts",
+    "part",
+    "replace_part",
+    "slots",
     "comments",
     "add_comment",
     "resolve_comment",
@@ -172,6 +176,7 @@ fn plan(vault: &Path, doc: &Document, note: &str, args: &Value) -> Result<Planne
                 .removing()
                 .with(extra)
         }
+        "replace_part" => crate::parts::replace_part(doc, args)?,
         "set_cell" => {
             let sheet = opt_u64(args, "sheet")?.unwrap_or(0) as usize;
             let (row, col) = (req_u64(args, "row")? as u32, req_u64(args, "col")? as u32);
@@ -276,6 +281,27 @@ pub fn first_step(vault: &Path, args: &Value, gate: Gate) -> Result<Step> {
         "cards" => {
             let (_, doc) = load(vault, note)?;
             Ok(Step::Done(with_focus(vault, args, slide_ops::list(&doc)?)?))
+        }
+        "parts" => {
+            let (_, doc) = load(vault, note)?;
+            Ok(Step::Done(with_focus(
+                vault,
+                args,
+                crate::parts::list(&doc),
+            )?))
+        }
+        "slots" => {
+            let (_, doc) = load(vault, note)?;
+            Ok(Step::Done(with_focus(
+                vault,
+                args,
+                crate::slots::list(vault, note, &doc),
+            )?))
+        }
+        "part" => {
+            let (_, doc) = load(vault, note)?;
+            let out = crate::parts::read(&doc, req_str(args, "part")?)?;
+            Ok(Step::Done(with_focus(vault, args, out)?))
         }
         "comments" => {
             let (_, doc) = load(vault, note)?;

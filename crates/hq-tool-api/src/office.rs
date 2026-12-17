@@ -32,6 +32,31 @@ pub trait NoteWriteSeam: Send + Sync {
 
 pub type SharedSeam = std::sync::Arc<dyn NoteWriteSeam>;
 
+/// Where a picture a helper made comes from: one image file from inside the working folder of a
+/// helper session, read by the host that runs it. `hq-tools` implements it over the agent host; with
+/// none, `office_part picture` says pictures cannot be handed over from here.
+pub trait PictureSource: Send + Sync {
+    /// The picture `file` (a path inside the helper's own folder) of helper session `session`, as
+    /// its type (`image/png`, `image/jpeg`, `image/webp`) and bytes.
+    fn fetch(&self, session: &str, file: &str) -> anyhow::Result<(String, Vec<u8>)>;
+}
+
+pub type SharedPictures = std::sync::Arc<dyn PictureSource>;
+
+static PICTURES: std::sync::Mutex<Option<SharedPictures>> = std::sync::Mutex::new(None);
+
+/// Installs the one source of helper pictures (a later call replaces it) or removes it with `None`.
+pub fn set_picture_source(source: Option<SharedPictures>) {
+    if let Ok(mut slot) = PICTURES.lock() {
+        *slot = source;
+    }
+}
+
+/// The installed source, if any.
+pub fn picture_source() -> Option<SharedPictures> {
+    PICTURES.lock().ok().and_then(|s| s.clone())
+}
+
 /// Told when an office tool changed a note: its vault path and the note's new revision. The web
 /// server installs one so open pages can reload the note; with none, nothing is announced.
 pub type NoteChangedListener = Box<dyn Fn(&str, &str) + Send + Sync>;

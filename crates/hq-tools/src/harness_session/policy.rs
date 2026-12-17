@@ -303,6 +303,7 @@ pub const OWN_TOOLS_WITHOUT_ASKING: &[&str] = &[
     "context_related",
     "context_ask_hq",
     "context_note_write",
+    "office_part",
 ];
 
 /// The gateway tool `title` names when it is HQ's own session server's, or `None`. A title that
