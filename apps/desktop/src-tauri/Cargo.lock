@@ -2161,6 +2161,7 @@ dependencies = [
 name = "hq-host"
 version = "0.9.1"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "glob",
  "hq-acp",
@@ -2177,8 +2178,10 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "toml 0.8.2",
+ "url",
  "vt100",
  "which",
+ "zeroize",
 ]
 
 [[package]]
