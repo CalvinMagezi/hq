@@ -22,6 +22,10 @@ fn main() -> Result<()> {
     if std::env::args().nth(1).as_deref() == Some("e2e-worker") {
         std::process::exit(commands::e2e_worker::run(std::env::args().skip(2)));
     }
+    // Chrome Native Messaging host: stdout carries 4-byte LE length-prefixed JSON only.
+    if std::env::args().nth(1).as_deref() == Some("chrome-bridge") {
+        std::process::exit(commands::chrome_bridge::run(std::env::args().skip(2)));
+    }
     android_runtime::init();
     // Load .env files BEFORE spawning any tokio threads, so set_var is safe.
     // `update` and `update-db` run as root from a timer: a .env in the current

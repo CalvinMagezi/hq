@@ -5021,6 +5021,7 @@ dependencies = [
 name = "hq-host"
 version = "0.9.1"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "glob",
  "hq-acp",
