@@ -292,7 +292,15 @@ fn a_verdict_is_approved_only_when_every_criterion_passes() {
         matches!(parse_verdict(&fail()), Verdict::ChangesNeeded(f) if f.contains("none added"))
     );
     let unclear = r#"{"criteria":[{"text":"a","result":"pass"},{"text":"b","result":"unclear"}]}"#;
-    assert!(matches!(parse_verdict(unclear), Verdict::ChangesNeeded(_)));
+    assert!(
+        matches!(parse_verdict(unclear), Verdict::Unsettled(p) if p.len() == 1 && p[0].contains("b (unclear)"))
+    );
+    // A failure with an unclear point beside it is one round of fixes, the unclear point included.
+    let both =
+        r#"{"criteria":[{"text":"a","result":"fail","note":"x"},{"text":"b","result":"unclear"}]}"#;
+    assert!(
+        matches!(parse_verdict(both), Verdict::ChangesNeeded(f) if f.contains("a (fail)") && f.contains("b (unclear)"))
+    );
     let flag = r#"{"criteria":[{"text":"a","result":"pass"}],"flags_addressed":[{"kind":"x","justified":false}]}"#;
     assert!(matches!(parse_verdict(flag), Verdict::ChangesNeeded(_)));
     for bad in ["not json", r#"{"criteria":[]}"#, "{}"] {
@@ -312,6 +320,117 @@ fn the_state_machine_fixes_twice_then_parks() {
     assert_eq!(step(Some(&changes), 1), Action::Fix { round: 2 });
     assert_eq!(step(Some(&changes), 2), Action::Park);
     assert_eq!(step(None, 2), Action::Park);
+    // An unclear point gets one round to be shown, then the change goes on without holding.
+    let open = Verdict::Unsettled(vec!["b (unclear)".into()]);
+    assert_eq!(step(Some(&open), 0), Action::Fix { round: 1 });
+    assert_eq!(step(Some(&open), 1), Action::Publish);
+    assert_eq!(step(Some(&open), 2), Action::Publish);
+}
+
+fn unclear() -> String {
+    r#"{"criteria":[{"text":"works","result":"pass"},{"text":"survives a restart","result":"unclear","note":"needs a real device"}]}"#.to_string()
+}
+
+#[tokio::test]
+async fn an_unclear_point_gets_one_fix_round_then_publishes_with_follow_ups_that_wait_for_the_merge()
+ {
+    let (db, card) = world();
+    let ops = FakeOps {
+        db: Some(db.clone()),
+        ..FakeOps::default()
+    };
+    let (task, reviewer) = reviewing(&db, &card, &ops).await;
+    file_verdict(&db, &reviewer, &unclear());
+    let first = review_reported(
+        &ctx(&db, &ops, 3),
+        &row(&db, &reviewer),
+        Some(&task),
+        Some(&scope_of(&card)),
+    )
+    .await;
+    assert!(first.notices.is_empty(), "{first:?}");
+    assert!(
+        ops.calls_to(PUBLISH_TOOL).is_empty(),
+        "the first time it is a fix round"
+    );
+    assert_eq!(ops.calls_to(SPAWN_TOOL).last().unwrap()["purpose"], "code");
+    let fixer = event_detail_of_fix(&db, 1);
+    builder(&db, &fixer, &task);
+    builder_done(
+        &ctx(&db, &ops, 3),
+        &row(&db, &fixer),
+        &task,
+        &scope_of(&card),
+        None,
+    )
+    .await;
+    let second = event_detail(&db, &fixer, EVENT_REVIEW_STARTED).unwrap();
+    file_verdict(&db, &second, &unclear());
+    let out = review_reported(
+        &ctx(&db, &ops, 3),
+        &row(&db, &second),
+        Some(&task),
+        Some(&scope_of(&card)),
+    )
+    .await;
+    let published = ops.calls_to(PUBLISH_TOOL);
+    assert_eq!(published.len(), 1, "{out:?}");
+    let body = published[0]["body"].as_str().unwrap();
+    assert!(
+        body.contains("could not settle") && body.contains("survives a restart"),
+        "{body}"
+    );
+    assert!(!body.contains("no open findings"));
+    assert_eq!(status_of(&db, &task), t::STATUS_READY_FOR_REVIEW);
+    // One follow-up, under the slice, waiting on it, so it cannot start before the merge.
+    let kids = db.with_conn(|c| t::list_subtasks(c, &task.id)).unwrap();
+    assert_eq!(kids.len(), 1);
+    assert!(kids[0].title.starts_with("Settle: survives a restart"));
+    assert_eq!(kids[0].created_by, "hq-pipeline");
+    assert!(kids[0].description.contains("needs a real device"));
+    let waits = db.with_conn(|c| t::list_dependents(c, &task.id)).unwrap();
+    assert_eq!(waits.len(), 1);
+    assert!(
+        slots::ready_tasks(&db, &task.initiative_id, 5)
+            .iter()
+            .all(|r| r.id != kids[0].id),
+        "not ready while the slice is open"
+    );
+    assert!(out.digest.iter().any(|l| l.contains("Filed")), "{out:?}");
+    // The same verdict read again files nothing twice.
+    let again = followups::file(
+        &ctx(&db, &ops, 3),
+        &task,
+        &followups::points_of(&db, &second),
+    );
+    assert!(again.is_empty());
+    assert_eq!(
+        db.with_conn(|c| t::list_subtasks(c, &task.id))
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn a_follow_up_never_files_follow_ups_and_the_cap_is_three() {
+    let (db, _card) = world();
+    let ops = FakeOps::default();
+    let task = new_task(&db, "tk-9", "Big slice");
+    let points: Vec<String> = (0..5).map(|i| format!("point {i} (unclear)")).collect();
+    let lines = followups::file(&ctx(&db, &ops, 3), &task, &points);
+    assert_eq!(lines.len(), 1);
+    let kids = db.with_conn(|c| t::list_subtasks(c, &task.id)).unwrap();
+    assert_eq!(kids.len(), followups::MAX_PER_SLICE);
+    let child = &kids[0];
+    let lines = followups::file(&ctx(&db, &ops, 3), child, &points);
+    assert!(lines[0].contains("not filed again"), "{lines:?}");
+    assert_eq!(
+        db.with_conn(|c| t::list_subtasks(c, &child.id))
+            .unwrap()
+            .len(),
+        0
+    );
 }
 
 #[test]
