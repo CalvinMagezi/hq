@@ -86,6 +86,8 @@ data class StoredMessage(
     val workMeta: WorkMeta = WorkMeta(),
     /** Outside-text source that tainted this reply (`meta.taint`), when non-null. */
     val taint: String? = null,
+    /** Second opinions an advisor gave on this reply (`meta.advice`). */
+    val advice: List<Advice> = emptyList(),
 ) {
     val spoken: Boolean get() = role == "user" && source == SPOKEN
 
@@ -113,6 +115,7 @@ data class StoredMessage(
                 offRecord = o.optBoolean("off_record", false),
                 workMeta = WorkMeta.from(meta),
                 taint = meta?.optStringOrNull("taint"),
+                advice = Advice.listFrom(meta?.optJSONArray("advice")),
             )
         }
     }

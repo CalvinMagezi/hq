@@ -1,5 +1,7 @@
 package example.hq.spike.ui.chat
 
+import example.hq.spike.data.Advice
+import example.hq.spike.data.AdviceRunning
 import example.hq.spike.data.Offer
 import example.hq.spike.data.ToolStep
 import example.hq.spike.data.WorkMeta
@@ -52,12 +54,14 @@ data class UiMessage(
     val topic: String? = null,
     /** Sent while HQ was working: [Steer.Waiting] until HQ takes it into the reply at its next step, then [Steer.Used] until that reply ends. */
     val steer: Steer? = null,
+    /** Second opinions an advisor gave on this reply, drawn as chips under it. */
+    val advice: List<Advice> = emptyList(),
 ) {
     companion object {
         /** A saved message: the attachment marker the server appends is split off into [files]. */
-        fun saved(id: String, speaker: Speaker, content: String, tools: List<ToolStep> = emptyList(), createdAt: String = "", spoken: Boolean = false, offer: Offer? = null, clientId: String? = null, replyFiles: List<Attachment> = emptyList(), marks: Marks = Marks(), quickReplies: List<String> = emptyList(), work: WorkMeta = WorkMeta(), settingsCards: List<String> = emptyList(), taint: String? = null): UiMessage {
+        fun saved(id: String, speaker: Speaker, content: String, tools: List<ToolStep> = emptyList(), createdAt: String = "", spoken: Boolean = false, offer: Offer? = null, clientId: String? = null, replyFiles: List<Attachment> = emptyList(), marks: Marks = Marks(), quickReplies: List<String> = emptyList(), work: WorkMeta = WorkMeta(), settingsCards: List<String> = emptyList(), taint: String? = null, advice: List<Advice> = emptyList()): UiMessage {
             // Only the user's own messages carry the marker; a model reply that contains one is just text.
-            if (speaker != Speaker.User) return UiMessage(id, speaker, content, tools, createdAt = createdAt, files = replyFiles, offer = offer, quickReplies = quickReplies, settingsCards = settingsCards, taint = taint, clientId = clientId, replyTo = marks.replyTo, starred = marks.starred, offRecord = marks.offRecord, work = work)
+            if (speaker != Speaker.User) return UiMessage(id, speaker, content, tools, createdAt = createdAt, files = replyFiles, offer = offer, quickReplies = quickReplies, settingsCards = settingsCards, taint = taint, clientId = clientId, replyTo = marks.replyTo, starred = marks.starred, offRecord = marks.offRecord, work = work, advice = advice)
             val (text, files) = Attachments.split(content)
             return UiMessage(id, speaker, text, tools, createdAt = createdAt, files = files, spoken = spoken, clientId = clientId, replyTo = marks.replyTo, starred = marks.starred, offRecord = marks.offRecord, work = work)
         }
@@ -81,7 +85,14 @@ data class LiveStep(val step: ToolStep, val done: Boolean) {
 }
 
 /** The reply that is being written right now. */
-data class LiveReply(val text: String = "", val steps: List<LiveStep> = emptyList()) {
+data class LiveReply(
+    val text: String = "",
+    val steps: List<LiveStep> = emptyList(),
+    /** Advisors asked and not yet answered: the live indicator shows while this is not empty. */
+    val advising: List<AdviceRunning> = emptyList(),
+    /** Advisors that have answered during this reply, kept so the chip is there the moment the reply is saved. */
+    val advice: List<Advice> = emptyList(),
+) {
     /** The step running now, said in the headline; null while HQ is only thinking. */
     val headline: StepLine? get() = steps.lastOrNull { !it.done }?.line
 }

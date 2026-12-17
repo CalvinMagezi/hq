@@ -88,6 +88,15 @@ object ChatReducer {
             is ChatEvent.ToolFinished -> state.copy(
                 live = live.copy(steps = live.steps.map { if (it.id == event.toolCallId) it.copy(done = true) else it }),
             )
+            is ChatEvent.AdvisorStarted -> state.copy(
+                live = live.copy(advising = live.advising.filter { it.callId != event.running.callId } + event.running),
+            )
+            is ChatEvent.AdvisorFinished -> state.copy(
+                live = live.copy(
+                    advising = live.advising.filter { it.callId != event.advice.callId },
+                    advice = live.advice.filter { it.callId != event.advice.callId } + event.advice,
+                ),
+            )
             is ChatEvent.TurnEnd -> finish(state, live, event)
             is ChatEvent.Failed -> state.copy(failed = true)
             else -> state
@@ -99,7 +108,7 @@ object ChatReducer {
         val empty = live.text.isBlank() && steps.isEmpty()
         // HQ's reply to an off-the-record message is off the record too; the saved copy that replaces this one says so as well.
         val offRecord = state.messages.lastOrNull { it.speaker == Speaker.User }?.offRecord == true
-        val message = UiMessage(e.messageId ?: "reply-${state.messages.size}", Speaker.Reply, live.text, steps, offRecord = offRecord)
+        val message = UiMessage(e.messageId ?: "reply-${state.messages.size}", Speaker.Reply, live.text, steps, offRecord = offRecord, advice = live.advice)
         val added = !empty && state.messages.none { it.id == message.id }
         return state.copy(
             live = null,
@@ -115,6 +124,8 @@ object ChatReducer {
         is ChatEvent.ToolStarted -> threadId
         is ChatEvent.ToolProgress -> threadId
         is ChatEvent.ToolFinished -> threadId
+        is ChatEvent.AdvisorStarted -> threadId
+        is ChatEvent.AdvisorFinished -> threadId
         is ChatEvent.TurnEnd -> threadId
         is ChatEvent.Failed -> threadId
         else -> null

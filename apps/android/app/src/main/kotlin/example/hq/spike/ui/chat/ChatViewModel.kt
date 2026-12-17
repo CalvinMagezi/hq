@@ -228,6 +228,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             is ChatEvent.ToolStarted -> event.threadId
             is ChatEvent.ToolProgress -> event.threadId
             is ChatEvent.ToolFinished -> event.threadId
+            is ChatEvent.AdvisorStarted -> event.threadId
+            is ChatEvent.AdvisorFinished -> event.threadId
             is ChatEvent.TurnEnd -> event.threadId
             is ChatEvent.Failed -> event.threadId
             else -> return false
@@ -855,7 +857,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         mergeQueued()
     }
 
-    private fun toUi(m: StoredMessage) = UiMessage.saved(m.id, if (m.role == "user") Speaker.User else Speaker.Reply, m.content, m.tools, m.createdAt, spoken = m.spoken, offer = m.offer, clientId = m.clientId, replyFiles = m.files.map { Attachment(it.name, it.path, it.mime, it.size, it.note, it.fidelity) }, marks = Marks(m.replyTo, m.starredAt != null, m.offRecord), quickReplies = m.quickReplies, work = m.workMeta, settingsCards = m.settingsCards, taint = m.taint)
+    private fun toUi(m: StoredMessage) = UiMessage.saved(m.id, if (m.role == "user") Speaker.User else Speaker.Reply, m.content, m.tools, m.createdAt, spoken = m.spoken, offer = m.offer, clientId = m.clientId, replyFiles = m.files.map { Attachment(it.name, it.path, it.mime, it.size, it.note, it.fidelity) }, marks = Marks(m.replyTo, m.starredAt != null, m.offRecord), quickReplies = m.quickReplies, work = m.workMeta, settingsCards = m.settingsCards, taint = m.taint, advice = m.advice)
 
     /**
      * Collapses the offer to its result line at once and tells HQ. Yes acts after HQ has taken the answer (or has no route for it),
