@@ -198,6 +198,11 @@ pub struct PendingDialog {
     /// Something was cut: the whole dialog was too long, or (in a listing) a field was shortened.
     #[serde(default)]
     pub truncated: bool,
+    /// The command (or path) itself may be incomplete, as against a long dialog whose command is
+    /// whole (a big diff or heredoc body cut from `text`). `None` from a host that does not say:
+    /// `truncated` then stands for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command_cut: Option<bool>,
     /// Every line of the dialog; only in a full read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
@@ -207,6 +212,11 @@ pub struct PendingDialog {
 }
 
 impl PendingDialog {
+    /// Whether the command or path the dialog shows may be missing a part.
+    pub fn command_is_cut(&self) -> bool {
+        self.command_cut.unwrap_or(self.truncated)
+    }
+
     /// The verb of what answering yes would lose, from the command it shows (N17).
     pub fn losing_verb(&self) -> Option<&'static str> {
         hq_core::losing::dialog_verb(&self.kind, self.command.as_deref())
@@ -355,6 +365,10 @@ pub struct MergeAsk {
     pub number: u64,
     /// The commit the owner approved. `None` only reads the pull request and merges nothing.
     pub approved_sha: Option<String>,
+    /// A `Co-authored-by` trailer the owner configured, for the host to put last in the squash
+    /// message. Only on the call that merges, and only for a repository the owner listed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub credit: Option<String>,
 }
 
 /// What the host found on the pull request, and whether it merged it.

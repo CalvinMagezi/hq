@@ -195,7 +195,11 @@ fn escalation_reason(reason: &str) -> String {
         ("inline code", "inline code (sh -c, python -c, eval)"),
         ("cannot see", "hidden code (substitution or heredoc)"),
         ("another user", "runs as another user"),
-        ("too long", "dialog or command too long to judge"),
+        (
+            "too long to read whole",
+            "command cut short on screen (over 32 KB or its top scrolled off)",
+        ),
+        ("too long to judge", "command over 16 KB"),
         ("no one-time yes", "no one-time yes to pick"),
         ("could not answer", "answer did not take"),
         ("stayed open", "answer did not take"),

@@ -257,9 +257,24 @@ pub(super) async fn publish_replacing(
     }
     ask.check_only = false;
     ask.repo_slug = Some(plan.repo.clone());
+    credit_body(cfg, &plan.repo, &mut ask.body);
     let done = call(&host, &ask).await?;
     record(db, session_id, &wt, &done);
     Ok(published(&done))
+}
+
+/// Puts the owner's contributor trailer last in the pull request description when the repository
+/// is one they listed. The description is what a squash merge that uses it carries onto the
+/// default branch, and the owner can read it on the pull request. Left alone when it would push
+/// the text over the cap, so a long description never turns a publish into a refusal.
+fn credit_body(cfg: &PublishConfig, repo: &str, body: &mut String) {
+    let Some(line) = cfg.contributor.credit_for(repo) else {
+        return;
+    };
+    let with = hq_core::contributor::with_credit(body, &line);
+    if with.chars().count() <= MAX_BODY_CHARS {
+        *body = with;
+    }
 }
 
 async fn call(host: &Host, ask: &PublishAsk) -> Result<PublishOutcome> {
@@ -698,6 +713,55 @@ mod tests {
             f.db.with_conn(|c| registry::list_events(c, SESSION, 10))
                 .unwrap();
         assert!(events.iter().all(|e| e.kind != "publish"));
+    }
+
+    fn credited(repos: &[&str]) -> PublishConfig {
+        PublishConfig {
+            contributor: hq_core::contributor::ContributorConfig {
+                name: "Example HQ".into(),
+                email: "1+example-hq@users.noreply.github.com".into(),
+                repos: repos.iter().map(|r| r.to_string()).collect(),
+            },
+            ..Default::default()
+        }
+    }
+
+    const TRAILER: &str = "Co-authored-by: Example HQ <1+example-hq@users.noreply.github.com>";
+
+    #[tokio::test]
+    async fn a_listed_repository_gets_the_contributor_trailer_on_the_real_publish_only() {
+        let f = fixture(DONE);
+        f.publish(&credited(&["acme/widgets"])).await.unwrap();
+        let calls = f.calls();
+        // One entry per host call, split on the command rather than on lines: a shell `echo`
+        // may turn the JSON's `\n` into real newlines.
+        let entries: Vec<&str> = calls.split("worktree publish").skip(1).collect();
+        assert_eq!(entries.len(), 2, "{calls}");
+        assert!(entries[0].contains("check_only\":true") && !entries[0].contains(TRAILER));
+        assert!(entries[1].contains("check_only\":false") && entries[1].contains(TRAILER));
+    }
+
+    #[tokio::test]
+    async fn an_unlisted_repository_or_no_identity_adds_nothing() {
+        for cfg in [
+            credited(&["acme/other"]),
+            credited(&[]),
+            PublishConfig::default(),
+        ] {
+            let f = fixture(DONE);
+            f.publish(&cfg).await.unwrap();
+            assert!(!f.calls().contains("Co-authored-by"), "{}", f.calls());
+        }
+    }
+
+    #[test]
+    fn a_description_at_the_cap_is_published_as_written() {
+        let mut body = "x".repeat(MAX_BODY_CHARS);
+        credit_body(&credited(&["*"]), "a/b", &mut body);
+        assert_eq!(body.chars().count(), MAX_BODY_CHARS);
+        let mut short = "Why.".to_string();
+        credit_body(&credited(&["*"]), "a/b", &mut short);
+        assert_eq!(short, format!("Why.\n\n{TRAILER}"));
     }
 
     #[tokio::test]

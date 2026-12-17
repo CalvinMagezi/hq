@@ -84,3 +84,41 @@ pub(super) fn tail_excerpt(text: &str, max_bytes: usize) -> String {
     let start = text.ceil_char_boundary(text.len() - max_bytes);
     format!("…{}", &text[start..])
 }
+
+/// What a dialog too long to quote asks, in a few lines: the question, the first line of the
+/// command or path it is about, and the choices. The decisive part of a long dialog is at its
+/// ends (what it is about, what it offers), so the card carries those and not the middle, which
+/// is a file body or a script. `None` for a dialog that is not about a command or a path.
+pub(super) fn decisive_part(d: &hq_tools::agent_host::PendingDialog) -> Option<String> {
+    let what = match d.kind.as_str() {
+        "command" => "a command",
+        "edit" => "a file change",
+        "path" => "a path outside its folder",
+        _ => return None,
+    };
+    let mut out = String::new();
+    if let Some(q) = d.question.as_deref().filter(|q| !q.trim().is_empty()) {
+        out.push_str(q.trim());
+        out.push('\n');
+    }
+    let command = d.command.as_deref().unwrap_or_default().trim();
+    let first = command.lines().next().unwrap_or_default();
+    let first: String = first.chars().take(200).collect();
+    let more = command.lines().count().saturating_sub(1);
+    out.push_str(&format!("About {what}: {first}"));
+    if more > 0 {
+        out.push_str(&format!(" (and {more} more lines)"));
+    } else if command.chars().count() > first.chars().count() || d.command_is_cut() {
+        out.push_str(" (longer than shown)");
+    }
+    out.push_str("\nChoices:");
+    for o in &d.options {
+        let flag = if o.remember {
+            " (keeps allowing it)"
+        } else {
+            ""
+        };
+        out.push_str(&format!("\n  {}. {}{flag}", o.id, o.label.trim()));
+    }
+    Some(out)
+}

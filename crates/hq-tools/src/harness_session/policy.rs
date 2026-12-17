@@ -146,11 +146,12 @@ pub fn judge_with_common_dir(
         "edit" | "path" => policy.decide_path(subject, folder, dialog.cwd.as_deref()),
         _ => return None,
     };
-    // A dialog cut short may hide the part that matters, so only a deny of what is visible
-    // stands.
-    if dialog.truncated && !matches!(decision, Decision::Deny { .. }) {
+    // A command (or path) that may be missing a part may hide the part that matters, so only a
+    // deny of what is visible stands. A long dialog whose command is whole (a big diff or file
+    // body in its text) is judged by that command: the rest of it decides nothing.
+    if dialog.command_is_cut() && !matches!(decision, Decision::Deny { .. }) {
         return Some(Decision::Escalate {
-            reason: "the dialog was too long to read whole".into(),
+            reason: "the dialog's command was too long to read whole".into(),
         });
     }
     Some(decision)
@@ -487,6 +488,7 @@ mod tests {
             command: Some(command.into()),
             options: vec![],
             truncated: false,
+            command_cut: None,
             text: None,
             cwd: cwd.map(str::to_string),
         };
@@ -560,6 +562,7 @@ mod tests {
             command: Some(format!("git --git-dir={} show HEAD", common.display())),
             options: vec![],
             truncated: false,
+            command_cut: None,
             text: None,
             cwd: None,
         };
@@ -574,6 +577,7 @@ mod tests {
             command: Some(common.join("config").to_string_lossy().into_owned()),
             options: vec![],
             truncated: false,
+            command_cut: None,
             text: None,
             cwd: None,
         };
@@ -581,5 +585,72 @@ mod tests {
             judge(&reviewer, &outside_write, &wt.to_string_lossy()).map(|d| d.as_str()),
             Some("escalate")
         );
+    }
+
+    fn long_dialog(kind: &str, command: &str, truncated: bool, cut: Option<bool>) -> PendingDialog {
+        PendingDialog {
+            kind: kind.into(),
+            question: Some("Do you want to go on?".into()),
+            command: Some(command.into()),
+            options: vec![],
+            truncated,
+            command_cut: cut,
+            text: None,
+            cwd: None,
+        }
+    }
+
+    fn builder() -> hq_core::command_policy::Policy {
+        hq_core::command_policy::resolve("builder", &Default::default())
+            .unwrap()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_long_dialog_with_a_whole_command_is_judged_by_that_command() {
+        let p = builder();
+        // A big new file: its text was cut, its path is whole and inside the folder.
+        let write = long_dialog("edit", "src/big.rs", true, Some(false));
+        assert_eq!(
+            judge(&p, &write, "/W").map(|d| d.as_str()),
+            Some("allow"),
+            "a long file body does not hide the path"
+        );
+        // The same long write outside the folder still goes to the owner.
+        let outside = long_dialog("edit", "/etc/hosts", true, Some(false));
+        assert_eq!(
+            judge(&p, &outside, "/W").map(|d| d.as_str()),
+            Some("escalate")
+        );
+        // A whole command under a cut text is judged as before: allowed, denied or asked.
+        let ok = long_dialog("command", "cargo test", true, Some(false));
+        assert_eq!(judge(&p, &ok, "/W").map(|d| d.as_str()), Some("allow"));
+        let bad = long_dialog("command", "git push --force", true, Some(false));
+        assert_eq!(judge(&p, &bad, "/W").map(|d| d.as_str()), Some("deny"));
+    }
+
+    #[test]
+    fn a_command_that_may_be_missing_a_part_is_never_allowed() {
+        let p = builder();
+        // Cut on the host, or from a host that does not say (then `truncated` stands for it).
+        for (truncated, cut) in [(true, Some(true)), (true, None), (false, Some(true))] {
+            for kind in ["command", "edit"] {
+                let d = long_dialog(kind, "cargo test", truncated, cut);
+                let path = long_dialog(kind, "src/a.rs", truncated, cut);
+                for d in [d, path] {
+                    if kind == "command" && d.command.as_deref() == Some("src/a.rs") {
+                        continue;
+                    }
+                    let got = judge(&p, &d, "/W").unwrap();
+                    assert!(
+                        matches!(&got, Decision::Escalate { reason } if reason.contains("too long to read whole")),
+                        "{kind} {truncated} {cut:?}: {got:?}"
+                    );
+                }
+            }
+        }
+        // A deny of what is visible still stands.
+        let deny = long_dialog("command", "git push --force", true, Some(true));
+        assert_eq!(judge(&p, &deny, "/W").map(|d| d.as_str()), Some("deny"));
     }
 }

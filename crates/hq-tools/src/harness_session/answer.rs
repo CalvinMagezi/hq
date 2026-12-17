@@ -321,6 +321,7 @@ mod tests {
                 ),
             ],
             truncated: false,
+            command_cut: None,
             text: None,
             cwd: None,
         }

@@ -37,6 +37,7 @@ fn render(db: &Database, sub: &str, now: i64, out: &mut dyn Write) -> Result<()>
         "budgets" => render_budgets(db, now, out),
         "forecast" => render_forecast(db, now, out),
         "briefs" | "brief" => render_briefs(db, now, out),
+        "turns" => render_turns(db, now, out),
         _ => render_help(out),
     }
 }
@@ -44,7 +45,7 @@ fn render(db: &Database, sub: &str, now: i64, out: &mut dyn Write) -> Result<()>
 fn render_help(out: &mut dyn Write) -> Result<()> {
     writeln!(
         out,
-        "Usage: hq usage [summary|daily|origin|budgets|forecast|briefs|reconcile]\n"
+        "Usage: hq usage [summary|daily|origin|budgets|forecast|briefs|turns|reconcile]\n"
     )?;
     writeln!(
         out,
@@ -66,6 +67,10 @@ fn render_help(out: &mut dyn Write) -> Result<()> {
     writeln!(
         out,
         "  briefs    The morning, midday and evening briefs: shown, opened, held and why"
+    )?;
+    writeln!(
+        out,
+        "  turns     Chat turns call by call: first call against follow-ups, and the cache by quiet time"
     )?;
     writeln!(
         out,
@@ -200,6 +205,49 @@ fn render_origins(db: &Database, now: i64, out: &mut dyn Write) -> Result<()> {
         return write_no_data(out);
     }
     write_rows(out, &rows)
+}
+
+/// Chat turns call by call (counts and token totals, never content). A cold first call with warm
+/// follow-ups means the provider's cache expires between turns; cold follow-ups mean the front
+/// of the request changes inside a turn.
+fn render_turns(db: &Database, now: i64, out: &mut dyn Write) -> Result<()> {
+    let since = now - DAILY_WINDOW_DAYS * SECS_PER_DAY;
+    let shapes = db.with_conn(|conn| hq_db::turn_shape::chat_turn_shapes(conn, since))?;
+    writeln!(out, "Chat turns by call, last {DAILY_WINDOW_DAYS} days\n")?;
+    if shapes.is_empty() {
+        return write_no_data(out);
+    }
+    let pct = |r: Option<f64>| r.map_or("-".to_string(), |r| format!("{:.0}%", r * 100.0));
+    let line = |label: &str, s: &hq_db::turn_shape::CallStats| {
+        format!(
+            "    {label:<34} {:>6} calls, {:>7} in on average, {:>4} cached",
+            s.calls,
+            format_tokens(s.avg_input_tokens as i64),
+            pct(s.cache_hit_rate),
+        )
+    };
+    for t in &shapes {
+        writeln!(
+            out,
+            "  {}  {} turns, {} calls ({:.1} per turn)",
+            t.origin, t.turns, t.calls, t.calls_per_turn
+        )?;
+        writeln!(out, "{}", line("first call of a turn", &t.first_call))?;
+        writeln!(out, "{}", line("later calls of a turn", &t.follow_up_calls))?;
+        if t.multi_call_turns > 0 {
+            writeln!(
+                out,
+                "    {} turns made more than one call; the last call held {} more than the first on average",
+                t.multi_call_turns,
+                format_tokens(t.avg_growth_tokens as i64)
+            )?;
+        }
+        for g in &t.first_call_by_gap {
+            writeln!(out, "{}", line(&format!("first call, {}", g.gap), &g.stats))?;
+        }
+        writeln!(out)?;
+    }
+    Ok(())
 }
 
 /// Said loudly because an unpriced call is an unknown cost, and the total is then a lower bound.
@@ -593,6 +641,33 @@ mod tests {
         assert!(text.contains("Model calls:    0"), "{text}");
         assert!(text.contains("empty"), "{text}");
         assert!(text.contains("Shown:          0"), "{text}");
+    }
+
+    #[test]
+    fn turns_view_splits_the_first_call_from_the_follow_ups() {
+        let db = Database::open_memory().unwrap();
+        let mut first = TaskOutcome::now("t1", 0, "m", "p", "tool_use");
+        first.origin = "chat".to_string();
+        first.recorded_at = NOW - 100;
+        first.input_tokens = Some(40_000);
+        first.cache_read_tokens = 0;
+        db.with_conn(|conn| insert(conn, &first)).unwrap();
+        let mut later = TaskOutcome::now("t1", 1, "m", "p", "tool_use");
+        later.origin = "chat".to_string();
+        later.recorded_at = NOW - 90;
+        later.input_tokens = Some(42_000);
+        later.cache_read_tokens = 40_000;
+        db.with_conn(|conn| insert(conn, &later)).unwrap();
+        let mut out = Vec::new();
+        render(&db, "turns", NOW, &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(
+            text.contains("chat  1 turns, 2 calls (2.0 per turn)"),
+            "{text}"
+        );
+        assert!(text.contains("first call of a turn"), "{text}");
+        assert!(text.contains("later calls of a turn"), "{text}");
+        assert!(text.contains("95% cached"), "{text}");
     }
 
     #[test]

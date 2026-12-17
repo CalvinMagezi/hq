@@ -61,19 +61,26 @@ pub(crate) fn dialog_json(d: &crate::detect::Dialog, full: bool) -> serde_json::
     let mut cut = d.truncated;
     let mut short = |text: &str| {
         if full {
-            return text.to_string();
+            return (text.to_string(), false);
         }
         let (s, was_cut) = shortened(text);
         cut |= was_cut;
-        s
+        (s, was_cut)
     };
-    let question = d.question.as_deref().map(&mut short);
-    let command = d.command.as_deref().map(&mut short);
+    let question = d.question.as_deref().map(|t| short(t).0);
+    // A listing shortens the command too, so what it carries is a prefix of it.
+    let (command, command_shortened) = match d.command.as_deref() {
+        Some(c) => {
+            let (c, was_cut) = short(c);
+            (Some(c), was_cut)
+        }
+        None => (None, false),
+    };
     let options: Vec<serde_json::Value> = d
         .options
         .iter()
         .map(|o| {
-            serde_json::json!({ "id": o.id, "label": short(&o.label), "remember": o.remember,
+            serde_json::json!({ "id": o.id, "label": short(&o.label).0, "remember": o.remember,
                     "typed": o.typed, "selected": o.selected })
         })
         .collect();
@@ -83,6 +90,7 @@ pub(crate) fn dialog_json(d: &crate::detect::Dialog, full: bool) -> serde_json::
         "command": command,
         "options": options,
         "truncated": cut,
+        "command_cut": d.command_cut || command_shortened,
     });
     if let Some(cwd) = &d.cwd {
         v["cwd"] = serde_json::json!(cwd);
