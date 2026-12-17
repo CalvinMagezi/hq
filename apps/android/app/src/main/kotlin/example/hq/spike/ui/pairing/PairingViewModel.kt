@@ -178,6 +178,14 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         mutableUi.update { it.copy(link = "", line = null, lineIsError = false) }
     }
 
+    fun enableConnector() {
+        if (!BridgeSupervisor.enableConnector()) mutableUi.update { it.copy(line = PairingWords.CONNECTOR_NOT_SENT, lineIsError = true) }
+    }
+
+    fun disableConnector() {
+        if (!BridgeSupervisor.disableConnector()) mutableUi.update { it.copy(line = PairingWords.CONNECTOR_NOT_SENT, lineIsError = true) }
+    }
+
     fun forgetEdge() {
         if (!BridgeSupervisor.forgetEdge()) mutableUi.update { it.copy(line = PairingWords.EDGE_NOT_FORGOTTEN, lineIsError = true) }
     }
