@@ -641,7 +641,9 @@ class ShellActivity : ComponentActivity() {
             val answeredIds = chatResolved.map { it.card.id }.toSet()
             val chatNeeds = needsOfChat(inboxState.shownNeeds, chatState.threadId, watchedSessions).filter { it.id !in answeredIds }
             val otherNeeds = otherNeedsOfChat(inboxState.shownNeeds).filter { it.id !in answeredIds }
-            val hasChatNeeds = chatNeeds.isNotEmpty() || otherNeeds.isNotEmpty()
+            val hasChatNeeds = chatNeeds.isNotEmpty() || otherNeeds.isNotEmpty() ||
+                example.hq.spike.ui.secrets.secretsOfChat(inboxState.secrets, chatState.threadId).isNotEmpty() ||
+                example.hq.spike.ui.secrets.receiptsOfChat(inboxState.secretReceipts, chatState.threadId).isNotEmpty()
             val blockedByOtherSlot = example.hq.spike.ui.chat.LaterAskDecider.blockedByOtherSlot(
                 connected = shown is Connection.Connected,
                 hasChatNeeds = hasChatNeeds,

@@ -1,0 +1,1 @@
+**Android can answer secret requests.** The phone shows the same masked secret card as the web app, in the chat and in the Inbox. Each value has an eye to reveal it, the window is kept out of screenshots and autofill while you type, and the card leaves only a receipt naming the variables and the target, never a value.

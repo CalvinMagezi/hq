@@ -90,6 +90,8 @@ fun PlainField(label: String, value: String, hint: String, enabled: Boolean = tr
 fun SecretField(
     label: String, value: String, hint: String, show: Boolean, enabled: Boolean = true, bad: Boolean = false,
     fieldModifier: Modifier = Modifier,
+    /** What a screen reader says for the eye; a screen with several lines names each one. */
+    showLabel: String = FirstRunWords.SHOW, hideLabel: String = FirstRunWords.HIDE,
     onShow: () -> Unit, onChange: (String) -> Unit,
 ) {
     val clipboard = LocalClipboardManager.current
@@ -111,7 +113,7 @@ fun SecretField(
             }
         }
         IconAction(HqIcons.Paste, FirstRunWords.PASTE, iconSize = 22.dp) { clipboard.getText()?.text?.let { onChange(it.trim()) } }
-        IconAction(if (show) HqIcons.EyeOff else HqIcons.Eye, if (show) FirstRunWords.HIDE else FirstRunWords.SHOW, iconSize = 22.dp, onClick = onShow)
+        IconAction(if (show) HqIcons.EyeOff else HqIcons.Eye, if (show) hideLabel else showLabel, iconSize = 22.dp, onClick = onShow)
     }
 }
 
