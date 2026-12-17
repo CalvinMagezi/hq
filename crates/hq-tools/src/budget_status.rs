@@ -92,7 +92,15 @@ impl HqTool for BudgetStatusTool {
                 .map(|b| db.with_conn(|c| hq_db::usage_ledger::budget_status(c, b, now)))
                 .collect::<Result<Vec<_>>>()?;
             let by_window = breakdown_days
-                .map(|days| breakdown(&db, now, days, breakdown_limit).map(|d| json!({ "days": days, "groups": d })))
+                .map(|days| {
+                    let groups = breakdown(&db, now, days, breakdown_limit)?;
+                    // Counts and token totals per chat turn, no content: first call against
+                    // follow-ups, and the first call by how long the chat had been quiet.
+                    let turns = db.with_conn(|c| {
+                        hq_db::turn_shape::chat_turn_shapes(c, now - days * 86_400)
+                    })?;
+                    Ok::<_, anyhow::Error>(json!({ "days": days, "groups": groups, "turns": turns }))
+                })
                 .transpose()?;
             Ok(json!({
                 "budgets": statuses,
