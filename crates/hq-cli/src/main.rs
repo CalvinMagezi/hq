@@ -225,6 +225,13 @@ fn apply_config_flag() -> Result<()> {
 /// warn, because they log full device endpoint ids otherwise.
 const EDGE_LOG_FILTER: &str = "info,iroh=warn,iroh_relay=warn,iroh_base=warn,noq=warn,noq_proto=warn,portmapper=warn,tokio_rustls_acme=warn";
 
+/// The log filter `hq bridge serve` starts with. A computer behind a NAT that gives a different
+/// outside address per destination makes iroh's network report warn "IPv4 address detected by QAD
+/// varies by destination" every few seconds: 235,000 of the 265,000 lines in one Mac's bridge log
+/// in seven weeks, burying the forward and pairing lines that matter. It is a fact about the
+/// network, not about the bridge, and a path through a relay works regardless.
+const BRIDGE_SERVE_LOG_FILTER: &str = "info,iroh::net_report=error";
+
 /// MCP stdio uses stdout for JSON-RPC, so `mcp-serve` logs to stderr; chat
 /// (bare `hq` or `hq chat`) silences library logs. Both are read from the raw
 /// args because tracing must be set up before clap parses.
@@ -268,10 +275,13 @@ fn init_tracing() {
         // would scroll the code off the screen.
         || (args.get(1).is_some_and(|a| a == "bridge")
             && args.get(2).is_some_and(|a| a == "pair" || a == "join"));
+    let is_bridge_serve = args.windows(2).any(|w| w[0] == "bridge" && w[1] == "serve");
     let default_level = if is_chat || is_tunnel_run {
         "off"
     } else if is_edge {
         EDGE_LOG_FILTER
+    } else if is_bridge_serve {
+        BRIDGE_SERVE_LOG_FILTER
     } else if is_data || is_bridge_run || is_report {
         "warn"
     } else {
@@ -612,5 +622,50 @@ mod net_args_tests {
         for bad in ["-1", "65536", "x", ""] {
             assert!(parse(bad).is_err(), "{bad}");
         }
+    }
+}
+
+#[cfg(test)]
+mod bridge_serve_filter_tests {
+    use super::BRIDGE_SERVE_LOG_FILTER;
+    use std::sync::{Arc, Mutex};
+    use tracing_subscriber::{EnvFilter, fmt};
+
+    #[derive(Clone, Default)]
+    struct Sink(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Sink {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'a> fmt::MakeWriter<'a> for Sink {
+        type Writer = Sink;
+        fn make_writer(&'a self) -> Sink {
+            self.clone()
+        }
+    }
+
+    #[test]
+    fn the_nat_warning_is_quiet_and_everything_else_still_speaks() {
+        let sink = Sink::default();
+        let subscriber = fmt()
+            .with_env_filter(EnvFilter::new(BRIDGE_SERVE_LOG_FILTER))
+            .with_writer(sink.clone())
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::warn!(target: "iroh::net_report::report", "IPv4 address detected by QAD varies by destination");
+            tracing::warn!(target: "iroh::socket", "a path closed");
+            tracing::warn!(target: "hq_bridge::services", "bridge forward: the peer did not answer");
+        });
+        let out = String::from_utf8(sink.0.lock().unwrap().clone()).unwrap();
+        assert!(!out.contains("varies by destination"), "{out}");
+        assert!(out.contains("a path closed"), "{out}");
+        assert!(out.contains("the peer did not answer"), "{out}");
     }
 }
