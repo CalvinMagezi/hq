@@ -267,28 +267,3 @@ private fun StopButton(onStop: () -> Unit) {
 }
 
 private const val MAX_LINES = 6
-
-/** Shown while the draft holds something shaped like a key: ask HQ for a secret card instead, edit, or send anyway. */
-@Composable
-private fun SecretGuardBanner(draft: String, found: SecretGuard.Finding, onDraft: (String) -> Unit, onSendAnyway: () -> Unit) {
-    val removed = stringResource(R.string.secret_guard_removed)
-    val request = stringResource(R.string.secret_guard_card_request)
-    Column(Modifier.padding(horizontal = 16.dp).semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(stringResource(R.string.secret_guard_warning), style = HqType.Caption, color = Mts.DangerText)
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            GuardAction(stringResource(R.string.secret_guard_use_card)) { onDraft(SecretGuard.withCardRequest(draft, removed, request)) }
-            GuardAction(stringResource(R.string.secret_guard_send_anyway), onClick = onSendAnyway)
-        }
-    }
-}
-
-@Composable
-private fun GuardAction(label: String, onClick: () -> Unit) {
-    Box(
-        Modifier.heightIn(min = 48.dp).clip(CircleShape).background(Mts.Surface200).border(1.dp, Mts.Hairline, CircleShape)
-            .clickable(role = Role.Button, onClickLabel = label, onClick = onClick).padding(horizontal = 16.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(label, style = HqType.ToolLine, color = Mts.Ink, maxLines = 1)
-    }
-}
