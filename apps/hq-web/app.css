@@ -405,7 +405,13 @@ dialog.hq-sheet::backdrop{background:var(--scrim)}
 .hq-split-list{left:calc(var(--list-w) - 5px)}
 .hq-split-side{right:calc(var(--side-w) - 4px)}
 @container app (min-width:1024px){.hq-panes:not(.no-list)>.hq-split-list{display:block}}
-@container app (min-width:1400px){.hq-panes.has-side>.hq-split-side{display:block}}
+@container app (min-width:1400px){
+  .hq-panes.has-side:not(.side-hidden)>.hq-split-side{display:block}
+  /* A place can fold its docked details away (a note's About panel): the item takes the room. */
+  .a-panes.has-side.side-hidden{grid-template-columns:var(--list-w) minmax(0,1fr)}
+  .a-panes.no-list.has-side.side-hidden{grid-template-columns:minmax(0,1fr)}
+  .a-panes.has-side.side-hidden .a-pane-side{display:none}
+}
 /* The Vault's folder tree is its own panel beside the page. */
 .vn-split{right:-5px;display:none}
 @container app (min-width:1024px){.vn-split{display:block}}

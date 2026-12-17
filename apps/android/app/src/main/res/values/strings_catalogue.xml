@@ -865,6 +865,13 @@
     <string name="notes_text_smaller">Smaller text</string>
     <string name="notes_text_larger">Larger text</string>
     <string name="notes_text_reset">Reset</string>
+    <string name="notes_reading_width">Page width</string>
+    <string name="notes_width_narrow">Narrow</string>
+    <string name="notes_width_standard">Standard</string>
+    <string name="notes_width_wide">Wide</string>
+    <string name="notes_width_full">Full</string>
+    <string name="note_about_hide">Hide details</string>
+    <string name="note_about_show">Show details</string>
     <string name="notes_viewer_loading">Opening the note</string>
     <string name="notes_loading">Getting your Vault</string>
     <string name="notes_load_failed">Couldn\'t load this note, and no saved copy is on this device.</string>

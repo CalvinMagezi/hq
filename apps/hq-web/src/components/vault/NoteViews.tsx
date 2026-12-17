@@ -194,6 +194,9 @@ interface NoteLayoutProps {
     list?: ReactNode
     side?: ReactNode
     sideOpen: boolean
+    /** Where the panel docks beside the note, it can be folded away; its button then toggles that, and not the sheet. */
+    sideHidden?: boolean
+    docked?: boolean
     onToggleSide: () => void
     onMore: (e: MouseEvent<HTMLButtonElement>) => void
     bar?: ReactNode
@@ -201,20 +204,27 @@ interface NoteLayoutProps {
 }
 
 /** An open note: its head with More, the bar, the text, and About this note docked beside it. */
-export function NoteLayout({ filePath, list, side, sideOpen, onToggleSide, onMore, bar, children }: NoteLayoutProps) {
+export function NoteLayout({ filePath, list, side, sideOpen, sideHidden = false, docked = false, onToggleSide, onMore, bar, children }: NoteLayoutProps) {
     return (
         <Panes
             list={list}
             showDetail
             side={side}
             sideOpen={sideOpen}
+            sideHidden={sideHidden}
             resizeKey="notes"
             detailLabel={noteName(filePath)}
             detail={
                 <>
                     <PaneHead title={noteName(filePath)} back={<BackLink path={filePath} />}>
                         {side !== undefined && (
-                            <button type="button" className="a-ib a-side-toggle" aria-label={t('note_about_title')} aria-expanded={sideOpen} onClick={onToggleSide}>
+                            <button
+                                type="button"
+                                className="a-ib"
+                                aria-label={docked ? t(sideHidden ? 'note_about_show' : 'note_about_hide') : t('note_about_title')}
+                                aria-expanded={docked ? !sideHidden : sideOpen}
+                                onClick={onToggleSide}
+                            >
                                 <PanelRight className="a-ic" aria-hidden="true" />
                             </button>
                         )}
