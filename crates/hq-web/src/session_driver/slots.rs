@@ -127,7 +127,7 @@ pub(super) async fn refill_from_queue(
         if first {
             let mut lines = out.lines;
             lines.push(
-                "No agent can take the next task right now. HQ keeps it queued and tries again by itself as soon as a lane is free (a quota window resets, a rest ends, or you add an agent)."
+                "The next task stays queued, and HQ tries again by itself as soon as it can start one (a quota window resets, a rest ends, the computer eases, or you add an agent)."
                     .to_string(),
             );
             return lines;
@@ -177,6 +177,20 @@ async fn refill(
     }
     let ready = ready_tasks(ctx.db, initiative, free + REFILL_LOOKAHEAD);
     out.drained = ready.is_empty();
+    // A swamped computer would only slow every build further: queued work waits, as it does for
+    // a free lane. Reviews and fixes are never held here, and naming an agent outright never is.
+    if !ready.is_empty()
+        && let Some(why) = ctx.ops.machine_busy(&card.host).await
+    {
+        out.waiting = true;
+        if !quiet_failures {
+            out.lines.push(format!(
+                "Held back the next task: {} is busy ({why}).",
+                card.host
+            ));
+        }
+        return out;
+    }
     for task in ready {
         if out.started == free {
             break;

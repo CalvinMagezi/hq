@@ -866,6 +866,11 @@ impl HostBackend for NativeBackend {
         Ok(v.get("lockdown").cloned().unwrap_or(Value::Null))
     }
 
+    fn load(&self) -> Option<crate::agent_host::HostLoad> {
+        let status = self.call("host.status", json!({})).ok()?;
+        serde_json::from_value(status.get("load")?.clone()).ok()
+    }
+
     fn binary_stale(&self) -> Option<bool> {
         let status = self.call("host.status", json!({})).ok()?;
         status.get("binary_stale").and_then(Value::as_bool)

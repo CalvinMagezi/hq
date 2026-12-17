@@ -14,6 +14,7 @@
 
 mod backend;
 pub mod bridge_hosts;
+pub mod busy;
 #[cfg(unix)]
 mod native;
 #[cfg(unix)]
@@ -40,7 +41,8 @@ use std::time::Duration;
 
 pub use backend::{
     AwaitingAgent, ClaudeQuotaProfile, CodexQuotaProfile, CommandRun, EgressDecision, Host,
-    HostBackend, HostEvent, HostEvents, HostPicture, QuotaAsk, QuotaProfile, RealPaths, UpdateOp,
+    HostBackend, HostEvent, HostEvents, HostLoad, HostPicture, QuotaAsk, QuotaProfile, RealPaths,
+    UpdateOp,
 };
 
 #[cfg(unix)]

@@ -92,6 +92,8 @@ mod keys;
 #[cfg(unix)]
 mod linked_git;
 #[cfg(unix)]
+mod load;
+#[cfg(unix)]
 mod lockdown;
 #[cfg(unix)]
 mod merge;

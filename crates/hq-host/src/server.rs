@@ -571,6 +571,7 @@ impl Conn {
                     "agents_blocked": count(AgentState::Blocked),
                     "agents_unsandboxed": agents.iter().filter(|a| a.sandbox == "none").count(),
                     "binary_stale": self.exe.as_ref().is_some_and(ExeStamp::is_stale),
+                    "load": crate::load::read(),
                     "lockdown": self.host.lockdown_status(),
                     "build_sha": running_build().git_sha,
                     "update": self.updates.as_ref().map(|u| u.status()),
