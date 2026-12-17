@@ -27,6 +27,10 @@ const ASSIGNED_VALUE_MIN = 12
 /** A bare token this long, made only of key characters, mixing cases and digits. */
 const BARE_TOKEN = /[A-Za-z0-9_+/=-]{32,}/g
 const BARE_TOKEN_MIN_ENTROPY = 3.5
+/** The pieces of a long hyphenated name (`Topics-Design-and-Build-Spec-2026-12-04`): a plain or capitalised word, or a short number such as `2026` or `Q3`. */
+const NAME_WORD = /^[A-Z]?[a-z]+$/
+const NAME_NUMBER = /^[A-Za-z]?\d{1,4}$/
+const NAME_JOINERS = /[-_/+=]+/
 
 function mixesLettersAndDigits(value: string): boolean {
   return /\d/.test(value) && /[A-Za-z]/.test(value)
@@ -38,6 +42,13 @@ function entropy(value: string): number {
   let bits = 0
   for (const n of counts.values()) bits -= (n / value.length) * Math.log2(n / value.length)
   return bits
+}
+
+/** A note title or file name written with hyphens: at least three real words and nothing else in it that is not a word or a short number. */
+function looksLikeName(value: string): boolean {
+  const parts = value.split(NAME_JOINERS).filter((p) => p.length > 0)
+  const words = parts.filter((p) => p.length >= 3 && NAME_WORD.test(p)).length
+  return words >= 3 && parts.every((p) => NAME_WORD.test(p) || NAME_NUMBER.test(p))
 }
 
 function looksRandom(value: string): boolean {
@@ -77,7 +88,7 @@ export function findAllSecrets(text: string): SecretFinding[] {
   for (const m of text.matchAll(BARE_TOKEN)) {
     const end = m.index + m[0].length
     const overlapsNamed = found.some((f) => m.index < f.end && f.start < end)
-    if (looksRandom(m[0]) && !overlapsNamed && !insideAddress(text, m.index, end)) {
+    if (looksRandom(m[0]) && !looksLikeName(m[0]) && !overlapsNamed && !insideAddress(text, m.index, end)) {
       found.push({ kind: 'high_entropy', start: m.index, end })
     }
   }

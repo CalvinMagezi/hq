@@ -25,9 +25,16 @@ object SecretGuard {
     private val assignment = Regex("""\b[A-Z0-9_]*(?:API_?KEY|TOKEN|SECRET|PASSWORD|PASSWD)\b["']?\s*[:=]\s*["']?([^\s"']{8,})""", RegexOption.IGNORE_CASE)
     private val bareToken = Regex("""[A-Za-z0-9_+/=-]{32,}""")
 
+    /** The pieces of a long hyphenated name (`Topics-Design-and-Build-Spec-2026-12-04`): a plain or capitalised word, or a short number such as `2026` or `Q3`. */
+    private val nameWord = Regex("""[A-Z]?[a-z]+""")
+    private val nameNumber = Regex("""[A-Za-z]?\d{1,4}""")
+    private val nameJoiners = Regex("""[-_/+=]+""")
+
     /** A value after `KEY=` must look like a credential, so `token: expired` and `max_tokens: 4096` pass. */
     private const val ASSIGNED_VALUE_MIN = 12
     private const val BARE_TOKEN_MIN_ENTROPY = 3.5
+    private const val NAME_WORD_MIN = 3
+    private const val NAME_WORDS_MIN = 3
 
     /** Every credential-shaped piece of [text], in order, with overlapping spans merged. */
     fun findAll(text: String): List<Finding> {
@@ -43,7 +50,7 @@ object SecretGuard {
             val start = m.range.first
             val end = m.range.last + 1
             val overlapsNamed = found.any { start < it.end && it.start < end }
-            if (looksRandom(m.value) && !overlapsNamed && !insideAddress(text, start, end)) found += Finding(start, end)
+            if (looksRandom(m.value) && !looksLikeName(m.value) && !overlapsNamed && !insideAddress(text, start, end)) found += Finding(start, end)
         }
         val merged = mutableListOf<Finding>()
         for (f in found.sortedWith(compareBy({ it.start }, { -it.end }))) {
@@ -71,6 +78,12 @@ object SecretGuard {
 
     private fun looksRandom(v: String): Boolean =
         v.any { it in 'a'..'z' } && v.any { it in 'A'..'Z' } && v.any(Char::isDigit) && entropy(v) >= BARE_TOKEN_MIN_ENTROPY
+
+    /** A note title or file name written with hyphens: at least three real words and nothing else in it that is not a word or a short number. */
+    private fun looksLikeName(v: String): Boolean {
+        val parts = v.split(nameJoiners).filter { it.isNotEmpty() }
+        return parts.count { it.length >= NAME_WORD_MIN && nameWord.matches(it) } >= NAME_WORDS_MIN && parts.all { nameWord.matches(it) || nameNumber.matches(it) }
+    }
 
     private fun entropy(v: String): Double {
         val n = v.length.toDouble()

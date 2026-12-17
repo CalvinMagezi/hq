@@ -1,0 +1,1 @@
+**The paste guard no longer stops a note name.** A long hyphenated title such as a dated spec name, typed or pasted into the chat box on the phone or the web, was read as a key and held Send until you tapped "send anyway". Names made of plain words and short numbers now pass; random pieces joined by hyphens are still caught.
