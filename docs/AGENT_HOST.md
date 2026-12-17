@@ -200,7 +200,11 @@ engine version 4. The table gives:
 
 The dialog is read from the screen, and from up to 2000 lines of scrollback when
 it is taller than the screen, so a long heredoc arrives whole up to 32 KiB; past
-that it is cut and marked `truncated`. Box borders are stripped.
+that it is cut and marked `truncated`. A cut text keeps its beginning and its end (where
+the question and the options are) and says how much of the middle it left out. `command_cut`
+says whether the command or path itself may be incomplete (capped, or the dialog's top was
+out of reach): a long file body under a whole command leaves it false, and a command policy
+judges such a dialog by the command. Box borders are stripped.
 
 Agent info carries a short `pending` (kind, question, command, options; long
 fields shortened) and `pending_seq`, the number an answer must name. A new

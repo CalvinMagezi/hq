@@ -697,7 +697,14 @@ fn raise_to_owner(
 ) {
     let seq = agent.state_change_seq;
     let label = session_label(row);
-    let excerpt = last_lines(screen, BLOCKED_EXCERPT_LINES);
+    // A dialog too long to quote (a big file body, a long script) is shown by what it asks and
+    // offers, not by the last lines of a screen that may be all file body.
+    let excerpt = agent
+        .pending
+        .as_deref()
+        .filter(|d| d.truncated)
+        .and_then(decisive_part)
+        .unwrap_or_else(|| last_lines(screen, BLOCKED_EXCERPT_LINES));
     let task_line = task_line(link);
     let note_line = note.map_or_else(String::new, |n| format!("\n{n}"));
     let item = ValueItem::new(
