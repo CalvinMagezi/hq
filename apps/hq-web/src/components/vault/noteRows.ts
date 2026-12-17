@@ -303,3 +303,27 @@ export type HistoryAction = 'PUSH' | 'REPLACE' | 'BACK' | 'FORWARD' | 'GO'
 export function furthestIndex(furthest: number, action: HistoryAction, index: number): number {
   return action === 'PUSH' ? index : Math.max(furthest, index)
 }
+
+export type FolderSort = 'name' | 'newest'
+
+export function acceptFolderSort(v: unknown): boolean {
+  return v === 'name' || v === 'newest'
+}
+
+/** A folder's notes in the order asked: by name, or the most recently changed first (notes with no time last, by name). */
+export function sortFolderNotes<T extends { name: string; path: string }>(notes: readonly T[], sort: FolderSort, mtimes: Readonly<Record<string, string>> = {}): T[] {
+  const byNameOrder = (a: T, b: T) => a.name.localeCompare(b.name)
+  if (sort === 'name') return [...notes].sort(byNameOrder)
+  const at = (n: T) => {
+    const ms = Date.parse(mtimes[n.path] ?? '')
+    return Number.isFinite(ms) ? ms : null
+  }
+  return [...notes].sort((a, b) => {
+    const x = at(a)
+    const y = at(b)
+    if (x !== null && y !== null && x !== y) return y - x
+    if (x !== null && y === null) return -1
+    if (x === null && y !== null) return 1
+    return byNameOrder(a, b)
+  })
+}

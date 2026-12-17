@@ -4015,6 +4015,10 @@
     <string name="notes_previous_in">Previous in %1$s</string>
     <string name="notes_next_in">Next in %1$s</string>
     <string name="notes_a_to_z">Notes, A to Z</string>
+    <string name="notes_newest_first">Notes, newest first</string>
+    <string name="notes_sort_label">Order the notes</string>
+    <string name="notes_sort_name">A to Z</string>
+    <string name="notes_sort_newest">Newest first</string>
     <string name="notes_new_here">New note here</string>
     <string name="notes_saving_to">Saving to %1$s</string>
     <string name="notes_save_failed">Could not save. Try again.</string>
