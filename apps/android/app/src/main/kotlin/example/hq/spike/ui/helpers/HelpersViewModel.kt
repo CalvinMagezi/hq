@@ -127,6 +127,8 @@ data class HelpersUi(
     /** The last words on each working helper's screen, for the line under its title. */
     val lastWords: Map<String, String> = emptyMap(),
     val filter: HelperFilter = HelperFilter.All,
+    /** Narrows the list to the helpers on one lane (a tap on its row in the lane list); null shows every agent. */
+    val lane: String? = null,
     val finishedOpen: Boolean = false,
     val open: HelperOpen? = null,
     val start: StartForm? = null,
@@ -148,7 +150,7 @@ data class HelpersUi(
 ) {
     val cards: List<HelperCard> get() {
         val w = words ?: return emptyList()
-        return rows.filter { !it.archived }.map { HelperWords.card(w, it, asks[it.id], now, lastWords[it.id]) }
+        return rows.filter { !it.archived && (lane == null || Lanes.laneOf(it.harness) == lane) }.map { HelperWords.card(w, it, asks[it.id], now, lastWords[it.id]) }
             .sortedWith(HelperWords.order)
     }
     /** HQ did not answer and no list was ever read, so a blank screen would read as "no helpers". */
@@ -169,6 +171,7 @@ fun matches(card: HelperCard, filter: HelperFilter) = when (filter) {
 class HelpersActions(
     val onRefresh: () -> Unit = {},
     val onFilter: (HelperFilter) -> Unit = {},
+    val onLane: (String?) -> Unit = {},
     val onToggleFinished: () -> Unit = {},
     val onOpen: (String) -> Unit = {},
     val onClose: () -> Unit = {},
@@ -235,10 +238,11 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
     private val answered = mutableMapOf<String, Pair<List<String>, Long>>()
 
     /** The number on the Helpers tab: helpers waiting for the owner. */
-    val waiting: Int get() = _state.value.count(HelperFilter.Needs)
+    val waiting: Int get() = _state.value.copy(lane = null).count(HelperFilter.Needs)
 
     val actions = HelpersActions(
         onFilter = { f -> _state.update { it.copy(filter = f) } },
+        onLane = { l -> _state.update { it.copy(lane = l) } },
         onToggleFinished = { _state.update { it.copy(finishedOpen = !it.finishedOpen) } },
         onOpen = ::open,
         onClose = ::close,
