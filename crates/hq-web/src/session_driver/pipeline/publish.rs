@@ -1,0 +1,269 @@
+//! Publishing an approved branch and watching its pull request. A refusal that only a change to
+//! the work can fix parks the task. A push that waits for the owner (an approval, a paused
+//! helper, a host login) or fails for a passing reason (a host out of reach, a flaky network) is
+//! not a verdict on the work: it is tried again on a growing delay, the owner hears once when it
+//! needs them, and only a limit reached parks it.
+
+use super::*;
+use serde::{Deserialize, Serialize};
+
+/// Delays before each new try of a push that failed for a passing reason: five tries in all.
+const TRANSIENT_DELAYS_SECS: [i64; 4] = [60, 300, 900, 1800];
+/// How often a push waiting for the owner is looked at again, and how long it waits in all.
+const OWNER_POLL_SECS: i64 = 300;
+pub(super) const OWNER_WAIT_SECS: i64 = 24 * 60 * 60;
+const WHY_CHARS: usize = 300;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Kind {
+    Transient,
+    Owner,
+}
+
+/// A publish that is waiting, as kept on the reviewer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Waiting {
+    pub kind: Kind,
+    pub attempts: u32,
+    pub since: i64,
+    pub next_at: i64,
+}
+
+/// What a failed publish says about the work.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Fault {
+    /// Only a change to the work, or the owner's word, can fix it.
+    Park(String),
+    /// It may pass by itself.
+    Transient(String),
+    /// It waits for the owner to do something outside the work.
+    Owner(String),
+}
+
+/// Reads what the publish tool answered. The host's refusals carry their code in the text
+/// (`publish refused (refused): ...`); a transport fault says `publish failed:`.
+pub(super) fn classify(error: &str) -> Fault {
+    let low = error.to_ascii_lowercase();
+    let why = settle::one_line(error, WHY_CHARS);
+    if low.contains("declined pull requests") || low.contains("turned off") {
+        return Fault::Park(why);
+    }
+    if low.contains("is paused")
+        || low.contains("pending_owner_approval")
+        || [
+            "authentication failed",
+            "could not read username",
+            "permission denied",
+            "not logged in",
+            "gh auth login",
+            "bad credentials",
+            "http 401",
+            "http 403",
+        ]
+        .iter()
+        .any(|m| low.contains(m))
+    {
+        return Fault::Owner(why);
+    }
+    if low.contains("publish refused (refused)") || low.contains("publish refused (invalid)") {
+        return Fault::Park(why);
+    }
+    Fault::Transient(why)
+}
+
+pub(super) fn waiting(db: &hq_db::Database, reviewer: &str) -> Option<Waiting> {
+    serde_json::from_str(&event_detail(db, reviewer, EVENT_PUBLISH_DEFERRED)?).ok()
+}
+
+/// Looks again later without counting a try: nothing was asked of the host this time.
+pub(super) fn postpone(ctx: &Ctx<'_>, reviewer: &str, wait: &Waiting) -> Outcome {
+    let state = Waiting {
+        next_at: ctx.now + OWNER_POLL_SECS,
+        ..wait.clone()
+    };
+    let _ = ctx.db.with_conn(|c| {
+        registry::record_event(
+            c,
+            reviewer,
+            EVENT_PUBLISH_DEFERRED,
+            registry::ACTOR_HQ,
+            serde_json::to_string(&state).ok().as_deref(),
+        )?;
+        registry::set_wake(c, reviewer, WAKE_PUBLISH_RETRY)
+    });
+    Outcome {
+        deferred: true,
+        ..Outcome::default()
+    }
+}
+
+fn pr_summary(ctx: &Ctx<'_>, builder: &str) -> String {
+    ctx.db
+        .with_conn(|c| settle::done_report(c, builder))
+        .ok()
+        .flatten()
+        .map(|r| settle::one_line(&r.summary, SUMMARY_CHARS))
+        .unwrap_or_default()
+}
+
+/// Publishes the builder's branch for an approved review, now or when the earlier try is due.
+pub(super) async fn publish(
+    ctx: &Ctx<'_>,
+    task: &Task,
+    scope: &Scope,
+    builder: &str,
+    reviewer: &str,
+) -> Outcome {
+    let args = json!({
+        "title": format!("{}: {}", task.display_id, task.title),
+        "body": format!("{}\n\nReviewed by an independent helper with no open findings. Merging is left to the owner.", pr_summary(ctx, builder)),
+        CALLER_SESSION_ARG: builder,
+    });
+    let fault = match ctx.ops.call(PUBLISH_TOOL, args).await {
+        Ok(v) if v["status"] == "published" => {
+            return published(ctx, task, scope, builder, &v).await;
+        }
+        Ok(v) => {
+            let said = v["message"]
+                .as_str()
+                .unwrap_or("The push is waiting for your approval.");
+            if v["status"] == "pending_owner_approval" {
+                Fault::Owner(settle::one_line(said, WHY_CHARS))
+            } else {
+                classify(said)
+            }
+        }
+        Err(e) => classify(&e.to_string()),
+    };
+    match fault {
+        Fault::Park(why) => park(ctx, task, builder, &format!("The push was refused: {why}")).await,
+        Fault::Transient(why) => defer(ctx, task, (builder, reviewer), Kind::Transient, &why).await,
+        Fault::Owner(why) => defer(ctx, task, (builder, reviewer), Kind::Owner, &why).await,
+    }
+}
+
+/// Keeps the approved review waiting: records when to look again and wakes for it then, or parks
+/// the task when a limit is reached. The owner is told once when the wait needs them.
+async fn defer(
+    ctx: &Ctx<'_>,
+    task: &Task,
+    (builder, reviewer): (&str, &str),
+    kind: Kind,
+    why: &str,
+) -> Outcome {
+    let prior = waiting(ctx.db, reviewer);
+    let attempts = prior.as_ref().map_or(1, |w| w.attempts + 1);
+    let since = prior.as_ref().map_or(ctx.now, |w| w.since);
+    let gave_up = match kind {
+        Kind::Transient => attempts as usize > TRANSIENT_DELAYS_SECS.len(),
+        Kind::Owner => ctx.now - since > OWNER_WAIT_SECS,
+    };
+    if gave_up {
+        let why = match kind {
+            Kind::Transient => format!("The push kept failing after {attempts} tries: {why}"),
+            Kind::Owner => format!("The push was still waiting for you after a day: {why}"),
+        };
+        return park(ctx, task, builder, &why).await;
+    }
+    let delay = match kind {
+        Kind::Transient => {
+            TRANSIENT_DELAYS_SECS[(attempts as usize - 1).min(TRANSIENT_DELAYS_SECS.len() - 1)]
+        }
+        Kind::Owner => OWNER_POLL_SECS,
+    };
+    let state = Waiting {
+        kind,
+        attempts,
+        since,
+        next_at: ctx.now + delay,
+    };
+    let _ = ctx.db.with_conn(|c| {
+        registry::record_event(
+            c,
+            reviewer,
+            EVENT_PUBLISH_DEFERRED,
+            registry::ACTOR_HQ,
+            serde_json::to_string(&state).ok().as_deref(),
+        )?;
+        registry::set_wake(c, reviewer, WAKE_PUBLISH_RETRY)
+    });
+    let mut out = Outcome {
+        deferred: true,
+        ..Outcome::default()
+    };
+    // Said when the wait begins, or when it turns into one that needs the owner; never again.
+    let first_of_kind = prior.as_ref().is_none_or(|w| w.kind != kind);
+    match (kind, first_of_kind) {
+        (Kind::Owner, true) => out.notices.push(format!(
+            "**Needs you: {} is approved, but its push is waiting.** {why} HQ publishes it as soon as that is settled and watches the pull request.",
+            task.display_id
+        )),
+        (Kind::Transient, true) => out.digest.push(format!(
+            "{} is approved; the push failed for now ({why}), so HQ tries again shortly.",
+            task.display_id
+        )),
+        _ => {}
+    }
+    out
+}
+
+async fn published(
+    ctx: &Ctx<'_>,
+    task: &Task,
+    scope: &Scope,
+    builder: &str,
+    done: &Value,
+) -> Outcome {
+    let url = done["url"].as_str().unwrap_or_default();
+    let watching = parse_pr_url(url).is_some_and(|(repo, n)| watch_pr(ctx, &repo, n, &scope.host));
+    set_task_status(ctx, task, t::STATUS_READY_FOR_REVIEW, None);
+    if let Err(e) = ctx.ops.stop(builder).await {
+        tracing::debug!(session = builder, error = %e, "pipeline: could not stop the published builder");
+    }
+    let watch_note = if watching {
+        ""
+    } else {
+        " (no PR watch could be registered)"
+    };
+    Outcome {
+        digest: vec![format!(
+            "{} approved and published: {url}{watch_note}.",
+            task.display_id
+        )],
+        freed: true,
+        ..Outcome::default()
+    }
+}
+
+/// Starts watching the pull request on the computer the work was done on, so its checks are read
+/// with that computer's own login (a phone hub has no `gh`).
+fn watch_pr(ctx: &Ctx<'_>, repo: &str, number: u64, host: &str) -> bool {
+    let already = pr_watches::watching(ctx.db)
+        .unwrap_or_default()
+        .iter()
+        .any(|w| w.prs.iter().any(|p| p.repo == repo && p.number == number));
+    if already {
+        return true;
+    }
+    let prs = [pr_watches::WatchedPr {
+        repo: repo.to_string(),
+        number,
+        state: "unknown".to_string(),
+    }];
+    let id = uuid::Uuid::new_v4().to_string();
+    pr_watches::create(
+        ctx.db,
+        &pr_watches::NewWatch {
+            id: &id,
+            prs: &prs,
+            host: Some(host),
+            created_at: ctx.now,
+            expires_at: ctx.now + WATCH_SECS,
+            first_check_at: ctx.now + FIRST_CHECK_SECS,
+            owner_thread: Some(ctx.thread),
+        },
+        MAX_OPEN_WATCHES,
+    )
+    .is_ok()
+}

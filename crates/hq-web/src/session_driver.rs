@@ -248,6 +248,11 @@ async fn handle_due(
     if pipeline::dispatch(state, &row, task.as_ref(), &thread, &reason, cfg).await {
         return;
     }
+    // A reviewer nobody's pipeline owns, and no grant lets HQ act on: the chat hears its verdict.
+    if pipeline::advisory_waiting(state, &row) {
+        pipeline::advisory_wake(state, &row, task.as_ref(), &thread, &reason).await;
+        return;
+    }
     match chain::assess(state, &row, task.as_ref(), &reason) {
         chain::Close::Ignore => {}
         chain::Close::Capped => {

@@ -1,7 +1,10 @@
-//! The autonomous pipeline: for a driven task under an active job card, a builder that reports
-//! done gets an independent review on a detached worktree, a review that asks for changes starts
-//! a fix on the same `hq/*` branch (two rounds at most), and an approved review publishes the
-//! branch, watches the pull request and leaves the task at `ready_for_review`. Nothing here merges.
+//! The autonomous pipeline: for a driven task on an `hq/*` branch under an active job card or a
+//! repository the owner granted, a builder that reports done (or exits cleanly with its work
+//! committed) gets an independent review on a detached worktree, a review that asks for changes
+//! starts a fix on the same `hq/*` branch (two rounds at most), and an approved review publishes
+//! the branch, watches the pull request and leaves the task at `ready_for_review`. A push that
+//! waits for the owner or fails for a passing reason is tried again, not parked. Nothing here
+//! merges.
 //!
 //! A finished review is closed the moment its verdict lands, whether or not a pipeline owns it.
 //! Every transition leaves an event on the session it acts on, so a second pass or a restart
@@ -16,6 +19,14 @@ use hq_tools::harness_session::{CALLER_SESSION_ARG, job_card::SCOPE_ARG};
 use registry::settle;
 use serde_json::Value;
 use std::sync::Mutex;
+
+mod advisory;
+mod exit;
+mod publish;
+mod scope;
+
+pub(super) use advisory::{advisory_waiting, advisory_wake};
+use scope::Scope;
 
 /// Review-fix rounds a task gets before it is parked for the owner.
 pub(super) const MAX_FIX_ROUNDS: u32 = 2;
@@ -40,6 +51,14 @@ pub(super) const EVENT_REVIEWER: &str = "pipeline_reviewer";
 pub(super) const EVENT_SETTLED: &str = "pipeline_settled";
 /// On a fix builder: detail is the round it answers.
 pub(super) const EVENT_FIX: &str = "pipeline_fix";
+/// On the reviewer: a publish is waiting for the owner or for a passing fault to clear.
+const EVENT_PUBLISH_DEFERRED: &str = "pipeline_publish_deferred";
+/// On a reviewer: the chat was woken with its verdict, or told why it could not be.
+pub(super) const EVENT_ADVISORY: &str = "pipeline_advisory_woken";
+/// The wake that brings a deferred publish back to the pipeline when it is due.
+pub(super) const WAKE_PUBLISH_RETRY: &str = "publish_retry";
+/// The wake reason a builder's exit leaves.
+const WAKE_EXITED: &str = "exited";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Verdict {
@@ -115,6 +134,15 @@ pub(super) fn step(verdict: Option<&Verdict>, fixes_used: u32) -> Action {
 pub(super) trait Ops: Send + Sync {
     async fn call(&self, tool: &str, args: Value) -> anyhow::Result<Value>;
     async fn stop(&self, session: &str) -> anyhow::Result<()>;
+    /// The `owner/name` the folder's `origin` remote names, as the computer itself reads it.
+    async fn origin_repo(&self, host: &str, folder: &str) -> Option<String>;
+    /// Uncommitted changes in a worktree and how far it is from `against`.
+    async fn worktree(
+        &self,
+        host: &str,
+        path: &str,
+        against: Option<&str>,
+    ) -> anyhow::Result<hq_tools::agent_host::WorktreeStatus>;
 }
 
 pub(super) struct HostOps<'a>(pub &'a WsState);
@@ -138,6 +166,50 @@ impl Ops for HostOps<'_> {
         tokio::task::spawn_blocking(move || hq_tools::harness_session::stop(&db, &id)).await??;
         Ok(())
     }
+
+    async fn origin_repo(&self, host: &str, folder: &str) -> Option<String> {
+        use hq_tools::agent_host::{self, ExecAsk};
+        let (host, folder) = (host.to_string(), folder.to_string());
+        tokio::task::spawn_blocking(move || {
+            // One fixed read-only command, never anything a helper or a page supplied.
+            let out = agent_host::host(Some(&host))
+                .ok()?
+                .exec(&ExecAsk {
+                    argv: ["git", "remote", "get-url", "origin"]
+                        .map(String::from)
+                        .to_vec(),
+                    cwd: folder,
+                    timeout_secs: Some(15),
+                })
+                .ok()?;
+            if out.exit_code != Some(0) {
+                return None;
+            }
+            hq_tools::tasks::verify::artifact::parse_github_remote(out.stdout.trim())
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
+    async fn worktree(
+        &self,
+        host: &str,
+        path: &str,
+        against: Option<&str>,
+    ) -> anyhow::Result<hq_tools::agent_host::WorktreeStatus> {
+        let (host, path, against) = (
+            host.to_string(),
+            path.to_string(),
+            against.map(String::from),
+        );
+        tokio::task::spawn_blocking(move || {
+            let status = hq_tools::agent_host::host(Some(&host))?
+                .worktree_status(&path, against.as_deref())?;
+            anyhow::Ok(status)
+        })
+        .await?
+    }
 }
 
 pub(super) struct Ctx<'a> {
@@ -147,6 +219,8 @@ pub(super) struct Ctx<'a> {
     pub now: i64,
     /// Driven sessions the owner allows at once.
     pub cap: i64,
+    /// Repositories HQ's own writes are allowed to reach (`github_write.repos`).
+    pub allowed_repos: &'a [String],
 }
 
 #[derive(Debug, Default)]
@@ -157,6 +231,8 @@ pub(super) struct Outcome {
     pub notices: Vec<String>,
     /// A pipeline slot was freed: the queue may be refilled.
     pub freed: bool,
+    /// The step is not over: a retry is due later, so the reviewer is not settled yet.
+    pub deferred: bool,
 }
 
 impl Outcome {
@@ -257,12 +333,14 @@ fn fix_prompt(task: &Task, round: u32, findings: &str) -> String {
     )
 }
 
-/// A builder said it is done: start its review. Once per builder.
-pub(super) async fn builder_done(
+/// A builder is done: start its review. Once per builder. `head` is the commit to review when
+/// the caller already read it from the worktree, else the last one HQ saw the builder commit.
+async fn builder_done(
     ctx: &Ctx<'_>,
     row: &HarnessSessionRow,
     task: &Task,
-    card: &CardRow,
+    scope: &Scope,
+    head: Option<String>,
 ) -> Outcome {
     if has_event(ctx.db, &row.id, EVENT_REVIEW_STARTED) {
         return Outcome::default();
@@ -272,7 +350,8 @@ pub(super) async fn builder_done(
         .with_conn(|c| session_checkouts::get(c, &row.id))
         .ok()
         .flatten();
-    let Some(head) = checkout.as_ref().and_then(|c| c.last_head.clone()) else {
+    let head = head.or_else(|| checkout.as_ref().and_then(|c| c.last_head.clone()));
+    let Some(head) = head else {
         return park(
             ctx,
             task,
@@ -281,13 +360,15 @@ pub(super) async fn builder_done(
         )
         .await;
     };
-    let branch = checkout.and_then(|c| c.branch).unwrap_or_default();
+    let branch = checkout
+        .and_then(|c| c.branch)
+        .unwrap_or_else(|| scope.branch.clone());
     let args = json!({
         "harness": "auto",
         "purpose": "review",
         "task_id": task.display_id,
-        "cwd": card.folder,
-        "host": card.host,
+        "cwd": scope.folder,
+        "host": scope.host,
         "worktree": { "detached": head },
         "label": format!("review {}", task.display_id),
         "prompt": review_prompt(task, &branch, &head),
@@ -333,12 +414,13 @@ pub(super) async fn builder_done(
     ))
 }
 
-/// A reviewer filed its verdict (the session is already closed): act on it. Once per reviewer.
-pub(super) async fn review_reported(
+/// A reviewer filed its verdict (the session is already closed): act on it. Once per reviewer,
+/// except that a publish which has to wait comes back until it is done or given up.
+async fn review_reported(
     ctx: &Ctx<'_>,
     reviewer: &HarnessSessionRow,
     task: Option<&Task>,
-    card: Option<&CardRow>,
+    scope: Option<&Scope>,
 ) -> Outcome {
     let Some(builder_id) = event_detail(ctx.db, &reviewer.id, EVENT_REVIEWER) else {
         return Outcome::default();
@@ -346,15 +428,38 @@ pub(super) async fn review_reported(
     if has_event(ctx.db, &reviewer.id, EVENT_SETTLED) {
         return Outcome::default();
     }
-    let _ = ctx.db.with_conn(|c| {
-        registry::record_event(c, &reviewer.id, EVENT_SETTLED, registry::ACTOR_HQ, None)
-    });
-    let (Some(task), Some(card)) = (task, card) else {
+    // A grant that cannot be read now (the computer is out of reach) must not drop an approved
+    // review that is waiting to publish: it is looked at again, for as long as the wait lasts.
+    if scope.is_none()
+        && let Some(wait) = publish::waiting(ctx.db, &reviewer.id)
+        && ctx.now - wait.since <= publish::OWNER_WAIT_SECS
+    {
+        return publish::postpone(ctx, &reviewer.id, &wait);
+    }
+    let (Some(task), Some(scope)) = (task, scope) else {
+        settled(ctx, &reviewer.id);
         return Outcome::line(format!(
-            "Review `{}` finished, but its task or job card is gone, so nothing was started.",
+            "Review `{}` finished, but its task or repository scope is gone, so nothing was started.",
             reviewer.id
         ));
     };
+    // An approved verdict whose publish is waiting is not read again, only retried when due.
+    if let Some(wait) = publish::waiting(ctx.db, &reviewer.id) {
+        if ctx.now < wait.next_at {
+            let _ = ctx
+                .db
+                .with_conn(|c| registry::set_wake(c, &reviewer.id, WAKE_PUBLISH_RETRY));
+            return Outcome {
+                deferred: true,
+                ..Outcome::default()
+            };
+        }
+        let out = publish::publish(ctx, task, scope, &builder_id, &reviewer.id).await;
+        if !out.deferred {
+            settled(ctx, &reviewer.id);
+        }
+        return out;
+    }
     let verdict = ctx
         .db
         .with_conn(|c| settle::review_verdict_of(c, &reviewer.id))
@@ -363,22 +468,36 @@ pub(super) async fn review_reported(
         .map(|text| parse_verdict(&text));
     let used = auto_fix_rounds::count(ctx.db, &round_key(task)).unwrap_or(MAX_FIX_ROUNDS);
     match step(verdict.as_ref(), used) {
-        Action::Publish => publish(ctx, task, &builder_id).await,
+        Action::Publish => {
+            let out = publish::publish(ctx, task, scope, &builder_id, &reviewer.id).await;
+            if !out.deferred {
+                settled(ctx, &reviewer.id);
+            }
+            out
+        }
         Action::Fix { .. } => {
+            settled(ctx, &reviewer.id);
             let findings = match verdict {
                 Some(Verdict::ChangesNeeded(f)) => f,
                 _ => "the reviewer filed no readable verdict".to_string(),
             };
-            fix(ctx, task, card, &builder_id, &findings).await
+            fix(ctx, task, scope, &builder_id, &findings).await
         }
         Action::Park => {
+            settled(ctx, &reviewer.id);
             let why = format!("It still had findings after {MAX_FIX_ROUNDS} review-fix rounds.");
             park(ctx, task, &builder_id, &why).await
         }
     }
 }
 
-async fn fix(ctx: &Ctx<'_>, task: &Task, card: &CardRow, builder: &str, findings: &str) -> Outcome {
+fn settled(ctx: &Ctx<'_>, reviewer: &str) {
+    let _ = ctx.db.with_conn(|c| {
+        registry::record_event(c, reviewer, EVENT_SETTLED, registry::ACTOR_HQ, None)
+    });
+}
+
+async fn fix(ctx: &Ctx<'_>, task: &Task, scope: &Scope, builder: &str, findings: &str) -> Outcome {
     let round =
         match auto_fix_rounds::try_claim_round(ctx.db, &round_key(task), MAX_FIX_ROUNDS, ctx.now) {
             Ok(Ok(n)) => n,
@@ -399,10 +518,10 @@ async fn fix(ctx: &Ctx<'_>, task: &Task, card: &CardRow, builder: &str, findings
         .ok()
         .flatten()
         .and_then(|c| c.branch)
-        .unwrap_or_else(|| card.branch.clone());
+        .unwrap_or_else(|| scope.branch.clone());
     let args = builder_args(
         ctx,
-        card,
+        scope,
         task,
         &branch,
         (
@@ -436,11 +555,11 @@ async fn fix(ctx: &Ctx<'_>, task: &Task, card: &CardRow, builder: &str, findings
     ))
 }
 
-/// Arguments for a builder on `branch`. The card's own branch starts under the card; any other
+/// Arguments for a builder on `branch`. A job card's own branch starts under the card; any other
 /// `hq/*` branch is an ordinary sandboxed start, which the owner's repository grant covers.
 fn builder_args(
     ctx: &Ctx<'_>,
-    card: &CardRow,
+    scope: &Scope,
     task: &Task,
     branch: &str,
     (label, prompt): (String, Option<String>),
@@ -449,17 +568,21 @@ fn builder_args(
         "harness": "auto",
         "purpose": "code",
         "task_id": task.display_id,
-        "cwd": card.folder,
+        "cwd": scope.folder,
         "label": label,
     });
     if let Some(prompt) = prompt {
         args["prompt"] = json!(prompt);
     }
-    if branch == card.branch {
+    if scope
+        .card
+        .as_ref()
+        .is_some_and(|card| card.branch == branch)
+    {
         args["job_card"] = json!(true);
         args[SCOPE_ARG] = json!(format!("web:{}", ctx.thread));
     } else {
-        args["host"] = json!(card.host);
+        args["host"] = json!(scope.host);
         args["worktree"] = json!({ "branch": branch });
     }
     args
@@ -486,7 +609,13 @@ pub(super) async fn start_task(
     if !hq_agent::governance::is_hq_branch(&branch) {
         anyhow::bail!("{branch} is not an hq/* branch");
     }
-    let args = builder_args(ctx, card, task, &branch, (task.display_id.clone(), None));
+    let args = builder_args(
+        ctx,
+        &Scope::from_card(card),
+        task,
+        &branch,
+        (task.display_id.clone(), None),
+    );
     let started = ctx.ops.call(SPAWN_TOOL, args).await?;
     let id = session_id_of(&started)
         .ok_or_else(|| anyhow::anyhow!("it started without a session id"))?;
@@ -502,80 +631,6 @@ pub(super) fn parse_pr_url(url: &str) -> Option<(String, u64)> {
     Some((format!("{owner}/{name}"), number.parse().ok()?))
 }
 
-fn watch_pr(ctx: &Ctx<'_>, repo: &str, number: u64) -> bool {
-    let already = pr_watches::watching(ctx.db)
-        .unwrap_or_default()
-        .iter()
-        .any(|w| w.prs.iter().any(|p| p.repo == repo && p.number == number));
-    if already {
-        return true;
-    }
-    let prs = [pr_watches::WatchedPr {
-        repo: repo.to_string(),
-        number,
-        state: "unknown".to_string(),
-    }];
-    let id = uuid::Uuid::new_v4().to_string();
-    pr_watches::create(
-        ctx.db,
-        &pr_watches::NewWatch {
-            id: &id,
-            prs: &prs,
-            host: None,
-            created_at: ctx.now,
-            expires_at: ctx.now + WATCH_SECS,
-            first_check_at: ctx.now + FIRST_CHECK_SECS,
-            owner_thread: Some(ctx.thread),
-        },
-        MAX_OPEN_WATCHES,
-    )
-    .is_ok()
-}
-
-async fn publish(ctx: &Ctx<'_>, task: &Task, builder: &str) -> Outcome {
-    let summary = ctx
-        .db
-        .with_conn(|c| settle::done_report(c, builder))
-        .ok()
-        .flatten()
-        .map(|r| settle::one_line(&r.summary, SUMMARY_CHARS))
-        .unwrap_or_default();
-    let args = json!({
-        "title": format!("{}: {}", task.display_id, task.title),
-        "body": format!("{summary}\n\nReviewed by an independent helper with no open findings. Merging is left to the owner."),
-        CALLER_SESSION_ARG: builder,
-    });
-    let published = match ctx.ops.call(PUBLISH_TOOL, args).await {
-        Ok(v) => v,
-        Err(e) => return park(ctx, task, builder, &format!("The push was refused: {e}.")).await,
-    };
-    if published["status"] != "published" {
-        let why = published["message"]
-            .as_str()
-            .unwrap_or("The push is waiting for your approval.");
-        return park(ctx, task, builder, why).await;
-    }
-    let url = published["url"].as_str().unwrap_or_default();
-    let watching = parse_pr_url(url).is_some_and(|(repo, n)| watch_pr(ctx, &repo, n));
-    set_task_status(ctx, task, t::STATUS_READY_FOR_REVIEW, None);
-    if let Err(e) = ctx.ops.stop(builder).await {
-        tracing::debug!(session = builder, error = %e, "pipeline: could not stop the published builder");
-    }
-    let watch_note = if watching {
-        ""
-    } else {
-        " (no PR watch could be registered)"
-    };
-    Outcome {
-        digest: vec![format!(
-            "{} approved and published: {url}{watch_note}.",
-            task.display_id
-        )],
-        freed: true,
-        ..Outcome::default()
-    }
-}
-
 /// What one wake means for the pipeline. `None` leaves the wake to the ordinary driver flow.
 /// A review that filed its verdict is closed here whoever started it.
 pub(super) async fn route(
@@ -585,58 +640,127 @@ pub(super) async fn route(
     reason: &str,
 ) -> Option<Outcome> {
     if row.purpose == "review" {
-        let reported = reason == settle::WAKE_REVIEW_REPORTED
-            || ctx
-                .db
-                .with_conn(|c| settle::review_verdict_of(c, &row.id))
-                .ok()
-                .flatten()
-                .is_some();
-        if !reported {
-            return None;
-        }
-        if row.status == registry::STATUS_RUNNING
-            && let Err(e) = ctx.ops.stop(&row.id).await
-        {
-            tracing::warn!(session = %row.id, error = %e, "pipeline: could not close a reviewer");
-        }
-        if !has_event(ctx.db, &row.id, EVENT_REVIEWER) {
-            return None;
-        }
-        let card = card_for(ctx.db, ctx.thread, ctx.now);
-        let out = review_reported(ctx, row, task, card.as_ref()).await;
-        return Some(finish(ctx, out, task, card.as_ref()).await);
+        return route_review(ctx, row, task, reason).await;
     }
     let builds = hq_tools::harness_session::Purpose::parse(&row.purpose)
         .map_or(true, |p| p.does_the_tasks_work());
+    let report = ctx
+        .db
+        .with_conn(|c| settle::done_report(c, &row.id))
+        .ok()
+        .flatten();
     // A helper that called `report_done` reaches HQ as a finished turn (the usual case), a ping
     // while it sits undecided, or the reported-done fallback; a finished turn with no report is
     // work in progress and is left to the ordinary driver flow.
     let said_done = matches!(
         reason,
         settle::WAKE_REPORTED_DONE | settle::WAKE_FINISH_PING | WAKE_FINISHED
-    ) && ctx
-        .db
-        .with_conn(|c| settle::done_report(c, &row.id))
-        .ok()
-        .flatten()
-        .is_some();
-    if !builds || !row.drive || !said_done {
+    ) && report.is_some();
+    // An exit switches Drive off by itself, which says nothing about what the owner chose.
+    let exited = reason == WAKE_EXITED && row.status == registry::STATUS_EXITED;
+    let driven = row.drive
+        || (exited
+            && ctx
+                .db
+                .with_conn(|c| Ok(chain::driven_until_close(c, row)))
+                .unwrap_or(false));
+    if !builds || !driven || !(said_done || exited) {
         return None;
     }
-    let (task, card) = (task?, card_for(ctx.db, ctx.thread, ctx.now)?);
-    let out = builder_done(ctx, row, task, &card).await;
-    Some(finish(ctx, out, Some(task), Some(&card)).await)
+    let task = task?;
+    let checkout = ctx
+        .db
+        .with_conn(|c| session_checkouts::get(c, &row.id))
+        .ok()
+        .flatten();
+    let scope = scope::resolve(ctx, row, checkout.as_ref()).await?;
+    // Said done: the commit HQ saw it make. An exit without that word is reviewed only when the
+    // worktree proves the work is committed.
+    let head = if report.is_some() {
+        None
+    } else {
+        match exit::check(ctx, row, checkout.as_ref()).await {
+            exit::Exit::Committed(head) => {
+                let _ = ctx
+                    .db
+                    .with_conn(|c| session_checkouts::note_head(c, &row.id, &head));
+                Some(head)
+            }
+            exit::Exit::Unfinished(why) => {
+                let out = park(ctx, task, &row.id, &why).await;
+                return Some(finish(ctx, out, Some(task), Some(&scope)).await);
+            }
+            exit::Exit::Leave => return None,
+        }
+    };
+    let out = builder_done(ctx, row, task, &scope, head).await;
+    Some(finish(ctx, out, Some(task), Some(&scope)).await)
 }
 
-/// A freed slot is refilled from the task's initiative.
+/// A reviewer's wake: closed at once when it filed a verdict, then acted on when the pipeline
+/// owns it (or the owner's grant lets it), else left to the chat.
+async fn route_review(
+    ctx: &Ctx<'_>,
+    row: &HarnessSessionRow,
+    task: Option<&Task>,
+    reason: &str,
+) -> Option<Outcome> {
+    let reported = matches!(reason, settle::WAKE_REVIEW_REPORTED | WAKE_PUBLISH_RETRY)
+        || ctx
+            .db
+            .with_conn(|c| settle::review_verdict_of(c, &row.id))
+            .ok()
+            .flatten()
+            .is_some();
+    if !reported {
+        return None;
+    }
+    if row.status == registry::STATUS_RUNNING
+        && let Err(e) = ctx.ops.stop(&row.id).await
+    {
+        tracing::warn!(session = %row.id, error = %e, "pipeline: could not close a reviewer");
+    }
+    let (builder_id, mut scope) = match event_detail(ctx.db, &row.id, EVENT_REVIEWER) {
+        Some(id) => (id, None),
+        None => match advisory::adopt(ctx, row, task).await {
+            advisory::Adopted::Builder { id, scope } => (id, Some(*scope)),
+            advisory::Adopted::Advisory => return None,
+            advisory::Adopted::Done => return Some(Outcome::default()),
+        },
+    };
+    let builder = ctx
+        .db
+        .with_conn(|c| registry::get(c, &builder_id))
+        .ok()
+        .flatten();
+    if scope.is_none()
+        && let Some(builder) = &builder
+    {
+        let checkout = ctx
+            .db
+            .with_conn(|c| session_checkouts::get(c, &builder.id))
+            .ok()
+            .flatten();
+        scope = scope::resolve(ctx, builder, checkout.as_ref()).await;
+    }
+    let builder_task = builder
+        .as_ref()
+        .and_then(|b| b.mission_id.as_deref())
+        .and_then(|id| ctx.db.with_conn(|c| t::get_task(c, id)).ok().flatten());
+    let task = task.or(builder_task.as_ref());
+    let out = review_reported(ctx, row, task, scope.as_ref()).await;
+    Some(finish(ctx, out, task, scope.as_ref()).await)
+}
+
+/// A freed slot is refilled from the task's initiative, when a job card (not only a repository
+/// grant) lets the pipeline start work by itself.
 async fn finish(
     ctx: &Ctx<'_>,
     mut out: Outcome,
     task: Option<&Task>,
-    card: Option<&CardRow>,
+    scope: Option<&Scope>,
 ) -> Outcome {
-    if let (true, Some(task), Some(card)) = (out.freed, task, card) {
+    if let (true, Some(task), Some(card)) = (out.freed, task, scope.and_then(|s| s.card.as_ref())) {
         out.digest
             .extend(slots::refill_from_queue(ctx, card, &task.initiative_id).await);
     }
@@ -684,12 +808,16 @@ pub(super) async fn dispatch(
     cfg: &hq_core::config::AgentHostConfig,
 ) -> bool {
     let ops = HostOps(state);
+    let allowed_repos = hq_core::config::HqConfig::load()
+        .map(|c| c.github_write.repos)
+        .unwrap_or_default();
     let ctx = Ctx {
         db: &state.db,
         ops: &ops,
         thread,
         now: chrono::Utc::now().timestamp(),
         cap: cfg.driven_session_cap(),
+        allowed_repos: &allowed_repos,
     };
     let Some(out) = route(&ctx, row, task, reason).await else {
         return false;
