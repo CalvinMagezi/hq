@@ -449,6 +449,8 @@ fn event_names(events: &[SessionEvent]) -> Vec<&'static str> {
             SessionEvent::Reasoning(_) => "reasoning",
             SessionEvent::TextDone(_) => "text_done",
             SessionEvent::ToolStart { .. } => "tool_start",
+            SessionEvent::AdvisorStart { .. } => "advisor_start",
+            SessionEvent::AdvisorEnd { .. } => "advisor_end",
             SessionEvent::ToolPreparing { .. } => "tool_preparing",
             SessionEvent::ToolProgress { .. } => "tool_progress",
             SessionEvent::ToolEnd { .. } => "tool_end",
@@ -3347,4 +3349,46 @@ async fn a_changing_topic_card_in_the_turn_note_leaves_the_cached_history_a_pref
         !note.content.contains("- Website (#website)"),
         "the card replaces the index"
     );
+}
+
+#[tokio::test]
+async fn an_advisor_call_reaches_subscribers_under_the_tool_call_id() {
+    use hq_core::types::SessionEvent;
+    let mut config = hq_core::config::HqConfig::default();
+    config.advisor.enabled = true;
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    let tools = hq_tools::advisor::create_advisor_tools(db, &config)
+        .into_iter()
+        .map(|inner| {
+            Box::new(crate::builder::HqToolAdapter { inner }) as Box<dyn crate::tools::AgentTool>
+        })
+        .collect();
+    let mut agent = session(idle_provider(), tools);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    agent.on_event(move |event| sink.lock().unwrap().push(event));
+    // This session cannot say it is clean, so the call is refused and nothing leaves the machine.
+    let args = serde_json::json!({"question": "q", "context": "c", "my_take": "t"});
+    agent
+        .execute_tool(&tool_call("hq_advise", args))
+        .await
+        .unwrap();
+
+    let events = seen.lock().unwrap();
+    let [
+        SessionEvent::AdvisorStart { call_id: start, .. },
+        SessionEvent::AdvisorEnd {
+            call_id: end,
+            verdict,
+            ..
+        },
+    ] = events.as_slice()
+    else {
+        panic!("{events:?}");
+    };
+    assert_eq!(
+        (start.as_str(), end.as_str()),
+        ("id-hq_advise", "id-hq_advise")
+    );
+    assert_eq!(verdict, "refused");
 }

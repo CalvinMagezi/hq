@@ -114,7 +114,11 @@ impl AgentSession {
 
         let result = crate::middleware_runtime::tap_tool_elapsed(
             &tc.name,
-            tool.execute(&tc.id, self.attested_arguments(&tc.arguments)),
+            hq_tools::advisor::observed(
+                &tc.id,
+                |event| self.emit(event),
+                tool.execute(&tc.id, self.attested_arguments(&tc.arguments)),
+            ),
         )
         .await;
         if let Ok(res) = &result {

@@ -7,6 +7,7 @@ use axum::extract::{
     ws::{Message, WebSocket, WebSocketUpgrade},
 };
 use axum::response::IntoResponse;
+use event_json::session_event_json;
 use futures::{SinkExt, StreamExt};
 use hq_core::types::SessionEvent;
 use serde_json::json;
@@ -15,6 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tracing::info;
 
 mod ask;
+mod event_json;
 mod helpers;
 #[cfg(test)]
 mod main_chat_tests;
@@ -1313,68 +1315,6 @@ impl ChatTurn {
             }
         });
     }
-}
-
-/// Longest tool arguments sent live; the stored copy has its own, smaller cap.
-const LIVE_ARGS_CHARS: usize = 4_000;
-
-/// Map a session event to the web chat wire format. `TurnEnd` is per agent-loop
-/// iteration, so it is not forwarded: the driver sends one `turn_end` per reply.
-fn session_event_json(
-    event: &SessionEvent,
-    tid: &Option<String>,
-    helpers: &[serde_json::Value],
-) -> Option<String> {
-    let v = match event {
-        SessionEvent::TextDelta(s) => {
-            serde_json::json!({"type": "text_delta", "thread_id": tid, "content": s, "thinking": false})
-        }
-        SessionEvent::Reasoning(s) => {
-            serde_json::json!({"type": "reasoning_delta", "thread_id": tid, "content": s})
-        }
-        SessionEvent::ToolStart {
-            tool_name,
-            tool_call_id,
-            arguments,
-        } => {
-            let args = record::args_preview(arguments, LIVE_ARGS_CHARS);
-            serde_json::json!({"type": "tool_start", "thread_id": tid, "tool_name": tool_name, "tool_call_id": tool_call_id, "args": args})
-        }
-        SessionEvent::ToolPreparing {
-            tool_name,
-            tool_call_id,
-        } => {
-            serde_json::json!({"type": "tool_preparing", "thread_id": tid, "tool_call_id": tool_call_id, "tool_name": tool_name})
-        }
-        SessionEvent::ToolProgress {
-            tool_call_id,
-            message,
-            ..
-        } => {
-            serde_json::json!({"type": "tool_progress", "thread_id": tid, "tool_call_id": tool_call_id, "message": message})
-        }
-        SessionEvent::ToolEnd {
-            tool_name,
-            tool_call_id,
-            result,
-        } => {
-            let preview = record::result_preview(result, record::LIVE_RESULT_CHARS);
-            serde_json::json!({"type": "tool_end", "thread_id": tid, "tool_call_id": tool_call_id, "tool_name": tool_name, "result": preview, "helpers": helpers})
-        }
-        SessionEvent::StepCredits { turn, delta, .. } => {
-            serde_json::json!({"type": "step_credits", "thread_id": tid, "turn": turn, "delta": delta})
-        }
-        SessionEvent::Error(msg) => {
-            serde_json::json!({"type": "error", "thread_id": tid, "content": msg})
-        }
-        SessionEvent::BudgetExhausted { spent, budget } => serde_json::json!({
-            "type": "error",
-            "thread_id": tid,
-            "content": format!("Budget exhausted: spent ${spent:.2} of ${budget:.2}"),
-        }),
-        _ => return None,
-    };
-    Some(v.to_string())
 }
 
 #[cfg(test)]

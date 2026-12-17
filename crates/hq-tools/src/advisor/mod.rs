@@ -8,6 +8,7 @@
 //! model cannot). Calls are filed in the ledger under origin `advisor`.
 
 mod briefing;
+mod events;
 mod reply;
 mod select;
 #[cfg(test)]
@@ -28,6 +29,8 @@ use hq_llm::cost::{CostSource, ProviderClass, Usage, price_call};
 use serde_json::{Value, json};
 
 use briefing::{Briefing, Depth, Lens};
+use events::Report;
+pub use events::observed;
 use reply::{Advice, clip};
 use select::{Active, Candidate, plan};
 
@@ -286,6 +289,20 @@ impl HqTool for AdvisorTool {
     }
 
     async fn execute(&self, args: Value) -> Result<Value> {
+        let lens = args.get("lens").and_then(Value::as_str);
+        let mut report = Report::new(
+            lens.and_then(Lens::parse)
+                .unwrap_or(Lens::Adversarial)
+                .as_str(),
+        );
+        let result = self.advise(args, &mut report).await;
+        report.finish(&result);
+        result
+    }
+}
+
+impl AdvisorTool {
+    async fn advise(&self, args: Value, report: &mut Report) -> Result<Value> {
         let question = text_arg(&args, "question");
         if question.is_empty() {
             bail!("question is required: state the decision you want challenged");
@@ -406,6 +423,7 @@ impl HqTool for AdvisorTool {
                 }
                 slot_taken = true;
             }
+            report.start(&c.model);
             let started = Instant::now();
             let call = hq_llm::with_origin(hq_llm::origin::ADVISOR, c.provider.chat(&request));
             match tokio::time::timeout(timeout, call).await {

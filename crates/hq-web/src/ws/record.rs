@@ -17,6 +17,8 @@ const MAX_REASONING_CHARS: usize = 20_000;
 const MAX_RECALLED: usize = 10;
 /// Most topics one reply shows as "From" chips.
 const MAX_FROM_TOPICS: usize = 3;
+/// Most finished advisor calls one reply keeps.
+const MAX_ADVICE: usize = 4;
 /// Note tools whose `path` argument says a turn used that note, and how many notes one reply notes.
 const NOTE_TOOLS: &[&str] = &[
     "vault_read",
@@ -64,6 +66,8 @@ pub(crate) struct TurnRecord {
     vault: Option<std::path::PathBuf>,
     /// Files this reply made, as cards: checked entries from trusted tools only.
     files: Vec<Value>,
+    /// Finished advisor calls, saved as `meta.advice`.
+    advice: Vec<Value>,
     /// Every timed model call, tool call and compaction of this reply.
     timings: Vec<hq_core::types::CallTiming>,
     /// When this reply began, so each span reads as an offset from it.
@@ -383,6 +387,23 @@ impl TurnRecord {
             SessionEvent::Timing(t) if self.timings.len() < MAX_TIMINGS => {
                 self.timings.push(t.clone());
             }
+            SessionEvent::AdvisorEnd {
+                call_id,
+                advisor,
+                family,
+                lens,
+                verdict,
+                headline,
+                points,
+                blind_spots,
+                duration_ms,
+            } if self.advice.len() < MAX_ADVICE => {
+                self.advice.push(json!({
+                    "call_id": call_id, "advisor": advisor, "family": family, "lens": lens,
+                    "verdict": verdict, "headline": headline, "points": points,
+                    "blind_spots": blind_spots, "duration_ms": duration_ms,
+                }));
+            }
             SessionEvent::Recalled { ids } => {
                 self.recalled = ids.iter().copied().take(MAX_RECALLED).collect();
             }
@@ -529,6 +550,9 @@ impl TurnRecord {
         }
         if !self.files.is_empty() {
             meta.insert("files".into(), Value::Array(self.files.clone()));
+        }
+        if !self.advice.is_empty() {
+            meta.insert("advice".into(), Value::Array(self.advice.clone()));
         }
         if !self.recalled.is_empty() {
             meta.insert("recalled".into(), json!(self.recalled));
@@ -1110,5 +1134,40 @@ mod tests {
         rec.observe(&SessionEvent::TextDelta("hi".into()));
         let meta = rec.take(None, true).unwrap().meta.unwrap();
         assert!(meta.get("settings_cards").is_none());
+    }
+
+    fn advised(id: &str) -> SessionEvent {
+        SessionEvent::AdvisorEnd {
+            call_id: id.into(),
+            advisor: "gpt-6.1-terra".into(),
+            family: "openai".into(),
+            lens: "risk".into(),
+            verdict: "concerns".into(),
+            headline: "h".into(),
+            points: vec!["p".into()],
+            blind_spots: vec![],
+            duration_ms: 7,
+        }
+    }
+
+    #[test]
+    fn finished_advice_is_saved_capped_and_left_out_when_there_is_none() {
+        let meta = TurnRecord::default()
+            .take(Some("done"), false)
+            .unwrap()
+            .meta
+            .unwrap();
+        assert!(meta.get("advice").is_none());
+
+        let mut rec = TurnRecord::default();
+        for n in 0..MAX_ADVICE + 2 {
+            rec.observe(&advised(&format!("c{n}")));
+        }
+        let meta = rec.take(Some("done"), false).unwrap().meta.unwrap();
+        let advice = meta["advice"].as_array().unwrap();
+        assert_eq!(advice.len(), MAX_ADVICE);
+        assert_eq!(advice[0]["call_id"], "c0");
+        assert_eq!(advice[0]["verdict"], "concerns");
+        assert_eq!(advice[0]["points"], json!(["p"]));
     }
 }
