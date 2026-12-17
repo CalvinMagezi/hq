@@ -11,7 +11,7 @@ use async_trait::async_trait;
 use hq_db::Database;
 use hq_db::harness_sessions_registry::{
     self as registry,
-    settle::{MAX_REVIEW_VERDICT_BYTES, store_review_verdict},
+    settle::{self, MAX_REVIEW_VERDICT_BYTES, store_review_verdict},
 };
 use hq_tool_api::registry::HqTool;
 use serde_json::{Value, json};
@@ -105,6 +105,8 @@ impl HqTool for ReportReviewTool {
             if !db.with_conn(|c| store_review_verdict(c, &session, &text))? {
                 bail!("a verdict was already recorded for this session");
             }
+            // Only a watched helper has a driver to wake; one a task review polls has none.
+            db.with_conn(|c| registry::set_wake(c, &session, settle::WAKE_REVIEW_REPORTED))?;
             Ok(json!({
                 "recorded": "review",
                 "next": "HQ has your verdict. End your turn now; do not start new work.",
@@ -209,6 +211,25 @@ mod tests {
         let err = tool.execute(args(Some("hs-r"), json!({ "summary": "changed my mind" })));
         assert!(err.await.unwrap_err().to_string().contains("already"));
         assert!(stored(&db, "hs-r").unwrap().contains("done"));
+    }
+
+    #[tokio::test]
+    async fn a_watched_reviewer_wakes_its_driver_and_an_unwatched_one_does_not() {
+        let db = db_with(&[("hs-w", "review"), ("hs-u", "review")]);
+        db.with_conn(|c| registry::set_owner(c, "hs-w", Some("thread-1")))
+            .unwrap();
+        let tool = ReportReviewTool { db: db.clone() };
+        for id in ["hs-w", "hs-u"] {
+            tool.execute(args(Some(id), json!({}))).await.unwrap();
+        }
+        let wake = |id: &str| {
+            db.with_conn(|c| registry::get(c, id))
+                .unwrap()
+                .unwrap()
+                .pm_wake
+        };
+        assert_eq!(wake("hs-w").as_deref(), Some(settle::WAKE_REVIEW_REPORTED));
+        assert_eq!(wake("hs-u"), None);
     }
 
     #[test]

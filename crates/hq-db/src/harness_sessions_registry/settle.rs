@@ -14,6 +14,9 @@ use super::*;
 pub const WAKE_FINISH_PING: &str = "finish_ping";
 /// The wake for a helper that said it is done and went idle without the host reporting a finished turn.
 pub const WAKE_REPORTED_DONE: &str = "reported_done";
+/// The wake a review helper leaves when it files its verdict, so the driver closes it at once
+/// instead of waiting for the idle grace.
+pub const WAKE_REVIEW_REPORTED: &str = "review_reported";
 
 /// The longest summary and the most artifacts a done report keeps, and the longest artifact.
 pub const MAX_SUMMARY_CHARS: usize = 600;

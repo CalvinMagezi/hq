@@ -135,6 +135,7 @@ async fn drive_due(state: &Arc<WsState>) {
     for row in due {
         handle_due(state, row, every, &cfg).await;
     }
+    pipeline::flush_digest(state);
 }
 
 async fn handle_due(
@@ -242,6 +243,10 @@ async fn handle_due(
             );
             return;
         }
+    }
+    // Before the chain: a pipeline step must not also wake the orchestrator for the same close.
+    if pipeline::dispatch(state, &row, task.as_ref(), &thread, &reason, cfg).await {
+        return;
     }
     match chain::assess(state, &row, task.as_ref(), &reason) {
         chain::Close::Ignore => {}
@@ -1136,6 +1141,7 @@ pub(crate) fn attach_review_verdict_event(
 }
 
 mod chain;
+mod pipeline;
 mod settle;
 mod slots;
 

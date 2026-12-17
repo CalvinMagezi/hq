@@ -1,0 +1,1 @@
+A driven task under an active job card now runs build, independent review, up to two review-fix rounds, publish and PR watch on its own, refills freed slots from the initiative's ready tasks, and reports in one digest per pass; a review helper is closed the moment it files its verdict. Merging stays with the owner.
