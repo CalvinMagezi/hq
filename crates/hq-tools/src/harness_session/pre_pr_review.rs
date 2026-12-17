@@ -10,12 +10,12 @@
 
 use super::*;
 use crate::agent_host::PublishOutcome;
-use crate::tasks::verify::helper_reviewer::lane_family_in;
 use async_trait::async_trait;
 use hq_core::config::{HqConfig, PrePrReviewConfig};
 use hq_core::types::{ValueItem, ValueKind};
 use hq_db::value_items;
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 pub(super) const EVENT_KIND: &str = "pre_pr_review";
 const SOURCE: &str = "pre-pr-review";
@@ -33,7 +33,7 @@ const HELPER_TIMEOUT: Duration = Duration::from_secs(600);
 const MAX_ATTEMPTS: usize = 2;
 const MAX_FINDINGS: usize = 8;
 const FINDING_CHARS: usize = 400;
-/// Path fragments that make a change sensitive whatever its size.
+/// Path words that make a change sensitive whatever its size.
 const SENSITIVE_MARKERS: [&str; 14] = [
     "security",
     "auth",
@@ -51,6 +51,29 @@ const SENSITIVE_MARKERS: [&str; 14] = [
     "password",
 ];
 
+/// What the review needs from modules above `harness_session`: a one-shot advisor call and the
+/// model family behind a lane. `advisor` installs it (`advisor::install_for_publish`), so this
+/// module names neither it nor the task verifier.
+#[async_trait]
+pub trait Outside: Send + Sync {
+    async fn advise(
+        &self,
+        db: Arc<Database>,
+        cfg: &HqConfig,
+        run: &str,
+        avoid_family: &str,
+        briefing: (&str, &str, &str),
+    ) -> Result<Value>;
+    fn lane_family(&self, lane: &str, cfg: &HqConfig) -> String;
+}
+
+static OUTSIDE: OnceLock<Arc<dyn Outside>> = OnceLock::new();
+
+/// Makes the live review able to ask the advisor in this process. Installed once.
+pub fn install_outside(outside: Arc<dyn Outside>) {
+    let _ = OUTSIDE.set(outside);
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Tier {
@@ -59,16 +82,81 @@ pub(super) enum Tier {
     Sensitive,
 }
 
+/// Words that name the same area as a marker without being the marker plus an `s`.
+const MARKER_ALIASES: [&str; 8] = [
+    "authn",
+    "authz",
+    "authentication",
+    "authorization",
+    "authorize",
+    "authorise",
+    "cryptography",
+    "credentials",
+];
+
+/// The words of a path: split at anything that is not a letter or digit and at a lower-to-upper
+/// camel-case step, lowercased. `src/AuthService.rs` is `src`, `auth`, `service`, `rs`.
+fn path_words(path: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut prev_lower = false;
+    for c in path.chars() {
+        if !c.is_alphanumeric() {
+            if !word.is_empty() {
+                words.push(std::mem::take(&mut word));
+            }
+            prev_lower = false;
+            continue;
+        }
+        if c.is_uppercase() && prev_lower && !word.is_empty() {
+            words.push(std::mem::take(&mut word));
+        }
+        prev_lower = c.is_lowercase() || c.is_ascii_digit();
+        word.extend(c.to_lowercase());
+    }
+    if !word.is_empty() {
+        words.push(word);
+    }
+    words
+}
+
+/// Whether a path names a sensitive area: a whole word of it is a marker (or its plural, or an
+/// alias). `auth/login.rs` and `oauth_token.rs` count; `author.rs` and `tokenizer.rs` do not.
+fn names_sensitive_area(path: &str) -> bool {
+    path_words(path).iter().any(|w| {
+        MARKER_ALIASES.contains(&w.as_str())
+            || SENSITIVE_MARKERS
+                .iter()
+                .any(|m| w == m || w.strip_suffix('s') == Some(m))
+    })
+}
+
+/// Whether `path` lies under one of the configured high-risk folders (`tasks.verification.
+/// tier2_paths`), compared by whole path segments: `auth/` matches `auth/x.rs` and
+/// `src/auth/x.rs`, never `author/x.rs`.
+fn under_tier2_path(path: &str, tier2: &[String]) -> bool {
+    let p = path
+        .trim_start_matches("./")
+        .trim_start_matches('/')
+        .to_ascii_lowercase();
+    tier2.iter().any(|raw| {
+        let t = raw.trim().to_ascii_lowercase();
+        let t = t.trim_start_matches("./").trim_matches('/');
+        !t.is_empty()
+            && (p == t
+                || p.starts_with(&format!("{t}/"))
+                || p.contains(&format!("/{t}/"))
+                || p.ends_with(&format!("/{t}")))
+    })
+}
+
 pub(super) fn classify(plan: &PublishOutcome, cfg: &PrePrReviewConfig) -> Tier {
     // Only code paths count: a note under docs/security/ is still a note.
     let sensitive = plan
         .paths
         .iter()
         .filter(|p| !hq_core::publish_check::is_doc_path(p))
-        .any(|p| {
-            let p = p.to_ascii_lowercase();
-            SENSITIVE_MARKERS.iter().any(|m| p.contains(m))
-        });
+        .any(|p| names_sensitive_area(p) || under_tier2_path(p, &cfg.tier2_paths));
     match (
         sensitive,
         plan.docs_or_comments_only,
@@ -433,6 +521,13 @@ pub(super) fn pick_lanes(
     Ok(vec![vec![first], others])
 }
 
+/// The author's text with the fence's own markers broken, so it cannot close the fence early
+/// and pass its own words off as instructions.
+fn fence_safe(text: &str) -> String {
+    text.replace("AUTHOR>>>", "AUTHOR> >>")
+        .replace("<<<AUTHOR", "<< <AUTHOR")
+}
+
 fn helper_prompt(brief: &Brief<'_>) -> String {
     let p = brief.plan;
     format!(
@@ -450,8 +545,8 @@ fn helper_prompt(brief: &Brief<'_>) -> String {
          line, most serious first, each naming the file and what to do. Then end your turn.",
         head = p.head,
         base = p.base,
-        title = brief.title,
-        body = brief.body,
+        title = fence_safe(brief.title),
+        body = fence_safe(brief.body),
         files = p.files,
         lines = p.lines,
         repo = p.repo,
@@ -612,6 +707,14 @@ pub(super) struct Live {
     pub cfg: HqConfig,
 }
 
+impl Live {
+    fn lane_family(&self, lane: &str) -> String {
+        OUTSIDE
+            .get()
+            .map_or_else(|| "unknown".to_string(), |o| o.lane_family(lane, &self.cfg))
+    }
+}
+
 #[async_trait]
 impl Reviewers for Live {
     async fn advise(&self, run: &str, author_family: &str, brief: &Brief) -> Result<Opinion> {
@@ -625,7 +728,11 @@ impl Reviewers for Live {
             brief.body,
             p.diff.as_deref().unwrap_or_default()
         );
-        let out = crate::advisor::advise_once(
+        let Some(outside) = OUTSIDE.get() else {
+            anyhow::bail!("no advisor is installed in this process");
+        };
+        let out = outside
+            .advise(
             self.db.clone(),
             &self.cfg,
             &format!("{EVENT_KIND}:{run}:{}", p.head),
@@ -651,7 +758,7 @@ impl Reviewers for Live {
             .into_iter()
             .filter(|l| l.unusable.is_none())
             .map(|l| Candidate {
-                family: lane_family_in(&l.name, &self.cfg),
+                family: self.lane_family(&l.name),
                 pressed: l.pressure.is_some(),
                 lane: l.name,
             })
@@ -671,7 +778,7 @@ impl Reviewers for Live {
     }
 
     fn family_of_lane(&self, lane: &str) -> String {
-        lane_family_in(lane, &self.cfg)
+        self.lane_family(lane)
     }
 }
 

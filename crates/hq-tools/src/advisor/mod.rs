@@ -39,6 +39,31 @@ use crate::tasks::verify::reviewer::family_of;
 use crate::provenance::{NATIVE_BACKEND_ARG, NATIVE_MODEL_ARG, NATIVE_RUN_ARG, NATIVE_TAINTED_ARG};
 use hq_tool_api::registry::HqTool;
 
+struct PublishOutside;
+
+#[async_trait]
+impl crate::harness_session::pre_pr_review::Outside for PublishOutside {
+    async fn advise(
+        &self,
+        db: Arc<Database>,
+        cfg: &HqConfig,
+        run: &str,
+        avoid_family: &str,
+        briefing: (&str, &str, &str),
+    ) -> Result<Value> {
+        advise_once(db, cfg, run, avoid_family, briefing).await
+    }
+
+    fn lane_family(&self, lane: &str, cfg: &HqConfig) -> String {
+        crate::tasks::verify::helper_reviewer::lane_family_in(lane, cfg)
+    }
+}
+
+/// Lets the pre-PR review in `harness_session_publish` ask the advisor. Call once at start-up.
+pub fn install_for_publish() {
+    crate::harness_session::pre_pr_review::install_outside(Arc::new(PublishOutside));
+}
+
 pub const TOOL_NAME: &str = "hq_advise";
 /// Turns whose call counts are remembered; the oldest is forgotten first.
 const TURNS_REMEMBERED: usize = 256;

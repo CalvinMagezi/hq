@@ -210,16 +210,24 @@ pub(super) async fn publish_with(
     team: bool,
     host: impl FnOnce(&str) -> Result<Host>,
 ) -> Result<Value> {
+    let mut cfg = cfg.clone();
+    let hq = if cfg.pre_pr_review.enabled {
+        hq_core::config::HqConfig::load().unwrap_or_default()
+    } else {
+        hq_core::config::HqConfig::default()
+    };
+    // The folders the task verifier already treats as high risk are sensitive here too.
+    for path in &hq.tasks.verification.tier2_paths {
+        if !cfg.pre_pr_review.tier2_paths.contains(path) {
+            cfg.pre_pr_review.tier2_paths.push(path.clone());
+        }
+    }
     let live: Arc<dyn pre_pr_review::Reviewers> = Arc::new(pre_pr_review::Live {
         db: db.clone(),
-        cfg: if cfg.pre_pr_review.enabled {
-            hq_core::config::HqConfig::load().unwrap_or_default()
-        } else {
-            hq_core::config::HqConfig::default()
-        },
+        cfg: hq,
     });
     let pending = pre_pr_review::shared();
-    publish_reviewed(db, cfg, session_id, text, replace, team, host, (&live, pending)).await
+    publish_reviewed(db, &cfg, session_id, text, replace, team, host, (&live, pending)).await
 }
 
 /// [`publish_with`] with the reviewers passed in so a test can script them.

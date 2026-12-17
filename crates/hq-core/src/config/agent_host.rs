@@ -394,6 +394,10 @@ pub struct PrePrReviewConfig {
     /// publishes anyway.
     #[serde(default = "default_block_on_changes_needed")]
     pub block_on_changes_needed: bool,
+    /// Folders (whole path segments, like `deploy/`) whose changes always count as sensitive.
+    /// HQ adds `tasks.verification.tier2_paths` to these when it reads the configuration.
+    #[serde(default)]
+    pub tier2_paths: Vec<String>,
 }
 
 fn default_tier0_max_lines() -> u32 {
@@ -413,6 +417,7 @@ impl Default for PrePrReviewConfig {
             tier0_max_lines: default_tier0_max_lines(),
             max_fix_rounds: default_max_fix_rounds(),
             block_on_changes_needed: default_block_on_changes_needed(),
+            tier2_paths: Vec::new(),
         }
     }
 }
