@@ -45,6 +45,9 @@ export function laneOfHarness(harness: string): string {
   return harness
 }
 
+/** The helpers drawing on one lane, or all of them when no lane is picked. */
+export const inLane = (sessions: HarnessSession[], lane: string | null) => (lane ? sessions.filter((s) => laneOfHarness(s.harness) === lane) : sessions)
+
 /** A lane as a person names it: the agent kind it belongs to. */
 export const laneName = (lane: string) => agentName(({ claude: 'claude-code', copilot: 'github-copilot', agy: 'antigravity' } as Record<string, string>)[lane] ?? lane)
 

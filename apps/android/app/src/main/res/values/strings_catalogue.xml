@@ -3316,6 +3316,9 @@
     <string name="lanes_next_clear">Nothing is waiting on you.</string>
     <string name="lanes_failed">Couldn\'t read the allowances: %1$s</string>
     <string name="lanes_off">Allowance reading is off. Helpers still show here.</string>
+    <string name="lanes_only">Showing %1$s only</string>
+    <string name="lanes_show_all">Show every agent</string>
+    <string name="lanes_pick">Show only %1$s</string>
     <string name="lanes_aria">Allowance and load per coding agent</string>
     <string name="helpers_filters_aria">Filter the helpers</string>
     <string name="helpers_list_aria">Coding tools</string>

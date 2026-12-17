@@ -25,6 +25,7 @@ import { LanesStrip } from '~/components/sessions/LanesStrip'
 import { useSharedConnection } from '~/lib/connection'
 import { helpersAway, readSavedHelpers, saveHelpers, type HelpersAway } from '~/lib/helpersSaved'
 import { savedLine } from '~/components/SavedStrip'
+import { inLane, laneName } from '~/lib/lanes'
 import { useInHub } from '~/lib/hubWindow'
 import { offWhyUnreachable } from '~/lib/failureWords'
 
@@ -195,13 +196,15 @@ function AgentList({ away, offWhy, list, hosts, selectedId, showArchived, onShow
   const [archiveError, setArchiveError] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [chip, setChip] = useState<HelperChip>('all')
+  const [lane, setLane] = useState<string | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const saved = useMemo(() => (away ? readSavedHelpers() : null), [away])
   const live = away ? null : list.data
   useEffect(() => {
     if (live) saveHelpers(live)
   }, [live])
-  const sessions = (away ? saved?.list : list.data) ?? []
+  const everyone = (away ? saved?.list : list.data) ?? []
+  const sessions = useMemo(() => inLane(everyone, lane), [everyone, lane])
   const groups = useMemo(() => groupHelpers(sessions, chip, showArchived), [sessions, chip, showArchived])
   const counts = useMemo(() => chipCounts(sessions), [sessions])
   const banner = task ? taskBanner(sessions, task) : null
@@ -252,7 +255,7 @@ function AgentList({ away, offWhy, list, hosts, selectedId, showArchived, onShow
   }
 
   const shown = sessions.filter((s) => !s.archived).length
-  const empty = shown === 0
+  const empty = shown === 0 && !lane
   const menuItem = (label: string, run: () => void, disabled = false) => (
     <button
       type="button"
@@ -315,7 +318,15 @@ function AgentList({ away, offWhy, list, hosts, selectedId, showArchived, onShow
         <LockdownBanner hosts={hosts} />
         <HelperSetup />
         <GithubConnect />
-        {!away && <LanesStrip sessions={sessions} onShowNeeds={() => setChip('needs')} />}
+        {!away && <LanesStrip sessions={everyone} picked={lane} onPick={setLane} onShowNeeds={() => { setLane(null); setChip('needs') }} />}
+        {lane && (
+          <div className="a-card mx-4 my-3" role="status">
+            <p className="a-body-sm">{t('lanes_only', { name: laneName(lane) })}</p>
+            <button type="button" onClick={() => setLane(null)} className="a-btn secondary compact">
+              {t('lanes_show_all')}
+            </button>
+          </div>
+        )}
         {banner && (
           <div className="a-card mx-4 mb-3" role="status">
             <b className="a-body-b">{banner.title}</b>
@@ -348,6 +359,7 @@ function AgentList({ away, offWhy, list, hosts, selectedId, showArchived, onShow
             </button>
           </div>
         )}
+        {lane && shown === 0 && <p className="a-body-sm a-muted px-4 py-4">{t('helpers_empty_chip')}</p>}
         {!empty && groups.length === 0 && chip !== 'all' && <p className="a-body-sm a-muted px-4 py-4">{t('helpers_empty_chip')}</p>}
         {groups.map(({ group, items }) => (
           <section key={group} aria-label={t(GROUP_WORDS[group])} data-group={group}>

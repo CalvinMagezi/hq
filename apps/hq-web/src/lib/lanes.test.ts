@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import type { HarnessSession } from '~/lib/sessionsApi'
-import { laneOfHarness, laneRows, nextStep, spanOf, type LaneReading, type LaneReport } from './lanes'
+import { inLane, laneOfHarness, laneRows, nextStep, spanOf, type LaneReading, type LaneReport } from './lanes'
 
 const NOW = Date.parse('2026-12-17T20:00:00Z')
 
@@ -86,4 +86,12 @@ test('spans read in minutes, hours and days', () => {
   expect(spanOf(30)).toBe('1 min')
   expect(spanOf(3 * 3600)).toBe('3 h')
   expect(spanOf(3 * 86400)).toBe('3 d')
+})
+
+test('picking a lane narrows the list to the helpers on it, and none picked leaves it whole', () => {
+  const list = [session('claude-code'), session('codex'), session('github-copilot'), session('codex')]
+  expect(inLane(list, null)).toHaveLength(4)
+  expect(inLane(list, 'codex')).toHaveLength(2)
+  expect(inLane(list, 'claude').map((s) => s.harness)).toEqual(['claude-code'])
+  expect(inLane(list, 'copilot')).toHaveLength(1)
 })

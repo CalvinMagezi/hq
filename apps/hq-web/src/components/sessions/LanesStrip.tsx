@@ -10,10 +10,11 @@ const LANES_POLL_MS = 60_000
 
 const TONE_CLASS: Record<LaneRow['tone'], string> = { ok: 'a-ok-t', warn: 'a-warn-t', danger: 'a-danger-t', unknown: 'a-muted' }
 
-function Row({ row }: { row: LaneRow }) {
+function Row({ row, picked, onPick }: { row: LaneRow; picked: boolean; onPick: () => void }) {
   const load = [row.needs > 0 ? tn('lanes_needs', row.needs) : null, row.running > 0 ? tn('lanes_running', row.running) : null].filter(Boolean).join(' · ')
   return (
-    <li className="lanes-row" data-lane={row.lane} data-tone={row.tone}>
+    <li data-lane={row.lane} data-tone={row.tone}>
+      <button type="button" className="lanes-row" aria-pressed={picked} aria-label={t('lanes_pick', { name: row.name })} onClick={onPick}>
       <span className="lanes-name">
         <b className="a-body-b">{row.name}</b>
         <span className={`a-cap ${row.needs > 0 ? 'a-warn-t' : 'a-muted'}`}>{load || t('lanes_idle')}</span>
@@ -22,12 +23,16 @@ function Row({ row }: { row: LaneRow }) {
         <span className={`a-body-sm ${TONE_CLASS[row.tone]}`}>{row.line}</span>
         {row.note && <span className="a-cap a-muted">{row.note}</span>}
       </span>
+      </button>
     </li>
   )
 }
 
 interface Props {
   sessions: HarnessSession[]
+  /** The lane the list is narrowed to, if any; tapping its row again, or the list's banner, takes the filter off. */
+  picked: string | null
+  onPick: (lane: string | null) => void
   /** The line's button: jump the list to the helpers that wait on the person. */
   onShowNeeds: () => void
 }
@@ -37,7 +42,7 @@ interface Props {
  * each, and the one thing to do next. It reads the same `/api/lane-quotas` the CLI does, and never shows an unread
  * allowance as zero.
  */
-export function LanesStrip({ sessions, onShowNeeds }: Props) {
+export function LanesStrip({ sessions, picked, onPick, onShowNeeds }: Props) {
   const quotas = usePolled('lane-quotas', fetchLaneQuotas, LANES_POLL_MS)
   const { rows, quiet } = useMemo(() => laneRows(quotas.data, sessions), [quotas.data, sessions])
   const next = useMemo(() => nextStep(rows), [rows])
@@ -56,7 +61,7 @@ export function LanesStrip({ sessions, onShowNeeds }: Props) {
       {rows.length > 0 && (
         <ul className="lanes-list">
           {rows.map((r) => (
-            <Row key={r.lane} row={r} />
+            <Row key={r.lane} row={r} picked={picked === r.lane} onPick={() => onPick(picked === r.lane ? null : r.lane)} />
           ))}
         </ul>
       )}
