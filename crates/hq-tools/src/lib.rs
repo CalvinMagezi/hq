@@ -37,6 +37,7 @@ pub mod desk_cap;
 pub mod desktop_mod;
 pub mod device_actions;
 pub mod e2e;
+pub mod epic_plan;
 pub mod external_runner;
 pub mod finance;
 pub mod github;

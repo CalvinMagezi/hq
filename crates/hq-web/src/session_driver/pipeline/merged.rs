@@ -79,7 +79,10 @@ pub(super) async fn take(ctx: &Ctx<'_>, candidate: &pr_tasks::OpenPrTask) -> Opt
         task.display_id
     ));
     out.freed = true;
-    out.digest.extend(next_slice(ctx, &task).await);
+    let (lines, summary) = next_slice(ctx, &task).await;
+    out.digest.extend(lines);
+    // The one message of an epic: said once, when its last slice merges.
+    out.notices.extend(summary);
     Some(out)
 }
 
@@ -92,17 +95,14 @@ fn watch_host(ctx: &Ctx<'_>, repo: &str, number: u64) -> Option<String> {
 
 /// What follows a completed slice: the next ready one starts under an active job card; without
 /// one the digest only says what is ready. Says when the initiative has nothing left open.
-async fn next_slice(ctx: &Ctx<'_>, task: &Task) -> Vec<String> {
+async fn next_slice(ctx: &Ctx<'_>, task: &Task) -> (Vec<String>, Option<String>) {
     let mut lines = Vec::new();
     let (open, total) = ctx
         .db
         .with_conn(|c| pr_tasks::initiative_progress(c, &task.initiative_id))
         .unwrap_or((1, 1));
     if open == 0 && total > 1 {
-        lines.push(format!(
-            "All {total} slices of the initiative are complete."
-        ));
-        return lines;
+        return (Vec::new(), Some(epic_summary(ctx, task, total)));
     }
     match card_for(ctx.db, ctx.thread, ctx.now) {
         Some(card) => lines.extend(slots::refill_from_queue(ctx, &card, &task.initiative_id).await),
@@ -115,7 +115,25 @@ async fn next_slice(ctx: &Ctx<'_>, task: &Task) -> Vec<String> {
             }
         }
     }
-    lines
+    (lines, None)
+}
+
+/// What the owner is told when the last slice of an epic merges: the name and every slice with
+/// its pull request, read from the same table `epic_plan show` gives. Built from HQ's records,
+/// never from a helper's words.
+fn epic_summary(ctx: &Ctx<'_>, task: &Task, total: i64) -> String {
+    let (name, rows) = ctx
+        .db
+        .with_conn(|c| {
+            let name = t::get_initiative(c, &task.initiative_id)?.map(|i| i.name);
+            Ok((name, pr_tasks::epic_rows(c, &task.initiative_id)?))
+        })
+        .unwrap_or_default();
+    let name = name.unwrap_or_else(|| "The epic".to_string());
+    format!(
+        "**{name} is done: all {total} slices are merged.**\n{}",
+        pr_tasks::epic_table(&rows)
+    )
 }
 
 /// One pass: reads the pull requests of tasks waiting on a merge, a few at a time.

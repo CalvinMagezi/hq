@@ -160,9 +160,9 @@ onward) are themselves the first epic to run through this flow once slices A to 
 | B | Finish by evidence: a builder that finished a turn with a clean worktree and a commit, and has not reported after the usual pings, is treated as done. Covers tool-less lanes and a dropped MCP | Builder 1 above is this case | Open |
 | C | Merge closes the loop: a watched PR seen `merged` completes its task and the next ready slice starts under the active job card and its caps; without a card the digest only names what is ready; the last slice says the initiative is complete | Without it an epic stops after its first slice | In PR, unit tested. A repo grant alone does not start work by itself: that stays behind the job card |
 | D | Unverified becomes work: items a review could not settle become child tasks (cap per slice), run by the same pipeline | Calvin's quoted "unverified" lines end up as work, not prose | Open |
-| E | `epic_plan`: one chat turn turns a request into an initiative, slices, waits, lanes, acceptance, and one plan card | The "ask once" front door; needs A to C to be safe | Open |
+| E | `epic_plan` (`hq-tools/src/epic_plan.rs`): one chat call files an initiative with 1 to 8 slices, acceptance lines, lanes and waits, and returns the plan table. It starts nothing: the owner's job card is still the one yes before helpers run (the card does not list the slices yet, see techdebt `epic-plan-card-does-not-list-slices`). A tainted chat, a helper or a connector cannot file a plan. `show` reads an epic back | The "ask once" front door; needs A to C to be safe | In PR, unit tested |
 | F | `verify` slice on the browser lane with evidence note and one-fix cap | Needs the Chrome extension tasks merged and Mac runs | Open |
-| G | Epic topic card and one summary ping, then opt-in merge on green | Polish once the flow runs on its own | Open |
+| G | One summary when the last slice merges: the epic's name and every slice with its pull request, as one message (`pipeline/merged.rs`). Opt-in merge on green is not built: the merge card stays the owner's | Polish once the flow runs on its own | Summary in PR, unit tested; opt-in merge open |
 
 ## 6. Overlap with the other overnight threads
 

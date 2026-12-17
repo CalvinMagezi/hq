@@ -1,0 +1,1 @@
+**When the last slice of an epic merges, you get one message with the whole table.** It names the epic and lists every slice with its pull request. It replaces the digest line that only said the initiative was complete.
