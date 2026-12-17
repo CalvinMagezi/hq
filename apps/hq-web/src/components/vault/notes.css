@@ -7,6 +7,8 @@
 .an-home .a-grp,.an-home .a-chips{padding-left:0;padding-right:0}
 .an-findpill{display:flex;align-items:center;gap:12px;width:100%;text-align:left;cursor:pointer}
 .an-findpill span{flex:1 1 0;font:400 16px/24px var(--font-sans);color:var(--ink-muted)}
+/* A phone has no Ctrl key: the Ctrl K hint in the Vault search is noise there. */
+@media (hover:none) and (pointer:coarse){.an-findpill .a-kbd{display:none}}
 .an-pins{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
 @container app (max-width:767px){.an-pins{display:flex;overflow-x:auto;scrollbar-width:none}.an-pins>*{flex:0 0 200px} }
 .an-pin{min-height:104px;justify-content:space-between}
