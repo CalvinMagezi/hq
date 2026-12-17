@@ -585,3 +585,237 @@ fn leases_shorter_than_a_minute_are_not_samples() {
             .is_none()
     );
 }
+
+// ─── Scale and concurrency ───────────────────────────────────────────────────────────────────────
+
+/// A repeatable pseudo-random stream, so a failing corpus can be rebuilt.
+struct Lcg(u64);
+
+impl Lcg {
+    fn next(&mut self) -> u64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        self.0 >> 33
+    }
+}
+
+/// Docs with a skewed vocabulary (a few words everywhere, many rare), a few tags and initiatives:
+/// the shape of a real task list.
+fn synthetic_docs(n: usize, words_each: usize) -> Vec<Doc> {
+    let mut rng = Lcg(7);
+    let vocabulary: Vec<String> = (0..6000).map(|i| format!("word{i}")).collect();
+    let tags = [
+        "agent-hq", "android", "web", "security", "desktop", "vault", "hq-edge",
+    ];
+    (0..n)
+        .map(|i| {
+            let mut text = String::new();
+            for _ in 0..words_each {
+                // Cubing the draw makes low numbers (the common words) far likelier, with a long
+                // tail of rare ones: roughly how task text is spread.
+                let r = (rng.next() % 10000) as f64 / 10000.0;
+                text.push_str(&vocabulary[(r * r * r * 6000.0) as usize]);
+                text.push(' ');
+            }
+            let mut term_counts = HashMap::new();
+            tokenize(
+                &format!("title{} {}", i % 40, &text[..text.len() / 10]),
+                TITLE_TERM_BOOST,
+                &mut term_counts,
+            );
+            tokenize(&text, 1.0, &mut term_counts);
+            let mut doc_tags = BTreeSet::new();
+            for _ in 0..(rng.next() % 4) {
+                doc_tags.insert(tags[(rng.next() % tags.len() as u64) as usize].to_string());
+            }
+            Doc {
+                id: format!("t{i:05}"),
+                initiative_id: format!("in-{}", i % 12),
+                tags: doc_tags,
+                term_counts,
+                fingerprint: format!("{i}"),
+            }
+        })
+        .collect()
+}
+
+/// What the index stored before the postings: every other doc compared with this one.
+fn every_pair(corpus: &Corpus, i: usize) -> Vec<(usize, f64)> {
+    let mut scored: Vec<(usize, f64)> = (0..corpus.docs.len())
+        .filter(|j| *j != i)
+        .filter_map(|j| corpus.compare(i, j).map(|(s, _)| (j, s)))
+        .collect();
+    scored.sort_by(|a, b| {
+        b.1.total_cmp(&a.1)
+            .then(corpus.docs[a.0].id.cmp(&corpus.docs[b.0].id))
+    });
+    scored.truncate(MAX_EDGES_PER_TASK);
+    scored
+}
+
+/// Mutation: the postings skip a doc that shares only a tag, or drop a pair near the threshold.
+#[test]
+fn the_postings_find_exactly_the_neighbours_that_comparing_every_pair_finds() {
+    let corpus = Corpus::new(synthetic_docs(400, 40));
+    let postings = Postings::new(&corpus);
+    let mut scratch = Scratch::new(corpus.docs.len());
+    let mut with_neighbours = 0;
+    for i in 0..corpus.docs.len() {
+        let fast: Vec<(usize, f64)> = neighbours(&corpus, &postings, &mut scratch, i)
+            .into_iter()
+            .map(|(j, s, _)| (j, s))
+            .collect();
+        let slow = every_pair(&corpus, i);
+        if !slow.is_empty() {
+            with_neighbours += 1;
+        }
+        assert_eq!(fast.len(), slow.len(), "doc {i}");
+        for (f, s) in fast.iter().zip(&slow) {
+            assert_eq!(f.0, s.0, "doc {i}: same neighbour, same order");
+            assert!((f.1 - s.1).abs() < 1e-9, "doc {i}: same score");
+        }
+    }
+    assert!(
+        with_neighbours > 100,
+        "the corpus must have real neighbours to compare"
+    );
+}
+
+fn file_db() -> (tempfile::TempDir, Database) {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("_data").join("vault.db")).unwrap();
+    db.with_conn(|c| {
+        tasks::create_initiative(c, INIT, "personal", None, "Agent HQ", "agent-hq", "AHQ")?;
+        Ok(())
+    })
+    .unwrap();
+    (dir, db)
+}
+
+/// Mutation: `sync` opens a write transaction (or the old deferred one) even when nothing is
+/// stale. Another connection holds the write lock the whole time; a read must not notice.
+#[test]
+fn an_index_that_is_current_is_read_without_taking_the_write_lock() {
+    let (dir, db) = file_db();
+    seed_fixture(&db);
+    sync_all(&db);
+
+    let other = rusqlite::Connection::open(dir.path().join("_data").join("vault.db")).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+
+    let report = db
+        .with_conn(|c| {
+            c.execute_batch("PRAGMA busy_timeout=100")?;
+            sync_to_current(c, DEFAULT_SYNC_BUDGET)
+        })
+        .unwrap();
+    assert_eq!(
+        (report.reindexed, report.removed, report.stale_remaining),
+        (0, 0, 0)
+    );
+    other.execute_batch("ROLLBACK").unwrap();
+}
+
+/// Mutation: the first read and the write go back to one deferred transaction. A writer that
+/// commits in between then makes `sync` fail with "database is locked" at once, and this fails.
+#[test]
+fn sync_waits_for_a_busy_writer_instead_of_failing_and_derives_nothing_under_the_lock() {
+    use std::sync::{Arc, Barrier};
+    let (dir, db) = file_db();
+    let db = Arc::new(db);
+    seed_fixture(&db);
+    let path = dir.path().join("_data").join("vault.db");
+
+    let barrier = Arc::new(Barrier::new(2));
+    let writer = {
+        let barrier = barrier.clone();
+        std::thread::spawn(move || {
+            let c = rusqlite::Connection::open(&path).unwrap();
+            c.execute_batch("PRAGMA busy_timeout=30000").unwrap();
+            barrier.wait();
+            for n in 0..120 {
+                c.execute(
+                    "UPDATE tasks SET description = ?1 WHERE id = 'a1'",
+                    [format!("streaming crash {n}")],
+                )
+                .unwrap();
+            }
+        })
+    };
+    barrier.wait();
+    // Each pass finds a1 changed again, so it reads, derives and writes while the other
+    // connection keeps committing.
+    for _ in 0..40 {
+        db.with_conn(sync_to_current_default).unwrap();
+    }
+    writer.join().unwrap();
+    db.with_conn(sync_to_current_default).unwrap();
+    assert_eq!(db.with_conn(sync_to_current_default).unwrap().reindexed, 0);
+}
+
+fn sync_to_current_default(c: &Connection) -> Result<SyncReport> {
+    sync_to_current(c, DEFAULT_SYNC_BUDGET)
+}
+
+/// Mutation: `apply` stops checking that a task is still live. A task archived after the
+/// snapshot then gets edges and a node of its own that nothing would ever clean up.
+#[test]
+fn a_task_archived_while_the_index_was_being_derived_leaves_no_edges() {
+    let db = db();
+    seed_fixture(&db);
+    let snapshot = db.with_conn(read_snapshot).unwrap();
+    let corpus = Corpus::new(snapshot.rows.into_iter().map(doc_from_row).collect());
+    let todo: Vec<usize> = (0..corpus.docs.len()).collect();
+    let indexed = derive(&corpus, &todo);
+    db.with_conn(|c| tasks::archive_task(c, "a2", false, "test"))
+        .unwrap();
+    db.with_conn(|c| {
+        apply(
+            c,
+            &Plan {
+                gone: Vec::new(),
+                indexed,
+            },
+        )
+    })
+    .unwrap();
+    let rows: i64 = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT (SELECT COUNT(*) FROM task_graph_edges WHERE task_a = 'a2' OR task_b = 'a2') \
+                      + (SELECT COUNT(*) FROM task_graph_nodes WHERE task_id = 'a2')",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(rows, 0);
+}
+
+/// Timing, not a gate: `cargo test -p hq-db --lib scale_numbers --release
+/// -- --ignored --nocapture`.
+#[test]
+#[ignore = "timing only"]
+fn scale_numbers() {
+    let n = 3500;
+    let corpus = Corpus::new(synthetic_docs(n, 250));
+    let t = std::time::Instant::now();
+    let postings = Postings::new(&corpus);
+    let mut scratch = Scratch::new(n);
+    let mut edges = 0;
+    for i in 0..n {
+        edges += neighbours(&corpus, &postings, &mut scratch, i).len();
+    }
+    let fast = t.elapsed();
+    let sample = 60;
+    let t = std::time::Instant::now();
+    for i in 0..sample {
+        let _ = every_pair(&corpus, i * (n / sample));
+    }
+    let slow = t.elapsed() * (n / sample) as u32;
+    println!(
+        "{n} tasks: postings {fast:?} for all ({edges} edges); every pair about {slow:?} for all"
+    );
+}
