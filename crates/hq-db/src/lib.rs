@@ -73,6 +73,7 @@ pub mod owner_prefs;
 pub mod owner_push_tripwire;
 pub mod parked_calls;
 pub mod pool;
+pub mod pr_tasks;
 pub mod pr_watch_wakes;
 pub mod pr_watches;
 pub mod provenance;
