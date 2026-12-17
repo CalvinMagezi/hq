@@ -648,8 +648,23 @@ mod unix_impl {
     /// Returns as soon as either direction ends. A failure on the socket side
     /// (server gone, oversize frame) returns without waiting for stdin, so the
     /// caller can exit and Chrome sees the host disconnect; the thread blocked
-    /// on stdin is left to die with the process.
+    /// on stdin is left to die with the process. A failure on the stdin side
+    /// (oversize or truncated frame) is always returned as an error.
     pub fn run_stdio_bridge(socket_path: &Path) -> Result<(), ChromeBridgeError> {
+        run_bridge(socket_path, io::stdin(), io::stdout())
+    }
+
+    /// The bridge loop over any input and output, so a test can drive it without a
+    /// child process. `run_stdio_bridge` is this with the process's stdin and stdout.
+    pub(super) fn run_bridge<R, W>(
+        socket_path: &Path,
+        input: R,
+        output: W,
+    ) -> Result<(), ChromeBridgeError>
+    where
+        R: Read + Send + 'static,
+        W: Write + Send + 'static,
+    {
         #[derive(PartialEq)]
         enum Side {
             StdinToSocket,
@@ -665,8 +680,7 @@ mod unix_impl {
         let sock_to_stdout = thread::spawn(move || {
             let res = (|| {
                 let mut reader = sock_read;
-                let stdout = io::stdout();
-                let mut out = stdout.lock();
+                let mut out = output;
                 while let Some(frame) = read_frame(&mut reader)? {
                     write_frame(&mut out, &frame)?;
                 }
@@ -678,15 +692,17 @@ mod unix_impl {
         let mut writer = sock_write;
         thread::spawn(move || {
             let res = (|| {
-                let stdin = io::stdin();
-                let mut input = stdin.lock();
+                let mut input = input;
                 while let Some(frame) = read_frame(&mut input)? {
                     write_frame(&mut writer, &frame)?;
                 }
                 Ok(())
             })();
-            let _ = writer.shutdown(Shutdown::Both);
+            // Report first, then close the socket. Closing first wakes the other
+            // direction, whose clean end could reach the channel ahead of this
+            // result and hide a stdin failure (an oversize frame) as a clean exit.
             let _ = done_tx.send((Side::StdinToSocket, res));
+            let _ = writer.shutdown(Shutdown::Both);
         });
 
         let Ok((side, res)) = done_rx.recv() else {
@@ -695,7 +711,7 @@ mod unix_impl {
         if side == Side::SocketToStdout {
             return res;
         }
-        // Stdin ended: the socket is shut down, so the other direction finishes promptly.
+        // Stdin ended: the socket is being shut down, so the other direction finishes promptly.
         let _ = sock_to_stdout.join();
         let out_res = done_rx.recv().map_or(Ok(()), |(_, r)| r);
         res.and(out_res)
@@ -745,6 +761,31 @@ mod tests {
             origins.iter().any(|v| v.as_str() == Some(&expected_origin)),
             "allowed_origins should pin {expected_origin}, got {origins:?}"
         );
+    }
+
+    /// Regression: the stdin result must win the race against the socket side's clean end.
+    /// Before, the stdin thread shut the socket down before reporting, so the other
+    /// direction could report `Ok` first and an oversize frame exited 0 (flaky in CI).
+    #[cfg(unix)]
+    #[test]
+    fn oversize_stdin_frame_is_always_an_error() {
+        let dir = tempfile::Builder::new()
+            .prefix("hqcb-")
+            .tempdir_in("/tmp")
+            .expect("tempdir");
+        let sock = dir.path().join("cb.sock");
+        let mut server = ProbeServer::bind(sock.clone()).expect("bind probe server");
+        for round in 0..300 {
+            let header = ((MAX_NATIVE_MESSAGE_BYTES + 10) as u32)
+                .to_le_bytes()
+                .to_vec();
+            let res = unix_impl::run_bridge(&sock, Cursor::new(header), io::sink());
+            assert!(
+                matches!(res, Err(ChromeBridgeError::MessageTooLarge { .. })),
+                "round {round}: oversize stdin frame must fail the bridge, got {res:?}"
+            );
+        }
+        server.shutdown();
     }
 
     #[test]
