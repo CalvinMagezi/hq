@@ -1,3 +1,10 @@
+---
+audience: owner
+order: 200
+summary: "Count HQ as a contributor on GitHub, with its own avatar, on the repositories you list."
+updated: 2026-12-17
+---
+
 # Crediting HQ as a GitHub contributor
 
 HQ can add one `Co-authored-by` line to the work it publishes, so GitHub counts HQ as a
