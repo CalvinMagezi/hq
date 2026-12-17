@@ -1,0 +1,1 @@
+**The phone's "needs you" pills wait for a quiet moment.** They no longer appear under every reply: after an answer finishes they stay away for ten minutes, and show again after that gap or when you open the app. Approvals and question cards still appear at once.

@@ -53,4 +53,19 @@ class NowSuggestionsTest {
         assertFalse(shown(idle.copy(offerResult = OfferResult.NotNow)))
         assertFalse(shown(idle.copy(messages = listOf(UiMessage("r1", Speaker.Reply, "ok", offer = Offer("k", "line", "yes", true))))))
     }
+
+    @Test fun aFinishedReplyHoldsThePillsForAQuietGapThenTheyShow() {
+        val finished = 1_000_000L
+        val held = idle.copy(nowShowAt = NowSuggestions.showAtAfterReply(finished))
+        fun shownAt(at: Long) = NowSuggestions.forState(held, hasApproval = false, hasProblemBar = false, now = at).isNotEmpty()
+        assertFalse(shownAt(finished))
+        assertFalse(shownAt(finished + NowSuggestions.QUIET_GAP_MS - 1))
+        assertTrue(shownAt(finished + NowSuggestions.QUIET_GAP_MS))
+        // An app opened long after the last reply has nothing held.
+        assertTrue(NowSuggestions.forState(idle, hasApproval = false, hasProblemBar = false, now = finished).isNotEmpty())
+    }
+
+    @Test fun theGapIsLongEnoughToReadAReplyButShortEnoughToStillBeAMention() {
+        assertTrue(NowSuggestions.QUIET_GAP_MS in 5 * 60_000L..30 * 60_000L)
+    }
 }

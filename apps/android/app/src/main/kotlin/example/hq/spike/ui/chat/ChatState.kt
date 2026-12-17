@@ -162,6 +162,8 @@ data class ChatUiState(
     val answeredOffers: Set<String> = emptySet(),
     /** What HQ says is pending while the chat is idle (`GET /api/suggestions/now`); empty until it answers. */
     val now: List<NowSuggestion> = emptyList(),
+    /** Epoch millis before which [now] stays unseen: a reply just finished, so HQ waits out a quiet gap ([NowSuggestions.QUIET_GAP_MS]) before it mentions anything. 0 shows them at once. */
+    val nowShowAt: Long = 0L,
     /** The last pill HQ chose was removed: show none (not the fixed three) until the next refresh. */
     val pillsCleared: Boolean = false,
     /** False once HQ has no fewer or never route, so a pill's long-press menu is not offered. */

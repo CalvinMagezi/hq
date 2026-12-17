@@ -195,6 +195,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 lastQuestion = lastQuestion?.let { q -> if (q.threadId == null && event.threadId != null && event.clientId != null) LastQuestion(event.threadId, q.text, q.files, q.contexts) else q }
             }
             is ChatEvent.TurnEnd -> {
+                // A reply just landed: what HQ says is pending waits for a quiet gap instead of sitting under every answer.
+                _state.update { it.copy(nowShowAt = NowSuggestions.showAtAfterReply(System.currentTimeMillis())) }
                 if (event.threadId == _state.value.threadId) viewModelScope.launch {
                     // The live copy has tool arguments cut at 4000 characters and no ids; the saved one is whole.
                     // The topic page is read first: the question and the reply are saved by now, and the page keeps them on screen until the chat is read.
@@ -736,7 +738,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
         sessions.cancelPoll()
         _state.update {
-            ChatUiState(connected = it.connected, draft = drafts.read(draftKey(null)), chats = it.chats, suggestions = it.suggestions, now = it.now, laterSupported = it.laterSupported, pillChoices = it.pillChoices, answeredOffers = it.answeredOffers, pillsCleared = it.pillsCleared, offline = it.offline)
+            ChatUiState(connected = it.connected, draft = drafts.read(draftKey(null)), chats = it.chats, suggestions = it.suggestions, now = it.now, nowShowAt = it.nowShowAt, laterSupported = it.laterSupported, pillChoices = it.pillChoices, answeredOffers = it.answeredOffers, pillsCleared = it.pillsCleared, offline = it.offline)
         }
         mergeQueued()
     }

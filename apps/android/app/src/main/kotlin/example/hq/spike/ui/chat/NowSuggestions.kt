@@ -18,6 +18,16 @@ data class NowSuggestion(
 
 object NowSuggestions {
     const val MAX = 2
+
+    /**
+     * How long the chat stays quiet after a reply before HQ mentions what is pending. Right after an answer the person is reading it,
+     * and the same pills under every reply read as the old fixed ones. Opening the app finds the gap long past, so they show then.
+     */
+    const val QUIET_GAP_MS = 10 * 60 * 1000L
+
+    /** When the pills may show again once a reply finished at [finishedAt]. */
+    fun showAtAfterReply(finishedAt: Long): Long = finishedAt + QUIET_GAP_MS
+
     private const val MATTER_KIND = "now_matter"
 
     /** The answers `POST /api/suggestions/now/answer` takes besides a tap. */
@@ -46,10 +56,12 @@ object NowSuggestions {
 
     /**
      * What the idle slot shows: only when the phone is connected, nothing else wants attention, no reply is being written or failed,
-     * and nothing is typed. The person is looking at the chat, not in the middle of something.
+     * and nothing is typed, and not within the quiet gap after a reply ([now] is the clock, in epoch millis). The person is looking at
+     * the chat, not in the middle of something. An approval or a question card never waits on this: it is not drawn here.
      */
-    fun forState(state: ChatUiState, hasApproval: Boolean, hasProblemBar: Boolean): List<NowSuggestion> {
+    fun forState(state: ChatUiState, hasApproval: Boolean, hasProblemBar: Boolean, now: Long = Long.MAX_VALUE): List<NowSuggestion> {
         if (!state.connected || hasApproval || hasProblemBar) return emptyList()
+        if (now < state.nowShowAt) return emptyList()
         if (state.offered != null || state.offerResult != null || state.localOffer != null) return emptyList()
         if (state.live != null || state.failed || state.draft.isNotEmpty() || state.earlier) return emptyList()
         return state.now

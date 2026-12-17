@@ -98,7 +98,8 @@ fun ChatScreen(
     val problemBar = ProblemBar.forState(status)
     // With the keyboard up the conversation has little room on a small phone: what HQ merely mentions waits, only an approval or an offer to answer stays.
     val typing = WindowInsets.isImeVisible
-    val now = if (typing) emptyList() else NowSuggestions.forState(state, hasNeeds, problemBar != null)
+    val clock = rememberNowClock(state.nowShowAt)
+    val now = if (typing) emptyList() else NowSuggestions.forState(state, hasNeeds, problemBar != null, clock)
     // A reply that asks a question with buttons is the one thing to answer: no offer, ask or pill is drawn beside it.
     val asking = QuickReplies.asking(state.messages)
     val slot = ChatSlot.pick(hasNeeds, state.offered?.offer, state.offerResult, state.localOffer, now.isNotEmpty(), asking)
