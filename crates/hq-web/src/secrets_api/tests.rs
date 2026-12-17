@@ -47,6 +47,7 @@ impl SecretDeliverer for LocalWorkspaceDeliverer {
                     value: v.value.clone(),
                 })
                 .collect(),
+            ..Default::default()
         };
         let out = hq_host::secrets::deliver_repo_env_with_redactor(
             &self.workspace_root,
@@ -212,6 +213,7 @@ async fn single_use_and_ttl_expiry_return_410_gone() {
             }],
             reason: "Billing tests".into(),
             ttl_secs: 60,
+            ..Default::default()
         })
         .unwrap();
 
@@ -259,6 +261,7 @@ async fn single_use_and_ttl_expiry_return_410_gone() {
             }],
             reason: "Expiring test".into(),
             ttl_secs: 30,
+            ..Default::default()
         })
         .unwrap();
 
@@ -427,6 +430,7 @@ async fn concurrent_fulfill_requests_deliver_at_most_once() {
             }],
             reason: "Concurrency test".into(),
             ttl_secs: 60,
+            ..Default::default()
         })
         .unwrap();
 
@@ -512,6 +516,7 @@ async fn client_disconnect_mid_delivery_does_not_leave_request_stuck_delivering(
             }],
             reason: "Disconnect failure test".into(),
             ttl_secs: 60,
+            ..Default::default()
         })
         .unwrap();
 
@@ -604,6 +609,7 @@ async fn client_disconnect_mid_delivery_does_not_leave_request_stuck_delivering(
             }],
             reason: "Disconnect success test".into(),
             ttl_secs: 60,
+            ..Default::default()
         })
         .unwrap();
 

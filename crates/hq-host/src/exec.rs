@@ -222,15 +222,28 @@ fn kill_group(pid: u32) {
 
 /// Runs the command and waits for it, up to its time limit.
 pub fn run(req: &Request) -> Result<Report, WorktreeError> {
+    run_in(req, None, &search_path())
+}
+
+/// Like [`run`], with `input` fed to the command's stdin (never its argv) and the programs looked
+/// up in `path`. The input buffer is wiped once the command has read it or closed its stdin.
+pub(crate) fn run_with_input(
+    req: &Request,
+    input: Vec<u8>,
+    path: &OsString,
+) -> Result<Report, WorktreeError> {
+    run_in(req, Some(input), path)
+}
+
+fn run_in(req: &Request, input: Option<Vec<u8>>, path: &OsString) -> Result<Report, WorktreeError> {
     check(req)?;
-    let path = search_path();
     let cwd = Path::new(req.cwd);
-    let program = find_program(&req.argv[0], &path, cwd)?;
+    let program = find_program(&req.argv[0], path, cwd)?;
     let mut cmd = Command::new(&program);
     cmd.args(&req.argv[1..])
         .current_dir(cwd)
         .env_clear()
-        .env("PATH", &path);
+        .env("PATH", path);
     for key in PASS_ENV {
         if let Some(v) = std::env::var_os(key) {
             cmd.env(key, v);
@@ -239,7 +252,7 @@ pub fn run(req: &Request) -> Result<Report, WorktreeError> {
     for (k, v) in FIXED_ENV {
         cmd.env(k, v);
     }
-    supervise(cmd, None, timeout_of(req), &program)
+    supervise(cmd, input, timeout_of(req), &program)
 }
 
 /// Starts a command whose program, arguments, folder and environment are already set, feeds it
@@ -252,6 +265,7 @@ pub(crate) fn supervise(
     limit: Duration,
     program: &Path,
 ) -> Result<Report, WorktreeError> {
+    let mut input = input;
     cmd.stdin(if input.is_some() {
         Stdio::piped()
     } else {
@@ -263,6 +277,9 @@ pub(crate) fn supervise(
     .process_group(0);
     let started = Instant::now();
     let mut child = cmd.spawn().map_err(|e| {
+        if let Some(bytes) = input.as_mut() {
+            zeroize::Zeroize::zeroize(bytes);
+        }
         WorktreeError::Step(
             "spawn_failed",
             format!("could not start {}: {e}", program.display()),
@@ -273,7 +290,10 @@ pub(crate) fn supervise(
         // and ends when the pipe closes.
         std::thread::spawn(move || {
             use std::io::Write;
+            use zeroize::Zeroize;
+            let mut bytes = bytes;
             let _ = stdin.write_all(&bytes);
+            bytes.zeroize();
         });
     }
     let out = child.stdout.take().map(drain);

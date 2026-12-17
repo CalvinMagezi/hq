@@ -723,8 +723,23 @@ impl Conn {
                 }
                 let mut p: crate::secrets::DeliverRepoEnvRequest = parse(&params)?;
                 let root = self.workspace_root()?;
-                let outcome = crate::secrets::deliver_repo_env(&root, &mut p)
-                    .map_err(|e| body(e.code, e.message))?;
+                // A helper's secrets travel in its spawn environment, so a live one cannot take them.
+                let running = p
+                    .session_id
+                    .as_deref()
+                    .is_some_and(|s| self.host.list().iter().any(|a| a.name == s.trim()));
+                if p.target_kind == crate::secret_targets::TARGET_HELPER_ENV && running {
+                    return Err(body(
+                        "helper_running",
+                        "that helper session is already running; secrets reach it only when it starts",
+                    ));
+                }
+                let outcome = crate::secret_targets::deliver(
+                    &root,
+                    &mut p,
+                    crate::secrets::global_redactor(),
+                )
+                .map_err(|e| body(e.code, e.message))?;
                 Ok(json!(outcome))
             }
             "pr.merge" => {
@@ -822,6 +837,7 @@ impl Conn {
                 spec.agent = p.agent;
                 spec.resume_argv = p.resume_argv;
                 spec.env = p.env.into_iter().collect();
+                crate::secret_targets::apply_staged_env(&spec.name, &mut spec.env);
                 spec.rows = p.rows.unwrap_or(spec.rows);
                 spec.cols = p.cols.unwrap_or(spec.cols);
                 spec.scrollback_rows = p.scrollback_rows.unwrap_or(spec.scrollback_rows);

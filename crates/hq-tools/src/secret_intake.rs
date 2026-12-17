@@ -14,6 +14,22 @@ use tokio::sync::watch;
 pub const SECRET_REQUEST_SOURCE: &str = "secret-request";
 /// Default env file relative to `cwd`.
 pub const DEFAULT_ENV_FILE: &str = ".env.local";
+/// Delivery targets a `secret_request` may name.
+pub const TARGET_REPO_ENV: &str = "repo_env";
+pub const TARGET_HOST_KEYCHAIN: &str = "host_keychain";
+pub const TARGET_HELPER_ENV: &str = "helper_env";
+pub const TARGET_CONVEX_ENV: &str = "convex_env";
+pub const TARGET_VERCEL_ENV: &str = "vercel_env";
+/// Every accepted `target_kind`.
+pub const TARGET_KINDS: &[&str] = &[
+    TARGET_REPO_ENV,
+    TARGET_HOST_KEYCHAIN,
+    TARGET_HELPER_ENV,
+    TARGET_CONVEX_ENV,
+    TARGET_VERCEL_ENV,
+];
+const ENVIRONMENTS: &[&str] = &["development", "preview", "production"];
+const MAX_TARGET_TOKEN_LEN: usize = 64;
 /// Default TTL for a pending secret request (15 minutes).
 pub const DEFAULT_TTL_SECS: u64 = 900;
 /// Minimum allowed TTL (30 seconds).
@@ -51,7 +67,7 @@ pub struct SecretVarSpec {
 }
 
 /// Input to create a pending secret request.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct SecretRequestCreate {
     pub thread_id: Option<String>,
     pub host: String,
@@ -61,6 +77,9 @@ pub struct SecretRequestCreate {
     pub vars: Vec<SecretVarSpec>,
     pub reason: String,
     pub ttl_secs: u64,
+    pub environment: Option<String>,
+    pub session_id: Option<String>,
+    pub service_name: Option<String>,
 }
 
 /// Public metadata view of a pending secret request (returned to Web UI / Inbox).
@@ -77,6 +96,12 @@ pub struct PendingSecretView {
     pub reason: String,
     pub created_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_name: Option<String>,
 }
 
 /// Terminal state of a secret request.
@@ -175,8 +200,103 @@ pub fn validate_env_file_path(env_file: &str) -> Result<String, String> {
     Ok(parts.join("/"))
 }
 
+/// The checked, kind-specific part of a request. `label` fills the `env_file` slot: the file for
+/// `repo_env`, a short name of the destination for every other kind.
+struct Target {
+    cwd: String,
+    label: String,
+    environment: Option<String>,
+    session_id: Option<String>,
+    service_name: Option<String>,
+}
+
+fn clean_opt(value: &Option<String>) -> Option<String> {
+    value
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+fn target_token(what: &str, value: Option<String>) -> Result<Option<String>, SecretStoreError> {
+    let Some(v) = value else { return Ok(None) };
+    let ok = v.len() <= MAX_TARGET_TOKEN_LEN
+        && v != "."
+        && v != ".."
+        && v.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+    if ok {
+        Ok(Some(v))
+    } else {
+        Err(SecretStoreError::Invalid(format!(
+            "{what} is up to {MAX_TARGET_TOKEN_LEN} letters, digits, '.', '_' or '-'"
+        )))
+    }
+}
+
+fn normalize_target(req: &SecretRequestCreate) -> Result<Target, SecretStoreError> {
+    let invalid = |m: &str| SecretStoreError::Invalid(m.to_string());
+    let kind = req.target_kind.as_str();
+    let environment = clean_opt(&req.environment);
+    if let Some(e) = &environment
+        && !ENVIRONMENTS.contains(&e.as_str())
+    {
+        return Err(invalid("environment is development, preview or production"));
+    }
+    let session_id = target_token("session_id", clean_opt(&req.session_id))?;
+    let service_name = target_token("service_name", clean_opt(&req.service_name))?;
+    let cwd = req.cwd.trim();
+    if cwd.contains('\0') {
+        return Err(invalid("cwd is required"));
+    }
+    let in_folder = matches!(
+        kind,
+        TARGET_REPO_ENV | TARGET_CONVEX_ENV | TARGET_VERCEL_ENV
+    );
+    if in_folder && cwd.is_empty() {
+        return Err(invalid("cwd is required"));
+    }
+    let with_env = |base: &str| match &environment {
+        Some(e) => format!("{base}:{e}"),
+        None => base.to_string(),
+    };
+    let label = match kind {
+        TARGET_REPO_ENV => {
+            validate_env_file_path(&req.env_file).map_err(SecretStoreError::Invalid)?
+        }
+        TARGET_HOST_KEYCHAIN => with_env(&format!(
+            "keychain:{}",
+            service_name.as_deref().unwrap_or("default")
+        )),
+        TARGET_HELPER_ENV => {
+            let id = session_id
+                .as_deref()
+                .ok_or_else(|| invalid("session_id names the helper session"))?;
+            format!("helper:{id}")
+        }
+        TARGET_VERCEL_ENV if environment.is_none() => {
+            return Err(invalid("vercel_env needs an environment"));
+        }
+        _ => with_env(kind.trim_end_matches("_env")),
+    };
+    Ok(Target {
+        cwd: if in_folder {
+            cwd.to_string()
+        } else {
+            String::new()
+        },
+        label,
+        environment,
+        session_id,
+        service_name,
+    })
+}
+
 /// Builds a concise metadata-only target summary (`host:repo/env_file`).
 pub fn target_summary(host: &str, cwd: &str, env_file: &str) -> String {
+    if cwd.is_empty() {
+        return format!("{host}:{env_file}");
+    }
     let repo = Path::new(cwd)
         .file_name()
         .and_then(|n| n.to_str())
@@ -255,21 +375,18 @@ impl SecretRequestStore {
         req: SecretRequestCreate,
     ) -> Result<(PendingSecretView, watch::Receiver<Option<SecretResolution>>), SecretStoreError>
     {
-        if req.target_kind != "repo_env" {
+        if !TARGET_KINDS.contains(&req.target_kind.as_str()) {
             return Err(SecretStoreError::Invalid(format!(
-                "unsupported target_kind {:?}; only \"repo_env\" is supported",
-                req.target_kind
+                "unsupported target_kind {:?}; use one of {}",
+                req.target_kind,
+                TARGET_KINDS.join(", ")
             )));
         }
         let host = req.host.trim();
         if host.is_empty() {
             return Err(SecretStoreError::Invalid("host is required".into()));
         }
-        let cwd = req.cwd.trim();
-        if cwd.is_empty() || cwd.contains('\0') {
-            return Err(SecretStoreError::Invalid("cwd is required".into()));
-        }
-        let env_file = validate_env_file_path(&req.env_file).map_err(SecretStoreError::Invalid)?;
+        let target = normalize_target(&req)?;
         let reason = req.reason.trim();
         if reason.is_empty() {
             return Err(SecretStoreError::Invalid("reason is required".into()));
@@ -325,12 +442,15 @@ impl SecretRequestStore {
             thread_id: req.thread_id.filter(|s| !s.trim().is_empty()),
             host: host.to_string(),
             target_kind: req.target_kind,
-            cwd: cwd.to_string(),
-            env_file,
+            cwd: target.cwd,
+            env_file: target.label,
             vars: clean_vars,
             reason: reason.to_string(),
             created_at: now,
             expires_at: now + TimeDelta::seconds(ttl),
+            environment: target.environment,
+            session_id: target.session_id,
+            service_name: target.service_name,
         };
         let (tx, rx) = watch::channel(None);
         map.insert(
@@ -559,6 +679,7 @@ mod tests {
             ],
             reason: "Needed for local dev server".into(),
             ttl_secs: 60,
+            ..Default::default()
         }
     }
 
@@ -623,5 +744,55 @@ mod tests {
             store.cancel(&view.request_id),
             Err(SecretStoreError::Gone("expired"))
         ));
+    }
+
+    fn req_of(kind: &str) -> SecretRequestCreate {
+        SecretRequestCreate {
+            target_kind: kind.into(),
+            cwd: String::new(),
+            ..sample_req()
+        }
+    }
+
+    #[test]
+    fn new_target_kinds_check_their_own_fields() {
+        let store = SecretRequestStore::default();
+
+        let mut keychain = req_of(TARGET_HOST_KEYCHAIN);
+        keychain.service_name = Some("demo-app".into());
+        keychain.environment = Some("production".into());
+        let (view, _) = store.create(keychain).unwrap();
+        assert_eq!(view.env_file, "keychain:demo-app:production");
+        assert_eq!(
+            target_summary(&view.host, &view.cwd, &view.env_file),
+            "laptop:keychain:demo-app:production"
+        );
+
+        let mut helper = req_of(TARGET_HELPER_ENV);
+        assert!(
+            store.create(helper.clone()).is_err(),
+            "helper_env needs session_id"
+        );
+        helper.session_id = Some("helper-1".into());
+        assert_eq!(store.create(helper).unwrap().0.env_file, "helper:helper-1");
+
+        let mut vercel = req_of(TARGET_VERCEL_ENV);
+        vercel.cwd = "/srv/work/app".into();
+        assert!(
+            store.create(vercel.clone()).is_err(),
+            "vercel_env needs an environment"
+        );
+        vercel.environment = Some("preview".into());
+        assert_eq!(
+            store.create(vercel.clone()).unwrap().0.env_file,
+            "vercel:preview"
+        );
+        vercel.cwd.clear();
+        assert!(store.create(vercel).is_err(), "vercel_env needs cwd");
+
+        let mut bad = req_of(TARGET_HOST_KEYCHAIN);
+        bad.service_name = Some("../x".into());
+        assert!(store.create(bad).is_err());
+        assert!(store.create(req_of("ssh_key")).is_err());
     }
 }

@@ -58,6 +58,12 @@ impl SecretDeliverer for HostSecretDeliverer {
                         | "duplicate_var"
                         | "invalid_var_value"
                         | "unsupported_target"
+                        | "invalid_target"
+                        | "invalid_environment"
+                        | "cli_missing"
+                        | "target_cli_failed"
+                        | "helper_running"
+                        | "too_many_staged"
                 ) =>
             {
                 ApiError::Unprocessable(message.clone())
@@ -262,6 +268,9 @@ pub(crate) async fn fulfill_handler(
         cwd: view.cwd.clone(),
         env_file: view.env_file.clone(),
         vars,
+        environment: view.environment.clone(),
+        session_id: view.session_id.clone(),
+        service_name: view.service_name.clone(),
     };
 
     let deliverer: Arc<dyn SecretDeliverer> = state
