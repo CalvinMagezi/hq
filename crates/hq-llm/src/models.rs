@@ -368,6 +368,19 @@ static KNOWN_MODELS: &[ModelInfo] = &[
         cache_read_cost_per_million: 0.0,
         cache_write_cost_per_million: 0.0,
     },
+    // gemini-4-neon through GitHub Copilot. Copilot publishes no per-token price for it, so these
+    // are an ESTIMATE, calibrated on 2026-12-17 against the account's own credit burn (6,547
+    // credits over 979 calls, about 6.7 a call, at an assumed one cent a credit): 3.00 in, 15.00
+    // out, cache reads a tenth of input reproduces that to within about 5%. The ledger marks the
+    // dollars as `estimate`. Re-check against `copilot_credits` when Copilot publishes prices.
+    ModelInfo {
+        id: "gemini-4-neon",
+        context_window: 200_000,
+        input_cost_per_million: 3.0,
+        output_cost_per_million: 15.0,
+        cache_read_cost_per_million: 0.30,
+        cache_write_cost_per_million: 0.0,
+    },
     // OpenAI: cache_read = 50% of input
     ModelInfo {
         id: "openai/gpt-4.1",
@@ -880,6 +893,10 @@ mod tests {
         assert!((metered.usd - 12.0).abs() < 0.001);
         let flat = price_call(ProviderClass::Flat, "claude-sonnet-5", &usage);
         assert_eq!((flat.source, flat.usd), (CostSource::Flat, 0.0));
+        // A Copilot allowance keeps an estimate at the same list price.
+        let allowance = price_call(ProviderClass::Allowance, "claude-sonnet-5", &usage);
+        assert_eq!(allowance.source, CostSource::Estimate);
+        assert!((allowance.usd - 12.0).abs() < 0.001);
     }
 
     #[test]

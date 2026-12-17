@@ -195,6 +195,16 @@ const HISTORY_DIR: &str = "_system/history";
 /// The most pinned notes HQ loads into a chat's context.
 pub const PINNED_CAP: usize = 10;
 
+/// Whether a pinned note is one HQ's prompt already carries in its own section: `_system/SOUL.md`
+/// is the identity section and `_system/MEMORY.md` the memory section. Both ship with
+/// `pinned: true`, so the pin scan found them too and the prompt held each twice (about 3 KB of
+/// identity text on every turn). A caller that builds a prompt skips these pins; a caller that
+/// lists pins for the owner does not.
+pub fn pin_is_in_prompt_already(rel_path: &str) -> bool {
+    let rel = rel_path.replace('\\', "/");
+    rel == format!("{SYSTEM_DIR}/{SOUL_FILE}") || rel == format!("{SYSTEM_DIR}/{MEMORY_FILE}")
+}
+
 /// Decides whether a pinned note (vault-relative path, raw content) is loaded.
 pub type PinFilter<'a> = dyn Fn(&str, &str) -> bool + 'a;
 
@@ -338,6 +348,15 @@ fn parse_config_table(raw: &str) -> HashMap<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn soul_and_memory_pins_are_known_to_the_prompt() {
+        assert!(pin_is_in_prompt_already("_system/SOUL.md"));
+        assert!(pin_is_in_prompt_already("_system\\MEMORY.md"));
+        assert!(!pin_is_in_prompt_already("_system/PREFERENCES.md"));
+        assert!(!pin_is_in_prompt_already("_system/IDENTITY.md"));
+        assert!(!pin_is_in_prompt_already("Notebooks/SOUL.md"));
+    }
 
     #[test]
     fn pinned_note_in_system_dir_loads() {

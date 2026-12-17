@@ -130,11 +130,13 @@ pub const MAX_OBSERVED: usize = 10;
 const COLS: &str = "id, harness, label, host, agent_name, workspace_id, pane_id, cwd, status, resume_token, mission_id, created_at, updated_at, owner_thread, drive, pm_wake, last_driven_at, last_agent_status, last_seen_at, goal, done_criteria, nudges_sent, last_wake_nudges, no_progress_streak, progress_mark, drive_off_reason, keys_sent, origin, dismissals, last_dismiss_tail, parent_session_id, spawn_depth, purpose, model";
 
 mod desktop;
+mod orphans;
 mod resume;
 pub mod settle;
 pub mod shift;
 mod slots;
 pub use desktop::*;
+pub use orphans::closed_builders;
 pub use resume::{
     TASK_STOPPED_LIKE, restore_drive_after_task_resumed, restore_drive_lost_to_exit,
     restore_drives_after_task_resumed, restore_lost_drives,

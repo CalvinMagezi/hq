@@ -100,6 +100,18 @@ export function activityWord(s: HarnessSession): string {
   return t(state === 'finished' ? 'helpers_act_finished' : 'helpers_act_stopped')
 }
 
+const SAID_CHARS = 160
+
+/** What an ended helper said it did, and the choices it was unsure about, as the finish lines of its card. Its words, not HQ's. */
+export function finishLines(s: Pick<HarnessSession, 'done_report' | 'status'>): { said: string | null; unsure: string | null } {
+  const report = s.status === 'running' ? null : s.done_report
+  if (!report) return { said: null, unsure: null }
+  const flat = report.summary.replace(/\s+/g, ' ').trim()
+  const said = flat ? t('helpers_finish_said', { said: flat.length > SAID_CHARS ? `${flat.slice(0, SAID_CHARS).trimEnd()}...` : flat }) : null
+  const unsure = (report.unsure ?? []).map((u) => u.replace(/\s+/g, ' ').trim()).filter(Boolean)
+  return { said, unsure: unsure.length > 0 ? t('helpers_finish_unsure', { list: unsure.join('; ') }) : null }
+}
+
 /** The pieces of a card's line after its state pill: kind, computer, how long, what it is doing. */
 export function cardFacts(s: HarnessSession, nowMs: number = Date.now()): string[] {
   return [agentName(s.harness), t('helpers_on_computer', { computer: computerInLine(s.host) }), spanWord(s, nowMs), activityWord(s)]

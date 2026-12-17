@@ -276,6 +276,10 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
         val decision: HelperDecision? = null,
         /** Set while the owner's approval to run this helper with its sandbox off is in force. */
         val unsandboxed: Unsandboxed? = null,
+        /** What an ended helper said with report_done, in its own words; null while it runs or when it said nothing. */
+        val doneSummary: String? = null,
+        /** The choices it said it was unsure about. */
+        val doneUnsure: List<String> = emptyList(),
     )
 
     /** The approval a helper was started under with its sandbox off. [level] is "off" (saved logins visible, HQ walled) or "none" (nothing walled); [expiresAt] is unix seconds. */
@@ -613,6 +617,8 @@ internal fun helperRows(text: String): List<HqClient.HelperRow> = JSONObject(tex
         o.optBoolean("reachable", true), o.optStringOrNull("detail"), o.optBoolean("archived", false),
         helperDecision(o.optJSONObject("decision")),
         unsandboxedOf(o.optJSONObject("unsandboxed")),
+        o.optJSONObject("done_report")?.optStringOrNull("summary"),
+        o.optJSONObject("done_report")?.optJSONArray("unsure").strings().filter { it.isNotBlank() },
     )
 }
 

@@ -117,6 +117,9 @@ private fun Feed(ui: HelpersUi, actions: HelpersActions) {
     example.hq.spike.ui.shell.ReselectEffect(example.hq.spike.ui.shell.Place.Helpers, list)
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 104.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (ui.unanswered) item(key = "unanswered") { example.hq.spike.ui.shell.NotAnsweringLine(stringResource(R.string.helpers_offline_line), actions.onRefresh) }
+        val board = ui.laneBoard
+        if (ui.filter == HelperFilter.All && ui.loaded && !ui.unanswered && (board.lines.isNotEmpty() || board.quiet.isNotEmpty())) item(key = "lanes") { LanesBlock(board, picked = ui.lane, onPick = actions.onLane, onShowNeeds = { actions.onLane(null); actions.onFilter(HelperFilter.Needs) }) }
+        ui.lane?.let { lane -> item(key = "lane-picked") { LanePickedLine(lane, onClear = { actions.onLane(null) }) } }
         if (shown.isEmpty() && ui.loaded && !ui.unanswered) item { Text(emptyWords(ui.filter), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(vertical = 8.dp)) }
         items(live, key = { it.id }) { HelperCardView(it, actions) }
         if (past.isNotEmpty()) {
@@ -235,6 +238,8 @@ private fun PastRow(c: HelperCard, onClick: () -> Unit) {
         Text(c.title, style = HqType.BodyBold, color = Mts.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(listOf(HelperWords.stateWords(example.hq.spike.ui.shell.rememberWords(), c.state), c.agent, c.time).filter { it.isNotBlank() }.joinToString(" · "), style = HqType.BodySm, color = Mts.InkMuted)
         if (c.generic && c.folder.isNotBlank()) Text(c.folder, style = SmallText, color = Mts.InkMuted)
+        c.said?.let { Text(it, style = SmallText, color = Mts.InkMuted, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+        c.unsure?.let { Text(it, style = SmallText, color = Mts.Amber, maxLines = 3, overflow = TextOverflow.Ellipsis) }
     }
 }
 

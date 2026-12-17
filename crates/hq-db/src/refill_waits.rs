@@ -1,4 +1,4 @@
-//! Work that waits for a lane (`sql/224_refill_waits.sql`).
+//! Work that waits for a lane (`sql/225_refill_waits.sql`).
 //!
 //! The pipeline refills a freed slot from the card's initiative. When no agent can take the work
 //! right now (all spent, resting or full), the start fails and, before this, nothing tried again
