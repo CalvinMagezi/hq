@@ -93,6 +93,7 @@ fn quota_runs_a_profile_reader_on_the_host() {
             timeout_secs: 5,
         }],
         claude_profiles: Vec::new(),
+        codex_profiles: Vec::new(),
     };
     let quotas = host.backend().quota(&ask).unwrap();
     assert_eq!(quotas.len(), 1);

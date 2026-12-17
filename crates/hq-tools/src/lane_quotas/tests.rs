@@ -513,3 +513,37 @@ mod gate_and_alerts {
         assert_eq!(alerts::raise(&db, &r, now()), 0);
     }
 }
+
+#[test]
+fn a_codex_profile_with_its_own_home_is_a_seat_read_from_that_home() {
+    let mut cfg = HqConfig::default();
+    cfg.agent_host.harness_profiles.insert(
+        "codex-2".into(),
+        hq_core::config::HarnessProfileConfig {
+            base: "codex".into(),
+            env: [("CODEX_HOME".to_string(), "/h/.codex-2".to_string())].into(),
+            ..Default::default()
+        },
+    );
+    cfg.agent_host.harness_profiles.insert(
+        "codex-lean".into(),
+        hq_core::config::HarnessProfileConfig {
+            base: "codex".into(),
+            ..Default::default()
+        },
+    );
+    let seats = super::codex_profiles(&cfg);
+    assert_eq!(seats.len(), 1);
+    assert_eq!(
+        (seats[0].lane.as_str(), seats[0].home.as_deref()),
+        ("codex-2", Some("/h/.codex-2"))
+    );
+    assert_eq!(
+        crate::lane_gate::lane_for(&cfg.agent_host, "codex-2").as_deref(),
+        Some("codex-2")
+    );
+    assert_eq!(
+        crate::lane_gate::lane_for(&cfg.agent_host, "codex-lean").as_deref(),
+        Some("codex")
+    );
+}

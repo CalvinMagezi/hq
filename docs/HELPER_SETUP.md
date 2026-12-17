@@ -102,3 +102,25 @@ follows it, `service.rs`, `mod.rs` the tool, the background start and the offer)
 `apps/hq-web/src/components/sessions/HelperSetup.tsx`, daemon task
 `crates/hq-cli/src/commands/start/daemon/tasks_periodic/helper_setup_offer.rs`. Tests:
 `crates/hq-tools/tests/helper_setup.rs` runs real processes in a real in-process host.
+
+## A second subscription for the same agent
+
+A second Codex account (or a second Claude account) is a profile whose login lives in its own
+folder. In `~/.hq/config.yaml`:
+
+```yaml
+agent_host:
+  harness_profiles:
+    codex-2:
+      base: codex
+      env:
+        CODEX_HOME: /Users/you/.codex-2   # an absolute path; sign in once with this variable set
+```
+
+HQ then reads that seat's allowance from its own session logs, lists it as its own lane, and, when it
+picks an agent itself, tries it right after `codex`, so a spent first seat hands work to the second.
+Name the folder `~/.codex-<name>` and the other agents cannot read its login. `auto_route: false` on
+the profile keeps it for starts that name it. A Claude profile (`CLAUDE_CONFIG_DIR`) gets its own
+allowance reading the same way, but is only tried by HQ when it says `auto_route: true`, since it may
+be an account you set up only to name. A profile that only changes the model or flags shares its
+base's login and is never added by itself.

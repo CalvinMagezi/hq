@@ -556,6 +556,21 @@ fn cooling_down(db: &Database, host: &str, harness: &str) -> Option<String> {
     ))
 }
 
+/// `order` with each built-in agent's extra seats (`lane_gate::seats_of`) put right after it,
+/// unless the owner already listed the seat somewhere, where it stays.
+fn with_seats(cfg: &hq_core::config::AgentHostConfig, order: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::with_capacity(order.len());
+    for name in &order {
+        out.push(name.clone());
+        for seat in crate::lane_gate::seats_of(cfg, name) {
+            if !order.contains(&seat) && !out.contains(&seat) {
+                out.push(seat);
+            }
+        }
+    }
+    out
+}
+
 /// What a start for `purpose` on `host` may choose from. `allowed` narrows the list (a
 /// delegation may only use its own agent and the ones the owner opened to teams).
 pub fn lanes_for(
@@ -595,6 +610,12 @@ pub fn lanes_for_with(
         if !order.iter().any(|n| canon(n) == canon(name)) {
             order.push(name.clone());
         }
+    }
+    // A start HQ routes itself also tries the owner's extra seats of each agent (a second
+    // subscription set up as a profile) right after that agent. A delegation limited to its own
+    // agent and the ones the owner opened to teams keeps to those.
+    if allowed.is_none() {
+        order = with_seats(&cfg.agent_host, order);
     }
     let brain = brain_meter(cfg);
     let hard_cap = cfg.agent_host.spawn_limits.brain_meter_cap;
@@ -657,6 +678,16 @@ pub fn lanes_for_with(
         .collect()
 }
 
+/// The words an auto start fails with when every agent is spent, resting, full or not installed
+/// here, which can pass by itself.
+const NO_LANE_NOW: &str = "no agent can take";
+
+/// Whether a failed start only says that no lane can take the work right now, so trying again
+/// later is worth it. A misconfiguration ("no agent is allowed") or any other error is not.
+pub fn is_lane_wait(message: &str) -> bool {
+    message.contains(NO_LANE_NOW)
+}
+
 /// The agent for a start that names none, or an error saying what each candidate lacked.
 pub fn resolve_auto(
     db: &Arc<Database>,
@@ -703,7 +734,7 @@ pub fn resolve_auto_with(
                 );
             }
             bail!(
-                "no agent can take {} work right now: {}. Name one with harness, or fix the first.",
+                "{NO_LANE_NOW} {} work right now: {}. Name one with harness, or fix the first.",
                 purpose.as_str(),
                 why.join(", ")
             );
@@ -1675,6 +1706,108 @@ mod db_tests {
                 .unwrap()
                 .harness,
             "claude-code"
+        );
+    }
+
+    fn seat(base: &str, key: &str, dir: &str) -> hq_core::config::HarnessProfileConfig {
+        hq_core::config::HarnessProfileConfig {
+            base: base.into(),
+            env: [(key.to_string(), dir.to_string())].into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn only_a_start_with_no_usable_lane_is_worth_waiting_for() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        let mut cfg = HqConfig::default();
+        cfg.agent_host.routing.code = vec!["codex".into()];
+        let h = host();
+        live_reading(&db, h.name(), "codex", 99.5);
+        let busy = resolve_auto(&db, &cfg, &h, None, &[], None).unwrap_err();
+        assert!(is_lane_wait(&busy.to_string()), "{busy}");
+        cfg.agent_host.routing.code = vec!["claude-code".into()];
+        let none = resolve_auto(&db, &cfg, &h, None, &[], Some(&[])).unwrap_err();
+        assert!(!is_lane_wait(&none.to_string()), "{none}");
+        assert!(!is_lane_wait("no host"));
+    }
+
+    #[test]
+    fn a_second_codex_subscription_is_used_with_no_routing_list_to_edit() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        let mut cfg = HqConfig::default();
+        cfg.agent_host.routing.code = vec!["codex".into(), "pi".into()];
+        cfg.agent_host
+            .harness_profiles
+            .insert("codex-2".into(), seat("codex", "CODEX_HOME", "/h/.codex-2"));
+        // A profile on the same login as codex is not a seat and is never added by itself.
+        cfg.agent_host.harness_profiles.insert(
+            "codex-lean".into(),
+            hq_core::config::HarnessProfileConfig {
+                base: "codex".into(),
+                model: Some("small".into()),
+                ..Default::default()
+            },
+        );
+        let h = host();
+        let names = |cfg: &HqConfig| -> Vec<String> {
+            lanes_for(&db, cfg, &h, Purpose::Code, None)
+                .into_iter()
+                .map(|l| l.name)
+                .collect()
+        };
+        assert_eq!(names(&cfg), ["codex", "codex-2", "pi"]);
+        // Codex spent: the seat takes the work, not pi.
+        live_reading(&db, h.name(), "codex", 99.5);
+        live_reading(&db, h.name(), "codex-2", 10.0);
+        let c = resolve_auto(&db, &cfg, &h, None, &[], None).unwrap();
+        assert_eq!(c.harness, "codex-2", "{c:?}");
+        // The owner can keep a seat for starts that name it.
+        cfg.agent_host
+            .harness_profiles
+            .get_mut("codex-2")
+            .unwrap()
+            .auto_route = Some(false);
+        assert_eq!(names(&cfg), ["codex", "pi"]);
+        // A delegation limited to its own agent keeps to it.
+        cfg.agent_host
+            .harness_profiles
+            .get_mut("codex-2")
+            .unwrap()
+            .auto_route = None;
+        let only = ["codex".to_string()];
+        let limited = lanes_for(&db, &cfg, &h, Purpose::Code, Some(&only));
+        assert_eq!(limited.len(), 1);
+    }
+
+    #[test]
+    fn a_seat_the_owner_listed_keeps_the_place_the_owner_gave_it() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        let mut cfg = HqConfig::default();
+        cfg.agent_host.routing.code = vec!["claude-code".into(), "codex-2".into(), "codex".into()];
+        cfg.agent_host.harness_profiles.insert(
+            "claude-work".into(),
+            seat("claude-code", "CLAUDE_CONFIG_DIR", "/h/.claude-work"),
+        );
+        cfg.agent_host
+            .harness_profiles
+            .insert("codex-2".into(), seat("codex", "CODEX_HOME", "/h/.codex-2"));
+        let names = |cfg: &HqConfig| -> Vec<String> {
+            lanes_for(&db, cfg, &host(), Purpose::Code, None)
+                .into_iter()
+                .map(|l| l.name)
+                .collect()
+        };
+        // A Claude profile may be an account set up only to be named: not picked for the owner.
+        assert_eq!(names(&cfg), ["claude-code", "codex-2", "codex"]);
+        cfg.agent_host
+            .harness_profiles
+            .get_mut("claude-work")
+            .unwrap()
+            .auto_route = Some(true);
+        assert_eq!(
+            names(&cfg),
+            ["claude-code", "claude-work", "codex-2", "codex"]
         );
     }
 

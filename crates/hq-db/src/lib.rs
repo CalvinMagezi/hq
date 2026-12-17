@@ -79,6 +79,7 @@ pub mod pr_watch_wakes;
 pub mod pr_watches;
 pub mod provenance;
 pub mod push_subscriptions;
+pub mod refill_waits;
 pub mod reminders;
 pub mod review_outcomes;
 pub mod routines;

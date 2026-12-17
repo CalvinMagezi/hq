@@ -11,6 +11,16 @@ use serde_json::Value;
 use super::clamp_percent;
 
 const LANE: &str = "codex";
+
+/// One Codex seat: a profile that runs on its own login, kept in the folder its `CODEX_HOME`
+/// names. Its allowance is read from that folder's session logs, so a second subscription is a
+/// lane of its own and never muddles the default one.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub(crate) struct ProfileSpec {
+    pub lane: String,
+    #[serde(default)]
+    pub home: Option<String>,
+}
 const MAX_FILES: usize = 20;
 /// A log older than this may not describe the allowance any more.
 const STALE_AFTER_SECS: i64 = 6 * 60 * 60;
@@ -170,6 +180,27 @@ pub(crate) fn read_from(root: &Path, now: DateTime<Utc>) -> LaneQuota {
     )
 }
 
+/// The reading for the seat `lane` whose Codex home is `home` (`None` is the default home).
+pub(crate) fn read_profile(lane: &str, home: Option<&str>) -> LaneQuota {
+    let Some(home) = home.filter(|h| !h.is_empty()) else {
+        return rename(read(), lane);
+    };
+    let home = Path::new(home);
+    if !home.is_absolute() {
+        return LaneQuota::unknown(
+            lane,
+            QuotaSource::LocalLog,
+            "CODEX_HOME must be an absolute path",
+        );
+    }
+    rename(read_from(&home.join("sessions"), Utc::now()), lane)
+}
+
+fn rename(mut q: LaneQuota, lane: &str) -> LaneQuota {
+    q.lane = lane.into();
+    q
+}
+
 pub(crate) fn read() -> LaneQuota {
     match sessions_dir() {
         Some(root) => read_from(&root, Utc::now()),
@@ -218,6 +249,30 @@ mod tests {
         .unwrap();
         assert_eq!(q.confidence, Confidence::Stale);
         assert!(q.reason.is_some());
+    }
+
+    #[test]
+    fn a_seat_is_read_from_its_own_home_under_its_own_lane() {
+        let dir = std::env::temp_dir().join(format!("hq-codex-seat-{}", std::process::id()));
+        let day = dir.join("sessions/2026/12/17");
+        std::fs::create_dir_all(&day).unwrap();
+        std::fs::write(day.join("rollout-a.jsonl"), log()).unwrap();
+        let q = read_profile("codex-2", dir.to_str());
+        assert_eq!(q.lane, "codex-2");
+        assert_eq!(q.account.as_deref(), Some("plus"));
+        assert!(!q.windows.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_seat_with_a_relative_or_empty_home_says_why_and_is_never_zero() {
+        let q = read_profile("codex-2", Some("relative/dir"));
+        assert_eq!(q.lane, "codex-2");
+        assert!(q.windows.is_empty());
+        assert!(q.reason.unwrap().contains("absolute"));
+        let missing = read_profile("codex-2", Some("/nonexistent/hq-codex-home"));
+        assert_eq!(missing.lane, "codex-2");
+        assert!(missing.windows.is_empty());
     }
 
     #[test]

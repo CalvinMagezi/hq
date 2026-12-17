@@ -6,6 +6,9 @@ use crate::egress::Egress;
 use crate::error::HostError;
 use crate::linked_git::{linked_git_dirs, linked_protected, linked_readable, linked_writable};
 use crate::proxy_env::{JAVA_OPTIONS_ENV, java_proxy_options, rules};
+use crate::sandbox_accounts::{
+    ClaudeConfig, DEFAULT_CLAUDE_DIR, claude_config, codex_home, other_codex_seats,
+};
 use crate::server;
 use hq_sandbox::{
     AgentSandbox, Backend, HiddenDir, Network, ReadRestriction, Relay, backend, canonical, wrap,
@@ -71,8 +74,6 @@ pub(crate) const SECRET_HOME_FILES: &[&str] = &[".netrc", ".npmrc", ".git-creden
 const CLAUDE_DIR_READONLY_FILES: &[&str] =
     &["settings.json", "settings.local.json", ".claude.json"];
 const CLAUDE_DIR_READONLY_DIRS: &[&str] = &["hooks"];
-const CLAUDE_CONFIG_DIR_ENV: &str = "CLAUDE_CONFIG_DIR";
-const DEFAULT_CLAUDE_DIR: &str = ".claude";
 const PROJECT_READONLY: &[&str] = &[
     ".git/hooks",
     ".git/config",
@@ -495,39 +496,6 @@ pub(crate) struct Confined {
     pub staged: Option<PathBuf>,
 }
 
-/// Where one Claude Code account keeps its state: the default `~/.claude` (with
-/// `~/.claude.json` beside it), or the directory a launch profile names with
-/// `CLAUDE_CONFIG_DIR` (with `.claude.json` inside it).
-struct ClaudeConfig {
-    dir: PathBuf,
-    /// The directory holding `.claude.json`.
-    json_dir: PathBuf,
-    is_default: bool,
-}
-
-fn claude_config(env: &[(String, String)]) -> Option<ClaudeConfig> {
-    let custom = env
-        .iter()
-        .find(|(k, _)| k == CLAUDE_CONFIG_DIR_ENV)
-        .map(|(_, v)| PathBuf::from(v))
-        .filter(|p| p.is_absolute() && p.is_dir());
-    if let Some(dir) = custom {
-        let dir = dir.canonicalize().unwrap_or(dir);
-        return Some(ClaudeConfig {
-            json_dir: dir.clone(),
-            dir,
-            is_default: false,
-        });
-    }
-    let home = home()?;
-    let home = home.canonicalize().unwrap_or(home);
-    Some(ClaudeConfig {
-        dir: home.join(DEFAULT_CLAUDE_DIR),
-        json_dir: home,
-        is_default: true,
-    })
-}
-
 pub(crate) fn home() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -560,6 +528,8 @@ struct Target<'a> {
     cwd: &'a Path,
     run_dir: &'a Path,
     claude: &'a ClaudeConfig,
+    /// The folder a Codex launch names with `CODEX_HOME`, when it names one.
+    codex_home: Option<&'a Path>,
     /// The user's home directory, resolved.
     home: &'a Path,
     /// The agent's kind, as the tables here name it.
@@ -670,6 +640,7 @@ fn wall(spec: &SandboxSpec, t: &Target, bridge: Option<&Bridge>) -> Result<Wall,
         .filter(|p| p.canonicalize().ok().as_deref() != Some(claude_dir));
     // With a profile's own config directory, the default ~/.claude is another account.
     let default_dir = (!t.claude.is_default).then(|| home.join(DEFAULT_CLAUDE_DIR));
+    let (other_codex, default_codex) = other_codex_seats(home, t.kind, t.codex_home);
     let credentials = if hide_credentials {
         under(home, SECRET_HOME_DIRS)
     } else {
@@ -688,6 +659,8 @@ fn wall(spec: &SandboxSpec, t: &Target, bridge: Option<&Bridge>) -> Result<Wall,
             .chain([home.join(HQ_HOME_DIR)])
             .chain(other_profiles)
             .chain(default_dir)
+            .chain(other_codex)
+            .chain(default_codex)
             .chain(other_agents),
     );
     // `confine` keeps only this agent's entries.
@@ -1318,6 +1291,7 @@ pub(crate) fn confine(
     let backend = backend()
         .ok_or_else(|| refuse("no sandbox program (sandbox-exec or bwrap) on this machine"))?;
     let claude = claude_config(env);
+    let codex_home = codex_home(env);
     let strict = spec.profile == Profile::Strict;
     // Under the strict profile the agent's own state directories are writable
     // (created if its first run has not made them yet, so there is something to
@@ -1429,6 +1403,7 @@ pub(crate) fn confine(
                 cwd,
                 run_dir,
                 claude: &claude,
+                codex_home: codex_home.as_deref(),
                 home: &home_path,
                 kind,
                 bwrap,
@@ -1619,6 +1594,7 @@ mod tests {
                 cwd: &self.project,
                 run_dir: &self.run_dir,
                 claude,
+                codex_home: None,
                 home: &self.home,
                 kind,
                 bwrap,
@@ -2266,6 +2242,45 @@ mod tests {
         assert!(
             hidden.contains(&f.home.join(".hq").as_path()),
             "HQ's directory is never revealed"
+        );
+    }
+
+    #[test]
+    fn a_codex_seat_sees_its_own_login_and_no_other_codex_account() {
+        let f = fixture();
+        let claude = f.claude();
+        let default = f.home.join(".codex");
+        let work = f.home.join(".codex-work");
+        let spare = f.home.join(".codex-spare");
+        for dir in [&default, &work, &spare] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let hidden_for = |kind: &str, own: Option<&Path>| -> Vec<PathBuf> {
+            let mut t = f.target_as(&claude, false, Some(kind));
+            t.codex_home = own;
+            policy(&spec_with(Profile::Open), &t, None, None)
+                .unwrap()
+                .hidden_dirs
+                .into_iter()
+                .map(|h| h.dir)
+                .collect()
+        };
+        let work_real = work.canonicalize().unwrap();
+        let on_work = hidden_for("codex", Some(&work_real));
+        assert!(!on_work.contains(&work_real), "its own seat stays open");
+        assert!(on_work.contains(&spare.canonicalize().unwrap()));
+        assert!(
+            on_work.contains(&default.canonicalize().unwrap()),
+            "the default login is another account on a seat"
+        );
+        let on_default = hidden_for("codex", None);
+        assert!(!on_default.contains(&default.canonicalize().unwrap()));
+        assert!(
+            on_default.contains(&work_real) && on_default.contains(&spare.canonicalize().unwrap())
+        );
+        let as_claude = hidden_for("claude", None);
+        assert!(
+            as_claude.contains(&work_real) && as_claude.contains(&default.canonicalize().unwrap())
         );
     }
 
