@@ -1,0 +1,3 @@
+**A browser tab names the open note, task or helper.** The tab used to say only "Vault · HQ" or "Tasks · HQ", so two tabs looked the same; it now reads "long · Vault · HQ". The desktop app keeps its plain title, because it reads the place from it.
+
+Also on the web app: Tasks search and the tag filter scroll away with the list, so a phone shows about twice as many tasks at once; on Board and Timeline the search, tags and Tidy up share one row; the page asks HQ "hello" once at start instead of three times; the chat's check for a waiting secret slows to every 12 seconds while nothing is happening; and a few accessibility labels point at things that exist.

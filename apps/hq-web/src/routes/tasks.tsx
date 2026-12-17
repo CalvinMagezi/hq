@@ -1,3 +1,4 @@
+import { useNameTheTab } from '~/lib/docTitle'
 import { HqHttpError } from '~/lib/hqAuth'
 import { createFileRoute, useParams, useRouterState } from '@tanstack/react-router'
 import { useState, useMemo, useEffect, useRef } from 'react'
@@ -290,6 +291,7 @@ function TasksPage() {
     ['task:sync']
   )
   const selectedTask = listedTask ?? pinned.data
+  useNameTheTab(selectedTask?.title)
 
   // What the open task points at or is pointed at by, archived or not: the store leaves archived tasks out.
   const related = usePolled(
@@ -928,8 +930,9 @@ function TasksPage() {
       <PaneHead title={t('place_tasks')}>{headButtons}</PaneHead>
       {tabs}
       {chips}
-      {controls}
       <div className="tk-scroll">
+        {/* Search, tag and Tidy up scroll away with the list: on a phone they took 40% of the screen. */}
+        {controls}
         {staleNote}
         {noticeNode}
         {undoNode}

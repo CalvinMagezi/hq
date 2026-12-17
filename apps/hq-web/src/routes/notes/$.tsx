@@ -33,6 +33,7 @@ import { AskDock, focusAsk } from '~/components/notes/AskDock'
 import { FolderView, NoteBar, NoteLayout, NoteMeta, SiblingLinks, BackLink } from '~/components/vault/NoteViews'
 import { VaultMissing } from '~/components/vault/VaultMissing'
 import { TopicChips } from '~/components/vault/TopicChips'
+import { useNameTheTab } from '~/lib/docTitle'
 import type { TopicRef } from '~/lib/topicRef'
 import { countNotes, existsInTree, parentPath } from '~/components/vault/noteRows'
 import '~/components/vault/notes.css'
@@ -140,6 +141,7 @@ function VaultFileView({ filePath, content, hash, topics }: {
     const { setGlobalChatOpen, setChatDraft } = useHQStore()
     const queryClient = useQueryClient()
     const navigate = useNavigate()
+    useNameTheTab((filePath.split('/').pop() ?? '').replace(/\.md$/i, ''))
 
     const ext = filePath.split('.').pop()?.toLowerCase() ?? ''
     const isMd = ext === 'md'

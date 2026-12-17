@@ -1,4 +1,5 @@
 import { t } from '~/strings'
+import { useNameTheTab } from '~/lib/docTitle'
 import { createFileRoute, useParams } from '@tanstack/react-router'
 import { MoreHorizontal, PanelLeftClose, Plus, Terminal, TriangleAlert } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
@@ -88,6 +89,7 @@ function WorkbenchPage() {
   }
   // The detail fetch is fresher than the list, and also covers an agent the list's filters hide.
   const selected: HarnessSession | null = detail.data ?? list.data?.find((s) => s.id === selectedId) ?? null
+  useNameTheTab(selected ? (selected.task?.title ?? selected.agent_name) : null)
 
   // Folding the list away only makes sense beside an open helper; below 1024 px a missing list would leave nothing to see.
   const folded = sidebar.collapsed && Boolean(selectedId)

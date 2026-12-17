@@ -284,7 +284,6 @@ export const ChatComposer = forwardRef<HTMLTextAreaElement, Props>(function Chat
             onKeyUp={(e) => setCaret(e.currentTarget.selectionStart)}
             onClick={(e) => setCaret(e.currentTarget.selectionStart)}
             aria-haspopup="listbox"
-            aria-expanded={menuOpen}
             aria-activedescendant={menuOpen && triggerItems.length > 0 ? `hq-trig-${at}` : undefined}
             onKeyDown={onKeyDown}
             onPaste={onPaste}

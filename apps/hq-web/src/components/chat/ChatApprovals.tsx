@@ -49,6 +49,7 @@ type ApprovalAction =
   | 'dismiss'
 
 const POLL_MS = 4000
+const IDLE_SECRETS_POLL_MS = 12_000
 /** Answered cards kept on screen with their outcome, newest first, so the slot never fills with old answers. */
 const RESOLVED_SHOWN = 3
 /** Delay before an answered approval card clears itself from the slot above the composer. */
@@ -96,7 +97,8 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
     queryKey: PENDING_SECRETS_QUERY_KEY,
     queryFn: listPendingSecrets,
     enabled: !!threadId,
-    refetchInterval: POLL_MS,
+    // A secret is asked for mid-reply or by a running helper, and is rare: look every 4 s while HQ works or one waits, else every 12 s.
+    refetchInterval: (q) => (isStreaming || (q.state.data?.length ?? 0) > 0 ? POLL_MS : IDLE_SECRETS_POLL_MS),
     retry: false,
   })
   const [secretReceipts, setSecretReceipts] = useState<SecretResolution[]>([])
