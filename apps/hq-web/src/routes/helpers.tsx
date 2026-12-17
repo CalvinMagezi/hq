@@ -275,14 +275,14 @@ function AgentList({ away, offWhy, list, hosts, selectedId, showArchived, onShow
           title={offWhy ?? t('helpers_start_a_helper')}
           aria-label={t('helpers_start_a_helper')}
           onClick={onNew}
-          className="a-btn compact max-[767px]:hidden"
+          className="a-btn compact a-wide-only"
         >
           <Plus className="a-ic" aria-hidden="true" />
           <span className="a-cq-label">{t('helpers_start_a_helper')}</span>
         </button>
         <StopEverythingButton onClick={onStopEverything} />
         {onCollapse && (
-          <button type="button" onClick={onCollapse} className="a-ib sm max-[1023px]:hidden" aria-label={t('helpers_collapse')}>
+          <button type="button" onClick={onCollapse} className="a-ib sm a-desk-only" aria-label={t('helpers_collapse')}>
             <PanelLeftClose className="a-ic" aria-hidden="true" />
           </button>
         )}
