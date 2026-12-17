@@ -16,6 +16,8 @@ use hq_tool_api::registry::{HqTool, ToolPolicy};
 const MAX_BREAKDOWN_DAYS: i64 = 90;
 const MAX_BREAKDOWN_ROWS: usize = 50;
 const DEFAULT_BREAKDOWN_ROWS: usize = 20;
+/// Said once a breakdown holds Copilot dollars: they are not a bill.
+const ESTIMATES_NOTE: &str = "usd_estimated is what Copilot calls would cost at list price (Copilot bills credits, not dollars), so treat it as an estimate. The real meter is the Copilot credit balance.";
 
 pub fn create_budget_status_tools(db: Arc<Database>) -> Vec<Box<dyn HqTool>> {
     vec![Box::new(BudgetStatusTool { db })]
@@ -91,14 +93,21 @@ impl HqTool for BudgetStatusTool {
                 .into_iter()
                 .map(|b| db.with_conn(|c| hq_db::usage_ledger::budget_status(c, b, now)))
                 .collect::<Result<Vec<_>>>()?;
+            let mut estimated = false;
             let by_window = breakdown_days
-                .map(|days| breakdown(&db, now, days, breakdown_limit).map(|d| json!({ "days": days, "groups": d })))
+                .map(|days| {
+                    breakdown(&db, now, days, breakdown_limit).map(|d| {
+                        estimated = d.models.iter().chain(&d.origins).any(|r| r.usd_estimated > 0.0);
+                        json!({ "days": days, "groups": d })
+                    })
+                })
                 .transpose()?;
             Ok(json!({
                 "budgets": statuses,
                 "breakdown": by_window,
                 "report": forecast_report(&db, &budgets, now)?,
                 "note": if budgets.budgets.is_empty() { "No budgets are configured, so nothing is limited." } else { "" },
+                "estimates_note": if estimated { ESTIMATES_NOTE } else { "" },
             }))
         })
         .await?

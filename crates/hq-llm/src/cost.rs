@@ -5,8 +5,9 @@ use crate::models::{calculate_cost_with_cache, get_model_info};
 
 /// Providers that run on the owner's hardware: tokens are tracked, dollars are zero by design.
 const LOCAL_PROVIDERS: &[&str] = &["ollama"];
-/// Providers billed through a subscription quota rather than per token.
-const FLAT_RATE_PROVIDERS: &[&str] = &["copilot"];
+/// Providers billed through an allowance that is spent by tokens (GitHub Copilot credits). The
+/// ledger records what a call would cost at list price, marked as an estimate.
+const ALLOWANCE_PROVIDERS: &[&str] = &["copilot"];
 const LOCAL_HOSTS: &[&str] = &["localhost", "127.0.0.1", "[::1]", "0.0.0.0"];
 
 /// How a provider bills, which decides whether a missing price is a gap or simply not applicable.
@@ -15,6 +16,9 @@ pub enum ProviderClass {
     Metered,
     Local,
     Flat,
+    /// A subscription allowance that tokens use up (Copilot credits). Dollars are not billed per
+    /// call, but the ledger keeps an estimate at list price so the spend is visible.
+    Allowance,
 }
 
 impl ProviderClass {
@@ -22,8 +26,8 @@ impl ProviderClass {
     pub fn of_name(name: &str) -> Self {
         if LOCAL_PROVIDERS.contains(&name) {
             ProviderClass::Local
-        } else if FLAT_RATE_PROVIDERS.contains(&name) {
-            ProviderClass::Flat
+        } else if ALLOWANCE_PROVIDERS.contains(&name) {
+            ProviderClass::Allowance
         } else {
             ProviderClass::Metered
         }
@@ -33,7 +37,7 @@ impl ProviderClass {
     /// loop on a flat-rate plan can trip it. The ledger records the same run as `flat`.
     pub fn for_session_budget(self) -> Self {
         match self {
-            ProviderClass::Flat => ProviderClass::Metered,
+            ProviderClass::Flat | ProviderClass::Allowance => ProviderClass::Metered,
             other => other,
         }
     }
@@ -90,6 +94,9 @@ pub enum CostSource {
     Free,
     /// Subscription quota: dollars are not per call.
     Flat,
+    /// Subscription allowance priced at list price: an estimate of what the tokens are worth, not
+    /// a billed figure.
+    Estimate,
     /// The call failed, so nothing was billed.
     NotBilled,
 }
@@ -102,6 +109,7 @@ impl CostSource {
             CostSource::Unpriced => "unpriced",
             CostSource::Free => "free",
             CostSource::Flat => "flat",
+            CostSource::Estimate => "estimate",
             CostSource::NotBilled => "none",
         }
     }
@@ -132,6 +140,27 @@ pub fn price_call(class: ProviderClass, model: &str, usage: &Usage) -> PricedCal
             return PricedCall {
                 usd: 0.0,
                 source: CostSource::Flat,
+            };
+        }
+        ProviderClass::Allowance => {
+            // A model with no list price (or a zero one) stays plain flat: nothing to estimate.
+            let priced = get_model_info(model)
+                .is_some_and(|m| m.input_cost_per_million > 0.0 || m.output_cost_per_million > 0.0);
+            if !priced {
+                return PricedCall {
+                    usd: 0.0,
+                    source: CostSource::Flat,
+                };
+            }
+            return PricedCall {
+                usd: calculate_cost_with_cache(
+                    model,
+                    usage.input,
+                    usage.output,
+                    usage.cache_read,
+                    usage.cache_write,
+                ),
+                source: CostSource::Estimate,
             };
         }
         ProviderClass::Metered => {}
@@ -167,7 +196,7 @@ pub fn price_outcome(
     }
     let source = match class {
         ProviderClass::Local => CostSource::Free,
-        ProviderClass::Flat => CostSource::Flat,
+        ProviderClass::Flat | ProviderClass::Allowance => CostSource::Flat,
         ProviderClass::Metered if failed => CostSource::NotBilled,
         ProviderClass::Metered => CostSource::Unpriced,
     };
@@ -219,7 +248,36 @@ mod tests {
             CostSource::Free
         );
         assert_eq!(
-            price_call(ProviderClass::of_name("copilot"), "gpt-5.4", &u).source,
+            price_call(ProviderClass::Flat, "gpt-5.4", &u).source,
+            CostSource::Flat
+        );
+    }
+
+    #[test]
+    fn a_copilot_call_is_an_estimate_at_list_price_when_the_model_has_one() {
+        let u = usage(100_000, 1_000, 60_000);
+        let class = ProviderClass::of_name("copilot");
+        assert_eq!(class, ProviderClass::Allowance);
+        let est = price_call(class, KNOWN, &u);
+        assert_eq!(est.source, CostSource::Estimate);
+        assert_eq!(est.source.as_str(), "estimate");
+        let list = price_call(ProviderClass::Metered, KNOWN, &u);
+        assert!(est.usd > 0.0 && (est.usd - list.usd).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_copilot_model_with_no_list_price_stays_flat_and_a_billed_figure_wins() {
+        let u = usage(10, 10, 0);
+        let unknown = price_call(ProviderClass::Allowance, "nobody/never-heard-of-it", &u);
+        assert_eq!((unknown.usd, unknown.source), (0.0, CostSource::Flat));
+        let billed = Usage {
+            billed_usd: Some(0.5),
+            ..u
+        };
+        let p = price_call(ProviderClass::Allowance, KNOWN, &billed);
+        assert_eq!((p.usd, p.source), (0.5, CostSource::Provider));
+        assert_eq!(
+            price_outcome(ProviderClass::Allowance, KNOWN, None, false).source,
             CostSource::Flat
         );
     }

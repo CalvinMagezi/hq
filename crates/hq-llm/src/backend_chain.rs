@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use async_trait::async_trait;
-use hq_core::config::{BackendEntry, BackendKind, HqConfig, WireApi};
+use hq_core::config::{BackendEntry, BackendKind, BackgroundWork, HqConfig, WireApi};
 use tokio_stream::Stream;
 
 use crate::anthropic::AnthropicProvider;
@@ -228,10 +228,10 @@ fn should_fail_over(err: &anyhow::Error) -> bool {
 /// How a backend bills: per token, or nothing per call (local or flat-rate).
 pub fn backend_class(entry: &BackendEntry) -> ProviderClass {
     match entry.kind {
-        BackendKind::GithubCopilotApi
-        | BackendKind::GithubCopilotCli
-        | BackendKind::KimiCode
-        | BackendKind::OpencodeGo => ProviderClass::Flat,
+        BackendKind::GithubCopilotApi => ProviderClass::Allowance,
+        BackendKind::GithubCopilotCli | BackendKind::KimiCode | BackendKind::OpencodeGo => {
+            ProviderClass::Flat
+        }
         _ => ProviderClass::of_endpoint(entry.resolved_endpoint().as_deref()),
     }
 }
@@ -241,10 +241,16 @@ impl ChainProvider {
     /// usable. Entries without a model are skipped: an alias like "fast" is
     /// not a model any backend serves.
     pub fn from_config(config: &HqConfig) -> Option<Self> {
+        Self::from_config_for(config, None)
+    }
+
+    /// [`from_config`](Self::from_config) for a call of kind `work`: the `background` backend
+    /// leads when `background_scope` covers that kind (see `BackendsConfig::chain_order_for`).
+    pub fn from_config_for(config: &HqConfig, work: Option<BackgroundWork>) -> Option<Self> {
         let creds = ConfigCredentials::from_config(config);
         let backends = config.backends_in_force();
         let mut links = Vec::new();
-        for name in backends.chain_order() {
+        for name in backends.chain_order_for(work) {
             let Some(entry) = backends.backend(&name).filter(|e| e.enabled) else {
                 continue;
             };
@@ -837,5 +843,63 @@ backends:
         };
         let chain = ChainProvider::from_config(&config).unwrap();
         assert_eq!(chain.backend_names(), vec!["luna"]);
+    }
+
+    fn with_background(scope: &str) -> HqConfig {
+        HqConfig {
+            backends: serde_yaml::from_str(&format!(
+                r#"
+primary: neon
+fallbacks: [haiku]
+background: cheap
+background_scope: {scope}
+backends:
+  - name: neon
+    kind: github-copilot-api
+    model: gemini-4-neon
+  - name: haiku
+    kind: github-copilot-api
+    model: claude-haiku-5.5
+  - name: cheap
+    kind: github-copilot-api
+    model: cheap-model
+"#
+            ))
+            .unwrap(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_background_backend_leads_for_unattended_calls_its_scope_covers_and_never_for_the_rest() {
+        let all = with_background("{compaction: true, background: true}");
+        let names = |config: &HqConfig, work| {
+            ChainProvider::from_config_for(config, work)
+                .unwrap()
+                .backend_names()
+                .into_iter()
+                .map(String::from)
+                .collect::<Vec<_>>()
+        };
+        // Somebody waits on it: the normal chain.
+        assert_eq!(names(&all, None), ["neon", "haiku"]);
+        assert_eq!(
+            ChainProvider::from_config(&all).unwrap().backend_names(),
+            vec!["neon", "haiku"]
+        );
+        // Nobody waits: the cheap one first, the normal chain behind it.
+        for work in [BackgroundWork::Compaction, BackgroundWork::Background] {
+            assert_eq!(names(&all, Some(work)), ["cheap", "neon", "haiku"]);
+        }
+        // A kind its scope leaves out stays on the primary.
+        let folds_only = with_background("{compaction: true, background: false}");
+        assert_eq!(
+            names(&folds_only, Some(BackgroundWork::Compaction)),
+            ["cheap", "neon", "haiku"]
+        );
+        assert_eq!(
+            names(&folds_only, Some(BackgroundWork::Background)),
+            ["neon", "haiku"]
+        );
     }
 }

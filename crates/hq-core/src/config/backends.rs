@@ -242,6 +242,16 @@ pub struct BackendsConfig {
     pub background_scope: BackgroundScope,
 }
 
+/// A kind of unattended model call outside the session builder (a fold, a skill review, a title),
+/// which the `background` backend may take over according to [`BackgroundScope`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackgroundWork {
+    /// Summaries that stand in for old messages, and sorting chat into topics.
+    Compaction,
+    /// Anything else nobody is waiting on: skill review, titles, supervisor and memory work.
+    Background,
+}
+
 /// The kinds of work the `background` backend takes over from the primary.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackgroundScope {
@@ -423,6 +433,28 @@ impl BackendsConfig {
     /// duplicates removed. Does not filter by existence or enabled-ness — use
     /// [`validate`](Self::validate) for that.
     pub fn chain_order(&self) -> Vec<String> {
+        self.chain_order_for(None)
+    }
+
+    /// [`chain_order`](Self::chain_order) for a call of kind `work`: with a `background` backend
+    /// set and `background_scope` covering that kind, the background backend goes first and the
+    /// normal chain stays behind it, so a failing background backend costs nothing. `None` is a
+    /// call somebody is waiting on, which never moves.
+    pub fn chain_order_for(&self, work: Option<BackgroundWork>) -> Vec<String> {
+        let order = self.plain_chain_order();
+        let covered = work.is_some_and(|w| match w {
+            BackgroundWork::Compaction => self.background_scope.compaction,
+            BackgroundWork::Background => self.background_scope.background,
+        });
+        let Some(head) = self.background_entry().filter(|_| covered) else {
+            return order;
+        };
+        std::iter::once(head.name.clone())
+            .chain(order.into_iter().filter(|n| *n != head.name))
+            .collect()
+    }
+
+    fn plain_chain_order(&self) -> Vec<String> {
         let mut seen = std::collections::HashSet::new();
         let mut out = Vec::new();
         for name in std::iter::once(&self.primary).chain(self.fallbacks.iter()) {
@@ -649,6 +681,47 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(cfg.chain_order(), vec!["a", "b", "c"]);
+    }
+
+    #[test]
+    fn the_background_backend_goes_first_only_for_work_its_scope_covers() {
+        let mut cfg = BackendsConfig {
+            primary: "a".to_string(),
+            fallbacks: vec!["b".to_string()],
+            backends: vec![openai_entry("a"), openai_entry("b"), openai_entry("cheap")],
+            background: "cheap".to_string(),
+            ..Default::default()
+        };
+        let order = |c: &BackendsConfig, w| c.chain_order_for(w);
+        assert_eq!(order(&cfg, None), ["a", "b"]);
+        assert_eq!(
+            order(&cfg, Some(BackgroundWork::Compaction)),
+            ["cheap", "a", "b"]
+        );
+        assert_eq!(
+            order(&cfg, Some(BackgroundWork::Background)),
+            ["cheap", "a", "b"]
+        );
+        // The scope is per kind.
+        cfg.background_scope.background = false;
+        assert_eq!(order(&cfg, Some(BackgroundWork::Background)), ["a", "b"]);
+        assert_eq!(
+            order(&cfg, Some(BackgroundWork::Compaction)),
+            ["cheap", "a", "b"]
+        );
+        // Not declared, disabled, or already the primary: nothing moves or doubles.
+        cfg.background_scope.background = true;
+        cfg.background = "missing".to_string();
+        assert_eq!(order(&cfg, Some(BackgroundWork::Compaction)), ["a", "b"]);
+        cfg.background = "cheap".to_string();
+        cfg.backends[2].enabled = false;
+        assert_eq!(order(&cfg, Some(BackgroundWork::Compaction)), ["a", "b"]);
+        cfg.backends[2].enabled = true;
+        cfg.background = "a".to_string();
+        assert_eq!(order(&cfg, Some(BackgroundWork::Compaction)), ["a", "b"]);
+        // Nothing set: the plain chain.
+        cfg.background = String::new();
+        assert_eq!(order(&cfg, Some(BackgroundWork::Background)), ["a", "b"]);
     }
 
     #[test]

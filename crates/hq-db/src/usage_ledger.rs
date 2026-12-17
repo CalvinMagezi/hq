@@ -45,6 +45,9 @@ pub struct UsageRow {
     /// Already counted inside `output_tokens`.
     pub reasoning_tokens: i64,
     pub cost_usd: f64,
+    /// The part of `cost_usd` that is an estimate at list price (a Copilot allowance), not a
+    /// billed figure.
+    pub estimated_usd: f64,
 }
 
 impl UsageRow {
@@ -65,6 +68,7 @@ pub fn sum_rows(rows: &[UsageRow]) -> UsageRow {
         cache_read_tokens: acc.cache_read_tokens + r.cache_read_tokens,
         reasoning_tokens: acc.reasoning_tokens + r.reasoning_tokens,
         cost_usd: acc.cost_usd + r.cost_usd,
+        estimated_usd: acc.estimated_usd + r.estimated_usd,
     })
 }
 
@@ -75,7 +79,8 @@ pub fn grouped_usage(conn: &Connection, since: i64, group: GroupBy) -> Result<Ve
                 COALESCE(SUM(cost_source = 'unpriced'), 0),
                 COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0),
                 COALESCE(SUM(cache_read_tokens), 0), COALESCE(SUM(cost_usd), 0.0),
-                COALESCE(SUM(reasoning_tokens), 0)
+                COALESCE(SUM(reasoning_tokens), 0),
+                COALESCE(SUM(CASE WHEN cost_source = 'estimate' THEN cost_usd END), 0.0)
          FROM task_outcomes
          WHERE recorded_at >= ?1
          GROUP BY k
@@ -95,6 +100,7 @@ pub fn grouped_usage(conn: &Connection, since: i64, group: GroupBy) -> Result<Ve
                 cache_read_tokens: row.get(6)?,
                 cost_usd: row.get(7)?,
                 reasoning_tokens: row.get(8)?,
+                estimated_usd: row.get(9)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -388,6 +394,18 @@ mod tests {
         assert_eq!(by_key("memory").unpriced_calls, 1);
         assert_eq!(by_key("chat").cache_hit_rate(), Some(0.8));
         assert_eq!(by_key("memory").cache_hit_rate(), Some(0.0));
+    }
+
+    #[test]
+    fn grouped_usage_separates_estimated_dollars_from_billed_ones() {
+        let conn = db();
+        put(&conn, NOW - 10, "table", "chat", 0.5, 0);
+        put(&conn, NOW - 20, "estimate", "chat", 2.0, 0);
+        put(&conn, NOW - 30, "flat", "chat", 0.0, 0);
+        let rows = grouped_usage(&conn, NOW - 100, GroupBy::Origin).unwrap();
+        let chat = rows.iter().find(|r| r.key == "chat").unwrap();
+        assert_eq!((chat.cost_usd, chat.estimated_usd), (2.5, 2.0));
+        assert_eq!(sum_rows(&rows).estimated_usd, 2.0);
     }
 
     #[test]
