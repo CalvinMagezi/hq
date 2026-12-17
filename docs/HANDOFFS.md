@@ -69,3 +69,16 @@ staged by a session that read no outside text. A handoff that replaces a note, o
 read outside text, is skipped and keeps waiting for its own look (the answer counts them as
 `left_for_you`). The Needs-you list stays the one place decisions live; this is a button on it, not a
 second surface.
+
+## Email: a draft, never a send
+
+`handoff stage kind=email` takes `to`, optional `cc`, `subject` and `body` (no Bcc, no attachments).
+Addresses must be plain `name@host.tld` (anything that could add a recipient or a header line is
+refused), at most 10 each. The card shows every recipient, the subject and the whole body, then the
+assumptions, then "Approve saves this as a draft in your Gmail. HQ does not send it."
+
+Approve builds the message from the checked payload and runs one fixed `gws gmail users drafts create`
+call on the machine HQ runs on. HQ has no send path: the owner reads the draft in Gmail and presses
+Send there. If `gws` is missing or not signed in the tap fails with the reason and the handoff stays
+staged to try again. An email is never filed by "File all". Not run against a live Gmail yet: the
+first real draft is the check.

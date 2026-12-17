@@ -285,6 +285,7 @@ export function clearableUpdateIds(items: NotificationItem[]): string[] {
 /** A finished piece of work waiting for the owner's tap (`docs/HANDOFFS.md`). */
 export interface StagedHandoff {
   id: string
+  kind: string
   title: string
   /** The inbox item that carries its Approve and Reject, as `val_<id>`. */
   item_id: string | null

@@ -10,6 +10,7 @@
 //! (`_hq_caller_session`, `_hq_tainted_session`), never from an argument the model wrote.
 
 pub mod apply;
+pub mod email;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -84,6 +85,43 @@ fn tainted(args: &Value) -> bool {
         .unwrap_or(false)
 }
 
+/// The checked parts of an email handoff, as the payload kept for the tap and the text the card
+/// shows. Recipients and subject are plain or refused (`handoff::clean_address`), and there is no
+/// Bcc: the owner sees every address the draft carries.
+fn email_parts(args: &Value) -> Result<(Value, String)> {
+    let list = |key: &str| -> Vec<&str> {
+        args.get(key)
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default()
+    };
+    let to = handoff::clean_addresses(list("to"), "to").map_err(anyhow::Error::msg)?;
+    if to.is_empty() {
+        bail!("to is required: at least one address");
+    }
+    let cc = handoff::clean_addresses(list("cc"), "cc").map_err(anyhow::Error::msg)?;
+    let cc: Vec<String> = cc
+        .into_iter()
+        .filter(|c| !to.iter().any(|t| t.eq_ignore_ascii_case(c)))
+        .collect();
+    let subject = handoff::clean_subject(str_arg(args, "subject").unwrap_or_default())
+        .map_err(anyhow::Error::msg)?;
+    let Some(body) = str_arg(args, "body") else {
+        bail!("body is required");
+    };
+    if body.chars().count() > handoff::MAX_EMAIL_BODY {
+        bail!(
+            "body is longer than {} characters; say it shorter",
+            handoff::MAX_EMAIL_BODY
+        );
+    }
+    let view = handoff::email_view(&to, &cc, &subject, body);
+    Ok((
+        json!({ "to": to, "cc": cc, "subject": subject, "body": body }),
+        view,
+    ))
+}
+
 #[async_trait]
 impl HqTool for HandoffTool {
     fn name(&self) -> &str {
@@ -94,8 +132,9 @@ impl HqTool for HandoffTool {
         "Leave finished non-code work for the owner's one tap. stage: you built a document or \
          brief as a vault note (note); say what it is, list the choices you made yourself \
          (assumptions), and optionally where Keep files it (target, replace). list shows what \
-         waits. withdraw takes one back. Staging again with the same key replaces your older \
-         version. It changes nothing outside the vault."
+         waits. For kind email give to, subject and body instead of a note: the owner's tap \
+         saves it as a Gmail draft and never sends it. withdraw takes one back. Staging again \
+         with the same key replaces your older version. It changes nothing outside the vault."
     }
 
     fn parameters(&self) -> Value {
@@ -103,7 +142,7 @@ impl HqTool for HandoffTool {
             "type": "object",
             "properties": {
                 "action": {"type": "string", "enum": ["stage", "list", "withdraw"]},
-                "kind": {"type": "string", "enum": ["document", "research"]},
+                "kind": {"type": "string", "enum": ["document", "research", "email"]},
                 "title": {"type": "string", "description": "What the owner is looking at, at most 120 characters."},
                 "summary": {"type": "string", "description": "One to three sentences: what is ready and what to check."},
                 "note": {"type": "string", "description": "Vault path of the staged note (.md)."},
@@ -112,6 +151,10 @@ impl HqTool for HandoffTool {
                 "replace": {"type": "boolean", "description": "Keep replaces the note already at target (it goes to the trash)."},
                 "project": {"type": "string", "description": "Project or client tag."},
                 "key": {"type": "string", "description": "Names this piece of work; staging again with it replaces the older version."},
+                "to": {"type": "array", "items": {"type": "string"}, "description": "Email only: recipient addresses."},
+                "cc": {"type": "array", "items": {"type": "string"}, "description": "Email only: Cc addresses."},
+                "subject": {"type": "string", "description": "Email only."},
+                "body": {"type": "string", "description": "Email only: plain text, at most 4000 characters."},
                 "id": {"type": "string", "description": "For withdraw."}
             },
             "required": ["action"]
@@ -146,10 +189,46 @@ impl HqTool for HandoffTool {
 }
 
 impl HandoffTool {
+    /// The note a document or research handoff stages, and where Keep files it: checked against the
+    /// vault now, so a tap later has nothing to refuse.
+    fn note_parts(&self, args: &Value) -> Result<(String, Option<String>, bool)> {
+        let Some(note) = str_arg(args, "note") else {
+            bail!("note is required: the vault path of the note you staged");
+        };
+        let staged_path = filing_path(note, "note")?;
+        let target_path = str_arg(args, "target")
+            .map(|t| filing_path(t, "target"))
+            .transpose()?;
+        let replace = args
+            .get("replace")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if replace && target_path.is_none() {
+            bail!("replace needs a target");
+        }
+        let vault = VaultClient::new(self.vault_path.clone())?;
+        if !vault.note_exists(&staged_path) {
+            bail!("there is no note at {staged_path}; write it first, then stage it");
+        }
+        match (&target_path, replace) {
+            (Some(t), false) if vault.note_exists(t) => {
+                bail!("{t} already exists; pass replace=true to have Keep replace it")
+            }
+            (Some(t), true) if !vault.note_exists(t) => {
+                bail!("replace=true but there is no note at {t}")
+            }
+            (Some(t), _) if t == &staged_path => {
+                bail!("target is the staged note itself")
+            }
+            _ => {}
+        }
+        Ok((staged_path, target_path, replace))
+    }
+
     async fn stage(&self, args: &Value) -> Result<Value> {
         let kind = str_arg(args, "kind")
             .and_then(Kind::parse)
-            .ok_or_else(|| anyhow::anyhow!("kind must be document or research"))?;
+            .ok_or_else(|| anyhow::anyhow!("kind must be document, research or email"))?;
         let Some(title) = str_arg(args, "title") else {
             bail!("title is required");
         };
@@ -168,20 +247,6 @@ impl HandoffTool {
             .map(|a| a.iter().filter_map(Value::as_str).collect())
             .unwrap_or_default();
         let assumptions = handoff::clean_assumptions(raw).map_err(anyhow::Error::msg)?;
-        let Some(note) = str_arg(args, "note") else {
-            bail!("note is required: the vault path of the note you staged");
-        };
-        let staged_path = filing_path(note, "note")?;
-        let target_path = str_arg(args, "target")
-            .map(|t| filing_path(t, "target"))
-            .transpose()?;
-        let replace = args
-            .get("replace")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        if replace && target_path.is_none() {
-            bail!("replace needs a target");
-        }
         let project = str_arg(args, "project").map(str::to_string);
         if project
             .as_ref()
@@ -191,36 +256,44 @@ impl HandoffTool {
         }
         let stage_key = str_arg(args, "key").map(|k| k.chars().take(120).collect::<String>());
 
-        let vault = VaultClient::new(self.vault_path.clone())?;
-        if !vault.note_exists(&staged_path) {
-            bail!("there is no note at {staged_path}; write it first, then stage it");
-        }
-        match (&target_path, replace) {
-            (Some(t), false) if vault.note_exists(t) => {
-                bail!("{t} already exists; pass replace=true to have Keep replace it")
-            }
-            (Some(t), true) if !vault.note_exists(t) => {
-                bail!("replace=true but there is no note at {t}")
-            }
-            (Some(t), _) if t == &staged_path => {
-                bail!("target is the staged note itself")
-            }
-            _ => {}
-        }
+        // What differs by kind: where the work sits, what the tap does, what the card shows.
+        let (staged_path, target_path, replace, payload, shown, tap) = if kind.is_email() {
+            let (payload, view) = email_parts(args)?;
+            (
+                None,
+                None,
+                false,
+                payload,
+                format!("{}\n\n{view}", summary.trim()),
+                handoff::EMAIL_TAP_LINE.to_string(),
+            )
+        } else {
+            let (staged, target, replace) = self.note_parts(args)?;
+            let tap = handoff::tap_line(target.as_deref(), replace, Some(&staged));
+            (
+                Some(staged),
+                target,
+                replace,
+                json!({}),
+                summary.to_string(),
+                tap,
+            )
+        };
 
+        let tainted_run = tainted(args);
         let new = NewHandoff {
             kind,
             title: title.to_string(),
             summary: summary.to_string(),
             assumptions: assumptions.clone(),
-            staged_path: Some(staged_path.clone()),
-            target_path: target_path.clone(),
+            staged_path: staged_path.clone(),
+            target_path,
             replace_target: replace,
-            payload: json!({}),
+            payload,
             project,
             stage_key,
             staged_by: staged_by(args),
-            tainted: tainted(args),
+            tainted: tainted_run,
         };
         let db = self.db.clone();
         let waiting = {
@@ -241,21 +314,22 @@ impl HandoffTool {
         }
 
         // Put the assumptions at the top of the staged note itself, so they travel with it.
-        let note_path = staged_path.clone();
-        let list = assumptions.clone();
-        tokio::task::spawn_blocking(move || -> Result<()> {
-            let mut n = vault.read_note(&note_path)?;
-            let updated = handoff::with_assumptions(&n.content, &list);
-            if updated != n.content {
-                n.content = updated;
-                vault.write_note(&note_path, &n)?;
-            }
-            Ok(())
-        })
-        .await??;
+        if let Some(note_path) = staged_path.clone() {
+            let vault = VaultClient::new(self.vault_path.clone())?;
+            let list = assumptions.clone();
+            tokio::task::spawn_blocking(move || -> Result<()> {
+                let mut n = vault.read_note(&note_path)?;
+                let updated = handoff::with_assumptions(&n.content, &list);
+                if updated != n.content {
+                    n.content = updated;
+                    vault.write_note(&note_path, &n)?;
+                }
+                Ok(())
+            })
+            .await??;
+        }
 
-        let tap = handoff::tap_line(target_path.as_deref(), replace, Some(&staged_path));
-        let body = handoff::card_body(summary, &assumptions, &tap, new.tainted);
+        let body = handoff::card_body(&shown, &assumptions, &tap, tainted_run);
         let title_s = title.to_string();
         let staged = staged_path.clone();
         let db2 = db.clone();
@@ -264,8 +338,10 @@ impl HandoffTool {
             let (made, older) = db2.with_conn(|c| handoffs::stage(c, &new, now))?;
             let mut item = ValueItem::new(handoff::SOURCE, ValueKind::Proposal, title_s, body)
                 .with_dedup_key(format!("{}{}", handoff::DEDUP_PREFIX, made.id))
-                .with_file(staged)
                 .owner_only(true);
+            if let Some(staged) = staged {
+                item = item.with_file(staged);
+            }
             item.expires_at = Some(Utc::now() + Duration::days(handoff::WAIT_DAYS));
             hq_db::value_items::emit(&db2, &item)?;
             let item_id = item.id.clone();
