@@ -40,6 +40,22 @@ class SecretGuardTest {
         ).forEach { assertNull(it, SecretGuard.find(it)) }
     }
 
+    @Test fun aHyphenatedNoteNamePasses() {
+        listOf(
+            "the spec is Topics-Design-and-Build-Spec-2026-12-04 in the vault",
+            "(Settings-In-Chat-and-Devices-Build-Brief-2026-12-05)",
+            "open Kitende-Fresh-Foods-Update-Q3-Report-2026, then send it",
+        ).forEach { assertNull(it, SecretGuard.find(it)) }
+    }
+
+    @Test fun randomPiecesJoinedByHyphensAreStillFlagged() {
+        listOf(
+            "key s887Mn5Ba7kWekr_rkJlZl5zEYzF3_5f3jGwuiy_PXk",
+            "kQ9-xT2mP-vR7nL4-wB8cZ6-hY3dF5-jS1gN0aE",
+            "Abc-Def-Ghi-Jkl-Mno-Pqr-Stu-Vwx-Yz1",
+        ).forEach { assertNotNull(it, SecretGuard.find(it)) }
+    }
+
     @Test fun theFindingPointsAtTheSecretSoItCanBeTakenOut() {
         val text = "before $sk after"
         val found = SecretGuard.find(text)!!

@@ -38,6 +38,22 @@ describe('findSecret', () => {
     expect(findSecret(text)).toBeNull()
   })
 
+  it.each([
+    'the spec is Topics-Design-and-Build-Spec-2026-12-04 in the vault',
+    '(Settings-In-Chat-and-Devices-Build-Brief-2026-12-05)',
+    'open Kitende-Fresh-Foods-Update-Q3-Report-2026, then send it',
+  ])('lets a hyphenated note name through: %s', (text) => {
+    expect(findSecret(text)).toBeNull()
+  })
+
+  it.each([
+    'key s887Mn5Ba7kWekr_rkJlZl5zEYzF3_5f3jGwuiy_PXk',
+    'kQ9-xT2mP-vR7nL4-wB8cZ6-hY3dF5-jS1gN0aE',
+    'Abc-Def-Ghi-Jkl-Mno-Pqr-Stu-Vwx-Yz1',
+  ])('still flags random pieces joined by hyphens: %s', (text) => {
+    expect(findSecret(text)).not.toBeNull()
+  })
+
   it('points at the secret so it can be taken out of the draft', () => {
     const text = `before ${SK} after`
     const found = findSecret(text)!
