@@ -90,6 +90,10 @@ pub(super) struct RawDialog {
     command_block: Vec<String>,
     /// A line whose first capture is the command (or path), when there is no block.
     command_line: Option<String>,
+    /// Take the last such line, the one just above the options, instead of the first. For a
+    /// dialog whose body can hold the same words earlier (a file's content).
+    #[serde(default)]
+    command_line_last: bool,
     /// An option line: a `label` capture, and a `num` capture when options are numbered.
     option: String,
     /// The option line the cursor is on.
@@ -130,6 +134,7 @@ pub struct DialogSpec {
     question: Option<Regex>,
     command_block: Option<(Regex, Regex)>,
     command_line: Option<Regex>,
+    command_line_last: bool,
     option: Regex,
     selected: Option<Regex>,
     remember: Option<Regex>,
@@ -177,6 +182,7 @@ impl DialogSpec {
             question: optional(&raw.question)?,
             command_block,
             command_line: optional(&raw.command_line)?,
+            command_line_last: raw.command_line_last,
             option,
             selected: optional(&raw.selected)?,
             remember: optional(&raw.remember)?,
@@ -474,13 +480,18 @@ fn command_of(spec: &DialogSpec, body: &[&str]) -> Option<String> {
         }
     }
     let re = spec.command_line.as_ref()?;
-    // The last such line, the one just above the options: a file body that holds the same words
-    // earlier must not name the path the dialog is judged by.
-    body.iter().rev().find_map(|l| {
+    let capture = |l: &&str| {
         re.captures(l)
             .and_then(|c| c.get(1))
             .map(|m| m.as_str().trim().to_string())
-    })
+    };
+    // The last such line, the one just above the options, when the spec says a file body may
+    // hold the same words earlier and must not name the path the dialog is judged by.
+    if spec.command_line_last {
+        body.iter().rev().find_map(capture)
+    } else {
+        body.iter().find_map(capture)
+    }
 }
 
 #[cfg(test)]
@@ -578,6 +589,7 @@ footer = '(?i)esc to cancel'
 question = '(?i)^\s*do you want to\b'
 command_block = ['(?i)^\s*bash command\s*$', '(?i)^\s*do you want to proceed\?']
 command_line = '(?i)^\s*do you want to (?:create|edit) (.+?)\?\s*$'
+command_line_last = true
 option = '^ ?(?:❯ |  )\s*(?:(?P<num>\d+)\.\s+)?(?P<label>\S.*)$'
 selected = '^ ?❯'
 "#;
