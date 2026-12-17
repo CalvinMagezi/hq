@@ -1,0 +1,260 @@
+import { useState, type ReactNode } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { X } from 'lucide-react'
+import { t, tn, type StringKey } from '~/strings'
+import {
+  BRIEF_QUERY_KEY,
+  actOnBrief,
+  chooseForSuggestion,
+  fetchBrief,
+  kickoffBrief,
+  offeredTasks,
+  type Brief,
+  type BriefAct,
+  type SuggestionChoice,
+} from '~/lib/briefsApi'
+
+/** One call to the server. */
+type Step = { (): Promise<void> }
+
+const REFRESH_MS = 2 * 60 * 1000
+/** Facts shown on the closed card, as on an approval card. */
+const CLOSED_ROWS = 3
+
+type Receipt = 'acked' | 'snoozed' | 'skipped' | 'started' | 'tomorrow' | 'dismissed'
+
+const RECEIPT_KEY: Record<Receipt, StringKey> = {
+  acked: 'brief_receipt_acked',
+  snoozed: 'brief_receipt_snoozed',
+  skipped: 'brief_receipt_skipped',
+  started: 'brief_receipt_started',
+  tomorrow: 'brief_receipt_tomorrow',
+  dismissed: 'brief_receipt_dismissed',
+}
+
+const SLOT_KEY: Record<Brief['slot'], StringKey> = {
+  morning: 'brief_slot_morning',
+  midday: 'brief_slot_midday',
+  evening: 'brief_slot_evening',
+}
+
+function sectionTitle(section: string): string {
+  const key = `brief_section_${section}` as StringKey
+  const text = t(key)
+  return text === key ? section : text
+}
+
+export interface BriefCardProps {
+  brief: Brief
+  open: boolean
+  busy: boolean
+  error: string | null
+  onToggle: () => void
+  onGotIt: () => void
+  onSnooze: () => void
+  onSkip: () => void
+  /** Start every offered task, or one tapped row. */
+  onStart: (ids: string[]) => void
+  onChoose: (task: string, choice: SuggestionChoice) => void
+}
+
+/** One brief: the facts line and one big button closed; every section with its own taps open. */
+export function BriefCard(p: BriefCardProps) {
+  const offered = offeredTasks(p.brief)
+  const startAll = offered.slice(0, 3)
+  const rows = p.brief.groups.flatMap((g) => g.rows)
+  return (
+    <section className="a-card hq-brief" aria-label={t('brief_label')} data-testid="brief-card">
+      <p className="text-xs a-muted">{t(SLOT_KEY[p.brief.slot])}</p>
+      <p className="text-sm font-semibold">{p.brief.headline}</p>
+      {!p.open && (
+        <ul className="hq-brief-facts" data-testid="brief-facts">
+          {rows.slice(0, CLOSED_ROWS).map((r) => (
+            <li key={r.key} className="text-xs">
+              {r.text}
+            </li>
+          ))}
+        </ul>
+      )}
+      {p.open && (
+        <div data-testid="brief-open">
+          {p.brief.groups.map((g) => (
+            <div key={g.section} className="hq-brief-group">
+              <p className="text-xs font-semibold">{sectionTitle(g.section)}</p>
+              <ul>
+                {g.rows.map((r) => (
+                  <li key={r.key} className="hq-brief-row text-xs">
+                    <span>{r.text}</span>
+                    {r.start && (
+                      <span className="hq-brief-row-actions">
+                        <button type="button" className="a-btn compact" disabled={p.busy} onClick={() => p.onStart([r.start as string])}>
+                          {t('brief_start_row')}
+                        </button>
+                        <button type="button" className="a-btn secondary compact" disabled={p.busy} onClick={() => p.onChoose(r.start as string, 'defer')}>
+                          {t('brief_tomorrow')}
+                        </button>
+                        <button
+                          type="button"
+                          className="a-btn secondary compact"
+                          disabled={p.busy}
+                          title={t('brief_not_this')}
+                          aria-label={t('brief_not_this')}
+                          onClick={() => p.onChoose(r.start as string, 'dismiss')}
+                        >
+                          <X className="a-ic sm" aria-hidden="true" />
+                        </button>
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              {g.more > 0 && <p className="text-xs a-muted">{tn('brief_more_rows', g.more)}</p>}
+            </div>
+          ))}
+        </div>
+      )}
+      {p.error && (
+        <p className="text-xs a-danger" role="alert">
+          {p.error}
+        </p>
+      )}
+      <div className="hq-brief-actions">
+        {startAll.length > 0 ? (
+          <button type="button" className="a-btn" disabled={p.busy} onClick={() => p.onStart(startAll)}>
+            {tn('brief_start', startAll.length)}
+          </button>
+        ) : (
+          <button type="button" className="a-btn" disabled={p.busy} onClick={p.onGotIt}>
+            {t('brief_got_it')}
+          </button>
+        )}
+        <button type="button" className="a-btn secondary" onClick={p.onToggle} aria-expanded={p.open}>
+          {p.open ? t('brief_hide_details') : t('brief_details')}
+        </button>
+        {p.open && (
+          <>
+            {startAll.length > 0 && (
+              <button type="button" className="a-btn secondary" disabled={p.busy} onClick={p.onGotIt}>
+                {t('brief_got_it')}
+              </button>
+            )}
+            <button type="button" className="a-btn secondary" disabled={p.busy} onClick={p.onSnooze}>
+              {t('brief_snooze')}
+            </button>
+            <button type="button" className="a-btn secondary" disabled={p.busy} onClick={p.onSkip}>
+              {t('brief_skip')}
+            </button>
+          </>
+        )}
+      </div>
+    </section>
+  )
+}
+
+/** The line that replaces a card after a tap: what happened, and one Undo while it can still be undone. */
+export function BriefReceipt({ receipt, onUndo }: { receipt: Receipt; onUndo: (() => void) | null }) {
+  return (
+    <p className="hq-brief-receipt text-xs" role="status" data-testid="brief-receipt">
+      <span>{t(RECEIPT_KEY[receipt])}</span>
+      {onUndo && (
+        <button type="button" className="a-btn secondary compact" onClick={onUndo}>
+          {t('brief_undo')}
+        </button>
+      )}
+    </p>
+  )
+}
+
+/**
+ * The slot above the box while a brief is live. When there is none, and nothing was just tapped,
+ * it draws `fallback` (the Now strip), so the two never fight for the slot. One small read every
+ * couple of minutes: the server has already decided whether there is anything to say.
+ */
+export function BriefStrip({
+  idle,
+  onSend,
+  fallback,
+}: {
+  idle: boolean
+  onSend: (prompt: string) => void
+  fallback: ReactNode
+}) {
+  const qc = useQueryClient()
+  const { data } = useQuery({ queryKey: BRIEF_QUERY_KEY, queryFn: fetchBrief, enabled: idle, staleTime: REFRESH_MS, refetchInterval: REFRESH_MS, retry: false })
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [receipt, setReceipt] = useState<{ what: Receipt; id: string; undo: BriefAct | null } | null>(null)
+  if (!idle) return null
+  const refresh = () => qc.invalidateQueries({ queryKey: BRIEF_QUERY_KEY })
+  const run = async (what: Receipt, id: string, act: Step, undo: BriefAct | null) => {
+    setBusy(true)
+    setError(null)
+    try {
+      await act()
+      setReceipt({ what, id, undo })
+      setOpen(false)
+      await refresh()
+    } catch (err) {
+      console.warn('BriefStrip: the tap did not go through', err)
+      setError(t('brief_failed'))
+    } finally {
+      setBusy(false)
+    }
+  }
+  if (receipt) {
+    return (
+      <BriefReceipt
+        receipt={receipt.what}
+        onUndo={
+          receipt.undo
+            ? () => {
+                const id = receipt.id
+                setReceipt(null)
+                void actOnBrief(id, 'undo').then(refresh, () => setError(t('brief_failed')))
+              }
+            : null
+        }
+      />
+    )
+  }
+  const brief = data ?? null
+  if (!brief) return <>{fallback}</>
+  const act = (what: Receipt, a: BriefAct) => run(what, brief.id, () => actOnBrief(brief.id, a), 'ack' === a || 'snooze' === a || 'skip' === a ? a : null)
+  return (
+    <BriefCard
+      brief={brief}
+      open={open}
+      busy={busy}
+      error={error}
+      onToggle={() => setOpen((o) => !o)}
+      onGotIt={() => void act('acked', 'ack')}
+      onSnooze={() => void act('snoozed', 'snooze')}
+      onSkip={() => void act('skipped', 'skip')}
+      onStart={(ids) =>
+        void (async () => {
+          setBusy(true)
+          setError(null)
+          try {
+            const answer = await kickoffBrief(brief.id, ids)
+            if (!answer.ok) {
+              setError(answer.refused)
+              return
+            }
+            setReceipt({ what: 'started', id: brief.id, undo: null })
+            onSend(answer.prompt)
+            await refresh()
+          } catch (err) {
+            console.warn('BriefStrip: the start did not go through', err)
+            setError(t('brief_failed'))
+          } finally {
+            setBusy(false)
+          }
+        })()
+      }
+      onChoose={(task, choice) =>
+        void run(choice === 'defer' ? 'tomorrow' : 'dismissed', brief.id, () => chooseForSuggestion(brief.id, task, choice), null)
+      }
+    />
+  )
+}
