@@ -76,6 +76,9 @@ sealed interface EdgeState {
 /** The edge this phone is registered with. [hostname] is the public name the phone is reached at. */
 data class EdgeInfo(val domain: String, val hostname: String, val relay: String?)
 
+/** Where the Claude connector stands this session. Not remembered: the app asks again after a restart. */
+data class ConnectorInfo(val publicUrl: String, val consentUrl: String)
+
 /** Everything the pairing screens show about the bridge process. */
 data class BridgeState(
     val enabled: Boolean = false,
@@ -93,6 +96,7 @@ data class BridgeState(
     val edge: EdgeState = EdgeState.Idle,
     /** Null until the bridge has said, or when no edge is recorded. */
     val edgeInfo: EdgeInfo? = null,
+    val connector: ConnectorInfo? = null,
     val line: String? = null,
     val lineIsError: Boolean = false,
 )
@@ -153,6 +157,8 @@ object BridgeReducer {
         is BridgeEvent.EdgeRegistered -> s.copy(edge = EdgeState.Idle, edgeInfo = EdgeInfo(e.domain, e.hostname, e.relay))
         is BridgeEvent.EdgeStatus -> s.copy(edgeInfo = if (e.registered) EdgeInfo(e.domain, e.hostname, e.relay) else null)
         is BridgeEvent.EdgeFailed -> s.copy(edge = EdgeState.Failed(e.why))
+        is BridgeEvent.ConnectorEnabled -> s.copy(connector = ConnectorInfo(e.publicUrl, e.consentUrl), line = null, lineIsError = false)
+        BridgeEvent.ConnectorDisabled -> s.copy(connector = null)
         is BridgeEvent.EdgeForgotten -> s.copy(edge = EdgeState.Idle, edgeInfo = null)
         is BridgeEvent.Ping, is BridgeEvent.Keep -> s
         BridgeEvent.Bye -> s.copy(running = false, ticket = null, request = null)

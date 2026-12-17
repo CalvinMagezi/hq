@@ -66,6 +66,9 @@ sealed interface BridgeEvent {
     data class EdgeStatus(val registered: Boolean, val domain: String, val hostname: String, val relay: String?) : BridgeEvent
     data class EdgeFailed(val why: String) : BridgeEvent
     data class EdgeForgotten(val changed: Boolean) : BridgeEvent
+    /** The connector settings are written; HQ reads them when it starts, so the app restarts it. */
+    data class ConnectorEnabled(val publicUrl: String, val consentUrl: String) : BridgeEvent
+    data object ConnectorDisabled : BridgeEvent
     data object Bye : BridgeEvent
 }
 
@@ -104,6 +107,8 @@ object BridgeWire {
             "edge_registered" -> BridgeEvent.EdgeRegistered(o.optString("id"), o.optString("domain"), o.optString("hostname"), o.stringOrNull("relay"))
             "edge_status" -> BridgeEvent.EdgeStatus(o.optBoolean("registered"), o.optString("domain"), o.optString("hostname"), o.stringOrNull("relay"))
             "edge_failed" -> BridgeEvent.EdgeFailed(o.optString("why"))
+            "connector_enabled" -> BridgeEvent.ConnectorEnabled(o.optString("public_url"), o.optString("consent_url"))
+            "connector_disabled" -> BridgeEvent.ConnectorDisabled
             "edge_forgotten" -> BridgeEvent.EdgeForgotten(o.optBoolean("changed"))
             "bye" -> BridgeEvent.Bye
             else -> null
@@ -137,6 +142,9 @@ object BridgeWire {
     fun edgeRegister(link: String, replace: Boolean = false) = line("edge_register") { put("link", link); if (replace) put("replace", true) }
     fun edgeStatus() = line("edge_status")
     fun edgeForget() = line("edge_forget")
+    /** [agreeToCaTerms] is the owner's yes to the certificate authority's subscriber agreement. */
+    fun connectorEnable(agreeToCaTerms: Boolean) = line("connector_enable") { put("agree_to_ca_terms", agreeToCaTerms) }
+    fun connectorDisable() = line("connector_disable")
     fun quit() = line("quit")
 
     private fun line(cmd: String, extra: JSONObject.() -> Unit = {}): String = JSONObject().put("cmd", cmd).apply(extra).toString()

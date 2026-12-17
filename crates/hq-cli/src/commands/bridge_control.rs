@@ -117,6 +117,12 @@ enum Command {
     },
     EdgeStatus,
     EdgeForget,
+    /// Turn the Claude connector on at the registered edge's name (`bridge_edge.rs`). The config
+    /// is written by `hq` and takes effect when HQ restarts, which the app does.
+    ConnectorEnable {
+        agree_to_ca_terms: bool,
+    },
+    ConnectorDisable,
     Quit,
 }
 
@@ -324,6 +330,10 @@ impl Control {
             }
             Command::EdgeStatus => self.edge_status().await,
             Command::EdgeForget => self.edge_forget().await,
+            Command::ConnectorEnable { agree_to_ca_terms } => {
+                self.connector_enable(agree_to_ca_terms).await
+            }
+            Command::ConnectorDisable => self.connector_disable().await,
             Command::Quit => return false,
         }
         true
