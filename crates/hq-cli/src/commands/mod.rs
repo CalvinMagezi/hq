@@ -2,6 +2,7 @@ pub mod adoption;
 pub mod agents;
 pub mod approvals;
 pub mod chat;
+pub mod chrome;
 pub mod chrome_bridge;
 pub mod clean;
 pub mod config;

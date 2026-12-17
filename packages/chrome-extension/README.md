@@ -1,6 +1,22 @@
-# Agent HQ Chrome Extension — Slice 0 (Spike)
+# Agent HQ Chrome Extension
 
-Minimal unpacked MV3 extension and Native Messaging bridge prototype for `HQ-BROWSER-001`.
+Unpacked MV3 extension and Native Messaging bridge (`HQ-BROWSER-001` spike, `HQ-BROWSER-002` tabs and reading).
+
+## Install
+
+```bash
+hq chrome install        # registers the native host and unpacks this extension to ~/.hq/chrome-extension/
+```
+
+Then open `chrome://extensions`, turn on Developer mode, choose **Load unpacked** and pick the folder it printed. Keep `hq host serve` running. The toolbar popup shows the connection and has **Pause**: while paused the extension is disconnected and refuses every host command until resumed.
+
+## Command protocol
+
+Host to extension: `{"type":"cmd","id","op","..."}` with `op` one of `tabs`, `focus`, `open`, `close`, `look`, `changes`. Extension to host: `{"type":"cmd_result","id","profile_id","ok":true,"result":{}}` or `{"ok":false,"error":{"code","message"}}`. `look` and `changes` return `text`, lines like `[e3] button "Save"` (`[f2:e5]` inside frame 2), filtered by `scope` (`dialog`, `main`, `form`) and `query` (applied before the character cap, so a late match is not cut off). `changes` reports lines added or removed since the previous `look` or `changes` on that frame with the same `scope`, `query` and address; with no such baseline (first read, a different scope or query, or a navigation) it returns a fresh read marked `first`. Run the extension tests with `node --test packages/chrome-extension/test`. Password values and cookies are never read.
+
+## Slice 0 notes
+
+Minimal prototype notes below.
 
 - **Native Messaging Host**: `online.agenthq.browser`
 - **Deterministic Extension ID**: `jddbookhelkaogbnogonmockhfhafpbn`
@@ -14,7 +30,9 @@ The `"key"` in `manifest.json` is an RSA-2048 SubjectPublicKeyInfo public key ge
 | File | Purpose |
 | --- | --- |
 | `manifest.json` | MV3 manifest with pinned public `"key"` and minimal permissions (`nativeMessaging`, `debugger`, `tabs`, `alarms`, `storage`) |
-| `background.js` | Service worker handling `hello`, `ping`/`pong` keep-alive, `cdp_probe`, and exponential reconnect backoff |
+| `background.js` | Service worker: `hello`, keep-alive, reconnect backoff, the `cmd` handlers and the pause switch (`cdp_probe` is kept from Slice 0) |
+| `content.js` | Runs in every frame; builds the `look` and `changes` outline |
+| `popup.html`, `popup.js` | Connection status and the Pause / Resume switch |
 | `online.agenthq.browser.json` | macOS Native Messaging host manifest template pinned to `chrome-extension://jddbookhelkaogbnogonmockhfhafpbn/` |
 | `hq-chrome-bridge.sh` | Wrapper for an installed `hq` (`$HQ_BIN`, default `~/bin/hq`); the runbook below generates its own for a fresh build |
 

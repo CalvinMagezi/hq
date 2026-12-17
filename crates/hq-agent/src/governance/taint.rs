@@ -35,6 +35,9 @@ const UNTRUSTED_SOURCE_TOOLS: &[&str] = &[
     "host_run",
     // What a web page said, read in a test lane. Starting and finishing a run stay clean (`stays_clean`).
     "e2e",
+    // What a tab said, read in the owner's own Chrome. Naming a profile, focusing, opening and
+    // closing a tab stay clean (`stays_clean`).
+    "browser",
     // What a tool that reads folders printed. One with no folders stays clean (`stays_clean`).
     "my_tool",
     "session_search",

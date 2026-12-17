@@ -1,4 +1,4 @@
-//! The `desktop.*` and `e2e.*` arm of the request match, kept out of `server.rs` (at its line
+//! The `desktop.*`, `e2e.*` and `browser.*` arm of the request match, kept out of `server.rs` (at its line
 //! cap) so it can also know whether the host is locked down: a locked host opens no browser lane.
 
 use super::{Conn, body};
@@ -17,6 +17,19 @@ impl Conn {
                     lock.reason
                 ),
             ));
+        }
+        if method.starts_with("browser.") {
+            if let Some(lock) = self.host.lockdown_status() {
+                return Err(body(
+                    "locked_down",
+                    format!(
+                        "this host is locked down ({}); the browser is closed until it is unlocked there",
+                        lock.reason
+                    ),
+                ));
+            }
+            return crate::browser::call(method, params)
+                .map_err(|(code, message)| body(&code, message));
         }
         crate::desk::call(method, params).map_err(|(code, message)| body(code, message))
     }

@@ -50,6 +50,7 @@ pub(crate) fn lite_rule(command: &Commands) -> LiteRule {
         | Commands::Sessions { .. }
         | Commands::Stack { .. }
         | Commands::Host { .. }
+        | Commands::Chrome { .. }
         | Commands::Quota { .. }
         | Commands::SelfApply { .. }
         | Commands::E2eWorker { .. }
@@ -387,6 +388,7 @@ pub(crate) async fn dispatch(command: Commands, config: &HqConfig) -> Result<()>
         // Advanced
         Commands::Kill => commands::kill::run(config).await,
         Commands::Clean => commands::clean::run(config).await,
+        Commands::Chrome { sub, hosts_dir } => commands::chrome::run(&sub, hosts_dir),
         Commands::Service { sub, target } => commands::service::run(config, &sub, &target).await,
         Commands::Uninstall { target } if target == "lite" => {
             commands::lite::uninstall_lite(config)

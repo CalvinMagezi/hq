@@ -88,3 +88,11 @@ fn print_the_unclassified_tools() {
     names.sort();
     println!("ZONE_A_START\n{}\nZONE_A_END", names.join("\n"));
 }
+
+#[test]
+fn the_browser_tool_is_not_in_the_mcp_registry() {
+    assert!(
+        registry().get("browser").is_none(),
+        "the owner's Chrome is for the native chat only: a local MCP client has no taint tracking"
+    );
+}

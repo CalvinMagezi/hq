@@ -100,6 +100,7 @@ impl GovernedTool {
             && !hq_tools::host_run::output_taints(args))
             || (tool_name == hq_tools::my_tool::TOOL && !hq_tools::my_tool::output_taints(args))
             || (tool_name == hq_tools::e2e::TOOL && !hq_tools::e2e::output_taints(args))
+            || (tool_name == hq_tools::browser::TOOL && !hq_tools::browser::output_taints(args))
             || (tool_name == hq_tools::topic_read::TOOL
                 && !hq_tools::topic_read::output_taints(args))
             || self.owner_notes_only(tool_name, args)

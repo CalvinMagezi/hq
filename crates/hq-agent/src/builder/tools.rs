@@ -380,6 +380,9 @@ impl SessionBuilder {
                 .and_then(|i| i.web_thread())
                 .map(str::to_string),
         ));
+        // The owner's own Chrome: native chat only, never the MCP registry, where any local
+        // client could read their logged-in pages outside a chat's taint tracking.
+        tools.push(Box::new(hq_tools::browser::BrowserTool::new()));
         let origin = self
             .identity
             .as_ref()

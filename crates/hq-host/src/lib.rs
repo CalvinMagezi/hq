@@ -30,6 +30,14 @@ pub mod attach;
 #[cfg(unix)]
 mod awake;
 #[cfg(unix)]
+mod browser;
+#[cfg(unix)]
+mod chrome_install;
+#[cfg(unix)]
+pub use chrome_install::{
+    InstallPlan, InstallReport, default_hosts_dir, install as install_chrome_host,
+};
+#[cfg(unix)]
 mod claude_trust;
 #[cfg(unix)]
 mod client;
