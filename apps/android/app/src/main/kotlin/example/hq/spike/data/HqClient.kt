@@ -215,7 +215,13 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
     )
 
     /** What HQ says an approval is about: [tool] and [args] verbatim, [loses] and [verb] (one of [LOSING_VERBS]) decided by HQ, never by the card's words. */
-    data class ApprovalFacts(val tool: String, val args: String, val loses: Boolean, val verb: String?, val threadId: String? = null, val site: String? = null, val pattern: String? = null, val summary: List<SummaryRow> = emptyList(), val tainted: Boolean? = null, val rule: String? = null)
+    data class ApprovalFacts(val tool: String, val args: String, val loses: Boolean, val verb: String?, val threadId: String? = null, val site: String? = null, val pattern: String? = null, val summary: List<SummaryRow> = emptyList(), val tainted: Boolean? = null, val rule: String? = null,
+        /** HQ's one rule for whether the card must be read before Allow: `long_request`, `outside_text`, or null when it can be answered as it stands. Meaningful only when [ruled]. */
+        val readFirst: String? = null,
+        /** True when this HQ sends `read_first` at all; an older one does not, and the card then keeps its old rule. */
+        val ruled: Boolean = false,
+        /** HQ's words for the request with the call's JSON and the fixed lines taken out. */
+        val words: String? = null)
 
     /** One fact an approval card shows in full ("Command", "$ git push"), read by HQ from the call it binds. */
     data class SummaryRow(val label: String, val value: String)
@@ -574,7 +580,10 @@ internal fun approvalFacts(meta: JSONObject?): HqClient.ApprovalFacts? {
     val a = meta?.optJSONObject("approval") ?: return null
     val args = if (a.isNull("args")) "" else a.opt("args")?.let { if (it is String) it else it.toString() }.orEmpty()
     val tainted = if (a.has("tainted") && !a.isNull("tainted")) a.optBoolean("tainted") else null
-    return HqClient.ApprovalFacts(a.optString("tool", ""), args, a.optBoolean("loses", false), losingVerb(a), a.optString("thread_id", "").ifBlank { null }, if (a.isNull("site")) null else a.optString("site", "").ifBlank { null }, a.optJSONObject("pattern")?.optString("label", "")?.ifBlank { null }, summaryRows(a.optJSONArray("summary")), tainted, ruleOffer(a))
+    return HqClient.ApprovalFacts(a.optString("tool", ""), args, a.optBoolean("loses", false), losingVerb(a), a.optString("thread_id", "").ifBlank { null }, if (a.isNull("site")) null else a.optString("site", "").ifBlank { null }, a.optJSONObject("pattern")?.optString("label", "")?.ifBlank { null }, summaryRows(a.optJSONArray("summary")), tainted, ruleOffer(a),
+        readFirst = if (a.isNull("read_first")) null else a.optString("read_first", "").ifBlank { null },
+        ruled = a.has("read_first"),
+        words = if (a.isNull("words")) null else a.optString("words", "").ifBlank { null })
 }
 
 /**

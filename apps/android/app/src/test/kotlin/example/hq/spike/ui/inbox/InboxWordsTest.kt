@@ -138,6 +138,26 @@ class InboxWordsTest {
         assertEquals("Take a look", c.allowLabel)
     }
 
+    @Test fun anHqThatSendsItsReadFirstRuleDecidesWhetherAllowShowsOnTheCard() {
+        val facts = example.hq.spike.data.HqClient.ApprovalFacts("web_fetch", "{}", loses = false, verb = null, tainted = true, ruled = true)
+        val title = "HQ wants to open a web page"
+        // No reason from HQ: Allow is on the card, however long the words are and even when the chat is tainted.
+        val open = InboxWords.card(item(title, "x".repeat(900)).copy(approval = facts))
+        assertTrue(open.canAllow)
+        assertNull(open.readFirst)
+        // A reason from HQ: the card says why and leaves Allow to the details page.
+        val outside = InboxWords.card(item(title, "short").copy(approval = facts.copy(readFirst = "outside_text")))
+        assertFalse(outside.canAllow)
+        assertEquals("outside_text", outside.readFirst)
+        assertEquals("long_request", InboxWords.card(item(title, "short").copy(approval = facts.copy(readFirst = "long_request"))).readFirst)
+    }
+
+    @Test fun anApprovalShowsHqsWordsWithTheJsonTakenOutWhenItSendsThem() {
+        val facts = example.hq.spike.data.HqClient.ApprovalFacts("web_fetch", "{}", loses = false, verb = null, tainted = false, words = "Open https://a.example")
+        val c = InboxWords.card(item("HQ wants to open a web page", "Your chat with HQ asks to run web_fetch {\"url\": \"https://a.example\"}").copy(approval = facts))
+        assertEquals("Open https://a.example", c.fullBody)
+    }
+
     @Test fun anApprovalKeepsItsOwnWordsAndAllowsOnlyWhenShort() {
         val untainted = example.hq.spike.data.HqClient.ApprovalFacts("bash", "{}", loses = false, verb = null, tainted = false)
         assertTrue(InboxWords.card(item("Delete 3 old backups?", "The nightly backup wants to remove the 3 oldest copies.", source = "backup-task").copy(approval = untainted)).canAllow)
