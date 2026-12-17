@@ -261,7 +261,10 @@ pub fn rollup_at(
     let mut groups: BTreeMap<(String, String), Vec<&SessionStub>> = BTreeMap::new();
     for s in &sessions {
         groups
-            .entry((s.harness.clone(), s.purpose.clone()))
+            .entry((
+                hq_core::harness_alias::canonical_name(&s.harness).to_string(),
+                s.purpose.clone(),
+            ))
             .or_default()
             .push(s);
     }
@@ -737,5 +740,21 @@ mod tests {
         let db = Database::open_memory().unwrap();
         let rows = db.with_conn(|c| rollup(c, 30, None)).unwrap();
         assert!(rows.is_empty());
+    }
+
+    #[test]
+    fn an_alias_and_its_harness_share_one_row() {
+        let db = Database::open_memory().unwrap();
+        db.with_conn(|c| {
+            insert_session(c, "hs-a", "agy", "code", None, "exited");
+            insert_session(c, "hs-b", "antigravity", "code", None, "exited");
+            registry::record_event(c, "hs-a", "commit", "supervisor", None)?;
+            let rows = rollup(c, 30, None)?;
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].harness, "antigravity");
+            assert_eq!((rows[0].total_runs, rows[0].total_commits), (2, 1));
+            Ok(())
+        })
+        .unwrap();
     }
 }

@@ -241,6 +241,8 @@ pub(crate) mod fake {
             pressure: None,
             unreliable: None,
             silent: false,
+            verified: false,
+            reserved: None,
         }
     }
 
@@ -252,6 +254,8 @@ pub(crate) mod fake {
             pressure: None,
             unreliable: None,
             silent: false,
+            verified: false,
+            reserved: None,
         }
     }
 }

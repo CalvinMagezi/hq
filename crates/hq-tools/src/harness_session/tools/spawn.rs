@@ -586,7 +586,16 @@ impl HarnessSessionSpawnTool {
             // tainted-launch card says whether it can be isolated, and another lane might not be).
             match attempt(first_lane.clone()).await {
                 crate::harness_session::lane_walk::Try::Started(report) => Ok(report),
-                crate::harness_session::lane_walk::Try::Failed(e) => Err(e),
+                crate::harness_session::lane_walk::Try::Failed(e) => {
+                    crate::harness_session::lane_walk::rest_failed_lane(
+                        &self.db,
+                        host_handle.name(),
+                        &first_lane,
+                        &e.to_string(),
+                        chosen.is_some(),
+                    );
+                    Err(e)
+                }
                 crate::harness_session::lane_walk::Try::Skipped(why) => Err(anyhow::anyhow!(why)),
             }
         } else {
@@ -602,6 +611,7 @@ impl HarnessSessionSpawnTool {
             let walk = crate::harness_session::lane_walk::fall_through(
                 &self.db,
                 host_handle.name(),
+                chosen.is_some(),
                 lanes,
                 attempt,
             )
@@ -1168,14 +1178,15 @@ mod rest_tests {
                 .unwrap()
                 .map(|c| c.kind)
         };
-        rest_failed_lane(&db, "laptop", "codex", "Authentication required");
-        rest_failed_lane(&db, "laptop", "cursor", "host: too many agents (128)");
-        rest_failed_lane(&db, "laptop", "pi", "folder /x does not exist");
+        rest_failed_lane(&db, "laptop", "codex", "Authentication required", true);
+        rest_failed_lane(&db, "laptop", "cursor", "host: too many agents (128)", true);
+        rest_failed_lane(&db, "laptop", "pi", "folder /x does not exist", true);
         rest_failed_lane(
             &db,
             "laptop",
             "gemini",
             "folder /repo/login-service does not exist",
+            true,
         );
         assert_eq!(resting("gemini"), None);
         assert_eq!(resting("codex").as_deref(), Some("auth"));

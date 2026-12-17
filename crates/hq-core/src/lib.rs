@@ -14,6 +14,7 @@ pub mod fs_private;
 pub mod grants;
 pub mod handoff;
 pub mod hardware;
+pub mod harness_alias;
 pub mod heartbeat;
 pub mod identity;
 pub mod job_card;

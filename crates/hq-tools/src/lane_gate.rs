@@ -112,6 +112,71 @@ fn worst_window(windows: &[QuotaWindow], now: DateTime<Utc>) -> Option<(&QuotaWi
         .max_by(|a, b| a.1.total_cmp(&b.1))
 }
 
+/// The unexpired windows of each model pool a lane meters, each with the limits that cover the
+/// whole lane. A lane with no pools is one group. A pool whose windows have all expired has
+/// reset, so it counts as unused.
+fn pools(windows: &[QuotaWindow], now: DateTime<Utc>) -> Vec<Vec<QuotaWindow>> {
+    let live = |w: &QuotaWindow| w.resets_at.is_none_or(|r| r > now);
+    let mut names: Vec<&str> = windows.iter().filter_map(|w| w.pool.as_deref()).collect();
+    names.sort_unstable();
+    names.dedup();
+    let of = |name: Option<&str>| -> Vec<QuotaWindow> {
+        let mut group: Vec<QuotaWindow> = windows
+            .iter()
+            .filter(|w| live(w) && (w.pool.is_none() || w.pool.as_deref() == name))
+            .cloned()
+            .collect();
+        let own = || {
+            windows
+                .iter()
+                .filter(|w| name.is_some() && w.pool.as_deref() == name)
+        };
+        if !own().any(live)
+            && let Some(reset) = own().find(|w| w.used_percent.is_some())
+        {
+            group.push(QuotaWindow {
+                used_percent: Some(0.0),
+                remaining: None,
+                resets_at: None,
+                ..reset.clone()
+            });
+        }
+        group
+    };
+    match names.is_empty() {
+        true => vec![of(None)],
+        false => names.into_iter().map(|n| of(Some(n))).collect(),
+    }
+}
+
+/// The worst window of the healthiest pool: one spent pool does not close a lane whose other
+/// pool still has room.
+fn lane_window(windows: &[QuotaWindow], now: DateTime<Utc>) -> Option<(QuotaWindow, f64)> {
+    pools(windows, now)
+        .iter()
+        .filter_map(|p| worst_window(p, now).map(|(w, used)| (w.clone(), used)))
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+}
+
+/// Whether a fresh live reading of `lane` on `host` shows room below the block line.
+pub fn verified(
+    cfg: &QuotaConfig,
+    stored: &[Sample],
+    host: &str,
+    lane: &str,
+    now: DateTime<Utc>,
+) -> bool {
+    let max_age = Duration::minutes(cfg.interval_minutes.max(1) as i64 * STALE_AFTER_INTERVALS);
+    cfg.lane_enabled(lane)
+        && stored
+            .iter()
+            .find(|s| s.host == host && s.quota.lane == lane)
+            .filter(|s| s.quota.confidence == Confidence::Live)
+            .filter(|s| now - s.quota.observed_at <= max_age)
+            .and_then(|s| lane_window(&s.quota.windows, now))
+            .is_some_and(|(_, used)| used < cfg.block_percent)
+}
+
 /// A lane that is on course to run out before its allowance resets, from a fresh reading.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pressure {
@@ -156,24 +221,31 @@ pub fn pressure(
     if q.confidence != Confidence::Live || now - q.observed_at > max_age {
         return None;
     }
-    q.windows
-        .iter()
-        .filter(|w| w.resets_at.is_none_or(|r| r > now))
-        .filter_map(|w| {
-            let used = w.used_percent?;
-            let projected = if w.kind == WindowKind::FiveHour {
-                used
-            } else {
-                pace::pace(w, q.observed_at, cfg.warn_percent, cfg.block_percent)
-                    .map_or(used, |p| p.projected_percent.max(used))
-            };
-            (projected >= cfg.warn_percent).then(|| Pressure {
-                window: w.label.clone(),
-                used_percent: used,
-                projected_percent: projected,
-            })
+    let of_window = |w: &QuotaWindow| {
+        let used = w.used_percent?;
+        let projected = if w.kind == WindowKind::FiveHour {
+            used
+        } else {
+            pace::pace(w, q.observed_at, cfg.warn_percent, cfg.block_percent)
+                .map_or(used, |p| p.projected_percent.max(used))
+        };
+        (projected >= cfg.warn_percent).then(|| Pressure {
+            window: w.label.clone(),
+            used_percent: used,
+            projected_percent: projected,
         })
-        .max_by(|a, b| a.projected_percent.total_cmp(&b.projected_percent))
+    };
+    // Pressed only when every pool is: the least pressed one speaks for the lane.
+    pools(&q.windows, now)
+        .iter()
+        .map(|pool| {
+            pool.iter()
+                .filter_map(of_window)
+                .max_by(|a, b| a.projected_percent.total_cmp(&b.projected_percent))
+        })
+        .collect::<Option<Vec<_>>>()?
+        .into_iter()
+        .min_by(|a, b| a.projected_percent.total_cmp(&b.projected_percent))
 }
 
 /// What the stored reading of `lane` on `host` says about starting work there.
@@ -197,7 +269,7 @@ pub fn check(
     if q.confidence == Confidence::Unknown {
         return Verdict::Clear;
     }
-    let Some((window, used)) = worst_window(&q.windows, now) else {
+    let Some((window, used)) = lane_window(&q.windows, now) else {
         return Verdict::Clear;
     };
     let max_age = Duration::minutes(cfg.interval_minutes.max(1) as i64 * STALE_AFTER_INTERVALS);
@@ -215,5 +287,82 @@ pub fn check(
         Verdict::Warn(notice)
     } else {
         Verdict::Clear
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hq_core::quota::{LaneQuota, QuotaSource, WindowKind};
+
+    fn sample(pools: &[(Option<&str>, f64)], now: DateTime<Utc>) -> Vec<Sample> {
+        let windows = pools
+            .iter()
+            .map(|(pool, used)| QuotaWindow {
+                pool: pool.map(str::to_string),
+                label: format!("{} week", pool.unwrap_or("all")),
+                kind: WindowKind::Weekly,
+                used_percent: Some(*used),
+                remaining: None,
+                resets_at: Some(now + Duration::days(1)),
+            })
+            .collect();
+        vec![Sample {
+            host: "laptop".into(),
+            quota: LaneQuota {
+                lane: "agy".into(),
+                account: None,
+                windows,
+                source: QuotaSource::Cli,
+                observed_at: now,
+                confidence: Confidence::Live,
+                reason: None,
+            },
+        }]
+    }
+
+    #[test]
+    fn one_spent_pool_leaves_the_lane_open_and_all_spent_pools_close_it() {
+        let (cfg, now) = (QuotaConfig::default(), Utc::now());
+        let one = sample(&[(Some("claude"), 99.0), (Some("gemini"), 10.0)], now);
+        assert_eq!(check(&cfg, &one, "laptop", "agy", now), Verdict::Clear);
+        assert_eq!(pressure(&cfg, &one, "laptop", "agy", now), None);
+        assert!(verified(&cfg, &one, "laptop", "agy", now));
+        for spent in [
+            sample(&[(Some("claude"), 99.0), (Some("gemini"), 98.0)], now),
+            // A limit on the whole account covers every pool.
+            sample(&[(None, 99.0), (Some("gemini"), 10.0)], now),
+        ] {
+            assert!(check(&cfg, &spent, "laptop", "agy", now).is_block());
+            assert!(pressure(&cfg, &spent, "laptop", "agy", now).is_some());
+            assert!(!verified(&cfg, &spent, "laptop", "agy", now));
+        }
+    }
+
+    #[test]
+    fn a_pool_whose_window_has_reset_is_healthy() {
+        let (cfg, now) = (QuotaConfig::default(), Utc::now());
+        let mut s = sample(&[(Some("claude"), 99.0), (Some("gemini"), 99.0)], now);
+        s[0].quota.windows[1].resets_at = Some(now - Duration::minutes(1));
+        assert_eq!(check(&cfg, &s, "laptop", "agy", now), Verdict::Clear);
+        assert_eq!(pressure(&cfg, &s, "laptop", "agy", now), None);
+        assert!(verified(&cfg, &s, "laptop", "agy", now));
+        // A spent limit on the whole account still covers the reset pool.
+        s[0].quota.windows[0].pool = None;
+        assert!(check(&cfg, &s, "laptop", "agy", now).is_block());
+    }
+
+    #[test]
+    fn an_old_or_stale_reading_is_not_verified() {
+        let (cfg, now) = (QuotaConfig::default(), Utc::now());
+        let fresh = sample(&[(None, 10.0)], now);
+        assert!(verified(&cfg, &fresh, "laptop", "agy", now));
+        let age = cfg.interval_minutes.max(1) as i64 * STALE_AFTER_INTERVALS + 1;
+        let mut old = fresh.clone();
+        old[0].quota.observed_at = now - Duration::minutes(age);
+        assert!(!verified(&cfg, &old, "laptop", "agy", now));
+        let mut stale = fresh;
+        stale[0].quota.confidence = Confidence::Stale;
+        assert!(!verified(&cfg, &stale, "laptop", "agy", now));
     }
 }

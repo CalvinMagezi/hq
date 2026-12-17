@@ -104,16 +104,42 @@ pub(super) fn cool_down(db: &Database, host: &str, lane: &str, kind: Kind) {
     cool_down_for(db, host, lane, kind, kind.words());
 }
 
+/// Words in the launch errors of `preflight` for an agent that never came up.
+const STARTUP_MARKERS: &[&str] = &["did not start on host", "ended as soon as it started"];
+/// Launch errors that point at a loaded or unreachable host, not at the agent.
+const HOST_LOAD_MARKERS: &[&str] = &["the host stopped answering", "no agent registered"];
+/// Shorter than a sign-in or limit rest: the next launch may well work.
+const STARTUP_COOLDOWN_SECS: i64 = 5 * 60;
+
+/// Whether `error` says the agent's process never came up.
+pub(crate) fn startup_failed(error: &str) -> bool {
+    STARTUP_MARKERS.iter().any(|m| error.contains(m))
+        && !HOST_LOAD_MARKERS.iter().any(|m| error.contains(m))
+}
+
+/// Rests a lane whose agent never came up, briefly.
+pub(super) fn rest_unstarted(db: &Database, host: &str, lane: &str) {
+    // The table knows three kinds; "would not launch" is the sandbox one, with its own words.
+    let kind = hq_db::lane_health::KIND_SANDBOX;
+    let until = chrono::Utc::now().timestamp() + STARTUP_COOLDOWN_SECS;
+    rest(db, host, lane, kind, "it did not start", Some(until));
+}
+
 /// `cool_down` with the reason in `words` (a fixed sentence, never agent output).
 pub(super) fn cool_down_for(db: &Database, host: &str, lane: &str, kind: Kind, words: &str) {
+    rest(db, host, lane, kind.as_str(), words, None);
+}
+
+/// Stores one cooldown under the lane's canonical name.
+fn rest(db: &Database, host: &str, lane: &str, kind: &str, words: &str, until: Option<i64>) {
     let lane = super::spec::canonical_name(lane);
     if let Err(e) = hq_db::lane_health::record_cooldown(
         db,
         host,
         lane,
-        kind.as_str(),
+        kind,
         words,
-        None,
+        until,
         chrono::Utc::now().timestamp(),
     ) {
         tracing::warn!(host, lane, error = %e, "could not rest a lane that failed");

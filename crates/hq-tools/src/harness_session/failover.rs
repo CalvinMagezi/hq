@@ -1139,7 +1139,14 @@ async fn try_attempt(
             Try::from(started)
         }
     };
-    let walk = fall_through(db, host.name(), eligible[first_at..].to_vec(), try_lane).await;
+    let walk = fall_through(
+        db,
+        host.name(),
+        true,
+        eligible[first_at..].to_vec(),
+        try_lane,
+    )
+    .await;
     let mut passed_over = refused;
     // What a failed start printed is not copied: every reason is mapped to fixed words so raw
     // CLI or stderr text is never persisted or echoed.

@@ -112,6 +112,7 @@ fn window(label: &str, kind: WindowKind, node: Option<&Value>) -> QuotaWindow {
         .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
         .map(|d| d.with_timezone(&Utc));
     QuotaWindow {
+        pool: None,
         label: label.to_string(),
         kind,
         used_percent: Some(used),

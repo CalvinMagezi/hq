@@ -24,6 +24,8 @@ fn lane(name: &str) -> Lane {
         pressure: None,
         silent: false,
         unreliable: None,
+        verified: false,
+        reserved: None,
     }
 }
 
