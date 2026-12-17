@@ -994,10 +994,22 @@ fn agents_cannot_crowd_the_operator_out() {
         host.client().call("host.status", json!({})).unwrap();
     }
     drop(silent);
-    // Authenticated pane connections beyond the cap are refused.
-    std::thread::sleep(Duration::from_millis(200));
-    let first = Client::connect_pane(dir, &token).unwrap();
-    let second = Client::connect_pane(dir, &token).unwrap();
+    // Authenticated pane connections beyond the cap are refused. The host frees the silent
+    // connections' slots when it notices they closed, which on a loaded machine is later than any
+    // fixed pause, so ask until it has (the slots are agent slots, the panes below are checked
+    // against the pane cap).
+    let connect = || {
+        let until = Instant::now() + Duration::from_secs(10);
+        loop {
+            match Client::connect_pane(dir, &token) {
+                Ok(c) => break c,
+                Err(e) if Instant::now() > until => panic!("pane connection never opened: {e}"),
+                Err(_) => std::thread::sleep(Duration::from_millis(100)),
+            }
+        }
+    };
+    let first = connect();
+    let second = connect();
     // The host may drop the over-cap connection during hello or right after it; either refuses it.
     let refused = match Client::connect_pane(dir, &token) {
         Err(_) => true,
