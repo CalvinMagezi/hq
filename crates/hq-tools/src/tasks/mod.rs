@@ -164,6 +164,7 @@ pub(crate) fn build_task_tools(
         }),
         Box::new(update()),
         Box::new(TaskRelatedTool { db: db.clone() }),
+        Box::new(tools_ops::TaskOverviewTool { db: db.clone() }),
         Box::new(TaskDeleteTool {
             settings: settings.clone(),
             db: db.clone(),

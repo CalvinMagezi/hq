@@ -1,4 +1,5 @@
 # Tools that change things and are zone A by name: no approval for the tool as such.
+# epic_plan only files tasks (an initiative with slices and waits) and reads them back: it starts no helper, the job card stays the one yes, and it refuses a tainted chat, a helper and a connector.
 # inbox_clear only moves requests the owner does not decide into a restorable "no longer waiting" list, refuses everything the owner must decide, and is closed to helpers and background turns.
 # wait_for_host only parks a one-shot reminder for a paired machine: it refuses helper callers, is capped at 10 adds an hour and 50 pending, and the reminder it raises asks the owner to continue, it never runs the work itself.
 # config_edit, helper_setup, host_update (apply), desktop_mod (put), e2e (start), vault_export and the office tool ask for some arguments;
@@ -22,6 +23,7 @@ context_note_write
 convert_from_markdown
 desktop_mod
 e2e
+epic_plan
 file_deliver
 folder_create
 generate_image

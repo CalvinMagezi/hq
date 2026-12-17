@@ -92,6 +92,7 @@ job_card = 15
 e2e = 15
 browser = 15
 pr_merge = 15
+epic_plan = 15
 pr_watch = 15
 skill_edit = 15
 skill_manage_tool = 16
@@ -101,6 +102,7 @@ shortcuts = 18
 # 19: downstream of the tangle
 advisor = 19
 approval_note = 19
+briefs = 19
 calendar = 19
 capabilities = 19
 collection_tip = 19

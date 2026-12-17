@@ -944,6 +944,28 @@ pub(super) fn flush_digest(state: &WsState) {
     }
 }
 
+/// One due refill wait, with a context like a wake's. Returns the digest lines.
+pub(super) async fn retry_refill(
+    state: &Arc<WsState>,
+    cfg: &hq_core::config::AgentHostConfig,
+    wait: &hq_db::refill_waits::Wait,
+    now: i64,
+) -> Vec<String> {
+    let ops = HostOps(state);
+    let allowed_repos = hq_core::config::HqConfig::load()
+        .map(|c| c.github_write.repos)
+        .unwrap_or_default();
+    let ctx = Ctx {
+        db: &state.db,
+        ops: &ops,
+        thread: &wait.thread,
+        now,
+        cap: cfg.driven_session_cap(),
+        allowed_repos: &allowed_repos,
+    };
+    slots::retry_one(&ctx, wait).await
+}
+
 /// The hook `handle_due` calls: routes the wake, posts what must be said at once and queues the
 /// rest for the digest. True when the pipeline took the wake.
 pub(super) async fn dispatch(

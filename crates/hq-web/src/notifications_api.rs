@@ -1098,6 +1098,8 @@ pub(crate) async fn notification_action_handler(
     if let Err(e) = crate::handoff_api::before_answer(&state, val_id, &body.action).await {
         return e.into_response();
     }
+    // An item that points at a brief handles the brief too, so the card and the inbox agree.
+    crate::briefs_api::before_answer(&state, val_id, &body.action).await;
     use hq_db::value_items::Answered;
     let answer = record_action(&state.db, val_id, engagement);
     // A repeat of an answer already given must not count as another approval.

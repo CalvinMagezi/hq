@@ -5988,4 +5988,44 @@
     <string name="advice_blind_spots">Blind spots</string>
     <string name="advice_footer">%1$s · %2$s s</string>
     <string name="advice_running">%1$s is checking this (%2$s)…</string>
+    <string name="brief_label">Daily brief</string>
+    <string name="brief_got_it">Got it</string>
+    <string name="brief_details">Details</string>
+    <string name="brief_hide_details">Hide details</string>
+    <string name="brief_snooze">Later today</string>
+    <string name="brief_skip">Skip today</string>
+    <plurals name="brief_start">
+        <item quantity="one">Start %1$s task</item>
+        <item quantity="other">Start %1$s tasks</item>
+    </plurals>
+    <string name="brief_start_row">Start</string>
+    <string name="brief_tomorrow">Tomorrow morning</string>
+    <string name="brief_not_this">Not this one</string>
+    <string name="brief_undo">Undo</string>
+    <plurals name="brief_more_rows">
+        <item quantity="one">%1$s more not shown</item>
+        <item quantity="other">%1$s more not shown</item>
+    </plurals>
+    <string name="brief_receipt_acked">Got it.</string>
+    <string name="brief_receipt_snoozed">I\'ll bring it back in a few hours.</string>
+    <string name="brief_receipt_skipped">Skipped for today.</string>
+    <string name="brief_receipt_started">Sent to the chat. Allow the job card there and the helpers begin.</string>
+    <string name="brief_receipt_tomorrow">It leads tomorrow morning\'s brief.</string>
+    <string name="brief_receipt_dismissed">Kept off the list for three days.</string>
+    <string name="brief_failed">That did not go through. Try again.</string>
+    <string name="brief_section_needs_you">Needs you</string>
+    <string name="brief_section_due">Due</string>
+    <string name="brief_section_helpers">Helpers</string>
+    <string name="brief_section_done">Done today</string>
+    <string name="brief_section_stuck">Stuck</string>
+    <string name="brief_section_lanes">Next steps</string>
+    <string name="brief_section_carry">Carried from yesterday</string>
+    <string name="brief_section_topic">Went quiet</string>
+    <string name="brief_section_ci">Checks settled</string>
+    <string name="brief_section_allowance">Allowance</string>
+    <string name="brief_section_open">Still open</string>
+    <string name="brief_section_tonight">Tonight or tomorrow</string>
+    <string name="brief_slot_morning">Today</string>
+    <string name="brief_slot_midday">Moving</string>
+    <string name="brief_slot_evening">Today in review</string>
 </resources>

@@ -39,8 +39,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub use backend::{
-    AwaitingAgent, ClaudeQuotaProfile, CommandRun, EgressDecision, Host, HostBackend, HostEvent,
-    HostEvents, HostPicture, QuotaAsk, QuotaProfile, RealPaths, UpdateOp,
+    AwaitingAgent, ClaudeQuotaProfile, CodexQuotaProfile, CommandRun, EgressDecision, Host,
+    HostBackend, HostEvent, HostEvents, HostPicture, QuotaAsk, QuotaProfile, RealPaths, UpdateOp,
 };
 
 #[cfg(unix)]
@@ -86,6 +86,22 @@ impl AgentHostError {
 
     pub fn is_unreachable(&self) -> bool {
         matches!(self, AgentHostError::Unreachable { .. })
+    }
+
+    /// The request field the host does not know, when it refused the call for that: a host built
+    /// before HQ added the field rejects the whole request with serde's bare "unknown field `x`".
+    /// That says the host is older than HQ, which is the owner's to fix by updating it; it says
+    /// nothing about the work being asked for.
+    pub fn unknown_field(&self) -> Option<&str> {
+        let AgentHostError::Api { code, message } = self else {
+            return None;
+        };
+        if code != "invalid_params" {
+            return None;
+        }
+        let rest = message.split("unknown field `").nth(1)?;
+        let field = rest.split('`').next()?;
+        (!field.is_empty() && field.len() <= 40).then_some(field)
     }
 }
 
@@ -198,6 +214,11 @@ pub struct PendingDialog {
     /// Something was cut: the whole dialog was too long, or (in a listing) a field was shortened.
     #[serde(default)]
     pub truncated: bool,
+    /// The command (or path) itself may be incomplete, as against a long dialog whose command is
+    /// whole (a big diff or heredoc body cut from `text`). `None` from a host that does not say:
+    /// `truncated` then stands for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command_cut: Option<bool>,
     /// Every line of the dialog; only in a full read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
@@ -207,6 +228,11 @@ pub struct PendingDialog {
 }
 
 impl PendingDialog {
+    /// Whether the command or path the dialog shows may be missing a part.
+    pub fn command_is_cut(&self) -> bool {
+        self.command_cut.unwrap_or(self.truncated)
+    }
+
     /// The verb of what answering yes would lose, from the command it shows (N17).
     pub fn losing_verb(&self) -> Option<&'static str> {
         hq_core::losing::dialog_verb(&self.kind, self.command.as_deref())

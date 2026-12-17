@@ -21,7 +21,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::agent_host::{
-    self, ClaudeQuotaProfile, Host, HostBackend, QuotaAsk, QuotaProfile, blocking,
+    self, ClaudeQuotaProfile, CodexQuotaProfile, Host, HostBackend, QuotaAsk, QuotaProfile,
+    blocking,
 };
 use crate::lane_pace::{self as pace, Pace};
 use hq_tool_api::registry::HqTool;
@@ -118,6 +119,25 @@ pub fn claude_profiles(cfg: &HqConfig) -> Vec<ClaudeQuotaProfile> {
             Some(ClaudeQuotaProfile {
                 lane: name.clone(),
                 config_dir: Some(dir),
+            })
+        })
+        .collect()
+}
+
+/// Codex profiles with their own `CODEX_HOME` (and no custom `quota.command`): a second
+/// subscription is a seat of its own, read from its own session logs.
+pub fn codex_profiles(cfg: &HqConfig) -> Vec<CodexQuotaProfile> {
+    cfg.agent_host
+        .harness_profiles
+        .iter()
+        .filter_map(|(name, p)| {
+            if p.quota.is_some() || !matches!(p.base.as_str(), "codex") {
+                return None;
+            }
+            let home = crate::lane_gate::own_codex_home(p)?;
+            Some(CodexQuotaProfile {
+                lane: name.clone(),
+                home: Some(home.to_string()),
             })
         })
         .collect()
@@ -315,6 +335,7 @@ pub fn read_hosts(
                 disabled: q.disabled_lanes(),
                 custom: profiles(cfg),
                 claude_profiles: claude_profiles(cfg),
+                codex_profiles: codex_profiles(cfg),
             };
             std::thread::scope(|scope| {
                 let workers: Vec<_> = owned

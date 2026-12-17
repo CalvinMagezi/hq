@@ -56,6 +56,11 @@ pub(super) fn classify(error: &str) -> Fault {
             "The branch changed on GitHub after HQ pushed it, so HQ did not overwrite it: {why}"
         ));
     }
+    // A host older than HQ does not know a field of the request: the owner updates it, and the
+    // same push then goes through. Parking would blame work that is fine.
+    if low.contains("publish waiting:") && low.contains("older than hq") {
+        return Fault::Owner(why);
+    }
     if low.contains("is paused")
         || low.contains("pending_owner_approval")
         || [

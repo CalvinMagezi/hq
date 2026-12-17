@@ -2249,3 +2249,48 @@ async fn an_idle_helper_that_never_finished_a_turn_is_stuck_and_a_moving_screen_
         "the item leaves the inbox when the screen moves"
     );
 }
+
+#[test]
+fn a_long_dialog_is_shown_by_what_it_asks_and_offers() {
+    let option = |id, label: &str, remember| hq_tools::agent_host::PendingOption {
+        id,
+        label: label.into(),
+        remember,
+        typed: false,
+        selected: id == 1,
+    };
+    let mut d = hq_tools::agent_host::PendingDialog {
+        kind: "command".into(),
+        question: Some("Do you want to proceed?".into()),
+        command: Some("cat > notes.md <<'EOF'\nline one\nline two".into()),
+        options: vec![
+            option(1, "Yes", false),
+            option(2, "Yes, and don't ask again", true),
+            option(3, "No", false),
+        ],
+        truncated: true,
+        command_cut: Some(false),
+        text: None,
+        cwd: None,
+    };
+    let card = decisive_part(&d).unwrap();
+    assert!(card.starts_with("Do you want to proceed?\nAbout a command: cat > notes.md"));
+    assert!(card.contains("(and 2 more lines)"), "{card}");
+    assert!(
+        card.contains("2. Yes, and don't ask again (keeps allowing it)"),
+        "{card}"
+    );
+    assert!(!card.contains("line two"), "the body is left out: {card}");
+    d.kind = "edit".into();
+    d.command = Some("src/big.rs".into());
+    assert!(
+        decisive_part(&d)
+            .unwrap()
+            .contains("About a file change: src/big.rs")
+    );
+    d.kind = "question".into();
+    assert!(
+        decisive_part(&d).is_none(),
+        "a question is shown as the screen shows it"
+    );
+}

@@ -127,6 +127,7 @@ pub const HANDOFF_ALLOWLIST: &[&str] = &[
 pub const TASKS_ALLOWLIST: &[&str] = &[
     "task_list",
     "task_get",
+    "task_overview",
     "task_related",
     "task_comment_list",
     "task_create",

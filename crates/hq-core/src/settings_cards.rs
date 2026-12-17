@@ -45,6 +45,8 @@ pub enum Card {
     Topics,
     /// Which kinds of update reach the phone, and a pause.
     Notifications,
+    /// The morning, midday and evening briefs: which are on and when they come.
+    Briefs,
     /// Spending limits, lowered only: raising one is done on the Spending page.
     Spending,
     /// Which calendar HQ saves events to. The phone holds it, so the phone draws and writes it.
@@ -59,6 +61,7 @@ impl Card {
         Card::Memory,
         Card::Topics,
         Card::Notifications,
+        Card::Briefs,
         Card::Spending,
         Card::Calendar,
     ];
@@ -71,6 +74,7 @@ impl Card {
             Card::Memory => "memory",
             Card::Topics => "topics",
             Card::Notifications => "notifications",
+            Card::Briefs => "briefs",
             Card::Spending => "spending",
             Card::Calendar => "calendar",
         }
@@ -90,6 +94,7 @@ impl Card {
             Card::Memory => "Memory",
             Card::Topics => "Topics",
             Card::Notifications => "Notifications",
+            Card::Briefs => "Daily briefs",
             Card::Spending => "Spending limits",
             Card::Calendar => "Calendar",
         }
@@ -105,6 +110,7 @@ impl Card {
             }
             Card::Topics => "topics on or off, and how long a quiet topic waits",
             Card::Notifications => "which kinds of update reach your phone, and a pause",
+            Card::Briefs => "which of the morning, midday and evening briefs come, and when",
             Card::Spending => {
                 "a spending limit, lower only (raising one is done on the Spending page)"
             }
@@ -120,6 +126,7 @@ impl Card {
             | Card::Memory
             | Card::Topics
             | Card::Notifications
+            | Card::Briefs
             | Card::Spending => Home::Server,
             Card::Calendar => Home::Device,
         }
@@ -134,6 +141,7 @@ impl Card {
             Card::Memory => "hq://settings/memory",
             Card::Topics => "hq://settings/topics",
             Card::Notifications => "hq://settings/notifications",
+            Card::Briefs => "hq://settings/suggests",
             Card::Spending => "hq://settings/spending",
             Card::Calendar => "hq://settings/calendar",
         }

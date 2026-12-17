@@ -10,7 +10,7 @@ use crate::WsState;
 
 /// The key and the name the card gives it.
 pub(super) const SWITCHES: &[(&str, &str)] = &[
-    ("daemon.daily_brief", "Daily brief"),
+    ("daemon.daily_brief", "Daily briefs"),
     ("daemon.reminders", "Reminders ring"),
     ("daemon.collection_tip", "Weekly note tip"),
     ("daemon.tool_failure_digest", "Weekly tool failures"),

@@ -104,7 +104,14 @@ fn check_text(title: &str, body: &str) -> Result<()> {
 }
 
 /// What the host said, as a refusal the helper can act on.
-fn host_refusal(e: AgentHostError) -> anyhow::Error {
+fn host_refusal(host: &str, e: AgentHostError) -> anyhow::Error {
+    if let Some(field) = e.unknown_field() {
+        // The words "older than HQ" are what the pipeline reads to wait for the owner instead of
+        // parking the task: nothing is wrong with the work.
+        return anyhow::anyhow!(
+            "publish waiting: the host on {host} is older than HQ and does not know `{field}`. The owner can update it with host_update; publishing is tried again after that."
+        );
+    }
     match e {
         AgentHostError::Api { code, message } => {
             anyhow::anyhow!(
@@ -235,7 +242,7 @@ pub(super) async fn publish_replacing(
         max_bytes: cfg.bytes(),
         replace: replace.map(str::to_string),
     };
-    let plan = call(&host, &ask).await?;
+    let plan = call(db, &host, &ask).await?;
     // A job card the owner approved names this repository and this branch: nothing else is allowed
     // by it, and every other check below and in the host still runs.
     let carded = super::job_card::allows_publish(
@@ -258,7 +265,7 @@ pub(super) async fn publish_replacing(
     ask.check_only = false;
     ask.repo_slug = Some(plan.repo.clone());
     credit_body(cfg, &plan.repo, &mut ask.body);
-    let done = call(&host, &ask).await?;
+    let done = call(db, &host, &ask).await?;
     record(db, session_id, &wt, &done);
     Ok(published(&done))
 }
@@ -277,9 +284,30 @@ fn credit_body(cfg: &PublishConfig, repo: &str, body: &mut String) {
     }
 }
 
-async fn call(host: &Host, ask: &PublishAsk) -> Result<PublishOutcome> {
+async fn call(db: &Database, host: &Host, ask: &PublishAsk) -> Result<PublishOutcome> {
     let (host, ask) = (host.clone(), ask.clone());
-    agent_host::blocking(move || host.worktree_publish(&ask).map_err(host_refusal)).await?
+    let name = host.name().to_string();
+    let asked = agent_host::blocking(move || host.worktree_publish(&ask)).await?;
+    match asked {
+        Ok(done) => {
+            // It did what it was asked, so an earlier "too old" mark no longer stands.
+            let _ = hq_db::host_builds::clear_refused(db, &name);
+            Ok(done)
+        }
+        Err(e) => {
+            // The same reading `host_builds::behind::is_refusal` has (which sits in a higher layer).
+            if e.unknown_field().is_some()
+                || matches!(
+                    e.code(),
+                    Some("unknown_method" | "gate_denied" | "host_too_old")
+                )
+            {
+                // Raises the out-of-date item with the way to update (`host_builds::behind`).
+                let _ = hq_db::host_builds::note_refused(db, &name, chrono::Utc::now().timestamp());
+            }
+            Err(host_refusal(&name, e))
+        }
+    }
 }
 
 fn pending(repo: &str) -> Value {
@@ -762,6 +790,53 @@ mod tests {
         let mut short = "Why.".to_string();
         credit_body(&credited(&["*"]), "a/b", &mut short);
         assert_eq!(short, format!("Why.\n\n{TRAILER}"));
+    }
+
+    #[tokio::test]
+    async fn a_host_older_than_hq_is_named_and_marked_not_blamed_on_the_work() {
+        const OLD: &str = r#"{"error":{"code":"invalid_params","message":"unknown field `replace`, expected one of `path`, `branch`"}}"#;
+        let f = fixture(OLD);
+        // The host this session runs on is known to the builds table, as the daemon's look makes it.
+        f.db.with_conn(|c| {
+            c.execute(
+                "INSERT INTO host_builds (host, version, git_sha, reachable, checked_at) VALUES ('local', '0.9.1-main.1', '', 1, 1)",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let err = f.publish(&listed()).await.unwrap_err().to_string();
+        assert!(
+            err.contains("publish waiting:")
+                && err.contains("older than HQ")
+                && err.contains("`replace`"),
+            "{err}"
+        );
+        assert!(!err.contains("publish refused"), "{err}");
+        // The out-of-date item is raised for it by the daily look at the builds table.
+        let marked: Option<i64> =
+            f.db.with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT refused_at FROM host_builds WHERE host = 'local'",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        assert!(marked.is_some(), "the host was not marked as refusing");
+        // A host that answers after an update clears the mark.
+        std::fs::write(f.dir.path().join("real.json"), DONE).unwrap();
+        f.publish(&listed()).await.unwrap();
+        let marked: Option<i64> =
+            f.db.with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT refused_at FROM host_builds WHERE host = 'local'",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        assert!(marked.is_none(), "the mark stayed after the host did it");
     }
 
     #[tokio::test]

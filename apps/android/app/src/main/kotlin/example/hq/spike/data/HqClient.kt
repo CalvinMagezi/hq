@@ -322,6 +322,10 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
     suspend fun nowSuggestions(): List<example.hq.spike.ui.chat.NowSuggestion> =
         send(authed("/api/suggestions/now").build()) { example.hq.spike.ui.chat.NowSuggestions.parse(it) }
 
+    /** The brief HQ has for now, or none: no brief, an HQ without the route, or a body that is not what HQ sends. */
+    suspend fun currentBrief(): example.hq.spike.ui.chat.Brief? =
+        send(authed("/api/briefs/current").build()) { example.hq.spike.ui.chat.Briefs.parse(it) }
+
     /** Whether HQ has a live skill named [name] under `skills/<name>/SKILL.md`. Cached once per session; fails closed on any error. */
     suspend fun hasSkill(name: String): Boolean {
         val cached = skillsCache

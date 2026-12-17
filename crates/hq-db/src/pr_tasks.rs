@@ -44,3 +44,74 @@ pub fn initiative_progress(conn: &Connection, initiative: &str) -> Result<(i64, 
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?)
 }
+
+/// One slice of an epic as the owner reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EpicRow {
+    pub display_id: String,
+    pub title: String,
+    pub status: String,
+    /// The newest pull request HQ produced for it, if any.
+    pub pr_url: Option<String>,
+    /// Display ids of the slices it waits on.
+    pub waits_on: Vec<String>,
+}
+
+/// The slices of an initiative in the order they were filed (top-level and follow-up tasks alike),
+/// archived ones excluded.
+pub fn epic_rows(conn: &Connection, initiative: &str) -> Result<Vec<EpicRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT t.id, t.display_id, t.title, t.status,
+           (SELECT l.ref FROM task_links l WHERE l.task_id = t.id AND l.kind = 'pr'
+              AND l.direction = 'produced' ORDER BY l.id DESC LIMIT 1)
+         FROM tasks t WHERE t.initiative_id = ?1 AND t.archived_at IS NULL ORDER BY t.rowid",
+    )?;
+    let base: Vec<(String, EpicRow)> = stmt
+        .query_map(params![initiative], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                EpicRow {
+                    display_id: r.get(1)?,
+                    title: r.get(2)?,
+                    status: r.get(3)?,
+                    pr_url: r.get(4)?,
+                    waits_on: Vec::new(),
+                },
+            ))
+        })?
+        .filter_map(|r| r.ok())
+        .collect();
+    let mut deps = conn.prepare(
+        "SELECT b.display_id FROM task_dependencies d JOIN tasks b ON b.id = d.depends_on_task_id
+         WHERE d.task_id = ?1 ORDER BY b.rowid",
+    )?;
+    let mut rows = Vec::with_capacity(base.len());
+    for (id, mut row) in base {
+        row.waits_on = deps
+            .query_map(params![id], |r| r.get::<_, String>(0))?
+            .filter_map(|r| r.ok())
+            .collect();
+        rows.push(row);
+    }
+    Ok(rows)
+}
+
+/// The table the owner reads: one line per slice, its state, its pull request and what it waits on.
+pub fn epic_table(rows: &[EpicRow]) -> String {
+    rows.iter()
+        .map(|r| {
+            let pr = r
+                .pr_url
+                .as_deref()
+                .map(|u| format!(", {u}"))
+                .unwrap_or_default();
+            let waits = if r.waits_on.is_empty() {
+                String::new()
+            } else {
+                format!(", waits on {}", r.waits_on.join(" "))
+            };
+            format!("- {} {} ({}{pr}{waits})", r.display_id, r.title, r.status)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}

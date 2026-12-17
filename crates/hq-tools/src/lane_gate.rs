@@ -24,8 +24,16 @@ fn lane_of_kind(kind: &str) -> Option<&'static str> {
     }
 }
 
-/// The quota lane a harness name or profile draws on. A profile with its own `quota.command`
-/// or a Claude profile with its own `CLAUDE_CONFIG_DIR` is its own lane; any other profile shares
+/// The `CODEX_HOME` a Codex profile launches with: its own login, so its own seat.
+pub fn own_codex_home(p: &hq_core::config::HarnessProfileConfig) -> Option<&str> {
+    p.env
+        .get("CODEX_HOME")
+        .map(String::as_str)
+        .filter(|v| !v.is_empty())
+}
+
+/// The quota lane a harness name or profile draws on. A profile with its own `quota.command`,
+/// a Claude profile with its own `CLAUDE_CONFIG_DIR` or a Codex profile with its own `CODEX_HOME` is its own lane; any other profile shares
 /// its base's login. `None` means HQ has no reading for it and never gates it.
 pub fn lane_for(cfg: &AgentHostConfig, harness: &str) -> Option<String> {
     let profile = cfg.harness_profiles.get(harness).or_else(|| {
@@ -42,9 +50,35 @@ pub fn lane_for(cfg: &AgentHostConfig, harness: &str) -> Option<String> {
         {
             Some(harness.to_string())
         }
+        Some(p) if lane_of_kind(&p.base) == Some("codex") && own_codex_home(p).is_some() => {
+            Some(harness.to_string())
+        }
         Some(p) => lane_of_kind(&p.base).map(str::to_string),
         None => lane_of_kind(harness).map(str::to_string),
     }
+}
+
+/// The profiles that are extra seats of the built-in agent `entry`: they run on a login of their
+/// own (`lane_for` gives them a lane of their own) and are routed to by HQ itself. A Codex seat
+/// (`CODEX_HOME`) is, unless `auto_route: false`. A Claude profile or one with its own `quota`
+/// command is only when `auto_route: true`, because such profiles may be another person's or
+/// employer's account that the owner set up to be named, never to be picked for them.
+/// Empty for a name that is not a built-in agent. Alphabetical, so the order never changes between
+/// two picks.
+pub fn seats_of(cfg: &AgentHostConfig, entry: &str) -> Vec<String> {
+    let Some(kind) = lane_of_kind(entry) else {
+        return Vec::new();
+    };
+    cfg.harness_profiles
+        .iter()
+        .filter(|(name, p)| {
+            name.as_str() != entry
+                && p.auto_route.unwrap_or_else(|| own_codex_home(p).is_some())
+                && lane_of_kind(&p.base) == Some(kind)
+                && lane_for(cfg, name).as_deref() == Some(name.as_str())
+        })
+        .map(|(name, _)| name.clone())
+        .collect()
 }
 
 /// The worst window of a lane, as the gate saw it.

@@ -26,6 +26,8 @@ pub(super) struct FakeOps {
     /// What `harness_session_publish` answers.
     pub(super) publish: StdMutex<Option<Value>>,
     pub(super) fail_spawn: bool,
+    /// When set, a start fails with this text instead of "no host".
+    pub(super) spawn_error: StdMutex<Option<String>>,
     pub(super) db: Option<Arc<Database>>,
     /// What `git remote get-url origin` names on any computer; `None` is a folder with no GitHub origin.
     pub(super) origin: Option<String>,
@@ -77,6 +79,9 @@ impl Ops for FakeOps {
                 .unwrap()
                 .clone()
                 .unwrap_or_else(|| json!({"status": "published", "url": PR_URL})));
+        }
+        if let Some(e) = self.spawn_error.lock().unwrap().clone() {
+            anyhow::bail!("{e}");
         }
         if self.fail_spawn {
             anyhow::bail!("no host");
@@ -802,6 +807,90 @@ async fn a_start_that_fails_is_named_and_skipped() {
     assert!(lines[0].contains("Could not start"));
 }
 
+const NO_LANE: &str = "no agent can take code work right now: codex (at its quota block line), claude-code (resting for about 40 more minutes: login). Name one with harness, or fix the first";
+
+#[tokio::test]
+async fn work_that_no_lane_can_take_waits_and_starts_by_itself_when_one_is_free() {
+    let (db, card) = world();
+    grant_repo(&db);
+    new_task(&db, "tk-0", "task 0");
+    new_task(&db, "tk-1", "task 1");
+    let ops = FakeOps {
+        db: Some(db.clone()),
+        spawn_error: StdMutex::new(Some(NO_LANE.to_string())),
+        ..FakeOps::default()
+    };
+    // The refill meets the wall once and stops: the second task is not tried.
+    let lines = slots::refill_from_queue(&ctx(&db, &ops, 3), &card, "in-1").await;
+    assert_eq!(ops.calls_to(SPAWN_TOOL).len(), 1);
+    assert!(
+        lines.iter().any(|l| l.contains("tries again by itself")),
+        "{lines:?}"
+    );
+    // A second refill that fails the same way does not say it again.
+    let again = slots::refill_from_queue(&ctx(&db, &ops, 3), &card, "in-1").await;
+    assert!(
+        !again.iter().any(|l| l.contains("tries again by itself")),
+        "{again:?}"
+    );
+    let waits = hq_db::refill_waits::due(&db, i64::MAX).unwrap();
+    assert_eq!(waits.len(), 1);
+    // Due, still no lane: quiet, scheduled further out.
+    let wait = waits[0].clone();
+    let at = wait.next_at;
+    let quiet = slots::retry_one(&ctx_at(&db, &ops, at), &wait).await;
+    assert!(quiet.is_empty(), "{quiet:?}");
+    let later = hq_db::refill_waits::due(&db, i64::MAX).unwrap();
+    assert_eq!(later[0].tries, 1);
+    assert!(later[0].next_at > at + 200);
+    // A lane is free: the work starts and the wait is gone.
+    *ops.spawn_error.lock().unwrap() = None;
+    let started = slots::retry_one(&ctx_at(&db, &ops, later[0].next_at), &later[0]).await;
+    assert!(
+        started.iter().any(|l| l.starts_with("Started")),
+        "{started:?}"
+    );
+    assert!(hq_db::refill_waits::due(&db, i64::MAX).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_wait_for_a_lane_is_dropped_when_the_card_ends_or_a_day_passes() {
+    let (db, short) = world();
+    grant_repo(&db);
+    new_task(&db, "tk-0", "task 0");
+    let day = hq_db::refill_waits::GIVE_UP_SECS;
+    let card = job_cards::create(
+        &db,
+        &format!("web:{THREAD}"),
+        (FOLDER, "laptop", "example/repo", BRANCH),
+        (2 * day, 4),
+        NOW,
+    )
+    .unwrap();
+    let ops = FakeOps {
+        spawn_error: StdMutex::new(Some(NO_LANE.to_string())),
+        ..FakeOps::default()
+    };
+    slots::refill_from_queue(&ctx(&db, &ops, 3), &card, "in-1").await;
+    let wait = hq_db::refill_waits::due(&db, i64::MAX).unwrap().remove(0);
+    let lines = slots::retry_one(&ctx_at(&db, &ops, wait.since + day + 1), &wait).await;
+    assert!(lines[0].contains("stopped waiting"), "{lines:?}");
+    assert!(hq_db::refill_waits::due(&db, i64::MAX).unwrap().is_empty());
+    // A wait whose card has ended is dropped without a word.
+    slots::refill_from_queue(&ctx(&db, &ops, 3), &card, "in-1").await;
+    let wait = hq_db::refill_waits::due(&db, i64::MAX).unwrap().remove(0);
+    let quiet = slots::retry_one(&ctx_at(&db, &ops, short.ends_at + 3 * day), &wait).await;
+    assert!(quiet.is_empty(), "{quiet:?}");
+    assert!(hq_db::refill_waits::due(&db, i64::MAX).unwrap().is_empty());
+    // A different error is not a wait at all.
+    let ops = FakeOps {
+        fail_spawn: true,
+        ..FakeOps::default()
+    };
+    slots::refill_from_queue(&ctx(&db, &ops, 3), &card, "in-1").await;
+    assert!(hq_db::refill_waits::due(&db, i64::MAX).unwrap().is_empty());
+}
+
 #[test]
 fn the_digest_is_one_message_per_chat() {
     queue_digest("t-a", vec!["one".into(), "two".into()]);
@@ -1338,6 +1427,39 @@ async fn a_push_waiting_for_the_owner_waits_instead_of_parking_and_publishes_whe
 }
 
 #[tokio::test]
+async fn a_host_older_than_hq_holds_the_push_until_it_is_updated_and_never_parks_the_work() {
+    let old = "publish waiting: the host on mac is older than HQ and does not know `replace`. The owner can update it with host_update; publishing is tried again after that.";
+    let (db, ops, task, reviewer) = approved(vec![
+        Err(old.to_string()),
+        Err(old.to_string()),
+        published_ok(),
+    ])
+    .await;
+    let card = job_cards::active_for_scope(&db, &format!("web:{THREAD}"), NOW)
+        .unwrap()
+        .unwrap();
+    let scope = scope_of(&card);
+    let r = row(&db, &reviewer);
+    // The owner hears once, and the task is not blamed.
+    let out = review_reported(&ctx(&db, &ops, 3), &r, Some(&task), Some(&scope)).await;
+    assert!(out.deferred && out.notices.len() == 1, "{out:?}");
+    assert!(out.notices[0].contains("older than HQ"), "{out:?}");
+    assert_ne!(status_of(&db, &task), t::STATUS_BLOCKED);
+    // Still old at the next look: not announced again, still not parked.
+    let due = NOW + 400;
+    let again = review_reported(&ctx_at(&db, &ops, due), &r, Some(&task), Some(&scope)).await;
+    assert!(again.deferred && again.notices.is_empty(), "{again:?}");
+    assert_ne!(status_of(&db, &task), t::STATUS_BLOCKED);
+    // Updated: the same push goes through.
+    let last = review_reported(&ctx_at(&db, &ops, due + 400), &r, Some(&task), Some(&scope)).await;
+    assert!(
+        !last.deferred && last.digest[0].contains(PR_URL),
+        "{last:?}"
+    );
+    assert_eq!(status_of(&db, &task), t::STATUS_READY_FOR_REVIEW);
+}
+
+#[tokio::test]
 async fn a_push_that_fails_for_a_passing_reason_is_retried_then_parked_at_the_limit() {
     let script = vec![Err("publish failed: the host is unreachable".to_string())];
     let (db, ops, task, reviewer) = approved(script).await;
@@ -1401,6 +1523,14 @@ async fn a_refusal_of_the_work_parks_at_once_but_a_login_or_a_pause_waits_for_th
             "{waits}"
         );
     }
+    // A host older than HQ waits for its update, in the words `host_refusal` writes; the same
+    // field refusal said another way (the host's bare serde text) would park, so the words matter.
+    assert!(matches!(
+        publish::classify(
+            "publish waiting: the host on mac is older than HQ and does not know `replace`. The owner can update it with host_update; publishing is tried again after that."
+        ),
+        publish::Fault::Owner(_)
+    ));
     assert!(matches!(
         publish::classify("the owner declined pull requests for example/repo; do not ask again"),
         publish::Fault::Park(_)

@@ -58,6 +58,9 @@ pub(crate) struct Request {
     /// Claude Code profiles with their own `CLAUDE_CONFIG_DIR` (separate login and quota).
     #[serde(default)]
     pub claude_profiles: Vec<claude::ProfileSpec>,
+    /// Codex seats with their own `CODEX_HOME` (separate login and allowance).
+    #[serde(default)]
+    pub codex_profiles: Vec<codex::ProfileSpec>,
 }
 
 /// Clamps a percentage into 0..=100; `None` for a value that is not a number.
@@ -113,8 +116,9 @@ pub(crate) fn collect(req: &Request) -> Vec<LaneQuota> {
     let mut jobs: Vec<(String, Job)> = Vec::new();
     for kind in KINDS {
         let off = req.disabled.iter().any(|d| d == kind);
-        let overridden =
-            *kind == "claude" && req.claude_profiles.iter().any(|p| p.lane == "claude");
+        let overridden = (*kind == "claude"
+            && req.claude_profiles.iter().any(|p| p.lane == "claude"))
+            || (*kind == "codex" && req.codex_profiles.iter().any(|p| p.lane == "codex"));
         if off || overridden || !wanted(kind) || !installed(kind) {
             continue;
         }
@@ -129,6 +133,16 @@ pub(crate) fn collect(req: &Request) -> Vec<LaneQuota> {
         jobs.push((
             spec.lane.clone(),
             Box::new(move || vec![claude::read_profile(&spec.lane, spec.config_dir.as_deref())]),
+        ));
+    }
+    for spec in &req.codex_profiles {
+        if !wanted(&spec.lane) || req.disabled.contains(&spec.lane) || !installed("codex") {
+            continue;
+        }
+        let spec = spec.clone();
+        jobs.push((
+            spec.lane.clone(),
+            Box::new(move || vec![codex::read_profile(&spec.lane, spec.home.as_deref())]),
         ));
     }
     for spec in &req.custom {
@@ -206,6 +220,7 @@ mod tests {
             disabled: KINDS.iter().map(|k| k.to_string()).collect(),
             custom: Vec::new(),
             claude_profiles: Vec::new(),
+            codex_profiles: Vec::new(),
         };
         assert!(collect(&req).is_empty());
     }

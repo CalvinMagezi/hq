@@ -141,6 +141,7 @@ pub fn create_default_registry(
         vault_path.clone(),
     ));
     tools.extend(inbox_clear::create_inbox_clear_tools(db.clone(), config));
+    tools.extend(hq_tools::epic_plan::create_epic_plan_tools(db.clone()));
     tools.extend(hq_tools::identity_note::create_identity_note_tools(
         vault_path.clone(),
         db.clone(),

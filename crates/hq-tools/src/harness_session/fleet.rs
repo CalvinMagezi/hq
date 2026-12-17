@@ -265,6 +265,7 @@ mod tests {
                     cwd: None,
                     options: Vec::new(),
                     truncated: false,
+                    command_cut: None,
                     text: None,
                 })
             }),

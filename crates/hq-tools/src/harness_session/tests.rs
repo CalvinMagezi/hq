@@ -4711,6 +4711,7 @@ fn command_dialog(kind: &str, command: &str, truncated: bool) -> crate::agent_ho
             option(3, "No", false),
         ],
         truncated,
+        command_cut: None,
         text: None,
         cwd: None,
     }

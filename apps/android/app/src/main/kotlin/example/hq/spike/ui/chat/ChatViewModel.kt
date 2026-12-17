@@ -84,7 +84,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     var isGithubConnected: () -> Boolean = { false }
 
     val actions = ChatActions(
-        onDraft = ::setDraft, onDictate = dictation::start, onStopDictating = dictation::stop, onSend = ::send, onRetrySend = ::retrySend, onRemoveQueued = ::removeQueued, onQuickReply = ::quickReply, onQuickOther = ::replyTo, onNowPick = ::pickNow, onNowAnswer = ::answerNow, onStop = ::stop, onRetry = ::retry,
+        onDraft = ::setDraft, onDictate = dictation::start, onStopDictating = dictation::stop, onSend = ::send, onRetrySend = ::retrySend, onRemoveQueued = ::removeQueued, onQuickReply = ::quickReply, onQuickOther = ::replyTo, onNowPick = ::pickNow, onNowAnswer = ::answerNow,
+        brief = BriefActions(onToggle = ::toggleBrief, onGotIt = { actOnBrief("ack", BriefReceipt.Acked) }, onSnooze = { actOnBrief("snooze", BriefReceipt.Snoozed) }, onSkip = { actOnBrief("skip", BriefReceipt.Skipped) }, onStart = ::startFromBrief, onChoose = ::chooseOnBrief, onUndo = ::undoBrief),
+        onStop = ::stop, onRetry = ::retry,
         onBackToMain = ::backToMain, onOpenChat = ::openThread,
         onUndo = ::noticeAction, onDismissNotice = { _state.update { it.copy(notice = null) } },
         onNotice = { text -> _state.update { it.copy(notice = Notice(text)) } },
@@ -204,6 +206,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     event.threadId?.let { loadMessages(it, recent = true) }
                     refreshChats()
                     refreshNow()
+                    refreshBrief()
                     localOffers.maybeMessaging(threadMatches = true, stopped = event.stopped)
                 }
             }
@@ -419,6 +422,87 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun refreshNow() {
         val picked = try { client.nowSuggestions() } catch (e: HqUnavailable) { return }
         _state.update { it.copy(now = picked) }
+    }
+
+    /** What HQ has for the brief slot right now. Keeps the last answer when HQ is not reachable, and shows none from an HQ without the route. */
+    private suspend fun refreshBrief() {
+        val found = try { client.currentBrief() } catch (e: HqUnavailable) { return }
+        _state.update { it.copy(brief = found) }
+    }
+
+    private fun toggleBrief() = _state.update { it.copy(briefOpen = !it.briefOpen) }
+
+    /** The line that replaces the card for a few seconds; it clears itself unless a newer one took its place. */
+    private fun showBriefReceipt(what: BriefReceipt, id: String) {
+        val mine = BriefReceiptState(what, id)
+        _state.update { it.copy(brief = null, briefOpen = false, briefBusy = false, briefFailed = false, briefRefused = null, briefReceipt = mine) }
+        viewModelScope.launch {
+            delay(Briefs.RECEIPT_MS)
+            _state.update { if (it.briefReceipt == mine) it.copy(briefReceipt = null) else it }
+            refreshBrief()
+        }
+    }
+
+    private fun briefTapFailed(e: Exception) {
+        android.util.Log.w("ChatViewModel", "a tap on the brief did not go through", e)
+        _state.update { it.copy(briefBusy = false, briefFailed = true, briefRefused = null) }
+    }
+
+    /** Got it, Later today or Skip today: HQ is told, and the card becomes one line with Undo. */
+    private fun actOnBrief(act: String, what: BriefReceipt) {
+        val brief = _state.value.brief ?: return
+        if (_state.value.briefBusy) return
+        _state.update { it.copy(briefBusy = true, briefFailed = false, briefRefused = null) }
+        viewModelScope.launch {
+            try {
+                client.postJson("/api/briefs/${brief.id}/$act")
+                showBriefReceipt(what, brief.id)
+            } catch (e: Exception) { briefTapFailed(e) }
+        }
+    }
+
+    private fun undoBrief() {
+        val receipt = _state.value.briefReceipt ?: return
+        _state.update { it.copy(briefReceipt = null) }
+        viewModelScope.launch {
+            try { client.postJson("/api/briefs/${receipt.id}/undo") } catch (e: Exception) { android.util.Log.w("ChatViewModel", "could not undo the brief", e) }
+            refreshBrief()
+        }
+    }
+
+    /**
+     * Start on some tasks: HQ checks again that they can, and returns the one sentence to send. The sentence goes as the person's own
+     * message, so the job card and its Allow still come first. A refusal is shown on the card, in HQ's words.
+     */
+    private fun startFromBrief(ids: List<String>) {
+        val brief = _state.value.brief ?: return
+        if (_state.value.briefBusy) return
+        _state.update { it.copy(briefBusy = true, briefFailed = false, briefRefused = null) }
+        viewModelScope.launch {
+            try {
+                val answer = client.postJson("/api/briefs/${brief.id}/kickoff", org.json.JSONObject().put("ids", org.json.JSONArray(ids)))
+                val prompt = answer.optString("prompt").trim()
+                if (answer.optBoolean("ok") && prompt.isNotEmpty()) {
+                    showBriefReceipt(BriefReceipt.Started, brief.id)
+                    sendPrompt(prompt)
+                } else {
+                    _state.update { it.copy(briefBusy = false, briefFailed = false, briefRefused = answer.optString("refused").ifBlank { null }) }
+                }
+            } catch (e: Exception) { briefTapFailed(e) }
+        }
+    }
+
+    /** Tomorrow morning, or keep this task off the list for a few days. */
+    private fun chooseOnBrief(task: String, choice: String) {
+        val brief = _state.value.brief ?: return
+        if (_state.value.briefBusy) return
+        _state.update { it.copy(briefBusy = true, briefFailed = false, briefRefused = null) }
+        viewModelScope.launch {
+            try {
+                client.postJson("/api/briefs/${brief.id}/suggestion", org.json.JSONObject().put("task", task).put("action", choice))
+                showBriefReceipt(if (choice == "defer") BriefReceipt.Tomorrow else BriefReceipt.Dismissed, brief.id)
+            } catch (e: Exception) { briefTapFailed(e) }
+        }
     }
 
     /** Marks a sent message as Not sent so the user can tap Try again with the same client id. */
@@ -969,6 +1053,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun openLatest() {
         refreshSuggestions()
         refreshNow()
+        refreshBrief()
         refreshChats()
         val s = _state.value
         val untouched = s.threadId == null && s.messages.isEmpty() && s.draft.isBlank()

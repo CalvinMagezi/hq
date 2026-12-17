@@ -117,7 +117,7 @@ describe('A reply reads result first', () => {
   })
   test('the offer is not in the bubble: it has the one slot above the box', () => {
     expect(read('ChatBubble.tsx')).not.toContain('OfferLine')
-    expect(read('ChatView.tsx')).toMatch(/<ChatApprovals[\s\S]*?otherwise=\{slotFold \?\? slotOffer \?\? slotNow\}/)
+    expect(read('ChatView.tsx')).toMatch(/<ChatApprovals[\s\S]*?otherwise=\{slotFold \?\? slotOffer \?\? slotBrief\}/)
     expect(read('ChatView.tsx')).toContain('!liveTurn && messages.length > 0')
     expect(read('ChatView.tsx')).not.toContain('<DeskTray')
     expect(read('ChatView.tsx')).not.toContain('hasTray')

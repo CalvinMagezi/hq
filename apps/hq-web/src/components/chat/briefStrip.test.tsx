@@ -1,0 +1,93 @@
+import { describe, expect, test } from 'bun:test'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { BriefCard, BriefReceipt, type BriefCardProps } from './BriefStrip'
+import { toBrief, offeredTasks, type Brief } from '~/lib/briefsApi'
+import { t, tn } from '~/strings'
+
+const morning: Brief = {
+  id: 'brf_1',
+  slot: 'morning',
+  headline: '2 need you, 1 due today',
+  suggestions: 0,
+  groups: [
+    { section: 'needs_you', rows: [{ key: 'a', text: '2 requests wait, the oldest 3 days', open: 'inbox', start: null }], more: 0 },
+    { section: 'due', rows: [{ key: 'b', text: 'Pay rent is due today', open: 'task:T-4', start: null }], more: 0 },
+  ],
+}
+
+const evening: Brief = {
+  ...morning,
+  slot: 'evening',
+  suggestions: 2,
+  groups: [
+    ...morning.groups,
+    {
+      section: 'tonight',
+      rows: [
+        { key: 'c', text: 'T-7 Tidy the notes', open: null, start: 'T-7' },
+        { key: 'd', text: 'T-8 Rename the exports', open: null, start: 'T-8' },
+      ],
+      more: 0,
+    },
+  ],
+}
+
+const noop = () => {}
+const draw = (brief: Brief, open = false) => {
+  const props: BriefCardProps = { brief, open, busy: false, error: null, onToggle: noop, onGotIt: noop, onSnooze: noop, onSkip: noop, onStart: noop, onChoose: noop }
+  return renderToStaticMarkup(createElement(BriefCard, props))
+}
+
+describe('BriefCard', () => {
+  test('a closed morning card has the facts and one Got it button', () => {
+    const out = draw(morning)
+    expect(out).toContain('2 need you, 1 due today')
+    expect(out).toContain(t('brief_got_it'))
+    expect(out).not.toContain(t('brief_skip'))
+    expect(out).not.toContain(t('brief_snooze'))
+  })
+
+  test('an evening card with overnight suggestions leads with Start N', () => {
+    const out = draw(evening)
+    expect(out).toContain(tn('brief_start', 2))
+    expect(out).not.toContain(t('brief_tomorrow'))
+  })
+
+  test('an open card shows every section, per-row choices, Snooze and Skip today', () => {
+    const out = draw(evening, true)
+    expect(out).toContain(t('brief_section_tonight'))
+    expect(out).toContain(t('brief_start_row'))
+    expect(out).toContain(t('brief_tomorrow'))
+    expect(out).toContain(t('brief_snooze'))
+    expect(out).toContain(t('brief_skip'))
+    expect(out).toContain(t('brief_got_it'))
+  })
+})
+
+describe('BriefReceipt', () => {
+  test('offers Undo only when the tap can be undone', () => {
+    expect(renderToStaticMarkup(createElement(BriefReceipt, { receipt: 'acked', onUndo: noop }))).toContain(t('brief_undo'))
+    const started = renderToStaticMarkup(createElement(BriefReceipt, { receipt: 'started', onUndo: null }))
+    expect(started).not.toContain(t('brief_undo'))
+    expect(started).toContain(t('brief_receipt_started'))
+  })
+})
+
+describe('toBrief', () => {
+  const body = (brief: unknown) => ({ brief: { id: 'brf_1', slot: 'morning', brief } })
+
+  test('reads a stored brief and lists what it offers to start', () => {
+    const b = toBrief(body({ headline: 'h', suggestions: 1, groups: evening.groups }))
+    expect(b?.id).toBe('brf_1')
+    expect(offeredTasks(b as Brief)).toEqual(['T-7', 'T-8'])
+  })
+
+  test('no brief, a bad body or an empty card draws nothing', () => {
+    expect(toBrief({ brief: null })).toBeNull()
+    expect(toBrief(null)).toBeNull()
+    expect(toBrief(body({ headline: '', groups: [] }))).toBeNull()
+    expect(toBrief(body({ headline: 'h', groups: [{ section: 'due', rows: [] }] }))).toBeNull()
+    expect(toBrief({ brief: { id: 'x', slot: 'noon', brief: { headline: 'h', groups: [] } } })).toBeNull()
+  })
+})

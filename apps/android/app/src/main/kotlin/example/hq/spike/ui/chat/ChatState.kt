@@ -179,6 +179,16 @@ data class ChatUiState(
     val pillsCleared: Boolean = false,
     /** False once HQ has no fewer or never route, so a pill's long-press menu is not offered. */
     val pillChoices: Boolean = true,
+    /** The morning, midday or evening brief HQ has for now (`GET /api/briefs/current`); null when there is none. */
+    val brief: Brief? = null,
+    val briefOpen: Boolean = false,
+    /** A tap on the brief is on its way. */
+    val briefBusy: Boolean = false,
+    /** A tap did not reach HQ, or HQ's own reason a start cannot go ahead ([briefRefused]). */
+    val briefFailed: Boolean = false,
+    val briefRefused: String? = null,
+    /** What the last tap on the brief did, shown in its place for a few seconds. */
+    val briefReceipt: BriefReceiptState? = null,
     /** Client-side contextual ask or offer shown when no server offer or approval is active. */
     val localOffer: LocalOffer? = null,
     /** True after a reply completes in this session for the open thread; cleared on thread switch or new turn. */
