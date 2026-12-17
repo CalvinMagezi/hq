@@ -48,6 +48,7 @@ fn main() -> Result<()> {
         load_env_file(&std::path::PathBuf::from(".env"));
     }
     apply_config_flag()?;
+    apply_vault_flag();
     hq_core::daemon_restart::process_started_at();
 
     let result = tokio::runtime::Builder::new_multi_thread()
@@ -168,19 +169,39 @@ fn restore_broken_config() {
 /// The value of `--config PATH` / `--config=PATH` in `args`, last one wins.
 /// Read from the raw args because it has to happen before the runtime exists.
 fn config_flag(args: &[String]) -> Option<String> {
+    flag_value(args, "--config")
+}
+
+/// The value of `--vault PATH` / `--vault=PATH` in `args`, last one wins.
+fn vault_flag(args: &[String]) -> Option<String> {
+    flag_value(args, "--vault")
+}
+
+fn flag_value(args: &[String], name: &str) -> Option<String> {
+    let with_equals = format!("{name}=");
     let mut found = None;
     let mut iter = args.iter().skip(1);
     while let Some(arg) = iter.next() {
         if arg == "--" {
             break;
         }
-        if let Some(value) = arg.strip_prefix("--config=") {
+        if let Some(value) = arg.strip_prefix(&with_equals) {
             found = Some(value.to_string());
-        } else if arg == "--config" {
+        } else if arg == name {
             found = iter.next().cloned();
         }
     }
     found
+}
+
+/// Exports `--vault` as HQ_VAULT_PATH, so a loader that reads the config again (the bridge's door
+/// path is one) sees the same vault as the config `main` already holds.
+fn apply_vault_flag() {
+    let Some(raw) = vault_flag(&std::env::args().collect::<Vec<_>>()) else {
+        return;
+    };
+    // SAFETY: called from main() before the tokio runtime is built, so no other threads exist yet.
+    unsafe { std::env::set_var("HQ_VAULT_PATH", raw) };
 }
 
 /// Make `--config` authoritative: it must name an existing file, and it is
@@ -320,7 +341,7 @@ fn load_env_file(path: &std::path::Path) {
 
 #[cfg(test)]
 mod config_flag_tests {
-    use super::config_flag;
+    use super::{config_flag, vault_flag};
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
@@ -341,6 +362,23 @@ mod config_flag_tests {
             None
         );
         assert_eq!(config_flag(&args(&["hq", "doctor"])), None);
+    }
+
+    #[test]
+    fn the_vault_flag_is_read_like_the_config_flag() {
+        assert_eq!(
+            vault_flag(&args(&["hq", "bridge", "serve", "--vault", "/v"])).as_deref(),
+            Some("/v")
+        );
+        assert_eq!(
+            vault_flag(&args(&["hq", "--vault=/w", "web"])).as_deref(),
+            Some("/w")
+        );
+        assert_eq!(
+            vault_flag(&args(&["hq", "chat", "--", "--vault", "/x"])),
+            None
+        );
+        assert_eq!(vault_flag(&args(&["hq", "--config", "/c.yaml"])), None);
     }
 }
 
