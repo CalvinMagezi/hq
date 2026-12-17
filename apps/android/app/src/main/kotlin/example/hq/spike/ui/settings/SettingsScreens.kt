@@ -693,6 +693,11 @@ private fun ModelPickRow(actions: SettingsActions) {
             Icon(HqIcons.ChevronRight, null, Modifier.size(18.dp), tint = Mts.InkMuted)
         }
         Divider()
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClick = actions.onBackgroundOpen).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.settings_background_row), style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.weight(1f))
+            Icon(HqIcons.ChevronRight, null, Modifier.size(18.dp), tint = Mts.InkMuted)
+        }
+        Divider()
         // A GitHub Copilot seat, personal or an organization's, connected in a few taps: the same panel as first run.
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button) { connecting = true }.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(CopilotWords.ENTRY, style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.weight(1f))

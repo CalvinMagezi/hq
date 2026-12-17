@@ -14,6 +14,8 @@ export interface PickModel {
   preview: boolean
   declared: boolean
   active: boolean
+  /** The model that takes compaction and background turns. */
+  background?: boolean
 }
 
 /** A configured AI service that is not in the Copilot list. */
@@ -23,6 +25,7 @@ export interface PickBackend {
   host: string | null
   copilot: boolean
   active: boolean
+  background?: boolean
 }
 
 export interface ModelList {
@@ -34,6 +37,14 @@ export interface ModelList {
   note: string | null
   copilot: PickModel[]
   chain: PickBackend[]
+  /** Absent on an HQ that predates the background model. */
+  background?: { backend: string; model: string | null; scope: BackgroundScope }
+}
+
+export interface BackgroundScope {
+  compaction: boolean
+  background: boolean
+  chat_auto: boolean
 }
 
 export const MODELS_QUERY_KEY = ['models'] as const
@@ -50,3 +61,7 @@ export function contextTokensLabel(m: PickModel): { kind: 'm' } | { kind: 'k'; k
   if (m.context == null) return null
   return { kind: 'k', k: Math.max(1, Math.round(m.context / 1000)) }
 }
+
+/** `model` is a model id or service name, empty for the main model; the switches say what it takes. Fields left out stay as they are. */
+export const pickBackground = (body: { model?: string } & Partial<BackgroundScope>) =>
+  hqJson<{ ok: boolean; background_backend: string; background_model: string | null; scope: BackgroundScope }>('/api/model/background', 'POST', body)

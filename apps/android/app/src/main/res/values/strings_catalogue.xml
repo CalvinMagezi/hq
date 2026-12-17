@@ -640,6 +640,16 @@
     <string name="settings_model_old">This HQ is older than the app and cannot switch models yet. Update HQ, then open this again.</string>
     <string name="settings_model_switched">HQ now uses %1$s</string>
     <string name="settings_model_failed">HQ could not switch to %1$s. Nothing changed.</string>
+    <string name="settings_background_row">Choose the AI for background work</string>
+    <string name="settings_background_note">A cheaper model for tidying long chats and for work nobody is watching. Your own chats keep using the main AI.</string>
+    <string name="settings_background_sheet_title">Background AI</string>
+    <string name="settings_background_same">Same as the main AI</string>
+    <string name="settings_background_compaction">Tidy long chats</string>
+    <string name="settings_background_turns">Work nobody is watching</string>
+    <string name="settings_background_chat_auto">Turns HQ starts to steer helpers</string>
+    <string name="settings_background_set">Background work now uses %1$s</string>
+    <string name="settings_background_cleared">Background work uses the main AI</string>
+    <string name="settings_background_failed">HQ could not change the background AI. Nothing changed.</string>
     <string name="settings_asking_hq">Asking HQ…</string>
     <string name="tasks_filter">Filter</string>
     <string name="tasks_send_back">Send back</string>

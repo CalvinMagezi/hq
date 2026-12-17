@@ -668,6 +668,16 @@ settings_model_error: "HQ answered with an error (code {code}), so this is the l
 settings_model_old: "This HQ is older than the app and cannot switch models yet. Update HQ, then open this again."
 settings_model_switched: "HQ now uses {name}"
 settings_model_failed: "HQ could not switch to {name}. Nothing changed."
+settings_background_row: "Choose the AI for background work"
+settings_background_note: "A cheaper model for tidying long chats and for work nobody is watching. Your own chats keep using the main AI."
+settings_background_sheet_title: "Background AI"
+settings_background_same: "Same as the main AI"
+settings_background_compaction: "Tidy long chats"
+settings_background_turns: "Work nobody is watching"
+settings_background_chat_auto: "Turns HQ starts to steer helpers"
+settings_background_set: "Background work now uses {name}"
+settings_background_cleared: "Background work uses the main AI"
+settings_background_failed: "HQ could not change the background AI. Nothing changed."
 settings_asking_hq: "Asking HQ…"
 
 # Tasks

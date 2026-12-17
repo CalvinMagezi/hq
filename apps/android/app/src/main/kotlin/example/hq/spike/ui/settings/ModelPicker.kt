@@ -7,10 +7,10 @@ import org.json.JSONObject
 import java.io.File
 
 /** One Copilot model HQ can use, as `/api/models` lists it. Nothing here is a fixed list: a new model appears when Copilot adds it. */
-data class PickModel(val id: String, val name: String, val vendor: String?, val context: Long?, val million: Boolean, val preview: Boolean, val active: Boolean)
+data class PickModel(val id: String, val name: String, val vendor: String?, val context: Long?, val million: Boolean, val preview: Boolean, val active: Boolean, val background: Boolean = false)
 
 /** A configured AI service that is not in the Copilot list. [backend] is what HQ is told to switch to. */
-data class PickBackend(val backend: String, val model: String?, val host: String?, val active: Boolean)
+data class PickBackend(val backend: String, val model: String?, val host: String?, val active: Boolean, val background: Boolean = false)
 
 data class ModelList(val activeModel: String, val models: List<PickModel>, val others: List<PickBackend>, val stale: Boolean) {
     /** What the owner reads for [id], a model id or a service name. */
@@ -36,6 +36,7 @@ data class ModelList(val activeModel: String, val models: List<PickModel>, val o
                         million = m.optBoolean("million"),
                         preview = m.optBoolean("preview"),
                         active = m.optBoolean("active"),
+                        background = m.optBoolean("background"),
                     )
                 }
             } ?: emptyList()
@@ -43,7 +44,7 @@ data class ModelList(val activeModel: String, val models: List<PickModel>, val o
                 (0 until a.length()).mapNotNull { i ->
                     val b = a.optJSONObject(i) ?: return@mapNotNull null
                     val name = b.optString("backend").takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                    PickBackend(name, b.optString("model").takeIf { it.isNotBlank() && it != "null" }, b.optString("host").takeIf { it.isNotBlank() && it != "null" }, b.optBoolean("active"))
+                    PickBackend(name, b.optString("model").takeIf { it.isNotBlank() && it != "null" }, b.optString("host").takeIf { it.isNotBlank() && it != "null" }, b.optBoolean("active"), b.optBoolean("background"))
                 }
             } ?: emptyList()
             return ModelList(json.optString("active_model"), models, others, json.optBoolean("stale"))
@@ -52,7 +53,7 @@ data class ModelList(val activeModel: String, val models: List<PickModel>, val o
 }
 
 /** The sheet that picks the model. [list] is what is shown, [offline] says it is the copy kept on the phone, [picking] is the id being switched to. [status] is the HTTP status HQ answered the list with when it answered with an error, so the sheet can say "HQ is older than this app" instead of "HQ could not be reached". */
-data class ModelSheet(val list: ModelList? = null, val loading: Boolean = true, val offline: Boolean = false, val picking: String? = null, val error: String? = null, val status: Int = 0)
+data class ModelSheet(val list: ModelList? = null, val loading: Boolean = true, val offline: Boolean = false, val picking: String? = null, val error: String? = null, val status: Int = 0, val background: Boolean = false)
 
 object ModelWords {
     /** "1M context", "200K context", or nothing when Copilot does not say. */
