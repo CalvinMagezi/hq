@@ -122,6 +122,37 @@ impl HqTool for TaskStaleTool {
     }
 }
 
+pub(super) struct TaskOverviewTool {
+    pub(super) db: Arc<Database>,
+}
+
+#[async_trait]
+impl HqTool for TaskOverviewTool {
+    fn name(&self) -> &str {
+        "task_overview"
+    }
+    fn description(&self) -> &str {
+        "One small picture of all the work at once, under 3 KB however many tasks there are: counts by \
+         status, the quietest in-progress tasks and who holds them, what has waited longest for review and \
+         on whom, what is blocked and why, the tasks that could start right now (dependencies done, nobody \
+         on them) best first, and the busiest initiatives. Start here to answer \"what is going on\" or \
+         \"what should run next\", then use task_get or task_activity on the few that matter. Never \
+         changes anything."
+    }
+    fn parameters(&self) -> Value {
+        json!({ "type": "object", "properties": {} })
+    }
+    fn category(&self) -> &str {
+        "tasks"
+    }
+    fn is_read_only(&self) -> bool {
+        true
+    }
+    async fn execute(&self, _args: Value) -> Result<Value> {
+        self.db.with_conn(t::overview)
+    }
+}
+
 pub(super) struct InitiativeProgressTool {
     pub(super) settings: TasksConfig,
     pub(super) db: Arc<Database>,

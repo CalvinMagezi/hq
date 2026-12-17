@@ -22,8 +22,8 @@ fn tools() -> Vec<Box<dyn HqTool>> {
 }
 
 #[test]
-fn factory_returns_thirty_five_tools() {
-    assert_eq!(tools().len(), 35);
+fn factory_returns_thirty_six_tools() {
+    assert_eq!(tools().len(), 36);
 }
 
 /// The task tools ride in every phone request, so their descriptions are short. Short must not
@@ -3263,6 +3263,24 @@ async fn long_horizon_and_a_task_with_nothing_stale_report_through_the_tools() {
             .await
             .unwrap()["total"],
         0
+    );
+}
+
+#[tokio::test]
+async fn the_overview_counts_every_task_and_names_the_ones_that_could_start() {
+    let tools = tools_with(hq_core::config::LeaseMode::Off);
+    for title in ["One", "Two", "Three"] {
+        call_tool(&tools, "task_create", json!({ "title": title }))
+            .await
+            .unwrap();
+    }
+    let view = call_tool(&tools, "task_overview", json!({})).await.unwrap();
+    assert_eq!(view["by_status"]["to_do"], 3);
+    assert_eq!(view["could_start_now"]["count"], 3);
+    assert_eq!(view["in_progress"]["count"], 0);
+    assert!(
+        serde_json::to_string(&view).unwrap().len() < 3500,
+        "the overview is small"
     );
 }
 
