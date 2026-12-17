@@ -119,7 +119,19 @@ fn fnv1a(text: &str) -> String {
     format!("{hash:016x}")
 }
 
-fn load_docs(conn: &Connection) -> Result<Vec<Doc>> {
+/// One live task as stored: its text and tags, before anything is tokenized.
+struct Row {
+    id: String,
+    initiative_id: String,
+    title: String,
+    description: String,
+    tags: BTreeSet<String>,
+    fingerprint: String,
+}
+
+/// The live (not archived) tasks, with the fingerprint of the text the index is derived from.
+/// Cheap: no tokenizing, so a caller that only has to learn "is anything stale" stays a read.
+fn load_rows(conn: &Connection) -> Result<Vec<Row>> {
     let mut tags: HashMap<String, BTreeSet<String>> = HashMap::new();
     let mut stmt = conn.prepare("SELECT task_id, tag FROM task_tags")?;
     for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
@@ -138,26 +150,41 @@ fn load_docs(conn: &Connection) -> Result<Vec<Doc>> {
             r.get::<_, String>(3)?,
         ))
     })?;
-    let mut docs = Vec::new();
+    let mut out = Vec::new();
     for row in rows {
         let (id, initiative_id, title, description) = row?;
         let tags = tags.remove(&id).unwrap_or_default();
-        let mut term_counts = HashMap::new();
-        tokenize(&title, TITLE_TERM_BOOST, &mut term_counts);
-        tokenize(&description, 1.0, &mut term_counts);
         let joined_tags = tags.iter().cloned().collect::<Vec<_>>().join(",");
         let fingerprint = fnv1a(&format!(
             "{initiative_id}\n{title}\n{description}\n{joined_tags}"
         ));
-        docs.push(Doc {
+        out.push(Row {
             id,
             initiative_id,
+            title,
+            description,
             tags,
-            term_counts,
             fingerprint,
         });
     }
-    Ok(docs)
+    Ok(out)
+}
+
+fn doc_from_row(row: Row) -> Doc {
+    let mut term_counts = HashMap::new();
+    tokenize(&row.title, TITLE_TERM_BOOST, &mut term_counts);
+    tokenize(&row.description, 1.0, &mut term_counts);
+    Doc {
+        id: row.id,
+        initiative_id: row.initiative_id,
+        tags: row.tags,
+        term_counts,
+        fingerprint: row.fingerprint,
+    }
+}
+
+fn load_docs(conn: &Connection) -> Result<Vec<Doc>> {
+    Ok(load_rows(conn)?.into_iter().map(doc_from_row).collect())
 }
 
 impl Corpus {
@@ -266,54 +293,176 @@ fn delete_task_edges(conn: &Connection, id: &str) -> Result<()> {
     Ok(())
 }
 
-fn index_task(conn: &Connection, corpus: &Corpus, i: usize) -> Result<()> {
-    let id = &corpus.docs[i].id;
-    delete_task_edges(conn, id)?;
-    let mut scored: Vec<(usize, f64, Value)> = (0..corpus.docs.len())
-        .filter(|j| *j != i)
-        .filter_map(|j| corpus.compare(i, j).map(|(s, e)| (j, s, e)))
-        .collect();
+/// Which tasks use each term and each tag, so a task is only scored against the tasks it shares
+/// something with. Scoring every pair made a first index of a few thousand tasks take minutes.
+struct Postings {
+    /// Term to (doc, weight) pairs, the weights of `Corpus::vectors`.
+    terms: HashMap<String, Vec<(u32, f64)>>,
+    /// Tag with a positive weight to the docs that carry it.
+    tags: HashMap<String, Vec<u32>>,
+    /// The summed tag weight of each doc.
+    tag_total: Vec<f64>,
+}
+
+impl Postings {
+    fn new(corpus: &Corpus) -> Self {
+        let mut terms: HashMap<String, Vec<(u32, f64)>> = HashMap::new();
+        let mut tags: HashMap<String, Vec<u32>> = HashMap::new();
+        let mut tag_total = Vec::with_capacity(corpus.docs.len());
+        for (i, doc) in corpus.docs.iter().enumerate() {
+            for (term, weight) in &corpus.vectors[i] {
+                terms
+                    .entry(term.clone())
+                    .or_default()
+                    .push((i as u32, *weight));
+            }
+            let mut total = 0.0;
+            for tag in &doc.tags {
+                let weight = corpus.tag_weight.get(tag).copied().unwrap_or(0.0);
+                total += weight;
+                if weight > 0.0 {
+                    tags.entry(tag.clone()).or_default().push(i as u32);
+                }
+            }
+            tag_total.push(total);
+        }
+        Postings {
+            terms,
+            tags,
+            tag_total,
+        }
+    }
+}
+
+/// Buffers one pass reuses for every task, so scoring a task costs what it shares, not the corpus.
+struct Scratch {
+    dot: Vec<f64>,
+    shared_tag: Vec<f64>,
+    touched: Vec<bool>,
+    list: Vec<u32>,
+}
+
+impl Scratch {
+    fn new(n: usize) -> Self {
+        Scratch {
+            dot: vec![0.0; n],
+            shared_tag: vec![0.0; n],
+            touched: vec![false; n],
+            list: Vec::new(),
+        }
+    }
+
+    fn touch(&mut self, j: u32) {
+        if !self.touched[j as usize] {
+            self.touched[j as usize] = true;
+            self.list.push(j);
+        }
+    }
+
+    fn clear(&mut self) {
+        for j in self.list.drain(..) {
+            let j = j as usize;
+            self.dot[j] = 0.0;
+            self.shared_tag[j] = 0.0;
+            self.touched[j] = false;
+        }
+    }
+}
+
+/// The best neighbours of doc `i`, best first, at most `MAX_EDGES_PER_TASK`, with their evidence.
+/// Same scores as comparing `i` with every other doc, found by walking the postings of its terms
+/// and tags. A neighbour is first picked by a score from the postings, then scored and explained
+/// by `Corpus::compare`, so what is stored is exactly what that function says.
+fn neighbours(
+    corpus: &Corpus,
+    postings: &Postings,
+    scratch: &mut Scratch,
+    i: usize,
+) -> Vec<(usize, f64, Value)> {
+    scratch.clear();
+    let me = &corpus.docs[i];
+    for (term, weight) in &corpus.vectors[i] {
+        if let Some(list) = postings.terms.get(term) {
+            for (j, other) in list {
+                if *j as usize != i {
+                    scratch.touch(*j);
+                    scratch.dot[*j as usize] += weight * other;
+                }
+            }
+        }
+    }
+    for tag in &me.tags {
+        let weight = corpus.tag_weight.get(tag).copied().unwrap_or(0.0);
+        if weight <= 0.0 {
+            continue;
+        }
+        if let Some(list) = postings.tags.get(tag) {
+            for j in list {
+                if *j as usize != i {
+                    scratch.touch(*j);
+                    scratch.shared_tag[*j as usize] += weight;
+                }
+            }
+        }
+    }
+    let mut scored: Vec<(usize, f64, Value)> = Vec::new();
+    for j in scratch.list.iter().map(|j| *j as usize) {
+        let denom = corpus.norms[i] * corpus.norms[j];
+        let cosine = if denom > 0.0 {
+            scratch.dot[j] / denom
+        } else {
+            0.0
+        };
+        let union = postings.tag_total[i] + postings.tag_total[j] - scratch.shared_tag[j];
+        let overlap = if union > 0.0 {
+            scratch.shared_tag[j] / union
+        } else {
+            0.0
+        };
+        let initiative = if corpus.docs[j].initiative_id == me.initiative_id {
+            WEIGHT_INITIATIVE
+        } else {
+            0.0
+        };
+        // A hair under the threshold so float order never drops a pair `compare` would keep.
+        if WEIGHT_TEXT * cosine + WEIGHT_TAGS * overlap + initiative < MIN_SCORE - 1e-9 {
+            continue;
+        }
+        if let Some((score, evidence)) = corpus.compare(i, j) {
+            scored.push((j, score, evidence));
+        }
+    }
+    scratch.clear();
     scored.sort_by(|a, b| {
         b.1.total_cmp(&a.1)
             .then(corpus.docs[a.0].id.cmp(&corpus.docs[b.0].id))
     });
-    for (j, score, evidence) in scored.into_iter().take(MAX_EDGES_PER_TASK) {
-        let other = &corpus.docs[j].id;
-        let (lo, hi) = if id < other { (id, other) } else { (other, id) };
-        conn.execute(
-            "INSERT OR REPLACE INTO task_graph_edges (task_a, task_b, score, evidence) VALUES (?1, ?2, ?3, ?4)",
-            params![lo, hi, score, evidence.to_string()],
-        )?;
-    }
-    conn.execute(
-        "INSERT INTO task_graph_nodes (task_id, fingerprint) VALUES (?1, ?2)
-         ON CONFLICT(task_id) DO UPDATE SET fingerprint = ?2, indexed_at = datetime('now')",
-        params![id, corpus.docs[i].fingerprint],
-    )?;
-    Ok(())
+    scored.truncate(MAX_EDGES_PER_TASK);
+    scored
 }
 
-/// Brings the index up to date: prunes deleted tasks, re-derives at most
-/// `budget` tasks whose text, tags or initiative changed. Scores of untouched
-/// pairs keep the corpus statistics they were computed with until `rebuild`.
-/// Repeats `sync` until nothing is left stale, so one call always leaves a usable index. A
-/// single budgeted pass left 167 of 367 tasks unindexed and inferred links empty.
-pub fn sync_to_current(conn: &Connection, budget: usize) -> Result<SyncReport> {
-    let mut total = sync(conn, budget)?;
-    for _ in 1..MAX_SYNC_ROUNDS {
-        if total.stale_remaining == 0 {
-            break;
-        }
-        let round = sync(conn, budget)?;
-        total.reindexed += round.reindexed;
-        total.removed += round.removed;
-        total.stale_remaining = round.stale_remaining;
-    }
-    Ok(total)
+/// What one pass over the index will write: the tasks to drop, and for each task to re-derive its
+/// neighbours and the fingerprint they were derived from.
+/// A task to write: its id, the fingerprint it was derived from, and its neighbours with score and evidence.
+type Derived = (String, String, Vec<(String, f64, Value)>);
+
+struct Plan {
+    gone: Vec<String>,
+    indexed: Vec<Derived>,
 }
 
-pub fn sync(conn: &Connection, budget: usize) -> Result<SyncReport> {
+/// The tasks that are live, those the index holds, and what differs. Read only.
+struct Snapshot {
+    rows: Vec<Row>,
+    gone: Vec<String>,
+    stale: Vec<usize>,
+}
+
+fn read_snapshot(conn: &Connection) -> Result<Snapshot> {
+    // One read transaction, so the rows and the index describe the same moment. Never committed:
+    // it takes no write lock and there is nothing to commit.
     let tx = conn.unchecked_transaction()?;
+    let rows = load_rows(&tx)?;
     let mut indexed: HashMap<String, String> = HashMap::new();
     {
         let mut stmt = tx.prepare("SELECT task_id, fingerprint FROM task_graph_nodes")?;
@@ -322,36 +471,150 @@ pub fn sync(conn: &Connection, budget: usize) -> Result<SyncReport> {
             indexed.insert(id, fp);
         }
     }
-    let corpus = Corpus::new(load_docs(&tx)?);
-    let live: HashSet<&str> = corpus.docs.iter().map(|d| d.id.as_str()).collect();
+    let live: HashSet<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+    let mut gone: Vec<String> = indexed
+        .keys()
+        .filter(|id| !live.contains(id.as_str()))
+        .cloned()
+        .collect();
+    gone.sort();
+    let stale = (0..rows.len())
+        .filter(|i| indexed.get(&rows[*i].id) != Some(&rows[*i].fingerprint))
+        .collect();
+    Ok(Snapshot { rows, gone, stale })
+}
+
+/// Derives the neighbours of the stale tasks `todo` (indexes into the snapshot's rows). Takes
+/// no lock and writes nothing, so however long it runs, nobody waits for it.
+fn derive(corpus: &Corpus, todo: &[usize]) -> Vec<Derived> {
+    let postings = Postings::new(corpus);
+    let mut scratch = Scratch::new(corpus.docs.len());
+    todo.iter()
+        .map(|i| {
+            let edges = neighbours(corpus, &postings, &mut scratch, *i)
+                .into_iter()
+                .map(|(j, score, evidence)| (corpus.docs[j].id.clone(), score, evidence))
+                .collect();
+            (
+                corpus.docs[*i].id.clone(),
+                corpus.docs[*i].fingerprint.clone(),
+                edges,
+            )
+        })
+        .collect()
+}
+
+/// Writes a plan in one short write transaction. It waits for its turn (`BEGIN IMMEDIATE`)
+/// instead of failing with "database is locked" when another writer committed since the
+/// snapshot, which is what the first version of this did under load. A task archived since the
+/// snapshot is skipped, and a task edited since is simply stale again next time.
+fn apply(conn: &Connection, plan: &Plan) -> Result<()> {
+    crate::write_tx::atomically(conn, "task_graph_apply", || -> Result<()> {
+        for gone in &plan.gone {
+            delete_task_edges(conn, gone)?;
+            conn.execute(
+                "DELETE FROM task_graph_nodes WHERE task_id = ?1",
+                params![gone],
+            )?;
+        }
+        let mut alive = conn
+            .prepare("SELECT 1 FROM tasks WHERE id = ?1 AND archived_at IS NULL")
+            .map_err(anyhow::Error::from)?;
+        let mut is_alive = |id: &str| -> Result<bool> { Ok(alive.exists(params![id])?) };
+        for (id, fingerprint, edges) in &plan.indexed {
+            if !is_alive(id)? {
+                continue;
+            }
+            delete_task_edges(conn, id)?;
+            for (other, score, evidence) in edges {
+                if !is_alive(other)? {
+                    continue;
+                }
+                let (lo, hi) = if id < other { (id, other) } else { (other, id) };
+                conn.execute(
+                    "INSERT OR REPLACE INTO task_graph_edges (task_a, task_b, score, evidence) VALUES (?1, ?2, ?3, ?4)",
+                    params![lo, hi, score, evidence.to_string()],
+                )?;
+            }
+            conn.execute(
+                "INSERT INTO task_graph_nodes (task_id, fingerprint) VALUES (?1, ?2)
+                 ON CONFLICT(task_id) DO UPDATE SET fingerprint = ?2, indexed_at = datetime('now')",
+                params![id, fingerprint],
+            )?;
+        }
+        Ok(())
+    })
+}
+
+/// Brings the index up to date: prunes deleted tasks, re-derives the tasks whose text, tags or
+/// initiative changed. Scores of untouched pairs keep the corpus statistics they were computed
+/// with until `rebuild`.
+///
+/// When nothing is stale this reads and returns: no tokenizing, no write lock. Otherwise it
+/// derives everything with no lock held and writes `budget` tasks at a time, each batch in its
+/// own short write transaction, so a first index of thousands of tasks never keeps other writers
+/// waiting. A single budgeted pass used to leave 167 of 367 tasks unindexed and inferred links
+/// empty, so this keeps going until nothing is left stale (at most `MAX_SYNC_ROUNDS` batches).
+pub fn sync_to_current(conn: &Connection, budget: usize) -> Result<SyncReport> {
+    run(conn, budget, MAX_SYNC_ROUNDS)
+}
+
+/// One batch of at most `budget` tasks. `stale_remaining` says how many are left.
+pub fn sync(conn: &Connection, budget: usize) -> Result<SyncReport> {
+    run(conn, budget, 1)
+}
+
+fn run(conn: &Connection, budget: usize, rounds: usize) -> Result<SyncReport> {
+    let snapshot = read_snapshot(conn)?;
     let mut report = SyncReport {
-        tasks: corpus.docs.len(),
+        tasks: snapshot.rows.len(),
+        removed: snapshot.gone.len(),
+        stale_remaining: snapshot.stale.len(),
         ..Default::default()
     };
-    for gone in indexed.keys().filter(|id| !live.contains(id.as_str())) {
-        delete_task_edges(&tx, gone)?;
-        tx.execute(
-            "DELETE FROM task_graph_nodes WHERE task_id = ?1",
-            params![gone],
+    if snapshot.gone.is_empty() && snapshot.stale.is_empty() {
+        return Ok(report);
+    }
+    let budget = budget.max(1);
+    let corpus = if snapshot.stale.is_empty() {
+        None
+    } else {
+        Some(Corpus::new(
+            snapshot.rows.into_iter().map(doc_from_row).collect(),
+        ))
+    };
+    let mut gone = snapshot.gone;
+    let mut stale = snapshot.stale;
+    for _ in 0..rounds.max(1) {
+        let take = stale.len().min(budget);
+        let todo: Vec<usize> = stale.drain(..take).collect();
+        let indexed = match &corpus {
+            Some(corpus) => derive(corpus, &todo),
+            None => Vec::new(),
+        };
+        report.reindexed += indexed.len();
+        apply(
+            conn,
+            &Plan {
+                gone: std::mem::take(&mut gone),
+                indexed,
+            },
         )?;
-        report.removed += 1;
+        report.stale_remaining = stale.len();
+        if stale.is_empty() {
+            break;
+        }
     }
-    let stale: Vec<usize> = (0..corpus.docs.len())
-        .filter(|i| indexed.get(&corpus.docs[*i].id) != Some(&corpus.docs[*i].fingerprint))
-        .collect();
-    for i in stale.iter().take(budget) {
-        index_task(&tx, &corpus, *i)?;
-        report.reindexed += 1;
-    }
-    report.stale_remaining = stale.len().saturating_sub(budget);
-    tx.commit()?;
     Ok(report)
 }
 
 /// Drops the whole index and re-derives it with fresh corpus statistics.
 pub fn rebuild(conn: &Connection) -> Result<SyncReport> {
-    conn.execute_batch("DELETE FROM task_graph_edges; DELETE FROM task_graph_nodes;")?;
-    sync(conn, usize::MAX)
+    crate::write_tx::atomically(conn, "task_graph_drop", || -> Result<()> {
+        conn.execute_batch("DELETE FROM task_graph_edges; DELETE FROM task_graph_nodes;")?;
+        Ok(())
+    })?;
+    sync_to_current(conn, DEFAULT_SYNC_BUDGET)
 }
 
 pub fn resolve_task(conn: &Connection, id_or_display_id: &str) -> Result<Option<String>> {

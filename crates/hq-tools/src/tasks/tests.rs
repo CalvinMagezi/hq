@@ -2779,6 +2779,27 @@ async fn a_new_task_that_reads_like_an_open_one_is_flagged_without_being_blocked
 }
 
 #[tokio::test]
+async fn a_batch_skips_the_duplicate_check_that_a_single_create_runs() {
+    let tools = tools_with(hq_core::config::LeaseMode::Off);
+    let text = json!({ "title": "Stabilize web app streaming so responses cannot crash", "description": "chat streaming render crash error boundary", "tags": ["streaming"] });
+    let batch = call_tool(
+        &tools,
+        "task_create_many",
+        json!({ "tasks": [text.clone(), text.clone()] }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(batch["created"], 2, "{batch}");
+    assert!(
+        !batch.to_string().contains("similar_open_tasks"),
+        "a batch is planned work, not a duplicate hunt: {batch}"
+    );
+    // One at a time still gets the advice, so the check was skipped and not removed.
+    let single = call_tool(&tools, "task_create", text).await.unwrap();
+    assert!(single.get("similar_open_tasks").is_some(), "{single}");
+}
+
+#[tokio::test]
 async fn a_parent_or_a_sibling_is_not_reported_as_a_duplicate_of_its_own_subtask() {
     let tools = tools_with(hq_core::config::LeaseMode::Off);
     let parent = call_tool(
