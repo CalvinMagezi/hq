@@ -206,6 +206,14 @@ fn render_turns(db: &Database, now: i64, out: &mut dyn Write) -> Result<()> {
         )?;
         writeln!(out, "{}", line("first call of a turn", &t.first_call))?;
         writeln!(out, "{}", line("later calls of a turn", &t.follow_up_calls))?;
+        if t.multi_call_turns > 0 {
+            writeln!(
+                out,
+                "    {} turns made more than one call; the last call held {} more than the first on average",
+                t.multi_call_turns,
+                format_tokens(t.avg_growth_tokens as i64)
+            )?;
+        }
         for g in &t.first_call_by_gap {
             writeln!(out, "{}", line(&format!("first call, {}", g.gap), &g.stats))?;
         }

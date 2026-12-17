@@ -72,6 +72,11 @@ pub struct TurnShape {
     pub calls_per_turn: f64,
     pub first_call: CallStats,
     pub follow_up_calls: CallStats,
+    /// Turns that made more than one call, and how many input tokens the last call of such a
+    /// turn held beyond its first on average: what the tool results of one turn add to the
+    /// request, the part a smaller prompt cannot touch.
+    pub multi_call_turns: i64,
+    pub avg_growth_tokens: f64,
     /// The first calls again, by how long the chat had been quiet before each.
     pub first_call_by_gap: Vec<GapRow>,
 }
@@ -138,6 +143,8 @@ pub fn chat_turn_shapes(conn: &Connection, since: i64) -> Result<Vec<TurnShape>>
 fn shapes_of(calls: &[Call]) -> Vec<TurnShape> {
     struct Acc {
         turns: i64,
+        multi: i64,
+        growth: i64,
         first: Sum,
         follow: Sum,
         by_gap: [Sum; 4],
@@ -150,6 +157,8 @@ fn shapes_of(calls: &[Call]) -> Vec<TurnShape> {
                 *o,
                 Acc {
                     turns: 0,
+                    multi: 0,
+                    growth: 0,
                     first: Sum::default(),
                     follow: Sum::default(),
                     by_gap: Default::default(),
@@ -158,6 +167,8 @@ fn shapes_of(calls: &[Call]) -> Vec<TurnShape> {
         })
         .collect();
     let mut last_at: Option<i64> = None;
+    // Per turn: the input of its first call, and of its latest one.
+    let mut span: std::collections::HashMap<&str, (i64, i64)> = std::collections::HashMap::new();
     for c in calls {
         let Some((_, acc)) = accs.iter_mut().find(|(o, _)| *o == c.origin) else {
             continue;
@@ -166,12 +177,26 @@ fn shapes_of(calls: &[Call]) -> Vec<TurnShape> {
             acc.turns += 1;
             acc.first.add(c.input, c.cached);
             let gap = Gap::of(last_at.map(|t| (c.at - t).max(0)));
+            span.insert(c.session.as_str(), (c.input, c.input));
             let slot = Gap::ALL.iter().position(|g| *g == gap).unwrap_or(0);
             acc.by_gap[slot].add(c.input, c.cached);
         } else {
             acc.follow.add(c.input, c.cached);
+            if let Some(entry) = span.get_mut(c.session.as_str()) {
+                entry.1 = c.input;
+            }
         }
         last_at = Some(c.at);
+    }
+    for c in calls {
+        // One pass per turn: its first call is the one that opened the span entry.
+        if let Some((first, last)) = span.remove(c.session.as_str())
+            && last != first
+            && let Some((_, acc)) = accs.iter_mut().find(|(o, _)| *o == c.origin)
+        {
+            acc.multi += 1;
+            acc.growth += last - first;
+        }
     }
     accs.into_iter()
         .filter(|(_, a)| a.turns > 0)
@@ -184,6 +209,12 @@ fn shapes_of(calls: &[Call]) -> Vec<TurnShape> {
                 calls_per_turn: total as f64 / a.turns as f64,
                 first_call: a.first.stats(),
                 follow_up_calls: a.follow.stats(),
+                multi_call_turns: a.multi,
+                avg_growth_tokens: if a.multi > 0 {
+                    a.growth as f64 / a.multi as f64
+                } else {
+                    0.0
+                },
                 first_call_by_gap: Gap::ALL
                     .iter()
                     .zip(a.by_gap.iter())
@@ -237,6 +268,8 @@ mod tests {
         assert_eq!(chat.first_call.calls, 2);
         assert_eq!(chat.first_call.cache_hit_rate, Some(0.0));
         assert_eq!(chat.follow_up_calls.calls, 2);
+        assert_eq!(chat.multi_call_turns, 1);
+        assert_eq!(chat.avg_growth_tokens, 4_000.0);
         assert!(chat.follow_up_calls.cache_hit_rate.unwrap() > 0.9);
         let gaps: Vec<_> = chat.first_call_by_gap.iter().map(|g| g.gap).collect();
         assert_eq!(gaps, ["over 10 min after", "no earlier call in the window"]);
