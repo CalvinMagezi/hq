@@ -59,12 +59,18 @@ export const queryPersister = createAsyncStoragePersister({
   serialize: capPersisted,
 })
 
+/** The marker is shown as "5 minutes ago", so one write every few seconds is as good as one per response. */
+const SYNC_WRITE_EVERY_MS = 10_000
+let lastSyncWrite = 0
+
 /** Called on every successful API response; drives the "saved data" marker. */
-export function markSynced() {
+export function markSynced(now = Date.now()) {
   const id = currentHqId()
   if (!id) return
+  if (now - lastSyncWrite < SYNC_WRITE_EVERY_MS) return
+  lastSyncWrite = now
   try {
-    localStorage.setItem(keyFor(LAST_SYNC_KEY, id), String(Date.now()))
+    localStorage.setItem(keyFor(LAST_SYNC_KEY, id), String(now))
   } catch {
     // Private mode or blocked storage: the marker just stays unknown.
   }

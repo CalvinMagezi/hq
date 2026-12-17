@@ -2,11 +2,12 @@ import { beforeEach, expect, test } from 'bun:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { DataUsedPage } from '~/components/settings/BrowserSections'
-import { addBytes, lastHourBytes, overIdleTarget, searchDebounceMs, sumTransfer } from './dataUsage'
+import { addBytes, countBytes, flushCounted, lastHourBytes, overIdleTarget, searchDebounceMs, sumTransfer } from './dataUsage'
 import { readDataUsed } from './dataUsed'
 
 const store = new Map<string, string>()
 beforeEach(() => {
+  flushCounted()
   store.clear()
   ;(globalThis as { localStorage?: unknown }).localStorage = {
     getItem: (k: string) => store.get(k) ?? null,
@@ -68,4 +69,24 @@ test('a frame the browser sends counts as data used, like one it receives', asyn
   sendCounted({ send: (t: string) => void sent.push(t) } as unknown as WebSocket, { type: 'chat', text: 'habari' })
   expect(sent).toHaveLength(1)
   expect(readDataUsed()).toBe(sent[0].length)
+})
+
+test('frames wait in memory, read back at once, and are written together', () => {
+  let writes = 0
+  const real = (globalThis as { localStorage: Storage }).localStorage
+  ;(globalThis as { localStorage?: unknown }).localStorage = {
+    getItem: (k: string) => real.getItem(k),
+    setItem: (k: string, v: string) => {
+      writes += 1
+      real.setItem(k, v)
+    },
+  }
+  for (let i = 0; i < 500; i++) countBytes(100)
+  expect(writes).toBe(0)
+  expect(readDataUsed()).toBe(50_000)
+  flushCounted()
+  expect(writes).toBe(2)
+  expect(readDataUsed()).toBe(50_000)
+  flushCounted()
+  expect(writes).toBe(2)
 })
