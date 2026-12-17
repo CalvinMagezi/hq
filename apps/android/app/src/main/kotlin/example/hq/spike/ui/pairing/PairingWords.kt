@@ -35,6 +35,14 @@ object PairingWords {
     const val EDGE_DIGITS_HELP = "Type these six digits on the edge machine. It registers this phone only if they match."
     const val EDGE_NOT_LINK = "That is not an edge invitation link."
     const val EDGE_NOT_FORGOTTEN = "Could not remove it. Pairing is off. Switch it on and try again."
+    const val CONNECTOR_ON = "Let Claude connect here"
+    const val CONNECTOR_OFF = "Turn the Claude connector off"
+    const val CONNECTOR_TITLE = "Let Claude connect to this phone?"
+    const val CONNECTOR_TERMS = "This phone will get its own security certificate for its public name from Let's Encrypt, which accepts the Let's Encrypt subscriber agreement for you. HQ restarts. Nothing connects until you allow a connection yourself, and you choose what Claude may do."
+    const val CONNECTOR_YES = "Turn on"
+    const val CONNECTOR_NO = "Cancel"
+    const val CONNECTOR_NEXT = "Done. HQ is restarting. To connect, add this address as a custom connector in Claude settings, then approve it on this phone:"
+    const val CONNECTOR_NOT_SENT = "Could not reach HQ. Pairing is off. Switch it on and try again."
     const val DIGITS_LENGTH = 6
 
     fun edgeLine(info: example.hq.spike.bridge.EdgeInfo?): String = if (info == null) EDGE_NONE else "Reached at ${info.hostname}."

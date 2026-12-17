@@ -1,0 +1,1 @@
+**The phone can turn the Claude connector on from its Public address screen.** After the phone is registered with an edge, one button (with a plain-words confirmation about the certificate authority) has HQ write the connector settings for the edge name and restart. A second button turns it off. No file editing is needed.

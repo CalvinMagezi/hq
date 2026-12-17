@@ -5,7 +5,7 @@ import { relTime } from '~/lib/time'
 import { unsandboxedMinutesLeft, type AgentStatus, type HarnessSession, type WatchedSession } from '~/lib/sessionsApi'
 import { t } from '~/strings'
 import { computerName, sessionTitle } from '~/lib/workbench'
-import { cardFacts } from '~/lib/helperView'
+import { cardFacts, finishLines } from '~/lib/helperView'
 import { InlineAnswer } from './HelperAnswer'
 
 const ago = (when: string | null) => (when ? relTime(parseSqliteUtc(when)) : '')
@@ -153,6 +153,7 @@ const EDGE_STATES: readonly HelperState[] = ['needs', 'offline', 'lost']
 export function SessionRow({ session: s, selected, onAnswered, onRestore, busy, answersOff = null }: Props) {
   const state = helperState(s)
   const [kind, where, span, doing] = cardFacts(s)
+  const finish = finishLines(s)
   return (
     <li>
       <div className={`a-card ${EDGE_STATES.includes(state) && !s.archived ? 'needs' : ''} ${selected ? 'is-sel' : ''}`}>
@@ -170,6 +171,8 @@ export function SessionRow({ session: s, selected, onAnswered, onRestore, busy, 
         </div>
         <span className="a-body-sm a-muted">{[kind, where, span].filter(Boolean).join(' · ')}</span>
         <span className="a-body-sm">{doing}</span>
+        {finish.said && <span className="a-body-sm a-muted">{finish.said}</span>}
+        {finish.unsure && <span className="a-cap a-warn-t">{finish.unsure}</span>}
         {state === 'working' && <span className="a-work" aria-hidden="true" />}
         {s.task && <SessionTaskLink session={s} />}
         {onRestore && (
