@@ -112,44 +112,159 @@ pub(super) fn ready_tasks(db: &hq_db::Database, initiative: &str, limit: usize) 
 
 /// A pipeline slot freed: start ready tasks of the same initiative, under the same job card,
 /// until the driven sessions reach the cap. Returns the digest lines. A task that cannot start
-/// is named and skipped, not retried in this call.
+/// is named and skipped. When no agent can take the work right now (all spent, resting or full),
+/// the initiative is remembered as waiting for a lane and `retry_waiting` tries again later, so
+/// the queue does not stall until some other slot happens to free.
 pub(super) async fn refill_from_queue(
     ctx: &Ctx<'_>,
     card: &hq_db::job_cards::CardRow,
     initiative: &str,
 ) -> Vec<String> {
+    let out = refill(ctx, card, initiative, false).await;
+    if out.waiting {
+        let first = hq_db::refill_waits::note(ctx.db, &card.id, initiative, ctx.thread, ctx.now)
+            .unwrap_or(false);
+        if first {
+            let mut lines = out.lines;
+            lines.push(
+                "No agent can take the next task right now. HQ keeps it queued and tries again by itself as soon as a lane is free (a quota window resets, a rest ends, or you add an agent)."
+                    .to_string(),
+            );
+            return lines;
+        }
+    }
+    out.lines
+}
+
+struct Refilled {
+    lines: Vec<String>,
+    /// A start failed only because no lane could take the work now.
+    waiting: bool,
+    /// Tasks started.
+    started: usize,
+    /// There was nothing ready to start or no slot free: nothing is waiting.
+    drained: bool,
+}
+
+async fn refill(
+    ctx: &Ctx<'_>,
+    card: &hq_db::job_cards::CardRow,
+    initiative: &str,
+    quiet_failures: bool,
+) -> Refilled {
     let running = ctx
         .db
         .with_conn(registry::count_driven_running)
         .unwrap_or(ctx.cap);
     let free = (ctx.cap - running).max(0) as usize;
+    let mut out = Refilled {
+        lines: Vec::new(),
+        waiting: false,
+        started: 0,
+        drained: false,
+    };
     if free == 0 {
-        return Vec::new();
+        out.drained = true;
+        return out;
     }
     if !pipeline::can_start_on_own_branch(ctx, card) {
-        return vec![format!(
+        out.drained = true;
+        out.lines.push(format!(
             "{free} slot(s) are free, but starting the next ready task needs a standing repository grant for {} so it gets a branch of its own, so none was started.",
             card.repo
-        )];
+        ));
+        return out;
     }
-    let mut lines = Vec::new();
-    let mut started = 0;
-    for task in ready_tasks(ctx.db, initiative, free + REFILL_LOOKAHEAD) {
-        if started == free {
+    let ready = ready_tasks(ctx.db, initiative, free + REFILL_LOOKAHEAD);
+    out.drained = ready.is_empty();
+    for task in ready {
+        if out.started == free {
             break;
         }
         match pipeline::start_task(ctx, card, &task).await {
             Ok(id) => {
-                started += 1;
-                lines.push(format!(
+                out.started += 1;
+                out.lines.push(format!(
                     "Started {} \"{}\" in `{id}`.",
                     task.display_id, task.title
                 ));
             }
-            Err(e) => lines.push(format!("Could not start {}: {e}.", task.display_id)),
+            Err(e) => {
+                let why = e.to_string();
+                if hq_tools::harness_session::choose::is_lane_wait(&why) {
+                    // Every other task would meet the same wall: stop here and wait.
+                    out.waiting = true;
+                    if !quiet_failures {
+                        out.lines
+                            .push(format!("Could not start {}: {why}.", task.display_id));
+                    }
+                    break;
+                }
+                out.lines
+                    .push(format!("Could not start {}: {why}.", task.display_id));
+            }
         }
     }
-    lines
+    out
+}
+
+/// Tries again every refill that waits for a lane, when its time is due. Quiet while the lanes
+/// stay unusable; says what started once it does, and when a wait is given up. Runs in every
+/// drive pass.
+pub(super) async fn retry_waiting(state: &Arc<WsState>, cfg: &hq_core::config::AgentHostConfig) {
+    let now = chrono::Utc::now().timestamp();
+    let waits = match hq_db::refill_waits::due(&state.db, now) {
+        Ok(w) => w,
+        Err(e) => {
+            tracing::warn!(error = %e, "session-driver: could not read waiting refills");
+            return;
+        }
+    };
+    for wait in waits {
+        let lines = pipeline::retry_refill(state, cfg, &wait, now).await;
+        if !lines.is_empty() {
+            pipeline::queue_digest(&wait.thread, lines);
+            broadcast_sync(state, &wait.thread);
+        }
+    }
+}
+
+/// One due wait. The lines it returns are for the chat's digest.
+pub(super) async fn retry_one(ctx: &Ctx<'_>, wait: &hq_db::refill_waits::Wait) -> Vec<String> {
+    let clear = || {
+        let _ = hq_db::refill_waits::clear(ctx.db, &wait.card_id, &wait.initiative);
+    };
+    let card = match hq_db::job_cards::get(ctx.db, &wait.card_id) {
+        Ok(Some(card))
+            if card.ends_at > ctx.now
+                && hq_db::job_cards::ended(ctx.db, &card.id)
+                    .ok()
+                    .flatten()
+                    .is_none() =>
+        {
+            card
+        }
+        _ => {
+            clear();
+            return Vec::new();
+        }
+    };
+    if ctx.now - wait.since > hq_db::refill_waits::GIVE_UP_SECS {
+        clear();
+        return vec![
+            "No agent could take the queued work for a day, so HQ stopped waiting. Start it again when a lane is free."
+                .to_string(),
+        ];
+    }
+    let out = refill(ctx, &card, &wait.initiative, true).await;
+    if out.waiting {
+        let _ = hq_db::refill_waits::tried_again_later(ctx.db, wait, ctx.now);
+    } else {
+        // Started, nothing left to start, or failed for another reason (said once in the
+        // lines): none of these is a wait for a lane any more.
+        clear();
+    }
+    out.lines
 }
 
 /// Candidates read beyond the free slots, so a task that fails to start does not hide the next.

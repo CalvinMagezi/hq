@@ -26,6 +26,8 @@ pub(super) struct FakeOps {
     /// What `harness_session_publish` answers.
     pub(super) publish: StdMutex<Option<Value>>,
     pub(super) fail_spawn: bool,
+    /// When set, a start fails with this text instead of "no host".
+    pub(super) spawn_error: StdMutex<Option<String>>,
     pub(super) db: Option<Arc<Database>>,
     /// What `git remote get-url origin` names on any computer; `None` is a folder with no GitHub origin.
     pub(super) origin: Option<String>,
@@ -73,6 +75,9 @@ impl Ops for FakeOps {
                 .unwrap()
                 .clone()
                 .unwrap_or_else(|| json!({"status": "published", "url": PR_URL})));
+        }
+        if let Some(e) = self.spawn_error.lock().unwrap().clone() {
+            anyhow::bail!("{e}");
         }
         if self.fail_spawn {
             anyhow::bail!("no host");
@@ -671,6 +676,90 @@ async fn a_start_that_fails_is_named_and_skipped() {
     let lines = slots::refill_from_queue(&ctx(&db, &ops, 3), &card, "in-1").await;
     assert_eq!(lines.len(), 1);
     assert!(lines[0].contains("Could not start"));
+}
+
+const NO_LANE: &str = "no agent can take code work right now: codex (at its quota block line), claude-code (resting for about 40 more minutes: login). Name one with harness, or fix the first";
+
+#[tokio::test]
+async fn work_that_no_lane_can_take_waits_and_starts_by_itself_when_one_is_free() {
+    let (db, card) = world();
+    grant_repo(&db);
+    new_task(&db, "tk-0", "task 0");
+    new_task(&db, "tk-1", "task 1");
+    let ops = FakeOps {
+        db: Some(db.clone()),
+        spawn_error: StdMutex::new(Some(NO_LANE.to_string())),
+        ..FakeOps::default()
+    };
+    // The refill meets the wall once and stops: the second task is not tried.
+    let lines = slots::refill_from_queue(&ctx(&db, &ops, 3), &card, "in-1").await;
+    assert_eq!(ops.calls_to(SPAWN_TOOL).len(), 1);
+    assert!(
+        lines.iter().any(|l| l.contains("tries again by itself")),
+        "{lines:?}"
+    );
+    // A second refill that fails the same way does not say it again.
+    let again = slots::refill_from_queue(&ctx(&db, &ops, 3), &card, "in-1").await;
+    assert!(
+        !again.iter().any(|l| l.contains("tries again by itself")),
+        "{again:?}"
+    );
+    let waits = hq_db::refill_waits::due(&db, i64::MAX).unwrap();
+    assert_eq!(waits.len(), 1);
+    // Due, still no lane: quiet, scheduled further out.
+    let wait = waits[0].clone();
+    let at = wait.next_at;
+    let quiet = slots::retry_one(&ctx_at(&db, &ops, at), &wait).await;
+    assert!(quiet.is_empty(), "{quiet:?}");
+    let later = hq_db::refill_waits::due(&db, i64::MAX).unwrap();
+    assert_eq!(later[0].tries, 1);
+    assert!(later[0].next_at > at + 200);
+    // A lane is free: the work starts and the wait is gone.
+    *ops.spawn_error.lock().unwrap() = None;
+    let started = slots::retry_one(&ctx_at(&db, &ops, later[0].next_at), &later[0]).await;
+    assert!(
+        started.iter().any(|l| l.starts_with("Started")),
+        "{started:?}"
+    );
+    assert!(hq_db::refill_waits::due(&db, i64::MAX).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_wait_for_a_lane_is_dropped_when_the_card_ends_or_a_day_passes() {
+    let (db, short) = world();
+    grant_repo(&db);
+    new_task(&db, "tk-0", "task 0");
+    let day = hq_db::refill_waits::GIVE_UP_SECS;
+    let card = job_cards::create(
+        &db,
+        &format!("web:{THREAD}"),
+        (FOLDER, "laptop", "example/repo", BRANCH),
+        (2 * day, 4),
+        NOW,
+    )
+    .unwrap();
+    let ops = FakeOps {
+        spawn_error: StdMutex::new(Some(NO_LANE.to_string())),
+        ..FakeOps::default()
+    };
+    slots::refill_from_queue(&ctx(&db, &ops, 3), &card, "in-1").await;
+    let wait = hq_db::refill_waits::due(&db, i64::MAX).unwrap().remove(0);
+    let lines = slots::retry_one(&ctx_at(&db, &ops, wait.since + day + 1), &wait).await;
+    assert!(lines[0].contains("stopped waiting"), "{lines:?}");
+    assert!(hq_db::refill_waits::due(&db, i64::MAX).unwrap().is_empty());
+    // A wait whose card has ended is dropped without a word.
+    slots::refill_from_queue(&ctx(&db, &ops, 3), &card, "in-1").await;
+    let wait = hq_db::refill_waits::due(&db, i64::MAX).unwrap().remove(0);
+    let quiet = slots::retry_one(&ctx_at(&db, &ops, short.ends_at + 3 * day), &wait).await;
+    assert!(quiet.is_empty(), "{quiet:?}");
+    assert!(hq_db::refill_waits::due(&db, i64::MAX).unwrap().is_empty());
+    // A different error is not a wait at all.
+    let ops = FakeOps {
+        fail_spawn: true,
+        ..FakeOps::default()
+    };
+    slots::refill_from_queue(&ctx(&db, &ops, 3), &card, "in-1").await;
+    assert!(hq_db::refill_waits::due(&db, i64::MAX).unwrap().is_empty());
 }
 
 #[test]

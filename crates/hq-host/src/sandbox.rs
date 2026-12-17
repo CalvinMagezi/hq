@@ -6,6 +6,9 @@ use crate::egress::Egress;
 use crate::error::HostError;
 use crate::linked_git::{linked_git_dirs, linked_protected, linked_readable, linked_writable};
 use crate::proxy_env::{JAVA_OPTIONS_ENV, java_proxy_options, rules};
+use crate::sandbox_accounts::{
+    ClaudeConfig, DEFAULT_CLAUDE_DIR, claude_config, codex_home, other_codex_seats,
+};
 use crate::server;
 use hq_sandbox::{
     AgentSandbox, Backend, HiddenDir, Network, ReadRestriction, Relay, backend, canonical, wrap,
@@ -63,10 +66,6 @@ const OUTER_READ_SHARED: &[&str] = &["/Users/Shared"];
 
 /// Other Claude profiles (`~/.claude-<name>`) hold their own logins.
 const OTHER_PROFILE_PREFIX: &str = ".claude-";
-/// Other Codex seats (`~/.codex-<name>`, a `CODEX_HOME` of a second subscription) likewise.
-const OTHER_CODEX_PREFIX: &str = ".codex-";
-const CODEX_HOME_ENV: &str = "CODEX_HOME";
-const DEFAULT_CODEX_DIR: &str = ".codex";
 /// Credential files directly under HOME.
 pub(crate) const SECRET_HOME_FILES: &[&str] = &[".netrc", ".npmrc", ".git-credentials"];
 /// Files and directories the operator's own tools run code from later, outside
@@ -75,8 +74,6 @@ pub(crate) const SECRET_HOME_FILES: &[&str] = &[".netrc", ".npmrc", ".git-creden
 const CLAUDE_DIR_READONLY_FILES: &[&str] =
     &["settings.json", "settings.local.json", ".claude.json"];
 const CLAUDE_DIR_READONLY_DIRS: &[&str] = &["hooks"];
-const CLAUDE_CONFIG_DIR_ENV: &str = "CLAUDE_CONFIG_DIR";
-const DEFAULT_CLAUDE_DIR: &str = ".claude";
 const PROJECT_READONLY: &[&str] = &[
     ".git/hooks",
     ".git/config",
@@ -499,48 +496,6 @@ pub(crate) struct Confined {
     pub staged: Option<PathBuf>,
 }
 
-/// Where one Claude Code account keeps its state: the default `~/.claude` (with
-/// `~/.claude.json` beside it), or the directory a launch profile names with
-/// `CLAUDE_CONFIG_DIR` (with `.claude.json` inside it).
-struct ClaudeConfig {
-    dir: PathBuf,
-    /// The directory holding `.claude.json`.
-    json_dir: PathBuf,
-    is_default: bool,
-}
-
-fn claude_config(env: &[(String, String)]) -> Option<ClaudeConfig> {
-    let custom = env
-        .iter()
-        .find(|(k, _)| k == CLAUDE_CONFIG_DIR_ENV)
-        .map(|(_, v)| PathBuf::from(v))
-        .filter(|p| p.is_absolute() && p.is_dir());
-    if let Some(dir) = custom {
-        let dir = dir.canonicalize().unwrap_or(dir);
-        return Some(ClaudeConfig {
-            json_dir: dir.clone(),
-            dir,
-            is_default: false,
-        });
-    }
-    let home = home()?;
-    let home = home.canonicalize().unwrap_or(home);
-    Some(ClaudeConfig {
-        dir: home.join(DEFAULT_CLAUDE_DIR),
-        json_dir: home,
-        is_default: true,
-    })
-}
-
-/// The Codex home a launch names with `CODEX_HOME`, when it is an existing absolute directory.
-fn codex_home(env: &[(String, String)]) -> Option<PathBuf> {
-    env.iter()
-        .find(|(k, _)| k == CODEX_HOME_ENV)
-        .map(|(_, v)| PathBuf::from(v))
-        .filter(|p| p.is_absolute() && p.is_dir())
-        .map(|p| p.canonicalize().unwrap_or(p))
-}
-
 pub(crate) fn home() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -656,32 +611,6 @@ fn other_agent_state_dirs(home: &Path, kind: Option<&str>) -> Vec<PathBuf> {
         .filter(|dir| !own.contains(dir))
         .map(|dir| home.join(dir))
         .collect()
-}
-
-/// The Codex logins a launch must not see: every `~/.codex-<name>` seat except the one it runs
-/// on, and, for a Codex launch on a seat of its own, the default `~/.codex`, which is another
-/// account then. A seat whose `CODEX_HOME` lies elsewhere is protected by being named by no one.
-fn other_codex_seats(
-    home: &Path,
-    kind: Option<&str>,
-    own: Option<&Path>,
-) -> (Vec<PathBuf>, Option<PathBuf>) {
-    let own_home = if kind == Some("codex") { own } else { None };
-    let seats = std::fs::read_dir(home)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| {
-            e.file_name()
-                .to_string_lossy()
-                .starts_with(OTHER_CODEX_PREFIX)
-        })
-        .map(|e| e.path())
-        .filter(|p| own_home.is_none_or(|o| p.canonicalize().ok().as_deref() != Some(o)))
-        .collect();
-    let default = home.join(DEFAULT_CODEX_DIR);
-    let on_a_seat = own_home.is_some_and(|o| !o.starts_with(&default));
-    (seats, on_a_seat.then_some(default))
 }
 
 fn wall(spec: &SandboxSpec, t: &Target, bridge: Option<&Bridge>) -> Result<Wall, HostError> {

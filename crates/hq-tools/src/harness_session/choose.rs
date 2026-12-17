@@ -678,6 +678,16 @@ pub fn lanes_for_with(
         .collect()
 }
 
+/// The words an auto start fails with when every agent is spent, resting, full or not installed
+/// here, which can pass by itself.
+const NO_LANE_NOW: &str = "no agent can take";
+
+/// Whether a failed start only says that no lane can take the work right now, so trying again
+/// later is worth it. A misconfiguration ("no agent is allowed") or any other error is not.
+pub fn is_lane_wait(message: &str) -> bool {
+    message.contains(NO_LANE_NOW)
+}
+
 /// The agent for a start that names none, or an error saying what each candidate lacked.
 pub fn resolve_auto(
     db: &Arc<Database>,
@@ -724,7 +734,7 @@ pub fn resolve_auto_with(
                 );
             }
             bail!(
-                "no agent can take {} work right now: {}. Name one with harness, or fix the first.",
+                "{NO_LANE_NOW} {} work right now: {}. Name one with harness, or fix the first.",
                 purpose.as_str(),
                 why.join(", ")
             );
@@ -1705,6 +1715,21 @@ mod db_tests {
             env: [(key.to_string(), dir.to_string())].into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn only_a_start_with_no_usable_lane_is_worth_waiting_for() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        let mut cfg = HqConfig::default();
+        cfg.agent_host.routing.code = vec!["codex".into()];
+        let h = host();
+        live_reading(&db, h.name(), "codex", 99.5);
+        let busy = resolve_auto(&db, &cfg, &h, None, &[], None).unwrap_err();
+        assert!(is_lane_wait(&busy.to_string()), "{busy}");
+        cfg.agent_host.routing.code = vec!["claude-code".into()];
+        let none = resolve_auto(&db, &cfg, &h, None, &[], Some(&[])).unwrap_err();
+        assert!(!is_lane_wait(&none.to_string()), "{none}");
+        assert!(!is_lane_wait("no host"));
     }
 
     #[test]
