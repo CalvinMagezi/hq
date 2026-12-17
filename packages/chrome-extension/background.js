@@ -1,4 +1,10 @@
-// Agent HQ Browser Bridge — Slice 0 Spike (MV3 Service Worker)
+// Agent HQ Browser Bridge (MV3 Service Worker)
+//
+// Host to extension: {type:"cmd", id, op, ...params}, op = tabs | focus | open | close | look | changes.
+// Extension to host: {type:"cmd_result", id, profile_id, ok:true, result} or
+//                    {type:"cmd_result", id, profile_id, ok:false, error:{code, message}}.
+// The popup's Pause switch is persisted in storage and checked before every command and every
+// reconnect, so a paused profile neither answers nor reconnects until the owner resumes it.
 // Deterministic extension ID derived from manifest.json "key":
 //   chrome-extension://jddbookhelkaogbnogonmockhfhafpbn/
 
@@ -16,6 +22,10 @@ const KEEPALIVE_PERIOD_MINUTES = 0.5;
 // server's 900 KiB guard.
 const MAX_TABS_PAYLOAD_BYTES = 700 * 1024;
 const MAX_TAB_FIELD_CHARS = 512;
+const DEFAULT_PAGE_CHARS = 12000;
+// A page read is cut well below the native message cap; the host clamps max_chars lower still.
+const MAX_PAGE_CHARS = 40000;
+const FRAME_TIMEOUT_MS = 5000;
 
 const RESTRICTED_SCHEMES = [
   "chrome://",
@@ -53,6 +63,37 @@ async function getProfileIdentity() {
     await chrome.storage.local.set({ profile_label: profileLabel });
   }
   return { profile_id: profileId, profile_label: profileLabel };
+}
+
+async function isPaused() {
+  const { paused = false } = await chrome.storage.local.get("paused");
+  return paused;
+}
+
+async function setPaused(paused) {
+  await chrome.storage.local.set({ paused });
+  if (paused) {
+    if (reconnectTimer !== null) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    await chrome.alarms.clear(RECONNECT_ALARM);
+    const port = nativePort;
+    nativePort = null;
+    try {
+      port?.disconnect();
+    } catch (err) {
+      console.warn("[hq-bridge] disconnect failed:", err);
+    }
+  } else {
+    await setReconnectAttempt(0);
+    await connectNative();
+  }
+}
+
+async function popupState() {
+  const { profile_label } = await getProfileIdentity();
+  return { paused: await isPaused(), connected: nativePort !== null, profile_label };
 }
 
 async function getReconnectAttempt() {
@@ -229,8 +270,173 @@ async function handleCdpProbe(msg) {
   }
 }
 
+function pageUrlOk(url) {
+  return /^https?:\/\//i.test(url || "") && !isRestrictedUrl(url);
+}
+
+async function replyCmd(id, ok, body) {
+  const { profile_id } = await getProfileIdentity();
+  sendNative({ type: "cmd_result", id, profile_id, ok, ...body });
+}
+
+class CmdError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+  }
+}
+
+async function targetTab(tabId) {
+  if (tabId === undefined || tabId === null) {
+    const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (!active) {
+      throw new CmdError("tab_not_found", "no active tab");
+    }
+    return active;
+  }
+  try {
+    return await chrome.tabs.get(tabId);
+  } catch (err) {
+    throw new CmdError("tab_not_found", String(err?.message ?? err));
+  }
+}
+
+function withTimeout(promise, ms) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error("frame timed out")), ms)),
+  ]);
+}
+
+// Tabs open before the extension was installed have no content script yet.
+async function ensureReader(tabId) {
+  try {
+    await withTimeout(chrome.tabs.sendMessage(tabId, { hq: "hello" }, { frameId: 0 }), 1000);
+    return;
+  } catch (_) {
+    // fall through to injection
+  }
+  await chrome.scripting.executeScript({
+    target: { tabId, allFrames: true },
+    files: ["content.js"],
+  });
+}
+
+async function readFrame(tabId, frameId, kind, msg, budget) {
+  const request = {
+    hq: kind,
+    prefix: frameId === 0 ? "" : `f${frameId}:`,
+    scope: msg.scope,
+    query: msg.query,
+    max_chars: budget,
+  };
+  try {
+    return await withTimeout(chrome.tabs.sendMessage(tabId, request, { frameId }), FRAME_TIMEOUT_MS);
+  } catch (_) {
+    return null;
+  }
+}
+
+function frameBlock(frameId, snap, kind) {
+  const head = frameId === 0 ? `page ${snap.url} "${snap.title}"` : `frame f${frameId} ${snap.url}`;
+  if (kind === "look" || snap.first) {
+    return [head, ...snap.lines];
+  }
+  const changed = [...snap.added.map((l) => `+ ${l}`), ...snap.removed.map((l) => `- ${l}`)];
+  return changed.length ? [head, ...changed] : [];
+}
+
+async function readPage(kind, msg) {
+  const tab = await targetTab(msg.tab_id);
+  if (!pageUrlOk(tab.url)) {
+    throw new CmdError("restricted_tab", `Cannot read this kind of page: ${tab.url}`);
+  }
+  const budget = Math.min(Number(msg.max_chars) || DEFAULT_PAGE_CHARS, MAX_PAGE_CHARS);
+  await ensureReader(tab.id);
+  const frames = (await chrome.webNavigation.getAllFrames({ tabId: tab.id })) ?? [];
+  const ids = frames.map((f) => f.frameId).sort((a, b) => a - b);
+  const out = [];
+  let used = 0;
+  let found = false;
+  let truncated = false;
+  for (const frameId of ids) {
+    const snap = await readFrame(tab.id, frameId, kind, msg, Math.max(budget - used, 0));
+    if (!snap?.found) {
+      continue;
+    }
+    found = true;
+    truncated = truncated || snap.truncated;
+    const block = frameBlock(frameId, snap, kind);
+    used += block.join("\n").length + 1;
+    out.push(...block);
+    if (used >= budget) {
+      truncated = true;
+      break;
+    }
+  }
+  if (!found && msg.scope) {
+    throw new CmdError("scope_not_found", `No ${msg.scope} found on this page`);
+  }
+  const text = out.join("\n").slice(0, budget);
+  return { tab_id: tab.id, text, truncated: truncated || out.join("\n").length > budget };
+}
+
+async function runCommand(msg) {
+  switch (msg.op) {
+    case "tabs":
+      return await listTabsSummary();
+    case "focus": {
+      const tab = await targetTab(msg.tab_id);
+      await chrome.tabs.update(tab.id, { active: true });
+      await chrome.windows.update(tab.windowId, { focused: true });
+      return { tab_id: tab.id };
+    }
+    case "open": {
+      if (!/^https?:\/\//i.test(msg.url || "")) {
+        throw new CmdError("invalid_url", "only http(s) addresses can be opened");
+      }
+      const tab = await chrome.tabs.create({ url: msg.url, active: false });
+      return { tab_id: tab.id, url: msg.url };
+    }
+    case "close": {
+      const tab = await targetTab(msg.tab_id);
+      await chrome.tabs.remove(tab.id);
+      return { tab_id: tab.id };
+    }
+    case "look":
+    case "changes":
+      return await readPage(msg.op, msg);
+    default:
+      throw new CmdError("unknown_op", `unknown op: ${msg.op}`);
+  }
+}
+
+async function handleCommand(msg) {
+  const id = msg.id ?? null;
+  if (await isPaused()) {
+    await replyCmd(id, false, {
+      error: { code: "paused", message: "The owner paused the Agent HQ extension." },
+    });
+    return;
+  }
+  try {
+    await replyCmd(id, true, { result: await runCommand(msg) });
+  } catch (err) {
+    await replyCmd(id, false, {
+      error: { code: err.code ?? "command_failed", message: String(err?.message ?? err) },
+    });
+  }
+}
+
 async function handleNativeMessage(msg) {
   if (!msg || typeof msg !== "object") {
+    return;
+  }
+  if (msg.type === "cmd") {
+    await handleCommand(msg);
+    return;
+  }
+  if ((msg.type === "list_tabs" || msg.type === "cdp_probe") && (await isPaused())) {
     return;
   }
 
@@ -272,7 +478,7 @@ async function handleNativeMessage(msg) {
 }
 
 async function scheduleReconnect() {
-  if (reconnectTimer !== null) {
+  if (reconnectTimer !== null || (await isPaused())) {
     return;
   }
   const attempt = await getReconnectAttempt();
@@ -312,7 +518,7 @@ async function doConnectNative() {
     reconnectTimer = null;
   }
   await chrome.alarms.clear(RECONNECT_ALARM);
-  if (nativePort) {
+  if (nativePort || (await isPaused())) {
     return;
   }
 
@@ -377,6 +583,19 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   } else if (alarm.name === RECONNECT_ALARM) {
     void connectNative();
   }
+});
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (sender.id !== chrome.runtime.id || !msg?.hq_popup) {
+    return false;
+  }
+  void (async () => {
+    if (msg.hq_popup === "toggle") {
+      await setPaused(!(await isPaused()));
+    }
+    sendResponse(await popupState());
+  })();
+  return true;
 });
 
 chrome.runtime.onInstalled.addListener(() => {

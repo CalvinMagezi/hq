@@ -222,7 +222,8 @@ async fn serve(dir: PathBuf, allow_unsandboxed: bool, caps: Caps) -> Result<()> 
     }
     let gate_config = plan_gate()?;
     let mut server = Server::bind(&dir, host.clone())
-        .with_context(|| format!("starting the host in {}", dir.display()))?;
+        .with_context(|| format!("starting the host in {}", dir.display()))?
+        .with_chrome_bridge();
     match updates {
         UpdateSetup::On(support, probation) => server = server.with_updates(support, probation),
         UpdateSetup::Off(off) => server = server.with_updates_off(off),

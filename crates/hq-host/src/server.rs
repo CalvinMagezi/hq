@@ -230,6 +230,15 @@ impl Server {
         }
     }
 
+    /// Opens the Chrome bridge socket so the Agent HQ extension can connect and `browser.*` works.
+    /// Only `hq host serve` calls it; a failure is reported and the host carries on without it.
+    pub fn with_chrome_bridge(self) -> Self {
+        if let Err(e) = crate::browser::start() {
+            eprintln!("hq host: Chrome bridge not started: {e}");
+        }
+        self
+    }
+
     /// Lets HQ ask this host to update itself (`host.update_check`, `host.update_apply`,
     /// `host.update_confirm`). Without it those methods answer `update_unavailable`.
     /// `probation` is true when the build now running was just swapped in and is waiting for
@@ -281,6 +290,7 @@ impl Server {
         }
         // Stop the agents but leave them listed for the next start.
         self.host.shutdown();
+        crate::browser::stop();
         let _ = std::fs::remove_file(&self.path);
         let _ = std::fs::remove_file(&self.agent_path);
     }
@@ -766,7 +776,12 @@ impl Conn {
                 Ok(json!({}))
             }
             "events.poll" => self.poll_events(&params),
-            m if m.starts_with("desktop.") || m.starts_with("e2e.") => self.desk_arm(m, &params),
+            m if m.starts_with("desktop.")
+                || m.starts_with("e2e.")
+                || m.starts_with("browser.") =>
+            {
+                self.desk_arm(m, &params)
+            }
             m if m.starts_with("agent.") => self.agent_call(m, &params),
             other => Err(body("unknown_method", format!("no method {other:?}"))),
         }

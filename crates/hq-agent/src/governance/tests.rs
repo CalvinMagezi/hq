@@ -3176,3 +3176,36 @@ async fn an_earlier_read_still_holds_every_way_out_and_every_change_to_hq() {
         assert!(asks(&text), "fresh={fresh} curl: {text}");
     }
 }
+
+/// What a tab said taints the chat the way a fetched web page does; naming a profile and
+/// opening, focusing or closing a tab say nothing a page wrote and leave it clean.
+#[tokio::test]
+async fn reading_a_browser_tab_taints_the_chat_and_managing_tabs_does_not() {
+    let dir = tempfile::tempdir().unwrap();
+    for (call, tainted) in [
+        (serde_json::json!({"action": "profiles"}), false),
+        (
+            serde_json::json!({"action": "open", "url": "https://example.com"}),
+            false,
+        ),
+        (serde_json::json!({"action": "focus", "tab_id": 3}), false),
+        (serde_json::json!({"action": "close", "tab_id": 3}), false),
+        (serde_json::json!({"action": "tabs"}), true),
+        (serde_json::json!({"action": "look"}), true),
+        (
+            serde_json::json!({"action": "changes", "scope": "dialog"}),
+            true,
+        ),
+    ] {
+        let tool = governed_named(
+            "browser",
+            dir.path().to_path_buf(),
+            PermissionMode::BypassPermissions,
+        );
+        tool.execute("t", call.clone()).await.unwrap();
+        assert_eq!(tool.taint.is_tainted(), tainted, "{call}");
+        if tainted {
+            assert_eq!(tool.taint.source().as_deref(), Some("browser"));
+        }
+    }
+}

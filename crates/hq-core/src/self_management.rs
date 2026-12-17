@@ -177,6 +177,15 @@ pub const TOOLS: &[Entry] = &[
         in_chat: true,
         instead: "ask in the main chat to test one of your apps in a browser",
     },
+    // Slice 1 only reads and manages tabs and never asks for a card; it is still withheld from a
+    // turn nobody typed, so a helper, a watch or a connector cannot reach the owner's Chrome.
+    Entry {
+        tool: "browser",
+        class: Class::Read,
+        withheld_on: NOT_TYPED,
+        in_chat: true,
+        instead: "ask in the main chat to read or manage a tab in your Chrome",
+    },
     Entry {
         tool: "helper_setup",
         class: Class::Change,

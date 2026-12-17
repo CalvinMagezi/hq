@@ -35,6 +35,17 @@ const EXEC_SLACK: Duration = Duration::from_secs(20);
 const DEFAULT_COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
 /// One browser lane call: the host lets a lane take 60 s to answer.
 const LANE_CALL_TIMEOUT: Duration = Duration::from_secs(70);
+/// A little over the host's own 20 s wait for the extension to answer a browser command.
+const BROWSER_CALL_TIMEOUT: Duration = Duration::from_secs(30);
+const BROWSER_METHODS: [&str; 7] = [
+    "browser.profiles",
+    "browser.tabs",
+    "browser.focus",
+    "browser.open",
+    "browser.close",
+    "browser.look",
+    "browser.changes",
+];
 const DEFAULT_LAUNCH_BOUND: Duration = Duration::from_secs(60);
 /// Silence after the first output that counts as "finished drawing".
 const DRAWN_QUIET_MS: u64 = 600;
@@ -820,6 +831,17 @@ impl HostBackend for NativeBackend {
             });
         }
         self.call(method, params.clone())
+    }
+
+    fn browser(&self, method: &str, params: &Value) -> Result<Value, AgentHostError> {
+        // Only the seven browser methods: this is not a way to call any other host method by name.
+        if !BROWSER_METHODS.contains(&method) {
+            return Err(AgentHostError::Api {
+                code: "unsupported".into(),
+                message: format!("{method} is not a browser method"),
+            });
+        }
+        self.call_within(method, params.clone(), BROWSER_CALL_TIMEOUT)
     }
 
     fn lane(&self, method: &str, params: &Value) -> Result<Value, AgentHostError> {

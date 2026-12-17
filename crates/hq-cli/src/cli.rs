@@ -642,6 +642,16 @@ pub(crate) enum Commands {
     #[command(alias = "c")]
     Clean,
 
+    /// Set up the Agent HQ Chrome extension: `install` registers the Native Messaging host and unpacks the extension
+    Chrome {
+        /// Subcommand: install
+        #[arg(default_value = "install")]
+        sub: String,
+        /// Chrome's NativeMessagingHosts folder (default: the per-user one for this system)
+        #[arg(long)]
+        hosts_dir: Option<std::path::PathBuf>,
+    },
+
     /// Manage service daemons (launchd/systemd)
     Service {
         /// Subcommand: install, uninstall, status

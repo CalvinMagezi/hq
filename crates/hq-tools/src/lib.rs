@@ -21,6 +21,7 @@ pub mod advisor;
 pub mod agent_host;
 pub mod approval_note;
 pub mod brand;
+pub mod browser;
 pub mod budget_status;
 pub mod calendar;
 pub mod capabilities;

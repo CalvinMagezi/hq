@@ -5,6 +5,13 @@
 //! enforces a hard 1 MiB ceiling on native-to-extension messages; this module
 //! enforces a stricter [`MAX_NATIVE_MESSAGE_BYTES`] (900 KiB) guard on both
 //! directions before anything is written to the wire.
+//!
+//! Slice 1 command protocol, over the same frames:
+//! - host to extension: `{"type":"cmd","id":"<id>","op":"tabs|focus|open|close|look|changes", ...params}`;
+//! - extension to host: `{"type":"cmd_result","id":"<id>","profile_id":"<p>","ok":true,"result":{..}}`
+//!   or `{"type":"cmd_result","id":..,"ok":false,"error":{"code":"..","message":".."}}`.
+//!
+//! A reply is routed by `id` and only the profile the request went to may answer it.
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -42,8 +49,31 @@ pub enum ChromeBridgeError {
     ProfileNotFound(String),
     #[error("request timed out waiting for reply from profile '{0}'")]
     Timeout(String),
+    #[error(
+        "no Chrome profile is connected: Chrome is not running or the Agent HQ extension is not loaded or is paused"
+    )]
+    ChromeNotRunning,
+    #[error("several Chrome profiles are connected ({0}); name one with `profile`")]
+    ProfileRequired(String),
+    #[error("a bridge is already serving {0}")]
+    AlreadyServing(String),
     #[error("I/O error: {0}")]
     Io(#[from] io::Error),
+}
+
+impl ChromeBridgeError {
+    /// The short code the host's RPC replies carry.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::ChromeNotRunning => "chrome_not_running",
+            Self::ProfileRequired(_) => "profile_required",
+            Self::ProfileNotFound(_) => "profile_not_found",
+            Self::Timeout(_) => "timeout",
+            Self::AlreadyServing(_) => "already_serving",
+            Self::MessageTooLarge { .. } => "too_large",
+            _ => "bridge_error",
+        }
+    }
 }
 
 /// Derives Chrome's deterministic 32-character extension ID from the base64
@@ -249,7 +279,15 @@ mod unix_impl {
             let identity = (meta.dev(), meta.ino());
 
             match fs::symlink_metadata(socket_path) {
-                Ok(existing) if existing.file_type().is_socket() => fs::remove_file(socket_path)?,
+                Ok(existing) if existing.file_type().is_socket() => {
+                    // A socket something still answers on belongs to a running bridge server.
+                    if UnixStream::connect(socket_path).is_ok() {
+                        return Err(ChromeBridgeError::AlreadyServing(
+                            socket_path.display().to_string(),
+                        ));
+                    }
+                    fs::remove_file(socket_path)?
+                }
                 Ok(_) => {
                     return Err(ChromeBridgeError::Io(io::Error::new(
                         io::ErrorKind::AlreadyExists,
@@ -402,6 +440,55 @@ mod unix_impl {
                 "tab_id": tab_id,
             });
             self.send_and_wait(profile_id, &req_id, &payload, timeout)
+        }
+
+        /// Resolves which connected profile a command is for: the named one, else the only one.
+        pub fn resolve_profile(&self, named: Option<&str>) -> Result<String, ChromeBridgeError> {
+            let guard = self.profiles.lock().expect("profiles lock poisoned");
+            if let Some(id) = named.filter(|s| !s.is_empty()) {
+                return if guard.contains_key(id) {
+                    Ok(id.to_string())
+                } else if guard.is_empty() {
+                    Err(ChromeBridgeError::ChromeNotRunning)
+                } else {
+                    Err(ChromeBridgeError::ProfileNotFound(id.to_string()))
+                };
+            }
+            let mut ids: Vec<&String> = guard.keys().collect();
+            ids.sort();
+            match ids.as_slice() {
+                [] => Err(ChromeBridgeError::ChromeNotRunning),
+                [only] => Ok((*only).clone()),
+                many => Err(ChromeBridgeError::ProfileRequired(
+                    many.iter()
+                        .map(|s| s.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                )),
+            }
+        }
+
+        /// Sends `{"type":"cmd","op":op,...params}` to a profile and waits for its `cmd_result`.
+        /// Returns the extension's whole reply (`ok` plus `result` or `error`).
+        pub fn send_command(
+            &self,
+            profile: Option<&str>,
+            op: &str,
+            params: &Value,
+            timeout: Duration,
+        ) -> Result<Value, ChromeBridgeError> {
+            let profile_id = self.resolve_profile(profile)?;
+            let req_id = format!("cmd-{}", self.next_req_id.fetch_add(1, Ordering::Relaxed));
+            let mut payload = json!({ "type": "cmd", "id": req_id, "op": op });
+            if let (Some(dst), Some(src)) = (payload.as_object_mut(), params.as_object()) {
+                for (k, v) in src {
+                    // The envelope keys are the host's, whatever the caller sent.
+                    if !matches!(k.as_str(), "type" | "id" | "op") {
+                        dst.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+            self.send_and_wait(&profile_id, &req_id, &payload, timeout)
         }
 
         fn send_and_wait(
@@ -596,7 +683,7 @@ mod unix_impl {
                         }),
                     );
                 }
-                "pong" | "cdp_probe_result" | "tabs" => {
+                "pong" | "cdp_probe_result" | "tabs" | "cmd_result" => {
                     if let Some(pid) = registered_profile.as_deref() {
                         let mut guard = profiles.lock().expect("profiles lock poisoned");
                         if let Some(entry) = guard.get_mut(pid).filter(|e| e.conn_id == conn_id) {
