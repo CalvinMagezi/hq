@@ -476,6 +476,7 @@ mod tests {
                 &registry::settle::DoneReport {
                     summary: "done".into(),
                     artifacts: vec![],
+                    ..Default::default()
                 },
             )?;
             registry::record_event(c, "hs-c1", "commit", "supervisor", None)?;

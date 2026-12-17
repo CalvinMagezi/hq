@@ -303,6 +303,7 @@ pub async fn run_session_supervisor(db: &Database, config: &HqConfig) -> Result<
             driver_grace: config.agent_host.driver_grace(),
             stall_after: config.agent_host.stall_after(),
             config: Some(Arc::new(config.clone())),
+            link: network::Link::real(),
             // What the owner chose in the web app wins over the config file.
             fleet: FleetQuiet::from_config(&config.inbox.fleet).with_owner_choice(
                 hq_db::owner_prefs::get(db, hq_db::owner_prefs::HELPERS_ASK_LEVEL)
@@ -484,6 +485,8 @@ struct Sweep {
     /// The config lane failover reads (routing, quota, `agent_host.failover`); `None` leaves a
     /// failed helper to the owner, as before.
     config: Option<Arc<HqConfig>>,
+    /// What the sweep knows of the network, for helpers whose connection dropped.
+    link: network::Link,
 }
 
 impl Sweep {
@@ -496,6 +499,7 @@ impl Sweep {
             fleet: FleetQuiet::off(),
             stall_after: None,
             config: None,
+            link: network::Link::real(),
         }
     }
 }
@@ -527,7 +531,7 @@ async fn sweep_alive(
     seen: Seen<'_>,
     resolve: &HostResolver,
     sweep: &Sweep,
-) {
+) -> bool {
     let (driver_grace, fleet) = (sweep.driver_grace, &sweep.fleet);
     let Seen {
         agent,
@@ -565,6 +569,10 @@ async fn sweep_alive(
             tracing::warn!(session = %row.id, error = %e, "session-supervisor: snapshot store failed");
         }
     }
+    // A dropped connection reads as a finished turn: held and retried, never told as done.
+    if network::hold_live(db, row, agent, screen, (&sweep.link, resolve)).await {
+        return true;
+    }
     match agent.status {
         // Only the survey's own block is silenced. A finished turn always alerts: it carries
         // the driver's wake, and a state change after the keypress must not lose it.
@@ -580,6 +588,7 @@ async fn sweep_alive(
         }
         _ => {}
     }
+    false
 }
 
 /// Answer a known harmless prompt (Claude Code's feedback survey) in a Drive-on session with a
@@ -802,17 +811,20 @@ async fn supervise(
                     head,
                     files: phase.files.get(&row.id).map(Vec::as_slice),
                 };
-                sweep_alive(db, &row, seen, &resolve, &sweep).await;
-                stall::check(
-                    db,
-                    &row,
-                    &agent,
-                    screen,
-                    sweep.stall_after,
-                    sweep.config.as_deref(),
-                    &resolve,
-                )
-                .await;
+                let held = sweep_alive(db, &row, seen, &resolve, &sweep).await;
+                // A helper waiting for its connection is not stuck.
+                if !held {
+                    stall::check(
+                        db,
+                        &row,
+                        &agent,
+                        screen,
+                        sweep.stall_after,
+                        sweep.config.as_deref(),
+                        &resolve,
+                    )
+                    .await;
+                }
                 keep_resume_current(db, &row, &agent, &resolve).await;
                 alive.push((row, *agent));
                 continue;
@@ -867,6 +879,15 @@ async fn supervise(
                 failover::Tried::Moved | failover::Tried::Pending
             )
         {
+            continue;
+        }
+        // A helper whose connection dropped is held, not finished: no exit is told to its task,
+        // chat, the review pipeline or the owner until it is parked.
+        if network::on_exit(
+            db,
+            &row,
+            phase.screens.get(&row.id).map_or("", String::as_str),
+        ) {
             continue;
         }
         // A helper lost with its computer's power or network is started again where it left off.
@@ -998,6 +1019,7 @@ async fn supervise(
         let _ = hq_db::value_items::emit(db, &item);
     }
 
+    network::resume_exited(db, &sweep.link).await;
     for (row, agent) in &alive {
         deliver_messages(db, row, agent).await;
     }
@@ -1012,6 +1034,10 @@ mod failover;
 #[cfg(unix)]
 mod failover_tests;
 mod hosts;
+mod network;
+#[cfg(test)]
+#[cfg(unix)]
+mod network_tests;
 mod power_cut;
 mod stall;
 #[cfg(test)]

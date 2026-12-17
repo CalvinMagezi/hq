@@ -1290,6 +1290,7 @@ async fn a_sweep_records_a_silent_host_as_an_outage() {
         stall_after: None,
         config: None,
         fleet: FleetQuiet::off(),
+        link: network::Link::real(),
     };
     supervise(&db, None, resolve, sweep).await.unwrap();
 
@@ -1600,6 +1601,7 @@ async fn sweep_with_grace(db: &Database, host: &ScriptedHost) {
         stall_after: None,
         config: None,
         fleet: FleetQuiet::off(),
+        link: network::Link::real(),
     };
     supervise(db, None, resolve, sweep).await.unwrap();
 }
@@ -1786,6 +1788,7 @@ async fn sweep_fleet(db: &Database, host: &ScriptedHost, fleet: FleetQuiet) {
         stall_after: None,
         config: None,
         fleet,
+        link: network::Link::real(),
     };
     supervise(db, None, resolve, sweep).await.unwrap();
 }
@@ -2119,6 +2122,7 @@ async fn sweep_stalling(db: &Database, host: &ScriptedHost) {
         stall_after: Some(Duration::ZERO),
         config: None,
         fleet: FleetQuiet::off(),
+        link: network::Link::real(),
     };
     supervise(db, None, resolve, sweep).await.unwrap();
 }

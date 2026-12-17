@@ -58,6 +58,9 @@ pub enum Event {
     /// write). Like `ErrorScreen`, nothing ran and the task is blocked, but the owner's sign-in is
     /// not known to be bad, so the words must not say it is.
     LoginRefreshFailed,
+    /// The agent's connection dropped and HQ gave up waiting for it (`network_drop`). It did not
+    /// finish, so the task is blocked, never sent to review.
+    NetworkParked,
     Stopped,
     /// The helper itself reported (`report_blocked`) that it cannot go on without something from
     /// the owner, so the task is blocked and says what it needs instead of sitting in progress.
@@ -323,7 +326,7 @@ fn target(
             Some((&[t::STATUS_IN_PROGRESS], t::STATUS_BLOCKED))
         }
         // Nothing ran, whatever else is working on the task: the owner has to fix the login.
-        Event::ErrorScreen | Event::LoginRefreshFailed => {
+        Event::ErrorScreen | Event::LoginRefreshFailed | Event::NetworkParked => {
             Some((&[t::STATUS_IN_PROGRESS], t::STATUS_BLOCKED))
         }
         // The helper said so itself, so a long-horizon task and a running sibling do not hold it.
@@ -384,6 +387,7 @@ fn close_lease(conn: &Connection, session: &HarnessSessionRow, event: Event) -> 
         | Event::ReportedDone
         | Event::ErrorScreen
         | Event::LoginRefreshFailed
+        | Event::NetworkParked
         | Event::ReportedBlocked => t::END_RELEASED,
         Event::Exited | Event::RunFailed | Event::Stopped | Event::BlockedAtLaunch => {
             t::END_SESSION_ENDED
@@ -545,6 +549,12 @@ fn comment(session: &HarnessSessionRow, event: Event, moved: Option<&Task>) -> O
         ),
         Event::LoginRefreshFailed => format!(
             "{who} could not save a refreshed login to the Keychain; its screen is in `harness_session_logs`."
+        ),
+        Event::NetworkParked if moved.is_some() => format!(
+            "{who} lost its network connection and HQ could not get it going again, so the task is blocked (not ready for review). The work is not finished. When the connection is steady, resume the session (`harness_session_resume`); its screen is in `harness_session_logs`."
+        ),
+        Event::NetworkParked => format!(
+            "{who} lost its network connection and HQ parked it; its screen is in `harness_session_logs`."
         ),
         Event::ReportedBlocked if moved.is_some() => format!(
             "{who} reported it cannot go on, so the task is blocked and waiting on the owner. What it needs is in the blocked reason; the session is still running and picks up when its access or answer arrives."

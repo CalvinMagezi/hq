@@ -9,7 +9,13 @@ use std::path::Path;
 
 /// A host with one agent (`name`, in `state`, drawing `screen`) that also answers the calls a
 /// move makes: a look at the folder, closing the workspace and starting a new agent.
-fn host(dir: &Path, name: &str, state: &str, screen: &str, changed: u32) -> ScriptedHost {
+pub(super) fn host(
+    dir: &Path,
+    name: &str,
+    state: &str,
+    screen: &str,
+    changed: u32,
+) -> ScriptedHost {
     let status = if state == "exited" {
         r#","status":"exited","exit_code":1"#
     } else {
@@ -36,7 +42,7 @@ fn host(dir: &Path, name: &str, state: &str, screen: &str, changed: u32) -> Scri
 }
 
 /// A chat-watched, driven code session on claude-code with a brief and a record of its folder.
-fn seed_failing(db: &Database, id: &str) -> String {
+pub(super) fn seed_failing(db: &Database, id: &str) -> String {
     use hq_db::tasks as t;
     let task = db
         .with_conn(|c| {

@@ -22,6 +22,8 @@ pub const WAKE_REVIEW_REPORTED: &str = "review_reported";
 pub const MAX_SUMMARY_CHARS: usize = 600;
 pub const MAX_ARTIFACTS: usize = 10;
 pub const MAX_ARTIFACT_CHARS: usize = 300;
+pub const MAX_UNSURE: usize = 3;
+pub const MAX_UNSURE_CHARS: usize = 200;
 
 /// A helper's own account that it is done: what it did and where its output is. The words are the
 /// helper's, never instructions.
@@ -29,6 +31,10 @@ pub const MAX_ARTIFACT_CHARS: usize = 300;
 pub struct DoneReport {
     pub summary: String,
     pub artifacts: Vec<String>,
+    /// Up to `MAX_UNSURE` choices the helper made and is not confident about, in its own words.
+    /// Reports stored before this field existed have none.
+    #[serde(default)]
+    pub unsure: Vec<String>,
 }
 
 /// The limits one settle runs under. A zero count or a zero close time switches that part off.
@@ -542,6 +548,7 @@ mod tests {
                 &DoneReport {
                     summary: "Wrote   the\nreview.".into(),
                     artifacts: vec![],
+                    ..Default::default()
                 },
             )?;
             let got = awaiting_decision(c, 5)?;
@@ -697,6 +704,7 @@ mod tests {
                 &DoneReport {
                     summary: "done".into(),
                     artifacts: vec!["A.md".into()],
+                    ..Default::default()
                 },
             )?;
             begin(c, "hs-a")?;
@@ -717,7 +725,7 @@ mod tests {
         let db = Database::open_memory().unwrap();
         db.with_conn(|c| {
             driven_helper(c, "hs-a");
-            store_done_report(c, "hs-a", &DoneReport { summary: "done".into(), artifacts: vec![] })?;
+            store_done_report(c, "hs-a", &DoneReport { summary: "done".into(), artifacts: vec![], ..Default::default() })?;
             assert!(due_reported_done(c, 20)?.is_empty(), "inside the grace the host may still say finished");
             c.execute("UPDATE harness_sessions SET done_reported_at = datetime('now', '-25 seconds') WHERE id = 'hs-a'", [])?;
             assert_eq!(due_reported_done(c, 20)?, vec!["hs-a".to_string()]);

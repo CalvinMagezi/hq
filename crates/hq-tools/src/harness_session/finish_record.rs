@@ -435,8 +435,10 @@ fn compose(i: &Inputs<'_>) -> Option<Checkpoint> {
         } else {
             format!("Output it named: {}.", report.artifacts.join(", "))
         };
+        let unsure = super::report_done::unsure_line(report)
+            .map_or_else(String::new, |l| format!(" {}", flat(&l, 700)));
         lines.push(format!(
-            "The helper said (report_done, not checked by HQ): \"{}\" {named}",
+            "The helper said (report_done, not checked by HQ): \"{}\" {named}{unsure}",
             flat(&report.summary, 400)
         ));
         facts = true;

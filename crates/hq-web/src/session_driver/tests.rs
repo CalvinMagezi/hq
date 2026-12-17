@@ -1021,6 +1021,7 @@ fn the_prompt_names_where_a_reported_helper_put_its_output_as_data() {
     let done = registry::settle::DoneReport {
         summary: "Wrote the critique".into(),
         artifacts: vec!["Notebooks/X/Critique.md".into()],
+        ..Default::default()
     };
     let prompt = driver_prompt_with(&row(true), None, "finished", 8, Some(&done));
     assert!(prompt.contains("`Notebooks/X/Critique.md`"));
@@ -1135,6 +1136,7 @@ fn closed_clean(state: &WsState, status: &str) -> (String, String) {
                 &registry::settle::DoneReport {
                     summary: "Added the limiter".into(),
                     artifacts: vec!["src/limit.rs".into()],
+                    ..Default::default()
                 },
             )?;
             hq_db::session_checkouts::record(

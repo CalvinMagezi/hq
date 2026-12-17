@@ -46,6 +46,7 @@ mod lead_brief;
 pub mod merge;
 pub mod mission;
 pub mod narrow;
+pub mod network_drop;
 mod origin;
 pub mod owner_note;
 pub mod pictures;
