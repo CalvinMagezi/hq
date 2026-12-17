@@ -15,6 +15,10 @@ const FILES: &[(&str, &str)] = &[
         include_str!("../../hq-db/src/nudge_ledger.rs"),
     ),
     (
+        "hq-db/src/nudge_backoff.rs",
+        include_str!("../../hq-db/src/nudge_backoff.rs"),
+    ),
+    (
         "hq-db/src/standing_rules.rs",
         include_str!("../../hq-db/src/standing_rules.rs"),
     ),
