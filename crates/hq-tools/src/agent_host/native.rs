@@ -787,6 +787,15 @@ impl HostBackend for NativeBackend {
         parse_quotas(&reply)
     }
 
+    fn usage_deltas(
+        &self,
+        cursors: &std::collections::BTreeMap<String, hq_host::UsageCursor>,
+        limit: usize,
+    ) -> Result<hq_host::UsageDeltasReply, AgentHostError> {
+        let reply = self.call("host.usage", json!({ "cursors": cursors, "limit": limit }))?;
+        serde_json::from_value(reply).map_err(|e| bad_reply("host.usage", e))
+    }
+
     fn workspace(&self) -> Result<Value, AgentHostError> {
         self.call("host.workspace", json!({}))
     }

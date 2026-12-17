@@ -118,6 +118,7 @@ mod trust;
 pub mod turn_changes;
 #[cfg(unix)]
 pub mod update;
+pub mod usage;
 #[cfg(unix)]
 mod workspace;
 #[cfg(unix)]
@@ -192,6 +193,7 @@ pub use server::{
 pub use token::{load_or_create as load_or_create_token, token_path};
 #[cfg(unix)]
 pub use turn_changes::Gauge;
+pub use usage::{DEFAULT_USAGE_LIMIT, MAX_USAGE_LIMIT, UsageCursor, UsageDelta, UsageDeltasReply};
 #[cfg(unix)]
 pub use workspace::{
     describe as describe_workspace, ensure_workspace, list_dirs, make_dir, resolve_inside,

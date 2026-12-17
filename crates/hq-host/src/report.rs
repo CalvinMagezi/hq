@@ -45,6 +45,55 @@ pub fn combine(
     }
 }
 
+/// Longest question, command or option label an agent listing carries; `agent.pending` has them whole.
+const SUMMARY_CHARS: usize = 300;
+
+fn shortened(text: &str) -> (String, bool) {
+    match text.char_indices().nth(SUMMARY_CHARS) {
+        Some((cut, _)) => (format!("{}…", &text[..cut]), true),
+        None => (text.to_string(), false),
+    }
+}
+
+/// A dialog as the wire carries it. The summary in every agent listing leaves out the full text
+/// and shortens long fields, so a list of many blocked agents stays small.
+pub(crate) fn dialog_json(d: &crate::detect::Dialog, full: bool) -> serde_json::Value {
+    let mut cut = d.truncated;
+    let mut short = |text: &str| {
+        if full {
+            return text.to_string();
+        }
+        let (s, was_cut) = shortened(text);
+        cut |= was_cut;
+        s
+    };
+    let question = d.question.as_deref().map(&mut short);
+    let command = d.command.as_deref().map(&mut short);
+    let options: Vec<serde_json::Value> = d
+        .options
+        .iter()
+        .map(|o| {
+            serde_json::json!({ "id": o.id, "label": short(&o.label), "remember": o.remember,
+                    "typed": o.typed, "selected": o.selected })
+        })
+        .collect();
+    let mut v = serde_json::json!({
+        "kind": d.kind.as_str(),
+        "question": question,
+        "command": command,
+        "options": options,
+        "truncated": cut,
+    });
+    if let Some(cwd) = &d.cwd {
+        v["cwd"] = serde_json::json!(cwd);
+    }
+    if full {
+        v["text"] = serde_json::json!(d.text);
+        v["decline_keys"] = serde_json::json!(d.decline);
+    }
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

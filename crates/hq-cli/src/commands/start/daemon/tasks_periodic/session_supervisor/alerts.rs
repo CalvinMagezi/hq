@@ -416,7 +416,7 @@ pub(super) async fn alert_blocked(
         return;
     }
     record_block(db, row, agent);
-    let note = match by_policy(db, row, agent, screen, resolve, rule) {
+    let note = match by_policy(db, row, agent, screen, resolve, rule).await {
         PolicyStep::Answering => return,
         PolicyStep::Escalated(note) => Some(note),
         PolicyStep::NotJudged => None,
@@ -525,7 +525,7 @@ enum PolicyStep {
 
 /// A dialog the policy decides is answered off the sweep (an answer waits for the screen),
 /// and raised after all if the answer does not take.
-fn by_policy(
+async fn by_policy(
     db: &Database,
     row: &registry::HarnessSessionRow,
     agent: &AgentInfo,
@@ -536,9 +536,26 @@ fn by_policy(
     use hq_core::command_policy::Decision;
     use hq_tools::harness_session::policy;
     let db_arc = Arc::new(db.clone());
-    let (Some(dialog), Some(seq)) = (agent.pending.as_deref(), agent.pending_seq) else {
+    let (Some(listed_dialog), Some(seq)) = (agent.pending.as_deref(), agent.pending_seq) else {
         return PolicyStep::NotJudged;
     };
+    // `agent.list` shortens long fields at SUMMARY_CHARS and marks them truncated. Fetch the full
+    // structured/untruncated dialog from `agent.pending` before judging when truncated.
+    let fetched = if listed_dialog.truncated
+        && let Ok(host) = (resolve.as_ref())(&row.host)
+    {
+        let target = row.agent_name.clone();
+        tokio::task::spawn_blocking(move || host.pending(&target))
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .flatten()
+            .filter(|p| p.seq == seq)
+            .map(|p| p.dialog)
+    } else {
+        None
+    };
+    let dialog = fetched.as_ref().unwrap_or(listed_dialog);
     // HQ's own session tools need no question under any policy, none included: without them an
     // agent cannot report that it is done or blocked.
     if policy::own_tool_call(dialog).is_some() {
@@ -567,7 +584,10 @@ fn by_policy(
     let Some(rules) = policy::of(&db_arc, &row.id) else {
         return PolicyStep::NotJudged;
     };
-    let Some(decision) = policy::judge(&rules, dialog, &row.cwd) else {
+    let common_dir = policy::git_common_dir_for(&db_arc, &row.id, &row.cwd);
+    let Some(decision) =
+        policy::judge_with_common_dir(&rules, dialog, &row.cwd, common_dir.as_deref())
+    else {
         return PolicyStep::NotJudged;
     };
     let host = match (resolve.as_ref())(&row.host) {

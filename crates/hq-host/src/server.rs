@@ -2,7 +2,7 @@
 //! thread per connection. A connection must say `hello` with the operator
 //! token before anything else.
 
-use crate::detect::{AgentState, Dialog};
+use crate::detect::AgentState;
 use crate::error::HostError;
 use crate::exe_stamp::ExeStamp;
 use crate::host::{Host, McpEndpoint, PaneInfo, PaneStatus, SpawnSpec, Transport};
@@ -610,6 +610,20 @@ impl Conn {
                 let req: crate::quota::Request = parse(&params)?;
                 Ok(json!({ "quotas": crate::quota::collect(&req) }))
             }
+            "host.usage" => {
+                let p: crate::usage::UsageRequest = parse(&params)?;
+                let reply = crate::sandbox::home()
+                    .map(|h| {
+                        crate::usage::scan_deltas(
+                            &h,
+                            &p.cursors,
+                            p.limit.unwrap_or(crate::usage::DEFAULT_USAGE_LIMIT),
+                        )
+                    })
+                    .unwrap_or_default();
+                serde_json::to_value(reply)
+                    .map_err(|e| body("internal", format!("encoding usage reply: {e}")))
+            }
             "host.workspace" => self.workspace_call(|root| Ok(crate::workspace::describe(root))),
             "host.dirs" => {
                 let path = params.get("path").and_then(Value::as_str);
@@ -1140,54 +1154,7 @@ fn send(w: &mut UnixStream, resp: &Response) -> std::io::Result<()> {
     w.write_all(&line)
 }
 
-/// Longest question, command or option label an agent listing carries; `agent.pending` has them whole.
-const SUMMARY_CHARS: usize = 300;
-
-fn shortened(text: &str) -> (String, bool) {
-    match text.char_indices().nth(SUMMARY_CHARS) {
-        Some((cut, _)) => (format!("{}…", &text[..cut]), true),
-        None => (text.to_string(), false),
-    }
-}
-
-/// A dialog as the wire carries it. The summary in every agent listing leaves out the full text
-/// and shortens long fields, so a list of many blocked agents stays small.
-fn dialog_json(d: &Dialog, full: bool) -> Value {
-    let mut cut = d.truncated;
-    let mut short = |text: &str| {
-        if full {
-            return text.to_string();
-        }
-        let (s, was_cut) = shortened(text);
-        cut |= was_cut;
-        s
-    };
-    let question = d.question.as_deref().map(&mut short);
-    let command = d.command.as_deref().map(&mut short);
-    let options: Vec<Value> = d
-        .options
-        .iter()
-        .map(|o| {
-            json!({ "id": o.id, "label": short(&o.label), "remember": o.remember,
-                    "typed": o.typed, "selected": o.selected })
-        })
-        .collect();
-    let mut v = json!({
-        "kind": d.kind.as_str(),
-        "question": question,
-        "command": command,
-        "options": options,
-        "truncated": cut,
-    });
-    if let Some(cwd) = &d.cwd {
-        v["cwd"] = json!(cwd);
-    }
-    if full {
-        v["text"] = json!(d.text);
-        v["decline_keys"] = json!(d.decline);
-    }
-    v
-}
+use crate::report::dialog_json;
 
 fn info_json(i: &PaneInfo) -> Value {
     let (status, exit_code) = match i.status {

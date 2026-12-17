@@ -554,7 +554,29 @@ struct Command {
     elevated: bool,
     /// A wrapper or `sudo` came first, whose own option values may stand where the command does.
     wrapped: bool,
+    /// Target paths passed via git's `-C`, `--git-dir`, or `--work-tree` global flags.
+    git_targets: Vec<String>,
+    /// Whether git received a `-c` config override before the subcommand.
+    git_config_override: bool,
+    /// Whether git received `--work-tree` before the subcommand.
+    git_has_work_tree: bool,
+    /// Whether this segment contains a file output redirection (`>`, `>>`, `&>`, excluding fd dups like `2>&1`).
+    has_output_redirect: bool,
 }
+
+/// Cargo global options that may come before the subcommand, and whether each takes a value.
+/// `--config` is intentionally omitted because it can override `build.rustc-wrapper` or `linker`.
+const CARGO_GLOBAL: &[(&str, bool)] = &[
+    ("--color", true),
+    ("--manifest-path", true),
+    ("--quiet", false),
+    ("-q", false),
+    ("--verbose", false),
+    ("-v", false),
+    ("--frozen", false),
+    ("--locked", false),
+    ("--offline", false),
+];
 
 /// Git options that come before the subcommand, and whether each takes a value.
 const GIT_GLOBAL: &[(&str, bool)] = &[
@@ -607,8 +629,22 @@ fn is_redirect(t: &str) -> bool {
     t.starts_with('>') || t.starts_with('<')
 }
 
+/// True when `t` redirects output to a file (`>`, `>>`, `1>`, `&>`), false for pure fd-to-fd
+/// duplications like `2>&1`, `1>&2`, `>&1`, `>&2`, `>&-`.
+fn is_file_output_redirect(t: &str) -> bool {
+    let rest = t.trim_start_matches(|c: char| c.is_ascii_digit() || c == '&');
+    let Some(after) = rest.strip_prefix('>') else {
+        return false;
+    };
+    if let Some(fd) = after.strip_prefix('&') {
+        return !(fd == "-" || (!fd.is_empty() && fd.chars().all(|c| c.is_ascii_digit())));
+    }
+    true
+}
+
 impl Command {
     fn from_tokens(tokens: Vec<String>) -> Option<Command> {
+        let mut has_output_redirect = false;
         let mut tokens: Vec<String> = {
             let mut out = Vec::new();
             let mut skip_next = false;
@@ -618,6 +654,9 @@ impl Command {
                     continue;
                 }
                 if is_redirect(&t) {
+                    if is_file_output_redirect(&t) {
+                        has_output_redirect = true;
+                    }
                     // `> file`: the operator alone takes the next token as its target.
                     skip_next = t
                         .trim_start_matches(|c: char| c.is_ascii_digit() || c == '&')
@@ -670,12 +709,64 @@ impl Command {
             tokens[0] = base;
             break;
         }
-        // Git's own options before its subcommand do not hide it.
+        // Git's own options before its subcommand do not hide it, and path-targeting flags
+        // (`-C`, `--git-dir`, `--work-tree`) are kept so policy can verify they stay in-folder
+        // or (for reviewer read-only inspection) target the parent repo git common-dir.
+        let mut git_targets = Vec::new();
+        let mut git_config_override = false;
+        let mut git_has_work_tree = false;
         if tokens[0] == "git" {
             let i = 1;
             while i < tokens.len() {
                 let t = tokens[i].clone();
                 let known = GIT_GLOBAL.iter().find(|(o, _)| {
+                    t == *o || (o.starts_with("--") && t.starts_with(&format!("{o}=")))
+                });
+                match known {
+                    Some((o, takes)) => {
+                        let inline = t.len() > o.len();
+                        tokens.remove(i);
+                        let val = if *takes {
+                            if inline {
+                                t.strip_prefix(&format!("{o}=")).map(str::to_string)
+                            } else if i < tokens.len() {
+                                Some(tokens.remove(i))
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        };
+                        if *o == "-c" {
+                            git_config_override = true;
+                        }
+                        if *o == "--work-tree" {
+                            git_has_work_tree = true;
+                        }
+                        if matches!(*o, "-C" | "--git-dir" | "--work-tree")
+                            && let Some(v) = val
+                        {
+                            git_targets.push(v);
+                        }
+                    }
+                    None => break,
+                }
+            }
+        } else if tokens[0] == "cargo" {
+            // Optional `+toolchain` selector and safe global flags before the cargo subcommand.
+            let i = 1;
+            if tokens.get(i).is_some_and(|t| {
+                t.starts_with('+')
+                    && t.len() > 1
+                    && t[1..]
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+            }) {
+                tokens.remove(i);
+            }
+            while i < tokens.len() {
+                let t = tokens[i].clone();
+                let known = CARGO_GLOBAL.iter().find(|(o, _)| {
                     t == *o || (o.starts_with("--") && t.starts_with(&format!("{o}=")))
                 });
                 match known {
@@ -712,6 +803,10 @@ impl Command {
             script,
             elevated,
             wrapped,
+            git_targets,
+            git_config_override,
+            git_has_work_tree,
+            has_output_redirect,
         })
     }
 }
@@ -1158,6 +1253,29 @@ impl Policy {
         }
         let mut rules = Vec::new();
         for cmd in &line.commands {
+            if cmd.words.first().map(String::as_str) == Some("git") {
+                if in_folder::has_dangerous_git_flag(cmd) {
+                    return Decision::Escalate {
+                        reason:
+                            "git uses a flag that can read or write outside the session's folder"
+                                .into(),
+                    };
+                }
+                if let Some(place) = place {
+                    match in_folder::check_git_targets(self, cmd, place) {
+                        in_folder::GitTargetCheck::InFolder => {}
+                        in_folder::GitTargetCheck::AllowedCommonDir(sub) => {
+                            rules.push(format!("git {sub} (parent repo git common-dir)"));
+                            continue;
+                        }
+                        in_folder::GitTargetCheck::Outside => {
+                            return Decision::Escalate {
+                                reason: "git targets a path outside the session's folder".into(),
+                            };
+                        }
+                    }
+                }
+            }
             match allow.iter().find(|(_, p)| p.matches(cmd)) {
                 Some((rule, _)) => rules.push(rule.clone()),
                 None if in_folder::allows(self, cmd, &line, text, place) => {
