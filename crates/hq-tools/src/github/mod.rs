@@ -35,6 +35,10 @@ pub mod ci {
         super::ci_failure::tail_for_pr(repo, number).await
     }
 
+    pub async fn failing_jobs_on_default_branch(repo: &str) -> anyhow::Result<Vec<String>> {
+        super::ci_failure::failing_jobs_on_default_branch(repo).await
+    }
+
     pub async fn rerun_failed(repo: &str, sha: &str) -> anyhow::Result<usize> {
         super::ci_failure::rerun_failed(repo, sha).await
     }

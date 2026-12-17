@@ -24,6 +24,8 @@ const REARM_MINUTES: i64 = 60;
 pub trait CiAccess: Send + Sync {
     async fn failure_tail(&self, repo: &str, number: u64) -> Result<Value>;
     async fn rerun(&self, repo: &str, sha: &str) -> Result<()>;
+    /// Names of the jobs failing on the repository's default branch right now.
+    async fn base_failing_checks(&self, repo: &str) -> Result<Vec<String>>;
 }
 
 /// The real thing: the local `gh` login, `hq_tools::github::ci`.
@@ -37,6 +39,9 @@ impl CiAccess for GhAccess {
     async fn rerun(&self, repo: &str, sha: &str) -> Result<()> {
         crate::github::ci::rerun_failed(repo, sha).await.map(drop)
     }
+    async fn base_failing_checks(&self, repo: &str) -> Result<Vec<String>> {
+        crate::github::ci::failing_jobs_on_default_branch(repo).await
+    }
 }
 
 /// What the web driver does with a wake.
@@ -44,6 +49,14 @@ impl CiAccess for GhAccess {
 pub enum Resolved {
     /// Start a turn in `thread` with this prompt.
     Turn { thread: String, prompt: String },
+    /// A real failure whose output was read. The web driver may answer it without a model
+    /// (`ci_fix`); `prompt` is the turn it falls back to when it cannot.
+    Real {
+        thread: String,
+        prompt: String,
+        /// The failure output, as plain lines, for the fix helper and the fingerprint.
+        tail: Vec<String>,
+    },
     /// CI was re-run and the watch re-armed: no turn, and nothing for the owner to do yet.
     Rerun { attempt: i64 },
 }
@@ -84,9 +97,17 @@ pub async fn resolve(
         rearm(db, wake, &thread, now);
         return Ok(Some(Resolved::Rerun { attempt }));
     }
+    let read_ok = read_note.is_none();
     let mut lines = tail;
     lines.extend(read_note);
     let prompt = words::failed_prompt(&pr, &wake.sha, &wake.checks, &lines, &class, done);
+    if read_ok && class == FailureClass::Real {
+        return Ok(Some(Resolved::Real {
+            thread,
+            prompt,
+            tail: lines,
+        }));
+    }
     Ok(Some(Resolved::Turn { thread, prompt }))
 }
 
@@ -109,6 +130,17 @@ pub fn rearm(db: &Database, wake: &Wake, thread: &str, now: i64) {
         state: "pending".into(),
     }];
     let id = uuid::Uuid::new_v4().to_string();
+    // What HQ knows about the pull request outlives one watch: the branch, the task and the
+    // fingerprint of the last failure it tried to fix.
+    let known = pr_watches::get(db, &wake.watch_id)
+        .ok()
+        .flatten()
+        .filter(|w| w.prs.len() == 1)
+        .or_else(|| {
+            pr_watches::latest_for(db, &wake.repo, wake.number)
+                .ok()
+                .flatten()
+        });
     let made = pr_watches::create(
         db,
         &NewWatch {
@@ -119,6 +151,9 @@ pub fn rearm(db: &Database, wake: &Wake, thread: &str, now: i64) {
             expires_at: now + REARM_MINUTES * 60,
             first_check_at: now + super::POLL_SECS,
             owner_thread: Some(thread),
+            branch: known.as_ref().and_then(|w| w.branch.as_deref()),
+            task_id: known.as_ref().and_then(|w| w.task_id.as_deref()),
+            last_signature: known.as_ref().and_then(|w| w.last_signature.as_deref()),
         },
         super::MAX_OPEN,
     );
@@ -143,6 +178,9 @@ mod tests {
     impl CiAccess for Fake {
         async fn failure_tail(&self, _: &str, _: u64) -> Result<Value> {
             Ok(self.tail.clone())
+        }
+        async fn base_failing_checks(&self, _: &str) -> Result<Vec<String>> {
+            Ok(Vec::new())
         }
         async fn rerun(&self, _: &str, _: &str) -> Result<()> {
             *self.reruns.lock().unwrap() += 1;
@@ -190,10 +228,16 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        let Resolved::Turn { thread, prompt } = r else {
+        let Resolved::Real {
+            thread,
+            prompt,
+            tail,
+        } = r
+        else {
             panic!("{r:?}")
         };
         assert_eq!(thread, "th-1");
+        assert!(tail.iter().any(|l| l.contains("mismatched types")));
         let open = prompt.find(words::UNTRUSTED_OPEN).unwrap();
         assert!(prompt.find("mismatched types").unwrap() > open);
         assert!(prompt.contains("acme/widgets#7") && prompt.contains("build"));
@@ -235,7 +279,10 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert!(matches!(r, Resolved::Turn { .. }));
+        assert!(
+            matches!(r, Resolved::Turn { .. }),
+            "a flake is never a real failure"
+        );
         assert_eq!(wakes::reruns(&db, "acme/widgets", 7, "abc").unwrap(), 0);
     }
 

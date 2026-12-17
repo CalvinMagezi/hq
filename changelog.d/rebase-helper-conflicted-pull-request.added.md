@@ -1,0 +1,1 @@
+**A green pull request with a merge conflict gets one rebase helper.** The rebased branch is reviewed, then replaces the branch HQ pushed through a force push pinned to the exact commit HQ pushed, so nothing anyone else added is ever overwritten. Only hq/* branches, only from HQ's own pipeline, and a conflict that comes back after that is left to you.

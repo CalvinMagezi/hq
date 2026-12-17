@@ -340,6 +340,35 @@ pub(crate) async fn tail_for_pr(repo_name: &str, number: u64) -> Result<Value> {
     ci_failure_tail(&json!({ "repo": repo_name, "pr": number })).await
 }
 
+/// The names of the jobs that failed on the latest commit of the repository's default branch, by
+/// the jobs list only (no logs are read). Empty when that commit's runs passed or are still
+/// running. Names only: nothing from a log reaches the caller.
+pub(crate) async fn failing_jobs_on_default_branch(repo_name: &str) -> Result<Vec<String>> {
+    if !super::is_valid_repo(repo_name) {
+        bail!("not a repository I can read");
+    }
+    let info: Value = serde_json::from_str(&read_api(&format!("repos/{repo_name}")).await?)?;
+    let branch = info["default_branch"]
+        .as_str()
+        .context("GitHub named no default branch")?;
+    let (_, runs) = runs_to_read(repo_name, &json!({ "repo": repo_name, "ref": branch })).await?;
+    let mut names = Vec::new();
+    for run in runs {
+        let listing: Value = serde_json::from_str(
+            &read_api(&format!(
+                "repos/{repo_name}/actions/runs/{run}/jobs?per_page={MAX_LIMIT}"
+            ))
+            .await?,
+        )?;
+        names.extend(
+            failed_job_entries(&listing)
+                .into_iter()
+                .map(|(_, t)| t.name),
+        );
+    }
+    Ok(names)
+}
+
 /// Runs the failed jobs of every failed run of `sha` again (`rerun-failed-jobs`), and returns how
 /// many runs were asked. Uses the local `gh` login only: with none, nothing is re-run and the
 /// caller reports it. Bounded by [`MAX_RUNS`].

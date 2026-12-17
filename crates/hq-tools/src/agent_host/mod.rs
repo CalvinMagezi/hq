@@ -317,6 +317,11 @@ pub struct PublishAsk {
     pub check_only: bool,
     pub max_files: u32,
     pub max_bytes: u64,
+    /// Replace a branch HQ pushed before with its rebased self: the commit the remote branch must
+    /// still be at. Set only by HQ's pipeline, for an `hq/*` branch; a host with no support
+    /// refuses the request, which is the safe way to fail.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replace: Option<String>,
 }
 
 /// What the host's checks found, and the pull request once it is open.

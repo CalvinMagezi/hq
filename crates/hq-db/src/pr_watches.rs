@@ -42,6 +42,12 @@ pub struct PrWatch {
     pub last_error: Option<String>,
     /// The web chat to wake when the watch settles; `None` where no chat can be woken.
     pub owner_thread: Option<String>,
+    /// The `hq/*` branch of the one pull request a pipeline watch follows.
+    pub branch: Option<String>,
+    /// The task that branch belongs to (its display id).
+    pub task_id: Option<String>,
+    /// Fingerprint of the last real CI failure HQ tried to fix on this pull request.
+    pub last_signature: Option<String>,
 }
 
 impl PrWatch {
@@ -51,7 +57,8 @@ impl PrWatch {
 }
 
 const COLUMNS: &str = "id, prs, host, created_at, expires_at, next_check_at, status, ended_at, \
-                       early_red_sent, unreadable_since, last_error, owner_thread";
+                       early_red_sent, unreadable_since, last_error, owner_thread, branch, task_id, \
+                       last_signature";
 
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<PrWatch> {
     let prs: String = r.get(1)?;
@@ -68,6 +75,9 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<PrWatch> {
         unreadable_since: r.get(9)?,
         last_error: r.get(10)?,
         owner_thread: r.get(11)?,
+        branch: r.get(12)?,
+        task_id: r.get(13)?,
+        last_signature: r.get(14)?,
     })
 }
 
@@ -93,6 +103,10 @@ pub struct NewWatch<'a> {
     pub expires_at: i64,
     pub first_check_at: i64,
     pub owner_thread: Option<&'a str>,
+    /// Only for a watch of exactly one pull request: its `hq/*` branch and task.
+    pub branch: Option<&'a str>,
+    pub task_id: Option<&'a str>,
+    pub last_signature: Option<&'a str>,
 }
 
 /// Starts a watch. Refuses when `max_open` are already running, so a looping model cannot pile
@@ -110,8 +124,8 @@ pub fn create(db: &Database, new: &NewWatch<'_>, max_open: usize) -> Result<PrWa
             );
         }
         c.execute(
-            "INSERT INTO pr_watches (id, prs, host, created_at, expires_at, next_check_at, owner_thread) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO pr_watches (id, prs, host, created_at, expires_at, next_check_at, owner_thread, \
+             branch, task_id, last_signature) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 new.id,
                 serde_json::to_string(new.prs)?,
@@ -119,7 +133,10 @@ pub fn create(db: &Database, new: &NewWatch<'_>, max_open: usize) -> Result<PrWa
                 new.created_at,
                 new.expires_at,
                 new.first_check_at,
-                new.owner_thread
+                new.owner_thread,
+                new.branch,
+                new.task_id,
+                new.last_signature
             ],
         )?;
         Ok(())
@@ -136,6 +153,36 @@ pub fn get(db: &Database, id: &str) -> Result<Option<PrWatch>> {
             row,
         )
         .optional()?)
+    })
+}
+
+/// The most recent watch, running or ended, that follows exactly this pull request and nothing
+/// else. A new watch for a pull request takes its branch, task and last failure fingerprint from
+/// it, so what HQ learned about the pull request outlives one watch.
+pub fn latest_for(db: &Database, repo: &str, number: u64) -> Result<Option<PrWatch>> {
+    db.with_conn(|c| {
+        let mut stmt = c.prepare(&format!(
+            "SELECT {COLUMNS} FROM pr_watches ORDER BY created_at DESC, rowid DESC LIMIT 200"
+        ))?;
+        let rows = stmt
+            .query_map([], row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows.into_iter().find(|w| {
+            w.prs.len() == 1
+                && w.prs[0].number == number
+                && w.prs[0].repo.eq_ignore_ascii_case(repo)
+        }))
+    })
+}
+
+/// Remembers the fingerprint of the failure HQ is about to try to fix.
+pub fn set_signature(db: &Database, id: &str, signature: &str) -> Result<()> {
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE pr_watches SET last_signature = ?2 WHERE id = ?1",
+            params![id, signature],
+        )?;
+        Ok(())
     })
 }
 
@@ -245,6 +292,9 @@ mod tests {
             expires_at: 9_000,
             first_check_at: 220,
             owner_thread: Some("th-1"),
+            branch: None,
+            task_id: None,
+            last_signature: None,
         };
         create(db, &new, max_open)
     }
@@ -267,6 +317,39 @@ mod tests {
         assert!(watching(&db).unwrap().is_empty());
         assert!(find_running(&db, "abcd").unwrap().is_none());
         assert_eq!(get(&db, &w.id).unwrap().unwrap().status, GREEN);
+    }
+
+    #[test]
+    fn what_a_pull_request_taught_one_watch_is_found_for_the_next() {
+        let db = Database::open_memory().unwrap();
+        let prs = [pr(7)];
+        let new = |id: &'static str, at: i64| NewWatch {
+            id,
+            prs: &prs,
+            host: Some("mac"),
+            created_at: at,
+            expires_at: 9_000,
+            first_check_at: at + 1,
+            owner_thread: Some("th-1"),
+            branch: Some("hq/fix"),
+            task_id: Some("HQ-1"),
+            last_signature: None,
+        };
+        create(&db, &new("w-old-aaaa", 100), 5).unwrap();
+        set_signature(&db, "w-old-aaaa", "sig-1").unwrap();
+        end(&db, "w-old-aaaa", RED, 150).unwrap();
+        create(&db, &new("w-new-aaaa", 200), 5).unwrap();
+        // A watch of two pull requests says nothing about either one alone.
+        make(&db, "w-two-aaaa", &[pr(7), pr(8)], None, 5).unwrap();
+
+        let latest = latest_for(&db, "ACME/widgets", 7).unwrap().unwrap();
+        assert_eq!(latest.id, "w-new-aaaa");
+        assert_eq!(latest.branch.as_deref(), Some("hq/fix"));
+        assert_eq!(latest.task_id.as_deref(), Some("HQ-1"));
+        assert_eq!(latest.last_signature, None);
+        let old = get(&db, "w-old-aaaa").unwrap().unwrap();
+        assert_eq!(old.last_signature.as_deref(), Some("sig-1"));
+        assert!(latest_for(&db, "acme/widgets", 9).unwrap().is_none());
     }
 
     #[test]

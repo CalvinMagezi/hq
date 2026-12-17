@@ -15,6 +15,11 @@ use hq_tool_api::registry::HqTool;
 use hq_tool_api::util::arg_str;
 use value_items::RequestState;
 
+/// The one argument that lets a publish replace a pushed branch. A `_hq_native_*` key: the gateway
+/// and native sessions drop it from anything a model or an MCP client sent, so only HQ's own
+/// pipeline, which calls the tool directly, can set it. The value is the commit the remote branch
+/// must still be at.
+pub const REPLACE_ARG: &str = "_hq_native_publish_replace";
 const SOURCE: &str = "session-publish";
 const KEY_PREFIX: &str = "publish-grant:";
 const EVENT_KIND: &str = "publish";
@@ -144,7 +149,21 @@ pub(super) async fn publish_for(
     db: &Arc<Database>,
     cfg: &PublishConfig,
     session_id: &str,
+    text: (&str, &str),
+    host: impl FnOnce(&str) -> Result<Host>,
+) -> Result<Value> {
+    publish_replacing(db, cfg, session_id, text, None, host).await
+}
+
+/// [`publish_for`], and with `replace` the one allowed force: the branch is a rebased `hq/*`
+/// branch HQ pushed before, and it replaces that push only while the remote is still at the
+/// commit `replace` names. Never reachable from a helper's own call: see [`REPLACE_ARG`].
+pub(super) async fn publish_replacing(
+    db: &Arc<Database>,
+    cfg: &PublishConfig,
+    session_id: &str,
     (title, body): (&str, &str),
+    replace: Option<&str>,
     host: impl FnOnce(&str) -> Result<Host>,
 ) -> Result<Value> {
     if !cfg.enabled {
@@ -159,6 +178,15 @@ pub(super) async fn publish_for(
             cfg.per_day()
         );
     }
+    if let Some(old) = replace
+        && (!wt.branch.starts_with("hq/")
+            || !matches!(old.len(), 40 | 64)
+            || !old.chars().all(|c| c.is_ascii_hexdigit()))
+    {
+        bail!(
+            "publish refused (refused): only an hq/* branch can replace the commit HQ pushed, named by its full id"
+        );
+    }
     let host = host(&wt.host)?;
     let mut ask = PublishAsk {
         path: wt.path.clone(),
@@ -169,6 +197,7 @@ pub(super) async fn publish_for(
         check_only: true,
         max_files: cfg.files(),
         max_bytes: cfg.bytes(),
+        replace: replace.map(str::to_string),
     };
     let plan = call(&host, &ask).await?;
     // A job card the owner approved names this repository and this branch: nothing else is allowed
@@ -292,9 +321,15 @@ impl HqTool for HarnessSessionPublishTool {
         };
         let cfg = super::agent_host_config().publish;
         let (title, body) = (arg_str(&args, "title"), arg_str(&args, "body"));
-        publish_for(&self.db, &cfg, session, (&title, &body), |name| {
-            agent_host::host(Some(name))
-        })
+        let replace = Some(arg_str(&args, REPLACE_ARG)).filter(|s| !s.is_empty());
+        publish_replacing(
+            &self.db,
+            &cfg,
+            session,
+            (&title, &body),
+            replace.as_deref(),
+            |name| agent_host::host(Some(name)),
+        )
         .await
     }
 }
@@ -401,6 +436,86 @@ mod tests {
             ask_first: true,
             ..Default::default()
         }
+    }
+
+    #[tokio::test]
+    async fn only_an_hq_branch_can_replace_a_push_and_the_commit_is_named_to_the_host() {
+        let f = fixture(DONE);
+        let old = "a".repeat(40);
+        let host = f.host();
+        let refused = publish_replacing(
+            &f.db,
+            &PublishConfig::default(),
+            SESSION,
+            ("t", "b"),
+            Some(&old),
+            |_| Ok(host),
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(refused.contains("hq/*"), "{refused}");
+        assert!(f.calls().is_empty(), "the host was never asked");
+        // On an hq/* branch the host is told which commit the remote must still be at, and an
+        // ordinary publish says nothing about replacing.
+        f.db.with_conn(|c| {
+            c.execute(
+                "UPDATE session_checkouts SET branch = 'hq/x' WHERE session_id = ?1",
+                [SESSION],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let host = f.host();
+        publish_replacing(
+            &f.db,
+            &PublishConfig::default(),
+            SESSION,
+            ("t", "b"),
+            Some(&old),
+            |_| Ok(host),
+        )
+        .await
+        .unwrap();
+        let calls = f.calls();
+        assert_eq!(
+            calls.matches(&format!("\"replace\":\"{old}\"")).count(),
+            2,
+            "{calls}"
+        );
+        let short = publish_replacing(
+            &f.db,
+            &PublishConfig::default(),
+            SESSION,
+            ("t", "b"),
+            Some("abc123"),
+            |_| Ok(f.host()),
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(short.contains("full id"), "{short}");
+    }
+
+    #[test]
+    fn the_replace_argument_is_a_native_marker_the_gateway_drops_from_callers() {
+        assert!(REPLACE_ARG.starts_with("_hq_native_"));
+        let plain = serde_json::to_string(&PublishAsk {
+            path: "/p".into(),
+            branch: "hq/x".into(),
+            title: "t".into(),
+            body: "b".into(),
+            repo_slug: None,
+            check_only: true,
+            max_files: 1,
+            max_bytes: 1,
+            replace: None,
+        })
+        .unwrap();
+        assert!(
+            !plain.contains("replace"),
+            "an ordinary ask is unchanged: {plain}"
+        );
     }
 
     #[tokio::test]

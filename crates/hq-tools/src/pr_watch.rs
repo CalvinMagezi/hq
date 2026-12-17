@@ -686,6 +686,9 @@ impl PrWatchTool {
                 expires_at: now + minutes * 60,
                 first_check_at: now + POLL_SECS,
                 owner_thread: self.owner_thread.as_deref(),
+                branch: None,
+                task_id: None,
+                last_signature: None,
             },
             MAX_OPEN,
         )?;
@@ -815,6 +818,7 @@ impl HqTool for PrWatchTool {
     }
 }
 
+pub mod ci_fix;
 pub mod react;
 pub mod wake;
 

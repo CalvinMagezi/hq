@@ -60,6 +60,37 @@ pub(super) async fn resolve(
     })
 }
 
+/// The scope for a pull request already open on `repo`'s `branch`: the same grants as
+/// [`resolve`], and the computer must itself say its folder is `repo` (a branch name is not unique
+/// across repositories), and the card, if one is used, must be for this very branch.
+pub(super) async fn resolve_pr(
+    ctx: &Ctx<'_>,
+    row: &HarnessSessionRow,
+    checkout: &session_checkouts::Checkout,
+    (repo, branch): (&str, &str),
+) -> Option<Scope> {
+    if let Some(card) = card_for(ctx.db, ctx.thread, ctx.now)
+        && card.branch == branch
+        && card.repo.eq_ignore_ascii_case(repo)
+    {
+        return Some(Scope::from_card(&card));
+    }
+    if checkout.branch.as_deref() != Some(branch) {
+        return None;
+    }
+    let folder = checkout.folder.trim();
+    if folder.is_empty() {
+        return None;
+    }
+    let origin = ctx.ops.origin_repo(&row.host, folder).await?;
+    (origin.eq_ignore_ascii_case(repo) && granted(ctx, &origin, branch)).then(|| Scope {
+        host: row.host.clone(),
+        folder: folder.to_string(),
+        branch: branch.to_string(),
+        card: None,
+    })
+}
+
 /// Whether the owner allowed automated work on `branch` of `repo`: listed for HQ's writes, or
 /// covered by a standing repository rule.
 fn granted(ctx: &Ctx<'_>, repo: &str, branch: &str) -> bool {
