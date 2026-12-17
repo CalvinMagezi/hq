@@ -32,6 +32,13 @@ import example.hq.spike.data.sendSessionKeys
 import example.hq.spike.data.download
 import example.hq.spike.data.helperScreen
 import example.hq.spike.data.HqClient
+import example.hq.spike.data.PendingSecret
+import example.hq.spike.data.SECRET_REQUEST_SOURCE
+import example.hq.spike.data.SecretResolution
+import example.hq.spike.data.cancelSecret
+import example.hq.spike.data.fulfillSecret
+import example.hq.spike.data.pendingSecrets
+import example.hq.spike.ui.secrets.SecretReceipt
 import example.hq.spike.data.SandboxGrantProfile
 import example.hq.spike.data.sandboxGrantStarters
 import example.hq.spike.data.sandboxGrants
@@ -90,13 +97,16 @@ data class InboxUi(
     val sandboxStarters: List<SandboxGrantProfile> = emptyList(),
     /** The sites HQ reads without asking, shown in Done with a Remove for each. */
     val sites: List<String> = emptyList(),
+    /** Requests for secret values waiting on the owner, and the receipts of those just answered. */
+    val secrets: List<PendingSecret> = emptyList(),
+    val secretReceipts: List<SecretReceipt> = emptyList(),
 ) {
     /** The updates not yet read: what Activity counts. */
     val unreadUpdates: List<InboxCard> get() = ActivityWords.unread(shownUpdates)
     val shownNeeds: List<InboxCard> get() = needs.filter { it.id !in cleared }
     val shownUpdates: List<InboxCard> get() = updates.filter { it.id !in cleared }
     /** What the bar counts: the requests whose topic the owner has not silenced. */
-    val badge: Int get() = ownerOnlyCount ?: shownNeeds.count { !it.silenced }
+    val badge: Int get() = ownerOnlyCount ?: (shownNeeds.count { !it.silenced } + secrets.size)
 
     /** HQ did not answer and nothing was ever read, so an empty Updates or Done tab would read as "nothing happened". */
     val unanswered: Boolean get() = loaded && offline && needs.isEmpty() && updates.isEmpty() && done.isEmpty()
@@ -155,6 +165,10 @@ class InboxActions(
     val onRestoreAll: () -> Unit = {},
     /** Fetches the file an item hands over and opens it in whichever app handles that kind of file. */
     val onOpenFile: (InboxCard) -> Unit = {},
+    /** The secret card's two answers go to HQ, and a resolution is handed back so the card can give way to its receipt. */
+    val onSecretFulfill: suspend (String, Map<String, String>) -> SecretResolution = { id, _ -> throw HqUnavailable("no HQ for $id") },
+    val onSecretCancel: suspend (String) -> SecretResolution = { id -> throw HqUnavailable("no HQ for $id") },
+    val onSecretResolved: (SecretResolution) -> Unit = {},
 )
 
 class InboxViewModel(app: Application) : AndroidViewModel(app) {
@@ -175,6 +189,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         onAskSignOut = { c -> _state.update { it.copy(askSignOut = c, signOutError = null) } }, onSignOutConfirm = ::signOut,
         onClearHelpers = { clear(NeedsLayout.oldHelpers(_state.value.shownNeeds)) }, onShowOwner = { _state.update { it.copy(catchUpDismissed = true) } }, onRestore = ::restoreDone, onBringBack = ::bringBack, onOpenFile = ::openFile,
         onReminderDone = { answerReminder(it, "done", null) }, onReminderSnooze = { c, until -> answerReminder(c, "snooze", until) },
+        onSecretFulfill = { id, values -> client.fulfillSecret(id, values) }, onSecretCancel = { id -> client.cancelSecret(id) }, onSecretResolved = ::secretResolved,
         onReadAll = ::readAll, onRead = ::markRead, onForgetSite = ::forgetSite, onClearDone = ::clearDone, onRestoreAll = ::restoreAllGone,
     )
 
@@ -228,7 +243,25 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
             _state.value.sandboxStarters
         }
         if (_state.value.tab == InboxTab.Done) loadSites()
-        _state.update { it.copy(loaded = true, offline = false, needs = lists.needs, updates = lists.updates, done = lists.done, sandboxStarters = starters, details = it.details?.let { d -> lists.needs.firstOrNull { n -> n.id == d.id } }, ownerOnlyCount = pending.needsOwnerOnly, checkedAt = InboxWords.clock(java.time.OffsetDateTime.now().toString())) }
+        // An HQ without the route (older build) answers an error: no requests, the same as none pending.
+        val secrets = try { client.pendingSecrets() } catch (e: HqUnavailable) { emptyList() }
+        // A poll that began before an answer landed must not bring its card back beside the receipt.
+        _state.update { it.copy(secrets = secrets.filter { s -> it.secretReceipts.none { r -> r.resolution.requestId == s.requestId } }, loaded = true, offline = false, needs = lists.needs, updates = lists.updates, done = lists.done, sandboxStarters = starters, details = it.details?.let { d -> lists.needs.firstOrNull { n -> n.id == d.id } }, ownerOnlyCount = pending.needsOwnerOnly, checkedAt = InboxWords.clock(java.time.OffsetDateTime.now().toString())) }
+    }
+
+    /** A secret request was answered: its card gives way to a receipt now, not at the next poll. */
+    private fun secretResolved(res: SecretResolution) {
+        _state.update { ui ->
+            val asked = ui.secrets.firstOrNull { it.requestId == res.requestId }
+            val kept = (ui.secretReceipts + SecretReceipt(res, asked?.threadId)).distinctBy { it.resolution.requestId }.takeLast(MAX_SECRET_RECEIPTS)
+            ui.copy(secrets = ui.secrets.filter { it.requestId != res.requestId }, secretReceipts = kept)
+        }
+        viewModelScope.launch {
+            refresh()
+            // The receipt holds a chat's slot, so it goes after a while; Done keeps the lasting record.
+            kotlinx.coroutines.delay(SECRET_RECEIPT_KEEP_MS)
+            _state.update { ui -> ui.copy(secretReceipts = ui.secretReceipts.filter { it.resolution.requestId != res.requestId }) }
+        }
     }
 
     /** Names each new sign-in's device from HQ's device list; one it cannot read keeps the plain "A new device". */
@@ -549,7 +582,8 @@ internal val NEEDS_ORDER = listOf(CardKind.SignIn, CardKind.Reminder, CardKind.H
 
 /** What the three tabs show for what the server holds: things that need the owner, updates, and what the owner already decided. */
 fun inboxLists(pending: List<example.hq.spike.data.HqClient.InboxItem>, history: List<example.hq.spike.data.HqClient.InboxItem>): InboxLists {
-    val cards = pending.map(InboxWords::card)
+    // A secret request has its own card with the entry fields; the plain card HQ pairs with it would offer Allow on something Allow cannot answer.
+    val cards = pending.filter { it.sourceTask != SECRET_REQUEST_SOURCE }.map(InboxWords::card)
     val needs = cards.filter { it.kind != CardKind.Update }
         .sortedWith(compareBy({ NEEDS_ORDER.indexOf(it.kind) }, { if (it.kind == CardKind.Approval || it.kind == CardKind.TaskReview) it.createdAt else "" }))
     val done = history.filter { it.kind == "action_needed" && (it.state == "approved" || it.state == "dismissed" || it.expiredReason != null) }
@@ -562,6 +596,8 @@ fun inboxLists(pending: List<example.hq.spike.data.HqClient.InboxItem>, history:
 }
 
 private const val SAME_EVENT_SECS = 60L
+private const val MAX_SECRET_RECEIPTS = 5
+private const val SECRET_RECEIPT_KEEP_MS = 120_000L
 
 /** One row per event: updates with the same words within a minute are one event. The row keeps every id, so clearing it clears them all. */
 fun foldUpdates(updates: List<InboxCard>): List<InboxCard> {

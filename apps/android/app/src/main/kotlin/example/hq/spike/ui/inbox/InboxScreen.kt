@@ -36,6 +36,11 @@ import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import example.hq.spike.ui.secrets.SecretReceiptCard
+import example.hq.spike.ui.secrets.SecretRequestCard
+import example.hq.spike.ui.secrets.receiptsOfChat
+import example.hq.spike.ui.secrets.secretsOfChat
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -130,7 +135,7 @@ fun InboxScreen(
 @Composable
 private fun NeedsFeed(ui: InboxUi, actions: InboxActions, onTakeLook: (InboxCard) -> Unit) {
     val cards = ui.shownNeeds
-    if (cards.isEmpty() && ui.loaded && !ui.offline) {
+    if (cards.isEmpty() && ui.secrets.isEmpty() && ui.secretReceipts.isEmpty() && ui.loaded && !ui.offline) {
         CaughtUp(ui, actions)
         return
     }
@@ -140,6 +145,8 @@ private fun NeedsFeed(ui: InboxUi, actions: InboxActions, onTakeLook: (InboxCard
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         ui.banner?.let { b -> item(key = "notif-banner") { NotifBanner(b, actions) } }
         if (!ui.loaded && cards.isEmpty() && !ui.offline) item(key = "skeleton") { example.hq.spike.ui.shell.SkeletonCards() }
+        items(ui.secretReceipts, key = { "secret-receipt-${it.resolution.requestId}" }) { SecretReceiptCard(it.resolution) }
+        items(ui.secrets, key = { "secret-${it.requestId}" }) { req -> SecretRequestCard(req, actions.onSecretFulfill, actions.onSecretCancel, actions.onSecretResolved) }
         if (ui.offline) item { Text(if (cards.isEmpty()) "HQ hasn't answered yet, so what is waiting on you cannot be shown." else "HQ has stopped. These are the last things it asked.", style = HqType.BodySm, color = Mts.Amber) }
         if (!NeedsLayout.grouped(cards)) {
             items(cards, key = { it.id }) { card -> NeedCard(card, ui.answering[card.id], ui.offline, actions, onTakeLook, ui.sandboxStarters) }
@@ -266,8 +273,13 @@ fun ChatNeeds(
     onMarkReviewed: (suspend (String, String) -> Unit)? = null,
     onRefreshThread: () -> Unit = {},
 ) {
-    if (cards.isEmpty() && otherCards.isEmpty() && resolved.isEmpty()) return
+    // While Needs you is open it holds the live secret card, so the thread keeps none: two entry cards for one secret would be two places to type it.
+    val secrets = if (layerOpen) emptyList() else secretsOfChat(ui.secrets, threadId)
+    val receipts = receiptsOfChat(ui.secretReceipts, threadId)
+    if (cards.isEmpty() && otherCards.isEmpty() && resolved.isEmpty() && secrets.isEmpty() && receipts.isEmpty()) return
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (r in receipts) SecretReceiptCard(r.resolution)
+        for (req in secrets) key(req.requestId) { SecretRequestCard(req, actions.onSecretFulfill, actions.onSecretCancel, actions.onSecretResolved) }
         for (r in resolved) ResolvedStub(r)
         // While Needs you is open it holds the live buttons, so the thread keeps a stub: one answer to a request on the screen, never two.
         if (cards.isNotEmpty() && !layerOpen) Text(stringResource(R.string.chat_needs_ok_title), style = SmallText, color = Mts.InkMuted)
