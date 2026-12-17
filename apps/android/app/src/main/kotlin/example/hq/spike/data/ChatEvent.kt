@@ -63,7 +63,7 @@ sealed interface ChatEvent {
                 "tool_start" -> ToolStarted(thread, ToolStep(o.optString("tool_call_id"), o.optString("tool_name"), o.optStringOrNull("args"), null, null))
                 "tool_progress" -> ToolProgress(thread, o.optString("tool_call_id"), o.optString("message"))
                 "tool_end" -> ToolFinished(thread, o.optString("tool_call_id"), o.optStringOrNull("result"))
-                "advisor_start" -> o.optStringOrNull("call_id")?.let { AdvisorStarted(thread, AdviceRunning(it, o.optString("advisor"), o.optString("family"), o.optString("lens"))) }
+                "advisor_start" -> o.optStringOrNull("call_id")?.takeIf { it.isNotEmpty() }?.let { AdvisorStarted(thread, AdviceRunning(it, o.optStringOrNull("advisor") ?: "", o.optStringOrNull("family") ?: "", o.optStringOrNull("lens") ?: "")) }
                 "advisor_end" -> Advice.from(o)?.let { AdvisorFinished(thread, it) }
                 "turn_end" -> TurnEnd(thread, o.optStringOrNull("message_id"), o.optBoolean("stopped", false), o.optBoolean("waiting_for_owner", false))
                 "reply_notice" -> ReplyNotice(thread, o.optInt("count", 1).coerceAtLeast(1), o.optBoolean("needs", false))

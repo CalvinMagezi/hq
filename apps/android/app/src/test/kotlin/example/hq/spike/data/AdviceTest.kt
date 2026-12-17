@@ -93,4 +93,40 @@ class AdviceTest {
         assertEquals("1.3", seconds(1250))
         assertEquals("0.0", seconds(0))
     }
+
+    @Test
+    fun jsonNullFieldsReadAsEmptyNotTheWordNull() {
+        val a = Advice.from(JSONObject("""{"call_id":"c1","advisor":null,"family":null,"lens":null,"headline":null,"verdict":null,"points":[null,"p"," "],"blind_spots":[null]}"""))!!
+        assertEquals("", a.advisor)
+        assertEquals("", a.family)
+        assertEquals("", a.lens)
+        assertEquals("", a.headline)
+        assertEquals(AdviceVerdict.Concerns, a.verdict)
+        assertEquals(listOf("p"), a.points)
+        assertTrue(a.blindSpots.isEmpty())
+        val e = ChatEvent.parse("""{"type":"advisor_start","thread_id":"t1","call_id":"c1","advisor":null,"family":null,"lens":null}""") as ChatEvent.AdvisorStarted
+        assertEquals(AdviceRunning("c1", "", "", ""), e.running)
+    }
+
+    @Test
+    fun emptyOrNullCallIdIsRejected() {
+        assertNull(ChatEvent.parse("""{"type":"advisor_start","thread_id":"t1","call_id":"","advisor":"a"}"""))
+        assertNull(ChatEvent.parse("""{"type":"advisor_start","thread_id":"t1","call_id":null,"advisor":"a"}"""))
+        assertNull(ChatEvent.parse("""{"type":"advisor_end","thread_id":"t1","call_id":null}"""))
+        assertNull(Advice.from(JSONObject("""{"call_id":""}""")))
+        assertNull(Advice.from(JSONObject("""{"call_id":null}""")))
+    }
+
+    @Test
+    fun aRepeatedEndForAnEarlierCallKeepsItsPosition() {
+        val end2 = end.replace("\"c1\"", "\"c2\"")
+        val s = listOf(end, end2, end).fold(ChatUiState(threadId = "t1", live = LiveReply())) { acc, f -> ChatReducer.apply(acc, ChatEvent.parse(f)!!, emptySet()) }
+        assertEquals(listOf("c1", "c2"), s.live!!.advice.map { it.callId })
+    }
+
+    @Test
+    fun noAdvisorRunningMeansNothingToShow() {
+        // AdviceRunningLine returns early on an empty list; the reducer's empty state is what feeds it.
+        assertTrue(LiveReply().advising.isEmpty())
+    }
 }

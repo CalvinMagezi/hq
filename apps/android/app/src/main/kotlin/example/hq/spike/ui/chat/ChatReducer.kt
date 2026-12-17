@@ -94,7 +94,11 @@ object ChatReducer {
             is ChatEvent.AdvisorFinished -> state.copy(
                 live = live.copy(
                     advising = live.advising.filter { it.callId != event.advice.callId },
-                    advice = live.advice.filter { it.callId != event.advice.callId } + event.advice,
+                    advice = if (live.advice.any { it.callId == event.advice.callId }) {
+                        live.advice.map { if (it.callId == event.advice.callId) event.advice else it }
+                    } else {
+                        live.advice + event.advice
+                    },
                 ),
             )
             is ChatEvent.TurnEnd -> finish(state, live, event)

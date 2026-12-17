@@ -120,6 +120,7 @@ private fun Bullet(text: String) {
 /** The live line while an advisor has been asked and not answered; it goes when the answer arrives. */
 @Composable
 fun AdviceRunningLine(running: List<AdviceRunning>, modifier: Modifier = Modifier) {
+    if (running.isEmpty()) return
     Column(modifier) {
         running.forEach { r ->
             Row(

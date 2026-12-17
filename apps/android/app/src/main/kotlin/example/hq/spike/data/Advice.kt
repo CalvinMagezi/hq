@@ -31,14 +31,14 @@ data class Advice(
 ) {
     companion object {
         fun from(o: JSONObject): Advice? {
-            val callId = o.optString("call_id").takeIf { it.isNotEmpty() } ?: return null
+            val callId = o.optStringOrNull("call_id")?.takeIf { it.isNotEmpty() } ?: return null
             return Advice(
                 callId = callId,
-                advisor = o.optString("advisor"),
-                family = o.optString("family"),
-                lens = o.optString("lens"),
+                advisor = o.optStringOrNull("advisor") ?: "",
+                family = o.optStringOrNull("family") ?: "",
+                lens = o.optStringOrNull("lens") ?: "",
                 verdict = AdviceVerdict.of(o.optStringOrNull("verdict")),
-                headline = o.optString("headline"),
+                headline = o.optStringOrNull("headline") ?: "",
                 points = o.optJSONArray("points").texts(),
                 blindSpots = o.optJSONArray("blind_spots").texts(),
                 durationMs = o.optLong("duration_ms", 0).coerceAtLeast(0),
@@ -50,7 +50,7 @@ data class Advice(
             if (a == null) emptyList() else (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let(::from) }
 
         private fun JSONArray?.texts(): List<String> =
-            if (this == null) emptyList() else (0 until length()).mapNotNull { i -> optString(i, "").trim().takeIf { it.isNotEmpty() } }
+            if (this == null) emptyList() else (0 until length()).mapNotNull { i -> (opt(i) as? String)?.trim()?.takeIf { it.isNotEmpty() } }
     }
 }
 
