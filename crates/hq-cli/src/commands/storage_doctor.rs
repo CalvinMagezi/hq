@@ -35,6 +35,35 @@ pub fn doctor(config: &HqConfig) {
     ) {
         println!("  {label}  {text}");
     }
+    let (label, text) = reserve_line(
+        config.disk_reserve.enabled,
+        super::start::daemon::tasks_periodic::disk_reserve::held_bytes(config),
+    );
+    println!("  {label}  {text}");
+}
+
+/// One line on the safety reserve beside the database. Pure, so the wording is tested.
+pub fn reserve_line(enabled: bool, held_bytes: u64) -> (&'static str, String) {
+    if held_bytes > 0 {
+        return (
+            "ok",
+            format!(
+                "safety reserve {} held beside the database (HQ frees it if storage runs out)",
+                human(held_bytes)
+            ),
+        );
+    }
+    if !enabled {
+        return (
+            "--",
+            "safety reserve is switched off (disk_reserve.enabled)".into(),
+        );
+    }
+    (
+        "--",
+        "no safety reserve held: storage is low or under 2 GB in all (HQ makes it by itself once there is room)"
+            .into(),
+    )
 }
 
 /// The section's lines. Pure over its inputs so the wording is tested without a disk.
@@ -123,6 +152,14 @@ mod tests {
             free_bytes: free_gib * 1024 * 1024 * 1024,
             used_pct,
         }
+    }
+
+    #[test]
+    fn the_reserve_line_says_held_off_or_waiting() {
+        assert_eq!(reserve_line(true, 32 << 20).0, "ok");
+        assert!(reserve_line(true, 32 << 20).1.contains("32 MB"));
+        assert!(reserve_line(false, 0).1.contains("switched off"));
+        assert!(reserve_line(true, 0).1.contains("storage is low"));
     }
 
     #[test]

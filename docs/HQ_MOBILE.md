@@ -66,7 +66,9 @@ starts HQ.
   `Profile::drops_tool_category` in `crates/hq-core/src/config/profile.rs`, used by
   `crates/hq-mcp/src/registry.rs` and `crates/hq-agent/src/builder/tools.rs`).
 - The scheduled task `disk-watchdog`, which watches the disk and package caches of a development
-  machine (`crates/hq-cli/src/commands/start/daemon/mod.rs`).
+  machine (`crates/hq-cli/src/commands/start/daemon/mod.rs`). The phone does keep `disk-reserve`:
+  a 32 MB file beside `vault.db` that HQ deletes when storage runs low, so chats and notes still
+  save (`crates/hq-core/src/disk_reserve.rs`). It is not made on a disk under 2 GiB.
 - The notice about a missing shell sandbox at start-up: there is no sandbox backend on a phone, so
   the agent's shell is refused (`governance.bash.sandbox` stays at its default, `required`) and
   nobody needs telling at every start.

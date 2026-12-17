@@ -24,6 +24,13 @@ Notes for working under `crates/hq-cli/`, moved out of the root `CLAUDE.md` so a
   that checks overall disk usage, the bun install cache, and `node_modules` and
   `target` bloat under configurable roots, putting a report in the owner's inbox on
   breach. Config: `disk_watchdog:` in `~/.hq/config.yaml`.
+- **Disk reserve**: a 32 MB file `_data/vault.db-reserve` that is freed when storage runs low or a
+  write meets a full disk, so the database keeps writing. Mechanics and thresholds:
+  `crates/hq-core/src/disk_reserve.rs`; release on a low reading or a refused write:
+  `crates/hq-db/src/disk_guard.rs` (called from `Database::with_conn`, never makes the file); make,
+  put back and the one notice a day: the 30-second daemon task `disk-reserve`
+  (`tasks_periodic/disk_reserve.rs`, runs on every edition). Config: `disk_reserve:`. The name starts
+  with `vault.db` so backups skip it; the watchdog counts it as free space.
 - **Backup gap**: `hq_backup::health::assess` decides (none set up, none yet, stale after 2 days) and
   three readers show it: the Backup section of `hq doctor` (`commands/doctor.rs`), the weekly daemon
   task `backup-digest` (`tasks_periodic/backup_digest.rs`, device-only source, `daemon.backup_digest`)

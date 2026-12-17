@@ -70,6 +70,13 @@ fn fixture() -> Fixture {
     write(&vault.join("_data/archive/old.txt"), "kept\n");
     write(&vault.join("_logs/daemon.log"), "never backed up\n");
     write(&vault.join("_data/.consolidate-lock"), "");
+    // The disk reserve (`hq_core::disk_reserve`): filler that HQ deletes when storage runs low.
+    // It must never travel, or every backup would carry 32 MB of noise.
+    // (Its name is pinned by a test in `hq-core`; it starts with `vault.db` like the sidecars.)
+    write(
+        &vault.join("_data/vault.db-reserve"),
+        &"x".repeat(64 * 1024),
+    );
     write(
         &vault.join("_data/vault.db.bak-20260101"),
         "old on-box copy",
@@ -261,6 +268,18 @@ fn a_backup_restores_to_the_same_notes_and_database_with_a_passphrase_or_a_key_f
             assert!(into.join(mine).is_file(), "{mine} is data, not an HQ lock");
         }
         assert!(!into.join("_data/vault.db.bak-20260101").exists());
+        assert!(
+            !into.join("_data/vault.db-reserve").exists(),
+            "the disk reserve is filler, not data"
+        );
+        assert!(
+            restored
+                .manifest
+                .files
+                .iter()
+                .all(|e| !e.path.contains("reserve")),
+            "the reserve is not in the archive's manifest"
+        );
         assert!(!into.join("link.md").exists());
         let paths: Vec<_> = restored
             .manifest

@@ -30,8 +30,15 @@ fn human_mb(mb: u64) -> String {
 /// (used_pct, available_gb) of the disk the vault lives on. Asked of the vault's own path, not
 /// `/`: on a phone host `/` is the read-only system image (always full) and on a Mac the data
 /// sits on its own volume, so the root answers a question nobody asked.
+///
+/// The safety reserve beside the database is space HQ gives back the moment it is needed, so it
+/// counts as free here: making it must never be what tips a disk over this alarm.
 fn vault_disk_usage(vault_path: &Path) -> Option<(u8, f64)> {
     let disk = hq_core::disk::disk_space(vault_path)?;
+    let reserve = hq_core::disk_reserve::held_bytes(&hq_core::disk_reserve::reserve_path(
+        &vault_path.join("_data").join("vault.db"),
+    ));
+    let disk = disk.counting_as_free(reserve);
     Some((disk.used_pct, disk.free_gib()))
 }
 

@@ -24,6 +24,35 @@ impl DiskSpace {
     pub fn free_gib(&self) -> f64 {
         self.free_bytes as f64 / (1024.0 * 1024.0 * 1024.0)
     }
+
+    /// The same disk with `extra` more bytes counted as free: space HQ holds for itself and gives
+    /// back on demand (the safety reserve, `disk_reserve`), which an alarm about a full disk
+    /// should not count as used. Percent is worked back from the two numbers this keeps, so it
+    /// is as close to `df` as they allow.
+    pub fn counting_as_free(self, extra: u64) -> DiskSpace {
+        if extra == 0 {
+            return self;
+        }
+        let free = self.free_bytes.saturating_add(extra);
+        let used = if self.used_pct >= 100 {
+            self.total_bytes.saturating_sub(self.free_bytes)
+        } else {
+            // used / (used + free) = pct / 100, so used = free * pct / (100 - pct).
+            let pct = u128::from(self.used_pct);
+            (u128::from(self.free_bytes) * pct / (100 - pct)).min(u128::from(u64::MAX)) as u64
+        };
+        let denominator = u128::from(used) + u128::from(free);
+        let used_pct = if denominator == 0 {
+            100
+        } else {
+            (u128::from(used) * 100).div_ceil(denominator).min(100) as u8
+        };
+        DiskSpace {
+            total_bytes: self.total_bytes,
+            free_bytes: free,
+            used_pct,
+        }
+    }
 }
 
 /// The numbers `statvfs` reports, in blocks, turned into a [`DiskSpace`]. Pure, so the maths can
@@ -110,6 +139,29 @@ mod tests {
         let d = from_blocks(4096, 10_000_000, 9_000_000, 9_000_000).unwrap();
         assert_eq!(d.used_pct, 10);
         assert!(d.free_gib() > 30.0);
+    }
+
+    #[test]
+    fn space_held_for_giving_back_is_not_counted_as_used() {
+        let mib = 1024 * 1024;
+        // 90% used with 1000 MiB free, then 32 MiB of it turns out to be the reserve.
+        let d = DiskSpace {
+            total_bytes: 20_000 * mib,
+            free_bytes: 1000 * mib,
+            used_pct: 90,
+        };
+        let counted = d.counting_as_free(32 * mib);
+        assert_eq!(counted.free_bytes, 1032 * mib);
+        assert!(counted.used_pct <= d.used_pct);
+        assert_eq!(d.counting_as_free(0), d);
+        // A full disk stays full when the reserve is all there is.
+        let full = DiskSpace {
+            total_bytes: 20_000 * mib,
+            free_bytes: 0,
+            used_pct: 100,
+        };
+        assert_eq!(full.counting_as_free(0).used_pct, 100);
+        assert!(full.counting_as_free(32 * mib).used_pct >= 99);
     }
 
     #[test]

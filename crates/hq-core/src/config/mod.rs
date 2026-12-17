@@ -12,6 +12,7 @@ pub mod company;
 mod context_fold;
 mod copilot_usage;
 mod decisions;
+mod disk_reserve;
 mod disk_watchdog;
 mod edge_cache;
 mod github_write;
@@ -74,6 +75,7 @@ pub use decisions::{
     DecisionMode, DecisionRoute, DecisionSite, DecisionsConfig, SITE_MEMORY_TURN, SITE_NOTIFY_GATE,
     SITE_TASK_PLACEMENT,
 };
+pub use disk_reserve::DiskReserveConfig;
 pub use disk_watchdog::DiskWatchdogConfig;
 pub use edge_cache::EdgeCacheConfig;
 pub use github_write::GithubWriteConfig;
@@ -324,6 +326,10 @@ pub struct HqConfig {
     /// disk-watchdog.sh)
     #[serde(default)]
     pub disk_watchdog: DiskWatchdogConfig,
+
+    /// The safety reserve beside the database, freed when the disk runs low
+    #[serde(default)]
+    pub disk_reserve: DiskReserveConfig,
 
     /// Reminders the owner set: quiet hours for follow-ups and the limits on how many exist.
     #[serde(default)]
@@ -598,6 +604,7 @@ impl Default for HqConfig {
             backends: BackendsConfig::default(),
             self_update: SelfUpdateConfig::default(),
             disk_watchdog: DiskWatchdogConfig::default(),
+            disk_reserve: DiskReserveConfig::default(),
             reminders: RemindersConfig::default(),
             topics: TopicsConfig::default(),
             inbox: InboxConfig::default(),
