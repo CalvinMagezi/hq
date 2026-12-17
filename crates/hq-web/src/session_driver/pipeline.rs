@@ -654,7 +654,6 @@ pub(super) fn queue_digest(thread: &str, lines: Vec<String>) {
 pub(super) fn flush_digest(state: &WsState) {
     let queued = std::mem::take(&mut *DIGEST.lock().unwrap_or_else(|e| e.into_inner()));
     let mut threads: Vec<&str> = queued.iter().map(|(t, _)| t.as_str()).collect();
-    threads.dedup();
     threads.sort_unstable();
     threads.dedup();
     for thread in threads {
