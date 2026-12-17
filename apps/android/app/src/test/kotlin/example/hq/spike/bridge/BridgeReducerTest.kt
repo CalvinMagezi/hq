@@ -101,4 +101,20 @@ class BridgeReducerTest {
         assertEquals(TicketEnd.Paired, s.ticketEnd)
         assertEquals(TicketEnd.TooLate, fold(BridgeEvent.Decision("j", "too_late"), BridgeEvent.TicketClosed(false)).ticketEnd)
     }
+
+    @Test fun anEdgeRegistrationShowsDigitsThenRecordsTheName() {
+        val digits = fold(BridgeEvent.EdgeDigits("111222"))
+        assertEquals(EdgeState.ShowDigits("111222"), digits.edge)
+        val done = fold(BridgeEvent.EdgeRegistered("ab", "edge.example.com", "x.edge.example.com", null), from = digits)
+        assertEquals(EdgeState.Idle, done.edge)
+        assertEquals("x.edge.example.com", done.edgeInfo?.hostname)
+        assertNull(fold(BridgeEvent.EdgeForgotten(true), from = done).edgeInfo)
+    }
+
+    @Test fun aRefusedRegistrationFailsAndAStoppedBridgeEndsOneInFlight() {
+        assertEquals(EdgeState.Failed("no"), fold(BridgeEvent.EdgeFailed("no")).edge)
+        assertEquals(EdgeState.Failed("x"), fold(BridgeEvent.Failed("edge_register", "x")).edge)
+        val stopped = BridgeReducer.stopped(fold(BridgeEvent.EdgeDigits("1")))
+        assertTrue(stopped.edge is EdgeState.Failed)
+    }
 }

@@ -83,4 +83,20 @@ class BridgeWireTest {
         assertEquals("default", BridgeSupervisor.relayOrDefault("https://"))
         assertFalse(BridgeSupervisor.validRelay("http://relay.example.com"))
     }
+
+    @Test fun anEdgeRegistrationIsToldInItsOwnEvents() {
+        assertEquals(BridgeEvent.EdgeDigits("123456"), parse("""{"event":"edge_digits","value":"123456"}"""))
+        val e = parse("""{"event":"edge_registered","registered":true,"id":"ab","domain":"edge.example.com","hostname":"x.edge.example.com","relay":"https://relay.edge.example.com"}""")
+        assertEquals(BridgeEvent.EdgeRegistered("ab", "edge.example.com", "x.edge.example.com", "https://relay.edge.example.com"), e)
+        assertEquals(BridgeEvent.EdgeStatus(false, "", "", null), parse("""{"event":"edge_status","registered":false}"""))
+        assertEquals(BridgeEvent.EdgeFailed("no"), parse("""{"event":"edge_failed","why":"no"}"""))
+    }
+
+    @Test fun edgeCommandsAreOneLineEach() {
+        val c = JSONObject(BridgeWire.edgeRegister("hqpair://ticket/a", replace = true))
+        assertEquals("edge_register", c.getString("cmd"))
+        assertTrue(c.getBoolean("replace"))
+        assertFalse(JSONObject(BridgeWire.edgeRegister("hqpair://ticket/a")).has("replace"))
+        assertEquals("edge_forget", JSONObject(BridgeWire.edgeForget()).getString("cmd"))
+    }
 }

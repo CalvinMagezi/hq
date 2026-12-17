@@ -25,7 +25,20 @@ object PairingWords {
     const val TYPE_HELP = "Type the six digits it shows."
     const val BATTERY_NOTICE = "Android may stop this phone from answering after it has been asleep for a long time. Turn off battery optimisation for AgentHQ to prevent that."
     const val BATTERY_BUTTON = "Open battery settings"
+    const val EDGE_TITLE = "Public address"
+    const val EDGE_INTRO = "An HQ edge gives this phone a public name, so a service such as a Claude connector can reach it with this phone's own certificate. The edge carries encrypted traffic and cannot read it."
+    const val EDGE_NONE = "Not registered with an edge."
+    const val EDGE_REGISTER = "Register with an edge"
+    const val EDGE_REPLACE = "Register with a different edge"
+    const val EDGE_FORGET = "Remove from the edge"
+    const val EDGE_PASTE_HELP = "On the edge machine run hq edge invite, then paste the link it shows."
+    const val EDGE_DIGITS_HELP = "Type these six digits on the edge machine. It registers this phone only if they match."
+    const val EDGE_NOT_LINK = "That is not an edge invitation link."
+    const val EDGE_NOT_FORGOTTEN = "Could not remove it. Pairing is off. Switch it on and try again."
     const val DIGITS_LENGTH = 6
+
+    fun edgeLine(info: example.hq.spike.bridge.EdgeInfo?): String = if (info == null) EDGE_NONE else "Reached at ${info.hostname}."
+    fun edgeDone(info: example.hq.spike.bridge.EdgeInfo?): String = "Registered. This phone is reached at ${info?.hostname.orEmpty()}."
     private const val SECONDS_PER_MINUTE = 60L
     private const val MS_PER_SEC = 1_000L
     private const val MINUTES_PER_HOUR = 60L

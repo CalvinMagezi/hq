@@ -7,6 +7,7 @@ import example.hq.spike.R
 import example.hq.spike.bridge.BridgePeer
 import example.hq.spike.bridge.BridgeState
 import example.hq.spike.bridge.BridgeSupervisor
+import example.hq.spike.bridge.EdgeState
 import example.hq.spike.bridge.JoinState
 import example.hq.spike.bridge.TicketEnd
 import example.hq.spike.data.HqServices
@@ -16,7 +17,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-enum class PairingScreen { Home, Show, Scan, Paste, Confirm, Joining }
+enum class PairingScreen { Home, Show, Scan, Paste, Confirm, Joining, Edge }
 
 internal enum class NoticeSource { Ui, Bridge }
 
@@ -50,6 +51,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     private var wantsTicket = false
     private var ticketAsked = false
     private var pendingJoin: String? = null
+    private var pendingEdge: String? = null
 
     init {
         BridgeSupervisor.start(app)
@@ -67,6 +69,10 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         if (wantsTicket && !ticketAsked && b.ticket == null && b.ticketEnd == null) {
             ticketAsked = true
             BridgeSupervisor.openTicket()
+        }
+        pendingEdge?.let {
+            pendingEdge = null
+            BridgeSupervisor.registerEdge(it, replace = b.edgeInfo != null)
         }
         pendingJoin?.let {
             pendingJoin = null
@@ -159,13 +165,33 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         mutableUi.update { it.copy(screen = PairingScreen.Joining, link = "", line = null, lineIsError = false) }
     }
 
+    /** The link of `hq edge invite`, pasted. A pairing code for a person or a gift is not one, so it is refused here. */
+    fun registerEdge(text: String?) {
+        val link = PairLink.accept(text)
+        if (link == null || PairLink.isGift(link)) {
+            mutableUi.update { it.copy(line = PairingWords.EDGE_NOT_LINK, lineIsError = true) }
+            return
+        }
+        BridgeSupervisor.dropEdgeResult()
+        runForPairing()
+        if (bridge.value.running) BridgeSupervisor.registerEdge(link, replace = bridge.value.edgeInfo != null) else pendingEdge = link
+        mutableUi.update { it.copy(link = "", line = null, lineIsError = false) }
+    }
+
+    fun forgetEdge() {
+        if (!BridgeSupervisor.forgetEdge()) mutableUi.update { it.copy(line = PairingWords.EDGE_NOT_FORGOTTEN, lineIsError = true) }
+    }
+
     /** Leaves whatever screen is open for the home screen, dropping a ticket or a join in progress. */
     fun home() {
         if (wantsTicket || bridge.value.join.inFlight()) BridgeSupervisor.cancelPairing()
         wantsTicket = false
         ticketAsked = false
         pendingJoin = null
+        pendingEdge = null
         BridgeSupervisor.forgetJoin()
+        if (bridge.value.edge.inFlight) BridgeSupervisor.cancelPairing()
+        BridgeSupervisor.dropEdgeResult()
         BridgeSupervisor.forgetTicketEnd()
         go(PairingScreen.Home)
         // The bridge was started only for this pairing unless the owner has it on.
@@ -180,7 +206,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     fun onHidden() {
         pendingJoin = null
         val b = bridge.value
-        if (b.ticket == null && b.request == null && !b.join.inFlight()) BridgeSupervisor.stopUnlessEnabled(getApplication())
+        if (b.ticket == null && b.request == null && !b.join.inFlight() && !b.edge.inFlight) BridgeSupervisor.stopUnlessEnabled(getApplication())
     }
 
     fun askRemove(peer: BridgePeer?) = mutableUi.update { it.copy(askRemove = peer, removeError = null) }
