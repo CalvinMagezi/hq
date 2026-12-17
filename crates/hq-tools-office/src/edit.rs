@@ -94,7 +94,8 @@ impl HqTool for OfficeEditTool {
          `sheet:Stock`), each with a `hash` and a `state` (empty, drafting, filled); `part` reads one; \
          `replace_part` (`part`, `hash`, `markdown`) writes under a section's or card's heading, or the \
          whole sheet, tile or plot block. A part is found by its name, not its position, so other \
-         people's edits elsewhere do not make it stale. Call `office_export` afterwards to refresh the file the owner opens."
+         people's edits elsewhere do not make it stale. `slots` lists the pictures a note links and which \\
+         files are not there yet (the alt text says what the picture should show). Call `office_export` afterwards to refresh the file the owner opens."
     }
 
     fn parameters(&self) -> Value {

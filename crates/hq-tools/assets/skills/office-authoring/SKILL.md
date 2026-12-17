@@ -41,6 +41,18 @@ For anything that takes more than a minute to write (a long report, a deck of mo
 
 A short file (one page, a small table) needs none of this: write it in one call.
 
+## A big document with helpers
+
+When a document or deck is long enough that one writer is the slow part (a deck of 8 or more slides, a report of 5 or more sections), split it instead of writing it all yourself:
+
+1. Make the note with the outline (`_drafting_` under each `##`), as above.
+2. `office_part` action `plan` with a `style` of one or two sentences (audience, tone, accent colour). It returns a `helper_brief`.
+3. Start one helper per part to write, or fewer, with `helper_brief` at the start of its prompt. Each helper claims one part, sees only that part and the style, writes it and says done. Parts are named by their heading, so nobody shifts anybody else's place. Write the intro, the opening and the closing slide yourself with `office_edit` `part` and `replace_part`.
+4. `office_part` `status` shows who holds what. A part nobody finishes frees itself after 30 minutes; `release` it sooner. If you edit a part a helper holds, the helper's write is refused and it re-reads: nothing is lost.
+5. When every part is written, `office_part` `close`, then `office_check` as usual. One reviewer pass at most: name the note in the task of one reviewer helper, which writes its critique with `context_note_write`; apply the points that are right yourself.
+
+For one short part or a small edit, do it yourself: a helper costs more than it saves.
+
 ## Making it look finished
 
 You cannot see the file, so write the note the way a careful designer would lay it out. The writers do the colour, fonts, spacing and widths; the structure is yours.

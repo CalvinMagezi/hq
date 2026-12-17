@@ -125,6 +125,8 @@ pub fn check(vault: &Path, note_rel: &str, max_pages: usize) -> Result<Qa> {
     } else if let Ok(found) = crate::docs::deck_warnings(vault, &abs) {
         qa.warnings.extend(found);
     }
+    qa.warnings
+        .extend(crate::slots::lint(vault, note_rel, &Document::parse(&text)));
     qa.warnings.extend(crate::quality::placeholders(&text));
     qa.warnings.extend(crate::quality::accent(&text));
 

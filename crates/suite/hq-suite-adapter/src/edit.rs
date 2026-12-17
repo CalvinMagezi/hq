@@ -49,6 +49,7 @@ pub const ACTIONS: &[&str] = &[
     "parts",
     "part",
     "replace_part",
+    "slots",
     "comments",
     "add_comment",
     "resolve_comment",
@@ -287,6 +288,14 @@ pub fn first_step(vault: &Path, args: &Value, gate: Gate) -> Result<Step> {
                 vault,
                 args,
                 crate::parts::list(&doc),
+            )?))
+        }
+        "slots" => {
+            let (_, doc) = load(vault, note)?;
+            Ok(Step::Done(with_focus(
+                vault,
+                args,
+                crate::slots::list(vault, note, &doc),
             )?))
         }
         "part" => {

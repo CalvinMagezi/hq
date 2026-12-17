@@ -232,6 +232,9 @@ const MAY_NAME_SUITE: &[&str] = &[
     "crates/hq-tools-office/src/edit_tests.rs",
     "crates/hq-tools-office/src/lib.rs",
     "crates/hq-tools-office/src/author.rs",
+    // `office_part`: several helpers fill one note, each its own part.
+    "crates/hq-tools-office/src/fanout.rs",
+    "crates/hq-tools-office/src/fanout_tests.rs",
     // `office_open`: a workbook, document or deck from elsewhere becomes a note.
     "crates/hq-tools-office/src/open.rs",
     // `office_check`: the check an office note gets before it is called finished.
