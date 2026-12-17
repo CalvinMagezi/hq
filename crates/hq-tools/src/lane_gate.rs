@@ -113,20 +113,35 @@ fn worst_window(windows: &[QuotaWindow], now: DateTime<Utc>) -> Option<(&QuotaWi
 }
 
 /// The unexpired windows of each model pool a lane meters, each with the limits that cover the
-/// whole lane. A lane with no pools is one group.
+/// whole lane. A lane with no pools is one group. A pool whose windows have all expired has
+/// reset, so it counts as unused.
 fn pools(windows: &[QuotaWindow], now: DateTime<Utc>) -> Vec<Vec<QuotaWindow>> {
-    let live: Vec<&QuotaWindow> = windows
-        .iter()
-        .filter(|w| w.resets_at.is_none_or(|r| r > now))
-        .collect();
-    let mut names: Vec<&str> = live.iter().filter_map(|w| w.pool.as_deref()).collect();
+    let live = |w: &QuotaWindow| w.resets_at.is_none_or(|r| r > now);
+    let mut names: Vec<&str> = windows.iter().filter_map(|w| w.pool.as_deref()).collect();
     names.sort_unstable();
     names.dedup();
     let of = |name: Option<&str>| -> Vec<QuotaWindow> {
-        live.iter()
-            .filter(|w| w.pool.is_none() || w.pool.as_deref() == name)
-            .map(|w| (*w).clone())
-            .collect()
+        let mut group: Vec<QuotaWindow> = windows
+            .iter()
+            .filter(|w| live(w) && (w.pool.is_none() || w.pool.as_deref() == name))
+            .cloned()
+            .collect();
+        let own = || {
+            windows
+                .iter()
+                .filter(|w| name.is_some() && w.pool.as_deref() == name)
+        };
+        if !own().any(live)
+            && let Some(reset) = own().find(|w| w.used_percent.is_some())
+        {
+            group.push(QuotaWindow {
+                used_percent: Some(0.0),
+                remaining: None,
+                resets_at: None,
+                ..reset.clone()
+            });
+        }
+        group
     };
     match names.is_empty() {
         true => vec![of(None)],
@@ -322,5 +337,32 @@ mod tests {
             assert!(pressure(&cfg, &spent, "laptop", "agy", now).is_some());
             assert!(!verified(&cfg, &spent, "laptop", "agy", now));
         }
+    }
+
+    #[test]
+    fn a_pool_whose_window_has_reset_is_healthy() {
+        let (cfg, now) = (QuotaConfig::default(), Utc::now());
+        let mut s = sample(&[(Some("claude"), 99.0), (Some("gemini"), 99.0)], now);
+        s[0].quota.windows[1].resets_at = Some(now - Duration::minutes(1));
+        assert_eq!(check(&cfg, &s, "laptop", "agy", now), Verdict::Clear);
+        assert_eq!(pressure(&cfg, &s, "laptop", "agy", now), None);
+        assert!(verified(&cfg, &s, "laptop", "agy", now));
+        // A spent limit on the whole account still covers the reset pool.
+        s[0].quota.windows[0].pool = None;
+        assert!(check(&cfg, &s, "laptop", "agy", now).is_block());
+    }
+
+    #[test]
+    fn an_old_or_stale_reading_is_not_verified() {
+        let (cfg, now) = (QuotaConfig::default(), Utc::now());
+        let fresh = sample(&[(None, 10.0)], now);
+        assert!(verified(&cfg, &fresh, "laptop", "agy", now));
+        let age = cfg.interval_minutes.max(1) as i64 * STALE_AFTER_INTERVALS + 1;
+        let mut old = fresh.clone();
+        old[0].quota.observed_at = now - Duration::minutes(age);
+        assert!(!verified(&cfg, &old, "laptop", "agy", now));
+        let mut stale = fresh;
+        stale[0].quota.confidence = Confidence::Stale;
+        assert!(!verified(&cfg, &stale, "laptop", "agy", now));
     }
 }

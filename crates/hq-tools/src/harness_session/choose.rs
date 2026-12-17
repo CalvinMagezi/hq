@@ -444,7 +444,10 @@ pub fn lanes_for(
     purpose: Purpose,
     allowed: Option<&[String]>,
 ) -> Vec<Lane> {
-    lanes_for_with(db, cfg, host, purpose, allowed, &Context::default())
+    let mut lanes = lanes_for_with(db, cfg, host, purpose, allowed, &Context::default());
+    // These callers take the first usable lane; `pick_with` orders reserved ones itself.
+    lanes.sort_by_key(|l| l.reserved.is_some());
+    lanes
 }
 
 /// Same as [`lanes_for`], with optional [`Context`] (such as rolling scorecard stats).
@@ -473,7 +476,7 @@ pub fn lanes_for_with(
         }
     }
     let brain = brain_meter(cfg);
-    let mut lanes: Vec<Lane> = order
+    order
         .into_iter()
         .map(|name| {
             let running = counts.get(&canon(&name)).copied().unwrap_or(0);
@@ -508,10 +511,7 @@ pub fn lanes_for_with(
                 reserved,
             }
         })
-        .collect();
-    // Also ordered here, for the callers that take the first usable lane without `pick_with`.
-    lanes.sort_by_key(|l| l.reserved.is_some());
-    lanes
+        .collect()
 }
 
 /// The agent for a start that names none, or an error saying what each candidate lacked.
@@ -1204,6 +1204,7 @@ mod db_tests {
         let cfg = brain_cfg("copilot");
         let c = pick(&cfg);
         assert_eq!(c.harness, "codex", "{c:?}");
+        assert!(c.reason.contains("reserved for HQ's own brain"), "{c:?}");
         assert_eq!(
             c.then,
             ["github-copilot", "copilot-lean"],
@@ -1233,6 +1234,7 @@ mod db_tests {
             h.name(),
             "agy",
             "Authentication required",
+            true,
         );
         let c = resolve_auto(&db, &cfg, &h, None, &[], None).unwrap();
         assert_eq!(c.harness, "codex", "{c:?}");
@@ -1247,6 +1249,7 @@ mod db_tests {
             h.name(),
             "claude-code",
             "harness 'claude-code' did not start on host 'local' within 30s",
+            true,
         );
         let c = resolve_auto(&db, &HqConfig::default(), &h, None, &[], None).unwrap();
         assert!(skipped_why(&c, "claude-code").is_some_and(|w| w.contains("did not start")));

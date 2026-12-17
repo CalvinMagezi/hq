@@ -44,10 +44,11 @@ pub(super) struct Walk {
 }
 
 /// Tries `lanes` in order until one starts. Rests a lane whose start failed as unavailable on
-/// `host`.
+/// `host`. `auto` says HQ picked the lanes; see [`rest_failed_lane`].
 pub(super) async fn fall_through<F, Fut>(
     db: &Database,
     host: &str,
+    auto: bool,
     lanes: impl IntoIterator<Item = String>,
     mut attempt: F,
 ) -> Walk
@@ -68,11 +69,11 @@ where
             }
             Try::Skipped(why) => walk.passed_over.push((lane.clone(), anyhow::anyhow!(why))),
             Try::Failed(e) if super::fallback::lane_unavailable(&e.to_string()) => {
-                rest_failed_lane(db, host, &lane, &e.to_string());
+                rest_failed_lane(db, host, &lane, &e.to_string(), auto);
                 walk.passed_over.push((lane.clone(), e));
             }
             Try::Failed(e) => {
-                rest_failed_lane(db, host, &lane, &e.to_string());
+                rest_failed_lane(db, host, &lane, &e.to_string(), auto);
                 walk.stopped = Some((lane.clone(), e));
                 break;
             }
@@ -81,14 +82,70 @@ where
     walk
 }
 
-/// Rests a lane whose start failed with a sign-in or limit error, or whose agent never came up,
-/// so the next automatic pick passes it over for a while.
-pub(super) fn rest_failed_lane(db: &Database, host: &str, lane: &str, error: &str) {
+/// Rests a lane whose start failed with a sign-in or limit error, so the next automatic pick
+/// passes it over for a while. A lane HQ picked (`auto`) also rests briefly when its agent never
+/// came up; one the owner named does not.
+pub(super) fn rest_failed_lane(db: &Database, host: &str, lane: &str, error: &str, auto: bool) {
     if let Some(kind) = super::fallback::unavailable_kind(error) {
         super::fallback::cool_down(db, host, lane, kind);
-    } else if super::fallback::startup_failed(error) {
-        // The table knows three kinds; "would not launch" is the sandbox one, with its own words.
-        let kind = hq_db::lane_health::KIND_SANDBOX;
-        super::fallback::rest(db, host, lane, kind, "it did not start");
+    } else if auto && super::fallback::startup_failed(error) {
+        super::fallback::rest_unstarted(db, host, lane);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const UNSTARTED: &str = "harness 'codex' did not start on host 'laptop' within 30s";
+
+    async fn walk(auto: bool, error: &str) -> (Database, Walk) {
+        let db = Database::open_memory().unwrap();
+        let lanes = ["codex", "cursor"].map(str::to_string);
+        let w = fall_through(&db, "laptop", auto, lanes, |lane| {
+            let first = lane == "codex";
+            let error = error.to_string();
+            async move {
+                match first {
+                    true => Try::Failed(anyhow::anyhow!(error)),
+                    false => Try::Started(Value::Null),
+                }
+            }
+        })
+        .await;
+        (db, w)
+    }
+
+    fn resting_secs(db: &Database) -> Option<i64> {
+        let now = chrono::Utc::now().timestamp();
+        hq_db::lane_health::active_for(db, "laptop", "codex", now)
+            .unwrap()
+            .map(|c| c.cooldown_until - now)
+    }
+
+    #[tokio::test]
+    async fn an_unstarted_agent_stops_the_walk_and_rests_briefly_only_when_hq_picked_it() {
+        let (db, w) = walk(true, UNSTARTED).await;
+        assert!(w.stopped.is_some() && w.started.is_none());
+        assert!(resting_secs(&db).is_some_and(|s| s <= 5 * 60));
+        // A named harness, which is also how `spawn.rs` calls it for an owner-approved agent.
+        let (db, w) = walk(false, UNSTARTED).await;
+        assert!(w.stopped.is_some());
+        assert_eq!(resting_secs(&db), None);
+        for loaded in [
+            "(no agent registered for the pane)",
+            "(the host stopped answering: x)",
+        ] {
+            let (db, _) = walk(true, &format!("{UNSTARTED} {loaded}")).await;
+            assert_eq!(resting_secs(&db), None, "{loaded}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refused_login_rests_the_lane_and_the_walk_goes_on() {
+        let (db, w) = walk(false, "Authentication required").await;
+        assert_eq!(w.passed_over.len(), 1);
+        assert_eq!(w.started.map(|(lane, _)| lane).as_deref(), Some("cursor"));
+        assert!(resting_secs(&db).is_some_and(|s| s > 5 * 60));
     }
 }

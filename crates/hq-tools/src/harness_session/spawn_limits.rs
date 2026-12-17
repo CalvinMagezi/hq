@@ -360,12 +360,16 @@ mod tests {
     const NOW_HOUR_SECS: i64 = 1_800_000_000;
 
     fn add_session(db: &Database, id: &str) {
+        add_session_as(db, id, "claude-code");
+    }
+
+    fn add_session_as(db: &Database, id: &str, harness: &str) {
         db.with_conn(|c| {
             registry::insert(
                 c,
                 &NewSession {
                     id,
-                    harness: "claude-code",
+                    harness,
                     label: "",
                     cwd: "/tmp",
                     mission_id: None,
@@ -753,5 +757,18 @@ mod tests {
         assert_eq!(kinds.len(), 2, "{kinds:?}");
         assert!(kinds.iter().any(|k| k.ends_with(":live")));
         assert!(kinds.iter().any(|k| k.contains(":lane:")));
+    }
+
+    #[test]
+    fn both_names_of_a_lane_count_toward_its_live_cap() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        add_session_as(&db, "a", "agy");
+        add_session_as(&db, "b", "antigravity");
+        for (capped, asked) in [("agy", "antigravity"), ("antigravity", "agy")] {
+            let mut l = limits(10, 100);
+            l.max_live_per_harness.insert(capped.into(), 2);
+            let refused = lane_refusal(&db, &l, asked, 0, 0).unwrap();
+            assert!(refused.is_some_and(|r| r.message.contains("2 sessions active")));
+        }
     }
 }

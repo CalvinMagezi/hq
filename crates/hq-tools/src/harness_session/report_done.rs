@@ -10,9 +10,11 @@
 
 use super::mission::{self, Event};
 use super::report_blocked::{block_note, record_block};
+use crate::agent_host::{GitHead, HostBackend};
 use anyhow::{Result, bail};
 use async_trait::async_trait;
 use hq_db::Database;
+use hq_db::harness_sessions_registry::HarnessSessionRow;
 use hq_db::harness_sessions_registry::settle::{
     DoneReport, MAX_ARTIFACT_CHARS, MAX_ARTIFACTS, MAX_SUMMARY_CHARS, one_line, store_done_report,
 };
@@ -144,17 +146,9 @@ impl HqTool for ReportDoneTool {
                 store_done_report(c, &row.id, &told.report)?;
                 Ok(link)
             })?;
-            // A commit made in the turn that reports is logged now: the session may be closed
-            // before the supervisor sees that turn finish.
             let head = crate::agent_host::host(Some(&row.host))
-                .and_then(|host| Ok(host.head(&row.agent_name)?))
-                .unwrap_or_else(|e| {
-                    tracing::debug!(session = %session, error = %e, "head not read");
-                    None
-                });
-            if let Some(head) = &head {
-                super::checkout::log_commit(&db, &session, head);
-            }
+                .ok()
+                .and_then(|host| log_head(&db, &*host, &row));
             // The report is on the task as a comment; the record carries it, labelled as the
             // helper's, with the commit and files HQ can read for itself.
             super::finish_record::write(
@@ -174,6 +168,21 @@ impl HqTool for ReportDoneTool {
         })
         .await?
     }
+}
+
+/// A commit made in the turn that reports is logged now: the session may be closed before the
+/// supervisor sees that turn finish.
+pub(super) fn log_head(
+    db: &Arc<Database>,
+    host: &dyn HostBackend,
+    row: &HarnessSessionRow,
+) -> Option<GitHead> {
+    let head = host.head(&row.agent_name).unwrap_or_else(|e| {
+        tracing::debug!(session = %row.id, error = %e, "head not read");
+        None
+    })?;
+    super::checkout::log_commit(db, &row.id, &head);
+    Some(head)
 }
 
 #[cfg(test)]

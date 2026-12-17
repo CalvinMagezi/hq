@@ -6224,3 +6224,40 @@ async fn codex_is_not_asked_to_nest_a_sandbox_and_a_host_that_cannot_make_the_fo
     );
     assert!(!log.contains("TMPDIR="), "{log}");
 }
+
+#[test]
+fn a_report_logs_the_commit_the_host_is_at() {
+    use hq_db::harness_sessions_registry as registry;
+    let reply = r#"{"id":"x","result":{"head":{"sha":"bbb","subject":"work","branch":null}}}"#;
+    let (_dir, host) = fake_host(&[("agent head", reply.to_string(), None)]);
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = db
+        .with_conn(|c| {
+            registry::insert(
+                c,
+                &registry::NewSession {
+                    id: "hs-head",
+                    harness: "codex",
+                    label: "",
+                    cwd: "/w",
+                    mission_id: None,
+                    placement: registry::Placement {
+                        host: "local",
+                        agent_name: "hs-head",
+                        workspace_id: "w9",
+                        pane_id: "w9:p1",
+                    },
+                    purpose: None,
+                },
+            )?;
+            Ok(registry::get(c, "hs-head")?.unwrap())
+        })
+        .unwrap();
+    checkout::record(&db, "hs-head", "/w", None, &[], Some("aaa"));
+    let head = report_done::log_head(&db, &host, &row).expect("the head is read");
+    assert_eq!(head.sha, "bbb");
+    let events = db
+        .with_conn(|c| registry::list_events(c, "hs-head", 10))
+        .unwrap();
+    assert_eq!(events.iter().filter(|e| e.kind == "commit").count(), 1);
+}
