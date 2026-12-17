@@ -34,12 +34,12 @@ const MAX_REARMS: u32 = 2;
 
 /// Where a pull request is read from, so a test needs no GitHub.
 #[async_trait]
-pub(super) trait Reader: Send + Sync {
+pub(crate) trait Reader: Send + Sync {
     async fn read(&self, db: &Database, wake: &Wake) -> Readiness;
 }
 
 /// The real read: the computer's own `gh` login, through `pr_merge`.
-pub(super) struct HostReader;
+pub(crate) struct HostReader;
 
 #[async_trait]
 impl Reader for HostReader {
@@ -50,16 +50,18 @@ impl Reader for HostReader {
 
 /// What to do about a green wake, once decided.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Decision {
+pub(crate) struct Decision {
     /// How the wake is recorded as finished.
-    pub done_as: &'static str,
+    pub(crate) done_as: &'static str,
     /// The one line for the chat, if any.
-    pub say: Option<String>,
+    pub(crate) say: Option<String>,
     /// The line is the only thing the owner gets, so a busy chat holds the wake back and a later
     /// pass says it. A line beside a card is best effort.
-    pub say_is_the_news: bool,
+    pub(crate) say_is_the_news: bool,
     /// Watch this pull request again.
-    pub rearm: bool,
+    pub(crate) rearm: bool,
+    /// The pull request cannot merge for a conflict: HQ may rebase it once before it says so.
+    pub(crate) rebase: bool,
 }
 
 impl Decision {
@@ -69,6 +71,7 @@ impl Decision {
             say: None,
             say_is_the_news: false,
             rearm: false,
+            rebase: false,
         }
     }
 
@@ -78,6 +81,7 @@ impl Decision {
             say: Some(text),
             say_is_the_news: true,
             rearm: false,
+            rebase: false,
         }
     }
 }
@@ -94,7 +98,7 @@ fn card_waits(db: &Database, scope: &str, wake: &Wake, sha: &str) -> bool {
         .any(|(_, args)| pr_merge::is_merge_of(args, &wake.repo, wake.number, sha))
 }
 
-pub(super) async fn decide(
+pub(crate) async fn decide(
     db: &Database,
     reader: &dyn Reader,
     wake: &Wake,
@@ -121,6 +125,7 @@ pub(super) async fn decide(
                     )),
                     say_is_the_news: false,
                     rearm: false,
+                    rebase: false,
                 },
                 Ok(Raised::Waiting | Raised::Answered) => Decision::quiet("merge_card"),
                 Err(why) => {
@@ -149,9 +154,12 @@ pub(super) async fn decide(
                 Block::Draft => Decision::notice(format!(
                     "CI is green on {pr}, but it is still a draft, so HQ did not make a merge card. Mark it ready for review and ask me to check it."
                 )),
-                Block::Conflict => Decision::notice(format!(
-                    "CI is green on {pr}, but it has a merge conflict, so it cannot be merged as it is and HQ did not make a merge card. The branch needs updating first."
-                )),
+                Block::Conflict => Decision {
+                    rebase: true,
+                    ..Decision::notice(format!(
+                        "CI is green on {pr}, but it has a merge conflict, so it cannot be merged as it is and HQ did not make a merge card. The branch needs updating first."
+                    ))
+                },
                 other => Decision::notice(format!(
                     "CI is green on {pr}, but HQ's merge rules refuse it: {}. There is no merge card.",
                     refusal_words(other)
@@ -181,6 +189,7 @@ fn rearm_or_say(db: &Database, wake: &Wake, pr: &str) -> Decision {
             say: None,
             say_is_the_news: false,
             rearm: true,
+            rebase: false,
         },
         _ => Decision::notice(format!(
             "CI looked green on {pr}, but the live read keeps saying otherwise, so HQ stopped watching it and made no merge card. Ask me to check it."

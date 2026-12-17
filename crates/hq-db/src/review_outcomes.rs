@@ -97,17 +97,24 @@ enum Ci {
 /// that has read it.
 fn ci_of(c: &Connection, repo: &str, pr: i64) -> Option<Ci> {
     let mut stmt = c
-        .prepare("SELECT prs FROM pr_watches ORDER BY created_at DESC LIMIT 200")
+        .prepare("SELECT prs, failure_kind FROM pr_watches ORDER BY created_at DESC LIMIT 200")
         .ok()?;
-    let rows = stmt.query_map([], |r| r.get::<_, String>(0)).ok()?;
-    for prs in rows.flatten() {
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+        })
+        .ok()?;
+    for (prs, kind) in rows.flatten() {
         let Ok(list) = serde_json::from_str::<Vec<crate::pr_watches::WatchedPr>>(&prs) else {
             continue;
         };
-        for p in list {
+        for p in &list {
             if p.repo == repo && p.number as i64 == pr {
                 match p.state.as_str() {
                     "passed" => return Some(Ci::Passed),
+                    // A runner or network flake says nothing about the reviewed code: wait for
+                    // the re-run's own result. A watch of several pull requests names no one.
+                    "failed" if kind.as_deref() == Some("infra") && list.len() == 1 => {}
                     "failed" => return Some(Ci::Failed),
                     _ => {}
                 }
@@ -344,6 +351,37 @@ mod tests {
         assert!(score_of(&db, "cursor", "rust") < 0);
         // Another stack has no record, so no opinion.
         assert_eq!(score_of(&db, "codex", "kotlin"), 0);
+    }
+
+    #[test]
+    fn a_flaky_failure_does_not_mark_the_reviewer_down() {
+        let db = Database::open_memory().unwrap();
+        db.with_conn(|c| {
+            approved_review(c, 1, "codex", &["rust"], 1);
+            watch(c, "w1", "example/app", 1, "failed");
+            c.execute(
+                "UPDATE pr_watches SET failure_kind = 'infra' WHERE id = 'w1'",
+                [],
+            )?;
+            assert_eq!(settle(c, NOW + 1)?, 0, "an infra failure settles nothing");
+            // The re-run's own result decides.
+            watch(c, "w2", "example/app", 1, "passed");
+            c.execute(
+                "UPDATE pr_watches SET created_at = created_at + 5 WHERE id = 'w2'",
+                [],
+            )?;
+            assert_eq!(settle(c, NOW + 2)?, 1);
+            // A real failure still counts.
+            approved_review(c, 2, "cursor", &["rust"], 2);
+            watch(c, "w3", "example/app", 2, "failed");
+            c.execute(
+                "UPDATE pr_watches SET failure_kind = 'real' WHERE id = 'w3'",
+                [],
+            )?;
+            assert_eq!(settle(c, NOW + 3)?, 1);
+            Ok(())
+        })
+        .unwrap();
     }
 
     #[test]

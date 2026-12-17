@@ -89,6 +89,9 @@ impl Fixture {
             expires_at: now + minutes * 60,
             first_check_at: now + POLL_SECS,
             owner_thread: self.owner,
+            branch: None,
+            task_id: None,
+            last_signature: None,
         };
         pr_watches::create(&self.db, &new, MAX_OPEN).unwrap()
     }

@@ -91,6 +91,34 @@ pub fn get(c: &Connection, session_id: &str) -> Result<Option<Checkout>> {
     .optional()?)
 }
 
+/// Checkouts on `branch`, newest first, at most `limit`. A branch name is not unique across
+/// repositories: the caller checks which repository each one belongs to.
+pub fn for_branch(c: &Connection, branch: &str, limit: usize) -> Result<Vec<Checkout>> {
+    let mut stmt = c.prepare(&format!(
+        "SELECT {COLS} FROM session_checkouts WHERE branch = ?1 ORDER BY rowid DESC LIMIT ?2"
+    ))?;
+    let rows = stmt
+        .query_map(params![branch, limit as i64], row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// Checkouts whose last seen commit is `sha` (any case), newest first, at most `limit`: the
+/// builders whose work a pull request at that commit carries.
+pub fn with_head(c: &Connection, sha: &str, limit: usize) -> Result<Vec<Checkout>> {
+    if sha.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut stmt = c.prepare(&format!(
+        "SELECT {COLS} FROM session_checkouts WHERE LOWER(last_head) = LOWER(?1) \
+         AND branch IS NOT NULL ORDER BY rowid DESC LIMIT ?2"
+    ))?;
+    let rows = stmt
+        .query_map(params![sha, limit as i64], row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
 /// Stores `sha` as the session's last seen commit. Returns the one it replaces, or `None` when
 /// nothing changed (or nothing was recorded for the session).
 pub fn note_head(c: &Connection, session_id: &str, sha: &str) -> Result<Option<Option<String>>> {
@@ -287,6 +315,43 @@ mod tests {
             registry::set_status(c, "hs-a", registry::STATUS_STOPPED)?;
             assert_eq!(writers_in(c, "native", "/w/app")?.len(), 1);
             assert!(writers_in(c, "other-host", "/w/app")?.is_empty());
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn checkouts_are_found_by_branch_and_by_the_commit_they_ended_on() {
+        let db = Database::open_memory().unwrap();
+        db.with_conn(|c| {
+            for (id, branch, head) in [
+                ("hs-1", "hq/a", "AAA111"),
+                ("hs-2", "hq/b", "bbb222"),
+                ("hs-3", "hq/a", "ccc333"),
+            ] {
+                record(
+                    c,
+                    &NewCheckout {
+                        session_id: id,
+                        folder: "/w/app",
+                        worktree: None,
+                        repo: None,
+                        branch: Some(branch),
+                        detached: None,
+                        owns: &[],
+                        head: Some(head),
+                    },
+                )?;
+            }
+            let ids = |v: Vec<Checkout>| v.into_iter().map(|c| c.session_id).collect::<Vec<_>>();
+            assert_eq!(
+                ids(for_branch(c, "hq/a", 10)?),
+                ["hs-3", "hs-1"],
+                "newest first"
+            );
+            assert_eq!(ids(with_head(c, "aaa111", 10)?), ["hs-1"], "any case");
+            assert!(with_head(c, "", 10)?.is_empty());
+            assert!(with_head(c, "zzz", 10)?.is_empty());
             Ok(())
         })
         .unwrap();

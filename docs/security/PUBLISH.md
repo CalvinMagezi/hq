@@ -83,7 +83,13 @@ at once. Keep unasked pushes to repositories where that is acceptable, and use
 - Merge, approve, or enable auto-merge on its own say. A merge happens only through
   `harness_session_request_merge` and the owner's yes for one commit (below).
 - Force-push, delete a ref, or push a tag. The refspec is `HEAD:refs/heads/<branch>` and a
-  diverged remote branch is a failed push, not an overwrite.
+  diverged remote branch is a failed push, not an overwrite. The one exception, which the owner
+  allowed on 2026-12-17 and only HQ's own pipeline can ask for: a rebased `hq/*` branch HQ pushed
+  itself replaces that push with `--force-with-lease=refs/heads/<branch>:<commit>` pinned to the
+  exact commit HQ pushed, after every check above and a check that the new head contains the
+  default branch's tip. If anyone pushed to the branch since, git refuses and nothing is
+  overwritten. The request is the `_hq_native_publish_replace` argument, which the gateway and
+  native sessions drop from anything a model or an MCP client sent.
 - Touch the default or a protected branch, or publish workflow, hook or git control files.
 - Fall back to another credential or API when `gh` is missing or logged out.
 

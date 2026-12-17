@@ -63,6 +63,9 @@ pub(super) struct WorktreePublishParams {
     pub(super) check_only: bool,
     pub(super) max_files: usize,
     pub(super) max_bytes: u64,
+    /// A rebased branch HQ pushed before: the commit the remote branch must still be at.
+    #[serde(default)]
+    pub(super) replace: Option<String>,
 }
 
 #[derive(Deserialize)]

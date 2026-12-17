@@ -43,6 +43,24 @@ The line in the chat and the notification name the repository and the pull reque
 happened. They never carry a pull request title or text a check printed; ask HQ and it reads the
 failing checks for you.
 
+## When CI fails on a pull request HQ made
+
+If a check fails for a real reason (not a runner or network flake, which HQ re-runs twice by
+itself), HQ does not ask a model what to do. It starts one helper on the pull request's own
+branch, has the fix reviewed by an independent helper, pushes it to the same pull request and
+watches it again. It stops, blocks the task and tells you once when:
+
+- it already fixed this pull request twice and CI is still red;
+- the same error comes back after a fix (likely an unfixed cause or broken CI);
+- the same check also fails on the default branch, so a fix on the branch cannot help.
+
+A green pull request with a merge conflict gets one rebase helper before HQ tells you. The rebased
+branch is reviewed like any other and replaces the branch HQ pushed only while nobody else has
+pushed to it (`docs/security/PUBLISH.md`). A conflict that comes back after that is yours.
+
+What a failing check printed is only ever shown to the helper, framed as data. It never reaches
+the chat line, and nothing in it can make HQ merge: the merge card is still yours.
+
 ## For anything that is not CI
 
 - A time: "remind me at 4" (a reminder, no model).
@@ -58,3 +76,9 @@ always pushed like a reminder. A green wake is answered in `crates/hq-web/src/pr
 `hq_tools::pr_merge::read_for_card` reads, `OwnerApproval::raise_parked` raises the card and parks
 it (so the owner's Allow starts the usual resume turn that makes the merge call), and a card that
 already waits for the same pull request and commit is never made twice.
+
+The failing-CI path is `crates/hq-web/src/session_driver/pipeline/ci_fix.rs` (the guards are
+`hq_tools::pr_watch::ci_fix`, the fingerprint `pr_watch::wake::failure_signature`). A pipeline
+watch keeps its `hq/*` branch and task (`pr_watches.branch`, `task_id`) and a new watch of the same
+pull request inherits the last failure's fingerprint. Caps live in `auto_fix_rounds`:
+`ci:<repo>#<n>` (2), `rebase:<repo>#<n>` (1) and the stop markers `ci-stopped:<repo>#<n>`.

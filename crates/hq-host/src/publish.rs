@@ -1,7 +1,9 @@
 //! Publishing a helper's committed work: the host pushes the branch and opens the pull request
 //! with its own login, so the sandboxed agent never holds a credential. Everything is checked
-//! mechanically first and a refusal says exactly why. Never merges, approves, forces, deletes a
-//! ref or pushes a tag. The pull request is opened by `gh` run from a folder that is not the
+//! mechanically first and a refusal says exactly why. Never merges, approves, deletes a ref or
+//! pushes a tag, and never forces except for one case the owner allowed: a rebased `hq/*` branch
+//! HQ pushed itself, replaced only while the remote branch is still at the exact commit named in
+//! [`Request::replace`] (`--force-with-lease` pinned to that commit). The pull request is opened by `gh` run from a folder that is not the
 //! agent's repository, so nothing the agent wrote into that repository's configuration runs.
 
 use crate::worktree::{WORKTREES_DIR, WorktreeError, check_ours, current_branch, git};
@@ -34,6 +36,9 @@ pub struct Request<'a> {
     pub check_only: bool,
     pub max_files: usize,
     pub max_bytes: u64,
+    /// Replace a branch HQ pushed before with its rebased self: the commit the remote branch must
+    /// still be at. Only an `hq/*` branch, only after a rebase onto the current base.
+    pub replace: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -95,6 +100,9 @@ pub fn publish_with(
         return refuse("there are uncommitted changes; commit them first");
     }
     let base = format!("{REMOTE}/{default}");
+    if let Some(old) = req.replace {
+        check_replace(&path, req.branch, old, &base)?;
+    }
     let commits = commits_ahead(&path, &base)?;
     let changes = changes_since(&path, &base)?;
     let bytes = check_changes(&path, &changes, req)?;
@@ -113,11 +121,33 @@ pub fn publish_with(
     if req.check_only {
         return Ok(report);
     }
-    push(&path, &head, req.branch)?;
+    push(&path, &head, req.branch, req.replace)?;
     let (url, existing) = open_pr(gh, root, &slug, &default, req)?;
     report.url = Some(url);
     report.existing = existing;
     Ok(report)
+}
+
+/// What must hold before a branch may replace the one HQ pushed: the owner's one allowed force.
+/// The name is an `hq/*` one, the commit it replaces is a full commit id, the branch really moved,
+/// and it was rebased: the base's tip is part of its history.
+fn check_replace(path: &Path, branch: &str, old: &str, base: &str) -> Result<(), WorktreeError> {
+    if !branch.starts_with("hq/") {
+        return refuse("only an hq/* branch can replace the one HQ pushed");
+    }
+    if !matches!(old.len(), 40 | 64) || !old.chars().all(|c| c.is_ascii_hexdigit()) {
+        return refuse("the commit to replace must be a full commit id");
+    }
+    let head = git(path, &["rev-parse", "HEAD"])?;
+    if head.eq_ignore_ascii_case(old) {
+        return refuse("the branch is where HQ pushed it; there is nothing to replace");
+    }
+    if git(path, &["merge-base", "--is-ancestor", base, "HEAD"]).is_err() {
+        return refuse(format!(
+            "the branch is not rebased onto {base}; fetch it and rebase first"
+        ));
+    }
+    Ok(())
 }
 
 fn check_text(req: &Request) -> Result<(), WorktreeError> {
@@ -365,14 +395,19 @@ fn blob_text(path: &Path, sha: &str) -> Result<String, WorktreeError> {
 }
 
 /// Pushes the commit that was checked, not whatever `HEAD` is by now: the agent keeps running.
-/// Never forced, no tags, no deletion.
-fn push(path: &Path, head: &str, branch: &str) -> Result<(), WorktreeError> {
+/// No tags, no deletion, and forced only with `replace`: then git refuses unless the remote branch
+/// is still exactly at that commit, so nobody's later commits are overwritten.
+fn push(path: &Path, head: &str, branch: &str, replace: Option<&str>) -> Result<(), WorktreeError> {
     let Some(mut cmd) = crate::host_git::for_push(path) else {
         return refuse("the repository's own configuration names a program a push would run");
     };
     let refspec = format!("{head}:refs/heads/{branch}");
+    cmd.args(["push", "--no-follow-tags", "--no-verify"]);
+    if let Some(old) = replace {
+        cmd.arg(format!("--force-with-lease=refs/heads/{branch}:{old}"));
+    }
     let out = cmd
-        .args(["push", "--no-follow-tags", "--no-verify", REMOTE, &refspec])
+        .args([REMOTE, &refspec])
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .output()
@@ -577,6 +612,7 @@ mod tests {
                 check_only: false,
                 max_files: MAX_FILES,
                 max_bytes: MAX_BYTES,
+                replace: None,
             }
         }
 
@@ -633,6 +669,111 @@ mod tests {
             !args.contains("merge") && !args.contains("approve"),
             "{args}"
         );
+    }
+
+    fn remote_tip(f: &Fixture, branch: &str) -> String {
+        run(&f.origin, &["rev-parse", &format!("refs/heads/{branch}")])
+    }
+
+    /// The branch is published, then the default branch moves and the branch is rebased onto it:
+    /// the old tip and the new head differ and the new head is not a fast-forward.
+    fn rebased() -> (Fixture, String) {
+        let f = fixture();
+        run(&f.worktree, &["branch", "-q", "-m", "hq/x"]);
+        f.commit("src/a.txt", "one\n");
+        f.publish(&f.req("hq/x")).unwrap();
+        let pushed = remote_tip(&f, "hq/x");
+        let other = f.origin.parent().unwrap().join("other");
+        run(
+            other.parent().unwrap(),
+            &["clone", "-q", f.origin.to_str().unwrap(), "other"],
+        );
+        fs::write(other.join("NEWS.md"), "news\n").unwrap();
+        run(&other, &["add", "-A"]);
+        run(&other, &["commit", "-q", "-m", "main moved"]);
+        run(&other, &["push", "-q", "origin", "HEAD:main"]);
+        run(&f.worktree, &["fetch", "-q", "origin"]);
+        run(&f.worktree, &["rebase", "-q", "origin/main"]);
+        (f, pushed)
+    }
+
+    #[test]
+    fn a_rebased_branch_cannot_be_pushed_without_the_lease_and_never_with_a_wrong_one() {
+        let (f, pushed) = rebased();
+        let mut req = f.req("hq/x");
+        let before = remote_tip(&f, "hq/x");
+        // Never forced by default.
+        assert!(matches!(
+            f.publish(&req),
+            Err(WorktreeError::Step("push_failed", _))
+        ));
+        // A lease on any commit but the one the remote is at is refused by git itself.
+        let stale = "0".repeat(40);
+        req.replace = Some(&stale);
+        assert!(matches!(
+            f.publish(&req),
+            Err(WorktreeError::Step("push_failed", _))
+        ));
+        assert_eq!(remote_tip(&f, "hq/x"), before, "nothing was overwritten");
+        assert_eq!(before, pushed);
+    }
+
+    #[test]
+    fn a_rebased_hq_branch_replaces_the_one_hq_pushed_only_while_the_remote_is_unchanged() {
+        let (f, pushed) = rebased();
+        let mut req = f.req("hq/x");
+        req.replace = Some(&pushed);
+        let report = f.publish(&req).unwrap();
+        assert_eq!(report.url.as_deref(), Some(PR_URL));
+        let head = run(&f.worktree, &["rev-parse", "HEAD"]);
+        assert_eq!(remote_tip(&f, "hq/x"), head);
+        assert_ne!(head, pushed);
+        // Someone else pushed to the branch meanwhile: the lease is gone and nothing is lost.
+        let other = f.origin.parent().unwrap().join("other");
+        run(&other, &["fetch", "-q", "origin"]);
+        run(&other, &["checkout", "-q", "-B", "hq/x", "origin/hq/x"]);
+        fs::write(other.join("theirs.txt"), "theirs\n").unwrap();
+        run(&other, &["add", "-A"]);
+        run(&other, &["commit", "-q", "-m", "theirs"]);
+        run(&other, &["push", "-q", "origin", "hq/x"]);
+        let theirs = remote_tip(&f, "hq/x");
+        f.commit("src/b.txt", "two\n");
+        req.replace = Some(&head);
+        assert!(matches!(
+            f.publish(&req),
+            Err(WorktreeError::Step("push_failed", _))
+        ));
+        assert_eq!(
+            remote_tip(&f, "hq/x"),
+            theirs,
+            "their commit was not overwritten"
+        );
+    }
+
+    #[test]
+    fn a_replacement_is_refused_for_other_branches_odd_ids_and_branches_not_rebased() {
+        let (f, pushed) = rebased();
+        let mut req = f.req("hq/x");
+        for bad in ["abc123", "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"] {
+            req.replace = Some(bad);
+            assert!(refusal(f.publish(&req)).contains("full commit id"));
+        }
+        // The branch is where HQ pushed it: nothing to replace.
+        let head = run(&f.worktree, &["rev-parse", "HEAD"]);
+        req.replace = Some(&head);
+        assert!(refusal(f.publish(&req)).contains("nothing to replace"));
+        // Not an hq/* branch.
+        run(&f.worktree, &["branch", "-q", "-m", "feat/z"]);
+        let mut other = f.req("feat/z");
+        other.replace = Some(&pushed);
+        assert!(refusal(f.publish(&other)).contains("hq/*"));
+        // Not rebased onto the base.
+        run(&f.worktree, &["branch", "-q", "-m", "hq/y"]);
+        run(&f.worktree, &["reset", "-q", "--hard", &pushed]);
+        let mut old = f.req("hq/y");
+        let newer = "1".repeat(40);
+        old.replace = Some(&newer);
+        assert!(refusal(f.publish(&old)).contains("not rebased"));
     }
 
     #[test]

@@ -1152,6 +1152,10 @@ pub(crate) fn attach_review_verdict_event(
 
 mod chain;
 mod pipeline;
+pub(crate) use pipeline::ci_fix::{
+    Reaction as CiFixReaction, branch_of as ci_fix_branch, on_conflict as ci_fix_on_conflict,
+    on_real_failure as ci_fix_on_failure,
+};
 mod settle;
 mod slots;
 

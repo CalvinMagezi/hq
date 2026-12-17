@@ -24,6 +24,8 @@ const REARM_MINUTES: i64 = 60;
 pub trait CiAccess: Send + Sync {
     async fn failure_tail(&self, repo: &str, number: u64) -> Result<Value>;
     async fn rerun(&self, repo: &str, sha: &str) -> Result<()>;
+    /// Names of the jobs failing on the repository's default branch right now.
+    async fn base_failing_checks(&self, repo: &str) -> Result<Vec<String>>;
 }
 
 /// The real thing: the local `gh` login, `hq_tools::github::ci`.
@@ -37,6 +39,9 @@ impl CiAccess for GhAccess {
     async fn rerun(&self, repo: &str, sha: &str) -> Result<()> {
         crate::github::ci::rerun_failed(repo, sha).await.map(drop)
     }
+    async fn base_failing_checks(&self, repo: &str) -> Result<Vec<String>> {
+        crate::github::ci::failing_jobs_on_default_branch(repo).await
+    }
 }
 
 /// What the web driver does with a wake.
@@ -44,6 +49,14 @@ impl CiAccess for GhAccess {
 pub enum Resolved {
     /// Start a turn in `thread` with this prompt.
     Turn { thread: String, prompt: String },
+    /// A real failure whose output was read. The web driver may answer it without a model
+    /// (`ci_fix`); `prompt` is the turn it falls back to when it cannot.
+    Real {
+        thread: String,
+        prompt: String,
+        /// The failure output, as plain lines, for the fix helper and the fingerprint.
+        tail: Vec<String>,
+    },
     /// CI was re-run and the watch re-armed: no turn, and nothing for the owner to do yet.
     Rerun { attempt: i64 },
 }
@@ -75,6 +88,15 @@ pub async fn resolve(
     } else {
         words::classify(&tail)
     };
+    // Remembered on the watch, so the review that approved this work is not marked down for a flake.
+    if read_note.is_none() {
+        let kind = if matches!(class, FailureClass::Infra(_)) {
+            "infra"
+        } else {
+            "real"
+        };
+        let _ = pr_watches::set_failure_kind(db, &wake.watch_id, kind);
+    }
     let done = wakes::reruns(db, &wake.repo, wake.number, &wake.sha)?;
     // A re-run that cannot start falls through: HQ reports it rather than trying again by itself.
     if let Plan::Rerun { attempt } = words::plan(&class, done)
@@ -84,9 +106,17 @@ pub async fn resolve(
         rearm(db, wake, &thread, now);
         return Ok(Some(Resolved::Rerun { attempt }));
     }
+    let read_ok = read_note.is_none();
     let mut lines = tail;
     lines.extend(read_note);
     let prompt = words::failed_prompt(&pr, &wake.sha, &wake.checks, &lines, &class, done);
+    if read_ok && class == FailureClass::Real {
+        return Ok(Some(Resolved::Real {
+            thread,
+            prompt,
+            tail: lines,
+        }));
+    }
     Ok(Some(Resolved::Turn { thread, prompt }))
 }
 
@@ -109,6 +139,17 @@ pub fn rearm(db: &Database, wake: &Wake, thread: &str, now: i64) {
         state: "pending".into(),
     }];
     let id = uuid::Uuid::new_v4().to_string();
+    // What HQ knows about the pull request outlives one watch: the branch, the task and the
+    // fingerprint of the last failure it tried to fix.
+    let known = pr_watches::get(db, &wake.watch_id)
+        .ok()
+        .flatten()
+        .filter(|w| w.prs.len() == 1)
+        .or_else(|| {
+            pr_watches::latest_for(db, &wake.repo, wake.number)
+                .ok()
+                .flatten()
+        });
     let made = pr_watches::create(
         db,
         &NewWatch {
@@ -119,6 +160,9 @@ pub fn rearm(db: &Database, wake: &Wake, thread: &str, now: i64) {
             expires_at: now + REARM_MINUTES * 60,
             first_check_at: now + super::POLL_SECS,
             owner_thread: Some(thread),
+            branch: known.as_ref().and_then(|w| w.branch.as_deref()),
+            task_id: known.as_ref().and_then(|w| w.task_id.as_deref()),
+            last_signature: known.as_ref().and_then(|w| w.last_signature.as_deref()),
         },
         super::MAX_OPEN,
     );
@@ -143,6 +187,9 @@ mod tests {
     impl CiAccess for Fake {
         async fn failure_tail(&self, _: &str, _: u64) -> Result<Value> {
             Ok(self.tail.clone())
+        }
+        async fn base_failing_checks(&self, _: &str) -> Result<Vec<String>> {
+            Ok(Vec::new())
         }
         async fn rerun(&self, _: &str, _: &str) -> Result<()> {
             *self.reruns.lock().unwrap() += 1;
@@ -190,10 +237,16 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        let Resolved::Turn { thread, prompt } = r else {
+        let Resolved::Real {
+            thread,
+            prompt,
+            tail,
+        } = r
+        else {
             panic!("{r:?}")
         };
         assert_eq!(thread, "th-1");
+        assert!(tail.iter().any(|l| l.contains("mismatched types")));
         let open = prompt.find(words::UNTRUSTED_OPEN).unwrap();
         assert!(prompt.find("mismatched types").unwrap() > open);
         assert!(prompt.contains("acme/widgets#7") && prompt.contains("build"));
@@ -228,6 +281,55 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_watch_remembers_whether_the_failure_was_a_flake_or_the_code() {
+        let kind_of = |db: &Database| -> Option<String> {
+            db.with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT failure_kind FROM pr_watches WHERE id = 'w'",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap()
+        };
+        for (line, want) in [
+            (
+                "##[error]The runner has received a shutdown signal.",
+                "infra",
+            ),
+            ("error[E0308]: mismatched types", "real"),
+        ] {
+            let db = Database::open_memory().unwrap();
+            let prs = [WatchedPr {
+                repo: "acme/widgets".into(),
+                number: 7,
+                state: "failed".into(),
+            }];
+            pr_watches::create(
+                &db,
+                &NewWatch {
+                    id: "w",
+                    prs: &prs,
+                    host: None,
+                    created_at: 1,
+                    expires_at: 100,
+                    first_check_at: 2,
+                    owner_thread: Some("th-1"),
+                    branch: None,
+                    task_id: None,
+                    last_signature: None,
+                },
+                5,
+            )
+            .unwrap();
+            resolve(&db, &fake(line, true), &wake("failed"), 10)
+                .await
+                .unwrap();
+            assert_eq!(kind_of(&db).as_deref(), Some(want), "{line}");
+        }
+    }
+
+    #[tokio::test]
     async fn a_rerun_that_cannot_start_is_reported_not_retried() {
         let db = Database::open_memory().unwrap();
         let ci = fake("ECONNRESET while fetching", false);
@@ -235,7 +337,10 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert!(matches!(r, Resolved::Turn { .. }));
+        assert!(
+            matches!(r, Resolved::Turn { .. }),
+            "a flake is never a real failure"
+        );
         assert_eq!(wakes::reruns(&db, "acme/widgets", 7, "abc").unwrap(), 0);
     }
 

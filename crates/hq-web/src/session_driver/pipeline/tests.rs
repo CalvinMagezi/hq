@@ -3,14 +3,14 @@ use hq_db::Database;
 use hq_db::harness_sessions_registry::{NewSession, Placement};
 use std::sync::Mutex as StdMutex;
 
-const THREAD: &str = "thread-1";
-const FOLDER: &str = "/Users/example/repo";
-const BRANCH: &str = "hq/feature";
-const HEAD: &str = "abc123";
-const PR_URL: &str = "https://github.com/example/repo/pull/7";
-const NOW: i64 = 1_000;
+pub(super) const THREAD: &str = "thread-1";
+pub(super) const FOLDER: &str = "/Users/example/repo";
+pub(super) const BRANCH: &str = "hq/feature";
+pub(super) const HEAD: &str = "abc123";
+pub(super) const PR_URL: &str = "https://github.com/example/repo/pull/7";
+pub(super) const NOW: i64 = 1_000;
 
-fn pass() -> String {
+pub(super) fn pass() -> String {
     r#"{"criteria":[{"text":"works","result":"pass"}],"summary":"ok"}"#.to_string()
 }
 
@@ -19,24 +19,24 @@ fn fail() -> String {
 }
 
 #[derive(Default)]
-struct FakeOps {
-    calls: StdMutex<Vec<(String, Value)>>,
-    stops: StdMutex<Vec<String>>,
-    next_id: StdMutex<u32>,
+pub(super) struct FakeOps {
+    pub(super) calls: StdMutex<Vec<(String, Value)>>,
+    pub(super) stops: StdMutex<Vec<String>>,
+    pub(super) next_id: StdMutex<u32>,
     /// What `harness_session_publish` answers.
-    publish: StdMutex<Option<Value>>,
-    fail_spawn: bool,
-    db: Option<Arc<Database>>,
+    pub(super) publish: StdMutex<Option<Value>>,
+    pub(super) fail_spawn: bool,
+    pub(super) db: Option<Arc<Database>>,
     /// What `git remote get-url origin` names on any computer; `None` is a folder with no GitHub origin.
-    origin: Option<String>,
+    pub(super) origin: Option<String>,
     /// What the worktree of an exited builder looks like.
-    worktree: StdMutex<Option<hq_tools::agent_host::WorktreeStatus>>,
+    pub(super) worktree: StdMutex<Option<hq_tools::agent_host::WorktreeStatus>>,
     /// Answers for `harness_session_publish`, in order; the last one repeats. Overrides `publish`.
-    publish_script: StdMutex<Vec<Result<Value, String>>>,
+    pub(super) publish_script: StdMutex<Vec<Result<Value, String>>>,
 }
 
 impl FakeOps {
-    fn calls_to(&self, tool: &str) -> Vec<Value> {
+    pub(super) fn calls_to(&self, tool: &str) -> Vec<Value> {
         self.calls
             .lock()
             .unwrap()
@@ -45,7 +45,7 @@ impl FakeOps {
             .map(|(_, a)| a.clone())
             .collect()
     }
-    fn stopped(&self) -> Vec<String> {
+    pub(super) fn stopped(&self) -> Vec<String> {
         self.stops.lock().unwrap().clone()
     }
 }
@@ -109,7 +109,7 @@ impl Ops for FakeOps {
     }
 }
 
-fn insert_session(db: &Database, id: &str, purpose: &str, mission: Option<&str>) {
+pub(super) fn insert_session(db: &Database, id: &str, purpose: &str, mission: Option<&str>) {
     db.with_conn(|c| {
         registry::insert(
             c,
@@ -132,7 +132,7 @@ fn insert_session(db: &Database, id: &str, purpose: &str, mission: Option<&str>)
     .unwrap();
 }
 
-fn new_task(db: &Database, id: &str, title: &str) -> Task {
+pub(super) fn new_task(db: &Database, id: &str, title: &str) -> Task {
     db.with_conn(|c| {
         t::create_task(
             c,
@@ -157,7 +157,7 @@ fn new_task(db: &Database, id: &str, title: &str) -> Task {
     .unwrap()
 }
 
-fn world() -> (Arc<Database>, CardRow) {
+pub(super) fn world() -> (Arc<Database>, CardRow) {
     let db = Arc::new(Database::open_memory().unwrap());
     db.with_conn(|c| {
         t::create_space(c, "sp-1", "Space", "space")?;
@@ -176,7 +176,7 @@ fn world() -> (Arc<Database>, CardRow) {
     (db, card)
 }
 
-fn grant_repo(db: &Database) {
+pub(super) fn grant_repo(db: &Database) {
     hq_db::sandbox_grants::add_rule(
         db,
         &format!("{}example/repo", hq_db::sandbox_grants::REPO_SCOPE),
@@ -189,7 +189,7 @@ fn grant_repo(db: &Database) {
     .unwrap();
 }
 
-fn ctx<'a>(db: &'a Database, ops: &'a FakeOps, cap: i64) -> Ctx<'a> {
+pub(super) fn ctx<'a>(db: &'a Database, ops: &'a FakeOps, cap: i64) -> Ctx<'a> {
     Ctx {
         db,
         ops,
@@ -204,12 +204,12 @@ fn scope_of(card: &CardRow) -> Scope {
     Scope::from_card(card)
 }
 
-fn row(db: &Database, id: &str) -> HarnessSessionRow {
+pub(super) fn row(db: &Database, id: &str) -> HarnessSessionRow {
     db.with_conn(|c| registry::get(c, id)).unwrap().unwrap()
 }
 
 /// A driven builder on `task` that committed `HEAD` on the branch and has a done report.
-fn builder(db: &Database, id: &str, task: &Task) {
+pub(super) fn builder(db: &Database, id: &str, task: &Task) {
     if db.with_conn(|c| registry::get(c, id)).unwrap().is_none() {
         insert_session(db, id, "code", Some(&task.display_id));
     }
@@ -243,7 +243,7 @@ fn builder(db: &Database, id: &str, task: &Task) {
     .unwrap();
 }
 
-fn status_of(db: &Database, task: &Task) -> String {
+pub(super) fn status_of(db: &Database, task: &Task) -> String {
     db.with_conn(|c| t::get_task(c, &task.id))
         .unwrap()
         .unwrap()
@@ -267,7 +267,7 @@ async fn reviewing(db: &Arc<Database>, card: &CardRow, ops: &FakeOps) -> (Task, 
     (task, reviewer)
 }
 
-fn file_verdict(db: &Database, reviewer: &str, verdict: &str) {
+pub(super) fn file_verdict(db: &Database, reviewer: &str, verdict: &str) {
     db.with_conn(|c| {
         settle::store_review_verdict(c, reviewer, verdict)?;
         registry::set_wake(c, reviewer, settle::WAKE_REVIEW_REPORTED)
@@ -677,7 +677,11 @@ async fn a_start_that_fails_is_named_and_skipped() {
 fn the_digest_is_one_message_per_chat() {
     queue_digest("t-a", vec!["one".into(), "two".into()]);
     queue_digest("t-b", vec!["three".into()]);
-    let queued = std::mem::take(&mut *DIGEST.lock().unwrap());
+    // Other tests queue lines for their own chats: only these two are counted.
+    let queued: Vec<_> = std::mem::take(&mut *DIGEST.lock().unwrap())
+        .into_iter()
+        .filter(|(t, _)| t.starts_with("t-"))
+        .collect();
     assert_eq!(queued.iter().filter(|(t, _)| t == "t-a").count(), 2);
     assert_eq!(queued.len(), 3);
 }
@@ -686,11 +690,11 @@ fn the_digest_is_one_message_per_chat() {
 
 use hq_tools::agent_host::WorktreeStatus;
 
-const ORIGIN: &str = "example/repo";
+pub(super) const ORIGIN: &str = "example/repo";
 const STALE: &str = "old999";
 
 /// A chat with a task queue and no job card, as when the owner only granted the repository.
-fn bare_world() -> Arc<Database> {
+pub(super) fn bare_world() -> Arc<Database> {
     let db = Arc::new(Database::open_memory().unwrap());
     db.with_conn(|c| {
         t::create_space(c, "sp-1", "Space", "space")?;
@@ -701,7 +705,7 @@ fn bare_world() -> Arc<Database> {
     db
 }
 
-fn granted_ops(db: &Arc<Database>) -> FakeOps {
+pub(super) fn granted_ops(db: &Arc<Database>) -> FakeOps {
     FakeOps {
         db: Some(db.clone()),
         origin: Some(ORIGIN.to_string()),
@@ -1148,7 +1152,7 @@ fn pending() -> Result<Value, String> {
     Ok(json!({"status": "pending_owner_approval", "message": "Waiting on you."}))
 }
 
-fn published_ok() -> Result<Value, String> {
+pub(super) fn published_ok() -> Result<Value, String> {
     Ok(json!({"status": "published", "url": PR_URL}))
 }
 

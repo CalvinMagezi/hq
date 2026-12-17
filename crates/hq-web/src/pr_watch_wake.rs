@@ -1,11 +1,15 @@
 //! Web half of the reactive `pr_watch`: when a watch settles the daemon leaves a wake
 //! (`hq_db::pr_watch_wakes`); this pass claims it and either re-runs a flaked CI (bounded, see
 //! `hq_tools::pr_watch::react`) or starts a turn in the chat that made the watch, with the failing
-//! checks and bounded failure output framed as untrusted data. A green wake starts no turn at all:
-//! `green` reads the pull request and raises the owner's merge card itself. A merge always waits
-//! for that card. A wake is claimed before acting, and a busy chat gets it handed back.
+//! checks and bounded failure output framed as untrusted data. A real failure on a pull request
+//! HQ published starts no turn either: the pipeline's CI-fix state machine
+//! (`session_driver::pipeline::ci_fix`) starts one fix helper on the pull request's own branch, or
+//! stops and says why, under three guards that never let it loop. Only what it cannot trace falls
+//! back to a turn. A green wake starts no turn at all: `green` reads the pull request and raises
+//! the owner's merge card itself. A merge always waits for that card. A wake is claimed before
+//! acting, and a busy chat gets it handed back.
 
-mod green;
+pub(crate) mod green;
 
 use serde_json::json;
 use std::sync::Arc;
@@ -68,23 +72,63 @@ async fn deliver(state: &Arc<WsState>, wake: &wakes::Wake, now: i64) {
             let _ = wakes::finish(&state.db, &wake.id, "rerun");
         }
         Some(Resolved::Turn { thread, prompt }) => {
+            start_turn(state, wake, &thread, prompt, now).await;
+        }
+        Some(Resolved::Real {
+            thread,
+            prompt,
+            tail,
+        }) => {
             if !crate::session_driver::chat_is_open(state, &thread) {
                 let _ = wakes::finish(&state.db, &wake.id, "chat_gone");
                 return;
             }
-            let meta = build_wake_meta(&state.db, wake, &thread, now);
-            match crate::ws::start_driver_turn(state, &thread, prompt, meta).await {
-                crate::ws::DriverStart::Started => {
-                    let _ = wakes::finish(&state.db, &wake.id, "turn");
+            match crate::session_driver::ci_fix_on_failure(state, &GhAccess, wake, &thread, &tail)
+                .await
+            {
+                crate::session_driver::CiFixReaction::Handled { done_as, say } => {
+                    let _ = wakes::finish(&state.db, &wake.id, done_as);
+                    if let Some(line) = say {
+                        crate::ws::post_assistant_message(
+                            state,
+                            &thread,
+                            &line,
+                            &json!({"kind": "pr_watch_ci_fix", "pr": wake.pr(), "outcome": done_as}),
+                        );
+                    }
                     crate::session_driver::broadcast_sync(state, &thread);
                 }
-                crate::ws::DriverStart::Busy | crate::ws::DriverStart::NoConfig => {
-                    let _ = wakes::release(&state.db, &wake.id);
-                }
-                crate::ws::DriverStart::Refused => {
-                    let _ = wakes::finish(&state.db, &wake.id, "refused");
+                crate::session_driver::CiFixReaction::Fallback => {
+                    start_turn(state, wake, &thread, prompt, now).await;
                 }
             }
+        }
+    }
+}
+
+/// The turn in the owning chat, with the failure framed as untrusted data.
+async fn start_turn(
+    state: &Arc<WsState>,
+    wake: &wakes::Wake,
+    thread: &str,
+    prompt: String,
+    now: i64,
+) {
+    if !crate::session_driver::chat_is_open(state, thread) {
+        let _ = wakes::finish(&state.db, &wake.id, "chat_gone");
+        return;
+    }
+    let meta = build_wake_meta(&state.db, wake, thread, now);
+    match crate::ws::start_driver_turn(state, thread, prompt, meta).await {
+        crate::ws::DriverStart::Started => {
+            let _ = wakes::finish(&state.db, &wake.id, "turn");
+            crate::session_driver::broadcast_sync(state, thread);
+        }
+        crate::ws::DriverStart::Busy | crate::ws::DriverStart::NoConfig => {
+            let _ = wakes::release(&state.db, &wake.id);
+        }
+        crate::ws::DriverStart::Refused => {
+            let _ = wakes::finish(&state.db, &wake.id, "refused");
         }
     }
 }
@@ -104,7 +148,27 @@ async fn deliver_green(
         let _ = wakes::finish(&state.db, &wake.id, "chat_gone");
         return;
     }
-    let decision = green::decide(&state.db, reader, wake, thread).await;
+    let mut decision = green::decide(&state.db, reader, wake, thread).await;
+    if decision.rebase {
+        // A conflicted pull request HQ made gets one rebase helper before the owner is told. It
+        // starts whatever the chat is doing: its notice, if any, is posted as the pipeline's are.
+        match crate::session_driver::ci_fix_on_conflict(state, wake, thread).await {
+            crate::session_driver::CiFixReaction::Handled { done_as, say } => {
+                let _ = wakes::finish(&state.db, &wake.id, done_as);
+                if let Some(line) = say {
+                    crate::ws::post_assistant_message(
+                        state,
+                        thread,
+                        &line,
+                        &json!({"kind": "pr_watch_green", "pr": wake.pr(), "outcome": done_as}),
+                    );
+                }
+                crate::session_driver::broadcast_sync(state, thread);
+                return;
+            }
+            crate::session_driver::CiFixReaction::Fallback => decision.rebase = false,
+        }
+    }
     let busy = state.active_chat_turns.read().await.contains_key(thread);
     if busy && decision.say_is_the_news {
         // The notice would land in the middle of the reply the owner is reading: try again after.
@@ -144,7 +208,7 @@ pub(crate) fn build_wake_meta(
     if wake.outcome == wakes::FAILED {
         // The prompt carries CI output: the turn starts tainted as an internal CI failure.
         meta["untrusted_source"] = json!(hq_agent::governance::INTERNAL_CI_FAILURE_SOURCE);
-        if let Some(branch) = ci_failure_hq_branch(db, thread, &wake.repo, now) {
+        if let Some(branch) = ci_failure_hq_branch(db, thread, wake, now) {
             meta["internal_repo_event"] = json!({
                 "kind": "ci_failure",
                 "repo": wake.repo,
@@ -156,39 +220,28 @@ pub(crate) fn build_wake_meta(
     meta
 }
 
-/// Resolve the `hq/*` branch for a failing PR from HQ's own records (an active job card on this
-/// chat for `repo`, or the most recent recorded checkout for `repo`).
+/// Resolve the `hq/*` branch for a failing PR from HQ's own records: the watch row that woke us,
+/// then a builder whose last commit is the commit CI failed on. Never "the latest checkout of the
+/// repository": with several pull requests open that names another one's branch. Last of all, an
+/// active job card on this chat for the repository.
 fn ci_failure_hq_branch(
     db: &hq_db::Database,
     thread: &str,
-    repo: &str,
+    wake: &wakes::Wake,
     now: i64,
 ) -> Option<String> {
+    if let Some(branch) = crate::session_driver::ci_fix_branch(db, wake) {
+        return Some(branch);
+    }
     let scope = format!("web:{thread}");
-    if let Some(card) = hq_db::job_cards::active_for_scope(db, &scope, now)
+    hq_db::job_cards::active_for_scope(db, &scope, now)
         .ok()
         .flatten()
-        && card.repo.eq_ignore_ascii_case(repo)
-        && hq_agent::governance::is_hq_branch(&card.branch)
-    {
-        return Some(card.branch);
-    }
-    db.with_conn(|c| {
-        let mut stmt = c.prepare(
-            "SELECT branch FROM session_checkouts
-             WHERE LOWER(repo) = LOWER(?1) AND branch IS NOT NULL
-             ORDER BY rowid DESC LIMIT 10",
-        )?;
-        let rows = stmt.query_map(rusqlite::params![repo], |r| r.get::<_, String>(0))?;
-        for branch in rows.flatten() {
-            if hq_agent::governance::is_hq_branch(&branch) {
-                return Ok(Some(branch));
-            }
-        }
-        Ok(None)
-    })
-    .ok()
-    .flatten()
+        .filter(|card| {
+            card.repo.eq_ignore_ascii_case(&wake.repo)
+                && hq_agent::governance::is_hq_branch(&card.branch)
+        })
+        .map(|card| card.branch)
 }
 
 #[cfg(test)]
@@ -244,6 +297,42 @@ mod tests {
                 branch: "hq/fix-ci".into(),
             })
         );
+    }
+
+    #[test]
+    fn with_two_pull_requests_open_the_failing_one_is_traced_by_its_commit_not_the_latest_checkout()
+    {
+        let db = hq_db::Database::open_memory().unwrap();
+        db.with_conn(|c| {
+            for (id, branch, head) in [("hs-a", "hq/a", "aaa1111"), ("hs-b", "hq/b", "bbb2222")] {
+                hq_db::session_checkouts::record(
+                    c,
+                    &hq_db::session_checkouts::NewCheckout {
+                        session_id: id,
+                        folder: "/work/app",
+                        worktree: None,
+                        repo: None,
+                        branch: Some(branch),
+                        detached: None,
+                        owns: &[],
+                        head: Some(head),
+                    },
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        let mut wake = sample_wake(wakes::FAILED);
+        wake.sha = "aaa1111".into();
+        let meta = build_wake_meta(&db, &wake, "th-1", 1_000);
+        assert_eq!(
+            meta["internal_repo_event"]["branch"], "hq/a",
+            "hq/b was recorded later but is another pull request's branch"
+        );
+        // Nothing traces the commit: no branch is guessed.
+        wake.sha = "zzz9999".into();
+        let meta = build_wake_meta(&db, &wake, "th-1", 1_000);
+        assert!(meta.get("internal_repo_event").is_none());
     }
 
     #[test]

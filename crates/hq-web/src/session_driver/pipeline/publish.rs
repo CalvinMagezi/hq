@@ -49,6 +49,13 @@ pub(super) fn classify(error: &str) -> Fault {
     if low.contains("declined pull requests") || low.contains("turned off") {
         return Fault::Park(why);
     }
+    // A replacement that git refused because the branch moved on GitHub since HQ pushed it: the
+    // rebase must not overwrite what someone else added, and a retry would be refused again.
+    if low.contains("stale info") || low.contains("force-with-lease") {
+        return Fault::Park(format!(
+            "The branch changed on GitHub after HQ pushed it, so HQ did not overwrite it: {why}"
+        ));
+    }
     if low.contains("is paused")
         || low.contains("pending_owner_approval")
         || [
@@ -115,11 +122,17 @@ pub(super) async fn publish(
     builder: &str,
     reviewer: &str,
 ) -> Outcome {
-    let args = json!({
+    let mut args = json!({
         "title": format!("{}: {}", task.display_id, task.title),
         "body": format!("{}\n\nReviewed by an independent helper with no open findings. Merging is left to the owner.", pr_summary(ctx, builder)),
         CALLER_SESSION_ARG: builder,
     });
+    // A rebased branch replaces the push it came from, and only while the remote is still there.
+    if let Some(tip) = event_detail(ctx.db, builder, EVENT_REBASE)
+        .and_then(|d| d.rsplit_once('@').map(|(_, sha)| sha.to_string()))
+    {
+        args[hq_tools::harness_session::publish::REPLACE_ARG] = json!(tip);
+    }
     let fault = match ctx.ops.call(PUBLISH_TOOL, args).await {
         Ok(v) if v["status"] == "published" => {
             return published(ctx, task, scope, builder, &v).await;
@@ -223,7 +236,7 @@ async fn published(
             .db
             .with_conn(|c| hq_db::review_outcomes::note_pr(c, builder, repo, *n));
     }
-    let watching = pr.is_some_and(|(repo, n)| watch_pr(ctx, &repo, n, &scope.host));
+    let watching = pr.is_some_and(|(repo, n)| watch_pr(ctx, &repo, n, (scope, task)));
     set_task_status(ctx, task, t::STATUS_READY_FOR_REVIEW, None);
     if let Err(e) = ctx.ops.stop(builder).await {
         tracing::debug!(session = builder, error = %e, "pipeline: could not stop the published builder");
@@ -233,19 +246,35 @@ async fn published(
     } else {
         " (no PR watch could be registered)"
     };
-    Outcome {
-        digest: vec![format!(
+    // A CI fix updates the pull request that was already open: say that, not "published".
+    let rebased = event_detail(ctx.db, builder, EVENT_REBASE);
+    let line = match event_detail(ctx.db, builder, EVENT_CI_FIX) {
+        _ if rebased.is_some() => format!(
+            "{} rebased onto the default branch, reviewed and pushed to the same pull request: {url}. HQ is watching its checks again{watch_note}.",
+            task.display_id
+        ),
+        Some(pr) => format!(
+            "{} CI fix for {pr} reviewed and pushed: {url}. HQ is watching its checks again{watch_note}.",
+            task.display_id
+        ),
+        None => format!(
             "{} approved and published: {url}{watch_note}.",
             task.display_id
-        )],
+        ),
+    };
+    Outcome {
+        digest: vec![line],
         freed: true,
         ..Outcome::default()
     }
 }
 
 /// Starts watching the pull request on the computer the work was done on, so its checks are read
-/// with that computer's own login (a phone hub has no `gh`).
-fn watch_pr(ctx: &Ctx<'_>, repo: &str, number: u64, host: &str) -> bool {
+/// with that computer's own login (a phone hub has no `gh`). The watch keeps the branch and the
+/// task, so a failing run is traced to the right branch whatever else is open in the repository,
+/// and takes over what an earlier watch of this pull request learned (the last failure HQ tried
+/// to fix), so the same error after a fix attempt is noticed.
+fn watch_pr(ctx: &Ctx<'_>, repo: &str, number: u64, (scope, task): (&Scope, &Task)) -> bool {
     let already = pr_watches::watching(ctx.db)
         .unwrap_or_default()
         .iter()
@@ -259,16 +288,20 @@ fn watch_pr(ctx: &Ctx<'_>, repo: &str, number: u64, host: &str) -> bool {
         state: "unknown".to_string(),
     }];
     let id = uuid::Uuid::new_v4().to_string();
+    let before = pr_watches::latest_for(ctx.db, repo, number).ok().flatten();
     pr_watches::create(
         ctx.db,
         &pr_watches::NewWatch {
             id: &id,
             prs: &prs,
-            host: Some(host),
+            host: Some(&scope.host),
             created_at: ctx.now,
             expires_at: ctx.now + WATCH_SECS,
             first_check_at: ctx.now + FIRST_CHECK_SECS,
             owner_thread: Some(ctx.thread),
+            branch: Some(&scope.branch),
+            task_id: Some(&task.display_id),
+            last_signature: before.as_ref().and_then(|w| w.last_signature.as_deref()),
         },
         MAX_OPEN_WATCHES,
     )
