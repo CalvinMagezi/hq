@@ -1,6 +1,9 @@
 // Agent HQ Browser Bridge (MV3 Service Worker)
 //
-// Host to extension: {type:"cmd", id, op, ...params}, op = tabs | focus | open | close | look | changes.
+// Host to extension: {type:"cmd", id, op, ...params}, op = tabs | focus | open | close | look | changes |
+//                    act | act_batch | screenshot | console_errors | network_errors.
+// A result too big for one native message goes out as {type:"cmd_chunk", id, seq, data} pieces first,
+// then the cmd_result carries result.chunks (the host puts them back as result.data_b64).
 // Extension to host: {type:"cmd_result", id, profile_id, ok:true, result} or
 //                    {type:"cmd_result", id, profile_id, ok:false, error:{code, message}}.
 // The popup's Pause switch is persisted in storage and checked before every command and every
@@ -27,6 +30,41 @@ const DEFAULT_PAGE_CHARS = 12000;
 const MAX_PAGE_CHARS = 40000;
 const FRAME_TIMEOUT_MS = 5000;
 
+// Acting. Tier A (plain page events, no debugger infobar) is the default; Tier B attaches
+// chrome.debugger for one step and always detaches.
+const CDP_VERSION = "1.3";
+const ACT_SETTLE_MS = 250;
+const MAX_STEPS = 8;
+const FRAME_ID_TOP = 0;
+const NATIVE_CHUNK_CHARS = 400 * 1024;
+const MAX_IMAGE_B64_CHARS = 3 * 1024 * 1024;
+const SHOT_MAX_WIDTH = 900;
+const SHOT_QUALITY = 55;
+const SHOT_RETRY_SCALES = [1, 0.6, 0.35];
+const DEFAULT_WAIT_MS = 1500;
+const MAX_WAIT_MS = 8000;
+const MAX_EVENTS = 30;
+const MAX_EVENT_TEXT = 300;
+const WHEEL_ORIGIN = { x: 200, y: 200 };
+const KEY_CODES = {
+  Enter: 13, Tab: 9, Escape: 27, Backspace: 8, Delete: 46, " ": 32, ArrowLeft: 37, ArrowUp: 38,
+  ArrowRight: 39, ArrowDown: 40, Home: 36, End: 35, PageUp: 33, PageDown: 34,
+};
+
+// Tier 3: never read a password's value or the cookies. The host refuses the same things; this
+// check is the extension's own, so a host that was fooled still cannot get them.
+const COOKIE_MARKERS = [
+  "document.cookie", "cookiestore", "network.getcookies", "network.getallcookies", "storage.getcookies",
+];
+const COOKIE_KEYS = ["cookie", "cookies"];
+const READ_KINDS = new Set([
+  "read", "read_value", "get_value", "value", "eval", "evaluate", "script", "cookies", "get_cookies",
+  "read_password",
+]);
+const STEP_KINDS = new Set([
+  "click", "hover", "focus", "fill", "select", "check", "uncheck", "press", "scroll", "upload",
+]);
+
 const RESTRICTED_SCHEMES = [
   "chrome://",
   "chrome-extension://",
@@ -41,6 +79,9 @@ const RESTRICTED_SCHEMES = [
   "https://chromewebstore.google.com/",
 ];
 
+const createdTabs = [];
+const MAX_CREATED_TABS = 50;
+let createdSeq = 0;
 let nativePort = null;
 let connectPromise = null;
 let reconnectTimer = null;
@@ -73,6 +114,7 @@ async function isPaused() {
 async function setPaused(paused) {
   await chrome.storage.local.set({ paused });
   if (paused) {
+    await detachAll();
     if (reconnectTimer !== null) {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
@@ -287,6 +329,16 @@ function pageUrlOk(url) {
 
 async function replyCmd(id, ok, body) {
   const { profile_id } = await getProfileIdentity();
+  const data = body.result?.data_b64;
+  if (typeof data === "string" && data.length > NATIVE_CHUNK_CHARS) {
+    const total = Math.ceil(data.length / NATIVE_CHUNK_CHARS);
+    for (let seq = 0; seq < total; seq++) {
+      const piece = data.slice(seq * NATIVE_CHUNK_CHARS, (seq + 1) * NATIVE_CHUNK_CHARS);
+      sendNative({ type: "cmd_chunk", id, profile_id, seq, total, data: piece });
+    }
+    const { data_b64: _sent, ...rest } = body.result;
+    body = { ...body, result: { ...rest, chunks: total } };
+  }
   sendNative({ type: "cmd_result", id, profile_id, ok, ...body });
 }
 
@@ -392,7 +444,395 @@ async function readPage(kind, msg) {
   return { tab_id: tab.id, text, truncated: truncated || out.join("\n").length > budget };
 }
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function mentionsCookies(value) {
+  if (typeof value === "string") {
+    const lower = value.toLowerCase();
+    return COOKIE_MARKERS.some((m) => lower.includes(m));
+  }
+  if (Array.isArray(value)) return value.some(mentionsCookies);
+  if (value && typeof value === "object") {
+    return Object.entries(value).some(
+      ([k, v]) => COOKIE_KEYS.includes(k.toLowerCase()) || mentionsCookies(v),
+    );
+  }
+  return false;
+}
+
+// Tier 3 and the step grammar, before anything touches a page.
+function assertAllowed(msg) {
+  const { type: _t, id: _i, op: _o, ...args } = msg;
+  const steps = [msg.step, ...(Array.isArray(msg.steps) ? msg.steps : [])].filter(Boolean);
+  const reads = steps.some((s) => READ_KINDS.has(String(s.kind).toLowerCase()));
+  if (reads || mentionsCookies(args)) {
+    throw new CmdError("blocked", "The extension never reads a password's value or the browser's cookies.");
+  }
+  for (const s of steps) {
+    if (!STEP_KINDS.has(s.kind)) {
+      throw new CmdError("invalid_params", `unknown step kind: ${s.kind}`);
+    }
+  }
+}
+
+function parseRef(ref) {
+  const m = /^(?:f(\d+):)?(e\d+)$/.exec(String(ref ?? ""));
+  if (!m) {
+    throw new CmdError("invalid_params", "ref looks like e3 or f2:e5");
+  }
+  return { frameId: m[1] ? Number(m[1]) : FRAME_ID_TOP, ref: m[2] };
+}
+
+async function frameCall(tabId, frameId, request) {
+  try {
+    return await withTimeout(chrome.tabs.sendMessage(tabId, request, { frameId }), FRAME_TIMEOUT_MS);
+  } catch (_) {
+    return null;
+  }
+}
+
+async function isCrossOriginFrame(tab, frameId) {
+  if (frameId === FRAME_ID_TOP) return false;
+  const frames = (await chrome.webNavigation.getAllFrames({ tabId: tab.id })) ?? [];
+  const frame = frames.find((f) => f.frameId === frameId);
+  try {
+    return new URL(frame?.url).origin !== new URL(tab.url).origin;
+  } catch (_) {
+    return true;
+  }
+}
+
+// Tier B. One attach per call, and a detach in `finally` whether the step worked, threw or the
+// owner closed the tab. Chrome's own onDetach (infobar dismissed, tab closed) already cleared the id.
+async function withDebugger(tabId, fn) {
+  if (attachedTabs.has(tabId)) {
+    throw new CmdError("debugger_busy", "another Agent HQ step is using the debugger on this tab");
+  }
+  const target = { tabId };
+  try {
+    await chrome.debugger.attach(target, CDP_VERSION);
+  } catch (err) {
+    throw new CmdError("debugger_unavailable", String(err?.message ?? err));
+  }
+  attachedTabs.add(tabId);
+  try {
+    return await fn(target);
+  } finally {
+    if (attachedTabs.delete(tabId)) {
+      try {
+        await chrome.debugger.detach(target);
+      } catch (err) {
+        console.warn("[hq-bridge] debugger.detach failed:", err);
+      }
+    }
+  }
+}
+
+async function detachAll() {
+  for (const tabId of [...attachedTabs]) {
+    attachedTabs.delete(tabId);
+    try {
+      await chrome.debugger.detach({ tabId });
+    } catch (err) {
+      console.warn("[hq-bridge] debugger.detach failed:", err);
+    }
+  }
+}
+
+const cdp = (target, method, params) => chrome.debugger.sendCommand(target, method, params);
+
+// Where an iframe's origin sits in the top page, so a point inside the frame can be aimed at.
+async function frameOffset(tabId, frameId) {
+  const frames = (await chrome.webNavigation.getAllFrames({ tabId })) ?? [];
+  let offset = { x: 0, y: 0 };
+  let current = frames.find((f) => f.frameId === frameId);
+  while (current && current.frameId !== FRAME_ID_TOP) {
+    const rect = await frameCall(tabId, current.parentFrameId, { hq: "iframe_rect", url: current.url });
+    if (!rect?.ok) {
+      throw new CmdError("frame_not_found", "could not place the frame on the page");
+    }
+    offset = { x: offset.x + rect.x, y: offset.y + rect.y };
+    current = frames.find((f) => f.frameId === current.parentFrameId);
+  }
+  return offset;
+}
+
+async function cdpUpload(tab, frameId, step, target) {
+  const token = crypto.randomUUID();
+  const marked = await frameCall(tab.id, frameId, { hq: "mark_upload", ref: step.ref, token });
+  if (!marked?.ok) {
+    throw new CmdError(marked?.code ?? "not_found", marked?.message ?? "the frame did not answer");
+  }
+  try {
+    await cdp(target, "DOM.getDocument", { depth: -1, pierce: true });
+    const search = await cdp(target, "DOM.performSearch", { query: `[data-hq-upload="${token}"]` });
+    try {
+      const { nodeIds } = await cdp(target, "DOM.getSearchResults", {
+        searchId: search.searchId,
+        fromIndex: 0,
+        toIndex: Math.max(search.resultCount, 1),
+      });
+      if (!nodeIds?.length) {
+        throw new CmdError("not_found", "the file input could not be found");
+      }
+      await cdp(target, "DOM.setFileInputFiles", { files: step.files, nodeId: nodeIds[0] });
+    } finally {
+      await cdp(target, "DOM.discardSearchResults", { searchId: search.searchId }).catch(() => {});
+    }
+  } finally {
+    await frameCall(tab.id, frameId, { hq: "unmark_upload", token });
+  }
+}
+
+async function cdpClickAt(target, x, y, kind) {
+  await cdp(target, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+  if (kind === "hover") return;
+  const button = { button: "left", clickCount: 1, x, y };
+  await cdp(target, "Input.dispatchMouseEvent", { type: "mousePressed", ...button });
+  await cdp(target, "Input.dispatchMouseEvent", { type: "mouseReleased", ...button });
+}
+
+async function cdpKey(target, key) {
+  const code = KEY_CODES[key] ?? (key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0);
+  const base = { key, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code };
+  const text = key.length === 1 ? key : key === "Enter" ? "\r" : undefined;
+  await cdp(target, "Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", ...base, text });
+  await cdp(target, "Input.dispatchKeyEvent", { type: "keyUp", ...base });
+}
+
+async function cdpStep(tab, frameId, step) {
+  return await withDebugger(tab.id, async (target) => {
+    if (step.kind === "upload") {
+      return await cdpUpload(tab, frameId, step, target);
+    }
+    if (step.kind === "press") {
+      return await cdpKey(target, step.key);
+    }
+    if (step.kind === "scroll" && !step.ref) {
+      return await cdp(target, "Input.dispatchMouseEvent", {
+        type: "mouseWheel", ...WHEEL_ORIGIN, deltaX: step.dx ?? 0, deltaY: step.dy ?? 0,
+      });
+    }
+    const spot = await frameCall(tab.id, frameId, { hq: "locate", ref: step.ref });
+    if (!spot?.ok) {
+      throw new CmdError(spot?.code ?? "not_found", spot?.message ?? "the frame did not answer");
+    }
+    if (spot.sensitive && step.sensitive !== true) {
+      throw new CmdError("approval_required", `${spot.sensitive} needs the owner's approval`);
+    }
+    const off = await frameOffset(tab.id, frameId);
+    const x = spot.x + off.x;
+    const y = spot.y + off.y;
+    switch (step.kind) {
+      case "click":
+      case "hover":
+        return await cdpClickAt(target, x, y, step.kind);
+      case "check":
+      case "uncheck":
+        if (spot.checked !== (step.kind === "check")) await cdpClickAt(target, x, y, "click");
+        return;
+      case "scroll":
+        return await cdp(target, "Input.dispatchMouseEvent", {
+          type: "mouseWheel", x, y, deltaX: step.dx ?? 0, deltaY: step.dy ?? 0,
+        });
+      case "focus":
+        return await frameCall(tab.id, frameId, { hq: "act", step: { kind: "focus", ref: step.ref, sensitive: step.sensitive } });
+      case "fill":
+        await frameCall(tab.id, frameId, { hq: "act", step: { kind: "select_all", ref: step.ref, sensitive: step.sensitive } });
+        return await cdp(target, "Input.insertText", { text: step.text ?? "" });
+      default:
+        throw new CmdError("unsupported_trusted", `${step.kind} has no trusted form; run it without trusted`);
+    }
+  });
+}
+
+function mergeDiff(into, piece) {
+  for (const key of ["added", "removed", "dialogs"]) {
+    into[key].push(...(piece?.[key] ?? []));
+  }
+  into.more += piece?.more ?? 0;
+}
+
+async function actStep(tab, step) {
+  const { frameId, ref } = step.ref ? parseRef(step.ref) : { frameId: FRAME_ID_TOP, ref: undefined };
+  const local = { ...step, ref };
+  await ensureReader(tab.id);
+  await frameCall(tab.id, frameId, { hq: "act_begin" });
+  let tier = "A";
+  let res = null;
+  const direct = step.trusted === true || step.kind === "upload" || (await isCrossOriginFrame(tab, frameId));
+  if (!direct) {
+    res = await frameCall(tab.id, frameId, { hq: "act", step: local });
+  }
+  if (direct || res === null || res.retry_trusted) {
+    tier = "B";
+    try {
+      await cdpStep(tab, frameId, local);
+      res = { ok: true };
+    } catch (err) {
+      res = { ok: false, code: err.code ?? "step_failed", message: String(err?.message ?? err) };
+    }
+  }
+  await sleep(ACT_SETTLE_MS);
+  const diff = await frameCall(tab.id, frameId, { hq: "act_end" });
+  return { tier, res, diff: diff?.ok ? diff : null };
+}
+
+async function runSteps(msg, steps) {
+  const tab = await targetTab(msg.tab_id);
+  if (!pageUrlOk(tab.url)) {
+    throw new CmdError("restricted_tab", `Cannot act on this kind of page: ${tab.url}`);
+  }
+  const mark = createdSeq;
+  const diff = { added: [], removed: [], dialogs: [], more: 0 };
+  const report = [];
+  let failure = null;
+  for (const step of steps) {
+    if (await isPaused()) {
+      throw new CmdError("paused", "The owner paused the Agent HQ extension.");
+    }
+    const { tier, res, diff: piece } = await actStep(tab, step);
+    mergeDiff(diff, piece);
+    const entry = { kind: step.kind, ref: step.ref ?? null, tier, ok: res.ok === true };
+    if (!entry.ok) {
+      entry.code = res.code ?? "step_failed";
+      entry.message = res.message ?? "the step did not run";
+      failure = entry;
+    }
+    report.push(entry);
+    if (failure) break;
+  }
+  const after = await chrome.tabs.get(tab.id).catch(() => null);
+  const popups = createdTabs
+    .filter((c) => c.seq > mark && c.tab.openerTabId === tab.id)
+    .map((c) => c.tab)
+    .map((t) => ({ tab_id: t.id, url: String(t.pendingUrl || t.url || "").slice(0, MAX_TAB_FIELD_CHARS) }));
+  return {
+    tab_id: tab.id,
+    ok: failure === null,
+    error: failure ? { code: failure.code, message: failure.message } : undefined,
+    steps: report,
+    skipped: steps.length - report.length,
+    diff: {
+      url: after && after.url !== tab.url ? { from: tab.url, to: after.url } : null,
+      added: diff.added.slice(0, MAX_EVENTS),
+      removed: diff.removed.slice(0, MAX_EVENTS),
+      dialogs: diff.dialogs.slice(0, MAX_EVENTS),
+      popups,
+      more: diff.more,
+    },
+  };
+}
+
+async function actCommand(msg) {
+  if (msg.op === "act") {
+    return await runSteps(msg, [msg.step]);
+  }
+  const steps = Array.isArray(msg.steps) ? msg.steps : [];
+  if (steps.length === 0 || steps.length > MAX_STEPS) {
+    throw new CmdError("invalid_params", `act_batch needs one to ${MAX_STEPS} steps`);
+  }
+  return await runSteps(msg, steps);
+}
+
+async function shootOnce(target, clip, scale) {
+  const shot = await cdp(target, "Page.captureScreenshot", {
+    format: "jpeg",
+    quality: SHOT_QUALITY,
+    clip: { ...clip, scale },
+    captureBeyondViewport: false,
+  });
+  return shot.data;
+}
+
+async function screenshot(msg) {
+  const tab = await targetTab(msg.tab_id);
+  if (!pageUrlOk(tab.url)) {
+    throw new CmdError("restricted_tab", `Cannot capture this kind of page: ${tab.url}`);
+  }
+  return await withDebugger(tab.id, async (target) => {
+    const metrics = await cdp(target, "Page.getLayoutMetrics");
+    const view = metrics.cssVisualViewport ?? metrics.visualViewport;
+    const clip = msg.clip ?? {
+      x: view.pageX, y: view.pageY, width: view.clientWidth, height: view.clientHeight,
+    };
+    const fit = Math.min(1, SHOT_MAX_WIDTH / clip.width);
+    for (const shrink of SHOT_RETRY_SCALES) {
+      const data = await shootOnce(target, clip, fit * shrink);
+      if (data.length <= MAX_IMAGE_B64_CHARS) {
+        const scale = fit * shrink;
+        return {
+          tab_id: tab.id, mime: "image/jpeg", data_b64: data,
+          width: Math.round(clip.width * scale), height: Math.round(clip.height * scale),
+        };
+      }
+    }
+    throw new CmdError("image_too_large", "the screenshot is too large: clip a smaller area");
+  });
+}
+
+function eventText(args) {
+  const text = (args ?? [])
+    .map((a) => a.value ?? a.description ?? a.type)
+    .join(" ")
+    .slice(0, MAX_EVENT_TEXT);
+  return /cookie/i.test(text) ? "[hidden: mentions cookies]" : text;
+}
+
+function stripQuery(url) {
+  return String(url ?? "").split(/[?#]/)[0].slice(0, MAX_EVENT_TEXT);
+}
+
+async function listenOnTab(msg, domain, collect) {
+  const tab = await targetTab(msg.tab_id);
+  if (!pageUrlOk(tab.url)) {
+    throw new CmdError("restricted_tab", `Cannot read this kind of page: ${tab.url}`);
+  }
+  const wait = Math.min(Math.max(Number(msg.wait_ms) || 0, 0), MAX_WAIT_MS);
+  return await withDebugger(tab.id, async (target) => {
+    const seen = [];
+    const onEvent = (source, method, params) => {
+      if (source.tabId === tab.id && seen.length < MAX_EVENTS) collect(method, params, seen);
+    };
+    chrome.debugger.onEvent.addListener(onEvent);
+    try {
+      await cdp(target, `${domain}.enable`);
+      await sleep(wait);
+    } finally {
+      chrome.debugger.onEvent.removeListener(onEvent);
+      await cdp(target, `${domain}.disable`).catch(() => {});
+    }
+    return { tab, seen };
+  });
+}
+
+async function consoleErrors(msg) {
+  const { tab, seen } = await listenOnTab(msg, "Runtime", (method, params, out) => {
+    if (method === "Runtime.consoleAPICalled" && ["error", "assert"].includes(params.type)) {
+      out.push({ type: params.type, text: eventText(params.args) });
+    } else if (method === "Runtime.exceptionThrown") {
+      const d = params.exceptionDetails ?? {};
+      out.push({ type: "exception", text: eventText([{ value: d.exception?.description ?? d.text }]) });
+    }
+  });
+  return { tab_id: tab.id, errors: seen };
+}
+
+async function networkErrors(msg) {
+  const { tab, seen } = await listenOnTab(msg, "Network", (method, params, out) => {
+    const res = params.response;
+    if (method === "Network.responseReceived" && res?.status >= 400) {
+      out.push({ url: stripQuery(res.url), status: res.status, type: params.type });
+    } else if (method === "Network.loadingFailed") {
+      out.push({ failed: String(params.errorText ?? "").slice(0, 80), type: params.type });
+    }
+  });
+  const earlier = await frameCall(tab.id, FRAME_ID_TOP, { hq: "resource_errors" });
+  return { tab_id: tab.id, errors: [...seen, ...(earlier?.errors ?? [])].slice(0, MAX_EVENTS) };
+}
+
 async function runCommand(msg) {
+  assertAllowed(msg);
   switch (msg.op) {
     case "tabs":
       return await listTabsSummary();
@@ -417,6 +857,15 @@ async function runCommand(msg) {
     case "look":
     case "changes":
       return await readPage(msg.op, msg);
+    case "act":
+    case "act_batch":
+      return await actCommand(msg);
+    case "screenshot":
+      return await screenshot(msg);
+    case "console_errors":
+      return await consoleErrors(msg);
+    case "network_errors":
+      return await networkErrors(msg);
     default:
       throw new CmdError("unknown_op", `unknown op: ${msg.op}`);
   }
@@ -565,6 +1014,11 @@ async function doConnectNative() {
 
   await sendHello();
 }
+
+chrome.tabs.onCreated.addListener((tab) => {
+  createdTabs.push({ seq: ++createdSeq, tab });
+  if (createdTabs.length > MAX_CREATED_TABS) createdTabs.shift();
+});
 
 chrome.debugger.onDetach.addListener((source, reason) => {
   if (source.tabId !== undefined) {

@@ -1,0 +1,147 @@
+// Run: node --test packages/chrome-extension/test
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import vm from "node:vm";
+
+const source = fs.readFileSync(new URL("../content.js", import.meta.url), "utf8");
+
+function el(tag, attrs = {}, text = "") {
+  const node = {
+    nodeType: 1,
+    tagName: tag.toUpperCase(),
+    childNodes: text ? [{ nodeType: 3, textContent: text }] : [],
+    hidden: false,
+    shadowRoot: null,
+    isContentEditable: false,
+    parentElement: null,
+    isConnected: true,
+    clicks: 0,
+    events: [],
+    rect: { left: 0, top: 0, width: 40, height: 20 },
+    type: attrs.type,
+    getAttribute: (k) => attrs[k] ?? null,
+    hasAttribute: (k) => k in attrs,
+    getBoundingClientRect() {
+      return this.rect;
+    },
+    click() {
+      this.clicks += 1;
+    },
+    focus() {},
+    scrollIntoView() {},
+    contains: (other) => other === node,
+    dispatchEvent(e) {
+      this.events.push(e.type);
+    },
+    get textContent() {
+      return text;
+    },
+  };
+  return node;
+}
+
+class Ev {
+  constructor(type, init) {
+    this.type = type;
+    Object.assign(this, init);
+  }
+}
+class FakeInput {
+  set value(v) {
+    this._v = v;
+  }
+  get value() {
+    return this._v;
+  }
+}
+
+function page(children) {
+  const body = { nodeType: 1, tagName: "BODY", childNodes: children, getAttribute: () => null, hasAttribute: () => false, shadowRoot: null };
+  children.forEach((c) => (c.parentElement = body));
+  let handler;
+  const document = {
+    body,
+    documentElement: null,
+    title: "T",
+    activeElement: null,
+    forms: [],
+    getElementById: () => null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    elementFromPoint: () => document.top ?? null,
+  };
+  const context = {
+    Node: { TEXT_NODE: 3, ELEMENT_NODE: 1 },
+    chrome: { runtime: { onMessage: { addListener: (fn) => (handler = fn) } } },
+    getComputedStyle: () => ({ display: "block", visibility: "visible" }),
+    document,
+    window: {},
+    Event: Ev,
+    MouseEvent: Ev,
+    KeyboardEvent: Ev,
+    HTMLInputElement: FakeInput,
+    HTMLTextAreaElement: FakeInput,
+    WeakRef,
+    location: { href: "https://example.com/" },
+    globalThis: {},
+  };
+  vm.runInNewContext(source, context);
+  const ask = (hq, msg = {}) => {
+    let out;
+    handler({ hq, ...msg }, null, (r) => (out = JSON.parse(JSON.stringify(r))));
+    return out;
+  };
+  return { ask, document };
+}
+
+test("a password field is never driven without the owner's approval, and its value is never read", () => {
+  const pw = el("input", { type: "password" });
+  const { ask } = page([pw]);
+  assert.match(ask("look").lines.join("\n"), /password, value withheld/);
+  const refused = ask("act", { step: { kind: "fill", ref: "e1", text: "hunter2" } });
+  assert.equal(refused.code, "approval_required");
+  assert.equal(pw._v, undefined);
+  assert.equal(ask("act", { step: { kind: "fill", ref: "e1", text: "hunter2", sensitive: true } }).ok, true);
+  assert.equal(pw._v, "hunter2");
+  assert.ok(!JSON.stringify(ask("look")).includes("hunter2"));
+});
+
+test("a control named like a payment or a deletion needs approval, a plain one does not", () => {
+  const pay = el("button", {}, "Pay now");
+  const save = el("button", {}, "Save draft");
+  const { ask } = page([pay, save]);
+  ask("look");
+  assert.equal(ask("act", { step: { kind: "click", ref: "e1" } }).code, "approval_required");
+  assert.equal(pay.clicks, 0);
+  assert.equal(ask("act", { step: { kind: "click", ref: "e2" } }).ok, true);
+  assert.equal(save.clicks, 1);
+  assert.equal(ask("act", { step: { kind: "click", ref: "e1", sensitive: true } }).ok, true);
+  assert.equal(pay.clicks, 1);
+});
+
+test("a covered control asks for the trusted path instead of a fake click", () => {
+  const btn = el("button", {}, "Next");
+  const { ask, document } = page([btn]);
+  ask("look");
+  document.top = el("div");
+  const res = ask("act", { step: { kind: "click", ref: "e1" } });
+  assert.equal(res.code, "not_actionable");
+  assert.equal(res.retry_trusted, true);
+  assert.equal(btn.clicks, 0);
+});
+
+test("an unknown or stale ref says to look again", () => {
+  const { ask } = page([el("button", {}, "Next")]);
+  assert.equal(ask("act", { step: { kind: "click", ref: "e9" } }).code, "not_found");
+});
+
+test("act_begin and act_end report what appeared and went", () => {
+  const body = [el("button", {}, "Open")];
+  const { ask } = page(body);
+  ask("act_begin");
+  body.push(el("button", {}, "Done"));
+  const after = ask("act_end");
+  assert.deepEqual(after.added, ['[e2] button "Done"']);
+  assert.equal(ask("act_end").code, "no_baseline");
+});

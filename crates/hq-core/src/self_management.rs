@@ -177,8 +177,9 @@ pub const TOOLS: &[Entry] = &[
         in_chat: true,
         instead: "ask in the main chat to test one of your apps in a browser",
     },
-    // Slice 1 only reads and manages tabs and never asks for a card; it is still withheld from a
-    // turn nobody typed, so a helper, a watch or a connector cannot reach the owner's Chrome.
+    // Reading and tab management never ask for a card; `grant`, an upload and a step marked
+    // sensitive do (`hq_tools::browser::needs_owner_card`). It is withheld from a turn nobody
+    // typed, so a helper, a watch or a connector cannot reach the owner's Chrome.
     Entry {
         tool: "browser",
         class: Class::Read,

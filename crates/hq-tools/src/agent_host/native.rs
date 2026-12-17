@@ -35,9 +35,9 @@ const EXEC_SLACK: Duration = Duration::from_secs(20);
 const DEFAULT_COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
 /// One browser lane call: the host lets a lane take 60 s to answer.
 const LANE_CALL_TIMEOUT: Duration = Duration::from_secs(70);
-/// A little over the host's own 20 s wait for the extension to answer a browser command.
-const BROWSER_CALL_TIMEOUT: Duration = Duration::from_secs(30);
-const BROWSER_METHODS: [&str; 7] = [
+/// A little over the host's own 30 s wait for the extension to answer an acting browser command.
+const BROWSER_CALL_TIMEOUT: Duration = Duration::from_secs(40);
+const BROWSER_METHODS: [&str; 14] = [
     "browser.profiles",
     "browser.tabs",
     "browser.focus",
@@ -45,6 +45,13 @@ const BROWSER_METHODS: [&str; 7] = [
     "browser.close",
     "browser.look",
     "browser.changes",
+    "browser.act",
+    "browser.act_batch",
+    "browser.screenshot",
+    "browser.console_errors",
+    "browser.network_errors",
+    "browser.grant",
+    "browser.revoke",
 ];
 const DEFAULT_LAUNCH_BOUND: Duration = Duration::from_secs(60);
 /// Silence after the first output that counts as "finished drawing".
@@ -834,7 +841,7 @@ impl HostBackend for NativeBackend {
     }
 
     fn browser(&self, method: &str, params: &Value) -> Result<Value, AgentHostError> {
-        // Only the seven browser methods: this is not a way to call any other host method by name.
+        // Only the browser methods: this is not a way to call any other host method by name.
         if !BROWSER_METHODS.contains(&method) {
             return Err(AgentHostError::Api {
                 code: "unsupported".into(),

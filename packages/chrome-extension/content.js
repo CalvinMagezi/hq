@@ -1,7 +1,8 @@
 // Agent HQ page reader, injected in every frame. Answers `look` and `changes` from the service
 // worker with a compact text outline of the page: `[eN] role "name"` lines for things a person
 // can use, plain text lines for what they read. It never reads cookies, never emits a password's
-// value and keeps element handles in a WeakMap, so the page cannot see or forge them.
+// value and keeps element handles in a WeakMap, so the page cannot see or forge them. It also
+// performs the Tier A acting steps (`act`): plain DOM events and value setters, no debugger.
 (() => {
   if (globalThis.__hqReader) {
     return;
@@ -22,7 +23,18 @@
   const BUTTON_INPUTS = new Set(["button", "submit", "reset", "image"]);
   const DIALOG_SELECTOR = "dialog[open],[role=dialog],[role=alertdialog],[aria-modal=true]";
 
+  const ACT_MAX_DIFF = 30;
+  const ACT_MAX_LIVE = 5;
+  const ACT_LIVE_CHARS = 200;
+  const ACT_BUDGET = 20000;
+  const LIVE_SELECTOR =
+    `${DIALOG_SELECTOR},[role=alert],[role=status],[aria-live=assertive],[aria-live=polite]`;
+  // A control that spends money, deletes or sends something: the owner approves these one by one.
+  const RISKY_NAME =
+    /\b(pay|buy|purchase|place order|order now|checkout|delete|remove|erase|transfer|send money|confirm|unsubscribe|deactivate|close account)\b/i;
+
   const ids = new WeakMap();
+  const byNumber = new Map();
   let nextId = 1;
   // The last read of this frame: what `changes` compares against. It is only valid for the same
   // scope, query and address, so a different one starts over instead of reporting a bogus delta.
@@ -33,6 +45,7 @@
     if (!n) {
       n = nextId++;
       ids.set(el, n);
+      byNumber.set(n, new WeakRef(el));
     }
     return `[${prefix}e${n}]`;
   }
@@ -254,6 +267,233 @@
     };
   }
 
+  // ---- Tier A acting -------------------------------------------------------------------------
+
+  function resolve(ref) {
+    const n = Number(String(ref || "").replace(/^e/, ""));
+    const el = byNumber.get(n)?.deref();
+    return el && el.isConnected !== false ? el : null;
+  }
+
+  function isPassword(el) {
+    return el.tagName === "INPUT" && (el.type || "").toLowerCase() === "password";
+  }
+
+  // Why this control needs the owner's own card, or null. Password fields and controls named like a
+  // payment or a deletion are never driven on the strength of a grant alone.
+  function sensitiveReason(el) {
+    if (!el) return null;
+    if (isPassword(el)) return "password field";
+    const role = roleOf(el);
+    if (role === "button" || role === "link") {
+      return RISKY_NAME.test(nameOf(el)) ? `control named "${nameOf(el)}"` : null;
+    }
+    return null;
+  }
+
+  function rectOf(el) {
+    const r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+    return r || { left: 0, top: 0, width: 1, height: 1 };
+  }
+
+  function center(el) {
+    const r = rectOf(el);
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), w: r.width, h: r.height };
+  }
+
+  // Covered or collapsed controls are not worth a synthetic click: the debugger path can aim at pixels.
+  function actionable(el) {
+    const { x, y, w, h } = center(el);
+    if (w <= 0 || h <= 0) return false;
+    const top = typeof document.elementFromPoint === "function" ? document.elementFromPoint(x, y) : el;
+    return !top || top === el || el.contains?.(top) === true;
+  }
+
+  function fire(el, type, init = {}) {
+    const Ctor = type.startsWith("pointer") && typeof PointerEvent === "function" ? PointerEvent : MouseEvent;
+    el.dispatchEvent(new Ctor(type, { bubbles: true, cancelable: true, composed: true, view: window, ...init }));
+  }
+
+  function setValue(el, text) {
+    el.focus?.();
+    if (el.isContentEditable) {
+      document.execCommand("selectAll");
+      document.execCommand("insertText", false, text);
+      return;
+    }
+    const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, "value").set.call(el, text);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  function chooseOption(el, wanted) {
+    const want = String(wanted).trim().toLowerCase();
+    const option = [...(el.options || [])].find(
+      (o) => o.value.toLowerCase() === want || (o.textContent || "").trim().toLowerCase() === want,
+    );
+    if (!option) return false;
+    el.value = option.value;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    return true;
+  }
+
+  function pressKey(target, key) {
+    const init = { key, bubbles: true, cancelable: true, composed: true };
+    target.dispatchEvent(new KeyboardEvent("keydown", init));
+    if (key.length === 1) target.dispatchEvent(new KeyboardEvent("keypress", init));
+    if (key === "Enter" && target.form?.requestSubmit) target.form.requestSubmit();
+    target.dispatchEvent(new KeyboardEvent("keyup", init));
+  }
+
+  const fail = (code, message, extra = {}) => ({ ok: false, code, message, ...extra });
+
+  function perform(step, el) {
+    switch (step.kind) {
+      case "click":
+        el.focus?.();
+        el.click();
+        return { ok: true };
+      case "hover":
+        for (const t of ["pointerover", "mouseover", "mouseenter", "mousemove"]) fire(el, t);
+        return { ok: true };
+      case "focus":
+        el.focus?.();
+        return { ok: true };
+      case "select_all":
+        el.focus?.();
+        el.select?.();
+        return { ok: true };
+      case "fill":
+        if (step.text === undefined) return fail("invalid_params", "fill needs `text`");
+        setValue(el, step.text);
+        return { ok: true };
+      case "select":
+        return chooseOption(el, step.value ?? step.text ?? "")
+          ? { ok: true }
+          : fail("option_not_found", `no option matching "${step.value ?? step.text ?? ""}"`);
+      case "check":
+      case "uncheck":
+        if ((el.checked === true) !== (step.kind === "check")) el.click();
+        return { ok: true };
+      default:
+        return fail("unsupported_step", `${step.kind} is not a page step`);
+    }
+  }
+
+  function act(msg) {
+    const step = msg.step || {};
+    if (step.kind === "upload") {
+      return fail("needs_trusted", "upload runs through the debugger", { retry_trusted: true });
+    }
+    const keyboard = step.kind === "press";
+    const scroll = step.kind === "scroll";
+    const el = step.ref ? resolve(step.ref) : keyboard ? document.activeElement : null;
+    if (step.ref && !el) return fail("not_found", `no element ${step.ref}: look again, the page changed`);
+    if (!el && !scroll) return fail("invalid_params", `${step.kind} needs a ref`);
+    const risk = sensitiveReason(el);
+    if (risk && step.sensitive !== true) {
+      return fail("approval_required", `${risk} needs the owner's approval: repeat the step with sensitive: true`);
+    }
+    if (scroll) {
+      (el || window).scrollBy?.({ left: step.dx || 0, top: step.dy || 0 });
+      return { ok: true };
+    }
+    if (keyboard) {
+      pressKey(el || document.body, step.key || "");
+      return { ok: true };
+    }
+    el.scrollIntoView?.({ block: "center", inline: "center" });
+    if ((step.kind === "click" || step.kind === "hover") && !actionable(el)) {
+      return fail("not_actionable", "the element is covered or has no size", { retry_trusted: true });
+    }
+    return perform(step, el);
+  }
+
+  function locate(msg) {
+    const el = resolve(msg.ref);
+    if (!el) return fail("not_found", `no element ${msg.ref}: look again, the page changed`);
+    el.scrollIntoView?.({ block: "center", inline: "center" });
+    return { ok: true, ...center(el), checked: el.checked === true, sensitive: sensitiveReason(el) };
+  }
+
+  function iframeRect(msg) {
+    const frame = [...document.querySelectorAll("iframe,frame")].find((f) => f.src === msg.url);
+    if (!frame) return fail("not_found", "no frame with that address");
+    const r = rectOf(frame);
+    return { ok: true, x: Math.round(r.left + (frame.clientLeft || 0)), y: Math.round(r.top + (frame.clientTop || 0)) };
+  }
+
+  const UPLOAD_ATTR = "data-hq-upload";
+  function markUpload(msg) {
+    const el = resolve(msg.ref);
+    if (!el || el.tagName !== "INPUT" || (el.type || "").toLowerCase() !== "file") {
+      return fail("not_file_input", `${msg.ref} is not a file input`);
+    }
+    el.setAttribute(UPLOAD_ATTR, msg.token);
+    return { ok: true };
+  }
+
+  function unmarkUpload(msg) {
+    document.querySelector?.(`[${UPLOAD_ATTR}="${msg.token}"]`)?.removeAttribute(UPLOAD_ATTR);
+    return { ok: true };
+  }
+
+  function liveText() {
+    return [...document.querySelectorAll(LIVE_SELECTOR)]
+      .filter(visible)
+      .map((e) => clip(e.textContent || "", ACT_LIVE_CHARS))
+      .filter(Boolean);
+  }
+
+  let actBefore = null;
+  function actBegin() {
+    const root = document.body || document.documentElement;
+    actBefore = { lines: collect(root, "", ACT_BUDGET, "").lines, live: liveText(), url: location.href };
+    return { ok: true };
+  }
+
+  function actEnd() {
+    const before = actBefore;
+    actBefore = null;
+    if (!before) return fail("no_baseline", "act_begin was not called");
+    const root = document.body || document.documentElement;
+    const now = collect(root, "", ACT_BUDGET, "").lines;
+    const { added, removed } = diff(before.lines, now);
+    const live = diff(before.live, liveText()).added;
+    return {
+      ok: true,
+      url: location.href,
+      added: added.slice(0, ACT_MAX_DIFF),
+      removed: removed.slice(0, ACT_MAX_DIFF),
+      dialogs: live.slice(0, ACT_MAX_LIVE),
+      more: Math.max(added.length - ACT_MAX_DIFF, 0) + Math.max(removed.length - ACT_MAX_DIFF, 0),
+    };
+  }
+
+  function resourceErrors() {
+    const entries = performance.getEntriesByType ? performance.getEntriesByType("resource") : [];
+    return {
+      ok: true,
+      errors: entries
+        .filter((e) => e.responseStatus >= 400)
+        .slice(-ACT_MAX_DIFF)
+        .map((e) => ({ url: String(e.name).split(/[?#]/)[0], status: e.responseStatus, type: e.initiatorType })),
+    };
+  }
+
+  const ACT_HANDLERS = {
+    act,
+    locate,
+    iframe_rect: iframeRect,
+    mark_upload: markUpload,
+    unmark_upload: unmarkUpload,
+    act_begin: actBegin,
+    act_end: actEnd,
+    resource_errors: resourceErrors,
+  };
+
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg?.hq === "hello") {
       sendResponse({ ok: true });
@@ -261,6 +501,12 @@
       sendResponse(look(msg));
     } else if (msg?.hq === "changes") {
       sendResponse(changes(msg));
+    } else if (Object.hasOwn(ACT_HANDLERS, msg?.hq)) {
+      try {
+        sendResponse(ACT_HANDLERS[msg.hq](msg));
+      } catch (err) {
+        sendResponse(fail("step_failed", String(err?.message ?? err)));
+      }
     }
     return false;
   });

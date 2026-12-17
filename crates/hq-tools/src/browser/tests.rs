@@ -11,7 +11,7 @@ fn only_page_reads_taint() {
 }
 
 #[test]
-fn the_schema_lists_the_seven_actions_and_nothing_that_acts() {
+fn the_schema_lists_every_action_and_no_script_or_cookie_door() {
     let tool = BrowserTool::new();
     let schema = tool.parameters();
     let actions: Vec<&str> = schema["properties"]["action"]["enum"]
@@ -20,18 +20,69 @@ fn the_schema_lists_the_seven_actions_and_nothing_that_acts() {
         .iter()
         .map(|v| v.as_str().unwrap())
         .collect();
-    assert_eq!(
-        actions,
-        [
-            "profiles", "tabs", "focus", "open", "close", "look", "changes"
-        ]
-    );
-    for forbidden in ["click", "fill", "type", "act"] {
+    assert_eq!(actions, ACTIONS);
+    for forbidden in ["eval", "script", "cookies", "click", "fill"] {
         assert!(!actions.contains(&forbidden));
         assert!(schema["properties"].get(forbidden).is_none());
     }
     assert_eq!(schema["properties"]["scope"]["enum"], json!(SCOPES));
     assert!(tool.requires_live_user_turn());
+}
+
+#[test]
+fn only_grant_uploads_and_sensitive_steps_wait_for_a_card() {
+    assert!(needs_owner_card(&json!({"action":"grant"})));
+    let up = json!({"action":"act","step":{"kind":"upload","ref":"e1","files":["/a"]}});
+    assert!(needs_owner_card(&up));
+    let pay = json!({"action":"act_batch","steps":[{"kind":"click","ref":"e1","sensitive":true}]});
+    assert!(needs_owner_card(&pay));
+    for free in [
+        json!({"action":"act","step":{"kind":"click","ref":"e1"}}),
+        json!({"action":"look"}),
+        json!({"action":"screenshot"}),
+        json!({"action":"revoke"}),
+    ] {
+        assert!(!needs_owner_card(&free), "{free}");
+    }
+}
+
+#[test]
+fn cookies_and_value_reads_are_refused_and_acting_results_taint() {
+    for bad in [
+        json!({"action":"act","step":{"kind":"fill","ref":"e1","text":"document.cookie"}}),
+        json!({"action":"act","step":{"kind":"get_value","ref":"e1"}}),
+        json!({"action":"act_batch","steps":[{"kind":"eval"}]}),
+    ] {
+        assert!(refusal(&bad).unwrap().contains("never reads"), "{bad}");
+    }
+    assert!(refusal(&json!({"action":"act"})).is_some());
+    assert!(refusal(&json!({"action":"act_batch"})).is_some());
+    for a in [
+        "act",
+        "act_batch",
+        "screenshot",
+        "console_errors",
+        "network_errors",
+    ] {
+        assert!(output_taints(&json!({"action": a})), "{a}");
+    }
+    for a in ["grant", "revoke"] {
+        assert!(!output_taints(&json!({"action": a})), "{a}");
+    }
+}
+
+#[test]
+fn a_screenshot_reply_is_bounded() {
+    let ok = screenshot_reply(
+        &json!({"tab_id":1,"mime":"image/jpeg","width":9,"height":9,"data_b64":"QUJD"}),
+    );
+    assert_eq!(ok["image_b64"], "QUJD");
+    let big = "A".repeat(MAX_IMAGE_B64 + 1);
+    assert!(
+        screenshot_reply(&json!({"data_b64": big}))
+            .get("image_b64")
+            .is_none()
+    );
 }
 
 #[test]

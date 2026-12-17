@@ -575,6 +575,55 @@ mod unix_impl {
         }
     }
 
+    /// Pieces of a reply too big for one native message, by command id.
+    type Chunks = HashMap<String, Vec<String>>;
+
+    /// Replies that may be split (a screenshot), and the most pieces one may have.
+    const MAX_CHUNKS: usize = 8;
+    const MAX_PENDING_REPLIES: usize = 4;
+
+    fn buffer_chunk(chunks: &mut Chunks, msg: &Value) {
+        let id = msg.get("id").and_then(Value::as_str);
+        let seq = msg.get("seq").and_then(Value::as_u64);
+        let data = msg.get("data").and_then(Value::as_str);
+        let (Some(id), Some(seq), Some(data)) = (id, seq, data) else {
+            return;
+        };
+        if chunks.len() >= MAX_PENDING_REPLIES && !chunks.contains_key(id) {
+            chunks.clear();
+        }
+        let parts = chunks.entry(id.to_string()).or_default();
+        // An out-of-order or oversized piece poisons the reply; `join_chunks` then reports it.
+        if seq as usize != parts.len() || parts.len() >= MAX_CHUNKS {
+            chunks.insert(id.to_string(), vec![String::new(); MAX_CHUNKS + 1]);
+            return;
+        }
+        parts.push(data.to_string());
+    }
+
+    /// Puts a split reply back together as `result.data_b64`, or turns it into a `chunk_mismatch`.
+    fn join_chunks(chunks: &mut Chunks, mut msg: Value) -> Value {
+        let Some(want) = msg["result"]["chunks"].as_u64() else {
+            return msg;
+        };
+        let id = msg["id"].as_str().unwrap_or_default().to_string();
+        let parts = chunks.remove(&id).unwrap_or_default();
+        if parts.len() as u64 != want || parts.len() > MAX_CHUNKS {
+            return json!({
+                "type": "cmd_result",
+                "id": msg["id"],
+                "profile_id": msg["profile_id"],
+                "ok": false,
+                "error": {"code": "chunk_mismatch", "message": "a reply arrived in pieces and some were lost"},
+            });
+        }
+        msg["result"]["data_b64"] = json!(parts.concat());
+        if let Some(result) = msg["result"].as_object_mut() {
+            result.remove("chunks");
+        }
+        msg
+    }
+
     fn handle_connection(
         conn_id: u64,
         mut reader: UnixStream,
@@ -587,6 +636,7 @@ mod unix_impl {
         };
         let writer = Arc::new(Mutex::new(writer_stream));
         let mut registered_profile: Option<String> = None;
+        let mut chunks: Chunks = HashMap::new();
 
         while !stop.load(Ordering::Relaxed) {
             let msg = match read_json_frame(&mut reader) {
@@ -595,8 +645,12 @@ mod unix_impl {
                 Err(_) => break,
             };
 
-            let msg_type = msg.get("type").and_then(Value::as_str).unwrap_or("");
-            match msg_type {
+            let msg_type = msg
+                .get("type")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            match msg_type.as_str() {
                 "hello" => {
                     let Some(profile_id) = msg
                         .get("profile_id")
@@ -684,7 +738,13 @@ mod unix_impl {
                         }),
                     );
                 }
+                "cmd_chunk" => buffer_chunk(&mut chunks, &msg),
                 "pong" | "cdp_probe_result" | "tabs" | "cmd_result" => {
+                    let msg = if msg_type == "cmd_result" {
+                        join_chunks(&mut chunks, msg)
+                    } else {
+                        msg
+                    };
                     if let Some(pid) = registered_profile.as_deref() {
                         let mut guard = profiles.lock().expect("profiles lock poisoned");
                         if let Some(entry) = guard.get_mut(pid).filter(|e| e.conn_id == conn_id) {

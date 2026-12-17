@@ -1,0 +1,236 @@
+// Run: node --test packages/chrome-extension/test
+import test from "node:test";
+import assert from "node:assert/strict";
+import { boot } from "./harness.mjs";
+
+const diffReply = { ok: true, added: ['[e4] button "Done"'], removed: [], dialogs: ["Saved"], more: 0 };
+const click = { kind: "click", ref: "e3" };
+const mouseTypes = (cdpCalls) =>
+  cdpCalls.filter((c) => c.method === "Input.dispatchMouseEvent").map((c) => c.params.type);
+
+function frames(handlers = {}) {
+  return (req) => (handlers[req.hq] ?? ((r) => (r.hq === "act_end" ? diffReply : { ok: true })))(req);
+}
+
+test("Tier A act uses no debugger and reports url, dialogs, new tabs and changed controls", async () => {
+  let ext;
+  ext = boot({
+    onFrame: frames({
+      act: () => {
+        ext.state.tab.url = "https://example.com/b";
+        ext.created({ id: 9, openerTabId: 7, pendingUrl: "https://example.com/popup" });
+        ext.created({ id: 10, openerTabId: 99, pendingUrl: "https://elsewhere.test/" });
+        return { ok: true };
+      },
+    }),
+  });
+  const res = await ext.run({ op: "act", step: click });
+  assert.equal(res.ok, true);
+  assert.equal(ext.log.attach, 0, "no infobar for a plain step");
+  assert.equal(res.result.steps[0].tier, "A");
+  assert.deepEqual(res.result.diff.url, { from: "https://example.com/a", to: "https://example.com/b" });
+  assert.deepEqual(res.result.diff.dialogs, ["Saved"]);
+  assert.deepEqual(res.result.diff.added, ['[e4] button "Done"']);
+  assert.deepEqual(res.result.diff.popups, [{ tab_id: 9, url: "https://example.com/popup" }]);
+});
+
+test("a step Tier A cannot do falls back to the debugger and detaches", async () => {
+  const ext = boot({
+    onFrame: frames({
+      act: () => ({ ok: false, code: "not_actionable", retry_trusted: true }),
+      locate: () => ({ ok: true, x: 10, y: 20, checked: false }),
+    }),
+  });
+  const res = await ext.run({ op: "act", step: click });
+  assert.equal(res.result.ok, true);
+  assert.equal(res.result.steps[0].tier, "B");
+  assert.deepEqual(mouseTypes(ext.cdpCalls), ["mouseMoved", "mousePressed", "mouseReleased"]);
+  assert.equal(ext.log.attach, 1);
+  assert.equal(ext.log.detach, 1);
+});
+
+test("the debugger is detached when a trusted step throws, and the tab is usable again", async () => {
+  const ext = boot({
+    onFrame: frames({ locate: () => ({ ok: true, x: 1, y: 1 }) }),
+    onCdp: (method, params) => {
+      if (params?.type === "mousePressed") throw new Error("target closed");
+      return {};
+    },
+  });
+  const failed = await ext.run({ op: "act", step: { ...click, trusted: true } });
+  assert.equal(failed.result.ok, false);
+  assert.match(failed.result.error.message, /target closed/);
+  assert.equal(ext.log.detach, 1);
+  const again = await ext.run({ op: "act", step: { ...click, trusted: true } });
+  assert.equal(ext.log.attach, 2, "the tab was not left marked busy");
+  assert.equal(again.result.ok, false);
+});
+
+test("trusted goes straight to the debugger without a page step", async () => {
+  const ext = boot({ onFrame: frames({ locate: () => ({ ok: true, x: 5, y: 6 }) }) });
+  await ext.run({ op: "act", step: { ...click, trusted: true } });
+  assert.equal(ext.frameCalls.some((c) => c.hq === "act"), false);
+  assert.equal(ext.log.attach, 1);
+});
+
+test("a cross-origin iframe target is aimed at the frame's place in the page", async () => {
+  const ext = boot({
+    frames: [
+      { frameId: 0, parentFrameId: -1, url: "https://example.com/a" },
+      { frameId: 2, parentFrameId: 0, url: "https://pay.example.net/f" },
+    ],
+    onFrame: frames({
+      locate: () => ({ ok: true, x: 10, y: 20, checked: false }),
+      iframe_rect: () => ({ ok: true, x: 100, y: 50 }),
+    }),
+  });
+  const res = await ext.run({ op: "act", step: { kind: "click", ref: "f2:e1" } });
+  assert.equal(res.result.steps[0].tier, "B");
+  const press = ext.cdpCalls.find((c) => c.params?.type === "mousePressed");
+  assert.deepEqual([press.params.x, press.params.y], [110, 70]);
+  assert.equal(ext.frameCalls.find((c) => c.hq === "locate").frameId, 2);
+});
+
+test("upload sets the files through the debugger and removes its marker", async () => {
+  const ext = boot({
+    onFrame: frames({ mark_upload: () => ({ ok: true }) }),
+    onCdp: (method) =>
+      method === "DOM.performSearch"
+        ? { searchId: "s", resultCount: 1 }
+        : method === "DOM.getSearchResults"
+          ? { nodeIds: [42] }
+          : {},
+  });
+  const res = await ext.run({ op: "act", step: { kind: "upload", ref: "e2", files: ["/tmp/a.txt"] } });
+  assert.equal(res.result.ok, true);
+  const set = ext.cdpCalls.find((c) => c.method === "DOM.setFileInputFiles");
+  assert.deepEqual(set.params, { files: ["/tmp/a.txt"], nodeId: 42 });
+  assert.ok(ext.frameCalls.some((c) => c.hq === "unmark_upload"));
+  assert.equal(ext.log.detach, 1);
+});
+
+test("act_batch stops at the first failure and says what it skipped", async () => {
+  let calls = 0;
+  const ext = boot({
+    onFrame: frames({
+      act: () => (++calls === 2 ? { ok: false, code: "not_found", message: "gone" } : { ok: true }),
+    }),
+  });
+  const res = await ext.run({ op: "act_batch", steps: [click, click, click] }, 3000);
+  assert.equal(res.result.ok, false);
+  assert.equal(res.result.steps.length, 2);
+  assert.equal(res.result.skipped, 1);
+  assert.equal(res.result.error.code, "not_found");
+});
+
+test("a sensitive control is refused by the page step unless the step says so", async () => {
+  const ext = boot({
+    onFrame: frames({ act: (r) => (r.step.sensitive ? { ok: true } : { ok: false, code: "approval_required", message: "needs approval" }) }),
+  });
+  const plain = await ext.run({ op: "act", step: click });
+  assert.equal(plain.result.error.code, "approval_required");
+  const marked = await ext.run({ op: "act", step: { ...click, sensitive: true } });
+  assert.equal(marked.result.ok, true);
+});
+
+test("a screenshot is downscaled and split under the native message limit", async () => {
+  const image = "A".repeat(1_000_000);
+  const ext = boot({
+    onCdp: (method) =>
+      method === "Page.getLayoutMetrics"
+        ? { cssVisualViewport: { pageX: 0, pageY: 0, clientWidth: 1800, clientHeight: 900 } }
+        : method === "Page.captureScreenshot"
+          ? { data: image }
+          : {},
+  });
+  const res = await ext.run({ op: "screenshot" });
+  const chunks = ext.sent.filter((m) => m.type === "cmd_chunk");
+  assert.equal(chunks.length, 3);
+  assert.ok(chunks.every((c) => JSON.stringify(c).length < 900 * 1024));
+  assert.equal(chunks.map((c) => c.data).join(""), image);
+  assert.equal(res.result.chunks, 3);
+  assert.equal(res.result.data_b64, undefined);
+  const shot = ext.cdpCalls.find((c) => c.method === "Page.captureScreenshot").params;
+  assert.equal(shot.clip.scale, 0.5);
+  assert.equal(res.result.width, 900);
+  assert.equal(ext.log.detach, 1);
+});
+
+test("a screenshot too big at every size is refused, and still detaches", async () => {
+  const ext = boot({
+    onCdp: (method) =>
+      method === "Page.getLayoutMetrics"
+        ? { cssVisualViewport: { pageX: 0, pageY: 0, clientWidth: 800, clientHeight: 600 } }
+        : method === "Page.captureScreenshot"
+          ? { data: "A".repeat(3 * 1024 * 1024 + 1) }
+          : {},
+  });
+  const res = await ext.run({ op: "screenshot" });
+  assert.equal(res.error.code, "image_too_large");
+  assert.equal(ext.log.detach, 1);
+});
+
+test("Tier 3: cookies and value reads are refused before any page or debugger is touched", async () => {
+  const ext = boot();
+  const cases = [
+    { op: "act", step: { kind: "fill", ref: "e1", text: "x document.cookie" } },
+    { op: "act", step: { kind: "get_value", ref: "e1" } },
+    { op: "act_batch", steps: [click, { kind: "eval", text: "1" }] },
+    { op: "look", query: "Network.getAllCookies" },
+    { op: "console_errors", cookies: true },
+  ];
+  for (const msg of cases) {
+    const res = await ext.run(msg);
+    assert.equal(res.ok, false, JSON.stringify(msg));
+    assert.equal(res.error.code, "blocked", JSON.stringify(msg));
+  }
+  assert.equal(ext.log.attach, 0);
+  assert.equal(ext.frameCalls.filter((c) => c.hq !== "hello").length, 0);
+});
+
+test("console_errors lists errors seen while listening and hides cookie talk", async () => {
+  const ext = boot({
+    onCdp: (method, _p, { emit }) => {
+      if (method === "Runtime.enable") {
+        setTimeout(() => {
+          emit("Runtime.consoleAPICalled", { type: "error", args: [{ value: "boom" }] });
+          emit("Runtime.consoleAPICalled", { type: "log", args: [{ value: "fine" }] });
+          emit("Runtime.consoleAPICalled", { type: "error", args: [{ value: "sid=1; Cookie leaked" }] });
+        }, 5);
+      }
+      return {};
+    },
+  });
+  const res = await ext.run({ op: "console_errors", wait_ms: 40 });
+  assert.deepEqual(
+    res.result.errors.map((e) => e.text),
+    ["boom", "[hidden: mentions cookies]"],
+  );
+  assert.equal(ext.log.detach, 1);
+});
+
+test("network_errors keeps failing responses without their query strings", async () => {
+  const ext = boot({
+    onFrame: frames({ resource_errors: () => ({ ok: true, errors: [{ url: "https://example.com/old", status: 404 }] }) }),
+    onCdp: (method, _p, { emit }) => {
+      if (method === "Network.enable") {
+        setTimeout(() => {
+          emit("Network.responseReceived", { type: "XHR", response: { url: "https://example.com/api?token=secret", status: 500 } });
+          emit("Network.responseReceived", { type: "XHR", response: { url: "https://example.com/ok", status: 200 } });
+        }, 5);
+      }
+      return {};
+    },
+  });
+  const res = await ext.run({ op: "network_errors", wait_ms: 40 });
+  assert.deepEqual(res.result.errors, [
+    { url: "https://example.com/api", status: 500, type: "XHR" },
+    { url: "https://example.com/old", status: 404 },
+  ]);
+});
+
+test("a tab the debugger cannot attach to is a clear error", async () => {
+  const ext = boot({ attachError: "Another debugger is already attached", onFrame: frames({ locate: () => ({ ok: true, x: 1, y: 1 }) }) });
+  const res = await ext.run({ op: "act", step: { ...click, trusted: true } });
+  assert.equal(res.result.error.code, "debugger_unavailable");
+});
