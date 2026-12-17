@@ -13,8 +13,9 @@
 //!
 //! Two more orderings come first and last. An agent with a fresh reading that shows room goes ahead
 //! of one HQ knows nothing about. An agent that draws on the same meter as HQ's own brain (the
-//! primary backend, read from the config at each pick) is reserved: it is chosen only when no
-//! other can take the work, and naming it still works.
+//! primary backend, read from the config at each pick) is never picked, and `launch_session`
+//! refuses it by name too (`refuse_shared_meter`). With `spawn_limits.brain_meter_cap` off it is
+//! only reserved: chosen when no other can take the work, and naming it works.
 //!
 //! The pick is plain code over the config, the registry and the stored quota readings. No model
 //! chooses, and nothing here leaves the machine.
@@ -332,6 +333,31 @@ fn brain_meter(cfg: &HqConfig) -> Option<BrainMeter> {
     cfg.lent_in_front().is_none().then_some(meter)
 }
 
+impl BrainMeter {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Copilot => "GitHub Copilot",
+            Self::OpenCode => "OpenCode Go",
+        }
+    }
+}
+
+/// The hard cap: refuses a start, resume or handoff of an agent that draws on the subscription
+/// HQ's own brain runs on, so a helper can never eat the brain's allowance. Every start passes
+/// `launch_session`, which calls this, so a harness named outright is held to it as well.
+pub(super) fn refuse_shared_meter(cfg: &HqConfig, harness: &str) -> Result<()> {
+    if !cfg.agent_host.spawn_limits.brain_meter_cap {
+        return Ok(());
+    }
+    match brain_meter(cfg) {
+        Some(meter) if shares_meter(cfg, harness, meter) => bail!(
+            "HQ's own brain runs on {label}, and {harness} draws on the same allowance, so this start is refused (agent_host.spawn_limits.brain_meter_cap). Use another agent, or switch HQ's brain to another provider first.",
+            label = meter.label()
+        ),
+        _ => Ok(()),
+    }
+}
+
 /// Whether the agent `name` spends from `meter`, by the program its profile runs. A profile with
 /// its own quota reader is still the same subscription, so that does not set it apart.
 fn shares_meter(cfg: &HqConfig, name: &str, meter: BrainMeter) -> bool {
@@ -476,6 +502,7 @@ pub fn lanes_for_with(
         }
     }
     let brain = brain_meter(cfg);
+    let hard_cap = cfg.agent_host.spawn_limits.brain_meter_cap;
     order
         .into_iter()
         .map(|name| {
@@ -494,6 +521,10 @@ pub fn lanes_for_with(
             let reserved = brain
                 .filter(|meter| shares_meter(cfg, &name, *meter))
                 .map(|_| "reserved for HQ's own brain".to_string());
+            let unusable = match &reserved {
+                Some(why) if hard_cap && unusable.is_none() => Some(format!("{why} (hard cap)")),
+                _ => unusable,
+            };
             let pressure = quota_lane
                 .and_then(|lane| {
                     crate::lane_gate::pressure(&cfg.quota, &stored, host.name(), &lane, now)
@@ -676,9 +707,9 @@ mod tests {
 
     #[test]
     fn an_agent_that_cannot_report_back_goes_behind_one_that_can() {
-        let lanes = [mute("pi"), mute("antigravity"), lane("codex", 0, None)];
+        let lanes = [mute("pi"), mute("antigravity"), lane("opencode", 0, None)];
         let c = pick(&lanes, 3, &[]).unwrap();
-        assert_eq!(c.harness, "codex");
+        assert_eq!(c.harness, "opencode");
         assert!(
             c.reason.contains("pi has no HQ tools to report back with"),
             "{}",
@@ -1198,29 +1229,71 @@ mod db_tests {
     }
 
     #[test]
-    fn the_brains_meter_is_reserved_until_nothing_else_can_work() {
+    fn the_brains_meter_is_never_picked_while_the_hard_cap_is_on() {
         let db = Arc::new(Database::open_memory().unwrap());
-        let pick = |cfg: &HqConfig| resolve_auto(&db, cfg, &host(), None, &[], None).unwrap();
+        let pick = |cfg: &HqConfig| resolve_auto(&db, cfg, &host(), None, &[], None);
         let cfg = brain_cfg("copilot");
-        let c = pick(&cfg);
+        let c = pick(&cfg).unwrap();
         assert_eq!(c.harness, "codex", "{c:?}");
-        assert!(c.reason.contains("reserved for HQ's own brain"), "{c:?}");
-        assert_eq!(
-            c.then,
-            ["github-copilot", "copilot-lean"],
-            "last resort only"
-        );
-        assert!(skipped_why(&c, "copilot-lean").is_some_and(|w| w.contains("brain")));
+        assert!(c.then.is_empty(), "no last resort: {c:?}");
+        assert!(skipped_why(&c, "copilot-lean").is_some_and(|w| w.contains("hard cap")));
         // A busy agent is not an exhausted one.
         for i in 0..3 {
             seed(&db, &format!("hs-x{i}"), "codex");
         }
-        assert_eq!(pick(&cfg).harness, "codex");
+        assert_eq!(pick(&cfg).unwrap().harness, "codex");
         // Switching the brain releases the agent at once.
-        assert_eq!(pick(&brain_cfg("router")).harness, "github-copilot");
-        let mut alone = cfg;
+        assert_eq!(
+            pick(&brain_cfg("router")).unwrap().harness,
+            "github-copilot"
+        );
+        // Alone in the list, the meter's agent is refused rather than used.
+        let mut alone = cfg.clone();
         alone.agent_host.routing.code = vec!["copilot-lean".into()];
-        assert_eq!(pick(&alone).harness, "copilot-lean");
+        assert!(pick(&alone).is_err());
+    }
+
+    #[test]
+    fn with_the_cap_off_the_brains_meter_is_the_last_resort() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        let mut cfg = brain_cfg("copilot");
+        cfg.agent_host.spawn_limits.brain_meter_cap = false;
+        let c = resolve_auto(&db, &cfg, &host(), None, &[], None).unwrap();
+        assert_eq!(c.harness, "codex", "{c:?}");
+        assert_eq!(c.then, ["github-copilot", "copilot-lean"]);
+        cfg.agent_host.routing.code = vec!["copilot-lean".into()];
+        let c = resolve_auto(&db, &cfg, &host(), None, &[], None).unwrap();
+        assert_eq!(c.harness, "copilot-lean");
+    }
+
+    #[test]
+    fn a_start_that_names_the_brains_meter_is_refused() {
+        let cfg = brain_cfg("copilot");
+        for name in ["github-copilot", "copilot", "copilot-lean"] {
+            let err = refuse_shared_meter(&cfg, name).unwrap_err().to_string();
+            assert!(err.contains("GitHub Copilot"), "{name}: {err}");
+        }
+        assert!(refuse_shared_meter(&cfg, "codex").is_ok());
+        assert!(refuse_shared_meter(&brain_cfg("router"), "copilot-lean").is_ok());
+        let mut open = cfg;
+        open.agent_host.spawn_limits.brain_meter_cap = false;
+        assert!(refuse_shared_meter(&open, "copilot-lean").is_ok());
+    }
+
+    #[test]
+    fn opencode_is_refused_only_while_the_brain_is_opencode_go() {
+        let cfg = |primary: &str| {
+            HqConfig {
+            backends: serde_yaml::from_str(&format!(
+                "primary: {primary}\nbackends:\n  - name: go\n    kind: opencode-go\n  - name: copilot\n    kind: github-copilot-api\n"
+            ))
+            .unwrap(),
+            ..Default::default()
+        }
+        };
+        assert!(refuse_shared_meter(&cfg("go"), "opencode").is_err());
+        assert!(refuse_shared_meter(&cfg("copilot"), "opencode").is_ok());
+        assert!(refuse_shared_meter(&cfg("copilot"), "github-copilot").is_err());
     }
 
     #[test]

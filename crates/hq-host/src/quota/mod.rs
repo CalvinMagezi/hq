@@ -10,6 +10,7 @@ mod copilot;
 mod cursor;
 mod custom;
 mod ledger;
+mod opencode;
 mod run;
 
 use std::collections::HashMap;
@@ -84,6 +85,7 @@ fn read_kind(kind: &str) -> Vec<LaneQuota> {
         "copilot" => vec![copilot::read()],
         "agy" => vec![antigravity::read()],
         "cursor" => vec![cursor::read()],
+        "opencode" => vec![opencode::read()],
         other => vec![ledger::read(other)],
     }
 }
