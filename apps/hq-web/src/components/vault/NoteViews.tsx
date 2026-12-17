@@ -9,7 +9,8 @@ import { Panes, PaneHead } from '~/components/ui/Panes'
 import { whoText } from '~/components/notes/NoteHistory'
 import { ReviewTag } from '~/components/notes/ReviewTag'
 import { t, tn } from '~/strings'
-import { FOLDER_NOTE_LIMIT, noteName, parentPath, siblingsAround } from './noteRows'
+import { usePersistedState } from '~/lib/usePersistedState'
+import { acceptFolderSort, FOLDER_NOTE_LIMIT, noteName, parentPath, siblingsAround, sortFolderNotes, type FolderSort } from './noteRows'
 import './notes.css'
 
 const NOTES_HOME = '/notes'
@@ -35,6 +36,8 @@ interface FolderViewProps {
     entries: DirEntry[]
     /** Notes inside each sub-folder, by path, once known. */
     counts?: Record<string, number>
+    /** When each note last changed, by path, once known (from the folder's tree). */
+    mtimes?: Record<string, string>
     onNewHere: () => void
     /** Opens the sheet that moves or renames this folder; not given for the Vault's top folder. */
     onMove?: () => void
@@ -42,11 +45,12 @@ interface FolderViewProps {
     topicChips?: ReactNode
 }
 
-/** A folder: its sub-folders, then its notes A to Z. A long list stops at 25 until "See all". */
-export function FolderView({ dirPath, entries, counts, onNewHere, onMove, topicChips }: FolderViewProps) {
+/** A folder: its sub-folders, then its notes A to Z or newest first. A long list stops at 25 until "See all". */
+export function FolderView({ dirPath, entries, counts, mtimes, onNewHere, onMove, topicChips }: FolderViewProps) {
     const [all, setAll] = useState(false)
     const folders = entries.filter((e) => e.isDir)
-    const notes = entries.filter((e) => !e.isDir).sort((a, b) => a.name.localeCompare(b.name))
+    const [sort, setSort] = usePersistedState<FolderSort>('hq-folder-sort', 'name', acceptFolderSort)
+    const notes = sortFolderNotes(entries.filter((e) => !e.isDir), sort, mtimes)
     const shown = all ? notes : notes.slice(0, FOLDER_NOTE_LIMIT)
     return (
         <Panes
@@ -86,15 +90,25 @@ export function FolderView({ dirPath, entries, counts, onNewHere, onMove, topicC
                             </>
                         )}
                         <p className="a-grp">
-                            {t('notes_a_to_z')}
+                            {t(sort === 'newest' ? 'notes_newest_first' : 'notes_a_to_z')}
                             <em className="a-count">{notes.length}</em>
                         </p>
+                        {notes.length > 1 && (
+                            <div className="a-chips an-sort" role="radiogroup" aria-label={t('notes_sort_label')}>
+                                {(['name', 'newest'] as const).map((mode) => (
+                                    <button key={mode} type="button" role="radio" aria-checked={sort === mode} className="a-chip" onClick={() => setSort(mode)}>
+                                        {t(mode === 'name' ? 'notes_sort_name' : 'notes_sort_newest')}
+                                    </button>
+                                ))}
+                            </div>
+                        )}
                         {notes.length === 0 && <p className="a-body-sm a-muted">{t('notes_no_notes_yet')}</p>}
                         <div className="an-rows">
                             {shown.map((n) => (
                                 <Link key={n.path} to="/notes/$" params={{ _splat: n.path }} className="a-row">
                                     <span className="a-av" aria-hidden="true"><FileText className="a-ic" /></span>
                                     <span className="a-row-main"><b>{noteName(n.path)}</b></span>
+                                    {mtimes?.[n.path] && <span className="a-body-sm a-muted">{relTime(mtimes[n.path])}</span>}
                                 </Link>
                             ))}
                         </div>

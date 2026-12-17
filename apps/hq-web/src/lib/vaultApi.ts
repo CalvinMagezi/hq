@@ -34,6 +34,8 @@ export interface NoteTreeNode {
   path: string
   type: 'dir' | 'file'
   children?: NoteTreeNode[]
+  /** When a note last changed (RFC 3339); left out for folders and when HQ cannot tell. */
+  mtime?: string
 }
 
 export interface RecentFile {

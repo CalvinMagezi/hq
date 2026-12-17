@@ -97,6 +97,13 @@ function VaultFileRoute() {
     )
 }
 
+/** When each note directly in the folder last changed, from the folder's tree. */
+function noteTimes(tree: NoteTreeNode | undefined): Record<string, string> {
+    const times: Record<string, string> = {}
+    for (const child of tree?.children ?? []) if (child.type === 'file' && child.mtime) times[child.path] = child.mtime
+    return times
+}
+
 function subfolderCounts(tree: NoteTreeNode | undefined): Record<string, number> {
     const counts: Record<string, number> = {}
     for (const child of tree?.children ?? []) if (child.type === 'dir') counts[child.path] = countNotes(child)
@@ -115,6 +122,7 @@ function FolderRoute({ dirPath, entries, topics }: { dirPath: string; entries: D
                 dirPath={dirPath}
                 entries={entries}
                 counts={subfolderCounts(tree.data?.tree)}
+                mtimes={noteTimes(tree.data?.tree)}
                 onNewHere={() => window.dispatchEvent(new CustomEvent('hq:open-quick-note', { detail: { folder: dirPath } }))}
                 onMove={movable ? () => setMoving(true) : undefined}
                 topicChips={dirPath.startsWith('Notebooks/') ? <TopicChips path={dirPath} kind="folder" topics={topics} /> : undefined}
