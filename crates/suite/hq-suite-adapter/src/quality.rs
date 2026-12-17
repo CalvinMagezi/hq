@@ -48,7 +48,7 @@ pub const DRAFTING: &str = "drafting";
 
 /// Whether any line, or any table cell, of the note is only the drafting word (`_drafting_`,
 /// `*Drafting...*`, `drafting`).
-fn has_drafting_mark(text: &str) -> bool {
+pub(crate) fn has_drafting_mark(text: &str) -> bool {
     text.lines().any(|line| {
         line.split('|').any(|piece| {
             piece

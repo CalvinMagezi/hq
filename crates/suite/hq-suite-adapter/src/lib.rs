@@ -27,6 +27,7 @@ mod import_csv;
 mod import_formats;
 pub mod look;
 pub mod measure;
+pub mod parts;
 pub mod peer;
 pub mod pictures;
 pub mod preview;
