@@ -50,7 +50,11 @@ pub fn forecast_scope(
 #[derive(Debug, Clone, Serialize)]
 pub struct Driver {
     pub name: String,
+    /// Dollars, with `usd_estimated` included.
     pub usd: f64,
+    /// The part of `usd` that is an estimate at list price for Copilot calls (Copilot bills
+    /// credits, not dollars), so a Copilot model no longer reads as free.
+    pub usd_estimated: f64,
     pub calls: i64,
     /// Average prompt size: a rising figure means context is growing.
     pub avg_input_tokens: f64,
@@ -83,6 +87,7 @@ fn drivers_of(rows: Vec<UsageRow>) -> Vec<Driver> {
             reasoning_tokens: r.reasoning_tokens,
             name: r.key,
             usd: r.cost_usd,
+            usd_estimated: r.estimated_usd,
             calls: r.calls,
         })
         .collect()
@@ -231,6 +236,27 @@ mod tests {
         );
         assert_eq!(d.origins[0].name, "chat");
         assert!((d.origins[0].usd - 8.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn copilot_estimates_show_in_a_driver_and_are_named_as_estimates() {
+        let db = Database::open_memory().unwrap();
+        let mut o = TaskOutcome::now("s", 0, "gemini-4-neon", "neon", "chat");
+        o.recorded_at = NOW - 60;
+        o.cost_usd = 0.07;
+        o.cost_source = "estimate".into();
+        o.origin = "chat".into();
+        db.with_conn(|c| insert(c, &o)).unwrap();
+        spend(&db, NOW - 120, "billed", "chat", 1.0);
+        let d = drivers(&db, NOW).unwrap();
+        let by = |name: &str| d.models.iter().find(|m| m.name == name).unwrap();
+        assert_eq!(
+            (by("gemini-4-neon").usd, by("gemini-4-neon").usd_estimated),
+            (0.07, 0.07)
+        );
+        assert_eq!(by("billed").usd_estimated, 0.0);
+        assert!((d.origins[0].usd_estimated - 0.07).abs() < 1e-9);
+        assert!((d.origins[0].usd - 1.07).abs() < 1e-9);
     }
 
     #[test]

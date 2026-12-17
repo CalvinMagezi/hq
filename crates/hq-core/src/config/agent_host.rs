@@ -371,6 +371,10 @@ pub struct PublishConfig {
     /// repository whose rule is to open pull requests and never merge belongs here.
     #[serde(default)]
     pub never_merge: Vec<String>,
+    /// Credit HQ as a GitHub contributor on the repositories listed here. Off until set; see
+    /// `docs/CONTRIBUTOR_CREDIT.md`.
+    #[serde(default)]
+    pub contributor: crate::contributor::ContributorConfig,
 }
 
 /// `agent_host.publish.merge`: `harness_session_request_merge`. HQ never merges on its own: it
@@ -413,6 +417,7 @@ impl Default for PublishConfig {
             max_per_session_per_day: default_publish_per_day(),
             merge: MergeConfig::default(),
             never_merge: Vec::new(),
+            contributor: Default::default(),
         }
     }
 }

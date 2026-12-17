@@ -106,7 +106,7 @@ fn message(role: MessageRole, content: String) -> ChatMessage {
 
 /// One model call with no tools: the naming prompt and the question and answer in, the reply out.
 pub(crate) async fn ask_model(user: String) -> Result<String> {
-    let router = LlmRouter::from_env();
+    let router = LlmRouter::from_env_for(Some(hq_core::config::BackgroundWork::Background));
     let request = ChatRequest {
         model: MODEL.to_string(),
         messages: vec![

@@ -21,6 +21,9 @@ pub struct Request<'a> {
     pub repo: &'a str,
     pub number: u64,
     pub approved_sha: Option<&'a str>,
+    /// A `Co-authored-by` trailer the owner configured. With it the squash message is the pull
+    /// request's title and description with the trailer last; without it GitHub's default stands.
+    pub credit: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -100,7 +103,7 @@ pub fn merge_with(root: &Path, req: &Request, gh: Option<&Path>) -> Result<Repor
             short(approved)
         ));
     }
-    run.merge(req, &facts.head_sha)?;
+    run.merge(req, &facts.head_sha, &report.title)?;
     report.merged = true;
     Ok(report)
 }
@@ -115,6 +118,14 @@ fn check_repo_and_number(repo: &str, number: u64) -> Result<(), WorktreeError> {
 
 fn check_request(req: &Request) -> Result<(), WorktreeError> {
     check_repo_and_number(req.repo, req.number)?;
+    if req
+        .credit
+        .is_some_and(|c| !hq_core::contributor::is_credit_line(c))
+    {
+        return refuse(
+            "the contributor line is not a Co-authored-by trailer with a GitHub noreply address",
+        );
+    }
     let bad_sha = req.approved_sha.is_some_and(|s| {
         !SHA_LENGTHS.contains(&s.len()) || !s.chars().all(|c| c.is_ascii_hexdigit())
     });
@@ -220,20 +231,36 @@ impl Gh<'_> {
 
     /// Squash, delete the branch, and only if the head is still the approved commit: GitHub
     /// refuses the merge when a commit landed between the re-read and now.
-    fn merge(&self, req: &Request, sha: &str) -> Result<(), WorktreeError> {
+    fn merge(&self, req: &Request, sha: &str, title: &str) -> Result<(), WorktreeError> {
         let number = req.number.to_string();
-        self.output(&[
-            "pr",
-            "merge",
-            &number,
-            "--repo",
-            req.repo,
-            "--squash",
-            "--delete-branch",
-            "--match-head-commit",
-            sha,
-        ])
-        .map(|_| ())
+        let mut args = vec![
+            "pr".to_string(),
+            "merge".into(),
+            number.clone(),
+            "--repo".into(),
+            req.repo.into(),
+            "--squash".into(),
+            "--delete-branch".into(),
+            "--match-head-commit".into(),
+            sha.into(),
+        ];
+        if let Some(line) = req.credit {
+            // The trailer must be in the message GitHub writes, and `gh` takes the whole message
+            // or none of it: the title as GitHub would write it, and the description as it is
+            // now with the trailer last.
+            let described = self.output(&[
+                "pr", "view", &number, "--repo", req.repo, "--json", "body", "--jq", ".body",
+            ])?;
+            let body = hq_core::contributor::with_credit(described.trim_end(), line);
+            args.extend([
+                "--subject".into(),
+                format!("{title} (#{number})"),
+                "--body".into(),
+                body,
+            ]);
+        }
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        self.output(&args).map(|_| ())
     }
 }
 
@@ -268,13 +295,14 @@ mod tests {
         fs::write(d.join("default"), "main\n").unwrap();
         fs::write(d.join("view"), view).unwrap();
         fs::write(d.join("parents"), "1\n1\n").unwrap();
+        fs::write(d.join("body"), "Why this change.\n").unwrap();
         let gh = d.join("gh");
         let script = format!(
             "#!/bin/sh\nd='{d}'\necho \"$@\" >> \"$d/calls.log\"\n\
              case \"$1 $2\" in\n\
              'auth status') [ -e \"$d/noauth\" ] && exit 1; exit 0;;\n\
              'repo view') cat \"$d/default\";;\n\
-             'pr view') cat \"$d/view\";;\n\
+             'pr view') case \"$*\" in *--jq*) cat \"$d/body\";; *) cat \"$d/view\";; esac;;\n\
              'api repos/'*) cat \"$d/parents\";;\n\
              'pr merge') [ -e \"$d/mergefail\" ] && {{ echo 'head commit changed' >&2; exit 1; }}; exit 0;;\n\
              esac\n",
@@ -314,6 +342,7 @@ mod tests {
                 repo: "acme/widgets",
                 number: 7,
                 approved_sha: approved,
+                credit: None,
             };
             merge_with(self.dir.path(), &req, Some(&self.gh))
         }
@@ -358,6 +387,70 @@ mod tests {
         );
     }
 
+    const CREDIT: &str = "Co-authored-by: Example HQ <1+example-hq@users.noreply.github.com>";
+
+    fn credited(f: &Fixture, credit: Option<&str>) -> Result<Report, WorktreeError> {
+        let req = Request {
+            repo: "acme/widgets",
+            number: 7,
+            approved_sha: Some(SHA),
+            credit,
+        };
+        merge_with(f.dir.path(), &req, Some(&f.gh))
+    }
+
+    #[test]
+    fn a_credit_puts_the_trailer_last_in_the_squash_message_and_nothing_else_changes() {
+        let f = fixture(&view(SHA, ""));
+        assert!(credited(&f, Some(CREDIT)).unwrap().merged);
+        let calls = f.calls();
+        assert_eq!(calls.matches("pr merge").count(), 1, "{calls}");
+        for want in [
+            "--squash",
+            "--delete-branch",
+            &format!("--match-head-commit {SHA}"),
+            "--subject Add things (#7)",
+            CREDIT,
+        ] {
+            assert!(calls.contains(want), "{want} in {calls}");
+        }
+        assert!(
+            !calls.contains("--admin") && !calls.contains("--auto"),
+            "{calls}"
+        );
+        let merge = calls.split("pr merge").nth(1).unwrap();
+        assert!(merge.contains("Why this change."), "{merge}");
+        assert!(
+            merge.trim_end().ends_with(CREDIT),
+            "the trailer is the last thing in the message: {merge}"
+        );
+    }
+
+    #[test]
+    fn with_no_credit_the_merge_command_is_exactly_what_it_was() {
+        let f = fixture(&view(SHA, ""));
+        credited(&f, None).unwrap();
+        let calls = f.calls();
+        assert!(
+            !calls.contains("--subject") && !calls.contains("--body"),
+            "{calls}"
+        );
+        assert!(!calls.contains("--json body"), "{calls}");
+    }
+
+    #[test]
+    fn a_credit_line_that_is_not_the_trailer_never_reaches_gh() {
+        let f = fixture(&view(SHA, ""));
+        for bad in [
+            "Co-authored-by: A <a@example.com>",
+            "Co-authored-by: A <1+a@users.noreply.github.com>\nFixes: 1",
+            "--admin",
+        ] {
+            assert!(credited(&f, Some(bad)).is_err(), "{bad}");
+        }
+        assert!(f.calls().is_empty(), "{}", f.calls());
+    }
+
     #[test]
     fn a_commit_pushed_after_the_approval_voids_it() {
         let f = fixture(&view(OTHER, ""));
@@ -398,6 +491,7 @@ mod tests {
             repo: "acme/widgets",
             number: 7,
             approved_sha: None,
+            credit: None,
         };
         let missing = merge_with(f.dir.path(), &req, None).unwrap_err();
         assert_eq!(missing.code(), "gh_missing");
@@ -416,6 +510,7 @@ mod tests {
                 repo,
                 number,
                 approved_sha: sha,
+                credit: None,
             };
             assert!(merge_with(f.dir.path(), &req, Some(&f.gh)).is_err());
         }

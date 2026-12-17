@@ -1,0 +1,1 @@
+Creating many tasks in one call no longer runs the duplicate check for every item, which cost about a third of a second each on a few thousand tasks. A single task_create still reports similar open tasks.
