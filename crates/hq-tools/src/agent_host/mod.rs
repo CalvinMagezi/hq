@@ -40,7 +40,7 @@ use std::time::Duration;
 
 pub use backend::{
     AwaitingAgent, ClaudeQuotaProfile, CommandRun, EgressDecision, Host, HostBackend, HostEvent,
-    HostEvents, QuotaAsk, QuotaProfile, RealPaths, UpdateOp,
+    HostEvents, HostPicture, QuotaAsk, QuotaProfile, RealPaths, UpdateOp,
 };
 
 #[cfg(unix)]

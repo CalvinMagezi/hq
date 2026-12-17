@@ -163,6 +163,87 @@ pub fn lint(vault: &Path, note_rel: &str, doc: &Document) -> Vec<String> {
     out
 }
 
+/// Longest edge a stored slot picture keeps, in pixels. A larger one is scaled down: a slide or a
+/// page never shows more, and the vault does not carry the extra.
+pub const MAX_EDGE: u32 = 2400;
+/// Most pixels a picture may have before it is refused outright (decoding it would cost too much).
+const MAX_PIXELS: u64 = 40_000_000;
+
+/// Puts `bytes` (a picture a helper made) where the note's slot `src` points, and returns that
+/// vault-relative path. The slot must be a picture link in the note whose file is not there yet; a
+/// path in a folder HQ keeps private, a link that leaves the vault or a slot that is already filled
+/// is refused. The picture is decoded (a file that only claims to be one is refused), scaled to at
+/// most [`MAX_EDGE`] and written in the format the slot's name asks for, `.png` or `.jpg`.
+pub fn fill(vault: &Path, note_rel: &str, src: &str, bytes: &[u8]) -> anyhow::Result<String> {
+    use anyhow::{Context, bail};
+    let (_, doc) = crate::edit_plan::load(vault, note_rel)?;
+    let slot = scan(vault, note_rel, &doc)
+        .into_iter()
+        .find(|s| s.src == src || s.path.as_deref() == Some(src))
+        .with_context(|| format!("the note has no picture `{src}`"))?;
+    let rel = slot
+        .path
+        .clone()
+        .with_context(|| format!("`{src}` is not a picture inside the vault"))?;
+    if slot.filled {
+        bail!("`{rel}` is already in place; ask HQ to replace it");
+    }
+    if hq_vault::rel_path::protected_folder(&rel, hq_vault::rel_path::PRIVATE_FOLDERS)
+        .map_or(true, |hit| hit.is_some())
+    {
+        bail!("that picture would go in a folder HQ keeps private");
+    }
+    let ext = rel
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    if !matches!(ext.as_str(), "png" | "jpg" | "jpeg") {
+        bail!("a picture slot must end in .png or .jpg, not .{ext}");
+    }
+    let reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .context("the file could not be read as a picture")?;
+    let (w, h) = reader
+        .into_dimensions()
+        .context("the file is not a picture HQ can read")?;
+    if w == 0 || h == 0 || u64::from(w) * u64::from(h) > MAX_PIXELS {
+        bail!("the picture is empty or larger than {MAX_PIXELS} pixels");
+    }
+    let mut img = image::load_from_memory(bytes).context("the picture is damaged")?;
+    if img.width().max(img.height()) > MAX_EDGE {
+        img = img.resize(MAX_EDGE, MAX_EDGE, image::imageops::FilterType::Lanczos3);
+    }
+    let mut out = std::io::Cursor::new(Vec::new());
+    if ext == "png" {
+        img.write_to(&mut out, image::ImageFormat::Png)?;
+    } else {
+        let rgb = image::DynamicImage::ImageRgb8(img.to_rgb8());
+        let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 88);
+        rgb.write_with_encoder(enc)?;
+    }
+    let file = hq_suite_store::SuitePaths::new(vault).resolve(&rel)?;
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    hq_suite_store::fsx::atomic_write(&file, &out.into_inner())
+        .with_context(|| format!("{rel} could not be written"))?;
+    Ok(rel)
+}
+
+/// The pictures of one part that are not in place yet, as `(src, alt)`.
+pub fn open_in_part(
+    vault: &Path,
+    note_rel: &str,
+    doc: &Document,
+    part: &str,
+) -> Vec<(String, String)> {
+    scan(vault, note_rel, doc)
+        .into_iter()
+        .filter(|s| !s.filled && s.path.is_some() && s.part.as_deref() == Some(part))
+        .map(|s| (s.src, s.alt))
+        .collect()
+}
+
 #[cfg(test)]
 #[path = "slots_tests.rs"]
 mod tests;

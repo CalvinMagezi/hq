@@ -45,5 +45,15 @@ picture it cannot find into its alt text, so a slot that never fills still expor
 `slots` lists the pictures and which are in place. `office_check` names a picture with no alt text, a
 picture that never arrived and a section with a heading and nothing under it.
 
-Not built yet: a helper delivering a picture file into a slot (needs a host call to read one image from the
-helper's own folder; see the plan in the project's `architecture/office-joint-work-2026-12-17.md`).
+## Pictures from a helper that can make images
+
+A helper with image generation (Codex and Antigravity are the two HQ knows of) makes each picture of its part
+as a png or jpg file in its own working folder, then calls `office_part picture` with the `slot` (as listed in
+`pictures_needed`) and the `file`. HQ asks the host that runs the helper for that one file (`agent.image`:
+inside the helper's folder only, a real png, jpeg or webp by its first bytes, at most 8 MB), decodes it, scales
+it to at most 2400 pixels on the long edge, and writes it where the slot points, as the format the slot's
+name asks for (`.png` or `.jpg`). The helper never carries bytes through a tool call. A helper may fill only
+the slots of the part it holds, and only one that is still empty. HQ does not wait for pictures: the rest of
+the document is finished and checked, and a slot that has not arrived is named by `office_check`.
+
+What is and is not known about the helpers: see `docs/techdebt/office-helper-images-unverified.md`.

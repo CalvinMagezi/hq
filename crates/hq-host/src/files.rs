@@ -79,16 +79,18 @@ fn fact(path: &str, state: FileState) -> FileFact {
     }
 }
 
-fn look(root: &Path, asked: &str) -> FileFact {
+/// Where `asked` leads inside `root` (the agent's folder, already resolved), or why it does not:
+/// outside the folder, missing, or not a regular file. Nothing outside the folder is opened.
+fn resolve_in(root: &Path, asked: &str) -> Result<(PathBuf, u64), FileState> {
     if asked.is_empty() || asked.chars().any(char::is_control) {
-        return fact(asked, FileState::Outside);
+        return Err(FileState::Outside);
     }
     let given = Path::new(asked);
     if given
         .components()
         .any(|c| matches!(c, Component::ParentDir))
     {
-        return fact(asked, FileState::Outside);
+        return Err(FileState::Outside);
     }
     let full: PathBuf = if given.is_absolute() {
         given.to_path_buf()
@@ -103,34 +105,105 @@ fn look(root: &Path, asked: &str) -> FileFact {
             .and_then(|p| std::fs::canonicalize(p).ok())
             .map(|p| p.join(full.file_name().unwrap_or_default()));
         if !resolved_parent.is_some_and(|p| p.starts_with(root)) {
-            return fact(asked, FileState::Outside);
+            return Err(FileState::Outside);
         }
     }
     let resolved = match std::fs::canonicalize(&full) {
         Ok(r) => r,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return fact(asked, FileState::Missing);
-        }
-        Err(_) => return fact(asked, FileState::Outside),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(FileState::Missing),
+        Err(_) => return Err(FileState::Outside),
     };
     if !resolved.starts_with(root) {
-        return fact(asked, FileState::Outside);
+        return Err(FileState::Outside);
     }
     let Ok(meta) = std::fs::metadata(&resolved) else {
-        return fact(asked, FileState::Missing);
+        return Err(FileState::Missing);
     };
     if !meta.is_file() {
-        return fact(asked, FileState::NotAFile);
+        return Err(FileState::NotAFile);
     }
-    let bytes = meta.len();
-    FileFact {
-        path: asked.to_string(),
-        state: FileState::Found,
-        bytes: Some(bytes),
-        sha256: (bytes <= MAX_HASHED_BYTES)
-            .then(|| hash(&resolved))
-            .flatten(),
+    Ok((resolved, meta.len()))
+}
+
+fn look(root: &Path, asked: &str) -> FileFact {
+    match resolve_in(root, asked) {
+        Err(state) => fact(asked, state),
+        Ok((resolved, bytes)) => FileFact {
+            path: asked.to_string(),
+            state: FileState::Found,
+            bytes: Some(bytes),
+            sha256: (bytes <= MAX_HASHED_BYTES)
+                .then(|| hash(&resolved))
+                .flatten(),
+        },
     }
+}
+
+/// Largest picture the `agent.image` call hands back.
+pub const MAX_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
+
+/// The picture type a file's first bytes say it is, or `None`. Only the types a document can carry.
+fn image_mime(head: &[u8]) -> Option<&'static str> {
+    if head.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
+        Some("image/png")
+    } else if head.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some("image/jpeg")
+    } else if head.len() >= 12 && &head[..4] == b"RIFF" && &head[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+/// The `agent.image` call: one picture file from inside the agent's folder, so HQ can put what a
+/// helper with image generation made into a document. Same confinement as `agent.files` (never a
+/// path that leaves the folder, never a link out of it); only a regular file of at most
+/// [`MAX_IMAGE_BYTES`] whose first bytes say png, jpeg or webp, whatever its name says.
+pub(crate) fn serve_image(
+    params: &Value,
+    folder_of: impl FnOnce(&str) -> Result<PathBuf, HostError>,
+) -> Result<Value, ErrorBody> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct ImageParams {
+        name: String,
+        path: String,
+    }
+    let err = |code: &str, message: String| ErrorBody {
+        code: code.into(),
+        message,
+    };
+    let p: ImageParams =
+        serde_json::from_value(params.clone()).map_err(|e| err("invalid_params", e.to_string()))?;
+    let cwd = folder_of(&p.name).map_err(|e| err(e.code(), e.to_string()))?;
+    let root = std::fs::canonicalize(&cwd).unwrap_or(cwd);
+    let (file, bytes) = resolve_in(&root, &p.path).map_err(|state| match state {
+        FileState::Missing => err("not_found", format!("`{}` is not there", p.path)),
+        FileState::NotAFile => err("not_a_file", format!("`{}` is not a file", p.path)),
+        _ => err(
+            "outside",
+            format!("`{}` is not inside the agent's folder", p.path),
+        ),
+    })?;
+    if bytes > MAX_IMAGE_BYTES {
+        return Err(err(
+            "too_large",
+            format!("the picture is {bytes} bytes; the limit is {MAX_IMAGE_BYTES}"),
+        ));
+    }
+    let data = std::fs::read(&file).map_err(|e| err("unreadable", e.to_string()))?;
+    let mime = image_mime(&data).ok_or_else(|| {
+        err(
+            "not_an_image",
+            "the file is not a png, jpeg or webp picture".into(),
+        )
+    })?;
+    use base64::Engine as _;
+    Ok(json!({
+        "mime": mime,
+        "bytes": data.len(),
+        "data": base64::engine::general_purpose::STANDARD.encode(&data),
+    }))
 }
 
 fn hash(path: &Path) -> Option<String> {
@@ -218,5 +291,65 @@ mod tests {
         assert_eq!(stat(dir.path(), &[abs])[0].state, FileState::Found);
         let many: Vec<String> = (0..40).map(|i| format!("f{i}.txt")).collect();
         assert_eq!(stat(dir.path(), &many).len(), MAX_PATHS);
+    }
+
+    fn fake_png() -> Vec<u8> {
+        let mut v = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+        v.extend_from_slice(&[0u8; 32]);
+        v
+    }
+
+    fn image_call(dir: &Path, path: &str) -> Result<Value, ErrorBody> {
+        let root = dir.to_path_buf();
+        serve_image(&json!({"name": "a1", "path": path}), move |_| Ok(root))
+    }
+
+    #[test]
+    fn a_picture_in_the_folder_comes_back_with_its_type_whatever_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("hero.dat"), fake_png()).unwrap();
+        let out = image_call(dir.path(), "hero.dat").unwrap();
+        assert_eq!(out["mime"], "image/png");
+        assert_eq!(out["bytes"], 40);
+    }
+
+    #[test]
+    fn only_pictures_inside_the_folder_and_under_the_cap_are_returned() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("note.png"), b"not a picture at all").unwrap();
+        assert_eq!(
+            image_call(dir.path(), "note.png").unwrap_err().code,
+            "not_an_image"
+        );
+        assert_eq!(
+            image_call(dir.path(), "none.png").unwrap_err().code,
+            "not_found"
+        );
+        assert_eq!(
+            image_call(dir.path(), "../x.png").unwrap_err().code,
+            "outside"
+        );
+        assert_eq!(
+            image_call(dir.path(), "/etc/hosts").unwrap_err().code,
+            "outside"
+        );
+        std::fs::create_dir(dir.path().join("d")).unwrap();
+        assert_eq!(image_call(dir.path(), "d").unwrap_err().code, "not_a_file");
+        let big = vec![0u8; MAX_IMAGE_BYTES as usize + 1];
+        std::fs::write(dir.path().join("big.png"), big).unwrap();
+        assert_eq!(
+            image_call(dir.path(), "big.png").unwrap_err().code,
+            "too_large"
+        );
+    }
+
+    #[test]
+    fn a_link_out_of_the_folder_is_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("secret.png"), fake_png()).unwrap();
+        std::os::unix::fs::symlink(outside.path().join("secret.png"), dir.path().join("l.png"))
+            .unwrap();
+        assert_eq!(image_call(dir.path(), "l.png").unwrap_err().code, "outside");
     }
 }

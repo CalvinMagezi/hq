@@ -316,3 +316,113 @@ fn a_helper_cannot_open_a_private_folder_through_a_plan() {
         .unwrap_err();
     assert!(e.to_string().contains("private"), "{e}");
 }
+
+struct FakeSource(Vec<u8>);
+
+impl hq_tool_api::office::PictureSource for FakeSource {
+    fn fetch(&self, session: &str, file: &str) -> Result<(String, Vec<u8>)> {
+        if file.contains("..") {
+            bail!("outside the helper's folder");
+        }
+        assert_eq!(session, "hs-1");
+        Ok(("image/png".into(), self.0.clone()))
+    }
+}
+
+fn png_bytes() -> Vec<u8> {
+    let mut buf = std::io::Cursor::new(Vec::new());
+    image_png(&mut buf);
+    buf.into_inner()
+}
+
+fn image_png(buf: &mut std::io::Cursor<Vec<u8>>) {
+    // A 2x2 PNG written by hand would be brittle; the adapter's own decoder accepts this one.
+    use std::io::Write;
+    buf.write_all(&[
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90,
+        0x77, 0x53, 0xde, 0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41, 0x54, 0x08, 0xd7, 0x63, 0xf8,
+        0xcf, 0xc0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d, 0xb0, 0x00, 0x00, 0x00,
+        0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ])
+    .unwrap();
+}
+
+const WITH_SLOT: &str = "---\nsuite_kind: doc\n---\n# Plan\n\n## Market\n\n![Women sorting matooke at a stall](Assets/market.png)\n\n_drafting_\n\n## Team\n\n![Two people at a desk](Assets/team.png)\n\n_drafting_\n";
+
+#[test]
+fn a_helper_delivers_a_picture_for_its_own_slot_only_and_only_when_a_source_is_linked() {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(d.path().join("Notebooks")).unwrap();
+    std::fs::write(d.path().join("Notebooks/n.md"), WITH_SLOT).unwrap();
+    let t = OfficePartTool {
+        vault: d.path().to_path_buf(),
+        seam: None,
+    };
+    hq(&t, json!({"action": "plan"}), t0()).unwrap();
+    let c = helper(
+        &t,
+        "hs-1",
+        json!({"action": "claim", "part": "section:Market"}),
+        t0(),
+    )
+    .unwrap();
+    let needed = c["pictures_needed"].as_array().unwrap();
+    assert_eq!(needed.len(), 1);
+    assert_eq!(needed[0]["slot"], "Assets/market.png");
+    assert_eq!(
+        needed[0]["what_it_shows"],
+        "Women sorting matooke at a stall"
+    );
+    assert!(c["next"].as_str().unwrap().contains("picture"));
+
+    // No link to a host yet: a clear refusal, nothing written.
+    hq_tool_api::office::set_picture_source(None);
+    let e = helper(
+        &t,
+        "hs-1",
+        json!({"action": "picture", "slot": "Assets/market.png", "file": "m.png"}),
+        t0(),
+    )
+    .unwrap_err();
+    assert!(
+        e.to_string().contains("no link to the helper's computer"),
+        "{e}"
+    );
+
+    hq_tool_api::office::set_picture_source(Some(std::sync::Arc::new(FakeSource(png_bytes()))));
+    // Another part's picture is not this helper's to fill.
+    let e = helper(
+        &t,
+        "hs-1",
+        json!({"action": "picture", "slot": "Assets/team.png", "file": "t.png"}),
+        t0(),
+    )
+    .unwrap_err();
+    assert!(
+        e.to_string()
+            .contains("not a picture still needed in your part"),
+        "{e}"
+    );
+    // A path that leaves the helper's folder is the host's refusal, passed on.
+    let e = helper(
+        &t,
+        "hs-1",
+        json!({"action": "picture", "slot": "Assets/market.png", "file": "../m.png"}),
+        t0(),
+    )
+    .unwrap_err();
+    assert!(e.to_string().contains("outside"), "{e}");
+    assert!(!d.path().join("Notebooks/Assets/market.png").exists());
+    // The right picture lands.
+    let ok = helper(
+        &t,
+        "hs-1",
+        json!({"action": "picture", "slot": "Assets/market.png", "file": "m.png"}),
+        t0(),
+    )
+    .unwrap();
+    assert_eq!(ok["placed"], "Notebooks/Assets/market.png");
+    assert!(d.path().join("Notebooks/Assets/market.png").is_file());
+    hq_tool_api::office::set_picture_source(None);
+}

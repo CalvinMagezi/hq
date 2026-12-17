@@ -242,7 +242,7 @@ impl OfficePartTool {
                     .collect();
                 Ok(json!({"parts": rows}))
             }
-            "claim" | "read" | "write" | "done" => {
+            "claim" | "read" | "write" | "done" | "picture" => {
                 let session = who.context(
                     "this action is for a helper working on a part; HQ reads with office_edit `part` and writes with `replace_part`",
                 )?;
@@ -407,16 +407,23 @@ impl OfficePartTool {
                     },
                 );
                 save(vault, &plan)?;
+                let pictures = self.pictures_needed(vault, note, &key);
+                let next = if pictures.is_empty() {
+                    "Call office_part write with this part and your markdown (the text under the heading only), then done."
+                } else {
+                    "Call office_part write with this part and your markdown (the text under the heading only; keep the picture lines). If you can make images, make each picture in `pictures_needed` as a png or jpg file in your working folder and call office_part picture with its `slot` and `file`. Then done."
+                };
                 Ok(json!({
                     "part": key,
                     "style": style_line(&plan),
                     "markdown": part["markdown"],
                     "state": part["state"],
+                    "pictures_needed": pictures,
                     "lease_minutes": LEASE_MINUTES,
-                    "next": "Call office_part write with this part and your markdown (the text under the heading only), then done."
+                    "next": next,
                 }))
             }
-            "read" | "write" | "done" => {
+            "read" | "write" | "done" | "picture" => {
                 let (key, lease) = held_by(&plan, session, now)
                     .map(|(k, l)| (k.to_string(), l.clone()))
                     .context("you hold no part (it may have expired): call claim")?;
@@ -443,6 +450,37 @@ impl OfficePartTool {
                             "markdown": part["markdown"],
                             "state": part["state"],
                         }))
+                    }
+                    "picture" => {
+                        let slot = text(args, "slot")?;
+                        let file = text(args, "file")?;
+                        let doc = hq_suite_adapter::edit_plan::load(vault, note)?.1;
+                        let mine = hq_suite_adapter::slots::open_in_part(vault, note, &doc, &key);
+                        if !mine.iter().any(|(src, _)| src == slot.trim()) {
+                            let names: Vec<&str> = mine.iter().map(|(s, _)| s.as_str()).collect();
+                            bail!(
+                                "`{slot}` is not a picture still needed in your part `{key}`; the ones that are: {}",
+                                if names.is_empty() {
+                                    "none".to_string()
+                                } else {
+                                    names.join(", ")
+                                }
+                            );
+                        }
+                        let source = hq_tool_api::office::picture_source().context(
+                            "pictures cannot be handed over from here: this HQ has no link to the helper's computer. Say so in report_done and name the file",
+                        )?;
+                        let (_mime, bytes) = source.fetch(session, file.trim())?;
+                        let placed =
+                            hq_suite_adapter::slots::fill(vault, note, slot.trim(), &bytes)?;
+                        let mut l = lease;
+                        l.expires = expires(now);
+                        plan.leases.insert(key.clone(), l);
+                        save(vault, &plan)?;
+                        let left = hq_suite_adapter::slots::open_in_part(vault, note, &doc, &key)
+                            .len()
+                            .saturating_sub(1);
+                        Ok(json!({"placed": placed, "pictures_left_in_your_part": left}))
                     }
                     "write" => {
                         let markdown = text(args, "markdown")?;
@@ -497,6 +535,16 @@ impl OfficePartTool {
         }
     }
 
+    fn pictures_needed(&self, vault: &Path, note: &str, key: &str) -> Vec<Value> {
+        let Ok((_, doc)) = hq_suite_adapter::edit_plan::load(vault, note) else {
+            return Vec::new();
+        };
+        hq_suite_adapter::slots::open_in_part(vault, note, &doc, key)
+            .into_iter()
+            .map(|(slot, alt)| json!({"slot": slot, "what_it_shows": alt}))
+            .collect()
+    }
+
     fn write(&self, vault: &Path, note: &str, args: &Value) -> Result<Value> {
         let out = match &self.seam {
             Some(seam) => {
@@ -534,8 +582,9 @@ impl HqTool for OfficePartTool {
          colour) opens the note for helpers and returns a short `helper_brief` to put at the start of \\
          each helper's prompt; `status` shows who holds what; `assign` (`part`, `session`) and \\
          `release` (`part`) move a part; `close` ends it. Helper: `claim` (optionally a `part`) \\
-         returns one part's text and the style brief and nothing else of the note; `write` (`markdown`, \\
-         the text under the part's heading) fills it; `read` reads it again; `done` finishes it; `parts` \\
+         returns one part's text, the pictures it still needs and the style brief and nothing else of the note; `write` (`markdown`, \\
+         the text under the part's heading) fills it; `picture` (`slot`, `file`) puts an image file the \\
+         helper made in its own working folder into one of its part's picture slots; `read` reads it again; `done` finishes it; `parts` \\
          lists the parts. A part is held for 30 minutes and every call renews it. A write is refused if \\
          HQ changed the part since the helper read it. Parts are named like `section:Budget` or \\
          `card:Q3 results` (see `office_edit` action `parts`)."
@@ -546,12 +595,14 @@ impl HqTool for OfficePartTool {
             "type": "object",
             "required": ["action", "note"],
             "properties": {
-                "action": {"type": "string", "enum": ["plan", "assign", "status", "release", "close", "parts", "claim", "read", "write", "done"]},
+                "action": {"type": "string", "enum": ["plan", "assign", "status", "release", "close", "parts", "claim", "read", "write", "picture", "done"]},
                 "note": {"type": "string", "description": "Vault-relative path of the note."},
                 "part": {"type": "string", "description": "A part's key, such as `section:Budget`."},
                 "style": {"type": "string", "description": "plan: the short style brief every helper gets."},
                 "session": {"type": "string", "description": "assign: the helper session to give the part to."},
-                "markdown": {"type": "string", "description": "write: the text under the part's heading (a sheet, tile or plot part: the whole block)."}
+                "markdown": {"type": "string", "description": "write: the text under the part's heading (a sheet, tile or plot part: the whole block)."},
+                "slot": {"type": "string", "description": "picture: the picture link in your part, as listed in `pictures_needed`."},
+                "file": {"type": "string", "description": "picture: the png or jpg you made, a path inside your own working folder."}
             }
         })
     }

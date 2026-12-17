@@ -994,6 +994,7 @@ impl Conn {
             }
             "agent.head" => crate::files::serve_head(params, |n| host.info(n).map(|i| i.cwd)),
             "agent.files" => crate::files::serve(params, |n| host.info(n).map(|i| i.cwd)),
+            "agent.image" => crate::files::serve_image(params, |n| host.info(n).map(|i| i.cwd)),
             "agent.answer" => {
                 let p: AnswerParams = parse(params)?;
                 let choice = match (p.option, p.decline) {

@@ -112,3 +112,132 @@ fn code_blocks_are_not_read_for_pictures() {
     let doc = Document::parse(&std::fs::read_to_string(d.path().join("Notebooks/n.md")).unwrap());
     assert!(scan(d.path(), "Notebooks/n.md", &doc).is_empty());
 }
+
+fn png_bytes(w: u32, h: u32) -> Vec<u8> {
+    let mut buf = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(w, h)
+        .write_to(&mut buf, image::ImageFormat::Png)
+        .unwrap();
+    buf.into_inner()
+}
+
+#[test]
+fn a_picture_fills_its_slot_and_the_lint_goes_quiet() {
+    let d = vault(NOTE);
+    let placed = fill(
+        d.path(),
+        "Notebooks/n.md",
+        "Assets/team.png",
+        &png_bytes(10, 10),
+    )
+    .unwrap();
+    assert_eq!(placed, "Notebooks/Assets/team.png");
+    assert!(d.path().join(&placed).is_file());
+    let doc = Document::parse(NOTE);
+    let issues = lint(d.path(), "Notebooks/n.md", &doc);
+    assert!(
+        !issues
+            .iter()
+            .any(|i| i.contains("team.png") && i.contains("not in place")),
+        "{issues:?}"
+    );
+    // The slot is full now, so a second picture is refused.
+    let e = fill(
+        d.path(),
+        "Notebooks/n.md",
+        "Assets/team.png",
+        &png_bytes(5, 5),
+    )
+    .unwrap_err();
+    assert!(e.to_string().contains("already in place"), "{e}");
+}
+
+#[test]
+fn a_big_picture_is_scaled_down_and_a_jpg_slot_gets_a_jpeg() {
+    let d = vault("---\nsuite_kind: doc\n---\n## A\n\n![Hero](Assets/hero.jpg)\n");
+    let rel = fill(
+        d.path(),
+        "Notebooks/n.md",
+        "Assets/hero.jpg",
+        &png_bytes(4800, 1200),
+    )
+    .unwrap();
+    let bytes = std::fs::read(d.path().join(&rel)).unwrap();
+    assert_eq!(&bytes[..3], &[0xff, 0xd8, 0xff], "a jpeg");
+    let (w, h) = image::ImageReader::new(std::io::Cursor::new(&bytes))
+        .with_guessed_format()
+        .unwrap()
+        .into_dimensions()
+        .unwrap();
+    assert_eq!((w, h), (MAX_EDGE, MAX_EDGE / 4));
+}
+
+#[test]
+fn things_that_are_not_pictures_or_not_slots_are_refused_and_nothing_is_written() {
+    let d = vault(NOTE);
+    let e = fill(
+        d.path(),
+        "Notebooks/n.md",
+        "Assets/team.png",
+        b"not a picture",
+    )
+    .unwrap_err();
+    assert!(
+        e.to_string().contains("not a picture") || e.to_string().contains("could not be read"),
+        "{e}"
+    );
+    assert!(!d.path().join("Notebooks/Assets/team.png").exists());
+    let e = fill(
+        d.path(),
+        "Notebooks/n.md",
+        "Assets/other.png",
+        &png_bytes(2, 2),
+    )
+    .unwrap_err();
+    assert!(e.to_string().contains("has no picture"), "{e}");
+    let e = fill(
+        d.path(),
+        "Notebooks/n.md",
+        "https://example.com/x.png",
+        &png_bytes(2, 2),
+    )
+    .unwrap_err();
+    assert!(
+        e.to_string().contains("has no picture") || e.to_string().contains("not a picture inside"),
+        "{e}"
+    );
+}
+
+#[test]
+fn a_slot_in_a_private_folder_or_with_another_extension_is_refused() {
+    let d =
+        vault("---\nsuite_kind: doc\n---\n## A\n\n![x](../_data/x.png)\n\n![y](Assets/y.webp)\n");
+    let e = fill(
+        d.path(),
+        "Notebooks/n.md",
+        "../_data/x.png",
+        &png_bytes(2, 2),
+    )
+    .unwrap_err();
+    assert!(e.to_string().contains("private"), "{e}");
+    let e = fill(
+        d.path(),
+        "Notebooks/n.md",
+        "Assets/y.webp",
+        &png_bytes(2, 2),
+    )
+    .unwrap_err();
+    assert!(e.to_string().contains(".png or .jpg"), "{e}");
+}
+
+#[test]
+fn the_open_pictures_of_a_part_are_listed_with_their_brief() {
+    let d = vault(NOTE);
+    png(&d, "Notebooks/Assets/market.png");
+    let doc = Document::parse(NOTE);
+    assert!(open_in_part(d.path(), "Notebooks/n.md", &doc, "section:Market").is_empty());
+    assert_eq!(
+        open_in_part(d.path(), "Notebooks/n.md", &doc, "section:Team"),
+        vec![("Assets/team.png".to_string(), String::new())]
+    );
+}
