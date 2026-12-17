@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 use crate::WsState;
 use crate::error::ApiError;
 
+mod briefs;
 mod memory;
 mod model;
 mod notifications;
@@ -73,6 +74,7 @@ async fn view_of(state: &WsState, card: Card) -> Option<CardView> {
         Card::Memory => Some(memory::view(state)),
         Card::Topics => Some(topics::view(state)),
         Card::Notifications => Some(notifications::view(state)),
+        Card::Briefs => Some(briefs::view(state)),
         Card::Spending => Some(spending::view(state)),
         // The phone holds this one (`Home::Device`); the server has no side of it.
         Card::Calendar => None,
@@ -87,6 +89,7 @@ async fn apply_to(state: &WsState, card: Card, change: Change) -> Result<Applied
         Card::Memory => memory::write,
         Card::Topics => topics::write,
         Card::Notifications => notifications::write,
+        Card::Briefs => briefs::write,
         Card::Spending => spending::write,
         Card::Calendar => return Err(Refusal::UnknownRow),
     };

@@ -211,7 +211,7 @@ async fn a_tap_changes_one_row_its_undo_puts_it_back_and_an_old_card_cannot_over
         change("daemon.daily_brief", json!(false), Some(json!(true))),
     )
     .await);
-    assert_eq!(off.summary, "Daily brief off");
+    assert_eq!(off.summary, "Daily briefs off");
     assert!(
         std::fs::read_to_string(&config_path)
             .unwrap()
@@ -229,7 +229,7 @@ async fn a_tap_changes_one_row_its_undo_puts_it_back_and_an_old_card_cannot_over
         change("daemon.daily_brief", json!(true), None),
     )
     .await);
-    assert_eq!(again.summary, "Daily brief on");
+    assert_eq!(again.summary, "Daily briefs on");
     match apply_to(
         &state,
         Card::Switches,
@@ -702,4 +702,63 @@ fn the_model_card_offers_a_background_model_and_its_switches_only_once_one_is_se
         card.row("background_hq_started").unwrap().value,
         json!(false)
     );
+}
+
+#[tokio::test]
+async fn the_briefs_card_shows_the_default_times_and_changes_one_row_with_undo() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = WsState::new(dir.path().join("vault"), None);
+    let card = view_of(&state, Card::Briefs).await.unwrap();
+    assert_eq!(card.row("briefs.morning").unwrap().value, json!("07:30"));
+    assert_eq!(card.row("briefs.midday").unwrap().value, json!("12:30"));
+    assert_eq!(card.row("briefs.evening").unwrap().value, json!("18:30"));
+    assert_eq!(card.row("briefs.suggest_work").unwrap().value, json!(true));
+    assert_eq!(card.row("briefs.say_nothing").unwrap().value, json!(false));
+
+    let moved = ok(apply_to(
+        &state,
+        Card::Briefs,
+        change("briefs.morning", json!("08:00"), Some(json!("07:30"))),
+    )
+    .await);
+    assert_eq!(
+        hq_db::owner_prefs::get(&state.db, "briefs.morning")
+            .unwrap()
+            .as_deref(),
+        Some("08:00")
+    );
+    let undo = moved.undo.expect("a time change can be undone");
+    assert_eq!(undo.value, json!("07:30"));
+
+    let off = ok(apply_to(
+        &state,
+        Card::Briefs,
+        change("briefs.midday", json!("off"), None),
+    )
+    .await);
+    assert!(off.undo.is_some());
+    assert_eq!(
+        view_of(&state, Card::Briefs)
+            .await
+            .unwrap()
+            .row("briefs.midday")
+            .unwrap()
+            .value,
+        json!("off")
+    );
+
+    // Refusals: not a time, the wrong kind of value, a row this card does not have.
+    for (key, value) in [
+        ("briefs.evening", json!("25:99")),
+        ("briefs.evening", json!(true)),
+        ("briefs.suggest_work", json!("yes")),
+        ("briefs.nothing", json!(true)),
+    ] {
+        assert!(
+            apply_to(&state, Card::Briefs, change(key, value, None))
+                .await
+                .is_err(),
+            "{key} should be refused"
+        );
+    }
 }
