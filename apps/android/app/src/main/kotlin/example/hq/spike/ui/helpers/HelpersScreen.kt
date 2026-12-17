@@ -119,7 +119,7 @@ private fun Feed(ui: HelpersUi, actions: HelpersActions) {
         if (ui.unanswered) item(key = "unanswered") { example.hq.spike.ui.shell.NotAnsweringLine(stringResource(R.string.helpers_offline_line), actions.onRefresh) }
         val board = ui.laneBoard
         if (ui.filter == HelperFilter.All && ui.loaded && !ui.unanswered && (board.lines.isNotEmpty() || board.quiet.isNotEmpty())) item(key = "lanes") { LanesBlock(board, picked = ui.lane, onPick = actions.onLane, onShowNeeds = { actions.onLane(null); actions.onFilter(HelperFilter.Needs) }) }
-        ui.lane?.let { lane -> item(key = "lane-picked") { LanePickedLine(lane) { actions.onLane(null) } } }
+        ui.lane?.let { lane -> item(key = "lane-picked") { LanePickedLine(lane, onClear = { actions.onLane(null) }) } }
         if (shown.isEmpty() && ui.loaded && !ui.unanswered) item { Text(emptyWords(ui.filter), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(vertical = 8.dp)) }
         items(live, key = { it.id }) { HelperCardView(it, actions) }
         if (past.isNotEmpty()) {
