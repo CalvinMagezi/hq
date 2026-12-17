@@ -871,7 +871,7 @@ mod tests {
         let now = chrono::Utc::now().timestamp();
         let mut cursors = std::collections::BTreeMap::new();
         cursors.insert(
-            "/Users/dev/.claude/projects/demo/s1.jsonl".to_string(),
+            "/Users/example/.claude/projects/demo/s1.jsonl".to_string(),
             hq_host::UsageCursor {
                 offset: 512,
                 mtime: now,
@@ -904,7 +904,7 @@ mod tests {
         let saved = host_cursors(&db, "macbook").unwrap();
         assert_eq!(
             saved
-                .get("/Users/dev/.claude/projects/demo/s1.jsonl")
+                .get("/Users/example/.claude/projects/demo/s1.jsonl")
                 .map(|c| c.offset),
             Some(512)
         );
