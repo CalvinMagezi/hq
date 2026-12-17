@@ -267,11 +267,18 @@ function AgentList({ away, offWhy, list, hosts, selectedId, showArchived, onShow
 
   return (
     <>
-      <div className="a-pane-head">
+      <div className="a-pane-head a-head-cq">
         <h2 className="a-h3">{tn('helpers_count', shown)}</h2>
-        <button type="button" disabled={away !== null} title={offWhy ?? undefined} onClick={onNew} className="a-btn compact max-[767px]:hidden">
+        <button
+          type="button"
+          disabled={away !== null}
+          title={offWhy ?? t('helpers_start_a_helper')}
+          aria-label={t('helpers_start_a_helper')}
+          onClick={onNew}
+          className="a-btn compact max-[767px]:hidden"
+        >
           <Plus className="a-ic" aria-hidden="true" />
-          {t('helpers_start_a_helper')}
+          <span className="a-cq-label">{t('helpers_start_a_helper')}</span>
         </button>
         <StopEverythingButton onClick={onStopEverything} />
         {onCollapse && (

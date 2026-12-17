@@ -171,6 +171,9 @@
 .a-panes.is-detail .a-pane-detail{display:flex}
 .a-pane-head{display:flex;align-items:center;gap:8px;min-height:56px;padding:4px 8px 4px 16px;flex:none;border-bottom:1px solid var(--hairline)}
 .a-pane-head .a-h3{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* A head with a labelled button keeps its title: below 400px the button is its icon, so "12 helpers" is not cut to "12 help…". */
+.a-head-cq{container-type:inline-size}
+@container (max-width: 400px){.a-head-cq .a-cq-label{display:none}}
 .a-back{display:inline-flex}
 .a-wrap{width:100%;max-width:760px;margin:0 auto;padding:0 16px}
 @container app (min-width:1024px){

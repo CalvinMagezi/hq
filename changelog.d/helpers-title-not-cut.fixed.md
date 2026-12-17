@@ -1,0 +1,1 @@
+**The Coding tools list keeps its count readable.** On the usual list width the head said "0 help…" because the Start a helper button took the room; below 400 px the button now shows only its plus and the count reads "12 helpers".
