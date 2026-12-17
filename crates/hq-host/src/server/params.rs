@@ -91,6 +91,9 @@ pub(super) struct PrMergeParams {
     pub(super) number: u64,
     /// The commit the owner approved. Without it the host only reports readiness.
     pub(super) approved_sha: Option<String>,
+    /// A `Co-authored-by` trailer for the squash message; checked again by the host.
+    #[serde(default)]
+    pub(super) credit: Option<String>,
 }
 
 #[derive(Deserialize)]

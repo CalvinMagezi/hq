@@ -516,4 +516,19 @@ class HelperWordsTest {
         assertEquals(rows[0].unsandboxed, HelperWords.card(w, rows[0], null, now = LocalDateTime.of(2026, 10, 21, 12, 0, 0)).unsandboxed)
         assertNull(HelperWords.card(w, rows[3], null, now = LocalDateTime.of(2026, 10, 21, 12, 0, 0)).unsandboxed)
     }
+
+    @Test fun anEndedHelperCardCarriesWhatItSaidAndWhatItWasUnsureAbout() {
+        val ended = row(status = "exited", agent = "done").copy(doneSummary = "Split the parser.\n\nAdded tests.", doneUnsure = listOf("Kept the old name", " "))
+        val card = HelperWords.card(w, ended, null, now)
+        assertEquals("It said: Split the parser. Added tests.", card.said)
+        assertEquals("Unsure about: Kept the old name", card.unsure)
+        // A helper still running shows its state, not a report; one that said nothing shows no line.
+        val running = HelperWords.card(w, row().copy(doneSummary = "x", doneUnsure = listOf("y")), null, now)
+        assertNull(running.said)
+        assertNull(running.unsure)
+        assertNull(HelperWords.card(w, row(status = "exited", agent = "done"), null, now).said)
+        val long = HelperWords.card(w, row(status = "stopped").copy(doneSummary = "x".repeat(400)), null, now).said.orEmpty()
+        assertTrue(long.endsWith("..."))
+        assertTrue(long.length < 190)
+    }
 }

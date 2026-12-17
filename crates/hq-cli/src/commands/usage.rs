@@ -232,9 +232,14 @@ fn write_rows(out: &mut dyn Write, rows: &[UsageRow]) -> Result<()> {
             0 => String::new(),
             n => format!(" ({n} unpriced)"),
         };
+        let estimated = if row.estimated_usd > 0.0 {
+            format!(" (${:.4} of it an estimate)", row.estimated_usd)
+        } else {
+            String::new()
+        };
         writeln!(
             out,
-            "  {}  {} calls, {} in / {} out, ${:.4}{unpriced}",
+            "  {}  {} calls, {} in / {} out, ${:.4}{estimated}{unpriced}",
             row.key,
             row.calls,
             format_tokens(row.input_tokens),
@@ -432,6 +437,33 @@ mod tests {
         let total = sum_rows(&by_model);
         assert_eq!(total.calls, 3);
         assert!((total.cost_usd - 0.53).abs() < 1e-9);
+    }
+
+    #[test]
+    fn estimated_copilot_dollars_are_named_as_estimates_in_the_rows() {
+        let row = UsageRow {
+            key: "gemini-4-neon".into(),
+            calls: 3,
+            input_tokens: 3_000,
+            cost_usd: 0.21,
+            estimated_usd: 0.21,
+            ..UsageRow::default()
+        };
+        let plain = UsageRow {
+            key: "billed".into(),
+            calls: 1,
+            cost_usd: 0.5,
+            ..UsageRow::default()
+        };
+        let mut out = Vec::new();
+        write_rows(&mut out, &[row, plain]).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        let line = |k: &str| text.lines().find(|l| l.contains(k)).unwrap().to_string();
+        assert!(
+            line("gemini-4-neon").contains("$0.2100 (0.2100 of it an estimate)")
+                || line("gemini-4-neon").contains("of it an estimate")
+        );
+        assert!(!line("billed").contains("estimate"));
     }
 
     #[test]

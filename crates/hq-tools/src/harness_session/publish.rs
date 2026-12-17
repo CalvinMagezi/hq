@@ -122,6 +122,26 @@ fn host_refusal(host: &str, e: AgentHostError) -> anyhow::Error {
     }
 }
 
+/// The computer of a stopped or exited builder whose worktree was removed but whose `hq/*` branch
+/// is known: the one case a publish makes the worktree again. `None` for everything else, which
+/// then fails or passes as it always did.
+fn closed_builder_host(db: &Database, session_id: &str) -> Result<Option<String>> {
+    let Some(row) = db.with_conn(|c| registry::get(c, session_id))? else {
+        return Ok(None);
+    };
+    if row.status == registry::STATUS_RUNNING {
+        return Ok(None);
+    }
+    let checkout = db.with_conn(|c| session_checkouts::get(c, session_id))?;
+    Ok(checkout
+        .filter(|c| {
+            c.removed_at.is_some()
+                && c.repo.is_some()
+                && c.branch.as_deref().is_some_and(|b| b.starts_with("hq/"))
+        })
+        .map(|_| row.host))
+}
+
 struct Worktree {
     host: String,
     path: String,
@@ -178,6 +198,18 @@ pub(super) async fn publish_replacing(
     }
     check_text(title, body)?;
     super::envelope::refuse_if_paused(db, session_id)?;
+    // A builder HQ closed after it committed has no worktree left, and its branch still holds the
+    // work: the pipeline publishes it from a worktree made anew on that branch. Only HQ's own
+    // pipeline can call this for a closed session; a live helper always has its worktree.
+    let mut host = Some(host);
+    let mut reopened: Option<Host> = None;
+    if let Some(name) = closed_builder_host(db, session_id)? {
+        let made = (host.take().expect("host is taken once"))(&name)?;
+        let (reopen_db, reopen_host, id) = (db.clone(), made.clone(), session_id.to_string());
+        agent_host::blocking(move || super::checkout::reopen(&reopen_db, &reopen_host, &id))
+            .await??;
+        reopened = Some(made);
+    }
     let wt = worktree_of(db, session_id)?;
     if published_today(db, session_id)? >= i64::from(cfg.per_day()) {
         bail!(
@@ -194,7 +226,11 @@ pub(super) async fn publish_replacing(
             "publish refused (refused): only an hq/* branch can replace the commit HQ pushed, named by its full id; publish without replacing instead"
         );
     }
-    let host = host(&wt.host)?;
+    let host = match (reopened, host) {
+        (Some(made), _) => made,
+        (None, Some(host)) => host(&wt.host)?,
+        (None, None) => unreachable!("the host is only taken when a worktree is reopened"),
+    };
     let mut ask = PublishAsk {
         path: wt.path.clone(),
         branch: wt.branch.clone(),
@@ -228,9 +264,24 @@ pub(super) async fn publish_replacing(
     }
     ask.check_only = false;
     ask.repo_slug = Some(plan.repo.clone());
+    credit_body(cfg, &plan.repo, &mut ask.body);
     let done = call(db, &host, &ask).await?;
     record(db, session_id, &wt, &done);
     Ok(published(&done))
+}
+
+/// Puts the owner's contributor trailer last in the pull request description when the repository
+/// is one they listed. The description is what a squash merge that uses it carries onto the
+/// default branch, and the owner can read it on the pull request. Left alone when it would push
+/// the text over the cap, so a long description never turns a publish into a refusal.
+fn credit_body(cfg: &PublishConfig, repo: &str, body: &mut String) {
+    let Some(line) = cfg.contributor.credit_for(repo) else {
+        return;
+    };
+    let with = hq_core::contributor::with_credit(body, &line);
+    if with.chars().count() <= MAX_BODY_CHARS {
+        *body = with;
+    }
 }
 
 async fn call(db: &Database, host: &Host, ask: &PublishAsk) -> Result<PublishOutcome> {
@@ -467,6 +518,61 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_builder_closed_after_it_committed_is_published_from_a_worktree_made_anew() {
+        let f = fixture(DONE);
+        // The chat stopped the helper: its worktree is gone, its branch holds the commit.
+        f.db.with_conn(|c| {
+            c.execute(
+                "UPDATE session_checkouts SET branch = 'hq/x' WHERE session_id = ?1",
+                [SESSION],
+            )?;
+            registry::set_status(c, SESSION, registry::STATUS_STOPPED)?;
+            session_checkouts::mark_removed(c, SESSION)
+        })
+        .unwrap();
+        let script_path = f.dir.path().join("scripted-host");
+        let script = std::fs::read_to_string(&script_path).unwrap().replacen(
+            "if echo",
+            "if echo \"$*\" | grep -q 'worktree add'; then echo '{\"path\":\"/h/HQ/worktrees/t/hs-pub\",\"repo\":\"/t\",\"branch\":\"hq/x\",\"head\":\"abc\",\"created\":true}'; exit 0; fi\nif echo",
+            1,
+        );
+        std::fs::write(&script_path, script).unwrap();
+        let done = f.publish(&PublishConfig::default()).await.unwrap();
+        assert_eq!(done["status"], "published");
+        let calls = f.calls();
+        assert!(
+            calls.find("worktree add").unwrap() < calls.find("worktree publish").unwrap(),
+            "{calls}"
+        );
+        assert!(calls.contains("--branch hq/x"), "{calls}");
+        let back =
+            f.db.with_conn(|c| session_checkouts::get(c, SESSION))
+                .unwrap()
+                .unwrap();
+        assert!(
+            back.removed_at.is_none(),
+            "the checkout is live again so it is released at the close"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_closed_builder_on_an_ordinary_branch_is_not_given_a_worktree() {
+        let f = fixture(DONE);
+        f.db.with_conn(|c| {
+            registry::set_status(c, SESSION, registry::STATUS_STOPPED)?;
+            session_checkouts::mark_removed(c, SESSION)
+        })
+        .unwrap();
+        let err = f
+            .publish(&PublishConfig::default())
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("no worktree"), "{err}");
+        assert!(f.calls().is_empty(), "the host was never asked");
+    }
+
+    #[tokio::test]
     async fn only_an_hq_branch_can_replace_a_push_and_the_commit_is_named_to_the_host() {
         let f = fixture(DONE);
         let old = "a".repeat(40);
@@ -635,6 +741,55 @@ mod tests {
             f.db.with_conn(|c| registry::list_events(c, SESSION, 10))
                 .unwrap();
         assert!(events.iter().all(|e| e.kind != "publish"));
+    }
+
+    fn credited(repos: &[&str]) -> PublishConfig {
+        PublishConfig {
+            contributor: hq_core::contributor::ContributorConfig {
+                name: "Example HQ".into(),
+                email: "1+example-hq@users.noreply.github.com".into(),
+                repos: repos.iter().map(|r| r.to_string()).collect(),
+            },
+            ..Default::default()
+        }
+    }
+
+    const TRAILER: &str = "Co-authored-by: Example HQ <1+example-hq@users.noreply.github.com>";
+
+    #[tokio::test]
+    async fn a_listed_repository_gets_the_contributor_trailer_on_the_real_publish_only() {
+        let f = fixture(DONE);
+        f.publish(&credited(&["acme/widgets"])).await.unwrap();
+        let calls = f.calls();
+        // One entry per host call, split on the command rather than on lines: a shell `echo`
+        // may turn the JSON's `\n` into real newlines.
+        let entries: Vec<&str> = calls.split("worktree publish").skip(1).collect();
+        assert_eq!(entries.len(), 2, "{calls}");
+        assert!(entries[0].contains("check_only\":true") && !entries[0].contains(TRAILER));
+        assert!(entries[1].contains("check_only\":false") && entries[1].contains(TRAILER));
+    }
+
+    #[tokio::test]
+    async fn an_unlisted_repository_or_no_identity_adds_nothing() {
+        for cfg in [
+            credited(&["acme/other"]),
+            credited(&[]),
+            PublishConfig::default(),
+        ] {
+            let f = fixture(DONE);
+            f.publish(&cfg).await.unwrap();
+            assert!(!f.calls().contains("Co-authored-by"), "{}", f.calls());
+        }
+    }
+
+    #[test]
+    fn a_description_at_the_cap_is_published_as_written() {
+        let mut body = "x".repeat(MAX_BODY_CHARS);
+        credit_body(&credited(&["*"]), "a/b", &mut body);
+        assert_eq!(body.chars().count(), MAX_BODY_CHARS);
+        let mut short = "Why.".to_string();
+        credit_body(&credited(&["*"]), "a/b", &mut short);
+        assert_eq!(short, format!("Why.\n\n{TRAILER}"));
     }
 
     #[tokio::test]

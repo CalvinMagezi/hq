@@ -48,7 +48,9 @@ pub async fn run_heartbeat(vault_path: &Path) -> Result<()> {
 /// Delegates to the real implementation in hq-daemon which uses hq-memory internally.
 pub async fn run_memory_consolidation(vault_path: &Path, db: &Database) -> Result<()> {
     let vault_path_buf = vault_path.to_path_buf();
-    let router = Arc::new(hq_llm::router::LlmRouter::from_env()) as Arc<dyn LlmProvider>;
+    let router = Arc::new(hq_llm::router::LlmRouter::from_env_for(Some(
+        hq_core::config::BackgroundWork::Background,
+    ))) as Arc<dyn LlmProvider>;
     match hq_daemon::run_memory_cycle(db, &vault_path_buf, Some(router)).await {
         Ok(()) => {
             tracing::debug!("memory-consolidation: cycle complete");

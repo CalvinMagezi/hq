@@ -178,6 +178,7 @@ pub(super) async fn request_merge_for(
         repo: repo.clone(),
         number,
         approved_sha: None,
+        credit: None,
     };
     let ready = call(&host, read).await?;
     if !ready.repo.eq_ignore_ascii_case(&repo) || ready.number != number {
@@ -194,6 +195,7 @@ pub(super) async fn request_merge_for(
         ),
         Gate::Merge => {
             let go = MergeAsk {
+                credit: cfg.contributor.credit_for(&repo),
                 repo,
                 number,
                 approved_sha: Some(ready.head_sha.clone()),

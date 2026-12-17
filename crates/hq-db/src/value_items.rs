@@ -1,7 +1,8 @@
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use hq_core::types::{
-    DEVICE_ONLY_SOURCES, DIGEST_SOURCES, NUDGE_DAILY_CAP, ValueItem, ValueKind, ValueState,
+    DEVICE_ONLY_SOURCES, DIGEST_SOURCES, NUDGE_DAILY_CAP, TIP_DAILY_CAP, TIP_SOURCES, ValueItem,
+    ValueKind, ValueState,
 };
 use rusqlite::{OptionalExtension, Row, params};
 
@@ -130,17 +131,31 @@ pub fn expire_superseded(db: &Database, source_task: &str, keep_key: &str) -> Re
 /// Canonical emit: atomically insert unless an active or dismissed item with
 /// the same (kind, dedup_key) already exists, in which case collapse (skip).
 /// Housekeeping nudges and digests share one budget of [`NUDGE_DAILY_CAP`] per rolling
-/// 24 hours: past it the item is dropped, not queued, so a producer that retries on its own
-/// schedule says it again later. Items the owner has to answer are never held back.
-/// Best-effort callers ignore the result.
+/// 24 hours, of which tips and digests about habits ([`TIP_SOURCES`]) may use [`TIP_DAILY_CAP`],
+/// and a source the owner keeps leaving unread stops for a while ([`crate::nudge_backoff`]).
+/// Past a limit the item is dropped, not queued, so a producer that retries on its own
+/// schedule says it again later, and the drop is counted in the nudge ledger under its rule.
+/// Items the owner has to answer are never held back. Best-effort callers ignore the result.
 pub fn emit(db: &Database, item: &ValueItem) -> Result<()> {
     db.with_conn(|c| {
         let tx = rusqlite::Transaction::new_unchecked(c, rusqlite::TransactionBehavior::Immediate)?;
-        if item.counts_against_nudge_budget() && nudge_budget_spent(&tx)? {
+        if item.counts_against_nudge_budget()
+            && let Some(rule) = held_back(&tx, &item.source_task)?
+        {
             tracing::debug!(
                 source = %item.source_task,
-                "inbox nudge budget spent for today; item not raised"
+                rule,
+                "inbox nudge held back; item not raised"
             );
+            crate::nudge_ledger::record_throttled(
+                &tx,
+                &item.source_task,
+                crate::nudge_ledger::Outcome::Withheld,
+                rule,
+                Utc::now().timestamp(),
+                HELD_LEDGER_WINDOW_SECS,
+            )?;
+            tx.commit()?;
             return Ok(());
         }
         if let Some(key) = &item.dedup_key {
@@ -161,15 +176,38 @@ pub fn emit(db: &Database, item: &ValueItem) -> Result<()> {
     })
 }
 
-/// Whether the housekeeping nudges raised in the last 24 hours already fill [`NUDGE_DAILY_CAP`].
-/// Dismissed and expired ones count: the budget is about what was raised, not what is still open.
-fn nudge_budget_spent(c: &rusqlite::Connection) -> Result<bool> {
+/// A producer that retries every pass is written to the nudge ledger once per this long.
+const HELD_LEDGER_WINDOW_SECS: i64 = 6 * 3600;
+
+/// Why a housekeeping item from `source` may not be raised now, if it may not: `daily_cap` (the
+/// whole budget is spent), `tip_cap` (a tip, and the tips' share is spent) or `ignored` (the owner
+/// has left the last few of this source unread).
+fn held_back(c: &rusqlite::Connection, source: &str) -> Result<Option<&'static str>> {
+    if budget_used(c, None)? >= NUDGE_DAILY_CAP {
+        return Ok(Some("daily_cap"));
+    }
+    if TIP_SOURCES.contains(&source) && budget_used(c, Some(TIP_SOURCES))? >= TIP_DAILY_CAP {
+        return Ok(Some("tip_cap"));
+    }
+    if crate::nudge_backoff::backed_off(c, source, Utc::now())? {
+        return Ok(Some("ignored"));
+    }
+    Ok(None)
+}
+
+/// How many housekeeping nudges raised in the last 24 hours came from `only` (every budgeted
+/// source when `None`). Dismissed and expired ones count: the budget is about what was raised, not
+/// what is still open.
+fn budget_used(c: &rusqlite::Connection, only: Option<&[&str]>) -> Result<usize> {
     let since = ts(&(Utc::now() - chrono::Duration::hours(24)));
-    let sources: Vec<&str> = DEVICE_ONLY_SOURCES
-        .iter()
-        .chain(DIGEST_SOURCES)
-        .copied()
-        .collect();
+    let sources: Vec<&str> = match only {
+        Some(list) => list.to_vec(),
+        None => DEVICE_ONLY_SOURCES
+            .iter()
+            .chain(DIGEST_SOURCES)
+            .copied()
+            .collect(),
+    };
     let marks = vec!["?"; sources.len()].join(",");
     let sql = format!(
         "SELECT COUNT(*) FROM value_items WHERE created_at >= ? AND owner_only = 0 \
@@ -178,7 +216,7 @@ fn nudge_budget_spent(c: &rusqlite::Connection) -> Result<bool> {
     let mut args: Vec<&dyn rusqlite::ToSql> = vec![&since];
     args.extend(sources.iter().map(|s| s as &dyn rusqlite::ToSql));
     let n: i64 = c.query_row(&sql, args.as_slice(), |r| r.get(0))?;
-    Ok(n as usize >= NUDGE_DAILY_CAP)
+    Ok(n as usize)
 }
 
 /// Dismiss every open item from `source_task` carrying `dedup_key` (never deletes).
@@ -1598,6 +1636,68 @@ mod tests {
             list_by_state(&db, ValueState::Pending).unwrap().len(),
             NUDGE_DAILY_CAP + 1
         );
+    }
+
+    #[test]
+    fn tips_cannot_take_the_slots_something_broken_needs() {
+        use hq_core::types::{
+            ADOPTION_DIGEST_SOURCE, COLLECTION_TIP_SOURCE, HOST_BEHIND_SOURCE, LANE_QUOTA_SOURCE,
+            TIP_DAILY_CAP, VAULT_HEALTH_SOURCE,
+        };
+        let db = open_db();
+        // Three tips arrive first, as they would on a Monday: only the tips' share gets through.
+        for source in [
+            ADOPTION_DIGEST_SOURCE,
+            COLLECTION_TIP_SOURCE,
+            VAULT_HEALTH_SOURCE,
+        ] {
+            emit(&db, &ValueItem::new(source, ValueKind::Fyi, "t", "b")).unwrap();
+        }
+        assert_eq!(
+            list_by_state(&db, ValueState::Pending).unwrap().len(),
+            TIP_DAILY_CAP
+        );
+        // So a lagging computer and a lane's allowance still have room.
+        for source in [HOST_BEHIND_SOURCE, LANE_QUOTA_SOURCE] {
+            emit(&db, &ValueItem::new(source, ValueKind::Fyi, "t", "b")).unwrap();
+        }
+        assert_eq!(
+            list_by_state(&db, ValueState::Pending).unwrap().len(),
+            TIP_DAILY_CAP + 2
+        );
+        // What was held back is counted, once per rule and source, not once per retry.
+        for _ in 0..4 {
+            emit(
+                &db,
+                &ValueItem::new(COLLECTION_TIP_SOURCE, ValueKind::Fyi, "t", "b"),
+            )
+            .unwrap();
+        }
+        let by_rule = db
+            .with_conn(|c| crate::nudge_ledger::withheld_by_rule(c, Utc::now().timestamp()))
+            .unwrap();
+        assert_eq!(by_rule.get("tip_cap"), Some(&2), "{by_rule:?}");
+    }
+
+    #[test]
+    fn a_source_left_unread_three_times_stops_and_is_counted() {
+        use hq_core::types::ADOPTION_DIGEST_SOURCE;
+        let db = open_db();
+        for days in [21, 14, 7] {
+            let mut old = ValueItem::new(ADOPTION_DIGEST_SOURCE, ValueKind::Fyi, "old", "b");
+            old.created_at = Utc::now() - chrono::Duration::days(days);
+            insert(&db, &old).unwrap();
+        }
+        emit(
+            &db,
+            &ValueItem::new(ADOPTION_DIGEST_SOURCE, ValueKind::Fyi, "new", "b"),
+        )
+        .unwrap();
+        assert_eq!(list_by_state(&db, ValueState::Pending).unwrap().len(), 3);
+        let by_rule = db
+            .with_conn(|c| crate::nudge_ledger::withheld_by_rule(c, Utc::now().timestamp()))
+            .unwrap();
+        assert_eq!(by_rule.get("ignored"), Some(&1), "{by_rule:?}");
     }
 
     #[test]

@@ -941,3 +941,51 @@ async fn valid_files_unsupported_extensions_and_deletions_pass_the_syntax_gate()
     fs::remove_file(f.dest.join("edit.txt")).unwrap();
     syntax_gate(&f.changes().unwrap()).await.unwrap();
 }
+
+fn credited_tool(f: &Fixture, server: &MockServer, repos: &[&str]) -> GithubWriteTool {
+    let mut tool = app_tool(f, server, Vec::new());
+    tool.contributor = Some(hq_core::contributor::ContributorConfig {
+        name: "Example HQ".into(),
+        email: "1+example-hq@users.noreply.github.com".into(),
+        repos: repos.iter().map(|r| r.to_string()).collect(),
+    });
+    tool
+}
+
+const TRAILER: &str = "Co-authored-by: Example HQ <1+example-hq@users.noreply.github.com>";
+
+#[tokio::test]
+async fn a_listed_repository_gets_the_contributor_trailer_on_the_commit_and_the_pr() {
+    let f = Fixture::new();
+    connect_app(&f, false);
+    fs::write(f.dest.join("edit.txt"), b"different").unwrap();
+    let server = github(None, 200).await;
+    mount_app_token(&server).await;
+    credited_tool(&f, &server, &[REPO])
+        .execute(args("fix", "Fix it\n\nWhy."))
+        .await
+        .unwrap();
+    let commit = &bodies(&server, "POST", "git/commits").await[0];
+    assert_eq!(
+        commit["message"],
+        format!("Fix it\n\nWhy.\n\n{TRAILER}"),
+        "the trailer is the last paragraph of the commit message"
+    );
+    let pr = &bodies(&server, "POST", "pulls").await[0];
+    assert_eq!(pr["body"], TRAILER);
+}
+
+#[tokio::test]
+async fn an_unlisted_repository_gets_no_trailer() {
+    let f = Fixture::new();
+    connect_app(&f, false);
+    fs::write(f.dest.join("edit.txt"), b"different").unwrap();
+    let server = github(None, 200).await;
+    mount_app_token(&server).await;
+    credited_tool(&f, &server, &["someone/else"])
+        .execute(args("fix", "Fix it"))
+        .await
+        .unwrap();
+    let commit = &bodies(&server, "POST", "git/commits").await[0];
+    assert_eq!(commit["message"], "Fix it");
+}
