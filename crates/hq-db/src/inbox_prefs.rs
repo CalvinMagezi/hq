@@ -134,6 +134,7 @@ pub const NOTICE_KEYS: &[&str] = &[
     "host-unreachable-",
     "host-lockdown-",
     "disk-watchdog-",
+    "disk-low-",
     "self-apply-",
     "bash-sandbox-refusing-",
     "subagent-run-",

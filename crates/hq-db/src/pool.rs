@@ -4,6 +4,7 @@ use rusqlite::Connection;
 use std::path::Path;
 use tracing::{info, warn};
 
+use crate::disk_guard::DiskGuard;
 use crate::migrations;
 
 /// Performance pragmas applied to every new connection in the pool.
@@ -158,6 +159,8 @@ fn make_private(db_path: &Path) {
 #[derive(Clone)]
 pub struct Database {
     pool: Pool<SqliteConnectionManager>,
+    /// Frees the disk reserve beside a file database when space runs out. None for in-memory.
+    guard: Option<std::sync::Arc<DiskGuard>>,
 }
 
 impl Database {
@@ -209,7 +212,10 @@ impl Database {
         }
 
         info!(path = %db_path.display(), "database opened (pooled, max_size=8)");
-        Ok(Self { pool })
+        Ok(Self {
+            pool,
+            guard: Some(std::sync::Arc::new(DiskGuard::new(db_path))),
+        })
     }
 
     /// Open an existing database without creating it or running migrations, for a short-lived
@@ -222,7 +228,10 @@ impl Database {
             .max_size(1)
             .connection_timeout(std::time::Duration::from_secs(10))
             .build(SqliteConnectionManager::file(db_path))?;
-        Ok(Self { pool })
+        Ok(Self {
+            pool,
+            guard: Some(std::sync::Arc::new(DiskGuard::new(db_path))),
+        })
     }
 
     /// Open an in-memory database (for testing).
@@ -235,7 +244,7 @@ impl Database {
         let conn = pool.get()?;
         migrations::run(&conn)?;
 
-        Ok(Self { pool })
+        Ok(Self { pool, guard: None })
     }
 
     /// Execute a closure with a database connection from the pool.
@@ -244,11 +253,18 @@ impl Database {
     where
         F: FnOnce(&Connection) -> Result<T>,
     {
+        if let Some(guard) = &self.guard {
+            guard.before_write();
+        }
         let conn = self
             .pool
             .get()
             .map_err(|e| anyhow::anyhow!("pool error: {}", e))?;
-        f(&conn)
+        let out = f(&conn);
+        if let (Err(e), Some(guard)) = (&out, &self.guard) {
+            guard.after_error(e);
+        }
+        out
     }
 }
 
@@ -424,5 +440,48 @@ mod idle_connection_tests {
             h.join().unwrap().unwrap();
         }
         assert!(db.pool.state().connections >= 4);
+    }
+
+    /// The reserve is given up when a write really meets "database or disk is full". SQLite
+    /// raises the same error when the file reaches `max_page_count`, which makes it testable
+    /// without filling a disk.
+    #[test]
+    fn a_write_refused_for_space_frees_the_reserve_so_the_next_one_lands() {
+        use hq_core::disk_reserve::{create, held_bytes, reserve_path};
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("vault.db");
+        let db = Database::open(&path).unwrap();
+        create(&reserve_path(&path), 1024 * 1024).unwrap();
+
+        let outcome = db.with_conn(|c| {
+            c.execute_batch("CREATE TABLE fill (v BLOB)")?;
+            let pages: i64 = c.query_row("PRAGMA page_count", [], |r| r.get(0))?;
+            c.pragma_update(None, "max_page_count", pages + 8)?;
+            for _ in 0..200 {
+                c.execute("INSERT INTO fill (v) VALUES (zeroblob(4096))", [])?;
+            }
+            Ok(())
+        });
+        let err = outcome.expect_err("the size limit must refuse the writes");
+        assert!(crate::disk_guard::is_disk_full(&err), "{err:#}");
+        assert_eq!(held_bytes(&reserve_path(&path)), 0, "the reserve was freed");
+
+        // The reserve being gone is what lets later writes land on a real full disk; here the
+        // limit is per connection, so the proof is that nothing else broke.
+        db.with_conn(|c| Ok(c.execute_batch("SELECT 1")?)).unwrap();
+    }
+
+    #[test]
+    fn an_error_that_is_not_about_space_leaves_the_reserve_alone() {
+        use hq_core::disk_reserve::{create, held_bytes, reserve_path};
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("vault.db");
+        let db = Database::open(&path).unwrap();
+        create(&reserve_path(&path), 1024 * 1024).unwrap();
+        assert!(
+            db.with_conn(|c| Ok(c.execute_batch("SELECT * FROM no_such_table")?))
+                .is_err()
+        );
+        assert_eq!(held_bytes(&reserve_path(&path)), 1024 * 1024);
     }
 }

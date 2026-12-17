@@ -270,6 +270,8 @@ impl TickCounter {
 /// posts to a relay or asks a provider for usage. Lite also runs none of the startup hooks (the
 /// agent-worker loop, the session event loops over remote hosts, decision routes).
 const LITE_DAEMON_TASKS: &[&str] = &[
+    // Local only: makes and frees one file beside the database, and tells the owner storage is low.
+    "disk-reserve",
     // Keeps the keyword index in step with notes edited outside the web app; under Lite the
     // task stops there and embeds nothing.
     "embeddings",
@@ -505,6 +507,10 @@ fn default_tasks() -> Vec<DaemonTask> {
             Duration::from_secs(720),
         ),
         DaemonTask::with_default_timeout("disk-watchdog", Duration::from_secs(21600)),
+        // Keeps the safety reserve beside the database made while there is room, and says so, once
+        // a day at most, when storage is too low to hold it. Every edition: it is the phone's
+        // storage that runs out first.
+        DaemonTask::with_default_timeout("disk-reserve", Duration::from_secs(30)),
         // HQ Suite storage: orphan pictures, aged-out originals, the budget (`suite.governor`).
         DaemonTask::with_default_timeout("suite-governor", Duration::from_secs(21600)),
         // Scheduled PDF and PNG snapshots of listed dashboard notes. Off unless
@@ -721,6 +727,7 @@ async fn dispatch_task(
             }
         }
         "disk-watchdog" => tasks_periodic::run_disk_watchdog(vault_path, db, config).await,
+        "disk-reserve" => tasks_periodic::run_disk_reserve(db, config).await,
         "suite-governor" => tasks_periodic::run_suite_governor(vault_path, config).await,
         "suite-dashboard-refresh" => {
             tasks_periodic::run_suite_dashboard_refresh(vault_path, db, config).await
