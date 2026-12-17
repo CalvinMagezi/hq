@@ -1,0 +1,1 @@
+Approving a connector connection (such as claude.ai) no longer gets stuck when HQ has no model yet. The consent page at `/connect` is now left out of the first-run redirect, so an owner can approve the connection first and set a model afterwards. Every other page still goes to setup on a fresh install.

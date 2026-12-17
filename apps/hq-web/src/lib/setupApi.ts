@@ -73,6 +73,15 @@ export function keyState(row: { configured: boolean; source?: 'config' | 'env' |
   return row.configured ? 'configured' : 'not_set'
 }
 
+/** Pages the first-run redirect leaves alone: setup itself, and the connector consent page, which an owner must reach before any model is set. */
+const SETUP_EXEMPT_PATHS = ['/setup', '/connect']
+
+/** True when a visitor on this path is never sent to setup. Takes a pathname, so a query string or a trailing slash does not matter. */
+export function isSetupExempt(pathname: string): boolean {
+  const path = pathname.split(/[?#]/)[0].replace(/\/+$/, '') || '/'
+  return SETUP_EXEMPT_PATHS.includes(path)
+}
+
 /** Setup is offered only to a fresh install that can accept a key safely. */
 export const shouldRedirectToSetup = (s: SetupStatus) => s.needs_setup && s.available
 
