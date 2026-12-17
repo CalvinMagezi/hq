@@ -206,7 +206,14 @@ while [ $# -gt 0 ]; do
 done
 [ -f "$store/$s.$a" ] || exit 44
 if [ "$w" = 1 ]; then
-  xxd -r -p "$store/$s.$a"; echo
+  # Hex back to bytes with the shell alone: `xxd` is not on every machine that runs these tests.
+  hex=$(cat "$store/$s.$a")
+  while [ -n "$hex" ]; do
+    byte=${{hex%"${{hex#??}}"}}
+    hex=${{hex#??}}
+    printf "\\$(printf '%03o' "0x$byte")"
+  done
+  echo
 fi
 exit 0
 "#,
