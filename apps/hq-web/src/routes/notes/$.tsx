@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
-import { lazy, Suspense, useState, useCallback, useMemo, useRef } from 'react'
+import { lazy, Suspense, useState, useCallback, useMemo, useRef, type CSSProperties } from 'react'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -26,6 +26,8 @@ import { useHQStore } from '~/store/hqStore'
 import { CopyPathMenu, type CopyMenuState } from '~/components/CopyPathMenu'
 import { ExportMenu, type ExportMenuState } from '~/components/ExportMenu'
 import { usePersistedState } from '~/lib/usePersistedState'
+import { useAppAtLeast } from '~/lib/useAppWidth'
+import { acceptNoteWidth, DEFAULT_NOTE_WIDTH, noteWidthCss } from '~/lib/noteWidth'
 import { NoteTasks } from '~/components/tasks/NoteTasks'
 import { AskDock, focusAsk } from '~/components/notes/AskDock'
 import { FolderView, NoteBar, NoteLayout, NoteMeta, SiblingLinks, BackLink } from '~/components/vault/NoteViews'
@@ -38,6 +40,8 @@ import '~/components/vault/notes.css'
 const MD_ZOOM_MIN = 0.7
 const MD_ZOOM_MAX = 1.6
 const MD_ZOOM_STEP = 0.1
+/** The width from which the About panel docks beside the note (the panes' own rule). */
+const DOCKED_FROM = 1400
 
 // Lazy-load heavy viewer components to reduce initial bundle
 const PdfViewer = lazy(() => import('~/components/PdfViewer').then(m => ({ default: m.PdfViewer })))
@@ -142,6 +146,9 @@ function VaultFileView({ filePath, content, hash, topics }: {
     const [editing, setEditing] = useState(false)
     const [moving, setMoving] = useState(false)
     const [sideOpen, setSideOpen] = useState(false)
+    // From 1400 px the About panel is docked beside the note and can be folded away for good; below that it is a sheet.
+    const docked = useAppAtLeast(DOCKED_FROM)
+    const [aboutHidden, setAboutHidden] = usePersistedState('hq-note-about-hidden', false, (v) => typeof v === 'boolean')
     const [exporting, setExporting] = useState<NoteExportFormat | null>(null)
     const inHub = useInHub()
     const lite = useEdition() === 'lite'
@@ -161,6 +168,8 @@ function VaultFileView({ filePath, content, hash, topics }: {
         1,
         (v) => typeof v === 'number' && v >= MD_ZOOM_MIN && v <= MD_ZOOM_MAX,
     )
+
+    const [noteWidth, setNoteWidth] = usePersistedState('hq-md-width', DEFAULT_NOTE_WIDTH, acceptNoteWidth)
 
     const setMdZoomPersisted = useCallback(
         (z: number) => setMdZoom(Math.max(MD_ZOOM_MIN, Math.min(MD_ZOOM_MAX, +z.toFixed(1)))),
@@ -359,7 +368,7 @@ ${safeHtml}
 
     const body = (
         <Suspense fallback={<span role="status" className="a-skel t" aria-label={t('notes_viewer_loading')} />}>
-            <div className="an-md">
+            <div className="an-md" style={{ '--note-w': noteWidthCss(noteWidth) } as CSSProperties}>
                 {isMd && <NoteMeta path={filePath} />}
                 {isMd && !editing && filePath.startsWith('Notebooks/') && <TopicChips path={filePath} kind="note" topics={topics} />}
                 {viewer}
@@ -378,7 +387,9 @@ ${safeHtml}
                 filePath={filePath}
                 side={isMd ? <AboutNote path={filePath} /> : undefined}
                 sideOpen={sideOpen}
-                onToggleSide={() => setSideOpen(!sideOpen)}
+                sideHidden={aboutHidden}
+                docked={docked}
+                onToggleSide={() => (docked ? setAboutHidden(!aboutHidden) : setSideOpen(!sideOpen))}
                 onMore={(e) => {
                     const rect = e.currentTarget.getBoundingClientRect()
                     setCopyMenu({ relPath: filePath, x: rect.right - 300, y: rect.bottom + 6 })
@@ -421,6 +432,7 @@ ${safeHtml}
                     onLarger: () => setMdZoomPersisted(mdZoom + MD_ZOOM_STEP),
                     onReset: () => setMdZoomPersisted(1),
                 } : undefined}
+                width={isMd ? { value: noteWidth, onChange: setNoteWidth } : undefined}
             />
             <ExportMenu menu={exportMenu} options={exportOptions} busy={exporting} title={filePath.split('/').pop()?.replace(/\.md$/, '') ?? 'note'} onPick={startExport} onClose={closeExportMenu} />
             {askShared && (

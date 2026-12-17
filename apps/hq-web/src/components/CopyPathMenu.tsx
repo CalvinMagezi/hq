@@ -4,6 +4,7 @@ import { t } from '~/strings'
 import { getNote, getVaultRoot } from '~/lib/vaultApi'
 import '~/components/vault/notes.css'
 import { copyNoteLink, mintNoteLink } from '~/lib/noteLink'
+import { NOTE_WIDTHS, type NoteWidth } from '~/lib/noteWidth'
 
 /** The note's text size, shown in the menu on a note and changed from there. */
 export interface ZoomControl {
@@ -14,6 +15,12 @@ export interface ZoomControl {
     onSmaller: () => void
     onLarger: () => void
     onReset: () => void
+}
+
+/** How wide the note's column reads, shown in the same menu. */
+export interface WidthControl {
+    value: NoteWidth
+    onChange: (width: NoteWidth) => void
 }
 
 export interface CopyMenuState {
@@ -45,12 +52,13 @@ async function copyText(text: string): Promise<boolean> {
  * The More menu of a note: its link, its text, its path and the text size. Rendered when `menu` is set,
  * anchored under the button and clamped to the viewport.
  */
-export function CopyPathMenu({ menu, onClose, onLinked, zoom }: {
+export function CopyPathMenu({ menu, onClose, onLinked, zoom, width }: {
     menu: CopyMenuState | null
     onClose: () => void
     /** Called once the note carries its id, so an open editor saves from the new version. */
     onLinked?: (path: string) => void
     zoom?: ZoomControl
+    width?: WidthControl
 }) {
     const [copied, setCopied] = useState<'link' | 'rel' | 'abs' | 'content' | null>(null)
     const [linkFailed, setLinkFailed] = useState(false)
@@ -84,7 +92,7 @@ export function CopyPathMenu({ menu, onClose, onLinked, zoom }: {
 
     const MENU_W = 300
     const isNote = menu.relPath.endsWith('.md')
-    const MENU_H = 56 * (isNote ? 5 : 3) + (zoom ? 56 : 0)
+    const MENU_H = 56 * (isNote ? 5 : 3) + (zoom ? 56 : 0) + (width ? 84 : 0)
     const left = Math.max(8, Math.min(menu.x, window.innerWidth - MENU_W - 8))
     const top = Math.max(8, Math.min(menu.y, window.innerHeight - MENU_H - 8))
 
@@ -162,6 +170,19 @@ export function CopyPathMenu({ menu, onClose, onLinked, zoom }: {
                         {zoom.modified && (
                             <button type="button" className="a-link" onClick={zoom.onReset}>{t('notes_text_reset')}</button>
                         )}
+                    </div>
+                </>
+            )}
+            {width && (
+                <>
+                    {!zoom && <div className="a-menu-sep" />}
+                    <div className="an-zoom an-width" role="radiogroup" aria-label={t('notes_reading_width')}>
+                        <span>{t('notes_reading_width')}</span>
+                        {NOTE_WIDTHS.map((w) => (
+                            <button key={w} type="button" role="radio" aria-checked={width.value === w} className="an-width-opt" onClick={() => width.onChange(w)}>
+                                {t(`notes_width_${w}`)}
+                            </button>
+                        ))}
                     </div>
                 </>
             )}

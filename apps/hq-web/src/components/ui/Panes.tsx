@@ -12,6 +12,8 @@ export interface PanesProps {
   side?: ReactNode
   showDetail?: boolean
   sideOpen?: boolean
+  /** Hides the details pane where it is docked (from 1400 px); the place decides when to set it. */
+  sideHidden?: boolean
   /** Accessible names for the panes. */
   listLabel?: string
   detailLabel?: string
@@ -36,13 +38,14 @@ export function paneMax(limit: number, total: number, others: number): number {
 }
 
 /** The class list for `.a-panes`, the design's one layout for a list and its open item. */
-export function panesClass({ list, side, showDetail, sideOpen, className }: Pick<PanesProps, 'list' | 'side' | 'showDetail' | 'sideOpen' | 'className'>): string {
+export function panesClass({ list, side, showDetail, sideOpen, sideHidden, className }: Pick<PanesProps, 'list' | 'side' | 'showDetail' | 'sideOpen' | 'sideHidden' | 'className'>): string {
   return [
     'a-panes hq-panes',
     list === undefined ? 'no-list' : '',
     side === undefined ? '' : 'has-side',
     showDetail ? 'is-detail' : '',
     sideOpen ? 'side-open' : '',
+    sideHidden ? 'side-hidden' : '',
     className ?? '',
   ]
     .filter(Boolean)
@@ -56,7 +59,7 @@ function sideDocked(grid: HTMLElement | null): boolean {
 }
 
 /** A list, the open item and its details at every width (AlignedShell 2), from the design's pane classes. */
-export function Panes({ list, detail, side, showDetail, sideOpen, listLabel, detailLabel, sideLabel, className, resizeKey }: PanesProps) {
+export function Panes({ list, detail, side, showDetail, sideOpen, sideHidden, listLabel, detailLabel, sideLabel, className, resizeKey }: PanesProps) {
   const grid = useRef<HTMLDivElement>(null)
   const key = resizeKey ?? ''
   // Null is "as the place's style draws it" (a place may set its own widths); a number is the person's choice.
@@ -75,7 +78,7 @@ export function Panes({ list, detail, side, showDetail, sideOpen, listLabel, det
       ? ({ ...(listW !== null ? { '--list-w': `${listW}px` } : {}), ...(sideW !== null ? { '--side-w': `${sideW}px` } : {}) } as CSSProperties)
       : undefined
   return (
-    <div ref={grid} className={panesClass({ list, side, showDetail, sideOpen, className })} style={style}>
+    <div ref={grid} className={panesClass({ list, side, showDetail, sideOpen, sideHidden, className })} style={style}>
       {list !== undefined && (
         <section className="a-pane a-pane-list" aria-label={listLabel}>
           {list}
