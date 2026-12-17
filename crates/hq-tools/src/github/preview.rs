@@ -125,6 +125,7 @@ mod tests {
         Base {
             repo: "o/r".into(),
             commit: "a".repeat(40),
+            git_ref: None,
             files: paths
                 .iter()
                 .map(|p| BaseFile {

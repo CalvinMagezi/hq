@@ -1,0 +1,1 @@
+**HQ on the phone can fix an open pull request.** `github_clone` takes an optional `branch` and checks out that ref, and `github_write` may then update an existing open `hq/` pull request branch when the branch has not moved since the checkout. Other branches, branches with no open pull request and branches that moved stay refused, and nothing is ever force-pushed.

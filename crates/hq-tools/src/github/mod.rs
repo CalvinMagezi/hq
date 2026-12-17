@@ -665,17 +665,33 @@ impl Drop for InFlight {
 /// The reply for a checkout already on disk, or `None` to clone. A tarball checkout is reused
 /// only with its base record; one with neither a record nor `.git` is a fetch that was cut
 /// short, and since the clone folder is this tool's scratch space it is removed and fetched again.
-fn cached_reply(dest: &Path, records: &Path, method: CloneMethod) -> Result<Option<Value>> {
+fn cached_reply(
+    dest: &Path,
+    records: &Path,
+    method: CloneMethod,
+    want_ref: Option<&str>,
+) -> Result<Option<Value>> {
     if !dest.exists() {
         return Ok(None);
     }
     let path = dest.display().to_string();
     if method != CloneMethod::Tarball || dest.join(".git").exists() {
+        if want_ref.is_some() {
+            bail!("{path} is a git checkout; pass refresh: true to fetch the branch as a tarball");
+        }
         return Ok(Some(json!({ "path": path, "cached": true })));
     }
     if let Some(base) = tarball::load_base(records) {
+        if base.git_ref.as_deref() != want_ref {
+            bail!(
+                "{path} holds {}; pass refresh: true to discard it and fetch {} instead",
+                base.git_ref.as_deref().unwrap_or("the default branch"),
+                want_ref.unwrap_or("the default branch")
+            );
+        }
         let mut reply =
             json!({ "path": path, "cached": true, "via": "tarball", "commit": base.commit });
+        reply["ref"] = json!(base.git_ref);
         add_reading_map(&mut reply, &base);
         return Ok(Some(reply));
     }
@@ -694,6 +710,7 @@ fn tarball_reply(path: &str, fetched: &tarball::Fetched) -> Value {
         "cached": false,
         "via": "tarball",
         "commit": fetched.base.commit,
+        "ref": fetched.base.git_ref,
         "files": fetched.base.files.len(),
         "skipped_count": fetched.skipped.len(),
         "skipped": shown,
@@ -827,6 +844,7 @@ impl HqTool for GithubCloneTool {
             "type": "object",
             "properties": {
                 "repo": {"type": "string", "description": "owner/name"},
+                "branch": {"type": "string", "description": "Branch (or tag, or commit id) to check out instead of the default branch, for example hq/fix-plant-log to fix an open pull request. Fetched as a tarball; github_write can then update that branch if it has an open pull request and has not moved."},
                 "refresh": {"type": "boolean", "description": "Discard the existing checkout, edits included, and fetch again (default false)"},
                 "workspace": {"type": "string", "description": "A native edge session's id: the checkout then lives under edge-work/<workspace>, apart from every other session's. Leave out for the shared checkout."}
             },
@@ -848,12 +866,17 @@ impl HqTool for GithubCloneTool {
             discard_checkout(&dest, &records)?;
         }
         let app = app::AppClient::standard()?;
-        // github_write publishes only a tarball checkout, so a connected App always fetches one.
-        let method = match app.store().load() {
-            Some(_) => CloneMethod::Tarball,
-            None => clone_method(which::which("gh").is_ok(), which::which("git").is_ok()),
+        let git_ref = text(&args, "branch");
+        if let Some(name) = git_ref {
+            tarball::check_ref(name)?;
+        }
+        // github_write publishes only a tarball checkout, so a connected App always fetches one,
+        // and so does a named branch, which only the tarball path can fetch.
+        let method = match (app.store().load(), git_ref) {
+            (Some(_), _) | (_, Some(_)) => CloneMethod::Tarball,
+            (None, None) => clone_method(which::which("gh").is_ok(), which::which("git").is_ok()),
         };
-        if let Some(reply) = cached_reply(&dest, &records, method)? {
+        if let Some(reply) = cached_reply(&dest, &records, method, git_ref)? {
             return Ok(reply);
         }
         make_private_root(&clone_root())?;
@@ -866,7 +889,8 @@ impl HqTool for GithubCloneTool {
         if method == CloneMethod::Tarball {
             let token = app_token(&app, &repo, app::Step::Fetch).await?;
             let secret = token.as_ref().map(app::AppToken::secret);
-            let fetched = tarball::fetch(API_HOST_URL, &repo, &dest, &records, secret).await?;
+            let fetched =
+                tarball::fetch_ref(API_HOST_URL, &repo, git_ref, &dest, &records, secret).await?;
             return Ok(tarball_reply(&dest_arg, &fetched));
         }
         if method == CloneMethod::Gh {
@@ -928,18 +952,18 @@ mod tests {
         let records = root.path().join("records/o/r");
         std::fs::create_dir_all(&records).unwrap();
         assert!(
-            cached_reply(&dest, &records, CloneMethod::Tarball)
+            cached_reply(&dest, &records, CloneMethod::Tarball, None)
                 .unwrap()
                 .is_none()
         );
 
         std::fs::create_dir_all(dest.join(".git")).unwrap();
-        let git = cached_reply(&dest, &records, CloneMethod::Git)
+        let git = cached_reply(&dest, &records, CloneMethod::Git, None)
             .unwrap()
             .unwrap();
         assert_eq!(git["cached"], true);
         // A git checkout stays usable after git is gone from the machine.
-        let kept = cached_reply(&dest, &records, CloneMethod::Tarball)
+        let kept = cached_reply(&dest, &records, CloneMethod::Tarball, None)
             .unwrap()
             .unwrap();
         assert_eq!(kept["cached"], true);
@@ -948,18 +972,21 @@ mod tests {
         let base = tarball::Base {
             repo: "o/r".into(),
             commit: "a".repeat(40),
+            git_ref: None,
             files: Vec::new(),
         };
         let record = tarball::base_record_path(&records);
         std::fs::write(&record, serde_json::to_vec(&base).unwrap()).unwrap();
-        let reply = cached_reply(&dest, &records, CloneMethod::Tarball)
+        let reply = cached_reply(&dest, &records, CloneMethod::Tarball, None)
             .unwrap()
             .unwrap();
         assert_eq!(reply["commit"], "a".repeat(40));
+        let other = cached_reply(&dest, &records, CloneMethod::Tarball, Some("hq/fix"));
+        assert!(other.unwrap_err().to_string().contains("refresh: true"));
 
         std::fs::write(&record, b"{ truncated").unwrap();
         assert!(
-            cached_reply(&dest, &records, CloneMethod::Tarball)
+            cached_reply(&dest, &records, CloneMethod::Tarball, None)
                 .unwrap()
                 .is_none()
         );
