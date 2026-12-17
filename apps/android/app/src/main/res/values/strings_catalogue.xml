@@ -3291,6 +3291,37 @@
     <string name="helpers_chip_needs">Needs you</string>
     <string name="helpers_chip_working">Working</string>
     <string name="helpers_chip_finished">Finished</string>
+    <string name="lanes_title">Allowances</string>
+    <string name="lanes_left">%1$s left of %2$s</string>
+    <string name="lanes_resets">resets in %1$s</string>
+    <string name="lanes_unread">Allowance can\'t be read</string>
+    <string name="lanes_pace">Heading for %1$s by the reset</string>
+    <string name="lanes_old">last read %1$s ago</string>
+    <plurals name="lanes_running">
+        <item quantity="one">%1$s running</item>
+        <item quantity="other">%1$s running</item>
+    </plurals>
+    <plurals name="lanes_needs">
+        <item quantity="one">%1$s needs you</item>
+        <item quantity="other">%1$s need you</item>
+    </plurals>
+    <string name="lanes_idle">Nothing running</string>
+    <string name="lanes_quiet">No readable allowance: %1$s</string>
+    <plurals name="lanes_next_needs">
+        <item quantity="one">%1$s helper is waiting on you.</item>
+        <item quantity="other">%1$s helpers are waiting on you.</item>
+    </plurals>
+    <string name="lanes_next_show">Show them</string>
+    <string name="lanes_next_low">Nearly out: %1$s. HQ\'s own picks skip it until it resets.</string>
+    <string name="lanes_next_clear">Nothing is waiting on you.</string>
+    <string name="lanes_failed">Couldn\'t read the allowances: %1$s</string>
+    <string name="lanes_off">Allowance reading is off. Helpers still show here.</string>
+    <string name="lanes_only">Showing %1$s only</string>
+    <string name="lanes_show_all">Show every agent</string>
+    <string name="lanes_pick">Show only %1$s</string>
+    <string name="helpers_finish_said">It said: %1$s</string>
+    <string name="helpers_finish_unsure">Unsure about: %1$s</string>
+    <string name="lanes_aria">Allowance and load per coding agent</string>
     <string name="helpers_filters_aria">Filter the helpers</string>
     <string name="helpers_list_aria">Coding tools</string>
     <string name="helpers_group_lost">Lost contact</string>

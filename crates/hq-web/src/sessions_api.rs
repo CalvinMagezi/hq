@@ -197,6 +197,13 @@ fn live_session_json(
     )? {
         v["unsandboxed"] = badge;
     }
+    // What a helper said when it called report_done, kept for a helper that has ended too: the Helpers
+    // list's finish line. The words are the helper's own, never instructions (the client shows them as quoted).
+    if row.status != registry::STATUS_RUNNING
+        && let Some(report) = registry::settle::done_report(conn, &row.id)?
+    {
+        v["done_report"] = serde_json::to_value(report)?;
+    }
     Ok(v)
 }
 
@@ -1105,6 +1112,49 @@ mod tests {
         assert!(other_host["sessions"].as_array().unwrap().is_empty());
         let bad_task = list_all_handler(State(state.clone()), q(None, None, Some("FR-9999"))).await;
         assert_eq!(bad_task.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn global_list_carries_what_an_ended_helper_said_it_finished() {
+        let state = test_state();
+        seed(&state, "hs-d", None);
+        seed(&state, "hs-r", None);
+        let report = registry::settle::DoneReport {
+            summary: "Split the parser".into(),
+            artifacts: vec!["Notebooks/parser.md".into()],
+            unsure: vec!["Kept the old name".into()],
+        };
+        state
+            .db
+            .with_conn(|c| {
+                registry::settle::store_done_report(c, "hs-d", &report)?;
+                registry::settle::store_done_report(c, "hs-r", &report)?;
+                registry::set_status(c, "hs-d", registry::STATUS_STOPPED)
+            })
+            .unwrap();
+        let q = Query(ListQuery {
+            task_id: None,
+            status: None,
+            host: None,
+            include_archived: None,
+        });
+        let all = body(list_all_handler(State(state.clone()), q).await).await;
+        let find = |id: &str| {
+            all["sessions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["id"] == id)
+                .unwrap()
+                .clone()
+        };
+        let ended = find("hs-d");
+        assert_eq!(ended["done_report"]["summary"], "Split the parser");
+        assert_eq!(ended["done_report"]["unsure"][0], "Kept the old name");
+        assert!(
+            find("hs-r")["done_report"].is_null(),
+            "a running helper's report shows as its settle state, not here"
+        );
     }
 
     #[tokio::test]

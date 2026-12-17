@@ -625,10 +625,17 @@ impl LlmRouter {
     /// declared order, so background calls use the same primary and fallbacks
     /// as HQ's sessions instead of the built-in provider table.
     pub fn from_backends(config: &hq_core::config::HqConfig) -> Option<Self> {
+        Self::from_backends_for(config, None)
+    }
+
+    fn from_backends_for(
+        config: &hq_core::config::HqConfig,
+        work: Option<hq_core::config::BackgroundWork>,
+    ) -> Option<Self> {
         if !config.backends.is_configured() {
             return None;
         }
-        let chain = crate::backend_chain::ChainProvider::from_config(config)?;
+        let chain = crate::backend_chain::ChainProvider::from_config_for(config, work)?;
         info!(backends = ?chain.backend_names(), "LLM Router: routing all aliases through the backend chain");
         let mut router = Self::with_instruments(crate::instrument::Instruments::global());
         router.add_provider("backends", Arc::new(chain) as Arc<dyn LlmProvider>);
@@ -639,13 +646,20 @@ impl LlmRouter {
     /// Build the default router from environment variables, with config.yaml
     /// keys exported to the env for the providers that have one.
     pub fn from_env() -> Self {
+        Self::from_env_for(None)
+    }
+
+    /// [`from_env`](Self::from_env) for unattended work of kind `work`: when `backends.background`
+    /// is set and its scope covers that kind, the cheaper backend answers first and the normal
+    /// chain stays behind it. Calls somebody waits on use [`from_env`](Self::from_env).
+    pub fn from_env_for(work: Option<hq_core::config::BackgroundWork>) -> Self {
         let cfg = hq_core::config::HqConfig::load().ok();
         if let Some(cfg) = &cfg {
             // local_only skips every cloud provider.
             if cfg.local_only {
                 return Self::from_env_local_only_with_aliases();
             }
-            if let Some(router) = Self::from_backends(cfg) {
+            if let Some(router) = Self::from_backends_for(cfg, work) {
                 return router;
             }
         }
