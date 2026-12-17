@@ -1,0 +1,1 @@
+**The web usage pill follows the service in use.** It kept showing Copilot credits while HQ answered through OpenCode Go. It now shows the balance of the service that answers first, in the same order the phone uses, and an allowance window reads "OpenCode Go 60% left" instead of an unlabelled percent.

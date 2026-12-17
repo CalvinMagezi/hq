@@ -2173,7 +2173,7 @@ export const en = {
   usage_window_used: "{pct} used",
   usage_window_resets: "Resets {when}",
   usage_window_rate_limited: "Limit reached",
-  usage_window_chip: "{service} {pct}",
+  usage_window_chip_left: "{service} {pct} left",
   usage_window_chip_title: "{service} ({window}): {pct} used",
   spend_svc_service_totals: "Today {today} · This week {week} · This month {month}",
   spend_svc_record: "HQ's own record",

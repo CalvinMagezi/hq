@@ -3511,6 +3511,7 @@
     <string name="usage_window_resets">Resets %1$s</string>
     <string name="usage_window_rate_limited">Limit reached</string>
     <string name="usage_window_chip">%1$s %2$s</string>
+    <string name="usage_window_chip_left">%1$s %2$s left</string>
     <string name="usage_window_chip_title">%1$s (%2$s): %3$s used</string>
     <string name="spend_svc_service_totals">Today %1$s · This week %2$s · This month %3$s</string>
     <string name="spend_svc_record">HQ\'s own record</string>

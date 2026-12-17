@@ -60,7 +60,7 @@ test('allowance windows pick the tightest window for the chip and label all thre
     }],
   }
   expect(providerWindowChip(providers)).toEqual({
-    label: 'OpenCode Go 84%',
+    label: 'OpenCode Go 16% left',
     title: 'OpenCode Go (Week): 84% used',
     warn: true,
   })
