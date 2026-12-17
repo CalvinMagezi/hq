@@ -3,7 +3,7 @@ import { SandboxGrantCard } from '~/components/ui/SandboxGrantCard'
 import { t } from '~/strings'
 import { useState, type ComponentType, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
-import { canAllowInline } from '~/lib/chatApprovals'
+import { mustReadFirst } from '~/lib/chatApprovals'
 import { answerErrorLine, cardKind, lapsed, serverHqLine, taskCheckId, type CardKind } from '~/lib/inboxCard'
 import { ClipboardCheck, LifeBuoy, ShieldAlert, Sparkles, TriangleAlert } from 'lucide-react'
 import type { NotificationItem } from '~/lib/notificationsApi'
@@ -55,13 +55,14 @@ export function NotificationCard({ notification, selected, onAction, onAnswered,
   const act = async (id: string, action: string, opts?: { starter?: string }) => {
     setFailure(null)
     setRefused(false)
+    const isAllow = action === 'approve' || action === 'allow_task' || action === 'allow_repo' || action === 'allow_login_repo' || action === 'allow_starter'
+    const receipt = isAllow || action === 'reject' || (sandboxGrant && action === 'dismiss')
+    // The receipt shows at the tap, before the server has answered; a refusal takes it back.
+    if (receipt) setSent({ answer: t(isAllow ? 'inbox_answer_allowed' : 'inbox_answer_declined'), at: new Date() })
     try {
       await onAction(id, action, opts)
-      const isAllow = action === 'approve' || action === 'allow_task' || action === 'allow_repo' || action === 'allow_login_repo' || action === 'allow_starter'
-      if (isAllow || action === 'reject' || (sandboxGrant && action === 'dismiss')) {
-        setSent({ answer: t(isAllow ? 'inbox_answer_allowed' : 'inbox_answer_declined'), at: new Date() })
-      }
     } catch (e) {
+      setSent(null)
       setFailure(answerErrorLine(e))
       setRefused((e as { status?: number } | null)?.status === 409)
     }
@@ -146,11 +147,12 @@ export function NotificationCard({ notification, selected, onAction, onAnswered,
           summary={notification.metadata.approval?.summary}
           tool={notification.metadata.approval?.tool}
           args={notification.metadata.approval?.args}
-          inWords={notification.description}
+          inWords={notification.metadata.approval?.words ?? notification.description}
           loses={notification.metadata.approval?.loses}
           verb={notification.metadata.approval?.verb}
           tainted={notification.metadata.approval?.tainted}
-          requireDetailsFirst={!canAllowInline(notification)}
+          requireDetailsFirst={mustReadFirst(notification)}
+          readReason={notification.metadata.approval?.read_first}
           busy={loadingAction !== null}
           error={failure}
           onDecline={() => void act(notification.id, 'reject')}

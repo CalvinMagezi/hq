@@ -171,7 +171,7 @@ export function NotificationDetail({ notification, onAction, onAnswered, loading
                       ))}
                     </dl>
                     <p className="hq-inbox-text">
-                      <i>{t('approval_in_words')}:</i> {n.description}
+                      <i>{t('approval_in_words')}:</i> {approval.words ?? n.description}
                     </p>
                     <details className="hq-approval-call" data-testid="approval-raw">
                       <summary>{t('approval_show_call')}</summary>
@@ -191,7 +191,7 @@ export function NotificationDetail({ notification, onAction, onAnswered, loading
                       {quoteArgs(approval.args)}
                     </pre>
                     <p className="hq-inbox-text">
-                      <i>{t('approval_in_words')}:</i> {n.description}
+                      <i>{t('approval_in_words')}:</i> {approval.words ?? n.description}
                     </p>
                   </>
                 )}

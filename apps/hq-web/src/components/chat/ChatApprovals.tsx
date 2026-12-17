@@ -14,7 +14,7 @@ import { DialogAnswer, openDialog } from '~/components/notifications/DialogAnswe
 import { SignOffActions, signOffKind } from '~/components/notifications/SignOffItem'
 import { ReviewedSafeButton } from './ReviewedSafeButton'
 import { HqHttpError } from '~/lib/hqAuth'
-import { approvalsForThread, canAllowInline, liveAndStubs, otherChatApprovals, splitSaid } from '~/lib/chatApprovals'
+import { approvalsForThread, liveAndStubs, mustReadFirst, otherChatApprovals, splitSaid } from '~/lib/chatApprovals'
 import { executeNotificationAction, fetchNotificationsClient, type NotificationItem, type ThreadRefresh } from '~/lib/notificationsApi'
 import {
   SANDBOX_GRANTS_QUERY_KEY,
@@ -174,13 +174,25 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
     )
   }
 
+  const takeBackOutcome = (id: string) => {
+    setOutcomes((prev) => {
+      const { [id]: _gone, ...rest } = prev
+      return rest
+    })
+    const timer = timersRef.current.get(id)
+    if (timer !== undefined) clearTimeout(timer)
+    timersRef.current.delete(id)
+  }
+
   const answer = async (item: NotificationItem, action: ApprovalAction, opts?: { starter?: string }) => {
     setBusy(item.id)
     setErrors((prev) => ({ ...prev, [item.id]: null }))
+    // The receipt shows at the tap, before the server has answered; a refusal takes it back.
+    recordOutcome(item.id, action === 'reject' || action === 'dismiss' ? 'denied' : 'approved')
     try {
       await executeNotificationAction(item.id, action, opts)
-      recordOutcome(item.id, action === 'reject' || action === 'dismiss' ? 'denied' : 'approved')
     } catch (err) {
+      takeBackOutcome(item.id)
       if (!(err instanceof HqHttpError && err.status === HTTP_CONFLICT)) {
         const msg = err instanceof Error ? err.message : t('notice_action_try_again')
         setErrors((prev) => ({ ...prev, [item.id]: msg }))
@@ -443,16 +455,17 @@ function ApprovalEntry({ item, threadId, canReview = true, grants, starters, bus
         summary={item.metadata.approval?.summary}
         tool={item.metadata.approval?.tool}
         args={item.metadata.approval?.args}
-        inWords={rest || item.description}
+        inWords={item.metadata.approval?.words ?? (rest || item.description)}
         loses={item.metadata.approval?.loses}
         verb={item.metadata.approval?.verb}
         tainted={tainted}
-        requireDetailsFirst={!canAllowInline(item)}
+        requireDetailsFirst={mustReadFirst(item)}
+        readReason={item.metadata.approval?.read_first}
         busy={busy}
         error={error}
         onDecline={() => onAnswer('reject')}
         onAllow={() => onAnswer('approve')}
-        more={
+        alsoAllow={
           <>
             {tainted === true && canReview && !streaming && reviewedThrough && (
               <ReviewedSafeButton

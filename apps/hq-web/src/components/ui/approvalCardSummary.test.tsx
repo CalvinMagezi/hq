@@ -17,6 +17,7 @@ describe('approval card summary', () => {
           { label: 'Computer', value: 'laptop' },
           { label: 'Command', value: '$ git push' },
         ],
+        defaultOpen: true,
         onDecline: noop,
         onAllow: noop,
       }),
@@ -29,6 +30,43 @@ describe('approval card summary', () => {
     expect(html).not.toContain('data-testid="approval-quote"')
     expect(html).toContain('Decline')
     expect(html).toContain('Allow once')
+  })
+
+  test('a closed card shows three facts and Allow, and keeps the exact request out of sight', () => {
+    const rows = ['A', 'B', 'C', 'D', 'E'].map((label) => ({ label, value: `v${label}` }))
+    const html = renderToStaticMarkup(
+      createElement(ApprovalCard, { quoteTitle: 'q', tool: 'x', args: { a: 1 }, summary: rows, onDecline: noop, onAllow: noop }),
+    )
+    expect(html).toContain('vC')
+    expect(html).not.toContain('vD')
+    expect(html).toContain('2 more details')
+    expect(html).not.toContain('data-testid="approval-details"')
+    expect(html).toContain('Allow once')
+    expect(html).toContain('data-testid="approval-toggle"')
+    expect(html).not.toContain('data-testid="approval-also-allow"')
+  })
+
+  test('a card that must be read first offers Review, then allow, and no Allow until it is opened', () => {
+    const rows = [{ label: 'Url', value: 'https://a.example' }]
+    const closed = renderToStaticMarkup(
+      createElement(ApprovalCard, {
+        quoteTitle: 'q', tool: 'x', args: {}, summary: rows, requireDetailsFirst: true, readReason: 'outside_text',
+        alsoAllow: createElement('b', { id: 'extra' }), onDecline: noop, onAllow: noop,
+      }),
+    )
+    expect(closed).toContain('data-testid="approval-review"')
+    expect(closed).toContain('data-testid="approval-read-first"')
+    expect(closed).not.toContain('Allow once')
+    expect(closed).not.toContain('id="extra"')
+    const open = renderToStaticMarkup(
+      createElement(ApprovalCard, {
+        quoteTitle: 'q', tool: 'x', args: {}, summary: rows, requireDetailsFirst: true, readReason: 'outside_text',
+        defaultOpen: true, alsoAllow: createElement('b', { id: 'extra' }), onDecline: noop, onAllow: noop,
+      }),
+    )
+    expect(open).toContain('Allow once')
+    expect(open).toContain('id="extra"')
+    expect(open).not.toContain('data-testid="approval-review"')
   })
 
   test('without a summary a long call is cut on the card and whole under Details', () => {
