@@ -61,7 +61,7 @@ import { toastNotice } from '~/lib/toast'
 import { isSharedComputer, watchIdle } from '~/lib/sharedComputer'
 import { listenForWipe } from '~/lib/wipe'
 import { syncPushSubscription } from '~/lib/webPush'
-import { fetchSetupStatus, shouldRedirectToSetup, showsNoSignIn } from '~/lib/setupApi'
+import { fetchSetupStatus, isSetupExempt, shouldRedirectToSetup, showsNoSignIn } from '~/lib/setupApi'
 import { EMBED_HEAD_SCRIPT, readEmbedFlag } from '~/lib/embedHost'
 import { EARLY_HELLO_SCRIPT } from '~/lib/earlyHello'
 
@@ -147,7 +147,7 @@ function SetupRedirect() {
   // An effect, not useQuery, for the same prerender reason as CopilotChip. Checked once per load.
   const navigate = useNavigate()
   useEffect(() => {
-    if (window.location.pathname === '/setup') return
+    if (isSetupExempt(window.location.pathname)) return
     // The Android app has its own first-run screens; its host shows the page it asked for.
     if (readEmbedFlag()) return
     fetchSetupStatus()
