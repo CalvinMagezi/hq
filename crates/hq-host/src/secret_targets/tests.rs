@@ -2,6 +2,8 @@ use super::*;
 use std::os::unix::fs::PermissionsExt;
 
 const TOKEN: &str = "synthetic-test-token-0123456789abcdef";
+/// Its own value: the global redactor is shared by every test in the process.
+const MAC_TOKEN: &str = "synthetic-mac-keychain-token-fedcba9876543210";
 
 fn request(kind: &str, vars: &[(&str, &str)]) -> DeliverRepoEnvRequest {
     DeliverRepoEnvRequest {
@@ -54,7 +56,7 @@ fn convex_value_goes_over_stdin_only_and_echoes_are_redacted() {
     assert_eq!(out.vars_delivered, ["CONVEX_TEST_KEY"]);
     let argv = fs::read_to_string(bin.path().join("npx.argv")).unwrap();
     assert!(
-        argv.starts_with("convex env set CONVEX_TEST_KEY --prod"),
+        argv.starts_with("--no-install convex env set CONVEX_TEST_KEY --prod"),
         "{argv}"
     );
     assert!(!argv.contains(TOKEN));
@@ -172,6 +174,118 @@ fn keychain_round_trip_is_scoped_and_owner_only() {
     req.service_name = Some("../escape".into());
     let err = deliver_keychain(&req, &redactor, &vault).unwrap_err();
     assert_eq!(err.code, "invalid_target");
+}
+
+/// A fake `security` that keeps `add-generic-password` entries (hex on stdin, as `security -i` takes
+/// them) as files and prints them back for `find-generic-password -w`.
+fn fake_security(dir: &Path, fail_add: bool) -> OsString {
+    let add_exit = if fail_add {
+        "echo 'security: refused' >&2; exit 2"
+    } else {
+        "exit 0"
+    };
+    let script = format!(
+        r#"#!/bin/sh
+store='{d}/store'
+mkdir -p "$store"
+if [ "$1" = "-i" ]; then
+  read -r line
+  {add_exit_guard}
+  set -- $line
+  while [ $# -gt 0 ]; do
+    case "$1" in -s) s="$2";; -a) a="$2";; -X) x="$2";; esac
+    shift
+  done
+  printf '%s' "$x" > "$store/$s.$a"
+  exit 0
+fi
+s=; a=; w=0
+while [ $# -gt 0 ]; do
+  case "$1" in -s) s="$2"; shift;; -a) a="$2"; shift;; -w) w=1;; esac
+  shift
+done
+[ -f "$store/$s.$a" ] || exit 44
+if [ "$w" = 1 ]; then
+  xxd -r -p "$store/$s.$a"; echo
+fi
+exit 0
+"#,
+        d = dir.display(),
+        add_exit_guard = if fail_add { add_exit } else { ":" },
+    );
+    let bin = dir.join("security");
+    fs::write(&bin, script).unwrap();
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+    std::env::join_paths([dir, Path::new("/usr/bin"), Path::new("/bin")]).unwrap()
+}
+
+#[test]
+fn mac_keychain_reads_back_the_real_value_not_a_redaction() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = fake_security(dir.path(), false);
+    let keychain = MacKeychain::locate(&path).unwrap();
+    // Registered globally, as a delivery does: `exec::run` would now print it as [REDACTED:..].
+    crate::secrets::global_redactor().register("MAC_KEYCHAIN_TEST_KEY", MAC_TOKEN);
+
+    keychain
+        .put("hq.secrets.demo", "MAC_KEYCHAIN_TEST_KEY", MAC_TOKEN)
+        .unwrap();
+    let got = keychain.get("hq.secrets.demo", "MAC_KEYCHAIN_TEST_KEY");
+    assert_eq!(got.unwrap().as_deref(), Some(MAC_TOKEN));
+    assert_eq!(keychain.get("hq.secrets.demo", "OTHER_KEY").unwrap(), None);
+}
+
+#[test]
+fn mac_keychain_reports_a_refused_add_and_skips_empty_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = fake_security(dir.path(), true);
+    let keychain = MacKeychain::locate(&path).unwrap();
+    let err = keychain
+        .put("hq.secrets.demo", "REFUSED_KEY", TOKEN)
+        .unwrap_err();
+    assert_eq!(err.code, "keychain_failed");
+    assert!(!err.message.contains(TOKEN));
+    let err = keychain
+        .put("hq.secrets.demo", "EMPTY_KEY", "")
+        .unwrap_err();
+    assert_eq!(err.code, "invalid_value");
+}
+
+#[test]
+fn entry_names_that_could_escape_or_act_as_flags_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = FileVault::new(dir.path().join("secrets"));
+    let path = fake_security(dir.path(), false);
+    let keychain = MacKeychain::locate(&path).unwrap();
+    for bad in ["../escape", "a/b", "..", "-w", "-s", "", "1ST"] {
+        let msg = format!("{bad:?}");
+        assert_eq!(
+            keychain_lookup(&vault, None, None, bad).unwrap_err().code,
+            "invalid_name",
+            "{msg}"
+        );
+        assert_eq!(
+            vault.put("svc", bad, TOKEN).unwrap_err().code,
+            "invalid_name",
+            "{msg}"
+        );
+        assert_eq!(
+            vault.get("svc", bad).unwrap_err().code,
+            "invalid_name",
+            "{msg}"
+        );
+        assert_eq!(
+            keychain.put("svc", bad, TOKEN).unwrap_err().code,
+            "invalid_name",
+            "{msg}"
+        );
+        assert_eq!(
+            keychain.get("svc", bad).unwrap_err().code,
+            "invalid_name",
+            "{msg}"
+        );
+    }
+    assert!(!dir.path().join("escape").exists());
 }
 
 #[test]

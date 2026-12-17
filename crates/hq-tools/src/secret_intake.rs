@@ -243,6 +243,9 @@ fn normalize_target(req: &SecretRequestCreate) -> Result<Target, SecretStoreErro
     {
         return Err(invalid("environment is development, preview or production"));
     }
+    if kind == TARGET_CONVEX_ENV && environment.as_deref() == Some("preview") {
+        return Err(invalid("convex_env supports development and production"));
+    }
     let session_id = target_token("session_id", clean_opt(&req.session_id))?;
     let service_name = target_token("service_name", clean_opt(&req.service_name))?;
     let cwd = req.cwd.trim();
@@ -789,6 +792,19 @@ mod tests {
         );
         vercel.cwd.clear();
         assert!(store.create(vercel).is_err(), "vercel_env needs cwd");
+
+        let mut convex = req_of(TARGET_CONVEX_ENV);
+        convex.cwd = "/srv/work/app".into();
+        convex.environment = Some("preview".into());
+        assert!(
+            store.create(convex.clone()).is_err(),
+            "convex_env has no preview"
+        );
+        convex.environment = Some("production".into());
+        assert_eq!(
+            store.create(convex).unwrap().0.env_file,
+            "convex:production"
+        );
 
         let mut bad = req_of(TARGET_HOST_KEYCHAIN);
         bad.service_name = Some("../x".into());

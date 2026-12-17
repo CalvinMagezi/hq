@@ -16,7 +16,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 pub const TARGET_REPO_ENV: &str = "repo_env";
 pub const TARGET_HOST_KEYCHAIN: &str = "host_keychain";
@@ -110,6 +110,18 @@ fn parse_environment(req: &DeliverRepoEnvRequest) -> Result<Option<&str>, Fail> 
 
 // Host keychain.
 
+/// An entry name is an environment variable name, so it is never a path part or a `security` flag.
+fn check_name(name: &str) -> Result<(), Fail> {
+    if crate::secrets::is_valid_var_name(name) {
+        Ok(())
+    } else {
+        Err(fail(
+            "invalid_name",
+            "a secret name is letters, digits and '_', and does not start with a digit",
+        ))
+    }
+}
+
 /// Where a keychain entry lives. The macOS Keychain on a Mac, owner-only files elsewhere.
 pub trait SecretVault {
     fn put(&self, service: &str, name: &str, value: &str) -> Result<(), Fail>;
@@ -148,11 +160,13 @@ impl FileVault {
 
 impl SecretVault for FileVault {
     fn put(&self, service: &str, name: &str, value: &str) -> Result<(), Fail> {
+        check_name(name)?;
         let path = self.private_dir(service)?.join(name);
         atomic_write_0600(&path, value)
     }
 
     fn get(&self, service: &str, name: &str) -> Result<Option<String>, Fail> {
+        check_name(name)?;
         match fs::read_to_string(self.root.join(service).join(name)) {
             Ok(v) => Ok(Some(v)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -182,7 +196,13 @@ impl MacKeychain {
             })
     }
 
-    fn run(&self, args: &[&str], input: Option<Vec<u8>>) -> Result<exec::Report, Fail> {
+    /// `redact: false` only for reading a value back, which the host hands on and never prints.
+    fn run(
+        &self,
+        args: &[&str],
+        input: Option<Zeroizing<Vec<u8>>>,
+        redact: bool,
+    ) -> Result<exec::Report, Fail> {
         let mut argv = vec![self.program.to_string_lossy().into_owned()];
         argv.extend(args.iter().map(|a| a.to_string()));
         let req = Request {
@@ -193,7 +213,8 @@ impl MacKeychain {
         let path = exec::search_path();
         let report = match input {
             Some(bytes) => exec::run_with_input(&req, bytes, &path),
-            None => exec::run(&req),
+            None if redact => exec::run(&req),
+            None => exec::run_unredacted(&req, &path),
         };
         report.map_err(|e| fail("keychain_failed", e.message().to_string()))
     }
@@ -201,15 +222,32 @@ impl MacKeychain {
 
 impl SecretVault for MacKeychain {
     fn put(&self, service: &str, name: &str, value: &str) -> Result<(), Fail> {
-        let mut hex = String::with_capacity(value.len() * 2);
+        check_name(name)?;
+        if value.is_empty() {
+            return Err(fail("invalid_value", "an empty value is not stored"));
+        }
+        let mut hex = Zeroizing::new(String::with_capacity(value.len() * 2));
         for b in value.bytes() {
             hex.push_str(&format!("{b:02x}"));
         }
-        let command = format!("add-generic-password -U -s {service} -a {name} -X {hex}\n");
-        hex.zeroize();
-        self.run(&["-i"], Some(command.into_bytes()))?;
+        let command = Zeroizing::new(
+            format!(
+                "add-generic-password -U -s {service} -a {name} -X {}\n",
+                hex.as_str()
+            )
+            .into_bytes(),
+        );
+        drop(hex);
+        let added = self.run(&["-i"], Some(command), true)?;
+        if added.exit_code != Some(0) || !added.stderr.trim().is_empty() {
+            return Err(fail("keychain_failed", "the Keychain refused the entry"));
+        }
         // `security -i` can exit 0 after a failed command, so the entry itself is the proof.
-        let found = self.run(&["find-generic-password", "-s", service, "-a", name], None)?;
+        let found = self.run(
+            &["find-generic-password", "-s", service, "-a", name],
+            None,
+            true,
+        )?;
         if found.exit_code == Some(0) {
             Ok(())
         } else {
@@ -221,9 +259,11 @@ impl SecretVault for MacKeychain {
     }
 
     fn get(&self, service: &str, name: &str) -> Result<Option<String>, Fail> {
+        check_name(name)?;
         let r = self.run(
             &["find-generic-password", "-s", service, "-a", name, "-w"],
             None,
+            false,
         )?;
         if r.exit_code != Some(0) {
             return Ok(None);
@@ -285,6 +325,7 @@ pub fn keychain_lookup(
         session_id: None,
         service_name: service_name.map(str::to_string),
     };
+    check_name(name)?;
     vault.get(&keychain_service(&req)?, name)
 }
 
@@ -369,7 +410,7 @@ fn cli_calls(kind: &str, env: Option<&str>, name: &str) -> Result<Vec<Vec<String
     let words = |w: &[&str]| w.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     match kind {
         TARGET_CONVEX_ENV => {
-            let mut set = words(&["npx", "convex", "env", "set", name]);
+            let mut set = words(&["npx", "--no-install", "convex", "env", "set", name]);
             match env {
                 Some("production") => set.push("--prod".into()),
                 Some("preview") => {
@@ -397,9 +438,13 @@ fn cli_calls(kind: &str, env: Option<&str>, name: &str) -> Result<Vec<Vec<String
     }
 }
 
-fn snippet(report: &exec::Report) -> String {
+fn output_of(report: &exec::Report, redactor: &SecretRedactor) -> String {
     let both = format!("{}\n{}", report.stderr, report.stdout);
-    crate::secrets::redact_output(both.trim())
+    crate::secrets::redact_output(&redactor.redact(both.trim()))
+}
+
+fn snippet(report: &exec::Report, redactor: &SecretRedactor) -> String {
+    output_of(report, redactor)
         .chars()
         .take(ERROR_SNIPPET_CHARS)
         .collect()
@@ -411,7 +456,7 @@ fn run_cli(argv: &[String], cwd: &str, value: &str, path: &OsString) -> Result<e
         cwd,
         timeout_secs: Some(CLI_TIMEOUT_SECS),
     };
-    exec::run_with_input(&req, value.as_bytes().to_vec(), path).map_err(|e| {
+    exec::run_with_input(&req, Zeroizing::new(value.as_bytes().to_vec()), path).map_err(|e| {
         if e.code() == "program_missing" {
             fail(
                 "cli_missing",
@@ -433,12 +478,15 @@ fn set_one(
     var: &SecretVarValue,
     cwd: &str,
     path: &OsString,
+    redactor: &SecretRedactor,
 ) -> Result<exec::Report, Fail> {
     let calls = cli_calls(kind, env, &var.name)?;
     let mut report = run_cli(&calls[0], cwd, &var.value, path)?;
     if report.exit_code != Some(0)
         && let Some(remove) = calls.get(1)
-        && snippet(&report).to_lowercase().contains("already exists")
+        && output_of(&report, redactor)
+            .to_lowercase()
+            .contains("already exists")
     {
         run_cli(remove, cwd, "", path)?;
         report = run_cli(&calls[0], cwd, &var.value, path)?;
@@ -453,7 +501,7 @@ fn set_one(
             calls[0][0],
             var.name,
             report.exit_code.map_or("signal".into(), |c| c.to_string()),
-            snippet(&report)
+            snippet(&report, redactor)
         ),
     ))
 }
@@ -473,7 +521,7 @@ fn deliver_cli(
         redactor.register(&v.name, &v.value);
     }
     for v in &req.vars {
-        set_one(&req.target_kind, env, v, &cwd, path)?;
+        set_one(&req.target_kind, env, v, &cwd, path, redactor)?;
     }
     Ok(DeliverOutcome {
         vars_delivered: req.vars.iter().map(|v| v.name.clone()).collect(),
