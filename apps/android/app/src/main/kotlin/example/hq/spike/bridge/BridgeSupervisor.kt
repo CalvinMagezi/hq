@@ -138,6 +138,17 @@ object BridgeSupervisor {
         return sent
     }
     fun refreshPeers(): Boolean = send(BridgeWire.peers())
+
+    /** Registers this phone with an edge from the link its `hq edge invite` shows; the digits come back in [BridgeState.edge]. */
+    fun registerEdge(link: String, replace: Boolean = false): Boolean {
+        flow.update { it.copy(edge = EdgeState.Connecting) }
+        val sent = send(BridgeWire.edgeRegister(link, replace))
+        if (!sent) flow.update { it.copy(edge = EdgeState.Failed(BridgeReducer.BRIDGE_STOPPED)) }
+        return sent
+    }
+    fun forgetEdge(): Boolean = send(BridgeWire.edgeForget())
+    fun refreshEdge(): Boolean = send(BridgeWire.edgeStatus())
+    fun dropEdgeResult() = flow.update(BridgeReducer::resetEdge)
     fun revoke(id: String): Boolean = send(BridgeWire.revoke(id))
     fun ping(id: String): Boolean = send(BridgeWire.ping(id))
     fun networkChanged(): Boolean = send(BridgeWire.networkChange())
@@ -250,8 +261,12 @@ object BridgeSupervisor {
         if (event is BridgeEvent.CopilotGiven) sealCopilot(context, event)
         // hq reads the sealed token when it starts, so it starts again once the model is written.
         if (event is BridgeEvent.CopilotDone) HubService.restartHq()
+        // The edge's relay is how the edge finds this phone, and the child reads its relay only when it starts.
+        if (event is BridgeEvent.EdgeRegistered) setRelay(context, event.relay)
+        if (event is BridgeEvent.EdgeForgotten && event.changed) setRelay(context, null)
         if (event is BridgeEvent.Ready) {
             refreshPeers()
+            refreshEdge()
             pendingCopilot?.let { line -> pendingCopilot = null; send(line) }
         }
         if (event is BridgeEvent.Joined || (event is BridgeEvent.Decision && event.result == "paired")) {

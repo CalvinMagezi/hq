@@ -1,0 +1,1 @@
+**The phone has a "Public address" section in its pairing screen.** Paste the link `hq edge invite` shows, type the six digits it displays on the edge machine, and the phone is registered: it shows the public name it is reached at and switches its relay to the edge's own. A button removes it again.

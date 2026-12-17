@@ -45,7 +45,7 @@ impl Control {
                 // Queued with a wait: without the digits the person at the edge has nothing to
                 // compare and the registration times out.
                 let events = self.events.clone();
-                let digits = json!({"event": "digits", "value": sas});
+                let digits = json!({"event": "edge_digits", "value": sas});
                 tokio::spawn(async move {
                     let _ = events.send(digits).await;
                 });
@@ -104,7 +104,7 @@ impl Control {
 
 fn edge_event(name: &str, edge: &peers::EdgeRecord) -> Value {
     json!({
-        "event": name, "registered": true, "id": edge.id,
+        "event": name, "registered": true, "id": edge.id, "relay": edge.relay,
         "domain": printable(&edge.domain, SHOWN_CHARS),
         "hostname": printable(&edge.hostname, SHOWN_CHARS),
     })

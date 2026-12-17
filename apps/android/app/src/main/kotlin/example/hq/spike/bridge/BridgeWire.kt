@@ -58,6 +58,14 @@ sealed interface BridgeEvent {
     data class CopilotDone(val model: String, val changedModel: Boolean) : BridgeEvent
     /** No seat: [reason] is a stable word (bad_host, no_seat, org_blocked, sso_required, ...); [message] and [next] are hq's plain sentences. */
     data class CopilotFailed(val reason: String, val message: String, val next: String) : BridgeEvent
+    /** The six digits to type on the edge machine while this phone registers with it. */
+    data class EdgeDigits(val value: String) : BridgeEvent
+    /** The edge accepted this phone. [hostname] is the public name it is reached at; [relay] is the edge's own relay, if it hosts one. */
+    data class EdgeRegistered(val id: String, val domain: String, val hostname: String, val relay: String?) : BridgeEvent
+    /** [registered] false means no edge is recorded; the other fields are then empty. */
+    data class EdgeStatus(val registered: Boolean, val domain: String, val hostname: String, val relay: String?) : BridgeEvent
+    data class EdgeFailed(val why: String) : BridgeEvent
+    data class EdgeForgotten(val changed: Boolean) : BridgeEvent
     data object Bye : BridgeEvent
 }
 
@@ -92,6 +100,11 @@ object BridgeWire {
             "copilot_given" -> BridgeEvent.CopilotGiven(o.optString("credential"), o.optString("token"), o.stringOrNull("host"), o.optString("model"), o.optString("line"), o.optString("plan"))
             "copilot_done" -> BridgeEvent.CopilotDone(o.optString("model"), o.optBoolean("changed_model"))
             "copilot_failed" -> BridgeEvent.CopilotFailed(o.optString("reason"), o.optString("message"), o.optString("next"))
+            "edge_digits" -> BridgeEvent.EdgeDigits(o.optString("value"))
+            "edge_registered" -> BridgeEvent.EdgeRegistered(o.optString("id"), o.optString("domain"), o.optString("hostname"), o.stringOrNull("relay"))
+            "edge_status" -> BridgeEvent.EdgeStatus(o.optBoolean("registered"), o.optString("domain"), o.optString("hostname"), o.stringOrNull("relay"))
+            "edge_failed" -> BridgeEvent.EdgeFailed(o.optString("why"))
+            "edge_forgotten" -> BridgeEvent.EdgeForgotten(o.optBoolean("changed"))
             "bye" -> BridgeEvent.Bye
             else -> null
         }
@@ -121,6 +134,9 @@ object BridgeWire {
     fun copilotSignin(host: String? = null) = line("copilot_signin") { if (!host.isNullOrBlank()) put("host", host.trim()) }
     fun copilotSaved() = line("copilot_saved")
     fun copilotCancel() = line("copilot_cancel")
+    fun edgeRegister(link: String, replace: Boolean = false) = line("edge_register") { put("link", link); if (replace) put("replace", true) }
+    fun edgeStatus() = line("edge_status")
+    fun edgeForget() = line("edge_forget")
     fun quit() = line("quit")
 
     private fun line(cmd: String, extra: JSONObject.() -> Unit = {}): String = JSONObject().put("cmd", cmd).apply(extra).toString()

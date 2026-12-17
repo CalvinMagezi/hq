@@ -80,6 +80,7 @@ import example.hq.spike.ui.shell.ConfirmDialog
 import example.hq.spike.bridge.BridgePeer
 import example.hq.spike.bridge.BridgeSupervisor
 import example.hq.spike.bridge.BridgeState
+import example.hq.spike.bridge.EdgeState
 import example.hq.spike.bridge.JoinState
 import example.hq.spike.ui.chat.blocks.IconAction
 import example.hq.spike.ui.shell.HqIcons
@@ -101,7 +102,7 @@ fun PairingHost(vm: PairingViewModel, onClose: () -> Unit) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val bridge by vm.bridge.collectAsStateWithLifecycle()
     BackHandler { if (ui.screen == PairingScreen.Home) onClose() else vm.home() }
-    ProtectScreen(secret = ui.screen == PairingScreen.Show || ui.screen == PairingScreen.Joining)
+    ProtectScreen(secret = ui.screen == PairingScreen.Show || ui.screen == PairingScreen.Joining || ui.screen == PairingScreen.Edge)
     Box(Modifier.fillMaxSize().background(Mts.Surface000).statusBarsPadding().navigationBarsPadding().sideSafe()) {
         Column(Modifier.fillMaxSize()) {
             TopBar(title(ui.screen)) { if (ui.screen == PairingScreen.Home) onClose() else vm.home() }
@@ -112,6 +113,7 @@ fun PairingHost(vm: PairingViewModel, onClose: () -> Unit) {
                 PairingScreen.Paste -> Paste(vm, ui)
                 PairingScreen.Confirm -> Confirm(vm, ui)
                 PairingScreen.Joining -> Joining(vm, bridge)
+                PairingScreen.Edge -> Edge(vm, ui, bridge)
             }
         }
         ui.askRemove?.let { peer -> ConfirmDialog(ConfirmCopy.removeDevice(androidx.compose.ui.platform.LocalContext.current, peer.name.ifBlank { "Unnamed device" }), { vm.askRemove(null) }, vm::confirmRemove, error = ui.removeError) }
@@ -147,6 +149,7 @@ private fun title(s: PairingScreen) = when (s) {
     PairingScreen.Paste -> PairingWords.PASTE_TITLE
     PairingScreen.Confirm -> PairingWords.CONFIRM_TITLE
     PairingScreen.Joining -> "Pairing"
+    PairingScreen.Edge -> PairingWords.EDGE_TITLE
 }
 
 @Composable
@@ -216,6 +219,14 @@ private fun Home(vm: PairingViewModel, ui: PairingUi, bridge: BridgeState) {
         PillButton("Scan a code", primary = false, tag = "scan-code") { vm.go(PairingScreen.Scan) }
         Spacer(Modifier.height(12.dp))
         PillButton("Paste a link", primary = false, tag = "paste-link") { vm.go(PairingScreen.Paste) }
+        Label(PairingWords.EDGE_TITLE)
+        Body(PairingWords.edgeLine(bridge.edgeInfo), Modifier.testTag("edge-line"))
+        Spacer(Modifier.height(12.dp))
+        PillButton(if (bridge.edgeInfo == null) PairingWords.EDGE_REGISTER else PairingWords.EDGE_REPLACE, primary = false, tag = "edge-register") { vm.go(PairingScreen.Edge) }
+        if (bridge.edgeInfo != null) {
+            Spacer(Modifier.height(12.dp))
+            PillButton(PairingWords.EDGE_FORGET, primary = false, tag = "edge-forget") { vm.forgetEdge() }
+        }
         Label("Paired with this phone")
         val peers = bridge.peers
         when {
@@ -457,4 +468,51 @@ private fun Joining(vm: PairingViewModel, bridge: BridgeState) {
             }
         }
     }
+}
+
+@Composable
+private fun Edge(vm: PairingViewModel, ui: PairingUi, bridge: BridgeState) {
+    // Idle with a registration on record is "done" only after this visit saw one go through.
+    var registering by remember { mutableStateOf(false) }
+    LaunchedEffect(bridge.edge) { if (bridge.edge.inFlight) registering = true }
+    Page {
+        when (val edge = bridge.edge) {
+            EdgeState.Idle -> if (registering && bridge.edgeInfo != null) {
+                Body(PairingWords.edgeDone(bridge.edgeInfo), Modifier.testTag("edge-done"))
+                Spacer(Modifier.height(16.dp))
+                PillButton("Done", tag = "edge-done-button") { vm.home() }
+            } else EdgeForm(vm, ui)
+            EdgeState.Connecting -> Body(if (bridge.running) "Connecting to the edge…" else "Starting…")
+            is EdgeState.ShowDigits -> {
+                Body(PairingWords.EDGE_DIGITS_HELP)
+                Text(edge.value, style = HqType.H2.copy(fontSize = codeSize(44), letterSpacing = 0.3.em, fontFamily = FontFamily.Monospace), color = Mts.Ink, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp).testTag("edge-shown-digits"))
+            }
+            is EdgeState.Failed -> {
+                Body(edge.why, Modifier.testTag("edge-failed"))
+                Spacer(Modifier.height(16.dp))
+                PillButton("Back", tag = "edge-back") { vm.home() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EdgeForm(vm: PairingViewModel, ui: PairingUi) {
+    Body(PairingWords.EDGE_INTRO)
+    Spacer(Modifier.height(12.dp))
+    Body(PairingWords.EDGE_PASTE_HELP)
+    BasicTextField(
+        value = ui.link, onValueChange = vm::editLink, textStyle = HqType.BodySm.copy(color = Mts.Ink, fontFamily = FontFamily.Monospace),
+        cursorBrush = SolidColor(Mts.BrandGreen), maxLines = 6,
+        modifier = Modifier.fillMaxWidth().padding(top = 16.dp).testTag("edge-link-field"),
+        decorationBox = { inner ->
+            Box(Modifier.fillMaxWidth().heightIn(min = 96.dp).clip(RoundedCornerShape(12.dp)).background(Mts.Surface100).padding(12.dp)) {
+                if (ui.link.isEmpty()) Text(PairingWords.PASTE_HINT, style = HqType.BodySm, color = Mts.Line)
+                inner()
+            }
+        },
+        keyboardOptions = HqKeyboard.Address,
+    )
+    Spacer(Modifier.height(16.dp))
+    PillButton("Register", enabled = ui.link.isNotBlank(), tag = "edge-register-go") { vm.registerEdge(ui.link) }
 }

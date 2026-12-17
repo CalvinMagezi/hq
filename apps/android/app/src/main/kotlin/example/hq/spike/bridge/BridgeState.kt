@@ -62,6 +62,20 @@ sealed interface CopilotState {
     val inFlight: Boolean get() = this is Starting || this is Code || this is Checking || this is Saving
 }
 
+/** Registering this phone with an `hq edge`, which gives it a public name. */
+sealed interface EdgeState {
+    data object Idle : EdgeState
+    data object Connecting : EdgeState
+    /** The person types these on the edge machine. */
+    data class ShowDigits(val value: String) : EdgeState
+    data class Failed(val why: String) : EdgeState
+
+    val inFlight: Boolean get() = this is Connecting || this is ShowDigits
+}
+
+/** The edge this phone is registered with. [hostname] is the public name the phone is reached at. */
+data class EdgeInfo(val domain: String, val hostname: String, val relay: String?)
+
 /** Everything the pairing screens show about the bridge process. */
 data class BridgeState(
     val enabled: Boolean = false,
@@ -76,6 +90,9 @@ data class BridgeState(
     val peers: List<BridgePeer>? = null,
     val gift: GiftState = GiftState.Idle,
     val copilot: CopilotState = CopilotState.Idle,
+    val edge: EdgeState = EdgeState.Idle,
+    /** Null until the bridge has said, or when no edge is recorded. */
+    val edgeInfo: EdgeInfo? = null,
     val line: String? = null,
     val lineIsError: Boolean = false,
 )
@@ -109,6 +126,7 @@ object BridgeReducer {
         is BridgeEvent.Failed -> when (e.cmd) {
             // These two have a screen waiting for an answer that will not come, so they end it.
             "join" -> s.copy(join = JoinState.Failed(e.message))
+            "edge_register" -> s.copy(edge = EdgeState.Failed(e.message))
             "open" -> s.copy(ticket = null, ticketEnd = TicketEnd.Failed, line = e.message, lineIsError = true)
             "provision_receive" -> s.copy(gift = GiftState.Failed(GiftFailure.Other, e.message))
             // The key is sealed; only the giver's model could not be written, so HQ starts on the provider's usual one.
@@ -131,6 +149,11 @@ object BridgeReducer {
             s.copy(copilot = CopilotState.Done(saving?.line.orEmpty(), e.model.ifBlank { saving?.model.orEmpty() }))
         }
         is BridgeEvent.CopilotFailed -> s.copy(copilot = CopilotState.Failed(e.reason, e.message, e.next))
+        is BridgeEvent.EdgeDigits -> s.copy(edge = EdgeState.ShowDigits(e.value))
+        is BridgeEvent.EdgeRegistered -> s.copy(edge = EdgeState.Idle, edgeInfo = EdgeInfo(e.domain, e.hostname, e.relay))
+        is BridgeEvent.EdgeStatus -> s.copy(edgeInfo = if (e.registered) EdgeInfo(e.domain, e.hostname, e.relay) else null)
+        is BridgeEvent.EdgeFailed -> s.copy(edge = EdgeState.Failed(e.why))
+        is BridgeEvent.EdgeForgotten -> s.copy(edge = EdgeState.Idle, edgeInfo = null)
         is BridgeEvent.Ping, is BridgeEvent.Keep -> s
         BridgeEvent.Bye -> s.copy(running = false, ticket = null, request = null)
     }
@@ -142,8 +165,12 @@ object BridgeReducer {
         peers = null,
         join = if (s.join is JoinState.Connecting || s.join is JoinState.ShowDigits) JoinState.Failed(BRIDGE_STOPPED) else s.join,
         gift = if (s.gift.inFlight) GiftState.Failed(GiftFailure.Stopped, BRIDGE_STOPPED) else s.gift,
+        edge = if (s.edge.inFlight) EdgeState.Failed(BRIDGE_STOPPED) else s.edge,
         copilot = if (s.copilot.inFlight) CopilotState.Failed("other", COPILOT_STOPPED, COPILOT_TRY_AGAIN) else s.copilot,
     )
+
+    /** A registration left on screen when its screen closed is no longer something to show. */
+    fun resetEdge(s: BridgeState): BridgeState = s.copy(edge = EdgeState.Idle)
 
     /** A Copilot sign-in left on screen when its screen closed is no longer something to show. */
     fun resetCopilot(s: BridgeState): BridgeState = s.copy(copilot = CopilotState.Idle)
