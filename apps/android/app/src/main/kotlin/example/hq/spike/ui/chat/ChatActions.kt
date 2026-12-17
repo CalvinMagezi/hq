@@ -22,6 +22,8 @@ class ChatActions(
     /** A tap on what HQ says is pending sends its request; the cross and the tick tell HQ and hide it. */
     val onNowPick: (NowSuggestion) -> Unit = {},
     val onNowAnswer: (NowSuggestion, String) -> Unit = { _, _ -> },
+    /** The brief's taps: the card opens, Got it, Later today, Skip today, Start on some tasks, a small choice on one task, Undo. */
+    val brief: BriefActions = BriefActions(),
     val onStop: () -> Unit = {},
     val onRetry: () -> Unit = {},
     /** The way back to the main chat from an earlier one. */
