@@ -47,6 +47,10 @@ data class HelperCard(
     val folder: String = "",
     /** Set while the helper runs with its sandbox off under the owner's approval. */
     val unsandboxed: HqClient.Unsandboxed? = null,
+    /** The helper's own words from report_done, one flat line, for an ended helper; null otherwise. */
+    val said: String? = null,
+    /** The choices it said it was unsure about, joined; null when none. */
+    val unsure: String? = null,
 )
 
 /** The words the Helpers board uses, kept out of the screens so they can be tested. */
@@ -383,7 +387,22 @@ object HelperWords {
             HelperState.Stopped -> w.s(R.string.helpers_line_stopped, ago(w, lastSeen(row), now)).trim()
         }
         val time = if (state == HelperState.Working || state == HelperState.NeedsOk) span(w, row.createdAt, now).orEmpty() else ago(w, lastSeen(row), now)
-        return HelperCard(row.id, title(w, row), agent, where, state, line, time, ask.takeIf { state == HelperState.NeedsOk }, row.id, isGeneric(row), folderOf(row.cwd), unsandboxed = row.unsandboxed)
+        return HelperCard(row.id, title(w, row), agent, where, state, line, time, ask.takeIf { state == HelperState.NeedsOk }, row.id, isGeneric(row), folderOf(row.cwd), unsandboxed = row.unsandboxed, said = said(w, row, state), unsure = unsure(w, row, state))
+    }
+
+    private const val SAID_CHARS = 160
+    private fun ended(state: HelperState) = state == HelperState.Finished || state == HelperState.Stopped
+    private fun flat(text: String) = text.split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ")
+
+    /** What an ended helper said it did, clipped to a line. Its words, not HQ's. */
+    internal fun said(w: Words, row: HelperRow, state: HelperState): String? {
+        val text = row.doneSummary?.let { flat(it) }?.takeIf { it.isNotEmpty() && ended(state) } ?: return null
+        return w.s(R.string.helpers_finish_said, if (text.length > SAID_CHARS) text.take(SAID_CHARS).trimEnd() + "..." else text)
+    }
+
+    internal fun unsure(w: Words, row: HelperRow, state: HelperState): String? {
+        val list = row.doneUnsure.map { flat(it) }.filter { it.isNotEmpty() }.takeIf { it.isNotEmpty() && ended(state) } ?: return null
+        return w.s(R.string.helpers_finish_unsure, list.joinToString("; "))
     }
 
     private const val PREFERRED_AGENT = "claude-code"
