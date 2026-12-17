@@ -1,0 +1,1 @@
+A second opinion HQ asks for now shows in the web chat: a pulsing "Consulting..." pill while it runs, then a collapsed chip under the reply that opens to the advisor's headline, points and blind spots. Saved chats show the same chip.

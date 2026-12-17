@@ -218,3 +218,29 @@ test('a waiting message that the reply never took is swapped for the saved copy 
   expect(mine[0].messageId).toBe('m5')
   expect(mine[0].steering).toBeUndefined()
 })
+
+test('advisor_start shows a pill; advisor_end swaps it for the advice, and the saved reply keeps it', () => {
+  handleChatEvent({ type: 'turn_start', thread_id: 't' })
+  handleChatEvent({ type: 'advisor_start', thread_id: 't', call_id: 'c1', advisor: 'gpt-6.1-terra', family: 'openai', lens: 'risk' })
+  expect(live('t').advisorsPending).toEqual([{ callId: 'c1', advisor: 'gpt-6.1-terra', lens: 'risk' }])
+  handleChatEvent({
+    type: 'advisor_end', thread_id: 't', call_id: 'c1', advisor: 'gpt-6.1-terra', family: 'openai', lens: 'risk',
+    verdict: 'rethink', headline: 'h', points: ['p'], blind_spots: ['b'], duration_ms: 9,
+  })
+  expect(live('t').advisorsPending).toEqual([])
+  expect(live('t').advice).toEqual([
+    { callId: 'c1', advisor: 'gpt-6.1-terra', family: 'openai', lens: 'risk', verdict: 'rethink', headline: 'h', points: ['p'], blindSpots: ['b'], durationMs: 9 },
+  ])
+  handleChatEvent({ type: 'text_delta', thread_id: 't', content: 'answer' })
+  handleChatEvent({ type: 'turn_end', thread_id: 't', message_id: 'm1' })
+  expect(useThreadStore.getState().threadMessages.t.at(-1)?.advice?.[0].verdict).toBe('rethink')
+})
+
+test('malformed advisor frames never throw', () => {
+  handleChatEvent({ type: 'turn_start', thread_id: 't' })
+  expect(() => {
+    handleChatEvent({ type: 'advisor_start', thread_id: 't' })
+    handleChatEvent({ type: 'advisor_end', thread_id: 't', call_id: 5, points: 'x' })
+  }).not.toThrow()
+  expect(live('t').advisorsPending).toEqual([])
+})

@@ -16,6 +16,8 @@ import { hasWhatUsed } from '~/lib/whatUsed'
 import { RememberedChip } from './RememberedChip'
 import { madeNotes, type MadeNote } from '~/lib/replySources'
 import { ThinkingPanel } from './ThinkingPanel'
+import { AdvisorPanel } from './AdvisorPanel'
+import type { AdviceRecord, PendingAdvice } from '~/lib/advice'
 import { IdText } from './IdChip'
 import { FromChips } from './FromChips'
 import { ChangedNotes } from './ChangedNotes'
@@ -44,6 +46,10 @@ interface DisplayMessage {
   timestamp: number
   toolSteps?: ToolStep[]
   stepCredits?: StepCredit[]
+  /** Second opinions this reply asked for. */
+  advice?: AdviceRecord[]
+  /** Live only: second opinions still being asked for. */
+  advisorsPending?: PendingAdvice[]
   reasoning?: string
   attachments?: ChatAttachment[]
   stopped?: boolean
@@ -177,6 +183,7 @@ export function ChatBubble({ message, live = false, startedAt, onEdit, onRegener
       {!isUser && message.driver && <DriverLabel driver={message.driver} />}
       {!isUser && message.reasoning && <ThinkingPanel content={message.reasoning} live={live} />}
       {!isUser && live && <LiveLine steps={steps} startedAt={startedAt} writing={message.content !== ''} thinking={!!message.reasoning} runningHelpers={runningHelpers} onStop={onStop} />}
+      {!isUser && <AdvisorPanel pending={message.advisorsPending} advice={message.advice} />}
       {message.attachments && <MessageAttachments attachments={message.attachments} />}
 
       {message.content && (

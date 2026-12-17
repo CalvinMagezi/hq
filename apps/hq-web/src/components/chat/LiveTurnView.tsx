@@ -30,6 +30,8 @@ export function LiveTurnView({ threadId, onStop }: { threadId: string | null | u
             reasoning: turn.reasoning,
             toolSteps: turn.toolSteps,
             stepCredits: turn.stepCredits,
+            advice: turn.advice,
+            advisorsPending: turn.advisorsPending,
             timestamp: LIVE_TIMESTAMP,
           }}
         />
