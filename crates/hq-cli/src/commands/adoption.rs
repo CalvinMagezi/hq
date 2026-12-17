@@ -60,6 +60,8 @@ pub fn run_adoption(config: &HqConfig, as_json: bool) -> Result<()> {
         render_adoption(&r, &mut out)?;
         let counts = db.with_conn(|c| hq_db::nudge_ledger::counts(c, now()))?;
         render_nudges(&counts, &mut out)?;
+        let rules = db.with_conn(|c| hq_db::nudge_ledger::withheld_by_rule(c, now()))?;
+        render_withheld(&rules, &mut out)?;
     }
     Ok(())
 }
@@ -81,6 +83,28 @@ fn render_nudges(
         n("expired"),
         n("answered")
     )?;
+    Ok(())
+}
+
+/// Which rule held nudges back, in the owner's words. Silent when none was held.
+fn render_withheld(
+    rules: &std::collections::BTreeMap<String, usize>,
+    out: &mut dyn Write,
+) -> Result<()> {
+    if rules.is_empty() {
+        return Ok(());
+    }
+    let say = |rule: &str| match rule {
+        "daily_cap" => "the daily limit was spent",
+        "tip_cap" => "tips had used their share",
+        "ignored" => "the last few were left unread",
+        other => other,
+    };
+    let parts: Vec<String> = rules
+        .iter()
+        .map(|(rule, n)| format!("{n} because {}", say(rule)))
+        .collect();
+    writeln!(out, "Held back: {}", parts.join(", "))?;
     Ok(())
 }
 

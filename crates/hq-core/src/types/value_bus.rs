@@ -196,6 +196,36 @@ pub const DIGEST_SOURCES: &[&str] = &[
     TASK_AUDIT_SOURCE,
 ];
 
+/// Sources that tell the owner about a habit, a score or a feature rather than about something
+/// that is broken or waiting: they share [`TIP_DAILY_CAP`] of the nudge budget, so a weekly
+/// digest can never take the slot a failing disk, a lagging computer or a lane's allowance needs.
+pub const TIP_SOURCES: &[&str] = &[
+    ADOPTION_DIGEST_SOURCE,
+    COLLECTION_TIP_SOURCE,
+    IDENTITY_DIGEST_SOURCE,
+    VAULT_HEALTH_SOURCE,
+    FINANCE_NUDGE_SOURCE,
+    TOOL_FAILURE_DIGEST_SOURCE,
+    TASK_AUDIT_SOURCE,
+];
+
+/// Most [`TIP_SOURCES`] items raised in a rolling 24 hours.
+pub const TIP_DAILY_CAP: usize = 1;
+
+/// The sources that stop for a while once the owner has left their last few items unread
+/// (`hq_db::nudge_backoff`): the tips, and the daily brief. What is broken or asked of the owner
+/// (a backup gap, a lagging computer, a lane's allowance, a request) is never in this list.
+pub const BACK_OFF_SOURCES: &[&str] = &[
+    DAILY_BRIEF_SOURCE,
+    ADOPTION_DIGEST_SOURCE,
+    COLLECTION_TIP_SOURCE,
+    IDENTITY_DIGEST_SOURCE,
+    VAULT_HEALTH_SOURCE,
+    FINANCE_NUDGE_SOURCE,
+    TOOL_FAILURE_DIGEST_SOURCE,
+    TASK_AUDIT_SOURCE,
+];
+
 /// Most housekeeping items (every [`DEVICE_ONLY_SOURCES`] and [`DIGEST_SOURCES`] source together)
 /// that may be raised in a rolling 24 hours. `hq_db::value_items::emit` enforces it, so no
 /// producer has to know about the others. Items the owner has to answer are exempt.
@@ -297,6 +327,23 @@ mod tests {
         assert!(
             !ValueItem::new("agent_notify", ValueKind::Fyi, "t", "b").counts_against_nudge_budget()
         );
+    }
+
+    #[test]
+    fn tips_and_back_off_sources_are_all_budgeted_and_never_urgent() {
+        for s in TIP_SOURCES.iter().chain(BACK_OFF_SOURCES) {
+            assert!(is_budgeted_source(s), "{s} is not under the nudge budget");
+        }
+        for urgent in [
+            BACKUP_DIGEST_SOURCE,
+            HOST_BEHIND_SOURCE,
+            LANE_QUOTA_SOURCE,
+            DESK_WAIT_SOURCE,
+            RULE_SUGGESTION_SOURCE,
+        ] {
+            assert!(!TIP_SOURCES.contains(&urgent));
+            assert!(!BACK_OFF_SOURCES.contains(&urgent));
+        }
     }
 
     #[test]
