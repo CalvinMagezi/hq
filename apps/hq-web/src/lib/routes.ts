@@ -121,6 +121,12 @@ export function targetHref(t: Target): string {
   return `${t.to}${query ? `?${query}` : ''}${t.hash ? `#${t.hash.replace(/^#/, '')}` : ''}`
 }
 
+/** Where an old address goes now as a plain href, or null when the address is current. */
+export function currentHref(from: Arrival, ctx: RedirectContext = {}): string | null {
+  const target = legacyRedirect(from, ctx)
+  return target ? targetHref(target) : null
+}
+
 /**
  * Where an old address goes now, or null when the address is current. The item and the fragment
  * stay: `/sessions?id=h-31#x` is `/helpers/h-31#x`. Sign-in fragments are read before any router
