@@ -42,6 +42,12 @@ export interface ApprovalQuote {
   summary?: ApprovalSummaryRow[] | null
   /** True when the chat had read outside text before asking; absent on older HQ or non-owner-approval cards. */
   tainted?: boolean
+  /** False when the facts above were cut or do not fit a card. Absent from an older HQ. */
+  summary_complete?: boolean
+  /** Why the card must be opened before Allow (`long_request`, `outside_text`); null when Allow may sit on the closed card; absent from an older HQ. */
+  read_first?: 'long_request' | 'outside_text' | null
+  /** HQ's own explanation, without the arguments and the fixed lines around them. Absent from an older HQ. */
+  words?: string | null
 }
 
 export interface ApprovalSummaryRow {

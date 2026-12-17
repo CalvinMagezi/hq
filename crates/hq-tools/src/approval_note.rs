@@ -35,23 +35,163 @@ pub fn for_call(tool: &str, args: &Value) -> Option<String> {
     }
 }
 
+/// A label and a value of one fact on an approval card.
+pub type Row = (String, String);
+
 /// The few facts an approval card shows in full, so the owner can answer from the card: label and
-/// value pairs read from the bound arguments only, never from words a model wrote. `None` for a
-/// tool with none, whose card keeps the description and needs it short enough to read whole.
+/// value pairs read from the bound arguments only, never from words a model wrote. A tool with its
+/// own summary uses it; every other tool gets one built from its arguments ([`generic_rows`]).
+/// `None` when the call has no arguments to show.
 pub fn summary(tool: &str, args: &Value) -> Option<Value> {
-    let rows = match tool {
-        crate::host_run::TOOL => crate::host_run::summary(args),
-        crate::config_edit::CONFIG_TOOL => crate::config_edit::summary(args),
+    summary_with_completeness(tool, args).map(|(rows, _)| rows)
+}
+
+/// [`summary`] and whether the rows are the whole decision. A tool's own summary is, by its author's
+/// word. One built from the arguments is not when a value was cut, when there are more rows than fit,
+/// or when the call acts on stored text the arguments do not carry.
+pub fn summary_with_completeness(tool: &str, args: &Value) -> Option<(Value, bool)> {
+    // A tool with its own summary keeps it, and a call it cannot read has none: arguments the tool
+    // itself would not run are not shown as if they were a plain account.
+    let own = match tool {
+        crate::host_run::TOOL => Some(crate::host_run::summary(args)),
+        crate::config_edit::CONFIG_TOOL => Some(crate::config_edit::summary(args)),
         crate::harness_session::unsandboxed::SPAWN_TOOL => {
-            Some(crate::harness_session::spawn_card::summary(args))
+            Some(Some(crate::harness_session::spawn_card::summary(args)))
         }
         _ => None,
-    }?;
-    Some(Value::Array(
-        rows.into_iter()
-            .map(|(label, value)| serde_json::json!({ "label": label, "value": value }))
-            .collect(),
+    };
+    let (rows, complete) = match own {
+        Some(rows) => (
+            rows.unwrap_or_default()
+                .into_iter()
+                .map(|(l, v)| (l.to_string(), v))
+                .collect::<Vec<Row>>(),
+            true,
+        ),
+        None => {
+            let (rows, whole) = generic_rows(args);
+            (rows, whole && !acts_on_stored_text(tool))
+        }
+    };
+    if rows.is_empty() {
+        return None;
+    }
+    Some((
+        Value::Array(
+            rows.into_iter()
+                .map(|(label, value)| serde_json::json!({ "label": label, "value": value }))
+                .collect(),
+        ),
+        complete,
     ))
+}
+
+/// Calls whose card also shows text read from the store, which the rows built from arguments cannot
+/// stand for: the owner reads the whole card for these.
+fn acts_on_stored_text(tool: &str) -> bool {
+    matches!(
+        tool,
+        "harness_session_handoff"
+            | crate::pr_merge::TOOL
+            | crate::my_tool::TOOL
+            | crate::desktop_mod::TOOL
+            | crate::harness_session::tainted_launch::RESUME_TOOL
+    )
+}
+
+/// The longest value shown whole on a card; a longer one is cut and the summary says it is not complete.
+const VALUE_LIMIT: usize = 240;
+/// More facts than this do not fit a closed card.
+const ROW_LIMIT: usize = 8;
+/// Arguments that name what a call acts on come first.
+const PRIMARY_KEYS: &[&str] = &[
+    "command",
+    "cmd",
+    "path",
+    "file_path",
+    "file",
+    "to",
+    "recipient",
+    "repo",
+    "branch",
+    "name",
+    "title",
+    "id",
+    "task_id",
+    "url",
+    "query",
+    "message",
+    "text",
+    "content",
+];
+
+/// Facts read from a call's arguments for a tool with no summary of its own: one row per argument,
+/// the name in words and the value in plain text, no braces or quotes. Returns the rows and whether
+/// nothing was cut.
+pub fn generic_rows(args: &Value) -> (Vec<Row>, bool) {
+    let Some(map) = args.as_object() else {
+        return (Vec::new(), true);
+    };
+    let mut complete = true;
+    let mut rows: Vec<(usize, Row)> = Vec::new();
+    for (key, value) in map {
+        if key.starts_with("_hq_") || value.is_null() {
+            continue;
+        }
+        let (text, whole) = plain(value, VALUE_LIMIT);
+        if text.trim().is_empty() {
+            continue;
+        }
+        complete &= whole;
+        let rank = PRIMARY_KEYS
+            .iter()
+            .position(|k| k == &key.as_str())
+            .unwrap_or(PRIMARY_KEYS.len());
+        rows.push((rank, (words(key), text)));
+    }
+    rows.sort_by_key(|(rank, _)| *rank);
+    if rows.len() > ROW_LIMIT {
+        rows.truncate(ROW_LIMIT);
+        complete = false;
+    }
+    (rows.into_iter().map(|(_, row)| row).collect(), complete)
+}
+
+/// `file_path` as "File path".
+fn words(key: &str) -> String {
+    let spaced = key.replace(['_', '-'], " ");
+    let mut chars = spaced.trim().chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+/// A value as plain text, cut at `limit` characters. The flag is false when it was cut.
+fn plain(value: &Value, limit: usize) -> (String, bool) {
+    let text = match value {
+        Value::String(s) => s.trim().to_string(),
+        Value::Bool(true) => "Yes".into(),
+        Value::Bool(false) => "No".into(),
+        Value::Number(n) => n.to_string(),
+        Value::Array(items) => items
+            .iter()
+            .map(|v| plain(v, limit).0)
+            .collect::<Vec<_>>()
+            .join(", "),
+        Value::Object(map) => map
+            .iter()
+            .filter(|(_, v)| !v.is_null())
+            .map(|(k, v)| format!("{}: {}", words(k).to_lowercase(), plain(v, limit).0))
+            .collect::<Vec<_>>()
+            .join("; "),
+        Value::Null => String::new(),
+    };
+    if text.chars().count() <= limit {
+        return (text, true);
+    }
+    let cut: String = text.chars().take(limit).collect();
+    (format!("{}\u{2026}", cut.trim_end()), false)
 }
 
 /// The headline of an approval request: what the call does in a few plain words, so a list of
@@ -87,6 +227,13 @@ pub fn title_for(tool: &str, args: &Value) -> Option<String> {
         "git_pr" => "open a pull request",
         "github_write" => "push a branch to GitHub",
         "task_delete" => "delete a task",
+        "web_fetch" => "open a web page",
+        "calendar_create_event" => "add a calendar event",
+        "calendar_update_event" => "change a calendar event",
+        "calendar_delete_event" => "delete a calendar event",
+        "calendar_list_events" => "look at your calendar",
+        "contacts_search" => "look up a contact",
+        "finance_import_messages" => "read your mobile-money messages",
         "host_send" => "type into a helper",
         "agent_send_message" => "message another agent",
         "google_workspace" => "use your Google account",
@@ -293,8 +440,10 @@ mod summary_tests {
     }
 
     #[test]
-    fn no_summary_for_other_tools_or_broken_args() {
-        assert!(summary("web_fetch", &json!({"url": "https://a.example"})).is_none());
+    fn no_summary_for_broken_args_of_a_tool_with_its_own() {
+        // Another tool's arguments are read as plain rows; a tool with its own summary and arguments it cannot read has none.
+        let rows = summary("web_fetch", &json!({"url": "https://a.example"})).unwrap();
+        assert_eq!(rows[0]["value"], "https://a.example");
         assert!(summary("host_run", &json!({"host": "laptop", "cwd": "/w"})).is_none());
         assert!(
             summary(
@@ -304,6 +453,83 @@ mod summary_tests {
             .is_none()
         );
         assert!(summary("config_edit", &json!({"key": "not.a.key", "value": 1})).is_none());
+    }
+}
+
+#[cfg(test)]
+mod generic_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn rows(args: Value) -> (Vec<(String, String)>, bool) {
+        generic_rows(&args)
+    }
+
+    #[test]
+    fn arguments_read_as_plain_rows_with_what_it_acts_on_first() {
+        let (r, whole) = rows(
+            json!({"force": true, "file_path": "docs/plan.md", "_hq_native_caller": "x", "note": null}),
+        );
+        assert!(whole);
+        assert_eq!(
+            r,
+            vec![
+                ("File path".to_string(), "docs/plan.md".to_string()),
+                ("Force".to_string(), "Yes".to_string())
+            ]
+        );
+    }
+
+    #[test]
+    fn lists_and_nested_values_have_no_braces_or_quotes() {
+        let (r, _) = rows(json!({"tags": ["a", "b"], "options": {"dry_run": false, "depth": 2}}));
+        let text: String = r
+            .iter()
+            .map(|(_, v)| v.clone())
+            .collect::<Vec<_>>()
+            .join("|");
+        assert!(!text.contains(['{', '}', '"']), "{text}");
+        assert!(text.contains("a, b"));
+        assert!(text.contains("dry run: No"));
+    }
+
+    #[test]
+    fn a_cut_value_or_too_many_rows_is_not_complete() {
+        let long = "x".repeat(500);
+        let (r, whole) = rows(json!({"content": long}));
+        assert!(!whole);
+        assert!(r[0].1.ends_with('\u{2026}'));
+        assert!(r[0].1.chars().count() <= VALUE_LIMIT + 1);
+        let many: serde_json::Map<String, Value> =
+            (0..10).map(|i| (format!("k{i}"), json!(i))).collect();
+        let (r, whole) = rows(Value::Object(many));
+        assert!(!whole);
+        assert_eq!(r.len(), ROW_LIMIT);
+    }
+
+    #[test]
+    fn every_tool_gets_a_summary_and_a_tool_with_stored_text_never_a_complete_one() {
+        let (v, whole) = summary_with_completeness("task_delete", &json!({"id": "HQ-4"})).unwrap();
+        assert!(whole);
+        assert_eq!(v[0]["label"], "Id");
+        let (_, whole) =
+            summary_with_completeness("pr_merge", &json!({"repo": "o/r", "numbers": [1]})).unwrap();
+        assert!(
+            !whole,
+            "the pull requests as read from GitHub are not in the arguments"
+        );
+        assert!(summary_with_completeness("task_delete", &json!({})).is_none());
+    }
+
+    #[test]
+    fn a_tool_with_its_own_summary_keeps_it() {
+        let (v, whole) = summary_with_completeness(
+            "host_run",
+            &json!({"host": "laptop", "cwd": "/w", "argv": ["ls"]}),
+        )
+        .unwrap();
+        assert!(whole);
+        assert_eq!(v[0]["label"], "Computer");
     }
 }
 

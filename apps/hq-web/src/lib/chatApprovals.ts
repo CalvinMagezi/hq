@@ -30,6 +30,12 @@ export function canAllowInline(item: NotificationItem): boolean {
   return true
 }
 
+/** Whether the card must be opened before Allow: HQ's one rule when it sends it, the older local rule otherwise. */
+export function mustReadFirst(item: NotificationItem): boolean {
+  const first = item.metadata.approval?.read_first
+  return first === undefined ? !canAllowInline(item) : first !== null
+}
+
 function belongsToThread(item: NotificationItem, threadId: string, watched: Set<string>): boolean {
   if (item.chat !== undefined) return item.chat === threadId
   if (item.metadata.approval?.thread_id === threadId) return true

@@ -928,3 +928,36 @@ fn opening_and_tidying_topics_never_waits_for_the_owner() {
         }
     }
 }
+
+#[tokio::test]
+async fn an_answer_wakes_a_waiting_call_at_once_not_at_the_next_poll() {
+    let (db, approval) = approval();
+    let args = json!({"command": "make test"});
+    approval.check("bash", &args).await;
+    let id = request_id(&db, "bash");
+    let key = approval.key("bash", &args, None);
+    let answer_db = db.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+        assert!(value_items::approve_by_id(&answer_db, &id).unwrap());
+        super::ring_answer_bell();
+    });
+    let started = std::time::Instant::now();
+    // A poll and a limit of ten seconds: only the bell can end this wait early.
+    let waited = approval
+        .wait_with(
+            "bash",
+            &args,
+            &key,
+            AskedBecause::default(),
+            std::time::Duration::from_secs(10),
+            std::time::Duration::from_secs(10),
+        )
+        .await;
+    assert!(waited.is_none(), "the call runs: {waited:?}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "woke after {:?}, not at the poll",
+        started.elapsed()
+    );
+}

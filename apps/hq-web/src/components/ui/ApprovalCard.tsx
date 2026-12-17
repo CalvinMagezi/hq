@@ -4,6 +4,8 @@ import { approvalMessage } from '~/lib/approvalMessage'
 import type { ApprovalSummaryRow } from '~/lib/notificationsApi'
 
 const QUOTE_LIMIT = 600
+/** Facts shown on a closed card; the rest wait behind Details. */
+export const COLLAPSED_ROWS = 3
 const MAC_PLATFORM = /mac|iphone|ipad|ipod/i
 const FORM_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT'])
 
@@ -106,8 +108,14 @@ export interface ApprovalCardProps {
   canAllow?: boolean
   /** True when the chat had read outside text before asking. */
   tainted?: boolean
-  /** True when the owner must open Details before Allow is shown (no summary and no taint info, or tainted + losing). */
+  /** True when the owner must open Details before Allow is shown; HQ decides it (`approval.read_first`), the card does not. */
   requireDetailsFirst?: boolean
+  /** Why: `outside_text` (the chat read outside text and this loses something) or `long_request` (the facts do not fit the card). */
+  readReason?: string | null
+  /** The card starts open (a test, or a card the owner came to to read). */
+  defaultOpen?: boolean
+  /** Other ways to allow this (this folder for the chat, this site, always here): under the open card, never on the closed one. */
+  alsoAllow?: ReactNode
   busy?: boolean
   error?: string | null
   onDecline: () => void
@@ -118,8 +126,15 @@ export interface ApprovalCardProps {
 
 /** One approval: the message HQ will send (or the exact tool call), HQ's words after, Decline left of Allow. */
 export function ApprovalCard(p: ApprovalCardProps) {
-  const [detailsOpened, setDetailsOpened] = useState(false)
-  const allowEnabled = p.canAllow !== false && (!p.requireDetailsFirst || detailsOpened)
+  const [open, setOpenRaw] = useState(p.defaultOpen ?? false)
+  // Once opened, a card that must be read first stays answerable, even if it is folded again.
+  const [seen, setSeen] = useState(p.defaultOpen ?? false)
+  const setOpen = (v: boolean) => {
+    setOpenRaw(v)
+    if (v) setSeen(true)
+  }
+  const reading = Boolean(p.requireDetailsFirst) && !seen
+  const allowEnabled = p.canAllow !== false && !reading
   const raw = p.command ?? quoteArgs(p.args)
   const cut = raw.length > QUOTE_LIMIT
   const shown = cut ? raw.slice(0, QUOTE_LIMIT) : raw
@@ -141,8 +156,9 @@ export function ApprovalCard(p: ApprovalCardProps) {
     <details
       className="hq-approval-call"
       data-testid="approval-details"
+      open={open}
       onToggle={(e) => {
-        if (e.currentTarget.open) setDetailsOpened(true)
+        setOpen(e.currentTarget.open)
       }}
     >
       <summary>{t('approval_details')}</summary>
@@ -150,6 +166,7 @@ export function ApprovalCard(p: ApprovalCardProps) {
     </details>
   )
   const summary = p.summary?.length ? p.summary : null
+  const hiddenFacts = summary ? Math.max(0, summary.length - COLLAPSED_ROWS) : 0
   return (
     <section
       className="a-card is-approval"
@@ -168,7 +185,7 @@ export function ApprovalCard(p: ApprovalCardProps) {
         <>
           <p className="text-xs font-semibold">{p.quoteTitle}</p>
           <dl className="hq-approval-summary" data-testid="approval-summary">
-            {summary.map((row) => (
+            {(open ? summary : summary.slice(0, COLLAPSED_ROWS)).map((row) => (
               <div key={row.label}>
                 <dt className="text-xs a-muted">{row.label}</dt>
                 <dd className="text-xs">
@@ -177,7 +194,17 @@ export function ApprovalCard(p: ApprovalCardProps) {
               </div>
             ))}
           </dl>
-          {details}
+          {!open && hiddenFacts > 0 && (
+            <p className="text-xs a-muted" data-testid="approval-more-facts">
+              {t('approval_more_facts', { n: hiddenFacts })}
+            </p>
+          )}
+          {open && (
+            <details className="hq-approval-call" data-testid="approval-details">
+              <summary>{t('approval_show_call')}</summary>
+              {quote(raw || p.inWords || '', 'approval-full', false)}
+            </details>
+          )}
         </>
       )}
       {!summary && (message ? (
@@ -206,7 +233,12 @@ export function ApprovalCard(p: ApprovalCardProps) {
           {t('approval_tainted_note')}
         </p>
       )}
-      {p.inWords && (
+      {reading && p.readReason && (
+        <p className="text-xs a-warn-t" data-testid="approval-read-first">
+          {t(p.readReason === 'outside_text' ? 'approval_read_outside' : 'approval_read_long')}
+        </p>
+      )}
+      {p.inWords && (!summary || open) && (
         <>
           <p className="text-xs font-semibold">{t('approval_in_words')}</p>
           <p className="text-xs">{p.inWords}</p>
@@ -236,8 +268,23 @@ export function ApprovalCard(p: ApprovalCardProps) {
             )}
           </button>
         )}
+        {reading && p.canAllow !== false && (
+          <button type="button" className="a-btn secondary" disabled={p.busy} data-testid="approval-review" onClick={() => setOpen(true)}>
+            {t('approval_review_allow')}
+          </button>
+        )}
+        {summary && (
+          <button type="button" className="a-btn quiet compact" aria-expanded={open} data-testid="approval-toggle" onClick={() => setOpen(!open)}>
+            {open ? t('approval_hide') : t('approval_details')}
+          </button>
+        )}
         {p.more}
       </div>
+      {open && p.alsoAllow && (
+        <div className="a-dlg-actions" data-testid="approval-also-allow" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {p.alsoAllow}
+        </div>
+      )}
       {p.error && <p role="alert">{p.error}</p>}
     </section>
   )

@@ -750,7 +750,7 @@ fn an_approval_item_carries_the_runtime_consequence_sentence() {
 }
 
 #[test]
-fn a_command_approval_carries_its_summary_and_a_fetch_has_none() {
+fn a_command_approval_carries_its_own_summary_and_a_fetch_one_made_from_its_arguments() {
     let db = hq_db::Database::open_memory().unwrap();
     let item = hq_core::types::ValueItem::new(
         "owner-approval",
@@ -782,8 +782,33 @@ fn a_command_approval_carries_its_summary_and_a_fetch_has_none() {
             {"label": "Command", "value": "$ git push"},
         ])
     );
-    assert!(approval(&fetch)["summary"].is_null());
+    // A tool with no summary of its own is read from its arguments, as plain rows and never JSON.
+    let fetched = approval(&fetch);
+    assert_eq!(fetched["summary"][0]["label"], "Url");
+    assert_eq!(fetched["summary"][0]["value"], "https://a.example/x");
+    assert_eq!(fetched["summary_complete"], true);
+    assert!(fetched["read_first"].is_null(), "{fetched}");
     assert_eq!(approval(&item.id)["tainted"], false);
+    assert!(approval(&item.id)["read_first"].is_null());
+}
+
+#[test]
+fn read_first_is_one_rule_for_every_card() {
+    use super::read_first;
+    assert_eq!(read_first(true, true, false, false), None);
+    assert_eq!(
+        read_first(true, true, true, false),
+        None,
+        "outside text alone is not a reason"
+    );
+    assert_eq!(
+        read_first(true, true, false, true),
+        None,
+        "losing something alone is not a reason"
+    );
+    assert_eq!(read_first(true, true, true, true), Some("outside_text"));
+    assert_eq!(read_first(true, false, false, false), Some("long_request"));
+    assert_eq!(read_first(false, false, false, false), Some("long_request"));
 }
 
 #[test]
@@ -1518,4 +1543,75 @@ fn notifications_emit_top_level_chat_from_keys_and_tables_only() {
         json_chat("owner-approval:web:th-spoof:1"),
         serde_json::Value::Null
     );
+}
+
+/// Diagnostic, not a gate: how long the Allow tap spends in HQ itself on a store with a real amount of history.
+/// Run with `cargo test -p hq-web --lib -- --ignored --nocapture answer_handler_time`.
+#[tokio::test]
+#[ignore = "timing diagnostic; run by hand"]
+async fn answer_handler_time_on_a_store_with_history() {
+    use hq_core::types::{ValueItem, ValueKind};
+    use hq_db::value_items as vi;
+    let dir = tempfile::tempdir().unwrap();
+    let state = Arc::new(WsState::new(dir.path().to_path_buf(), None));
+    for n in 0..3000 {
+        let mut item = ValueItem::new("owner-approval", ValueKind::ActionNeeded, "Run it?", "b")
+            .with_dedup_key(format!("owner:old{n}"));
+        item.id = format!("feed{n:04}-0000");
+        vi::insert(&state.db, &item).unwrap();
+        vi::set_delivered(&state.db, &item.id).unwrap();
+        if n % 2 == 0 {
+            vi::approve_by_id(&state.db, &item.id).unwrap();
+        }
+    }
+    let mut item = ValueItem::new("owner-approval", ValueKind::ActionNeeded, "Run it?", "b")
+        .with_dedup_key("owner:now");
+    item.id = "beef0001-0000".into();
+    vi::insert(&state.db, &item).unwrap();
+    vi::set_delivered(&state.db, "beef0001-0000").unwrap();
+    let started = std::time::Instant::now();
+    let body = NotificationActionRequest {
+        action: "approve".into(),
+        starter: None,
+        minutes: None,
+        until: None,
+    };
+    let res = notification_action_handler(
+        State(state.clone()),
+        AxumPath("val_beef0001-0000".into()),
+        Json(body),
+    )
+    .await;
+    println!(
+        "answer handler: {:?} (status {})",
+        started.elapsed(),
+        res.status()
+    );
+    let started = std::time::Instant::now();
+    let list = aggregate_notifications(&state.db, None, None, 100, true).unwrap();
+    println!(
+        "list refetch (all, 100): {:?} ({} items)",
+        started.elapsed(),
+        list.notifications.len()
+    );
+    let started = std::time::Instant::now();
+    let _ = aggregate_notifications(&state.db, Some("pending"), None, 50, false).unwrap();
+    println!("pending refetch (50): {:?}", started.elapsed());
+}
+
+#[test]
+fn hq_words_drops_the_json_and_the_fixed_lines() {
+    let args = serde_json::json!({"id": "HQ-4"});
+    let pretty = serde_json::to_string_pretty(&args).unwrap();
+    let said = format!(
+        "You said: \u{201c}delete it\u{201d}\n\nYour chat with HQ asks to run task_delete with exactly these arguments:\n\n{pretty}\n\nIf approved, it deletes the task.\n\nApprove to let it run once. Dismiss to refuse."
+    );
+    assert_eq!(
+        super::hq_words(&said, &args).as_deref(),
+        Some("If approved, it deletes the task.")
+    );
+    let bare = format!(
+        "Your chat with HQ asks to run bash with exactly these arguments:\n\n{pretty}\n\nApprove to let it run once. Dismiss to refuse."
+    );
+    assert_eq!(super::hq_words(&bare, &args), None);
 }

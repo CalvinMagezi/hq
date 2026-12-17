@@ -1,0 +1,1 @@
+**Allow takes effect at once.** A call waiting for your answer now goes on the moment you tap Allow, instead of at its next one-second check, and a request that was parked after a minute resumes immediately instead of at the next five-second pass.

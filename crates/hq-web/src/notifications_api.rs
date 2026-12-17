@@ -95,9 +95,14 @@ fn approval_from_row(row: &rusqlite::Row) -> rusqlite::Result<Option<serde_json:
             };
             serde_json::json!({ "label": label, "runs_code": k.runs_project_code, "cloud": k.cloud })
         });
-    let summary = hq_tools::approval_note::summary(&tool, &args);
+    let (summary, summary_complete) =
+        match hq_tools::approval_note::summary_with_completeness(&tool, &args) {
+            Some((rows, whole)) => (Some(rows), whole),
+            None => (None, false),
+        };
     // The chat had read outside text when it asked: the apps then keep the card's full words in view before Allow.
     let tainted = row.get::<_, Option<bool>>(24)?.unwrap_or(false);
+    let read_first = read_first(summary.is_some(), summary_complete, tainted, verb.is_some());
     // The card offers "always allow this here" when the computer's own reading and the owner's
     // earlier approvals earned it. Nothing about the offer comes from the model.
     let rule = match (
@@ -125,8 +130,57 @@ fn approval_from_row(row: &rusqlite::Row) -> rusqlite::Result<Option<serde_json:
         "site": site,
         "consequence": consequence,
         "summary": summary,
+        "summary_complete": summary_complete,
+        "words": hq_words(&row.get::<_, String>(4)?, &args),
+        "read_first": read_first,
         "tainted": tainted,
     })))
+}
+
+/// HQ's own explanation from an approval's stored text, with the exact arguments and the fixed lines
+/// around them taken out: the card shows those as rows, and the exact request sits behind "Show the
+/// exact request". `None` when nothing else was said.
+pub(crate) fn hq_words(description: &str, args: &serde_json::Value) -> Option<String> {
+    let pretty = serde_json::to_string_pretty(args).unwrap_or_default();
+    let mut text = description.to_string();
+    if !pretty.is_empty() {
+        text = text.replace(&pretty, "");
+    }
+    let kept: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| {
+            !l.starts_with("Your chat with HQ asks to run")
+                && !l.starts_with("You said:")
+                && *l != "Approve to let it run once. Dismiss to refuse."
+        })
+        .collect();
+    let joined = kept.join("\n");
+    let joined = joined
+        .replace("Approve to let it run once. Dismiss to refuse.", "")
+        .split("\n\n\n")
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let joined = joined.trim();
+    (!joined.is_empty()).then(|| joined.to_string())
+}
+
+/// Why a card must be opened before it is allowed, or `None` when Allow may sit on the closed card.
+/// One rule for the phone and the web: a request whose facts do not fit the card is read first, and
+/// so is one that loses something after the chat read outside text. Never decided by words a model wrote.
+pub(crate) fn read_first(
+    has_summary: bool,
+    complete: bool,
+    tainted: bool,
+    loses: bool,
+) -> Option<&'static str> {
+    if !has_summary || !complete {
+        Some("long_request")
+    } else if tainted && loses {
+        Some("outside_text")
+    } else {
+        None
+    }
 }
 
 /// The web chat a notification belongs to, read only from its stored key and tables (never
@@ -1210,6 +1264,9 @@ pub(crate) async fn notification_action_handler(
         }
     }
     info!(id = %id, action = %body.action, new_state = engagement, "notification action executed");
+    // The call waiting for this answer, inside its turn or parked, goes on now and not at its next poll.
+    hq_agent::governance::ring_answer_bell();
+    crate::owner_resume::look_now();
     state.broadcast(
         &serde_json::json!({
             "type": "notification:resolved",

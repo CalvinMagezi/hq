@@ -216,14 +216,16 @@ export function tightestWindow(windows: UsageWindow[] | undefined): UsageWindow 
 /** Tightest allowance-window chip across providers (e.g. OpenCode Go). */
 export function providerWindowChip(
   r: ProvidersResponse | undefined,
+  backend?: string,
 ): { label: string; title: string; warn: boolean } | null {
   for (const row of r?.backends ?? []) {
+    if (backend !== undefined && row.backend !== backend) continue
     const w = tightestWindow(row.provider?.windows)
     if (!w) continue
     const service = serviceName(row.backend)
     const used = pct(w.used_percent)
     return {
-      label: t('usage_window_chip', { service, pct: used }),
+      label: t('usage_window_chip_left', { service, pct: pct(100 - w.used_percent) }),
       title: t('usage_window_chip_title', {
         service,
         window: windowLabel(w.name),

@@ -102,6 +102,19 @@ pub(super) const APPROVAL_POLL: Duration = if cfg!(any(test, feature = "test-uti
 } else {
     Duration::from_secs(1)
 };
+/// Rung the moment an owner's answer is recorded, so a call waiting inside its turn goes on at once instead of at its next
+/// poll. A waiter that misses the ring (the answer came from another process) still sees it at the next poll.
+static ANSWER_BELL: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+pub(super) fn answer_bell() -> &'static tokio::sync::Notify {
+    &ANSWER_BELL
+}
+
+/// Wakes every call waiting for an owner's answer, so each reads its own request again now.
+pub fn ring_answer_bell() {
+    ANSWER_BELL.notify_waiters();
+}
+
 /// How long a request, and the owner's answer to it, lasts.
 pub(super) const APPROVAL_TTL_HOURS: i64 = 24;
 /// Requests one chat may have waiting at once, so a looping model cannot flood the inbox.
@@ -690,13 +703,38 @@ impl OwnerApproval {
         key: &str,
         because: AskedBecause,
     ) -> Option<String> {
-        let deadline = tokio::time::Instant::now() + APPROVAL_WAIT;
-        while tokio::time::Instant::now() < deadline {
-            tokio::time::sleep(APPROVAL_POLL).await;
+        self.wait_with(tool, args, key, because, APPROVAL_WAIT, APPROVAL_POLL)
+            .await
+    }
+
+    /// Waits up to `limit`, reading the request every `poll` and at once whenever an answer rings the bell.
+    async fn wait_with(
+        &self,
+        tool: &str,
+        args: &Value,
+        key: &str,
+        because: AskedBecause,
+        limit: Duration,
+        poll: Duration,
+    ) -> Option<String> {
+        let deadline = tokio::time::Instant::now() + limit;
+        loop {
+            // Listening before reading: an answer that lands between the read and the sleep still wakes this wait.
+            let bell = ANSWER_BELL.notified();
+            tokio::pin!(bell);
+            bell.as_mut().enable();
             match self.gate(tool, key) {
                 Gate::Run => return None,
                 Gate::Stop(text) => return Some(text),
                 Gate::Ask | Gate::Wait => {}
+            }
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            tokio::select! {
+                () = &mut bell => {}
+                () = tokio::time::sleep(poll.min(left)) => {}
             }
         }
         let mut text = super::parked::park(self, tool, args, key, because.tainted).unwrap_or_else(|| {
