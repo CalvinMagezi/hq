@@ -1,7 +1,7 @@
 // The data budget (web wave 2, spec 03 rules 8 and 9): bytes counted per hour and per month in this
 // browser only, the first load of Chat, and the data saver. Nothing here is ever sent anywhere.
 
-import { addDataUsed } from './dataUsed'
+import { addDataUsed, holdBytes, takeHeldBytes } from './dataUsed'
 import { knownInHub } from './hubWindow'
 
 const HOURS_KEY = 'hq.dataHours'
@@ -48,9 +48,34 @@ export function addBytes(bytes: number, now = new Date()) {
   }
 }
 
+const FLUSH_MS = 5_000
+let flushTimer: ReturnType<typeof setTimeout> | undefined
+
+/**
+ * Counts bytes for something that happens many times a second (a socket frame, a resource timing).
+ * They wait in memory and are written once every few seconds and when the page is hidden. Writing
+ * for each one cost about 0.45 ms of the page's one thread per frame, and 81 MB of write-ahead log
+ * in one Mac window's localStorage file.
+ */
+export function countBytes(bytes: number): void {
+  if (!(bytes > 0)) return
+  holdBytes(bytes)
+  if (flushTimer === undefined) flushTimer = setTimeout(flushCounted, FLUSH_MS)
+}
+
+/** Writes what `countBytes` kept. */
+export function flushCounted(): void {
+  if (flushTimer !== undefined) {
+    clearTimeout(flushTimer)
+    flushTimer = undefined
+  }
+  const bytes = takeHeldBytes()
+  if (bytes > 0) addBytes(bytes)
+}
+
 /** A socket frame, sent or received, has no transfer size, so its text length stands for it. */
 export function addSocketBytes(length: number) {
-  addBytes(length)
+  countBytes(length)
 }
 
 /** Bytes of the last whole hour with any counting, or null before one has passed. */
@@ -116,9 +141,12 @@ export function startDataCounter(): void {
   new PerformanceObserver((list) => {
     for (const e of list.getEntries()) {
       const r = e as PerformanceResourceTiming
-      if (r.name.startsWith(location.origin)) addBytes(r.transferSize)
+      if (r.name.startsWith(location.origin)) countBytes(r.transferSize)
     }
   }).observe({ type: 'resource', buffered: true })
+  // A hidden page may be closed without another chance to write.
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && flushCounted())
+  window.addEventListener('pagehide', flushCounted)
   if (document.readyState === 'complete') setTimeout(measureFirstLoad, 0)
   else window.addEventListener('load', () => setTimeout(measureFirstLoad, 0), { once: true })
 }
