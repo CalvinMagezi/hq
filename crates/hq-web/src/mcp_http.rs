@@ -750,6 +750,39 @@ mod tests {
         assert_eq!(res["error"]["code"], -32601, "{res}");
     }
 
+    /// Probed 2026-12-17 with Claude Code 2.1.352 and OpenCode 1.19.6 against a real `hq web`: Claude
+    /// Code opens with `server/discover` carrying the 2026-07-28 `_meta`, takes the -32601 as "not
+    /// that spec" and initializes on 2025-11-25; OpenCode initializes on 2025-11-25 at once. Both
+    /// then list tools. A client of the stateless 2026-07-28 spec skips `initialize` and lists
+    /// directly with `_meta` on the request: that must work, and a 2026 version asked for in
+    /// `initialize` is answered with the newest version HQ speaks, not an error.
+    #[tokio::test]
+    async fn the_probe_current_clients_send_still_connects_and_a_stateless_list_works() {
+        let app = app();
+        let meta = json!({"_meta": {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientInfo": {"name": "claude-code", "version": "2.1.352"},
+            "io.modelcontextprotocol/clientCapabilities": {"roots": {"listChanged": true}}
+        }});
+        let discover = json!({"jsonrpc": "2.0", "id": "server-discover-probe-1", "method": "server/discover", "params": meta});
+        let res = rpc(&app, Some(FULL), discover).await;
+        assert_eq!(res["error"]["code"], -32601, "{res}");
+        assert_eq!(res["id"], "server-discover-probe-1", "{res}");
+
+        let list = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": meta});
+        let res = rpc(&app, Some(FULL), list).await;
+        assert_eq!(
+            res["result"]["tools"].as_array().map(Vec::len),
+            Some(2),
+            "{res}"
+        );
+
+        let init = json!({"jsonrpc": "2.0", "id": 3, "method": "initialize",
+                          "params": {"protocolVersion": "2026-07-28", "capabilities": {}}});
+        let res = rpc(&app, Some(FULL), init).await;
+        assert_eq!(res["result"]["protocolVersion"], "2025-11-25", "{res}");
+    }
+
     #[tokio::test]
     async fn tools_list_is_the_two_gateway_tools_and_names_only_reachable_categories() {
         let app = app();

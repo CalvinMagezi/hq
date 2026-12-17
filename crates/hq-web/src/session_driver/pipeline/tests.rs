@@ -1219,6 +1219,39 @@ async fn a_push_waiting_for_the_owner_waits_instead_of_parking_and_publishes_whe
 }
 
 #[tokio::test]
+async fn a_host_older_than_hq_holds_the_push_until_it_is_updated_and_never_parks_the_work() {
+    let old = "publish waiting: the host on mac is older than HQ and does not know `replace`. The owner can update it with host_update; publishing is tried again after that.";
+    let (db, ops, task, reviewer) = approved(vec![
+        Err(old.to_string()),
+        Err(old.to_string()),
+        published_ok(),
+    ])
+    .await;
+    let card = job_cards::active_for_scope(&db, &format!("web:{THREAD}"), NOW)
+        .unwrap()
+        .unwrap();
+    let scope = scope_of(&card);
+    let r = row(&db, &reviewer);
+    // The owner hears once, and the task is not blamed.
+    let out = review_reported(&ctx(&db, &ops, 3), &r, Some(&task), Some(&scope)).await;
+    assert!(out.deferred && out.notices.len() == 1, "{out:?}");
+    assert!(out.notices[0].contains("older than HQ"), "{out:?}");
+    assert_ne!(status_of(&db, &task), t::STATUS_BLOCKED);
+    // Still old at the next look: not announced again, still not parked.
+    let due = NOW + 400;
+    let again = review_reported(&ctx_at(&db, &ops, due), &r, Some(&task), Some(&scope)).await;
+    assert!(again.deferred && again.notices.is_empty(), "{again:?}");
+    assert_ne!(status_of(&db, &task), t::STATUS_BLOCKED);
+    // Updated: the same push goes through.
+    let last = review_reported(&ctx_at(&db, &ops, due + 400), &r, Some(&task), Some(&scope)).await;
+    assert!(
+        !last.deferred && last.digest[0].contains(PR_URL),
+        "{last:?}"
+    );
+    assert_eq!(status_of(&db, &task), t::STATUS_READY_FOR_REVIEW);
+}
+
+#[tokio::test]
 async fn a_push_that_fails_for_a_passing_reason_is_retried_then_parked_at_the_limit() {
     let script = vec![Err("publish failed: the host is unreachable".to_string())];
     let (db, ops, task, reviewer) = approved(script).await;
@@ -1282,6 +1315,14 @@ async fn a_refusal_of_the_work_parks_at_once_but_a_login_or_a_pause_waits_for_th
             "{waits}"
         );
     }
+    // A host older than HQ waits for its update, in the words `host_refusal` writes; the same
+    // field refusal said another way (the host's bare serde text) would park, so the words matter.
+    assert!(matches!(
+        publish::classify(
+            "publish waiting: the host on mac is older than HQ and does not know `replace`. The owner can update it with host_update; publishing is tried again after that."
+        ),
+        publish::Fault::Owner(_)
+    ));
     assert!(matches!(
         publish::classify("the owner declined pull requests for example/repo; do not ask again"),
         publish::Fault::Park(_)
