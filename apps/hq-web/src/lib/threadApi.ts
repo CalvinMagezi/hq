@@ -6,6 +6,7 @@ import type { DriverMeta } from './sessionsApi'
 import { parseStepCredits } from './stepCredits'
 import { toOffer, type ApiOffer } from './offersApi'
 import { toReplyFiles } from './replyFiles'
+import { toAdviceList } from './advice'
 import { toNotice, toWorkStamp } from './workStamp'
 import { parseRef, type TopicRef } from './topicRef'
 import { toSettingsCards } from './settingsCards'
@@ -79,6 +80,7 @@ interface ApiMessageMeta {
   quick_replies?: unknown
   settings_cards?: unknown
   files?: unknown
+  advice?: unknown
   recalled?: unknown
   work?: unknown
   notice?: unknown
@@ -216,6 +218,7 @@ export function toThreadMessage(m: ApiMessage): ThreadMessage {
     quickReplies: toQuickReplies(m.meta?.quick_replies),
     settingsCards: toSettingsCards(m.meta?.settings_cards),
     files: toReplyFiles(m.meta?.files),
+    advice: toAdviceList(m.meta?.advice),
     recalled: toRecalled(m.meta?.recalled),
     recordedVia: toRecordedVia(m.recorded_via),
     replyTo: m.reply_to || undefined,

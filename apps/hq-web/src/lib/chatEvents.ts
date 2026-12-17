@@ -7,6 +7,7 @@ import { loadMessages, parseToolArgs, refreshThreads, toRecordedVia, toThreadMes
 import { chatOnScreen } from './replyAlerts'
 import { restoreDraft } from '~/components/chat/draftStore'
 import { noteLocked } from './unlockToken'
+import { toAdvice } from './advice'
 
 type ChatEvent = Record<string, unknown>
 
@@ -23,6 +24,8 @@ const CHAT_EVENTS = new Set([
   'tool_progress',
   'tool_end',
   'step_credits',
+  'advisor_start',
+  'advisor_end',
   'chat_rejected',
   'chat_duplicate',
   'steer_accepted',
@@ -191,6 +194,16 @@ function applyEvent(type: string, msg: ChatEvent, tid: string) {
     case 'step_credits':
       store.addStepCredit(tid, typeof msg.turn === 'number' ? msg.turn : 0, typeof msg.delta === 'number' ? msg.delta : null)
       break
+    case 'advisor_start': {
+      const callId = str(msg.call_id)
+      if (callId) store.startAdvice(tid, { callId, advisor: str(msg.advisor) ?? '', lens: str(msg.lens) ?? '' })
+      break
+    }
+    case 'advisor_end': {
+      const advice = toAdvice(msg)
+      if (advice) store.endAdvice(tid, advice)
+      break
+    }
     case 'reply_so_far':
       // The answer to a resume: what the reply wrote while this page was away, or its end.
       if (msg.running === true) {

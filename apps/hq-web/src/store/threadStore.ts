@@ -5,6 +5,7 @@ import { idbStateStorage } from '~/lib/offlineCache'
 import type { ChatAttachment } from '~/lib/chatUploads'
 import type { DriverMeta } from '~/lib/sessionsApi'
 import { firstUnclaimedStep, type StepCredit } from '~/lib/stepCredits'
+import type { AdviceRecord, PendingAdvice } from '~/lib/advice'
 import type { ReplyFile } from '~/lib/replyFiles'
 import type { RecordedVia } from '~/lib/threadApi'
 import type { NoticeMeta, WorkStamp } from '~/lib/workStamp'
@@ -62,6 +63,8 @@ export interface ThreadMessage {
   createdAt: number
   toolSteps?: ToolStep[]
   stepCredits?: StepCredit[]
+  /** Second opinions this reply asked for (`meta.advice`). */
+  advice?: AdviceRecord[]
   reasoning?: string
   attachments?: ChatAttachment[]
   /** The user stopped this reply part way; what streamed before the stop was kept. */
@@ -115,6 +118,9 @@ interface LiveTurn {
   reasoning: string
   toolSteps: ToolStep[]
   stepCredits: StepCredit[]
+  /** Second opinions being asked for right now, and the ones already back. */
+  advisorsPending: PendingAdvice[]
+  advice: AdviceRecord[]
   /** The socket fell behind and skipped events, so this text has holes until the saved reply replaces it. */
   gap?: boolean
   /** When this device first saw the turn running; the live line counts seconds from here. */
@@ -124,7 +130,7 @@ interface LiveTurn {
 // A long tool run reports progress for as long as it runs; only the newest lines are ever shown.
 const MAX_PROGRESS_MESSAGES = 20
 
-const EMPTY_TURN: LiveTurn = { content: '', reasoning: '', toolSteps: [], stepCredits: [] }
+const EMPTY_TURN: LiveTurn = { content: '', reasoning: '', toolSteps: [], stepCredits: [], advisorsPending: [], advice: [] }
 const freshTurn = (): LiveTurn => ({ ...EMPTY_TURN, startedAt: Date.now() })
 
 interface ThreadState {
@@ -166,6 +172,8 @@ interface ThreadState {
   updateToolStepProgress: (threadId: string, toolCallId: string, message: string) => void
   endToolStep: (threadId: string, toolCallId?: string, resultOutput?: string) => void
   addStepCredit: (threadId: string, turn: number, delta: number | null) => void
+  startAdvice: (threadId: string, pending: PendingAdvice) => void
+  endAdvice: (threadId: string, advice: AdviceRecord) => void
   /**
    * Move a finished turn into the thread's messages, under the server's id when
    * it sent one, and count it unread unless someone saw it arrive. Returns the
@@ -389,6 +397,13 @@ export const useThreadStore = create<ThreadState>()(
               },
             ],
           })),
+        startAdvice: (threadId, pending) =>
+          patchLive(threadId, (t) => ({ advisorsPending: [...t.advisorsPending.filter((p) => p.callId !== pending.callId), pending] })),
+        endAdvice: (threadId, advice) =>
+          patchLive(threadId, (t) => ({
+            advisorsPending: t.advisorsPending.filter((p) => p.callId !== advice.callId),
+            advice: [...t.advice.filter((a) => a.callId !== advice.callId), advice],
+          })),
         finalizeTurn: (threadId, { messageId, seen, stopped }) => {
           const turn = get().live[threadId]
           set((s) => {
@@ -404,6 +419,7 @@ export const useThreadStore = create<ThreadState>()(
             createdAt: Date.now(),
             toolSteps: turn.toolSteps.length > 0 ? finishSteps(turn.toolSteps) : undefined,
             stepCredits: turn.stepCredits.length > 0 ? turn.stepCredits : undefined,
+            advice: turn.advice.length > 0 ? turn.advice : undefined,
             reasoning: turn.reasoning.trim() ? turn.reasoning : undefined,
             stopped: stopped || undefined,
           })

@@ -2609,6 +2609,11 @@ chat_remove_file: "Remove {name}"
 chat_open_file: "Open {name}"
 chat_reply_skipped: "Some of this reply was skipped on a slow connection. The complete reply replaces it when HQ finishes."
 chat_message_failed: "This message could not be displayed. Nothing was lost."
+advisor_consulting: "Consulting {advisor} ({lens})..."
+advisor_consulting_unnamed: "Asking for a second opinion ({lens})..."
+advisor_chip: "Second opinion · {advisor} · {lens}"
+advisor_blind_spots: "Blind spots"
+advisor_footer: "{family} · {seconds}s"
 
 # First run: Your AI model (web wave 4, 02)
 setup_heading: "Your AI model"

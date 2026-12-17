@@ -2597,6 +2597,11 @@
     <string name="chat_open_file">Open %1$s</string>
     <string name="chat_reply_skipped">Some of this reply was skipped on a slow connection. The complete reply replaces it when HQ finishes.</string>
     <string name="chat_message_failed">This message could not be displayed. Nothing was lost.</string>
+    <string name="advisor_consulting">Consulting %1$s (%2$s)...</string>
+    <string name="advisor_consulting_unnamed">Asking for a second opinion (%1$s)...</string>
+    <string name="advisor_chip">Second opinion · %1$s · %2$s</string>
+    <string name="advisor_blind_spots">Blind spots</string>
+    <string name="advisor_footer">%1$s · %2$ss</string>
     <string name="setup_heading">Your AI model</string>
     <string name="setup_line">HQ needs a key from an AI service to think. It is kept on your HQ and never shown again.</string>
     <string name="setup_service">Service</string>
