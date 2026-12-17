@@ -64,11 +64,11 @@ internal fun ModelSheetView(sheet: ModelSheet, actions: SettingsActions) {
         ) {
             Box(Modifier.align(Alignment.CenterHorizontally).size(32.dp, 4.dp).clip(RoundedCornerShape(2.dp)).background(Mts.Line))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.settings_model_sheet_title), style = HqType.H2, color = Mts.Ink, modifier = Modifier.weight(1f))
+                Text(stringResource(if (sheet.background) R.string.settings_background_sheet_title else R.string.settings_model_sheet_title), style = HqType.H2, color = Mts.Ink, modifier = Modifier.weight(1f))
                 if (sheet.loading) Spinner(18)
                 IconAction(HqIcons.Close, stringResource(R.string.close), iconSize = 24.dp, onClick = actions.onModelClose)
             }
-            Text(stringResource(R.string.settings_model_row_note), style = HqType.BodySm, color = Mts.InkMuted)
+            Text(stringResource(if (sheet.background) R.string.settings_background_note else R.string.settings_model_row_note), style = HqType.BodySm, color = Mts.InkMuted)
             when {
                 sheet.offline && sheet.status == 404 -> Text(stringResource(R.string.settings_model_old), style = SmallText, color = Mts.DangerText)
                 sheet.offline && sheet.status > 0 -> Text(stringResource(R.string.settings_model_error, sheet.status), style = SmallText, color = Mts.InkMuted)
@@ -81,15 +81,18 @@ internal fun ModelSheetView(sheet: ModelSheet, actions: SettingsActions) {
                     list == null -> Text(stringResource(if (sheet.loading) R.string.settings_model_loading else R.string.settings_model_empty), style = HqType.BodySm, color = Mts.InkMuted)
                     list.isEmpty -> Text(stringResource(R.string.settings_model_empty), style = HqType.BodySm, color = Mts.InkMuted)
                     else -> {
+                        val bg = sheet.background
+                        // Background mode is a second, independent pick, so a row is on when it is the background model, and "same as the main AI" is the empty pick.
+                        if (bg) ModelRow(stringResource(R.string.settings_background_same), "", list.models.none { it.background } && list.others.none { it.background }, sheet.picking == "", !busy && !sheet.offline) { actions.onModelPick("") }
                         if (list.models.isNotEmpty()) {
                             Label(stringResource(R.string.settings_model_copilot_label))
                             list.byVendor().forEach { (_, models) ->
-                                models.forEach { m -> ModelRow(m.name, ModelWords.detail(w, m), m.active, sheet.picking == m.id, !busy && !sheet.offline) { actions.onModelPick(m.id) } }
+                                models.forEach { m -> ModelRow(m.name, ModelWords.detail(w, m), if (bg) m.background else m.active, sheet.picking == m.id, !busy && !sheet.offline) { actions.onModelPick(m.id) } }
                             }
                         }
                         if (list.others.isNotEmpty()) {
                             Label(stringResource(R.string.settings_model_other_label))
-                            list.others.forEach { b -> ModelRow(b.model ?: b.backend, ModelWords.detail(b), b.active, sheet.picking == b.backend, !busy && !sheet.offline) { actions.onModelPick(b.backend) } }
+                            list.others.forEach { b -> ModelRow(b.model ?: b.backend, ModelWords.detail(b), if (bg) b.background else b.active, sheet.picking == b.backend, !busy && !sheet.offline) { actions.onModelPick(b.backend) } }
                         }
                     }
                 }

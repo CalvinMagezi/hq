@@ -208,6 +208,7 @@ class SettingsActions(
     val onCopy: (String) -> Unit = {},
     val onKeyOpen: (KeySheet) -> Unit = {},
     val onModelOpen: () -> Unit = {},
+    val onBackgroundOpen: () -> Unit = {},
     val onModelClose: () -> Unit = {},
     val onModelPick: (String) -> Unit = {},
     val onAskRemoveKey: (String?) -> Unit = {},
@@ -296,7 +297,8 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         onSignOutAllConfirm = ::signOutAll,
         onCopy = { text -> copyText(text) },
         onKeyOpen = { k -> _state.update { it.copy(keySheet = k) } },
-        onModelOpen = ::openModels,
+        onModelOpen = { openModels(background = false) },
+        onBackgroundOpen = { openModels(background = true) },
         onModelClose = { _state.update { if (it.modelSheet?.picking != null) it else it.copy(modelSheet = null) } },
         onModelPick = ::pickModel,
         onKeyClose = { _state.update { if (it.keySheet?.checking == true) it else it.copy(keySheet = null) } },
@@ -677,9 +679,9 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Opens the model sheet on the copy kept on the phone, then replaces it with what HQ says now. */
-    private fun openModels() {
+    private fun openModels(background: Boolean) {
         if (_state.value.modelSheet != null) return
-        _state.update { it.copy(modelSheet = ModelSheet(list = ModelCache.read(ctx()))) }
+        _state.update { it.copy(modelSheet = ModelSheet(list = ModelCache.read(ctx()), background = background)) }
         viewModelScope.launch {
             try {
                 val json = client.json("/api/models")
@@ -699,11 +701,13 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(modelSheet = sheet.copy(picking = id, error = null)) }
         viewModelScope.launch {
             try {
-                client.postJson("/api/model", JSONObject().put("model", id))
-                _state.update { it.copy(modelSheet = null, line = words().s(R.string.settings_model_switched, name)) }
+                if (sheet.background) client.postJson("/api/model/background", JSONObject().put("model", id)) else client.postJson("/api/model", JSONObject().put("model", id))
+                val done = if (!sheet.background) words().s(R.string.settings_model_switched, name) else if (id.isEmpty()) words().s(R.string.settings_background_cleared) else words().s(R.string.settings_background_set, name)
+                _state.update { it.copy(modelSheet = null, line = done) }
                 refreshNow()
             } catch (e: HqUnavailable) {
-                _state.update { it.copy(modelSheet = it.modelSheet?.copy(picking = null, error = if (e.status == 404) words().s(R.string.settings_model_old) else words().s(R.string.settings_model_failed, name))) }
+                val failed = if (sheet.background) words().s(R.string.settings_background_failed) else words().s(R.string.settings_model_failed, name)
+                _state.update { it.copy(modelSheet = it.modelSheet?.copy(picking = null, error = if (e.status == 404) words().s(R.string.settings_model_old) else failed)) }
             }
         }
     }

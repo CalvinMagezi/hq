@@ -34,6 +34,13 @@ class ModelPickerTest {
         assertFalse(list.isEmpty)
     }
 
+    @Test fun theBackgroundFlagIsReadPerRowAndIsOffWhenHqDoesNotSayIt() {
+        val list = ModelList.parse(answer)
+        assertTrue(list.models.none { it.background } && list.others.none { it.background })
+        val withBackground = JSONObject("""{"active_model":"a","copilot":[{"id":"haiku","name":"Haiku","active":false,"background":true}],"chain":[]}""")
+        assertTrue(ModelList.parse(withBackground).models.single().background)
+    }
+
     @Test fun aMissingVendorOrContextStaysNullInsteadOfTheWordNull() {
         val beta = ModelList.parse(answer).models[2]
         assertNull(beta.vendor)

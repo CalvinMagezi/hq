@@ -1,0 +1,1 @@
+**Pick the background model on the AI service and keys screen.** The phone and the web now have a "Choose the AI for background work" row next to the main model picker (the web also has switches for what it takes). "Same as the main AI" turns it off.
