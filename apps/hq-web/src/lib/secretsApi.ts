@@ -62,3 +62,13 @@ export function secretReceiptText(res: SecretResolution): string {
   }
   return `Expired secret request for ${res.target_summary}`
 }
+
+export interface ScrubOutcome {
+  scrubbed: { messages: number; search_rows: number; fold_summaries: number; memories: number; tool_logs: number }
+  rotate_the_key: string
+}
+
+/** Cuts a pasted secret out of every stored copy. Names the message and a mode, never the secret. */
+export async function scrubSecret(messageId: string, mode: 'auto' | 'full_message' = 'auto'): Promise<ScrubOutcome> {
+  return hqJson<ScrubOutcome>(`/api/chat/messages/${encodeURIComponent(messageId)}/scrub-secret`, 'POST', { mode })
+}

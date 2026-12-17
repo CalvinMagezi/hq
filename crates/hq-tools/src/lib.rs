@@ -24,6 +24,7 @@ pub mod brand;
 pub mod budget_status;
 pub mod calendar;
 pub mod capabilities;
+pub mod chat_scrub;
 pub mod collection_tip;
 pub mod config_edit;
 pub mod contacts;

@@ -53,6 +53,7 @@ presence = 1
 notify = 1
 prose_lint = 1
 reminders = 1
+chat_scrub = 1
 secret_intake = 1
 self_update = 1
 session_policy = 1

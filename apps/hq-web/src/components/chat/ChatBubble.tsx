@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
-import { Mic, Copy, Check, EyeOff, FilePlus, GitBranch, ListChecks, Pencil, Plug, Reply, RotateCw, Star, Terminal } from 'lucide-react'
+import { Mic, Copy, Check, Eraser, EyeOff, FilePlus, GitBranch, ListChecks, Pencil, Plug, Reply, RotateCw, Star, Terminal } from 'lucide-react'
 import type { ToolStep } from '~/store/threadStore'
 import type { DriverMeta } from '~/lib/sessionsApi'
 import type { ChatAttachment } from '~/lib/chatUploads'
@@ -102,6 +102,8 @@ interface Props {
   onSave?: () => void
   /** Offered on HQ's saved replies: start a task from this one. */
   onMakeTask?: () => void
+  /** Offered on saved messages that may hold a secret: cut it out of every stored copy. */
+  onScrub?: () => void
   /** Starts picking messages to fold into a topic, with this one picked. Absent when topics are off. */
   onFold?: () => void
   /** Live only: when the turn started, for the seconds on the live line. */
@@ -136,7 +138,7 @@ interface Props {
  * One chat message. A streaming reply renders through this same layout
  * (thinking, tools, then text), so nothing moves when it becomes a saved message.
  */
-export function ChatBubble({ message, live = false, startedAt, onEdit, onRegenerate, onSave, onMakeTask, onFold, onStop, onOpenUsed, onOpenMade, runningHelpers, quoted, onReply, onStar, quick, onQuickPick, onQuickOther, showReviewedButton = false, reviewedThrough }: Props) {
+export function ChatBubble({ message, live = false, startedAt, onEdit, onRegenerate, onSave, onMakeTask, onScrub, onFold, onStop, onOpenUsed, onOpenMade, runningHelpers, quoted, onReply, onStar, quick, onQuickPick, onQuickOther, showReviewedButton = false, reviewedThrough }: Props) {
   const [copied, setCopied] = useState(false)
   const [sheet, setSheet] = useState(false)
   // With topics on, each bubble says when it was said, so the "scrolled back" label can read the date at the top.
@@ -259,6 +261,11 @@ export function ChatBubble({ message, live = false, startedAt, onEdit, onRegener
                 <ListChecks className="a-ic xs" aria-hidden="true" />
               </button>
             )}
+            {onScrub && message.content && (
+              <button type="button" onClick={onScrub} className="a-ib sm" title={t('secret_scrub_action')} aria-label={t('secret_scrub_action')}>
+                <Eraser className="a-ic xs" aria-hidden="true" />
+              </button>
+            )}
             {onFold && (
               <button type="button" onClick={onFold} className="a-ib sm" title={t('topic_fold_action')} aria-label={t('topic_fold_action')}>
                 <GitBranch className="a-ic xs" aria-hidden="true" />
@@ -286,6 +293,7 @@ export function ChatBubble({ message, live = false, startedAt, onEdit, onRegener
           copied={copied}
           onSave={message.content ? onSave : undefined}
           onMakeTask={message.content ? onMakeTask : undefined}
+          onScrub={message.content ? onScrub : undefined}
           onUsed={usedOpen}
           onFold={onFold}
         />

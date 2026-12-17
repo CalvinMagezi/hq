@@ -1,6 +1,6 @@
-import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
+import { forwardRef, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { t } from '~/strings'
-import { EyeOff, Plus, Send, Square, WifiOff, X } from 'lucide-react'
+import { EyeOff, KeyRound, Plus, Send, Square, WifiOff, X } from 'lucide-react'
 import { QuoteLine, type Quoted } from './ChatBubble'
 import { isSlashInput } from './slashInput'
 import { enterSendsMessage, readEnterSends, writeEnterSends } from '~/lib/enterRule'
@@ -8,6 +8,7 @@ import { tooBig } from '~/lib/chatUploads'
 import { ComposerAttachments, type PendingAttachment } from './AttachmentChips'
 import { TriggerMenu, useTriggerItems, type TriggerItem } from './TriggerMenu'
 import { insertReference, referenceBefore, triggerAt } from '~/lib/triggers'
+import { findSecret, withCardRequest } from '~/lib/secretGuard'
 
 // The box grows with its text up to this height, then scrolls.
 const MAX_INPUT_HEIGHT_PX = 200
@@ -111,6 +112,18 @@ export const ChatComposer = forwardRef<HTMLTextAreaElement, Props>(function Chat
     hasContent: !!value.trim() || hasReady || hasKeptFiles,
   })
 
+  // Something shaped like a key in the draft holds the send until the person chooses what to do.
+  const secret = useMemo(() => findSecret(value), [value])
+  const [sendAnywayFor, setSendAnywayFor] = useState<string | null>(null)
+  const guarded = secret !== null && sendAnywayFor !== value
+  const guardedSend = () => {
+    if (!guarded) onSend()
+  }
+  const askForCard = () => {
+    if (!secret) return
+    onChange(withCardRequest(value, t('secret_guard_removed'), t('secret_guard_card_request')))
+  }
+
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (menuOpen) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -167,7 +180,7 @@ export const ChatComposer = forwardRef<HTMLTextAreaElement, Props>(function Chat
     })
     if (!send) return
     e.preventDefault()
-    if (canSend) onSend()
+    if (canSend) guardedSend()
   }
 
   const onPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
@@ -200,6 +213,24 @@ export const ChatComposer = forwardRef<HTMLTextAreaElement, Props>(function Chat
           <button type="button" className="a-ib sm" onClick={onCancelReply} title={t('chat_reply_cancel')} aria-label={t('chat_reply_cancel')}>
             <X className="a-ic xs" aria-hidden="true" />
           </button>
+        </div>
+      )}
+      {guarded && (
+        <div role="alert" className="hq-comp-secret" data-testid="secret-guard">
+          <p className="a-cap a-warn-t hq-comp-note">
+            <KeyRound className="a-ic xs" aria-hidden="true" /> {t('secret_guard_warning')}
+          </p>
+          <span className="hq-comp-secret-acts">
+            <button type="button" className="a-btn secondary compact" onClick={askForCard}>
+              {t('secret_guard_use_card')}
+            </button>
+            <button type="button" className="a-btn secondary compact" onClick={() => textareaRef.current?.focus()}>
+              {t('secret_guard_edit')}
+            </button>
+            <button type="button" className="a-link" onClick={() => setSendAnywayFor(value)}>
+              {t('secret_guard_send_anyway')}
+            </button>
+          </span>
         </div>
       )}
       {offRecord && (
@@ -265,7 +296,7 @@ export const ChatComposer = forwardRef<HTMLTextAreaElement, Props>(function Chat
         {running ? (
           <>
             {canSend && (
-              <button type="button" className="a-send" onClick={() => onSend()} title={t('chat_send_next')} aria-label={t('chat_send_next')}>
+              <button type="button" className="a-send" onClick={guardedSend} title={t('chat_send_next')} aria-label={t('chat_send_next')}>
                 <Send className="a-ic sm" aria-hidden="true" />
               </button>
             )}
@@ -274,7 +305,7 @@ export const ChatComposer = forwardRef<HTMLTextAreaElement, Props>(function Chat
             </button>
           </>
         ) : (
-          <button type="button" className="a-send" onClick={() => onSend()} disabled={!canSend} title={sendTitle} aria-label={t('chat_send')}>
+          <button type="button" className="a-send" onClick={guardedSend} disabled={!canSend} title={sendTitle} aria-label={t('chat_send')}>
             <Send className="a-ic sm" aria-hidden="true" />
           </button>
         )}

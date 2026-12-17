@@ -1,0 +1,1 @@
+A secret pasted into chat can now be removed from everything HQ stored: the new `chat_scrub_secret` tool and a "Scrub secret" action on each message cut it out of the message, the chat search index, fold summaries, saved memories and recorded tool calls, and remind you to rotate the key. The web and Android composers also warn before you send something shaped like a key.

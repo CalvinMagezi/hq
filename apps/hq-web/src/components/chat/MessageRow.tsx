@@ -18,6 +18,7 @@ export interface RowActs {
   regenerate: () => void
   save: (m: ThreadMessage) => void
   makeTask: (m: ThreadMessage) => void
+  scrub: (m: ThreadMessage) => void
   openUsed: (m: ThreadMessage) => void
   openMade: (note: MadeNote) => void
   reply: (m: ThreadMessage) => void
@@ -39,6 +40,7 @@ export interface RowProps {
     regenerate: boolean
     save: boolean
     makeTask: boolean
+    scrub: boolean
     reply: boolean
     star: boolean
     openUsed: boolean
@@ -114,6 +116,7 @@ export const MessageRow = memo(function MessageRow({ m, quoted, quick, picking, 
           onRegenerate={can.regenerate ? acts.regenerate : undefined}
           onSave={can.save ? () => acts.save(m) : undefined}
           onMakeTask={can.makeTask ? () => acts.makeTask(m) : undefined}
+          onScrub={can.scrub ? () => acts.scrub(m) : undefined}
           onFold={can.fold ? () => acts.fold(m.messageId) : undefined}
         />
         {m.steering && (

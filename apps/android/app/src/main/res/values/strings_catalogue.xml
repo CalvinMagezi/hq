@@ -5911,4 +5911,15 @@
     <string name="secret_request_deliver_failed">Failed to deliver secrets</string>
     <string name="secret_request_cancel_failed">Failed to cancel secret request</string>
     <string name="secret_receipt_label">Secret delivery receipt</string>
+    <string name="secret_guard_warning">This looks like a key or password. Anything you send here is stored in your chat history and goes to the model provider.</string>
+    <string name="secret_guard_use_card">Ask HQ for a secret card</string>
+    <string name="secret_guard_edit">Edit message</string>
+    <string name="secret_guard_send_anyway">Send anyway</string>
+    <string name="secret_guard_removed">[secret removed]</string>
+    <string name="secret_guard_card_request">I need to give you a secret. Ask me for it with a secret card so I can enter it privately.</string>
+    <string name="secret_scrub_action">Scrub secret</string>
+    <string name="secret_scrub_done">Scrubbed: %1$s messages, %2$s summaries, %3$s memories, %4$s tool records. Rotate the key: the model provider already saw it.</string>
+    <string name="secret_scrub_nothing">No key-shaped text found in this message.</string>
+    <string name="secret_scrub_whole">Remove the whole message</string>
+    <string name="secret_scrub_failed">Could not scrub this message</string>
 </resources>

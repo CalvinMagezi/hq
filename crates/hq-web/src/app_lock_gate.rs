@@ -50,7 +50,7 @@ pub(crate) fn thread_in_path(path: &str) -> Option<&str> {
 }
 
 /// `(private, pin set)` for one chat. A failed read counts as both, so an error never opens a chat.
-fn private_and_set(state: &WsState, thread_id: &str) -> (bool, bool) {
+pub(crate) fn private_and_set(state: &WsState, thread_id: &str) -> (bool, bool) {
     state
         .db
         .with_conn(|c| {

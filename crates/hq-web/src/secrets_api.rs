@@ -131,7 +131,7 @@ impl Drop for DeliveringGuard {
 /// - Refuses secret intake when web auth is off (fail closed, matching `provider_keys` and
 ///   `setup_api`, so an unauthenticated loopback caller cannot read, fulfill, or cancel requests).
 /// - Requires a verified `WebCredential` extension from `web_auth_middleware`.
-async fn require_owner(
+pub(crate) async fn require_owner(
     state: &Arc<WsState>,
     headers: &HeaderMap,
     credential: Option<&WebCredential>,
