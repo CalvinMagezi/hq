@@ -694,8 +694,8 @@ fn file_db() -> (tempfile::TempDir, Database) {
     (dir, db)
 }
 
-/// Mutation: `sync` opens a write transaction (or the old deferred one) even when nothing is
-/// stale. Another connection holds the write lock the whole time; a read must not notice.
+/// Mutation: `sync` takes the write lock even when nothing is stale. Another connection holds
+/// the write lock the whole time; checking a current index must not notice.
 #[test]
 fn an_index_that_is_current_is_read_without_taking_the_write_lock() {
     let (dir, db) = file_db();
@@ -718,10 +718,10 @@ fn an_index_that_is_current_is_read_without_taking_the_write_lock() {
     other.execute_batch("ROLLBACK").unwrap();
 }
 
-/// Mutation: the first read and the write go back to one deferred transaction. A writer that
+/// Mutation (tried): the read and the write go back into one deferred transaction. A writer that
 /// commits in between then makes `sync` fail with "database is locked" at once, and this fails.
 #[test]
-fn sync_waits_for_a_busy_writer_instead_of_failing_and_derives_nothing_under_the_lock() {
+fn sync_waits_for_a_busy_writer_instead_of_failing() {
     use std::sync::{Arc, Barrier};
     let (dir, db) = file_db();
     let db = Arc::new(db);
