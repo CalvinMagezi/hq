@@ -1740,3 +1740,114 @@ async fn a_scope_drift_with_no_driver_turn_closes_without_telling_the_owner() {
         assert_eq!(drift.status, "closed", "driven {driven}");
     }
 }
+
+/// A chat whose helper reviewed some work on its own, with the verdict filed and HQ woken for it.
+fn loose_review(state: &WsState) -> String {
+    let thread = state
+        .db
+        .with_conn(|c| Ok(hq_db::chat::create_thread(c, "Work", "user", "user")?.thread_id))
+        .unwrap();
+    state
+        .db
+        .with_conn(|c| {
+            registry::insert(
+                c,
+                &registry::NewSession {
+                    id: "hs-rv",
+                    harness: "codex",
+                    label: "review",
+                    cwd: "/repo",
+                    mission_id: None,
+                    placement: registry::Placement {
+                        host: "laptop",
+                        agent_name: "hs-rv",
+                        workspace_id: "w1",
+                        pane_id: "w1:p1",
+                    },
+                    purpose: Some("review"),
+                },
+            )?;
+            registry::set_owner(c, "hs-rv", Some(&thread))?;
+            registry::settle::store_review_verdict(
+                c,
+                "hs-rv",
+                r#"{"criteria":[{"text":"works","result":"pass"}]}"#,
+            )?;
+            registry::set_wake(c, "hs-rv", registry::settle::WAKE_REVIEW_REPORTED)?;
+            Ok(())
+        })
+        .unwrap();
+    thread
+}
+
+fn has_review_event(state: &WsState, kind: &str) -> bool {
+    state
+        .db
+        .with_conn(|c| registry::list_events(c, "hs-rv", 100))
+        .unwrap()
+        .iter()
+        .any(|e| e.kind == kind)
+}
+
+#[tokio::test]
+async fn a_review_no_pipeline_owns_wakes_the_chat_once_instead_of_leaving_a_static_line() {
+    let state = test_state();
+    let thread = loose_review(&state);
+    assert!(pipeline::advisory_waiting(
+        &state,
+        &row_of_id(&state, "hs-rv")
+    ));
+
+    drive_due(&state).await;
+
+    // A turn for the verdict started (or, with no model to start it, the wake is handed back);
+    // either way the chat got no "finished" line and the verdict is not dropped.
+    let started = has_review_event(&state, pipeline::EVENT_ADVISORY);
+    let handed_back = row_of_id(&state, "hs-rv").pm_wake.as_deref()
+        == Some(registry::settle::WAKE_REVIEW_REPORTED);
+    assert!(started || handed_back);
+    assert!(
+        messages(&state, &thread)
+            .iter()
+            .all(|m| !m.content.contains("finished")),
+        "{:?}",
+        messages(&state, &thread)
+    );
+    // Once woken it is never woken for again.
+    if started {
+        assert!(!pipeline::advisory_waiting(
+            &state,
+            &row_of_id(&state, "hs-rv")
+        ));
+    }
+}
+
+#[tokio::test]
+async fn at_the_chain_cap_a_reviewers_verdict_is_said_once_and_no_turn_starts() {
+    let state = test_state();
+    let thread = loose_review(&state);
+    chain_turns(&state, &thread, chain::MAX_CHAIN_DEPTH);
+
+    drive_due(&state).await;
+    drive_due(&state).await;
+
+    let notices = messages(&state, &thread)
+        .into_iter()
+        .filter(|m| m.content.contains("Needs you:") && m.content.contains("chain"))
+        .count();
+    assert_eq!(notices, 1);
+    assert!(has_review_event(&state, pipeline::EVENT_ADVISORY));
+    assert!(!pipeline::advisory_waiting(
+        &state,
+        &row_of_id(&state, "hs-rv")
+    ));
+    assert!(state.active_chat_turns.read().await.is_empty());
+}
+
+fn row_of_id(state: &WsState, id: &str) -> HarnessSessionRow {
+    state
+        .db
+        .with_conn(|c| registry::get(c, id))
+        .unwrap()
+        .unwrap()
+}
