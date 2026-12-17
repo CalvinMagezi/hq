@@ -1,0 +1,91 @@
+// Run: node --test packages/chrome-extension/test
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import vm from "node:vm";
+
+const source = fs.readFileSync(new URL("../background.js", import.meta.url), "utf8");
+
+function boot() {
+  const store = {};
+  const ports = [];
+  const sent = [];
+  const listeners = {};
+  const queries = { count: 0 };
+  const area = {
+    async get(keys) {
+      const list = Array.isArray(keys) ? keys : [keys];
+      return Object.fromEntries(list.filter((k) => k in store).map((k) => [k, store[k]]));
+    },
+    async set(obj) {
+      Object.assign(store, obj);
+    },
+  };
+  const event = (name) => ({ addListener: (fn) => (listeners[name] = fn) });
+  const chrome = {
+    storage: { local: area, session: area },
+    alarms: {
+      get: async () => null,
+      create: async () => {},
+      clear: async () => {},
+      onAlarm: event("alarm"),
+    },
+    runtime: {
+      id: "ext",
+      connectNative() {
+        const port = {
+          disconnected: false,
+          onMessage: { addListener: (fn) => (port.deliver = fn) },
+          onDisconnect: { addListener() {} },
+          postMessage: (m) => sent.push(m),
+          disconnect: () => (port.disconnected = true),
+        };
+        ports.push(port);
+        return port;
+      },
+      onMessage: event("popup"),
+      onInstalled: event("installed"),
+      onStartup: event("startup"),
+    },
+    debugger: { onDetach: event("detach") },
+    tabs: { query: async () => { queries.count += 1; return []; } },
+  };
+  vm.runInNewContext(source, { chrome, console, setTimeout, clearTimeout, crypto, TextEncoder });
+  const popup = (msg) =>
+    new Promise((resolve) => listeners.popup(msg, { id: "ext" }, resolve));
+  return { ports, sent, popup, queries };
+}
+
+const settle = () => new Promise((r) => setTimeout(r, 20));
+const results = (sent) => sent.filter((m) => m.type === "cmd_result");
+
+test("pausing refuses host commands until resumed", async () => {
+  const { ports, sent, popup, queries } = boot();
+  await settle();
+  assert.equal(ports.length, 1);
+  const first = ports[0];
+
+  first.deliver({ type: "cmd", id: "a", op: "tabs" });
+  await settle();
+  assert.equal(results(sent).at(-1).ok, true);
+
+  const state = await popup({ hq_popup: "toggle" });
+  assert.equal(state.paused, true);
+  assert.equal(first.disconnected, true);
+
+  // A command that still arrives on the old port is not run and nothing is answered (the port is
+  // gone, so the host sees the profile drop out rather than a result).
+  const before = { results: results(sent).length, queries: queries.count };
+  first.deliver({ type: "cmd", id: "b", op: "tabs" });
+  await settle();
+  assert.equal(results(sent).length, before.results);
+  assert.equal(queries.count, before.queries);
+
+  const resumed = await popup({ hq_popup: "toggle" });
+  assert.equal(resumed.paused, false);
+  await settle();
+  assert.equal(ports.length, 2);
+  ports[1].deliver({ type: "cmd", id: "c", op: "tabs" });
+  await settle();
+  assert.equal(results(sent).at(-1).ok, true);
+});

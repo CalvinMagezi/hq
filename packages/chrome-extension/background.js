@@ -420,7 +420,12 @@ async function handleCommand(msg) {
     return;
   }
   try {
-    await replyCmd(id, true, { result: await runCommand(msg) });
+    const result = await runCommand(msg);
+    // Pausing while a read was in flight must not still hand its answer to the host.
+    if (await isPaused()) {
+      throw new CmdError("paused", "The owner paused the Agent HQ extension.");
+    }
+    await replyCmd(id, true, { result });
   } catch (err) {
     await replyCmd(id, false, {
       error: { code: err.code ?? "command_failed", message: String(err?.message ?? err) },

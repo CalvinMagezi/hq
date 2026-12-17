@@ -24,7 +24,9 @@
 
   const ids = new WeakMap();
   let nextId = 1;
-  let previous = null;
+  // The last read of this frame: what `changes` compares against. It is only valid for the same
+  // scope, query and address, so a different one starts over instead of reporting a bogus delta.
+  let baseline = null;
 
   function refOf(el, prefix) {
     let n = ids.get(el);
@@ -145,12 +147,18 @@
     return null;
   }
 
-  function collect(root, prefix, budget) {
+  // `query` keeps only matching lines and is applied before the budget, so a match deep in a long
+  // page is found rather than cut off with the rest of the page.
+  function collect(root, prefix, budget, query) {
+    const needle = query ? query.toLowerCase() : "";
     const lines = [];
     let chars = 0;
     let truncated = false;
 
     function push(line) {
+      if (needle && !line.toLowerCase().includes(needle)) {
+        return true;
+      }
       if (lines.length >= MAX_LINES || chars + line.length > budget) {
         truncated = true;
         return false;
@@ -192,20 +200,18 @@
     return { lines, truncated };
   }
 
-  function filtered(lines, query) {
-    if (!query) return lines;
-    const needle = query.toLowerCase();
-    return lines.filter((l) => l.toLowerCase().includes(needle));
-  }
-
   function snapshot(msg) {
     const root = scopeRoot(msg.scope);
     const head = { url: location.href, title: clip(document.title || "", MAX_NAME_CHARS) };
     if (!root) {
       return { ...head, found: false, lines: [] };
     }
-    const { lines, truncated } = collect(root, msg.prefix || "", msg.max_chars || 12000);
+    const { lines, truncated } = collect(root, msg.prefix || "", msg.max_chars || 12000, msg.query);
     return { ...head, found: true, lines, truncated };
+  }
+
+  function keyOf(msg, snap) {
+    return JSON.stringify([msg.scope || "", msg.query || "", snap.url]);
   }
 
   function diff(oldLines, newLines) {
@@ -224,26 +230,27 @@
 
   function look(msg) {
     const snap = snapshot(msg);
-    previous = snap.lines;
-    return { ...snap, lines: filtered(snap.lines, msg.query) };
+    baseline = { key: keyOf(msg, snap), lines: snap.lines };
+    return snap;
   }
 
   function changes(msg) {
     const snap = snapshot(msg);
-    const before = previous;
-    previous = snap.lines;
-    if (before === null) {
-      return { ...snap, first: true, lines: filtered(snap.lines, msg.query), added: [], removed: [] };
+    const before = baseline;
+    const key = keyOf(msg, snap);
+    baseline = { key, lines: snap.lines };
+    if (before === null || before.key !== key) {
+      return { ...snap, first: true, added: [], removed: [] };
     }
-    const { added, removed } = diff(before, snap.lines);
+    const { added, removed } = diff(before.lines, snap.lines);
     return {
       url: snap.url,
       title: snap.title,
       found: snap.found,
       truncated: snap.truncated,
       first: false,
-      added: filtered(added, msg.query),
-      removed: filtered(removed, msg.query),
+      added,
+      removed,
     };
   }
 

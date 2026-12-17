@@ -12,7 +12,7 @@ Then open `chrome://extensions`, turn on Developer mode, choose **Load unpacked*
 
 ## Command protocol
 
-Host to extension: `{"type":"cmd","id","op","..."}` with `op` one of `tabs`, `focus`, `open`, `close`, `look`, `changes`. Extension to host: `{"type":"cmd_result","id","profile_id","ok":true,"result":{}}` or `{"ok":false,"error":{"code","message"}}`. `look` and `changes` return `text`, lines like `[e3] button "Save"` (`[f2:e5]` inside frame 2), filtered by `scope` (`dialog`, `main`, `form`) and `query`. Password values and cookies are never read.
+Host to extension: `{"type":"cmd","id","op","..."}` with `op` one of `tabs`, `focus`, `open`, `close`, `look`, `changes`. Extension to host: `{"type":"cmd_result","id","profile_id","ok":true,"result":{}}` or `{"ok":false,"error":{"code","message"}}`. `look` and `changes` return `text`, lines like `[e3] button "Save"` (`[f2:e5]` inside frame 2), filtered by `scope` (`dialog`, `main`, `form`) and `query` (applied before the character cap, so a late match is not cut off). `changes` reports lines added or removed since the previous `look` or `changes` on that frame with the same `scope`, `query` and address; with no such baseline (first read, a different scope or query, or a navigation) it returns a fresh read marked `first`. Run the extension tests with `node --test packages/chrome-extension/test`. Password values and cookies are never read.
 
 ## Slice 0 notes
 
