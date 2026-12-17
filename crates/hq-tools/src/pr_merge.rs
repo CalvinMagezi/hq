@@ -345,6 +345,7 @@ async fn read_one(
         repo: r.repo.clone(),
         number: r.number,
         approved_sha: None,
+        credit: None,
     };
     match ask_host(&host, read).await {
         Ok(o) if o.repo.eq_ignore_ascii_case(&r.repo) && o.number == r.number => {
@@ -498,6 +499,7 @@ async fn merge_with(reqs: &[Req], hosts: &mut Hosts<'_>) -> Result<Value> {
             repo: r.repo.clone(),
             number: r.number,
             approved_sha: Some(sha.clone()),
+            credit: hq_core::contributor::configured_credit(&r.repo),
         };
         match ask_host(&host, go).await {
             Ok(done) if done.merged => {

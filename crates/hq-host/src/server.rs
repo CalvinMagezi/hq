@@ -774,6 +774,7 @@ impl Conn {
                     repo: &p.repo,
                     number: p.number,
                     approved_sha: p.approved_sha.as_deref(),
+                    credit: p.credit.as_deref(),
                 };
                 let report =
                     crate::merge::merge(&root, &req).map_err(|e| body(e.code(), e.message()))?;
