@@ -393,16 +393,23 @@ async fn fix(ctx: &Ctx<'_>, task: &Task, card: &CardRow, builder: &str, findings
         let why = format!("The builder's worktree could not be released for the fix: {e}.");
         return park(ctx, task, builder, &why).await;
     }
-    let args = json!({
-        "job_card": true,
-        SCOPE_ARG: format!("web:{}", ctx.thread),
-        "harness": "auto",
-        "purpose": "code",
-        "task_id": task.display_id,
-        "cwd": card.folder,
-        "label": format!("fix {} round {round}", task.display_id),
-        "prompt": fix_prompt(task, round, findings),
-    });
+    let branch = ctx
+        .db
+        .with_conn(|c| session_checkouts::get(c, builder))
+        .ok()
+        .flatten()
+        .and_then(|c| c.branch)
+        .unwrap_or_else(|| card.branch.clone());
+    let args = builder_args(
+        ctx,
+        card,
+        task,
+        &branch,
+        (
+            format!("fix {} round {round}", task.display_id),
+            Some(fix_prompt(task, round, findings)),
+        ),
+    );
     let started = ctx.ops.call(SPAWN_TOOL, args).await;
     let Some(fixer) = started.as_ref().ok().and_then(session_id_of) else {
         let why = match started {
@@ -429,21 +436,57 @@ async fn fix(ctx: &Ctx<'_>, task: &Task, card: &CardRow, builder: &str, findings
     ))
 }
 
-/// Start a builder for a ready task under the card, driven by the chat.
+/// Arguments for a builder on `branch`. The card's own branch starts under the card; any other
+/// `hq/*` branch is an ordinary sandboxed start, which the owner's repository grant covers.
+fn builder_args(
+    ctx: &Ctx<'_>,
+    card: &CardRow,
+    task: &Task,
+    branch: &str,
+    (label, prompt): (String, Option<String>),
+) -> Value {
+    let mut args = json!({
+        "harness": "auto",
+        "purpose": "code",
+        "task_id": task.display_id,
+        "cwd": card.folder,
+        "label": label,
+    });
+    if let Some(prompt) = prompt {
+        args["prompt"] = json!(prompt);
+    }
+    if branch == card.branch {
+        args["job_card"] = json!(true);
+        args[SCOPE_ARG] = json!(format!("web:{}", ctx.thread));
+    } else {
+        args["host"] = json!(card.host);
+        args["worktree"] = json!({ "branch": branch });
+    }
+    args
+}
+
+/// The branch a ready task gets of its own, so its work never lands on a branch whose pull
+/// request is waiting for review.
+pub(super) fn task_branch(task: &Task) -> String {
+    format!("hq/{}", task.display_id.to_ascii_lowercase())
+}
+
+/// Whether a standing repository grant covers starting tasks on branches of their own.
+pub(super) fn can_start_on_own_branch(ctx: &Ctx<'_>, card: &CardRow) -> bool {
+    hq_tools::harness_session::job_card::has_repo_grant(ctx.db, &card.repo, ctx.now)
+}
+
+/// Start a builder for a ready task on a branch of its own, driven by the chat.
 pub(super) async fn start_task(
     ctx: &Ctx<'_>,
     card: &CardRow,
     task: &Task,
 ) -> anyhow::Result<String> {
-    let args = json!({
-        "job_card": true,
-        SCOPE_ARG: format!("web:{}", ctx.thread),
-        "harness": "auto",
-        "purpose": "code",
-        "task_id": task.display_id,
-        "cwd": card.folder,
-        "label": task.display_id,
-    });
+    let branch = task_branch(task);
+    if !hq_agent::governance::is_hq_branch(&branch) {
+        anyhow::bail!("{branch} is not an hq/* branch");
+    }
+    let args = builder_args(ctx, card, task, &branch, (task.display_id.clone(), None));
     let started = ctx.ops.call(SPAWN_TOOL, args).await?;
     let id = session_id_of(&started)
         .ok_or_else(|| anyhow::anyhow!("it started without a session id"))?;
@@ -566,7 +609,19 @@ pub(super) async fn route(
     }
     let builds = hq_tools::harness_session::Purpose::parse(&row.purpose)
         .map_or(true, |p| p.does_the_tasks_work());
-    if !builds || !row.drive || reason != settle::WAKE_REPORTED_DONE {
+    // A helper that called `report_done` reaches HQ as a finished turn (the usual case), a ping
+    // while it sits undecided, or the reported-done fallback; a finished turn with no report is
+    // work in progress and is left to the ordinary driver flow.
+    let said_done = matches!(
+        reason,
+        settle::WAKE_REPORTED_DONE | settle::WAKE_FINISH_PING | WAKE_FINISHED
+    ) && ctx
+        .db
+        .with_conn(|c| settle::done_report(c, &row.id))
+        .ok()
+        .flatten()
+        .is_some();
+    if !builds || !row.drive || !said_done {
         return None;
     }
     let (task, card) = (task?, card_for(ctx.db, ctx.thread, ctx.now)?);

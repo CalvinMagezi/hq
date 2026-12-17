@@ -126,6 +126,12 @@ pub(super) async fn refill_from_queue(
     if free == 0 {
         return Vec::new();
     }
+    if !pipeline::can_start_on_own_branch(ctx, card) {
+        return vec![format!(
+            "{free} slot(s) are free, but starting the next ready task needs a standing repository grant for {} so it gets a branch of its own, so none was started.",
+            card.repo
+        )];
+    }
     let mut lines = Vec::new();
     let mut started = 0;
     for task in ready_tasks(ctx.db, initiative, free + REFILL_LOOKAHEAD) {

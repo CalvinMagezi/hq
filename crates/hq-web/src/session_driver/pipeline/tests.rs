@@ -146,6 +146,19 @@ fn world() -> (Arc<Database>, CardRow) {
     (db, card)
 }
 
+fn grant_repo(db: &Database) {
+    hq_db::sandbox_grants::add_rule(
+        db,
+        &format!("{}example/repo", hq_db::sandbox_grants::REPO_SCOPE),
+        "egress",
+        "registry.npmjs.org:443",
+        "standing grant",
+        NOW,
+        Some(NOW + 500),
+    )
+    .unwrap();
+}
+
 fn ctx<'a>(db: &'a Database, ops: &'a FakeOps, cap: i64) -> Ctx<'a> {
     Ctx {
         db,
@@ -500,6 +513,7 @@ async fn refill_starts_only_as_many_tasks_as_there_are_free_slots() {
     for n in 0..3 {
         new_task(&db, &format!("tk-{n}"), &format!("task {n}"));
     }
+    grant_repo(&db);
     insert_session(&db, "hs-busy", "code", None);
     db.with_conn(|c| {
         registry::set_owner(c, "hs-busy", Some(THREAD))?;
@@ -512,8 +526,16 @@ async fn refill_starts_only_as_many_tasks_as_there_are_free_slots() {
     };
     // Cap 2 with one driven session running leaves one slot.
     let lines = slots::refill_from_queue(&ctx(&db, &ops, 2), &card, "in-1").await;
-    assert_eq!(ops.calls_to(SPAWN_TOOL).len(), 1);
+    let spawns = ops.calls_to(SPAWN_TOOL);
+    assert_eq!(spawns.len(), 1);
     assert_eq!(lines.len(), 1);
+    // The task gets a branch of its own, never the card's branch whose PR is under review.
+    let branch = spawns[0]["worktree"]["branch"].as_str().unwrap();
+    assert!(
+        branch.starts_with("hq/") && branch != card.branch,
+        "{branch}"
+    );
+    assert!(spawns[0].get("job_card").is_none());
     // At the cap nothing more starts.
     let lines = slots::refill_from_queue(&ctx(&db, &ops, 2), &card, "in-1").await;
     assert!(lines.is_empty());
@@ -521,8 +543,54 @@ async fn refill_starts_only_as_many_tasks_as_there_are_free_slots() {
 }
 
 #[tokio::test]
+async fn refill_without_a_repository_grant_starts_nothing_and_says_so() {
+    let (db, card) = world();
+    new_task(&db, "tk-0", "task 0");
+    let ops = FakeOps::default();
+    let lines = slots::refill_from_queue(&ctx(&db, &ops, 3), &card, "in-1").await;
+    assert!(ops.calls_to(SPAWN_TOOL).is_empty());
+    assert!(lines[0].contains("repository grant"), "{lines:?}");
+}
+
+#[tokio::test]
+async fn a_finished_turn_after_report_done_starts_the_review_but_one_without_a_report_does_not() {
+    let (db, _card) = world();
+    let ops = FakeOps {
+        db: Some(db.clone()),
+        ..FakeOps::default()
+    };
+    let task = new_task(&db, "tk-1", "Add thing");
+    builder(&db, "hs-b", &task);
+    // No report: a finished turn is work in progress, left to the ordinary flow.
+    insert_session(&db, "hs-w", "code", Some(&task.display_id));
+    db.with_conn(|c| {
+        registry::set_owner(c, "hs-w", Some(THREAD))?;
+        registry::set_drive(c, "hs-w", true)
+    })
+    .unwrap();
+    let working = route(
+        &ctx(&db, &ops, 3),
+        &row(&db, "hs-w"),
+        Some(&task),
+        WAKE_FINISHED,
+    )
+    .await;
+    assert!(working.is_none());
+    for wake in [WAKE_FINISHED, settle::WAKE_FINISH_PING] {
+        let out = route(&ctx(&db, &ops, 3), &row(&db, "hs-b"), Some(&task), wake).await;
+        assert!(out.is_some(), "{wake}");
+    }
+    assert_eq!(
+        ops.calls_to(SPAWN_TOOL).len(),
+        1,
+        "one review however many wakes"
+    );
+}
+
+#[tokio::test]
 async fn a_start_that_fails_is_named_and_skipped() {
     let (db, card) = world();
+    grant_repo(&db);
     new_task(&db, "tk-0", "task 0");
     let ops = FakeOps {
         fail_spawn: true,
