@@ -1,0 +1,1 @@
+**A real certificate authority can issue the connector certificate.** The certificate request carried a placeholder subject name that Let's Encrypt refuses, so the connector's own certificate order always failed at the last step on a real CA (the in-repo test CA did not check it). The request now names the domain only through its alternative name.
