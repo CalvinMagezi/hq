@@ -59,7 +59,10 @@ pub fn lane_for(cfg: &AgentHostConfig, harness: &str) -> Option<String> {
 }
 
 /// The profiles that are extra seats of the built-in agent `entry`: they run on a login of their
-/// own (`lane_for` gives them a lane of their own) and the owner has not turned `auto_route` off.
+/// own (`lane_for` gives them a lane of their own) and are routed to by HQ itself. A Codex seat
+/// (`CODEX_HOME`) is, unless `auto_route: false`. A Claude profile or one with its own `quota`
+/// command is only when `auto_route: true`, because such profiles may be another person's or
+/// employer's account that the owner set up to be named, never to be picked for them.
 /// Empty for a name that is not a built-in agent. Alphabetical, so the order never changes between
 /// two picks.
 pub fn seats_of(cfg: &AgentHostConfig, entry: &str) -> Vec<String> {
@@ -70,7 +73,7 @@ pub fn seats_of(cfg: &AgentHostConfig, entry: &str) -> Vec<String> {
         .iter()
         .filter(|(name, p)| {
             name.as_str() != entry
-                && p.auto_route != Some(false)
+                && p.auto_route.unwrap_or_else(|| own_codex_home(p).is_some())
                 && lane_of_kind(&p.base) == Some(kind)
                 && lane_for(cfg, name).as_deref() == Some(name.as_str())
         })

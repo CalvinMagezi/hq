@@ -1792,11 +1792,23 @@ mod db_tests {
         cfg.agent_host
             .harness_profiles
             .insert("codex-2".into(), seat("codex", "CODEX_HOME", "/h/.codex-2"));
-        let names: Vec<String> = lanes_for(&db, &cfg, &host(), Purpose::Code, None)
-            .into_iter()
-            .map(|l| l.name)
-            .collect();
-        assert_eq!(names, ["claude-code", "claude-work", "codex-2", "codex"]);
+        let names = |cfg: &HqConfig| -> Vec<String> {
+            lanes_for(&db, cfg, &host(), Purpose::Code, None)
+                .into_iter()
+                .map(|l| l.name)
+                .collect()
+        };
+        // A Claude profile may be an account set up only to be named: not picked for the owner.
+        assert_eq!(names(&cfg), ["claude-code", "codex-2", "codex"]);
+        cfg.agent_host
+            .harness_profiles
+            .get_mut("claude-work")
+            .unwrap()
+            .auto_route = Some(true);
+        assert_eq!(
+            names(&cfg),
+            ["claude-code", "claude-work", "codex-2", "codex"]
+        );
     }
 
     #[test]

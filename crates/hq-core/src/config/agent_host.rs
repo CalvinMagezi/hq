@@ -825,12 +825,12 @@ pub struct HarnessProfileConfig {
     #[serde(default)]
     pub strengths: Vec<String>,
 
-    /// A profile that runs on a login of its own (a Claude profile with `CLAUDE_CONFIG_DIR`, a
-    /// Codex profile with `CODEX_HOME`, or one with a `quota` command) is a second seat of its
-    /// base agent. HQ picks it right after the base agent when it chooses a lane itself, so a
-    /// new subscription is used with no routing list to edit. `false` keeps it for starts that
-    /// name it. Unset is `true`. A profile that shares its base's login is never added.
-    #[serde(default)]
+    /// Whether HQ picks this profile itself, right after its base agent, when it chooses a lane.
+    /// Only a profile that runs on a login of its own can be (a Codex profile with `CODEX_HOME`, a
+    /// Claude profile with `CLAUDE_CONFIG_DIR`, one with a `quota` command); one that shares its
+    /// base's login never is. Unset is `true` for a Codex seat, so a new subscription is used with no
+    /// routing list to edit, and `false` for the others, which may be accounts you set up only to
+    /// be named. `true` or `false` here overrides that.
     pub auto_route: Option<bool>,
 }
 

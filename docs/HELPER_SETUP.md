@@ -120,6 +120,7 @@ agent_host:
 HQ then reads that seat's allowance from its own session logs, lists it as its own lane, and, when it
 picks an agent itself, tries it right after `codex`, so a spent first seat hands work to the second.
 Name the folder `~/.codex-<name>` and the other agents cannot read its login. `auto_route: false` on
-the profile keeps it for starts that name it. A Claude profile works the same way with
-`CLAUDE_CONFIG_DIR`. A profile that only changes the model or flags shares its base's login and is
-never added by itself.
+the profile keeps it for starts that name it. A Claude profile (`CLAUDE_CONFIG_DIR`) gets its own
+allowance reading the same way, but is only tried by HQ when it says `auto_route: true`, since it may
+be an account you set up only to name. A profile that only changes the model or flags shares its
+base's login and is never added by itself.
