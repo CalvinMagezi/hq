@@ -218,7 +218,12 @@ impl AcmeIssuer {
         let pair = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)
             .map_err(|e| TlsError::Certificate(format!("certificate key: {e}")))?;
         let request = rcgen::CertificateParams::new(vec![self.settings.host.clone()])
-            .and_then(|p| p.serialize_request(&pair))
+            .and_then(|mut p| {
+                // rcgen defaults the subject to a common name of "rcgen self signed cert", which a
+                // real CA refuses as an identifier. The name is carried by the SAN alone.
+                p.distinguished_name = rcgen::DistinguishedName::new();
+                p.serialize_request(&pair)
+            })
             .map_err(|e| TlsError::Certificate(format!("certificate request: {e}")))?;
         order
             .finalize_csr(request.der())

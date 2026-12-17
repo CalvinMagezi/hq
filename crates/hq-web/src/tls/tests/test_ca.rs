@@ -529,6 +529,19 @@ impl TestCa {
                 None,
             );
         }
+        // A real CA treats a subject common name as one more identifier and refuses what it did
+        // not validate, so a request that names anything but the domain must fail here too.
+        let stray_name = csr.params.distinguished_name.iter().any(|(kind, value)| {
+            matches!(kind, rcgen::DnType::CommonName) && !format!("{value:?}").contains(&domain)
+        });
+        if stray_name {
+            return problem(
+                StatusCode::BAD_REQUEST,
+                "rejectedIdentifier",
+                "the subject common name is not a validated identifier",
+                None,
+            );
+        }
         csr.params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ServerAuth];
         csr.params.not_before = time_now(-1);
         csr.params.not_after = if ca.knobs.short_lived {
