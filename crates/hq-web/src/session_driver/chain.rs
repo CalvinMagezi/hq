@@ -47,7 +47,7 @@ const SUMMARY_CHARS: usize = 300;
 /// Whether the owner still had Drive on for this session when it closed. An exit switches Drive
 /// off by itself (`SESSION_ENDED`), which says nothing about what the owner chose; the owner's own
 /// switch-off, a gate or any other guard does.
-fn driven_until_close(conn: &rusqlite::Connection, row: &HarnessSessionRow) -> bool {
+pub(super) fn driven_until_close(conn: &rusqlite::Connection, row: &HarnessSessionRow) -> bool {
     if row.drive {
         return true;
     }

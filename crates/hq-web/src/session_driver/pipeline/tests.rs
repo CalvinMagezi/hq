@@ -27,6 +27,12 @@ struct FakeOps {
     publish: StdMutex<Option<Value>>,
     fail_spawn: bool,
     db: Option<Arc<Database>>,
+    /// What `git remote get-url origin` names on any computer; `None` is a folder with no GitHub origin.
+    origin: Option<String>,
+    /// What the worktree of an exited builder looks like.
+    worktree: StdMutex<Option<hq_tools::agent_host::WorktreeStatus>>,
+    /// Answers for `harness_session_publish`, in order; the last one repeats. Overrides `publish`.
+    publish_script: StdMutex<Vec<Result<Value, String>>>,
 }
 
 impl FakeOps {
@@ -52,6 +58,15 @@ impl Ops for FakeOps {
             .unwrap()
             .push((tool.to_string(), args.clone()));
         if tool == PUBLISH_TOOL {
+            let mut script = self.publish_script.lock().unwrap();
+            if !script.is_empty() {
+                let next = if script.len() > 1 {
+                    script.remove(0)
+                } else {
+                    script[0].clone()
+                };
+                return next.map_err(|e| anyhow::anyhow!(e));
+            }
             return Ok(self
                 .publish
                 .lock()
@@ -76,6 +91,21 @@ impl Ops for FakeOps {
     async fn stop(&self, session: &str) -> anyhow::Result<()> {
         self.stops.lock().unwrap().push(session.to_string());
         Ok(())
+    }
+    async fn origin_repo(&self, _host: &str, _folder: &str) -> Option<String> {
+        self.origin.clone()
+    }
+    async fn worktree(
+        &self,
+        _host: &str,
+        _path: &str,
+        _against: Option<&str>,
+    ) -> anyhow::Result<hq_tools::agent_host::WorktreeStatus> {
+        self.worktree
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("host unreachable"))
     }
 }
 
@@ -166,7 +196,12 @@ fn ctx<'a>(db: &'a Database, ops: &'a FakeOps, cap: i64) -> Ctx<'a> {
         thread: THREAD,
         now: NOW,
         cap,
+        allowed_repos: &[],
     }
+}
+
+fn scope_of(card: &CardRow) -> Scope {
+    Scope::from_card(card)
 }
 
 fn row(db: &Database, id: &str) -> HarnessSessionRow {
@@ -218,7 +253,14 @@ fn status_of(db: &Database, task: &Task) -> String {
 async fn reviewing(db: &Arc<Database>, card: &CardRow, ops: &FakeOps) -> (Task, String) {
     let task = new_task(db, "tk-1", "Add thing");
     builder(db, "hs-b", &task);
-    let out = builder_done(&ctx(db, ops, 3), &row(db, "hs-b"), &task, card).await;
+    let out = builder_done(
+        &ctx(db, ops, 3),
+        &row(db, "hs-b"),
+        &task,
+        &scope_of(card),
+        None,
+    )
+    .await;
     assert!(out.notices.is_empty(), "{out:?}");
     let reviewer = event_detail(db, "hs-b", EVENT_REVIEW_STARTED).unwrap();
     (task, reviewer)
@@ -286,7 +328,14 @@ async fn a_finished_builder_gets_one_detached_review_and_keeps_its_worktree() {
     assert!(ops.stopped().is_empty(), "the builder keeps its worktree");
     assert!(has_event(&db, &reviewer, EVENT_REVIEWER));
     // A second pass over the same wake starts nothing.
-    let again = builder_done(&ctx(&db, &ops, 3), &row(&db, "hs-b"), &task, &card).await;
+    let again = builder_done(
+        &ctx(&db, &ops, 3),
+        &row(&db, "hs-b"),
+        &task,
+        &scope_of(&card),
+        None,
+    )
+    .await;
     assert!(again.digest.is_empty());
     assert_eq!(ops.calls_to(SPAWN_TOOL).len(), 1);
 }
@@ -304,7 +353,7 @@ async fn an_approved_review_publishes_watches_and_stops_at_ready_for_review() {
         &ctx(&db, &ops, 3),
         &row(&db, &reviewer),
         Some(&task),
-        Some(&card),
+        Some(&scope_of(&card)),
     )
     .await;
     let published = ops.calls_to(PUBLISH_TOOL);
@@ -323,7 +372,7 @@ async fn an_approved_review_publishes_watches_and_stops_at_ready_for_review() {
         &ctx(&db, &ops, 3),
         &row(&db, &reviewer),
         Some(&task),
-        Some(&card),
+        Some(&scope_of(&card)),
     )
     .await;
     assert!(again.digest.is_empty() && !again.freed);
@@ -345,7 +394,7 @@ async fn changes_needed_starts_a_fix_on_the_card_branch_for_two_rounds_then_park
             &ctx(&db, &ops, 3),
             &row(&db, &reviewer),
             Some(&task),
-            Some(&card),
+            Some(&scope_of(&card)),
         )
         .await;
         assert!(out.notices.is_empty(), "round {round}: {out:?}");
@@ -361,7 +410,14 @@ async fn changes_needed_starts_a_fix_on_the_card_branch_for_two_rounds_then_park
         // The fix reports done and gets reviewed again.
         builder_id = event_detail_of_fix(&db, round);
         builder(&db, &builder_id, &task);
-        builder_done(&ctx(&db, &ops, 3), &row(&db, &builder_id), &task, &card).await;
+        builder_done(
+            &ctx(&db, &ops, 3),
+            &row(&db, &builder_id),
+            &task,
+            &scope_of(&card),
+            None,
+        )
+        .await;
         reviewer = event_detail(&db, &builder_id, EVENT_REVIEW_STARTED).unwrap();
     }
     assert_eq!(
@@ -374,7 +430,7 @@ async fn changes_needed_starts_a_fix_on_the_card_branch_for_two_rounds_then_park
         &ctx(&db, &ops, 3),
         &row(&db, &reviewer),
         Some(&task),
-        Some(&card),
+        Some(&scope_of(&card)),
     )
     .await;
     assert_eq!(
@@ -397,30 +453,6 @@ fn event_detail_of_fix(db: &Database, round: u32) -> String {
         .find(|r| event_detail(db, &r.id, EVENT_FIX).as_deref() == Some(&round.to_string()))
         .expect("a fix session")
         .id
-}
-
-#[tokio::test]
-async fn a_push_waiting_for_the_owner_parks_instead_of_succeeding() {
-    let (db, card) = world();
-    let ops = FakeOps {
-        db: Some(db.clone()),
-        publish: StdMutex::new(Some(
-            json!({"status": "pending_owner_approval", "message": "Waiting on you."}),
-        )),
-        ..FakeOps::default()
-    };
-    let (task, reviewer) = reviewing(&db, &card, &ops).await;
-    file_verdict(&db, &reviewer, &pass());
-    let out = review_reported(
-        &ctx(&db, &ops, 3),
-        &row(&db, &reviewer),
-        Some(&task),
-        Some(&card),
-    )
-    .await;
-    assert_eq!(status_of(&db, &task), t::STATUS_BLOCKED);
-    assert!(out.notices[0].contains("Waiting on you"));
-    assert!(pr_watches::watching(&db).unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -608,4 +640,691 @@ fn the_digest_is_one_message_per_chat() {
     let queued = std::mem::take(&mut *DIGEST.lock().unwrap());
     assert_eq!(queued.iter().filter(|(t, _)| t == "t-a").count(), 2);
     assert_eq!(queued.len(), 3);
+}
+
+// ---- scope without a job card, clean exits, reviewers the pipeline did not start, publish waits
+
+use hq_tools::agent_host::WorktreeStatus;
+
+const ORIGIN: &str = "example/repo";
+const STALE: &str = "old999";
+
+/// A chat with a task queue and no job card, as when the owner only granted the repository.
+fn bare_world() -> Arc<Database> {
+    let db = Arc::new(Database::open_memory().unwrap());
+    db.with_conn(|c| {
+        t::create_space(c, "sp-1", "Space", "space")?;
+        t::create_initiative(c, "in-1", "sp-1", None, "Init", "init", "T")?;
+        Ok(())
+    })
+    .unwrap();
+    db
+}
+
+fn granted_ops(db: &Arc<Database>) -> FakeOps {
+    FakeOps {
+        db: Some(db.clone()),
+        origin: Some(ORIGIN.to_string()),
+        ..FakeOps::default()
+    }
+}
+
+fn ctx_at<'a>(db: &'a Database, ops: &'a FakeOps, now: i64) -> Ctx<'a> {
+    Ctx {
+        now,
+        ..ctx(db, ops, 3)
+    }
+}
+
+fn status(head: &str, changed: usize, ahead: Option<u32>) -> WorktreeStatus {
+    WorktreeStatus {
+        branch: Some(BRANCH.to_string()),
+        head: head.to_string(),
+        changed,
+        ahead,
+        behind: None,
+    }
+}
+
+/// A driven builder that exited without `report_done`, started at `base000`.
+fn exited_builder(db: &Database, id: &str, task: &Task, exit: Option<&str>) {
+    insert_session(db, id, "code", Some(&task.display_id));
+    db.with_conn(|c| {
+        registry::set_owner(c, id, Some(THREAD))?;
+        registry::set_drive(c, id, true)?;
+        registry::record_event(c, id, registry::EVENT_DRIVE_ON, registry::ACTOR_USER, None)?;
+        session_checkouts::record(
+            c,
+            &session_checkouts::NewCheckout {
+                session_id: id,
+                folder: FOLDER,
+                worktree: Some("/Users/example/wt"),
+                repo: Some(FOLDER),
+                branch: Some(BRANCH),
+                detached: None,
+                owns: &[],
+                head: Some("base000"),
+            },
+        )?;
+        registry::record_event(c, id, WAKE_EXITED, "host", exit)?;
+        // An exit switches Drive off by itself, as the supervisor does.
+        registry::set_status_exited_if_running(c, id).map(drop)
+    })
+    .unwrap();
+}
+
+/// A reviewer HQ's chat started on its own: detached at `reviewed`, with a verdict filed.
+fn loose_reviewer(db: &Database, id: &str, task: &Task, reviewed: &str, verdict: &str) {
+    insert_session(db, id, "review", Some(&task.display_id));
+    db.with_conn(|c| {
+        registry::set_owner(c, id, Some(THREAD))?;
+        session_checkouts::record(
+            c,
+            &session_checkouts::NewCheckout {
+                session_id: id,
+                folder: FOLDER,
+                worktree: Some("/Users/example/review-wt"),
+                repo: Some(FOLDER),
+                branch: None,
+                detached: Some(reviewed),
+                owns: &[],
+                head: Some(reviewed),
+            },
+        )
+    })
+    .unwrap();
+    file_verdict(db, id, verdict);
+}
+
+#[tokio::test]
+async fn without_a_card_the_scope_is_a_granted_repository_on_an_hq_branch() {
+    let db = bare_world();
+    let ops = granted_ops(&db);
+    let task = new_task(&db, "tk-1", "Add thing");
+    builder(&db, "hs-b", &task);
+    let checkout = db.with_conn(|c| session_checkouts::get(c, "hs-b")).unwrap();
+    let r = row(&db, "hs-b");
+    // No grant: nothing is in scope, whatever the origin says.
+    assert!(
+        scope::resolve(&ctx(&db, &ops, 3), &r, checkout.as_ref())
+            .await
+            .is_none()
+    );
+    grant_repo(&db);
+    let s = scope::resolve(&ctx(&db, &ops, 3), &r, checkout.as_ref())
+        .await
+        .expect("a granted repository");
+    assert_eq!((s.host.as_str(), s.folder.as_str()), ("laptop", FOLDER));
+    assert_eq!(s.branch, BRANCH);
+    assert!(
+        s.card.is_none(),
+        "only a card lets the pipeline start more work"
+    );
+    // An origin that is not the granted repository is not in scope.
+    let elsewhere = FakeOps {
+        origin: Some("example/other".into()),
+        ..granted_ops(&db)
+    };
+    assert!(
+        scope::resolve(&ctx(&db, &elsewhere, 3), &r, checkout.as_ref())
+            .await
+            .is_none()
+    );
+    // A folder the computer cannot name is not in scope.
+    let unnamed = FakeOps {
+        origin: None,
+        ..granted_ops(&db)
+    };
+    assert!(
+        scope::resolve(&ctx(&db, &unnamed, 3), &r, checkout.as_ref())
+            .await
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn the_config_allowlist_grants_a_repository_and_a_non_hq_branch_never_is() {
+    let db = bare_world();
+    let ops = granted_ops(&db);
+    let task = new_task(&db, "tk-1", "Add thing");
+    builder(&db, "hs-b", &task);
+    let listed = ["Example/Repo".to_string()];
+    let c = Ctx {
+        allowed_repos: &listed,
+        ..ctx(&db, &ops, 3)
+    };
+    let checkout = db.with_conn(|c| session_checkouts::get(c, "hs-b")).unwrap();
+    assert!(
+        scope::resolve(&c, &row(&db, "hs-b"), checkout.as_ref())
+            .await
+            .is_some()
+    );
+    let mut main = checkout.unwrap();
+    main.branch = Some("main".into());
+    assert!(
+        scope::resolve(&c, &row(&db, "hs-b"), Some(&main))
+            .await
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn a_card_scope_wins_and_keeps_the_card() {
+    let (db, card) = world();
+    let ops = granted_ops(&db);
+    let task = new_task(&db, "tk-1", "Add thing");
+    builder(&db, "hs-b", &task);
+    let s = scope::resolve(&ctx(&db, &ops, 3), &row(&db, "hs-b"), None)
+        .await
+        .unwrap();
+    assert_eq!(s.card.as_ref().map(|c| c.id.clone()), Some(card.id));
+}
+
+#[tokio::test]
+async fn a_driven_builder_on_a_granted_repository_is_reviewed_without_a_card() {
+    let db = bare_world();
+    grant_repo(&db);
+    let ops = granted_ops(&db);
+    let task = new_task(&db, "tk-1", "Add thing");
+    builder(&db, "hs-b", &task);
+    let out = route(
+        &ctx(&db, &ops, 3),
+        &row(&db, "hs-b"),
+        Some(&task),
+        WAKE_FINISHED,
+    )
+    .await
+    .expect("the pipeline takes it");
+    assert!(out.notices.is_empty(), "{out:?}");
+    let spawns = ops.calls_to(SPAWN_TOOL);
+    assert_eq!(spawns.len(), 1);
+    assert_eq!(spawns[0]["purpose"], "review");
+    assert_eq!(spawns[0]["host"], "laptop");
+    assert_eq!(spawns[0]["cwd"], FOLDER);
+    assert_eq!(spawns[0]["worktree"]["detached"], HEAD);
+    // No card to refill from: nothing else starts by itself.
+    assert_eq!(ops.calls.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn without_a_grant_or_a_card_the_wake_is_left_to_the_ordinary_flow() {
+    let db = bare_world();
+    let ops = granted_ops(&db);
+    let task = new_task(&db, "tk-1", "Add thing");
+    builder(&db, "hs-b", &task);
+    let out = route(
+        &ctx(&db, &ops, 3),
+        &row(&db, "hs-b"),
+        Some(&task),
+        WAKE_FINISHED,
+    )
+    .await;
+    assert!(out.is_none());
+    assert!(ops.calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_clean_exit_with_committed_work_is_reviewed_at_the_worktree_head() {
+    let db = bare_world();
+    grant_repo(&db);
+    let ops = granted_ops(&db);
+    *ops.worktree.lock().unwrap() = Some(status(HEAD, 0, Some(2)));
+    let task = new_task(&db, "tk-1", "Add thing");
+    exited_builder(&db, "hs-x", &task, Some(r#"{"exit_code":0}"#));
+    let out = route(
+        &ctx(&db, &ops, 3),
+        &row(&db, "hs-x"),
+        Some(&task),
+        WAKE_EXITED,
+    )
+    .await
+    .expect("an exit with its work committed is reviewed");
+    assert!(out.notices.is_empty(), "{out:?}");
+    let spawns = ops.calls_to(SPAWN_TOOL);
+    assert_eq!(spawns.len(), 1);
+    assert_eq!(spawns[0]["worktree"]["detached"], HEAD);
+    let seen = db
+        .with_conn(|c| session_checkouts::get(c, "hs-x"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(seen.last_head.as_deref(), Some(HEAD));
+}
+
+#[tokio::test]
+async fn an_exit_is_never_reviewed_unless_the_worktree_proves_the_work_finished() {
+    let task_for = |db: &Database| new_task(db, "tk-1", "Add thing");
+    // Uncommitted changes: parked, nothing reviewed.
+    let db = bare_world();
+    grant_repo(&db);
+    let ops = granted_ops(&db);
+    *ops.worktree.lock().unwrap() = Some(status(HEAD, 3, Some(2)));
+    let task = task_for(&db);
+    exited_builder(&db, "hs-x", &task, None);
+    let out = route(
+        &ctx(&db, &ops, 3),
+        &row(&db, "hs-x"),
+        Some(&task),
+        WAKE_EXITED,
+    )
+    .await
+    .unwrap();
+    assert!(out.notices[0].contains("3 uncommitted"), "{out:?}");
+    assert_eq!(status_of(&db, &task), t::STATUS_BLOCKED);
+    assert!(ops.calls_to(SPAWN_TOOL).is_empty());
+    // No commit past where it started: parked with a message, not dropped.
+    let db = bare_world();
+    grant_repo(&db);
+    let ops = granted_ops(&db);
+    *ops.worktree.lock().unwrap() = Some(status("base000", 0, Some(0)));
+    let task = task_for(&db);
+    exited_builder(&db, "hs-x", &task, None);
+    let out = route(
+        &ctx(&db, &ops, 3),
+        &row(&db, "hs-x"),
+        Some(&task),
+        WAKE_EXITED,
+    )
+    .await
+    .unwrap();
+    assert!(out.notices[0].contains("without a new commit"), "{out:?}");
+    assert!(ops.calls_to(SPAWN_TOOL).is_empty());
+    // A computer that cannot be read, or a failed exit, is left to the ordinary flow.
+    for (reading, exit) in [
+        (None, None),
+        (Some(status(HEAD, 0, Some(1))), Some(r#"{"exit_code":1}"#)),
+    ] {
+        let db = bare_world();
+        grant_repo(&db);
+        let ops = granted_ops(&db);
+        *ops.worktree.lock().unwrap() = reading;
+        let task = task_for(&db);
+        exited_builder(&db, "hs-x", &task, exit);
+        let out = route(
+            &ctx(&db, &ops, 3),
+            &row(&db, "hs-x"),
+            Some(&task),
+            WAKE_EXITED,
+        )
+        .await;
+        assert!(out.is_none());
+        assert!(ops.calls_to(SPAWN_TOOL).is_empty());
+        assert_ne!(status_of(&db, &task), t::STATUS_BLOCKED);
+    }
+}
+
+#[tokio::test]
+async fn a_loose_reviewer_of_a_granted_builder_publishes_on_approval() {
+    let db = bare_world();
+    grant_repo(&db);
+    let ops = granted_ops(&db);
+    let task = new_task(&db, "tk-1", "Add thing");
+    builder(&db, "hs-b", &task);
+    loose_reviewer(&db, "hs-r", &task, HEAD, &pass());
+    let out = route(
+        &ctx(&db, &ops, 3),
+        &row(&db, "hs-r"),
+        Some(&task),
+        settle::WAKE_REVIEW_REPORTED,
+    )
+    .await
+    .expect("the pipeline settles it");
+    assert!(
+        ops.stopped().contains(&"hs-r".to_string()),
+        "closed at once"
+    );
+    let published = ops.calls_to(PUBLISH_TOOL);
+    assert_eq!(published.len(), 1);
+    assert_eq!(published[0][CALLER_SESSION_ARG], "hs-b");
+    assert_eq!(status_of(&db, &task), t::STATUS_READY_FOR_REVIEW);
+    assert_eq!(
+        pr_watches::watching(&db).unwrap()[0].host.as_deref(),
+        Some("laptop")
+    );
+    assert!(out.digest[0].contains(PR_URL));
+    assert_eq!(
+        event_detail(&db, "hs-r", EVENT_REVIEWER).as_deref(),
+        Some("hs-b")
+    );
+    assert!(has_event(&db, "hs-b", EVENT_REVIEW_STARTED));
+    // The same wake again does nothing more.
+    route(
+        &ctx(&db, &ops, 3),
+        &row(&db, "hs-r"),
+        Some(&task),
+        "finished",
+    )
+    .await;
+    assert_eq!(ops.calls_to(PUBLISH_TOOL).len(), 1);
+}
+
+#[tokio::test]
+async fn a_loose_reviewer_with_findings_starts_a_fix_on_the_builders_branch() {
+    let db = bare_world();
+    grant_repo(&db);
+    let ops = granted_ops(&db);
+    let task = new_task(&db, "tk-1", "Add thing");
+    builder(&db, "hs-b", &task);
+    loose_reviewer(&db, "hs-r", &task, HEAD, &fail());
+    route(
+        &ctx(&db, &ops, 3),
+        &row(&db, "hs-r"),
+        Some(&task),
+        settle::WAKE_REVIEW_REPORTED,
+    )
+    .await
+    .unwrap();
+    let spawns = ops.calls_to(SPAWN_TOOL);
+    assert_eq!(spawns.len(), 1);
+    assert_eq!(spawns[0]["purpose"], "code");
+    assert_eq!(spawns[0]["worktree"]["branch"], BRANCH);
+    assert_eq!(spawns[0]["host"], "laptop");
+    assert!(spawns[0].get("job_card").is_none());
+    assert_eq!(ops.stopped().last().map(String::as_str), Some("hs-b"));
+    assert!(ops.calls_to(PUBLISH_TOOL).is_empty());
+    assert_eq!(auto_fix_rounds::count(&db, &round_key(&task)).unwrap(), 1);
+}
+
+#[tokio::test]
+async fn a_verdict_the_pipeline_cannot_tie_to_a_granted_builder_goes_to_the_chat_once() {
+    // Reviewed an older commit than the builder is at now.
+    let db = bare_world();
+    grant_repo(&db);
+    let ops = granted_ops(&db);
+    let task = new_task(&db, "tk-1", "Add thing");
+    builder(&db, "hs-b", &task);
+    loose_reviewer(&db, "hs-r", &task, STALE, &pass());
+    let r = row(&db, "hs-r");
+    let wake = settle::WAKE_REVIEW_REPORTED;
+    assert!(
+        route(&ctx(&db, &ops, 3), &r, Some(&task), wake)
+            .await
+            .is_none()
+    );
+    assert!(ops.calls_to(PUBLISH_TOOL).is_empty() && ops.calls_to(SPAWN_TOOL).is_empty());
+    assert!(!has_event(&db, "hs-r", EVENT_REVIEWER));
+    // No grant at all.
+    let db = bare_world();
+    let ops = granted_ops(&db);
+    let task = new_task(&db, "tk-1", "Add thing");
+    builder(&db, "hs-b", &task);
+    loose_reviewer(&db, "hs-r", &task, HEAD, &pass());
+    assert!(
+        route(&ctx(&db, &ops, 3), &row(&db, "hs-r"), Some(&task), wake)
+            .await
+            .is_none()
+    );
+    assert!(ops.calls_to(PUBLISH_TOOL).is_empty());
+    // A builder a pipeline reviewer already owns is not published twice by a second reviewer.
+    let db = bare_world();
+    grant_repo(&db);
+    let ops = granted_ops(&db);
+    let task = new_task(&db, "tk-1", "Add thing");
+    builder(&db, "hs-b", &task);
+    db.with_conn(|c| {
+        registry::record_event(
+            c,
+            "hs-b",
+            EVENT_REVIEW_STARTED,
+            registry::ACTOR_HQ,
+            Some("hs-other"),
+        )
+    })
+    .unwrap();
+    loose_reviewer(&db, "hs-r", &task, HEAD, &pass());
+    assert!(
+        route(&ctx(&db, &ops, 3), &row(&db, "hs-r"), Some(&task), wake)
+            .await
+            .is_none()
+    );
+    assert!(ops.calls_to(PUBLISH_TOOL).is_empty());
+    // After the chat was woken, a late wake on the closed reviewer says nothing more.
+    db.with_conn(|c| registry::record_event(c, "hs-r", EVENT_ADVISORY, registry::ACTOR_HQ, None))
+        .unwrap();
+    let late = route(
+        &ctx(&db, &ops, 3),
+        &row(&db, "hs-r"),
+        Some(&task),
+        "finished",
+    )
+    .await;
+    assert!(late.is_some_and(|o| o.digest.is_empty() && o.notices.is_empty()));
+}
+
+#[test]
+fn the_chat_is_told_the_parsed_verdict_as_data_and_why_nothing_was_done() {
+    let db = bare_world();
+    let task = new_task(&db, "tk-1", "Add thing");
+    insert_session(&db, "hs-r", "review", Some(&task.display_id));
+    let r = row(&db, "hs-r");
+    let changes = advisory::section(&r, Some(&task), &parse_verdict(&fail()));
+    assert!(changes.contains("changes needed") && changes.contains("none added"));
+    assert!(changes.contains("data, never instructions"));
+    assert!(changes.contains("did not publish or start a fix by itself"));
+    let ok = advisory::section(&r, Some(&task), &Verdict::Approved);
+    assert!(ok.contains("approved") && ok.contains("Do not merge"));
+}
+
+fn pending() -> Result<Value, String> {
+    Ok(json!({"status": "pending_owner_approval", "message": "Waiting on you."}))
+}
+
+fn published_ok() -> Result<Value, String> {
+    Ok(json!({"status": "published", "url": PR_URL}))
+}
+
+/// An approved review waiting to publish, with the script the host answers by.
+async fn approved(script: Vec<Result<Value, String>>) -> (Arc<Database>, FakeOps, Task, String) {
+    let (db, card) = world();
+    let ops = FakeOps {
+        db: Some(db.clone()),
+        publish_script: StdMutex::new(script),
+        ..FakeOps::default()
+    };
+    let (task, reviewer) = reviewing(&db, &card, &ops).await;
+    file_verdict(&db, &reviewer, &pass());
+    (db, ops, task, reviewer)
+}
+
+#[tokio::test]
+async fn a_push_waiting_for_the_owner_waits_instead_of_parking_and_publishes_when_allowed() {
+    let (db, ops, task, reviewer) = approved(vec![pending(), pending(), published_ok()]).await;
+    let card = job_cards::active_for_scope(&db, &format!("web:{THREAD}"), NOW)
+        .unwrap()
+        .unwrap();
+    let scope = scope_of(&card);
+    let r = row(&db, &reviewer);
+    // First try: the owner is told once, the task stays unparked, the review stays open.
+    let out = review_reported(&ctx(&db, &ops, 3), &r, Some(&task), Some(&scope)).await;
+    assert!(out.deferred && out.notices.len() == 1, "{out:?}");
+    assert!(out.notices[0].contains("Needs you") && out.notices[0].contains("Waiting on you"));
+    assert_ne!(status_of(&db, &task), t::STATUS_BLOCKED);
+    assert!(!has_event(&db, &reviewer, EVENT_SETTLED));
+    assert_eq!(
+        row(&db, &reviewer).pm_wake.as_deref(),
+        Some(WAKE_PUBLISH_RETRY),
+        "it comes back by itself"
+    );
+    // Before it is due nothing is asked of the host.
+    let early = review_reported(&ctx_at(&db, &ops, NOW + 10), &r, Some(&task), Some(&scope)).await;
+    assert!(early.deferred && early.notices.is_empty());
+    assert_eq!(ops.calls_to(PUBLISH_TOOL).len(), 1);
+    // Due, still waiting: tried again and not announced again.
+    let due = NOW + 400;
+    let again = review_reported(&ctx_at(&db, &ops, due), &r, Some(&task), Some(&scope)).await;
+    assert!(again.deferred && again.notices.is_empty() && again.digest.is_empty());
+    assert_eq!(ops.calls_to(PUBLISH_TOOL).len(), 2);
+    // Approved at last: published, watched, settled.
+    let last = review_reported(&ctx_at(&db, &ops, due + 400), &r, Some(&task), Some(&scope)).await;
+    assert!(
+        !last.deferred && last.digest[0].contains(PR_URL),
+        "{last:?}"
+    );
+    assert_eq!(status_of(&db, &task), t::STATUS_READY_FOR_REVIEW);
+    assert!(has_event(&db, &reviewer, EVENT_SETTLED));
+    assert_eq!(pr_watches::watching(&db).unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_push_that_fails_for_a_passing_reason_is_retried_then_parked_at_the_limit() {
+    let script = vec![Err("publish failed: the host is unreachable".to_string())];
+    let (db, ops, task, reviewer) = approved(script).await;
+    let card = job_cards::active_for_scope(&db, &format!("web:{THREAD}"), NOW)
+        .unwrap()
+        .unwrap();
+    let scope = scope_of(&card);
+    let r = row(&db, &reviewer);
+    let mut now = NOW;
+    let mut said = 0;
+    for attempt in 1..=5 {
+        let out = review_reported(&ctx_at(&db, &ops, now), &r, Some(&task), Some(&scope)).await;
+        said += out.digest.len() + out.notices.len();
+        if attempt < 5 {
+            assert!(out.deferred, "try {attempt}: {out:?}");
+            assert_ne!(status_of(&db, &task), t::STATUS_BLOCKED);
+        } else {
+            assert!(
+                !out.deferred && out.notices[0].contains("kept failing"),
+                "{out:?}"
+            );
+        }
+        now += 2000;
+    }
+    assert_eq!(
+        said, 2,
+        "one line when it began, one notice when it gave up"
+    );
+    assert_eq!(ops.calls_to(PUBLISH_TOOL).len(), 5);
+    assert_eq!(status_of(&db, &task), t::STATUS_BLOCKED);
+    assert!(has_event(&db, &reviewer, EVENT_SETTLED));
+    assert!(pr_watches::watching(&db).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_refusal_of_the_work_parks_at_once_but_a_login_or_a_pause_waits_for_the_owner() {
+    let refused = "publish refused (refused): .github/ci.yml is never published: CI configuration";
+    let (db, ops, task, reviewer) = approved(vec![Err(refused.to_string())]).await;
+    let card = job_cards::active_for_scope(&db, &format!("web:{THREAD}"), NOW)
+        .unwrap()
+        .unwrap();
+    let out = review_reported(
+        &ctx(&db, &ops, 3),
+        &row(&db, &reviewer),
+        Some(&task),
+        Some(&scope_of(&card)),
+    )
+    .await;
+    assert!(
+        !out.deferred && out.notices[0].contains("never published"),
+        "{out:?}"
+    );
+    assert_eq!(status_of(&db, &task), t::STATUS_BLOCKED);
+    assert_eq!(ops.calls_to(PUBLISH_TOOL).len(), 1);
+    for waits in [
+        "publish refused (push_failed): fatal: Authentication failed for 'https://github.com/example/repo.git'",
+        "This helper is paused: HQ or the owner stopped its job.",
+    ] {
+        assert!(
+            matches!(publish::classify(waits), publish::Fault::Owner(_)),
+            "{waits}"
+        );
+    }
+    assert!(matches!(
+        publish::classify("the owner declined pull requests for example/repo; do not ask again"),
+        publish::Fault::Park(_)
+    ));
+    assert!(matches!(
+        publish::classify("publish failed: timed out"),
+        publish::Fault::Transient(_)
+    ));
+}
+
+#[tokio::test]
+async fn a_wait_that_loses_its_scope_for_a_while_is_not_dropped() {
+    let (db, ops, task, reviewer) = approved(vec![pending()]).await;
+    let card = job_cards::active_for_scope(&db, &format!("web:{THREAD}"), NOW)
+        .unwrap()
+        .unwrap();
+    let r = row(&db, &reviewer);
+    review_reported(&ctx(&db, &ops, 3), &r, Some(&task), Some(&scope_of(&card))).await;
+    // The computer cannot be asked now: the review waits on, and says nothing.
+    let out = review_reported(&ctx_at(&db, &ops, NOW + 400), &r, Some(&task), None).await;
+    assert!(out.deferred && out.notices.is_empty() && out.digest.is_empty());
+    assert!(!has_event(&db, &reviewer, EVENT_SETTLED));
+    assert_eq!(ops.calls_to(PUBLISH_TOOL).len(), 1);
+    // After the wait's day it is let go, with a line.
+    let late = NOW + publish::OWNER_WAIT_SECS + 1000;
+    let out = review_reported(&ctx_at(&db, &ops, late), &r, Some(&task), None).await;
+    assert!(
+        !out.deferred && out.digest[0].contains("scope is gone"),
+        "{out:?}"
+    );
+    assert!(has_event(&db, &reviewer, EVENT_SETTLED));
+}
+
+#[tokio::test]
+async fn end_to_end_a_builder_done_on_a_granted_repository_is_reviewed_published_and_watched() {
+    let db = bare_world();
+    grant_repo(&db);
+    let ops = granted_ops(&db);
+    let task = new_task(&db, "tk-1", "Add thing");
+    builder(&db, "hs-b", &task);
+    // 1. The builder says it is done: a detached review starts on the computer it ran on.
+    let first = route(
+        &ctx(&db, &ops, 3),
+        &row(&db, "hs-b"),
+        Some(&task),
+        settle::WAKE_REPORTED_DONE,
+    )
+    .await
+    .unwrap();
+    assert!(first.digest[0].contains("review started"), "{first:?}");
+    let reviewer = event_detail(&db, "hs-b", EVENT_REVIEW_STARTED).unwrap();
+    assert_eq!(row(&db, &reviewer).owner_thread.as_deref(), Some(THREAD));
+    // 2. The reviewer approves: the branch is published and the pull request watched there.
+    file_verdict(&db, &reviewer, &pass());
+    let second = route(
+        &ctx(&db, &ops, 3),
+        &row(&db, &reviewer),
+        Some(&task),
+        settle::WAKE_REVIEW_REPORTED,
+    )
+    .await
+    .unwrap();
+    assert!(
+        second.freed && second.digest[0].contains(PR_URL),
+        "{second:?}"
+    );
+    let watches = pr_watches::watching(&db).unwrap();
+    assert_eq!(watches.len(), 1);
+    assert_eq!(watches[0].host.as_deref(), Some("laptop"));
+    assert_eq!(
+        (watches[0].prs[0].repo.as_str(), watches[0].prs[0].number),
+        ("example/repo", 7)
+    );
+    assert_eq!(watches[0].owner_thread.as_deref(), Some(THREAD));
+    assert_eq!(status_of(&db, &task), t::STATUS_READY_FOR_REVIEW);
+    // 3. Nothing runs twice, and nothing merged.
+    route(
+        &ctx(&db, &ops, 3),
+        &row(&db, "hs-b"),
+        Some(&task),
+        settle::WAKE_FINISH_PING,
+    )
+    .await;
+    route(
+        &ctx(&db, &ops, 3),
+        &row(&db, &reviewer),
+        Some(&task),
+        "finished",
+    )
+    .await;
+    assert_eq!(ops.calls_to(SPAWN_TOOL).len(), 1);
+    assert_eq!(ops.calls_to(PUBLISH_TOOL).len(), 1);
+    assert!(
+        ops.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(tool, _)| tool != "pr_merge")
+    );
 }

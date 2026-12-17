@@ -145,21 +145,6 @@ pub fn failed_prompt(
     )
 }
 
-pub fn green_prompt(pr: &str, sha: &str, others_waiting: &[String]) -> String {
-    let next = if others_waiting.is_empty() {
-        String::new()
-    } else {
-        format!(
-            " Other pull requests in this watch still need a step: {}. Say which one comes next.",
-            others_waiting.join(", ")
-        )
-    };
-    format!(
-        "CI is green on {pr} at commit {sha}. Run pr_merge with action check for it now. If it is mergeable, show the owner the merge approval card (pr_merge merge) and stop there: the owner approves it, you do not.{next}\n{rules}",
-        rules = guard_rules(),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -238,13 +223,5 @@ mod tests {
             2,
         );
         assert!(p.contains("re-ran it 2 times"), "{p}");
-    }
-
-    #[test]
-    fn the_green_prompt_asks_for_a_merge_check_not_a_merge() {
-        let p = green_prompt("acme/widgets#7", "abc123", &["acme/widgets#8".into()]);
-        assert!(p.contains("pr_merge") && p.contains("check"));
-        assert!(p.contains("acme/widgets#8"));
-        assert!(p.contains("owner's card") || p.contains("approval card"));
     }
 }

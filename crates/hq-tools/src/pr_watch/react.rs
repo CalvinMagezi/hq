@@ -1,5 +1,6 @@
-//! What a settled watch does next: [`resolve`] turns one claimed wake into a re-run (a flake, under
-//! the cap) or the prompt of a turn in the owning chat. The web driver starts the turn; nothing
+//! What a failed watch does next: [`resolve`] turns one claimed failure wake into a re-run (a flake, under
+//! the cap) or the prompt of a turn in the owning chat. A green wake never gets here: it is answered
+//! with no model (`hq-web`, `pr_watch_wake::green`). The web driver starts the turn; nothing
 //! here merges, pushes or approves anything. A re-run re-arms a watch on that one pull request, so
 //! the next settle wakes again, and the cap in `pr_watch_reruns` ends the loop.
 //!
@@ -58,8 +59,9 @@ pub async fn resolve(
     };
     let pr = wake.pr();
     if wake.outcome == wakes::GREEN {
-        let prompt = words::green_prompt(&pr, &wake.sha, &wake.others);
-        return Ok(Some(Resolved::Turn { thread, prompt }));
+        // Answered with no model at all: the web driver reads the pull request and raises the
+        // owner's merge card itself (`hq-web`, `pr_watch_wake::green`).
+        return Ok(None);
     }
     let (tail, read_note) = match ci.failure_tail(&wake.repo, wake.number).await {
         Ok(reply) => (words::tail_lines(&reply), None),
@@ -89,7 +91,7 @@ pub async fn resolve(
 }
 
 /// Watches that one pull request again, in the same chat, on the same computer.
-fn rearm(db: &Database, wake: &Wake, thread: &str, now: i64) {
+pub fn rearm(db: &Database, wake: &Wake, thread: &str, now: i64) {
     let already = pr_watches::watching(db)
         .unwrap_or_default()
         .iter()
@@ -238,18 +240,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_green_wake_asks_for_a_merge_check_in_the_owning_chat() {
+    async fn a_green_wake_is_not_resolved_here_and_never_reruns_or_asks_a_model() {
         let db = Database::open_memory().unwrap();
         let ci = fake("", true);
-        let r = resolve(&db, &ci, &wake("green"), 10)
-            .await
-            .unwrap()
-            .unwrap();
-        let Resolved::Turn { thread, prompt } = r else {
-            panic!("{r:?}")
-        };
-        assert_eq!(thread, "th-1");
-        assert!(prompt.contains("pr_merge"));
+        let r = resolve(&db, &ci, &wake("green"), 10).await.unwrap();
+        assert_eq!(r, None, "the web driver answers a green wake itself");
         assert_eq!(*ci.reruns.lock().unwrap(), 0);
     }
 }

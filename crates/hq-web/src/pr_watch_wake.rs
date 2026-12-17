@@ -1,9 +1,11 @@
 //! Web half of the reactive `pr_watch`: when a watch settles the daemon leaves a wake
 //! (`hq_db::pr_watch_wakes`); this pass claims it and either re-runs a flaked CI (bounded, see
 //! `hq_tools::pr_watch::react`) or starts a turn in the chat that made the watch, with the failing
-//! checks and bounded failure output framed as untrusted data, or with a request to check
-//! mergeability once CI is green. The turn can propose and show cards; a merge still waits for
-//! the owner's approval card. A wake is claimed before acting, and a busy chat gets it handed back.
+//! checks and bounded failure output framed as untrusted data. A green wake starts no turn at all:
+//! `green` reads the pull request and raises the owner's merge card itself. A merge always waits
+//! for that card. A wake is claimed before acting, and a busy chat gets it handed back.
+
+mod green;
 
 use serde_json::json;
 use std::sync::Arc;
@@ -47,6 +49,9 @@ async fn run_pass(state: &Arc<WsState>) {
 }
 
 async fn deliver(state: &Arc<WsState>, wake: &wakes::Wake, now: i64) {
+    if wake.outcome == wakes::GREEN {
+        return deliver_green(state, &green::HostReader, wake, now).await;
+    }
     let resolved = match react::resolve(&state.db, &GhAccess, wake, now).await {
         Ok(r) => r,
         Err(e) => {
@@ -81,6 +86,44 @@ async fn deliver(state: &Arc<WsState>, wake: &wakes::Wake, now: i64) {
                 }
             }
         }
+    }
+}
+
+/// A green wake: no turn. The merge card and its one line (`green::decide`), then the wake is done.
+async fn deliver_green(
+    state: &Arc<WsState>,
+    reader: &dyn green::Reader,
+    wake: &wakes::Wake,
+    now: i64,
+) {
+    let Some(thread) = wake.owner_thread.as_deref() else {
+        let _ = wakes::finish(&state.db, &wake.id, "no_chat");
+        return;
+    };
+    if !crate::session_driver::chat_is_open(state, thread) {
+        let _ = wakes::finish(&state.db, &wake.id, "chat_gone");
+        return;
+    }
+    let decision = green::decide(&state.db, reader, wake, thread).await;
+    let busy = state.active_chat_turns.read().await.contains_key(thread);
+    if busy && decision.say_is_the_news {
+        // The notice would land in the middle of the reply the owner is reading: try again after.
+        let _ = wakes::release(&state.db, &wake.id);
+        return;
+    }
+    if decision.rearm {
+        react::rearm(&state.db, wake, thread, now);
+    }
+    let _ = wakes::finish(&state.db, &wake.id, decision.done_as);
+    // Beside a card the line is best effort: a reply is running, the card is the news.
+    if let Some(line) = decision.say.filter(|_| !busy) {
+        crate::ws::post_assistant_message(
+            state,
+            thread,
+            &line,
+            &json!({"kind": "pr_watch_green", "pr": wake.pr(), "outcome": decision.done_as}),
+        );
+        crate::session_driver::broadcast_sync(state, thread);
     }
 }
 
