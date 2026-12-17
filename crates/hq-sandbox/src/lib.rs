@@ -502,11 +502,22 @@ pub fn trusted_program(name: &str) -> Option<PathBuf> {
         .iter()
         .map(|d| d.join(name))
         .find(|p| p.is_file())?;
-    eprintln!(
-        "hq: using {} from PATH; it is not in a directory only root can write, so a sandboxed agent may be able to replace it",
-        found.display()
-    );
+    if first_time_seen(&found) {
+        eprintln!(
+            "hq: using {} from PATH; it is not in a directory only root can write, so a sandboxed agent may be able to replace it",
+            found.display()
+        );
+    }
     Some(found)
+}
+
+/// True the first time this process sees `path`. The host asks for `gh` and `git` on every call, and
+/// a Homebrew `gh` printed the same warning 1,000 times into the desktop's host log.
+fn first_time_seen(path: &Path) -> bool {
+    static SEEN: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<PathBuf>>> =
+        std::sync::OnceLock::new();
+    let seen = SEEN.get_or_init(Default::default);
+    seen.lock().is_ok_and(|mut s| s.insert(path.to_path_buf()))
 }
 
 /// The first `dirs/<name>` that is a root-owned file in root-owned directories.

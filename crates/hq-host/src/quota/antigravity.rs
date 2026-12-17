@@ -35,9 +35,11 @@ pub(crate) fn parse_rows(text: &str) -> Vec<QuotaWindow> {
             let resets_at = DateTime::parse_from_rfc3339(reset_text)
                 .ok()
                 .map(|d| d.with_timezone(&Utc));
-            let note = match resets_at {
-                Some(_) => format!("{left}% left"),
-                None => format!("{left}% left, resets {reset_text}"),
+            // `agy` leaves the reset column empty for a limit that has not started counting.
+            let note = if resets_at.is_some() || reset_text.is_empty() {
+                format!("{left}% left")
+            } else {
+                format!("{left}% left, resets {reset_text}")
             };
             Some(QuotaWindow {
                 pool: Some(cols[0].to_string()).filter(|p| !p.is_empty()),
@@ -99,5 +101,12 @@ mod tests {
         assert_eq!(w[1].kind, WindowKind::Weekly);
         assert_eq!(w[1].used_percent, Some(60.0));
         assert!(w[1].remaining.as_deref().unwrap().contains("Mon 09:00"));
+    }
+
+    #[test]
+    fn an_empty_reset_time_does_not_leave_resets_hanging() {
+        let w = parse_rows("flash\t5 hour limit\t100%\t\n");
+        assert_eq!(w.len(), 1);
+        assert_eq!(w[0].remaining.as_deref(), Some("100% left"));
     }
 }

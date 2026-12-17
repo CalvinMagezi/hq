@@ -1009,3 +1009,14 @@ fn any_loopback_port_is_allowed_except_the_listed_ones_and_never_the_proxy_port(
         "{p}"
     );
 }
+
+#[test]
+fn a_program_from_path_is_warned_about_once() {
+    let p = Path::new("/example/bin/once-only-tool");
+    assert!(first_time_seen(p), "the first sighting is reported");
+    assert!(
+        !first_time_seen(p),
+        "the same program is not reported again"
+    );
+    assert!(first_time_seen(Path::new("/example/bin/another-tool")));
+}

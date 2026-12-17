@@ -136,6 +136,7 @@ fn private_dir(dir: &Path) -> Result<(), OwnHostError> {
 #[cfg(unix)]
 fn open_log(path: &Path) -> std::io::Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
+    crate::logfile::rotate_if_large(path, crate::logfile::MAX_LOG_BYTES);
     std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -145,6 +146,7 @@ fn open_log(path: &Path) -> std::io::Result<std::fs::File> {
 
 #[cfg(not(unix))]
 fn open_log(path: &Path) -> std::io::Result<std::fs::File> {
+    crate::logfile::rotate_if_large(path, crate::logfile::MAX_LOG_BYTES);
     std::fs::OpenOptions::new()
         .create(true)
         .append(true)
