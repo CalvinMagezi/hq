@@ -681,7 +681,8 @@ jobs:
           apk=apps/android/app/build/outputs/apk/release/app-release.apk
           bash scripts/release/android-check.sh "$apk"
           # The HQ home screen is a second package signed by the same key (and checked against its own id).
-          home=apps/android/home/build/outputs/apk/release/home-release.apk
+          home=$(find apps/android -path '*/build/outputs/apk/release/home-release.apk' | head -n 1)
+          [ -n "$home" ] || { echo "the home APK was not built" >&2; exit 1; }
           bash scripts/release/android-check.sh "$home" online.agenthq.home
           mkdir -p android-out
           cp "$apk" android-out/agent-hq-android.apk
@@ -755,7 +756,7 @@ jobs:
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
-          [ "$(ls -A android-out | tr '\n' ' ')" = "agent-hq-android.apk agent-hq-home-android.apk " ] || { echo "android-out holds something other than the two APKs" >&2; exit 1; }
+          [ "$(find android-out -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort | tr '\n' ' ')" = "agent-hq-android.apk agent-hq-home-android.apk " ] || { echo "android-out holds something other than the two APKs" >&2; exit 1; }
           [[ "$HOME_APK_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "android-apk did not publish the home APK hash" >&2; exit 1; }
           echo "$HOME_APK_SHA256  android-out/agent-hq-home-android.apk" | sha256sum --check --strict -
           # The APK android-apk built, by the hash it published as a job output, not just any APK
