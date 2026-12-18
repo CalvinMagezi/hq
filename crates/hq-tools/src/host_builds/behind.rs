@@ -80,6 +80,12 @@ fn look(row: &HostBuild, own: &Build, now: i64) -> Option<Option<Stale>> {
     Some((gap >= BEHIND_MIN_BUILDS).then_some(Stale::Behind(gap)))
 }
 
+/// Whether the last fresh look at `row` says it is too old for what HQ asks of it: the same test
+/// that raises the out-of-date item, so the night read and that item never disagree.
+pub fn is_stale(row: &HostBuild, own: &Build, now: i64) -> bool {
+    look(row, own, now).flatten().is_some()
+}
+
 fn plain(text: &str) -> String {
     text.chars()
         .filter(|c| !c.is_control())

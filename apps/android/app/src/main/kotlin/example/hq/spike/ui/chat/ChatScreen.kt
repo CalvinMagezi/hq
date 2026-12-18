@@ -363,6 +363,7 @@ internal fun MessageItem(m: UiMessage, ctx: MessageContext, actions: ChatActions
                 sendStatus = MessageSendState.statusFor(ctx.messages, m.id, offline = ctx.offline, running = ctx.running),
                 onRetrySend = { actions.onRetrySend(m.id) },
                 onRemove = { actions.onRemoveQueued(m.id) },
+                onSendNow = actions.onSendNow,
                 refused = m.refused,
             )
         } else {

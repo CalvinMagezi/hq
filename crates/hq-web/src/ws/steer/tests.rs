@@ -245,3 +245,57 @@ async fn a_message_the_reply_never_took_is_sent_again_so_a_reply_answers_it() {
     assert_eq!(start["user_message"]["content"], "one more thing");
     assert_eq!(saved_texts(&state, &tid).len(), 1);
 }
+
+#[tokio::test]
+async fn send_now_ends_the_reply_like_stop_and_answers_the_waiting_message_at_once() {
+    let state = state();
+    let tid = thread(&state);
+    let (_record, _) = running(&state, &tid, true, true).await;
+    handle_chat(&state, request(&tid, "drop that and do this", "local-1")).await;
+    let mut rx = state.tx.subscribe();
+
+    assert!(crate::ws::send_now_chat_turn(&state, &tid).await);
+    for _ in 0..50 {
+        if !saved_texts(&state, &tid).is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+
+    let f = frames(&mut rx);
+    let kinds: Vec<&str> = f.iter().filter_map(|m| m["type"].as_str()).collect();
+    // The old reply ends for every tab before the message starts its own.
+    let end = kinds
+        .iter()
+        .position(|k| *k == "turn_end")
+        .expect("turn_end");
+    let start = kinds
+        .iter()
+        .position(|k| *k == "turn_start")
+        .expect("turn_start");
+    assert!(end < start, "{kinds:?}");
+    assert_eq!(f[end]["stopped"], true);
+    assert_eq!(f[start]["client_id"], "local-1");
+    // Saved once, as an ordinary message, not as a steer.
+    assert_eq!(
+        saved_texts(&state, &tid)
+            .iter()
+            .filter(|(r, c)| r == "user" && c == "drop that and do this")
+            .count(),
+        1
+    );
+    assert!(!kinds.contains(&"steer_applied"), "{kinds:?}");
+}
+
+#[tokio::test]
+async fn send_now_with_nothing_waiting_leaves_the_reply_running() {
+    let state = state();
+    let tid = thread(&state);
+    let (_record, _) = running(&state, &tid, true, true).await;
+    let mut rx = state.tx.subscribe();
+
+    assert!(!crate::ws::send_now_chat_turn(&state, &tid).await);
+
+    assert!(state.active_chat_turns.read().await.contains_key(&tid));
+    assert!(frames(&mut rx).is_empty());
+}

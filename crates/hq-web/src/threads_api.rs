@@ -184,6 +184,17 @@ pub(crate) async fn stop_thread_handler(
     StatusCode::NO_CONTENT.into_response()
 }
 
+/// `POST /api/threads/{id}/send-now`: Send now over HTTP as well as the socket. Ends the running reply
+/// as Stop does and answers the message waiting behind it at once. `{"cut_in": bool}`: false when
+/// nothing was waiting (the reply took the message meanwhile), and then nothing was ended.
+pub(crate) async fn send_now_thread_handler(
+    State(state): State<Arc<WsState>>,
+    Path(thread_id): Path<String>,
+) -> Response {
+    let cut_in = crate::ws::send_now_chat_turn(&state, &thread_id).await;
+    axum::Json(serde_json::json!({ "cut_in": cut_in })).into_response()
+}
+
 /// `POST /api/threads/{id}/unarchive`: the Undo of an archive, within the window.
 pub(crate) async fn unarchive_thread_handler(
     State(state): State<Arc<WsState>>,

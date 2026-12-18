@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { UsageWatch, chipFor, parseReading, readable, spanText, FRESH_MS, RETRY_MS } from './usage'
+import { UsageWatch, chipFor, parseReading, planText, readable, spanText, FRESH_MS, RETRY_MS } from './usage'
 
 const NOW = Date.parse('2026-12-18T08:00:00Z')
 const claude = {
@@ -17,7 +17,7 @@ describe('which agents have an allowance to read', () => {
     expect(readable('claude-code')).toBe('claude')
     expect(readable('agy')).toBe('antigravity')
     expect(readable('github-copilot')).toBe('copilot')
-    expect(readable('opencode')).toBeNull()
+    expect(readable('opencode')).toBe('opencode')
     expect(readable('gemini')).toBeNull()
     expect(readable(null)).toBeNull()
     expect(readable('')).toBeNull()
@@ -41,7 +41,8 @@ describe('a reading', () => {
     ])
     expect(chip.tone).toBe('warn')
     expect(chip.agent).toBe('Claude Code')
-    expect(chip.title).toContain('Claude Code (max) usage')
+    expect(chip.title).toContain('Claude Code (Max) usage')
+    expect(chip.plan).toBe('Max')
     expect(chip.title).toContain('5 hours: 42% used, resets in 2 h 10 min')
     expect(chip.title).toContain('7 days: 83% used, resets in 3 d')
   })
@@ -65,6 +66,52 @@ describe('a reading', () => {
     expect(unknown.bars).toEqual([])
     expect(unknown.tone).toBe('unknown')
     expect(unknown.title).toContain('no Claude Code login found')
+  })
+
+  test('an agent with several pools shows its fullest five-hour and its fullest weekly window', () => {
+    const agy = {
+      confidence: 'live',
+      windows: [
+        { label: 'flash 5 hours', kind: 'five_hour', used_percent: 27 },
+        { label: 'pro 5 hours', kind: 'five_hour', used_percent: 84 },
+        { label: 'flash weekly', kind: 'weekly', used_percent: 10 },
+        { label: 'pro weekly', kind: 'weekly', used_percent: 12 },
+      ],
+    }
+    const chip = chipFor('agy', parseReading(agy), NOW)
+    expect(chip.bars.map((b) => `${b.name} ${b.value}`)).toEqual(['5h 84%', 'week 12%'])
+  })
+
+  test('a plan with three windows shows the five-hour and weekly ones, and the month is in the hover', () => {
+    const go = {
+      account: 'go',
+      confidence: 'live',
+      windows: [
+        { label: 'Month', kind: 'monthly', used_percent: 60 },
+        { label: '5 hours', kind: 'five_hour', used_percent: 1 },
+        { label: 'Week', kind: 'weekly', used_percent: 5 },
+      ],
+    }
+    const chip = chipFor('opencode', parseReading(go), NOW)
+    expect(chip.bars.map((b) => b.name)).toEqual(['5h', 'week'])
+    expect(chip.title).toContain('Month: 60% used')
+    expect(chip.plan).toBe('Go')
+  })
+
+  test('the plan is the login’s own label; Copilot’s account is a login name and is not shown as a plan', () => {
+    expect(planText('codex', 'plus')).toBe('Plus')
+    expect(planText('claude', 'pro_lite')).toBe('Pro lite')
+    expect(planText('copilot', 'some-login')).toBeNull()
+    expect(planText('claude', null)).toBeNull()
+  })
+
+  test('a plan with no usage figure says so beside the plan, and a failure keeps its reason for the hover', () => {
+    const cursor = chipFor('cursor', parseReading({ account: 'Pro', confidence: 'unknown', reason: 'Cursor shows no usage figure in its CLI; check the vendor dashboard', windows: [] }), NOW)
+    expect(cursor.plan).toBe('Pro')
+    expect(cursor.note).toBe('no usage figure')
+    const failed = chipFor('claude', parseReading({ confidence: 'unknown', reason: '`claude` was not found in the folders this host searches', windows: [] }), NOW)
+    expect(failed.note).toBe('usage not read')
+    expect(failed.title).toContain('was not found in the folders this host searches')
   })
 
   test('spans read in a person’s words', () => {
@@ -105,7 +152,7 @@ describe('asking again', () => {
 
   test('never asks about an agent with no reader', async () => {
     const t = make([() => claude])
-    expect(await t.watch.refresh('opencode')).toBe(false)
+    expect(await t.watch.refresh('gemini')).toBe(false)
     expect(await t.watch.refresh(null)).toBe(false)
     expect(t.asked()).toBe(0)
   })

@@ -132,6 +132,34 @@ pub(crate) fn parse_usage(body: &Value) -> Option<Vec<QuotaWindow>> {
     ])
 }
 
+/// Why no login was found, with the two places it was looked for, so a person can tell a locked
+/// Keychain or a profile folder that moved from a login that was never made.
+fn no_login_reason(config_dir: Option<&str>) -> String {
+    let service = keychain_service(config_dir);
+    let file = match config_dir.filter(|d| !d.is_empty()) {
+        Some(dir) => format!("{dir}/.credentials.json"),
+        None => "~/.claude/.credentials.json".to_string(),
+    };
+    if cfg!(target_os = "macos") {
+        format!(
+            "no Claude Code login found: the Keychain item \"{service}\" could not be read (locked, no approval, or not there) and {file} does not exist"
+        )
+    } else {
+        format!("no Claude Code login found: {file} does not exist")
+    }
+}
+
+/// The usage endpoint's failure in words, the one a login that ran out has its own advice.
+fn endpoint_reason(error: &str) -> String {
+    if error.contains("401") || error.contains("403") {
+        format!(
+            "usage endpoint: {error}; the Claude Code login has probably expired, open Claude Code once to refresh it"
+        )
+    } else {
+        format!("usage endpoint: {error}")
+    }
+}
+
 fn unknown(lane: &str, reason: &str) -> LaneQuota {
     LaneQuota::unknown(lane, QuotaSource::Api, reason)
 }
@@ -149,11 +177,11 @@ where
     H: FnOnce(&str) -> Result<Value, String>,
 {
     let Some(login) = load_login_with(config_dir, read_keychain, read_file) else {
-        return unknown(lane, "no Claude Code login found on this machine");
+        return unknown(lane, &no_login_reason(config_dir));
     };
     let body = match fetch_usage(&login.token) {
         Ok(b) => b,
-        Err(e) => return unknown(lane, &format!("usage endpoint: {e}")),
+        Err(e) => return unknown(lane, &endpoint_reason(&e)),
     };
     let Some(windows) = parse_usage(&body) else {
         return unknown(lane, "usage endpoint answered in an unknown shape");

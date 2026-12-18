@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Square } from 'lucide-react'
 import { t, tn } from '~/strings'
 import type { ToolStep } from '~/store/threadStore'
-import { idleLine, liveSentence, liveText, secondsRunning, stopOffered } from '~/lib/liveLine'
+import { idleLine, liveSentence, liveText, secondsRunning, slowStepSeconds, stopOffered } from '~/lib/liveLine'
 
 /** A clock that ticks once a second while the component is on screen. */
 function useNow(everyMs: number): number {
@@ -37,7 +37,9 @@ export function LiveLine({ steps, startedAt, writing, thinking = false, runningH
   const idleText = 'plural' in idle ? tn(idle.plural, idle.count) : t(idle.key, idle.params)
   const text = liveText(sentence) ?? (writing ? t('chat_live_writing') : idleText)
   const seconds = secondsRunning(startedAt, now)
+  const slow = slowStepSeconds(steps, now)
   return (
+    <>
     <p className="hq-live" role="status">
       <span className="a-spin" aria-hidden="true" />
       <span className="hq-live-text">{text}</span>
@@ -49,5 +51,7 @@ export function LiveLine({ steps, startedAt, writing, thinking = false, runningH
         </button>
       )}
     </p>
+    {slow !== null && <p className="a-cap a-muted hq-live-slow" role="status">{t('chat_live_slow_step', { n: String(slow) })}</p>}
+    </>
   )
 }

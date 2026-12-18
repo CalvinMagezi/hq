@@ -96,6 +96,8 @@ data class InboxCard(
     val chat: String? = null,
     /** True when the server included the top-level `chat` field (false on older servers). */
     val hasChat: Boolean = false,
+    /** HQ's label and risk tier for this ask; notices word themselves from it when HQ sends it. */
+    val notice: example.hq.spike.data.NoticeFacts? = null,
 ) {
     /** The file's name, for the button. */
     val fileName: String? get() = file?.substringAfterLast('/')?.ifBlank { null }
@@ -146,7 +148,7 @@ object InboxWords {
             title = plainTitle(c.title), silenced = item.silenced, group = item.sourceGroup, ownerOnly = item.ownerOnly,
             expiredReason = item.expiredReason, siteApprovals = item.siteApprovals, digest = item.sourceTask == DIGEST_SOURCE,
             openLabel = bringBackLabel(item), read = item.read, sourceTask = item.sourceTask, fromHelper = item.dialog != null, file = item.file,
-            chat = item.chat, hasChat = item.hasChat,
+            chat = item.chat, hasChat = item.hasChat, notice = item.notice,
         )
     }
 

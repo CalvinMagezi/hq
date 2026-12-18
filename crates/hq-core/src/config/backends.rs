@@ -189,6 +189,35 @@ impl BackendEntry {
             .or_else(|| self.kind.default_endpoint().map(str::to_string))
     }
 
+    /// The subscription this backend draws on, when a coding helper can draw on the same one.
+    ///
+    /// Read from the kind and, for the generic `openai-compatible` kind, from the endpoint's
+    /// host: a Copilot model that only speaks the chat or responses wire (Gemini, GPT) is an
+    /// `openai-compatible` entry pointed at `api.githubcopilot.com`, and it spends the very
+    /// credits the Copilot helpers do.
+    pub fn meter(&self) -> Option<Meter> {
+        match self.kind {
+            BackendKind::GithubCopilotApi | BackendKind::GithubCopilotCli => {
+                return Some(Meter::Copilot);
+            }
+            BackendKind::OpencodeGo => return Some(Meter::OpenCode),
+            _ => {}
+        }
+        // A model lent over a unix socket never reaches the vendor from this machine.
+        if self.unix_socket.is_some() {
+            return None;
+        }
+        let endpoint = self.resolved_endpoint()?;
+        let host = endpoint_host(&endpoint)?;
+        if host_is(&host, "githubcopilot.com") {
+            Some(Meter::Copilot)
+        } else if host_is(&host, "opencode.ai") {
+            Some(Meter::OpenCode)
+        } else {
+            None
+        }
+    }
+
     /// Whether a missing `credential_env` value may be filled from the kind's key in
     /// `config.yaml`. Only when no variable is named, or the named one is that same key: a
     /// backend that names its own variable must never be sent another service's key.
@@ -203,6 +232,43 @@ impl BackendEntry {
             Some(name) => self.kind.config_key_env() == Some(name),
         }
     }
+}
+
+/// A subscription allowance that both HQ's own model calls and a coding helper can spend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Meter {
+    /// GitHub Copilot credits (the `github-copilot` helper, and every Copilot-served model).
+    Copilot,
+    /// OpenCode Go (the `opencode` helper).
+    OpenCode,
+}
+
+impl Meter {
+    /// The name the owner knows it by.
+    pub fn label(self) -> &'static str {
+        match self {
+            Meter::Copilot => "GitHub Copilot",
+            Meter::OpenCode => "OpenCode Go",
+        }
+    }
+}
+
+/// The host part of an endpoint URL, lower case, without credentials or port. `None` when it
+/// does not look like a URL at all.
+fn endpoint_host(endpoint: &str) -> Option<String> {
+    let rest = endpoint
+        .trim()
+        .split_once("://")
+        .map_or(endpoint.trim(), |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let authority = authority.rsplit('@').next()?;
+    let host = authority.split(':').next()?.trim().to_ascii_lowercase();
+    (!host.is_empty()).then_some(host)
+}
+
+/// Whether `host` is `domain` or one of its subdomains (`api.business.githubcopilot.com`).
+fn host_is(host: &str, domain: &str) -> bool {
+    host == domain || host.ends_with(&format!(".{domain}"))
 }
 
 /// Versioned provider-centric backend configuration.
@@ -406,6 +472,31 @@ impl BackendsConfig {
         let configured = std::iter::once(self.primary.clone()).chain(self.fallbacks.clone());
         out.primary = lent.remove(0);
         out.fallbacks = lent.into_iter().chain(configured).collect();
+        out
+    }
+
+    /// The subscriptions HQ's own turns spend: the first enabled backend of the chain (what a
+    /// typed message runs on) and the `background` backend while it is set and enabled (folds,
+    /// titles, memory work and, when `chat_auto` is on, the turns HQ starts itself). Fallbacks
+    /// are left out: they carry a turn only while the primary is down.
+    ///
+    /// `primary_lent` says the primary is a model a paired computer lends: it never reaches a
+    /// vendor from here, so only the background backend counts.
+    pub fn own_meters(&self, primary_lent: bool) -> Vec<Meter> {
+        let mut out = Vec::new();
+        let primary = self
+            .chain_order()
+            .into_iter()
+            .filter_map(|n| self.backend(&n))
+            .find(|b| b.enabled)
+            .filter(|_| !primary_lent);
+        for entry in primary.into_iter().chain(self.background_entry()) {
+            if let Some(meter) = entry.meter()
+                && !out.contains(&meter)
+            {
+                out.push(meter);
+            }
+        }
         out
     }
 
@@ -665,6 +756,94 @@ mod tests {
             kimi.resolved_endpoint().as_deref(),
             Some("https://api.kimi.com/coding/v1")
         );
+    }
+
+    fn entry_at(name: &str, kind: BackendKind, endpoint: Option<&str>) -> BackendEntry {
+        BackendEntry {
+            kind,
+            endpoint: endpoint.map(str::to_string),
+            ..openai_entry(name)
+        }
+    }
+
+    #[test]
+    fn a_copilot_served_model_is_on_the_copilot_meter_whatever_its_kind() {
+        let copilot = |kind, endpoint| entry_at("x", kind, endpoint).meter();
+        assert_eq!(
+            copilot(BackendKind::GithubCopilotApi, None),
+            Some(Meter::Copilot)
+        );
+        assert_eq!(
+            copilot(BackendKind::GithubCopilotCli, None),
+            Some(Meter::Copilot)
+        );
+        // Gemini and GPT models Copilot serves on the chat or responses wire.
+        for endpoint in [
+            "https://api.githubcopilot.com",
+            "https://api.business.githubcopilot.com/v1",
+            "HTTPS://API.ENTERPRISE.GITHUBCOPILOT.COM:443",
+        ] {
+            assert_eq!(
+                copilot(BackendKind::OpenaiCompatible, Some(endpoint)),
+                Some(Meter::Copilot),
+                "{endpoint}"
+            );
+        }
+        // A lookalike host, a path that only mentions it, and another vendor are not Copilot.
+        for endpoint in [
+            "https://notgithubcopilot.com",
+            "https://example.test/githubcopilot.com",
+            "https://githubcopilot.com.example.test",
+            "https://openrouter.ai/api/v1",
+        ] {
+            assert_eq!(
+                copilot(BackendKind::OpenaiCompatible, Some(endpoint)),
+                None,
+                "{endpoint}"
+            );
+        }
+    }
+
+    #[test]
+    fn opencode_is_a_meter_by_kind_or_host_and_a_lent_model_is_none() {
+        assert_eq!(
+            entry_at("go", BackendKind::OpencodeGo, None).meter(),
+            Some(Meter::OpenCode)
+        );
+        assert_eq!(
+            entry_at(
+                "zen",
+                BackendKind::OpenaiCompatible,
+                Some("https://opencode.ai/zen/v1")
+            )
+            .meter(),
+            Some(Meter::OpenCode)
+        );
+        let mut lent = entry_at(
+            "lent",
+            BackendKind::OpenaiCompatible,
+            Some("http://localhost"),
+        );
+        lent.unix_socket = Some("/tmp/x.sock".into());
+        assert_eq!(lent.meter(), None);
+    }
+
+    #[test]
+    fn the_brains_meters_are_the_primary_and_the_background_backend_only() {
+        let cfg: BackendsConfig = serde_yaml::from_str(
+            "primary: neon\nfallbacks: [go]\nbackground: hydrogen\nbackends:\n  - name: neon\n    kind: openai-compatible\n    endpoint: https://api.githubcopilot.com\n  - name: hydrogen\n    kind: openai-compatible\n    endpoint: https://openrouter.ai/api/v1\n  - name: go\n    kind: opencode-go\n",
+        )
+        .unwrap();
+        assert_eq!(cfg.own_meters(false), [Meter::Copilot]);
+        let mut cfg = cfg;
+        cfg.backends[1].endpoint = Some("https://api.business.githubcopilot.com".into());
+        assert_eq!(cfg.own_meters(false), [Meter::Copilot], "no duplicates");
+        // A disabled primary is skipped, as the chain skips it.
+        cfg.backends[0].enabled = false;
+        cfg.primary = "neon".into();
+        cfg.fallbacks = vec!["go".into()];
+        assert_eq!(cfg.own_meters(false), [Meter::OpenCode, Meter::Copilot]);
+        assert_eq!(cfg.own_meters(true), [Meter::Copilot], "lent primary");
     }
 
     #[test]

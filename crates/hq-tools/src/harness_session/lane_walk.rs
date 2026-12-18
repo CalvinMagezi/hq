@@ -68,6 +68,11 @@ where
                 break;
             }
             Try::Skipped(why) => walk.passed_over.push((lane.clone(), anyhow::anyhow!(why))),
+            // The brain's own subscription: not this lane's fault, so it is not rested, and the
+            // next lane is tried (a named lane that is refused is the only lane, so it ends there).
+            Try::Failed(e) if super::brain_guard::is_refusal(&e) => {
+                walk.passed_over.push((lane.clone(), e));
+            }
             Try::Failed(e) if super::fallback::lane_unavailable(&e.to_string()) => {
                 rest_failed_lane(db, host, &lane, &e.to_string(), auto);
                 walk.passed_over.push((lane.clone(), e));

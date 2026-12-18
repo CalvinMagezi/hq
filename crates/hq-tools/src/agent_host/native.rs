@@ -895,6 +895,17 @@ impl HostBackend for NativeBackend {
         Ok(status.get("lockdown").cloned().unwrap_or(Value::Null))
     }
 
+    fn hold_awake(&self, until: i64, reason: &str) -> Result<super::AwakeAnswer, AgentHostError> {
+        let v = self.call(
+            "host.hold_awake",
+            json!({ "until": until, "reason": reason }),
+        )?;
+        Ok(super::AwakeAnswer {
+            honoured: v.get("honoured").and_then(Value::as_bool).unwrap_or(false),
+            why: v.get("why").and_then(Value::as_str).map(str::to_string),
+        })
+    }
+
     fn list_dirs(&self, path: Option<&str>) -> Result<Value, AgentHostError> {
         self.call("host.dirs", json!({ "path": path }))
     }

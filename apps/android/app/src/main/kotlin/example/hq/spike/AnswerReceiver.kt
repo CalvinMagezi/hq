@@ -31,15 +31,30 @@ class AnswerReceiver : BroadcastReceiver() {
         val id = intent.getStringExtra(ID) ?: return
         val answer = intent.getStringExtra(ANSWER) ?: return
         val session = intent.getStringExtra(SESSION)
+        // A sample from Settings: it says what was tapped and sends nothing anywhere.
+        if (AlertPoster.isTest(id)) {
+            AlertPoster.testAnswered(context, id, answer)
+            return
+        }
         val kind = intent.getStringExtra(KIND)
         val dialog = intent.getBooleanExtra(DIALOG, false)
         val title = intent.getStringExtra(TITLE).orEmpty()
         val excerpt = intent.getStringExtra(EXCERPT).orEmpty().lines()
         val reminder = kind == CardKind.Reminder.name
+        // The watch's buttons were built under the owner's watch switch; a card that outlived that switch is held to the old rule.
+        val wrist = intent.getBooleanExtra(WRIST, false) && AlertPoster.wristMode(context)
         // A card posted before the owner turned details off, or before the phone locked, may still carry its buttons: nothing is sent for it.
         // A reminder's Done and Snooze are not held to that: they ask for nothing the owner would regret.
-        if (!reminder && !AlertPoster.detailsNow(context)) {
+        if (!reminder && !wrist && !AlertPoster.detailsNow(context)) {
             Alerts.refresh(context)
+            return
+        }
+        // Allowing from a wrist only while the ask is young; an old one is decided on the phone. Declining is never held back.
+        if (wrist && answer == "approve" && !AlertPoster.wristFresh(intent.getStringExtra(ASKED), java.time.Instant.now())) {
+            context.getSystemService(NotificationManager::class.java).notify(
+                AlertPoster.notificationId(id),
+                say(context, AnswerWords.Say(context.getString(R.string.notice_wrist_old_title), context.getString(R.string.notice_wrist_old_body)), null),
+            )
             return
         }
         // A question from the server HQ is answered there, under the id the server uses for it.
@@ -234,6 +249,8 @@ class AnswerReceiver : BroadcastReceiver() {
         private const val TITLE = "title"
         private const val EXCERPT = "excerpt"
         private const val DIALOG = "dialog"
+        private const val WRIST = "wrist"
+        private const val ASKED = "asked_at"
         private const val CHECK_LINES = 81
         private const val HISTORY_LIMIT = 100
         private const val DEADLINE_MS = 10_000L
@@ -245,10 +262,11 @@ class AnswerReceiver : BroadcastReceiver() {
         private const val SDK_AUTH_ACTION = 31
         private val inFlight: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
-        fun intent(c: Context, card: InboxCard, answer: String): PendingIntent {
+        fun intent(c: Context, card: InboxCard, answer: String, wrist: Boolean = false): PendingIntent {
             val i = Intent(c, AnswerReceiver::class.java).putExtra(ID, card.id).putExtra(ANSWER, answer).putExtra(SESSION, card.sessionId)
                 .putExtra(KIND, card.kind.name).putExtra(TITLE, card.title).putExtra(EXCERPT, card.excerpt.joinToString("\n")).putExtra(DIALOG, card.dialog != null)
-            return PendingIntent.getBroadcast(c, (card.id + answer).hashCode(), i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                .putExtra(WRIST, wrist).putExtra(ASKED, card.createdAt)
+            return PendingIntent.getBroadcast(c, (card.id + answer + wrist).hashCode(), i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         }
     }
 }

@@ -42,9 +42,17 @@ impl Plan {
         extra: &[String],
     ) -> Self {
         let mut chain = vec![harness.to_string()];
-        chain.extend(super::fallback::fallbacks_of(cfg, harness));
+        // A lane on the subscription HQ's own brain runs on is never a fallback: the launch would
+        // refuse it (`brain_guard`), so it is left out here instead of spending a try on it. The
+        // lane the caller asked for stays, so its refusal is the answer.
+        let open = |lane: &str| super::brain_guard::refuse(cfg, lane).is_ok();
+        chain.extend(
+            super::fallback::fallbacks_of(cfg, harness)
+                .into_iter()
+                .filter(|lane| open(lane)),
+        );
         for lane in extra {
-            if !chain.contains(lane) {
+            if !chain.contains(lane) && open(lane) {
                 chain.push(lane.clone());
             }
         }

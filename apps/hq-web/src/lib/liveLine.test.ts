@@ -36,3 +36,12 @@ describe('the live line', () => {
     expect(idleLine([step('spawn_subagents', 'done')], false, 2)).toEqual({ plural: 'chat_live_helpers_working', count: 2 })
   })
 })
+
+test('a step running for ninety seconds is flagged, a short one or a finished one is not', async () => {
+  const { slowStepSeconds, SLOW_STEP_MS } = await import('./liveLine')
+  const step = (status: 'running' | 'done', startedAt: number) => ({ toolName: 'task_list', status, startedAt })
+  expect(slowStepSeconds([], 1_000_000)).toBeNull()
+  expect(slowStepSeconds([step('running', 1_000_000)], 1_000_000 + SLOW_STEP_MS - 1)).toBeNull()
+  expect(slowStepSeconds([step('running', 1_000_000)], 1_000_000 + SLOW_STEP_MS)).toBe(90)
+  expect(slowStepSeconds([step('done', 0)], 1_000_000)).toBeNull()
+})

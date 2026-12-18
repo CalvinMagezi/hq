@@ -32,6 +32,7 @@ const ALLOWED: &[&str] = &[
     "host.programs",
     "host.realpath",
     "host.lockdown",
+    "host.hold_awake",
     "host.quota",
     "host.usage",
     "host.workspace",

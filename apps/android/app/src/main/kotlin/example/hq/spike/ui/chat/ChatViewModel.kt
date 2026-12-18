@@ -86,7 +86,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     val actions = ChatActions(
         onDraft = ::setDraft, onDictate = dictation::start, onStopDictating = dictation::stop, onSend = ::send, onRetrySend = ::retrySend, onRemoveQueued = ::removeQueued, onQuickReply = ::quickReply, onQuickOther = ::replyTo, onNowPick = ::pickNow, onNowAnswer = ::answerNow,
         brief = BriefActions(onToggle = ::toggleBrief, onGotIt = { actOnBrief("ack", BriefReceipt.Acked) }, onSnooze = { actOnBrief("snooze", BriefReceipt.Snoozed) }, onSkip = { actOnBrief("skip", BriefReceipt.Skipped) }, onStart = ::startFromBrief, onChoose = ::chooseOnBrief, onUndo = ::undoBrief),
-        onStop = ::stop, onRetry = ::retry,
+        onStop = ::stop, onSendNow = ::sendNow, onRetry = ::retry,
         onBackToMain = ::backToMain, onOpenChat = ::openThread,
         onUndo = ::noticeAction, onDismissNotice = { _state.update { it.copy(notice = null) } },
         onNotice = { text -> _state.update { it.copy(notice = Notice(text)) } },
@@ -800,6 +800,14 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         // A dropped connection cannot carry the stop: say so, the button is still there to press again.
         val line = if (services.connection.stop(id)) "Stopped. What I had so far is kept." else app.getString(R.string.chat_stop_failed)
         _state.update { it.copy(notice = Notice(line)) }
+    }
+
+    private fun sendNow() {
+        val id = _state.value.threadId ?: return
+        // A dropped connection cannot carry it: the button stays, and the notice says why nothing happened.
+        if (!services.connection.sendNow(id)) {
+            _state.update { it.copy(notice = Notice(getApplication<Application>().getString(R.string.chat_stop_failed))) }
+        }
     }
 
     private fun retry() {

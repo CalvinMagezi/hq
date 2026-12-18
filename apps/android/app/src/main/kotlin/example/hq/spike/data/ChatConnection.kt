@@ -62,6 +62,9 @@ class ChatConnection(private val client: HqClient, scope: CoroutineScope) {
 
     fun stop(threadId: String): Boolean = write(JSONObject().put("type", "stop").put("thread_id", threadId))
 
+    /** Send now: HQ ends the running reply as Stop does and answers the message it was holding at once. */
+    fun sendNow(threadId: String): Boolean = write(JSONObject().put("type", "send_now").put("thread_id", threadId))
+
     /** Asks HQ for the reply so far on [threadId]; it answers with a `reply_so_far` event. */
     fun resume(threadId: String): Boolean = write(JSONObject().put("type", "resume").put("thread_id", threadId))
 

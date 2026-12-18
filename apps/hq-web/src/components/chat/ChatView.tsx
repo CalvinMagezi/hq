@@ -153,7 +153,7 @@ export function ChatView({ active, threadId, openTopic }: Props) {
   const { card: awayCard, clear: clearAway, foldsUndone } = useAwayCard(topics.list?.feed.items)
 
   const guard = useEditGuard(topics.on, activeThreadId)
-  const { sendChat, handleSend, startEdit, regenerate, handleStop, editLast } = useChatSend({
+  const { sendChat, handleSend, startEdit, regenerate, handleStop, handleSendNow, editLast } = useChatSend({
     activeThreadId,
     mainThreadId,
     setActiveThread,
@@ -310,6 +310,7 @@ export function ChatView({ active, threadId, openTopic }: Props) {
         onScrub={scrubMessage}
         onPick={(text) => draft.setText(text)}
         onStop={handleStop}
+        onSendNow={handleSendNow}
         onOpenUsed={setUsedFor}
         onOpenMade={openMade}
         onReply={(m) => {

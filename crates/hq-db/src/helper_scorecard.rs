@@ -88,6 +88,30 @@ fn is_lane_failure_kind(s: &str) -> bool {
     matches!(s, "auth" | "quota" | "sandbox")
 }
 
+/// When each agent last started a session (Unix seconds, newest first matters only as a maximum),
+/// optionally for one `purpose`. Routing reads it to give a demoted lane a trial run once it has
+/// been left alone for a while. Desktop sessions do not count.
+pub fn last_started(conn: &Connection, purpose: Option<&str>) -> Result<HashMap<String, i64>> {
+    let purpose = purpose.map(str::trim).filter(|p| !p.is_empty());
+    let mut stmt = conn.prepare(
+        "SELECT harness, MAX(CAST(strftime('%s', created_at) AS INTEGER))
+         FROM harness_sessions
+         WHERE origin <> 'desktop' AND (?1 IS NULL OR purpose = ?1)
+         GROUP BY harness",
+    )?;
+    let rows = stmt.query_map(params![purpose], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?))
+    })?;
+    let mut out = HashMap::new();
+    for row in rows {
+        let (harness, at) = row?;
+        if let Some(at) = at {
+            out.insert(harness, at);
+        }
+    }
+    Ok(out)
+}
+
 /// Compute the deterministic helper scorecard over the last `days` days (clamped to `1..=3650`),
 /// optionally filtered to one `purpose`.
 pub fn rollup(conn: &Connection, days: u32, purpose: Option<&str>) -> Result<Vec<ScorecardRow>> {

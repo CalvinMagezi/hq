@@ -25,10 +25,64 @@ object NoticeWords {
         card.kind == CardKind.HelperStuck -> Words(c.getString(R.string.notice_helper_stuck_title), c.getString(R.string.notice_stuck_body))
         // A new sign-in is never a task needing an OK, and it is answered in the app, not from the shade.
         card.kind == CardKind.SignIn -> Words(c.getString(R.string.new_signin_title), c.getString(R.string.new_signin_advice))
+        // HQ named the kind of ask and its risk: that says more than "open HQ", and still carries none of what the ask holds.
+        card.notice != null && card.kind in NAMED_ASKS -> Words(card.notice.label, c.getString(R.string.notice_label_body, tierWords(c, card.notice.tier)))
         card.kind == CardKind.SandboxGrant -> Words(c.getString(R.string.grants_title), c.getString(R.string.notice_open_to_see_body))
         ServerHq.isServer(card.id) -> Words(c.getString(R.string.notice_server_ok_title), c.getString(R.string.notice_open_to_see_body))
         card.kind == CardKind.HelperAsks -> Words(c.getString(R.string.notice_helper_ok_title, helper(card)), c.getString(R.string.notice_open_to_see_body))
         else -> Words(c.getString(R.string.notice_task_ok_title), c.getString(R.string.notice_open_to_see_body))
+    }
+
+    /** The kinds of card HQ's label may name; a reminder, an update, a stuck helper and a sign-in word themselves. */
+    private val NAMED_ASKS = setOf(CardKind.Approval, CardKind.HelperAsks, CardKind.TaskReview)
+
+    /** Why a notice is in general words. */
+    enum class Why { DetailsOff, NoLock, Locked }
+
+    /** The first reason that applies, for a notice posted in general words: the switch, then the lock, else the phone was locked at that moment. */
+    fun why(showDetails: Boolean, secure: Boolean): Why = when {
+        !showDetails -> Why.DetailsOff
+        !secure -> Why.NoLock
+        else -> Why.Locked
+    }
+
+    /** The one short reason shown under a general notice, so the owner is not left guessing why it says so little. */
+    fun whyWords(c: Context, why: Why): String = c.getString(
+        when (why) {
+            Why.DetailsOff -> R.string.notice_why_details_off
+            Why.NoLock -> R.string.notice_why_no_lock
+            Why.Locked -> R.string.notice_why_locked
+        },
+    )
+
+    /** "Low risk", "Medium risk", "High risk" or "Security change" for HQ's tier. */
+    fun tierWords(c: Context, tier: String): String = c.getString(
+        when (tier) {
+            "R0" -> R.string.notice_tier_r0
+            "R1" -> R.string.notice_tier_r1
+            "R3" -> R.string.notice_tier_r3
+            else -> R.string.notice_tier_r2
+        },
+    )
+
+    /** The longest line a watch is given, and the only characters it is given: it shows an emoji as a box. */
+    const val WRIST_MAX = 90
+
+    /** [line] cut to plain ASCII and [WRIST_MAX] characters, whatever HQ sent. Null when nothing is left. */
+    fun wristSafe(line: String): String? {
+        val ascii = line.map { ch -> if (ch.code in 32..126) ch else ' ' }.joinToString("").split(' ').filter { it.isNotEmpty() }.joinToString(" ")
+        if (ascii.isEmpty()) return null
+        return if (ascii.length <= WRIST_MAX) ascii else ascii.take(WRIST_MAX - 3).trimEnd() + "..."
+    }
+
+    /**
+     * The words for a watch: the one line HQ built for it, under a fixed title. Null when HQ sent no line (an older HQ) or the card is
+     * not an ask HQ names. The line comes from HQ's own reading of the call and never carries the request's arguments.
+     */
+    fun wrist(c: Context, card: InboxCard): Words? {
+        val line = card.notice?.wristLine?.let(::wristSafe) ?: return null
+        if (card.kind !in NAMED_ASKS) return null
+        return Words(c.getString(R.string.notice_wrist_title), line)
     }
 
     /** The general title with the card's own body; a task's or an update's own title is never a notification title. */

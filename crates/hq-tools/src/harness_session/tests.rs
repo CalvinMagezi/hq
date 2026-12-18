@@ -5,8 +5,8 @@ use hq_core::config::AgentHostConfig;
 use hq_tool_api::registry::HqTool;
 use std::os::unix::fs::PermissionsExt;
 
-const CREATED: &str = r#"{"id":"x","result":{"type":"workspace_created","workspace":{"workspace_id":"w9"},"root_pane":{"pane_id":"w9:p1"}}}"#;
-const OK: &str = r#"{"id":"x","result":{"type":"ok"}}"#;
+pub(super) const CREATED: &str = r#"{"id":"x","result":{"type":"workspace_created","workspace":{"workspace_id":"w9"},"root_pane":{"pane_id":"w9:p1"}}}"#;
+pub(super) const OK: &str = r#"{"id":"x","result":{"type":"ok"}}"#;
 const PENDING_AGENT: &str = r#"{"id":"x","result":{"type":"agent_info","agent":{"agent":"claude","agent_status":"unknown","cwd":"/t","name":"hs-t5","pane_id":"w9:p1","workspace_id":"w9","tab_id":"w9:t1","state_change_seq":0,"launch_pending":true}}}"#;
 const NOT_READY: &str =
     r#"{"error":{"code":"agent_not_ready","message":"blocked during startup"},"id":"x"}"#;
@@ -19,7 +19,9 @@ fn agent_json(name: &str, status: &str) -> String {
 
 /// Fake host: each `(needle, stdout, fail_stderr)` answers commands containing
 /// the needle, first match wins; every call is appended to `calls.log`.
-fn fake_host(replies: &[(&str, String, Option<&str>)]) -> (tempfile::TempDir, ScriptedHost) {
+pub(super) fn fake_host(
+    replies: &[(&str, String, Option<&str>)],
+) -> (tempfile::TempDir, ScriptedHost) {
     let (dir, host) = fake_host_checking_binaries(replies);
     (dir, host.without_binary_preflight())
 }
@@ -45,7 +47,7 @@ fn fake_host_checking_binaries(
     (dir, ScriptedHost::new(path))
 }
 
-fn launch<'a>(host: ScriptedHost, id: &'a str, prompt: Option<&'a str>) -> Launch<'a> {
+pub(super) fn launch<'a>(host: ScriptedHost, id: &'a str, prompt: Option<&'a str>) -> Launch<'a> {
     Launch {
         host: std::sync::Arc::new(host),
         session_id: id,
@@ -76,7 +78,7 @@ fn goal_text() -> GoalText<'static> {
     }
 }
 
-fn harness(name: &str) -> Harness {
+pub(super) fn harness(name: &str) -> Harness {
     resolve_in(&AgentHostConfig::default(), name).unwrap()
 }
 
@@ -85,7 +87,7 @@ fn profile_harness(yaml: &str, name: &str) -> Harness {
     resolve_in(&cfg, name).unwrap()
 }
 
-fn calls(dir: &tempfile::TempDir) -> String {
+pub(super) fn calls(dir: &tempfile::TempDir) -> String {
     std::fs::read_to_string(dir.path().join("calls.log")).unwrap_or_default()
 }
 
@@ -1796,7 +1798,7 @@ fn a_task(db: &Database) -> String {
     .unwrap()
 }
 
-fn spawn_req<'a>(
+pub(super) fn spawn_req<'a>(
     harness: &'a str,
     purpose: Option<Purpose>,
     task: Option<&'a str>,

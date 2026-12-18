@@ -284,7 +284,7 @@ fn host_row(name: &str, got: Gathered, max_age: chrono::Duration) -> Value {
     };
     let up = reachability == Reachability::Reachable;
     let (agents, agents_error) = agents_part(up, got.agents);
-    json!({
+    let mut row = json!({
         "host": name,
         "reachability": reachability,
         "checked_at": checked_at,
@@ -295,7 +295,13 @@ fn host_row(name: &str, got: Gathered, max_age: chrono::Duration) -> Value {
         "harnesses": if up { json!(got.harnesses) } else { Value::Null },
         "desk": with_terminals_host(desk_part(up, got.desk), name),
         "quota": quota_part(got.quota, max_age),
-    })
+    });
+    // Whether HQ is holding this computer awake for a live job, said only when it is asking.
+    let awake = super::awake_hold::overview_field(name, Utc::now().timestamp());
+    if !awake.is_null() {
+        row["awake"] = awake;
+    }
+    row
 }
 
 /// Agents are listed only for a host that answered; a failure of just this step is said, not

@@ -278,6 +278,15 @@ pub struct AgentHostConfig {
     #[serde(default)]
     pub keep_awake: KeepAwake,
 
+    /// Whether `hq host serve` also stays awake while HQ says a job is live on this machine: a
+    /// job card the owner approved, or pipeline work (queued builders, reviews, CI watches) that
+    /// waits between agents. A lease HQ renews every minute, bounded by the card's end, so it
+    /// lets go when the card ends or HQ stops asking. On by default because the card is the
+    /// owner's approval for this machine; set false to leave sleep alone. Needs a platform with a
+    /// way to stay awake (`caffeinate`, `systemd-inhibit`).
+    #[serde(default = "super::default_true")]
+    pub hold_for_jobs: bool,
+
     /// Named command policies (`allow`, `deny`, `otherwise`, `scripts`, `extends`,
     /// `allow_remove`, `deny_remove`). An entry named `builder` or `reviewer` replaces the
     /// built-in one. A coding session gets `builder` and a reviewer `reviewer` unless the
@@ -837,6 +846,14 @@ pub struct HarnessProfileConfig {
     /// routing list to edit, and `false` for the others, which may be accounts you set up only to
     /// be named. `true` or `false` here overrides that.
     pub auto_route: Option<bool>,
+
+    /// The heaviest work HQ trusts this profile with: `light`, `standard` or `heavy`. It only
+    /// orders lanes: light work goes to the lowest ceiling first so the strong subscriptions are
+    /// kept for work that needs them, and heavy work puts lanes below its weight last. Unset takes
+    /// the built-in guess for the agent the profile is built on (`claude-code` and `codex` heavy,
+    /// `pi`, `qwen` and `kimi` light, the rest standard).
+    #[serde(default)]
+    pub weight: Option<String>,
 }
 
 /// A command that prints one `LaneQuota` JSON object on stdout.
@@ -1135,6 +1152,7 @@ impl Default for AgentHostConfig {
             spawn_limits: SpawnLimitsConfig::default(),
             unreachable_alert_minutes: default_unreachable_alert_minutes(),
             keep_awake: KeepAwake::Off,
+            hold_for_jobs: true,
             command_policies: BTreeMap::new(),
             publish: PublishConfig::default(),
             failover: FailoverConfig::default(),

@@ -262,4 +262,128 @@ class NoticePostingTest {
         assertEquals("HQ didn't answer in time. Try again.", c.getString(R.string.fail_send_answer_no_reply_body))
         assertFalse(c.getString(R.string.fail_send_answer_no_reply_body).contains("didn't reply"))
     }
+
+    private val named get() = approval.copy(notice = example.hq.spike.data.NoticeFacts("Merge pull requests", "R2", "Merge pull requests. High risk, open on phone.", false))
+
+    @Test fun aNamedAskSaysItsKindAndRiskInsteadOfOpenHq() {
+        val w = NoticeWords.general(c, named)
+        assertEquals(NoticeWords.Words("Merge pull requests", "Needs your OK \u00b7 High risk"), w)
+        assertFalse(w.body.contains("Open HQ"))
+        // The label is the whole of what it says: nothing from the request's own words.
+        assertFalse((w.title + w.body).contains("backups"))
+        assertEquals("Needs your OK \u00b7 Low risk", NoticeWords.general(c, named.copy(notice = named.notice!!.copy(tier = "R0"))).body)
+        assertEquals("Needs your OK \u00b7 Security change", NoticeWords.general(c, named.copy(notice = named.notice!!.copy(tier = "R3"))).body)
+    }
+
+    @Test fun anAskFromAnOlderHqKeepsTheOldWords() {
+        assertEquals("Open HQ to see what it wants to do.", NoticeWords.general(c, approval).body)
+    }
+
+    @Test fun aGeneralNoticeSaysWhyUnderItsWords() {
+        // Details off: the reason is the switch.
+        val off = AlertPoster.build(c, named, details = false, quiet = false)
+        assertEquals("Details off", off.extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString())
+        // Details on and the phone unlocked: the notice has its details, so no reason is needed.
+        AlertPoster.setShowDetails(c, true)
+        val detailed = AlertPoster.build(c, named, details = true, quiet = false)
+        assertEquals(null, detailed.extras.getCharSequence(Notification.EXTRA_SUB_TEXT))
+        // Details on, but the notice went out locked.
+        val locked = AlertPoster.build(c, named, details = false, quiet = false)
+        assertEquals("Phone was locked", locked.extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString())
+        keyguard(secure = false, locked = false)
+        assertEquals("No screen lock", AlertPoster.build(c, named, details = false, quiet = false).extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString())
+    }
+
+    @Test fun theReasonIsTheFirstThatApplies() {
+        assertEquals(NoticeWords.Why.DetailsOff, NoticeWords.why(showDetails = false, secure = false))
+        assertEquals(NoticeWords.Why.NoLock, NoticeWords.why(showDetails = true, secure = false))
+        assertEquals(NoticeWords.Why.Locked, NoticeWords.why(showDetails = true, secure = true))
+    }
+
+    @Test fun aReminderGetsNoReasonLine() {
+        val reminder = card(CardKind.Reminder, title = "Call Sam", body = "at 5")
+        assertEquals(null, AlertPoster.build(c, reminder, details = false, quiet = false).extras.getCharSequence(Notification.EXTRA_SUB_TEXT))
+    }
+
+    @Test fun theTestNoticeShowsBothWordingsAndItsButtonsSendNothing() {
+        AlertPoster.postTest(c)
+        val general = shadowOf(nm).getNotification(AlertPoster.notificationId(AlertPoster.TEST_GENERAL))
+        val detailed = shadowOf(nm).getNotification(AlertPoster.notificationId(AlertPoster.TEST_DETAIL))
+        assertEquals("Test ask", general.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        assertEquals("Needs your OK \u00b7 Medium risk", general.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertEquals(listOf("Open"), buttons(general))
+        assertEquals("This is a test. Nothing is waiting on you.", detailed.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertEquals(listOf("Decline", "Allow once", "Open"), buttons(detailed))
+        assertTrue(AlertPoster.isTest(AlertPoster.TEST_DETAIL))
+        assertFalse(AlertPoster.isTest("val_1"))
+        AlertPoster.testAnswered(c, AlertPoster.TEST_DETAIL, "approve")
+        val after = shadowOf(nm).getNotification(AlertPoster.notificationId(AlertPoster.TEST_DETAIL))
+        assertEquals("Test notice answered", after.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        assertEquals("You tapped Allow once. Nothing was sent to HQ.", after.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+    }
+
+    private fun facts(tier: String, approve: Boolean, line: String = "Merge pull requests. High risk, open on phone.") = example.hq.spike.data.NoticeFacts("Merge pull requests", tier, line, approve)
+    private fun stamp() = java.time.Instant.now().toString()
+    private val smallAsk get() = approval.copy(notice = facts("R1", true, "Add a calendar event. Medium risk."), loses = false, createdAt = stamp())
+    private val bigAsk get() = approval.copy(notice = facts("R2", false), loses = false, createdAt = stamp())
+
+    @Test fun aWristLineIsPlainAsciiAndShortWhateverHqSent() {
+        assertEquals("Run a command High risk", NoticeWords.wristSafe("Run a command \u2014 High risk \ud83d\ude80"))
+        assertEquals(null, NoticeWords.wristSafe("\ud83d\ude80 \u2014"))
+        val cut = NoticeWords.wristSafe("word ".repeat(40))!!
+        assertTrue(cut.length <= NoticeWords.WRIST_MAX)
+        assertTrue(cut.endsWith("..."))
+        assertTrue(cut.all { it.code in 32..126 })
+    }
+
+    @Test fun withTheWatchOffTheGeneralWordsStay() {
+        keyguard(secure = true, locked = true)
+        val n = AlertPoster.build(c, smallAsk, details = false, quiet = false)
+        assertEquals("Needs your OK \u00b7 Medium risk", n.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertEquals(listOf("Open"), buttons(n))
+    }
+
+    @Test fun withTheWatchOnALockedPhonePostsTheWristLineAndKeepsTheLockScreenGeneral() {
+        AlertPoster.setWristMode(c, true)
+        keyguard(secure = true, locked = true)
+        val n = AlertPoster.build(c, smallAsk, details = false, quiet = false)
+        assertEquals("HQ needs your OK", n.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        assertEquals("Add a calendar event. Medium risk.", n.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertEquals(null, n.extras.getCharSequence(Notification.EXTRA_SUB_TEXT))
+        assertEquals(Notification.VISIBILITY_PRIVATE, n.visibility)
+        assertEquals("Something needs you", n.publicVersion.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+    }
+
+    @Test fun aSmallAskCanBeAllowedFromTheWristWithoutUnlockingAndABigOneCannot() {
+        AlertPoster.setWristMode(c, true)
+        keyguard(secure = true, locked = true)
+        val small = AlertPoster.build(c, smallAsk, details = false, quiet = false)
+        assertEquals(listOf("Decline", "Allow once", "Open"), buttons(small))
+        assertFalse(small.actions.first { it.title.toString() == "Allow once" }.isAuthenticationRequired)
+        val big = AlertPoster.build(c, bigAsk, details = false, quiet = false)
+        assertEquals(listOf("Decline", "Open"), buttons(big))
+    }
+
+    @Test fun aLosingOrOldAskIsNeverOfferedAllowOnTheWrist() {
+        AlertPoster.setWristMode(c, true)
+        keyguard(secure = true, locked = true)
+        assertEquals(listOf("Decline", "Open"), buttons(AlertPoster.build(c, smallAsk.copy(loses = true), details = false, quiet = false)))
+        val old = java.time.Instant.now().minusSeconds(11 * 60).toString()
+        assertEquals(listOf("Decline", "Open"), buttons(AlertPoster.build(c, smallAsk.copy(createdAt = old), details = false, quiet = false)))
+    }
+
+    @Test fun aWristNoticeWithNoLineFromAnOlderHqFallsBackToTheGeneralWords() {
+        AlertPoster.setWristMode(c, true)
+        assertEquals("Open HQ to see what it wants to do.", NoticeWords.general(c, approval).body)
+        val n = AlertPoster.build(c, approval, details = false, quiet = false)
+        assertEquals("Open HQ to see what it wants to do.", n.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+    }
+
+    @Test fun anAskIsYoungForTheWristForTenMinutes() {
+        val now = java.time.Instant.parse("2026-12-18T12:00:00Z")
+        assertTrue(AlertPoster.wristFresh("2026-12-18T11:55:00.123456Z", now))
+        assertFalse(AlertPoster.wristFresh("2026-12-18T11:49:00Z", now))
+        assertFalse(AlertPoster.wristFresh("yesterday", now))
+        assertFalse(AlertPoster.wristFresh(null, now))
+    }
 }

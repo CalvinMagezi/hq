@@ -8,7 +8,13 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.performClick
 import example.hq.spike.ui.theme.HqTheme
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import example.hq.spike.AlertPoster
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -22,6 +28,12 @@ import org.robolectric.annotation.GraphicsMode
 class NotificationsPageTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
+    private val context: Context = ApplicationProvider.getApplicationContext()
+
+    @Before fun freshPrefs() {
+        context.getSharedPreferences("alerts", Context.MODE_PRIVATE).edit().clear().commit()
+    }
+
     private fun show(facts: NotifFacts, actions: SettingsActions = SettingsActions()) {
         rule.setContent { HqTheme { Notifications(SettingsUi(notif = facts), actions) } }
     }
@@ -29,7 +41,7 @@ class NotificationsPageTest {
     @Test fun turningDetailsOnAsksFirstAndKeepHiddenLeavesItOff() {
         val seen = mutableListOf<Boolean>()
         show(NotifFacts(), SettingsActions(onDetails = { seen += it }))
-        rule.onNode(isToggleable()).performClick()
+        rule.onAllNodes(isToggleable())[0].performClick()
         rule.onNodeWithText("Show details in notifications?").assertExists()
         rule.onNodeWithText("Keep hidden").performClick()
         assertEquals(emptyList<Boolean>(), seen)
@@ -38,7 +50,7 @@ class NotificationsPageTest {
     @Test fun showDetailsInTheDialogTurnsItOn() {
         val seen = mutableListOf<Boolean>()
         show(NotifFacts(), SettingsActions(onDetails = { seen += it }))
-        rule.onNode(isToggleable()).performClick()
+        rule.onAllNodes(isToggleable())[0].performClick()
         rule.onNodeWithText("Show details").performClick()
         assertEquals(listOf(true), seen)
     }
@@ -81,5 +93,22 @@ class NotificationsPageTest {
         show(NotifFacts(upgraderNote = true), SettingsActions(onUpgraderNoteSeen = { seen++ }))
         rule.onNodeWithText("Notifications now hide details").assertIsDisplayed()
         assertEquals(1, seen)
+    }
+
+    @Test fun theWatchSwitchAsksFirstAndKeepOffLeavesItOff() {
+        show(NotifFacts())
+        rule.onAllNodes(isToggleable())[1].performClick()
+        rule.onNodeWithText("Show asks on your watch?").assertExists()
+        rule.onNodeWithText("Keep off").performClick()
+        assertFalse(AlertPoster.wristMode(context))
+    }
+
+    @Test fun turningTheWatchOnInTheDialogKeepsItOnAndOffIsOneTap() {
+        show(NotifFacts())
+        rule.onAllNodes(isToggleable())[1].performClick()
+        rule.onNodeWithText("Turn on").performClick()
+        assertTrue(AlertPoster.wristMode(context))
+        rule.onAllNodes(isToggleable())[1].performClick()
+        assertFalse(AlertPoster.wristMode(context))
     }
 }

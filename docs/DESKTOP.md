@@ -392,6 +392,8 @@ example `open hq://chat`.
 | `hq://chat` | The chat |
 | `hq://inbox` | The inbox |
 | `hq://inbox/<id>` | One inbox item |
+| `hq://notes/<path>.md` | One Vault note, by its path in the Vault with each part percent-encoded (`hq://notes/Projects/My%20note.md`) |
+| `hq://notes/n/<id>` | One Vault note, by the id it carries |
 | `hq://terminals/<pane>` | That terminal's space and tab |
 
 Any web page or program can send a link, so nothing else is accepted: no query, no other page and
