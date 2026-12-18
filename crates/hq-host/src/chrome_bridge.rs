@@ -575,6 +575,55 @@ mod unix_impl {
         }
     }
 
+    /// Pieces of a reply too big for one native message, by command id.
+    type Chunks = HashMap<String, Vec<String>>;
+
+    /// Replies that may be split (a screenshot), and the most pieces one may have.
+    const MAX_CHUNKS: usize = 8;
+    const MAX_PENDING_REPLIES: usize = 4;
+
+    fn buffer_chunk(chunks: &mut Chunks, msg: &Value) {
+        let id = msg.get("id").and_then(Value::as_str);
+        let seq = msg.get("seq").and_then(Value::as_u64);
+        let data = msg.get("data").and_then(Value::as_str);
+        let (Some(id), Some(seq), Some(data)) = (id, seq, data) else {
+            return;
+        };
+        if chunks.len() >= MAX_PENDING_REPLIES && !chunks.contains_key(id) {
+            chunks.clear();
+        }
+        let parts = chunks.entry(id.to_string()).or_default();
+        // An out-of-order or oversized piece poisons the reply; `join_chunks` then reports it.
+        if seq as usize != parts.len() || parts.len() >= MAX_CHUNKS {
+            chunks.insert(id.to_string(), vec![String::new(); MAX_CHUNKS + 1]);
+            return;
+        }
+        parts.push(data.to_string());
+    }
+
+    /// Puts a split reply back together as `result.data_b64`, or turns it into a `chunk_mismatch`.
+    fn join_chunks(chunks: &mut Chunks, mut msg: Value) -> Value {
+        let Some(want) = msg["result"]["chunks"].as_u64() else {
+            return msg;
+        };
+        let id = msg["id"].as_str().unwrap_or_default().to_string();
+        let parts = chunks.remove(&id).unwrap_or_default();
+        if parts.len() as u64 != want || parts.len() > MAX_CHUNKS {
+            return json!({
+                "type": "cmd_result",
+                "id": msg["id"],
+                "profile_id": msg["profile_id"],
+                "ok": false,
+                "error": {"code": "chunk_mismatch", "message": "a reply arrived in pieces and some were lost"},
+            });
+        }
+        msg["result"]["data_b64"] = json!(parts.concat());
+        if let Some(result) = msg["result"].as_object_mut() {
+            result.remove("chunks");
+        }
+        msg
+    }
+
     fn handle_connection(
         conn_id: u64,
         mut reader: UnixStream,
@@ -587,6 +636,7 @@ mod unix_impl {
         };
         let writer = Arc::new(Mutex::new(writer_stream));
         let mut registered_profile: Option<String> = None;
+        let mut chunks: Chunks = HashMap::new();
 
         while !stop.load(Ordering::Relaxed) {
             let msg = match read_json_frame(&mut reader) {
@@ -595,8 +645,12 @@ mod unix_impl {
                 Err(_) => break,
             };
 
-            let msg_type = msg.get("type").and_then(Value::as_str).unwrap_or("");
-            match msg_type {
+            let msg_type = msg
+                .get("type")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            match msg_type.as_str() {
                 "hello" => {
                     let Some(profile_id) = msg
                         .get("profile_id")
@@ -684,7 +738,13 @@ mod unix_impl {
                         }),
                     );
                 }
+                "cmd_chunk" => buffer_chunk(&mut chunks, &msg),
                 "pong" | "cdp_probe_result" | "tabs" | "cmd_result" => {
+                    let msg = if msg_type == "cmd_result" {
+                        join_chunks(&mut chunks, msg)
+                    } else {
+                        msg
+                    };
                     if let Some(pid) = registered_profile.as_deref() {
                         let mut guard = profiles.lock().expect("profiles lock poisoned");
                         if let Some(entry) = guard.get_mut(pid).filter(|e| e.conn_id == conn_id) {
@@ -854,15 +914,43 @@ mod tests {
     /// Regression: the stdin result must win the race against the socket side's clean end.
     /// Before, the stdin thread shut the socket down before reporting, so the other
     /// direction could report `Ok` first and an oversize frame exited 0 (flaky in CI).
+    ///
+    /// The server here is a bare acceptor that holds each connection until the bridge closes it,
+    /// and the test waits for every round to be served before the next. `ProbeServer` polls for connections every
+    /// `ACCEPT_POLL`, and 300 back-to-back rounds finish inside one poll. A listener's queue
+    /// holds 128 on macOS (Rust's default `listen` backlog there; Linux's is far larger), so
+    /// round 128 was refused with `ConnectionRefused` on a Mac, every run.
     #[cfg(unix)]
     #[test]
     fn oversize_stdin_frame_is_always_an_error() {
+        use std::os::unix::net::{UnixListener, UnixStream};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::time::{Duration, Instant};
+
         let dir = tempfile::Builder::new()
             .prefix("hqcb-")
             .tempdir_in("/tmp")
             .expect("tempdir");
         let sock = dir.path().join("cb.sock");
-        let mut server = ProbeServer::bind(sock.clone()).expect("bind probe server");
+        let listener = UnixListener::bind(&sock).expect("bind");
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let acceptor = {
+            let (accepted, stop) = (Arc::clone(&accepted), Arc::clone(&stop));
+            std::thread::spawn(move || {
+                while let Ok((mut conn, _)) = listener.accept() {
+                    if stop.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    // Hold the connection open until the bridge closes it, as a real server
+                    // does: a server that hangs up first is a clean end on the socket side.
+                    let _ = io::copy(&mut conn, &mut io::sink());
+                    accepted.fetch_add(1, Ordering::SeqCst);
+                }
+            })
+        };
+
         for round in 0..300 {
             let header = ((MAX_NATIVE_MESSAGE_BYTES + 10) as u32)
                 .to_le_bytes()
@@ -872,8 +960,20 @@ mod tests {
                 matches!(res, Err(ChromeBridgeError::MessageTooLarge { .. })),
                 "round {round}: oversize stdin frame must fail the bridge, got {res:?}"
             );
+            // Never more than one connection waits in the queue.
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while accepted.load(Ordering::SeqCst) <= round {
+                assert!(
+                    Instant::now() < deadline,
+                    "round {round}: the server never accepted the connection"
+                );
+                std::thread::sleep(Duration::from_millis(1));
+            }
         }
-        server.shutdown();
+
+        stop.store(true, Ordering::SeqCst);
+        drop(UnixStream::connect(&sock)); // wakes the blocked accept so the thread ends
+        acceptor.join().expect("acceptor thread");
     }
 
     #[test]

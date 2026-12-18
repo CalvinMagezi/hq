@@ -344,10 +344,9 @@ pub(super) async fn launch_session(
     harness: &Harness,
     l: Launch<'_>,
 ) -> Result<Value> {
-    super::choose::refuse_shared_meter(
-        &hq_core::config::HqConfig::load().unwrap_or_default(),
-        &harness.name,
-    )?;
+    // The one stop for a helper on the subscription HQ's own brain runs on. Every start, resume,
+    // failover, handoff, handover, delegation and review passes this function.
+    super::brain_guard::refuse(&super::brain_guard::current_config(), &harness.name)?;
     let (db, harness, owned) = (db.clone(), harness.clone(), OwnedLaunch::new(&l));
     let in_flight = InFlight::claim(&db, owned.host.name(), &owned.session_id)?;
     tokio::spawn(super::unsandboxed::carry(super::narrow::carry(
@@ -1216,6 +1215,9 @@ pub(crate) async fn spawn_on_as(
     id_tail: Option<&str>,
 ) -> Result<Value> {
     let harness = resolve(req.harness)?.with_model(req.model)?;
+    // Early, so a refused agent costs no worktree or slot; `launch_session` stops it again for
+    // every start that does not come through here (a resume, a stack job).
+    super::brain_guard::refuse(&super::brain_guard::current_config(), &harness.name)?;
     let purpose = purpose_for(&harness, req.purpose)?;
     check_observe(req.observe.len(), req.mission_id.is_some())?;
     // Before anything is launched, so a wrong id never costs a workspace.

@@ -60,10 +60,10 @@ pub fn load_or_create_key() -> Result<Vec<u8>> {
 
 pub fn load_or_create_key_at(path: &std::path::Path) -> Result<Vec<u8>> {
     use std::io::Write;
-    if let Ok(existing) = std::fs::read(path)
-        && existing.len() >= KEY_BYTES
-    {
-        return Ok(existing);
+    match read_valid_key(path) {
+        Ok(Some(key)) => return Ok(key),
+        Ok(None) => {}
+        Err(e) => return Err(e),
     }
     std::fs::create_dir_all(path.parent().unwrap_or(std::path::Path::new(".")))?;
     let key: Vec<u8> = (0..KEY_BYTES).map(|_| rand::random::<u8>()).collect();
@@ -79,12 +79,40 @@ pub fn load_or_create_key_at(path: &std::path::Path) -> Result<Vec<u8>> {
             file.write_all(&key).context("write approval key")?;
             Ok(key)
         }
-        // Another process created it first; use theirs.
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            std::fs::read(path).context("read approval key")
-        }
+        // Another process created it first; use theirs, held to the same checks.
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => read_valid_key(path)?
+            .ok_or_else(|| anyhow::anyhow!("approval key vanished after it was created")),
         Err(e) => Err(e).context("create approval key"),
     }
+}
+
+/// `Ok(None)` only when the file does not exist. A short, empty or group/world-accessible key
+/// is an error, never replaced and never used: a signing key that fails open would let anyone
+/// who can write the file mint approvals.
+fn read_valid_key(path: &std::path::Path) -> Result<Option<Vec<u8>>> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e).context("read approval key"),
+    };
+    anyhow::ensure!(
+        bytes.len() >= KEY_BYTES,
+        "approval key {} is {} bytes, need at least {KEY_BYTES}; delete it to mint a new one",
+        path.display(),
+        bytes.len()
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(path)?.permissions().mode();
+        anyhow::ensure!(
+            mode & 0o077 == 0,
+            "approval key {} is readable by others (mode {:o}); chmod 600 it",
+            path.display(),
+            mode & 0o777
+        );
+    }
+    Ok(Some(bytes))
 }
 
 /// HMAC-SHA256 as lowercase hex.
@@ -221,6 +249,41 @@ mod tests {
                 0o600
             );
         }
+    }
+
+    #[test]
+    fn a_short_or_empty_key_file_is_refused_not_used() {
+        let dir = tempfile::tempdir().unwrap();
+        for bytes in [&b""[..], &b"short"[..], &[7u8; KEY_BYTES - 1][..]] {
+            let path = dir.path().join("approval.key");
+            std::fs::write(&path, bytes).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            }
+            assert!(
+                load_or_create_key_at(&path).is_err(),
+                "{} bytes",
+                bytes.len()
+            );
+            assert_eq!(std::fs::read(&path).unwrap(), bytes, "never overwritten");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_group_or_world_readable_key_file_is_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("approval.key");
+        std::fs::write(&path, [9u8; KEY_BYTES]).unwrap();
+        for mode in [0o644, 0o640, 0o604, 0o660] {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+            assert!(load_or_create_key_at(&path).is_err(), "mode {mode:o}");
+        }
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(load_or_create_key_at(&path).unwrap(), vec![9u8; KEY_BYTES]);
     }
 
     #[test]

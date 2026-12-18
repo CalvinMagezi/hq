@@ -1,0 +1,1 @@
+The browser tool now names the profile, tab and site before it asks the owner, and the approval covers exactly that target. The extension checks the page's origin before every step, a card or password field named only by its label now needs approval, and a trusted fill stops if focus moves. A short or loosely protected approval key file is refused instead of used.

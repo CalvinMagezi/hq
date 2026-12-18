@@ -53,7 +53,7 @@ function boot() {
     },
     action: { setIcon: async ({ path }) => { icons.push(path[16]); } },
     debugger: { onDetach: event("detach") },
-    tabs: { query: async () => { queries.count += 1; return []; } },
+    tabs: { query: async () => { queries.count += 1; return []; }, onCreated: event("created") },
   };
   vm.runInNewContext(source, { chrome, console, setTimeout, clearTimeout, crypto, TextEncoder });
   const popup = (msg) =>

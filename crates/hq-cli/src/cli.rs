@@ -643,6 +643,10 @@ pub(crate) enum Commands {
     #[command(alias = "c")]
     Clean,
 
+    /// Saved logins for HQ's browser tool (`hq browser login add|list|remove`)
+    #[command(subcommand)]
+    Browser(commands::browser_login::BrowserAction),
+
     /// Set up the Agent HQ Chrome extension: `install` registers the Native Messaging host and unpacks the extension
     Chrome {
         /// Subcommand: install

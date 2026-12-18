@@ -6,6 +6,9 @@ use tracing::{debug, warn};
 
 use super::AgentSession;
 
+/// A tool call running this long is logged, once, so a stuck step can be traced afterwards.
+const SLOW_TOOL_LOG_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
+
 impl AgentSession {
     /// Run one tool through the full dispatch path, for tests outside this module.
     #[cfg(test)]
@@ -28,8 +31,24 @@ impl AgentSession {
     pub(super) async fn execute_tool(&self, tc: &ToolCall) -> Result<hq_core::types::ToolResult> {
         let started_at = super::timing::unix_ms();
         let clock = std::time::Instant::now();
-        let result = self.execute_tool_untimed(tc).await;
+        let result = {
+            let run = self.execute_tool_untimed(tc);
+            tokio::pin!(run);
+            // A call that is still running after a minute is logged once, by name, so a turn that
+            // sits on one step can be traced afterwards. It is not cut short: Stop and Send now
+            // are the owner's way out, and a long command or helper wait is not a fault.
+            tokio::select! {
+                result = &mut run => result,
+                () = tokio::time::sleep(SLOW_TOOL_LOG_AFTER) => {
+                    warn!(tool = %tc.name, call = %tc.id, after_s = SLOW_TOOL_LOG_AFTER.as_secs(), "tool call still running");
+                    run.await
+                }
+            }
+        };
         let took = clock.elapsed().as_millis() as u64;
+        if took >= SLOW_TOOL_LOG_AFTER.as_millis() as u64 {
+            warn!(tool = %tc.name, call = %tc.id, took_ms = took, "tool call was slow");
+        }
         self.tool_timings
             .lock()
             .unwrap_or_else(|e| e.into_inner())

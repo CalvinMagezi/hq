@@ -1,0 +1,1 @@
+**A link can open one vault note in the Mac app.** `hq://notes/<path>.md` (the note's path in the Vault, each part percent-encoded) and `hq://notes/n/<id>` bring the app forward on that note, from any program, whether or not the app is already running. Only a note address is accepted: no query, no `..`, nothing that is not a Vault note.

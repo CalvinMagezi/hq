@@ -447,3 +447,6 @@ mod injection_tests;
 
 #[cfg(test)]
 mod device_class_tests;
+
+#[cfg(test)]
+mod browser_open_tests;

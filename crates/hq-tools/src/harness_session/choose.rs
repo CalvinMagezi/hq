@@ -17,7 +17,7 @@
 //! Within one band a review prefers the lane that fits the code under review: the stacks the owner
 //! listed as its strengths and what its past reviews of that stack earned (`review_outcomes`). An agent that draws on the same meter as HQ's own brain (the
 //! primary backend, read from the config at each pick) is never picked, and `launch_session`
-//! refuses it by name too (`refuse_shared_meter`). With `spawn_limits.brain_meter_cap` off it is
+//! refuses it by name too (`brain_guard::refuse`). With `spawn_limits.brain_meter_cap` off it is
 //! only reserved: chosen when no other can take the work, and naming it works.
 //!
 //! The pick is plain code over the config, the registry and the stored quota readings. No model
@@ -28,12 +28,13 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::{Result, bail};
-use hq_core::config::{BackendKind, HqConfig};
+use hq_core::config::HqConfig;
 use hq_db::Database;
 use hq_db::harness_sessions_registry as registry;
 use serde_json::{Value, json};
 
 use super::review_profile::ReviewProfile;
+use super::weight::{self, Weight, Work};
 use super::{Harness, Purpose, quota_gate::Plan};
 use crate::agent_host::HostBackend;
 
@@ -50,6 +51,13 @@ pub fn is_auto(harness: &str) -> bool {
 pub const RELIABILITY_MIN_RUNS: u64 = 3;
 /// Crash or zero-diff exit rate above which a lane is demoted behind reliable lanes.
 pub const RELIABILITY_MAX_FAILURE_RATE: f64 = 0.40;
+/// Days of history routing judges a lane on. Shorter than the scorecard's 30, so a lane that was
+/// broken last month (an install fixed since, a model swapped) is not held against it for weeks.
+pub const ROUTING_WINDOW_DAYS: u32 = 7;
+/// Seconds a demoted lane is left alone before routing gives it one trial run (see
+/// [`Context::on_probation`]). Without it a lane with a bad record gets no work, so it can never
+/// show that it recovered.
+pub const PROBATION_AFTER_SECS: i64 = 6 * 3600;
 
 /// Optional routing context. Defaults to empty so existing callers keep working unchanged.
 #[derive(Debug, Clone, Default)]
@@ -64,6 +72,14 @@ pub struct Context {
     /// Learned review scores by `(canonical agent, stack tag)` from `review_outcomes`, each in
     /// [-20, 20] and 0 until a lane has three outcomes for that tag.
     pub review_scores: HashMap<(String, String), i32>,
+    /// How heavy the work is (`weight`); standard when nothing says otherwise, which ranks lanes as
+    /// they always were.
+    pub work: Work,
+    /// What each profile of the owner's config is trusted with, by profile name. A lane that is
+    /// not here has the built-in guess for its agent (`weight::default_ceiling`).
+    pub ceilings: HashMap<String, Weight>,
+    /// When each agent (canonical name) last started a session for this purpose, Unix seconds.
+    pub last_run: HashMap<String, i64>,
 }
 
 impl Context {
@@ -74,7 +90,7 @@ impl Context {
             .with_conn(|c| {
                 hq_db::helper_scorecard::rollup(
                     c,
-                    hq_db::helper_scorecard::DEFAULT_WINDOW_DAYS,
+                    ROUTING_WINDOW_DAYS,
                     Some(purpose.as_str()),
                 )
             })
@@ -89,12 +105,60 @@ impl Context {
         } else {
             HashMap::new()
         };
+        let last_run = db
+            .with_conn(|c| hq_db::helper_scorecard::last_started(c, Some(purpose.as_str())))
+            .map(|m| {
+                m.into_iter()
+                    .map(|(h, at)| (super::spec::canonical_name(&h).to_string(), at))
+                    .collect()
+            })
+            .unwrap_or_default();
         Self {
             scorecard,
             purpose: Some(purpose),
             review: None,
             review_scores,
+            last_run,
+            ..Self::default()
         }
+    }
+
+    /// The same context for work of this weight, with the owner's profile ceilings read from `cfg`.
+    pub fn with_work(mut self, cfg: &hq_core::config::AgentHostConfig, work: &Work) -> Self {
+        self.ceilings = cfg
+            .harness_profiles
+            .keys()
+            .map(|name| (name.clone(), weight::profile_ceiling(cfg, name)))
+            .collect();
+        self.work = work.clone();
+        self
+    }
+
+    /// The heaviest work this lane is trusted with.
+    pub fn ceiling(&self, harness: &str) -> Weight {
+        self.ceilings.get(harness).copied().unwrap_or_else(|| {
+            let canon = super::spec::canonical_name(harness);
+            self.ceilings
+                .get(canon)
+                .copied()
+                .unwrap_or_else(|| weight::default_ceiling(canon))
+        })
+    }
+
+    /// How far this lane is from fitting the work (0 is best). All lanes are 0 for standard work.
+    pub fn misfit(&self, harness: &str) -> u8 {
+        weight::misfit(self.work.weight, self.ceiling(harness))
+    }
+
+    /// Whether `harness` is demoted and has been left alone long enough for one trial run. Heavy
+    /// work never carries a trial: it is not the place to find out whether a lane has recovered.
+    pub fn on_probation(&self, harness: &str, demoted: bool) -> Option<i64> {
+        if !demoted || self.work.weight == Weight::Heavy {
+            return None;
+        }
+        let last = *self.last_run.get(super::spec::canonical_name(harness))?;
+        let idle = chrono::Utc::now().timestamp() - last;
+        (idle >= PROBATION_AFTER_SECS).then_some(idle)
     }
 
     /// The same context for a review of the code `profile` describes.
@@ -251,11 +315,17 @@ pub fn pick_with(
     // one running out. The sort is stable, so equal lanes keep the owner's order, and the stricter
     // groupings below still come ahead of it.
     let before = usable.first().copied();
-    usable.sort_by_key(|l| rank_key(l));
+    // The allowance group first (so a lane running out stays behind whatever fits), then how well
+    // the lane fits the work, then the allowance band and the stack fit. Standard work has no
+    // difference in fit, so its order is what it was.
+    usable.sort_by_key(|l| {
+        let (group, band, fit) = rank_key(l);
+        (group, ctx.misfit(&l.name), band, fit)
+    });
     if let (Some(was), Some(now)) = (before, usable.first().copied())
         && was.name != now.name
     {
-        reason = why_first(was, now);
+        reason = why_first(was, now, ctx);
     }
     // Bounded reliability demotion: a lane with >=3 runs and >40% crash or zero-diff exits goes
     // behind reliable lanes, never hard-blocked so it can recover.
@@ -320,6 +390,25 @@ pub fn pick_with(
         usable = open;
         held = reserved;
     }
+    // One trial for a demoted lane left alone for a while, so a lane with a bad record can show it
+    // recovered. Never a lane that cannot report back, one a reviewer avoids, or heavy work.
+    if let Some((at, idle)) = usable.iter().enumerate().find_map(|(i, l)| {
+        let demoted = unreliable_why(l).is_some();
+        (!l.silent && !writes(l))
+            .then(|| ctx.on_probation(&l.name, demoted))
+            .flatten()
+            .map(|idle| (i, idle))
+    }) && at > 0
+    {
+        let lane = usable.remove(at);
+        reason = format!(
+            "{} gets a trial run: it was demoted for reliability ({}) and has had no work for {}",
+            lane.name,
+            unreliable_why(lane).unwrap_or_default(),
+            idle_words(idle)
+        );
+        usable.insert(0, lane);
+    }
     let first = usable.first()?;
     let chosen = if spread_after > 0 && first.running >= spread_after {
         // Everything under the line wins, else whichever is least loaded (the earlier on a tie).
@@ -347,6 +436,13 @@ pub fn pick_with(
         .chain(&held)
         .map(|l| l.name.clone())
         .collect();
+    if ctx.work.weight != Weight::Standard && !reason.contains(ctx.work.weight.as_str()) {
+        reason = format!(
+            "{reason} (the work is {}: {})",
+            ctx.work.weight.as_str(),
+            ctx.work.why
+        );
+    }
     Some(Choice {
         harness: chosen.name.clone(),
         reason,
@@ -354,6 +450,14 @@ pub fn pick_with(
         then,
         fallback: None,
     })
+}
+
+fn idle_words(secs: i64) -> String {
+    if secs >= 2 * 86_400 {
+        format!("{} days", secs / 86_400)
+    } else {
+        format!("{} hours", secs / 3600)
+    }
 }
 
 /// Where a lane stands for the allowance ordering, smallest first: `(group, headroom band, fit)`.
@@ -375,7 +479,7 @@ pub fn rank_key(l: &Lane) -> (u8, Reverse<u8>, Reverse<i32>) {
 }
 
 /// Why `now` goes first when `was` led the owner's order.
-fn why_first(was: &Lane, now: &Lane) -> String {
+fn why_first(was: &Lane, now: &Lane, ctx: &Context) -> String {
     let (a, b) = (rank_key(was), rank_key(now));
     if was.pressure.is_some() && now.pressure.is_none() {
         return format!(
@@ -383,6 +487,15 @@ fn why_first(was: &Lane, now: &Lane) -> String {
             was.name,
             was.pressure.as_deref().unwrap_or_default(),
             now.name
+        );
+    }
+    if a.0 == b.0 && ctx.misfit(&was.name) != ctx.misfit(&now.name) {
+        return format!(
+            "this is {} work ({}), which {} suits better than {}, so it goes first",
+            ctx.work.weight.as_str(),
+            ctx.work.why,
+            now.name,
+            was.name
         );
     }
     if a.0 == 1 && b.0 == 0 {
@@ -403,68 +516,6 @@ fn why_first(was: &Lane, now: &Lane) -> String {
         "{} fits the code under review better (stack fit {}, review record {}), so it goes first",
         now.name, now.stack_affinity, now.review_score
     )
-}
-
-/// The meter HQ's brain draws on, when a fleet agent can share it.
-#[derive(Clone, Copy)]
-enum BrainMeter {
-    Copilot,
-    OpenCode,
-}
-
-/// The meter of the primary backend in `cfg`. A model lent by a paired computer shares none.
-fn brain_meter(cfg: &HqConfig) -> Option<BrainMeter> {
-    let primary = cfg
-        .backends
-        .chain_order()
-        .into_iter()
-        .filter_map(|n| cfg.backends.backend(&n))
-        .find(|b| b.enabled)?;
-    let meter = match primary.kind {
-        BackendKind::GithubCopilotApi | BackendKind::GithubCopilotCli => BrainMeter::Copilot,
-        BackendKind::OpencodeGo => BrainMeter::OpenCode,
-        _ => return None,
-    };
-    cfg.lent_in_front().is_none().then_some(meter)
-}
-
-impl BrainMeter {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Copilot => "GitHub Copilot",
-            Self::OpenCode => "OpenCode Go",
-        }
-    }
-}
-
-/// The hard cap: refuses a start, resume or handoff of an agent that draws on the subscription
-/// HQ's own brain runs on, so a helper can never eat the brain's allowance. Every start passes
-/// `launch_session`, which calls this, so a harness named outright is held to it as well.
-pub(super) fn refuse_shared_meter(cfg: &HqConfig, harness: &str) -> Result<()> {
-    if !cfg.agent_host.spawn_limits.brain_meter_cap {
-        return Ok(());
-    }
-    match brain_meter(cfg) {
-        Some(meter) if shares_meter(cfg, harness, meter) => bail!(
-            "HQ's own brain runs on {label}, and {harness} draws on the same allowance, so this start is refused (agent_host.spawn_limits.brain_meter_cap). Use another agent, or switch HQ's brain to another provider first.",
-            label = meter.label()
-        ),
-        _ => Ok(()),
-    }
-}
-
-/// Whether the agent `name` spends from `meter`, by the program its profile runs. A profile with
-/// its own quota reader is still the same subscription, so that does not set it apart.
-fn shares_meter(cfg: &HqConfig, name: &str, meter: BrainMeter) -> bool {
-    let profiles = &cfg.agent_host.harness_profiles;
-    let base = profiles
-        .get(name)
-        .or_else(|| profiles.get(super::spec::canonical_name(name)))
-        .map_or(name, |p| p.base.as_str());
-    match meter {
-        BrainMeter::Copilot => matches!(base, "github-copilot" | "copilot"),
-        BrainMeter::OpenCode => base == "opencode",
-    }
 }
 
 /// Active unparented sessions per agent name, matching `spawn_limits`.
@@ -617,7 +668,6 @@ pub fn lanes_for_with(
     if allowed.is_none() {
         order = with_seats(&cfg.agent_host, order);
     }
-    let brain = brain_meter(cfg);
     let hard_cap = cfg.agent_host.spawn_limits.brain_meter_cap;
     order
         .into_iter()
@@ -648,9 +698,7 @@ pub fn lanes_for_with(
                 super::review_profile::affinity(profile, strengths)
             });
             let review_score = ctx.review_score(&name);
-            let reserved = brain
-                .filter(|meter| shares_meter(cfg, &name, *meter))
-                .map(|_| "reserved for HQ's own brain".to_string());
+            let reserved = super::brain_guard::reserved_why(cfg, &name);
             let unusable = match &reserved {
                 Some(why) if hard_cap && unusable.is_none() => Some(format!("{why} (hard cap)")),
                 _ => unusable,
@@ -697,8 +745,22 @@ pub fn resolve_auto(
     avoid: &[String],
     allowed: Option<&[String]>,
 ) -> Result<Choice> {
+    resolve_auto_for(db, cfg, host, purpose, avoid, allowed, &Work::standard())
+}
+
+/// [`resolve_auto`] for work of a known weight: light work prefers the lanes trusted with the
+/// least, heavy work the ones trusted with the most.
+pub fn resolve_auto_for(
+    db: &Arc<Database>,
+    cfg: &HqConfig,
+    host: &dyn HostBackend,
+    purpose: Option<Purpose>,
+    avoid: &[String],
+    allowed: Option<&[String]>,
+    work: &Work,
+) -> Result<Choice> {
     let purpose = purpose.unwrap_or(Purpose::Code);
-    let ctx = Context::load(db, purpose);
+    let ctx = Context::load(db, purpose).with_work(&cfg.agent_host, work);
     resolve_auto_with(db, cfg, host, Some(purpose), avoid, allowed, &ctx)
 }
 
@@ -1599,14 +1661,19 @@ mod db_tests {
     fn a_start_that_names_the_brains_meter_is_refused() {
         let cfg = brain_cfg("copilot");
         for name in ["github-copilot", "copilot", "copilot-lean"] {
-            let err = refuse_shared_meter(&cfg, name).unwrap_err().to_string();
+            let err = crate::harness_session::brain_guard::refuse(&cfg, name)
+                .unwrap_err()
+                .to_string();
             assert!(err.contains("GitHub Copilot"), "{name}: {err}");
         }
-        assert!(refuse_shared_meter(&cfg, "codex").is_ok());
-        assert!(refuse_shared_meter(&brain_cfg("router"), "copilot-lean").is_ok());
+        assert!(crate::harness_session::brain_guard::refuse(&cfg, "codex").is_ok());
+        assert!(
+            crate::harness_session::brain_guard::refuse(&brain_cfg("router"), "copilot-lean")
+                .is_ok()
+        );
         let mut open = cfg;
         open.agent_host.spawn_limits.brain_meter_cap = false;
-        assert!(refuse_shared_meter(&open, "copilot-lean").is_ok());
+        assert!(crate::harness_session::brain_guard::refuse(&open, "copilot-lean").is_ok());
     }
 
     #[test]
@@ -1620,9 +1687,11 @@ mod db_tests {
             ..Default::default()
         }
         };
-        assert!(refuse_shared_meter(&cfg("go"), "opencode").is_err());
-        assert!(refuse_shared_meter(&cfg("copilot"), "opencode").is_ok());
-        assert!(refuse_shared_meter(&cfg("copilot"), "github-copilot").is_err());
+        assert!(crate::harness_session::brain_guard::refuse(&cfg("go"), "opencode").is_err());
+        assert!(crate::harness_session::brain_guard::refuse(&cfg("copilot"), "opencode").is_ok());
+        assert!(
+            crate::harness_session::brain_guard::refuse(&cfg("copilot"), "github-copilot").is_err()
+        );
     }
 
     #[test]

@@ -65,6 +65,26 @@ object NoticeWords {
         },
     )
 
+    /** The longest line a watch is given, and the only characters it is given: it shows an emoji as a box. */
+    const val WRIST_MAX = 90
+
+    /** [line] cut to plain ASCII and [WRIST_MAX] characters, whatever HQ sent. Null when nothing is left. */
+    fun wristSafe(line: String): String? {
+        val ascii = line.map { ch -> if (ch.code in 32..126) ch else ' ' }.joinToString("").split(' ').filter { it.isNotEmpty() }.joinToString(" ")
+        if (ascii.isEmpty()) return null
+        return if (ascii.length <= WRIST_MAX) ascii else ascii.take(WRIST_MAX - 3).trimEnd() + "..."
+    }
+
+    /**
+     * The words for a watch: the one line HQ built for it, under a fixed title. Null when HQ sent no line (an older HQ) or the card is
+     * not an ask HQ names. The line comes from HQ's own reading of the call and never carries the request's arguments.
+     */
+    fun wrist(c: Context, card: InboxCard): Words? {
+        val line = card.notice?.wristLine?.let(::wristSafe) ?: return null
+        if (card.kind !in NAMED_ASKS) return null
+        return Words(c.getString(R.string.notice_wrist_title), line)
+    }
+
     /** The general title with the card's own body; a task's or an update's own title is never a notification title. */
     fun detail(c: Context, card: InboxCard): Words {
         if (card.kind == CardKind.Reminder) return general(c, card)

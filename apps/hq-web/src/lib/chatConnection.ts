@@ -39,6 +39,24 @@ export function stopFailureKey(state: ConnectionState): Key {
   return 'fail_stop_reply_no_reply'
 }
 
+/**
+ * Send now: end the running reply as Stop does and answer the message waiting behind it at once.
+ * Over the socket, else over HTTP. Resolves true when either reached HQ.
+ */
+export async function sendNowReply(
+  threadId: string,
+  sendSocket: (frame: Record<string, unknown>) => boolean,
+  sendNowHttp: (threadId: string) => Promise<void>,
+): Promise<boolean> {
+  if (sendSocket({ type: 'send_now', thread_id: threadId })) return true
+  try {
+    await sendNowHttp(threadId)
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** The failure line for a message the socket would not take. */
 export function sendFailureKey(state: ConnectionState): Key {
   if (state === 'starting') return 'fail_send_message_starting'

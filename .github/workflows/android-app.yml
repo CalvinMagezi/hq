@@ -43,7 +43,7 @@ jobs:
         working-directory: apps/android
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
-          bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug --no-daemon --console=plain -Phq.releasesRepo="$GITHUB_REPOSITORY"
+          bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug :home:assembleDebug :home:assembleRelease :home:lintDebug --no-daemon --console=plain -Phq.releasesRepo="$GITHUB_REPOSITORY"
 
       - name: Shrink the release code with R8
         # The release APK needs the signing key and hq, which a pull request has neither of, so this runs the

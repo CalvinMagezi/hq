@@ -1016,6 +1016,111 @@ async fn a_host_update_never_runs_unasked_and_a_forged_marker_is_stripped() {
     assert!(seen.get(marker).is_none(), "{seen}");
 }
 
+/// Counts how often it ran, under the browser tool's name: a denied card must leave it at zero.
+struct CountingBrowser(Arc<std::sync::atomic::AtomicUsize>);
+
+#[async_trait]
+impl AgentTool for CountingBrowser {
+    fn name(&self) -> &str {
+        hq_tools::browser::TOOL
+    }
+    fn description(&self) -> &str {
+        "test tool"
+    }
+    fn parameters(&self) -> Value {
+        Value::Object(Default::default())
+    }
+    async fn execute(&self, _id: &str, args: Value) -> Result<ToolResult> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(crate::coding::text_result(args.to_string()))
+    }
+}
+
+/// A browser grant, an upload and a sensitive step ask in every mode but bypass, make no host call
+/// until the owner approves exactly that call, and then carry the marker the host verifies. A
+/// denied card leaves the tool unrun, and a forged marker is stripped.
+#[tokio::test]
+async fn a_browser_grant_asks_and_a_denied_card_makes_no_host_call() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let marker = hq_tools::browser::MARKER_ARG;
+    hq_tools::browser::test_target::set("p1", 4, "https://a.example");
+    let grant = serde_json::json!({ "action": "grant" });
+    let upload = serde_json::json!({
+        "action": "act", "step": { "kind": "upload", "ref": "e1", "files": ["/a/b.txt"] },
+    });
+    for mode in [PermissionMode::Default, PermissionMode::AcceptEdits] {
+        let db = Arc::new(hq_db::Database::open_memory().unwrap());
+        let guardian = guardian_for(mode.clone(), Some(&db));
+        let ran = Arc::new(AtomicUsize::new(0));
+        let run = |args: Value| {
+            let governed = guardian.govern(Box::new(CountingBrowser(ran.clone())));
+            async move {
+                let out = governed.execute("1", args).await.unwrap();
+                out.content
+                    .first()
+                    .map(|c| c.text.clone())
+                    .unwrap_or_default()
+            }
+        };
+        for call in [&grant, &upload] {
+            let mut forged = call.clone();
+            forged[marker] = serde_json::json!(hq_core::approval_key::args_digest(call));
+            let text = run(forged).await;
+            assert!(text.contains("Waiting for the owner"), "{mode:?}: {text}");
+        }
+        assert_eq!(
+            ran.load(Ordering::SeqCst),
+            0,
+            "{mode:?}: a pending card ran the tool"
+        );
+
+        let id: String = db
+            .with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT id FROM value_items WHERE dedup_key LIKE '%:browser:%' ORDER BY rowid DESC LIMIT 1",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        assert!(hq_db::value_items::approve_by_id(&db, &id).unwrap());
+        let approved_run = run(upload.clone()).await;
+        let seen: Value = serde_json::from_str(&approved_run)
+            .unwrap_or_else(|_| panic!("{mode:?}: {approved_run}"));
+        // The destination was pinned before the card, so the approval covers it too.
+        let mut pinned = upload.clone();
+        pinned["profile"] = serde_json::json!("p1");
+        pinned["tab_id"] = serde_json::json!(4);
+        pinned["expect_url_origin"] = serde_json::json!("https://a.example");
+        assert_eq!(
+            seen[marker],
+            serde_json::json!(hq_core::approval_key::args_digest(&pinned)),
+            "{mode:?}"
+        );
+        assert_eq!(seen["expect_url_origin"], "https://a.example", "{mode:?}");
+        assert_eq!(ran.load(Ordering::SeqCst), 1);
+        let again = run(upload.clone()).await;
+        assert!(
+            again.contains("Waiting for the owner"),
+            "one approval, one run: {again}"
+        );
+        assert_eq!(ran.load(Ordering::SeqCst), 1);
+        // A read never asks; it taints the chat, so it comes last.
+        let free = run(serde_json::json!({ "action": "tabs" })).await;
+        let free_args: Value = serde_json::from_str(&free).unwrap();
+        assert!(
+            !free.contains("Waiting") && free_args.get(marker).is_none(),
+            "{free}"
+        );
+        assert_eq!(
+            free_args[hq_tools::browser::SESSION_ARG],
+            "web:t1",
+            "the chat, from governance"
+        );
+        assert_eq!(ran.load(Ordering::SeqCst), 2);
+    }
+}
+
 /// Reports the arguments it was run with, under the host command tool's name.
 struct EchoHostRun;
 
