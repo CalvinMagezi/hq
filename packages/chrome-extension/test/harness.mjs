@@ -33,6 +33,8 @@ export function boot({ tab, frames, onFrame, onCdp, attachError } = {}) {
     storage: { local: area, session: area },
     alarms: { get: async () => null, create: async () => {}, clear: async () => {}, onAlarm: event("alarm") },
     runtime: {
+      getManifest: () => ({ version: "0.4.0" }),
+      reload() {},
       id: "ext",
       connectNative() {
         return {
