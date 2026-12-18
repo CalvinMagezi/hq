@@ -620,6 +620,7 @@ object Updater {
             val manifest = UpdateLogic.parse(manifestFile.readText()) ?: throw UpdateException("The update information is not in a form this version understands.")
             val p = prefs(context)
             if (!UpdateLogic.seqOk(manifest, p.getLong(KEY_SEQ, 0))) return null
+            HomeUpdater.consider(context, manifest, Build.VERSION.SDK_INT, bucket(context), channel(context) == UpdateChannel.Main)
             p.edit().putLong(KEY_SEQ, manifest.seq).putBoolean(KEY_SAVE_COPY, manifest.switches.saveCopy).putBoolean(KEY_START_COVER, manifest.switches.startCoverRemoval)
                 .putBoolean(KEY_LOCK_ASSIST, manifest.switches.lockScreenAssistant).putStringSet(KEY_LOCK_OFF_MODELS, manifest.switches.lockScreenAssistOffModels.toSet()).apply()
             val offered = p.getLong(KEY_OFFERED, 0) == manifest.versionCode
