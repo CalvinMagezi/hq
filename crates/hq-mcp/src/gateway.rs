@@ -574,26 +574,25 @@ async fn handle_call_as(
     let args: CallArgs = serde_json::from_value(Value::Object(obj.clone()))
         .map_err(|e| ErrorData::invalid_params(format!("invalid call args: {e}"), None))?;
 
-    if allowed.is_some_and(|allowed| !allowed.contains(&args.tool.as_str())) {
-        return Err(ErrorData::invalid_params(
-            format!("tool not permitted for this connection: {}", args.tool),
-            None,
-        ));
-    }
-
-    let tool = registry.get(&args.tool).ok_or_else(|| {
-        let suggestion = registry.did_you_mean(&args.tool, allowed);
-        note_routing(
-            db,
-            if suggestion.is_empty() {
-                hq_db::tool_routing::UNKNOWN_TOOL
-            } else {
-                hq_db::tool_routing::UNKNOWN_TOOL_HELPED
-            },
-            &args.tool,
-        );
-        ErrorData::invalid_params(format!("unknown tool: {}.{suggestion}", args.tool), None)
-    })?;
+    // A tool outside the key's scope is answered exactly like one that does not exist, so a
+    // scoped key cannot learn which tools HQ has beyond its own list by probing names.
+    let in_scope = allowed.is_none_or(|allowed| allowed.contains(&args.tool.as_str()));
+    let tool = registry
+        .get(&args.tool)
+        .filter(|_| in_scope)
+        .ok_or_else(|| {
+            let suggestion = registry.did_you_mean(&args.tool, allowed);
+            note_routing(
+                db,
+                if suggestion.is_empty() {
+                    hq_db::tool_routing::UNKNOWN_TOOL
+                } else {
+                    hq_db::tool_routing::UNKNOWN_TOOL_HELPED
+                },
+                &args.tool,
+            );
+            ErrorData::invalid_params(format!("unknown tool: {}.{suggestion}", args.tool), None)
+        })?;
 
     let mut call_args = args.args.unwrap_or(json!({}));
     if call_args.is_null() {
@@ -661,10 +660,9 @@ pub async fn call_tool_whole(
     args: Value,
     allowed: Option<&[&str]>,
 ) -> Result<Value, String> {
-    if allowed.is_some_and(|a| !a.contains(&tool)) {
-        return Err(format!("tool not permitted for this connection: {tool}"));
-    }
-    let t = registry.get(tool).ok_or_else(|| {
+    // Out of scope looks the same as missing (see `handle_call_as`).
+    let in_scope = allowed.is_none_or(|a| a.contains(&tool));
+    let t = registry.get(tool).filter(|_| in_scope).ok_or_else(|| {
         format!(
             "unknown tool: {tool}.{}",
             registry.did_you_mean(tool, allowed)
@@ -1930,6 +1928,56 @@ mod tests {
         let result = handle_call(&registry, Some(&map), &db, Some(&allowed)).await;
 
         assert!(result.is_err());
+    }
+
+    /// A scoped key must not be able to tell a tool it cannot use from a tool that is not there:
+    /// the reply for each is word for word the same, whichever way the call comes in.
+    #[tokio::test]
+    async fn a_tool_outside_the_scope_is_answered_like_a_missing_tool() {
+        let allowed = ["vault_search"];
+        let with_hidden = {
+            let mut r = ToolRegistry::new();
+            r.register(Box::new(DummyTool {
+                name: "vault_search",
+            }));
+            r.register(Box::new(DummyTool {
+                name: "vault_write_note",
+            }));
+            r
+        };
+        let without_hidden = {
+            let mut r = ToolRegistry::new();
+            r.register(Box::new(DummyTool {
+                name: "vault_search",
+            }));
+            r
+        };
+        let db = hq_db::Database::open_memory().unwrap();
+        let call_args = serde_json::json!({"tool": "vault_write_note", "args": {}});
+        let map = call_args.as_object().unwrap().clone();
+
+        let hidden = handle_call(&with_hidden, Some(&map), &db, Some(&allowed))
+            .await
+            .unwrap_err();
+        let missing = handle_call(&without_hidden, Some(&map), &db, Some(&allowed))
+            .await
+            .unwrap_err();
+        assert_eq!(hidden.message, missing.message);
+        assert_eq!(hidden.code, missing.code);
+        assert!(!hidden.message.contains("permitted"), "{}", hidden.message);
+
+        let hidden = call_tool_whole(&with_hidden, "vault_write_note", json!({}), Some(&allowed))
+            .await
+            .unwrap_err();
+        let missing = call_tool_whole(
+            &without_hidden,
+            "vault_write_note",
+            json!({}),
+            Some(&allowed),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(hidden, missing);
     }
 
     #[tokio::test]

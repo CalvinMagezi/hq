@@ -874,13 +874,13 @@ mod tests {
                 assert!(!call_failed(&res), "{key} should run {tool}: {res}");
                 assert!(res.to_string().contains(tool), "{res}");
             } else {
+                // Out of scope reads as "no such tool", so a key cannot probe for what exists.
+                let message = res["error"]["message"].as_str().unwrap();
                 assert!(
-                    res["error"]["message"]
-                        .as_str()
-                        .unwrap()
-                        .contains("not permitted"),
+                    message.starts_with(&format!("unknown tool: {tool}.")),
                     "{key} {tool}: {res}"
                 );
+                assert!(!message.contains("permitted"), "{key} {tool}: {res}");
             }
         }
     }
