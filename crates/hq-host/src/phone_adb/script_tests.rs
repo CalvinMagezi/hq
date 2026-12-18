@@ -28,7 +28,7 @@ case "$1" in
       "dumpsys power") echo "  mWakefulness=Awake" ;;
       "dumpsys window policy") echo "  showing=false" ;;
       "getprop ro.product.model") echo "Fake Phone" ;;
-      "dumpsys window | grep mCurrentFocus") echo "  mCurrentFocus=Window{1 u0 com.example.calc/.Main}" ;;
+      "dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'") echo "  mCurrentFocus=Window{1 u0 com.example.calc/.Main}" ;;
       *)
         if [ "$mode" = "offline_mid" ]; then echo "error: device offline" >&2; exit 1; fi
         ;;
@@ -81,7 +81,7 @@ impl Bin {
 fn a_session_and_a_grant_through_a_real_process() {
     let b = bin();
     let s = b.engine.call("phone.start", &json!({})).unwrap();
-    assert_eq!(s["phone"], "Fake Phone");
+    assert_eq!(s["open"], true);
     b.engine
         .call(
             "phone.run",

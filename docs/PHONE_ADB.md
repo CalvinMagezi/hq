@@ -1,6 +1,6 @@
 # HQ reaching the phone through adb (rung 3, Mac only)
 
-Plan: vault note `Notebooks/Projects/HQ/Phone-Theme/Control-Expansion-Plan.md`, thread T6.
+Part of the phone control expansion (rung 3: shell reach from the Mac).
 
 ## What it is
 
@@ -23,11 +23,13 @@ Only HQ's own apps (`online.agenthq.app`, `.home`, `.keys`), and:
 - `app_op`: `GET_USAGE_STATS`, `WRITE_SETTINGS`.
 - `allow_listener` and `allow_dnd`: the phone's own switches for notification access and Do Not Disturb.
 - `set_role`: `home` or `assistant`.
-- `put_setting`: `zen_mode`, `screen_brightness`, `screen_brightness_mode`, `screen_off_timeout`,
-  `stay_on_while_plugged_in`, each in a safe range. Nothing that trusts, installs or exposes (no
+- `put_setting`: `zen_mode`, `screen_brightness`, `screen_brightness_mode`, `screen_off_timeout`
+  (at most 5 minutes), each in a safe range. A setting stays changed after the session ends. Nothing that trusts, installs or exposes (no
   accessibility, adb or unknown sources).
 - `install` and `uninstall`: a file at `~/.hq/phone/apks/<package>.apk` whose SHA-256 is the one on the card.
-- `screenshot`: saved under `~/.hq/phone/shots/` (newest ten kept); only the path comes back. Refused when
+  The host copies it, hashes the copy and installs that copy, so the file cannot change after the check.
+  The signer is not verified (see below).
+- `screenshot`: saved under `~/.hq/phone/shots/` (newest ten kept); only the file name comes back, never the picture or the path, and `.hq/phone` is a protected path for HQ's own file tools. Refused when
   the app in front is on the voice assistant's deny list (`ScreenContext.kt`, kept equal by a test), is
   HQ itself, or cannot be told.
 
@@ -35,9 +37,12 @@ Adding anything is an edit to `phone_allow.rs` with a test. It is a security dec
 
 ## What asks the owner
 
-- `start`: one card for a 15 minute session.
+- `start`: one card for a 15 minute session. It says the secure-settings permission stays on HQ's app
+  until revoked.
 - `install` and `uninstall`: one card each time, never covered by the session.
-- Everything else on the list runs inside a live session with no card.
+- Everything else on the list runs inside a live session with no card in a clean chat, and with a card
+  in a chat that has read outside text. Only the owner's own chat can run them: the MCP gateway can
+  only look (`status`) and `stop`.
 - A helper, a team or a connector can never use the tool.
 
 ## How a session ends
@@ -55,6 +60,16 @@ operation runs on a locked phone. Stop never waits for an operation that is runn
 4. Ask HQ in the chat. The host on the Mac must be a build that knows `phone.*`: HQ says so and offers `host_update` when it is not.
 
 Wireless debugging and the grants that depend on it do not survive a reboot; USB is reliable.
+
+## Known limits
+
+- The install check is the file's hash, which the owner compares with the release's published one.
+  Nobody checks the signer; Android checks signatures only on updates.
+- The screenshot check looks at the app in focus. Split screen, picture in picture and a second display
+  are not covered, and messaging, mail and Settings apps are not on the deny list.
+- The lock and plug checks read `dumpsys` output that has not been tried on a real phone. An answer the
+  host cannot read counts as locked.
+- The session is one per computer, not per chat.
 
 ## What is not here
 

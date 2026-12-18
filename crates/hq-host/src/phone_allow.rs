@@ -19,6 +19,7 @@ pub const SESSION_SECS: u64 = 15 * 60;
 pub fn serial_ok(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 64
+        && !s.starts_with('-')
         && s.chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | ':' | '_' | '-'))
 }
@@ -86,15 +87,10 @@ pub const SETTINGS: &[SettingRule] = &[
         name: "screen_off_timeout",
         table: "system",
         low: 15_000,
-        high: 1_800_000,
+        // Five minutes at most: a longer timeout would keep an unlocked screen up well past a
+        // session. The settings stay as set after the session ends; HQ does not undo them.
+        high: 300_000,
         only: None,
-    },
-    SettingRule {
-        name: "stay_on_while_plugged_in",
-        table: "global",
-        low: 0,
-        high: 3,
-        only: Some(&[0, 3]),
     },
 ];
 
@@ -155,6 +151,31 @@ impl Op {
         match self {
             Op::Install { .. } | Op::Uninstall { .. } => Class::Install,
             _ => Class::Change,
+        }
+    }
+
+    /// The list entry this names, as a fixed word for the audit line (`-` when it is not on the
+    /// list or has none). A `&'static str` taken from the lists, so no caller text can reach it.
+    pub fn entry(&self) -> &'static str {
+        fn find(list: &[&'static str], v: &str) -> &'static str {
+            list.iter().copied().find(|k| *k == v).unwrap_or("-")
+        }
+        match self {
+            Op::GrantPermission { permission, .. } => find(PERMISSIONS, permission),
+            Op::AppOp { app_op, .. } => find(APP_OPS, app_op),
+            Op::AllowListener { package, .. }
+            | Op::AllowDnd { package }
+            | Op::Install { package, .. }
+            | Op::Uninstall { package } => find(OWN_PACKAGES, package),
+            Op::SetRole { role, .. } => ROLES
+                .iter()
+                .find(|(short, _)| short == role)
+                .map_or("-", |(short, _)| short),
+            Op::PutSetting { name, .. } => SETTINGS
+                .iter()
+                .find(|r| r.name == name)
+                .map_or("-", |r| r.name),
+            Op::Screenshot {} => "-",
         }
     }
 

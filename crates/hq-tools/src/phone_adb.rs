@@ -59,6 +59,12 @@ pub fn changes_phone(args: &Value) -> bool {
     )
 }
 
+/// Whether a chat that has read untrusted text must ask the owner before this call: every action
+/// but looking and stopping.
+pub fn tainted_asks(args: &Value) -> bool {
+    !matches!(arg_str(args, "action").as_str(), "" | "status" | "stop")
+}
+
 fn word(args: &Value, key: &str) -> String {
     arg_str(args, key).trim().to_string()
 }
@@ -161,6 +167,7 @@ pub fn describe(args: &Value) -> Option<String> {
                  - make one of them the phone's {roles} app\n\
                  - change these settings, within safe ranges: {settings}\n\
                  - take a screenshot into a folder on {on}. It is never shown to HQ, and never taken of a bank, wallet, password manager, lock screen, launcher or HQ itself.\n\n\
+                 The permission to change secure settings stays on HQ's app after the session, until you take it back (`adb shell pm revoke online.agenthq.app android.permission.WRITE_SECURE_SETTINGS`), and settings HQ changes stay changed.\n\n\
                  HQ cannot run any other command. It cannot install or remove an app without asking you again. \
                  It stops by itself after {SESSION_MINUTES} minutes, as soon as the phone locks or is unplugged, and when you press Stop everything. \
                  The phone must already have accepted USB debugging from this computer.",
@@ -182,7 +189,7 @@ pub fn describe(args: &Value) -> Option<String> {
             Some(format!(
                 "This installs HQ's app {package} on your phone from the file {package}.apk in HQ's phone folder on {on}.\n\n\
                  The file must have this fingerprint (SHA-256), and nothing is installed if it differs:\n{sha}\n\n\
-                 Check it is the build you meant. Starting a phone session did not cover this: installing always asks."
+                 Compare it with the SHA-256 published with the release you meant: HQ does not check who signed the file. Starting a phone session did not cover this: installing always asks."
             ))
         }
         "uninstall" => Some(format!(
@@ -329,7 +336,9 @@ impl HqTool for PhoneAdbTool {
             "" => "status".to_string(),
             other => other.to_string(),
         };
-        if changes_phone(&args) && !owner_attestation::granted(&args) {
+        // Governance marks every call from the owner's own chat. A caller that never passed it (the
+        // MCP gateway) may look and stop, and nothing else.
+        if !matches!(action.as_str(), "status" | "stop") && !owner_attestation::granted(&args) {
             bail!(owner_attestation::REFUSED);
         }
         let named = word(&args, "host");

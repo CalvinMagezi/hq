@@ -93,23 +93,37 @@ pub fn screen(power: &str, policy: &str) -> Screen {
     }
 }
 
-/// The package of the app in front, from `dumpsys window | grep mCurrentFocus` (or the resumed
-/// activity line of `dumpsys activity activities`): the first line that names the focused window, and the `u0 <package>/` inside it. `None` when it cannot be read.
-pub fn foreground(dump: &str) -> Option<String> {
-    let line = dump.lines().find(|l| {
-        let t = l.trim_start();
-        t.starts_with("mCurrentFocus=")
-            || t.starts_with("topResumedActivity=")
-            || t.starts_with("mResumedActivity:")
-    })?;
-    let after = line.split(" u0 ").nth(1)?;
-    let package = after.split('/').next()?.trim();
-    let plain = !package.is_empty()
-        && package.len() <= 120
-        && package
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_'));
-    plain.then(|| package.to_string())
+/// The packages named by the focused window and the focused app, from
+/// `dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'`. Every line that names one gives its
+/// `u0 <package>/`; a line that names none (`mCurrentFocus=null`, the notification shade) gives
+/// nothing, and so does a line whose package is not plain. The caller refuses when the list is
+/// empty or any package is denied.
+pub fn foreground(dump: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for line in dump.lines() {
+        let t = line.trim_start();
+        if !(t.starts_with("mCurrentFocus=") || t.starts_with("mFocusedApp=")) {
+            continue;
+        }
+        let package = t
+            .split(" u0 ")
+            .nth(1)
+            .and_then(|after| after.split('/').next())
+            .map(str::trim)
+            .filter(|p| {
+                !p.is_empty()
+                    && p.len() <= 120
+                    && p.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_'))
+            });
+        match package {
+            Some(p) => found.push(p.to_string()),
+            // A line that names a window or an app but not a package is one it cannot read: say so
+            // by returning nothing at all rather than the part it could.
+            None => return Vec::new(),
+        }
+    }
+    found
 }
 
 /// Keeps a line of the phone's own text short and plain before it goes into a reply: printable
@@ -164,17 +178,33 @@ pub fn says_failed(text: &str) -> bool {
     .any(|m| t.contains(m))
 }
 
-/// The one machine word that says why the phone refused: an exception class (`SecurityException`)
-/// or an install code (`INSTALL_FAILED_VERSION_DOWNGRADE`). Nothing else the phone printed comes
-/// back, so a line it was made to print cannot reach the model.
+/// Exception classes whose name may come back as a reason. Anything else the phone printed, such
+/// as a class it made up, is left out: only these words and install codes ever reach the model.
+const KNOWN_EXCEPTIONS: &[&str] = &[
+    "SecurityException",
+    "IllegalArgumentException",
+    "IllegalStateException",
+    "NullPointerException",
+    "RemoteException",
+    "UnsupportedOperationException",
+    "NameNotFoundException",
+];
+
+/// The one machine word that says why the phone refused: a known exception class or an install
+/// code (`INSTALL_FAILED_VERSION_DOWNGRADE`). Nothing else the phone printed comes back, so a line
+/// it was made to print cannot reach the model.
 pub fn cause(text: &str) -> Option<String> {
     text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.'))
-        .find(|w| {
-            w.len() <= 80
-                && ((w.ends_with("Exception") && *w != "Exception")
-                    || w.starts_with("INSTALL_FAILED_")
-                    || w.starts_with("INSTALL_PARSE_FAILED_")
-                    || w.starts_with("DELETE_FAILED_"))
+        .find_map(|w| {
+            let last = w.rsplit('.').next().unwrap_or(w);
+            if KNOWN_EXCEPTIONS.contains(&last) {
+                return Some(last.to_string());
+            }
+            let code = ["INSTALL_FAILED_", "INSTALL_PARSE_FAILED_", "DELETE_FAILED_"]
+                .iter()
+                .any(|p| w.starts_with(p))
+                && w.len() <= 60
+                && w.chars().all(|c| c.is_ascii_uppercase() || c == '_');
+            code.then(|| w.to_string())
         })
-        .map(str::to_string)
 }

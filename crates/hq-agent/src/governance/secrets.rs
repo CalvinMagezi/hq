@@ -30,6 +30,8 @@ pub(crate) const HOME_SECRET_PATHS: &[&str] = &[
     ".hq/config.yaml",
     // The owner's web sign-in that `hq web` mints for an open bind.
     ".hq/web.token",
+    // The phone folder: the APK staged for an install, screenshots, and the audit log.
+    ".hq/phone",
     // The built-in host's operator token and sockets, and the ssh multiplex sockets: either one
     // starts processes outside every sandbox.
     ".hq/run",

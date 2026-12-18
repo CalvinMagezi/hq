@@ -12,3 +12,8 @@ outcome codes only.
 
 A session that ends because the phone locked is noticed at the next operation or `status` call, not the
 instant it locks. No operation runs on a locked phone either way, because the check comes first.
+
+Two more shortcuts in the same change, kept here so they are not lost:
+
+- **Signer not verified.** `install` checks the file's SHA-256 against the card, and the owner compares that with the release's published one. No `apksigner` check runs on the Mac, so a file the model could write under `~/.hq/phone/apks` (the folder is a protected path for HQ's own file tools) is trusted by hash only. Remove when the host can run `apksigner verify` against HQ's release certificate fingerprint.
+- **Screenshot guard is the focused app only.** Split screen, picture in picture and other displays are not looked at, and there is no allow list: messaging, mail and Settings apps are not on the deny list. Remove when the deny list is shared with a list of apps a screenshot may be taken of.

@@ -225,7 +225,7 @@ fn every_request_this_side_accepts_the_host_accepts_too() {
         json!({"action": "allow_listener", "package": "online.agenthq.keys", "service": "a.b.C"}),
         json!({"action": "allow_dnd", "package": "online.agenthq.home"}),
         json!({"action": "set_role", "role": "assistant", "package": "online.agenthq.app"}),
-        json!({"action": "put_setting", "name": "stay_on_while_plugged_in", "value": 3}),
+        json!({"action": "put_setting", "name": "screen_brightness", "value": 100}),
         json!({"action": "uninstall", "package": "online.agenthq.app"}),
     ] {
         let action = call["action"].as_str().unwrap();
@@ -234,10 +234,13 @@ fn every_request_this_side_accepts_the_host_accepts_too() {
 }
 
 #[tokio::test]
-async fn start_install_and_uninstall_do_nothing_without_the_owners_yes() {
+async fn every_action_but_looking_and_stopping_does_nothing_without_the_owners_yes() {
     for call in [
         start(),
         install(),
+        grant(),
+        json!({"action": "screenshot"}),
+        json!({"action": "put_setting", "name": "zen_mode", "value": 1}),
         json!({"action": "uninstall", "package": "online.agenthq.keys"}),
     ] {
         let err = PhoneAdbTool::new().execute(call).await.unwrap_err();
@@ -280,4 +283,23 @@ fn the_approval_layer_knows_the_card_and_its_title() {
     assert!(crate::approval_note::for_call(TOOL, &grant()).is_none());
     assert_eq!(crate::approval_note::card_limit(TOOL), 3000);
     assert!(owner_attestation::ATTESTED_TOOLS.contains(&TOOL));
+}
+
+#[test]
+fn a_tainted_chat_asks_for_every_step_but_looking_and_stopping() {
+    assert!(tainted_asks(&grant()));
+    assert!(tainted_asks(&json!({"action": "screenshot"})));
+    assert!(!tainted_asks(&json!({"action": "status"})));
+    assert!(!tainted_asks(&json!({"action": "stop"})));
+    assert!(!tainted_asks(&json!({})));
+}
+
+#[test]
+fn the_start_card_says_the_secure_settings_grant_stays() {
+    let card = describe(&start()).unwrap();
+    assert!(
+        card.contains("stays on HQ's app after the session"),
+        "{card}"
+    );
+    assert!(card.chars().count() <= crate::approval_note::card_limit(TOOL));
 }

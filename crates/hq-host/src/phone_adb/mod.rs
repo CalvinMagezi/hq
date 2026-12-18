@@ -1,5 +1,5 @@
 //! `phone.*`: HQ reaches the owner's phone through `adb` from this computer (rung 3 of the phone
-//! control ladder, plan note `Notebooks/Projects/HQ/Phone-Theme/Control-Expansion-Plan.md`, T6).
+//! control ladder, `docs/PHONE_ADB.md`).
 //!
 //! The model never gets a shell on the phone. This module is the host's half of `phone_adb`
 //! (`hq-tools`): the owner approves a session on a card, and for up to fifteen minutes HQ may ask for
@@ -35,6 +35,7 @@ use runner::{Adb, Out, RealAdb, RunError};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -59,9 +60,14 @@ fn fail<T>(code: &'static str, message: impl Into<String>) -> Result<T, Failure>
 
 #[derive(Clone)]
 struct Session {
+    /// Which session this is. A newer one has a different id, so a late step of an older one never
+    /// touches it.
+    id: u64,
     serial: String,
-    model: String,
+    /// When it ends, on the engine's clock and on the wall clock. Either one passing ends it: a
+    /// monotonic clock can stand still while the computer sleeps, the wall clock cannot.
     expires: u64,
+    expires_wall: u64,
     ops: u32,
 }
 
@@ -72,6 +78,7 @@ pub struct Engine {
     clock: Box<dyn Fn() -> u64 + Send + Sync>,
     dir: PathBuf,
     session: Mutex<Option<Session>>,
+    next_id: AtomicU64,
     /// One operation at a time. Not taken by `stop`, so a stop never waits.
     one_at_a_time: Mutex<()>,
 }
@@ -107,25 +114,26 @@ impl Engine {
             clock,
             dir,
             session: Mutex::new(None),
+            next_id: AtomicU64::new(1),
             one_at_a_time: Mutex::new(()),
         }
     }
 
     pub fn call(&self, method: &str, params: &Value) -> Result<Value, Failure> {
         let result = self.dispatch(method, params);
-        let event = match method {
-            "phone.start" => "start",
-            "phone.stop" => "stop",
-            "phone.status" => "status",
-            // The kind of operation, from the list: never a word the caller typed.
-            _ => allow::check(params).map_or("run", |op| op.kind()),
+        // Both come from the list or from this file, never from a word the caller typed.
+        let (event, what) = match method {
+            "phone.start" => ("start", "-"),
+            "phone.stop" => ("stop", "-"),
+            "phone.status" => ("status", "-"),
+            _ => allow::check(params).map_or(("run", "-"), |op| (op.kind(), op.entry())),
         };
         let outcome = match &result {
             Ok(_) => "done",
             Err((code, _)) => code,
         };
         if event != "status" {
-            self.audit(event, outcome);
+            self.audit(event, what, outcome);
         }
         result
     }
@@ -140,10 +148,10 @@ impl Engine {
         }
     }
 
-    /// One line in `audit.log` beside the screenshots: the time, what kind of thing, how it ended.
-    /// Both words are `&'static str`, so nothing the phone or the caller said can get in. Only the
+    /// One line in `audit.log` beside the screenshots: the time, what kind of thing, which entry of
+    /// the list (or `-`), how it ended. The three words are `&'static str`, so nothing the phone or the caller said can get in. Only the
     /// owner can read it (mode 0600); it is trimmed when it passes [`AUDIT_CAP`].
-    fn audit(&self, event: &'static str, outcome: &'static str) {
+    fn audit(&self, event: &'static str, what: &'static str, outcome: &'static str) {
         use std::io::Write;
         use std::os::unix::fs::OpenOptionsExt;
         let _ = std::fs::create_dir_all(&self.dir);
@@ -158,7 +166,7 @@ impl Engine {
             .mode(0o600)
             .open(&path)
         {
-            let _ = writeln!(file, "{} {event} {outcome}", epoch_secs());
+            let _ = writeln!(file, "{} {event} {what} {outcome}", epoch_secs());
         }
     }
 
@@ -169,14 +177,33 @@ impl Engine {
     /// The live session, or `None`; one past its time is closed here.
     fn live(&self) -> Option<Session> {
         let mut slot = lock(&self.session);
-        if slot.as_ref().is_some_and(|s| self.now() >= s.expires) {
+        if slot
+            .as_ref()
+            .is_some_and(|s| self.now() >= s.expires || epoch_secs() >= s.expires_wall)
+        {
             *slot = None;
         }
         slot.clone()
     }
 
-    fn close(&self) {
-        *lock(&self.session) = None;
+    /// Ends this session, and only this one.
+    fn close(&self, s: &Session) {
+        let mut slot = lock(&self.session);
+        if slot.as_ref().is_some_and(|live| live.id == s.id) {
+            *slot = None;
+        }
+    }
+
+    /// Whether `s` is still the live session. Checked right before and right after the step that
+    /// touches the phone, so a stop (or a lock noticed elsewhere) that came meanwhile is honoured.
+    fn still(&self, s: &Session) -> Result<(), Failure> {
+        match self.live() {
+            Some(now) if now.id == s.id => Ok(()),
+            _ => fail(
+                "no_session",
+                "The phone session ended. Ask the owner to approve a new one.",
+            ),
+        }
     }
 
     fn adb(&self, args: &[&str], limit: Duration) -> Result<Out, Failure> {
@@ -217,7 +244,6 @@ impl Engine {
             "seconds_left": s.expires.saturating_sub(self.now()),
             "operations_used": s.ops,
             "operations_left": MAX_OPS.saturating_sub(s.ops),
-            "phone": s.model,
         })
     }
 
@@ -265,15 +291,22 @@ impl Engine {
             }
             Screen::Unknown => return fail("screen_unknown", UNKNOWN_SCREEN),
         }
-        let model = self.model_of(&chosen.serial);
         let session = Session {
+            id: self.next_id.fetch_add(1, Ordering::SeqCst),
             serial: chosen.serial.clone(),
-            model,
             expires: self.now() + SESSION_SECS,
+            expires_wall: epoch_secs() + SESSION_SECS,
             ops: 0,
         };
         let reply = self.session_json(&session);
-        *lock(&self.session) = Some(session);
+        // Check and set under one lock, so two starts that overlap leave one session, not a reset.
+        let mut slot = lock(&self.session);
+        if let Some(open) = slot.as_ref() {
+            let mut v = self.session_json(open);
+            v["already_open"] = json!(true);
+            return Ok(v);
+        }
+        *slot = Some(session);
         Ok(reply)
     }
 
@@ -282,23 +315,6 @@ impl Engine {
     fn stop(&self) -> Value {
         let was = lock(&self.session).take().is_some();
         json!({ "stopped": true, "was_open": was })
-    }
-
-    fn model_of(&self, serial: &str) -> String {
-        self.adb(
-            &["-s", serial, "shell", "getprop", "ro.product.model"],
-            LOOK,
-        )
-        .ok()
-        .filter(Out::ok)
-        .map(|o| {
-            read::plain_line(&o.stdout, 40)
-                .chars()
-                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_'))
-                .collect::<String>()
-        })
-        .filter(|m| !m.trim().is_empty())
-        .unwrap_or_else(|| "phone".to_string())
     }
 
     fn screen_of(&self, serial: &str) -> Result<Screen, Failure> {
@@ -318,18 +334,19 @@ impl Engine {
     /// What must hold before every operation: the phone is still there and authorised, and its
     /// screen is on and unlocked. A phone that is gone or locked ends the session.
     fn guard(&self, s: &Session) -> Result<(), Failure> {
+        self.still(s)?;
         let phones = self.listed()?;
         match phones.iter().find(|p| p.serial == s.serial) {
             None => {
-                self.close();
+                self.close(s);
                 return fail("device_gone", GONE);
             }
             Some(p) if p.state == State::Unauthorized => {
-                self.close();
+                self.close(s);
                 return fail("unauthorized", UNAUTHORIZED);
             }
             Some(p) if p.state != State::Ready => {
-                self.close();
+                self.close(s);
                 return fail("device_offline", OFFLINE);
             }
             Some(_) => {}
@@ -337,7 +354,7 @@ impl Engine {
         match self.screen_of(&s.serial) {
             Ok(Screen::Open) => Ok(()),
             Ok(Screen::Locked) => {
-                self.close();
+                self.close(s);
                 fail(
                     "phone_locked",
                     "The phone locked, so HQ's session on it ended. Unlock the phone and approve a new session to go on.",
@@ -346,7 +363,7 @@ impl Engine {
             Ok(Screen::Unknown) => fail("screen_unknown", UNKNOWN_SCREEN),
             Err((code, message)) => {
                 if code == "device_gone" {
-                    self.close();
+                    self.close(s);
                 }
                 Err((code, message))
             }
@@ -365,13 +382,15 @@ impl Engine {
             );
         };
         if live.ops >= MAX_OPS {
-            self.close();
+            self.close(&live);
             return fail(
                 "too_many_ops",
                 "This session used all its operations. Ask the owner to approve a new one.",
             );
         }
         self.guard(&live)?;
+        // The phone was asked three things above; a stop that came meanwhile wins before the fourth.
+        self.still(&live)?;
         let done = match &op {
             Op::Screenshot {} => self.screenshot(&live),
             Op::Install { package, sha256 } => self.install(&live, package, sha256),
@@ -380,7 +399,7 @@ impl Engine {
         };
         // Count what was tried, whether it worked or not.
         if let Some(s) = lock(&self.session).as_mut()
-            && s.serial == live.serial
+            && s.id == live.id
         {
             s.ops += 1;
         }
@@ -397,7 +416,7 @@ impl Engine {
     }
 
     /// Turns a finished adb call into success or a plain failure.
-    fn judge(&self, out: &Out, must_say: Option<&str>) -> Result<(), Failure> {
+    fn judge(&self, s: &Session, out: &Out, must_say: Option<&str>) -> Result<(), Failure> {
         if out.timed_out {
             return fail(
                 "timed_out",
@@ -406,7 +425,7 @@ impl Engine {
         }
         let both = format!("{}\n{}", out.stderr, out.stdout);
         if read::says_device_gone(&both) {
-            self.close();
+            self.close(s);
             return fail("device_gone", GONE);
         }
         let clean = out.ok()
@@ -438,7 +457,7 @@ impl Engine {
         let mut args = vec!["-s".to_string(), s.serial.clone(), "shell".to_string()];
         args.extend(words);
         let out = self.adb_words(&args, CHANGE)?;
-        self.judge(&out, None)?;
+        self.judge(s, &out, None)?;
         Ok(json!({ "done": true }))
     }
 
@@ -448,48 +467,64 @@ impl Engine {
             .map(|w| (*w).to_string())
             .collect();
         let out = self.adb_words(&args, CHANGE)?;
-        self.judge(&out, Some("Success"))?;
+        self.judge(s, &out, Some("Success"))?;
         Ok(json!({ "done": true }))
     }
 
     fn install(&self, s: &Session, package: &str, sha256: &str) -> Result<Value, Failure> {
+        let missing = |why: &str| ("apk_missing", why.to_string());
         let path = allow::apk_path(&self.dir, package).map_err(|m| ("not_allowed", m))?;
+        // The folder must really be inside the phone folder: a link in its place leads elsewhere.
+        let inside = self
+            .dir
+            .canonicalize()
+            .ok()
+            .zip(path.parent().and_then(|p| p.canonicalize().ok()))
+            .is_some_and(|(root, apks)| self.dir.is_absolute() && apks.starts_with(root));
+        if !inside {
+            return Err(missing(
+                "There is no file to install for that app in HQ's phone folder on this computer. Put the app file there (as <package>.apk), then ask again.",
+            ));
+        }
         let meta = std::fs::symlink_metadata(&path).map_err(|_| {
-            (
-                "apk_missing",
-                format!(
-                    "There is no file to install for {package}. It must be at {} (put it there, then ask again).",
-                    path.display()
-                ),
+            missing(
+                "There is no file to install for that app in HQ's phone folder on this computer. Put the app file there (as <package>.apk), then ask again.",
             )
         })?;
         if !meta.is_file() {
-            return fail(
-                "apk_missing",
+            return Err(missing(
                 "The file to install must be a plain file, not a link or a folder.",
-            );
+            ));
         }
         if meta.len() == 0 || meta.len() > allow::MAX_APK_BYTES {
-            return fail("apk_missing", "The file to install is empty or too big.");
+            return Err(missing("The file to install is empty or too big."));
         }
-        let have = file_sha256(&path)
-            .map_err(|e| ("apk_missing", format!("The file could not be read: {e}")))?;
-        if !have.eq_ignore_ascii_case(sha256) {
-            return fail(
-                "apk_changed",
-                "The file waiting to be installed is not the one the owner approved (its digest differs). Nothing was installed.",
-            );
-        }
-        let args = vec![
-            "-s".to_string(),
-            s.serial.clone(),
-            "install".to_string(),
-            "-r".to_string(),
-            path.to_string_lossy().into_owned(),
-        ];
-        let out = self.adb_words(&args, INSTALL)?;
-        self.judge(&out, Some("Success"))?;
-        Ok(json!({ "done": true }))
+        // Copy it to a private file while hashing, then install that copy: the bytes that were
+        // checked are the bytes that are installed, even if the original is swapped meanwhile.
+        let staged = self.dir.join(format!("staged-{}.apk", s.id));
+        let have = copy_and_hash(&path, &staged)
+            .map_err(|_| missing("The file to install could not be read."))?;
+        let result = (|| {
+            if !have.eq_ignore_ascii_case(sha256) {
+                return fail(
+                    "apk_changed",
+                    "The file waiting to be installed is not the one the owner approved (its digest differs). Nothing was installed.",
+                );
+            }
+            self.still(s)?;
+            let args = vec![
+                "-s".to_string(),
+                s.serial.clone(),
+                "install".to_string(),
+                "-r".to_string(),
+                staged.to_string_lossy().into_owned(),
+            ];
+            let out = self.adb_words(&args, INSTALL)?;
+            self.judge(s, &out, Some("Success"))?;
+            Ok(json!({ "done": true }))
+        })();
+        let _ = std::fs::remove_file(&staged);
+        result
     }
 
     fn screenshot(&self, s: &Session) -> Result<Value, Failure> {
@@ -503,51 +538,60 @@ impl Engine {
         })?;
         tighten(&shots);
         let name = format!("shot-{}-{}.png", epoch_secs(), s.ops);
-        let dest = shots.join(name);
+        let dest = shots.join(&name);
         let cap = self.adb(
             &["-s", &s.serial, "shell", "screencap", "-p", PHONE_SHOT],
             CHANGE,
         )?;
         let pull = if cap.ok() {
             let dest_text = dest.to_string_lossy().into_owned();
-            Some(self.adb(&["-s", &s.serial, "pull", PHONE_SHOT, &dest_text], CHANGE)?)
+            self.adb(&["-s", &s.serial, "pull", PHONE_SHOT, &dest_text], CHANGE)
         } else {
-            None
+            Ok(Out::default())
         };
         // Whatever happened, the copy on the phone goes.
         let _ = self.adb(&["-s", &s.serial, "shell", "rm", "-f", PHONE_SHOT], LOOK);
-        self.judge(&cap, None)?;
-        if let Some(pull) = pull {
-            self.judge(&pull, None)?;
-        }
-        // The app in front may have changed while the picture was taken.
-        if let Err(e) = self.screen_is_allowed(s) {
+        // From here a failure or a refusal leaves no picture behind.
+        let kept = (|| {
+            self.judge(s, &cap, None)?;
+            self.judge(s, &pull?, None)?;
+            // The app in front may have changed while the picture was taken, and a stop may have come.
+            self.screen_is_allowed(s)?;
+            self.still(s)
+        })();
+        if let Err(e) = kept {
             let _ = std::fs::remove_file(&dest);
             return Err(e);
         }
         let bytes = std::fs::metadata(&dest).map_or(0, |m| m.len());
         prune(&shots, KEEP_SHOTS);
-        Ok(json!({ "done": true, "saved_to": dest.to_string_lossy(), "bytes": bytes }))
+        // The file's name only, never its path, and never its pixels.
+        Ok(
+            json!({ "done": true, "file": name, "folder_on_the_computer": "phone/shots", "bytes": bytes }),
+        )
     }
 
-    /// Refuses a screenshot of a screen on the deny list, and of one it cannot identify.
+    /// Refuses a screenshot of a screen on the deny list, and of one it cannot identify. Looks at
+    /// the focused window and at the focused app behind it: a permission dialog or a share sheet
+    /// over a bank app is the focused window, and the bank is the focused app.
     fn screen_is_allowed(&self, s: &Session) -> Result<(), Failure> {
         let out = self.adb(
             &[
                 "-s",
                 &s.serial,
                 "shell",
-                "dumpsys window | grep mCurrentFocus",
+                "dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'",
             ],
             LOOK,
         )?;
-        let Some(package) = read::foreground(&out.stdout) else {
+        let packages = read::foreground(&out.stdout);
+        if packages.is_empty() {
             return fail(
                 "screen_denied",
                 "HQ could not tell which app is on the screen, so it took no screenshot. Open an ordinary app and ask again.",
             );
-        };
-        if allow::screen_denied(&package) {
+        }
+        if packages.iter().any(|p| allow::screen_denied(p)) {
             return fail(
                 "screen_denied",
                 "The app on the screen is one HQ never looks at (a bank, wallet, password manager, the lock screen, a launcher, or HQ itself), so it took no screenshot.",
@@ -629,17 +673,31 @@ fn state_words(s: State) -> &'static str {
     }
 }
 
-fn file_sha256(path: &std::path::Path) -> std::io::Result<String> {
-    use std::io::Read;
-    let mut file = std::fs::File::open(path)?;
+/// Copies `from` to a new private file `to` and returns the SHA-256 of what was copied.
+fn copy_and_hash(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<String> {
+    use std::io::{Read, Write};
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut input = std::fs::File::open(from)?;
+    let mut output = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(to)?;
     let mut hash = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
+    let mut total = 0u64;
     loop {
-        let n = file.read(&mut buf)?;
+        let n = input.read(&mut buf)?;
         if n == 0 {
             break;
         }
+        total += n as u64;
+        if total > allow::MAX_APK_BYTES {
+            let _ = std::fs::remove_file(to);
+            return Err(std::io::Error::other("too big"));
+        }
         hash.update(&buf[..n]);
+        output.write_all(&buf[..n])?;
     }
     Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
@@ -665,7 +723,7 @@ fn prune(dir: &std::path::Path, keep: usize) {
         .filter_map(Result::ok)
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
         .collect();
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.sort_by_key(|f| std::cmp::Reverse(f.0));
     for (_, path) in files.into_iter().skip(keep) {
         let _ = std::fs::remove_file(path);
     }
