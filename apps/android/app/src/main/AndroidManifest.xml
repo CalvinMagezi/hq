@@ -27,7 +27,10 @@
   <!-- The voice screen hears the owner while it is open, and apps that hold this permission themselves may ask the on-device recogniser for dictation. Audio is recognised on the phone and never stored or sent. -->
   <uses-permission android:name="android.permission.RECORD_AUDIO"/>
   <uses-feature android:name="android.hardware.microphone" android:required="false"/>
+  <!-- Only an app signed with the same key can read the HQ state (the HQ home screen); nothing else on the phone can. -->
+  <permission android:name="${applicationId}.permission.READ_STATE" android:protectionLevel="signature"/>
   <queries>
+    <package android:name="online.agenthq.home"/>
     <intent><action android:name="android.settings.VOICE_INPUT_SETTINGS"/></intent>
     <intent><action android:name="android.settings.MANAGE_DEFAULT_APPS_SETTINGS"/></intent>
   </queries>
@@ -131,6 +134,7 @@
       <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
       <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_tasks_info"/>
     </receiver>
+    <provider android:name=".home.HqStateProvider" android:authorities="${applicationId}.state" android:exported="true" android:readPermission="${applicationId}.permission.READ_STATE"/>
     <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.files" android:exported="false" android:grantUriPermissions="true">
       <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths"/>
     </provider>
