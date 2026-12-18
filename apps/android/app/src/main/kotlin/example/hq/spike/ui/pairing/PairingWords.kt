@@ -41,7 +41,24 @@ object PairingWords {
     const val CONNECTOR_TERMS = "This phone will get its own security certificate for its public name from Let's Encrypt, which accepts the Let's Encrypt subscriber agreement for you. HQ restarts. Nothing connects until you allow a connection yourself, and you choose what Claude may do."
     const val CONNECTOR_YES = "Turn on"
     const val CONNECTOR_NO = "Cancel"
-    const val CONNECTOR_NEXT = "Done. HQ is restarting. To connect, add this address as a custom connector in Claude settings, then approve it on this phone:"
+    const val CONNECTOR_ADD = "In Claude, add this address as a custom connector, then press Allow a new connection here and Connect in Claude:"
+    const val CONNECTOR_ALLOW = "Allow a new connection"
+    const val CONNECTOR_CLOSE = "Close the window"
+    const val CONNECTOR_CONNECTED = "Connected"
+    const val CONNECTOR_DISCONNECT = "Disconnect"
+    const val CONNECTOR_NONE_CONNECTED = "Nothing is connected yet."
+
+    fun connectorWindow(untilMs: Long): String = "Open until ${java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(untilMs))}. Press Connect in Claude now. It takes one connection."
+    fun grantLine(g: example.hq.spike.bridge.ConnectorGrant, now: Long): String {
+        val used = g.lastUsedAt?.let { agoText(now - it * 1_000L) } ?: "never used"
+        return "${g.label.ifBlank { g.client.ifBlank { "Claude" } }} · ${g.scope.replace('_', ' ')} · $used"
+    }
+    private fun agoText(ms: Long): String = when {
+        ms < 60_000L -> "used just now"
+        ms < 3_600_000L -> "used ${ms / 60_000L} min ago"
+        ms < 86_400_000L -> "used ${ms / 3_600_000L} h ago"
+        else -> "used ${ms / 86_400_000L} d ago"
+    }
     const val CONNECTOR_NOT_SENT = "Could not reach HQ. Pairing is off. Switch it on and try again."
     const val DIGITS_LENGTH = 6
 

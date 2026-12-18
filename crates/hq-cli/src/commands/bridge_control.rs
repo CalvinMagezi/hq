@@ -13,6 +13,8 @@
 #[path = "bridge_copilot.rs"]
 mod copilot;
 pub use copilot::CopilotSetup;
+#[path = "bridge_connector.rs"]
+mod connector;
 #[path = "bridge_edge.rs"]
 mod edge;
 #[path = "bridge_provision.rs"]
@@ -123,6 +125,18 @@ enum Command {
         agree_to_ca_terms: bool,
     },
     ConnectorDisable,
+    /// The connector's state: on or off, its address, the open window, the connected clients.
+    ConnectorStatus,
+    /// Open the window for one new connection (`bridge_connector.rs`); `minutes` defaults to 10.
+    ConnectorArm {
+        minutes: Option<i64>,
+    },
+    ConnectorDisarm,
+    ConnectorRevoke {
+        id: String,
+    },
+    /// Disconnect every client and close the window.
+    ConnectorOff,
     Quit,
 }
 
@@ -334,6 +348,11 @@ impl Control {
                 self.connector_enable(agree_to_ca_terms).await
             }
             Command::ConnectorDisable => self.connector_disable().await,
+            Command::ConnectorStatus => self.connector_status().await,
+            Command::ConnectorArm { minutes } => self.connector_arm(minutes).await,
+            Command::ConnectorDisarm => self.connector_disarm().await,
+            Command::ConnectorRevoke { id } => self.connector_revoke(id).await,
+            Command::ConnectorOff => self.connector_off().await,
             Command::Quit => return false,
         }
         true

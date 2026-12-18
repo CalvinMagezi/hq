@@ -77,7 +77,9 @@ sealed interface EdgeState {
 data class EdgeInfo(val domain: String, val hostname: String, val relay: String?)
 
 /** Where the Claude connector stands this session. Not remembered: the app asks again after a restart. */
-data class ConnectorInfo(val publicUrl: String, val consentUrl: String)
+data class ConnectorInfo(val publicUrl: String?, val armedUntilMs: Long?, val grants: List<ConnectorGrant>) {
+    fun armed(now: Long): Boolean = armedUntilMs != null && armedUntilMs > now
+}
 
 /** Everything the pairing screens show about the bridge process. */
 data class BridgeState(
@@ -157,8 +159,14 @@ object BridgeReducer {
         is BridgeEvent.EdgeRegistered -> s.copy(edge = EdgeState.Idle, edgeInfo = EdgeInfo(e.domain, e.hostname, e.relay))
         is BridgeEvent.EdgeStatus -> s.copy(edgeInfo = if (e.registered) EdgeInfo(e.domain, e.hostname, e.relay) else null)
         is BridgeEvent.EdgeFailed -> s.copy(edge = EdgeState.Failed(e.why))
-        is BridgeEvent.ConnectorEnabled -> s.copy(connector = ConnectorInfo(e.publicUrl, e.consentUrl), line = null, lineIsError = false)
+        is BridgeEvent.ConnectorEnabled -> s.copy(connector = ConnectorInfo(e.publicUrl, null, emptyList()), line = null, lineIsError = false)
         BridgeEvent.ConnectorDisabled -> s.copy(connector = null)
+        // A connector that is configured off is the same to the screen as one never set up.
+        is BridgeEvent.ConnectorStatus -> s.copy(connector = if (e.enabled) ConnectorInfo(e.publicUrl, e.armedUntil?.times(MS_PER_SEC), e.grants) else null)
+        is BridgeEvent.ConnectorArmed -> s.copy(connector = s.connector?.copy(armedUntilMs = e.until * MS_PER_SEC))
+        BridgeEvent.ConnectorDisarmed -> s.copy(connector = s.connector?.copy(armedUntilMs = null))
+        is BridgeEvent.ConnectorRevoked -> s.copy(connector = s.connector?.let { c -> c.copy(grants = c.grants.filterNot { it.id == e.id }) })
+        is BridgeEvent.ConnectorOff -> s.copy(connector = s.connector?.copy(armedUntilMs = null, grants = emptyList()))
         is BridgeEvent.EdgeForgotten -> s.copy(edge = EdgeState.Idle, edgeInfo = null)
         is BridgeEvent.Ping, is BridgeEvent.Keep -> s
         BridgeEvent.Bye -> s.copy(running = false, ticket = null, request = null)
