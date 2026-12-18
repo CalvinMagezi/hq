@@ -14,6 +14,7 @@ mod android_runtime;
 mod cli;
 mod commands;
 mod dispatch;
+mod log_redact;
 mod render;
 
 fn main() -> Result<()> {
@@ -293,10 +294,14 @@ fn init_tracing() {
         fmt()
             .with_env_filter(filter)
             .with_target(false)
-            .with_writer(std::io::stderr)
+            .with_writer(log_redact::Redacting::new(log_redact::Stderr))
             .init();
     } else {
-        fmt().with_env_filter(filter).with_target(false).init();
+        fmt()
+            .with_env_filter(filter)
+            .with_target(false)
+            .with_writer(log_redact::Redacting::new(log_redact::Stdout))
+            .init();
     }
 }
 
