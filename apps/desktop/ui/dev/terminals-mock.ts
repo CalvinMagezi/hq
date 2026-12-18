@@ -129,6 +129,7 @@ const backend: Backend = {
   start: async () => undefined,
   view: async () => VIEW,
   act: async (action) => {
+    ;((window as unknown as { __acts?: unknown[] }).__acts ??= []).push(action)
     if (action.type === 'new_desk') {
       const space = VIEW.layout.spaces.find((s) => s.id === action.space)
       if (space) {

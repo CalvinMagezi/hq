@@ -5,7 +5,7 @@
 use super::desk::{self, DeskError, InstalledAgent};
 use super::git::{self, GitInfo};
 use super::handover::{self, Gate, Moved};
-use super::layout::{Dir, Layout, LayoutError};
+use super::layout::{Dir, Layout, LayoutError, Side};
 use super::notice_prefs::{self, Prefs};
 use super::notices::{Notices, Round};
 use super::own_host::{self, Ensured, OwnHostError};
@@ -94,6 +94,21 @@ pub enum Action {
     MoveTab {
         tab: String,
         to: usize,
+    },
+    /// Trades places with the pane on this side of `pane`, when there is one.
+    MovePane {
+        pane: String,
+        side: Side,
+    },
+    /// Takes a pane out of a split terminal into a terminal of its own.
+    BreakPane {
+        pane: String,
+    },
+    /// Puts terminal `tab` inside terminal `into`, beside it or under it.
+    MergeTab {
+        tab: String,
+        into: String,
+        dir: Dir,
     },
 }
 
@@ -742,6 +757,18 @@ fn apply(
             layout.move_tab(&tab, to)?;
             vec![]
         }
+        Action::MovePane { pane, side } => {
+            layout.move_pane(&pane, side)?;
+            vec![]
+        }
+        Action::BreakPane { pane } => {
+            layout.break_pane(&pane)?;
+            vec![]
+        }
+        Action::MergeTab { tab, into, dir } => {
+            layout.merge_tab(&tab, &into, dir)?;
+            vec![]
+        }
     })
 }
 
@@ -1056,6 +1083,19 @@ mod tests {
         let b: Action =
             serde_json::from_str(r#"{"type":"rename_tab","tab":"b1","name":null}"#).unwrap();
         assert!(matches!(b, Action::RenameTab { name: None, .. }));
+        let c: Action =
+            serde_json::from_str(r#"{"type":"move_pane","pane":"t1","side":"left"}"#).unwrap();
+        assert!(matches!(
+            c,
+            Action::MovePane {
+                side: Side::Left,
+                ..
+            }
+        ));
+        let d: Action =
+            serde_json::from_str(r#"{"type":"merge_tab","tab":"b2","into":"b1","dir":"down"}"#)
+                .unwrap();
+        assert!(matches!(d, Action::MergeTab { dir: Dir::Down, .. }));
         assert!(serde_json::from_str::<Action>(r#"{"type":"explode"}"#).is_err());
     }
 }

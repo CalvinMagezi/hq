@@ -20,6 +20,16 @@ pub enum Dir {
     Down,
 }
 
+/// A direction on the screen, for moving a pane towards a neighbour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Side {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PaneSpec {
     /// The pane's name in the host (`t7`). Never reused.
@@ -83,6 +93,10 @@ pub enum LayoutError {
     RelativeFolder(PathBuf),
     #[error("the window keeps at most {MAX_PANES} panes")]
     TooMany,
+    #[error("{0} is the only pane in its terminal")]
+    Alone(String),
+    #[error("a terminal cannot be combined with itself")]
+    SameTab,
 }
 
 impl Default for Layout {
@@ -134,6 +148,50 @@ impl Node {
                 } else {
                     a.find_split_mut(id).or_else(|| b.find_split_mut(id))
                 }
+            }
+        }
+    }
+
+    /// Where each pane sits, as fractions of the tab (x, y, width, height), the way the window places them.
+    fn rects(&self, at: [f32; 4], out: &mut Vec<(String, [f32; 4])>) {
+        match self {
+            Node::Pane(p) => out.push((p.id.clone(), at)),
+            Node::Split {
+                dir, ratio, a, b, ..
+            } => {
+                let [x, y, w, h] = at;
+                match dir {
+                    Dir::Right => {
+                        a.rects([x, y, w * ratio, h], out);
+                        b.rects([x + w * ratio, y, w - w * ratio, h], out);
+                    }
+                    Dir::Down => {
+                        a.rects([x, y, w, h * ratio], out);
+                        b.rects([x, y + h * ratio, w, h - h * ratio], out);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Swaps what two panes are, so each ends up where the other was.
+    fn swap_panes(&mut self, one: &str, other: &str) {
+        let first = self.find_pane_mut(one).map(|p| p.clone());
+        let second = self.find_pane_mut(other).map(|p| p.clone());
+        if let (Some(first), Some(second)) = (first, second) {
+            self.put_panes(one, &second, other, &first);
+        }
+    }
+
+    /// Puts `a_new` where the pane `a` is and `b_new` where `b` is, in one walk.
+    fn put_panes(&mut self, a: &str, a_new: &PaneSpec, b: &str, b_new: &PaneSpec) {
+        match self {
+            Node::Pane(p) if p.id == a => *p = a_new.clone(),
+            Node::Pane(p) if p.id == b => *p = b_new.clone(),
+            Node::Pane(_) => {}
+            Node::Split { a: x, b: y, .. } => {
+                x.put_panes(a, a_new, b, b_new);
+                y.put_panes(a, a_new, b, b_new);
             }
         }
     }
@@ -535,6 +593,145 @@ impl Layout {
         Err(missing(tab))
     }
 
+    /// The pane next to `pane` on this side, in its tab: the one whose edge touches it there, the
+    /// one sharing the most of that edge when several do.
+    pub fn pane_towards(&self, pane: &str, side: Side) -> Option<String> {
+        let tab = self
+            .spaces
+            .iter()
+            .flat_map(|s| s.tabs.iter())
+            .find(|t| t.root.panes().iter().any(|p| p.id == pane))?;
+        let mut all = Vec::new();
+        tab.root.rects([0.0, 0.0, 1.0, 1.0], &mut all);
+        let (_, [x, y, w, h]) = all.iter().find(|(id, _)| id == pane)?.clone();
+        const EPS: f32 = 1e-3;
+        let overlap = |a0: f32, a1: f32, b0: f32, b1: f32| (a1.min(b1) - a0.max(b0)).max(0.0);
+        all.iter()
+            .filter(|(id, _)| id != pane)
+            .filter_map(|(id, [ox, oy, ow, oh])| {
+                let (touches, shared) = match side {
+                    Side::Left => ((ox + ow - x).abs() < EPS, overlap(y, y + h, *oy, oy + oh)),
+                    Side::Right => ((ox - (x + w)).abs() < EPS, overlap(y, y + h, *oy, oy + oh)),
+                    Side::Up => ((oy + oh - y).abs() < EPS, overlap(x, x + w, *ox, ox + ow)),
+                    Side::Down => ((oy - (y + h)).abs() < EPS, overlap(x, x + w, *ox, ox + ow)),
+                };
+                (touches && shared > EPS).then(|| (id.clone(), shared))
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(id, _)| id)
+    }
+
+    /// Moves `pane` one place on this side by trading places with the pane there. The layout keeps
+    /// its shape and the pane keeps the keyboard. Nothing happens when it is already at that edge.
+    /// Returns whether it moved.
+    pub fn move_pane(&mut self, pane: &str, side: Side) -> Result<bool, LayoutError> {
+        self.pane(pane).ok_or_else(|| missing(pane))?;
+        let Some(other) = self.pane_towards(pane, side) else {
+            return Ok(false);
+        };
+        for tab in self.spaces.iter_mut().flat_map(|s| s.tabs.iter_mut()) {
+            if tab.root.panes().iter().any(|p| p.id == pane) {
+                tab.root.swap_panes(pane, &other);
+                tab.focus = pane.to_string();
+                break;
+            }
+        }
+        Ok(true)
+    }
+
+    /// Takes a pane out of a split terminal into a terminal of its own, right after the one it left.
+    pub fn break_pane(&mut self, pane: &str) -> Result<(), LayoutError> {
+        for si in 0..self.spaces.len() {
+            for ti in 0..self.spaces[si].tabs.len() {
+                let tab = &self.spaces[si].tabs[ti];
+                let Some(spec) = tab.root.panes().into_iter().find(|p| p.id == pane).cloned()
+                else {
+                    continue;
+                };
+                if tab.root.panes().len() < 2 {
+                    return Err(LayoutError::Alone(pane.to_string()));
+                }
+                let (rest, _) = tab.root.clone().remove_pane(pane);
+                let rest = rest.expect("a tab with two panes keeps one");
+                let tab_id = self.fresh("b");
+                let space = &mut self.spaces[si];
+                let old = &mut space.tabs[ti];
+                if old.focus == pane {
+                    old.focus = rest.panes()[0].id.clone();
+                }
+                old.root = rest;
+                space.tabs.insert(
+                    ti + 1,
+                    Tab {
+                        id: tab_id.clone(),
+                        name: None,
+                        root: Node::Pane(spec),
+                        focus: pane.to_string(),
+                    },
+                );
+                space.active_tab = tab_id;
+                self.active = Some(space.id.clone());
+                return Ok(());
+            }
+        }
+        Err(missing(pane))
+    }
+
+    /// Puts the whole of terminal `tab` inside terminal `into`, beside it (`Dir::Right`) or under
+    /// it (`Dir::Down`). The shells keep running; `into` is shown with the moved pane focused. A
+    /// space left with no terminal goes away.
+    pub fn merge_tab(&mut self, tab: &str, into: &str, dir: Dir) -> Result<(), LayoutError> {
+        if tab == into {
+            return Err(LayoutError::SameTab);
+        }
+        let find = |l: &Layout, id: &str| {
+            l.spaces
+                .iter()
+                .enumerate()
+                .find_map(|(si, s)| s.tabs.iter().position(|t| t.id == id).map(|ti| (si, ti)))
+                .ok_or_else(|| missing(id))
+        };
+        let (ss, st) = find(self, tab)?;
+        find(self, into)?;
+        let source = self.spaces[ss].tabs.remove(st);
+        if self.spaces[ss].tabs.is_empty() {
+            self.spaces.remove(ss);
+        } else if self.spaces[ss].active_tab == source.id {
+            let s = &mut self.spaces[ss];
+            s.active_tab = s.tabs[st.min(s.tabs.len() - 1)].id.clone();
+        }
+        let split_id = self.fresh("x");
+        let space = self
+            .spaces
+            .iter_mut()
+            .find(|s| s.tabs.iter().any(|t| t.id == into))
+            .expect("the target tab was found before the source left");
+        let target = space
+            .tabs
+            .iter_mut()
+            .find(|t| t.id == into)
+            .expect("the target tab was found before the source left");
+        let held = std::mem::replace(
+            &mut target.root,
+            Node::Pane(PaneSpec {
+                id: String::new(),
+                folder: PathBuf::new(),
+                argv: None,
+            }),
+        );
+        target.root = Node::Split {
+            id: split_id,
+            dir,
+            ratio: 0.5,
+            a: Box::new(held),
+            b: Box::new(source.root),
+        };
+        target.focus = source.focus;
+        space.active_tab = target.id.clone();
+        self.active = Some(space.id.clone());
+        Ok(())
+    }
+
     /// The pane after (or before) `pane` in its tab, wrapping round. For the next-pane key.
     pub fn neighbour(&self, pane: &str, forward: bool) -> Option<String> {
         let tab = self
@@ -812,5 +1009,144 @@ mod tests {
         assert_eq!(broken.spaces[0].active_tab, broken.spaces[0].tabs[0].id);
         assert_eq!(broken.active.as_deref(), Some(broken.spaces[0].id.as_str()));
         assert!(broken.next > 4, "{}", broken.next);
+    }
+
+    /// `a` on the left, `b` over `c` on the right (b is the taller of the two).
+    fn three() -> (Layout, String, String, String) {
+        let mut l = Layout::default();
+        let a = l.new_space(dir("/w"), None, None).unwrap();
+        let b = l.split(&a.id, Dir::Right, None).unwrap();
+        let c = l.split(&b.id, Dir::Down, None).unwrap();
+        let inner = match &l.spaces[0].tabs[0].root {
+            Node::Split { b, .. } => match &**b {
+                Node::Split { id, .. } => id.clone(),
+                _ => unreachable!(),
+            },
+            _ => unreachable!(),
+        };
+        l.set_ratio(&inner, 0.7).unwrap();
+        (l, a.id, b.id, c.id)
+    }
+
+    #[test]
+    fn the_pane_towards_a_side_is_the_one_that_touches_it() {
+        let (l, a, b, c) = three();
+        assert_eq!(l.pane_towards(&a, Side::Right), Some(b.clone()));
+        assert_eq!(l.pane_towards(&b, Side::Left), Some(a.clone()));
+        assert_eq!(l.pane_towards(&c, Side::Left), Some(a.clone()));
+        assert_eq!(l.pane_towards(&b, Side::Down), Some(c.clone()));
+        assert_eq!(l.pane_towards(&c, Side::Up), Some(b));
+        assert_eq!(l.pane_towards(&a, Side::Left), None);
+        assert_eq!(l.pane_towards(&c, Side::Down), None);
+        assert_eq!(l.pane_towards(&c, Side::Right), None);
+    }
+
+    #[test]
+    fn moving_a_pane_trades_places_and_keeps_the_shape_and_the_keyboard() {
+        let (mut l, a, b, c) = three();
+        assert!(l.move_pane(&c, Side::Up).unwrap());
+        assert_eq!(ids(&l), [a.clone(), c.clone(), b.clone()]);
+        assert_eq!(l.spaces[0].tabs[0].focus, c);
+        // The divider stays where it was: the pane now on top is the tall one's place.
+        assert!(l.move_pane(&a, Side::Right).unwrap());
+        assert_eq!(ids(&l), [c.clone(), a.clone(), b.clone()]);
+        // At the edge nothing moves, and that is not an error.
+        assert!(!l.move_pane(&c, Side::Left).unwrap());
+        assert_eq!(ids(&l), [c, a, b]);
+        assert_eq!(
+            l.move_pane("t99", Side::Left).unwrap_err(),
+            LayoutError::Missing("t99".into())
+        );
+    }
+
+    #[test]
+    fn a_pane_breaks_out_into_a_terminal_of_its_own_after_the_one_it_left() {
+        let (mut l, a, b, c) = three();
+        let other = l.new_tab(&l.spaces[0].id.clone(), None, None).unwrap();
+        l.focus(&b).unwrap();
+        l.break_pane(&b).unwrap();
+        let tabs = &l.spaces[0].tabs;
+        assert_eq!(tabs.len(), 3);
+        assert_eq!(
+            tabs[0]
+                .root
+                .panes()
+                .iter()
+                .map(|p| &p.id)
+                .collect::<Vec<_>>(),
+            [&a, &c]
+        );
+        assert_eq!(tabs[0].focus, a);
+        assert_eq!(tabs[1].root.panes()[0].id, b);
+        assert_eq!(tabs[2].root.panes()[0].id, other.id);
+        assert_eq!(l.spaces[0].active_tab, tabs[1].id);
+        assert_eq!(l.break_pane(&b).unwrap_err(), LayoutError::Alone(b.clone()));
+        assert_eq!(l.panes().len(), 4);
+    }
+
+    #[test]
+    fn a_terminal_merges_into_another_beside_or_under_it() {
+        let mut l = Layout::default();
+        let a = l.new_space(dir("/w"), None, None).unwrap();
+        let space = l.spaces[0].id.clone();
+        let b = l.new_tab(&space, None, None).unwrap();
+        let (t1, t2) = (
+            l.spaces[0].tabs[0].id.clone(),
+            l.spaces[0].tabs[1].id.clone(),
+        );
+        assert_eq!(
+            l.merge_tab(&t1, &t1, Dir::Right).unwrap_err(),
+            LayoutError::SameTab
+        );
+        assert_eq!(
+            l.merge_tab("b99", &t1, Dir::Right).unwrap_err(),
+            LayoutError::Missing("b99".into())
+        );
+        l.merge_tab(&t2, &t1, Dir::Down).unwrap();
+        assert_eq!(l.spaces[0].tabs.len(), 1);
+        assert_eq!(ids(&l), [a.id.clone(), b.id.clone()]);
+        let tab = &l.spaces[0].tabs[0];
+        assert!(matches!(tab.root, Node::Split { dir: Dir::Down, .. }));
+        assert_eq!(tab.focus, b.id);
+        assert_eq!(l.spaces[0].active_tab, t1);
+        // The merged terminal can be taken apart again.
+        l.break_pane(&b.id).unwrap();
+        assert_eq!(l.spaces[0].tabs.len(), 2);
+    }
+
+    #[test]
+    fn merging_across_spaces_removes_the_space_it_empties() {
+        let mut l = Layout::default();
+        let a = l.new_space(dir("/one"), None, None).unwrap();
+        let b = l.new_space(dir("/two"), None, None).unwrap();
+        let (t1, t2) = (
+            l.spaces[0].tabs[0].id.clone(),
+            l.spaces[1].tabs[0].id.clone(),
+        );
+        l.merge_tab(&t2, &t1, Dir::Right).unwrap();
+        assert_eq!(l.spaces.len(), 1);
+        assert_eq!(l.active.as_deref(), Some(l.spaces[0].id.as_str()));
+        assert_eq!(ids(&l), [a.id, b.id.clone()]);
+        // Each pane keeps the folder it started in.
+        assert_eq!(l.pane(&b.id).unwrap().folder, dir("/two"));
+    }
+
+    #[test]
+    fn merging_the_shown_terminal_shows_a_neighbour_in_the_space_it_left() {
+        let mut l = Layout::default();
+        l.new_space(dir("/w"), None, None).unwrap();
+        let space = l.spaces[0].id.clone();
+        l.new_tab(&space, None, None).unwrap();
+        l.new_tab(&space, None, None).unwrap();
+        let tabs: Vec<String> = l.spaces[0].tabs.iter().map(|t| t.id.clone()).collect();
+        l.show_tab(&tabs[1]).unwrap();
+        l.merge_tab(&tabs[1], &tabs[0], Dir::Right).unwrap();
+        // The target is shown now; merging the other way round leaves a valid active tab too.
+        assert_eq!(l.spaces[0].active_tab, tabs[0]);
+        l.merge_tab(&tabs[2], &tabs[0], Dir::Right).unwrap();
+        assert_eq!(l.spaces[0].tabs.len(), 1);
+        let before = serde_json::to_string(&l).unwrap();
+        l.repair();
+        assert_eq!(serde_json::to_string(&l).unwrap(), before);
     }
 }

@@ -129,6 +129,9 @@ export type Action =
   | { type: 'rename_tab'; tab: string; name: string | null }
   | { type: 'move_space'; space: string; to: number }
   | { type: 'move_tab'; tab: string; to: number }
+  | { type: 'move_pane'; pane: string; side: 'left' | 'right' | 'up' | 'down' }
+  | { type: 'break_pane'; pane: string }
+  | { type: 'merge_tab'; tab: string; into: string; dir: Dir }
 
 /** One piece of what a pane shows or says, as the host sends it. */
 export interface PaneEvent {

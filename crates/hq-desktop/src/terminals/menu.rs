@@ -6,6 +6,8 @@
 //! Cmd W closes the pane while the Terminals view is showing, and the view otherwise:
 //! [`for_hub_item`] says which command the HQ menu's Close becomes.
 
+use super::layout::Side;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
     NewTab,
@@ -21,6 +23,16 @@ pub enum Command {
     PrevPane,
     NextPane,
     ClosePane,
+    /// Trades places with the pane on this side.
+    MovePane(Side),
+    /// Takes the pane out of a split terminal into a terminal of its own.
+    BreakPane,
+    /// Moves the shown terminal one place left or right in the strip.
+    MoveTab {
+        forward: bool,
+    },
+    /// Puts the shown terminal inside the one before it (the one after, for the first), side by side.
+    MergeTab,
     RenameTab,
     RenameSpace,
     ToggleSidebar,
@@ -55,6 +67,11 @@ impl Command {
             Command::PrevPane => "prev_pane".into(),
             Command::NextPane => "next_pane".into(),
             Command::ClosePane => "close_pane".into(),
+            Command::MovePane(side) => format!("move_pane:{}", side_name(side)),
+            Command::BreakPane => "break_pane".into(),
+            Command::MoveTab { forward: true } => "move_tab_right".into(),
+            Command::MoveTab { forward: false } => "move_tab_left".into(),
+            Command::MergeTab => "merge_tab".into(),
             Command::RenameTab => "rename_tab".into(),
             Command::RenameSpace => "rename_space".into(),
             Command::ToggleSidebar => "toggle_sidebar".into(),
@@ -62,6 +79,26 @@ impl Command {
             Command::StepOut => "step_out".into(),
         }
     }
+}
+
+fn side_name(side: Side) -> &'static str {
+    match side {
+        Side::Left => "left",
+        Side::Right => "right",
+        Side::Up => "up",
+        Side::Down => "down",
+    }
+}
+
+/// The side a `move_pane:<side>` command names.
+pub fn side_of(name: &str) -> Option<Side> {
+    Some(match name {
+        "left" => Side::Left,
+        "right" => Side::Right,
+        "up" => Side::Up,
+        "down" => Side::Down,
+        _ => return None,
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,6 +167,54 @@ pub fn items() -> Vec<Item> {
             "Next Space",
             "Alt+CmdOrCtrl+Down",
             Command::NextSpace,
+        ),
+        item(
+            "term-move-pane-left",
+            "Move Pane Left",
+            "Ctrl+CmdOrCtrl+Left",
+            Command::MovePane(Side::Left),
+        ),
+        item(
+            "term-move-pane-right",
+            "Move Pane Right",
+            "Ctrl+CmdOrCtrl+Right",
+            Command::MovePane(Side::Right),
+        ),
+        item(
+            "term-move-pane-up",
+            "Move Pane Up",
+            "Ctrl+CmdOrCtrl+Up",
+            Command::MovePane(Side::Up),
+        ),
+        item(
+            "term-move-pane-down",
+            "Move Pane Down",
+            "Ctrl+CmdOrCtrl+Down",
+            Command::MovePane(Side::Down),
+        ),
+        item(
+            "term-break-pane",
+            "Move Pane to Its Own Terminal",
+            "Shift+CmdOrCtrl+Enter",
+            Command::BreakPane,
+        ),
+        item(
+            "term-merge-tab",
+            "Combine Terminal With Previous",
+            "Alt+CmdOrCtrl+Enter",
+            Command::MergeTab,
+        ),
+        item(
+            "term-move-tab-left",
+            "Move Terminal Left",
+            "Alt+Shift+CmdOrCtrl+[",
+            Command::MoveTab { forward: false },
+        ),
+        item(
+            "term-move-tab-right",
+            "Move Terminal Right",
+            "Alt+Shift+CmdOrCtrl+]",
+            Command::MoveTab { forward: true },
         ),
         item(
             "term-rename-tab",
@@ -271,6 +356,10 @@ mod tests {
         assert_eq!(Command::Tab(4).name(), "tab:4");
         assert_eq!(Command::SplitDown.name(), "split_down");
         assert_eq!(Command::StepOut.name(), "step_out");
+        assert_eq!(Command::MovePane(Side::Up).name(), "move_pane:up");
+        assert_eq!(side_of("up"), Some(Side::Up));
+        assert_eq!(side_of("sideways"), None);
+        assert_eq!(Command::MoveTab { forward: false }.name(), "move_tab_left");
         assert!(Command::StepOut.stays_in_view());
         assert_eq!(find("term-new-tab").unwrap().command, Command::NewTab);
         assert_eq!(for_hub_item("close"), Some(Command::ClosePane));
