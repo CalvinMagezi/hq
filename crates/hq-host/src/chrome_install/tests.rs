@@ -70,3 +70,29 @@ fn a_relative_hq_path_is_refused() {
     p.hq_exe = PathBuf::from("hq");
     assert!(install(&p).is_err());
 }
+
+#[test]
+fn refresh_skips_a_machine_that_never_installed() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(!refresh_extension(dir.path()).unwrap());
+    assert!(!dir.path().join("chrome-extension").exists());
+}
+
+#[test]
+fn refresh_rewrites_only_stale_files_and_then_settles() {
+    let dir = tempfile::tempdir().unwrap();
+    let report = install(&plan(dir.path())).unwrap();
+    assert!(!refresh_extension(&dir.path().join("hq")).unwrap());
+    std::fs::write(report.extension_dir.join("background.js"), "old").unwrap();
+    assert!(refresh_extension(&dir.path().join("hq")).unwrap());
+    let body = std::fs::read_to_string(report.extension_dir.join("background.js")).unwrap();
+    assert_eq!(body, EXTENSION_FILES[1].1);
+    assert!(!refresh_extension(&dir.path().join("hq")).unwrap());
+}
+
+#[test]
+fn the_embedded_version_is_a_chrome_version() {
+    let v = embedded_version();
+    let parts: Vec<_> = v.split('.').collect();
+    assert!((1..=4).contains(&parts.len()) && parts.iter().all(|p| p.parse::<u16>().is_ok()));
+}

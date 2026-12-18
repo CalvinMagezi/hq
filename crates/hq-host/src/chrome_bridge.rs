@@ -660,6 +660,7 @@ mod unix_impl {
                             "type": "hello_ack",
                             "profile_id": profile_id,
                             "ok": true,
+                            "expected_version": crate::chrome_install::embedded_version(),
                         }),
                     );
                 }
