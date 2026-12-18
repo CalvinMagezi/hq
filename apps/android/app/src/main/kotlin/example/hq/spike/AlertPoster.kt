@@ -43,6 +43,9 @@ object AlertPoster {
     private const val PREFS = "alerts"
     private const val SHOW_DETAILS = "show_details"
     private const val SHOW_REMINDER_TEXT = "show_reminder_text"
+    private const val WRIST_MODE = "wrist_mode"
+    /** An ask older than this can be denied from a watch but not allowed: allowing wants a look at the phone. */
+    private const val WRIST_APPROVE_MS = 10 * 60_000L
     private const val OLD_ALLOW_ANSWERS = "allow_answers"
     private const val UPGRADE_CHECKED = "details_migrated"
     private const val UPGRADER_NOTE = "upgrader_note"
@@ -127,6 +130,25 @@ object AlertPoster {
     fun setShowReminderText(c: Context, on: Boolean) {
         c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(SHOW_REMINDER_TEXT, on).apply()
         Alerts.refresh(c)
+    }
+
+    /** The owner's choice to have a watch show a short line about each ask and offer its small buttons. Off unless they turned it on. */
+    @JvmStatic
+    fun wristMode(c: Context): Boolean = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(WRIST_MODE, false)
+
+    /** Stores the choice and re-posts the shown notices at once. */
+    @JvmStatic
+    fun setWristMode(c: Context, on: Boolean) {
+        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(WRIST_MODE, on).apply()
+        Alerts.refresh(c)
+    }
+
+    /** Whether an ask made at [createdAt] (HQ's timestamp) is still young enough to be allowed from a watch. An unreadable time counts as old. */
+    @JvmStatic
+    fun wristFresh(createdAt: String?, now: java.time.Instant): Boolean {
+        val made = try { java.time.Instant.parse(createdAt ?: return false) } catch (e: java.time.format.DateTimeParseException) { return false }
+        val age = java.time.Duration.between(made, now).toMillis()
+        return age in -60_000L..WRIST_APPROVE_MS
     }
 
     /** Stores the choice and re-posts every shown notice at once, so turning details off takes them off the shade. */
@@ -315,7 +337,13 @@ object AlertPoster {
 
     internal fun build(c: Context, card: InboxCard, details: Boolean, quiet: Boolean): Notification {
         val needs = card.kind != CardKind.Update
-        val words = if (details) NoticeWords.detail(c, card) else NoticeWords.general(c, card)
+        // Details when the owner allowed them and the phone is open; else the watch's line when they turned that on; else the general words.
+        val wristWords = if (!details && needs && wristMode(c)) NoticeWords.wrist(c, card) else null
+        val words = when {
+            details -> NoticeWords.detail(c, card)
+            wristWords != null -> wristWords
+            else -> NoticeWords.general(c, card)
+        }
         val channel = if (needs) NEEDS else UPDATES
         val b = Notification.Builder(c, channel).setSmallIcon(HubService.statIcon(c)).setContentTitle(words.title).setContentText(words.body)
             .setStyle(Notification.BigTextStyle().bigText(words.body)).setContentIntent(tapFor(c, card)).setAutoCancel(true).setOnlyAlertOnce(quiet)
@@ -324,10 +352,10 @@ object AlertPoster {
             .setVisibility(if (card.kind == CardKind.Reminder && showReminderText(c)) Notification.VISIBILITY_PUBLIC else Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(publicVersion(c, channel))
         // A notice in general words says why, so the owner need not guess; a reminder and a sign-in are worded by their own rules.
-        if (needs && !details && card.kind != CardKind.Reminder && card.kind != CardKind.SignIn) {
+        if (needs && !details && wristWords == null && card.kind != CardKind.Reminder && card.kind != CardKind.SignIn) {
             b.setSubText(NoticeWords.whyWords(c, NoticeWords.why(showDetails(c), deviceSecure(c))))
         }
-        if (needs) actions(c, card, details).forEach { b.addAction(it) }
+        if (needs) (if (wristWords != null) wristActions(c, card) else actions(c, card, details)).forEach { b.addAction(it) }
         return b.build()
     }
 
@@ -350,6 +378,24 @@ object AlertPoster {
             if (answerable) out += Notification.Action.Builder(icon, c.getString(R.string.notice_action_decline), AnswerReceiver.intent(c, card, "reject")).build()
             if (card.canAllow) out += Notification.Action.Builder(icon, c.getString(R.string.notice_action_allow_once), AnswerReceiver.intent(c, card, "approve")).setAuthenticationRequired(true).build()
         }
+        out += Notification.Action.Builder(icon, c.getString(R.string.notice_action_open), tapFor(c, card)).build()
+        return out
+    }
+
+    /**
+     * The buttons of a notice that carries the watch's line. Decline is offered on any approval or helper question, since saying no
+     * costs nothing. Allow once only when HQ says this ask may be allowed from a wrist (its low tiers, nothing to read first), the ask
+     * is young, and the card can be answered as it stands; it needs no unlock, because the owner turned the watch on for exactly this.
+     * Bigger asks get Open alone, to be decided on the phone.
+     */
+    private fun wristActions(c: Context, card: InboxCard): List<Notification.Action> {
+        val icon = Icon.createWithResource(c, HubService.statIcon(c))
+        val out = mutableListOf<Notification.Action>()
+        val askable = card.dialog != null || card.kind == CardKind.Approval
+        if (askable) out += Notification.Action.Builder(icon, c.getString(R.string.notice_action_decline), AnswerReceiver.intent(c, card, "reject", wrist = true)).build()
+        val allowed = card.notice?.wristApprove == true && (card.dialog != null || card.canAllow) && !NoticeWords.losing(card) &&
+            wristFresh(card.createdAt, java.time.Instant.now())
+        if (allowed) out += Notification.Action.Builder(icon, c.getString(R.string.notice_action_allow_once), AnswerReceiver.intent(c, card, "approve", wrist = true)).build()
         out += Notification.Action.Builder(icon, c.getString(R.string.notice_action_open), tapFor(c, card)).build()
         return out
     }
