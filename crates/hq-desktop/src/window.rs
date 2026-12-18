@@ -76,10 +76,10 @@ pub fn main_title(hub_web: bool) -> String {
 }
 
 /// The page of HQ's web app a notice or a card may open, or none. Only these are allowed:
-/// `/`, `/chat`, `/notes`, `/inbox`, `/tasks`, `/helpers`, `/settings/devices`, `/helpers/<id>` and
-/// `/inbox/<id>`, with no query, no fragment and an id of letters, digits, `-` and `_`. Anything
-/// else (a full address, `..`, a backslash) is refused, so a card can never steer the window
-/// elsewhere.
+/// `/`, `/chat`, `/notes`, `/inbox`, `/tasks`, `/helpers`, `/settings/devices`, `/helpers/<id>`,
+/// `/inbox/<id>` and one vault note (`note_path_allowed`), with no query, no fragment and an id of
+/// letters, digits, `-` and `_`. Anything else (a full address, `..`, a backslash) is refused, so a
+/// card can never steer the window elsewhere.
 pub fn main_path_allowed(path: &str) -> Option<String> {
     let id_ok = |id: &str| {
         (1..=64).contains(&id.len())
@@ -89,12 +89,68 @@ pub fn main_path_allowed(path: &str) -> Option<String> {
     };
     let allowed = match path {
         "/" | "/chat" | "/notes" | "/inbox" | "/tasks" | "/helpers" | "/settings/devices" => true,
-        _ => path
-            .strip_prefix("/helpers/")
-            .or_else(|| path.strip_prefix("/inbox/"))
-            .is_some_and(id_ok),
+        _ => {
+            path.strip_prefix("/helpers/")
+                .or_else(|| path.strip_prefix("/inbox/"))
+                .is_some_and(id_ok)
+                || note_path_allowed(path)
+        }
     };
     allowed.then(|| path.to_string())
+}
+
+/// The longest note address a link may carry.
+const MAX_NOTE_PATH: usize = 1024;
+/// A note's id, as `note_ids` mints it.
+const NOTE_ID_LEN: usize = 16;
+
+/// One vault note's page: `/notes/n/<id>` (the 16 hex characters a note carries) or `/notes/<path>.md`,
+/// the path inside the vault with each segment percent-encoded. The address ends up inside a quoted
+/// script and the web app's router, so a segment is letters, digits, `-_.~` and `%XX` only, never
+/// starts with a dot, and a `%XX` may not stand for a control character, `/` or `\`.
+fn note_path_allowed(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix("/notes/") else {
+        return false;
+    };
+    if rest.len() > MAX_NOTE_PATH {
+        return false;
+    }
+    if let Some(id) = rest.strip_prefix("n/") {
+        return id.len() == NOTE_ID_LEN
+            && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    }
+    rest.ends_with(".md") && rest.split('/').all(note_segment_allowed)
+}
+
+fn note_segment_allowed(segment: &str) -> bool {
+    if segment.is_empty() || segment.starts_with('.') {
+        return false;
+    }
+    let bytes = segment.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'%' {
+            let Some(hex) = segment.get(i + 1..i + 3) else {
+                return false;
+            };
+            let Ok(byte) = u8::from_str_radix(hex, 16) else {
+                return false;
+            };
+            if byte < 0x20 || byte == 0x7f || byte == b'/' || byte == b'\\' {
+                return false;
+            }
+            decoded.push(byte);
+            i += 3;
+        } else if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            decoded.push(b);
+            i += 1;
+        } else {
+            return false;
+        }
+    }
+    String::from_utf8(decoded).is_ok()
 }
 
 /// What the desktop shell adds to every page of HQ's web app it shows, before the page runs: the
@@ -136,10 +192,13 @@ pub fn move_script(path: &str) -> Option<String> {
 }
 
 /// The page an `hq://` link opens, or none. A link comes from any program or web page, so only the
-/// chat and the inbox are accepted, with no query and no action; the scheme is the Android app's.
+/// chat, the inbox and one vault note (`hq://notes/n/<id>` or `hq://notes/<path>.md`) are accepted,
+/// with no query and no action; the scheme is the Android app's.
 pub fn link_path(link: &str) -> Option<String> {
     let path = format!("/{}", link.strip_prefix("hq://")?);
-    let linkable = matches!(path.as_str(), "/chat" | "/inbox") || path.starts_with("/inbox/");
+    let linkable = matches!(path.as_str(), "/chat" | "/inbox")
+        || path.starts_with("/inbox/")
+        || path.starts_with("/notes/");
     linkable.then(|| main_path_allowed(&path)).flatten()
 }
 
@@ -390,7 +449,7 @@ mod tests {
     }
 
     #[test]
-    fn a_link_opens_only_the_chat_and_the_inbox() {
+    fn a_link_opens_only_the_chat_the_inbox_and_one_note() {
         for (link, path) in [
             ("hq://chat", "/chat"),
             ("hq://inbox", "/inbox"),
@@ -399,12 +458,40 @@ mod tests {
                 "hq://inbox/1b4e28ba-2fa1-41d2-883f-0016d3cca427",
                 "/inbox/1b4e28ba-2fa1-41d2-883f-0016d3cca427",
             ),
+            ("hq://notes/n/0123456789abcdef", "/notes/n/0123456789abcdef"),
+            (
+                "hq://notes/Notebooks/Projects/a%20b.md",
+                "/notes/Notebooks/Projects/a%20b.md",
+            ),
+            (
+                "hq://notes/Notebooks/Caf%C3%A9%3A%20why%20%27x%27.md",
+                "/notes/Notebooks/Caf%C3%A9%3A%20why%20%27x%27.md",
+            ),
         ] {
             assert_eq!(link_path(link).as_deref(), Some(path), "{link}");
         }
         for bad in [
             "hq://",
             "hq://notes",
+            "hq://notes/",
+            "hq://notes/n/0123456789ABCDEF",
+            "hq://notes/n/0123",
+            "hq://notes/a.txt",
+            "hq://notes/../etc/x.md",
+            "hq://notes/a/../b.md",
+            "hq://notes/.hidden/a.md",
+            "hq://notes/a//b.md",
+            "hq://notes/a%2Fb.md",
+            "hq://notes/a%5Cb.md",
+            "hq://notes/a%00b.md",
+            "hq://notes/a%0Ab.md",
+            "hq://notes/a%ZZ.md",
+            "hq://notes/a%.md",
+            "hq://notes/a%C3.md",
+            "hq://notes/it's.md",
+            "hq://notes/a b.md",
+            "hq://notes/a.md?x=1",
+            "hq://notes/a.md#h",
             "hq://helpers/a",
             "hq://settings/devices",
             "hq://chat/",
