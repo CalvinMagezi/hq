@@ -242,7 +242,10 @@ async fn serve(dir: PathBuf, allow_unsandboxed: bool, caps: Caps) -> Result<()> 
         eprintln!("hq host could not restore {name}: {why}");
     }
     let stop = server.stop_handle();
-    let awake = keep_awake(host.clone());
+    let (awake, awake_book) = keep_awake(host.clone());
+    if let Some(book) = awake_book {
+        server = server.with_awake(book);
+    }
     super::host_hello::spawn();
     println!("hq host serving {}", socket_path(&dir).display());
     let serving = tokio::task::spawn_blocking(move || server.serve());
@@ -354,30 +357,63 @@ impl AwakeThread {
     }
 }
 
-fn keep_awake(host: Arc<Host>) -> Option<AwakeThread> {
+/// What keeps this machine awake right now: an agent process, when `keep_awake` asks for that,
+/// or a hold HQ asked for (a live job card or waiting pipeline work), when `hold_for_jobs` is on.
+fn awake_wanted(
+    setting: hq_core::config::KeepAwake,
+    agent_running: bool,
+    hold: Option<&hq_host::Hold>,
+) -> bool {
+    (agent_running && setting == hq_core::config::KeepAwake::WhileSessions) || hold.is_some()
+}
+
+/// The thread that keeps the machine awake while agents run or HQ holds it for a job, when
+/// `agent_host.keep_awake` or `agent_host.hold_for_jobs` asks for it and this platform has a way.
+/// The book is what the server writes HQ's asks into (`host.hold_awake`).
+fn keep_awake(host: Arc<Host>) -> (Option<AwakeThread>, Option<Arc<hq_host::AwakeBook>>) {
     use hq_core::config::KeepAwake as Setting;
-    let setting = hq_core::config::HqConfig::load()
-        .map(|c| c.agent_host.keep_awake)
-        .unwrap_or_default();
-    if setting == Setting::Off {
-        return None;
+    let config = hq_core::config::HqConfig::load().map(|c| c.agent_host);
+    let setting = config.as_ref().map(|c| c.keep_awake).unwrap_or_default();
+    let for_jobs = config.as_ref().map_or(true, |c| c.hold_for_jobs);
+    if setting == Setting::Off && !for_jobs {
+        return (None, None);
     }
     let Some(argv) = hq_host::assertion_command(std::process::id()) else {
         eprintln!(
             "hq host: agent_host.keep_awake is set, but this platform has no way to stay awake"
         );
-        return None;
+        return (None, None);
     };
-    println!("hq host keeps this machine awake while agents run");
+    if setting == Setting::WhileSessions {
+        println!("hq host keeps this machine awake while agents run");
+    }
+    if for_jobs {
+        println!("hq host stays awake while HQ holds it for a job (agent_host.hold_for_jobs)");
+    }
+    let book = for_jobs.then(|| Arc::new(hq_host::AwakeBook::default()));
+    let thread_book = book.clone();
     let (stop, stopped) = std::sync::mpsc::channel::<()>();
     let thread = std::thread::spawn(move || {
         let mut awake = hq_host::KeepAwake::new(argv);
+        let mut told: Option<String> = None;
         loop {
-            let busy = host
+            let now = chrono::Utc::now().timestamp();
+            let hold = thread_book.as_ref().and_then(|b| b.current(now));
+            let running = host
                 .list()
                 .iter()
                 .any(|p| matches!(p.status, hq_host::PaneStatus::Running));
-            awake.update(busy);
+            let held = awake.update(awake_wanted(setting, running, hold.as_ref()));
+            if let Some(book) = &thread_book {
+                book.note_assertion(held, awake.failed());
+            }
+            // Said once when a hold starts or ends, so the host's own log shows why it stayed up.
+            match (&hold, &told) {
+                (Some(h), None) => println!("hq host holding awake: {}", h.reason),
+                (None, Some(why)) => println!("hq host let go of the hold: {why}"),
+                _ => {}
+            }
+            told = hold.map(|h| h.reason);
             if !matches!(
                 stopped.recv_timeout(AWAKE_CHECK),
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout)
@@ -386,7 +422,7 @@ fn keep_awake(host: Arc<Host>) -> Option<AwakeThread> {
             }
         }
     });
-    Some(AwakeThread { stop, thread })
+    (Some(AwakeThread { stop, thread }), book)
 }
 
 /// Whether the environment asks this host to leave the TCP gate alone (the desktop app's own terminal host).
@@ -891,6 +927,24 @@ mod tests {
 #[cfg(test)]
 mod wall_tests {
     use super::*;
+
+    #[test]
+    fn a_hold_keeps_the_machine_up_with_no_agent_and_an_agent_needs_the_setting() {
+        use hq_core::config::KeepAwake::{Off, WhileSessions};
+        let book = hq_host::AwakeBook::default();
+        let hold = book.hold(9_999, "job card", 1_000);
+        assert!(awake_wanted(Off, false, hold.as_ref()), "a live job card");
+        assert!(awake_wanted(WhileSessions, false, hold.as_ref()));
+        assert!(
+            !awake_wanted(Off, true, None),
+            "an agent alone needs the setting"
+        );
+        assert!(awake_wanted(WhileSessions, true, None));
+        assert!(
+            !awake_wanted(WhileSessions, false, None),
+            "nothing live: let go"
+        );
+    }
 
     #[test]
     fn only_one_in_the_environment_turns_the_gate_off() {

@@ -141,7 +141,7 @@ mod worktree;
 mod worktree_copy;
 
 #[cfg(unix)]
-pub use awake::{KeepAwake, assertion_command};
+pub use awake::{AwakeBook, HOLD_LEASE_SECS, Hold, KeepAwake, assertion_command};
 #[cfg(unix)]
 pub use client::{Attach, AttachReader, AttachWriter, Client, ClientError};
 #[cfg(unix)]

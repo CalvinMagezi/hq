@@ -1078,6 +1078,19 @@ The wire protocol is written out in `crates/hq-gate/src/lib.rs`.
   Linux. The assertion watches the host's pid, so a host that dies does not keep the machine
   awake. Off by default. Closing the lid on battery still sleeps a Mac, and a Linux machine
   that refuses the inhibitor (no permission for it) is told once on the host's stderr.
+- A job outlasts its agents, so the host also stays awake while HQ says a job is live on it
+  (`agent_host.hold_for_jobs`, on by default): a job card in force, for its whole time, or a
+  pipeline CI watch, until the watch's expiry. HQ asks once a minute (`host.hold_awake`, from
+  the session supervisor's tick, `crates/hq-tools/src/awake_hold.rs`); the host keeps the hold as
+  a lease of five minutes and never past the end time HQ named, so a card that ends, a phone
+  that sleeps or an HQ that stops all let the machine sleep again. Queued builders, reviews and
+  refill waits belong to their card, so the card covers them. A chat `pr_watch` and a helper
+  started with no card are not counted (the second still relies on `keep_awake`). It shows in
+  three places: `hq host status` and the host's own log say it is holding and why,
+  `host_overview` has an `awake` line per computer (held, refused by that host, older than HQ,
+  or silent), and a host built before this says "update it" there. Set
+  `agent_host.hold_for_jobs: false` in that machine's config to leave sleep alone. A closed lid
+  on battery still sleeps a Mac.
 - No terminal UI: `hq host status` on the machine and `harness_session_list` in HQ
   show every session. A session silent and not working for
   `agent_host.idle_reap_hours` (24 by default) is stopped by the host itself and can

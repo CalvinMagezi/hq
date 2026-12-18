@@ -5,8 +5,103 @@
 //! running and lets go when the last one ends. The assertion is a child process the OS knows
 //! (`caffeinate` on macOS, `systemd-inhibit` on Linux) that also watches the host's own pid,
 //! so a host that dies without cleaning up does not keep the machine awake for good.
+//!
+//! Agent processes are not the only reason to stay up. A job card the owner approved (or work the
+//! pipeline is waiting on: a queued builder, a review, a CI watch) keeps going between agents, and
+//! a Mac that naps in that gap ends a pull request watch and costs the night. HQ, which knows what
+//! is live, asks the host to stay awake with `host.hold_awake`. That is a lease, not a switch: it
+//! is bounded by the time HQ names (the card's end) and by [`HOLD_LEASE_SECS`] from the last ask,
+//! so an HQ that stops asking, or a phone that goes to sleep, lets the machine sleep again.
 
+use serde::Serialize;
+use serde_json::{Value, json};
 use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// How long a hold outlasts the ask that made it. HQ asks every minute while it wants the hold,
+/// so a few missed asks are survived, and a dead HQ costs at most this much awake time.
+pub const HOLD_LEASE_SECS: i64 = 5 * 60;
+/// Longest reason kept; it is shown to the owner on the host's status.
+const MAX_REASON_CHARS: usize = 120;
+
+/// What HQ asked the host to stay awake for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Hold {
+    /// When HQ says the reason ends (a job card's end), in seconds since 1970.
+    pub until: i64,
+    /// A short plain-words reason, cleaned of control characters.
+    pub reason: String,
+    /// When the lease runs out unless HQ asks again.
+    pub lease_ends: i64,
+}
+
+impl Hold {
+    /// The moment this hold stops counting: the reason's end or the lease, whichever is first.
+    pub fn ends(&self) -> i64 {
+        self.until.min(self.lease_ends)
+    }
+}
+
+/// The hold HQ last asked for, and whether the sleep assertion itself is up. One per host.
+#[derive(Default)]
+pub struct AwakeBook {
+    hold: Mutex<Option<Hold>>,
+    held: AtomicBool,
+    failed: AtomicBool,
+}
+
+impl AwakeBook {
+    /// Records HQ's ask. A `until` that is not in the future releases the hold. Returns the hold
+    /// now in force.
+    pub fn hold(&self, until: i64, reason: &str, now: i64) -> Option<Hold> {
+        let mut slot = self.hold.lock().unwrap_or_else(|p| p.into_inner());
+        *slot = (until > now).then(|| Hold {
+            until,
+            reason: clean_reason(reason),
+            lease_ends: now + HOLD_LEASE_SECS,
+        });
+        slot.clone()
+    }
+
+    /// The hold in force at `now`; one that ran out is forgotten.
+    pub fn current(&self, now: i64) -> Option<Hold> {
+        let mut slot = self.hold.lock().unwrap_or_else(|p| p.into_inner());
+        if slot.as_ref().is_some_and(|h| h.ends() <= now) {
+            *slot = None;
+        }
+        slot.clone()
+    }
+
+    /// What the assertion thread reports after each look.
+    pub fn note_assertion(&self, held: bool, failed: bool) {
+        self.held.store(held, Ordering::Relaxed);
+        self.failed.store(failed, Ordering::Relaxed);
+    }
+
+    /// The part of `host.status` that says whether this machine is being held awake and why.
+    pub fn report(&self, now: i64) -> Value {
+        json!({
+            "hold": self.current(now),
+            "assertion_held": self.held.load(Ordering::Relaxed),
+            "assertion_failed": self.failed.load(Ordering::Relaxed),
+        })
+    }
+}
+
+/// The reason as the owner will read it: one line, no control characters, cut short.
+fn clean_reason(reason: &str) -> String {
+    reason
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(MAX_REASON_CHARS)
+        .collect()
+}
 
 /// The command that holds this platform's sleep assertion until the host (`pid`) exits, or
 /// `None` where HQ knows none.
@@ -90,6 +185,11 @@ impl KeepAwake {
         self.child.is_some()
     }
 
+    /// The OS refused the assertion (or there is no command), so it is not retried.
+    pub fn failed(&self) -> bool {
+        self.failed
+    }
+
     fn spawn(&self) -> std::io::Result<Child> {
         let (program, args) = self
             .argv
@@ -170,6 +270,57 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(200));
         assert!(!awake.update(true));
         assert!(awake.failed);
+    }
+
+    #[test]
+    fn a_hold_ends_with_its_reason_or_its_lease_whichever_is_first() {
+        let book = AwakeBook::default();
+        assert!(book.current(1_000).is_none());
+        let hold = book
+            .hold(1_000 + 3_600, "job card until 07:00", 1_000)
+            .unwrap();
+        assert_eq!(hold.ends(), 1_000 + HOLD_LEASE_SECS, "the lease is shorter");
+        assert!(book.current(1_000 + HOLD_LEASE_SECS - 1).is_some());
+        assert!(
+            book.current(1_000 + HOLD_LEASE_SECS).is_none(),
+            "an HQ that stops asking lets the machine sleep"
+        );
+        // Asked again close to the reason's end: the reason wins.
+        let hold = book.hold(2_000, "job card", 1_900).unwrap();
+        assert_eq!(hold.ends(), 2_000);
+        assert!(book.current(1_999).is_some());
+        assert!(book.current(2_000).is_none());
+    }
+
+    #[test]
+    fn a_hold_is_released_by_a_time_that_is_not_ahead() {
+        let book = AwakeBook::default();
+        book.hold(5_000, "job card", 1_000);
+        assert!(book.hold(0, "", 1_100).is_none());
+        assert!(book.current(1_100).is_none());
+        assert!(book.hold(1_100, "", 1_100).is_none(), "now is not ahead");
+    }
+
+    #[test]
+    fn the_reason_is_one_clean_short_line() {
+        let book = AwakeBook::default();
+        let long = format!("job\ncard\u{1b}[31m {}", "x".repeat(500));
+        let hold = book.hold(9_999, &long, 1_000).unwrap();
+        assert!(!hold.reason.contains('\n') && !hold.reason.contains('\u{1b}'));
+        assert_eq!(hold.reason.chars().count(), MAX_REASON_CHARS);
+        assert!(hold.reason.starts_with("job card [31m"));
+    }
+
+    #[test]
+    fn the_report_says_whether_the_assertion_is_up() {
+        let book = AwakeBook::default();
+        book.hold(9_999, "job card", 1_000);
+        book.note_assertion(true, false);
+        let report = book.report(1_001);
+        assert_eq!(report["hold"]["reason"], "job card");
+        assert_eq!(report["assertion_held"], true);
+        assert_eq!(report["assertion_failed"], false);
+        assert!(book.report(10_000)["hold"].is_null());
     }
 
     #[test]

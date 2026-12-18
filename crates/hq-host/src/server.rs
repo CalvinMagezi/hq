@@ -19,7 +19,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod desk_arm;
 mod pane_token;
@@ -131,6 +131,8 @@ pub struct Server {
     updates: Option<Arc<crate::update::State>>,
     /// Why this host cannot update itself, when it cannot (said to HQ, not only on stderr).
     updates_off: Option<Arc<crate::update::Off>>,
+    /// What HQ asked this machine to stay awake for, when this host honours such asks.
+    awake: Option<Arc<crate::AwakeBook>>,
     restart: Arc<AtomicBool>,
     /// A new build waiting to be confirmed: `serve` starts the clock on it.
     probation: bool,
@@ -217,6 +219,7 @@ impl Server {
             exe: ExeStamp::current(),
             updates: None,
             updates_off: None,
+            awake: None,
             restart: Arc::new(AtomicBool::new(false)),
             probation: false,
             _lock: lock,
@@ -253,6 +256,13 @@ impl Server {
     /// and what would fix it, instead of a bare refusal.
     pub fn with_updates_off(mut self, off: crate::update::Off) -> Self {
         self.updates_off = Some(Arc::new(off));
+        self
+    }
+
+    /// Makes `host.hold_awake` count: HQ's asks to stay awake for a job go into `book`, which the
+    /// host's assertion thread reads. Without it the method answers that it is not honoured.
+    pub fn with_awake(mut self, book: Arc<crate::AwakeBook>) -> Self {
+        self.awake = Some(book);
         self
     }
 
@@ -329,6 +339,7 @@ impl Server {
             exe: self.exe.clone(),
             updates: self.updates.clone(),
             updates_off: self.updates_off.clone(),
+            awake: self.awake.clone(),
             stop_after_reply: Cell::new(false),
         };
         let slot = Slot(open.clone());
@@ -395,6 +406,13 @@ enum Scope {
     Pane(String),
 }
 
+/// Seconds since 1970 by this machine's clock.
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+}
+
 struct Conn {
     pane_only: bool,
     panes: Arc<AtomicUsize>,
@@ -405,6 +423,7 @@ struct Conn {
     exe: Option<ExeStamp>,
     updates: Option<Arc<crate::update::State>>,
     updates_off: Option<Arc<crate::update::Off>>,
+    awake: Option<Arc<crate::AwakeBook>>,
     stop_after_reply: Cell<bool>,
 }
 
@@ -575,7 +594,25 @@ impl Conn {
                     "build_sha": running_build().git_sha,
                     "update": self.updates.as_ref().map(|u| u.status()),
                     "update_off": self.updates_off.as_ref().map(|o| o.report()),
+                    "awake": self.awake.as_ref().map(|a| a.report(unix_now())),
                 }))
+            }
+            // HQ asks the machine to stay awake while a job it knows about is live. A lease:
+            // it ends with the reason (`until`) or a few minutes after the last ask.
+            "host.hold_awake" => {
+                let until = params.get("until").and_then(Value::as_i64).unwrap_or(0);
+                let reason = params
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let Some(book) = &self.awake else {
+                    return Ok(json!({
+                        "honoured": false,
+                        "why": "this host is not set to stay awake for jobs (agent_host.hold_for_jobs)",
+                    }));
+                };
+                let hold = book.hold(until, reason, unix_now());
+                Ok(json!({ "honoured": true, "hold": hold, "lease_secs": crate::HOLD_LEASE_SECS }))
             }
             "host.update_check" => self.updates()?.check(self.busy()),
             "host.update_apply" => {

@@ -149,6 +149,65 @@ fn host_realpath_answers_with_this_machines_home_and_resolved_paths() {
 }
 
 #[test]
+fn hq_can_hold_the_machine_awake_for_a_job_and_let_go() {
+    let dir = tempfile::tempdir().unwrap();
+    let book = Arc::new(hq_host::AwakeBook::default());
+    let server = Server::bind(&dir.path().join("run"), Arc::new(Host::new()))
+        .unwrap()
+        .with_awake(book.clone());
+    let stop = server.stop_handle();
+    let thread = std::thread::spawn(move || server.serve());
+    let mut c = Client::connect(&dir.path().join("run")).unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+
+    let reply = c
+        .call(
+            "host.hold_awake",
+            json!({ "until": now + 3 * 3600, "reason": "job card for owner/repo" }),
+        )
+        .unwrap();
+    assert_eq!(reply["honoured"], true);
+    assert_eq!(reply["hold"]["reason"], "job card for owner/repo");
+    assert!(
+        book.current(now).is_some(),
+        "the assertion thread reads this"
+    );
+    let status = c.call("host.status", json!({})).unwrap();
+    assert_eq!(status["awake"]["hold"]["reason"], "job card for owner/repo");
+
+    let reply = c
+        .call("host.hold_awake", json!({ "until": 0, "reason": "" }))
+        .unwrap();
+    assert_eq!(reply["honoured"], true);
+    assert!(reply["hold"].is_null());
+    assert!(
+        book.current(now).is_none(),
+        "released at once, not at the lease"
+    );
+    stop.stop();
+    let _ = thread.join();
+}
+
+#[test]
+fn a_host_not_set_to_stay_awake_says_so_instead_of_pretending() {
+    let host = Running::start();
+    let mut c = host.client();
+    let reply = c
+        .call(
+            "host.hold_awake",
+            json!({ "until": i64::MAX / 2, "reason": "job card" }),
+        )
+        .unwrap();
+    assert_eq!(reply["honoured"], false);
+    assert!(reply["why"].as_str().unwrap().contains("hold_for_jobs"));
+    let status = c.call("host.status", json!({})).unwrap();
+    assert!(status["awake"].is_null());
+}
+
+#[test]
 fn host_quota_runs_a_profile_reader_over_the_socket() {
     let host = Running::start();
     let mut c = host.client();

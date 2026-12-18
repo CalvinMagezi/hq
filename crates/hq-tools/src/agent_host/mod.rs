@@ -39,8 +39,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub use backend::{
-    AwaitingAgent, ClaudeQuotaProfile, CodexQuotaProfile, CommandRun, EgressDecision, Host,
-    HostBackend, HostEvent, HostEvents, HostPicture, QuotaAsk, QuotaProfile, RealPaths, UpdateOp,
+    AwaitingAgent, AwakeAnswer, ClaudeQuotaProfile, CodexQuotaProfile, CommandRun, EgressDecision,
+    Host, HostBackend, HostEvent, HostEvents, HostPicture, QuotaAsk, QuotaProfile, RealPaths,
+    UpdateOp,
 };
 
 #[cfg(unix)]
