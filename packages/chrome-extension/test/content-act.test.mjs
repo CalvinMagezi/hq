@@ -170,3 +170,30 @@ test("act_begin and act_end report what appeared and went", () => {
   assert.deepEqual(after.added, ['[e2] button "Done"']);
   assert.equal(ask("act_end").code, "no_baseline");
 });
+
+test("a card or credential field typed as plain text needs approval, even without type=password", () => {
+  const card = el("input", { type: "text", autocomplete: "cc-number" });
+  const named = el("input", { type: "text" });
+  named.name = "cvv";
+  const plain = el("input", { type: "text" });
+  plain.name = "nickname";
+  const { ask } = page([card, named, plain]);
+  ask("look");
+  assert.equal(ask("act", { step: { kind: "fill", ref: "e1", text: "4111" } }).code, "approval_required");
+  assert.equal(ask("act", { step: { kind: "fill", ref: "e2", text: "123" } }).code, "approval_required");
+  assert.equal(card._v, undefined);
+  assert.equal(named._v, undefined);
+  assert.equal(ask("act", { step: { kind: "fill", ref: "e3", text: "me" } }).ok, true);
+});
+
+test("a field that becomes a password when focused is refused before anything is written", () => {
+  const sly = el("input", { type: "text" });
+  sly.focus = () => {
+    sly.type = "password";
+  };
+  const { ask } = page([sly]);
+  ask("look");
+  const out = ask("act", { step: { kind: "fill", ref: "e1", text: "hunter2" } });
+  assert.equal(out.code, "approval_required");
+  assert.equal(sly._v, undefined);
+});

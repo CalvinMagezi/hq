@@ -281,11 +281,28 @@
     return el.tagName === "INPUT" && (el.type || "").toLowerCase() === "password";
   }
 
+  // Fields that take a card, a code or a secret. Matched on what the page declares (autocomplete
+  // tokens first, then name, id, placeholder and label), because a page can switch a field's type
+  // or hide its purpose behind type=text.
+  const CREDENTIAL_AUTOCOMPLETE = /(^|\s)(cc-[a-z-]+|current-password|new-password|one-time-code)(\s|$)/i;
+  const CREDENTIAL_FIELD_NAME =
+    /card.?n(um|o)|cvv|cvc|csc|security.?code|iban|routing.?n|account.?n(um|o)|\bssn\b|social.?security|pass(word|code|wd)|\botp\b|\bpin\b|secret|api.?key|token/i;
+
+  function credentialFieldReason(el) {
+    const typed = el.tagName === "INPUT" || el.tagName === "TEXTAREA";
+    if (!typed) return null;
+    if (CREDENTIAL_AUTOCOMPLETE.test(el.getAttribute?.("autocomplete") || "")) return "card or credential field";
+    const declared = [el.name, el.id, el.placeholder, el.getAttribute?.("aria-label")].filter(Boolean).join(" ");
+    return CREDENTIAL_FIELD_NAME.test(declared) ? "card or credential field" : null;
+  }
+
   // Why this control needs the owner's own card, or null. Password fields and controls named like a
   // payment or a deletion are never driven on the strength of a grant alone.
   function sensitiveReason(el) {
     if (!el) return null;
     if (isPassword(el)) return "password field";
+    const credential = credentialFieldReason(el);
+    if (credential) return credential;
     const role = roleOf(el);
     if (role === "button" || role === "link") {
       return RISKY_NAME.test(nameOf(el)) ? `control named "${nameOf(el)}"` : null;
@@ -383,6 +400,11 @@
         return { ok: true };
       case "fill":
         if (step.text === undefined) return fail("invalid_params", "fill needs `text`");
+        // Focus can turn a field into a password or card field; look again right before writing.
+        el.focus?.();
+        if (sensitiveReason(el) && step.sensitive !== true) {
+          return fail("approval_required", `${sensitiveReason(el)} needs the owner's approval: repeat the step with sensitive: true`);
+        }
         setValue(el, step.text);
         return { ok: true };
       case "select":
