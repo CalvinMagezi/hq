@@ -46,7 +46,7 @@ class HomeActivity : ComponentActivity() {
             showRecovery()
             return
         }
-        home = HomeSession(this).also { it.show() }
+        home = HomeSession(this, savedInstanceState).also { it.show() }
     }
 
     override fun onStart() {
@@ -62,6 +62,17 @@ class HomeActivity : ComponentActivity() {
     override fun onStop() {
         home?.stop()
         super.onStop()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        home?.widgets?.save(outState)
+    }
+
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        home?.widgets?.result(requestCode, resultCode)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -92,8 +103,9 @@ class HomeActivity : ComponentActivity() {
     }
 }
 
-private class HomeSession(private val activity: HomeActivity) {
+private class HomeSession(private val activity: HomeActivity, savedState: Bundle?) {
     private val repository = LauncherRepository(activity.applicationContext)
+    val widgets = HomeWidgetHost(activity, repository, savedState).also { repository.validWidget = it::isValid }
     private var hqJob: Job? = null
     private var hqState by mutableStateOf<HqState?>(null)
     private var locked by mutableStateOf(true)
@@ -107,11 +119,12 @@ private class HomeSession(private val activity: HomeActivity) {
         val bars = SystemBarStyle.dark(Tokens.Ground.toArgb())
         activity.enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         activity.setContent {
-            HomeScreen(repository, hqState, locked, drawerOpen, { drawerOpen = it })
+            HomeScreen(repository, widgets, hqState, locked, drawerOpen, { drawerOpen = it })
         }
     }
 
     fun start() {
+        widgets.start()
         repository.start()
         observeLock()
         hqJob = activity.lifecycleScope.launch {
@@ -129,6 +142,7 @@ private class HomeSession(private val activity: HomeActivity) {
             observingLock = false
         }
         repository.stop()
+        widgets.stop()
     }
 
     fun closeDrawer() {

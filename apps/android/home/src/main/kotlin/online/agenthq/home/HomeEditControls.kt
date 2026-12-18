@@ -11,7 +11,9 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.shape.CircleShape
@@ -64,16 +66,17 @@ private fun animatorEnabled(resolver: ContentResolver): Boolean =
     Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
 
 @Composable
-internal fun EditDone(done: () -> Unit) {
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+internal fun HomeEditButtons(done: () -> Unit, addWidget: (() -> Unit)?) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Gap, Alignment.CenterHorizontally)) {
+        if (addWidget != null) HomeButton(stringResource(R.string.add_widget), addWidget, pillModifier())
         HomeButton(stringResource(R.string.edit_done), done, pillModifier())
     }
 }
 
 @Composable
-internal fun AddHomePage(add: () -> Unit) {
+internal fun AddHomePage(add: () -> Unit, modifier: Modifier = Modifier) {
     val description = stringResource(R.string.add_home_page)
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         HomeButton(stringResource(R.string.add_page), add, pillModifier().semantics { contentDescription = description })
     }
 }

@@ -32,7 +32,7 @@ class HomeLayoutTest {
             assertEquals(listOf("phone", null, "camera", null, null), migrated.dock)
             assertTrue(store.write(migrated))
             assertEquals(migrated, store.read())
-            assertTrue(file.readText().contains(""""v":2"""))
+            assertTrue(file.readText().contains(""""v":3"""))
         }
     }
 

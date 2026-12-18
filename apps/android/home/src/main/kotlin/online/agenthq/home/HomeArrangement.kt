@@ -18,6 +18,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import kotlinx.coroutines.delay
 
@@ -31,6 +32,13 @@ internal data class HomeTarget(
 
 internal data class HomePress(val target: HomeTarget, val app: LaunchableApp, val position: Offset)
 
+internal data class WidgetPress(
+    val widget: HomeWidgetPlacement,
+    val position: Offset,
+    val anchorOffset: Offset,
+    val bounds: Rect,
+)
+
 internal class HomeArrangement {
     var editing by mutableStateOf(false)
     var menu by mutableStateOf<HomePress?>(null)
@@ -38,6 +46,9 @@ internal class HomeArrangement {
         private set
     var dragged by mutableStateOf<HomePress?>(null)
         private set
+    var draggedWidget by mutableStateOf<WidgetPress?>(null)
+        private set
+    private var pressedWidget: WidgetPress? = null
     var position by mutableStateOf(Offset.Zero)
         private set
     var root: LayoutCoordinates? = null
@@ -51,6 +62,8 @@ internal class HomeArrangement {
     fun unregister(target: HomeTarget) {
         targets.remove(target)
     }
+
+    fun size(target: HomeTarget): IntSize? = targets[target]?.takeIf { it.isAttached }?.size
 
     fun bounds(target: HomeTarget): Rect? {
         val frame = root?.takeIf { it.isAttached } ?: return null
@@ -74,17 +87,28 @@ internal class HomeArrangement {
         if (app == null && (target?.cell is HomeCell.Grid || target?.emptyPage != null)) editing = true
     }
 
+    fun beginWidget(at: Offset, widget: HomeWidgetPlacement) {
+        val cells = widget.coveredCells()
+        val anchor = bounds(HomeTarget(cell = cells.first())) ?: return
+        val end = bounds(HomeTarget(cell = cells.last())) ?: return
+        val footprint = Rect(minOf(anchor.left, end.left), anchor.top, maxOf(anchor.right, end.right), end.bottom)
+        pressedWidget = WidgetPress(widget, at, anchor.center - at, footprint)
+        holdingIcon = true
+    }
+
     fun move(at: Offset, closeDrawer: () -> Unit) {
-        val source = pressed ?: return
         position = at
+        draggedWidget = pressedWidget
+        val source = pressed ?: return
         if (dragged == null && source.target.drawerId != null) closeDrawer()
         dragged = source
     }
 
-    fun end(drop: (HomePress, Offset) -> Unit) {
+    fun end(drop: (HomePress, Offset) -> Unit, dropWidget: (WidgetPress, Offset) -> Unit) {
         val lifted = dragged
         if (lifted != null) drop(lifted, position)
         else if (pressed?.target?.cell != null) menu = pressed
+        draggedWidget?.let { dropWidget(it, position + it.anchorOffset) }
         cancel()
     }
 
@@ -92,6 +116,8 @@ internal class HomeArrangement {
         holdingIcon = false
         pressed = null
         dragged = null
+        pressedWidget = null
+        draggedWidget = null
     }
 }
 
@@ -101,15 +127,17 @@ internal fun Modifier.homeGestures(
     begin: (Offset) -> Unit,
     closeDrawer: () -> Unit,
     drop: (HomePress, Offset) -> Unit,
+    dropWidget: (WidgetPress, Offset) -> Unit,
 ): Modifier {
     val onBegin by rememberUpdatedState(begin)
     val onClose by rememberUpdatedState(closeDrawer)
     val onDrop by rememberUpdatedState(drop)
+    val onDropWidget by rememberUpdatedState(dropWidget)
     return onGloballyPositioned { arrangement.root = it }.pointerInput(arrangement) {
         detectDragGesturesAfterLongPress(
             onDragStart = { onBegin(it) },
             onDrag = { change, _ -> arrangement.move(change.position, onClose) },
-            onDragEnd = { arrangement.end(onDrop) },
+            onDragEnd = { arrangement.end(onDrop, onDropWidget) },
             onDragCancel = arrangement::cancel,
         )
     }
@@ -129,7 +157,7 @@ internal fun FlipPageAtEdge(arrangement: HomeArrangement, pager: PagerState, pag
     val direction = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
     val width = arrangement.root?.size?.width ?: 0
     val step = when {
-        arrangement.dragged == null || width == 0 -> 0
+        (arrangement.dragged == null && arrangement.draggedWidget == null) || width == 0 -> 0
         arrangement.position.x < edge -> -direction
         arrangement.position.x > width - edge -> direction
         else -> 0

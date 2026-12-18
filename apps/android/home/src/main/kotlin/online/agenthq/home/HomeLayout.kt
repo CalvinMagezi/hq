@@ -13,7 +13,8 @@ internal const val HQ_PACKAGE = "online.agenthq.app"
 
 internal const val PAGE_CAPACITY = HOME_COLUMNS * HOME_ROWS
 private const val LEGACY_LAYOUT_VERSION = 1
-private const val LAYOUT_VERSION = 2
+private const val ICON_LAYOUT_VERSION = 2
+private const val LAYOUT_VERSION = 3
 
 internal sealed interface HomeCell {
     data class Grid(val page: Int, val slot: Int) : HomeCell
@@ -25,10 +26,19 @@ internal data class HomeLayout(
     val dock: List<String?>,
     val reduceMotion: Boolean = false,
     val drawerOnly: Set<String> = emptySet(),
+    val widgets: List<HomeWidgetPlacement> = emptyList(),
 ) {
+    private val covered = buildMap {
+        for (widget in widgets) {
+            for (cell in widget.coveredCells()) require(put(cell, widget) == null)
+        }
+    }
+
     init {
         require(grid.isNotEmpty() && grid.size % PAGE_CAPACITY == 0)
         require(dock.size == DOCK_SLOTS)
+        require(widgets.distinctBy { it.appWidgetId }.size == widgets.size)
+        require(covered.keys.all { contains(it) && this[it] == null })
         val occupied = (grid + dock).filterNotNull()
         require(occupied.size == occupied.toSet().size && occupied.none(drawerOnly::contains))
     }
@@ -48,8 +58,15 @@ internal data class HomeLayout(
         is HomeCell.Dock -> cell.slot in dock.indices
     }
 
+    fun widgetAt(cell: HomeCell?): HomeWidgetPlacement? = covered[cell]
+
+    fun isOccupied(cell: HomeCell, exceptWidget: Int? = null): Boolean =
+        this[cell] != null || (widgetAt(cell)?.let { it.appWidgetId != exceptWidget } == true)
+
+    private fun gridCell(index: Int) = HomeCell.Grid(index / PAGE_CAPACITY, index % PAGE_CAPACITY)
+
     fun move(app: String, from: HomeCell, to: HomeCell): HomeLayout {
-        if (from == to || !contains(to) || this[from] != app) return this
+        if (from == to || !contains(to) || widgetAt(to) != null || this[from] != app) return this
         val destination = this[to]
         return editCells(mapOf(from to destination, to to app))
     }
@@ -58,12 +75,12 @@ internal data class HomeLayout(
         if (this[cell] == app) editCells(mapOf(cell to null)).copy(drawerOnly = drawerOnly + app) else this
 
     fun addFromDrawer(app: String, to: HomeCell.Grid): HomeLayout {
-        if (!contains(to) || app in grid || app in dock) return this
+        if (!contains(to) || widgetAt(to) != null || app in grid || app in dock) return this
         val restored = copy(drawerOnly = drawerOnly - app)
         val displaced = this[to] ?: return restored.editCells(mapOf(to to app))
-        val space = if (null in grid) restored else restored.addPage()
-        val vacant = space.grid.indexOf(null)
-        val spare = HomeCell.Grid(vacant / PAGE_CAPACITY, vacant % PAGE_CAPACITY)
+        val vacant = grid.indices.firstOrNull { !isOccupied(gridCell(it)) }
+        val space = if (vacant == null) restored.addPage() else restored
+        val spare = gridCell(vacant ?: grid.size)
         return space.editCells(mapOf(to to app, spare to displaced))
     }
 
@@ -82,12 +99,14 @@ internal data class HomeLayout(
     fun addPage(): HomeLayout = copy(grid = grid + List<String?>(PAGE_CAPACITY) { null })
 
     fun prunePages(): HomeLayout {
-        val lastOccupied = grid.indexOfLast { it != null }
+        val lastOccupied = grid.indices.lastOrNull { isOccupied(gridCell(it)) } ?: -1
         val pages = if (lastOccupied < 0) 1 else lastOccupied / PAGE_CAPACITY + 1
         return copy(grid = grid.take(pages * PAGE_CAPACITY))
     }
 
-    fun reconcile(apps: List<String>): HomeLayout {
+    fun reconcile(apps: List<String>, validWidget: (HomeWidgetPlacement) -> Boolean = { true }): HomeLayout {
+        val keptWidgets = widgets.filter(validWidget)
+        val widgetCells = keptWidgets.flatMap(HomeWidgetPlacement::coveredCells).toSet()
         val installed = apps.toSet()
         val keptGrid = grid.map { it?.takeIf(installed::contains) }
         val keptDock = dock.map { it?.takeIf(installed::contains) }
@@ -95,12 +114,18 @@ internal data class HomeLayout(
         val placed = (keptGrid + keptDock).filterNotNull().toSet()
         val newApps = installed - placed - hidden
         val nextSlot = keptGrid.indexOfLast { it != null } + 1
-        val updated = keptGrid.take(nextSlot) + newApps
-        val expanded = padGrid(updated)
+        val updated = keptGrid.toMutableList()
+        var index = nextSlot
+        for (app in newApps) {
+            while (gridCell(index) in widgetCells) index++
+            if (index == updated.size) updated.add(app) else updated[index] = app
+            index++
+        }
         return copy(
-            grid = expanded + List<String?>((grid.size - expanded.size).coerceAtLeast(0)) { null },
+            grid = padGrid(updated),
             dock = keptDock,
             drawerOnly = hidden,
+            widgets = keptWidgets,
         )
     }
 
@@ -110,6 +135,7 @@ internal data class HomeLayout(
         .put("drawerOnly", encodeSlots(drawerOnly.sorted()))
         .put("grid", encodeSlots(grid))
         .put("dock", encodeSlots(dock))
+        .put("widgets", encodeWidgets(widgets))
         .toString()
 
     companion object {
@@ -126,11 +152,13 @@ internal data class HomeLayout(
             val encoded = JSONObject(json)
             val grid = decodeSlots(encoded.getJSONArray("grid"))
             val dock = decodeSlots(encoded.getJSONArray("dock"))
-            when (encoded.optInt("v", LEGACY_LAYOUT_VERSION)) {
+            val version = encoded.optInt("v", LEGACY_LAYOUT_VERSION)
+            when (version) {
                 LEGACY_LAYOUT_VERSION -> migrate(grid, dock)
-                LAYOUT_VERSION -> HomeLayout(
+                ICON_LAYOUT_VERSION, LAYOUT_VERSION -> HomeLayout(
                     grid, dock, encoded.optBoolean("reduceMotion"),
                     encoded.optJSONArray("drawerOnly")?.let(::decodeSlots).orEmpty().filterNotNull().toSet(),
+                    if (version == LAYOUT_VERSION) decodeWidgets(encoded.getJSONArray("widgets")) else emptyList(),
                 )
                 else -> null
             }
