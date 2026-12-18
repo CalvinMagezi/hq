@@ -6072,7 +6072,7 @@
     <string name="brief_slot_midday">Moving</string>
     <string name="brief_slot_evening">Today in review</string>
     <string name="control_section">HQ control of this phone</string>
-    <string name="control_intro">Each switch is off until you turn it on. HQ never reads your notifications or how you use apps. A Stop button shows whenever HQ is acting.</string>
+    <string name="control_intro">Each switch is off until you turn it on. Your notifications and how you use apps stay on this phone. HQ and its models never see them. A Stop button shows whenever HQ is acting.</string>
     <string name="control_rung1_title">Small switches</string>
     <string name="control_rung1_detail">Lets HQ set modes and other small things you choose, such as Do Not Disturb.</string>
     <string name="control_rung2_title">Home screen</string>
@@ -6080,6 +6080,17 @@
     <string name="control_rung3_title">Mac shell</string>
     <string name="control_rung3_detail">Lets HQ on your Mac grant permissions to this phone over a USB cable. It turns off by itself after 15 minutes or when the screen goes off.</string>
     <string name="control_rung_minutes_left">Turns off in %1$s min</string>
+    <string name="notifs_listener_label">HQ notifications on this phone</string>
+    <string name="notifs_title">Notifications on this phone</string>
+    <string name="notifs_detail">The HQ home screen can show your notifications, and you can reply there. They stay on this phone, in memory only.</string>
+    <string name="notifs_needs_switch">Turn on Small switches first.</string>
+    <string name="notifs_needs_access">Allow notification access for HQ in Android.</string>
+    <string name="notifs_restricted_hint">Android may ask you to allow restricted settings first. Open App info, tap the three dots, then Allow restricted settings.</string>
+    <string name="notifs_open_access">Open notification access</string>
+    <string name="notifs_open_app_info">Open App info</string>
+    <string name="notifs_access_on">Notification access is on.</string>
+    <string name="notifs_clear">Clear what HQ holds now</string>
+    <string name="notifs_cleared">Cleared.</string>
     <string name="control_channel_name">HQ is acting</string>
     <string name="control_acting_title">HQ is acting on your phone</string>
     <string name="control_acting_text">Press Stop to end it now.</string>

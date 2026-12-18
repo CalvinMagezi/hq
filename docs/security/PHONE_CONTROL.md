@@ -10,7 +10,32 @@ else: not to a model, not to HQ, not into the vault, not into a log. Using eithe
 from the owner; nothing here assumes it. App usage also falls under `docs/security/ADOPTION_DATA.md`. The control package's own
 guard is `apps/android/app/src/test/kotlin/example/hq/spike/control/ControlBoundaryTest.kt`: it fails the build if that package
 imports anything that reads the screen, notifications or usage, or opens a network connection. The listener and usage threads add
-the same kind of test for their own packages.
+the same kind of test for their own packages (`NotifsBoundaryTest` for the listener).
+
+## Notifications on the phone (rung 1)
+
+The phone's own notifications are read by `example.hq.spike.notifs.HqNotificationListener`, only to show them to the owner on this
+phone: dots and a panel on the HQ home screen, and a reply in place. The guard is
+`apps/android/app/src/test/kotlin/example/hq/spike/notifs/NotifsBoundaryTest.kt`. It fails the build if the package can reach the
+network, HQ, the launcher's state, a log or a file, or if anything that talks to HQ or a model imports it.
+
+- **Held only while Small switches is on**, and only after the owner allows notification access in Android. Turning the switch off,
+  the grant going away or the service stopping empties it.
+- **Memory only.** Nothing is written to disk, a log, the vault or the HQ state. The shade is the source of truth: the listener
+  refills from it when it connects and when the phone unlocks. The only stored thing is the owner's mute list, package names only.
+- **The deny list runs first**, on the package name alone, before any word of the notification is read: `ScreenContextRules.denied`
+  (banks, wallets, money, password managers, authenticators, system UI, the lock screen, HQ itself). Muted apps, ongoing notices,
+  group summaries and notifications the app marked secret are not held either.
+- **While the phone is locked** every title and text is dropped and only per-app counts remain. Words return on unlock.
+- **Held at most six hours and 200 rows**, oldest dropped first.
+- **The door for the launcher** is `content://<appId>.notifs`, protected by the same signature permission as the HQ state:
+  `status`, `counts` (per app, locked or not) and `rows` (words, only while unlocked), plus `call("reply" | "mute" | "unmute")`.
+  A call checks the caller's permission itself.
+- **Reply in place** goes through the notification's own reply box and through `PhoneControl` like any action (`notif.reply`:
+  the rung, the HQ is acting notice with Stop, the audit of ids and codes). A repeated request id never sends twice. The text the
+  owner types is never logged or audited. A model never starts a reply: the owner types it on the phone.
+- There is no summary, no search by a model and no "ask HQ about this notification". Using a notification with a model would need
+  a new, explicit decision from the owner.
 
 ## The ladder
 

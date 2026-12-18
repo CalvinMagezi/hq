@@ -26,6 +26,7 @@ import example.hq.spike.control.PhoneControl
 import example.hq.spike.control.Rung
 import example.hq.spike.control.Who
 import example.hq.spike.home.HqStateFeed
+import example.hq.spike.notifs.NotifStore
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
 
@@ -82,6 +83,8 @@ internal fun ControlCard() {
                         checked = on,
                         onCheckedChange = { next ->
                             if (next) PhoneControl.enable(rung, Who.Owner) else PhoneControl.disable(rung)
+                            // Turning Small switches off also drops every notification held for the HQ home screen.
+                            if (!next && rung == Rung.Switches) NotifStore.clear()
                             state = PhoneControl.state()
                         },
                         colors = SwitchDefaults.colors(
@@ -95,6 +98,7 @@ internal fun ControlCard() {
                     )
                 }
             }
+            NotifListenerRow(rungOn = Rung.Switches in state.on)
         }
     }
 }
