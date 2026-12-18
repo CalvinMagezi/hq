@@ -18,4 +18,5 @@ dependencyResolutionManagement {
 }
 rootProject.name = "agenthq-android"
 include(":app")
+include(":home")
 include(":lint-checks")
