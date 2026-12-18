@@ -203,8 +203,9 @@ expect "the binary is a root-owned plain file" test "$(stat -c '%u %a' /usr/loca
 expect "the trusted key is the one passed" cmp -s "$work/pub" /etc/hq/update.pub
 expect "no update is left half done" test "$(jq -r '.in_progress' /var/lib/hq-update/state.json)" = null
 if command -v systemd-analyze > /dev/null; then
-    expect "the installed unit files pass systemd-analyze verify" \
-        test -z "$(systemd-analyze verify /etc/systemd/system/hq-update.service /etc/systemd/system/hq-update.timer 2>&1)"
+    systemd-analyze verify /etc/systemd/system/hq-update.service /etc/systemd/system/hq-update.timer > "$work/analyze.out" 2>&1 || true
+    expect "the installed unit files pass systemd-analyze verify" test ! -s "$work/analyze.out"
+    [ ! -s "$work/analyze.out" ] || sed 's/^/        /' "$work/analyze.out" >&2
 fi
 # A short health wait keeps the failing cases quick.
 printf 'health_tries = 3\nhealth_interval_secs = 1\n' > "$work/conf.add"
