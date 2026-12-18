@@ -45,6 +45,12 @@ for path in /etc/hq /opt/hq /var/lib/hq-update /usr/local/bin/hq /usr/local/bin/
 done
 id hq > /dev/null 2>&1 && die "user hq already exists: this is not a clean machine"
 
+# Hosted CI images leave /usr/local/bin writable by everyone. install.sh and the unit's wrapper
+# refuse to run a root program from such a folder, rightly, so a clean machine for this test is one
+# where only root can write there. The old mode is put back on exit.
+bin_mode=$(stat -c %a /usr/local/bin)
+[ $((8#$bin_mode & 8#022)) -eq 0 ] || chmod go-w /usr/local/bin
+
 work=$(mktemp -d /tmp/hq-update-e2e.XXXXXX)
 site="$work/site"
 lib=/usr/local/lib/hq-e2e
@@ -63,6 +69,7 @@ cleanup() {
         /etc/systemd/system/hq.service.d /etc/systemd/system/hq-update.service \
         /etc/systemd/system/hq-update.timer "$work"
     userdel hq 2> /dev/null
+    chmod "$bin_mode" /usr/local/bin
     rm -f /etc/systemd/system/hq.service.bak
 }
 trap cleanup EXIT
