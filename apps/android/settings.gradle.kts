@@ -1,4 +1,7 @@
 pluginManagement {
+    plugins {
+        id("androidx.baselineprofile") version "1.6.0-alpha04"
+    }
     repositories {
         google()
         mavenCentral()
@@ -19,4 +22,5 @@ dependencyResolutionManagement {
 rootProject.name = "agenthq-android"
 include(":app")
 include(":home")
+include(":baselineprofile")
 include(":lint-checks")

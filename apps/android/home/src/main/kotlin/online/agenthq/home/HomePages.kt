@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -64,7 +65,7 @@ internal fun HomePages(
             overscrollEffect = if (reduceMotion) null else rememberOverscrollEffect(),
             flingBehavior = homePagerFling(pager, reduceMotion),
             userScrollEnabled = !arrangement.holdingIcon,
-            modifier = Modifier.weight(1f).fillMaxWidth().semantics {
+            modifier = Modifier.weight(1f).fillMaxWidth().testTag("home-pager").semantics {
                 customActions = buildList {
                     add(CustomAccessibilityAction(drawerLabel) { openDrawer(); true })
                     if (pager.currentPage != TODAY_PAGE && visibility.showIconGrid) {

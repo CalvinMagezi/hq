@@ -1,0 +1,2 @@
+# One wildcard for the whole small module until a device-generated profile replaces this file.
+HSPLonline/agenthq/**;->**(**)**
