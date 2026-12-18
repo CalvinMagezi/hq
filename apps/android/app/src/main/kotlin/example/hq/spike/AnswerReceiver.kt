@@ -31,6 +31,11 @@ class AnswerReceiver : BroadcastReceiver() {
         val id = intent.getStringExtra(ID) ?: return
         val answer = intent.getStringExtra(ANSWER) ?: return
         val session = intent.getStringExtra(SESSION)
+        // A sample from Settings: it says what was tapped and sends nothing anywhere.
+        if (AlertPoster.isTest(id)) {
+            AlertPoster.testAnswered(context, id, answer)
+            return
+        }
         val kind = intent.getStringExtra(KIND)
         val dialog = intent.getBooleanExtra(DIALOG, false)
         val title = intent.getStringExtra(TITLE).orEmpty()

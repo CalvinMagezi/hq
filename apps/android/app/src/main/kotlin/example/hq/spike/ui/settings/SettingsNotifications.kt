@@ -143,6 +143,10 @@ internal fun Notifications(ui: SettingsUi, actions: SettingsActions) {
             Box(Modifier.padding(start = 8.dp, top = 4.dp)) { DialogButton(stringResource(R.string.notif_open_android_settings)) { actions.onFix(PhoneFix.ScreenLock) } }
             Text(stringResource(R.string.notif_then_screen_lock), style = SmallText, color = Mts.InkMuted, modifier = Modifier.padding(start = 20.dp, end = 20.dp))
         }
+        // A sample ask, so the owner (and a paired watch) can be seen showing both wordings without waiting for a real one.
+        val testContext = androidx.compose.ui.platform.LocalContext.current
+        Text(stringResource(R.string.notif_test_line), style = SmallText, color = Mts.InkMuted, modifier = Modifier.padding(start = 20.dp, top = 12.dp, end = 20.dp))
+        Box(Modifier.padding(start = 8.dp, top = 4.dp)) { DialogButton(stringResource(R.string.notif_test_button)) { AlertPoster.postTest(testContext) } }
         Label(stringResource(R.string.notif_group_channels))
         Group {
             n.channels.forEachIndexed { i, c ->

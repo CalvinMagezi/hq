@@ -76,6 +76,40 @@ object AlertPoster {
     @JvmStatic
     fun channels(): List<NotificationChannel> = appContext?.let { channels(it) } ?: emptyList()
 
+    /** The ids of the two sample asks Settings can post; an answer to one never leaves the phone. */
+    const val TEST_GENERAL = "test_notice_general"
+    const val TEST_DETAIL = "test_notice_detail"
+
+    @JvmStatic
+    fun isTest(id: String): Boolean = id == TEST_GENERAL || id == TEST_DETAIL
+
+    /**
+     * Posts two sample asks: one in general words, one with details and buttons, whatever the owner's switches say, so the
+     * owner can see both on the phone and on a paired watch. They carry no real request, and their buttons only say what was tapped.
+     */
+    @JvmStatic
+    fun postTest(c: Context) {
+        val nm = c.getSystemService(NotificationManager::class.java)
+        val facts = example.hq.spike.data.NoticeFacts(c.getString(R.string.notice_test_label), "R1", c.getString(R.string.notice_test_wrist), true)
+        val card = InboxCard(
+            TEST_GENERAL, CardKind.Approval, c.getString(R.string.notice_test_label), c.getString(R.string.notice_test_body), "", "",
+            example.hq.spike.ui.inbox.CardIcon.Info, null, true, "Allow", null, "", "pending", notice = facts,
+        )
+        nm.notify(notificationId(TEST_GENERAL), build(c, card, details = false, quiet = false))
+        nm.notify(notificationId(TEST_DETAIL), build(c, card.copy(id = TEST_DETAIL), details = true, quiet = false))
+    }
+
+    /** What a tap on a sample's button says: the button, and that nothing was sent. */
+    @JvmStatic
+    fun testAnswered(c: Context, id: String, answer: String) {
+        val nm = c.getSystemService(NotificationManager::class.java)
+        val button = c.getString(if (answer == "approve") R.string.notice_action_allow_once else R.string.notice_action_decline)
+        nm.notify(
+            notificationId(id),
+            simple(c, NEEDS, c.getString(R.string.notice_test_answered_title), c.getString(R.string.notice_test_answered_body, button), open(c)),
+        )
+    }
+
     /** The Android notification number for an inbox id, the same each time so an answer can replace the question. */
     @JvmStatic
     fun notificationId(id: String): Int = ID_BASE + Math.abs(id.hashCode() % ID_SPAN)
@@ -146,9 +180,12 @@ object AlertPoster {
             o.getString("id"), o.optString("kind", ""), o.optString("title", ""), o.optString("description", ""), o.optString("state", ""),
             o.optString("created_at", ""), meta?.optString("link")?.ifBlank { null }, extra?.optString("source_task")?.ifBlank { null }, extra?.optString("val_kind")?.ifBlank { null },
             (0 until (acts?.length() ?: 0)).map { acts!!.getString(it) }, example.hq.spike.data.alertDialog(meta),
+            // The call HQ read, so an approval's details are HQ's own plain words and a card that can be answered as it stands gets its buttons.
+            approval = example.hq.spike.data.approvalFacts(meta),
             signInDevice = example.hq.spike.data.signInDevice(meta),
             chat = if (o.isNull("chat")) null else o.optString("chat", "").ifBlank { null },
             hasChat = o.has("chat"),
+            notice = example.hq.spike.data.NoticeFacts.parse(o.optJSONObject("notice_words")),
         )
     }
 
@@ -286,6 +323,10 @@ object AlertPoster {
             // A reminder's words reach the lock screen when the owner allows it; the public version stays the general one.
             .setVisibility(if (card.kind == CardKind.Reminder && showReminderText(c)) Notification.VISIBILITY_PUBLIC else Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(publicVersion(c, channel))
+        // A notice in general words says why, so the owner need not guess; a reminder and a sign-in are worded by their own rules.
+        if (needs && !details && card.kind != CardKind.Reminder && card.kind != CardKind.SignIn) {
+            b.setSubText(NoticeWords.whyWords(c, NoticeWords.why(showDetails(c), deviceSecure(c))))
+        }
         if (needs) actions(c, card, details).forEach { b.addAction(it) }
         return b.build()
     }
