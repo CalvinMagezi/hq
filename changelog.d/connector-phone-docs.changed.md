@@ -1,0 +1,1 @@
+**The Claude connector docs now cover the phone route step by step.** Register the phone with an edge, turn the connector on, open the connection window and approve, all from the app, with the one catch about where the consent page opens.

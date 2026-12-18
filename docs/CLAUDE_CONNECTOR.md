@@ -117,6 +117,34 @@ mcp_connector:
 - Details, the checks on every request, and what the forwarder must hand over:
   `docs/security/CONNECTOR_TLS.md`.
 
+### On a phone, step by step
+
+This route was run end to end with a phone, a small server running `hq edge` and a wildcard DNS
+record, and a real claude.ai account. The phone has no shell, so everything below is done in the
+app (Pairing, then Public address) except the edge machine's two commands.
+
+1. **The edge machine.** Install `hq` from a signed release, set `edge.enabled`, `edge.domain`
+   (for example `edge.example.com`), `edge.relay` and `edge.invite_bind` as in `docs/EDGE.md`, add
+   one wildcard `A` record (`*.edge.example.com`) to the machine, and open TCP 443 and the relay's
+   UDP ports. Open `invite_bind`'s UDP port only while you invite a device.
+2. **Register the phone.** On the edge run `hq edge invite`. In the app, choose Register with an
+   edge, paste the link, and type the six digits the phone shows into the edge's prompt. The
+   phone now has a public name (`<id>.edge.example.com`) and uses the edge's relay.
+3. **Turn the connector on.** In the same section choose Let Claude connect here and read the
+   note about the certificate authority's agreement. HQ writes the connector settings for the
+   phone's name, restarts, and gets its own certificate through the edge (a minute or two).
+   `https://<id>.edge.example.com/.well-known/oauth-protected-resource` then answers from outside.
+4. **Connect Claude.** In the app choose Allow a new connection, then in Claude add a custom
+   connector with the address shown and press Connect.
+5. **Approve.** The consent page is on the phone's own loopback address
+   (`authorize_url: http://127.0.0.1:<port>`), so it is never public. A browser on the same
+   device opens it directly. From another computer the redirect lands on that computer's own
+   loopback address, so the request has to be finished on the phone (see Troubleshooting).
+
+What it costs: the edge machine (the smallest cloud instance is enough) and nothing per message.
+The phone must be on and reachable; whether it stays reachable while idle is device specific, so
+test it before relying on it.
+
 ## Connect
 
 1. In HQ, open Settings, then Claude connector, and choose **Allow a new connection** (or run
@@ -189,6 +217,11 @@ approved it. A refresh token used twice ends its connection and tells you, since
 copy exists somewhere else.
 
 ## Troubleshooting
+
+- **Claude's redirect lands on `127.0.0.1` and shows another HQ or nothing** (phone route, Claude
+  opened on another computer): that address is the computer's own, not the phone's. Finish the
+  connection in a browser on the phone, or open the same `/oauth/authorize?...` address there
+  while the window is open.
 
 - **"HQ is not accepting new connections right now"**: the window is closed. Allow a new
   connection in Settings and press Connect again.
