@@ -1674,7 +1674,7 @@ something else, give HQ a harness profile for OpenClaw instead.
 ### The Agentic Stack: specialists that pull their tasks
 
 An interactive pane is the slow way to use these agents. The faster one is to name them in
-your stack and assign them tasks. The words are Kola Academy's: a *stack* of *specialists*,
+your stack and assign them tasks. The words come from an agentic-freelancing internship: a *stack* of *specialists*,
 each with a lane, directed toward outcomes a person reviews
 (`docs/plans/agentic-stack.md`).
 

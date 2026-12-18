@@ -2633,7 +2633,7 @@ fn archiving_hides_a_task_but_keeps_everything_it_holds_and_restoring_brings_it_
     link(&db, "tk-1", LINK_URL, "https://example.com/x").unwrap();
     claim_as(&db, "tk-1", "alpha").unwrap();
 
-    db.with_conn(|c| archive_task(c, "tk-1", false, "calvin"))
+    db.with_conn(|c| archive_task(c, "tk-1", false, "ana"))
         .unwrap();
     assert!(list_active(&db).is_empty());
     assert_eq!(list_archived(&db), ["tk-1"]);
@@ -2654,7 +2654,7 @@ fn archiving_hides_a_task_but_keeps_everything_it_holds_and_restoring_brings_it_
             .is_empty()
     );
 
-    let back = db.with_conn(|c| restore_task(c, "tk-1", "calvin")).unwrap();
+    let back = db.with_conn(|c| restore_task(c, "tk-1", "ana")).unwrap();
     assert!(back.archived_at.is_none());
     assert_eq!(list_active(&db), ["tk-1"]);
     assert_eq!(
@@ -2724,9 +2724,9 @@ fn a_purge_needs_an_archive_first_and_removes_everything_but_the_audit() {
         .unwrap_err()
         .to_string();
     assert!(err.contains("archive it first"), "{err}");
-    db.with_conn(|c| archive_task(c, "tk-1", false, "calvin"))
+    db.with_conn(|c| archive_task(c, "tk-1", false, "ana"))
         .unwrap();
-    db.with_conn(|c| purge_task(c, "tk-1", "calvin")).unwrap();
+    db.with_conn(|c| purge_task(c, "tk-1", "ana")).unwrap();
     assert!(db.with_conn(|c| get_task(c, "tk-1")).unwrap().is_none());
     let left: i64 = db
         .with_conn(|c| {
@@ -2842,7 +2842,7 @@ fn a_task_entering_blocked_stamps_when_and_leaving_it_clears_why() {
     let patch = TaskPatch {
         status: Some(STATUS_BLOCKED.into()),
         blocked_reason: Some(Some("waiting on the API key".into())),
-        waiting_on: Some(Some("Calvin".into())),
+        waiting_on: Some(Some("Ana".into())),
         ..Default::default()
     };
     let blocked = db
@@ -2852,7 +2852,7 @@ fn a_task_entering_blocked_stamps_when_and_leaving_it_clears_why() {
         blocked.blocked_reason.as_deref(),
         Some("waiting on the API key")
     );
-    assert_eq!(blocked.waiting_on.as_deref(), Some("Calvin"));
+    assert_eq!(blocked.waiting_on.as_deref(), Some("Ana"));
     assert!(blocked.blocked_since.is_some());
     let moving = move_to(&db, "tk-1", STATUS_IN_PROGRESS).unwrap();
     assert!(

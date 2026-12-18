@@ -440,6 +440,8 @@ jobs:
           persist-credentials: false
       - name: Scan tracked files against the in-repo baseline
         run: bash scripts/personal-data-scan.sh
+      - name: The owner's own name stays out of the tree, and the check says so
+        run: bash scripts/ci/personal-data-owner-test.sh
       - name: Retired names stay retired
         run: bash scripts/retired-names-check.sh
       - name: Every embedded release key is release/minisign.pub

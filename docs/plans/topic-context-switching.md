@@ -6,19 +6,19 @@ Study, 2026-12-05. Nothing is built. Read against `main` at 9afcc8d (#950). Comp
 
 ## 0. The short version
 
-Calvin's ask: while he talks, the harness (not the model) works out which subject he is on, and puts a small block in front of HQ with links to the right notes, tasks and earlier messages. He can jump to something else and come back, and the connections feed the graph.
+The owner's ask: while the owner talks, the harness (not the model) works out which subject they are on, and puts a small block in front of HQ with links to the right notes, tasks and earlier messages. They can jump to something else and come back, and the connections feed the graph.
 
 What I found in the code, in order of importance:
 
 1. **There is already a place for this, and it is the right place.** Each turn builds a "turn note" that goes just before the owner's message (`session/loop.rs`, `TURN_CONTEXT_HEADER`). The LLM layer puts its cache breakpoint on the message *before* that note (`hq-llm` `block_before_turn_context`). So the note is, by design, the region that may change every turn without hurting the cache. Memory recall, the owner's clock and the host line already live there. The topic card belongs there too.
 2. **The topic index is in the wrong place.** Today it is appended to the end of *history*, before the note (`fold/topic_index.rs`, called from `history_from`). That keeps it out of the system prompt, which is good, but it sits between the last history message and the cache breakpoint. On providers that need an explicit breakpoint (Anthropic, Claude via OpenRouter) the breakpoint lands on the index message, and the next turn's request puts two new messages where the index was, so the cached history is not a prefix any more. Providers that cache by plain prefix (Gemini, OpenAI style) are not hurt. I reasoned this from the code and did not measure it; section 7 has the test that settles it. The fix is free: render the index inside the note.
-3. **Nothing decides "which topic is this message about" at turn time today.** A message gets a topic only if it was sent from inside a topic, was a swipe-reply to a filed message, or is a helper post stamped with a work id. Everything else is "loose" and is sorted later, in batches, by the opt-in classifier (`topics.classify`, default off), which needs a model call and runs after the fact. So the model sees the flat chat plus a list of names and has to choose to call `topic_read`. That is the "depends on the LLM" part Calvin wants gone.
+3. **Nothing decides "which topic is this message about" at turn time today.** A message gets a topic only if it was sent from inside a topic, was a swipe-reply to a filed message, or is a helper post stamped with a work id. Everything else is "loose" and is sorted later, in batches, by the opt-in classifier (`topics.classify`, default off), which needs a model call and runs after the fact. So the model sees the flat chat plus a list of names and has to choose to call `topic_read`. That is the "depends on the LLM" part the owner wants gone.
 4. **The heavy lifting can be done with parts already on the device.** A 256-dimension-class static embedding model (Model2Vec, `potion-base-8M`) is already used for memory recall, at well under a millisecond per text on a budget phone, with a 60 ms budget and a plain-words fallback. Chat search has FTS5. Topics have names, one-line summaries, tasks (via initiatives) and, soon, notes (V3). A router that scores a message against those needs no model call.
 5. **Be honest about what this saves.** The topic card is a few hundred tokens against an average 52,000-token chat call. It will not move the token bill by itself. Its value is in avoided round trips (each avoided "let me search for where we were" is one more 50k-token call) and in not losing the thread after a switch. So the success measure is **model calls and searches per owner message, plus recall after a switch**, not "tokens in the card".
 
-Recommended first slice: **PR 1, move the topic index into the turn note** (small, fixes a likely cache leak, prerequisite for everything else), then **PR 2, the router in shadow mode** (logs what it would have chosen, injects nothing, so we get real accuracy numbers from Calvin's own use before any card reaches a model).
+Recommended first slice: **PR 1, move the topic index into the turn note** (small, fixes a likely cache leak, prerequisite for everything else), then **PR 2, the router in shadow mode** (logs what it would have chosen, injects nothing, so we get real accuracy numbers from the owner's own use before any card reaches a model).
 
-Decisions only Calvin can make are in section 9.
+Decisions only the owner can make are in section 9.
 
 ## 1. Current state
 
@@ -71,7 +71,7 @@ Measured (live ledger via `budget_status`, last 3 days, counts only):
 Not measured, and why it matters here:
 
 * **Real main-chat numbers** (chatter share, per-message call counts). The main chat lives on the phone; the Mac copy is a Dec 3 snapshot with 2 messages in it (`topics-measures`).
-* **The real-model recall run** (`cargo test -p hq-agent --test topic_recall -- --ignored`) has never been run. It needs a provider on Calvin's Mac.
+* **The real-model recall run** (`cargo test -p hq-agent --test topic_recall -- --ignored`) has never been run. It needs a provider on the owner's Mac.
 * **How the 52k splits.** From config I estimate system plus tools at about 10,000 tokens (41.7 KB), history at 6,000 to 18,000, and the rest, often 40% or more, is tool results and growth inside the loop. That is an estimate from constants, not a trace. A counts-only section log per call (system, tools, history, index, note, loop growth) is cheap and should be the first measurement.
 * **Whether Topics is switched on on the phone.** `config_edit get topics.enabled` is not an exposed key, so I could not read it. If it is off, the 70% number has no index in it and the cache finding in section 0 is a prediction for when it is switched on.
 * **Router latency.** No router exists. Estimates are in section 2.4 and are labelled as such.
@@ -114,7 +114,7 @@ A second topic is reported when its score is at least 80% of the first (a messag
 * Runs once per owner message, after the message is saved and filed (so it knows the message id, the explicit topic and `reply_to`), before the session is built. One call site per history builder: `ws/mod.rs` (new module, a few lines in the 2,139-line file) and `hq-relay/src/main_chat.rs`, next to the existing `history_from` call.
 * Never runs for: off-the-record messages, Private chats, guests, MCP callers' questions, helper turns. The same gate `learns_from_turn` uses for memory recall.
 * State: `topic_focus(thread_id, topic_id, since, last_message_id)` (one row), `topic_vectors(topic_id, model, sig_hash, vector)`, a signature FTS table, and `topic_route_log` (section 7). All derived, device-only, rebuildable. An edit or regenerate that deletes messages restores focus from the log.
-* It does **not** file the message. Filing changes what Calvin sees (cards, auto-fold), so it stays with the owner, the composer and the classifier. Optional later: high-confidence routes file with source `classifier` behind a setting (option H).
+* It does **not** file the message. Filing changes what the owner sees (cards, auto-fold), so it stays with the owner, the composer and the classifier. Optional later: high-confidence routes file with source `classifier` behind a setting (option H).
 
 ### 2.4 Cost and latency (estimates, not measurements)
 
@@ -130,11 +130,11 @@ A second topic is reported when its score is at least 80% of the first (a messag
 
 Memory: signatures are one vector per topic, a few KB total. No per-message vectors are stored. The model is already resident for memory recall (about 36 MB); if it is not on the device the router runs on lexical and explicit signals only.
 
-A model call on low confidence (the "cheap model" in the brief) would add roughly 0.4 to 1.5 s before the main call and send the message and topic names to the `context_fold.model` provider, which is the privacy cost Calvin set a rule against. In money it is negligible (about 1,000 input tokens). I recommend **not** putting it in the hot path (option G). Low confidence already degrades safely to "no card", and the main model can still call `topic_read`.
+A model call on low confidence (the "cheap model" in the brief) would add roughly 0.4 to 1.5 s before the main call and send the message and topic names to the `context_fold.model` provider, which is the privacy cost the owner set a rule against. In money it is negligible (about 1,000 input tokens). I recommend **not** putting it in the hot path (option G). Low confidence already degrades safely to "no card", and the main model can still call `topic_read`.
 
 ### 2.5 The coverage problem
 
-A router can only route to subjects that exist. Today topics exist from initiatives (automatic), from hand folds, and from the classifier if it is on. Calvin's example, "building an app, then a video about something else", will often be two subjects with **no topic row at all**.
+A router can only route to subjects that exist. Today topics exist from initiatives (automatic), from hand folds, and from the classifier if it is on. The owner's example, "building an app, then a video about something else", will often be two subjects with **no topic row at all**.
 
 Two ways to cover that, and I recommend the first now and the second only if the shadow data shows a gap:
 
@@ -221,7 +221,7 @@ Edges that exist or are planned:
 
 New derived table `topic_edges(topic_id, kind, ref, weight, first_at, last_at)`, kinds `note_seen`, `entity`, `co_focus`. Capture happens where `ws/record.rs` already scans tool results for topic ids (`topic_ids_in_result`): scan for vault paths the same way, only when the band was `Confident` or better, only for notes outside Private folders, and cap per turn.
 
-**Respecting V3 decision 3 ("no guessing by content").** Membership stays exactly as V3 says: tasks and owner-bound folders. "Seen with" is observation of what HQ actually opened, shown in the card under its own label and never displayed as a member in the UI. An owner tap ("Add to topic") promotes it to V3's `source = owner`. That is a deliberate widening of the card beyond V3 5.4 ("the topic index does not gain note titles"), so it needs Calvin's yes (section 9).
+**Respecting V3 decision 3 ("no guessing by content").** Membership stays exactly as V3 says: tasks and owner-bound folders. "Seen with" is observation of what HQ actually opened, shown in the card under its own label and never displayed as a member in the UI. An owner tap ("Add to topic") promotes it to V3's `source = owner`. That is a deliberate widening of the card beyond V3 5.4 ("the topic index does not gain note titles"), so it needs the owner's yes (section 9).
 
 Durable graph, later and optional: when a topic settles, write one `_graph/topic-<tag>.md` page with typed lines (`- covers: [[note]]`, `- relates: [[other topic]]`) so the existing index picks it up with evidence paths. One write per settle, never per turn.
 
@@ -241,16 +241,16 @@ Rules, each with the test that enforces it:
 
 ### 7.1 Shadow mode (the main source of truth, no labelling work)
 
-`topics.route = off | shadow | card`, default `card` since 2026-12-07 (it was `off` at the first build; Calvin chose to run it live and give feedback, `shadow` and `off` stay one setting away), switched from chat with `config_edit` like `daemon.memory_recall`. In `shadow` the router runs and writes `topic_route_log` (message id, top 3 topic ids and scores, band, signal bitmap, latency, whether the embedding was available, card size it would have had). No text. Nothing is injected.
+`topics.route = off | shadow | card`, default `card` since 2026-12-07 (it was `off` at the first build; the owner chose to run it live and give feedback, `shadow` and `off` stay one setting away), switched from chat with `config_edit` like `daemon.memory_recall`. In `shadow` the router runs and writes `topic_route_log` (message id, top 3 topic ids and scores, band, signal bitmap, latency, whether the embedding was available, card size it would have had). No text. Nothing is injected.
 
-Free labels arrive from Calvin's own actions: sending from inside a topic, a swipe reply, moving or folding a message, a `#tag`. Each is ground truth for the stretch around it. A script (`scripts/measure/route-shadow.py`, counts only, like `chat-baseline.py`) scores:
+Free labels arrive from the owner's own actions: sending from inside a topic, a swipe reply, moving or folding a message, a `#tag`. Each is ground truth for the stretch around it. A script (`scripts/measure/route-shadow.py`, counts only, like `chat-baseline.py`) scores:
 
 * top-1 accuracy by band, abstain rate, **wrong-confident rate** with a Wilson upper bound (the helper already exists in `common/topics.rs`)
 * switch detection precision and recall
 * latency p50 and p95 on the A32
 * card size distribution
 
-Gate to turn the card on: wrong-confident at most 3% (upper bound under 6%) on at least 100 labelled confident decisions, p95 under 40 ms, card under 400 tokens. Numbers are proposals for Calvin to change.
+Gate to turn the card on: wrong-confident at most 3% (upper bound under 6%) on at least 100 labelled confident decisions, p95 under 40 ms, card under 400 tokens. Numbers are proposals for the owner to change.
 
 ### 7.2 Offline eval (CI)
 
@@ -266,7 +266,7 @@ Extend `tests/common/topics.rs` (three invented subjects, 120 messages) with the
 | Recall after a switch | `topic_recall.rs` gains an arm `flat + card` beside `flat` and `topic only` | gate 0.88 recall, 0.12 leakage | needs a provider |
 | What the 52k is made of | counts-only section log per call | unknown | PR 1 can add it |
 
-**Needs Calvin's Mac:** the real-model recall run, and the real main-chat baseline (`hq backup pull`, restore to a scratch folder, `chat-baseline.py --threads main`). Both were already open from PR 895. The shadow log removes the need for hand labels but not for these two runs.
+**Needs the owner's Mac:** the real-model recall run, and the real main-chat baseline (`hq backup pull`, restore to a scratch folder, `chat-baseline.py --threads main`). Both were already open from PR 895. The shadow log removes the need for hand labels but not for these two runs.
 
 ## 8. Options, ranked
 
@@ -279,13 +279,13 @@ Effort: S under a day of agent work, M a few days, L a week or more.
 | 3 | **A: the card, router without a model** | M | medium | the core ask | wrong confident card misleads HQ for a turn (mitigated by wording, bands, and flat history still there); card ignored by weak models |
 | 4 | **D: resume packet and earlier-messages lane** | M | low | the "continue where we left off" part; works without topics existing | stale summary served (existing validity rule covers it); snippet leaks cross-subject text (owner words only, 70 chars) |
 | 5 | **E: observed-use links and `topic_edges`** | M | medium | graph feed, notes in the card | widens V3's "no guessing"; wrong links accumulate (weights decay, cap, owner can remove) |
-| 6 | **H: router replaces most classifier calls, optional filing** | M | medium | fewer model calls, topics fill themselves | filing changes what Calvin sees; wrong filing is visible |
+| 6 | **H: router replaces most classifier calls, optional filing** | M | medium | fewer model calls, topics fill themselves | filing changes what the owner sees; wrong filing is visible |
 | 7 | **I: concept page per settled topic** | L | low | graph in its own idiom | clutter in `_graph`; only after E proves useful |
 | not now | **F: topic-scoped history** (replace the flat tail with the topic's tail) | L | high | smaller prompts, less cross-subject leakage | every switch rewrites up to 18k tokens of cached history; breaks cross-topic references; against spec 8.2; do only if the recall run shows flat plus card still leaks |
-| not now | **G: model call on low confidence** | M | medium | slightly better routing at the margin | 0.4 to 1.5 s added, sends text to a provider; Calvin's privacy rule says no |
+| not now | **G: model call on low confidence** | M | medium | slightly better routing at the margin | 0.4 to 1.5 s added, sends text to a provider; the owner's privacy rule says no |
 | rejected | store an embedding for every message | M | medium | | cost on low-end phones, already decided against in single-chat-search |
 
-## 9. Decisions only Calvin can make
+## 9. Decisions only the owner can make
 
 1. **May the card show "seen with" notes** (notes HQ actually opened while you were on that topic), separately labelled from the notes you or your tasks bound? V3 decision 3 says no guessing by content for membership. Recommended: yes for the card only, never as membership in the UI, promotable with one tap.
 2. **No model in the routing path.** Recommended and assumed. Say so if you would rather accept a cheap call on low confidence.
@@ -304,7 +304,7 @@ Alignment notes first: V3 will add `topic_notes`, `topic_folders` and a note ind
 | 3 | Card render and injection (`topics.route: card`), view-aware dedupe, shrunken index, taint matrix test, relay and web | taint matrix green; prefix test with card on |
 | 4 | Resume packet, open tasks, earlier-messages lane | summary-stale and no-summary cases |
 | 5 | `topic_edges`, observed-use capture from tool results, V3 reads, related topics from edges and summary embeddings | caps and decay tests; Private folders excluded |
-| 6 | `topic_recall.rs` `flat + card` arm, `scripts/measure/route-shadow.py`, threshold tuning from the shadow log | real-model run on Calvin's Mac |
+| 6 | `topic_recall.rs` `flat + card` arm, `scripts/measure/route-shadow.py`, threshold tuning from the shadow log | real-model run on the owner's Mac |
 | 7 (optional) | Router-assisted classifier and opt-in filing | wrong-filing ceiling |
 | 8 (optional) | Concept page on settle | after 5 shows use |
 
@@ -315,4 +315,4 @@ Everything stays unit tested only until a live run on the phone, as with the res
 * Whether Topics is on in the phone's HQ, and therefore whether the 70% cache number has an index in it.
 * The cache-breakpoint effect in section 0 point 2 (reasoned from `wire.rs` and `openai_compat`, no wire test run).
 * All router latencies, the 256-dimension figure for `potion-base-8M` (from memory of the published model, not read from the repo), and the split of the 52k.
-* Calvin's real main-chat behaviour: how often he switches, how many subjects have topic rows, how short his follow-ups are. The shadow log answers all three.
+* The owner's real main-chat behaviour: how often the owner switches, how many subjects have topic rows, how short the follow-ups are. The shadow log answers all three.

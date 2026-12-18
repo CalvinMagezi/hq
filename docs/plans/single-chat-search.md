@@ -29,11 +29,11 @@ Everything below keeps that shape. Only model files already used for notes would
    "main chat". The row's identity has to be when, who and where it was written.
 6. **Speed is not the problem.** I built 200,000 messages (349 MB) in SQLite FTS5 with HQ's tokenizer.
    Searches where the words are in nearly every message took 170 to 300 ms. Normal words took under
-   2 ms. A year of Calvin's use is more likely 20,000 to 50,000 messages. No new index is needed. The
+   2 ms. A year of the owner's use is more likely 20,000 to 50,000 messages. No new index is needed. The
    cost on a phone is the network payload and the flicker, both fixable.
 7. **Meaning search exists but is not used for chat.** Model2Vec `potion-base-8M` runs on the host
    (about 36 MB, under a millisecond per text). Today it embeds notes, memories and fold summaries.
-   Fold summaries are searched by meaning only for the model's own tool, not for Calvin's search.
+   Fold summaries are searched by meaning only for the model's own tool, not for the owner's search.
 8. **Jumping to a place exists only on the web, as a read-only sheet.** Android pages upward from the
    newest message only. Old threads will have no list once the cutover lands, so search is the only
    way back into them, and a hit in an old thread needs somewhere to open.
@@ -63,8 +63,8 @@ Everything below keeps that shape. Only model files already used for notes would
 | 3 | Android search screen: its own files (`SearchScreen.kt`, `HqClientSearch.kt`), as-you-type, filters, grouping, recent searches, empty-state chips | M (1.5 to 2 days) | The cutover removes `ChatsSheet` and the pill; the Android follow-up edits `ChatScreen`. I add the header icon only after the cutover merges | Recents are device-only and cleared on lock |
 | 4 | Open at the place and back: Android window mode in `ChatViewModel` (load around a message, page newer, back to latest, send snaps to latest), web equivalent in the chat view for main, old-thread hits open in the existing read-only window | M-L (2 to 3 days, two clients) | `ChatViewModel` and `ChatView.tsx` are busy: the open-matters, reply-to, star and chat-marks work. Do this after those land | Streaming events are held while in a window |
 | 5 | Step through hits ("3 of 14") | S | Rides on 4 | Optional if 4 feels enough |
-| 6a | Meaning search over Matters for Calvin's search (reuse `search_folds_by_meaning`), shown as "similar" | S (half a day) | None | No new storage |
-| 6b | Meaning search over messages: embed in the background on the host, skip Private chats, skip messages under about 40 characters, int8 vectors in memory (50,000 messages is about 13 MB, a scan is tens of ms), fuse with keywords, run only when keywords give fewer than 5 hits or Calvin taps "by meaning" | M-L (about 2 days plus an eval) | Needs a new table and a background worker | Gate: ten things Calvin really lost, run both ways. Ship only if meaning finds ones keywords miss |
+| 6a | Meaning search over Matters for the owner's search (reuse `search_folds_by_meaning`), shown as "similar" | S (half a day) | None | No new storage |
+| 6b | Meaning search over messages: embed in the background on the host, skip Private chats, skip messages under about 40 characters, int8 vectors in memory (50,000 messages is about 13 MB, a scan is tens of ms), fuse with keywords, run only when keywords give fewer than 5 hits or the owner taps "by meaning" | M-L (about 2 days plus an eval) | Needs a new table and a background worker | Gate: ten things the owner really lost, run both ways. Ship only if meaning finds ones keywords miss |
 
 Order: 1 and 2 now (no UI collisions), 3 when the cutover merges, 4 and 5 after the Android follow-up,
 6a with 3, 6b only if the eval says so.
@@ -78,7 +78,7 @@ Order: 1 and 2 now (no UI collisions), 3 when the cutover merges, 4 and 5 after 
 - Embeddings of Private chats would leak part of their content, so they are never made, and are deleted
   if a chat becomes Private.
 
-## Decisions for Calvin
+## Decisions for the owner
 
 1. Is "on HQ's machine, nothing on the phone" the right reading of on-device? (Recommended: yes.)
 2. Old threads: keep them in results, labelled with their title, opened read-only, until the digest and

@@ -36,7 +36,7 @@ earlier in the line, `sudo` or a wrapper all send the line to the owner. `no_wid
 
 ## Left to the owner on purpose
 
-These stay escalated; each needs Calvin's yes to change:
+These stay escalated; each needs the owner's yes to change:
 
 - Installing code: `npm install`, `npm ci`, `bun install`, `cargo install`, `pip install`. Supply
   chain, and a pattern cannot tell `bun install` from `bun install left-pad`.
@@ -82,5 +82,5 @@ Unit tested only. No real helper was run against the new list.
 `harness_session_stats` with `retention_days` (at least 7) counts ended sessions untouched for that
 long, their events, all events older than the cutoff, how many of those sessions a task or a team
 still points at, and the oldest event. Owner chat only. It deletes nothing, and there is no delete
-path in this change. Removing rows needs Calvin to read the numbers and say yes first; a deletion
+path in this change. Removing rows needs the owner to read the numbers and say yes first; a deletion
 rule should keep the sessions the report lists as still referenced.

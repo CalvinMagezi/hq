@@ -1,7 +1,7 @@
 // The Mac editing keys a terminal is expected to take, as data: what each key sends to the shell (or
 // asks the pane to do). xterm.js sends none of these for Cmd, and for Option+arrow it sends a modified
 // arrow (`ESC [ 1 ; 3 D`) that zsh and many programs do not bind, where Terminal, iTerm and Ghostty
-// send `ESC b` and `ESC f`. Every program Calvin runs here (zsh, Claude Code) takes the readline forms.
+// send `ESC b` and `ESC f`. Every program the owner runs here (zsh, Claude Code) takes the readline forms.
 
 /** What a key does in the pane: send these bytes, clear the scrollback, scroll to an end, or nothing special. */
 export type KeyAction = { send: string } | { clear: true } | { scroll: 'top' | 'bottom' } | null

@@ -4,7 +4,7 @@ Status: research and design, 2026-12-08, second round. Nothing here is built. Th
 run (section 3); their sources are in the project folder under `research/agent-engine-spikes/`, not in
 this repository. It builds on `docs/plans/e2e-browser-testing-and-desktop.md` (round one: a Playwright and
 Chromium test lane, and why not to rewrite the desktop UI natively) and on `docs/plans/agent-browser.md`
-(the October reading-browser study). Written for one reader, Calvin.
+(the October reading-browser study). Written for one reader, the owner.
 
 Round one asked "which engine should the test lane drive". This round answers the bigger ask: build the
 agent's browser tool in Rust from the ground up, and think about owning the whole browser experience.
@@ -19,7 +19,7 @@ Do not build a general browser for people.** In order:
    as a guarantee instead of a convention. Those four properties (replay, fork, secret labels, an event
    log that is the recording) are exactly what a software factory's test stage lacks, and each needs the
    engine's internals.
-2. **It cannot replace Chromium as the oracle.** Calvin's users run Chromium-family browsers on low-end
+2. **It cannot replace Chromium as the oracle.** The owner's users run Chromium-family browsers on low-end
    Android. A pass in our own engine says "works in our engine". So the engine's divergence from Chromium
    becomes a feature: the same flows run in both, and every difference is either an engine bug (an agent
    fixes it, with a perfect fitness function) or an app that leans on a browser quirk (a real finding).
@@ -27,14 +27,14 @@ Do not build a general browser for people.** In order:
    Stylo, Taffy and a paint backend exist and are maintained; Blitz already composes them. The JavaScript
    engine is the weak layer: Boa is pure Rust and correct but slow (measured below). The long tail of
    DOM and web APIs is where most of the writing is, and it is the part a factory builds best.
-4. **Target a corpus Calvin owns, not "the web".** HQ's web app and the Kolaborate flows are a finite
+4. **Target a corpus the owner owns, not "the web".** HQ's web app and the owner's other web apps are a finite
    compatibility target. Everything outside it degrades to the Chromium lane. That is what makes this a
    months-scale stream and not a decade.
 5. **"The whole browser experience" should mean a viewer and a workbench, not a daily driver.** A window
    to watch and take over a lane, tiles in the desktop app, and later maybe HQ's own UI rendered by the
-   engine. A replacement for Safari or Chrome is neither achievable nor useful to him, and I would
+   engine. A replacement for Safari or Chrome is neither achievable nor useful to the owner, and I would
    push back on it as scope.
-6. **Separate repository: yes**, created by Calvin (my access here covers `calvinmagezi/hq` only),
+6. **Separate repository: yes**, created by the owner (my access here covers `calvinmagezi/hq` only),
    consumed by HQ as a pinned, hash-checked worker binary behind the `e2e` tool from round one.
 
 The rest of this document is the evidence, the design, the plan with gates and kill criteria, and what
@@ -145,7 +145,7 @@ windowing.
 | Agent layer | **Write** | Snapshot with stable refs, typed actions, the event log, secret labels, forks, lane accounting, the tool protocol |
 | CDP shim | **Write**, small | Lets Playwright specs run on our engine, which is the bridge for differential testing |
 
-**The JavaScript decision, stated plainly.** Calvin's wish is pure Rust. The measurement says pure Rust
+**The JavaScript decision, stated plainly.** The owner's wish is pure Rust. The measurement says pure Rust
 costs a factor of about 4 against QuickJS and 20 against V8 on framework code. My recommendation: **make
 Boa the default and hold the swap open.** The engine talks to JavaScript only through a trait, so QuickJS
 (a single C library, about half a megabyte) or V8 through `deno_core` can sit behind a feature flag for the
@@ -184,12 +184,12 @@ Paths A and C are not alternatives. C is built first and A is checked against it
 
 **Build:**
 - A **window** for a lane (Blitz ships a winit-based shell with accessibility support) used as "Pop out",
-  and **tiles** streamed into the desktop app's Browser wall. Take over means the lane pauses and Calvin
+  and **tiles** streamed into the desktop app's Browser wall. Take over means the lane pauses and the owner
   types.
 - A **workbench**: lanes grouped by Topic, the event log as a timeline, replay with a scrubber, a
   differential view of the same flow in the two engines.
 - Later, and only on evidence: **HQ's own web app rendered by the engine inside the desktop app**,
-  replacing the WKWebView. That would give the native, one-process, agent-introspectable app Calvin
+  replacing the WKWebView. That would give the native, one-process, agent-introspectable app the owner
   was reaching for in round one, with agents able to drive HQ's own UI through the same tool. It is a
   stage 7 idea, not a plan: it needs React on Boa, text editing and input methods, scrolling and
   clipboard to be good, and the typing-latency check from round one.
@@ -211,7 +211,7 @@ An engine is the best-case workload for agents, because the truth is written dow
 - **A ratchet, like HQ's file-size allow list:** the list of passing web-platform tests is committed and
   may only grow; a change that drops one fails CI. That turns "make the engine better" into a loop an
   agent can run unattended overnight with a number that goes up.
-- **The corpus** is Calvin's: HQ's chat, notes and settings flows, then the first Kolaborate flows, each
+- **The corpus** is the owner's: HQ's chat, notes and settings flows, then the first flows of the owner's other apps, each
   a Playwright spec that must pass on Chromium and, as the engine matures, on the engine.
 - **Differential loop:** nightly, both engines run every corpus flow; each difference becomes a task with
   the two event logs attached. Fix, rerun, or classify it as an app quirk.
@@ -224,20 +224,20 @@ An engine is the best-case workload for agents, because the truth is written dow
 - **Different gates:** a web-platform test runner, a multi-gigabyte corpus and the ratchet do not belong in
   HQ's CI, which sends long runs to GitHub from a pushed branch.
 - **Independent cadence and licence:** it can be MIT or Apache-2.0 on its own terms, and it is reusable
-  beyond HQ if Calvin wants.
+  beyond HQ if the owner wants.
 - **A narrow seam to HQ:** HQ consumes one worker binary, pinned by hash and checked at start, behind the
   `e2e` tool and `HostBackend::browser`, the same shape as the re-exec worker proposed in `agent-browser.md`.
 
 Against it: two repositories means coordination and a second copy of the scaffolding (`CLAUDE.md`, hooks,
 gates, CI). That is a few days once and worth it. **I cannot create it:** this session's GitHub access is
-limited to `calvinmagezi/hq`, so Calvin creates and names it, or says go and attaches it. Sketch of its
+limited to `calvinmagezi/hq`, so the owner creates and names it, or says go and attaches it. Sketch of its
 layout: `engine-core` (DOM, event loop, event log), `engine-js` (the runtime trait, Boa host, bindings),
 `engine-net` (policy), `engine-agent` (snapshot, actions, secret labels, forks), `engine-cdp`,
 `engine-view` (the window), `conformance/` (runners and the ratchet), `corpus/` (our flows).
 
 ## 10. Staged plan, with gates and kill criteria
 
-Estimates are mine, in factory time with Calvin reviewing, and are low confidence beyond the first two
+Estimates are mine, in factory time with the owner reviewing, and are low confidence beyond the first two
 stages. The first stage is already half done by this study.
 
 | Stage | What | Estimate | Gate to continue |
@@ -245,10 +245,10 @@ stages. The first stage is already half done by this study.
 | E0 | **Feasibility spikes** (this document): render, JavaScript on React, fork | done | Numbers in section 3 |
 | E1 | **Reader and actor, no page scripts.** Fetch under policy, parse, style, layout, semantic snapshot with stable refs, typed actions (click, fill, submit forms over HTTP), cookies, the event log, secret labels, the MCP tool, server-rendered pages and forms | about 3 weeks | 50 lanes on the Mac in under 2 GB; snapshot golden tests; the canary secret test from round one passes on the engine |
 | E2 | **Page scripts.** DOM bindings on Boa for what React needs (document, elements, events, a first MutationObserver, timers on a virtual clock, fetch through the policy door, storage, URL, history) | 6 to 10 weeks | TodoMVC and a React Router demo run; then HQ's sign-in page boots in under 5 s p95 and under 150 MB |
-| E3 | **Our apps.** HQ's chat, notes and settings pages interactive; the first Kolaborate flows; a CDP shim so Playwright specs run; the web-platform ratchet starts | 6 to 10 weeks | Corpus flows pass in both engines, or each failure is a classified difference |
+| E3 | **Our apps.** HQ's chat, notes and settings pages interactive; the first flows of the owner's other apps; a CDP shim so Playwright specs run; the web-platform ratchet starts | 6 to 10 weeks | Corpus flows pass in both engines, or each failure is a classified difference |
 | E4 | **Replay and fork.** Virtual clock, recorded network, event-sourced run log, forked lanes | 3 to 4 weeks | The same run replays identically over 100 repeats; 50 forked lanes from one signed-in page |
 | E5 | **Differential factory loop**, nightly, then continuous | ongoing | Divergences fall over weeks; the ratchet only rises |
-| E6 | **Viewer.** Pop-out window, tiles in the desktop app, timeline and replay | 2 to 3 weeks | Calvin uses it for a day |
+| E6 | **Viewer.** Pop-out window, tiles in the desktop app, timeline and replay | 2 to 3 weeks | the owner uses it for a day |
 | E7 | **Optional: HQ's own UI in the engine** inside the desktop app | open | Only if E3 and the Mac checks show typing, scrolling and memory are good |
 
 Roughly four to six months to the end of E3 if nothing goes wrong. That figure is a guess and should be
@@ -276,10 +276,10 @@ replaced by the measured pace at the end of E1.
 6. **Maintenance.** An engine is forever. Keep it to the corpus, and keep the ratchet.
 7. **The reversal of an earlier decision.** The retired list in the root `CLAUDE.md` bans browser
    automation. As in round one, this needs a written, bounded exception. It is a different thing from the
-   retired stack (a testing engine for Calvin's own apps behind one governed tool), but the rationale for
+   retired stack (a testing engine for the owner's own apps behind one governed tool), but the rationale for
    the original retirement was not in the repository history, so I do not know what it guarded against.
 
-## 12. What must be tested on Calvin's Mac
+## 12. What must be tested on the owner's Mac
 
 1. The three spikes build and run on macOS (Apple Silicon): build time, render time, Boa numbers.
 2. The Blitz render uses macOS fonts correctly; compare its output with Safari on the same page.
@@ -289,7 +289,7 @@ replaced by the measured pace at the end of E1.
 5. A real HQ page, with both engines side by side: memory, time to ready, difference in output.
 6. Blitz's winit window opens, takes input and reports accessibility on macOS.
 
-## 13. Decisions for Calvin
+## 13. Decisions for the owner
 
 1. **Repository.** Create and name a separate repository for the engine (or say go and I attach it)?
 2. **Definition of "pure".** Pure Rust code, adopting html5ever, Stylo, Taffy, Vello and Boa, with the TLS
@@ -299,21 +299,21 @@ replaced by the measured pace at the end of E1.
    open web in Chromium, and not a daily-driver browser?
 4. **Order.** Start round one's Chromium lane (stage 0 and 1) now, and the engine's E1 in parallel, with
    the Chromium lane acting as the oracle from day one?
-5. **The exception** to the retired-list rule, written into `CLAUDE.md`, limited to testing his own apps.
+5. **The exception** to the retired-list rule, written into `CLAUDE.md`, limited to testing the owner's own apps.
 
 If the answers are yes, the first thing to do is E1 in the new repository and stage 0 of round one in
 this one, both at once.
 
 ## 14. Decisions taken (2026-12-08, evening)
 
-Calvin said yes to all five decisions in section 13 and added: the engine's repository is open source, and
+The owner said yes to all five decisions in section 13 and added: the engine's repository is open source, and
 it needs a unique name. Recorded:
 
-1. A separate repository, public, created by Calvin and attached to the project.
+1. A separate repository, public, created by the owner and attached to the project.
 2. "Pure" means pure Rust code adopting mature crates, with a feature-flagged QuickJS or V8 swap for speed.
 3. "The whole browser" means a viewer and a workbench.
 4. Round one's Chromium lane starts now and the engine's first stage runs in parallel.
-5. The written exception is in the root `CLAUDE.md` (one line, pointing at round one for the limits: his own
+5. The written exception is in the root `CLAUDE.md` (one line, pointing at round one for the limits: the owner's own
    apps, test accounts only, origin-pinned, no real browser profile).
 
 Because it will be public, the repository seed keeps personal names, hosts and private app names out of

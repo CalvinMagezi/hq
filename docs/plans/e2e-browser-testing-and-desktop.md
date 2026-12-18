@@ -1,7 +1,7 @@
 # End-to-end browser testing in the desktop app, and whether to go native
 
 Status: research and design, 2026-12-08. Nothing here is built. One throwaway measurement was run
-(section 2), and its script is not committed. Written for one reader, Calvin: utility for him first.
+(section 2), and its script is not committed. Written for one reader, the owner: utility for the owner first.
 
 Round two (2026-12-08, later the same day): `docs/plans/agent-engine-pure-rust.md` answers "build the agent's browser in Rust from the ground up". It keeps this document's Chromium lane as the truth lane and the first backend, and adds an own-engine lane beside it behind the same `e2e` tool. Section 10's native-or-web-view decision is unchanged for now; round two's stage 7 reopens it only if the engine can render HQ's own UI well.
 
@@ -67,18 +67,18 @@ budget as unknown until the Mac run in section 10.
 
 HQ's factory today ends at "the pull request is merged and CI is green". Nobody has looked at the
 running thing. That gap is where a green build ships a broken sign-in or a chat that does not scroll.
-Calvin ships three kinds of web surfaces: HQ's own web app (also shown in the desktop window), the
-Kolaborate apps, and whatever the helpers build for him. For each, an agent that can open the page,
+The owner ships three kinds of web surfaces: HQ's own web app (also shown in the desktop window), the
+the owner's other apps, and whatever the helpers build for the owner. For each, an agent that can open the page,
 sign in as a test user, do the task, and hand back a recording and a verdict is worth more than another
 unit test, because it checks what a person would actually meet.
 
-Scale of the value, honestly: high for Kolaborate-style apps with accounts, payments and forms, where
+Scale of the value, honestly: high for apps with accounts, payments and forms, where
 the cost of a broken flow is real. Moderate for HQ's own UI, which one person uses and already looks at.
 Low for anything with no login and no flow. So the first targets should be the two or three flows where
-a break costs money or trust, not "test everything". That is the one question I want Calvin to answer
+a break costs money or trust, not "test everything". That is the one question I want the owner to answer
 (section 11), because it decides what the first specs are.
 
-Also relevant to Calvin's actual users: they are mostly on low-end Android phones, slow and sometimes
+Also relevant to the owner's actual users: they are mostly on low-end Android phones, slow and sometimes
 offline. A test lane that can throttle the network, shrink the screen to 360 by 640 and slow the CPU
 checks the thing that matters to them, and desktop-only testing would miss it. That is a strong reason
 to make Chromium the primary engine (the Android browsers are Chromium-based) and to keep the profiles
@@ -86,7 +86,7 @@ for "poor phone" first-class.
 
 ## 4. Engines, ranked for this job
 
-The job is not "browse the web". It is "drive Calvin's own apps, render them faithfully, record, and
+The job is not "browse the web". It is "drive the owner's own apps, render them faithfully, record, and
 run many at once". That needs real layout and paint, so the October reading-browser plan (no
 JavaScript, then QuickJS) does not apply here; its own stage 4, "a generic CDP client for any installed
 Chromium-family browser", is the matching idea, and it also fits the rule of not depending on any one
@@ -94,7 +94,7 @@ engine's vendor.
 
 | Rank | Option | Verdict |
 |---|---|---|
-| 1 | **Chromium driven by Playwright**, pinned version, kept on the Mac, no auto-update. Headed when Calvin watches, headless in a burst | Do this. Auto-waiting, trace viewer, codegen, video, device and network emulation, virtual passkeys, and the test-agent definitions all exist and are Apache-2.0. Writing our own would cost months and reach less. Cost: Node and a few hundred MB of browser, once |
+| 1 | **Chromium driven by Playwright**, pinned version, kept on the Mac, no auto-update. Headed when the owner watches, headless in a burst | Do this. Auto-waiting, trace viewer, codegen, video, device and network emulation, virtual passkeys, and the test-agent definitions all exist and are Apache-2.0. Writing our own would cost months and reach less. Cost: Node and a few hundred MB of browser, once |
 | 2 | **Playwright's WebKit** as a second lane | Add after the first lane works, for Safari-class bugs. It is not the WKWebView the app uses, so a green run proves nothing about the desktop shell |
 | 3 | **A small Rust CDP client** (talking to the same pinned Chromium) replacing Playwright | Only if the Node dependency hurts in practice. Keeps the door open; not now |
 | 4 | **Tauri WebDriver plugin** on the app's own WKWebViews | For testing the desktop shell itself (sidebar, switcher, mods). Debug builds only, and macOS support is unproven. Stage 5 at most |
@@ -107,11 +107,11 @@ engine's vendor.
 WebDriver server that starts a browser per session. Three things count against building on it now: its
 own docs say site isolation must be off for WebDriver to work and make no security promises; the
 developers say not to use it for anything sensitive, and a test lane that signs in is exactly that; and
-none of Calvin's users run it, so a pass or fail on Ladybird says little about them. What it could
+none of the owner's users run it, so a pass or fail on Ladybird says little about them. What it could
 honestly add later is an independent check that an app depends on standards and not on a Chromium quirk.
 That is nice to have. Cost to try: about half a day on the Mac, listed in section 10 as optional.
 
-**A line on dependence.** Calvin's rule is as little third-party dependence as possible. The honest
+**A line on dependence.** The owner's rule is as little third-party dependence as possible. The honest
 position: Chromium and Playwright are a real dependence, chosen because the alternative is to write a
 test browser, which is a larger dependence on our own time. Mitigations that are cheap: pin the exact
 version and check its hash, run it with no auto-update, keep it inside the HQ-owned runner, and keep
@@ -131,7 +131,7 @@ the app, and `host_run background` puts long jobs in a pane. Test lanes follow t
   because a page an agent is reading may try to send the agent somewhere.
 - **The desktop app** is the viewer. A Browser view in the back office shows each lane as a live tile
   (screencast frames over the local socket, the same trick as the live helper view), with Take over (the
-  lane pauses and Calvin drives) and Pop out (a real headed window). Playback opens the Playwright trace
+  lane pauses and the owner drives) and Pop out (a real headed window). Playback opens the Playwright trace
   viewer, which is a web app and can be bundled.
 - **Agents** reach it through one tool, `e2e`, with an `action` argument (the same shape as `host_run` and
   `my_tool`), reachable through the existing `hq_discover` and `hq_call` gateway so it adds nothing to the
@@ -151,27 +151,27 @@ The failure to design against is specific. Claude Code will not type a credentia
 test app. The fix is not to persuade it; it is to make sure it never has anything to type. The agent
 asks for a **profile**, and the runner does the rest. Five rules hold everywhere:
 
-1. The model supplies names, never values. A call says `profile: "kola-admin-test"`; nothing it can send
+1. The model supplies names, never values. A call says `profile: "admin-test"`; nothing it can send
    is a secret, and nothing it can receive is one.
 2. Test accounts only. A profile is a dedicated test user on a staging or local target. No real account,
-   no Calvin's own browser profile, no "Sign in with Google" against a real Google login (Google blocks
+   no the owner's own browser profile, no "Sign in with Google" against a real Google login (Google blocks
    automated sign-in anyway). Real accounts stay out of scope, by rule.
 3. A profile is pinned to origins. Injection happens only while the page's origin is on the profile's
    list, checked at the moment of the fill, so a redirect to another site gets nothing.
 4. Secrets live at rest only in the owner store: `~/.hq/browser/` (already inside `DENIED_HOME_DIRS`, so
    no sandboxed helper can read it), file contents encrypted with a key held in the macOS Keychain, the
    Keychain entry readable by the signed app and host only.
-5. Creating or changing a profile is something Calvin does in the app, never from chat. Identity is not
+5. Creating or changing a profile is something the owner does in the app, never from chat. Identity is not
    model-writable, and neither is credential material.
 
 Ways to get logged in, from safest to least safe. Use the first one that works for each target.
 
 | Tier | How | Secret exists where | Use when |
 |---|---|---|---|
-| T0 | **No login.** Run the target in test mode with a seeded user and a sign-in route that exists only on loopback | Nowhere | HQ's own apps and anything Calvin's helpers build; the best option and the one to push for |
-| T1 | **Mint a session.** The runner holds a test-only service credential, calls the app's auth API for the test user (for a Supabase or Vercel app, the admin or password grant), and writes the resulting cookies and local storage straight into the lane's context. The page never shows a login form | Owner store, runner memory | Kolaborate-style apps with an API sign-in; fast and keeps the login form out of every recording |
-| T2 | **Sign in once.** Calvin signs in himself in a visible window ("Sign in once for kola-admin-test"), the runner saves cookies, local storage and IndexedDB (Playwright's storage state also carries passkey sessions), encrypted. Needs Re-sign-in when it expires, which HQ raises as a Needs you item | Encrypted file, Keychain key | Flows with a captcha or a provider T1 cannot reach |
-| T3 | **Fill by reference.** `fill` takes `secret: "kola-admin-test.password"`; the runner types the value. TOTP codes are computed in the runner from a stored seed, locally. Passkeys use a virtual authenticator for the app under test | Owner store | A form login that cannot be bypassed. The only tier that puts a secret in a page's DOM, so it has the extra rules below |
+| T0 | **No login.** Run the target in test mode with a seeded user and a sign-in route that exists only on loopback | Nowhere | HQ's own apps and anything the owner's helpers build; the best option and the one to push for |
+| T1 | **Mint a session.** The runner holds a test-only service credential, calls the app's auth API for the test user (for a Supabase or Vercel app, the admin or password grant), and writes the resulting cookies and local storage straight into the lane's context. The page never shows a login form | Owner store, runner memory | apps with an API sign-in; fast and keeps the login form out of every recording |
+| T2 | **Sign in once.** The owner signs in personally in a visible window ("Sign in once for admin-test"), the runner saves cookies, local storage and IndexedDB (Playwright's storage state also carries passkey sessions), encrypted. Needs Re-sign-in when it expires, which HQ raises as a Needs you item | Encrypted file, Keychain key | Flows with a captcha or a provider T1 cannot reach |
+| T3 | **Fill by reference.** `fill` takes `secret: "admin-test.password"`; the runner types the value. TOTP codes are computed in the runner from a stored seed, locally. Passkeys use a virtual authenticator for the app under test | Owner store | A form login that cannot be bypassed. The only tier that puts a secret in a page's DOM, so it has the extra rules below |
 
 **Where a secret could still leak, and the guard for each.** This is the part that decides whether the
 design is honest.
@@ -199,7 +199,7 @@ design is honest.
   bash network, as designed. Since the agent holds no secrets, the damage a hostile page could do is
   limited to steering it, and the runner's origin allowlist blocks the worst of that.
 
-**Approval.** One owner card the first time a task uses a profile in a run: "Test as kola-admin-test on
+**Approval.** One owner card the first time a task uses a profile in a run: "Test as admin-test on
 staging.example.com, 6 lanes, read and write". After that, no cards inside the run. The card is the
 allowance, as with `pr_merge`. Which task or helper may use which profile is recorded and shown.
 
@@ -227,7 +227,7 @@ cannot isolate its data runs fewer lanes. Say so on the run card instead of lett
 - *For agents, text.* The trace (action list, accessibility snapshots, console, network, failed
   assertion) is what a reviewing agent reads. Models read this cheaply and reliably; reading video
   frames costs far more and finds less. Pixels are for people, text is for agents.
-- *For Calvin, video and live tiles.* One video per lane, skimmable, plus the live wall.
+- *For the owner, video and live tiles.* One video per lane, skimmable, plus the live wall.
 - *For replay, the trace viewer.* Step through, with DOM before and after each action. I would not add
   rrweb: it records DOM changes but overlaps the trace and would be a second thing to keep.
 
@@ -266,7 +266,7 @@ useful instead of noisy:
   step list as a draft deterministic spec. Once a person or the reviewer accepts it, it joins the
   suite. Non-determinism is used to find things, and then it is frozen.
 - *Pressure profiles.* The same goal run as "poor phone": 360 by 640, slow CPU, throttled or dropped
-  network, English only. Most of the useful non-deterministic bugs for Calvin's users are here.
+  network, English only. Most of the useful non-deterministic bugs for the owner's users are here.
 
 Playwright's planner, generator and healer are instruction files plus MCP tools. They can be adopted as
 skills for HQ helpers, pointing at the `e2e` tool instead of Playwright's own MCP, so the secret rules
@@ -298,7 +298,7 @@ Topic or chat ask -> task -> helper or HQ Coder (worktree) -> PR -> CI
 
 What the window is today: one Tauri window with a bundled terminals UI (about 4,600 lines of TypeScript),
 plus three child web views (Chat, Needs you, Notes) that show HQ's web app through a loopback proxy. On
-Calvin's Mac the web app comes from the phone hub, so the Mac shows what the phone serves.
+The owner's Mac the web app comes from the phone hub, so the Mac shows what the phone serves.
 
 **What "native" could mean, and what each costs.**
 
@@ -309,7 +309,7 @@ Calvin's Mac the web app comes from the phone hub, so the Mac shows what the pho
 | C | Keep web views; fix the real friction at the shell level | Days to a couple of weeks; no new codebase | **Yes** |
 | D | Make one web view instead of three, hosting terminals and HQ's routes together | One to two weeks plus a refactor of the web app's routes into something importable; version-skew care if bundled | Only if measurement shows the three-view pain is real |
 
-**Why not A or B, in the order that matters to Calvin.**
+**Why not A or B, in the order that matters to the owner.**
 - *The terminals are not native either.* They are xterm.js in a web view. The engine study (December 7)
   rejected libghostty-vt for now because its Rust binding needs Zig and clones sources at build time. So
   the "no web view at all" outcome costs a native terminal renderer on top of the three screens.
@@ -329,7 +329,7 @@ Calvin's Mac the web app comes from the phone hub, so the Mac shows what the pho
   `host_overview` and the presence notes, and which PR 1086 extends to reading and typing into the
   terminals through `mac:desk`.
 
-**What native would honestly buy, so Calvin can weigh it:** better text-input feel (IME, spellcheck, the
+**What native would honestly buy, so the owner can weigh it:** better text-input feel (IME, spellcheck, the
 Services menu), VoiceOver, an offline cache that survives the hub being down, and no web-cache staleness.
 Option D plus bundling the web build would solve the last two; the first two are WKWebView's strengths
 already. I would revisit if the Mac measurements show a real feel problem.
@@ -338,30 +338,30 @@ already. I would revisit if the Mac measurements show a real feel problem.
 
 Cheap, valuable and independent of the native question.
 
-- **Front office:** the one main chat, Notes and vault, Topics, Needs you, Settings cards. Where Calvin
+- **Front office:** the one main chat, Notes and vault, Topics, Needs you, Settings cards. Where the owner
   talks to HQ and reads what it knows.
 - **Back office:** Terminals (spaces and agents), Helpers, the Browser wall and test runs, Tasks, and one
   fleet board that lists every agent and job on every connected host (own-terminal agents, helpers, job
   panes, test lanes) with state and elapsed time.
 - **The switcher** is two segments at the top of the sidebar plus a key (Cmd Backtick). Each office
-  remembers where Calvin was. A Needs you count shows in both. Almost all of it is re-grouping the
+  remembers where the owner was. A Needs you count shows in both. Almost all of it is re-grouping the
   sidebar sections that exist (HQ's places, Spaces, Agents, Helpers).
 - **The join is the Topic.** A Topic page, in either office, shows its chat tail, its notes, its tasks,
   its helper and desk panes and its test runs. Clicking a pane from a Topic switches office and focuses
   it. This is what makes it one flow instead of two apps in a window, and it uses the graph and Topic
   data that already exist.
 - **Fleet board for agents.** Extend `desktop.look` and `host_overview` so one call returns the same
-  fleet that the board draws. Then Calvin's phone, HQ's chat and any helper see the same picture.
+  fleet that the board draws. Then the owner's phone, HQ's chat and any helper see the same picture.
 
 ## 11. Ranked plan, costs and risks
 
-Estimates are mine, in days of agent-thread work with Calvin's checks, not measured.
+Estimates are mine, in days of agent-thread work with the owner's checks, not measured.
 
 | Stage | What | Estimate | Stop and look when |
 |---|---|---|---|
 | 0 | **Prove value with no new HQ code.** Install Playwright on the Mac, a helper writes and runs three deterministic specs against HQ's own web app (send a chat message, open a note, open a settings card) through `host_run background`. Run the Mac measurements below | 2 to 3 days | Specs pass and catch something real, or we learn why not. Also shows exactly where Claude Code gets stuck on login |
-| 1 | **The runner and the tool.** `browser.*` host methods, pinned Chromium, profiles store with Keychain key, tiers T0 to T3, dark phase, no raw `evaluate`, origin allowlist, the canary guard test, owner card, run note and `e2e_run` evidence | 2 to 3 weeks | Canary test green; one real Kolaborate-style login at tier T1 works end to end |
-| 2 | **Switcher and Browser wall.** Front and back office in the shell, live tiles, Take over, Pop out, trace viewer window, fleet board | 1 to 2 weeks | Calvin uses it for a day on the Mac |
+| 1 | **The runner and the tool.** `browser.*` host methods, pinned Chromium, profiles store with Keychain key, tiers T0 to T3, dark phase, no raw `evaluate`, origin allowlist, the canary guard test, owner card, run note and `e2e_run` evidence | 2 to 3 weeks | Canary test green; one real app login at tier T1 works end to end |
+| 2 | **Switcher and Browser wall.** Front and back office in the shell, live tiles, Take over, Pop out, trace viewer window, fleet board | 1 to 2 weeks | the owner uses it for a day on the Mac |
 | 3 | **Burst and review.** Lanes by memory budget, per-lane test users, cross-agent reviewer, CI parity on PR previews, evidence wired into verification | 2 weeks | Six lanes run in parallel on the Mac with no data collisions |
 | 4 | **Exploratory lane.** Persona runs, oracles, reproduce-then-freeze into specs, poor-phone profile, WebKit lane | 2 weeks | First reproduced finding becomes a spec |
 | 5 | **Optional.** Ladybird smoke lane, WKWebView tests of the shell, a single-web-view shell, bundled web build | as needed | Only on measured need |
@@ -379,15 +379,15 @@ the big file: keep it short, drop passing runs' video after a week.
 3. Burst runs collide on shared data and produce flaky failures that teach nobody anything. Mitigation:
    per-lane users and honest lane limits.
 4. The reversal of an earlier decision. Browser and computer-use automation sit on the retired list in
-   the root `CLAUDE.md` ("do not reintroduce"). This is a different thing (a test runner for Calvin's own
-   apps, not an agent browsing the web or driving his browser), but it should be a deliberate, written
+   the root `CLAUDE.md` ("do not reintroduce"). This is a different thing (a test runner for the owner's own
+   apps, not an agent browsing the web or driving the owner's browser), but it should be a deliberate, written
    exception: a line in the retired list saying the E2E lane is allowed and its boundaries. I could not
    find the original reason for the retirement in the repository history, so I do not know what
-   failure it was guarding against; Calvin may remember.
-5. Test-run noise reaching Calvin. Pass quietly, fail once, and keep to the nudge budget.
+   failure it was guarding against; the owner may remember.
+5. Test-run noise reaching the owner. Pass quietly, fail once, and keep to the nudge budget.
 6. Scope. "Test everything with agents" is a shiny goal; the first value is three flows that matter.
 
-## 12. What must be tested on Calvin's Mac
+## 12. What must be tested on the owner's Mac
 
 In order; each is short.
 1. Typing latency and scroll in a long chat inside the desktop's web view, against the same chat in
@@ -405,9 +405,9 @@ In order; each is short.
    HQ's web app, signs in at tier T1 and takes a screenshot. Record what breaks.
 9. Optional: `tauri-plugin-webdriver` against a debug build of the app on macOS.
 
-## 13. Decisions for Calvin
+## 13. Decisions for the owner
 
-1. **First targets.** Which two or three flows cost the most if they break (a Kolaborate sign-up or payment,
+1. **First targets.** Which two or three flows cost the most if they break (an app sign-up or payment,
    HQ's own chat send, something else)? That sets the first specs.
 2. **The exception to the retired list.** OK to allow a test-runner lane for your own apps, written into
    `CLAUDE.md` with these limits (test accounts only, origin-pinned, no real browser profile)?
@@ -420,8 +420,8 @@ If the answers are yes, stage 0 can start at once and needs no new HQ code.
 
 ## 14. Decisions taken (2026-12-08)
 
-Calvin said yes to the four decisions above, and to starting this lane now alongside the own-engine track in
+The owner said yes to the four decisions above, and to starting this lane now alongside the own-engine track in
 `docs/plans/agent-engine-pure-rust.md`. The exception to the retired list is written into the root
-`CLAUDE.md`; its limits are the ones in sections 6 and 11: his own apps only, test accounts only, profiles
-pinned to origins, never his real browser profile. Stage 0 and stage 1 are the next work in this
+`CLAUDE.md`; its limits are the ones in sections 6 and 11: the owner's own apps only, test accounts only, profiles
+pinned to origins, never the real browser profile. Stage 0 and stage 1 are the next work in this
 repository.

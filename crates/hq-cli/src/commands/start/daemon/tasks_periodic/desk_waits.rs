@@ -210,7 +210,7 @@ mod tests {
 
     fn look(app: &str, stale: bool, panes: Value) -> Value {
         json!({ "app": app, "spaces": [{
-            "name": "kola\u{7}", "folder": "/Users/alice/kola", "stale": stale, "panes": panes
+            "name": "app\u{7}", "folder": "/Users/alice/app", "stale": stale, "panes": panes
         }] })
     }
 
@@ -235,7 +235,7 @@ mod tests {
         assert!(got.answered);
         assert_eq!(got.raise.len(), 1);
         assert_eq!(got.raise[0].agent, "Claude");
-        assert_eq!(got.raise[0].space, "kola");
+        assert_eq!(got.raise[0].space, "app");
         assert_eq!(
             got.live,
             HashSet::from([
@@ -281,11 +281,11 @@ mod tests {
         let wait = Wait {
             key: hq_db::desk_waits::key("mac", "p1"),
             agent: "Claude".into(),
-            space: "kola".into(),
+            space: "app".into(),
             secs: 12 * 60 + 5,
         };
         let item = item_for("mac", &wait);
-        assert_eq!(item.title, "Claude in kola has waited 12 min for you");
+        assert_eq!(item.title, "Claude in app has waited 12 min for you");
         assert!(item.body.contains("on mac"));
         assert_eq!(item.kind, ValueKind::Fyi);
         assert_eq!(item.dedup_key.as_deref(), Some(wait.key.as_str()));
@@ -299,7 +299,7 @@ mod tests {
         let wait = Wait {
             key: hq_db::desk_waits::key("mac", "p1"),
             agent: "Claude".into(),
-            space: "kola".into(),
+            space: "app".into(),
             secs: 700,
         };
         hq_db::value_items::emit(&db, &item_for("mac", &wait)).unwrap();

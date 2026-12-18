@@ -763,7 +763,7 @@ mod tests {
         let vault = tempfile::tempdir().unwrap();
         let (create, export) = author_tools(vault.path());
         let doc = create
-            .execute(json!({"kind": "doc", "title": "Brief", "content": "## Scope\n\nOne page.\n\n| a | b |\n|---|---|\n| 1 | 2 |", "accent": "#0b6e4f", "toc": true, "header": "Kolaborate"}))
+            .execute(json!({"kind": "doc", "title": "Brief", "content": "## Scope\n\nOne page.\n\n| a | b |\n|---|---|\n| 1 | 2 |", "accent": "#0b6e4f", "toc": true, "header": "Acme"}))
             .await
             .unwrap();
         let docx = export

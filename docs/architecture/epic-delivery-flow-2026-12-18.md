@@ -1,8 +1,8 @@
 # How HQ delivers an epic, end to end (2026-12-18)
 
-Calvin's ask: say it once, and HQ maps the initiative into an epic of delivery slices, hands each to
+The owner's ask: say it once, and HQ maps the initiative into an epic of delivery slices, hands each to
 a helper by lane, reviews it independently, publishes, watches CI, fixes, asks for the merge, starts
-the next slice and checks the result in a real browser, with Calvin pinged only for what only he can
+the next slice and checks the result in a real browser, with the owner pinged only for what only they can
 decide. This note maps what exists, where work stops today, and what to build in what order. It adds
 no new concept: an epic is an initiative, a slice is a task, a dependency is a task wait, evidence is
 a typed link or checkpoint, and a topic is where the epic's one running summary lives.
@@ -36,7 +36,7 @@ Read from the task's comments, links and the three sessions' event logs.
   as an advisory (`pipeline_advisory_woken`), so the chat was told and nobody published.
 - Builder 2, the fix round (18:55 to 19:15). It did call `report_done` (19:14:32). The chat's turn
   stopped it at 19:15:01, 26 seconds later. Again no `pipeline_*` event. This is the "closed, committed,
-  not pushed, worktree removed" close note Calvin quoted.
+  not pushed, worktree removed" close note the owner quoted.
 - The task ended with two `commit` links and no `pr` link. Nothing was left that would start a review.
 - The second quoted case (PROFESSIONAL-NATIVE-ADVISOR... 005) has the same shape, plus a worktree kept
   because removal was denied.
@@ -57,7 +57,7 @@ Read from the task's comments, links and the three sessions' event logs.
    into follow-up work is slice D (`pipeline/followups.rs`).
 5. **Nothing happens on merge.** `pr_watch` sees `merged`, but I found no code in the pipeline or
    `pr_watch` that completes the task, records a checkpoint or starts the next slice. Task completion
-   is the verifier (shadow mode on the Mac) or Calvin. Slots refill only when a pipeline step frees one
+   is the verifier (shadow mode on the Mac) or the owner. Slots refill only when a pipeline step frees one
    (publish or park), and only under a job card. Fixed in slice C (`pipeline/merged.rs`).
 6. **No epic object above the task.** Initiatives and task waits exist, but nothing turns "build X" into
    an initiative with slices, lanes, acceptance and waits. The chat's model does it by hand each time.
@@ -66,7 +66,7 @@ Read from the task's comments, links and the three sessions' event logs.
    (slice F).
 8. **Grant dependency (not verified on the Mac).** Every automatic step needs the repository to be
    granted (`repo:` standing rule or `github_write.repos`) or a job card. If HQ's own repository is not
-   granted on Calvin's Mac, the pipeline, including slice A, does nothing there and the chat is told in
+   granted on the owner's Mac, the pipeline, including slice A, does nothing there and the chat is told in
    the old way. This is the first thing to check after install.
 
 ## 4. The target flow
@@ -100,15 +100,15 @@ durable state, not from a wake.** A wake is a hint; the database and the reposit
 | Is a CI failure real, same as last time, already red on main | yes | no |
 | How to fix a failure or a finding | no | builder helper |
 | Plan an epic from a sentence | no | one chat turn |
-| What went wrong, in plain words, when parked | template first | chat only if Calvin asks |
+| What went wrong, in plain words, when parked | template first | chat only if the owner asks |
 
-### Ping policy (Calvin only, only when he is the only one who can act)
+### Ping policy (the owner only, only when they are the only one who can act)
 
 1. **The epic plan**, once, as one card: slices, lanes, what each will touch. Skipped for a one-slice
    ask. Approving it is the single "go".
 2. **A merge**, one card per PR, already how it works. Optional later: an opt-in per repository
    "merge on green" for PRs whose review passed, CI is green and no path in the flagged list changed.
-3. **A park** that only he can clear: a login, a permission denied, a credential, a decision between
+3. **A park** that only the owner can clear: a login, a permission denied, a credential, a decision between
    two designs, a cap reached.
 4. **The epic is done**, one summary with the links and evidence, replacing a message per slice.
 
@@ -119,7 +119,7 @@ Pings share the existing daily nudge budget (`value_items::emit`) so the epic ca
 ### Token budget per step
 
 Only three steps use HQ's own model: planning (one turn, plan card), a parked-task explanation when
-Calvin asks, and the summary if the template is not enough. Everything else is Rust and helper lanes
+The owner asks, and the summary if the template is not enough. Everything else is Rust and helper lanes
 on their own allowances. A slice that goes straight through costs HQ zero model turns. The existing
 caps stay: 2 review-fix rounds, 2 CI-fix rounds, 1 rebase, 5 publish tries, 24 h owner waits, 5 chain
 turns, 48 driver turns a day per session.
@@ -138,7 +138,7 @@ slices of the epic unless one waits on it.
 - Evidence = typed links on the slice: `commit`, `pr`, a `vault_note` for the verification report and
   screenshots. Progress = checkpoints written by the finish record (git facts, labelled by source).
 - Where it is read = the topic for the initiative. One card there is updated in place with the slice
-  table (state, PR, CI), so Calvin reads one place instead of the chat.
+  table (state, PR, CI), so the owner reads one place instead of the chat.
 - Handoff between helpers = the checkpoint and links already given to the next helper's first prompt.
 
 ### Browser verification as a step
@@ -156,10 +156,10 @@ onward) are themselves the first epic to run through this flow once slices A to 
 
 | Slice | What | Why this order | Status |
 |---|---|---|---|
-| A | Closed builder with unpublished commits is swept into review; publish remakes a removed worktree; reviewer is told the unverified list | It is the stall Calvin named; everything after it assumes work is not lost | In PR, unit tested |
+| A | Closed builder with unpublished commits is swept into review; publish remakes a removed worktree; reviewer is told the unverified list | It is the stall the owner named; everything after it assumes work is not lost | In PR, unit tested |
 | B | Finish by evidence: a builder that finished a turn with a clean worktree and a commit, and has not reported after the usual pings, is treated as done. Covers tool-less lanes and a dropped MCP | Builder 1 above is this case | Open |
 | C | Merge closes the loop: a watched PR seen `merged` completes its task and the next ready slice starts under the active job card and its caps; without a card the digest only names what is ready; the last slice says the initiative is complete | Without it an epic stops after its first slice | In PR, unit tested. A repo grant alone does not start work by itself: that stays behind the job card |
-| D | Unverified becomes work: a criterion the reviewer marks `unclear` gets one fix round, then the pull request goes out naming the open points and each (cap 3) becomes a follow-up task under the slice that waits on it, so it starts after the merge (`pipeline/followups.rs`). A follow-up never files follow-ups | Calvin's quoted "unverified" lines end up as work, not prose, and an unverifiable point no longer burns two fix rounds and a park | In PR, unit tested |
+| D | Unverified becomes work: a criterion the reviewer marks `unclear` gets one fix round, then the pull request goes out naming the open points and each (cap 3) becomes a follow-up task under the slice that waits on it, so it starts after the merge (`pipeline/followups.rs`). A follow-up never files follow-ups | the owner's quoted "unverified" lines end up as work, not prose, and an unverifiable point no longer burns two fix rounds and a park | In PR, unit tested |
 | E | `epic_plan` (`hq-tools/src/epic_plan.rs`): one chat call files an initiative with 1 to 8 slices, acceptance lines, lanes and waits, and returns the plan table. It starts nothing: the owner's job card is still the one yes before helpers run (the card does not list the slices yet, see techdebt `epic-plan-card-does-not-list-slices`). A tainted chat, a helper or a connector cannot file a plan. `show` reads an epic back | The "ask once" front door; needs A to C to be safe | In PR, unit tested |
 | F | `verify` slice on the browser lane with evidence note and one-fix cap | Needs the Chrome extension tasks merged and Mac runs | Open |
 | G | One summary when the last slice merges: the epic's name and every slice with its pull request, as one message (`pipeline/merged.rs`). Opt-in merge on green is not built: the merge card stays the owner's | Polish once the flow runs on its own | Summary in PR, unit tested; opt-in merge open |

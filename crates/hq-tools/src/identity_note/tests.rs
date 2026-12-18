@@ -71,14 +71,14 @@ fn learning_adds_a_dated_line_keeps_history_and_leaves_the_owners_sections_alone
     let mut doc = load(v.path());
     doc.set(
         Section::WhatIAm,
-        "Calvin's assistant, plain and direct.".into(),
+        "Ana's assistant, plain and direct.".into(),
     );
     std::fs::write(&path, doc.render()).unwrap();
     assert!(learn(v.path(), "Prefers short answers on the phone.", at(10, 0)).unwrap());
     let doc = load(v.path());
     assert_eq!(
         doc.get(Section::WhatIAm),
-        "Calvin's assistant, plain and direct."
+        "Ana's assistant, plain and direct."
     );
     assert_eq!(
         doc.get(Section::Learned),
