@@ -854,15 +854,43 @@ mod tests {
     /// Regression: the stdin result must win the race against the socket side's clean end.
     /// Before, the stdin thread shut the socket down before reporting, so the other
     /// direction could report `Ok` first and an oversize frame exited 0 (flaky in CI).
+    ///
+    /// The server here is a bare acceptor that holds each connection until the bridge closes it,
+    /// and the test waits for every round to be served before the next. `ProbeServer` polls for connections every
+    /// `ACCEPT_POLL`, and 300 back-to-back rounds finish inside one poll. A listener's queue
+    /// holds 128 on macOS (Rust's default `listen` backlog there; Linux's is far larger), so
+    /// round 128 was refused with `ConnectionRefused` on a Mac, every run.
     #[cfg(unix)]
     #[test]
     fn oversize_stdin_frame_is_always_an_error() {
+        use std::os::unix::net::{UnixListener, UnixStream};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::time::{Duration, Instant};
+
         let dir = tempfile::Builder::new()
             .prefix("hqcb-")
             .tempdir_in("/tmp")
             .expect("tempdir");
         let sock = dir.path().join("cb.sock");
-        let mut server = ProbeServer::bind(sock.clone()).expect("bind probe server");
+        let listener = UnixListener::bind(&sock).expect("bind");
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let acceptor = {
+            let (accepted, stop) = (Arc::clone(&accepted), Arc::clone(&stop));
+            std::thread::spawn(move || {
+                while let Ok((mut conn, _)) = listener.accept() {
+                    if stop.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    // Hold the connection open until the bridge closes it, as a real server
+                    // does: a server that hangs up first is a clean end on the socket side.
+                    let _ = io::copy(&mut conn, &mut io::sink());
+                    accepted.fetch_add(1, Ordering::SeqCst);
+                }
+            })
+        };
+
         for round in 0..300 {
             let header = ((MAX_NATIVE_MESSAGE_BYTES + 10) as u32)
                 .to_le_bytes()
@@ -872,8 +900,20 @@ mod tests {
                 matches!(res, Err(ChromeBridgeError::MessageTooLarge { .. })),
                 "round {round}: oversize stdin frame must fail the bridge, got {res:?}"
             );
+            // Never more than one connection waits in the queue.
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while accepted.load(Ordering::SeqCst) <= round {
+                assert!(
+                    Instant::now() < deadline,
+                    "round {round}: the server never accepted the connection"
+                );
+                std::thread::sleep(Duration::from_millis(1));
+            }
         }
-        server.shutdown();
+
+        stop.store(true, Ordering::SeqCst);
+        drop(UnixStream::connect(&sock)); // wakes the blocked accept so the thread ends
+        acceptor.join().expect("acceptor thread");
     }
 
     #[test]
