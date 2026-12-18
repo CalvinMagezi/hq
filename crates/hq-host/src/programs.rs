@@ -1,5 +1,8 @@
-//! Which programs this machine can start. A pane execs its agent directly with the host's own
-//! PATH (`env::pane_env`), so that PATH, and not a shell's, decides what can really run.
+//! Which programs this machine can start. A pane execs its agent directly along the host's search
+//! path (`exec::search_path`: the host's own PATH plus the folders a desktop app or service
+//! manager leaves out, such as `~/.local/bin`), so that path, and not a shell's, decides what can
+//! really run. A reader that asks "is this agent here" must use the same path, or it says no for
+//! an agent the pane would start.
 
 use std::ffi::OsStr;
 use std::path::Path;
@@ -17,9 +20,9 @@ fn found_on(names: &[String], path: &OsStr) -> Vec<String> {
         .collect()
 }
 
-/// Which of `names` are installed; `None` when this host has no PATH to look along.
+/// Which of `names` are installed, looking along the host's search path.
 pub(crate) fn installed(names: &[String]) -> Option<Vec<String>> {
-    Some(found_on(names, &std::env::var_os("PATH")?))
+    Some(found_on(names, &crate::exec::search_path()))
 }
 
 #[cfg(all(test, unix))]

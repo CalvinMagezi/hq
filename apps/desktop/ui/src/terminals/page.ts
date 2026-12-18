@@ -1156,12 +1156,13 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     usageEl.className = `sig-usage ${chip.tone}${chip.stale ? ' stale' : ''}`
     usageEl.title = chip.title
     const parts: Node[] = [agentMark(kind, false), h(doc, 'span', 'u-agent', chip.agent)]
+    if (chip.plan) parts.push(h(doc, 'span', 'u-plan', chip.plan))
     for (const b of chip.bars) {
       const gauge = h(doc, 'span', `u-gauge ${b.tone}`, '')
       gauge.style.setProperty('--pct', `${b.pct}%`)
       parts.push(h(doc, 'span', 'u-name', b.name), gauge, h(doc, 'span', `u-val ${b.tone}`, b.value))
     }
-    if (chip.bars.length === 0) parts.push(h(doc, 'span', 'u-val unknown', 'usage not read'))
+    if (chip.bars.length === 0) parts.push(h(doc, 'span', 'u-val unknown', chip.note))
     usageEl.replaceChildren(...parts)
   }
 

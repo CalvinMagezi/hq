@@ -5,7 +5,7 @@
 import { agentLook } from './agents'
 
 /** The agents the host has a reader for, by the id `agentLook` folds every spelling to. */
-const READABLE = new Set(['claude', 'codex', 'copilot', 'antigravity', 'cursor'])
+const READABLE = new Set(['claude', 'codex', 'copilot', 'antigravity', 'cursor', 'opencode'])
 
 /** The id of an agent whose allowance can be read here, or null: OpenCode, Gemini CLI and the rest show nothing. */
 export function readable(kind: string | null | undefined): string | null {
@@ -31,7 +31,7 @@ export interface Reading {
 /** The lines the owner's warn and block settings default to (`quota.warn_percent`, `quota.block_percent`). */
 export const WARN_PERCENT = 80
 export const BLOCK_PERCENT = 95
-/** A window shows at most this many bars: the two that matter, not a wall of pools. */
+/** A chip shows at most this many bars: the two that matter, not a wall of pools. */
 const MAX_BARS = 2
 
 /** HQ's own words for a reading's shape; anything not shaped like a reading becomes "unknown". */
@@ -73,6 +73,10 @@ export interface Bar {
 export interface Chip {
   /** Who it is about, in a person's words. */
   agent: string
+  /** The plan the login is on (`Max`, `Plus`, `Pro`), when the agent's own login says; else null. */
+  plan: string | null
+  /** What to say beside the name when there is no bar to draw: why not, in a few words. */
+  note: string
   bars: Bar[]
   tone: Tone
   /** The full sentence for the hover: every window, when it resets, the plan. */
@@ -81,7 +85,7 @@ export interface Chip {
   stale: boolean
 }
 
-const SHORT: Record<string, string> = { five_hour: '5h', weekly: 'week', monthly: 'month' }
+const SHORT: Record<string, string> = { five_hour: '5h', weekly: 'week', monthly: 'month', credits: 'month' }
 
 const toneOf = (pct: number): Tone => (pct >= BLOCK_PERCENT ? 'danger' : pct >= WARN_PERCENT ? 'warn' : 'ok')
 
@@ -99,11 +103,26 @@ const expired = (w: UsageWindow, nowMs: number): boolean => {
   return Number.isFinite(at) && at <= nowMs
 }
 
-/** The windows to draw as bars: the five-hour and weekly ones first, then whatever is fullest. */
+/**
+ * The windows to draw as bars: the fullest five-hour one and the fullest weekly one (an agent with
+ * several pools, like Antigravity, has several of each), then, if the plan has only one of those,
+ * whatever else is fullest (a month, or premium requests).
+ */
 function chosen(windows: UsageWindow[]): UsageWindow[] {
   const known = windows.filter((w) => w.used_percent !== null)
-  const rank = (w: UsageWindow) => (w.kind === 'five_hour' ? 0 : w.kind === 'weekly' ? 1 : 2)
-  return [...known].sort((a, b) => rank(a) - rank(b) || (b.used_percent ?? 0) - (a.used_percent ?? 0)).slice(0, MAX_BARS)
+  const fullest = (list: UsageWindow[]) => [...list].sort((a, b) => (b.used_percent ?? 0) - (a.used_percent ?? 0))[0]
+  const picks = (['five_hour', 'weekly'] as const).map((k) => fullest(known.filter((w) => w.kind === k))).filter((w): w is UsageWindow => !!w)
+  const rest = [...known].filter((w) => !picks.includes(w)).sort((a, b) => (b.used_percent ?? 0) - (a.used_percent ?? 0))
+  return [...picks, ...rest].slice(0, MAX_BARS)
+}
+
+/** A plan label as the agent's login writes it (`max`, `plus`, `pro_lite`) in a person's words. Copilot's account is a login name, not a plan. */
+export function planText(kind: string, account: string | null | undefined): string | null {
+  const id = agentLook(kind).id
+  const raw = (account ?? '').trim()
+  if (!raw || id === 'copilot') return null
+  const words = raw.replace(/[_-]+/g, ' ').slice(0, 24)
+  return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
 function windowSentence(w: UsageWindow, nowMs: number): string {
@@ -118,6 +137,7 @@ function windowSentence(w: UsageWindow, nowMs: number): string {
 /** What the bar says for one agent's reading. `null` when there is nothing honest to draw. */
 export function chipFor(kind: string, reading: Reading, nowMs: number): Chip {
   const agent = agentLook(kind).name
+  const plan = planText(kind, reading.account)
   const bars: Bar[] = chosen(reading.windows).map((w) => {
     const name = SHORT[w.kind] ?? w.label.toLowerCase()
     if (expired(w, nowMs)) return { name, value: 'reset', pct: 0, tone: 'ok' as Tone }
@@ -126,15 +146,18 @@ export function chipFor(kind: string, reading: Reading, nowMs: number): Chip {
   })
   if (bars.length === 0) {
     const why = reading.reason ? `: ${reading.reason}` : ''
-    return { agent, bars: [], tone: 'unknown', title: `${agent} usage is not known${why}`, stale: false }
+    const who = reading.account ? ` Account: ${reading.account}.` : ''
+    // A plan with no figure to read (Cursor) is said so; anything else is "not read", and the hover says why.
+    const note = plan && reading.confidence === 'unknown' && !reading.windows.length && reading.reason?.toLowerCase().includes('no usage figure') ? 'no usage figure' : 'usage not read'
+    return { agent, plan, note, bars: [], tone: 'unknown', title: `${agent} usage is not known${why}${who ? `\n${who.trim()}` : ''}`, stale: false }
   }
   const order: Tone[] = ['ok', 'warn', 'danger']
   const tone = bars.reduce<Tone>((worst, b) => (order.indexOf(b.tone) > order.indexOf(worst) ? b.tone : worst), 'ok')
-  const plan = reading.account ? ` (${reading.account})` : ''
+  const who = reading.account ? ` (${plan ?? reading.account})` : ''
   const stale = reading.confidence === 'stale'
   const lines = reading.windows.map((w) => windowSentence(w, nowMs))
   if (stale) lines.push(`Could not refresh just now${reading.reason ? `: ${reading.reason}` : ''}. These are the last numbers read.`)
-  return { agent, bars, tone, title: [`${agent}${plan} usage`, ...lines].join('\n'), stale }
+  return { agent, plan, note: '', bars, tone, title: [`${agent}${who} usage`, ...lines].join('\n'), stale }
 }
 
 interface Entry {
