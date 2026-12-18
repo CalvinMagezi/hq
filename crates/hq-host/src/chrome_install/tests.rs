@@ -136,3 +136,24 @@ fn an_install_from_before_the_icons_gets_them_on_refresh() {
     assert_eq!(mode(&report.extension_dir.join("icons")), 0o700);
     assert!(!refresh_extension(&dir.path().join("hq")).unwrap());
 }
+
+#[test]
+fn every_script_the_manifest_loads_is_embedded() {
+    let manifest: Value = serde_json::from_slice(EXTENSION_FILES[0].1).unwrap();
+    let mut scripts = vec![manifest["background"]["service_worker"].as_str().unwrap()];
+    for group in manifest["content_scripts"].as_array().unwrap() {
+        scripts.extend(
+            group["js"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap()),
+        );
+    }
+    for script in scripts {
+        assert!(
+            EXTENSION_FILES.iter().any(|(name, _)| *name == script),
+            "{script} is loaded by the manifest but not embedded"
+        );
+    }
+}

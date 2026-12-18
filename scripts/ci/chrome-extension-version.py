@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 DIR = "packages/chrome-extension"
-CODE = ("background.js", "content.js", "popup.html", "popup.js")
+CODE = ("background.js", "content.js", "cue.js", "popup.html", "popup.js")
 SHIPPED_DIRS = ("icons/",)  # files the extension loads from a subfolder ship too
 
 

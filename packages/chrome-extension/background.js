@@ -107,9 +107,27 @@ async function paintIcon() {
   }
 }
 
+// What the popup shows as "last command": the op name, when, and whether it worked. Never the
+// page, the address or any text, so the popup cannot leak what HQ read.
+async function noteLastCommand(op, ok, code) {
+  const last_command = { op: String(op ?? "").slice(0, 24), at: Date.now(), ok, code: code ?? null };
+  try {
+    await chrome.storage.session.set({ last_command });
+  } catch (err) {
+    console.warn("[hq-bridge] last command not kept:", err);
+  }
+}
+
 async function popupState() {
   const { profile_label } = await getProfileIdentity();
-  return { paused: await isPaused(), connected: nativePort !== null, profile_label };
+  const { last_command = null } = await chrome.storage.session.get("last_command");
+  return {
+    paused: await isPaused(),
+    connected: nativePort !== null,
+    profile_label,
+    last_command,
+    version: chrome.runtime.getManifest().version,
+  };
 }
 
 async function getReconnectAttempt() {
@@ -453,10 +471,11 @@ async function handleCommand(msg) {
       throw new CmdError("paused", "The owner paused the Agent HQ extension.");
     }
     await replyCmd(id, true, { result });
+    await noteLastCommand(msg.op, true, null);
   } catch (err) {
-    await replyCmd(id, false, {
-      error: { code: err.code ?? "command_failed", message: String(err?.message ?? err) },
-    });
+    const code = err.code ?? "command_failed";
+    await replyCmd(id, false, { error: { code, message: String(err?.message ?? err) } });
+    await noteLastCommand(msg.op, false, code);
   }
 }
 

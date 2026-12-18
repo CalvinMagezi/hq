@@ -2,17 +2,55 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
 <style>
-  body { font: 13px system-ui, sans-serif; width: 260px; margin: 12px; }
-  #status { margin: 0 0 10px; font-weight: 600; }
-  #detail { margin: 0 0 10px; color: #555; }
-  button { width: 100%; padding: 6px; }
+  :root { --bg: #ffffff; --fg: #15151a; --muted: #62626c; --line: #e4e4ea; --blue: #00adee;
+    --green: #1fbf3a; --amber: #e8960c; --red: #e0453f; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1b1b21; --fg: #f2f2f5; --muted: #a0a0ab; --line: #2e2e36; --green: #2bd24a;
+      --amber: #f5a524; --red: #f05454; }
+  }
+  * { box-sizing: border-box; }
+  body { font: 13px/1.4 system-ui, sans-serif; width: 300px; margin: 0; padding: 14px;
+    background: var(--bg); color: var(--fg); }
+  header { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+  header img { width: 32px; height: 32px; }
+  h1 { font-size: 14px; margin: 0; }
+  #status { margin: 0; display: flex; align-items: center; gap: 6px; font-weight: 600; }
+  #dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  #dot.connected { background: var(--green); }
+  #dot.paused { background: var(--amber); }
+  #dot.disconnected { background: var(--red); }
+  #detail { margin: 0 0 12px; color: var(--muted); }
+  dl { margin: 0 0 12px; border-top: 1px solid var(--line); }
+  dl div { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0;
+    border-bottom: 1px solid var(--line); }
+  dt { color: var(--muted); }
+  dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+  button { width: 100%; padding: 8px; border-radius: 8px; border: 1px solid var(--line);
+    background: transparent; color: var(--fg); font: inherit; font-weight: 600; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--blue); }
+  button:disabled { opacity: 0.5; cursor: default; }
+  button.resume { background: var(--blue); border-color: var(--blue); color: #04141c; }
+  footer { margin-top: 10px; color: var(--muted); font-size: 11px; }
 </style>
 </head>
 <body>
-<p id="status">Checking...</p>
+<header>
+  <img id="mark" alt="" src="icons/disconnected-32.png">
+  <div>
+    <h1>Agent HQ</h1>
+    <p id="status"><span id="dot"></span><span id="status-text">Checking...</span></p>
+  </div>
+</header>
 <p id="detail"></p>
+<dl>
+  <div><dt>Profile</dt><dd id="profile">-</dd></div>
+  <div><dt>Host</dt><dd id="host">-</dd></div>
+  <div><dt>Last command</dt><dd id="last">-</dd></div>
+</dl>
 <button id="toggle" type="button" disabled>...</button>
-<script src="popup.js"></script>
+<footer id="version"></footer>
+<script type="module" src="popup.js"></script>
 </body>
 </html>

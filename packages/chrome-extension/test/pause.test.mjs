@@ -98,6 +98,24 @@ test("pausing refuses host commands until resumed", async () => {
   assert.equal(results(sent).at(-1).ok, true);
 });
 
+test("the popup reports the last command by name and outcome only", async () => {
+  const { ports, popup } = boot();
+  await settle();
+  assert.equal((await popup({ hq_popup: "status" })).last_command, null);
+  ports[0].deliver({ type: "cmd", id: "a", op: "tabs" });
+  await settle();
+  let state = await popup({ hq_popup: "status" });
+  assert.equal(state.last_command.op, "tabs");
+  assert.equal(state.last_command.ok, true);
+  assert.deepEqual(Object.keys(state.last_command).sort(), ["at", "code", "ok", "op"]);
+  ports[0].deliver({ type: "cmd", id: "b", op: "nope" });
+  await settle();
+  state = await popup({ hq_popup: "status" });
+  assert.equal(state.last_command.ok, false);
+  assert.equal(state.last_command.code, "unknown_op");
+  assert.equal(state.version, "0.3.0");
+});
+
 test("a host expecting another version reloads the extension once", async () => {
   const { ports, reloads } = boot();
   await settle();
