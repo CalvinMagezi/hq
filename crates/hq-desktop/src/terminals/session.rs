@@ -296,6 +296,15 @@ impl Sessions {
         Ok(())
     }
 
+    /// What is left of one agent lane's allowance on this computer, read by this host from the
+    /// agent's own login (`host.quota`). The host caches a reading for a minute. Only the readings
+    /// that match `lane` come back.
+    pub fn quota(&self, lane: &str) -> Result<serde_json::Value, SessionError> {
+        let mut client = Client::connect(&self.dir)?;
+        let reply = client.call("host.quota", json!({ "lane": lane }))?;
+        Ok(reply.get("quotas").cloned().unwrap_or_else(|| json!([])))
+    }
+
     /// The process id of the host at this folder, when it answers.
     pub fn host_pid(&self) -> Option<u32> {
         let mut client = Client::connect(&self.dir).ok()?;

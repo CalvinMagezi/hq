@@ -654,6 +654,15 @@ impl App {
         git::read_changes(&folder)
     }
 
+    /// What is left of the allowance of the agent in a pane (`usage`). `agent` is the kind the
+    /// window shows for that pane; one with no reader is refused, so the window asks only about
+    /// the agents this computer's host can read.
+    pub fn agent_usage(&self, agent: &str) -> Result<serde_json::Value, String> {
+        let lane = super::usage::lane_of(agent).ok_or("this agent has no allowance to read")?;
+        let quotas = self.sessions.quota(lane).map_err(|e| e.to_string())?;
+        Ok(super::usage::reading(lane, &quotas))
+    }
+
     /// Folders that start with what has been typed, for the new-space field.
     pub fn complete(&self, typed: &str) -> Vec<String> {
         complete(typed, &self.home)

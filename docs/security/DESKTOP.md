@@ -363,3 +363,13 @@ safe answer and the other one, and a box that sends a message to HQ's chat.
 - **Corners and focus.** The panel is rounded by clipping its content layer (a transparent window would
   need `macOSPrivateApi`, which stays off). Losing the keyboard, which a click outside does, hides it.
 
+## 15. Agent allowance in the signal bar
+
+The signal bar shows what is left of the focused agent's plan (`agent_usage`, `crates/hq-desktop/src/terminals/usage.rs`).
+
+- The page names an agent kind. Rust folds it to one of five lanes (`claude`, `codex`, `copilot`, `agy`, `cursor`) and refuses anything else, so the page chooses no command, path or host method.
+- It asks this computer's terminal host (`host.quota`, the readers in `crates/hq-host/src/quota/`), which reads the agent's own login on this machine. The credential stays in the host: the page gets windows, a percentage, a reset time and the plan name, and Rust drops every other field.
+- The host's only network call is the one `hq quota` already makes: Claude Code's login to Anthropic's usage endpoint, `gh` to GitHub for Copilot. Codex is read from its own local session logs, Antigravity and Cursor from their own CLIs. Nothing goes to HQ, a model provider or any other service.
+- The window asks at most once every two minutes for the focused agent (five minutes after a failure), the host caches a reading for a minute on top of that, and nothing is asked while the window is hidden.
+- A failure shows the last numbers marked stale, or "usage not read". It is never shown as zero.
+- Guards: `lane_of` and `reading` tests in `usage.rs`, the command lists in `crates/hq-desktop/tests/shell_config.rs`, `usage.test.ts`.

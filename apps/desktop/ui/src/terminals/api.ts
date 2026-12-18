@@ -38,6 +38,8 @@ export interface Backend {
   onWaiting(handler: (waiting: number) => void): Promise<() => void>
   /** One read from this machine's own HQ, by name; HQ's JSON as it came. Fails when HQ cannot be read. */
   hubRead(what: HubRead): Promise<unknown>
+  /** What is left of the allowance of the agent kind in the focused pane, read by this computer's own host from the agent's own login. Fails for an agent with no reader. */
+  agentUsage(agent: string): Promise<unknown>
   /** Asks HQ one question about a desk, with the text the desk shows; HQ's answer as plain text. Nothing is typed into the desk. */
   hubAsk(question: string, screen: string, label: string): Promise<string>
 }

@@ -178,6 +178,12 @@ const backend: Backend = {
   },
   // Sample answers for hub_read; each feature that reads HQ adds its own shape here.
   hubRead: async (what) => HUB_SAMPLES[what.kind],
+  agentUsage: async (agent) => {
+    const now = Date.now()
+    const at = (mins: number) => new Date(now + mins * 60_000).toISOString()
+    if (agent.startsWith('codex')) return { confidence: 'live', account: null, windows: [{ label: '5 hours', kind: 'five_hour', used_percent: 91, resets_at: at(40) }, { label: '7 days', kind: 'weekly', used_percent: 30, resets_at: at(60 * 50) }] }
+    return { confidence: 'live', account: 'max', windows: [{ label: '5 hours', kind: 'five_hour', used_percent: 42, resets_at: at(130) }, { label: '7 days', kind: 'weekly', used_percent: 83, resets_at: at(60 * 70) }] }
+  },
   hubAsk: async () => new Promise((resolve) => setTimeout(() => resolve('This is a sample answer from the dev mock.'), 600)),
   onWaiting: async (handler) => {
     handler(3)

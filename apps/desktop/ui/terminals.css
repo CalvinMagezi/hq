@@ -52,6 +52,21 @@ input { font: inherit; color: inherit; }
 .sig-count.waiting { color: var(--warn); padding: 2px 8px; border-radius: 999px; }
 .sig-count.waiting:hover { background: var(--warn-wash); }
 .sig-gap { flex: 1 1 auto; }
+/* The focused agent's allowance: a mark, its name, then a small gauge per window. Amber and red only when a window is that full. */
+.sig-usage { display: flex; align-items: center; gap: 8px; font-size: 12px; white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; cursor: default; }
+.sig-usage .u-agent { color: var(--ink); font-weight: 700; margin-right: 2px; }
+.sig-usage .u-name { color: var(--dim); }
+.sig-usage .u-gauge { position: relative; width: 44px; height: 6px; border-radius: 3px; background: var(--row); overflow: hidden; }
+.sig-usage .u-gauge::after { content: ''; position: absolute; inset: 0 auto 0 0; width: var(--pct, 0%); border-radius: 3px; background: var(--accent); }
+.sig-usage .u-gauge.warn::after { background: var(--warn); }
+.sig-usage .u-gauge.danger::after { background: var(--danger); }
+.sig-usage .u-val { font-weight: 700; color: var(--ink); min-width: 3ch; }
+.sig-usage .u-val.warn { color: var(--warn); }
+.sig-usage .u-val.danger { color: var(--danger); }
+.sig-usage .u-val.unknown { color: var(--dim); font-weight: 400; }
+.sig-usage { min-width: 0; overflow: hidden; }
+@media (max-width: 900px) { .sig-usage .u-agent, .sig-usage .u-gauge { display: none; } }
+.sig-usage.stale .u-gauge, .sig-usage.stale .u-val { opacity: 0.6; }
 #app { display: flex; height: calc(100vh - 48px); }
 /* HQ's own row at the top of the spine. */
 #hq-views { flex: 1 1 auto; min-width: 0; }

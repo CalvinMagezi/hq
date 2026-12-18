@@ -116,6 +116,8 @@ been answered or says no, the same place says so and, for a refusal, opens Syste
 
 **HQ can check in and drive.** Ask HQ "what are my terminals doing" or "tell the one in hq to run the tests": HQ sees every pane's state and the end of its screen and, after the usual card, types into it (`docs/AGENT_HOST.md`, "The desktop app's terminals as a host"). It cannot start, stop or remove a terminal, and a lockdown stops its typing.
 
+**Allowance in the signal bar.** When the focused terminal runs Claude Code, Codex, Copilot, Antigravity or Cursor, the signal bar shows what that agent's plan has used: the five-hour and weekly windows for Claude Code and Codex, the month for Copilot, whatever the plan exposes. Green is under 80 percent, amber from 80, red from 95; hover for the plan, each window and when it resets. An agent with no reader (OpenCode, Gemini CLI, a plain shell) shows nothing, and an allowance that cannot be read says so instead of showing zero. The terminal host on this computer reads the agent's own login (the same readers as `hq quota`, `docs/LANE_QUOTAS.md`) and asks only that agent's own provider; the window asks at most every two minutes for the focused agent, and HQ is not involved. A Claude Code started with its own `CLAUDE_CONFIG_DIR` shows the default login's numbers.
+
 **Left waiting.** A notice is for when you are at the Mac. If an agent in your terminals has stopped to ask you something and
 been left for ten minutes, HQ also raises one item in Needs you ("Claude in app has waited 12 min for you"), so a question
 waiting at the Mac is not lost while you are away. HQ asks the Mac's host every few minutes what the terminals show
