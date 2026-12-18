@@ -218,12 +218,41 @@ async fn handle_mcp(
         Some(_) => None,
         None => session_for_secret(state, secret),
     };
-    // Then a claude.ai connector's access token.
-    let grant = match (identity, &session) {
-        (None, None) => grant_for_secret(state, secret),
+    // Then an agent's own key (`hq principal add`).
+    let principal = match (identity, &session) {
+        (None, None) => principal_for_secret(state, secret),
+        _ => hq_db::principals::Standing::Unknown,
+    };
+    match &principal {
+        hq_db::principals::Standing::Paused(p) => {
+            return Err(rpc_err(
+                id,
+                -32001,
+                format!(
+                    "Unauthorized: {} is paused in HQ. Resume it with `hq principal resume {}`.",
+                    p.id, p.id
+                ),
+            ));
+        }
+        hq_db::principals::Standing::Revoked(p) => {
+            return Err(rpc_err(
+                id,
+                -32001,
+                format!("Unauthorized: {} was revoked in HQ.", p.id),
+            ));
+        }
+        _ => {}
+    }
+    let principal = match principal {
+        hq_db::principals::Standing::Active(p) => Some(p),
         _ => None,
     };
-    if identity.is_none() && session.is_none() && grant.is_none() {
+    // Then a claude.ai connector's access token.
+    let grant = match (identity, &session, &principal) {
+        (None, None, None) => grant_for_secret(state, secret),
+        _ => None,
+    };
+    if identity.is_none() && session.is_none() && grant.is_none() && principal.is_none() {
         // Whether a key is set at all is this machine's business, not a remote caller's.
         if keys.none_configured() && !crate::auth::forwarded(headers) {
             tracing::warn!("mcp_http: refused, no AGENTHQ_API_KEY configured");
@@ -245,6 +274,9 @@ async fn handle_mcp(
         (Some(crate::auth::ApiIdentity::Handoff), _) => Some(hq_mcp::gateway::HANDOFF_ALLOWLIST),
         (Some(crate::auth::ApiIdentity::Presence), _) => Some(hq_mcp::gateway::PRESENCE_ALLOWLIST),
         (None, Some(g)) => grant_allowlist(g.grant_scope),
+        _ if principal.is_some() => {
+            principal_allowlist(principal.as_ref().map_or("", |p| &p.profile))
+        }
         (None, None) if session_is_desktop(state, session.as_deref()) => {
             Some(hq_mcp::gateway::DESKTOP_SESSION_ALLOWLIST)
         }
@@ -279,10 +311,17 @@ async fn handle_mcp(
             None => {
                 // A proven session is also marked as spawned, so it can never start more.
                 let spawned = session.as_deref().or_else(|| spawned_by(headers));
+                if let Some(p) = &principal {
+                    let id = p.id.clone();
+                    let _ = state
+                        .db
+                        .with_conn(move |c| hq_db::principals::touch(c, &id));
+                }
                 let caller = CallCaller {
                     spawned_by: spawned,
                     session: session.as_deref(),
                     connector: None,
+                    principal: principal.as_ref().map(|p| p.id.as_str()),
                 };
                 match session.as_deref() {
                     Some(sid) => {
@@ -333,6 +372,26 @@ fn session_is_desktop(state: &WsState, session: Option<&str>) -> bool {
     }
 }
 
+/// What a presented secret means as an agent's own key. A failed lookup counts as no.
+fn principal_for_secret(state: &WsState, secret: &str) -> hq_db::principals::Standing {
+    if !secret.starts_with(hq_db::principals::KEY_PREFIX) {
+        return hq_db::principals::Standing::Unknown;
+    }
+    let secret = secret.to_string();
+    state
+        .db
+        .with_conn(move |c| hq_db::principals::standing(c, &secret))
+        .unwrap_or(hq_db::principals::Standing::Unknown)
+}
+
+/// A principal's profile as a gateway allowlist. An unknown profile gets the narrowest list.
+fn principal_allowlist(profile: &str) -> Option<&'static [&'static str]> {
+    match profile {
+        "notes" => Some(hq_mcp::gateway::NOTES_ALLOWLIST),
+        _ => Some(hq_mcp::gateway::SPARK_READONLY_ALLOWLIST),
+    }
+}
+
 /// The live connector grant an access token belongs to. A disabled connector honours none,
 /// so turning it off in config cuts every client at once.
 fn grant_for_secret(state: &WsState, secret: &str) -> Option<hq_db::mcp_connector::GrantAccess> {
@@ -376,6 +435,8 @@ pub(crate) struct CallCaller<'a> {
     pub session: Option<&'a str>,
     /// A claude.ai connector grant's label.
     pub connector: Option<&'a str>,
+    /// The id of an agent that proved itself with its own key.
+    pub principal: Option<&'a str>,
 }
 
 pub(crate) async fn call_tool(
@@ -409,6 +470,7 @@ pub(crate) async fn call_tool(
         allowed,
         caller.session,
         caller.connector,
+        caller.principal,
     )
     .await;
     match result {
@@ -603,6 +665,12 @@ mod tests {
     }
 
     fn app_with(connector: Option<hq_core::config::ConnectorSettings>) -> axum::Router {
+        app_and_state(connector).0
+    }
+
+    fn app_and_state(
+        connector: Option<hq_core::config::ConnectorSettings>,
+    ) -> (axum::Router, Arc<WsState>) {
         let mut registry = ToolRegistry::new();
         for (name, category) in [
             ("vault_search", "vault"),
@@ -620,6 +688,7 @@ mod tests {
             WsState::new(vault.path().to_path_buf(), None).with_registry(Arc::new(registry));
         state.connector = connector;
         let state = Arc::new(state);
+        let served = state.clone();
         let keys = Arc::new(McpKeys {
             full: Some(FULL.into()),
             spark: Some(SPARK.into()),
@@ -628,7 +697,7 @@ mod tests {
             notes: Some(NOTES.into()),
             presence: None,
         });
-        axum::Router::new().route(
+        let router = axum::Router::new().route(
             "/mcp",
             axum::routing::post(
                 move |headers: axum::http::HeaderMap, Json(body): Json<Value>| {
@@ -636,7 +705,8 @@ mod tests {
                     async move { respond(&state, &headers, body, &keys, Door::default()).await }
                 },
             ),
-        )
+        );
+        (router, served)
     }
 
     async fn send(app: &axum::Router, key: Option<&str>, body: Value) -> axum::response::Response {
@@ -1179,5 +1249,58 @@ mod tests {
         );
         hq_db::bridge::revoke(&state.db, "aa11").unwrap();
         assert_eq!(rpc(&app, Some(&key), list()).await["error"]["code"], -32001);
+    }
+
+    /// An agent's own key opens exactly its profile, is told apart from the owner's keys, and
+    /// stops working the moment it is paused or revoked, without touching any other key.
+    #[tokio::test]
+    async fn an_agent_key_opens_its_profile_and_stops_when_paused_or_revoked() {
+        let (app, state) = app_and_state(None);
+        let make = |name: &str, profile: &str| {
+            state
+                .db
+                .with_conn(|c| hq_db::principals::create(c, name, "openai", "cli-local", profile))
+                .unwrap()
+        };
+        let reader = make("reader", "read");
+        let writer = make("writer", "notes");
+
+        let seen = |res: &Value| res["result"]["content"][0]["text"].to_string();
+        // Read: can search, cannot write.
+        assert!(seen(&rpc(&app, Some(&reader.key), call("vault_search")).await).contains("ran"));
+        let denied = rpc(&app, Some(&reader.key), call("vault_note")).await;
+        assert!(denied.to_string().contains("unknown tool"), "{denied}");
+        // Notes: can write notes, not config or sessions.
+        assert!(seen(&rpc(&app, Some(&writer.key), call("vault_note")).await).contains("ran"));
+        for tool in ["config_edit", "harness_session_spawn", "vault_delete"] {
+            let res = rpc(&app, Some(&writer.key), call(tool)).await;
+            assert!(res.to_string().contains("unknown tool"), "{tool}: {res}");
+        }
+        // Its list shows only what it can reach.
+        let listing = rpc(&app, Some(&writer.key), list()).await.to_string();
+        assert!(!listing.contains("config"), "{listing}");
+
+        // Pause one: its calls stop with a clear reason, the other and the owner go on.
+        state
+            .db
+            .with_conn(|c| hq_db::principals::pause(c, &writer.principal.id))
+            .unwrap();
+        let paused = rpc(&app, Some(&writer.key), call("vault_note")).await;
+        assert_eq!(paused["error"]["code"], -32001, "{paused}");
+        assert!(paused.to_string().contains("paused"), "{paused}");
+        assert!(seen(&rpc(&app, Some(&reader.key), call("vault_search")).await).contains("ran"));
+        assert!(seen(&rpc(&app, Some(FULL), call("config_edit")).await).contains("ran"));
+
+        state
+            .db
+            .with_conn(|c| hq_db::principals::revoke(c, &writer.principal.id))
+            .unwrap();
+        let revoked = rpc(&app, Some(&writer.key), call("vault_note")).await;
+        assert!(revoked.to_string().contains("revoked"), "{revoked}");
+
+        // A key that merely looks like an agent key is just refused.
+        let forged = rpc(&app, Some("hqp_0000"), call("vault_search")).await;
+        assert_eq!(forged["error"]["code"], -32001, "{forged}");
+        assert!(!forged.to_string().contains("paused"), "{forged}");
     }
 }

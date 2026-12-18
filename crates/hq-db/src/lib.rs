@@ -77,6 +77,7 @@ pub mod pool;
 pub mod pr_tasks;
 pub mod pr_watch_wakes;
 pub mod pr_watches;
+pub mod principals;
 pub mod provenance;
 pub mod push_subscriptions;
 pub mod refill_waits;

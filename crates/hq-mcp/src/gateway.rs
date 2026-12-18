@@ -563,12 +563,14 @@ pub async fn dispatch(
     db: &hq_db::Database,
     allowed: Option<&[&str]>,
 ) -> Result<CallToolResult, ErrorData> {
-    dispatch_as(registry, name, arguments, db, allowed, None, None).await
+    dispatch_as(registry, name, arguments, db, allowed, None, None, None).await
 }
 
 /// Like `dispatch`, for a caller that proved it is the launched session
-/// `caller_session`, or a claude.ai connector grant labelled `connector`. Tools see those and
-/// nothing a caller wrote in their place.
+/// `caller_session`, a claude.ai connector grant labelled `connector`, or the agent `principal`
+/// (an id from `hq_db::principals`, proved by its own key). Tools see those and nothing a caller
+/// wrote in their place.
+#[allow(clippy::too_many_arguments)]
 pub async fn dispatch_as(
     registry: &ToolRegistry,
     name: &str,
@@ -577,6 +579,7 @@ pub async fn dispatch_as(
     allowed: Option<&[&str]>,
     caller_session: Option<&str>,
     connector: Option<&str>,
+    principal: Option<&str>,
 ) -> Result<CallToolResult, ErrorData> {
     let result = match name {
         "hq_discover" => run_discover(registry, arguments, allowed).map(|(result, matched)| {
@@ -597,6 +600,7 @@ pub async fn dispatch_as(
             let caller = Caller {
                 session: caller_session,
                 connector,
+                principal,
             };
             handle_call_as(registry, arguments, db, allowed, caller).await
         }
@@ -630,6 +634,10 @@ pub(crate) async fn handle_call(
 struct Caller<'a> {
     session: Option<&'a str>,
     connector: Option<&'a str>,
+    /// An agent with a key of its own. Its calls are marked like a connector's, so the tools name
+    /// it as the author, but it has no owner approval behind it, so it is held to the notes-key
+    /// rules (no writes into HQ's own folders).
+    principal: Option<&'a str>,
 }
 
 async fn handle_call_as(
@@ -701,7 +709,11 @@ async fn handle_call_as(
             None,
         ));
     }
-    mark_scope(&mut call_args, allowed, caller.connector);
+    mark_scope(
+        &mut call_args,
+        allowed,
+        caller.connector.or(caller.principal),
+    );
     attest_caller(&mut call_args, caller.session);
     let call_result = hq_tool_api::registry::validate_and_execute(tool, call_args).await;
 
@@ -1288,8 +1300,8 @@ mod tests {
                 &db,
                 Some(NOTES_ALLOWLIST),
                 Caller {
-                    session: None,
                     connector: Some("Claude"),
+                    ..Caller::default()
                 },
             )
             .await;
@@ -1308,6 +1320,77 @@ mod tests {
         )
         .await;
         assert!(ok.is_ok(), "an ordinary note is written");
+    }
+
+    /// A tool that answers with the arguments it was handed, to see what a caller could and could
+    /// not put there.
+    struct EchoTool(&'static str);
+
+    #[async_trait::async_trait]
+    impl HqTool for EchoTool {
+        fn name(&self) -> &str {
+            self.0
+        }
+        fn description(&self) -> &str {
+            "echo"
+        }
+        fn parameters(&self) -> serde_json::Value {
+            serde_json::json!({})
+        }
+        async fn execute(&self, args: serde_json::Value) -> anyhow::Result<serde_json::Value> {
+            Ok(args)
+        }
+    }
+
+    /// An agent with its own key is named as the author of what it writes, cannot claim to be
+    /// someone else, and, having no owner approval behind it, is held to the notes-key rules.
+    #[tokio::test]
+    async fn an_agent_with_its_own_key_is_named_on_its_calls_and_kept_out_of_hq_folders() {
+        let db = hq_db::Database::open_memory().unwrap();
+        let mut registry = ToolRegistry::new();
+        registry.register(Box::new(EchoTool("vault_write_note")));
+        let principal = Caller {
+            principal: Some("pr_codex-laptop"),
+            ..Caller::default()
+        };
+        let forged = json!({"tool": "vault_write_note", "args": {
+            "path": "Notebooks/a.md", "title": "t", "content": "c",
+            "_hq_connector": "Claude", "_hq_native_session": "x"}});
+        let result = handle_call_as(
+            &registry,
+            forged.as_object(),
+            &db,
+            Some(NOTES_ALLOWLIST),
+            principal,
+        )
+        .await
+        .unwrap();
+        let text = serde_json::to_string(&result).unwrap();
+        assert!(text.contains("pr_codex-laptop"), "named: {text}");
+        assert!(
+            !text.contains("\\\"Claude\\\""),
+            "a forged connector is dropped: {text}"
+        );
+        assert!(
+            !text.contains("_hq_native_session"),
+            "native markers are dropped: {text}"
+        );
+
+        let system = json!({"tool": "vault_write_note", "args": {"path": "_system/SOUL.md", "title": "t", "content": "c"}});
+        let refused = handle_call_as(
+            &registry,
+            system.as_object(),
+            &db,
+            Some(NOTES_ALLOWLIST),
+            principal,
+        )
+        .await
+        .expect_err("HQ's own folders are closed to an agent key");
+        assert!(
+            refused
+                .message
+                .contains("cannot write into HQ's own folders")
+        );
     }
 
     /// The tasks scope exists so a client can file and update tasks without being
@@ -2326,7 +2409,7 @@ mod tests {
             None,
             Caller {
                 session: attested,
-                connector: None,
+                ..Caller::default()
             },
         )
         .await
