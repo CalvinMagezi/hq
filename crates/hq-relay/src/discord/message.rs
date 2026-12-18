@@ -432,7 +432,7 @@ impl Handler {
                 Ok(true) => "Recorded.".to_string(),
                 Ok(false) => "This item has already been handled or expired.".to_string(),
                 Err(e) => {
-                    tracing::warn!(error = %e, token, "discord: value-bus record_engagement failed");
+                    tracing::warn!(error = %e, "discord: value-bus record_engagement failed");
                     format!("Failed to record: {e}")
                 }
             }
