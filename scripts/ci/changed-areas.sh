@@ -71,6 +71,8 @@ while IFS= read -r f; do
         scripts/windows/*) rust=true site=true installer=true ;;
         scripts/check-site-install-scripts.sh) rust=true site=true ;;
         scripts/check-android-alignment.sh) rust=true android=true ;;
+        # The policy check reads the workflow files, and runs in the job that lints them.
+        scripts/ci/workflow-policy*) rust=true workflows=true ;;
         scripts/*) rust=true ;;
 
         # Two Rust tests read these files (hq-core config tests, hq-desktop shell_config).

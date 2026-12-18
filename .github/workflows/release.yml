@@ -86,7 +86,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@b5eb9569a29786d1a546d194cfecdb4cb75a3814 # v2.90.14
         with:
-          tool: nextest
+          tool: nextest@0.9.152
       # The same runner as the pull request gate: one process per test. `cargo test` shares one
       # process, so tests that set environment variables failed here after passing on the pull request.
       - run: cargo nextest run --workspace --locked --profile ci
@@ -670,7 +670,7 @@ jobs:
             -Phq.bin="$GITHUB_WORKSPACE/android-in/hq/hq-android-arm64" \
             -Phq.web="$GITHUB_WORKSPACE/android-in/web" \
             -Phq.versionCode="$RUN_NUMBER" -Phq.versionName="$VERSION" \
-            -Phq.releasesRepo="${{ github.repository }}"
+            -Phq.releasesRepo="$GITHUB_REPOSITORY"
 
       - name: Check the APK is signed by the release key
         id: apk

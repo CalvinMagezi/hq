@@ -67,6 +67,7 @@ check "$F,$F,$F,$T,$F,$F" apps/site/src/index.ts apps/deploy/src/main.ts
 check "$F,$F,$F,$F,$T,$F" packages/agent-hq/bin/agent-hq.js
 check "$T,$F,$F,$T,$T,$F" scripts/windows/install.ps1
 check "$T,$F,$F,$F,$F,$F" scripts/personal-data-scan.sh
+check "$T,$F,$F,$F,$F,$T" scripts/ci/workflow-policy.py                  # the policy check runs in the workflow lint job
 check "$F,$F,$F,$F,$F,$T" .github/workflows/android.yml
 check "$F,$F,$F,$F,$F,$T" .github/zizmor.yml .github/actionlint.yaml   # the workflow linters read these
 check "$F,$F,$F,$F,$F,$F" .github/CODEOWNERS
