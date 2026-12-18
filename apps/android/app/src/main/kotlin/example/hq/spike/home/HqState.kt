@@ -27,6 +27,8 @@ data class HqState(
         val actingRung: Int? = null,
         val expiresAtMs: Long? = null,
         val stopRequested: Boolean = false,
+        /** The phone mode (`normal`, `meeting`, `focus`, `night`, `driving`); owned by the modes code, written beside the switches. */
+        val mode: String = HqState.MODE_NORMAL,
     )
 
     data class AgentFact(val id: String, val name: String, val lane: String, val state: String, val task: String?)
@@ -56,6 +58,7 @@ data class HqState(
             put("actingRung", control.actingRung ?: JSONObject.NULL)
             put("expiresAt", control.expiresAtMs ?: JSONObject.NULL)
             put("stopRequested", control.stopRequested)
+            put("mode", control.mode)
         })
     }.toString()
 
@@ -63,6 +66,7 @@ data class HqState(
         const val VERSION = 1
         /** The control ladder has rungs 1 to 4; rung 0 needs no switch. */
         const val RUNGS = 4
+        const val MODE_NORMAL = "normal"
         const val STATE_WORKING = "working"
         const val STATE_IDLE = "idle"
         const val STATE_WAITING = "waiting"
@@ -96,6 +100,7 @@ data class HqState(
                 actingRung = if (c.isNull("actingRung")) null else c.optInt("actingRung"),
                 expiresAtMs = if (c.isNull("expiresAt")) null else c.optLong("expiresAt"),
                 stopRequested = c.optBoolean("stopRequested"),
+                mode = c.optString("mode", MODE_NORMAL).ifBlank { MODE_NORMAL },
             )
         }
 

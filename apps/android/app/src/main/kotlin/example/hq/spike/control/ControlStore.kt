@@ -21,7 +21,7 @@ object ControlStore {
             val tmp = File(c.filesDir, "$FILE.tmp")
             tmp.writeText(ControlWire.toJson(next))
             check(tmp.renameTo(file)) { "could not save the control state" }
-            HqStateStore.update(c) { it.copy(control = ControlWire.facts(next)) }
+            HqStateStore.update(c) { it.copy(control = ControlWire.facts(next).copy(mode = it.control.mode)) }
         }
         return next
     }

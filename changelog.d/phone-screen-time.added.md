@@ -1,0 +1,1 @@
+**Screen time on your phone.** With Small switches on and Usage access given, Settings shows the apps you use most today or over 7 days, and the HQ home screen can suggest them. It is read on the phone and stays there: never sent to HQ, a model or any server, and HQ keeps none of it. Banking, wallet, password and system apps are left out.
