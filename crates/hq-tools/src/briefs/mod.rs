@@ -36,6 +36,8 @@ const LIST_READ: usize = 10;
 const QUOTA_FRESH_HOURS: i64 = 6;
 /// Candidates read for overnight suggestions before the filters.
 const READY_READ: usize = 12;
+/// Hours before the owner's midnight from which a gate's wait counts as overnight: 18:00.
+const HELD_FROM_HOURS_BEFORE_MIDNIGHT: i64 = 6;
 /// The assignee the queue is asked for: HQ's own work, plus tasks nobody holds.
 const QUEUE_ASSIGNEE: &str = "hq";
 
@@ -298,6 +300,13 @@ pub fn gather(db: &Database, config: &HqConfig, now: DateTime<Utc>, today: Naive
         Ok(())
     });
     ok_or_log("allowance", || allowance(db, config, now, &mut s));
+    s.night = Some(crate::night::readiness(db, config, now));
+    ok_or_log("gates", || {
+        // Since yesterday evening: what waited on the owner while they were away.
+        let from = since_midnight - Duration::hours(HELD_FROM_HOURS_BEFORE_MIDNIGHT);
+        s.held = hq_db::gate_dwell::since(db, from, now)?;
+        Ok(())
+    });
     ok_or_log("overnight", || {
         let today_s = today.format("%Y-%m-%d").to_string();
         let skip = hq_db::briefs::dismissed(db, now.timestamp())?;
@@ -536,7 +545,12 @@ fn quiet_topic(db: &Database, now: DateTime<Utc>) -> Result<Option<TopicRef>> {
 
 /// Lanes at or over the warn line, and whether any lane has headroom. A reading older than
 /// [`QUOTA_FRESH_HOURS`] or without a percentage says nothing, and unknown is never zero.
-fn allowance(db: &Database, config: &HqConfig, now: DateTime<Utc>, s: &mut Signals) -> Result<()> {
+pub(crate) fn allowance(
+    db: &Database,
+    config: &HqConfig,
+    now: DateTime<Utc>,
+    s: &mut Signals,
+) -> Result<()> {
     if !config.quota.enabled {
         return Ok(());
     }

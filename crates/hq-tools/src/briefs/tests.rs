@@ -157,3 +157,91 @@ fn a_task_from_outside_text_is_counted_but_never_named() {
         "tainted title leaked: {text}"
     );
 }
+
+fn brief_text(db: &Database, now: DateTime<Utc>) -> String {
+    let stored = hq_db::briefs::current(db, "2026-12-17", now.timestamp())
+        .unwrap()
+        .expect("a brief is current");
+    serde_json::to_string(&stored.brief).unwrap()
+}
+
+#[test]
+fn the_evening_brief_carries_one_night_check_row() {
+    let (db, config) = setup();
+    waiting_task(&db, "t1", "Approve the budget");
+    // 18:45 in Kampala.
+    let r = run_pass(&db, &config, at(15, 45)).unwrap();
+    assert!(r.built.contains(&Slot::Evening), "{r:?}");
+    let text = brief_text(&db, at(15, 45));
+    assert!(text.contains("Night check:"), "{text}");
+    // A fresh install has no computer and no repository: the row names the first thing.
+    assert!(text.contains("No computer is connected"), "{text}");
+}
+
+#[test]
+fn the_night_check_alone_never_makes_an_evening_brief() {
+    let (db, config) = setup();
+    let r = run_pass(&db, &config, at(15, 45)).unwrap();
+    assert!(r.built.is_empty(), "{r:?}");
+    assert_eq!(items(&db), 0);
+}
+
+#[test]
+fn the_night_check_is_left_off_when_suggestions_are_off() {
+    let (db, config) = setup();
+    hq_db::owner_prefs::set(&db, hq_db::owner_prefs::BRIEFS_SUGGEST_WORK, "false").unwrap();
+    waiting_task(&db, "t1", "Approve the budget");
+    let _ = run_pass(&db, &config, at(15, 45)).unwrap();
+    assert!(!brief_text(&db, at(15, 45)).contains("Night check:"));
+}
+
+#[test]
+fn the_morning_brief_says_how_long_a_gate_held_work_overnight() {
+    let (db, config) = setup();
+    // Raised at 22:30 Kampala the evening before, still waiting at 07:35.
+    let raised = at(19, 30) - chrono::Duration::days(1);
+    let mut item = hq_core::types::ValueItem::new(
+        "session-merge",
+        hq_core::types::ValueKind::ActionNeeded,
+        "Merge",
+        "A merge waits",
+    );
+    item.created_at = raised;
+    item.expires_at = Some(raised + chrono::Duration::days(3));
+    hq_db::value_items::insert(&db, &item).unwrap();
+    let r = run_pass(&db, &config, at(4, 35)).unwrap();
+    assert_eq!(r.built, vec![Slot::Morning]);
+    let text = brief_text(&db, at(4, 35));
+    assert!(
+        text.contains("Held for you overnight: 1 merge (longest 9 h), 1 still waiting"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_gate_that_answered_within_half_an_hour_is_not_a_morning_line() {
+    let (db, config) = setup();
+    let raised = at(19, 30) - chrono::Duration::days(1);
+    let mut item = hq_core::types::ValueItem::new(
+        "session-merge",
+        hq_core::types::ValueKind::ActionNeeded,
+        "Merge",
+        "A merge waits",
+    );
+    item.created_at = raised;
+    hq_db::value_items::insert(&db, &item).unwrap();
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE value_items SET state='engaged', engaged_at=?2 WHERE id=?1",
+            rusqlite::params![
+                item.id,
+                (raised + chrono::Duration::minutes(10)).to_rfc3339()
+            ],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    waiting_task(&db, "t1", "Approve the budget");
+    let _ = run_pass(&db, &config, at(4, 35)).unwrap();
+    assert!(!brief_text(&db, at(4, 35)).contains("Held for you overnight"));
+}

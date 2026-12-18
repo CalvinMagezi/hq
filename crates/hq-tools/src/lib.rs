@@ -62,6 +62,7 @@ pub mod link_capture;
 pub mod look_at_image;
 pub mod model_control;
 pub mod my_tool;
+pub mod night;
 pub mod note_index;
 pub mod notify;
 pub mod owner_attestation;
