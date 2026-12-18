@@ -243,7 +243,20 @@ pub(crate) async fn kickoff_handler(
     if ids.is_empty() || !ids.iter().all(|i| allowed.contains(i)) {
         return ApiError::bad_request("Those tasks are not on this brief.").into_response();
     }
-    let Some(prompt) = briefs::kickoff_prompt(&ids) else {
+    // An evening kickoff asks for a card that runs until 07:00 owner-local, so the night is not cut
+    // short at about 02:30 by the 8 hour default. It is the same proposal: the card shows its time
+    // and the owner taps Allow.
+    let window = {
+        let db = state.db.clone();
+        let slot = s.slot;
+        tokio::task::spawn_blocking(move || {
+            let (_, minute) = hq_tools::briefs::local_clock(&db, Utc::now());
+            briefs::overnight_minutes(slot, minute)
+        })
+        .await
+        .unwrap_or(None)
+    };
+    let Some(prompt) = briefs::kickoff_prompt_until(&ids, window) else {
         return ApiError::bad_request("Those tasks cannot be started from a brief.")
             .into_response();
     };

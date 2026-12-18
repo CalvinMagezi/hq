@@ -66,3 +66,7 @@ inbox item that points at a brief counts as handling it. `kickoff` starts nothin
 that each task is still ready, a computer can run helpers, fewer than three helpers run and an
 allowance is left, then returns one fixed sentence naming task ids. The app sends that sentence as
 the owner's own chat message, so the job card and its Allow still come first.
+From the evening brief the sentence also asks for a card that runs until 07:00 in the owner's
+timezone (`briefs::overnight_minutes`: the minutes to the next 07:00, at most 24 h, never past the 72 h
+cap; a tap with under two hours to 07:00 keeps the usual limits). The number comes from the clock, not
+from a task or a model, and the card shows its time and waits for Allow like any other.

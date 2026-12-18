@@ -1073,10 +1073,43 @@ fn clip(s: &str) -> String {
     out
 }
 
+/// Minute of the owner's day (07:00) an evening kickoff asks its job card to run until.
+pub const OVERNIGHT_UNTIL_MINUTE: u32 = 7 * 60;
+/// A window shorter than this is not worth naming: a card tapped at 05:30 keeps the usual limits.
+pub const OVERNIGHT_MIN_MINUTES: i64 = 120;
+
+/// Minutes from the owner's local minute of the day (`0..1440`) to the next 07:00, for a kickoff
+/// from the evening brief. `None` for any other slot, and when the window would be under two hours
+/// or past the card's 72 hour cap (it never is, the longest is 24 h; the check keeps the rule
+/// honest if either constant moves).
+pub fn overnight_minutes(slot: Slot, local_minute: u32) -> Option<i64> {
+    if slot != Slot::Evening {
+        return None;
+    }
+    let m = i64::from(local_minute % 1440);
+    let until = i64::from(OVERNIGHT_UNTIL_MINUTE);
+    let minutes = if m < until {
+        until - m
+    } else {
+        1440 - m + until
+    };
+    (OVERNIGHT_MIN_MINUTES..=72 * 60)
+        .contains(&minutes)
+        .then_some(minutes)
+}
+
 /// The chat message a kickoff sends, naming task ids and nothing else the owner did not write.
 /// `None` when an id is not a plain id or there are none, so no text from a task, a model or a page
 /// can reach the message.
 pub fn kickoff_prompt(ids: &[String]) -> Option<String> {
+    kickoff_prompt_until(ids, None)
+}
+
+/// [`kickoff_prompt`] for an evening brief: also asks for a card that runs `window_minutes` (see
+/// [`overnight_minutes`]), so a night kicked off at 18:30 does not run out around 02:30. The number
+/// is computed here from the clock, never read from a task, a model or a page. It stays a
+/// proposal: the owner still sees the card with its time on it and taps Allow.
+pub fn kickoff_prompt_until(ids: &[String], window_minutes: Option<i64>) -> Option<String> {
     if ids.is_empty() || ids.len() > MAX_SUGGESTIONS.max(MAX_PER_SECTION) {
         return None;
     }
@@ -1090,10 +1123,16 @@ pub fn kickoff_prompt(ids: &[String]) -> Option<String> {
     if !ids.iter().all(plain) {
         return None;
     }
-    Some(format!(
-        "Start these tasks as helpers under one job card with the usual limits, and tell me when they finish: {}.",
-        ids.join(", ")
-    ))
+    let ids = ids.join(", ");
+    Some(match window_minutes {
+        Some(m) if (OVERNIGHT_MIN_MINUTES..=72 * 60).contains(&m) => format!(
+            "Start these tasks as helpers under one job card that runs until 07:00 \
+             (time_limit_minutes {m}) with the usual limits otherwise, and tell me when they finish: {ids}."
+        ),
+        _ => format!(
+            "Start these tasks as helpers under one job card with the usual limits, and tell me when they finish: {ids}."
+        ),
+    })
 }
 
 #[cfg(test)]
@@ -1498,6 +1537,38 @@ mod tests {
         assert!(!text.contains('\u{2014}') && !text.contains('\u{2013}'));
         assert_eq!(one_line("a\n\tb\u{7}c"), "a bc");
         assert!(clip(&"x".repeat(500)).ends_with("..."));
+    }
+
+    #[test]
+    fn an_evening_kickoff_runs_until_seven_and_no_other_slot_does() {
+        // 18:30 -> 07:00 next day is 12 h 30.
+        assert_eq!(overnight_minutes(Slot::Evening, 18 * 60 + 30), Some(750));
+        // Just after midnight, and exactly 07:00 (a full day would be past what a night means,
+        // but it is within the cap: 24 h).
+        assert_eq!(overnight_minutes(Slot::Evening, 30), Some(390));
+        assert_eq!(overnight_minutes(Slot::Evening, 7 * 60), Some(1440));
+        // Under two hours left keeps the usual limits.
+        assert_eq!(overnight_minutes(Slot::Evening, 5 * 60 + 30), None);
+        assert_eq!(overnight_minutes(Slot::Morning, 18 * 60), None);
+        assert_eq!(overnight_minutes(Slot::Midday, 18 * 60), None);
+        assert!(overnight_minutes(Slot::Evening, 9999).is_some());
+    }
+
+    #[test]
+    fn the_window_is_one_computed_number_in_a_fixed_sentence() {
+        let ids = vec!["INB-12".to_string()];
+        let m = kickoff_prompt_until(&ids, Some(750)).unwrap();
+        assert!(m.contains("until 07:00") && m.contains("time_limit_minutes 750"));
+        assert!(m.ends_with("INB-12."));
+        // A window outside the card's own bounds is dropped, not passed on.
+        for bad in [Some(5), Some(72 * 60 + 1), Some(-1), None] {
+            assert_eq!(
+                kickoff_prompt_until(&ids, bad).unwrap(),
+                kickoff_prompt(&ids).unwrap()
+            );
+        }
+        // Ids are still checked.
+        assert!(kickoff_prompt_until(&["x; y".into()], Some(750)).is_none());
     }
 
     #[test]
