@@ -143,11 +143,12 @@ export function BriefCard(p: BriefCardProps) {
             <button type="button" className="a-btn secondary" disabled={p.busy} onClick={p.onSnooze}>
               {t('brief_snooze')}
             </button>
-            <button type="button" className="a-btn secondary" disabled={p.busy} onClick={p.onSkip}>
-              {t('brief_skip')}
-            </button>
           </>
         )}
+        {/* Always on the card, open or closed: not wanting to start anything is a normal answer. */}
+        <button type="button" className="a-btn secondary" disabled={p.busy} onClick={p.onSkip} data-testid="brief-skip">
+          {t('brief_skip')}
+        </button>
       </div>
     </section>
   )

@@ -48,6 +48,25 @@ class BriefModelTest {
         assertFalse(Briefs.canUndo(BriefReceipt.Dismissed))
     }
 
+    @Test fun skipTodayIsOnTheCardOpenOrClosed() {
+        for (open in listOf(false, true)) for (canStart in listOf(false, true)) {
+            val foot = Briefs.foot(open, canStart)
+            assertEquals("open=$open start=$canStart", 1, foot.count { it == Briefs.Foot.Skip })
+            assertEquals(Briefs.Foot.Skip, foot.last())
+            assertEquals(if (canStart) Briefs.Foot.Start else Briefs.Foot.GotIt, foot.first())
+            assertTrue(Briefs.Foot.Details in foot)
+        }
+    }
+
+    @Test fun theClosedCardKeepsStartDetailsAndSkipAndOpeningAddsGotItAndLater() {
+        assertEquals(listOf(Briefs.Foot.Start, Briefs.Foot.Details, Briefs.Foot.Skip), Briefs.foot(false, true))
+        assertEquals(
+            listOf(Briefs.Foot.Start, Briefs.Foot.Details, Briefs.Foot.GotIt, Briefs.Foot.Snooze, Briefs.Foot.Skip),
+            Briefs.foot(true, true),
+        )
+        assertEquals(listOf(Briefs.Foot.GotIt, Briefs.Foot.Details, Briefs.Foot.Snooze, Briefs.Foot.Skip), Briefs.foot(true, false))
+    }
+
     private val live = Briefs.parse(body)
     private val idle = ChatUiState(connected = true, brief = live)
 

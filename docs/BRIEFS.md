@@ -38,6 +38,13 @@ A brief is held, and nothing is shown, when:
 
 Every hit except those last three writes a `withheld` row to the nudge ledger with the rule name.
 
+## The card
+
+Closed, the card shows the facts, one primary button (Start N tasks, or Got it when nothing is offered),
+Details and Skip today, on the phone and the web. Skip today is always there, so a brief you do not want
+to act on is one tap, and the line that follows carries Undo. Details adds Later today and, when work is
+offered, Got it.
+
 ## Settings
 
 Owner preferences (`hq_db::owner_prefs`): `briefs.morning`, `briefs.midday`, `briefs.evening` (`HH:MM` or

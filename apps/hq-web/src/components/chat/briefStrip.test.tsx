@@ -44,8 +44,16 @@ describe('BriefCard', () => {
     const out = draw(morning)
     expect(out).toContain('2 need you, 1 due today')
     expect(out).toContain(t('brief_got_it'))
-    expect(out).not.toContain(t('brief_skip'))
     expect(out).not.toContain(t('brief_snooze'))
+  })
+
+  test('Skip today is on the closed card, next to Start and Details, so a brief can be dismissed without opening it', () => {
+    for (const b of [morning, evening]) {
+      const out = draw(b)
+      expect(out).toContain(t('brief_skip'))
+      expect(out).toContain(t('brief_details'))
+      expect(out.split(t('brief_skip')).length - 1).toBe(1)
+    }
   })
 
   test('an evening card with overnight suggestions leads with Start N', () => {
@@ -61,6 +69,7 @@ describe('BriefCard', () => {
     expect(out).toContain(t('brief_tomorrow'))
     expect(out).toContain(t('brief_snooze'))
     expect(out).toContain(t('brief_skip'))
+    expect(out.split(t('brief_skip')).length - 1).toBe(1)
     expect(out).toContain(t('brief_got_it'))
   })
 })

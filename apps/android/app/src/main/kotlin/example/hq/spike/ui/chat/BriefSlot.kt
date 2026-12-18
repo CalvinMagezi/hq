@@ -127,18 +127,19 @@ fun BriefSlot(state: ChatUiState, actions: BriefActions) {
             val problem = state.briefRefused ?: if (state.briefFailed) stringResource(R.string.brief_failed) else null
             if (problem != null) Text(problem, style = HqType.BodySm, color = Mts.DangerText, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (startIds.isNotEmpty()) {
-                    BriefButton(pluralStringResource(R.plurals.brief_start, startIds.size, startIds.size), Mts.BrandGreen, Mts.OnGreen, Modifier) { actions.onStart(startIds) }
-                } else {
-                    BriefButton(stringResource(R.string.brief_got_it), Mts.BrandGreen, Mts.OnGreen, Modifier, actions.onGotIt)
-                }
-                BriefButton(
-                    stringResource(if (state.briefOpen) R.string.brief_hide_details else R.string.brief_details), Mts.Surface200, Mts.Ink, Modifier, actions.onToggle,
-                )
-                if (state.briefOpen) {
-                    if (startIds.isNotEmpty()) BriefButton(stringResource(R.string.brief_got_it), Mts.Surface200, Mts.Ink, Modifier, actions.onGotIt)
-                    BriefButton(stringResource(R.string.brief_snooze), Mts.Surface200, Mts.Ink, Modifier, actions.onSnooze)
-                    BriefButton(stringResource(R.string.brief_skip), Mts.Surface200, Mts.Ink, Modifier, actions.onSkip)
+                Briefs.foot(state.briefOpen, startIds.isNotEmpty()).forEach { f ->
+                    when (f) {
+                        Briefs.Foot.Start -> BriefButton(pluralStringResource(R.plurals.brief_start, startIds.size, startIds.size), Mts.BrandGreen, Mts.OnGreen, Modifier) { actions.onStart(startIds) }
+                        Briefs.Foot.GotIt -> BriefButton(
+                            stringResource(R.string.brief_got_it), if (startIds.isEmpty()) Mts.BrandGreen else Mts.Surface200,
+                            if (startIds.isEmpty()) Mts.OnGreen else Mts.Ink, Modifier, actions.onGotIt,
+                        )
+                        Briefs.Foot.Details -> BriefButton(
+                            stringResource(if (state.briefOpen) R.string.brief_hide_details else R.string.brief_details), Mts.Surface200, Mts.Ink, Modifier, actions.onToggle,
+                        )
+                        Briefs.Foot.Snooze -> BriefButton(stringResource(R.string.brief_snooze), Mts.Surface200, Mts.Ink, Modifier, actions.onSnooze)
+                        Briefs.Foot.Skip -> BriefButton(stringResource(R.string.brief_skip), Mts.Surface200, Mts.Ink, Modifier, actions.onSkip)
+                    }
                 }
             }
         }
