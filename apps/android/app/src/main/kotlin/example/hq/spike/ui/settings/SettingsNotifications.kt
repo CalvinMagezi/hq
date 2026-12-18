@@ -147,6 +147,7 @@ internal fun Notifications(ui: SettingsUi, actions: SettingsActions) {
         val testContext = androidx.compose.ui.platform.LocalContext.current
         Text(stringResource(R.string.notif_test_line), style = SmallText, color = Mts.InkMuted, modifier = Modifier.padding(start = 20.dp, top = 12.dp, end = 20.dp))
         Box(Modifier.padding(start = 8.dp, top = 4.dp)) { DialogButton(stringResource(R.string.notif_test_button)) { AlertPoster.postTest(testContext) } }
+        WristRow()
         Label(stringResource(R.string.notif_group_channels))
         Group {
             n.channels.forEachIndexed { i, c ->
@@ -356,6 +357,43 @@ private fun ServerField(label: String, value: String, hint: String, busy: Boolea
                 cursorBrush = androidx.compose.ui.graphics.SolidColor(Mts.Ink),
                 keyboardOptions = HqKeyboard.Plain.copy(keyboardType = keyboard),
             )
+        }
+    }
+}
+
+/** The watch switch: off, a watch shows the kind of ask and its risk; on, one short line per ask even while the phone is locked. Asked once when turned on. */
+@Composable
+private fun WristRow() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var on by remember { mutableStateOf(AlertPoster.wristMode(context)) }
+    var asking by remember { mutableStateOf(false) }
+    Group {
+        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.notif_wrist_title), style = HqType.BodyBold, color = Mts.Ink)
+                Text(stringResource(if (on) R.string.notif_wrist_on_line else R.string.notif_wrist_off_line), style = HqType.BodySm, color = Mts.InkMuted)
+            }
+            Switch(
+                checked = on,
+                onCheckedChange = { want -> if (want) asking = true else { on = false; AlertPoster.setWristMode(context, false) } },
+                colors = SwitchDefaults.colors(
+                    checkedTrackColor = Mts.BrandGreen, checkedThumbColor = Mts.OnGreen, checkedBorderColor = Mts.BrandGreen,
+                    uncheckedTrackColor = Mts.Surface200, uncheckedThumbColor = Mts.Line, uncheckedBorderColor = Mts.Line,
+                ),
+            )
+        }
+    }
+    if (asking) {
+        androidx.compose.ui.window.Dialog(onDismissRequest = { asking = false }) {
+            Column(Modifier.clip(RoundedCornerShape(28.dp)).background(Mts.Surface200).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(stringResource(R.string.notif_wrist_dialog_title), style = HqType.H2, color = Mts.Ink)
+                Text(stringResource(R.string.notif_wrist_dialog_body), style = HqType.BodySm, color = Mts.InkMuted)
+                Text(stringResource(R.string.notif_wrist_dialog_allow), style = HqType.BodySm, color = Mts.InkMuted)
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedChoice(stringResource(R.string.notif_wrist_keep_off), Modifier.weight(1f)) { asking = false }
+                    OutlinedChoice(stringResource(R.string.notif_wrist_turn_on), Modifier.weight(1f)) { asking = false; on = true; AlertPoster.setWristMode(context, true) }
+                }
+            }
         }
     }
 }

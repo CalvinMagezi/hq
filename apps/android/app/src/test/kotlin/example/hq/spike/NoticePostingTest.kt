@@ -321,4 +321,69 @@ class NoticePostingTest {
         assertEquals("Test notice answered", after.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
         assertEquals("You tapped Allow once. Nothing was sent to HQ.", after.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
     }
+
+    private fun facts(tier: String, approve: Boolean, line: String = "Merge pull requests. High risk, open on phone.") = example.hq.spike.data.NoticeFacts("Merge pull requests", tier, line, approve)
+    private fun stamp() = java.time.Instant.now().toString()
+    private val smallAsk get() = approval.copy(notice = facts("R1", true, "Add a calendar event. Medium risk."), loses = false, createdAt = stamp())
+    private val bigAsk get() = approval.copy(notice = facts("R2", false), loses = false, createdAt = stamp())
+
+    @Test fun aWristLineIsPlainAsciiAndShortWhateverHqSent() {
+        assertEquals("Run a command High risk", NoticeWords.wristSafe("Run a command \u2014 High risk \ud83d\ude80"))
+        assertEquals(null, NoticeWords.wristSafe("\ud83d\ude80 \u2014"))
+        val cut = NoticeWords.wristSafe("word ".repeat(40))!!
+        assertTrue(cut.length <= NoticeWords.WRIST_MAX)
+        assertTrue(cut.endsWith("..."))
+        assertTrue(cut.all { it.code in 32..126 })
+    }
+
+    @Test fun withTheWatchOffTheGeneralWordsStay() {
+        keyguard(secure = true, locked = true)
+        val n = AlertPoster.build(c, smallAsk, details = false, quiet = false)
+        assertEquals("Needs your OK \u00b7 Medium risk", n.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertEquals(listOf("Open"), buttons(n))
+    }
+
+    @Test fun withTheWatchOnALockedPhonePostsTheWristLineAndKeepsTheLockScreenGeneral() {
+        AlertPoster.setWristMode(c, true)
+        keyguard(secure = true, locked = true)
+        val n = AlertPoster.build(c, smallAsk, details = false, quiet = false)
+        assertEquals("HQ needs your OK", n.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        assertEquals("Add a calendar event. Medium risk.", n.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertEquals(null, n.extras.getCharSequence(Notification.EXTRA_SUB_TEXT))
+        assertEquals(Notification.VISIBILITY_PRIVATE, n.visibility)
+        assertEquals("Something needs you", n.publicVersion.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+    }
+
+    @Test fun aSmallAskCanBeAllowedFromTheWristWithoutUnlockingAndABigOneCannot() {
+        AlertPoster.setWristMode(c, true)
+        keyguard(secure = true, locked = true)
+        val small = AlertPoster.build(c, smallAsk, details = false, quiet = false)
+        assertEquals(listOf("Decline", "Allow once", "Open"), buttons(small))
+        assertFalse(small.actions.first { it.title.toString() == "Allow once" }.isAuthenticationRequired)
+        val big = AlertPoster.build(c, bigAsk, details = false, quiet = false)
+        assertEquals(listOf("Decline", "Open"), buttons(big))
+    }
+
+    @Test fun aLosingOrOldAskIsNeverOfferedAllowOnTheWrist() {
+        AlertPoster.setWristMode(c, true)
+        keyguard(secure = true, locked = true)
+        assertEquals(listOf("Decline", "Open"), buttons(AlertPoster.build(c, smallAsk.copy(loses = true), details = false, quiet = false)))
+        val old = java.time.Instant.now().minusSeconds(11 * 60).toString()
+        assertEquals(listOf("Decline", "Open"), buttons(AlertPoster.build(c, smallAsk.copy(createdAt = old), details = false, quiet = false)))
+    }
+
+    @Test fun aWristNoticeWithNoLineFromAnOlderHqFallsBackToTheGeneralWords() {
+        AlertPoster.setWristMode(c, true)
+        assertEquals("Open HQ to see what it wants to do.", NoticeWords.general(c, approval).body)
+        val n = AlertPoster.build(c, approval, details = false, quiet = false)
+        assertEquals("Open HQ to see what it wants to do.", n.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+    }
+
+    @Test fun anAskIsYoungForTheWristForTenMinutes() {
+        val now = java.time.Instant.parse("2026-12-18T12:00:00Z")
+        assertTrue(AlertPoster.wristFresh("2026-12-18T11:55:00.123456Z", now))
+        assertFalse(AlertPoster.wristFresh("2026-12-18T11:49:00Z", now))
+        assertFalse(AlertPoster.wristFresh("yesterday", now))
+        assertFalse(AlertPoster.wristFresh(null, now))
+    }
 }
