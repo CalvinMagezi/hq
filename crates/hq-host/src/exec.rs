@@ -231,6 +231,12 @@ pub fn run(req: &Request) -> Result<Report, WorktreeError> {
     run_in(req, None, &search_path(), true)
 }
 
+/// Like [`run`], with the program looked up in `path` instead of the host's usual search path (the
+/// phone module looks in the Android SDK's folders too). Same limits, same environment, same scrubbing.
+pub(crate) fn run_on_path(req: &Request, path: &OsString) -> Result<Report, WorktreeError> {
+    run_in(req, None, path, true)
+}
+
 /// Like [`run`], but the output is returned as the command printed it, not scrubbed of secrets.
 /// Only for the host's own reads of a value it must hand on (the keychain lookup), whose output
 /// never reaches an RPC reply or a pane.
