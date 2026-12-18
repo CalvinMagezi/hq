@@ -1,0 +1,61 @@
+name: Update end to end
+
+# Runs the signed update path on a clean runner: deploy/install.sh, the root wrapper the systemd unit
+# runs, the real updater code, real minisign signatures made with a throwaway key, a tampered
+# download, a release that never gets healthy, a manual rollback and a symlinked binary.
+# systemd itself is a shim (see scripts/ci/update-e2e.sh for what is real and what is not).
+# Only runs when something on that path changes.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "deploy/install.sh"
+      - "deploy/update/**"
+      - "deploy/hq.service"
+      - "scripts/release/**"
+      - "scripts/ci/update-e2e.sh"
+      - "crates/hq-update/**"
+      - "crates/hq-core/src/build_info.rs"
+      - "release/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/update-e2e.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_TOOLCHAIN: "1.98.1"
+
+jobs:
+  e2e:
+    name: Install, update, tamper, roll back
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        run: bash scripts/ci/install-rust.sh "$RUST_TOOLCHAIN"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: update-e2e
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install pinned minisign and jq
+        run: echo "$(bash scripts/release/install-tools.sh "$RUNNER_TEMP/tools")" >> "$GITHUB_PATH"
+
+      - name: Build the stand-in program once, as the runner user
+        run: cargo build --quiet -p hq-update --example e2e_hq
+
+      - name: Run the rehearsal
+        # The script needs root (a user, /etc/hq, /usr/local/bin) and refuses a machine that is not
+        # clean; a hosted runner is thrown away after the job.
+        run: |
+          sudo env "PATH=$PATH" "HOME=$HOME" "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" \
+            HQ_UPDATE_E2E_DISPOSABLE=1 bash scripts/ci/update-e2e.sh

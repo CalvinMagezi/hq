@@ -2,7 +2,7 @@
 audience: owner
 order: 20
 summary: "How HQ updates itself from signed releases, and how to update by hand."
-updated: 2026-11-19
+updated: 2026-12-18
 ---
 
 # Update system
@@ -418,7 +418,12 @@ live one as `dist.prev`.
   on an updater-managed host.
 - A rollback with `--restore-db` loses writes made after the snapshot (the old
   database is kept as `vault.db.pre-restore`).
-- Untested against a real systemd host and a real GitHub release; see
-  `TECHDEBT.md`.
+- Checked by `scripts/ci/update-e2e.sh` (workflow `update-e2e.yml`, on every change to this path):
+  `deploy/install.sh`, the root wrapper, the real updater code, minisign signatures made with a
+  throwaway key, a tampered download, a release that never gets healthy (rolled back, then skipped),
+  a manual rollback, a re-run of the installer and a symlinked binary. systemd is a shim there, so
+  the unit's hardening under a real service manager is still unproven
+  (`docs/techdebt/update-units-under-real-systemd.md`). The published releases were also installed
+  and updated by hand on a Linux host (2026-12-18), with only systemd replaced.
 - `hq install --upgrade` is run without `--non-interactive` on purpose: that
   flag makes `hq install` overwrite `config.yaml`.
