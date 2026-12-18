@@ -34,13 +34,7 @@ impl State {
     }
 }
 
-/// A serial is letters, digits and `. : _ -` (a wireless phone is `192.0.2.7:5555`).
-pub fn serial_ok(s: &str) -> bool {
-    !s.is_empty()
-        && s.len() <= 64
-        && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | ':' | '_' | '-'))
-}
+pub use crate::phone_allow::serial_ok;
 
 /// The phones in `adb devices -l` (or plain `adb devices`) output. A line that is not a phone, or
 /// whose serial is not plain, is left out: it cannot become a `-s` argument.
@@ -168,4 +162,19 @@ pub fn says_failed(text: &str) -> bool {
     ]
     .iter()
     .any(|m| t.contains(m))
+}
+
+/// The one machine word that says why the phone refused: an exception class (`SecurityException`)
+/// or an install code (`INSTALL_FAILED_VERSION_DOWNGRADE`). Nothing else the phone printed comes
+/// back, so a line it was made to print cannot reach the model.
+pub fn cause(text: &str) -> Option<String> {
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.'))
+        .find(|w| {
+            w.len() <= 80
+                && ((w.ends_with("Exception") && *w != "Exception")
+                    || w.starts_with("INSTALL_FAILED_")
+                    || w.starts_with("INSTALL_PARSE_FAILED_")
+                    || w.starts_with("DELETE_FAILED_"))
+        })
+        .map(str::to_string)
 }

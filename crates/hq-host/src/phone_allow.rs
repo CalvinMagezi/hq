@@ -1,4 +1,5 @@
-//! The one list of what HQ may ask `adb` to do to the owner's phone.
+//! The one list of what HQ may ask `adb` to do to the owner's phone. Portable (no unix calls), so
+//! the chat side checks a request against the very same list before it ever asks the owner.
 //!
 //! Nothing here takes a command from the caller. An [`Op`] is a typed request ("grant this
 //! permission to this app"), every name in it must be on a list below, and the words `adb` gets are
@@ -7,7 +8,20 @@
 //! capability means adding an entry here, in one reviewed place, and a test for it.
 
 use serde::Deserialize;
+use serde_json::Value;
 use std::path::{Path, PathBuf};
+
+/// How long a phone session lasts. Fixed: no argument changes it.
+pub const SESSION_SECS: u64 = 15 * 60;
+
+/// A phone's id is letters, digits and `. : _ -` (a wireless phone is `192.0.2.7:5555`). It becomes
+/// a `-s` argument, so nothing else passes.
+pub fn serial_ok(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 64
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | ':' | '_' | '-'))
+}
 
 /// Apps HQ may grant to, give a role to, install and remove. The three packages HQ ships.
 pub const OWN_PACKAGES: &[&str] = &[
@@ -349,4 +363,20 @@ pub fn screen_denied(package: &str) -> bool {
         .iter()
         .any(|own| p == *own || p.starts_with(&format!("{own}.")))
         || DENIED_WORDS.iter().any(|w| p.contains(w))
+}
+
+/// Reads and checks one request the way the host will, without a phone: it parses as exactly one
+/// typed operation, every name is on a list, every value is in range. The chat side runs this
+/// before it makes an approval card, so the owner is never asked about a request that cannot run.
+pub fn check(params: &Value) -> Result<Op, String> {
+    let op: Op = serde_json::from_value(params.clone())
+        .map_err(|e| format!("that is not an operation HQ may run on the phone: {e}"))?;
+    match op {
+        Op::Install { .. } | Op::Uninstall { .. } => check_package_op(&op)?,
+        Op::Screenshot {} => {}
+        _ => {
+            shell_words(&op)?;
+        }
+    }
+    Ok(op)
 }

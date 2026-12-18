@@ -104,6 +104,7 @@ mod merge;
 mod pane;
 #[cfg(unix)]
 mod phone_adb;
+pub mod phone_allow;
 #[cfg(unix)]
 mod programs;
 mod proto;

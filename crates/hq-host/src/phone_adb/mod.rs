@@ -22,7 +22,6 @@
 //! voice assistant uses (`allow::DENIED_WORDS`, kept equal to `ScreenContext.kt` by a test) or when
 //! the host cannot tell which app that is. Text the phone prints is never returned as it came.
 
-mod allow;
 mod read;
 mod runner;
 #[cfg(test)]
@@ -30,7 +29,7 @@ mod script_tests;
 #[cfg(test)]
 mod tests;
 
-use allow::{Class, Op};
+use crate::phone_allow::{self as allow, Class, Op};
 use read::{Listed, Screen, State};
 use runner::{Adb, Out, RealAdb, RunError};
 use serde_json::{Value, json};
@@ -42,7 +41,7 @@ use std::time::{Duration, Instant};
 type Failure = (&'static str, String);
 
 /// How long a session lasts. Fixed: no argument changes it.
-pub const SESSION_SECS: u64 = 15 * 60;
+pub use crate::phone_allow::SESSION_SECS;
 /// Operations one session may run, so a loop cannot hammer the phone for the whole quarter hour.
 pub const MAX_OPS: u32 = 60;
 const LOOK: Duration = Duration::from_secs(20);
@@ -50,6 +49,8 @@ const CHANGE: Duration = Duration::from_secs(60);
 const INSTALL: Duration = Duration::from_secs(180);
 /// Screenshots kept on this computer, newest first.
 const KEEP_SHOTS: usize = 10;
+/// The audit file is moved aside once it is bigger than this.
+const AUDIT_CAP: u64 = 256 * 1024;
 const PHONE_SHOT: &str = "/data/local/tmp/hq-shot.png";
 
 fn fail<T>(code: &'static str, message: impl Into<String>) -> Result<T, Failure> {
@@ -111,12 +112,53 @@ impl Engine {
     }
 
     pub fn call(&self, method: &str, params: &Value) -> Result<Value, Failure> {
+        let result = self.dispatch(method, params);
+        let event = match method {
+            "phone.start" => "start",
+            "phone.stop" => "stop",
+            "phone.status" => "status",
+            // The kind of operation, from the list: never a word the caller typed.
+            _ => allow::check(params).map_or("run", |op| op.kind()),
+        };
+        let outcome = match &result {
+            Ok(_) => "done",
+            Err((code, _)) => code,
+        };
+        if event != "status" {
+            self.audit(event, outcome);
+        }
+        result
+    }
+
+    fn dispatch(&self, method: &str, params: &Value) -> Result<Value, Failure> {
         match method {
             "phone.status" => self.status(),
             "phone.start" => self.start(params),
             "phone.stop" => Ok(self.stop()),
             "phone.run" => self.run(params),
             other => fail("unknown_method", format!("no method {other:?}")),
+        }
+    }
+
+    /// One line in `audit.log` beside the screenshots: the time, what kind of thing, how it ended.
+    /// Both words are `&'static str`, so nothing the phone or the caller said can get in. Only the
+    /// owner can read it (mode 0600); it is trimmed when it passes [`AUDIT_CAP`].
+    fn audit(&self, event: &'static str, outcome: &'static str) {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let _ = std::fs::create_dir_all(&self.dir);
+        tighten(&self.dir);
+        let path = self.dir.join("audit.log");
+        if std::fs::metadata(&path).is_ok_and(|m| m.len() > AUDIT_CAP) {
+            let _ = std::fs::rename(&path, self.dir.join("audit.log.old"));
+        }
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .mode(0o600)
+            .open(&path)
+        {
+            let _ = writeln!(file, "{} {event} {outcome}", epoch_secs());
         }
     }
 
@@ -313,22 +355,8 @@ impl Engine {
 
     /// `phone.run`: one typed operation inside the live session.
     fn run(&self, params: &Value) -> Result<Value, Failure> {
-        let op: Op = serde_json::from_value(params.clone()).map_err(|e| {
-            (
-                "not_allowed",
-                format!("that is not an operation HQ may run on the phone: {e}"),
-            )
-        })?;
         // Everything that needs no phone is decided before touching it.
-        match op {
-            Op::Install { .. } | Op::Uninstall { .. } => {
-                allow::check_package_op(&op).map_err(|m| ("not_allowed", m))?
-            }
-            Op::Screenshot {} => {}
-            _ => {
-                allow::shell_words(&op).map_err(|m| ("not_allowed", m))?;
-            }
-        }
+        let op = allow::check(params).map_err(|m| ("not_allowed", m))?;
         let _one = lock(&self.one_at_a_time);
         let Some(live) = self.live() else {
             return fail(
@@ -387,25 +415,22 @@ impl Engine {
         if clean {
             return Ok(());
         }
-        let why = read::plain_line(
-            if out.stderr.trim().is_empty() {
-                &out.stdout
-            } else {
-                &out.stderr
-            },
-            160,
-        );
-        let refused = both.to_ascii_lowercase().contains("securityexception")
-            || both.to_ascii_lowercase().contains("permission denial");
-        if refused {
+        let both_lower = both.to_ascii_lowercase();
+        let reason = read::cause(&both)
+            .map(|w| format!(" The phone's reason code: {w}."))
+            .unwrap_or_default();
+        if both_lower.contains("securityexception") || both_lower.contains("permission denial") {
             return fail(
                 "phone_refused",
                 format!(
-                    "The phone refused this ({why}). Some phones need a setting turned on first, such as USB debugging (security settings) on Xiaomi or Samsung."
+                    "The phone refused this.{reason} Some phones need a setting turned on first, such as USB debugging (security settings) on Xiaomi or Samsung."
                 ),
             );
         }
-        fail("adb_failed", format!("The phone did not accept it: {why}"))
+        fail(
+            "adb_failed",
+            format!("The phone did not accept it.{reason}"),
+        )
     }
 
     fn change(&self, s: &Session, op: &Op) -> Result<Value, Failure> {

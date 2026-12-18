@@ -42,4 +42,5 @@ pub const ATTESTED_TOOLS: &[&str] = &[
     "desktop_mod",
     "job_card",
     "e2e",
+    "phone_adb",
 ];

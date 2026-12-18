@@ -37,6 +37,10 @@ const DEFAULT_COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
 const LANE_CALL_TIMEOUT: Duration = Duration::from_secs(70);
 /// A little over the host's own 30 s wait for the extension to answer an acting browser command.
 const BROWSER_CALL_TIMEOUT: Duration = Duration::from_secs(40);
+/// A phone operation: the host's own limits add up to a few minutes for an install (three reads of
+/// the phone, the file check, the install itself), and it answers when it is done or has failed.
+const PHONE_CALL_TIMEOUT: Duration = Duration::from_secs(300);
+const PHONE_LOOK_TIMEOUT: Duration = Duration::from_secs(60);
 const BROWSER_METHODS: [&str; 14] = [
     "browser.profiles",
     "browser.tabs",
@@ -838,6 +842,24 @@ impl HostBackend for NativeBackend {
             });
         }
         self.call(method, params.clone())
+    }
+
+    fn phone(&self, method: &str, params: &Value) -> Result<Value, AgentHostError> {
+        // Only the phone methods: this is not a way to call any other host method by name.
+        if !matches!(
+            method,
+            "phone.status" | "phone.start" | "phone.stop" | "phone.run"
+        ) {
+            return Err(AgentHostError::Api {
+                code: "unsupported".into(),
+                message: format!("{method} is not a phone method"),
+            });
+        }
+        let within = match method {
+            "phone.start" | "phone.run" => PHONE_CALL_TIMEOUT,
+            _ => PHONE_LOOK_TIMEOUT,
+        };
+        self.call_within(method, params.clone(), within)
     }
 
     fn browser(&self, method: &str, params: &Value) -> Result<Value, AgentHostError> {
