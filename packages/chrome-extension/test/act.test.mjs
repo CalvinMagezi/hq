@@ -254,3 +254,46 @@ test("a tab the debugger cannot attach to is a clear error", async () => {
   const res = await ext.run({ op: "act", step: { ...click, trusted: true } });
   assert.equal(res.result.error.code, "debugger_unavailable");
 });
+
+test("console text and network paths are stripped of token-shaped values", async () => {
+  const jwt = ["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiIxMjM0NTY3ODkwIn0", "abc123def456"].join(".");
+  const ext = boot({
+    onCdp: (method, _p, { emit }) => {
+      if (method === "Runtime.enable") {
+        setTimeout(() => {
+          emit("Runtime.consoleAPICalled", { type: "error", args: [{ value: `auth failed ${jwt}` }] });
+          emit("Runtime.consoleAPICalled", { type: "error", args: [{ value: "request failed password=hunter2 for user" }] });
+          emit("Runtime.consoleAPICalled", { type: "error", args: [{ value: "key a1B2c3D4e5F6g7H8i9J0k1L2m3N4" }] });
+        }, 5);
+      }
+      if (method === "Network.enable") {
+        setTimeout(() => {
+          emit("Network.responseReceived", { type: "XHR", response: { url: "https://example.com/reset/9f8e7d6c5b4a39281706f5e4d3c2b1a0/confirm", status: 400 } });
+        }, 5);
+      }
+      return {};
+    },
+  });
+  const consoleRes = await ext.run({ op: "console_errors", wait_ms: 40 });
+  const text = consoleRes.result.errors.map((e) => e.text).join("\n");
+  assert.ok(!text.includes("eyJ") && !text.includes("hunter2") && !text.includes("a1B2c3D4"), text);
+  assert.match(text, /\[redacted\]/);
+  const netRes = await ext.run({ op: "network_errors", wait_ms: 40 });
+  assert.ok(netRes.result.errors.some((e) => e.url === "https://example.com/reset/[redacted]/confirm"), JSON.stringify(netRes.result));
+});
+
+test("a screenshot masks secret fields in every frame and always unmasks", async () => {
+  const ext = boot({
+    frames: [{ frameId: 0, parentFrameId: -1, url: "https://example.com/" }, { frameId: 4, parentFrameId: 0, url: "https://pay.example.com/" }],
+    onCdp: (method) =>
+      method === "Page.getLayoutMetrics"
+        ? { cssVisualViewport: { pageX: 0, pageY: 0, clientWidth: 800, clientHeight: 600 } }
+        : method === "Page.captureScreenshot"
+          ? { data: "A".repeat(3 * 1024 * 1024 + 1) }
+          : {},
+  });
+  const res = await ext.run({ op: "screenshot" });
+  assert.equal(res.error.code, "image_too_large");
+  const hq = ext.frameCalls.map((c) => `${c.hq}@${c.frameId}`).filter((s) => s.startsWith("shot_"));
+  assert.deepEqual(hq.sort(), ["shot_mask@0", "shot_mask@4", "shot_unmask@0", "shot_unmask@4"]);
+});

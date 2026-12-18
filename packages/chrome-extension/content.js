@@ -522,7 +522,37 @@
     };
   }
 
+  // A screenshot must not show a secret, whether the field is still type=password or a page
+  // switched it to plain text to "reveal" it. The mask is a style on the control, undone after.
+  const MASK_ATTR = "data-hq-masked";
+  function secretFields() {
+    return [...document.querySelectorAll("input, textarea")].filter(
+      (el) => isPassword(el) || credentialFieldReason(el) || el.hasAttribute?.("data-hq-was-password"),
+    );
+  }
+  function maskSecrets() {
+    for (const el of secretFields()) {
+      if (el.hasAttribute(MASK_ATTR)) continue;
+      el.setAttribute(MASK_ATTR, el.getAttribute("style") ?? "");
+      el.style.setProperty("color", "transparent", "important");
+      el.style.setProperty("text-shadow", "none", "important");
+      el.style.setProperty("-webkit-text-security", "disc", "important");
+    }
+    return { ok: true };
+  }
+  function unmaskSecrets() {
+    for (const el of document.querySelectorAll(`[${MASK_ATTR}]`)) {
+      const prior = el.getAttribute(MASK_ATTR);
+      el.removeAttribute(MASK_ATTR);
+      if (prior) el.setAttribute("style", prior);
+      else el.removeAttribute("style");
+    }
+    return { ok: true };
+  }
+
   const ACT_HANDLERS = {
+    shot_mask: maskSecrets,
+    shot_unmask: unmaskSecrets,
     act,
     locate,
     iframe_rect: iframeRect,

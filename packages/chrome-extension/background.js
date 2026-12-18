@@ -86,6 +86,8 @@ let nativePort = null;
 let connectPromise = null;
 let reconnectTimer = null;
 const attachedTabs = new Set();
+// Tabs whose detach failed: retried by the next step on the tab and by every pause.
+const stuckTabs = new Set();
 
 async function getProfileIdentity() {
   const stored = await chrome.storage.local.get([
@@ -508,6 +510,7 @@ async function withDebugger(tabId, fn) {
   if (attachedTabs.has(tabId)) {
     throw new CmdError("debugger_busy", "another Agent HQ step is using the debugger on this tab");
   }
+  await detachTab(tabId);
   const target = { tabId };
   try {
     await chrome.debugger.attach(target, CDP_VERSION);
@@ -516,27 +519,29 @@ async function withDebugger(tabId, fn) {
   }
   attachedTabs.add(tabId);
   try {
+    // Pause can land while the attach is pending, before detachAll could see this tab.
+    if (await isPaused()) throw new CmdError("paused", "the extension was paused");
     return await fn(target);
   } finally {
-    if (attachedTabs.delete(tabId)) {
-      try {
-        await chrome.debugger.detach(target);
-      } catch (err) {
-        console.warn("[hq-bridge] debugger.detach failed:", err);
-      }
-    }
+    await detachTab(tabId);
+  }
+}
+
+// Tracking is dropped only once Chrome confirms the detach, so a failure stays visible to
+// detachAll and to the next call instead of leaving an untracked session on the tab.
+async function detachTab(tabId) {
+  if (!attachedTabs.delete(tabId) && !stuckTabs.has(tabId)) return;
+  try {
+    await chrome.debugger.detach({ tabId });
+    stuckTabs.delete(tabId);
+  } catch (err) {
+    stuckTabs.add(tabId);
+    console.warn("[hq-bridge] debugger.detach failed:", err);
   }
 }
 
 async function detachAll() {
-  for (const tabId of [...attachedTabs]) {
-    attachedTabs.delete(tabId);
-    try {
-      await chrome.debugger.detach({ tabId });
-    } catch (err) {
-      console.warn("[hq-bridge] debugger.detach failed:", err);
-    }
-  }
+  for (const tabId of new Set([...attachedTabs, ...stuckTabs])) await detachTab(tabId);
 }
 
 const cdp = (target, method, params) => chrome.debugger.sendCommand(target, method, params);
@@ -750,11 +755,26 @@ async function shootOnce(target, clip, scale) {
   return shot.data;
 }
 
+async function everyFrame(tabId, request) {
+  const frames = (await chrome.webNavigation.getAllFrames({ tabId })) ?? [];
+  await Promise.all(frames.map((f) => frameCall(tabId, f.frameId, request)));
+}
+
 async function screenshot(msg) {
   const tab = await targetTab(msg.tab_id);
   if (!pageUrlOk(tab.url)) {
     throw new CmdError("restricted_tab", `Cannot capture this kind of page: ${tab.url}`);
   }
+  await ensureReader(tab.id);
+  await everyFrame(tab.id, { hq: "shot_mask" });
+  try {
+    return await captureScreenshot(msg, tab);
+  } finally {
+    await everyFrame(tab.id, { hq: "shot_unmask" });
+  }
+}
+
+async function captureScreenshot(msg, tab) {
   return await withDebugger(tab.id, async (target) => {
     const metrics = await cdp(target, "Page.getLayoutMetrics");
     const view = metrics.cssVisualViewport ?? metrics.visualViewport;
@@ -776,16 +796,34 @@ async function screenshot(msg) {
   });
 }
 
+// Console and exception text is free to read, so anything shaped like a secret is cut out first:
+// JWTs, bearer values, key=value pairs naming a secret, and long opaque runs.
+const SECRET_PATTERNS = [
+  /eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]*/g,
+  /\bbearer\s+[\w.~+/=-]+/gi,
+  /\b(pass(word|wd)?|secret|token|api[_-]?key|auth(orization)?|session|cvv|pin)\b\s*[:=]\s*\S+/gi,
+  /[A-Za-z0-9_\-+/=]{24,}/g,
+];
+const REDACTED = "[redacted]";
+
+function redactSecrets(text) {
+  return SECRET_PATTERNS.reduce((out, re) => out.replace(re, REDACTED), text);
+}
+
 function eventText(args) {
-  const text = (args ?? [])
-    .map((a) => a.value ?? a.description ?? a.type)
-    .join(" ")
-    .slice(0, MAX_EVENT_TEXT);
+  const text = redactSecrets(
+    (args ?? []).map((a) => a.value ?? a.description ?? a.type).join(" ").slice(0, MAX_EVENT_TEXT),
+  );
   return /cookie/i.test(text) ? "[hidden: mentions cookies]" : text;
 }
 
+// Query and fragment go, and so does any path segment that looks like an opaque token.
 function stripQuery(url) {
-  return String(url ?? "").split(/[?#]/)[0].slice(0, MAX_EVENT_TEXT);
+  const bare = String(url ?? "").split(/[?#]/)[0].slice(0, MAX_EVENT_TEXT);
+  return bare
+    .split("/")
+    .map((seg) => (/^[A-Za-z0-9_\-+=.]{20,}$/.test(seg) && /\d/.test(seg) ? REDACTED : seg))
+    .join("/");
 }
 
 async function listenOnTab(msg, domain, collect) {
