@@ -395,26 +395,33 @@ mod tests {
 
     #[test]
     fn a_gate_login_signature_is_not_a_detached_signature() {
+        // The exact bytes the gate login signs can never be the bytes a detached signature
+        // covers, for any purpose or message: they start with different, non-prefix contexts.
+        let login = crate::proto::signed_message(&[7u8; 32], "req");
+        let detached = detached_message("browser-approval", &login[11..]);
+        assert_ne!(login, detached);
+        assert!(!detached.starts_with(&login[..11]));
+        assert!(!login.starts_with(DETACHED_CONTEXT));
         let dir = tempfile::tempdir().unwrap();
         let key = ClientKey::load_or_create(&dir.path().join("k")).unwrap();
-        let nonce = [7u8; 32];
-        let login = encode(
-            &key.sign(&crate::proto::signed_message(&nonce, "req"))
-                .to_bytes(),
-        );
+        let signed_login = encode(&key.sign(&login).to_bytes());
         let mine = listed(&key.public_key());
-        // Whatever a caller can get the key to sign at login, it cannot present as a purpose
-        // signature over any message.
-        let mut message = nonce.to_vec();
-        message.extend_from_slice(&<sha2::Sha256 as sha2::Digest>::digest(b"req"));
-        assert!(!verify_for(&mine, &key.public_key(), "", &message, &login));
-        assert!(!verify_for(
-            &mine,
-            &key.public_key(),
-            "approval",
-            &message,
-            &login
-        ));
+        for purpose in ["", "browser-approval", "browser-session"] {
+            assert!(!verify_for(
+                &mine,
+                &key.public_key(),
+                purpose,
+                &login[11..],
+                &signed_login
+            ));
+            assert!(!verify_for(
+                &mine,
+                &key.public_key(),
+                purpose,
+                &login,
+                &signed_login
+            ));
+        }
     }
 
     #[test]

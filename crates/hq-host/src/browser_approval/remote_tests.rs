@@ -232,9 +232,9 @@ fn an_approval_signature_is_not_a_session_proof_and_the_reverse() {
 }
 
 #[test]
-fn a_gate_login_signature_is_no_approval() {
-    // The hub's gate key also logs the hub in. Nothing it signs for a login can stand in for an
-    // approval, because the two use different signed contexts.
+fn a_signature_for_another_purpose_is_no_approval() {
+    // The same key, the same text, another purpose: no approval. (That a gate login signature
+    // cannot stand in is the test in hq-gate, where the login bytes can be built.)
     let key = hub_key(true);
     let mut p = with_session(json!({}), "web:t1", "browser.grant", &key);
     let now = now_secs();
@@ -278,4 +278,61 @@ fn garbage_tokens_never_panic_or_pass() {
             "{token}"
         );
     }
+}
+
+#[test]
+fn an_unlisted_approval_is_refused_even_under_a_listed_keys_session_proof() {
+    let (listed, unlisted) = (hub_key(true), hub_key(false));
+    let mut p = with_session(json!({}), "web:t1", "browser.grant", &listed);
+    p[APPROVAL_PARAM] = json!(issue_remote("browser.grant", &p, "web:t1", &unlisted));
+    assert!(verified_session(&p, "browser.grant").is_some());
+    assert_eq!(consume("browser.grant", &p), Err(Refusal::Forged));
+}
+
+#[test]
+fn two_keys_can_use_the_same_nonce_name_without_blocking_each_other() {
+    let (a, b) = (hub_key(true), hub_key(true));
+    let pa = approved("browser.act", json!({"n": 1}), "web:t1", &a);
+    let pb = approved("browser.act", json!({"n": 2}), "web:t1", &b);
+    assert_eq!(consume("browser.act", &pa), Ok(()));
+    assert_eq!(consume("browser.act", &pb), Ok(()));
+}
+
+#[test]
+fn no_file_or_a_file_others_can_write_trusts_nothing() {
+    let key = hub_key(false);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("keys");
+    hq_gate::append_authorized(&file, &key.public_key(), &[], "x").unwrap();
+    let sig = key.sign_for(PURPOSE_SESSION, b"m");
+    assert!(verifies_in(
+        Some(&file),
+        PURPOSE_SESSION,
+        "m",
+        &key.public_key(),
+        &sig
+    ));
+    assert!(!verifies_in(
+        None,
+        PURPOSE_SESSION,
+        "m",
+        &key.public_key(),
+        &sig
+    ));
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o666)).unwrap();
+    assert!(!verifies_in(
+        Some(&file),
+        PURPOSE_SESSION,
+        "m",
+        &key.public_key(),
+        &sig
+    ));
+    assert!(!verifies_in(
+        Some(&dir.path().join("missing")),
+        PURPOSE_SESSION,
+        "m",
+        &key.public_key(),
+        &sig
+    ));
 }

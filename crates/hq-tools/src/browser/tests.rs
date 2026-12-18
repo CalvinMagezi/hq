@@ -235,6 +235,7 @@ fn this_computer_signs_with_the_install_key_and_another_needs_its_gate_key() {
     assert!(!is_this_computer("work-mac"));
     assert!(matches!(Signing::for_host("native"), Ok(Signing::Install)));
     // No gate key for this name: nothing is signed, and the refusal says what to set up.
+    #[cfg(unix)]
     let why = Signing::for_host("no-such-host-for-test")
         .err()
         .unwrap()

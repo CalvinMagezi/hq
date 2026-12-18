@@ -55,9 +55,7 @@ static SPENT: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
 
 /// Starts a token or a session proof the hub signed with its gate key.
 const REMOTE_TAG: &str = "g1";
-#[cfg(unix)]
 const PURPOSE_APPROVAL: &str = "browser-approval";
-#[cfg(unix)]
 const PURPOSE_SESSION: &str = "browser-session";
 /// The authorized keys file whose keys may sign for this host. None until the host sets it, and
 /// then no remote signature is accepted at all.
@@ -76,10 +74,23 @@ pub fn trust_gate_keys_in(path: PathBuf) {
 #[cfg(unix)]
 fn remote_verifies(purpose: &str, message: &str, kid: &str, signature: &str) -> bool {
     let path = GATE_KEYS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    verifies_in(path.as_deref(), purpose, message, kid, signature)
+}
+
+/// [`remote_verifies`] against an explicit keys file. No file, or one the gate would not trust
+/// (not a plain file of this user, writable by others), verifies nothing.
+#[cfg(unix)]
+fn verifies_in(
+    path: Option<&std::path::Path>,
+    purpose: &str,
+    message: &str,
+    kid: &str,
+    signature: &str,
+) -> bool {
     let Some(path) = path else {
         return false;
     };
-    hq_gate::load_authorized(&path)
+    hq_gate::load_authorized(path)
         .is_ok_and(|keys| hq_gate::verify_for(&keys, kid, purpose, message.as_bytes(), signature))
 }
 
@@ -166,8 +177,7 @@ pub fn verified_session(params: &Value, method: &str) -> Option<String> {
             return None;
         }
         let message = remote_session_message(id, method, expiry, kid);
-        return remote_verifies("browser-session", &message, kid, signature)
-            .then(|| id.to_string());
+        return remote_verifies(PURPOSE_SESSION, &message, kid, signature).then(|| id.to_string());
     }
     let (expiry, mac) = proof.split_once('.')?;
     let expiry: u64 = expiry.parse().ok()?;
@@ -325,7 +335,7 @@ fn consume_after(method: &str, params: &Value, boot: u64) -> Result<(), Refusal>
     let session = verified_session(params, method).ok_or(Refusal::Forged)?;
     let signed = match kid {
         Some(kid) => remote_verifies(
-            "browser-approval",
+            PURPOSE_APPROVAL,
             &remote_approval_message(method, params, &session, issued, expiry, nonce, kid),
             kid,
             mac,
@@ -338,6 +348,9 @@ fn consume_after(method: &str, params: &Value, boot: u64) -> Result<(), Refusal>
     if !signed {
         return Err(Refusal::Forged);
     }
+    // A name only the signer picked: keyed by who signed it, so one listed key cannot spend or
+    // block another's.
+    let spent_key = format!("{}|{nonce}", kid.unwrap_or(""));
     let now = now_secs();
     if now >= expiry {
         return Err(Refusal::Expired);
@@ -352,10 +365,10 @@ fn consume_after(method: &str, params: &Value, boot: u64) -> Result<(), Refusal>
     let mut guard = SPENT.lock().expect("spent lock poisoned");
     let spent = guard.get_or_insert_with(HashMap::new);
     spent.retain(|_, until| *until > now);
-    if spent.len() >= SPENT_CAP || spent.contains_key(nonce) {
+    if spent.len() >= SPENT_CAP || spent.contains_key(&spent_key) {
         return Err(Refusal::Spent);
     }
-    spent.insert(nonce.to_string(), expiry);
+    spent.insert(spent_key, expiry);
     Ok(())
 }
 
