@@ -1,8 +1,11 @@
 name: CI
 
-# Hosted-runner checks only. No secrets, read-only token, and safe for fork
-# pull requests. The release and promote workflows are separate and run on a
-# dedicated self-hosted runner.
+# Hosted-runner checks only, with a read-only token and no secret, so a pull request from a fork and
+# a fork's own copy of this workflow run as they are. The one exception is the private-denylist scan:
+# its secret lives in personal-data-pr.yml (same-repo pull requests) and the push-only job below, and
+# `CI gate` waits for it. The release and promote workflows are separate, run on hosted runners too,
+# and sign with secrets held in the `release` environment. scripts/ci/workflow-policy.py keeps these
+# properties from regressing.
 on:
   pull_request:
     branches: [main]

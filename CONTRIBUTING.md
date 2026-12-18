@@ -71,6 +71,36 @@ Notes:
 - If you touch shell scripts under `deploy/` or `scripts/`, run `shellcheck` and
   `bash -n` on them.
 
+## What CI runs
+
+The `CI` workflow (`.github/workflows/ci.yml`) runs on GitHub-hosted runners with a read-only token
+and no secrets, so a fork can run it unchanged. The one check to require on `main` is **`CI gate`**:
+it passes when every job it needs passed or was skipped because the change cannot touch it (a
+docs-only change skips the Rust jobs; `scripts/ci/changed-areas.sh` decides, and runs everything
+when unsure). To reproduce a job locally:
+
+| Job | Run it with |
+|-----|-------------|
+| Rust (fmt, clippy, test) | the three commands under "Checks before you open a PR" |
+| Web | `cd apps/hq-web && bun install --frozen-lockfile && bun run build` |
+| Supply chain | `cargo audit` and `cargo deny check` (`cargo install cargo-audit cargo-deny --locked`) |
+| Secret scan | `gitleaks git . --config .gitleaks.toml --redact` |
+| Personal-data scan | `bash scripts/personal-data-scan.sh` |
+| Migration numbers | `sh scripts/check-migration-numbers.sh --base origin/main` |
+| Workflows | `actionlint`, `zizmor --offline .github/workflows` and `python3 -I scripts/ci/workflow-policy.py` |
+| Script tests | `bash scripts/ci/<name>-test.sh` (most scripts under `scripts/ci` have one) |
+
+The workflow files follow rules that `scripts/ci/workflow-policy.py` checks: actions pinned to a
+commit, a top-level `permissions:` that grants only read, a timeout on every job, hosted runners on
+pull requests, secrets only behind an `environment:`, one Rust toolchain and versioned tools.
+
+The maintainer's CI also scans each pull request against a private list of words that must not
+appear (the `PERSONAL_DENYLIST` secret). Your copy has no such list: that status is green and says
+only the baseline scan ran. If you add the secret and want a missing one to fail, set the
+repository variable `PERSONAL_DENYLIST_REQUIRED` to `true`. Releases are signed by
+`release.yml` with keys in the `release` environment; see `docs/RELEASING.md` and
+`deploy/runner/RUNBOOK.md` before turning it on in a fork.
+
 ## Pull request expectations
 
 - Branch from `main`, keep the change focused, and explain the why in the
