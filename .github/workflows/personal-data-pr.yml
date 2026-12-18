@@ -5,8 +5,14 @@ name: Personal-data scan (pull requests)
 # only ran after a merge and a leak turned main red first. This workflow runs from main after a
 # CI run starts on a pull request from this repository. It never executes anything from the pull
 # request: the scan script and baseline come from main, the pull request's files are only read as
-# text, and the result is posted as a commit status. To make it block auto-merge, add the status
-# `Personal-data scan (private denylist, PR)` to the required checks of main.
+# text, and the result is posted as a commit status. The `CI gate` job in ci.yml waits for that
+# status (scripts/ci/await-status.sh), so the one required check covers it and the status itself
+# does not need to be listed in the repository settings.
+#
+# A repository with no PERSONAL_DENYLIST secret (a fork, a private copy) gets a green status that
+# says only the baseline scan ran, so its own gate does not hang on a list it does not have. Set the
+# repository variable PERSONAL_DENYLIST_REQUIRED to `true` where the list must exist: an empty
+# secret is then a red status.
 on:
   workflow_run:
     workflows: ["CI"]
@@ -30,6 +36,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
       CONTEXT: "Personal-data scan (private denylist, PR)"
+      DENYLIST_REQUIRED: ${{ vars.PERSONAL_DENYLIST_REQUIRED }}
     steps:
       - name: Mark it pending
         run: |
@@ -61,8 +68,13 @@ jobs:
             exit 0
           fi
           if [ -z "$PERSONAL_DENYLIST" ]; then
-            echo "state=failure" >> "$GITHUB_OUTPUT"
-            echo "text=The private denylist secret is empty, so nothing was checked" >> "$GITHUB_OUTPUT"
+            if [ "$DENYLIST_REQUIRED" = "true" ]; then
+              echo "state=failure" >> "$GITHUB_OUTPUT"
+              echo "text=The private denylist secret is empty, so nothing was checked" >> "$GITHUB_OUTPUT"
+            else
+              echo "state=success" >> "$GITHUB_OUTPUT"
+              echo "text=No private denylist is configured here, only the baseline scan ran" >> "$GITHUB_OUTPUT"
+            fi
             exit 0
           fi
           # The allow list and the baseline are main's, so a pull request cannot widen what is skipped.
