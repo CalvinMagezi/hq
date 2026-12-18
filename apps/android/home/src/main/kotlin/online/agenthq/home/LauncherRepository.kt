@@ -4,7 +4,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
+import android.content.pm.LauncherApps.ShortcutQuery
+import android.content.pm.LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC
+import android.content.pm.LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST
+import android.content.pm.LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED
 import android.content.pm.PackageManager
+import android.content.pm.ShortcutInfo
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
@@ -16,6 +21,8 @@ import androidx.compose.runtime.setValue
 import androidx.core.net.toUri
 import java.io.File
 import java.text.Collator
+
+private const val MAX_SHORTCUTS = 4
 
 internal data class LaunchableApp(val info: LauncherActivityInfo, val label: String) {
     val id: String = info.componentName.flattenToString()
@@ -84,6 +91,32 @@ internal class LauncherRepository(private val context: Context) {
 
     fun launch(app: LaunchableApp): Boolean = runCatching {
         launcher.startMainActivity(app.info.componentName, user, null, null)
+    }.isSuccess
+
+    fun updateLayout(change: (LauncherSnapshot) -> HomeLayout): Boolean {
+        val current = snapshot ?: return false
+        val updated = change(current)
+        if (updated != persisted && !store.write(updated)) return false
+        persisted = updated
+        layout = updated
+        snapshot = current.copy(layout = updated)
+        return true
+    }
+
+    fun shortcuts(app: LaunchableApp): List<ShortcutInfo> = runCatching {
+        val query = ShortcutQuery().setPackage(app.packageName)
+            .setQueryFlags(FLAG_MATCH_MANIFEST or FLAG_MATCH_DYNAMIC or FLAG_MATCH_PINNED)
+        launcher.getShortcuts(query, user).orEmpty()
+            .filter { it.isEnabled && (it.activity == app.info.componentName || it.activity == null) }
+            .take(MAX_SHORTCUTS)
+    }.getOrDefault(emptyList())
+
+    fun launchShortcut(shortcut: ShortcutInfo): Boolean = runCatching {
+        launcher.startShortcut(shortcut, null, null)
+    }.isSuccess
+
+    fun appInfo(app: LaunchableApp): Boolean = runCatching {
+        launcher.startAppDetailsActivity(app.info.componentName, user, null, null)
     }.isSuccess
 
     private fun dockCandidates(apps: List<LaunchableApp>): List<List<String>> {

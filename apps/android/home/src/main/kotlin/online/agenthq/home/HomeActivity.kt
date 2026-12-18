@@ -107,7 +107,7 @@ private class HomeSession(private val activity: HomeActivity) {
         val bars = SystemBarStyle.dark(Tokens.Ground.toArgb())
         activity.enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         activity.setContent {
-            HomeScreen(repository.snapshot, hqState, locked, drawerOpen, { drawerOpen = it }, ::launchApp)
+            HomeScreen(repository, hqState, locked, drawerOpen, { drawerOpen = it })
         }
     }
 
@@ -149,12 +149,8 @@ private class HomeSession(private val activity: HomeActivity) {
         observingLock = true
         updateLocked()
     }
-
-    private fun launchApp(app: LaunchableApp) {
-        if (!repository.launch(app)) activity.showMessage(R.string.app_launch_failed)
-    }
 }
 
-private fun HomeActivity.showMessage(message: Int) {
+internal fun Context.showMessage(message: Int) {
     Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
 }
