@@ -147,7 +147,7 @@ pub(crate) mod tests {
     }
 
     /// A config whose brain is `neon`, a Copilot-served Gemini model on the chat wire: the
-    /// `openai-compatible` kind at `api.githubcopilot.com`, which is what Calvin's chat runs on.
+    /// `openai-compatible` kind at `api.githubcopilot.com`, which is what the owner's chat runs on.
     pub(crate) fn copilot_served_brain() -> HqConfig {
         let mut cfg = HqConfig {
             backends: serde_yaml::from_str(

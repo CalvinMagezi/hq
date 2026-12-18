@@ -1,6 +1,6 @@
 //! Every way a helper starts, held to the brain's subscription.
 //!
-//! The brain here is Calvin's real shape: a Copilot-served Gemini model on the generic
+//! The brain here is the owner's real shape: a Copilot-served Gemini model on the generic
 //! `openai-compatible` kind. One test per entry point of `tests/spawn_choke_point.rs`'s list
 //! (that test names each file below, so a new start path has to be added here too).
 //!
