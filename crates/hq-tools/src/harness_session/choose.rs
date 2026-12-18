@@ -17,7 +17,7 @@
 //! Within one band a review prefers the lane that fits the code under review: the stacks the owner
 //! listed as its strengths and what its past reviews of that stack earned (`review_outcomes`). An agent that draws on the same meter as HQ's own brain (the
 //! primary backend, read from the config at each pick) is never picked, and `launch_session`
-//! refuses it by name too (`refuse_shared_meter`). With `spawn_limits.brain_meter_cap` off it is
+//! refuses it by name too (`brain_guard::refuse`). With `spawn_limits.brain_meter_cap` off it is
 //! only reserved: chosen when no other can take the work, and naming it works.
 //!
 //! The pick is plain code over the config, the registry and the stored quota readings. No model
@@ -28,7 +28,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::{Result, bail};
-use hq_core::config::{BackendKind, HqConfig};
+use hq_core::config::HqConfig;
 use hq_db::Database;
 use hq_db::harness_sessions_registry as registry;
 use serde_json::{Value, json};
@@ -405,68 +405,6 @@ fn why_first(was: &Lane, now: &Lane) -> String {
     )
 }
 
-/// The meter HQ's brain draws on, when a fleet agent can share it.
-#[derive(Clone, Copy)]
-enum BrainMeter {
-    Copilot,
-    OpenCode,
-}
-
-/// The meter of the primary backend in `cfg`. A model lent by a paired computer shares none.
-fn brain_meter(cfg: &HqConfig) -> Option<BrainMeter> {
-    let primary = cfg
-        .backends
-        .chain_order()
-        .into_iter()
-        .filter_map(|n| cfg.backends.backend(&n))
-        .find(|b| b.enabled)?;
-    let meter = match primary.kind {
-        BackendKind::GithubCopilotApi | BackendKind::GithubCopilotCli => BrainMeter::Copilot,
-        BackendKind::OpencodeGo => BrainMeter::OpenCode,
-        _ => return None,
-    };
-    cfg.lent_in_front().is_none().then_some(meter)
-}
-
-impl BrainMeter {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Copilot => "GitHub Copilot",
-            Self::OpenCode => "OpenCode Go",
-        }
-    }
-}
-
-/// The hard cap: refuses a start, resume or handoff of an agent that draws on the subscription
-/// HQ's own brain runs on, so a helper can never eat the brain's allowance. Every start passes
-/// `launch_session`, which calls this, so a harness named outright is held to it as well.
-pub(super) fn refuse_shared_meter(cfg: &HqConfig, harness: &str) -> Result<()> {
-    if !cfg.agent_host.spawn_limits.brain_meter_cap {
-        return Ok(());
-    }
-    match brain_meter(cfg) {
-        Some(meter) if shares_meter(cfg, harness, meter) => bail!(
-            "HQ's own brain runs on {label}, and {harness} draws on the same allowance, so this start is refused (agent_host.spawn_limits.brain_meter_cap). Use another agent, or switch HQ's brain to another provider first.",
-            label = meter.label()
-        ),
-        _ => Ok(()),
-    }
-}
-
-/// Whether the agent `name` spends from `meter`, by the program its profile runs. A profile with
-/// its own quota reader is still the same subscription, so that does not set it apart.
-fn shares_meter(cfg: &HqConfig, name: &str, meter: BrainMeter) -> bool {
-    let profiles = &cfg.agent_host.harness_profiles;
-    let base = profiles
-        .get(name)
-        .or_else(|| profiles.get(super::spec::canonical_name(name)))
-        .map_or(name, |p| p.base.as_str());
-    match meter {
-        BrainMeter::Copilot => matches!(base, "github-copilot" | "copilot"),
-        BrainMeter::OpenCode => base == "opencode",
-    }
-}
-
 /// Active unparented sessions per agent name, matching `spawn_limits`.
 fn running_by_agent(db: &Database) -> std::collections::HashMap<String, usize> {
     let rows = db
@@ -617,7 +555,6 @@ pub fn lanes_for_with(
     if allowed.is_none() {
         order = with_seats(&cfg.agent_host, order);
     }
-    let brain = brain_meter(cfg);
     let hard_cap = cfg.agent_host.spawn_limits.brain_meter_cap;
     order
         .into_iter()
@@ -648,9 +585,7 @@ pub fn lanes_for_with(
                 super::review_profile::affinity(profile, strengths)
             });
             let review_score = ctx.review_score(&name);
-            let reserved = brain
-                .filter(|meter| shares_meter(cfg, &name, *meter))
-                .map(|_| "reserved for HQ's own brain".to_string());
+            let reserved = super::brain_guard::reserved_why(cfg, &name);
             let unusable = match &reserved {
                 Some(why) if hard_cap && unusable.is_none() => Some(format!("{why} (hard cap)")),
                 _ => unusable,
@@ -1599,14 +1534,19 @@ mod db_tests {
     fn a_start_that_names_the_brains_meter_is_refused() {
         let cfg = brain_cfg("copilot");
         for name in ["github-copilot", "copilot", "copilot-lean"] {
-            let err = refuse_shared_meter(&cfg, name).unwrap_err().to_string();
+            let err = crate::harness_session::brain_guard::refuse(&cfg, name)
+                .unwrap_err()
+                .to_string();
             assert!(err.contains("GitHub Copilot"), "{name}: {err}");
         }
-        assert!(refuse_shared_meter(&cfg, "codex").is_ok());
-        assert!(refuse_shared_meter(&brain_cfg("router"), "copilot-lean").is_ok());
+        assert!(crate::harness_session::brain_guard::refuse(&cfg, "codex").is_ok());
+        assert!(
+            crate::harness_session::brain_guard::refuse(&brain_cfg("router"), "copilot-lean")
+                .is_ok()
+        );
         let mut open = cfg;
         open.agent_host.spawn_limits.brain_meter_cap = false;
-        assert!(refuse_shared_meter(&open, "copilot-lean").is_ok());
+        assert!(crate::harness_session::brain_guard::refuse(&open, "copilot-lean").is_ok());
     }
 
     #[test]
@@ -1620,9 +1560,11 @@ mod db_tests {
             ..Default::default()
         }
         };
-        assert!(refuse_shared_meter(&cfg("go"), "opencode").is_err());
-        assert!(refuse_shared_meter(&cfg("copilot"), "opencode").is_ok());
-        assert!(refuse_shared_meter(&cfg("copilot"), "github-copilot").is_err());
+        assert!(crate::harness_session::brain_guard::refuse(&cfg("go"), "opencode").is_err());
+        assert!(crate::harness_session::brain_guard::refuse(&cfg("copilot"), "opencode").is_ok());
+        assert!(
+            crate::harness_session::brain_guard::refuse(&cfg("copilot"), "github-copilot").is_err()
+        );
     }
 
     #[test]

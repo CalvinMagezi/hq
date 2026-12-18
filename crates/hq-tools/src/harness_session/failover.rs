@@ -1151,6 +1151,9 @@ async fn try_attempt(
     // What a failed start printed is not copied: every reason is mapped to fixed words so raw
     // CLI or stderr text is never persisted or echoed.
     let start_words = |e: &anyhow::Error| {
+        if super::brain_guard::is_refusal(e) {
+            return "it draws on the subscription HQ's own brain runs on".to_string();
+        }
         let text = e.to_string();
         match super::fallback::unavailable_kind(&text) {
             Some(kind) => kind.words().to_string(),
