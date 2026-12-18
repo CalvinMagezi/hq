@@ -16,4 +16,16 @@
   <string name="use_usual_home">Use the phone\'s usual home</string>
   <string name="app_launch_failed">Couldn\'t open this app</string>
   <string name="home_launch_failed">Couldn\'t open home settings</string>
+  <string name="app_info">App info</string>
+  <string name="remove_from_home">Remove from home</string>
+  <string name="edit_home">Edit home</string>
+  <string name="edit_done">Done</string>
+  <string name="add_page">+</string>
+  <string name="add_home_page">Add home page</string>
+  <string name="reduce_motion">Reduce motion</string>
+  <string name="enable_motion">Enable motion</string>
+  <string name="open_app_menu">Open app menu</string>
+  <string name="layout_save_failed">Couldn\'t save the home layout</string>
+  <string name="app_info_failed">Couldn\'t open app info</string>
+  <string name="shortcut_launch_failed">Couldn\'t open this shortcut</string>
 </resources>

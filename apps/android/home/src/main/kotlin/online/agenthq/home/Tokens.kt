@@ -21,6 +21,7 @@ internal object Tokens {
     val AppIcon = 44.dp
     val DockIcon = 36.dp
     val TileHeight = 72.dp
+    val MenuWidth = 232.dp
     val SwipeDistance = 32.dp
     const val PanelOpacity = 0.84f
 }
