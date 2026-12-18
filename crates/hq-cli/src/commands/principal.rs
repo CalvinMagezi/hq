@@ -83,7 +83,7 @@ fn run_with_output(
             Ok(())
         }
         PrincipalAction::List => {
-            let all = db.with_conn(|c| store::list(c))?;
+            let all = db.with_conn(store::list)?;
             if all.is_empty() {
                 writeln!(
                     out,
