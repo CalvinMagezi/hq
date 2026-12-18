@@ -247,6 +247,7 @@ impl HqTool for HarnessSessionSpawnTool {
                 "cwd": { "type": "string", "description": "Project directory on that host. Optional: when omitted, or when the folder does not exist there, the session starts in a folder inside that machine's own HQ folder (Documents/HQ), created if needed. A home or root directory is refused. A claude.ai connector (and the handoff key while agent_host.handoff_cwd_allow lists anything) may use only the host's HQ folder, that list and folders the owner approved. Asking for any other folder sends the owner an approval request and this call waits up to 30 seconds for their answer: it starts the session if they approve, and otherwise fails with BLOCKED and starts nothing. Tell the user you are waiting, then call again with the same arguments. Never start elsewhere and cd into it." },
                 "label": { "type": "string", "description": "Short human label, e.g. 'auth-refactor'", "default": "" },
                 "task_id": { "type": "string", "description": "HQ task (id or display id such as FR-053) this session works on. Must exist and not be complete. Its title and description become the goal when `goal` is omitted." },
+                "weight": { "type": "string", "enum": ["light", "standard", "heavy"], "description": "Optional, only when harness is left out or auto: how demanding the work is. HQ picks the agent in plain code, so this is the one thing worth saying: light for a quick errand, a small fix or watching, heavy for a large or risky change. Leave it out when unsure; HQ then judges from the brief and the paths it owns." },
                 "goal": { "type": "string", "description": "What the session should accomplish. A session on a task takes the task as its goal and its acceptance criteria (or a standard definition of done) when you give none, and a session with no task takes your first message, so HQ drives it either way. Give both for a tighter bar." },
                 "done_criteria": { "type": "string", "description": "Observable conditions that show the goal is met, e.g. a named test passing." },
                 "drive": { "type": "boolean", "description": "Web chat only. Omit to follow the default (a session no chat watched starts with Drive on, when its goal and definition of done pass the drive gate); false starts the watch with Drive off, or stops driving a session this chat already drives." },
@@ -838,6 +839,7 @@ impl HarnessSessionSpawnTool {
             .then(|| arg_str(args, crate::harness_session::review_profile::REVIEW_OF_ARG))
             .filter(|id| !id.is_empty());
         let target = crate::harness_session::edge::target_for(&self.db, args);
+        let args = args.clone();
         let db = self.db.clone();
         crate::agent_host::blocking(move || {
             let mut profile = None;
@@ -860,20 +862,28 @@ impl HarnessSessionSpawnTool {
                     });
             }
             let up = crate::harness_session::choose_edge::host_up(&*host);
+            let work = crate::harness_session::weight::assess(
+                &crate::harness_session::weight::Signals::from_args(
+                    &args,
+                    purpose,
+                    profile.as_ref(),
+                ),
+            );
             if profile.is_some() {
                 // A review never falls back to the edge worker, so it routes here directly.
                 let ctx = crate::harness_session::choose::Context::load(
                     &db,
                     crate::harness_session::Purpose::Review,
                 )
+                .with_work(&cfg.agent_host, &work)
                 .for_review_of(profile.clone());
                 return crate::harness_session::choose::resolve_auto_with(
                     &db, &cfg, &*host, purpose, &avoid, None, &ctx,
                 )
                 .map(|c| (c, profile));
             }
-            crate::harness_session::choose_edge::route(
-                &db, &cfg, &*host, up, purpose, &avoid, &target,
+            crate::harness_session::choose_edge::route_for(
+                &db, &cfg, &*host, up, purpose, &avoid, &target, &work,
             )
             .map(|c| (c, None))
         })

@@ -846,6 +846,14 @@ pub struct HarnessProfileConfig {
     /// routing list to edit, and `false` for the others, which may be accounts you set up only to
     /// be named. `true` or `false` here overrides that.
     pub auto_route: Option<bool>,
+
+    /// The heaviest work HQ trusts this profile with: `light`, `standard` or `heavy`. It only
+    /// orders lanes: light work goes to the lowest ceiling first so the strong subscriptions are
+    /// kept for work that needs them, and heavy work puts lanes below its weight last. Unset takes
+    /// the built-in guess for the agent the profile is built on (`claude-code` and `codex` heavy,
+    /// `pi`, `qwen` and `kimi` light, the rest standard).
+    #[serde(default)]
+    pub weight: Option<String>,
 }
 
 /// A command that prints one `LaneQuota` JSON object on stdout.
