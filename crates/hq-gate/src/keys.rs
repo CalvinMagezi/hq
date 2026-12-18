@@ -52,6 +52,14 @@ impl ClientKey {
         self.signing.sign(message)
     }
 
+    /// A signature over `message` for one `purpose`, in base64url. It is made under a context no
+    /// gate challenge signature can have (`DETACHED_CONTEXT`), so a caller's gate login can never
+    /// double as one of these, nor the reverse. The purpose is part of what is signed, so a
+    /// signature for one purpose does not verify for another.
+    pub fn sign_for(&self, purpose: &str, message: &[u8]) -> String {
+        encode(&self.sign(&detached_message(purpose, message)).to_bytes())
+    }
+
     fn read(path: &Path) -> Result<Self, GateError> {
         let text = read_trusted(path, GROUP_OTHER_ANY, "readable")?;
         let seed = decode_exact::<SEED_BYTES>(text.trim()).ok_or_else(|| {
@@ -79,6 +87,47 @@ impl ClientKey {
             signing: SigningKey::from_bytes(&seed),
         })
     }
+}
+
+/// Starts every message `sign_for` signs. The gate's own login signs `hq-gate-v1\0`, so the two
+/// never overlap.
+const DETACHED_CONTEXT: &[u8] = b"hq-gate-detached-v1\0";
+
+fn detached_message(purpose: &str, message: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(DETACHED_CONTEXT.len() + purpose.len() + 1 + message.len());
+    out.extend_from_slice(DETACHED_CONTEXT);
+    out.extend_from_slice(purpose.as_bytes());
+    out.push(0);
+    out.extend_from_slice(message);
+    out
+}
+
+/// Whether `signature` (base64url) is `public_key`'s signature over `message` for `purpose`, made
+/// by `ClientKey::sign_for`, AND `public_key` is one of `authorized`. A key that is not listed
+/// verifies nothing, so removing a line from the authorized keys file ends what that key can sign.
+pub fn verify_for(
+    authorized: &[AuthorizedKey],
+    public_key: &str,
+    purpose: &str,
+    message: &[u8],
+    signature: &str,
+) -> bool {
+    let Some(bytes) = decode_exact::<PUBLIC_KEY_BYTES>(public_key) else {
+        return false;
+    };
+    let Some(sig) = decode_exact::<{ crate::proto::SIGNATURE_BYTES }>(signature) else {
+        return false;
+    };
+    let Ok(key) = VerifyingKey::from_bytes(&bytes) else {
+        return false;
+    };
+    authorized.iter().any(|k| k.key == key)
+        && key
+            .verify_strict(
+                &detached_message(purpose, message),
+                &Signature::from_bytes(&sig),
+            )
+            .is_ok()
 }
 
 /// One line of the authorized keys file: `<public-key> [from=<ip>[,<ip>...]] [# label]`.
@@ -276,6 +325,96 @@ mod tests {
     fn key_text(seed: u8) -> String {
         let key = SigningKey::from_bytes(&[seed; 32]);
         encode(key.verifying_key().as_bytes())
+    }
+
+    fn listed(public: &str) -> Vec<AuthorizedKey> {
+        parse_line(public).into_iter().collect()
+    }
+
+    #[test]
+    fn a_detached_signature_verifies_only_for_a_listed_key_purpose_and_message() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = ClientKey::load_or_create(&dir.path().join("k")).unwrap();
+        let other = ClientKey::load_or_create(&dir.path().join("o")).unwrap();
+        let sig = key.sign_for("approval", b"one");
+        let mine = listed(&key.public_key());
+        assert!(verify_for(
+            &mine,
+            &key.public_key(),
+            "approval",
+            b"one",
+            &sig
+        ));
+        // Another message, another purpose, another claimed key, another signer: all refuse.
+        assert!(!verify_for(
+            &mine,
+            &key.public_key(),
+            "approval",
+            b"two",
+            &sig
+        ));
+        assert!(!verify_for(
+            &mine,
+            &key.public_key(),
+            "session",
+            b"one",
+            &sig
+        ));
+        assert!(!verify_for(
+            &mine,
+            &other.public_key(),
+            "approval",
+            b"one",
+            &sig
+        ));
+        let forged = other.sign_for("approval", b"one");
+        assert!(!verify_for(
+            &mine,
+            &key.public_key(),
+            "approval",
+            b"one",
+            &forged
+        ));
+        // A valid signature from a key the file does not list verifies nothing.
+        assert!(!verify_for(
+            &[],
+            &key.public_key(),
+            "approval",
+            b"one",
+            &sig
+        ));
+        assert!(!verify_for(
+            &mine,
+            &key.public_key(),
+            "approval",
+            b"one",
+            "not-a-signature"
+        ));
+        assert!(!verify_for(&mine, "short", "approval", b"one", &sig));
+    }
+
+    #[test]
+    fn a_gate_login_signature_is_not_a_detached_signature() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = ClientKey::load_or_create(&dir.path().join("k")).unwrap();
+        let nonce = [7u8; 32];
+        let login = encode(
+            &key.sign(&crate::proto::signed_message(&nonce, "req"))
+                .to_bytes(),
+        );
+        let mine = listed(&key.public_key());
+        // Whatever a caller can get the key to sign at login, it cannot present as a purpose
+        // signature over any message.
+        let mut message = nonce.to_vec();
+        message.extend_from_slice(&<sha2::Sha256 as sha2::Digest>::digest(b"req"));
+        assert!(!verify_for(&mine, &key.public_key(), "", &message, &login));
+        assert!(!verify_for(
+            &mine,
+            &key.public_key(),
+            "approval",
+            &message,
+            &login
+        ));
     }
 
     #[test]

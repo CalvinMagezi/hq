@@ -307,7 +307,7 @@ fn approval_fail(why: Refusal) -> Fail {
         ),
         Refusal::Missing | Refusal::Forged => fail(
             "approval_required",
-            "This call needs the owner's card first. It arrives only through the browser tool after the owner said yes.",
+            "This call needs the owner's card first. It arrives only through the browser tool after the owner said yes. From another computer, the hub\'s gate key must be listed in this host\'s gate_authorized_keys and the two clocks must agree within a few seconds.",
         ),
     }
 }

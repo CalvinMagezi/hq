@@ -191,7 +191,7 @@ fn the_session_is_the_runtimes_word_and_is_signed_for_the_host() {
         Some("web:t1")
     );
     let mut params = json!({});
-    add_session(&mut params, "web:t1", "browser.act").unwrap();
+    add_session(&mut params, "web:t1", "browser.act", &Signing::Install).unwrap();
     assert_eq!(
         browser_approval::verified_session(&params, "browser.act").as_deref(),
         Some("web:t1")
@@ -229,21 +229,29 @@ fn nested_runtime_keys_a_model_sent_never_reach_the_host() {
 }
 
 #[test]
-fn acting_is_for_this_computer_until_a_remote_host_can_check_an_approval() {
+fn this_computer_signs_with_the_install_key_and_another_needs_its_gate_key() {
     assert!(is_this_computer("native"));
     assert!(is_this_computer("local"));
     assert!(!is_this_computer("work-mac"));
-    assert_eq!(ACTING, ["act", "act_batch", "grant"]);
-    for reading in ["profiles", "tabs", "look", "changes", "screenshot"] {
-        assert!(!ACTING.contains(&reading), "{reading}");
-    }
+    assert!(matches!(Signing::for_host("native"), Ok(Signing::Install)));
+    // No gate key for this name: nothing is signed, and the refusal says what to set up.
+    let why = Signing::for_host("no-such-host-for-test")
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        why.contains("hq host gate-key no-such-host-for-test"),
+        "{why}"
+    );
 }
 
 #[test]
 fn an_approval_the_tool_mints_is_bound_to_method_params_and_session() {
     let mut params = json!({"profile": "p1"});
-    add_session(&mut params, "web:t1", "browser.grant").unwrap();
-    let token = browser_approval::issue("browser.grant", &params, "web:t1").unwrap();
+    add_session(&mut params, "web:t1", "browser.grant", &Signing::Install).unwrap();
+    let token = Signing::Install
+        .approval("browser.grant", &params, "web:t1")
+        .unwrap();
     params[browser_approval::APPROVAL_PARAM] = json!(token);
     assert!(browser_approval::consume("browser.act", &params).is_err());
     assert!(browser_approval::consume("browser.grant", &params).is_ok());
@@ -319,4 +327,51 @@ async fn pinning_leaves_reads_and_tier_one_acts_alone() {
 fn the_owners_stop_all_is_not_something_the_model_can_name() {
     assert!(!ACTIONS.contains(&"revoke_all"));
     assert!(refusal(&json!({"action": "revoke_all"})).is_some());
+}
+
+#[cfg(unix)]
+mod gate_signed {
+    use super::*;
+    use hq_host::browser_approval as host;
+
+    /// The hub signs with its gate key and the host, which lists that key, accepts the call; a
+    /// key it does not list, or one it dropped, is refused. Real signatures on both sides.
+    #[test]
+    fn a_hub_signed_approval_is_accepted_by_a_host_that_lists_its_key_and_by_no_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let listed = hq_gate::ClientKey::load_or_create(&dir.path().join("listed.key")).unwrap();
+        let unlisted = hq_gate::ClientKey::load_or_create(&dir.path().join("other.key")).unwrap();
+        let file = dir.path().join("gate_authorized_keys");
+        hq_gate::append_authorized(&file, &listed.public_key(), &[], "hub").unwrap();
+        host::trust_gate_keys_in(file.clone());
+
+        let call = |key: hq_gate::ClientKey| {
+            let signing = Signing::Gate(Box::new(key));
+            let mut params = json!({"step": {"kind": "click", "ref": "e1"}});
+            add_session(&mut params, "web:t1", "browser.act", &signing).unwrap();
+            let token = signing.approval("browser.act", &params, "web:t1").unwrap();
+            params[host::APPROVAL_PARAM] = json!(token);
+            params
+        };
+        let params = call(hq_gate::ClientKey::load(&dir.path().join("listed.key")).unwrap());
+        assert_eq!(host::consume("browser.act", &params), Ok(()));
+        assert_eq!(
+            host::consume("browser.act", &params),
+            Err(host::Refusal::Spent)
+        );
+
+        let params = call(unlisted);
+        assert_eq!(
+            host::consume("browser.act", &params),
+            Err(host::Refusal::Forged)
+        );
+
+        let params = call(hq_gate::ClientKey::load(&dir.path().join("listed.key")).unwrap());
+        let public = listed.public_key();
+        hq_gate::remove_authorized(&file, |k, _| k == public).unwrap();
+        assert_eq!(
+            host::consume("browser.act", &params),
+            Err(host::Refusal::Forged)
+        );
+    }
 }

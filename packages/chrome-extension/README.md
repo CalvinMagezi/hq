@@ -26,7 +26,7 @@ What the host and the tool enforce around those tiers (`browser_approval.rs`, `b
 - A revoke names its session and proves it; one that cannot ends nothing. `browser.revoke_all` (the owner's stop, never one of the tool's actions) ends every grant, and Stop everything calls it on every computer it can reach. A grant that was being made when a revoke came in does not start, and a batch looks at its grant again right before each step is sent.
 - Every act is pinned to the tab and origin the card named, checked in the host before each step and again in the extension.
 - A trusted (debugger) click is refused when something covers the control at the point it would land, and a click inside an iframe is refused when two frames share that address or the page covers the frame there. An upload goes only to the one input that holds the marker, checked before and after the files are set.
-- Acting (`grant`, `act`, `act_batch`) works on the computer HQ itself runs on. Another computer's host cannot check an approval signed with this install's key, so the tool refuses before the owner is asked; reading still works there (`docs/techdebt/browser-acting-remote-host.md`).
+- From another computer (a phone as the hub, Chrome on a Mac) the hub signs approvals and session proofs with the gate key it calls that host with, and the host checks them against `gate_authorized_keys`, so a key the owner takes off that list stops working at once. A host with no such key (ssh, or not set up) is refused before the owner is asked (`docs/techdebt/browser-acting-open-items.md`).
 
 ## Slice 0 notes
 

@@ -4980,6 +4980,7 @@ dependencies = [
  "glob",
  "hq-acp",
  "hq-core",
+ "hq-gate",
  "hq-mods",
  "hq-sandbox",
  "nix 0.28.0",
