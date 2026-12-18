@@ -91,3 +91,23 @@ class DownloadRowWordsTest {
         }
     }
 }
+
+@RunWith(RobolectricTestRunner::class)
+class InstallStateWordsTest {
+    private val context = org.robolectric.RuntimeEnvironment.getApplication()
+    private val m = UpdateLogic.also { it.repo = "example/hq" }.parse(
+        """{"version":"0.9.1-main.7","versionCode":7,"url":"${UpdateLogic.APK_URL_PREFIX}v7/agent-hq-android.apk","sha256":"${"a".repeat(64)}","minSdk":26}""",
+    )!!
+
+    @Test fun eachStageOfAnInstallSaysWhatIsHappeningAndWhatToDo() {
+        val installing = UpdateLogic.wordsFor(context, UpdateState.Installing)
+        val confirm = UpdateLogic.wordsFor(context, UpdateState.NeedsConfirm(m))
+        val lost = UpdateLogic.wordsFor(context, UpdateState.Problem(ProblemKind.NoAnswer, m))
+        assertTrue(installing.isNotBlank() && confirm.isNotBlank() && lost.isNotBlank())
+        // Only the stage that asks the owner says so, and it says it names the tap.
+        assertFalse("confirm" in installing.lowercase())
+        assertTrue("confirm" in confirm.lowercase())
+        assertTrue("0.9.1-main.7" in confirm)
+        assertTrue("try again" in lost.lowercase())
+    }
+}

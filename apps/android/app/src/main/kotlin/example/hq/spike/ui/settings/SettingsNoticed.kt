@@ -210,12 +210,14 @@ internal fun NoticedPage(counters: Counters) {
 internal fun UpdateGroup(ui: SettingsUi, actions: SettingsActions, checkRow: Boolean = true, busyDialog: Boolean = true) {
     val state = ui.update
     val context = androidx.compose.ui.platform.LocalContext.current
-    val working = state == UpdateState.Checking
+    // Checking and installing both show the spinner; neither takes a tap, since Android (or the updater's own timeout) ends an install.
+    val working = state == UpdateState.Checking || state is UpdateState.Installing
+    val confirm = state is UpdateState.NeedsConfirm
     val waiting = Updater.manifestOf(state) != null && state !is UpdateState.Installing
     Group {
-        if (checkRow) Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(enabled = !working, role = Role.Button) { if (waiting) actions.onPage(SettingsPage.Update) else actions.onCheckUpdate() }.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (checkRow) Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(enabled = !working, role = Role.Button) { if (confirm) actions.onConfirmInstall() else if (waiting) actions.onPage(SettingsPage.Update) else actions.onCheckUpdate() }.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-                Text(stringResource(if (waiting) R.string.upd_row_install else R.string.upd_row_check), style = HqType.BodyBold, color = Mts.Ink)
+                Text(stringResource(if (confirm) R.string.upd_row_confirm else if (waiting) R.string.upd_row_install else if (state is UpdateState.Installing) R.string.upd_row_installing else R.string.upd_row_check), style = HqType.BodyBold, color = Mts.Ink)
                 Text(UpdateLogic.wordsFor(context, state), style = HqType.BodySm, color = if (state is UpdateState.Problem || state is UpdateState.Failed) Mts.Amber else Mts.InkMuted)
             }
             if (working) Spinner(20) else Icon(HqIcons.ChevronRight, null, Modifier.size(20.dp), tint = Mts.InkMuted)

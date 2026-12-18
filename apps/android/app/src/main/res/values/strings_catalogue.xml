@@ -434,6 +434,9 @@
     <string name="upd_n_downloaded_title">AgentHQ %1$s is downloaded.</string>
     <string name="upd_n_downloaded_body">Checked and ready. Tap to install. HQ closes for a few seconds.</string>
     <string name="upd_n_install">Install</string>
+    <string name="upd_n_confirm_title">AgentHQ %1$s needs your OK</string>
+    <string name="upd_n_confirm_body">Android is waiting for you to confirm the install. Tap to open it. HQ closes for a few seconds.</string>
+    <string name="upd_n_confirm">Confirm</string>
     <string name="upd_n_installed_title">Updated to %1$s</string>
     <string name="upd_n_installed_body">AgentHQ is running the new version.</string>
     <string name="upd_n_back_body">Tap to open AgentHQ again.</string>
@@ -445,6 +448,8 @@
     <string name="upd_card_see">See update</string>
     <string name="upd_line_ready">AgentHQ %1$s is ready to install</string>
     <string name="upd_line_update">Update</string>
+    <string name="upd_line_confirm">AgentHQ %1$s is waiting for your OK to install</string>
+    <string name="upd_line_confirm_go">Confirm</string>
     <string name="upd_card_save_copy">Save a copy of my Vault</string>
     <string name="upd_page_title">Updates</string>
     <string name="upd_fact_phone">On this phone</string>
@@ -476,11 +481,16 @@
     <string name="upd_old_note">If the phone can get a newer Android, its own Software update page has it.</string>
     <string name="upd_row_check">Check for updates</string>
     <string name="upd_row_install">Install update</string>
+    <string name="upd_row_installing">Installing update</string>
+    <string name="upd_row_confirm">Confirm install</string>
     <string name="upd_l_not_checked">Not checked yet</string>
     <string name="upd_l_checking">Looking for updates…</string>
     <string name="upd_l_off">This build has no place to get updates from.</string>
     <string name="upd_l_up_to_date">Up to date</string>
     <string name="upd_l_downloaded">Version %1$s is downloaded · tap to install</string>
+    <string name="upd_l_confirm">Version %1$s is waiting for your OK · tap to confirm the install</string>
+    <string name="upd_l_installing">Installing the update. HQ restarts in a moment.</string>
+    <string name="upd_l_no_answer">Android did not finish the install. Tap to try again.</string>
     <string name="upd_l_stopped">The install was stopped. Tap to try again.</string>
     <string name="upd_l_blocked">Android blocked the update. Tap to try again, then choose Install anyway if Play Protect asks.</string>
     <string name="upd_l_auto_blocker">Samsung Auto Blocker stopped the update. Open Android settings and turn off Auto Blocker.</string>

@@ -226,6 +226,8 @@ class SettingsActions(
     val onRefresh: suspend () -> Unit = {},
     val onCheckUpdate: () -> Unit = {},
     val onInstallUpdate: (ChannelManifest) -> Unit = {},
+    /** Android's installer is waiting for the owner's OK: show its screen again, or start the install afresh when Android no longer holds it. */
+    val onConfirmInstall: () -> Unit = {},
     /** The busy dialog: wait until HQ is free, stop what runs and install, or leave it offered. */
     val onWaitThenInstall: (ChannelManifest) -> Unit = {},
     val onStopAndInstall: (ChannelManifest) -> Unit = {},
@@ -314,6 +316,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         onRefresh = ::refreshNow,
         onCheckUpdate = { viewModelScope.launch(Dispatchers.IO) { Updater.check(ctx()) } },
         onInstallUpdate = { m -> viewModelScope.launch(Dispatchers.IO) { Updater.install(ctx(), m) } },
+        onConfirmInstall = { viewModelScope.launch(Dispatchers.IO) { Updater.confirm(ctx()) } },
         onWaitThenInstall = { m -> viewModelScope.launch(Dispatchers.IO) { Updater.waitThenInstall(ctx(), m) } },
         onStopAndInstall = { m -> viewModelScope.launch(Dispatchers.IO) { Updater.install(ctx(), m, stopAndInstall = true) } },
         onBusyDismiss = { m -> Updater.dismissBusy(m) },
