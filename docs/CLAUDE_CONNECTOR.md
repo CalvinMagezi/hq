@@ -47,7 +47,7 @@ default. Design, threat model and test notes: `docs/plans/claude-connector.md`.
      enabled: true
      public_url: https://hq.example.com
      authorize_url: https://hq.example.ts.net
-     default_scope: read_only        # preselected on the consent page: read_only | tasks | full
+     default_scope: read_only        # preselected on the consent page: read_only | tasks | notes | full
    ```
 
    If the connector cannot start (no web token, a URL that is not a bare origin, or
@@ -165,6 +165,7 @@ The access level you approve maps onto the gateway's existing scopes:
 |---|---|
 | Read only | Search and read notes, tasks and session logs. No changes. |
 | Tasks | Read and update tasks only. |
+| Notes and tasks | Everything Read only can, plus adding and editing notes and working tasks. No deleting or moving notes, no settings, no commands, no helpers. |
 | Full | Every HQ tool, with the checks below. |
 
 On top of the scope:
@@ -202,7 +203,8 @@ Two things to keep in mind. A Claude conversation reads web pages, mail and file
 them can steer what Claude asks HQ to do; the checks above limit that, they do not make it
 impossible. And whatever HQ's tools return becomes part of your Claude conversation, which
 Anthropic stores under its own terms. If your vault holds things that must not leave it, choose
-Tasks or Read only, or do not connect.
+Tasks or Read only, or do not connect. The three named profiles, what each tool list holds and
+how to move an existing connection to a narrower one are in `docs/security/CONNECTOR_PROFILES.md`.
 
 ## Manage connections
 

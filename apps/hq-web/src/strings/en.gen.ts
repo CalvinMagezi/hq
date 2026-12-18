@@ -1607,6 +1607,8 @@ export const en = {
   connect_scope_read_only_line: "Search and read notes, tasks and what helpers did. Claude cannot change anything.",
   connect_scope_tasks_title: "Tasks only",
   connect_scope_tasks_line: "Read and change tasks, and nothing else. No notes, no helpers.",
+  connect_scope_notes_title: "Notes and tasks",
+  connect_scope_notes_line: "Read everything Read only can, add and edit notes, and change tasks. It cannot delete or move notes, change settings, run commands or start helpers.",
   connect_scope_full_title: "Everything",
   connect_scope_full_line: "Every HQ tool: change notes and tasks, and start helpers on your computers. Text Claude reads on a web page or in an email could steer these.",
   connect_name: "Name for this connection",

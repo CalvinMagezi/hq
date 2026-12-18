@@ -1,7 +1,7 @@
 import { hqJson } from './hqAuth'
 
 /** What a connected client may reach: the gateway allowlist it is held to. */
-export type GrantScope = 'read_only' | 'tasks' | 'full'
+export type GrantScope = 'read_only' | 'tasks' | 'notes' | 'full'
 
 export interface ConnectorGrant {
   id: string
@@ -46,6 +46,7 @@ export interface ConnectRequest {
 export const SCOPE_CHOICES = [
   { id: 'read_only', title: 'connect_scope_read_only_title', line: 'connect_scope_read_only_line' },
   { id: 'tasks', title: 'connect_scope_tasks_title', line: 'connect_scope_tasks_line' },
+  { id: 'notes', title: 'connect_scope_notes_title', line: 'connect_scope_notes_line' },
   { id: 'full', title: 'connect_scope_full_title', line: 'connect_scope_full_line' },
 ] as const satisfies readonly { id: GrantScope; title: string; line: string }[]
 

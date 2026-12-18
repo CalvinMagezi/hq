@@ -404,6 +404,7 @@ mod tests {
             ("spark", crate::gateway::SPARK_READONLY_ALLOWLIST),
             ("handoff", crate::gateway::HANDOFF_ALLOWLIST),
             ("tasks", crate::gateway::TASKS_ALLOWLIST),
+            ("notes", crate::gateway::NOTES_ALLOWLIST),
             ("presence", crate::gateway::PRESENCE_ALLOWLIST),
         ] {
             for name in list {

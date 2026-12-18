@@ -22,5 +22,5 @@ test('only Claude callbacks and loopback callbacks are followed', () => {
 })
 
 test('scopes are offered narrowest first', () => {
-  expect(SCOPE_CHOICES.map((s) => s.id)).toEqual(['read_only', 'tasks', 'full'])
+  expect(SCOPE_CHOICES.map((s) => s.id)).toEqual(['read_only', 'tasks', 'notes', 'full'])
 })
