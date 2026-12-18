@@ -1615,3 +1615,49 @@ fn hq_words_drops_the_json_and_the_fixed_lines() {
     );
     assert_eq!(super::hq_words(&bare, &args), None);
 }
+
+#[test]
+fn a_waiting_approval_carries_a_label_a_tier_and_a_wrist_line_with_no_arguments() {
+    let db = hq_db::Database::open_memory().unwrap();
+    let item = hq_core::types::ValueItem::new(
+        "owner-approval",
+        hq_core::types::ValueKind::ActionNeeded,
+        "HQ wants to delete a task",
+        "Approve to let it run once.",
+    );
+    hq_db::owner_approvals::record(
+        &db,
+        &item.id,
+        "task_delete",
+        &serde_json::json!({"id": "secret-task-77"}),
+    )
+    .unwrap();
+    hq_db::value_items::insert(&db, &item).unwrap();
+    let items = scan_value_items(&db, Some("pending")).unwrap();
+    let n = items[0]
+        .notice_words
+        .clone()
+        .expect("an approval has notice words");
+    assert_eq!(n["label"], "Delete a task");
+    assert_eq!(n["tier"], "R2");
+    assert_eq!(n["wrist"]["approve"], false);
+    let line = n["wrist"]["line"].as_str().unwrap();
+    assert!(line.is_ascii() && line.len() <= 90, "{line}");
+    assert!(!n.to_string().contains("secret-task-77"), "{n}");
+    // An item with no approval or dialog has none, and the field is left out of the JSON.
+    let note =
+        hq_core::types::ValueItem::new("tips", hq_core::types::ValueKind::Fyi, "A tip", "Body");
+    hq_db::value_items::insert(&db, &note).unwrap();
+    let all = scan_value_items(&db, Some("pending")).unwrap();
+    let tip = all
+        .iter()
+        .find(|i| i.id == format!("val_{}", note.id))
+        .unwrap();
+    assert!(tip.notice_words.is_none());
+    assert!(
+        serde_json::to_value(tip)
+            .unwrap()
+            .get("notice_words")
+            .is_none()
+    );
+}

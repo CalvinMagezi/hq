@@ -235,6 +235,11 @@ pub(crate) struct NotificationItem {
     /// waiting". Absent for every other item.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) expired_reason: Option<String>,
+    /// For a waiting approval or helper question: a label that names the kind of ask with no
+    /// argument in it, a risk tier and one plain line for a watch (`notice_words`). Absent for every
+    /// other item and from an older HQ, which the phone then words itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) notice_words: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -464,6 +469,10 @@ fn notification_from_row(
     } else {
         actions
     };
+    let approval = approval_from_row(row)?;
+    let notice_words = (state == NotificationState::Pending)
+        .then(|| crate::notice_words::notice_for(approval.as_ref(), dialog.as_ref()))
+        .flatten();
     Ok(NotificationItem {
         id: format!("val_{id}"),
         kind,
@@ -482,7 +491,7 @@ fn notification_from_row(
                 .get::<_, Option<String>>(9)?
                 .filter(|l| crate::web_push::is_app_path(l)),
             dialog,
-            approval: approval_from_row(row)?,
+            approval,
             sign_in,
         },
         actions: actions.iter().map(|a| a.to_string()).collect(),
@@ -505,6 +514,7 @@ fn notification_from_row(
         ),
         chat,
         expired_reason: row.get(23)?,
+        notice_words,
     })
 }
 

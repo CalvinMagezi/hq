@@ -49,6 +49,7 @@ mod note_ids;
 mod note_import;
 mod note_trash;
 mod note_undo;
+mod notice_words;
 mod notifications_api;
 mod notifications_watch;
 mod now_api;
