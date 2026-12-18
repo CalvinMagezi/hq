@@ -808,6 +808,50 @@ async fn task_writes_never_wait_for_approval_on_any_grant() {
     assert!(!asked, "the owner was never asked");
 }
 
+/// A grant of scope `notes`: it writes the owner's notes and files tasks at once, a system folder
+/// still waits for the owner, and what it has no tool for reads as a tool that does not exist.
+#[tokio::test]
+async fn a_notes_grant_writes_notes_files_tasks_and_cannot_delete_or_change_settings() {
+    let (app, state, _vault) = app_and_db();
+    let code = approved_code(&app, "notes").await;
+    let (status, tokens) = exchange(&app, &code).await;
+    assert_eq!(status, StatusCode::OK, "{tokens}");
+    let token = tokens["access_token"].as_str().unwrap().to_string();
+
+    for (tool, args) in [
+        ("vault_search", json!({})),
+        ("vault_write_note", json!({"path": "Notebooks/a.md"})),
+        ("task_create", json!({"title": "t"})),
+    ] {
+        let (_, _, r) = send(&app, mcp(&token, call_with(tool, args))).await;
+        assert!(text_of(&r).contains("\"ran\""), "{tool}: {r}");
+    }
+    for tool in ["vault_delete", "config_edit"] {
+        let (_, _, r) = send(
+            &app,
+            mcp(&token, call_with(tool, json!({"path": "Notebooks/a.md"}))),
+        )
+        .await;
+        let message = r["error"]["message"].as_str().unwrap_or_default();
+        assert!(
+            message.starts_with(&format!("unknown tool: {tool}.")),
+            "{r}"
+        );
+    }
+
+    // The grant is the owner's own approval path: a note write into a system folder waits.
+    let (_, _, held) = send(
+        &app,
+        mcp(
+            &token,
+            call_with("vault_write_note", json!({"path": "skills/x/SKILL.md"})),
+        ),
+    )
+    .await;
+    assert!(text_of(&held).contains("Waiting for the owner"), "{held}");
+    assert!(newest_request(&state.db).body.contains("skills/x/SKILL.md"));
+}
+
 #[tokio::test]
 async fn notes_are_free_to_write_and_trash_but_system_folders_ask_first() {
     let (app, state, _vault) = app_and_db();

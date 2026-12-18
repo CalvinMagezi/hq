@@ -148,6 +148,72 @@ pub const TASKS_ALLOWLIST: &[&str] = &[
     "space_list",
 ];
 
+/// Tool names reachable by a notes-scoped connection (`AGENTHQ_NOTES_API_KEY`, or a connector
+/// grant of scope `notes`): everything the read profile reaches ([`SPARK_READONLY_ALLOWLIST`]),
+/// plus creating and editing notes and working tasks (everything in [`TASKS_ALLOWLIST`]). This
+/// is the profile for a cloud session that reads the vault, writes down what it found and keeps
+/// its tasks, and nothing else.
+///
+/// What it has no tool for stays with the full key: deleting, moving or importing notes, pinning,
+/// recording who a person is (`vault_person_record_fact`), deciding a note's review state
+/// (`note_review`), identity, running code or reading files outside the vault (shell, `file_edit_batch`,
+/// git), settings (`config_edit`), updating HQ (`self_update_*`), starting or messaging sessions and
+/// agents (`harness_session_*`, `agent_delegate`, `agent_message_send`, `hq_ask`) and every
+/// tool that sends something to a person or an outside account. A note tool cannot write into a
+/// folder HQ loads as instructions or keeps private (see [`touches_system_folder`]) on this key: on
+/// a connector grant the same write waits for the owner's approval instead. An exact list, so a
+/// tool added to the registry later is denied until someone adds it here.
+pub const NOTES_ALLOWLIST: &[&str] = &[
+    // Read: the same as the read profile.
+    "vault_search",
+    "vault_find",
+    "vault_read",
+    "vault_read_section",
+    "vault_outline",
+    "vault_list",
+    "vault_backlinks",
+    "vault_links",
+    "vault_tags",
+    "vault_find_similar",
+    "vault_context",
+    "memory_entity_graph",
+    "session_search",
+    "history_restore",
+    "harness_session_list",
+    "harness_session_logs",
+    "harness_session_events",
+    "harness_session_status",
+    PRESENCE_TOOL,
+    // Note writes: a new note, an added section, a replaced section, front matter.
+    "vault_note",
+    "vault_write_note",
+    "vault_append_note",
+    "vault_patch_section",
+    "vault_frontmatter_update",
+    // Tasks: the same as the tasks scope.
+    "task_list",
+    "task_get",
+    "task_overview",
+    "task_related",
+    "task_comment_list",
+    "task_create",
+    "task_update",
+    "task_comment_add",
+    "task_claim",
+    "task_next",
+    "task_heartbeat",
+    "task_release",
+    "task_create_many",
+    "task_update_many",
+    "task_link_list",
+    "task_time_report",
+    "folder_list",
+    "folder_create",
+    "initiative_list",
+    "initiative_create",
+    "space_list",
+];
+
 /// What a launched agent may call with its own session token: its team's task
 /// threads, roster and sessions, and nothing that reads the wider vault or changes
 /// settings.
@@ -443,6 +509,16 @@ pub fn tasks_scope_instructions() -> String {
     format!("{SCOPED_INSTRUCTIONS}\n\n{TASK_PROTOCOL_STEPS}{TASK_PROTOCOL_LINKS_SCOPED}")
 }
 
+/// What a notes-scoped connection is told on connect: the restricted-access note, the notes it
+/// may write and how to work a task with the tools it has.
+pub fn notes_scope_instructions() -> String {
+    format!(
+        "{SCOPED_INSTRUCTIONS}\n\nThis connection reads the vault and may write notes: `vault_note` for a new note, \
+         `vault_append_note` or `vault_patch_section` to add to an existing one. It cannot delete, move or import notes, \
+         and it cannot write into HQ's own folders.\n\n{TASK_PROTOCOL_STEPS}{TASK_PROTOCOL_LINKS_SCOPED}"
+    )
+}
+
 /// What a launched session's connection is told on connect. Without it the helper gets no
 /// instructions at all and reaches for tools its token does not open.
 pub fn session_scope_instructions() -> String {
@@ -610,6 +686,21 @@ async fn handle_call_as(
             None,
         ));
     }
+    // A connector grant reaches here only after the owner approved a write into a system folder.
+    // A notes key has no owner to ask, so the folders HQ loads as instructions or keeps private
+    // are closed to it.
+    if allowed == Some(NOTES_ALLOWLIST)
+        && caller.connector.is_none()
+        && touches_system_folder(&args.tool, &call_args)
+    {
+        return Err(ErrorData::invalid_params(
+            format!(
+                "{}: this key cannot write into HQ's own folders (skills, commands, agents, system)",
+                args.tool
+            ),
+            None,
+        ));
+    }
     mark_scope(&mut call_args, allowed, caller.connector);
     attest_caller(&mut call_args, caller.session);
     let call_result = hq_tool_api::registry::validate_and_execute(tool, call_args).await;
@@ -749,6 +840,20 @@ const VAULT_PATH_ARGS: &[&str] = &[
     "directory",
 ];
 
+/// Whether `tool` is a vault write and `args` name a note or folder inside a system folder.
+/// A connector's call waits for the owner's approval then; a notes key's call is refused.
+fn touches_system_folder(tool: &str, args: &Value) -> bool {
+    VAULT_WRITE_TOOLS.contains(&tool)
+        && VAULT_PATH_ARGS
+            .iter()
+            .filter_map(|k| args.get(*k))
+            .flat_map(|v| match v {
+                Value::Array(items) => items.iter().filter_map(Value::as_str).collect(),
+                other => other.as_str().into_iter().collect::<Vec<_>>(),
+            })
+            .any(in_system_folder)
+}
+
 /// Whether a connector's call to `tool` with `args` waits for the owner's approval. Remote MCP
 /// servers proxy the owner's accounts, and `hq_ask` in full mode hands the question to HQ's own
 /// agent with every tool, so both count.
@@ -781,14 +886,7 @@ pub fn needs_owner_confirmation(registry: &ToolRegistry, tool: &str, args: &Valu
         return hq_tool_api::office::moves_original(action);
     }
     if VAULT_WRITE_TOOLS.contains(&tool) {
-        return VAULT_PATH_ARGS
-            .iter()
-            .filter_map(|k| args.get(*k))
-            .flat_map(|v| match v {
-                Value::Array(items) => items.iter().filter_map(Value::as_str).collect(),
-                other => other.as_str().into_iter().collect::<Vec<_>>(),
-            })
-            .any(in_system_folder);
+        return touches_system_folder(tool, args);
     }
     if CONNECTOR_CONFIRM_TOOLS.contains(&tool) {
         return true;
@@ -897,7 +995,9 @@ fn mark_scope(args: &mut Value, allowed: Option<&[&str]>, connector: Option<&str
             json!(true),
         );
     }
-    if allowed == Some(TASKS_ALLOWLIST) {
+    // The notes profile files tasks the way the tasks profile does: no routing tags, no agent
+    // mailbox writes, attributed to the scope.
+    if allowed == Some(TASKS_ALLOWLIST) || allowed == Some(NOTES_ALLOWLIST) {
         obj.insert(
             hq_tools::harness_session::TASKS_SCOPE_ARG.into(),
             json!(true),
@@ -1050,6 +1150,164 @@ mod tests {
                 "handoff must not reach {name}"
             );
         }
+    }
+
+    /// The three named profiles nest: `read` (the Spark list) is inside `notes`, which also has
+    /// every task tool of the tasks scope and five note writes, and `notes` is inside `full`.
+    #[test]
+    fn the_notes_profile_is_read_plus_note_writes_plus_task_work() {
+        for name in SPARK_READONLY_ALLOWLIST {
+            assert!(NOTES_ALLOWLIST.contains(name), "notes lost read's {name}");
+        }
+        for name in TASKS_ALLOWLIST {
+            assert!(NOTES_ALLOWLIST.contains(name), "notes lost tasks' {name}");
+        }
+        for name in [
+            "vault_note",
+            "vault_write_note",
+            "vault_append_note",
+            "vault_patch_section",
+            "vault_frontmatter_update",
+        ] {
+            assert!(NOTES_ALLOWLIST.contains(&name), "notes should reach {name}");
+        }
+        // Every entry beyond the two lists it is built from is one of those note writes.
+        for name in NOTES_ALLOWLIST {
+            assert!(
+                SPARK_READONLY_ALLOWLIST.contains(name)
+                    || TASKS_ALLOWLIST.contains(name)
+                    || [
+                        "vault_note",
+                        "vault_write_note",
+                        "vault_append_note",
+                        "vault_patch_section",
+                        "vault_frontmatter_update"
+                    ]
+                    .contains(name),
+                "{name} is in the notes profile without a reason"
+            );
+        }
+        // What stays with the full key: deleting and moving notes, who someone is, review
+        // decisions, identity, running code, reading the host, settings, updates, sessions and
+        // agents, and every tool that sends something out.
+        for name in [
+            "vault_delete",
+            "vault_move",
+            "vault_import",
+            "vault_pin",
+            "vault_person_record_fact",
+            "note_review",
+            "identity_note",
+            "task_delete",
+            "task_link_add",
+            "task_create_from_note",
+            "bash",
+            "file_edit_batch",
+            "list_dir",
+            "git_commit",
+            "git_pr",
+            "github_write",
+            "config_edit",
+            "task_lifecycle_set",
+            "self_update_install",
+            "self_update_rollback",
+            "skill_manage",
+            "slash_command_manage",
+            "agent_delegate",
+            "agent_message_send",
+            "agent_send_message",
+            "hq_ask",
+            "hq_ask_result",
+            "harness_session_spawn",
+            "harness_session_send",
+            "harness_session_handoff",
+            "host_run",
+            "host_send",
+            "host_lockdown",
+            "google_workspace",
+            "notify_owner",
+            "file_deliver",
+        ] {
+            assert!(
+                !NOTES_ALLOWLIST.contains(&name),
+                "the notes profile must not reach {name}"
+            );
+        }
+        assert_ne!(NOTES_ALLOWLIST, SPARK_READONLY_ALLOWLIST);
+        assert_ne!(NOTES_ALLOWLIST, TASKS_ALLOWLIST);
+        assert_ne!(NOTES_ALLOWLIST, HANDOFF_ALLOWLIST);
+        // A notes call files tasks like the tasks scope does.
+        let mut args = json!({"title": "t"});
+        mark_scope(&mut args, Some(NOTES_ALLOWLIST), None);
+        assert_eq!(
+            args[hq_tools::harness_session::TASKS_SCOPE_ARG],
+            json!(true)
+        );
+        assert!(
+            args.get(hq_tools::harness_session::HANDOFF_SCOPE_ARG)
+                .is_none()
+        );
+    }
+
+    /// A notes key has no owner to ask, so a write into a folder HQ loads as instructions or keeps
+    /// private is refused; the same write through a connector grant reaches the tool, because the
+    /// owner approved that exact call before it got here.
+    #[tokio::test]
+    async fn a_notes_key_cannot_write_into_hq_folders_but_an_approved_connector_call_gets_through()
+    {
+        let db = hq_db::Database::open_memory().unwrap();
+        let mut registry = ToolRegistry::new();
+        registry.register(Box::new(DummyTool {
+            name: "vault_write_note",
+        }));
+        for path in [
+            "skills/x/SKILL.md",
+            "_system/SOUL.md",
+            "./_Commands/x.md",
+            "/agents/a.md",
+        ] {
+            let map = json!({"tool": "vault_write_note", "args": {"path": path, "title": "t", "content": "c"}});
+            let map = map.as_object().unwrap();
+            let key = handle_call_as(
+                &registry,
+                Some(map),
+                &db,
+                Some(NOTES_ALLOWLIST),
+                Caller::default(),
+            )
+            .await;
+            let err = key.expect_err(path);
+            assert!(
+                err.message.contains("cannot write into HQ's own folders"),
+                "{path}: {}",
+                err.message
+            );
+            let granted = handle_call_as(
+                &registry,
+                Some(map),
+                &db,
+                Some(NOTES_ALLOWLIST),
+                Caller {
+                    session: None,
+                    connector: Some("Claude"),
+                },
+            )
+            .await;
+            assert!(
+                granted.is_ok(),
+                "an approved connector call reaches the tool: {path}"
+            );
+        }
+        let ordinary = json!({"tool": "vault_write_note", "args": {"path": "Notebooks/a.md", "title": "t", "content": "c"}});
+        let ok = handle_call_as(
+            &registry,
+            ordinary.as_object(),
+            &db,
+            Some(NOTES_ALLOWLIST),
+            Caller::default(),
+        )
+        .await;
+        assert!(ok.is_ok(), "an ordinary note is written");
     }
 
     /// The tasks scope exists so a client can file and update tasks without being

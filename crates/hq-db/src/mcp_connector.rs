@@ -25,8 +25,11 @@ pub const REUSE_GRACE_SECS: i64 = 60;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GrantScope {
     Full,
+    /// The `read` profile.
     ReadOnly,
     Tasks,
+    /// The `notes` profile: the read profile plus note writes and task work.
+    Notes,
 }
 
 impl GrantScope {
@@ -35,6 +38,7 @@ impl GrantScope {
             Self::Full => "full",
             Self::ReadOnly => "read_only",
             Self::Tasks => "tasks",
+            Self::Notes => "notes",
         }
     }
 
@@ -43,6 +47,7 @@ impl GrantScope {
             "full" => Some(Self::Full),
             "read_only" => Some(Self::ReadOnly),
             "tasks" => Some(Self::Tasks),
+            "notes" => Some(Self::Notes),
             _ => None,
         }
     }

@@ -210,7 +210,7 @@ pub(crate) async fn approve(
     let Some(scope) = GrantScope::parse(&body.scope) else {
         return refuse(
             StatusCode::BAD_REQUEST,
-            "scope must be full, read_only or tasks",
+            "scope must be full, notes, tasks or read_only",
         );
     };
     let label = clean_label(body.label.as_deref());

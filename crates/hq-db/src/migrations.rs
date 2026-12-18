@@ -649,6 +649,94 @@ mod tests {
         super::run(&existing).unwrap();
     }
 
+    /// Existing connector grants and the tokens behind them survive the rebuild that allows the
+    /// `notes` scope: dropping the old grants table must not cascade into the tokens.
+    #[test]
+    fn the_notes_scope_keeps_existing_connector_grants_and_tokens() {
+        let existing = rusqlite::Connection::open_in_memory().unwrap();
+        existing.pragma_update(None, "foreign_keys", "ON").unwrap();
+        let idx = super::MIGRATIONS
+            .iter()
+            .position(|(v, _)| *v == "226_connector_notes_scope")
+            .unwrap();
+        super::apply(&existing, &super::MIGRATIONS[..idx]).unwrap();
+        let before = |scope: &str| {
+            existing.execute(
+                "INSERT INTO mcp_oauth_grants (id, client_id, client_name, label, grant_scope, scope, resource, created_at, expires_at)
+                 VALUES (?1, 'c', 'Claude', 'Claude', ?2, 'hq', 'r', 1, 2)",
+                [format!("g-{scope}"), scope.to_string()],
+            )
+        };
+        for scope in ["full", "read_only", "tasks"] {
+            before(scope).unwrap();
+            existing
+                .execute(
+                    "INSERT INTO mcp_oauth_tokens (token_hash, grant_id, kind, expires_at)
+                     VALUES (?1, ?2, 'refresh', 9)",
+                    [format!("t-{scope}"), format!("g-{scope}")],
+                )
+                .unwrap();
+        }
+        assert!(
+            before("notes").is_err(),
+            "the old table does not know the notes scope"
+        );
+
+        super::run(&existing).unwrap();
+
+        let tokens: i64 = existing
+            .query_row("SELECT COUNT(*) FROM mcp_oauth_tokens", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(tokens, 3, "no token is lost");
+        let grants: Vec<String> = existing
+            .prepare("SELECT grant_scope FROM mcp_oauth_grants ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(grants, ["full", "read_only", "tasks"], "scopes are kept");
+
+        before("notes").unwrap();
+        existing
+            .execute(
+                "INSERT INTO mcp_oauth_tokens (token_hash, grant_id, kind, expires_at)
+                 VALUES ('t-notes', 'g-notes', 'access', 9)",
+                [],
+            )
+            .unwrap();
+        // The foreign key still names the grants table: a token cannot outlive its grant.
+        existing
+            .execute("DELETE FROM mcp_oauth_grants WHERE id = 'g-notes'", [])
+            .unwrap();
+        let left: i64 = existing
+            .query_row(
+                "SELECT COUNT(*) FROM mcp_oauth_tokens WHERE grant_id = 'g-notes'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(left, 0);
+        assert!(
+            existing
+                .execute(
+                    "INSERT INTO mcp_oauth_tokens (token_hash, grant_id, kind, expires_at)
+                     VALUES ('t-orphan', 'g-none', 'access', 9)",
+                    [],
+                )
+                .is_err(),
+            "the foreign key is intact"
+        );
+        let fk: i64 = existing
+            .prepare("PRAGMA foreign_key_check")
+            .unwrap()
+            .query_map([], |_| Ok(()))
+            .unwrap()
+            .count() as i64;
+        assert_eq!(fk, 0);
+        super::run(&existing).unwrap();
+    }
+
     #[test]
     fn edge_checkpoints_reach_a_fresh_and_an_existing_database() {
         let objects = |c: &rusqlite::Connection| -> i64 {

@@ -11,7 +11,8 @@ read-only tool allowlist that includes the vault, session logs and session event
 (task tools only, listed in `hq_mcp::gateway::TASKS_ALLOWLIST`: list, get, create, update and
 comment on tasks, work them under a lease with `task_claim`, `task_next`, `task_heartbeat` and
 `task_release`, file or move many with `task_create_many` and `task_update_many`, read links and
-time, and list or create folders and initiatives) or `AGENTHQ_HANDOFF_API_KEY` (the read-only set minus
+time, and list or create folders and initiatives) `AGENTHQ_NOTES_API_KEY` (the read-only set plus note writes and the task tools, as listed in
+`hq_mcp::gateway::NOTES_ALLOWLIST`; see `CONNECTOR_PROFILES.md`) or `AGENTHQ_HANDOFF_API_KEY` (the read-only set minus
 `harness_session_logs`, plus `task_create`, `task_update`, `task_comment_add`,
 `harness_session_spawn`, `harness_session_handoff`, `hq_ask` and `hq_ask_result`, as listed in
 `hq_mcp::gateway::HANDOFF_ALLOWLIST`; no deletes, no session stop, resume,

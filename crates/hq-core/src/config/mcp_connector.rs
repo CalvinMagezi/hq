@@ -19,8 +19,8 @@ pub struct McpConnectorConfig {
     #[serde(default)]
     pub authorize_url: Option<String>,
 
-    /// The scope preselected on the consent page: `read_only` (the default), `tasks` or
-    /// `full`. The owner can still pick another one there.
+    /// The scope preselected on the consent page: `read_only` (the default), `tasks`,
+    /// `notes` or `full`. The owner can still pick another one there.
     #[serde(default)]
     pub default_scope: Option<String>,
 
@@ -147,7 +147,7 @@ pub const ACME_DIRECTORY_LETSENCRYPT_STAGING: &str =
     "https://acme-staging-v02.api.letsencrypt.org/directory";
 
 /// Grant scopes a consent page may offer, narrowest first.
-pub const CONNECTOR_SCOPES: &[&str] = &["read_only", "tasks", "full"];
+pub const CONNECTOR_SCOPES: &[&str] = &["read_only", "tasks", "notes", "full"];
 
 /// The connector's settings once checked. Origins are lowercase, with no trailing slash.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -420,6 +420,12 @@ mod tests {
         assert_eq!(
             c.settings(Some("t")).unwrap().unwrap().default_scope,
             "full"
+        );
+        c.default_scope = Some("notes".into());
+        assert_eq!(
+            c.settings(Some("t")).unwrap().unwrap().default_scope,
+            "notes",
+            "the notes profile can be preselected, and is never the default"
         );
         c.default_scope = Some("handoff".into());
         assert!(c.settings(Some("t")).unwrap_err().contains("default_scope"));

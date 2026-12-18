@@ -10,6 +10,8 @@ use std::sync::Arc;
 const HANDOFF_KEY_ENV: &str = "AGENTHQ_HANDOFF_API_KEY";
 /// Env var holding the tasks-scoped key.
 const TASKS_KEY_ENV: &str = "AGENTHQ_TASKS_API_KEY";
+/// Env var holding the notes-scoped key: the read profile plus note writes and task work.
+const NOTES_KEY_ENV: &str = "AGENTHQ_NOTES_API_KEY";
 const PRESENCE_KEY_ENV: &str = "AGENTHQ_PRESENCE_API_KEY";
 /// Protocol versions HQ answers with, newest first. A client asking for one of these gets it
 /// back; any other request gets the newest.
@@ -106,6 +108,7 @@ pub(crate) struct McpKeys {
     spark: Option<String>,
     handoff: Option<String>,
     tasks: Option<String>,
+    notes: Option<String>,
     presence: Option<String>,
 }
 
@@ -118,6 +121,9 @@ impl McpKeys {
                 .ok()
                 .filter(|k| !k.trim().is_empty()),
             tasks: std::env::var(TASKS_KEY_ENV)
+                .ok()
+                .filter(|k| !k.trim().is_empty()),
+            notes: std::env::var(NOTES_KEY_ENV)
                 .ok()
                 .filter(|k| !k.trim().is_empty()),
             presence: std::env::var(PRESENCE_KEY_ENV)
@@ -155,12 +161,13 @@ impl McpKeys {
         if self.is_presence(crate::auth::presented_secret(headers)) {
             return true;
         }
-        crate::auth::resolve_identity(
+        crate::auth::resolve_identity_with_notes(
             headers,
             self.full.as_deref(),
             self.spark.as_deref(),
             self.handoff.as_deref(),
             self.tasks.as_deref(),
+            self.notes.as_deref(),
             false,
         )
         .is_some()
@@ -171,6 +178,7 @@ impl McpKeys {
             && self.spark.is_none()
             && self.handoff.is_none()
             && self.tasks.is_none()
+            && self.notes.is_none()
             && self.presence.is_none()
     }
 }
@@ -191,12 +199,13 @@ async fn handle_mcp(
     let identity = if presence {
         Some(crate::auth::ApiIdentity::Presence)
     } else {
-        crate::auth::resolve_identity(
+        crate::auth::resolve_identity_with_notes(
             headers,
             keys.full.as_deref(),
             keys.spark.as_deref(),
             keys.handoff.as_deref(),
             keys.tasks.as_deref(),
+            keys.notes.as_deref(),
             door.dev_open && keys.presence.is_none(),
         )
         .or_else(|| {
@@ -232,6 +241,7 @@ async fn handle_mcp(
             Some(hq_mcp::gateway::SPARK_READONLY_ALLOWLIST)
         }
         (Some(crate::auth::ApiIdentity::Tasks), _) => Some(hq_mcp::gateway::TASKS_ALLOWLIST),
+        (Some(crate::auth::ApiIdentity::Notes), _) => Some(hq_mcp::gateway::NOTES_ALLOWLIST),
         (Some(crate::auth::ApiIdentity::Handoff), _) => Some(hq_mcp::gateway::HANDOFF_ALLOWLIST),
         (Some(crate::auth::ApiIdentity::Presence), _) => Some(hq_mcp::gateway::PRESENCE_ALLOWLIST),
         (None, Some(g)) => grant_allowlist(g.grant_scope),
@@ -344,6 +354,7 @@ fn grant_allowlist(scope: hq_db::mcp_connector::GrantScope) -> Option<&'static [
         GrantScope::Full => None,
         GrantScope::ReadOnly => Some(hq_mcp::gateway::SPARK_READONLY_ALLOWLIST),
         GrantScope::Tasks => Some(hq_mcp::gateway::TASKS_ALLOWLIST),
+        GrantScope::Notes => Some(hq_mcp::gateway::NOTES_ALLOWLIST),
     }
 }
 
@@ -428,6 +439,9 @@ fn initialize_result(
         }
         (Some(_), Some(allowed)) if allowed == hq_mcp::gateway::TASKS_ALLOWLIST => {
             result["instructions"] = hq_mcp::gateway::tasks_scope_instructions().into();
+        }
+        (Some(_), Some(allowed)) if allowed == hq_mcp::gateway::NOTES_ALLOWLIST => {
+            result["instructions"] = hq_mcp::gateway::notes_scope_instructions().into();
         }
         (Some(_), Some(allowed)) if allowed == hq_mcp::gateway::SESSION_ALLOWLIST => {
             result["instructions"] = hq_mcp::gateway::session_scope_instructions().into();
@@ -559,6 +573,7 @@ mod tests {
     const SPARK: &str = "spark-key-2222";
     const HANDOFF: &str = "handoff-key-3333";
     const TASKS: &str = "tasks-key-4444";
+    const NOTES: &str = "notes-key-5555";
 
     struct Fake(&'static str, &'static str);
 
@@ -595,6 +610,8 @@ mod tests {
             ("task_create", "tasks"),
             ("config_edit", "config"),
             ("harness_session_spawn", "sessions"),
+            ("vault_note", "vault"),
+            ("vault_delete", "vault"),
         ] {
             registry.register(Box::new(Fake(name, category)));
         }
@@ -608,6 +625,7 @@ mod tests {
             spark: Some(SPARK.into()),
             handoff: Some(HANDOFF.into()),
             tasks: Some(TASKS.into()),
+            notes: Some(NOTES.into()),
             presence: None,
         });
         axum::Router::new().route(
@@ -828,7 +846,7 @@ mod tests {
     async fn discovery_is_filtered_to_the_key_scope() {
         let app = app();
         let full = names(&rpc(&app, Some(FULL), discover()).await);
-        assert_eq!(full.len(), 5, "{full:?}");
+        assert_eq!(full.len(), 7, "{full:?}");
         let spark = names(&rpc(&app, Some(SPARK), discover()).await);
         assert_eq!(spark, ["harness_session_logs", "vault_search"]);
         let handoff = names(&rpc(&app, Some(HANDOFF), discover()).await);
@@ -842,6 +860,76 @@ mod tests {
             ["task_create"],
             "no vault and no session tools on the tasks key"
         );
+        let notes = names(&rpc(&app, Some(NOTES), discover()).await);
+        assert_eq!(
+            notes,
+            [
+                "harness_session_logs",
+                "task_create",
+                "vault_note",
+                "vault_search"
+            ],
+            "the notes key sees its reads, its note write and its task tool, and not vault_delete"
+        );
+    }
+
+    /// The `notes` profile: reads, creating notes, and task work. Everything that deletes, runs
+    /// code, starts a session or changes settings is out of scope, and reads as a missing tool.
+    #[tokio::test]
+    async fn the_notes_key_reads_writes_notes_and_files_tasks_and_nothing_more() {
+        let app = app();
+        for (tool, runs) in [
+            ("vault_search", true),
+            ("harness_session_logs", true),
+            ("vault_note", true),
+            ("task_create", true),
+            ("vault_delete", false),
+            ("harness_session_spawn", false),
+            ("config_edit", false),
+        ] {
+            let res = rpc(&app, Some(NOTES), call(tool)).await;
+            if runs {
+                assert!(!call_failed(&res), "notes should run {tool}: {res}");
+                assert!(res.to_string().contains(tool), "{res}");
+            } else {
+                let message = res["error"]["message"].as_str().unwrap();
+                assert!(
+                    message.starts_with(&format!("unknown tool: {tool}.")),
+                    "notes {tool}: {res}"
+                );
+            }
+        }
+        // The narrower profiles stay narrow: the read key cannot write a note.
+        for key in [SPARK, TASKS] {
+            let res = rpc(&app, Some(key), call("vault_note")).await;
+            assert!(call_failed(&res), "{key} must not write notes: {res}");
+        }
+        // And the full key still reaches what the notes key cannot.
+        let res = rpc(&app, Some(FULL), call("vault_delete")).await;
+        assert!(!call_failed(&res), "{res}");
+        let init = rpc(
+            &app,
+            Some(NOTES),
+            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                   "params": {"protocolVersion": "2025-11-25", "capabilities": {}}}),
+        )
+        .await;
+        let text = init["result"]["instructions"].as_str().unwrap_or_default();
+        assert!(
+            text.contains("vault_note") && text.contains("cannot delete"),
+            "the notes key is told what it may do: {init}"
+        );
+    }
+
+    #[test]
+    fn a_notes_grant_maps_to_the_notes_allowlist() {
+        use hq_db::mcp_connector::GrantScope;
+        assert_eq!(
+            grant_allowlist(GrantScope::Notes),
+            Some(hq_mcp::gateway::NOTES_ALLOWLIST)
+        );
+        assert_eq!(GrantScope::parse("notes"), Some(GrantScope::Notes));
+        assert_eq!(GrantScope::Notes.as_str(), "notes");
     }
 
     fn call_failed(res: &Value) -> bool {

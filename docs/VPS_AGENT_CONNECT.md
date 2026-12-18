@@ -32,6 +32,10 @@ hq start all (serves /mcp, /health, the web UI)
    initiatives): no vault, no session tools, no way to run
    code, and no mailbox notifications. It is the key to give an editor agent that should use
    HQ's tasks and nothing else.
+   `AGENTHQ_NOTES_API_KEY` is optional and opens the read-only tools plus adding and editing
+   notes and the task tools: the key for a cloud session that reads the vault and writes down what
+   it found (`docs/security/CONNECTOR_PROFILES.md`). It cannot delete or move notes, change
+   settings, run commands or start sessions, and it cannot write into HQ's own folders.
    `AGENTHQ_HANDOFF_API_KEY` is optional and adds task writes and session
    spawn/handoff (for a client that hands work to coding agents). It is
    equivalent to code execution on the hosts: set `agent_host.handoff_cwd_allow`.

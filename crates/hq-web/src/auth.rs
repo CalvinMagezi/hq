@@ -2,7 +2,8 @@
 //! `AGENTHQ_SPARK_API_KEY` (restricted to `hq_mcp::gateway::SPARK_READONLY_ALLOWLIST`
 //! by the caller), `AGENTHQ_TASKS_API_KEY` (`TASKS_ALLOWLIST`: task reads and writes
 //! and nothing that runs code) and `AGENTHQ_HANDOFF_API_KEY` (`HANDOFF_ALLOWLIST`: task
-//! writes and session spawn/send on top of the reads). With none set, `/mcp` refuses every request unless the
+//! writes and session spawn/send on top of the reads) and `AGENTHQ_NOTES_API_KEY`
+//! (`NOTES_ALLOWLIST`: the reads plus note writes and task work). With none set, `/mcp` refuses every request unless the
 //! loopback-only development switch `HQ_MCP_DEV_NO_AUTH=1` is on.
 //!
 //! The web token for `/ws` and `/api` travels only in the Authorization header.
@@ -58,6 +59,9 @@ pub(crate) enum ApiIdentity {
     Handoff,
     /// The presence-scoped key: `PRESENCE_ALLOWLIST` and nothing else.
     Presence,
+    /// The notes-scoped key: the read profile plus note writes and task work. Callers must apply
+    /// `NOTES_ALLOWLIST`.
+    Notes,
 }
 
 /// Resolve the caller's identity against explicit key values rather than
@@ -103,6 +107,41 @@ pub(crate) fn resolve_identity(
         return Some(ApiIdentity::Handoff);
     }
     matches(full_key).then_some(ApiIdentity::Full)
+}
+
+/// [`resolve_identity`] with the notes key (`AGENTHQ_NOTES_API_KEY`) as well. Notes sits between
+/// the narrow keys and handoff: it reads what Spark reads and files tasks as Tasks does, but it
+/// writes notes, so a value shared with Spark or Tasks gets that narrower scope, and one shared
+/// with Handoff or Full gets Notes. A configured notes key closes the development switch, like
+/// every other key.
+pub(crate) fn resolve_identity_with_notes(
+    headers: &HeaderMap,
+    full_key: Option<&str>,
+    spark_key: Option<&str>,
+    handoff_key: Option<&str>,
+    tasks_key: Option<&str>,
+    notes_key: Option<&str>,
+    dev_open: bool,
+) -> Option<ApiIdentity> {
+    let Some(notes) = notes_key else {
+        return resolve_identity(
+            headers,
+            full_key,
+            spark_key,
+            handoff_key,
+            tasks_key,
+            dev_open,
+        );
+    };
+    let provided = presented_secret(headers);
+    // Whatever the other keys say, with the dev switch off: a notes key is configured, so
+    // nobody is let in unkeyed.
+    let others = resolve_identity(headers, full_key, spark_key, handoff_key, tasks_key, false);
+    match others {
+        Some(ApiIdentity::Spark | ApiIdentity::Tasks) => others,
+        _ if !provided.is_empty() && tokens_match(provided, notes) => Some(ApiIdentity::Notes),
+        _ => others,
+    }
 }
 
 /// The secret a request presents, from `x-api-key` or a Bearer header.
@@ -801,6 +840,100 @@ mod tests {
             resolve_identity(&headers, None, Some("same"), None, Some("same"), false),
             Some(ApiIdentity::Spark),
             "spark stays the narrowest"
+        );
+    }
+    #[test]
+    fn notes_key_resolves_notes_and_a_shared_value_never_widens_it() {
+        let headers = headers_with("x-api-key", "notes-secret");
+        let resolve = |full, spark, handoff, tasks, notes, dev| {
+            resolve_identity_with_notes(&headers, full, spark, handoff, tasks, notes, dev)
+        };
+        assert_eq!(
+            resolve(
+                Some("full"),
+                Some("spark"),
+                Some("handoff"),
+                Some("tasks"),
+                Some("notes-secret"),
+                false
+            ),
+            Some(ApiIdentity::Notes)
+        );
+        assert_eq!(
+            resolve(None, None, None, None, Some("notes-secret"), false),
+            Some(ApiIdentity::Notes),
+            "a notes key alone opens the notes scope"
+        );
+        assert_eq!(resolve(None, None, None, None, Some("other"), false), None);
+        assert_eq!(
+            resolve(None, None, None, None, Some("other"), true),
+            None,
+            "a configured notes key closes the dev switch"
+        );
+        assert_eq!(
+            resolve(None, None, None, None, None, true),
+            Some(ApiIdentity::Full),
+            "with no notes key the old rules hold"
+        );
+        // The same value on two keys gets the narrower scope: Spark and Tasks are narrower than
+        // Notes, Handoff (which can run code) and Full are wider.
+        assert_eq!(
+            resolve(
+                Some("notes-secret"),
+                None,
+                None,
+                None,
+                Some("notes-secret"),
+                false
+            ),
+            Some(ApiIdentity::Notes)
+        );
+        assert_eq!(
+            resolve(
+                None,
+                None,
+                Some("notes-secret"),
+                None,
+                Some("notes-secret"),
+                false
+            ),
+            Some(ApiIdentity::Notes)
+        );
+        assert_eq!(
+            resolve(
+                None,
+                Some("notes-secret"),
+                None,
+                None,
+                Some("notes-secret"),
+                false
+            ),
+            Some(ApiIdentity::Spark)
+        );
+        assert_eq!(
+            resolve(
+                None,
+                None,
+                None,
+                Some("notes-secret"),
+                Some("notes-secret"),
+                false
+            ),
+            Some(ApiIdentity::Tasks)
+        );
+        // Another key still resolves as before.
+        let full = headers_with("x-api-key", "full");
+        assert_eq!(
+            resolve_identity_with_notes(
+                &full,
+                Some("full"),
+                None,
+                None,
+                None,
+                Some("notes-secret"),
+                false
+            ),
+            Some(ApiIdentity::Full)
         );
     }
 }

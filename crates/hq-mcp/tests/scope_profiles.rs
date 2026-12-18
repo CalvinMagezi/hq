@@ -1,0 +1,198 @@
+//! The three connector profiles against the real tools: `read` (the Spark list), `notes` and
+//! `full`. Each profile may do what it says, and a tool outside it answers like a missing one.
+
+use std::sync::Arc;
+
+use hq_core::config::HqConfig;
+use hq_db::Database;
+use hq_mcp::gateway::{NOTES_ALLOWLIST, SPARK_READONLY_ALLOWLIST, dispatch};
+use hq_mcp::registry::create_default_registry;
+use hq_tool_api::registry::ToolRegistry;
+use hq_vault::VaultClient;
+use rmcp::model::CallToolResult;
+use serde_json::{Value, json};
+
+struct Setup {
+    _vault: tempfile::TempDir,
+    registry: ToolRegistry,
+    db: Database,
+}
+
+fn setup() -> Setup {
+    let vault = tempfile::TempDir::new().unwrap();
+    let path = vault.path().to_path_buf();
+    let config = HqConfig::default();
+    let registry = create_default_registry(
+        Arc::new(VaultClient::new(path.clone()).unwrap()),
+        Arc::new(Database::open_memory().unwrap()),
+        path.join("skills"),
+        path.join("agents"),
+        Some(&config),
+    );
+    Setup {
+        _vault: vault,
+        registry,
+        db: Database::open_memory().unwrap(),
+    }
+}
+
+async fn call(
+    s: &Setup,
+    allowed: Option<&[&str]>,
+    tool: &str,
+    args: Value,
+) -> Result<CallToolResult, String> {
+    let map = json!({"tool": tool, "args": args});
+    dispatch(&s.registry, "hq_call", map.as_object(), &s.db, allowed)
+        .await
+        .map_err(|e| e.message.to_string())
+}
+
+fn text(result: &CallToolResult) -> String {
+    serde_json::to_string(result).unwrap()
+}
+
+fn ran(result: &Result<CallToolResult, String>) -> bool {
+    matches!(result, Ok(r) if r.is_error != Some(true))
+}
+
+/// What a bare `hq_discover` lists for `allowed`, as tool names.
+async fn listed(s: &Setup, allowed: Option<&[&str]>) -> Vec<String> {
+    let result = dispatch(&s.registry, "hq_discover", None, &s.db, allowed)
+        .await
+        .unwrap();
+    let value = serde_json::to_value(&result).unwrap();
+    let body: Value = serde_json::from_str(value["content"][0]["text"].as_str().unwrap()).unwrap();
+    body["categories"]
+        .as_object()
+        .unwrap()
+        .values()
+        .flat_map(|c| c.as_array().cloned().unwrap_or_default())
+        .map(|t| t["name"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// A tool a scoped key must not see is answered as if HQ had no such tool.
+fn assert_missing(denied: Result<CallToolResult, String>, tool: &str, who: &str) {
+    let message = denied.expect_err(&format!("{who} must not run {tool}"));
+    assert!(
+        message.starts_with(&format!("unknown tool: {tool}.")),
+        "{who} {tool}: {message}"
+    );
+}
+
+#[tokio::test]
+async fn the_read_profile_reads_and_nothing_else() {
+    let s = setup();
+    let read = Some(SPARK_READONLY_ALLOWLIST);
+    assert!(ran(&call(&s, read, "vault_list", json!({})).await));
+    for tool in [
+        "vault_note",
+        "vault_write_note",
+        "vault_delete",
+        "task_create",
+        "config_edit",
+        "harness_session_spawn",
+    ] {
+        assert!(s.registry.get(tool).is_some(), "{tool} should exist");
+        assert_missing(call(&s, read, tool, json!({})).await, tool, "read");
+    }
+    let names = listed(&s, read).await;
+    assert!(names.contains(&"vault_search".to_string()), "{names:?}");
+    for tool in ["vault_note", "task_create"] {
+        assert!(!names.contains(&tool.to_string()), "read lists {tool}");
+    }
+}
+
+#[tokio::test]
+async fn the_notes_profile_writes_notes_and_files_tasks_and_nothing_more() {
+    let s = setup();
+    let notes = Some(NOTES_ALLOWLIST);
+
+    // It writes a note and reads it back.
+    let wrote = call(
+        &s,
+        notes,
+        "vault_note",
+        json!({"title": "Profile check", "content": "written through the notes profile", "folder": "Inbox"}),
+    )
+    .await;
+    assert!(ran(&wrote), "{wrote:?}");
+    let found = call(&s, notes, "vault_search", json!({"query": "notes profile"})).await;
+    assert!(ran(&found), "{found:?}");
+
+    // It files a task attributed to the scope, with no routing.
+    let filed = call(
+        &s,
+        notes,
+        "task_create",
+        json!({"title": "from the notes profile"}),
+    )
+    .await;
+    assert!(ran(&filed), "{filed:?}");
+    assert!(text(&filed.unwrap()).contains("mcp:tasks"));
+
+    // It cannot write where HQ keeps its instructions and identity.
+    for path in ["skills/evil/SKILL.md", "_system/SOUL.md", "_commands/x.md"] {
+        let refused = call(
+            &s,
+            notes,
+            "vault_write_note",
+            json!({"path": path, "title": "x", "content": "x"}),
+        )
+        .await;
+        assert!(refused.is_err(), "{path} must be refused for a notes key");
+    }
+
+    // Deleting, running code, settings, sessions, outbound messages: not on offer.
+    for tool in [
+        "vault_delete",
+        "vault_move",
+        "note_review",
+        "config_edit",
+        "file_edit_batch",
+        "agent_delegate",
+        "agent_message_send",
+        "harness_session_spawn",
+        "hq_ask",
+        "task_delete",
+    ] {
+        assert!(s.registry.get(tool).is_some(), "{tool} should exist");
+        assert_missing(call(&s, notes, tool, json!({})).await, tool, "notes");
+    }
+    let names = listed(&s, notes).await;
+    for tool in ["vault_note", "task_create"] {
+        assert!(names.contains(&tool.to_string()), "notes lists {tool}");
+    }
+    for tool in ["vault_delete", "config_edit", "agent_delegate"] {
+        assert!(!names.contains(&tool.to_string()), "notes lists {tool}");
+    }
+}
+
+#[tokio::test]
+async fn the_full_profile_reaches_what_the_narrower_ones_cannot() {
+    let s = setup();
+    for tool in [
+        "vault_delete",
+        "config_edit",
+        "agent_delegate",
+        "vault_note",
+    ] {
+        assert!(s.registry.get(tool).is_some(), "{tool} should exist");
+    }
+    // Not "unknown tool": the tool exists for the full key and answers its own argument check.
+    let deleted = call(
+        &s,
+        None,
+        "vault_delete",
+        json!({"path": "Notebooks/none.md", "dry_run": true}),
+    )
+    .await;
+    if let Err(message) = &deleted {
+        assert!(!message.starts_with("unknown tool"), "{message}");
+    }
+    let names = listed(&s, None).await;
+    for tool in ["vault_note", "task_create", "vault_delete"] {
+        assert!(names.contains(&tool.to_string()), "full lists {tool}");
+    }
+}
