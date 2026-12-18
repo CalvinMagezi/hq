@@ -337,12 +337,18 @@ and store one without the model ever seeing it; worth doing after v1), password-
 sync to another computer (a login lives on one machine on purpose), and any credential use by an
 unattended job.
 
-## Questions for the owner
+## Decisions and what is still open
 
-1. Is the Keychain default (readable by `security` as the same user) acceptable for a first
-   version, with the stronger signed-binary store as a later step, or should v1 wait for the
-   stronger store?
-2. One card per sign-in, with no remembering at all, is the proposal. Is that the right starting
-   point, or should a short per-site window exist from the first release?
-3. Which logins are first? The list decides the first origins and whether any of them needs a
-   one-time code, which this version does not do.
+Answered by the owner on 2026-12-18 ("go with recommended answers"):
+
+1. **Store:** the default Keychain item (readable by `security` as the same user) is fine for v1.
+   The signed-binary store is a later step, and the first reason to do it is a stable code signature
+   for dev builds.
+2. **Prompts:** one card per sign-in, nothing remembered. A short per-site window is reconsidered
+   only after real use shows it is needed.
+
+Still open:
+
+3. Which logins come first. That list decides the first origins and whether any of them needs a
+   one-time code, which this version does not do. Until it is named, C1 and C2 are built and tested
+   against a local fixture site only.
