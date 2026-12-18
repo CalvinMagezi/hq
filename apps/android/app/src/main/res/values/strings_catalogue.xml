@@ -243,7 +243,7 @@
     <string name="notice_test_wrist">Test ask. Medium risk.</string>
     <string name="notice_test_answered_title">Test notice answered</string>
     <string name="notice_test_answered_body">You tapped %1$s. Nothing was sent to HQ.</string>
-    <string name="notif_test_line">Posts two sample asks, one in general words and one with details and buttons, so you can see what this phone and a watch show.</string>
+    <string name="notif_test_line">Posts two sample asks, so you can see what this phone and a watch show.</string>
     <string name="notif_test_button">Send a test notice</string>
     <string name="notice_voice_ok_title">HQ needs your OK to finish</string>
     <string name="notice_server_ok_title">Your server HQ needs your OK</string>
