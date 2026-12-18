@@ -198,35 +198,6 @@ fn steps_are_rebuilt_from_known_fields_only() {
 }
 
 #[test]
-fn acting_needs_a_live_grant_and_a_hard_block_is_never_sent() {
-    let dir = short_dir();
-    let s = server(dir.path());
-    let ext = fake_extension(s.socket_path(), "p1", |_| json!({"ok": true, "result": {}}));
-    wait_for_profiles(&s, 1);
-    let act = json!({"step": {"kind": "click", "ref": "e1"}});
-    answer(&s, "browser.revoke", &json!({})).unwrap();
-    assert_eq!(
-        answer(&s, "browser.act", &act).unwrap_err().0,
-        "grant_required"
-    );
-    answer(&s, "browser.grant", &approved(json!({}))).unwrap();
-    answer(&s, "browser.act", &act).unwrap();
-    let cookie = json!({"step": {"kind": "fill", "ref": "e1", "text": "document.cookie"}});
-    assert_eq!(answer(&s, "browser.act", &cookie).unwrap_err().0, "blocked");
-    answer(&s, "browser.revoke", &json!({})).unwrap();
-    assert_eq!(
-        answer(&s, "browser.act", &act).unwrap_err().0,
-        "grant_required"
-    );
-    drop(s);
-    assert_eq!(
-        ext.join().unwrap().len(),
-        1,
-        "only the granted act reached the extension"
-    );
-}
-
-#[test]
 fn a_reply_in_pieces_is_put_back_together() {
     let dir = short_dir();
     let s = server(dir.path());
@@ -258,50 +229,278 @@ fn a_reply_in_pieces_is_put_back_together() {
     ext.join().unwrap();
 }
 
-fn approved(mut params: Value) -> Value {
-    params[browser_policy::APPROVAL_PARAM] = json!(browser_policy::approval_for(&params));
+const TAB: i64 = 7;
+const ORIGIN: &str = "https://a.example";
+
+/// What the stand-in extension says: a tab list with one tab on `a.example`, and a clean step.
+fn ext_reply(m: &Value) -> Value {
+    match m["op"].as_str() {
+        Some("tabs") => json!({"ok": true, "result": {"tabs": [
+            {"id": TAB, "active": true, "url": "https://a.example/page?x=1"}]}}),
+        _ => json!({"ok": true, "result": {"tab_id": TAB, "ok": true,
+            "steps": [{"kind": "click", "ok": true}],
+            "diff": {"url": null, "added": [], "removed": [], "dialogs": [], "popups": [], "more": 0}}}),
+    }
+}
+
+fn signed(session: &str, mut params: Value) -> Value {
+    params[browser_approval::SESSION_PARAM] = json!(session);
+    params[browser_approval::SESSION_MAC_PARAM] =
+        json!(browser_approval::session_proof(session).unwrap());
     params
+}
+
+/// Params an act carries: the resolved tab and origin the tool adds.
+fn target(mut params: Value) -> Value {
+    params["tab_id"] = json!(TAB);
+    params["expect_url_origin"] = json!(ORIGIN);
+    params
+}
+
+fn approved(method: &str, session: &str, params: Value) -> Value {
+    let mut p = signed(session, params);
+    p[browser_approval::APPROVAL_PARAM] =
+        json!(browser_approval::issue(method, &p, session).unwrap());
+    p
+}
+
+fn grant_for(s: &ProbeServer, session: &str) {
+    answer(
+        s,
+        "browser.grant",
+        &approved("browser.grant", session, json!({})),
+    )
+    .unwrap();
+}
+
+fn acts_seen(seen: &[Value]) -> usize {
+    seen.iter().filter(|m| m["op"] == "act").count()
+}
+
+#[test]
+fn acting_needs_a_live_grant_and_a_hard_block_is_never_sent() {
+    let dir = short_dir();
+    let s = server(dir.path());
+    let ext = fake_extension(s.socket_path(), "p1", ext_reply);
+    wait_for_profiles(&s, 1);
+    let act = signed(
+        "s-live",
+        target(json!({"step": {"kind": "click", "ref": "e1"}})),
+    );
+    assert_eq!(
+        answer(&s, "browser.act", &act).unwrap_err().0,
+        "grant_required"
+    );
+    grant_for(&s, "s-live");
+    answer(&s, "browser.act", &act).unwrap();
+    let cookie = signed(
+        "s-live",
+        target(json!({"step": {"kind": "fill", "ref": "e1", "text": "document.cookie"}})),
+    );
+    assert_eq!(answer(&s, "browser.act", &cookie).unwrap_err().0, "blocked");
+    answer(&s, "browser.revoke", &signed("s-live", json!({}))).unwrap();
+    assert_eq!(
+        answer(&s, "browser.act", &act).unwrap_err().0,
+        "grant_required"
+    );
+    drop(s);
+    assert_eq!(
+        acts_seen(&ext.join().unwrap()),
+        1,
+        "only the granted act was sent"
+    );
+}
+
+#[test]
+fn a_grant_is_for_its_session_and_its_profile() {
+    let dir = short_dir();
+    let s = server(dir.path());
+    let _p1 = fake_extension(s.socket_path(), "p1", ext_reply);
+    let _p2 = fake_extension(s.socket_path(), "p2", ext_reply);
+    wait_for_profiles(&s, 2);
+    let step = json!({"step": {"kind": "click", "ref": "e1"}});
+    let named = |session: &str, profile: &str| {
+        let mut p = target(step.clone());
+        p["profile"] = json!(profile);
+        signed(session, p)
+    };
+    let mut grant = json!({"profile": "p1"});
+    grant = approved("browser.grant", "s-owner", grant);
+    answer(&s, "browser.grant", &grant).unwrap();
+    answer(&s, "browser.act", &named("s-owner", "p1")).unwrap();
+    for (session, profile) in [("s-other", "p1"), ("s-owner", "p2")] {
+        let err = answer(&s, "browser.act", &named(session, profile)).unwrap_err();
+        assert_eq!(err.0, "grant_required", "{session} {profile}");
+    }
+    let unsigned = target(step.clone());
+    assert_eq!(
+        answer(&s, "browser.act", &unsigned).unwrap_err().0,
+        "session_required"
+    );
+    let mut forged = named("s-other", "p1");
+    forged[browser_approval::SESSION_PARAM] = json!("s-owner");
+    assert_eq!(
+        answer(&s, "browser.act", &forged).unwrap_err().0,
+        "session_required"
+    );
+    answer(&s, "browser.revoke", &signed("s-owner", json!({}))).unwrap();
 }
 
 #[test]
 fn a_grant_or_an_upload_without_the_cards_approval_is_refused_and_never_sent() {
     let dir = short_dir();
     let s = server(dir.path());
-    let ext = fake_extension(s.socket_path(), "p1", |_| json!({"ok": true, "result": {}}));
+    let ext = fake_extension(s.socket_path(), "p1", ext_reply);
     wait_for_profiles(&s, 1);
-    answer(&s, "browser.revoke", &json!({})).unwrap();
+    let bare = signed("s-card", json!({}));
     assert_eq!(
-        answer(&s, "browser.grant", &json!({})).unwrap_err().0,
+        answer(&s, "browser.grant", &bare).unwrap_err().0,
         "approval_required"
     );
-    assert!(!GRANT.live(), "no grant started");
-    answer(&s, "browser.grant", &approved(json!({}))).unwrap();
+    grant_for(&s, "s-card");
     let upload = json!({"step": {"kind": "upload", "ref": "e1", "files": ["/a/b.txt"]}});
     let sensitive = json!({"step": {"kind": "click", "ref": "e1", "sensitive": true}});
     for call in [&upload, &sensitive] {
+        let p = signed("s-card", target(call.clone()));
         assert_eq!(
-            answer(&s, "browser.act", call).unwrap_err().0,
+            answer(&s, "browser.act", &p).unwrap_err().0,
             "approval_required"
         );
     }
-    let mut forged = upload.clone();
-    forged[browser_policy::APPROVAL_PARAM] = json!("not-the-digest");
+    let mut forged = signed("s-card", target(upload.clone()));
+    forged[browser_approval::APPROVAL_PARAM] = json!(hq_core::approval_key::args_digest(&forged));
     assert_eq!(
         answer(&s, "browser.act", &forged).unwrap_err().0,
         "approval_required"
     );
-    let mut tampered = approved(upload.clone());
+    let mut tampered = approved("browser.act", "s-card", target(upload.clone()));
     tampered["step"]["files"] = json!(["/etc/hosts"]);
     assert_eq!(
         answer(&s, "browser.act", &tampered).unwrap_err().0,
         "approval_required"
     );
-    answer(&s, "browser.act", &approved(sensitive)).unwrap();
-    answer(&s, "browser.revoke", &json!({})).unwrap();
+    let ok = approved("browser.act", "s-card", target(sensitive));
+    answer(&s, "browser.act", &ok).unwrap();
+    answer(&s, "browser.revoke", &signed("s-card", json!({}))).unwrap();
     drop(s);
     assert_eq!(
-        ext.join().unwrap().len(),
+        acts_seen(&ext.join().unwrap()),
         1,
         "only the approved step was sent"
     );
+}
+
+#[test]
+fn an_approval_is_single_use_and_expires() {
+    let dir = short_dir();
+    let s = server(dir.path());
+    let _ext = fake_extension(s.socket_path(), "p1", ext_reply);
+    wait_for_profiles(&s, 1);
+    let once = approved("browser.grant", "s-once", json!({}));
+    answer(&s, "browser.grant", &once).unwrap();
+    assert_eq!(
+        answer(&s, "browser.grant", &once).unwrap_err().0,
+        "approval_spent"
+    );
+    let mut stale = signed("s-once", json!({}));
+    stale[browser_approval::APPROVAL_PARAM] =
+        json!(browser_approval::issue_until("browser.grant", &stale, "s-once", 1).unwrap());
+    assert_eq!(
+        answer(&s, "browser.grant", &stale).unwrap_err().0,
+        "approval_expired"
+    );
+    let wrong_method = approved("browser.act", "s-once", json!({}));
+    assert_eq!(
+        answer(&s, "browser.grant", &wrong_method).unwrap_err().0,
+        "approval_required"
+    );
+    answer(&s, "browser.revoke", &signed("s-once", json!({}))).unwrap();
+}
+
+#[test]
+fn an_act_on_a_tab_that_left_the_approved_site_is_refused_and_never_sent() {
+    let dir = short_dir();
+    let s = server(dir.path());
+    let ext = fake_extension(s.socket_path(), "p1", ext_reply);
+    wait_for_profiles(&s, 1);
+    grant_for(&s, "s-site");
+    let mut act = signed(
+        "s-site",
+        target(json!({"step": {"kind": "click", "ref": "e1"}})),
+    );
+    act["expect_url_origin"] = json!("https://evil.example");
+    let act = signed("s-site", act);
+    assert_eq!(
+        answer(&s, "browser.act", &act).unwrap_err().0,
+        "origin_mismatch"
+    );
+    let mut open_tab = signed("s-site", json!({"step": {"kind": "click", "ref": "e1"}}));
+    assert_eq!(
+        answer(&s, "browser.act", &open_tab).unwrap_err().0,
+        "invalid_params"
+    );
+    open_tab["tab_id"] = json!(TAB);
+    open_tab["expect_url_origin"] = json!("not an origin");
+    assert_eq!(
+        answer(&s, "browser.act", &open_tab).unwrap_err().0,
+        "invalid_params"
+    );
+    answer(&s, "browser.revoke", &signed("s-site", json!({}))).unwrap();
+    drop(s);
+    assert_eq!(acts_seen(&ext.join().unwrap()), 0);
+}
+
+/// An extension whose first act ends the grant, as a revoke arriving mid-batch would.
+fn ending_ext_reply(m: &Value) -> Value {
+    if m["op"] == "act" {
+        GRANT.end_session("s-batch");
+    }
+    ext_reply(m)
+}
+
+#[test]
+fn a_revoke_mid_batch_stops_before_the_next_step() {
+    let dir = short_dir();
+    let s = server(dir.path());
+    let ext = fake_extension(s.socket_path(), "p1", ending_ext_reply);
+    wait_for_profiles(&s, 1);
+    grant_for(&s, "s-batch");
+    let step = json!({"kind": "click", "ref": "e1"});
+    let batch = signed("s-batch", target(json!({"steps": [step, step, step]})));
+    let out = answer(&s, "browser.act_batch", &batch).unwrap();
+    assert_eq!(out["ok"], false);
+    assert_eq!(out["error"]["code"], "grant_ended");
+    assert_eq!(out["skipped"], 2);
+    assert_eq!(out["steps"].as_array().unwrap().len(), 1);
+    drop(s);
+    assert_eq!(
+        acts_seen(&ext.join().unwrap()),
+        1,
+        "steps after the revoke were never sent"
+    );
+}
+
+#[test]
+fn the_batch_clock_and_the_grant_are_checked_before_a_step() {
+    let past = Instant::now() - Duration::from_secs(1);
+    assert_eq!(stop_before_step(None, past).unwrap().0, "timed_out");
+    assert!(stop_before_step(None, Instant::now() + Duration::from_secs(5)).is_none());
+    let grant = Grant::new();
+    grant.start("s", "p");
+    let ticket = grant.admit("s", "p").unwrap();
+    assert!(grant.still(&ticket));
+}
+
+#[test]
+fn a_revoke_does_not_wait_for_the_bridge() {
+    let held = BRIDGE.lock().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let handle = thread::spawn(move || {
+        tx.send(call("browser.revoke", &signed("s-quick", json!({}))))
+            .unwrap();
+    });
+    let got = rx.recv_timeout(Duration::from_secs(2));
+    drop(held);
+    handle.join().unwrap();
+    assert!(got.expect("revoke waited for the bridge lock").is_ok());
 }
