@@ -409,6 +409,10 @@ pub struct Signals {
     /// Some lane has headroom (`Some(true)`), every reading is at its limit (`Some(false)`), or
     /// nothing could be read (`None`: no claim either way).
     pub allowance_ok: Option<bool>,
+    /// The night read, for the evening brief. `None` when it could not be made.
+    pub night: Option<crate::night::Readiness>,
+    /// Gates that held work for the owner since last evening, for the morning brief.
+    pub held: Vec<crate::night::GateHold>,
 }
 
 /// The state of the day around a slot.
@@ -645,6 +649,7 @@ fn morning(s: &Signals) -> Vec<Group> {
     push(&mut g, due(s));
     push(&mut g, helpers(s));
     push(&mut g, stuck(s));
+    add_row(&mut g, Section::Stuck, held_row(s));
     push(&mut g, lanes(s));
     push(&mut g, carry(s));
     push(&mut g, topic(s));
@@ -681,8 +686,37 @@ fn evening(ctx: &Context, s: &Signals) -> Vec<Group> {
     push(&mut g, open_line(s));
     if ctx.suggest_work {
         push(&mut g, tonight(s));
+        // Only on a brief that is already being made: the night read never makes one alone.
+        if !g.is_empty() {
+            add_row(&mut g, Section::Open, night_row(s));
+        }
     }
     g
+}
+
+/// Adds `row` to the group of `section`, making the group when the brief has none.
+fn add_row(groups: &mut Vec<Group>, section: Section, row: Option<Row>) {
+    let Some(row) = row else { return };
+    match groups.iter_mut().find(|g| g.section == section) {
+        Some(g) => g.rows.push(row),
+        None => groups.push(Group {
+            section,
+            rows: vec![row],
+            more: 0,
+        }),
+    }
+}
+
+/// The evening's one line on whether the night is set up (`hq_core::night`).
+fn night_row(s: &Signals) -> Option<Row> {
+    let n = s.night.as_ref()?;
+    Some(row(n.key(), n.row_text(), None))
+}
+
+/// The morning's one line on what the gates held overnight.
+fn held_row(s: &Signals) -> Option<Row> {
+    let text = crate::night::dwell_line(&s.held)?;
+    Some(row(crate::night::dwell_key(&s.held), text, Some("inbox")))
 }
 
 fn push(into: &mut Vec<Group>, g: Option<Group>) {
@@ -1597,5 +1631,121 @@ mod tests {
             assert!(!r.says().is_empty());
         }
         assert_eq!(Rule::parse("nope"), None);
+    }
+
+    fn night_read(open_computer: bool) -> crate::night::Readiness {
+        use crate::night::*;
+        read(&NightFacts {
+            hub: HubFact {
+                phone: false,
+                power: Power::Unknown,
+            },
+            hosts: vec![HostFact {
+                name: "mac".into(),
+                answering: Some(!open_computer),
+                out_of_date: false,
+                keep_awake: Some(true),
+            }],
+            repos: vec!["o/r".into()],
+            card: None,
+            ready_tasks: 0,
+            allowance_ok: None,
+            low_lanes: Vec::new(),
+            now_minute: 20 * 60,
+        })
+    }
+
+    #[test]
+    fn the_evening_gets_one_night_row_inside_the_open_section_and_never_alone() {
+        let mut s = busy();
+        s.night = Some(night_read(true));
+        let b = built(plan(&ctx(Slot::Evening), &s));
+        let open = b
+            .groups
+            .iter()
+            .find(|g| g.section == Section::Open)
+            .unwrap();
+        let rows: Vec<_> = open
+            .rows
+            .iter()
+            .filter(|r| r.key.starts_with("night:"))
+            .collect();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].text, "Night check: mac is not answering.");
+        // With nothing else to say there is no brief, whatever the night read says.
+        let quiet = Signals {
+            night: Some(night_read(true)),
+            ..Signals::default()
+        };
+        assert_eq!(plan(&ctx(Slot::Evening), &quiet), Plan::Hold(Rule::Empty));
+        // The morning and midday never carry it.
+        s.night = Some(night_read(true));
+        for slot in [Slot::Morning, Slot::Midday] {
+            if let Plan::Build(b) = plan(&ctx(slot), &s) {
+                assert!(!b.keys().iter().any(|k| k.starts_with("night:")));
+            }
+        }
+    }
+
+    #[test]
+    fn a_changed_night_read_is_new_to_an_evening_that_was_already_shown() {
+        let mut s = busy();
+        s.ready.clear();
+        s.night = Some(night_read(false));
+        let first = built(plan(&ctx(Slot::Evening), &s));
+        let mut c = ctx(Slot::Evening);
+        c.last_shown = Some(LastShown {
+            signature: first.signature.clone(),
+            keys: first.keys(),
+            age_hours: 1,
+            same_day: true,
+            answered: false,
+        });
+        assert_eq!(plan(&c, &s), Plan::Hold(Rule::NothingNew));
+        s.night = Some(night_read(true));
+        assert!(matches!(plan(&c, &s), Plan::Build(_)));
+    }
+
+    #[test]
+    fn the_morning_names_what_the_gates_held_in_the_stuck_section() {
+        use crate::night::{Gate, GateHold};
+        let mut s = busy();
+        s.held = vec![
+            GateHold {
+                gate: Gate::Merge,
+                minutes: 420,
+                still_waiting: false,
+            },
+            GateHold {
+                gate: Gate::Merge,
+                minutes: 10,
+                still_waiting: false,
+            },
+        ];
+        let b = built(plan(&ctx(Slot::Morning), &s));
+        let stuck = b
+            .groups
+            .iter()
+            .find(|g| g.section == Section::Stuck)
+            .unwrap();
+        assert!(
+            stuck
+                .rows
+                .iter()
+                .any(|r| r.text == "Held for you overnight: 1 merge (longest 7 h)"),
+            "{stuck:?}"
+        );
+        // Not in the midday or evening briefs.
+        for slot in [Slot::Midday, Slot::Evening] {
+            if let Plan::Build(b) = plan(&ctx(slot), &s) {
+                assert!(!b.keys().iter().any(|k| k.starts_with("held:")));
+            }
+        }
+        // A morning with only the held line is still a brief.
+        let only = Signals {
+            held: s.held.clone(),
+            ..Signals::default()
+        };
+        assert!(matches!(plan(&ctx(Slot::Morning), &only), Plan::Build(_)));
     }
 }

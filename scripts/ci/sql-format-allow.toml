@@ -46,6 +46,12 @@ kind = "fragment"
 reason = "`marks` is `?1, ?2, ...` built from the number of session ids; the ids are bound."
 
 [[allow]]
+file = "crates/hq-db/src/gate_dwell.rs"
+id = "ff2ed92d7df4"
+kind = "fragment"
+reason = "`marks` is one `?` per entry of the constant GATE_SOURCES list, which is bound; the limit is the constant READ_LIMIT."
+
+[[allow]]
 file = "crates/hq-db/src/harness_sessions_registry.rs"
 id = "4c72b1b5c85b"
 kind = "fragment"

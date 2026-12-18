@@ -70,3 +70,26 @@ From the evening brief the sentence also asks for a card that runs until 07:00 i
 timezone (`briefs::overnight_minutes`: the minutes to the next 07:00, at most 24 h, never past the 72 h
 cap; a tap with under two hours to 07:00 keeps the usual limits). The number comes from the clock, not
 from a task or a model, and the card shows its time and waits for Allow like any other.
+
+## Night check and the overnight line
+
+Two short lines, both read from the device with no model and no call to a computer. Design:
+`research/always-on-agents-for-hq-2026-12-18.md` (slices 1 and 5).
+
+**Night check** (evening brief, and the `night_ready` chat tool for any time). One row in the evening brief's "Still open"
+section: all clear with when the job card ends, or the worst open line and how many more. It is never the reason an evening
+brief is made, and `briefs.suggest_work: false` leaves it out. The tool gives every check with a mark (`ok`, `watch`, `fix`):
+
+| Check | Fine when | Marked |
+|-------|-----------|--------|
+| hub | HQ runs on a computer, or the phone is on a charger | watch: on battery or cannot tell |
+| computers | each answered the last look (within the hour) on a build that is not out of date | fix: not answering or none connected; watch: no look in an hour, or behind |
+| awake | every answering computer is held awake while helpers run | watch: off, or HQ cannot see that computer's own setting |
+| repo | a repository is in `github_write.repos`, a standing `repo:` rule or a job card | fix: none |
+| card | a card is in force to 07:00 or later, or nothing is queued | watch: ends before morning, or ready tasks wait for a card |
+| allowance | a lane has room | watch: every lane near its limit; no line when nothing could be read |
+
+**Held for you overnight** (morning brief, in "Stuck"). Merges, publishes, sign-ins, access requests, commands, job cards and
+other exact-call approvals raised since 18:00 yesterday that waited 30 minutes or more, counted by kind with the longest wait.
+A request that was dismissed or ran out unanswered has no answer time and is left out. It names a kind of gate, never a task
+title or the call behind an approval, and it never leaves the device.
