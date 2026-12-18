@@ -32,6 +32,6 @@ axum = { workspace = true }
 tempfile = { workspace = true }
 # Test-only minisign signer; production code only verifies.
 blake2 = "0.10"
-ed25519-dalek = "2"
+ed25519-dalek = "3"
 base64 = { workspace = true }
 rand = { workspace = true }

@@ -25,7 +25,7 @@ tools = ["dep:curve25519-dalek", "dep:qrcodegen", "dep:rand", "dep:serde", "dep:
 
 [dependencies]
 base64 = { workspace = true }
-curve25519-dalek = { version = "4", optional = true }
+curve25519-dalek = { version = "5", optional = true }
 qrcodegen = { version = "1.8", optional = true }
 rand = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
