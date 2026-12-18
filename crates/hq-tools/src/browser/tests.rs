@@ -314,3 +314,9 @@ async fn pinning_leaves_reads_and_tier_one_acts_alone() {
         assert_eq!(pinned, args, "no card, nothing to pin");
     }
 }
+
+#[test]
+fn the_owners_stop_all_is_not_something_the_model_can_name() {
+    assert!(!ACTIONS.contains(&"revoke_all"));
+    assert!(refusal(&json!({"action": "revoke_all"})).is_some());
+}

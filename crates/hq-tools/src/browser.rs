@@ -480,6 +480,33 @@ fn host_error(host: &Host, e: &AgentHostError) -> anyhow::Error {
     }
 }
 
+/// Ends every browser grant on every computer HQ can reach, for the owner's "stop everything". A
+/// grant lives only in a running host's memory, so a computer that is off or too old to know the
+/// call has none to end. Returns a line for each computer that should have answered and did not.
+pub fn end_all_grants() -> Vec<String> {
+    let Ok(hosts) = crate::agent_host::all_hosts() else {
+        return Vec::new();
+    };
+    let mut failed = Vec::new();
+    for host in hosts {
+        match host.browser("browser.revoke_all", &json!({})) {
+            Ok(_) => {}
+            Err(AgentHostError::Unreachable { .. }) => {}
+            Err(AgentHostError::Api { code, .. })
+                if matches!(
+                    code.as_str(),
+                    // `test_isolation`: a test binary is never let through to a real host.
+                    "unsupported" | "unknown_method" | "chrome_not_running" | "test_isolation"
+                ) => {}
+            Err(e) => failed.push(format!(
+                "the browser permissions on {} stay ({e})",
+                host.name()
+            )),
+        }
+    }
+    failed
+}
+
 pub struct BrowserTool;
 
 impl BrowserTool {

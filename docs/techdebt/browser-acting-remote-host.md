@@ -9,7 +9,6 @@ Reading (`profiles`, `tabs`, `look`, `changes`, `screenshot`, `console_errors`, 
 
 Also open and filed here so they are not lost:
 
-- **Stop everything does not end browser grants.** `hq-web`'s stop-everything takes back computer permissions, but a live browser grant (30 minutes, in the host's memory) is only ended by a `browser.revoke` from its own session or `browser.revoke_all`. Wire `revoke_all` into the stop step for every connected host.
 - **An upload can still go to a swapped input in the instant between the marker check and `DOM.setFileInputFiles`.** The marker is checked before and after, and refused unless exactly one input holds it, but a page script that moves the attribute inside that window is only caught afterwards.
 - **Trusted click checks are a look, not a lock.** `covered` is read once in `locate`, and the debugger then sends move, press and release as separate calls, so a page that reacts to the move can still put another element under the pointer. The upload node is chosen by `DOM.performSearch` and the marker is verified separately, so a page that flips the marker between two inputs at the right moment can still win; the second check reports it afterwards. Fix for both: resolve the node from the verified element and re-hit-test after the move.
 - **A session proof is not bound to the call's parameters.** For tier 1 (`act` under a live grant) there is no card, so a proof captured from the host socket lets its holder send other steps for up to five minutes. Binding the params digest into tier 1 proofs closes it.

@@ -37,7 +37,7 @@ const DEFAULT_COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
 const LANE_CALL_TIMEOUT: Duration = Duration::from_secs(70);
 /// A little over the host's own 30 s wait for the extension to answer an acting browser command.
 const BROWSER_CALL_TIMEOUT: Duration = Duration::from_secs(40);
-const BROWSER_METHODS: [&str; 14] = [
+const BROWSER_METHODS: [&str; 15] = [
     "browser.profiles",
     "browser.tabs",
     "browser.focus",
@@ -52,6 +52,8 @@ const BROWSER_METHODS: [&str; 14] = [
     "browser.network_errors",
     "browser.grant",
     "browser.revoke",
+    // The owner's stop-all. The `browser` tool's actions never name it (`browser::ACTIONS`).
+    "browser.revoke_all",
 ];
 const DEFAULT_LAUNCH_BOUND: Duration = Duration::from_secs(60);
 /// Silence after the first output that counts as "finished drawing".
