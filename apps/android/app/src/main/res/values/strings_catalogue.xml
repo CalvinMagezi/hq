@@ -3005,6 +3005,8 @@
     <string name="tasks_see_as">Show all tasks as</string>
     <string name="web_board">Board</string>
     <string name="web_timeline">Timeline</string>
+    <string name="web_connect">Finish connecting</string>
+    <string name="web_line_connect">Approve Claude on this phone</string>
     <string name="web_line_board">Web page · all tasks</string>
     <string name="web_line_timeline">Web page · all tasks by date</string>
     <string name="web_line_usage">Web page · spend and forecast</string>

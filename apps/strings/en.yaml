@@ -3024,6 +3024,8 @@ fail_load_away_no_reply: "Couldn't load While you were away. HQ didn't answer in
 tasks_see_as: "Show all tasks as"
 web_board: "Board"
 web_timeline: "Timeline"
+web_connect: "Finish connecting"
+web_line_connect: "Approve Claude on this phone"
 web_line_board: "Web page · all tasks"
 web_line_timeline: "Web page · all tasks by date"
 web_line_usage: "Web page · spend and forecast"

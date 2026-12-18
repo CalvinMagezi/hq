@@ -1,0 +1,1 @@
+**Finish a Claude connection from the phone.** After Allow a new connection and Connect in Claude, paste the address your browser lands on into "Finish a connection". The phone shows who is asking, you approve it there, and it gives you one address to open in the browser where you pressed Connect. No computer-side tools are needed any more.
