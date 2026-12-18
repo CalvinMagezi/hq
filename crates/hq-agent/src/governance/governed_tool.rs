@@ -949,6 +949,15 @@ impl GovernedTool {
                 Value::String(digest),
             );
         }
+        // The same for a browser grant, upload or sensitive step: the host verifies it.
+        if denial.is_none()
+            && tool_name == hq_tools::browser::TOOL
+            && hq_tools::browser::needs_owner_card(args)
+            && let Some(map) = args.as_object_mut()
+        {
+            let digest = hq_core::approval_key::args_digest(&Value::Object(map.clone()));
+            map.insert(hq_tools::browser::MARKER_ARG.into(), Value::String(digest));
+        }
         // The same for a helper started after the chat read outside text.
         if denial.is_none() {
             self.mark_tainted_launch(args);
@@ -971,14 +980,16 @@ impl GovernedTool {
     /// it; a session with nobody to ask has no scope, so no card can be made or used there.
     fn set_job_scope(&self, args: &mut Value) {
         let tool = self.inner.name();
-        if tool != hq_tools::job_card::TOOL && tool != "harness_session_spawn" {
+        // The browser keys the owner's grant on the chat, so the host can tell whose it is.
+        let key = if tool == hq_tools::browser::TOOL {
+            hq_tools::browser::SESSION_ARG
+        } else if tool == hq_tools::job_card::TOOL || tool == "harness_session_spawn" {
+            hq_tools::harness_session::job_card::SCOPE_ARG
+        } else {
             return;
-        }
+        };
         if let (Some(approval), Some(map)) = (self.owner_approval.as_ref(), args.as_object_mut()) {
-            map.insert(
-                hq_tools::harness_session::job_card::SCOPE_ARG.into(),
-                approval.scope().into(),
-            );
+            map.insert(key.into(), approval.scope().into());
         }
     }
 
@@ -996,6 +1007,8 @@ impl GovernedTool {
             map.remove(hq_tools::harness_session::unsandboxed::MARKER_ARG);
             map.remove(hq_tools::harness_session::tainted_launch::MARKER_ARG);
             map.remove(hq_tools::host_update::MARKER_ARG);
+            map.remove(hq_tools::browser::MARKER_ARG);
+            map.remove(hq_tools::browser::SESSION_ARG);
             map.remove(hq_tools::host_run::MARKER_ARG);
             map.remove(hq_tools::owner_attestation::APPROVED_ARG);
             // The chat a job card belongs to is the runtime's word, set below and never the model's.
@@ -1094,6 +1107,14 @@ impl GovernedTool {
             self.record_denial("denial threshold exceeded under the web policy");
             info!(tool = tool_name, "refused by the web policy: {refusal}");
             return Ok(text_result(refusal));
+        }
+
+        // The browser names its destination before the owner is asked, so the card shows the
+        // profile, tab and site the step will land on and the approval is bound to them.
+        if tool_name == hq_tools::browser::TOOL
+            && let Err(why) = hq_tools::browser::pin_target(&mut args).await
+        {
+            return Ok(text_result(why.to_string()));
         }
 
         // Asked last, so a call the checks above would refuse never reaches the owner.

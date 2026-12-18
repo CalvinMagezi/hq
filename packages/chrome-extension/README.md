@@ -1,6 +1,6 @@
 # Agent HQ Chrome Extension
 
-Unpacked MV3 extension and Native Messaging bridge (`HQ-BROWSER-001` spike, `HQ-BROWSER-002` tabs and reading).
+Unpacked MV3 extension and Native Messaging bridge (`HQ-BROWSER-001` spike, `HQ-BROWSER-002` tabs and reading, `HQ-BROWSER-003` acting).
 
 ## Install
 
@@ -13,6 +13,12 @@ Then open `chrome://extensions`, turn on Developer mode, choose **Load unpacked*
 ## Command protocol
 
 Host to extension: `{"type":"cmd","id","op","..."}` with `op` one of `tabs`, `focus`, `open`, `close`, `look`, `changes`. Extension to host: `{"type":"cmd_result","id","profile_id","ok":true,"result":{}}` or `{"ok":false,"error":{"code","message"}}`. `look` and `changes` return `text`, lines like `[e3] button "Save"` (`[f2:e5]` inside frame 2), filtered by `scope` (`dialog`, `main`, `form`) and `query` (applied before the character cap, so a late match is not cut off). `changes` reports lines added or removed since the previous `look` or `changes` on that frame with the same `scope`, `query` and address; with no such baseline (first read, a different scope or query, or a navigation) it returns a fresh read marked `first`. Run the extension tests with `node --test packages/chrome-extension/test`. Password values and cookies are never read.
+
+## Acting (Slice 2)
+
+`act` (`step`) and `act_batch` (`steps`, at most 8, stops at the first failure) run steps `click`, `hover`, `focus`, `fill`, `select`, `check`, `uncheck`, `press`, `scroll` and `upload`, addressed by the `[eN]` codes from `look`. Tier A (default) is plain page events from the content script, with no debugger infobar. Tier B attaches `chrome.debugger` for that one step, and always detaches, when Tier A reports `not_actionable` or cannot reach the frame, or the step says `trusted: true`, targets a cross-origin iframe, or is an `upload`. The result is `{ok, steps, diff: {url, added, removed, dialogs, popups}}`. `screenshot` returns a downscaled JPEG; a reply over 400 KB goes out as `cmd_chunk` messages that the host puts back as `data_b64`. `console_errors` and `network_errors` listen on the tab for `wait_ms` through the debugger (network URLs lose their query strings; no headers are returned).
+
+Tiers (`crates/hq-host/src/browser_policy.rs`): 0 reads, free; 1 `act` needs the host's 30-minute session grant; 2 `grant`, `upload` and any step marked `sensitive` ask the owner on a card, and the page step refuses a password field or a control named like a payment or deletion unless marked; 3 reading password values or cookies is blocked in the tool, the host and this extension. Known gap: the cross-origin iframe offset, `DOM.performSearch` upload and the screenshot path are covered by fake-Chrome tests only, not yet run in a live Chrome.
 
 ## Slice 0 notes
 
