@@ -100,6 +100,11 @@ jobs:
       - name: File size ratchet
         run: python3 -I scripts/ci/file-size.py
 
+      # Values never go into SQL text: they are bound. Text built with format! may hold only
+      # constants, marker lists and the few reviewed pieces in scripts/ci/sql-format-allow.toml.
+      - name: SQL format audit
+        run: python3 -I scripts/ci/sql-format-audit.py
+
   # The tests are split across two runners (nextest `--partition count:N/2` covers every test exactly
   # once). One runner took about 21 minutes, of which about 14 was the tests themselves, and it was
   # the slowest job on every pull request. Each runner compiles the workspace itself, from the same cache.
@@ -453,6 +458,8 @@ jobs:
         run: bash scripts/ci/changed-areas-test.sh
       - name: File size ratchet catches a 1,501 line file and leaves tests alone
         run: bash scripts/ci/file-size-test.sh
+      - name: SQL format audit catches a pasted value and an unreviewed fragment
+        run: bash scripts/ci/sql-format-audit-test.sh
       - name: Change-size report separates production code, tests and docs
         run: bash scripts/ci/pr-size-test.sh
       - name: Changelog fragments are well formed, and the compile script works

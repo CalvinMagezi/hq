@@ -1,0 +1,520 @@
+# Reviewed exceptions to the SQL format audit (scripts/ci/sql-format-audit.py).
+#
+# SQL text built at run time may hold only things SQL cannot bind: column lists, table names, `?N`
+# marker lists, a literal fragment picked by a closed match, or a number the code made. A value
+# from a caller is never pasted in; it is bound as a parameter. Each entry below names a call that
+# interpolates something that is not an ALL_CAPS constant, with the reason it is safe. `id` is a
+# fingerprint of the call text: change the call and the audit asks for a new review.
+#
+# Kinds: integer, identifier, fragment, not-sql. See the script's header for what each means.
+# An entry for a call that no longer exists, or that became constants only, fails the audit.
+
+[[allow]]
+file = "crates/hq-books/src/note.rs"
+id = "44df39b1d55a"
+kind = "not-sql"
+reason = "Builds sheet tile markup (`where=\"...\"` is a sheet filter, not SQL); every piece is a fixed label or a code the app picked."
+
+[[allow]]
+file = "crates/hq-db/src/bridge.rs"
+id = "2ee9a1d28b7d"
+kind = "fragment"
+reason = "`filter` is either \"\" or the literal `WHERE revoked_at IS NULL`, picked by a bool."
+
+[[allow]]
+file = "crates/hq-db/src/chat.rs"
+id = "65f72f39ec60"
+kind = "fragment"
+reason = "`base` is a literal SELECT with the active-thread condition; platform, limit and offset are bound as ?1 to ?3."
+
+[[allow]]
+file = "crates/hq-db/src/chat.rs"
+id = "f1155371b12a"
+kind = "fragment"
+reason = "`base` is a literal SELECT with the active-thread condition; platform, limit and offset are bound as ?1 to ?3."
+
+[[allow]]
+file = "crates/hq-db/src/chat_shelf.rs"
+id = "26c8ed1946f6"
+kind = "identifier"
+reason = "`condition` and `order` come from a match on the closed `Source` enum; `columns` is STORED_COLUMNS with a `m.` prefix. The visitor flags are bound."
+
+[[allow]]
+file = "crates/hq-db/src/dialog_alerts.rs"
+id = "f9addd108a3c"
+kind = "fragment"
+reason = "`marks` is `?1, ?2, ...` built from the number of session ids; the ids are bound."
+
+[[allow]]
+file = "crates/hq-db/src/harness_sessions_registry.rs"
+id = "4c72b1b5c85b"
+kind = "fragment"
+reason = "`marks` is one `?` per kind; the kinds are bound."
+
+[[allow]]
+file = "crates/hq-db/src/harness_sessions_registry.rs"
+id = "2b9598e858e6"
+kind = "identifier"
+reason = "`column` comes from `nudge_column(keys)`, a bool choosing one of two literal column names. The limit is bound."
+
+[[allow]]
+file = "crates/hq-db/src/harness_sessions_registry.rs"
+id = "f6e1df55bbbc"
+kind = "identifier"
+reason = "`column` comes from `nudge_column(keys)`, a bool choosing one of two literal column names. The limit is bound."
+
+[[allow]]
+file = "crates/hq-db/src/harness_sessions_registry/desktop.rs"
+id = "30986576e662"
+kind = "fragment"
+reason = "`keep` is `1 = 1` or the SUPERVISED constant, chosen by a bool. Status and limit are bound."
+
+[[allow]]
+file = "crates/hq-db/src/harness_sessions_registry/desktop.rs"
+id = "5f48c61d9d24"
+kind = "fragment"
+reason = "`keep` is `1 = 1` or the SUPERVISED constant, chosen by a bool. Status and limit are bound."
+
+[[allow]]
+file = "crates/hq-db/src/mcp_connector.rs"
+id = "19601f45e2b7"
+kind = "fragment"
+reason = "Chooses between two literal WHERE clauses by a bool; `now` is bound as ?1."
+
+[[allow]]
+file = "crates/hq-db/src/migrations.rs"
+id = "10f1c7fa75c9"
+kind = "identifier"
+reason = "`ALTER TABLE` takes names, which cannot be bound. They come from the MEMORY_COLUMNS constant, never from input."
+
+[[allow]]
+file = "crates/hq-db/src/note_index/mod.rs"
+id = "2c1a942eb058"
+kind = "fragment"
+reason = "`where_sql` comes from this file's own callers: `1 = 1`, `pinned = 1`, or conditions built from `?N` markers with the values passed as `args`. The limit is clamped to an integer."
+
+[[allow]]
+file = "crates/hq-db/src/reminders.rs"
+id = "aa4513bc3028"
+kind = "fragment"
+reason = "`wanted` is `1` or `status IN (?2, ?3, ...)`; every status and the limit is bound."
+
+[[allow]]
+file = "crates/hq-db/src/secret_scrub.rs"
+id = "43d753942a36"
+kind = "integer"
+reason = "Restores the `secure_delete` pragma to the integer SQLite itself reported a moment before."
+
+[[allow]]
+file = "crates/hq-db/src/self_update_runs.rs"
+id = "b430d9cad0b7"
+kind = "fragment"
+reason = "Either \"\" or the literal `, installed_at = datetime('now')`, chosen by comparing the status to a constant. Status and id are bound."
+
+[[allow]]
+file = "crates/hq-db/src/session_retention.rs"
+id = "d07993b2eb50"
+kind = "fragment"
+reason = "`ended` is one literal condition shared by the count queries; the cutoff is bound as ?1."
+
+[[allow]]
+file = "crates/hq-db/src/session_retention.rs"
+id = "9a837e9e023d"
+kind = "fragment"
+reason = "`ended` is one literal condition shared by the count queries; the cutoff is bound as ?1."
+
+[[allow]]
+file = "crates/hq-db/src/session_retention.rs"
+id = "add85afb184a"
+kind = "fragment"
+reason = "`ended` is one literal condition shared by the count queries; the cutoff is bound as ?1."
+
+[[allow]]
+file = "crates/hq-db/src/storage_report.rs"
+id = "436aee938b70"
+kind = "identifier"
+reason = "A table name read from `sqlite_master` and quoted with doubled quotes. Names cannot be bound."
+
+[[allow]]
+file = "crates/hq-db/src/tasks/archive.rs"
+id = "299ae7eeae89"
+kind = "identifier"
+reason = "`table` iterates a fixed list of task table names written in the loop."
+
+[[allow]]
+file = "crates/hq-db/src/tasks/calibration.rs"
+id = "e777be7e9f11"
+kind = "integer"
+reason = "A row limit clamped to 1..500."
+
+[[allow]]
+file = "crates/hq-db/src/tasks/crud.rs"
+id = "2dd6f11d7089"
+kind = "fragment"
+reason = "`conditions` is a `Vec<&'static str>` of literal conditions; every value is bound."
+
+[[allow]]
+file = "crates/hq-db/src/tasks/crud.rs"
+id = "5cb08e5c2c97"
+kind = "fragment"
+reason = "`from_where` is built by `filter_sql`, whose conditions are a `Vec<&'static str>` with every value bound; the sort is a match on the `TaskSort` enum; limit and offset are integers."
+
+[[allow]]
+file = "crates/hq-db/src/tasks/crud.rs"
+id = "4c6cffce8a76"
+kind = "fragment"
+reason = "`sets` is a `Vec<&'static str>` of literal `column = ?` assignments, so no caller text can enter; every value is bound."
+
+[[allow]]
+file = "crates/hq-db/src/tasks/leases.rs"
+id = "3c232ce03214"
+kind = "integer"
+reason = "A `usize` row limit."
+
+[[allow]]
+file = "crates/hq-db/src/tasks/leases.rs"
+id = "a22e72a32a46"
+kind = "fragment"
+reason = "Callers pass a literal (`datetime('now')` or a fixed expression); the reason and id are bound."
+
+[[allow]]
+file = "crates/hq-db/src/tasks/leases.rs"
+id = "1fbffd127a83"
+kind = "integer"
+reason = "A `usize` row limit."
+
+[[allow]]
+file = "crates/hq-db/src/tasks/messages.rs"
+id = "eb23e56a0b63"
+kind = "identifier"
+reason = "`marker` is a column name that callers write as a literal (`delivered_at` style); the id is bound."
+
+[[allow]]
+file = "crates/hq-db/src/tasks/org.rs"
+id = "2dd6f11d7089"
+kind = "fragment"
+reason = "`conditions` is a `Vec<&'static str>` of literal `column = ?` text; the values are bound."
+
+[[allow]]
+file = "crates/hq-db/src/tasks/overview.rs"
+id = "867305a8f1fa"
+kind = "fragment"
+reason = "`activity` is `last_activity_sql(\"t\")`, a fixed expression over a literal table alias."
+
+[[allow]]
+file = "crates/hq-db/src/tasks/overview.rs"
+id = "4eacc65d79bb"
+kind = "fragment"
+reason = "`startable` is a literal FROM/WHERE shared by the count and the page."
+
+[[allow]]
+file = "crates/hq-db/src/tasks/queue.rs"
+id = "a3b41e1d9333"
+kind = "fragment"
+reason = "`status` is a literal; `quiet` is empty or a literal with the orphan age in seconds, an integer, so it is a number the code made. `code_work_sql(\"t\")` is a fixed fragment."
+
+[[allow]]
+file = "crates/hq-db/src/tasks/queue.rs"
+id = "eb227711aee1"
+kind = "identifier"
+reason = "The alias is a literal written at each call (`\"t\"`)."
+
+[[allow]]
+file = "crates/hq-db/src/tasks/queue.rs"
+id = "5d032743cae3"
+kind = "fragment"
+reason = "`code_work_sql(\"t\")` is a fixed fragment over a literal alias."
+
+[[allow]]
+file = "crates/hq-db/src/tasks/reverify.rs"
+id = "6ba657c420eb"
+kind = "integer"
+reason = "A row limit clamped to 1..50."
+
+[[allow]]
+file = "crates/hq-db/src/tasks/rows.rs"
+id = "52d92660aa76"
+kind = "identifier"
+reason = "`col` comes from `event_for_status`, a match on the task status returning a literal column name; the time and id are bound."
+
+[[allow]]
+file = "crates/hq-db/src/tasks/rows.rs"
+id = "81991fea26fb"
+kind = "fragment"
+reason = "`marks` is `placeholders(ids.len())`, one marker per id; the ids are bound."
+
+[[allow]]
+file = "crates/hq-db/src/tasks/rows.rs"
+id = "e72c9d9519e8"
+kind = "fragment"
+reason = "`marks` is `placeholders(ids.len())`, one marker per id; the ids are bound."
+
+[[allow]]
+file = "crates/hq-db/src/tasks/rows.rs"
+id = "c872a6048c98"
+kind = "fragment"
+reason = "`marks` is `placeholders(ids.len())`, one marker per id; the ids are bound."
+
+[[allow]]
+file = "crates/hq-db/src/tasks/rows.rs"
+id = "61fe44ab52b4"
+kind = "fragment"
+reason = "`marks` is `placeholders(ids.len())`, one marker per id; the ids are bound."
+
+[[allow]]
+file = "crates/hq-db/src/tasks/stale.rs"
+id = "1f018efe7f99"
+kind = "identifier"
+reason = "The alias is a literal written at each call (`\"t\"`)."
+
+[[allow]]
+file = "crates/hq-db/src/tasks/stale.rs"
+id = "97b6430c61ed"
+kind = "fragment"
+reason = "`activity` is `last_activity_sql(\"t\")`; the limit is an integer."
+
+[[allow]]
+file = "crates/hq-db/src/tasks/stale_pass.rs"
+id = "d38fd24c900a"
+kind = "fragment"
+reason = "`marks` is one `?` per kept tag; the tags are bound."
+
+[[allow]]
+file = "crates/hq-db/src/tasks/stale_pass.rs"
+id = "84f864cbb1df"
+kind = "fragment"
+reason = "`tag_term` is empty or one literal with `?` markers; the tags are bound."
+
+[[allow]]
+file = "crates/hq-db/src/tasks/sweeps.rs"
+id = "0e7b9f8ce1cc"
+kind = "integer"
+reason = "A row limit clamped to 1..200."
+
+[[allow]]
+file = "crates/hq-db/src/tasks/sweeps.rs"
+id = "8006e2ab20f6"
+kind = "integer"
+reason = "A row limit clamped to 1..200."
+
+[[allow]]
+file = "crates/hq-db/src/tasks/sweeps.rs"
+id = "65d195ac593d"
+kind = "fragment"
+reason = "`stamp` is a match on two sweep-state constants returning a literal assignment; values are bound."
+
+[[allow]]
+file = "crates/hq-db/src/tasks/verification.rs"
+id = "6edfc08e6c75"
+kind = "integer"
+reason = "A row limit clamped to 1..200."
+
+[[allow]]
+file = "crates/hq-db/src/topics/cascade.rs"
+id = "f922a357c95a"
+kind = "fragment"
+reason = "`doomed_messages` is one literal subquery with `?1`, `?2`, `?3` markers; the values are bound."
+
+[[allow]]
+file = "crates/hq-db/src/topics/cascade.rs"
+id = "da1342a2dece"
+kind = "fragment"
+reason = "`doomed_messages` is one literal subquery with `?1`, `?2`, `?3` markers; the values are bound."
+
+[[allow]]
+file = "crates/hq-db/src/topics/index.rs"
+id = "e8674ca8d1bf"
+kind = "identifier"
+reason = "The COLUMNS constant with a `t.` prefix on each name, built by mapping over the constant."
+
+[[allow]]
+file = "crates/hq-db/src/topics/loose.rs"
+id = "129028fd425a"
+kind = "identifier"
+reason = "STORED_COLUMNS with an `m.` prefix on each name."
+
+[[allow]]
+file = "crates/hq-db/src/topics/notes.rs"
+id = "64840261f29d"
+kind = "fragment"
+reason = "`within(a, b)` is a literal folder-contains condition over two column names or `?N` markers written at the call; the folder values are bound."
+
+[[allow]]
+file = "crates/hq-db/src/topics/notes.rs"
+id = "e1526b7a645a"
+kind = "fragment"
+reason = "`within(a, b)` is a literal folder-contains condition over two column names or `?N` markers written at the call; the folder values are bound."
+
+[[allow]]
+file = "crates/hq-db/src/topics/notes.rs"
+id = "afc9091bdd0d"
+kind = "fragment"
+reason = "`within(a, b)` is a literal folder-contains condition over two column names or `?N` markers written at the call; the folder values are bound."
+
+[[allow]]
+file = "crates/hq-db/src/topics/settle.rs"
+id = "493fccce4c08"
+kind = "identifier"
+reason = "The COLUMNS constant with a `t.` prefix on each name, built by mapping over the constant."
+
+[[allow]]
+file = "crates/hq-db/src/topics/summary.rs"
+id = "fc4fc9bf0e1f"
+kind = "identifier"
+reason = "The COLUMNS constant with a `t.` prefix on each name, built by mapping over the constant."
+
+[[allow]]
+file = "crates/hq-db/src/topics/summary.rs"
+id = "5c1120be6b22"
+kind = "identifier"
+reason = "STORED_COLUMNS with an `m.` prefix on each name."
+
+[[allow]]
+file = "crates/hq-db/src/topics/view.rs"
+id = "8f53699a2246"
+kind = "fragment"
+reason = "Columns are STORED_COLUMNS with a prefix; `cmp`, `order` and `only_topic` are literals picked by two bools and the mode; every value is bound (?1 to ?5)."
+
+[[allow]]
+file = "crates/hq-db/src/usage_ledger.rs"
+id = "b8235f461e21"
+kind = "identifier"
+reason = "`key_sql` is a match on the closed `GroupBy` enum returning literal expressions."
+
+[[allow]]
+file = "crates/hq-db/src/usage_ledger.rs"
+id = "0843ef714aea"
+kind = "fragment"
+reason = "`clause` is a `&'static str` from `scope_clause`, a match on the budget scope that returns literal text with `?3`; the value is bound."
+
+[[allow]]
+file = "crates/hq-db/src/usage_ledger.rs"
+id = "0b6250c74e23"
+kind = "fragment"
+reason = "`clause` is a `&'static str` from `scope_clause`, a match on the budget scope that returns literal text with `?3`; the value is bound."
+
+[[allow]]
+file = "crates/hq-db/src/value_items.rs"
+id = "a090ae34e146"
+kind = "fragment"
+reason = "`marks` is one `?` per source name; the names are bound."
+
+[[allow]]
+file = "crates/hq-db/src/value_items.rs"
+id = "6dbffd4fb894"
+kind = "fragment"
+reason = "Private helper. `states` is always one of three literals written in this file (`delivered`, or the pending/routed/delivered list); the id pattern is bound."
+
+[[allow]]
+file = "crates/hq-db/src/value_items.rs"
+id = "509616b177ca"
+kind = "fragment"
+reason = "`marks` is one `?` per source name; the names are bound."
+
+[[allow]]
+file = "crates/hq-db/src/value_items.rs"
+id = "258acd5fcdb3"
+kind = "fragment"
+reason = "`where_clause` joins the literals `state = ?1` and `kind = ?N`; both values and the limit are bound."
+
+[[allow]]
+file = "crates/hq-db/src/value_items.rs"
+id = "41e1b0fcbe31"
+kind = "fragment"
+reason = "`wanted` is one literal condition with `?1` and `?2` for the state and kind filters, which are bound."
+
+[[allow]]
+file = "crates/hq-db/src/value_items.rs"
+id = "c1378d533a32"
+kind = "fragment"
+reason = "`wanted` is one literal condition with `?1` and `?2` for the state and kind filters, which are bound."
+
+[[allow]]
+file = "crates/hq-db/src/web_auth.rs"
+id = "8c855d191b2f"
+kind = "integer"
+reason = "`live_at(n)` swaps `?N` for `?n` in a literal condition; n is a number written at the call."
+
+[[allow]]
+file = "crates/hq-db/src/web_auth.rs"
+id = "0ecd852fb97c"
+kind = "integer"
+reason = "`live_at(n)` swaps `?N` for `?n` in a literal condition; n is a number written at the call."
+
+[[allow]]
+file = "crates/hq-db/src/web_auth.rs"
+id = "b8b1bb05e236"
+kind = "integer"
+reason = "`live_at(n)` swaps `?N` for `?n` in a literal condition; n is a number written at the call."
+
+[[allow]]
+file = "crates/hq-export/src/typst_markup.rs"
+id = "b24221f8a9b4"
+kind = "not-sql"
+reason = "Typst markup for a document export (`show raw.where(...)`), not SQL. Titles and fonts go through `literal()`."
+
+[[allow]]
+file = "crates/hq-finance/src/ledger.rs"
+id = "46752478991d"
+kind = "not-sql"
+reason = "Builds sheet tile markup; labels, functions and cell ranges are constants of the ledger, no database involved."
+
+[[allow]]
+file = "crates/hq-finance/src/ledger.rs"
+id = "1ce6832dbcc0"
+kind = "not-sql"
+reason = "Builds sheet tile markup; labels, functions and cell ranges are constants of the ledger, no database involved."
+
+[[allow]]
+file = "crates/hq-memory/src/db.rs"
+id = "bc145d1e7810"
+kind = "fragment"
+reason = "`placeholders` is one `?` per id; the ids are bound."
+
+[[allow]]
+file = "crates/hq-net/src/init.rs"
+id = "1536dbb943ce"
+kind = "not-sql"
+reason = "Text of a root setup script shown to the owner (a path, a subnet, quoted ids), not SQL."
+
+[[allow]]
+file = "crates/hq-rights/src/db.rs"
+id = "483cb037e829"
+kind = "identifier"
+reason = "Table and column names come from the database's own schema and are quoted with doubled quotes; names cannot be bound. The search text is bound."
+
+[[allow]]
+file = "crates/hq-rights/src/db.rs"
+id = "08979620ee38"
+kind = "identifier"
+reason = "Table and column names come from the database's own schema and are quoted with doubled quotes; names cannot be bound. The search text is bound."
+
+[[allow]]
+file = "crates/hq-rights/src/locate_db.rs"
+id = "3d4109caa768"
+kind = "identifier"
+reason = "Table, column and the id column come from the schema or this crate's own table map and are quoted; the search text is bound as ?1."
+
+[[allow]]
+file = "crates/hq-tools/src/capabilities/now.rs"
+id = "7ea1d29eb2af"
+kind = "not-sql"
+reason = "A sentence for the Now strip; the word `where` is prose. Matter text is shown, never run."
+
+[[allow]]
+file = "crates/hq-tools/src/scorecard/sources.rs"
+id = "070aea2175d0"
+kind = "fragment"
+reason = "`marks` is one `?` per tool name; the names are bound."
+
+[[allow]]
+file = "crates/hq-tools/src/tasks/tools_ops.rs"
+id = "139712795d1d"
+kind = "identifier"
+reason = "`join` is one of two literals (`task_tags`, `task_assignees`) written at the two closures' call sites; the name is bound."
+
+[[allow]]
+file = "crates/hq-web/src/session_driver.rs"
+id = "f1ba4d5fd838"
+kind = "not-sql"
+reason = "Prose handed to a helper; the piece is a fixed sentence picked by `has_tools`."
