@@ -105,6 +105,10 @@ const VALUE_LIMIT: usize = 240;
 const ROW_LIMIT: usize = 8;
 /// Arguments that name what a call acts on come first.
 const PRIMARY_KEYS: &[&str] = &[
+    // A browser step's destination, pinned before the card is shown.
+    "expect_url_origin",
+    "profile",
+    "tab_id",
     "command",
     "cmd",
     "path",
@@ -505,6 +509,16 @@ mod generic_tests {
         let (r, whole) = rows(Value::Object(many));
         assert!(!whole);
         assert_eq!(r.len(), ROW_LIMIT);
+    }
+
+    #[test]
+    fn a_browser_cards_destination_rows_come_before_a_long_step() {
+        let args = json!({"action": "act", "step": {"kind": "click", "ref": "e1"},
+            "steps": "x", "a": 1, "b": 2, "c": 3, "d": 4, "e": 5, "f": 6,
+            "profile": "p1", "tab_id": 4, "expect_url_origin": "https://a.example"});
+        let (rows, _) = generic_rows(&args);
+        let labels: Vec<&str> = rows.iter().take(3).map(|(l, _)| l.as_str()).collect();
+        assert_eq!(labels, ["Expect url origin", "Profile", "Tab id"]);
     }
 
     #[test]

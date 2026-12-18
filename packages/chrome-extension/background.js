@@ -614,6 +614,11 @@ async function focusAndConfirm(tabId, frameId, step, kind = "focus") {
   if (!confirmed?.ok) throw new CmdError(confirmed?.code ?? "focus_mismatch", confirmed?.message ?? "the frame did not answer");
 }
 
+async function confirmFocusOnly(tabId, frameId, step) {
+  const confirmed = await frameCall(tabId, frameId, { hq: "confirm_focus", ref: step.ref, sensitive: step.sensitive });
+  if (!confirmed?.ok) throw new CmdError(confirmed?.code ?? "focus_mismatch", confirmed?.message ?? "the frame did not answer");
+}
+
 async function cdpStep(tab, frameId, step) {
   return await withDebugger(tab.id, async (target) => {
     if (step.kind === "upload") {
@@ -626,6 +631,7 @@ async function cdpStep(tab, frameId, step) {
         hq: "act", step: { kind: "press", ref: step.ref, key: step.key, sensitive: step.sensitive, dry: true },
       });
       if (!check?.ok) throw new CmdError(check?.code ?? "step_failed", check?.message ?? "the frame did not answer");
+      if (step.ref) await confirmFocusOnly(tab.id, frameId, step);
       return await cdpKey(target, step.key);
     }
     if (step.kind === "scroll" && !step.ref) {
@@ -659,7 +665,12 @@ async function cdpStep(tab, frameId, step) {
         return await frameCall(tab.id, frameId, { hq: "act", step: { kind: "focus", ref: step.ref, sensitive: step.sensitive } });
       case "fill":
         await focusAndConfirm(tab.id, frameId, step, "select_all");
-        return await cdp(target, "Input.insertText", { text: step.text ?? "" });
+        // Focus is proven again at the last moment before the text goes out, and once more after,
+        // so a page that moves focus in between is caught: nothing further is typed, and the step
+        // fails instead of reporting success.
+        await confirmFocusOnly(tab.id, frameId, step);
+        await cdp(target, "Input.insertText", { text: step.text ?? "" });
+        return await confirmFocusOnly(tab.id, frameId, step);
       default:
         throw new CmdError("unsupported_trusted", `${step.kind} has no trusted form; run it without trusted`);
     }
@@ -673,10 +684,33 @@ function mergeDiff(into, piece) {
   into.more += piece?.more ?? 0;
 }
 
-async function actStep(tab, step) {
+function originOf(url) {
+  try {
+    return new URL(String(url)).origin;
+  } catch (_) {
+    return null;
+  }
+}
+
+// The host names the origin the owner's card covered. The tab's address and the document the top
+// frame holds must both still be on it before a step is dispatched, so a navigation between the
+// host's check and this step cannot carry the approval to another site. Fails closed.
+async function assertApprovedOrigin(tabId, expected) {
+  const fresh = await targetTab(tabId);
+  if (originOf(fresh.url) !== expected) {
+    throw new CmdError("origin_mismatch", "The tab is on a different site than the owner approved.");
+  }
+  const doc = await frameCall(tabId, FRAME_ID_TOP, { hq: "origin" });
+  if (!doc?.ok || doc.origin !== expected) {
+    throw new CmdError("origin_mismatch", "The page in the tab is on a different site than the owner approved.");
+  }
+}
+
+async function actStep(tab, step, expectOrigin) {
   const { frameId, ref } = step.ref ? parseRef(step.ref) : { frameId: FRAME_ID_TOP, ref: undefined };
   const local = { ...step, ref };
   await ensureReader(tab.id);
+  await assertApprovedOrigin(tab.id, expectOrigin);
   await frameCall(tab.id, frameId, { hq: "act_begin" });
   let tier = "A";
   let res = null;
@@ -699,6 +733,10 @@ async function actStep(tab, step) {
 }
 
 async function runSteps(msg, steps) {
+  const expectOrigin = typeof msg.expect_origin === "string" ? originOf(msg.expect_origin) : null;
+  if (!expectOrigin || expectOrigin !== msg.expect_origin) {
+    throw new CmdError("invalid_params", "act needs `expect_origin`, the site the owner approved");
+  }
   const tab = await targetTab(msg.tab_id);
   if (!pageUrlOk(tab.url)) {
     throw new CmdError("restricted_tab", `Cannot act on this kind of page: ${tab.url}`);
@@ -711,7 +749,7 @@ async function runSteps(msg, steps) {
     if (await isPaused()) {
       throw new CmdError("paused", "The owner paused the Agent HQ extension.");
     }
-    const { tier, res, diff: piece } = await actStep(tab, step);
+    const { tier, res, diff: piece } = await actStep(tab, step, expectOrigin);
     mergeDiff(diff, piece);
     const entry = { kind: step.kind, ref: step.ref ?? null, tier, ok: res.ok === true };
     if (!entry.ok) {

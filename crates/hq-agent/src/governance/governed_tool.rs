@@ -1109,6 +1109,14 @@ impl GovernedTool {
             return Ok(text_result(refusal));
         }
 
+        // The browser names its destination before the owner is asked, so the card shows the
+        // profile, tab and site the step will land on and the approval is bound to them.
+        if tool_name == hq_tools::browser::TOOL
+            && let Err(why) = hq_tools::browser::pin_target(&mut args).await
+        {
+            return Ok(text_result(why.to_string()));
+        }
+
         // Asked last, so a call the checks above would refuse never reaches the owner.
         if let Some(waiting) = self.owner_decision(&mut args).await {
             return Ok(text_result(waiting));

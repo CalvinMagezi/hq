@@ -310,3 +310,39 @@ test("a trusted fill types nothing unless the page confirms the approved control
     assert.ok(!ext.cdpCalls.some((c) => c.method === "Input.insertText"), `${label}: text must not be inserted`);
   }
 });
+
+test("an act without the approved origin is refused before any frame is touched", async () => {
+  const ext = boot({ onFrame: frames() });
+  const res = await ext.run({ op: "act", step: click, expect_origin: undefined });
+  assert.equal(res.error.code, "invalid_params");
+  assert.equal(ext.frameCalls.filter((c) => c.hq === "act").length, 0);
+});
+
+test("a step is not dispatched when the tab or its document is on another origin than approved", async () => {
+  const elsewhere = boot({ onFrame: frames() });
+  const a = await elsewhere.run({ op: "act", step: click, expect_origin: "https://other.test" });
+  assert.equal(a.error.code, "origin_mismatch");
+
+  // The tab's address still says the approved site but the document it holds is another one.
+  const swapped = boot({ onFrame: frames() });
+  swapped.state.docOrigin = "https://evil.test";
+  const b = await swapped.run({ op: "act", step: click });
+  assert.equal(b.error.code, "origin_mismatch");
+  for (const ext of [elsewhere, swapped]) {
+    assert.equal(ext.frameCalls.filter((c) => c.hq === "act").length, 0, "no step reached the page");
+  }
+});
+
+test("a trusted fill fails closed when focus moves after it was confirmed", async () => {
+  let confirms = 0;
+  const ext = boot({
+    onFrame: frames({
+      locate: () => ({ ok: true, x: 1, y: 1 }),
+      confirm_focus: () =>
+        ++confirms === 1 ? { ok: true } : { ok: false, code: "focus_mismatch", message: "focus moved" },
+    }),
+  });
+  const res = await ext.run({ op: "act", step: { kind: "fill", ref: "e3", text: "secret", trusted: true } });
+  assert.equal(JSON.stringify(res).includes('"focus_mismatch"'), true, JSON.stringify(res));
+  assert.ok(!ext.cdpCalls.some((c) => c.method === "Input.insertText"), "nothing typed after focus moved");
+});

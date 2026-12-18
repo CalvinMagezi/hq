@@ -37,6 +37,8 @@ pub const MARKER_ARG: &str = "_hq_native_browser";
 /// The chat the call belongs to, set by governance from the approval scope (`web:<thread>`), never
 /// the model's. The host keys the owner's grant on it.
 pub const SESSION_ARG: &str = "_hq_native_browser_session";
+/// The origin `pin_target` put on an act's arguments, so the owner's card names the site.
+const PINNED_ORIGIN_ARG: &str = "expect_url_origin";
 /// Fallback for a caller the MCP gateway names (`harness_session::CALLER_SESSION_ARG`).
 const CALLER_SESSION_ARG: &str = "_hq_caller_session";
 
@@ -236,6 +238,115 @@ fn resolve_target(tabs: &Value, wanted: Option<i64>) -> Result<(i64, String)> {
     Ok((id, origin))
 }
 
+/// The profile an act is for: the one named, or the only one connected. More than one and none
+/// named is refused, so a card never says "your browser" about a choice the host makes later.
+fn resolve_profile(profiles: &Value, named: &str) -> Result<String> {
+    let ids: Vec<&str> = profiles["profiles"]
+        .as_array()
+        .map(|l| l.iter().filter_map(|p| p["profile"].as_str()).collect())
+        .unwrap_or_default();
+    if !named.is_empty() {
+        return ids
+            .contains(&named)
+            .then(|| named.to_string())
+            .ok_or_else(|| anyhow::anyhow!("no connected Chrome profile named {named}."));
+    }
+    match ids.as_slice() {
+        [only] => Ok((*only).to_string()),
+        [] => bail!("chrome_not_running: no Chrome profile is connected."),
+        many => bail!(
+            "more than one Chrome profile is connected ({}): name `profile`.",
+            many.join(", ")
+        ),
+    }
+}
+
+fn live_profile(host: &Host, args: &Value) -> Result<String> {
+    let profiles = host
+        .browser("browser.profiles", &json!({}))
+        .map_err(|e| host_error(host, &e))?;
+    resolve_profile(&profiles, &word(args, "profile"))
+}
+
+/// Where an act will land, read from the owner's Chrome now: profile, tab and origin.
+fn resolve_act_target(host: &Host, args: &Value) -> Result<(String, i64, String)> {
+    let profile = live_profile(host, args)?;
+    let listed = host
+        .browser("browser.tabs", &json!({ "profile": profile }))
+        .map_err(|e| host_error(host, &e))?;
+    let (tab, origin) = resolve_target(&listed, args.get("tab_id").and_then(Value::as_i64))?;
+    Ok((profile, tab, origin))
+}
+
+async fn host_for(args: &Value) -> Result<Host> {
+    let named = word(args, "host");
+    Ok(if named.is_empty() {
+        blocking(crate::helper_setup::only_reachable_host).await??
+    } else {
+        blocking(move || crate::agent_host::host(Some(&named))).await??
+    })
+}
+
+/// Pins the profile, tab and origin of an act that needs the owner's card INTO its arguments,
+/// before governance puts the card up. The card then shows the exact destination, and the
+/// approval is a digest of it: the call runs only if the live target is still the same.
+pub async fn pin_target(args: &mut Value) -> Result<()> {
+    let action = action_of(args);
+    if !needs_owner_card(args) || refusal(args).is_some() {
+        return Ok(());
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some((profile, tab, origin)) = test_target::get() {
+        args["profile"] = json!(profile);
+        if action != "grant" {
+            args["tab_id"] = json!(tab);
+            args[PINNED_ORIGIN_ARG] = json!(origin);
+        }
+        return Ok(());
+    }
+    let host = host_for(args).await?;
+    let snapshot = args.clone();
+    if action == "grant" {
+        args["profile"] = json!(blocking(move || live_profile(&host, &snapshot)).await??);
+        return Ok(());
+    }
+    if !matches!(action.as_str(), "act" | "act_batch") {
+        return Ok(());
+    }
+    let (profile, tab, origin) = blocking(move || resolve_act_target(&host, &snapshot)).await??;
+    args["profile"] = json!(profile);
+    args["tab_id"] = json!(tab);
+    args[PINNED_ORIGIN_ARG] = json!(origin);
+    Ok(())
+}
+
+/// Whether the target read now is what `pin_target` put on the arguments the owner approved.
+fn still_the_approved_target(args: &Value, profile: &str, tab: i64, origin: &str) -> bool {
+    args["profile"].as_str() == Some(profile)
+        && args["tab_id"].as_i64() == Some(tab)
+        && args[PINNED_ORIGIN_ARG].as_str() == Some(origin)
+}
+
+/// A stand-in for the owner's Chrome, so a governance test can reach the card without a computer.
+/// Per thread, so parallel tests never see each other's.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_target {
+    use std::cell::RefCell;
+
+    type Target = (String, i64, String);
+    thread_local! {
+        static TARGET: RefCell<Option<Target>> = const { RefCell::new(None) };
+    }
+
+    pub fn set(profile: &str, tab: i64, origin: &str) {
+        TARGET.with(|t| *t.borrow_mut() = Some((profile.into(), tab, origin.into())));
+    }
+
+    pub(super) fn get() -> Option<Target> {
+        TARGET.with(|t| t.borrow().clone())
+    }
+}
+
 /// Adds the signed session to the host params, so the host can tell whose grant a call is.
 fn add_session(params: &mut Value, session: &str) -> Result<()> {
     let proof = browser_approval::session_proof(session)
@@ -399,12 +510,7 @@ impl HqTool for BrowserTool {
             bail!("This browser step needs the owner's approval on a card, and none was given.");
         }
         let action = action_of(&args);
-        let named = word(&args, "host");
-        let host = if named.is_empty() {
-            blocking(crate::helper_setup::only_reachable_host).await??
-        } else {
-            blocking(move || crate::agent_host::host(Some(&named))).await??
-        };
+        let host = host_for(&args).await?;
         let mut params = params_for(&action, &args);
         let needs_card = needs_owner_card(&args);
         let session = session_of(&args);
@@ -412,16 +518,23 @@ impl HqTool for BrowserTool {
         if signs && session.is_none() {
             bail!("The browser works only from a chat the owner can answer: no session was named.");
         }
+        let pinned = args.clone();
         blocking(move || {
             let method = format!("browser.{action}");
             if matches!(action.as_str(), "act" | "act_batch") {
-                let listed = host
-                    .browser("browser.tabs", &json!({ "profile": params.get("profile") }))
-                    .map_err(|e| host_error(&host, &e))?;
-                let wanted = params.get("tab_id").and_then(Value::as_i64);
-                let (tab, origin) = resolve_target(&listed, wanted)?;
+                let (profile, tab, origin) = resolve_act_target(&host, &pinned)?;
+                if needs_card && !still_the_approved_target(&pinned, &profile, tab, &origin) {
+                    bail!(
+                        "The tab, site or Chrome profile is not the one the owner's card named. Nothing was done; ask again."
+                    );
+                }
+                params["profile"] = json!(profile);
                 params["tab_id"] = json!(tab);
-                params["expect_url_origin"] = json!(origin);
+                params[PINNED_ORIGIN_ARG] = json!(origin);
+            }
+            if needs_card && action == "grant" && live_profile(&host, &pinned)? != word(&pinned, "profile")
+            {
+                bail!("The Chrome profile is not the one the owner's card named. Nothing was done; ask again.");
             }
             if let Some(session) = session.as_deref().filter(|_| signs || action == "revoke") {
                 add_session(&mut params, session)?;

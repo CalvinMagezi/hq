@@ -55,6 +55,9 @@ export function boot({ tab, frames, onFrame, onCdp, attachError } = {}) {
       sendMessage: async (_tabId, req, { frameId }) => {
         frameCalls.push(clone({ frameId, ...req }));
         if (req.hq === "hello") return { ok: true };
+        if (req.hq === "origin" && frameId === 0) {
+          return { ok: true, origin: state.docOrigin ?? new URL(state.tab.url).origin };
+        }
         return onFrame ? onFrame(req, frameId, state) : { ok: true };
       },
     },
@@ -86,7 +89,10 @@ export function boot({ tab, frames, onFrame, onCdp, attachError } = {}) {
   async function run(msg, wait = 400) {
     await settle();
     sent.length = 0;
-    deliver({ type: "cmd", id: "c1", ...msg });
+    // The host always names the approved origin on an act; a test that says nothing gets the tab's own.
+    const act = msg.op === "act" || msg.op === "act_batch";
+    const origin = act && !("expect_origin" in msg) ? { expect_origin: new URL(state.tab.url).origin } : {};
+    deliver({ type: "cmd", id: "c1", ...origin, ...msg });
     for (let waited = 0; waited < wait && !sent.some((m) => m.type === "cmd_result"); waited += 10) {
       await settle(10);
     }

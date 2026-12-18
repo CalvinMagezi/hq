@@ -213,3 +213,65 @@ fn an_approval_the_tool_mints_is_bound_to_method_params_and_session() {
         "single use"
     );
 }
+
+#[test]
+fn the_profile_is_named_before_the_card_never_chosen_after() {
+    let one = json!({"profiles": [{"profile": "p1"}]});
+    let two = json!({"profiles": [{"profile": "p1"}, {"profile": "p2"}]});
+    assert_eq!(resolve_profile(&one, "").unwrap(), "p1");
+    assert_eq!(resolve_profile(&two, "p2").unwrap(), "p2");
+    assert!(resolve_profile(&two, "").is_err(), "ambiguous with no name");
+    assert!(resolve_profile(&two, "p9").is_err(), "unknown name");
+    assert!(resolve_profile(&json!({"profiles": []}), "").is_err());
+}
+
+#[test]
+fn an_approval_covers_only_the_target_the_card_named() {
+    let mut args = json!({"action": "act", "step": {"kind": "click", "ref": "e1"}});
+    args["profile"] = json!("p1");
+    args["tab_id"] = json!(4);
+    args[PINNED_ORIGIN_ARG] = json!("https://a.example");
+    assert!(still_the_approved_target(
+        &args,
+        "p1",
+        4,
+        "https://a.example"
+    ));
+    assert!(!still_the_approved_target(
+        &args,
+        "p2",
+        4,
+        "https://a.example"
+    ));
+    assert!(!still_the_approved_target(
+        &args,
+        "p1",
+        5,
+        "https://a.example"
+    ));
+    assert!(!still_the_approved_target(
+        &args,
+        "p1",
+        4,
+        "https://evil.example"
+    ));
+    let bare = json!({"action": "act"});
+    assert!(!still_the_approved_target(
+        &bare,
+        "p1",
+        4,
+        "https://a.example"
+    ));
+}
+
+#[tokio::test]
+async fn pinning_leaves_reads_and_tier_one_acts_alone() {
+    for args in [
+        json!({"action": "tabs"}),
+        json!({"action": "act", "step": {"kind": "click", "ref": "e1"}}),
+    ] {
+        let mut pinned = args.clone();
+        pin_target(&mut pinned).await.unwrap();
+        assert_eq!(pinned, args, "no card, nothing to pin");
+    }
+}

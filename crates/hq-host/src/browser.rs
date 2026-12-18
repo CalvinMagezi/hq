@@ -498,7 +498,7 @@ fn run_steps(
             break;
         }
         let left = deadline.saturating_duration_since(Instant::now());
-        let sent = json!({ "step": step, "tab_id": tab });
+        let sent = json!({ "step": step, "tab_id": tab, "expect_origin": expect });
         let reply = server
             .send_command(Some(profile), "act", &sent, left)
             .map_err(|e| bridge_fail(&e))

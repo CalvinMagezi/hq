@@ -288,11 +288,22 @@
   const CREDENTIAL_FIELD_NAME =
     /card.?n(um|o)|cvv|cvc|csc|security.?code|iban|routing.?n|account.?n(um|o)|\bssn\b|social.?security|pass(word|code|wd)|\botp\b|\bpin\b|secret|api.?key|token/i;
 
+  // Every label a control has: label[for], a wrapping label and aria-labelledby. A page can hide a
+  // card field's purpose from its own attributes and say it only in a label.
+  function labelText(el) {
+    const own = el.labels ? [...el.labels].map((l) => l.textContent || "") : [];
+    const wrapping = el.closest?.("label")?.textContent || "";
+    const byFor = el.id ? document.querySelector?.(`label[for="${el.id}"]`)?.textContent || "" : "";
+    return [...own, wrapping, byFor, labelledBy(el)].join(" ");
+  }
+
   function credentialFieldReason(el) {
     const typed = el.tagName === "INPUT" || el.tagName === "TEXTAREA";
     if (!typed) return null;
     if (CREDENTIAL_AUTOCOMPLETE.test(el.getAttribute?.("autocomplete") || "")) return "card or credential field";
-    const declared = [el.name, el.id, el.placeholder, el.getAttribute?.("aria-label")].filter(Boolean).join(" ");
+    const declared = [el.name, el.id, el.placeholder, el.getAttribute?.("aria-label"), labelText(el)]
+      .filter(Boolean)
+      .join(" ");
     return CREDENTIAL_FIELD_NAME.test(declared) ? "card or credential field" : null;
   }
 
@@ -561,7 +572,14 @@
     return { ok: true };
   }
 
+  // The origin of the document this frame holds right now, so the extension can compare it with
+  // the origin the owner approved before it dispatches a step.
+  function documentOrigin() {
+    return { ok: true, origin: location.origin };
+  }
+
   const ACT_HANDLERS = {
+    origin: documentOrigin,
     confirm_focus: confirmFocus,
     shot_mask: maskSecrets,
     shot_unmask: unmaskSecrets,

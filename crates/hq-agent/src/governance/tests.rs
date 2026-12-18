@@ -1043,6 +1043,7 @@ impl AgentTool for CountingBrowser {
 async fn a_browser_grant_asks_and_a_denied_card_makes_no_host_call() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let marker = hq_tools::browser::MARKER_ARG;
+    hq_tools::browser::test_target::set("p1", 4, "https://a.example");
     let grant = serde_json::json!({ "action": "grant" });
     let upload = serde_json::json!({
         "action": "act", "step": { "kind": "upload", "ref": "e1", "files": ["/a/b.txt"] },
@@ -1086,11 +1087,17 @@ async fn a_browser_grant_asks_and_a_denied_card_makes_no_host_call() {
         let approved_run = run(upload.clone()).await;
         let seen: Value = serde_json::from_str(&approved_run)
             .unwrap_or_else(|_| panic!("{mode:?}: {approved_run}"));
+        // The destination was pinned before the card, so the approval covers it too.
+        let mut pinned = upload.clone();
+        pinned["profile"] = serde_json::json!("p1");
+        pinned["tab_id"] = serde_json::json!(4);
+        pinned["expect_url_origin"] = serde_json::json!("https://a.example");
         assert_eq!(
             seen[marker],
-            serde_json::json!(hq_core::approval_key::args_digest(&upload)),
+            serde_json::json!(hq_core::approval_key::args_digest(&pinned)),
             "{mode:?}"
         );
+        assert_eq!(seen["expect_url_origin"], "https://a.example", "{mode:?}");
         assert_eq!(ran.load(Ordering::SeqCst), 1);
         let again = run(upload.clone()).await;
         assert!(

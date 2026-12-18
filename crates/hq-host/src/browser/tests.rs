@@ -504,3 +504,26 @@ fn a_revoke_does_not_wait_for_the_bridge() {
     handle.join().unwrap();
     assert!(got.expect("revoke waited for the bridge lock").is_ok());
 }
+
+#[test]
+fn every_step_carries_the_approved_origin_to_the_extension() {
+    let dir = short_dir();
+    let s = server(dir.path());
+    let ext = fake_extension(s.socket_path(), "p1", ext_reply);
+    wait_for_profiles(&s, 1);
+    grant_for(&s, "s-origin");
+    let act = signed(
+        "s-origin",
+        target(json!({"steps": [
+            {"kind": "click", "ref": "e1"}, {"kind": "click", "ref": "e2"}]})),
+    );
+    answer(&s, "browser.act_batch", &act).unwrap();
+    drop(s);
+    let seen = ext.join().unwrap();
+    let acts: Vec<&Value> = seen.iter().filter(|m| m["op"] == "act").collect();
+    assert_eq!(acts.len(), 2);
+    assert!(
+        acts.iter().all(|m| m["expect_origin"] == ORIGIN),
+        "{acts:?}"
+    );
+}

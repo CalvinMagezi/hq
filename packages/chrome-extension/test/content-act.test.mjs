@@ -83,7 +83,7 @@ function page(children) {
     HTMLInputElement: FakeInput,
     HTMLTextAreaElement: FakeInput,
     WeakRef,
-    location: { href: "https://example.com/" },
+    location: { href: "https://example.com/", origin: "https://example.com" },
     globalThis: {},
   };
   vm.runInNewContext(source, context);
@@ -196,4 +196,27 @@ test("a field that becomes a password when focused is refused before anything is
   const out = ask("act", { step: { kind: "fill", ref: "e1", text: "hunter2" } });
   assert.equal(out.code, "approval_required");
   assert.equal(sly._v, undefined);
+});
+
+test("a card field named only by its label needs approval, however the label is attached", () => {
+  const byFor = el("input", { type: "text" });
+  byFor.labels = [{ textContent: "Card number" }];
+  const wrapped = el("input", { type: "text" });
+  wrapped.closest = (sel) => (sel === "label" ? { textContent: "Security code (CVV)" } : null);
+  const described = el("input", { type: "text", "aria-labelledby": "lbl" });
+  const plain = el("input", { type: "text" });
+  plain.labels = [{ textContent: "Nickname" }];
+  const { ask, document } = page([byFor, wrapped, described, plain]);
+  document.getElementById = (id) => (id === "lbl" ? { textContent: "Expiry and card number" } : null);
+  ask("look");
+  for (const ref of ["e1", "e2", "e3"]) {
+    assert.equal(ask("act", { step: { kind: "fill", ref, text: "4111" } }).code, "approval_required", ref);
+  }
+  assert.equal(ask("act", { step: { kind: "fill", ref: "e4", text: "me" } }).ok, true);
+  assert.equal(ask("locate", { ref: "e1" }).sensitive, "card or credential field");
+});
+
+test("the frame reports the origin of the document it holds", () => {
+  const { ask } = page([]);
+  assert.deepEqual(ask("origin"), { ok: true, origin: "https://example.com" });
 });
