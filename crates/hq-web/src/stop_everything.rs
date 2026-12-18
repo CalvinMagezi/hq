@@ -71,6 +71,8 @@ pub struct Report {
     pub declined: usize,
     /// Approvals the owner had given that no call had used yet, now void.
     pub approvals_voided: usize,
+    /// Agent keys (`hq principal`) that were active and are now paused. Each is resumed by hand.
+    pub agent_keys_paused: usize,
     /// Helpers that were running and are now stopped. They keep their work and can be resumed.
     pub helpers_stopped: usize,
     /// What could not be done, in words. Empty when everything went through.
@@ -86,6 +88,7 @@ impl Report {
             && self.approval_rules == 0
             && self.declined == 0
             && self.approvals_voided == 0
+            && self.agent_keys_paused == 0
             && self.helpers_stopped == 0
     }
 
@@ -143,6 +146,12 @@ impl Report {
             done.push(format!(
                 "voided {}",
                 count(self.approvals_voided, "approval that no call had used yet")
+            ));
+        }
+        if self.agent_keys_paused > 0 {
+            done.push(format!(
+                "paused {}",
+                count(self.agent_keys_paused, "outside agent key")
             ));
         }
         if self.helpers_stopped > 0 {
@@ -225,6 +234,11 @@ pub fn run(db: &Database) -> Report {
     step(&mut report, "the approvals not used yet", |r| {
         r.approvals_voided =
             hq_db::value_items::revoke_unspent_approvals(db, hq_db::owner_approvals::SOURCE)?;
+        Ok(())
+    });
+    // An outside agent's key is a standing permission to call HQ: paused until resumed by hand.
+    step(&mut report, "the outside agent keys", |r| {
+        r.agent_keys_paused = db.with_conn(hq_db::principals::pause_all)?;
         Ok(())
     });
     step(&mut report, "the waiting requests", |r| {

@@ -271,6 +271,36 @@ pub async fn record_tool_write(
     let _ = tokio::task::spawn_blocking(move || recorder.after_write(&rel, &args)).await;
 }
 
+/// The argument a writer sends to say which version of the note it read: the `content_hash` that
+/// `vault_read` and every write returned. `none` means the note must not exist yet.
+pub const IF_HASH_ARG: &str = "if_hash";
+
+/// What a note hashes to right now, the way `vault_read` reports it, or `none` when there is no
+/// such file.
+pub fn note_hash(vault_path: &Path, rel: &str) -> String {
+    match std::fs::read_to_string(vault_path.join(rel)) {
+        Ok(raw) => hq_db::search::content_hash(&raw),
+        Err(_) => "none".to_string(),
+    }
+}
+
+/// Refuse the write when the caller named a version (`if_hash`) and the note has moved on, so two
+/// writers who both read the same text cannot silently replace each other. The error carries the
+/// current hash: read the note again, merge, and send that hash. Call it under the note's lock.
+fn check_if_hash(vault_path: &Path, rel: &str, args: &Value) -> anyhow::Result<()> {
+    let Some(expected) = text_arg(args, IF_HASH_ARG) else {
+        return Ok(());
+    };
+    let now = note_hash(vault_path, rel);
+    if now != expected {
+        anyhow::bail!(
+            "{rel} changed since you read it (you sent {expected}, it is now {now}). Nothing was written. \
+             Read the note again, fold your change into what is there, and send the new hash as if_hash."
+        );
+    }
+    Ok(())
+}
+
 /// Run `write` under the per-note lock, keeping any earlier text beforehand, discarding the
 /// kept row if `write` fails, and recording provenance on success.
 ///
@@ -287,6 +317,7 @@ where
     F: FnOnce() -> anyhow::Result<T>,
 {
     let _held = hq_vault::note_lock::lock_note(rel);
+    check_if_hash(vault_path, rel, args)?;
     let recorder = db.map(|db| Recorder::new(db.clone(), vault_path.to_path_buf()));
     if let Some(ref rec) = recorder {
         rec.before_write(rel, args);

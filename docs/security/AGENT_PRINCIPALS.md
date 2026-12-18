@@ -61,9 +61,19 @@ Every note and task write an agent makes is attributed to `mcp:connector/pr_<nam
 `note_provenance` and task history name the agent, not just "an MCP client". The gateway sets that
 name from the key. An agent cannot send its own: `_hq_*` arguments from a caller are dropped.
 
+## Two agents, one note
+
+`vault_read` returns `content_hash` for the whole note. `vault_write_note` and `vault_patch_section`
+accept it back as `if_hash`. If the note changed in between, the write is refused, nothing is
+touched, and the error names the current hash: read again, fold the change in, send the new hash.
+`if_hash: "none"` means the note must not exist yet. Leave `if_hash` out and a write behaves as it
+always did, so no existing caller changes. Appends do not check, since two appends cannot lose each
+other's text.
+
 ## Pause and revoke
 
-A paused agent's calls fail with a plain message naming the agent and the command to resume it. A
+Stop everything (the button, or `hq stop-everything`) pauses every active agent key at once; each is
+resumed by hand. A paused agent's calls fail with a plain message naming the agent and the command to resume it. A
 revoked agent's key never works again. Neither touches any other key. Leases an agent holds expire
 on their own time-to-live; releasing them at revoke time comes with the lease work.
 
