@@ -8,11 +8,12 @@
 //! layer that refuses a hard block, and an act without the owner's live session grant, before the
 //! extension is asked.
 
-use crate::browser_policy::{self, Grant, MAX_STEPS, STEP_KINDS, Tier};
+use crate::browser_approval::{self, Refusal};
+use crate::browser_policy::{self, Grant, MAX_STEPS, STEP_KINDS, Ticket, Tier};
 use crate::chrome_bridge::{ChromeBridgeError, ProbeServer, default_socket_path};
 use serde_json::{Value, json};
-use std::sync::Mutex;
-use std::time::Duration;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 /// How long the extension has to answer one command (a page read can be slow on a big page).
 pub const COMMAND_TIMEOUT: Duration = Duration::from_secs(20);
@@ -35,22 +36,27 @@ const ACT_TIMEOUT: Duration = Duration::from_secs(30);
 
 type Fail = (String, String);
 
-static BRIDGE: Mutex<Option<ProbeServer>> = Mutex::new(None);
-static GRANT: Grant = Grant::new();
+/// Shared, so a call in flight never holds the lock a `revoke` or a `stop` would need.
+static BRIDGE: Mutex<Option<Arc<ProbeServer>>> = Mutex::new(None);
+static GRANT: LazyLock<Grant> = LazyLock::new(Grant::new);
+/// The most diff entries of each kind a batch hands back, as one extension command does.
+const MAX_DIFF_ENTRIES: usize = 40;
 
 /// Binds the bridge socket for this host process. Safe to call twice; a socket another bridge
 /// already serves is reported and left alone.
 pub fn start() -> Result<(), ChromeBridgeError> {
     let mut slot = BRIDGE.lock().expect("bridge lock poisoned");
     if slot.is_none() {
-        *slot = Some(ProbeServer::bind(default_socket_path())?);
+        *slot = Some(Arc::new(ProbeServer::bind(default_socket_path())?));
     }
     Ok(())
 }
 
 /// Closes the bridge socket and every profile connection.
 pub fn stop() {
-    if let Some(mut server) = BRIDGE.lock().expect("bridge lock poisoned").take() {
+    let taken = BRIDGE.lock().expect("bridge lock poisoned").take();
+    // A call still in flight keeps the server alive; the last owner's drop closes it.
+    if let Some(mut server) = taken.and_then(|arc| Arc::try_unwrap(arc).ok()) {
         server.shutdown();
     }
 }
@@ -279,21 +285,62 @@ fn read_params(params: &Value) -> Result<Value, Fail> {
     Ok(out)
 }
 
-/// Tiers 1, 2 and 3 at the host. The owner's card for Tier 2 is settled before the call, and the
-/// host checks the approval it left on the call.
-fn gate(op: &str, params: &Value) -> Result<(), Fail> {
-    match browser_policy::classify(op, params) {
-        Tier::Blocked => Err(fail("blocked", browser_policy::HARD_BLOCK_MESSAGE)),
-        Tier::Granted if !GRANT.live() => Err(fail(
-            "grant_required",
-            "Acting in the browser needs the owner's grant. Call the `grant` action: it asks the owner on a card.",
-        )),
-        Tier::OwnerAsk if !browser_policy::approved(params) => Err(fail(
+fn approval_fail(why: Refusal) -> Fail {
+    match why {
+        Refusal::Expired => fail(
+            "approval_expired",
+            "The owner's card for this call expired. Ask again.",
+        ),
+        Refusal::Spent => fail(
+            "approval_spent",
+            "The owner's card for this call was already used. Ask again.",
+        ),
+        Refusal::NoKey => fail(
+            "approval_unavailable",
+            "The host cannot read this install's approval key.",
+        ),
+        Refusal::Missing | Refusal::Forged => fail(
             "approval_required",
             "This call needs the owner's card first. It arrives only through the browser tool after the owner said yes.",
-        )),
-        _ => Ok(()),
+        ),
     }
+}
+
+fn session_of(params: &Value) -> Result<String, Fail> {
+    browser_approval::verified_session(params).ok_or_else(|| {
+        fail(
+            "session_required",
+            "This call must come from a chat through the browser tool: it names no signed session.",
+        )
+    })
+}
+
+fn profile_of(server: &ProbeServer, params: &Value) -> Result<String, Fail> {
+    let named = params.get("profile").and_then(Value::as_str);
+    server.resolve_profile(named).map_err(|e| bridge_fail(&e))
+}
+
+/// The tab and the origin an act is for: the `browser` tool resolves them from the owner's tab
+/// list and they are part of what the owner's card covers, so a tab that navigated since is
+/// refused.
+fn act_target(params: &Value) -> Result<(i64, String), Fail> {
+    let tab = tab_id(params).map_err(|_| {
+        fail(
+            "invalid_params",
+            "act needs the resolved `tab_id`; the browser tool adds it",
+        )
+    })?;
+    let expect = params
+        .get("expect_url_origin")
+        .and_then(Value::as_str)
+        .filter(|o| browser_policy::origin_of(o).as_deref() == Some(*o))
+        .ok_or_else(|| {
+            fail(
+                "invalid_params",
+                "act needs `expect_url_origin`, such as https://example.com; the browser tool adds it",
+            )
+        })?;
+    Ok((tab, expect.to_string()))
 }
 
 fn timeout_for(op: &str) -> Duration {
@@ -303,13 +350,7 @@ fn timeout_for(op: &str) -> Duration {
     }
 }
 
-fn run(server: &ProbeServer, op: &str, params: &Value) -> Result<Value, Fail> {
-    gate(op, params)?;
-    let sent = extension_params(op, params)?;
-    let profile = params.get("profile").and_then(Value::as_str);
-    let reply = server
-        .send_command(profile, op, &sent, timeout_for(op))
-        .map_err(|e| bridge_fail(&e))?;
+fn unwrap_reply(reply: &Value) -> Result<Value, Fail> {
     if reply["ok"] == json!(true) {
         return Ok(reply["result"].clone());
     }
@@ -320,13 +361,233 @@ fn run(server: &ProbeServer, op: &str, params: &Value) -> Result<Value, Fail> {
     Err(fail(code, message))
 }
 
+/// The origin of tab `tab` right now, from the extension's own tab list.
+fn origin_of_tab(
+    server: &ProbeServer,
+    profile: &str,
+    tab: i64,
+    left: Duration,
+) -> Result<String, Fail> {
+    let reply = server
+        .send_command(Some(profile), "tabs", &json!({}), left.min(COMMAND_TIMEOUT))
+        .map_err(|e| bridge_fail(&e))?;
+    let result = unwrap_reply(&reply)?;
+    let url = result["tabs"]
+        .as_array()
+        .and_then(|tabs| tabs.iter().find(|t| t["id"].as_i64() == Some(tab)))
+        .and_then(|t| t["url"].as_str())
+        .ok_or_else(|| fail("tab_gone", "The tab this step is for is no longer open."))?;
+    browser_policy::origin_of(url)
+        .ok_or_else(|| fail("origin_mismatch", "The tab is not on a plain web page."))
+}
+
+/// Why the batch stops before its next step, or `None`. Checked before EACH step is sent, with
+/// no lock held, so a revoke or an expiry takes effect at the next step boundary.
+fn stop_before_step(ticket: Option<&Ticket>, deadline: Instant) -> Option<Fail> {
+    if ticket.is_some_and(|t| !GRANT.still(t)) {
+        return Some(fail(
+            "grant_ended",
+            "The owner's grant ended before this step ran.",
+        ));
+    }
+    (Instant::now() >= deadline).then(|| fail("timed_out", "The batch ran out of time."))
+}
+
+struct Progress {
+    tab: Value,
+    steps: Vec<Value>,
+    from: Value,
+    to: Value,
+    lists: [Vec<Value>; 4],
+    more: u64,
+    error: Option<Value>,
+}
+
+const DIFF_LISTS: [&str; 4] = ["added", "removed", "dialogs", "popups"];
+
+impl Progress {
+    fn new() -> Self {
+        Self {
+            tab: Value::Null,
+            steps: Vec::new(),
+            from: Value::Null,
+            to: Value::Null,
+            lists: Default::default(),
+            more: 0,
+            error: None,
+        }
+    }
+
+    fn take(&mut self, piece: &Value) {
+        self.tab = piece["tab_id"].clone();
+        if let Some(steps) = piece["steps"].as_array() {
+            self.steps.extend(steps.iter().cloned());
+        }
+        let diff = &piece["diff"];
+        if self.from.is_null() {
+            self.from = diff["url"]["from"].clone();
+        }
+        if !diff["url"]["to"].is_null() {
+            self.to = diff["url"]["to"].clone();
+        }
+        for (list, key) in self.lists.iter_mut().zip(DIFF_LISTS) {
+            if let Some(items) = diff[key].as_array() {
+                list.extend(items.iter().cloned());
+            }
+        }
+        self.more += diff["more"].as_u64().unwrap_or(0);
+        if piece["ok"] == json!(false) {
+            self.error = Some(piece["error"].clone());
+        }
+    }
+
+    fn into_reply(self, total: usize) -> Value {
+        let url = if self.from.is_null() || self.to.is_null() {
+            Value::Null
+        } else {
+            json!({ "from": self.from, "to": self.to })
+        };
+        let [added, removed, dialogs, popups] = self.lists.map(|mut l| {
+            l.truncate(MAX_DIFF_ENTRIES);
+            Value::Array(l)
+        });
+        let mut out = json!({
+            "tab_id": self.tab,
+            "ok": self.error.is_none(),
+            "skipped": total - self.steps.len(),
+            "steps": self.steps,
+            "diff": { "url": url, "added": added, "removed": removed,
+                      "dialogs": dialogs, "popups": popups, "more": self.more },
+        });
+        if let Some(error) = self.error {
+            out["error"] = error;
+        }
+        out
+    }
+}
+
+/// Runs the steps one command at a time. The extension runs a batch as one command the host
+/// cannot interrupt, so the host sends each step itself and looks at the grant, the clock and
+/// the tab's origin first.
+fn run_steps(
+    server: &ProbeServer,
+    steps: &[Value],
+    profile: &str,
+    ticket: Option<&Ticket>,
+    (tab, expect): (i64, String),
+) -> Result<Value, Fail> {
+    let deadline = Instant::now() + ACT_TIMEOUT;
+    let mut progress = Progress::new();
+    for step in steps {
+        let stop = stop_before_step(ticket, deadline).or_else(|| {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match origin_of_tab(server, profile, tab, left) {
+                Ok(origin) if origin == expect => None,
+                Ok(_) => Some(fail(
+                    "origin_mismatch",
+                    "The tab is on a different site than the owner approved.",
+                )),
+                Err(e) => Some(e),
+            }
+        });
+        if let Some((code, message)) = stop {
+            if progress.steps.is_empty() {
+                return Err((code, message));
+            }
+            progress.error = Some(json!({ "code": code, "message": message }));
+            break;
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        let sent = json!({ "step": step, "tab_id": tab });
+        let reply = server
+            .send_command(Some(profile), "act", &sent, left)
+            .map_err(|e| bridge_fail(&e))
+            .and_then(|r| unwrap_reply(&r));
+        match reply {
+            Ok(piece) => progress.take(&piece),
+            Err(e) if progress.steps.is_empty() => return Err(e),
+            Err((code, message)) => {
+                progress.error = Some(json!({ "code": code, "message": message }));
+            }
+        }
+        if progress.error.is_some() {
+            break;
+        }
+    }
+    Ok(progress.into_reply(steps.len()))
+}
+
+fn act(server: &ProbeServer, op: &str, params: &Value) -> Result<Value, Fail> {
+    let tier = browser_policy::classify(op, params);
+    let sent = extension_params(op, params)?;
+    let session = session_of(params)?;
+    let profile = profile_of(server, params)?;
+    let target = act_target(params)?;
+    let ticket = match tier {
+        Tier::Granted => Some(GRANT.admit(&session, &profile).ok_or_else(|| {
+            fail(
+                "grant_required",
+                "Acting in the browser needs the owner's grant. Call the `grant` action: it asks the owner on a card.",
+            )
+        })?),
+        _ => {
+            browser_approval::consume(&format!("browser.{op}"), params).map_err(approval_fail)?;
+            None
+        }
+    };
+    let steps: Vec<Value> = match sent.get("steps").and_then(Value::as_array) {
+        Some(list) => list.clone(),
+        None => vec![sent["step"].clone()],
+    };
+    run_steps(server, &steps, &profile, ticket.as_ref(), target)
+}
+
+fn run(server: &ProbeServer, op: &str, params: &Value) -> Result<Value, Fail> {
+    if browser_policy::classify(op, params) == Tier::Blocked {
+        return Err(fail("blocked", browser_policy::HARD_BLOCK_MESSAGE));
+    }
+    if matches!(op, "act" | "act_batch") {
+        return act(server, op, params);
+    }
+    let sent = extension_params(op, params)?;
+    let profile = params.get("profile").and_then(Value::as_str);
+    let reply = server
+        .send_command(profile, op, &sent, timeout_for(op))
+        .map_err(|e| bridge_fail(&e))?;
+    unwrap_reply(&reply)
+}
+
+/// Ends the grants of the session that asked, or every grant when the caller names none. Takes
+/// no bridge lock and waits for no command in flight.
+fn revoke(params: &Value) -> Value {
+    match browser_approval::verified_session(params) {
+        Some(session) => GRANT.end_session(&session),
+        None => GRANT.end_all(),
+    }
+    json!({ "granted": false })
+}
+
+fn grant(server: &ProbeServer, params: &Value) -> Result<Value, Fail> {
+    if browser_policy::classify("grant", params) == Tier::Blocked {
+        return Err(fail("blocked", browser_policy::HARD_BLOCK_MESSAGE));
+    }
+    let session = session_of(params)?;
+    let profile = profile_of(server, params)?;
+    browser_approval::consume("browser.grant", params).map_err(approval_fail)?;
+    GRANT.start(&session, &profile);
+    Ok(json!({ "granted_for_secs": browser_policy::GRANT_TTL.as_secs() }))
+}
+
 /// Answers a `browser.*` method.
 pub(crate) fn call(method: &str, params: &Value) -> Result<Value, Fail> {
-    let guard = BRIDGE.lock().expect("bridge lock poisoned");
-    let Some(server) = guard.as_ref() else {
+    if method == "browser.revoke" {
+        return Ok(revoke(params));
+    }
+    let server = BRIDGE.lock().expect("bridge lock poisoned").clone();
+    let Some(server) = server else {
         return Err(bridge_fail(&ChromeBridgeError::ChromeNotRunning));
     };
-    answer(server, method, params)
+    answer(&server, method, params)
 }
 
 fn answer(server: &ProbeServer, method: &str, params: &Value) -> Result<Value, Fail> {
@@ -349,15 +610,8 @@ fn answer(server: &ProbeServer, method: &str, params: &Value) -> Result<Value, F
             }
             Ok(json!({ "profiles": profiles }))
         }
-        "browser.grant" => {
-            gate("grant", params)?;
-            GRANT.start();
-            Ok(json!({ "granted_for_secs": browser_policy::GRANT_TTL.as_secs() }))
-        }
-        "browser.revoke" => {
-            GRANT.end();
-            Ok(json!({ "granted": false }))
-        }
+        "browser.grant" => grant(server, params),
+        "browser.revoke" => Ok(revoke(params)),
         "browser.tabs"
         | "browser.focus"
         | "browser.open"

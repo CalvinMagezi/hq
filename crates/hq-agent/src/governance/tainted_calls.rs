@@ -161,6 +161,8 @@ pub(super) fn tainted_reason_for(
     }
     match tool {
         "harness_session_send" => Some("would type into a running coding agent".into()),
+        // An open the model composed after outside text can carry what it read in the address.
+        hq_tools::browser::TOOL => browser_open_reason(args, taint),
         // Made by the owner's own words once; after outside text the owner is asked, not refused.
         hq_tools::job_card::TOOL if hq_tools::job_card::changes_hq(args) => {
             Some("would make a job card".into())
@@ -176,6 +178,26 @@ pub(super) fn tainted_reason_for(
         // `web_fetch` and `web_search` never ask: `web_refusal` decides them mechanically.
         _ => hq_tools::device_actions::tainted_reason(tool, args),
     }
+}
+
+/// Why a `browser` `open` in a session that read outside text must ask the owner, or `None`. The
+/// address carries bytes the model chose when it has a fragment, or a query nobody showed the
+/// model, and a tab on a site the owner did not name is a place to send them. Only an address
+/// that arrived from outside exactly, or a bare path on a site the owner named, opens free.
+fn browser_open_reason(args: &Value, taint: &TaintTracker) -> Option<String> {
+    if args.get("action").and_then(Value::as_str) != Some("open") {
+        return None;
+    }
+    let raw = args.get("url").and_then(Value::as_str)?.trim();
+    let url = url::Url::parse(raw).ok()?;
+    let bare = url.query().is_none() && url.fragment().is_none();
+    let named = url.host_str().is_some_and(|h| taint.owner_named_host(h))
+        && data_bytes(&url) <= MAX_UNASKED_URL_DATA_BYTES;
+    let seen = url.fragment().is_none() && taint.url_seen(raw);
+    (!(seen || named && bare)).then(|| {
+        "would open an address the chat composed in the owner's browser after it read outside text"
+            .into()
+    })
 }
 
 /// Why a write to HQ's identity note is refused, or `None`. The note shows the owner what HQ

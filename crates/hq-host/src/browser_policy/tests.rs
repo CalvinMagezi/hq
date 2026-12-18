@@ -68,11 +68,61 @@ fn a_plain_call_is_not_blocked() {
 #[test]
 fn a_grant_starts_ends_and_lapses() {
     let g = Grant::new();
-    assert!(!g.live());
-    g.start();
-    assert!(g.live());
-    g.end();
-    assert!(!g.live());
-    *g.0.lock().unwrap() = Some(Instant::now() - Duration::from_secs(1));
-    assert!(!g.live());
+    assert!(g.admit("s1", "p1").is_none());
+    g.start("s1", "p1");
+    let ticket = g.admit("s1", "p1").unwrap();
+    assert!(g.still(&ticket));
+    g.end_session("s1");
+    assert!(!g.still(&ticket));
+    assert!(g.admit("s1", "p1").is_none());
+    g.start("s1", "p1");
+    let late = g.admit("s1", "p1").unwrap();
+    g.held()
+        .get_mut(&("s1".to_string(), "p1".to_string()))
+        .unwrap()
+        .0 = Instant::now() - Duration::from_secs(1);
+    assert!(!g.still(&late));
+    assert!(g.admit("s1", "p1").is_none());
+}
+
+#[test]
+fn a_grant_belongs_to_its_session_and_profile() {
+    let g = Grant::new();
+    g.start("s1", "p1");
+    assert!(g.admit("s2", "p1").is_none(), "another session");
+    assert!(g.admit("s1", "p2").is_none(), "another profile");
+    let ticket = g.admit("s1", "p1").unwrap();
+    g.end_session("s1");
+    g.start("s1", "p1");
+    assert!(
+        !g.still(&ticket),
+        "a grant made after a revoke is not the old one"
+    );
+    g.end_all();
+    assert!(g.admit("s1", "p1").is_none());
+}
+
+#[test]
+fn origins_compare_by_scheme_host_and_port() {
+    assert_eq!(
+        origin_of("HTTPS://Example.com/a?b=1#c").as_deref(),
+        Some("https://example.com")
+    );
+    assert_ne!(
+        origin_of("https://example.com"),
+        origin_of("http://example.com")
+    );
+    assert_ne!(
+        origin_of("https://example.com"),
+        origin_of("https://example.com:8443")
+    );
+    assert_ne!(
+        origin_of("https://a.example.com"),
+        origin_of("https://example.com")
+    );
+    assert!(origin_of("javascript:alert(1)").is_none());
+    assert!(origin_of("file:///etc/hosts").is_none());
+    assert!(carries_data("https://a.example/p?q=1"));
+    assert!(carries_data("https://a.example/p#frag"));
+    assert!(!carries_data("https://a.example/p"));
 }

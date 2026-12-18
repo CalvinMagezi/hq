@@ -9,7 +9,9 @@
 //!   it, and the extension checks the same rule on its own.
 
 use serde_json::Value;
+use std::collections::HashMap;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 /// How long one owner grant lets ordinary steps run.
@@ -104,48 +106,84 @@ pub fn classify(action: &str, args: &Value) -> Tier {
     }
 }
 
-/// The key a Tier 2 call carries to the host: the digest of its other parameters. The `browser`
-/// tool sets it only after governance spent an owner card on exactly that call, and the host
-/// refuses a Tier 2 call without it, so a caller that skips the tool layer cannot start a grant
-/// or an upload by naming the method.
-pub const APPROVAL_PARAM: &str = "_hq_approval";
-
-/// The approval value for these host parameters (the `_hq_*` keys never count toward it).
-pub fn approval_for(params: &Value) -> String {
-    hq_core::approval_key::args_digest(params)
+/// The scheme, host and port of a web address, lowercased, or `None` for anything that is not a
+/// plain http(s) address. Two addresses are the same origin when these strings are equal.
+pub fn origin_of(url: &str) -> Option<String> {
+    let parsed = url::Url::parse(url).ok()?;
+    matches!(parsed.scheme(), "http" | "https")
+        .then(|| parsed.origin().ascii_serialization())
+        .filter(|o| o != "null")
 }
 
-/// Whether `params` carry the approval that matches them.
-pub fn approved(params: &Value) -> bool {
-    params
-        .get(APPROVAL_PARAM)
-        .and_then(Value::as_str)
-        .is_some_and(|a| a == approval_for(params))
+/// Whether a web address carries data after the path: a query or a fragment. A page can put
+/// what the model read into either, so an open of one is a way to send it out.
+pub fn carries_data(url: &str) -> bool {
+    url::Url::parse(url).is_ok_and(|u| u.query().is_some() || u.fragment().is_some())
 }
 
-/// The owner's session grant for Tier 1 steps. It lives in the host, never in what the model
-/// sends, so a page or a prompt cannot forge one.
+/// Who a grant belongs to: the session that asked and the Chrome profile it was for.
+type Holder = (String, String);
+
+/// One live grant: when it ends, and a number that tells it from a later grant to the same holder.
+type Lease = (Instant, u64);
+
+/// The owner's session grants for Tier 1 steps. They live in the host, never in what the model
+/// sends, so a page or a prompt cannot forge one, and each belongs to one session and one Chrome
+/// profile: another session, or the same session in another profile, has none.
 #[derive(Default)]
-pub struct Grant(Mutex<Option<Instant>>);
+pub struct Grant {
+    held: Mutex<HashMap<Holder, Lease>>,
+    next: AtomicU64,
+}
+
+/// What a running batch holds from the moment it was admitted. `Grant::still` says whether the
+/// grant it was admitted under is still the live one, so a revoke or an expiry stops the batch at
+/// its next step.
+#[derive(Debug, Clone)]
+pub struct Ticket {
+    holder: Holder,
+    lease: Lease,
+}
 
 impl Grant {
-    pub const fn new() -> Self {
-        Self(Mutex::new(None))
+    pub fn new() -> Self {
+        Self::default()
     }
 
-    pub fn start(&self) {
-        *self.0.lock().expect("grant lock poisoned") = Some(Instant::now() + GRANT_TTL);
+    fn held(&self) -> std::sync::MutexGuard<'_, HashMap<Holder, Lease>> {
+        self.held.lock().expect("grant lock poisoned")
     }
 
-    pub fn end(&self) {
-        *self.0.lock().expect("grant lock poisoned") = None;
+    pub fn start(&self, session: &str, profile: &str) {
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        self.held().insert(
+            (session.to_string(), profile.to_string()),
+            (Instant::now() + GRANT_TTL, id),
+        );
     }
 
-    pub fn live(&self) -> bool {
-        self.0
-            .lock()
-            .expect("grant lock poisoned")
-            .is_some_and(|until| Instant::now() < until)
+    /// Ends one session's grants, in every profile.
+    pub fn end_session(&self, session: &str) {
+        self.held().retain(|(s, _), _| s != session);
+    }
+
+    /// Ends every grant.
+    pub fn end_all(&self) {
+        self.held().clear();
+    }
+
+    /// The ticket of this holder's live grant, or `None`.
+    pub fn admit(&self, session: &str, profile: &str) -> Option<Ticket> {
+        let holder = (session.to_string(), profile.to_string());
+        let lease = *self.held().get(&holder)?;
+        (Instant::now() < lease.0).then_some(Ticket { holder, lease })
+    }
+
+    /// Whether the grant `ticket` was admitted under is still the holder's live one.
+    pub fn still(&self, ticket: &Ticket) -> bool {
+        self.held()
+            .get(&ticket.holder)
+            .is_some_and(|lease| *lease == ticket.lease && Instant::now() < lease.0)
     }
 }
 

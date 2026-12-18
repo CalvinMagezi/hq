@@ -163,3 +163,53 @@ async fn a_card_step_without_the_governance_marker_never_reaches_a_computer() {
     marked[MARKER_ARG] = json!(hq_core::approval_key::args_digest(&grant));
     assert!(authorised(&marked));
 }
+
+#[test]
+fn an_act_is_pinned_to_the_named_or_active_tab_and_its_origin() {
+    let tabs = json!({"tabs": [
+        {"id": 3, "active": false, "url": "https://b.example/x"},
+        {"id": 4, "active": true, "url": "HTTPS://A.example/page?q=1"},
+        {"id": 5, "active": false, "url": "chrome://settings"},
+    ]});
+    assert_eq!(
+        resolve_target(&tabs, None).unwrap(),
+        (4, "https://a.example".into())
+    );
+    assert_eq!(
+        resolve_target(&tabs, Some(3)).unwrap(),
+        (3, "https://b.example".into())
+    );
+    assert!(resolve_target(&tabs, Some(5)).is_err(), "not a web page");
+    assert!(resolve_target(&tabs, Some(99)).is_err(), "no such tab");
+}
+
+#[test]
+fn the_session_is_the_runtimes_word_and_is_signed_for_the_host() {
+    assert_eq!(session_of(&json!({})), None);
+    assert_eq!(
+        session_of(&json!({SESSION_ARG: "web:t1", "_hq_caller_session": "x"})).as_deref(),
+        Some("web:t1")
+    );
+    let mut params = json!({});
+    add_session(&mut params, "web:t1").unwrap();
+    assert_eq!(
+        browser_approval::verified_session(&params).as_deref(),
+        Some("web:t1")
+    );
+    params[browser_approval::SESSION_PARAM] = json!("web:t2");
+    assert_eq!(browser_approval::verified_session(&params), None);
+}
+
+#[test]
+fn an_approval_the_tool_mints_is_bound_to_method_params_and_session() {
+    let mut params = json!({"profile": "p1"});
+    add_session(&mut params, "web:t1").unwrap();
+    let token = browser_approval::issue("browser.grant", &params, "web:t1").unwrap();
+    params[browser_approval::APPROVAL_PARAM] = json!(token);
+    assert!(browser_approval::consume("browser.act", &params).is_err());
+    assert!(browser_approval::consume("browser.grant", &params).is_ok());
+    assert!(
+        browser_approval::consume("browser.grant", &params).is_err(),
+        "single use"
+    );
+}
