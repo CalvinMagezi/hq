@@ -73,7 +73,7 @@ private fun AgentDots(agents: List<AgentState>) {
     }
 }
 
-private val AgentState.color: Color
+internal val AgentState.color: Color
     get() = when (this) {
         AgentState.WORKING -> Tokens.BrandBlue
         AgentState.IDLE -> Tokens.Muted

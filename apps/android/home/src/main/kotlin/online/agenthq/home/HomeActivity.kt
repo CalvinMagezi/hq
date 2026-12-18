@@ -5,8 +5,10 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Color
 import android.os.Bundle
 import android.view.Gravity
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.Toast
@@ -19,8 +21,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.toDrawable
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -46,7 +50,7 @@ class HomeActivity : ComponentActivity() {
             showRecovery()
             return
         }
-        home = HomeSession(this, savedInstanceState).also { it.show() }
+        home = HomeSession(this, savedInstanceState, ::onActingStop).also { it.show() }
     }
 
     override fun onStart() {
@@ -80,6 +84,8 @@ class HomeActivity : ComponentActivity() {
         home?.closeDrawer()
     }
 
+    private fun onActingStop() = Unit
+
     private fun showRecovery() {
         val frame = FrameLayout(this)
         val button = Button(this).apply {
@@ -103,11 +109,22 @@ class HomeActivity : ComponentActivity() {
     }
 }
 
-private class HomeSession(private val activity: HomeActivity, savedState: Bundle?) {
+private class HomeSession(
+    private val activity: HomeActivity,
+    savedState: Bundle?,
+    private val onStopActing: () -> Unit,
+    private val modeSource: ModeSource = ModeStore(activity.filesDir),
+    private val digestSource: DigestSource = NoDigestSource,
+    private val actingSource: ActingSource = NotActing,
+) {
     private val repository = LauncherRepository(activity.applicationContext)
+    private val wallpaper = ViewModelProvider(activity)[HomeWallpaper::class.java]
     val widgets = HomeWidgetHost(activity, repository, savedState).also { repository.validWidget = it::isValid }
     private var hqJob: Job? = null
     private var hqState by mutableStateOf<HqState?>(null)
+    private var mode by mutableStateOf(modeSource.mode.value)
+    private var digest by mutableStateOf<DigestState>(DigestState.Unavailable)
+    private var acting by mutableStateOf(false)
     private var locked by mutableStateOf(true)
     private var drawerOpening by mutableStateOf<DrawerOpening?>(null)
     private var observingLock = false
@@ -116,10 +133,19 @@ private class HomeSession(private val activity: HomeActivity, savedState: Bundle
     }
 
     fun show() {
+        // Let Android composite the wallpaper behind Home.
+        activity.window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+        activity.window.setBackgroundDrawable(Color.TRANSPARENT.toDrawable())
         val bars = SystemBarStyle.dark(Tokens.Ground.toArgb())
         activity.enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         activity.setContent {
-            HomeScreen(repository, widgets, hqState, locked, drawerOpening, { drawerOpening = it })
+            HomeIcons(repository.iconStyle, repository.snapshot?.apps) {
+                HomeScreen(
+                    repository, widgets, hqState, locked, drawerOpening, { drawerOpening = it },
+                    HomeHqControls(mode, ::persistMode, digest, acting, onStopActing),
+                    wallpaper,
+                )
+            }
         }
     }
 
@@ -128,6 +154,9 @@ private class HomeSession(private val activity: HomeActivity, savedState: Bundle
         repository.start()
         observeLock()
         hqJob = activity.lifecycleScope.launch {
+            launch { modeSource.mode.collect { mode = it } }
+            launch { digestSource.rows.collect { digest = it } }
+            launch { actingSource.acting.collect { acting = it } }
             HqStateSource(activity.applicationContext).states.collect { hqState = it }
         }
     }
@@ -136,6 +165,8 @@ private class HomeSession(private val activity: HomeActivity, savedState: Bundle
         hqJob?.cancel()
         hqJob = null
         hqState = null
+        digest = DigestState.Unavailable
+        acting = false
         locked = true
         if (observingLock) {
             activity.unregisterReceiver(lockReceiver)
@@ -143,6 +174,10 @@ private class HomeSession(private val activity: HomeActivity, savedState: Bundle
         }
         repository.stop()
         widgets.stop()
+    }
+
+    private fun persistMode(mode: Mode) {
+        if (!modeSource.save(mode)) activity.showMessage(R.string.mode_save_failed)
     }
 
     fun closeDrawer() {

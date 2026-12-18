@@ -86,6 +86,8 @@ final class Alerts {
                 example.hq.spike.capture.OutboxSender.flushNow(c);
                 example.hq.spike.capture.Widgets.refreshTasks(c);
                 example.hq.spike.home.HqStateFeed.refresh(c);
+                // A calendar meeting or the night hours start and end a phone mode here, with no screen open.
+                example.hq.spike.modes.ModeRunner.tick(c);
             } catch (Exception e) {
                 // Kotlin does not declare the IOExceptions it throws, so Java sees them only here; nothing in this step may end the poll loop.
                 Log.w(HubService.TAG, "outbox flush failed: " + e.getClass().getSimpleName());

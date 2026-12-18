@@ -19,6 +19,7 @@ internal data class HqState(
     val updatedAt: Long,
     val activeTaskTitle: String? = null,
     val newestApprovalTitle: String? = null,
+    val tasksRunning: Int = 0,
 ) {
     fun isStale(now: Long): Boolean = updatedAt < now - TEN_MINUTES_MS
 
@@ -33,12 +34,14 @@ internal data class HqState(
                 require(timestamp is Int || timestamp is Long)
                 val updatedAt = (timestamp as Number).toLong()
                 require(approvals >= 0 && updatedAt > 0)
+                val tasks = encoded.optJSONObject("tasks")
                 HqState(
                     approvals,
                     parseAgents(encoded.getJSONArray("agents")),
                     updatedAt,
-                    encoded.optJSONObject("tasks")?.optionalTitle("activeTitle"),
+                    tasks?.optionalTitle("activeTitle"),
                     encoded.optionalTitle("newestApproval"),
+                    (tasks?.opt("running") as? Int)?.coerceAtLeast(0) ?: 0,
                 ).takeUnless { it.isStale(now) }
             }.getOrNull()
         }

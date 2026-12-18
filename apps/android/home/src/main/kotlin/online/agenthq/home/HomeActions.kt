@@ -39,8 +39,14 @@ internal class HomeActions(
     fun finishEditing() {
         if (!edit { it.layout.prunePages() }) return
         arrangement.editing = false
-        val last = (repository.snapshot?.layout?.pageCount ?: 1) - 1
+        val last = (repository.snapshot?.layout?.pageCount ?: 1).toPagerPage() - 1
         if (pager.currentPage > last) scope.launch { pager.scrollToPage(last) }
+    }
+
+    val iconStyle: IconStyle get() = repository.iconStyle
+
+    fun cycleIconStyle() {
+        if (!repository.cycleIconStyle()) showError(R.string.icon_style_save_failed)
     }
 
     fun toggleMotion() {
@@ -48,7 +54,7 @@ internal class HomeActions(
     }
 
     fun drop(source: HomePress, position: Offset) {
-        val destination = arrangement.hit(position, pager.currentPage, drawer = false)?.cell ?: return
+        val destination = arrangement.hit(position, pager.currentPage.toHomePage(), drawer = false)?.cell ?: return
         val id = source.app.id
         val origin = source.target.cell
         edit { snapshot ->
@@ -62,7 +68,7 @@ internal class HomeActions(
     }
 
     fun dropWidget(source: WidgetPress, position: Offset) {
-        val destination = arrangement.hit(position, pager.currentPage, drawer = false)?.cell as? HomeCell.Grid ?: return
+        val destination = arrangement.hit(position, pager.currentPage.toHomePage(), drawer = false)?.cell as? HomeCell.Grid ?: return
         edit { it.layout.moveWidget(source.widget.appWidgetId, destination) }
     }
 

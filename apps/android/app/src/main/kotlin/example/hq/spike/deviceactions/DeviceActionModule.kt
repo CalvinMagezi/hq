@@ -1,5 +1,6 @@
 package example.hq.spike.deviceactions
 
+import example.hq.spike.control.Rung
 import example.hq.spike.data.ChatEvent
 import org.json.JSONObject
 
@@ -21,6 +22,8 @@ interface RequestLedger {
 interface DeviceActionModule {
     val actions: Set<String>
     val wireVersion: Int
+    /** The control rung this module's actions belong to. Null for the older modules, which keep their own permission checks. */
+    val rung: Rung? get() = null
     fun run(action: ChatEvent.DeviceAction): DeviceOutcome
 }
 

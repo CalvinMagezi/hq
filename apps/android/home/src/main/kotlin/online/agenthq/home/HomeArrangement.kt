@@ -17,9 +17,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.LayoutDirection
 import kotlinx.coroutines.delay
 
 private const val EDGE_HOLD_MS = 600L
@@ -154,19 +152,18 @@ internal fun Modifier.homeTarget(arrangement: HomeArrangement, target: HomeTarge
 @Composable
 internal fun FlipPageAtEdge(arrangement: HomeArrangement, pager: PagerState, pageCount: Int) {
     val edge = with(LocalDensity.current) { Tokens.SwipeDistance.toPx() }
-    val direction = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
     val width = arrangement.root?.size?.width ?: 0
     val step = when {
         (arrangement.dragged == null && arrangement.draggedWidget == null) || width == 0 -> 0
-        arrangement.position.x < edge -> -direction
-        arrangement.position.x > width - edge -> direction
+        arrangement.position.x < edge -> -1
+        arrangement.position.x > width - edge -> 1
         else -> 0
     }
     LaunchedEffect(step, pager, pageCount) {
         if (step == 0) return@LaunchedEffect
         while (true) {
             val next = pager.currentPage + step
-            if (next !in 0 until pageCount) break
+            if (next !in FIRST_HOME_PAGE until pageCount.toPagerPage()) break
             delay(EDGE_HOLD_MS)
             pager.scrollToPage(next)
         }

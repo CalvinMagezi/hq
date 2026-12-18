@@ -1,6 +1,8 @@
 package example.hq.spike.deviceactions
 
 import android.util.Log
+import example.hq.spike.control.AuditLine
+import example.hq.spike.control.ControlGate
 import example.hq.spike.data.ChatConnection
 import example.hq.spike.data.ChatEvent
 import example.hq.spike.data.HqClient
@@ -37,6 +39,7 @@ class DeviceActionHandler(
     private val registry: DeviceActionRegistry,
     private val now: () -> Instant = Instant::now,
     private val log: (String) -> Unit = { Log.i(TAG, it) },
+    private val gate: ControlGate? = null,
 ) {
     /** Action ids seen in this process, so a pending list and the socket never run one twice. */
     private val seen = ConcurrentHashMap.newKeySet<String>()
@@ -68,7 +71,21 @@ class DeviceActionHandler(
         if (!seen.add(action.actionId)) return
         if (expired(action)) { log("device_action ${action.actionId} phase=expired"); return }
         if (!ackSent(action.actionId)) return
-        val outcome = withContext(Dispatchers.IO) { module.run(action) }
+        val rung = module.rung
+        val token = if (rung != null && gate != null) gate.begin(rung, action.name) else null
+        if (rung != null && gate != null && token == null) {
+            // The rung is off or the owner pressed Stop: nothing runs, and HQ is told in a code, not left waiting.
+            log("device_action ${action.actionId} phase=refused outcome=$CONTROL_OFF")
+            post(action.actionId, JSONObject().put("outcome", CONTROL_OFF))
+            return
+        }
+        val outcome = try {
+            withContext(Dispatchers.IO) { module.run(action) }
+        } catch (e: Throwable) {
+            if (token != null && rung != null) gate?.end(token, action.name, rung, AuditLine.Outcome.Failed)
+            throw e
+        }
+        if (token != null && rung != null) gate?.end(token, action.name, rung, AuditLine.Outcome.Ok)
         log("device_action ${action.actionId} phase=done outcome=${outcome.code}")
         if (!outcome.alreadySettled) post(action.actionId, outcome.toJson())
     }
@@ -100,5 +117,7 @@ class DeviceActionHandler(
 
     private companion object {
         const val TAG = "DeviceAction"
+        /** The code HQ gets when the rung an action belongs to is off. */
+        const val CONTROL_OFF = "control_off"
     }
 }

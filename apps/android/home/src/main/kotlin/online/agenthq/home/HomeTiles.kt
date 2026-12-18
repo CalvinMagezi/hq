@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -45,8 +46,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
-import androidx.core.graphics.drawable.toBitmap
 import kotlin.math.roundToInt
 
 @Composable
@@ -143,7 +144,7 @@ private fun AppTile(app: LaunchableApp, dock: Boolean, modifier: Modifier) {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        val hasIcon = AppIcon(app, dock, if (dock) app.label else null)
+        val hasIcon = appIcon(app, dock, if (dock) app.label else null)
         if (!dock || !hasIcon) {
             BasicText(
                 app.label,
@@ -156,14 +157,10 @@ private fun AppTile(app: LaunchableApp, dock: Boolean, modifier: Modifier) {
 }
 
 @Composable
-private fun AppIcon(app: LaunchableApp, dock: Boolean, description: String?): Boolean {
-    val density = LocalDensity.current
+private fun appIcon(app: LaunchableApp, dock: Boolean, description: String?): Boolean {
     val size = if (dock) Tokens.DockIcon else Tokens.AppIcon
-    val pixels = with(density) { size.roundToPx() }
-    val dpi = (density.density * android.util.DisplayMetrics.DENSITY_DEFAULT).toInt()
-    val bitmap = remember(app, pixels, dpi) {
-        runCatching { app.info.getBadgedIcon(dpi).toBitmap(pixels, pixels).asImageBitmap() }.getOrNull()
-    } ?: return false
+    val renderer = LocalHomeIcons.current
+    val bitmap = remember(app, renderer) { renderer.bitmapFor(app)?.asImageBitmap() } ?: return false
     Image(bitmap, description, Modifier.size(size))
     return true
 }
@@ -178,7 +175,7 @@ internal fun DraggedHomeIcon(arrangement: HomeArrangement) {
         }.size(Tokens.TouchTarget).background(Tokens.Panel, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        if (!AppIcon(app, dock = false, description = null)) {
+        if (!appIcon(app, dock = false, description = null)) {
             BasicText(app.label, style = TextStyle(color = Tokens.Ink, fontSize = 12.sp), maxLines = 1)
         }
     }
@@ -186,22 +183,33 @@ internal fun DraggedHomeIcon(arrangement: HomeArrangement) {
 
 @Composable
 internal fun PageDots(page: Int, count: Int) {
-    val description = stringResource(R.string.page_indicator, page + 1, count)
+    val description = if (page == TODAY_PAGE) stringResource(R.string.today)
+        else stringResource(R.string.page_indicator, page, count.toHomePage())
+    val indices = 0 until count
+    val order = if (LocalLayoutDirection.current == LayoutDirection.Rtl) indices.reversed() else indices
     Row(
         Modifier.fillMaxWidth().padding(vertical = Tokens.Gap).semantics { contentDescription = description },
         horizontalArrangement = Arrangement.spacedBy(Tokens.Gap, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        repeat(count) { index ->
-            Box(Modifier.size(Tokens.Indicator).background(if (index == page) Tokens.BrandBlue else Tokens.Hairline, CircleShape))
+        for (index in order) {
+            val size = if (index == TODAY_PAGE) Tokens.TodayIndicator else Tokens.Indicator
+            val color = if (index == page) Tokens.BrandBlue else if (index == TODAY_PAGE) Tokens.Muted else Tokens.Hairline
+            Box(Modifier.size(size).background(color, CircleShape))
         }
     }
 }
 
 @Composable
-internal fun HomeButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun HomeButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
     Box(
         modifier.sizeIn(minWidth = Tokens.TouchTarget, minHeight = Tokens.TouchTarget)
-            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = Tokens.Inset),
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = Tokens.Inset),
         contentAlignment = Alignment.Center,
     ) {
         BasicText(label, style = TextStyle(color = Tokens.Ink, fontSize = 16.sp))

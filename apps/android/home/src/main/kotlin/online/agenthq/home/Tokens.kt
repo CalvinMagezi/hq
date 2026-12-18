@@ -18,6 +18,9 @@ internal object Tokens {
     val Inset = 12.dp
     val Gap = 8.dp
     val Indicator = 6.dp
+    val TodayIndicator = 4.dp
+    val PanelBorder = 1.dp
+    val ActingSlot = TouchTarget
     val AppIcon = 44.dp
     val DockIcon = 36.dp
     val TileHeight = 72.dp

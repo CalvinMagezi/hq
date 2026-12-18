@@ -45,6 +45,9 @@ object HqStateFeed {
         }
     }
 
+    /** Whether the HQ launcher is installed, so Settings shows its switch. */
+    fun launcherInstalled(c: Context): Boolean = wanted(c)
+
     private fun wanted(c: Context): Boolean = try {
         c.packageManager.getPackageInfo(HOME_PACKAGE, 0); true
     } catch (e: android.content.pm.PackageManager.NameNotFoundException) { false }
