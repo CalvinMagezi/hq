@@ -588,8 +588,8 @@ fn grant(server: &ProbeServer, params: &Value) -> Result<Value, Fail> {
         return Err(fail("blocked", browser_policy::HARD_BLOCK_MESSAGE));
     }
     // Read before the owner's card is spent: a revoke from here on beats this grant.
-    let seen = GRANT.revokes();
     let session = session_of(params, "browser.grant")?;
+    let seen = GRANT.revokes(&session);
     let profile = profile_of(server, params)?;
     browser_approval::consume("browser.grant", params).map_err(approval_fail)?;
     if !GRANT.start(&session, &profile, seen) {

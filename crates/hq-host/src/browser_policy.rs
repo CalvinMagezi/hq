@@ -134,9 +134,24 @@ type Lease = (Instant, u64);
 pub struct Grant {
     held: Mutex<HashMap<Holder, Lease>>,
     next: AtomicU64,
-    /// Counts revokes. A grant starts only if none happened since the call that asked for it read
-    /// this, so a revoke that returned cannot be undone by a grant still in flight.
-    revokes: AtomicU64,
+    /// Counts revokes, one count for every session together and one per session. A grant starts
+    /// only if neither moved since the call that asked for it read them, so a revoke that
+    /// returned cannot be undone by a grant still in flight, and another session's revoke does
+    /// not get in its way.
+    revokes: Mutex<Revokes>,
+}
+
+#[derive(Default)]
+struct Revokes {
+    all: u64,
+    by_session: HashMap<String, u64>,
+}
+
+/// What [`Grant::revokes`] read: pass it back to [`Grant::start`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Seen {
+    all: u64,
+    session: u64,
 }
 
 /// What a running batch holds from the moment it was admitted. `Grant::still` says whether the
@@ -157,16 +172,25 @@ impl Grant {
         self.held.lock().expect("grant lock poisoned")
     }
 
-    /// How many revokes have happened. Read it before asking the owner, hand it to [`Grant::start`].
-    pub fn revokes(&self) -> u64 {
-        self.revokes.load(Ordering::SeqCst)
+    fn counts(&self) -> std::sync::MutexGuard<'_, Revokes> {
+        self.revokes.lock().expect("revoke count lock poisoned")
     }
 
-    /// Starts a grant, unless a revoke happened since `seen` (from [`Grant::revokes`]). Returns
-    /// whether it started.
-    pub fn start(&self, session: &str, profile: &str, seen: u64) -> bool {
+    /// The revoke counts that matter to `session`. Read them before asking the owner, hand them
+    /// to [`Grant::start`].
+    pub fn revokes(&self, session: &str) -> Seen {
+        let counts = self.counts();
+        Seen {
+            all: counts.all,
+            session: counts.by_session.get(session).copied().unwrap_or(0),
+        }
+    }
+
+    /// Starts a grant, unless a revoke of this session or of everything happened since `seen`
+    /// (from [`Grant::revokes`]). Returns whether it started.
+    pub fn start(&self, session: &str, profile: &str, seen: Seen) -> bool {
         let mut held = self.held();
-        if self.revokes() != seen {
+        if self.revokes(session) != seen {
             return false;
         }
         let id = self.next.fetch_add(1, Ordering::Relaxed);
@@ -180,14 +204,18 @@ impl Grant {
     /// Ends one session's grants, in every profile.
     pub fn end_session(&self, session: &str) {
         let mut held = self.held();
-        self.revokes.fetch_add(1, Ordering::SeqCst);
+        *self
+            .counts()
+            .by_session
+            .entry(session.to_string())
+            .or_insert(0) += 1;
         held.retain(|(s, _), _| s != session);
     }
 
     /// Ends every grant.
     pub fn end_all(&self) {
         let mut held = self.held();
-        self.revokes.fetch_add(1, Ordering::SeqCst);
+        self.counts().all += 1;
         held.clear();
     }
 

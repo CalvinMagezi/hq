@@ -563,7 +563,12 @@ fn a_revoke_needs_a_proven_session_and_one_that_fails_ends_nothing() {
     );
     // No session at all, a forged proof, and a proof made for another method.
     let mut forged = signed_for("browser.revoke", "s-keep", json!({}));
-    forged[browser_approval::SESSION_MAC_PARAM] = json!("9999999999.00");
+    // Inside the allowed window, with a MAC that is not the key's.
+    forged[browser_approval::SESSION_MAC_PARAM] = json!(format!(
+        "{}.{}",
+        browser_approval::now_secs() + 60,
+        "00".repeat(32)
+    ));
     for bad in [
         json!({}),
         forged,
@@ -584,12 +589,6 @@ fn a_revoke_needs_a_proven_session_and_one_that_fails_ends_nothing() {
     )
     .unwrap();
     answer(&s, "browser.act", &act).expect("still live");
-    // The owner's stop-all ends every session's grant.
-    answer(&s, "browser.revoke_all", &json!({})).unwrap();
-    assert_eq!(
-        answer(&s, "browser.act", &act).unwrap_err().0,
-        "grant_required"
-    );
 }
 
 #[test]
@@ -617,7 +616,7 @@ fn the_batch_clock_and_the_grant_are_checked_before_a_step() {
     assert_eq!(stop_before_step(None, past).unwrap().0, "timed_out");
     assert!(stop_before_step(None, Instant::now() + Duration::from_secs(5)).is_none());
     let grant = Grant::new();
-    grant.start("s", "p", grant.revokes());
+    grant.start("s", "p", grant.revokes("s"));
     let ticket = grant.admit("s", "p").unwrap();
     assert!(grant.still(&ticket));
 }

@@ -243,6 +243,18 @@ test("locate says when something covers the control, and a label over its own in
   assert.equal(ask("locate", { ref: "e1" }).covered, true, "collapsed");
 });
 
+test("a control inside an open shadow tree is looked up in its own root, not reported as its host", () => {
+  const btn = el("button", {}, "Go");
+  const host = el("div", {});
+  const { ask, document } = page([btn]);
+  ask("look");
+  btn.getRootNode = () => ({ elementFromPoint: () => btn });
+  document.top = host;
+  assert.equal(ask("locate", { ref: "e1" }).covered, false, "the shadow root says the button is on top");
+  btn.getRootNode = () => ({ elementFromPoint: () => host });
+  assert.equal(ask("locate", { ref: "e1" }).covered, true, "something else is on top inside the root");
+});
+
 test("a frame is found by its address only when exactly one has it, and says if it is covered", () => {
   const { ask, document } = page([]);
   const frame = (src, left) => ({ src, clientLeft: 0, clientTop: 0, getBoundingClientRect: () => ({ left, top: 30, width: 200, height: 100 }) });

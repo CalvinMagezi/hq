@@ -642,6 +642,8 @@ async function confirmFocusOnly(tabId, frameId, step) {
   if (!confirmed?.ok) throw new CmdError(confirmed?.code ?? "focus_mismatch", confirmed?.message ?? "the frame did not answer");
 }
 
+const POINT_KINDS = new Set(["click", "hover", "check", "uncheck", "scroll"]);
+
 async function cdpStep(tab, frameId, step) {
   return await withDebugger(tab.id, async (target) => {
     if (step.kind === "upload") {
@@ -669,12 +671,18 @@ async function cdpStep(tab, frameId, step) {
     if (spot.sensitive && step.sensitive !== true) {
       throw new CmdError("approval_required", `${spot.sensitive} needs the owner's approval`);
     }
-    if (spot.covered) {
-      throw new CmdError("target_covered", "another element covers that control, so a click on it would land elsewhere");
+    // Only a step that aims at a point needs the point checked: where the frame sits and whether
+    // anything covers the control. Focus and fill go through the frame, not through coordinates.
+    let x = 0;
+    let y = 0;
+    if (POINT_KINDS.has(step.kind)) {
+      if (spot.covered) {
+        throw new CmdError("target_covered", "another element covers that control, so a click on it would land elsewhere");
+      }
+      const off = await frameOffset(tab.id, frameId, { x: spot.x, y: spot.y });
+      x = spot.x + off.x;
+      y = spot.y + off.y;
     }
-    const off = await frameOffset(tab.id, frameId, { x: spot.x, y: spot.y });
-    const x = spot.x + off.x;
-    const y = spot.y + off.y;
     switch (step.kind) {
       case "click":
       case "hover":

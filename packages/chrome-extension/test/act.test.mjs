@@ -427,3 +427,22 @@ test("an upload whose marker the page copied, or moved before or after, sends no
   assert.match(a.result.error.message, /check where they went/);
   assert.ok(movedAfter.frameCalls.some((f) => f.hq === "unmark_upload"));
 });
+
+test("focus and fill never need the point checks: a covered or look-alike frame does not stop them", async () => {
+  const framesList = [
+    { frameId: 0, parentFrameId: -1, url: "https://example.com/a" },
+    { frameId: 2, parentFrameId: 0, url: "https://pay.example.net/f" },
+  ];
+  const ext = boot({
+    frames: framesList,
+    onFrame: frames({
+      locate: () => ({ ok: true, x: 10, y: 20, checked: false, covered: true }),
+      iframe_rect: () => ({ ok: false, code: "ambiguous_frame", message: "two frames" }),
+      confirm_focus: () => ({ ok: true }),
+    }),
+  });
+  const res = await ext.run({ op: "act", step: { kind: "fill", ref: "f2:e1", text: "hi", trusted: true } });
+  assert.equal(res.result.ok, true, JSON.stringify(res.result));
+  assert.ok(ext.cdpCalls.some((c) => c.method === "Input.insertText"));
+  assert.equal(ext.frameCalls.some((c) => c.hq === "iframe_rect"), false);
+});

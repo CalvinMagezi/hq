@@ -461,12 +461,19 @@
     return perform(step, el);
   }
 
+  // What is on top at (x, y), looked up in the root `node` lives in, so an element in an open
+  // shadow tree is not reported as its host.
+  function hitAt(node, x, y) {
+    const root = node.getRootNode?.();
+    const scope = root && root !== document && typeof root.elementFromPoint === "function" ? root : document;
+    return typeof scope.elementFromPoint === "function" ? scope.elementFromPoint(x, y) : null;
+  }
+
   // Whether something other than `el` (or a part of it, or its own label) sits at the point a
   // trusted click would land, such as an overlay: the click would go to that instead.
   function covered(el, { x, y, w, h }) {
     if (w <= 0 || h <= 0) return true;
-    if (typeof document.elementFromPoint !== "function") return false;
-    const top = document.elementFromPoint(x, y);
+    const top = hitAt(el, x, y);
     if (!top || top === el || el.contains?.(top) === true) return false;
     return top.closest?.("label")?.control !== el;
   }
@@ -493,8 +500,8 @@
     const x = Math.round(r.left + (frame.clientLeft || 0));
     const y = Math.round(r.top + (frame.clientTop || 0));
     let hidden = false;
-    if (Number.isFinite(msg.px) && Number.isFinite(msg.py) && typeof document.elementFromPoint === "function") {
-      const top = document.elementFromPoint(x + msg.px, y + msg.py);
+    if (Number.isFinite(msg.px) && Number.isFinite(msg.py)) {
+      const top = hitAt(frame, x + msg.px, y + msg.py);
       hidden = Boolean(top) && top !== frame;
     }
     return { ok: true, x, y, covered: hidden };
