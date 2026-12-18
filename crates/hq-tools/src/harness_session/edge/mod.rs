@@ -462,6 +462,7 @@ async fn spawn_inner(
         limits: env.limits,
         session_id: id.clone(),
         escalator,
+        network: progress::global_gate(),
     });
     drive_in_background(machine, goal);
     if let Some(slot) = job_slot {
@@ -636,6 +637,7 @@ pub fn stop(db: &Arc<Database>, id: &str) -> Result<Value> {
             limits: Limits::default(),
             session_id: id.to_string(),
             escalator: None,
+            network: progress::global_gate(),
         }),
     };
     machine.finish_stopped(phase);
@@ -680,6 +682,7 @@ pub fn resume(db: &Arc<Database>, id: &str, setup: Env) -> Result<Value> {
         limits: setup.limits,
         session_id: id.to_string(),
         escalator: None,
+        network: progress::global_gate(),
     });
     drive_in_background(machine, goal);
     Ok(

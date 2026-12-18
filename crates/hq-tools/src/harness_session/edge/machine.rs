@@ -159,6 +159,8 @@ pub struct Limits {
 
 /// The decline of one push, for leaving the declared scope, that blocks the session.
 const MAX_SCOPE_DECLINES: u32 = 3;
+/// Times one operation is re-run after the network drops under it, before the failure is reported.
+const MAX_OFFLINE_RETRIES: u32 = 5;
 /// HQ is woken again about an unanswered escalation after this many looks (an hour at the
 /// default pause).
 const SCOPE_REWAKE_POLLS: u32 = 720;
@@ -188,6 +190,8 @@ pub struct Machine {
     pub session_id: String,
     /// Optional escalator run immediately when the session blocks with `local_build_needed:`.
     pub escalator: Option<Arc<dyn super::escalate::Escalator>>,
+    /// Connectivity gate this session pauses on; the process-wide one in production.
+    pub network: Arc<super::progress::NetworkGate>,
 }
 
 /// Where the machine is in its walk; a checkpoint's phase maps back onto one of these.
@@ -200,12 +204,12 @@ enum Stage {
     Diagnose,
 }
 
-enum Halt {
+pub(super) enum Halt {
     Stopped(Phase),
     Failed(String),
 }
 
-type Step<T> = std::result::Result<T, Halt>;
+pub(super) type Step<T> = std::result::Result<T, Halt>;
 
 impl Machine {
     fn event(&self, kind: &str, detail: serde_json::Value) {
@@ -241,14 +245,38 @@ impl Machine {
         self.check_stop(phase)
     }
 
+    /// Runs a network operation, pausing first when offline. When it fails and connectivity is now
+    /// reported down (it dropped after the preflight), waits for the network and runs it again
+    /// instead of surfacing the transport error. Only for operations that are safe to repeat.
+    pub(super) async fn online_retry<T, F, Fut>(&self, at: Phase, mut op: F) -> Step<Result<T>>
+    where
+        F: FnMut() -> Fut,
+        Fut: std::future::Future<Output = Result<T>>,
+    {
+        let mut retries = 0;
+        loop {
+            self.wait_if_offline(at).await?;
+            match op().await {
+                Err(e) if !self.network.is_online() && retries < MAX_OFFLINE_RETRIES => {
+                    retries += 1;
+                    super::logs::append(
+                        &self.session_id,
+                        &format!("network dropped during {}, will retry: {e:#}", at.as_str()),
+                    );
+                }
+                other => return Ok(other),
+            }
+        }
+    }
+
     async fn wait_if_offline(&self, at: Phase) -> Step<()> {
-        if super::progress::is_network_online() {
+        if self.network.is_online() {
             return Ok(());
         }
         super::logs::append(&self.session_id, "paused: waiting for network");
         self.event("network_paused", json!({ "phase": at.as_str() }));
         super::progress::emit_for_session(&self.db, &self.session_id);
-        super::progress::wait_for_network().await;
+        self.network.wait_online().await;
         self.check_stop(at)?;
         super::logs::append(&self.session_id, "resumed: network restored");
         self.event("network_resumed", json!({ "phase": at.as_str() }));
@@ -611,7 +639,6 @@ impl Machine {
     }
 
     async fn publish_once(&self, goal: &str) -> Result<(), PublishError> {
-        self.wait_if_offline(Phase::Publishing).await?;
         let row = self.row().map_err(fail)?;
         let branch = row
             .branch
@@ -642,18 +669,19 @@ impl Machine {
                     .join("\n")
             ));
         }
-        let url = match self
-            .steps
-            .publish(Publish {
-                workspace: &self.session_id,
-                repo: &row.repo,
-                branch: &branch,
-                message: &title,
-                title: &title,
-                body: &body,
+        let published = self
+            .online_retry(Phase::Publishing, || {
+                self.steps.publish(Publish {
+                    workspace: &self.session_id,
+                    repo: &row.repo,
+                    branch: &branch,
+                    message: &title,
+                    title: &title,
+                    body: &body,
+                })
             })
-            .await
-        {
+            .await?;
+        let url = match published {
             Ok(url) => url,
             Err(e) => {
                 super::logs::append(&self.session_id, &format!("publish failed: {e:#}"));
@@ -733,11 +761,11 @@ impl Machine {
     /// Clones the repository, records the checkout and the network bytes it cost, and, for a
     /// takeover, puts the checkout on the branch it continues.
     async fn clone_checkout(&self, row: &hq_db::edge_sessions::EdgeRow) -> Step<PathBuf> {
-        self.wait_if_offline(Phase::Cloning).await?;
         let path = self
-            .steps
-            .clone_repo(&self.session_id, &row.repo)
-            .await
+            .online_retry(Phase::Cloning, || {
+                self.steps.clone_repo(&self.session_id, &row.repo)
+            })
+            .await?
             .map_err(|e| Halt::Failed(format!("{e:#}")))?;
         let bytes = self.steps.clone_bytes(&self.session_id).await;
         let (id, p) = (self.session_id.clone(), path.display().to_string());
@@ -930,8 +958,10 @@ impl Machine {
         let mut noted_running = false;
         for _ in 0..self.limits.max_polls {
             self.check_stop(Phase::WaitingCi)?;
-            self.wait_if_offline(Phase::WaitingCi).await?;
-            match self.steps.ci(&row.repo, &row.branch).await {
+            let polled = self
+                .online_retry(Phase::WaitingCi, || self.steps.ci(&row.repo, &row.branch))
+                .await?;
+            match polled {
                 Ok(Ci::Running) => {
                     if !noted_running {
                         super::logs::append(&self.session_id, "ci check: running");

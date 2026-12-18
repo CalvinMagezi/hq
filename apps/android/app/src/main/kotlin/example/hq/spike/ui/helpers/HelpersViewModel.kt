@@ -10,6 +10,7 @@ import example.hq.spike.data.HqClient.HelperHost
 import example.hq.spike.data.HqClient.HelperRow
 import example.hq.spike.data.HqServices
 import example.hq.spike.data.pollWhileShown
+import example.hq.spike.data.queueEdgeMerge
 import example.hq.spike.data.HqUnavailable
 import org.json.JSONObject
 import java.time.LocalDateTime
@@ -522,11 +523,12 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             val prompt = w().s(R.string.edge_diff_merge_prompt, pr)
-            HqServices.get(getApplication()).connection.sendChat(
-                content = prompt,
-                threadId = thread,
-                clientId = "edge-merge-${System.currentTimeMillis()}",
-            )
+            val services = HqServices.get(getApplication())
+            if (!services.chatOutbox.queueEdgeMerge(thread, prompt, System.currentTimeMillis())) {
+                say(HelperWords.followFailed(w(), null))
+                return@launch
+            }
+            services.chatSender.pump()
             if (_state.value.open?.id == o.id) _state.update { it.copy(followed = thread) }
         }
     }

@@ -31,8 +31,57 @@ pub struct EdgeProgressEvent {
 type ProgressListener = Arc<dyn Fn(&EdgeProgressEvent) + Send + Sync>;
 
 static LISTENER: LazyLock<Mutex<Option<ProgressListener>>> = LazyLock::new(Default::default);
-static NETWORK_ONLINE: AtomicBool = AtomicBool::new(true);
-static NETWORK_NOTIFY: LazyLock<Notify> = LazyLock::new(Notify::new);
+static GATE: LazyLock<Arc<NetworkGate>> = LazyLock::new(|| Arc::new(NetworkGate::default()));
+
+/// Connectivity flag plus a wakeup for paused sessions. The process shares one ([`global_gate`]);
+/// tests build their own so parallel tests cannot flip each other's state.
+pub struct NetworkGate {
+    online: AtomicBool,
+    notify: Notify,
+}
+
+impl Default for NetworkGate {
+    fn default() -> Self {
+        Self {
+            online: AtomicBool::new(true),
+            notify: Notify::new(),
+        }
+    }
+}
+
+impl NetworkGate {
+    pub fn is_online(&self) -> bool {
+        self.online.load(Ordering::Acquire)
+    }
+
+    /// Returns the previous online state and wakes paused waiters when connectivity returns.
+    pub fn set_online(&self, online: bool) -> bool {
+        let prev = self.online.swap(online, Ordering::AcqRel);
+        if online {
+            self.notify.notify_waiters();
+        }
+        prev
+    }
+
+    /// Suspends without polling until the gate is online.
+    pub async fn wait_online(&self) {
+        loop {
+            let notified = self.notify.notified();
+            tokio::pin!(notified);
+            // notify_waiters only wakes registered waiters, so register before the re-check.
+            notified.as_mut().enable();
+            if self.is_online() {
+                return;
+            }
+            notified.await;
+        }
+    }
+}
+
+/// The process-wide gate the host network callback drives.
+pub fn global_gate() -> Arc<NetworkGate> {
+    GATE.clone()
+}
 
 /// Installs (or clears) the process-wide listener for live `hq-edge` progress events.
 pub fn set_progress_listener(listener: Option<ProgressListener>) {
@@ -103,31 +152,18 @@ pub fn snapshot_for_session(db: &Arc<Database>, session_id: &str) -> Option<Edge
 
 /// Returns whether the host/phone currently reports network connectivity.
 pub fn is_network_online() -> bool {
-    NETWORK_ONLINE.load(Ordering::Acquire)
+    GATE.is_online()
 }
 
 /// Updates connectivity state from the host/Android network callback and wakes any paused sessions
 /// when connectivity returns. Returns the previous online state.
 pub fn set_network_online(online: bool) -> bool {
-    let prev = NETWORK_ONLINE.swap(online, Ordering::AcqRel);
-    if online {
-        NETWORK_NOTIFY.notify_waiters();
-    }
-    prev
+    GATE.set_online(online)
 }
 
 /// Suspends without polling or burning CPU until [`is_network_online`] becomes true.
 pub async fn wait_for_network() {
-    loop {
-        let notified = NETWORK_NOTIFY.notified();
-        tokio::pin!(notified);
-        // notify_waiters only wakes registered waiters, so register before the re-check.
-        notified.as_mut().enable();
-        if is_network_online() {
-            return;
-        }
-        notified.await;
-    }
+    GATE.wait_online().await
 }
 
 #[cfg(test)]
@@ -136,44 +172,55 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     #[tokio::test]
-    async fn wait_for_network_pauses_until_online_without_busy_loop() {
-        set_network_online(false);
-        assert!(!is_network_online());
+    async fn wait_online_pauses_until_online_without_busy_loop() {
+        let gate = Arc::new(NetworkGate::default());
+        gate.set_online(false);
+        assert!(!gate.is_online());
 
         let woken = Arc::new(AtomicUsize::new(0));
-        let w = woken.clone();
+        let (w, g) = (woken.clone(), gate.clone());
         let handle = tokio::spawn(async move {
-            wait_for_network().await;
+            g.wait_online().await;
             w.fetch_add(1, Ordering::SeqCst);
         });
 
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
         assert_eq!(woken.load(Ordering::SeqCst), 0);
 
-        set_network_online(true);
+        gate.set_online(true);
         handle.await.unwrap();
         assert_eq!(woken.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]
-    async fn wait_for_network_returns_immediately_when_online() {
-        set_network_online(true);
-        tokio::time::timeout(std::time::Duration::from_millis(200), wait_for_network())
+    async fn wait_online_returns_immediately_when_online() {
+        let gate = NetworkGate::default();
+        tokio::time::timeout(std::time::Duration::from_millis(200), gate.wait_online())
             .await
             .expect("online must not block");
     }
 
     #[tokio::test]
-    async fn wait_for_network_survives_flip_between_check_and_await() {
+    async fn wait_online_survives_flip_between_check_and_await() {
+        let gate = Arc::new(NetworkGate::default());
         for _ in 0..50 {
-            set_network_online(false);
-            let waiter = tokio::spawn(wait_for_network());
+            gate.set_online(false);
+            let g = gate.clone();
+            let waiter = tokio::spawn(async move { g.wait_online().await });
             tokio::task::yield_now().await;
-            set_network_online(true);
+            gate.set_online(true);
             tokio::time::timeout(std::time::Duration::from_millis(500), waiter)
                 .await
                 .expect("wakeup lost")
                 .unwrap();
         }
+    }
+
+    #[test]
+    fn gates_do_not_share_state() {
+        let (a, b) = (NetworkGate::default(), NetworkGate::default());
+        a.set_online(false);
+        assert!(!a.is_online());
+        assert!(b.is_online());
     }
 }

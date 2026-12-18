@@ -24,8 +24,10 @@ data class EdgeDiffSummary(
     val files: List<EdgeDiffFile> = emptyList(),
     /** Every changed file; [files] lists only the first ones. */
     val filesChanged: Int = files.size,
+    /** Size of the full `out_of_scope` list, which can name files beyond the ones in [files]. */
+    val outOfScopeCount: Int = files.count { it.outOfScope },
 ) {
-    val hasOutOfScope: Boolean get() = files.any { it.outOfScope }
+    val hasOutOfScope: Boolean get() = outOfScopeCount > 0 || files.any { it.outOfScope }
     val isEmpty: Boolean get() = files.isEmpty()
 
     companion object {
@@ -50,6 +52,7 @@ data class EdgeDiffSummary(
                 totalRemoved = o.optInt("removed", 0),
                 files = files,
                 filesChanged = o.optInt("files", files.size),
+                outOfScopeCount = outside.size,
             )
         }
     }
