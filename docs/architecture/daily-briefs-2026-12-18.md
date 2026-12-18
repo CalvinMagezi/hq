@@ -6,7 +6,7 @@ and 1330 as they stand today. Nothing here is built until a section says so.
 
 ## 1. The ask, in one paragraph
 
-Three times a day, in Calvin's own time (Kampala), HQ says one short thing without being asked.
+Three times a day, in the owner's own time (Kampala), HQ says one short thing without being asked.
 Morning: what we can look at today. Midday: what is moving. Evening: what got done, what is still
 open, and what could run overnight or start tomorrow. It must cost almost nothing to run, say
 nothing at all when there is nothing to say (new install, empty vault, nothing new), and show up as
@@ -26,7 +26,7 @@ one clean card with large one-tap actions: Got it, Kick off, Snooze, Skip.
    inbox item is only a pointer. Apps fetch the brief and draw the same card.
 5. **Kick off goes through the front door.** The tap sends an owner message naming task ids only,
    built by the server and sent by the app on the ordinary chat path. The job card, the spawn caps,
-   the envelope and the approval card all apply exactly as if Calvin had typed it. No brief ever
+   the envelope and the approval card all apply exactly as if the owner had typed it. No brief ever
    starts a helper by itself.
 
 ## 3. What exists today (traced)
@@ -288,7 +288,7 @@ Rust-side size caps: payload at most 4 KB, 14 rows, 90 characters a row. A build
 
 ## 7. Model polish, not built
 
-If Calvin ever wants softer wording: one call per brief on the background route
+If the owner ever wants softer wording: one call per brief on the background route
 (`BackgroundWork::Background`, PR 1324), input at most 700 tokens of counts and catalog phrases
 (no titles), output at most 120 tokens, at most three a day, skipped when the signature is
 unchanged, recorded under origin `brief`. At about 6.7 credits a neon call that is 20 credits a day
@@ -303,12 +303,12 @@ never building it. A switch `briefs.polish` would be the seam.
 | S2 | Daemon task `briefs` replacing `daily-brief`, prefs keys, source `brief`, own budget, item emit, ledger, `hq usage` block, docs `docs/BRIEFS.md`, changelog | hq-cli, hq-core, hq-db | Unit with fake clock: Kampala slots, late window, restart idempotent, quiet hours, back-off, budget exemption pinned |
 | S3 | Routes in 4.9 and the inbox `before_answer` hook | hq-web | Unit and route tests: auth, undo, kickoff re-check, stale brief, source scan |
 | S4 | Web card (chat idle slot, inbox), Now strip yields to a live brief, settings card `briefs` | apps/hq-web, hq-web | vitest with mocked API, `bun run build` |
-| S5 | Android card, inbox row, notice words, settings renderer | apps/android | Compiled in CI only. Waits for Calvin's card tap. Batched with other Android work |
+| S5 | Android card, inbox row, notice words, settings renderer | apps/android | Compiled in CI only. Waits for the owner's card tap. Batched with other Android work |
 
 S1 to S4 can merge on green CI. Nothing in S1 to S4 can be seen on a real phone or Mac until a
 release is installed.
 
-## 9. Decisions for Calvin (recommended default applied unless he says otherwise)
+## 9. Decisions for the owner (recommended default applied unless the owner says otherwise)
 
 1. **Briefs exempt from the shared three-a-day nudge cap, with their own cap of three.**
    Recommended. The alternative starves the notices that matter (disk, lanes, silent computer).

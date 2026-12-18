@@ -9,6 +9,12 @@
 # argument or $AGENT_HQ_DENYLIST, plus the PERSONAL_DENYLIST environment
 # variable. The extra lists live outside the repo so they never ship. Paths in
 # .personal-data-allow (one per line) are skipped in the working-tree scan.
+#
+# The working-tree scan also treats the copyright holder named in LICENSE as private: each word of
+# the name (three letters or more, any letter case) is a finding anywhere except in the copyright
+# and "Publisher:" lines that credit the holder. The name is read from LICENSE, so it is never typed
+# into this repository's scan files and a fork guards its own owner. Repository coordinates such as
+# `owner/repo`, `ghcr.io/owner/...` and `@owner` stay fine: a word only counts when it stands alone.
 # Output names files and line numbers only, never the matched text. Any tool
 # error (grep status 2 or above, sed or git failure) fails the scan.
 set -euo pipefail
@@ -38,6 +44,29 @@ patterns() { grep -vE '^(#|!|[[:space:]]*$)' "$1" || [ $? -eq 1 ]; }
 
 benign_re=$({ grep -E '^!' "$BASELINE" || [ $? -eq 1 ]; } | sed 's/^!//' | paste -sd'|' -)
 [ -n "$benign_re" ] || benign_re='^$'
+
+# The copyright holder's own name (working tree only: history keeps what was written then).
+ci_word() {
+    local w=$1 out="" c i
+    for ((i = 0; i < ${#w}; i++)); do
+        c=${w:i:1}
+        case $c in [A-Za-z]) out+="[${c^^}${c,,}]" ;; *) out+=$c ;; esac
+    done
+    printf '%s' "$out"
+}
+holder=""
+if [ "$history" -eq 0 ] && [ -f LICENSE ]; then
+    holder=$(sed -nE 's/^Copyright \(c\) [0-9]{4}(-[0-9]{4})?[[:space:]]+//p' LICENSE | head -1 | sed -E 's/[,;].*$//; s/[[:space:]]+$//; s/\.$//')
+fi
+if [ -n "$holder" ]; then
+    for w in $holder; do
+        w=${w//[^A-Za-z]/}
+        [ "${#w}" -ge 3 ] || continue
+        printf '\\b%s\\b\n' "$(ci_word "$w")" >> "$deny"
+    done
+    holder_re=$(printf '%s' "$holder" | sed -E 's/[][\\.*^$(){}?+|\/]/\\&/g')
+    benign_re="$benign_re|Copyright \\(c\\) [0-9]{4}(-[0-9]{4})?[[:space:]]+$holder_re|Publisher:[[:space:]]+$holder_re"
+fi
 # A control character as the sed delimiter, so patterns may contain any printable character.
 d=$'\001'
 strip_benign() { sed -E "s${d}(${benign_re})${d}${d}g"; }

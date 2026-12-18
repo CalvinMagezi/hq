@@ -736,8 +736,8 @@ mod tests {
     #[test]
     fn a_chosen_name_becomes_a_plain_slug_and_never_a_path() {
         assert_eq!(
-            slug_name("Calvin's MacBook Pro", PEER, &[]),
-            "calvin-s-macbook-pro"
+            slug_name("Ana's MacBook Pro", PEER, &[]),
+            "ana-s-macbook-pro"
         );
         for raw in ["../../x", "/etc/passwd", "..", "a/../../b", "\u{202e}evil"] {
             let s = slug_name(raw, PEER, &[]);

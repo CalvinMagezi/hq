@@ -30,7 +30,9 @@ cd apps/hq-web && bun install && bun run build   # web UI
 more detail (they are also the instructions AI assistants read in this repo).
 Copy `.env.example` for local environment variables. Never commit real keys,
 tokens, chat ids, hostnames or personal data; use placeholders such as
-`example.com`.
+`example.com`. That includes the maintainer's own name: `scripts/personal-data-scan.sh`
+reads the copyright holder from `LICENSE` and fails on that name anywhere but the
+copyright lines. Write "the owner" in docs and a made-up name such as Ana in tests.
 
 ## Git hooks
 

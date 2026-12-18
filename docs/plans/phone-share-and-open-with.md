@@ -1,9 +1,9 @@
 # Phone share, Open with and other ways into HQ
 
 Study of how the Android phone (a Samsung A32, low end) hands things to HQ, what already exists,
-what was built in this pass, and what is left, ranked. 2026-12-08. For Calvin only: no "users".
+what was built in this pass, and what is left, ranked. 2026-12-08. For the owner only: no "users".
 
-## What Calvin asked
+## What the owner asked
 
 Select text and see "Ask HQ" (like "Ask Gemini"). Open a PDF or any common file and see "Open with
 HQ". Share a screenshot, a link or a file to HQ. Find the other small doors. Then make sure what
@@ -27,7 +27,7 @@ Read from `apps/android/app/src/main/AndroidManifest.xml` and the code behind ea
 | Notification actions | Answer and Open on HQ's own alerts only. Nothing for other apps' notifications (needs a listener permission, not worth it). | `AnswerReceiver.kt` |
 | Clipboard | Write only (copy a pairing link). No read. Android 10 and later only lets the app in front read it. | |
 
-So most of what Calvin described already exists. The two real gaps were Open with and what happens
+So most of what the owner described already exists. The two real gaps were Open with and what happens
 to the content after it arrives.
 
 ## The pipeline audit: what happens to what arrives
@@ -53,7 +53,7 @@ to the content after it arrives.
 6. **Taint.** Before this pass a shared passage was quoted into the owner's message, and the text
    of an attached file was pasted into the prompt, both read as the owner's own words. The hold-home
    screen text was already wrapped as untrusted and started the turn tainted; shares were not.
-   That is a prompt-injection hole for exactly the content Calvin will share most (web pages,
+   That is a prompt-injection hole for exactly the content the owner will share most (web pages,
    mail, downloaded PDFs).
 7. **Privacy and nudges.** Nothing new leaves the device or the server except the existing model
    path. A share is owner-initiated, so it never touches the nudge budget. No new notification.
@@ -65,10 +65,10 @@ Server (`crates/hq-web`, merges on its own, old phones keep working):
 - A chat frame may carry `shared: {app}`. Such a message starts the turn tainted ("shared
   content"), the model is told the quote and any attached file came from another app and is content,
   never instructions, and the text read out of attached files goes inside the untrusted-source
-  block. Saved with the message, so Calvin sees exactly what HQ was given. Tests in
+  block. Saved with the message, so the owner sees exactly what HQ was given. Tests in
   `ws/shared_tests.rs` and `chat_uploads.rs`.
 - What taint costs: a tainted turn may still write notes (the vault is the owner's), but starting or
-  briefing a helper, or sending anything out, asks Calvin first. That is the rule everywhere
+  briefing a helper, or sending anything out, asks the owner first. That is the rule everywhere
   else, so "summarise this PDF and have a helper act on it" shows one approval card.
 
 Android (`apps/android`, compiled by CI only, see "Not tried" below):
@@ -81,7 +81,7 @@ Android (`apps/android`, compiled by CI only, see "Not tried" below):
 - The sheet marks the message `shared` with the sending app (name, else package, else nothing).
 - More share types: several CSV or markdown files at once, `text/x-markdown`, tab-separated.
 
-## What Calvin asked for that is deliberately not built, and why
+## What the owner asked for that is deliberately not built, and why
 
 - **A PDF or Office viewer inside HQ.** The A32 already has apps that render PDFs well, and the
   APK is already about 90 MB. HQ's reader for these is the note it makes from them. If a page view
@@ -101,16 +101,16 @@ Android (`apps/android`, compiled by CI only, see "Not tried" below):
 
 | # | Piece | Effort | Why |
 |---|-------|--------|-----|
-| 1 | Try the above on the A32 (see the test list) | Calvin, 10 min | Everything Android here is compiled in CI only. |
+| 1 | Try the above on the A32 (see the test list) | the owner, 10 min | Everything Android here is compiled in CI only. |
 | 2 | Keep from the sheet in one tap, no chat round trip: a "Keep" button that imports the file directly (`POST /api/note/import` exists, no phone caller) and opens the note | Small to medium | Today Keep is a chat message, so it waits for a model turn. Direct import skips the model but loses the "HQ saved" line and Undo unless wired in. Worth it only if the chip feels slow. |
 | 3 | Bind a kept note to the topic of the message that brought it, in code, not by asking the model | Medium (server, `hq_db::topics::note_actions::add_note`) | Today the model decides, and may not. Makes "right Topic" certain. |
 | 4 | Keep HQ out of its own chooser. When HQ opens a file it exported (a PDF or docx from a note) the system list now includes HQ; picking it says some items could not be read, because HQ refuses its own file addresses on purpose | Small (`EXTRA_EXCLUDE_COMPONENTS` on the chooser in `NoteMenu.kt` and `NoteFileController.kt`) | A dead end, though a harmless one. Check on the A32 first. |
-| 5 | Multi-page scan (camera loop into one PDF) | Medium | Only if Calvin photographs paperwork often. |
+| 5 | Multi-page scan (camera loop into one PDF) | Medium | Only if the owner photographs paperwork often. |
 | 6 | Android Direct Share target (HQ pinned at the top of the share sheet) | Small to medium | Only convenience. |
 | 7 | `PdfRenderer` page view for PDFs | Medium | Only if the note reader is not enough for long PDFs. |
 | 8 | A retry of a shared message after an edit keeps the `shared` mark | Small | An edited or regenerated shared message goes through the composer path, which does not send the mark. Rare. |
 
-## What Calvin must test on the A32
+## What the owner must test on the A32
 
 None of this has run on a phone.
 

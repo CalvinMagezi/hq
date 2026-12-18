@@ -1087,7 +1087,7 @@ async fn a_comment_from_a_launched_agent_is_authored_by_its_attested_session() {
 
 #[tokio::test]
 async fn other_callers_keep_the_author_they_name() {
-    assert_eq!(comment_as(None, Some("calvin")).await, "calvin");
+    assert_eq!(comment_as(None, Some("ana")).await, "ana");
     assert_eq!(comment_as(None, None).await, "unknown");
 }
 
@@ -1103,7 +1103,7 @@ async fn a_launched_agent_reaches_only_its_own_task_through_the_task_tools() {
         let t = tool("task_create");
         let title = title.to_string();
         async move {
-            t.execute(json!({"title": title, "created_by": "calvin"}))
+            t.execute(json!({"title": title, "created_by": "ana"}))
                 .await
                 .unwrap()
         }
@@ -3183,13 +3183,9 @@ async fn deleting_archives_and_restoring_brings_it_back_and_only_an_archived_tas
         .to_string();
     assert!(err.contains("archive it first"), "{err}");
 
-    let gone = call_tool(
-        &tools,
-        "task_delete",
-        json!({ "id": id, "actor": "calvin" }),
-    )
-    .await
-    .unwrap();
+    let gone = call_tool(&tools, "task_delete", json!({ "id": id, "actor": "ana" }))
+        .await
+        .unwrap();
     assert_eq!(gone["archived"], true);
     assert_eq!(
         call_tool(&tools, "task_list", json!({})).await.unwrap()["total"],

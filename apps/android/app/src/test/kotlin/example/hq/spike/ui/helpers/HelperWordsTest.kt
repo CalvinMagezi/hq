@@ -340,7 +340,7 @@ class HelperWordsTest {
 
     @Test fun theRealListShapeWithNullTimesGivesAnAgeForEveryRow() {
         val json = """{"sessions":[
-            {"id":"h1","harness":"claude-code","label":"","host":"laptop","cwd":"/Users/example/Documents/HQ/kola-check","status":"stopped","agent_status":"idle","last_seen_at":null,"created_at":"2026-09-24 16:10:41","goal":null,"alive":false,"reachable":true,"archived":false},
+            {"id":"h1","harness":"claude-code","label":"","host":"laptop","cwd":"/Users/example/Documents/HQ/work-check","status":"stopped","agent_status":"idle","last_seen_at":null,"created_at":"2026-09-24 16:10:41","goal":null,"alive":false,"reachable":true,"archived":false},
             {"id":"h2","harness":"codex","label":"pilot","host":"laptop","cwd":"/work/p","status":"exited","agent_status":"done","last_seen_at":"2026-10-19 17:32:03","created_at":"2026-10-19 17:31:22","goal":"Prove it","task":null,"alive":null,"reachable":false,"detail":"host 'laptop' unreachable: no gate key at /x","archived":false}]}"""
         val rows = example.hq.spike.data.helperRows(json)
         assertEquals("", rows[0].lastSeenAt)

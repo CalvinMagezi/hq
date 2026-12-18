@@ -34,7 +34,7 @@ sub-tasks and checkpoints are the tickets; `claim_next` is the atomic checkout;
 assignees are the event trigger; `/watch` is the heartbeat; Drive on and off,
 stop and action-needed items are the board.
 
-**The Kola Academy Agentic Freelancing Virtual Internship** (September 2026
+**An agentic-freelancing virtual internship** (September 2026
 cohort), whose language this document and the code use instead of an org chart:
 
 - *Agentic Stack*, not org chart. Your stack is the set of specialists you

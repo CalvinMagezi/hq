@@ -93,7 +93,7 @@ scripts/release/verify.sh --repo OWNER/REPO --tag v0.9.1-main.57 --pubkey releas
 
 ## Private denylist
 
-`PERSONAL_DENYLIST` is a repository secret (one extended regex per line). `ci.yml` uses it only on pushes to `main`, because fork pull requests never receive secrets; pull requests run the in-repo baseline scan. Before publishing a repository, run `bash scripts/personal-data-scan.sh --history` once locally (with `PERSONAL_DENYLIST` exported) to catch anything ever added.
+`PERSONAL_DENYLIST` is a repository secret (one extended regex per line). `ci.yml` uses it only on pushes to `main`, because fork pull requests never receive secrets; pull requests run the in-repo baseline scan. Put in it what the baseline cannot know: company and client names, your own hostnames and handles. The baseline already guards the copyright holder's name, which it reads from `LICENSE`. Before publishing a repository, run `bash scripts/personal-data-scan.sh --history` once locally (with `PERSONAL_DENYLIST` exported) to catch anything ever added.
 
 
 ## Key rotation

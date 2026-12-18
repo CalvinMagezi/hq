@@ -388,7 +388,7 @@ mod tests {
     #[test]
     fn a_plain_comment_has_no_recipient_and_is_never_claimed() {
         let (db, task) = setup();
-        db.with_conn(|c| add_comment(c, &task, "calvin", "note", None))
+        db.with_conn(|c| add_comment(c, &task, "ana", "note", None))
             .unwrap();
         let comment = db.with_conn(|c| list_comments(c, &task)).unwrap().remove(0);
         assert_eq!(comment.kind, "comment");

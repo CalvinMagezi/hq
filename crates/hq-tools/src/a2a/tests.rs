@@ -1129,16 +1129,16 @@ fn a_worker_runs_as_the_delegator_unless_the_owner_listed_another_agent() {
         pick_harness("claude-code", "claude-code", &none).unwrap(),
         "claude-code"
     );
-    let err = pick_harness("claude-kola", "claude-code", &none)
+    let err = pick_harness("claude-work", "claude-code", &none)
         .unwrap_err()
         .to_string();
     assert!(err.contains("agent_host.teams.harnesses"), "{err}");
     // A delegator running as a profile hands work to its own kind by default.
     assert_eq!(
-        pick_harness("", "claude-kola", &none).unwrap(),
-        "claude-kola"
+        pick_harness("", "claude-work", &none).unwrap(),
+        "claude-work"
     );
-    assert!(pick_harness("claude-code", "claude-kola", &none).is_err());
+    assert!(pick_harness("claude-code", "claude-work", &none).is_err());
 
     let listed = vec![
         "pi".to_string(),

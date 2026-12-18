@@ -1,6 +1,6 @@
 //! The Agentic Stack (`stack:` in the config): named general-purpose agents
 //! that pull the tasks assigned to them and run each one as a single bounded
-//! job in the host. The terms come from Kola Academy's Agentic Freelancing
+//! job in the host. The terms come from an agentic-freelancing
 //! programme: a *stack* of *specialists*, each with a lane, directed toward
 //! outcomes a person reviews. See `docs/plans/agentic-stack.md`.
 

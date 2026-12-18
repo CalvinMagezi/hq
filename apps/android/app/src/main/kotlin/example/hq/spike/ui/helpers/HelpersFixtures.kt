@@ -66,10 +66,10 @@ private fun realHelpers(now: LocalDateTime): HelpersUi {
         HelperRow("r4", "claude-code", "", "laptop", "/Users/example/hq-orch-probe", "stopped", "done", at(260), at(260), "print ready then done", null, false, true, null, false),
         HelperRow("r5", "cursor", "", "laptop", "/Users/example/Documents/HQ/cursor-probe 2026-10-08 1102", "stopped", "idle", at(310), at(310), null, null, false, true, null, false),
         HelperRow("r6", "cursor", "", "laptop", "/Users/example/Documents/HQ/cursor-probe 2026-10-08 1215", "stopped", "idle", at(309), at(309), null, null, false, true, null, false),
-        HelperRow("r7", "claude-kola", "", "laptop", "/Users/example/Documents/HQ/kola-check", "stopped", "idle", at(308), at(308), null, null, false, true, null, false),
+        HelperRow("r7", "claude-work", "", "laptop", "/Users/example/Documents/HQ/work-check", "stopped", "idle", at(308), at(308), null, null, false, true, null, false),
         HelperRow("r8", "pi", "", "laptop", "/Users/example/Documents/HQ/pi-check", "stopped", "idle", at(307), at(307), null, null, false, true, null, false),
         // The oldest rows on the phone have no last-seen time at all: the server sends null, which the client reads as empty.
-        HelperRow("r9", "claude-kola", "fr034-kola-test", "laptop", "/Users/example/Documents/HQ/kola-test", "stopped", "idle", "", at(24 * 26), null, null, false, true, null, false),
+        HelperRow("r9", "claude-work", "fr034-work-test", "laptop", "/Users/example/Documents/HQ/work-test", "stopped", "idle", "", at(24 * 26), null, null, false, true, null, false),
         HelperRow("r10", "claude-code", "family-tree-app", "laptop", "/Users/example/Documents/HQ/family-tree", "exited", "done", "", at(24 * 27), null, null, false, true, null, false),
     )
     return HelpersUi(loaded = true, rows = rows, now = now)

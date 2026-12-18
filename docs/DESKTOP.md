@@ -117,7 +117,7 @@ been answered or says no, the same place says so and, for a refusal, opens Syste
 **HQ can check in and drive.** Ask HQ "what are my terminals doing" or "tell the one in hq to run the tests": HQ sees every pane's state and the end of its screen and, after the usual card, types into it (`docs/AGENT_HOST.md`, "The desktop app's terminals as a host"). It cannot start, stop or remove a terminal, and a lockdown stops its typing.
 
 **Left waiting.** A notice is for when you are at the Mac. If an agent in your terminals has stopped to ask you something and
-been left for ten minutes, HQ also raises one item in Needs you ("Claude in kola has waited 12 min for you"), so a question
+been left for ten minutes, HQ also raises one item in Needs you ("Claude in app has waited 12 min for you"), so a question
 waiting at the Mac is not lost while you are away. HQ asks the Mac's host every few minutes what the terminals show
 (`desktop.look`, without terminal titles); the item names the agent kind, the space and the computer, never what the agent
 printed, and is shown on your own devices only. It is a quiet Fyi item, not a counted decision, and it shares the daily
