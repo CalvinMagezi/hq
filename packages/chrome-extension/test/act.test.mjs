@@ -297,3 +297,16 @@ test("a screenshot masks secret fields in every frame and always unmasks", async
   const hq = ext.frameCalls.map((c) => `${c.hq}@${c.frameId}`).filter((s) => s.startsWith("shot_"));
   assert.deepEqual(hq.sort(), ["shot_mask@0", "shot_mask@4", "shot_unmask@0", "shot_unmask@4"]);
 });
+
+test("a trusted fill types nothing unless the page confirms the approved control has focus", async () => {
+  for (const [label, handlers, code] of [
+    ["focus lands elsewhere", { confirm_focus: () => ({ ok: false, code: "focus_mismatch", message: "no" }) }, "focus_mismatch"],
+    ["the field turned sensitive", { act: () => ({ ok: false, code: "approval_required", message: "no" }) }, "approval_required"],
+    ["the frame is silent", { confirm_focus: () => null }, "focus_mismatch"],
+  ]) {
+    const ext = boot({ onFrame: frames({ locate: () => ({ ok: true, x: 1, y: 1 }), ...handlers }) });
+    const res = await ext.run({ op: "act", step: { kind: "fill", ref: "e3", text: "secret", trusted: true } });
+    assert.equal(JSON.stringify(res).includes(`"${code}"`), true, `${label}: ${JSON.stringify(res)}`);
+    assert.ok(!ext.cdpCalls.some((c) => c.method === "Input.insertText"), `${label}: text must not be inserted`);
+  }
+});

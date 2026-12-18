@@ -550,7 +550,19 @@
     return { ok: true };
   }
 
+  // A trusted keystroke or insertion goes to whatever has focus, so the page confirms that the
+  // approved control is the one that does, and applies the approval rule to it once more.
+  function confirmFocus(msg) {
+    const el = resolve(msg.ref);
+    if (!el) return fail("not_found", `no element ${msg.ref}: look again, the page changed`);
+    if (document.activeElement !== el) return fail("focus_mismatch", "the focused control is not the one that was approved");
+    const risk = sensitiveReason(el);
+    if (risk && msg.sensitive !== true) return fail("approval_required", `${risk} needs the owner's approval`);
+    return { ok: true };
+  }
+
   const ACT_HANDLERS = {
+    confirm_focus: confirmFocus,
     shot_mask: maskSecrets,
     shot_unmask: unmaskSecrets,
     act,

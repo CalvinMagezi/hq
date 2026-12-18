@@ -605,12 +605,22 @@ async function cdpKey(target, key) {
   await cdp(target, "Input.dispatchKeyEvent", { type: "keyUp", ...base });
 }
 
+// Focus the approved control and prove it has focus before any trusted input goes out. Any
+// refusal or silence from the page aborts the step: nothing is typed on a guess.
+async function focusAndConfirm(tabId, frameId, step, kind = "focus") {
+  const focused = await frameCall(tabId, frameId, { hq: "act", step: { kind, ref: step.ref, sensitive: step.sensitive } });
+  if (!focused?.ok) throw new CmdError(focused?.code ?? "step_failed", focused?.message ?? "the frame did not answer");
+  const confirmed = await frameCall(tabId, frameId, { hq: "confirm_focus", ref: step.ref, sensitive: step.sensitive });
+  if (!confirmed?.ok) throw new CmdError(confirmed?.code ?? "focus_mismatch", confirmed?.message ?? "the frame did not answer");
+}
+
 async function cdpStep(tab, frameId, step) {
   return await withDebugger(tab.id, async (target) => {
     if (step.kind === "upload") {
       return await cdpUpload(tab, frameId, step, target);
     }
     if (step.kind === "press") {
+      if (step.ref) await focusAndConfirm(tab.id, frameId, step);
       // The page applies the same approval rule to a real keystroke as to a synthetic one.
       const check = await frameCall(tab.id, frameId, {
         hq: "act", step: { kind: "press", ref: step.ref, key: step.key, sensitive: step.sensitive, dry: true },
@@ -648,7 +658,7 @@ async function cdpStep(tab, frameId, step) {
       case "focus":
         return await frameCall(tab.id, frameId, { hq: "act", step: { kind: "focus", ref: step.ref, sensitive: step.sensitive } });
       case "fill":
-        await frameCall(tab.id, frameId, { hq: "act", step: { kind: "select_all", ref: step.ref, sensitive: step.sensitive } });
+        await focusAndConfirm(tab.id, frameId, step, "select_all");
         return await cdp(target, "Input.insertText", { text: step.text ?? "" });
       default:
         throw new CmdError("unsupported_trusted", `${step.kind} has no trusted form; run it without trusted`);
