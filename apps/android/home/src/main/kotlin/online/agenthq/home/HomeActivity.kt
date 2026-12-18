@@ -5,8 +5,10 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Color
 import android.os.Bundle
 import android.view.Gravity
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.Toast
@@ -19,8 +21,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.toDrawable
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -114,6 +118,7 @@ private class HomeSession(
     private val actingSource: ActingSource = NotActing,
 ) {
     private val repository = LauncherRepository(activity.applicationContext)
+    private val wallpaper = ViewModelProvider(activity)[HomeWallpaper::class.java]
     val widgets = HomeWidgetHost(activity, repository, savedState).also { repository.validWidget = it::isValid }
     private var hqJob: Job? = null
     private var hqState by mutableStateOf<HqState?>(null)
@@ -128,6 +133,9 @@ private class HomeSession(
     }
 
     fun show() {
+        // Let Android composite the wallpaper behind Home.
+        activity.window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+        activity.window.setBackgroundDrawable(Color.TRANSPARENT.toDrawable())
         val bars = SystemBarStyle.dark(Tokens.Ground.toArgb())
         activity.enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         activity.setContent {
@@ -135,6 +143,7 @@ private class HomeSession(
                 HomeScreen(
                     repository, widgets, hqState, locked, drawerOpening, { drawerOpening = it },
                     HomeHqControls(mode, ::persistMode, digest, acting, onStopActing),
+                    wallpaper,
                 )
             }
         }

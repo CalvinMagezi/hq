@@ -44,6 +44,7 @@ internal fun HomePages(
     openSearch: () -> Unit,
     widgets: HomeWidgetHost,
     hq: HomeHqControls,
+    wallpaper: HomeWallpaper,
 ) {
     val drawerLabel = stringResource(R.string.open_all_apps)
     val editLabel = stringResource(R.string.edit_home)
@@ -54,7 +55,9 @@ internal fun HomePages(
     val pages = visibility.visibleHomePages(snapshot?.layout?.pageCount ?: 1)
     val context = LocalContext.current
     Column(Modifier.fillMaxSize()) {
-        if (editing && pager.currentPage != TODAY_PAGE) WidgetEditControls(pager, arrangement, actions, widgets)
+        if (editing && pager.currentPage != TODAY_PAGE) {
+            EditControls(pager, arrangement, actions, widgets, wallpaper)
+        }
         HorizontalPager(
             state = pager,
             reverseLayout = LocalLayoutDirection.current == LayoutDirection.Rtl,
@@ -111,15 +114,16 @@ private fun ExistingHomePage(
 }
 
 @Composable
-private fun WidgetEditControls(
+private fun EditControls(
     pager: PagerState,
     arrangement: HomeArrangement,
     actions: HomeActions,
     widgets: HomeWidgetHost,
+    wallpaper: HomeWallpaper,
 ) {
     var pickerPage by remember { mutableStateOf<Int?>(null) }
     val add: (() -> Unit)? = if (widgets.adding) null else ({ pickerPage = pager.currentPage.toHomePage() })
-    HomeEditButtons(actions, add)
+    HomeEditButtons(actions, add, wallpaper)
     val page = pickerPage ?: return
     HomeWidgetPicker(widgets, close = { pickerPage = null }) { provider ->
         pickerPage = null
