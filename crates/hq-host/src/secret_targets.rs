@@ -126,6 +126,8 @@ fn check_name(name: &str) -> Result<(), Fail> {
 pub trait SecretVault {
     fn put(&self, service: &str, name: &str, value: &str) -> Result<(), Fail>;
     fn get(&self, service: &str, name: &str) -> Result<Option<String>, Fail>;
+    /// Removes an entry. A missing entry is not an error, so a repeat or a rollback is safe.
+    fn delete(&self, service: &str, name: &str) -> Result<(), Fail>;
 }
 
 /// `0600` files under `<root>/<service>/<NAME>` in a `0700` folder: the Linux fallback.
@@ -159,6 +161,18 @@ impl FileVault {
 }
 
 impl SecretVault for FileVault {
+    fn delete(&self, service: &str, name: &str) -> Result<(), Fail> {
+        check_name(name)?;
+        match fs::remove_file(self.root.join(service).join(name)) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(fail(
+                "delete_failed",
+                format!("could not remove the entry: {e}"),
+            )),
+        }
+    }
+
     fn put(&self, service: &str, name: &str, value: &str) -> Result<(), Fail> {
         check_name(name)?;
         let path = self.private_dir(service)?.join(name);
@@ -221,6 +235,23 @@ impl MacKeychain {
 }
 
 impl SecretVault for MacKeychain {
+    fn delete(&self, service: &str, name: &str) -> Result<(), Fail> {
+        check_name(name)?;
+        // Exit 44 is "item not found", which a repeat or a rollback is allowed to hit.
+        let r = self.run(
+            &["delete-generic-password", "-s", service, "-a", name],
+            None,
+            true,
+        )?;
+        match r.exit_code {
+            Some(0) | Some(44) => Ok(()),
+            _ => Err(fail(
+                "keychain_failed",
+                "the Keychain did not remove the entry",
+            )),
+        }
+    }
+
     fn put(&self, service: &str, name: &str, value: &str) -> Result<(), Fail> {
         check_name(name)?;
         if value.is_empty() {
@@ -274,7 +305,8 @@ impl SecretVault for MacKeychain {
     }
 }
 
-fn system_vault() -> Result<Box<dyn SecretVault>, Fail> {
+/// The vault this computer uses: the macOS Keychain on a Mac, owner-only files elsewhere.
+pub fn system_vault() -> Result<Box<dyn SecretVault>, Fail> {
     if cfg!(target_os = "macos") {
         Ok(Box::new(MacKeychain::locate(&exec::search_path())?))
     } else {
