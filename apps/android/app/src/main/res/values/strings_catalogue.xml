@@ -6071,4 +6071,17 @@
     <string name="brief_slot_morning">Today</string>
     <string name="brief_slot_midday">Moving</string>
     <string name="brief_slot_evening">Today in review</string>
+    <string name="control_section">HQ control of this phone</string>
+    <string name="control_intro">Each switch is off until you turn it on. HQ never reads your notifications or how you use apps. A Stop button shows whenever HQ is acting.</string>
+    <string name="control_rung1_title">Small switches</string>
+    <string name="control_rung1_detail">Lets HQ set modes and other small things you choose, such as Do Not Disturb.</string>
+    <string name="control_rung2_title">Home screen</string>
+    <string name="control_rung2_detail">Lets HQ change what the HQ home screen shows, such as its mode.</string>
+    <string name="control_rung3_title">Mac shell</string>
+    <string name="control_rung3_detail">Lets HQ on your Mac grant permissions to this phone over a USB cable. It turns off by itself after 15 minutes or when the screen goes off.</string>
+    <string name="control_rung_minutes_left">Turns off in %1$s min</string>
+    <string name="control_channel_name">HQ is acting</string>
+    <string name="control_acting_title">HQ is acting on your phone</string>
+    <string name="control_acting_text">Press Stop to end it now.</string>
+    <string name="control_acting_stop">Stop</string>
 </resources>

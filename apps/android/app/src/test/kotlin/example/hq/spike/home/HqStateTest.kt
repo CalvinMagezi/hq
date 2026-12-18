@@ -33,4 +33,20 @@ class HqStateTest {
         assertEquals(HqState.STATE_WORKING, HqState.agentState("working"))
         assertEquals(HqState.STATE_IDLE, HqState.agentState("done"))
     }
+
+    @Test fun controlFactsRoundTripAndOldJsonHasNone() {
+        val c = HqState.ControlFacts(rungs = setOf(1, 3), acting = true, actingRung = 3, expiresAtMs = 99L, stopRequested = true)
+        val s = HqState(Bridge.Linked, control = c, updatedAtMs = 5L)
+        assertEquals(s, HqState.fromJson(s.toJson()))
+        val o = org.json.JSONObject(s.toJson()).getJSONObject("control")
+        assertEquals(true, o.getJSONObject("rungs").getBoolean("3"))
+        assertEquals(false, o.getJSONObject("rungs").getBoolean("2"))
+        // A state saved before the control object existed reads as everything off.
+        assertEquals(HqState.ControlFacts(), HqState.fromJson("{\"v\":1,\"bridge\":\"linked\"}").control)
+    }
+
+    @Test fun controlFactsNeverCarryNotificationOrUsageWords() {
+        val json = HqState(control = HqState.ControlFacts(rungs = setOf(1), acting = true, actingRung = 1)).toJson().lowercase()
+        listOf("notification", "usage", "screen", "text").forEach { assertFalse(it, json.contains(it)) }
+    }
 }

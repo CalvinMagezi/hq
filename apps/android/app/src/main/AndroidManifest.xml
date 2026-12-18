@@ -143,6 +143,7 @@
                 android:value="Local-first notes and tasks hub, and the connection to devices its owner paired by QR code"/>
     </service>
     <receiver android:name=".AnswerReceiver" android:exported="false"/>
+    <receiver android:name=".control.ControlStopReceiver" android:exported="false"/>
     <receiver android:name=".ReminderWakeReceiver" android:exported="false"/>
     <!-- The phone's assistant slot. Only the system can bind the first two (BIND_VOICE_INTERACTION). -->
     <service android:name=".voice.AssistantService" android:exported="true" android:permission="android.permission.BIND_VOICE_INTERACTION">

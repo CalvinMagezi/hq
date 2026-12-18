@@ -633,6 +633,8 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
     private fun stopEverything() {
         if (_state.value.stopEverything?.busy == true) return
         _state.update { it.copy(stopEverything = StopEverythingUi(busy = true)) }
+        // One Stop for everything. The phone ends what HQ is driving first, so it works with the server out of reach.
+        example.hq.spike.control.PhoneControl.stop(getApplication<Application>())
         viewModelScope.launch {
             try {
                 val done = client.stopEverything()
