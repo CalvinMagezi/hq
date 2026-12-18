@@ -26,6 +26,7 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 
 use crate::agent_host::{AgentHostError, Host, blocking};
+use hq_host::browser_approval;
 use hq_host::browser_policy::{self, Tier};
 use hq_tool_api::registry::HqTool;
 use hq_tool_api::util::arg_str;
@@ -33,6 +34,11 @@ use hq_tool_api::util::arg_str;
 pub const TOOL: &str = "browser";
 /// Set by governance after the owner approved exactly this call (a digest of its arguments).
 pub const MARKER_ARG: &str = "_hq_native_browser";
+/// The chat the call belongs to, set by governance from the approval scope (`web:<thread>`), never
+/// the model's. The host keys the owner's grant on it.
+pub const SESSION_ARG: &str = "_hq_native_browser_session";
+/// Fallback for a caller the MCP gateway names (`harness_session::CALLER_SESSION_ARG`).
+const CALLER_SESSION_ARG: &str = "_hq_caller_session";
 
 const ACTIONS: [&str; 14] = [
     "profiles",
@@ -202,6 +208,43 @@ fn clip(s: &str, max: usize) -> String {
     s.chars().take(max).collect()
 }
 
+/// The session this call belongs to, or `None`.
+fn session_of(args: &Value) -> Option<String> {
+    [SESSION_ARG, CALLER_SESSION_ARG]
+        .iter()
+        .filter_map(|k| args.get(*k).and_then(Value::as_str))
+        .find(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// The tab an act is for and the origin it is on now, from the tab list the host returned: the
+/// named tab, or else the active one. Both go into the call, so the owner's card and the host's
+/// check cover that tab on that site only.
+fn resolve_target(tabs: &Value, wanted: Option<i64>) -> Result<(i64, String)> {
+    let list = tabs["tabs"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let tab = list
+        .iter()
+        .find(|t| match wanted {
+            Some(id) => t["id"].as_i64() == Some(id),
+            None => t["active"] == json!(true),
+        })
+        .ok_or_else(|| anyhow::anyhow!("no such tab to act on: name a `tab_id` from `tabs`."))?;
+    let id = tab["id"].as_i64().unwrap_or_default();
+    let origin = browser_policy::origin_of(tab["url"].as_str().unwrap_or("")).ok_or_else(|| {
+        anyhow::anyhow!("that tab is not on a plain web page, so it cannot be acted on.")
+    })?;
+    Ok((id, origin))
+}
+
+/// Adds the signed session to the host params, so the host can tell whose grant a call is.
+fn add_session(params: &mut Value, session: &str) -> Result<()> {
+    let proof = browser_approval::session_proof(session)
+        .map_err(|_| anyhow::anyhow!("the approval key could not be read on this machine."))?;
+    params[browser_approval::SESSION_PARAM] = json!(session);
+    params[browser_approval::SESSION_MAC_PARAM] = json!(proof);
+    Ok(())
+}
+
 /// The tab list for the model: bounded, with each page-written field clipped.
 fn tabs_reply(r: &Value) -> Value {
     let all = r["tabs"].as_array().cloned().unwrap_or_default();
@@ -363,12 +406,34 @@ impl HqTool for BrowserTool {
             blocking(move || crate::agent_host::host(Some(&named))).await??
         };
         let mut params = params_for(&action, &args);
-        if needs_owner_card(&args) {
-            let approval = browser_policy::approval_for(&params);
-            params[browser_policy::APPROVAL_PARAM] = json!(approval);
+        let needs_card = needs_owner_card(&args);
+        let session = session_of(&args);
+        let signs = matches!(action.as_str(), "act" | "act_batch" | "grant");
+        if signs && session.is_none() {
+            bail!("The browser works only from a chat the owner can answer: no session was named.");
         }
         blocking(move || {
-            host.browser(&format!("browser.{action}"), &params)
+            let method = format!("browser.{action}");
+            if matches!(action.as_str(), "act" | "act_batch") {
+                let listed = host
+                    .browser("browser.tabs", &json!({ "profile": params.get("profile") }))
+                    .map_err(|e| host_error(&host, &e))?;
+                let wanted = params.get("tab_id").and_then(Value::as_i64);
+                let (tab, origin) = resolve_target(&listed, wanted)?;
+                params["tab_id"] = json!(tab);
+                params["expect_url_origin"] = json!(origin);
+            }
+            if let Some(session) = session.as_deref().filter(|_| signs || action == "revoke") {
+                add_session(&mut params, session)?;
+            }
+            if needs_card {
+                let session = session.as_deref().unwrap_or_default();
+                let token = browser_approval::issue(&method, &params, session).map_err(|_| {
+                    anyhow::anyhow!("the approval key could not be read on this machine.")
+                })?;
+                params[browser_approval::APPROVAL_PARAM] = json!(token);
+            }
+            host.browser(&method, &params)
                 .map(|r| shape(&action, r))
                 .map_err(|e| host_error(&host, &e))
         })

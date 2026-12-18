@@ -1100,9 +1100,15 @@ async fn a_browser_grant_asks_and_a_denied_card_makes_no_host_call() {
         assert_eq!(ran.load(Ordering::SeqCst), 1);
         // A read never asks; it taints the chat, so it comes last.
         let free = run(serde_json::json!({ "action": "tabs" })).await;
+        let free_args: Value = serde_json::from_str(&free).unwrap();
         assert!(
-            !free.contains("Waiting") && !free.contains(marker),
+            !free.contains("Waiting") && free_args.get(marker).is_none(),
             "{free}"
+        );
+        assert_eq!(
+            free_args[hq_tools::browser::SESSION_ARG],
+            "web:t1",
+            "the chat, from governance"
         );
         assert_eq!(ran.load(Ordering::SeqCst), 2);
     }
