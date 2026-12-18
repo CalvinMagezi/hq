@@ -426,6 +426,7 @@ pub(crate) async fn dispatch(command: Commands, config: &HqConfig) -> Result<()>
         Commands::Skills(action) => commands::skills::run(config, action).await,
         Commands::Queue(action) => commands::queue::run(config, action).await,
         Commands::Connector(action) => commands::connector::run(config, action),
+        Commands::Principal(action) => commands::principal::run(config, action),
         Commands::Github(action) => commands::github::run(action).await,
         #[cfg(all(unix, feature = "bridge"))]
         Commands::Bridge(action) => commands::bridge::run(config, action).await,

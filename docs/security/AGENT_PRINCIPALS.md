@@ -1,0 +1,74 @@
+# Agents with a key of their own
+
+HQ is the one place the owner's work lives. Codex, Gemini and Claude are workers that connect to it.
+Each outside agent can have its own key, called a principal, so HQ can say which agent made a call,
+limit what it can use, pause it, and cut it off without touching the others.
+
+This is the first slice of the multi-agent design (vault note `Multi-Agent Vault and Coordination
+Design 2026-12-18`, workstream W1). It adds identity and profiles. Vault write locks, a typed message
+envelope and cross-agent leases come in later slices.
+
+## Use it
+
+```
+hq principal add codex-laptop --vendor openai --surface cli-local --profile notes
+hq principal list
+hq principal pause codex-laptop
+hq principal resume codex-laptop
+hq principal profile codex-laptop read
+hq principal revoke codex-laptop
+```
+
+`add` prints the key once and a ready-made snippet for Codex, Gemini CLI and Claude Code. HQ keeps
+only a hash, so a lost key means revoking the agent and adding it again. The agent sends the key as
+`Authorization: Bearer <key>` to the same `/mcp` address the owner's keys use.
+
+## Which route each agent takes
+
+Two different keys exist and they do different jobs.
+
+- **A session token** is minted by HQ for an agent HQ itself launches (Codex, Copilot, opencode, and
+  Claude Code in a terminal; Antigravity and Cursor over ACP with `hq_mcp: true`). It lives as long as
+  that session and is wired in for you (`docs/AGENT_MESSAGING.md`). Nothing to do.
+- **An agent key** (this page) is for an agent you start yourself, on any machine, or a cloud chat:
+  Gemini CLI, Codex run by hand, a Claude routine. You make the key and paste it once.
+
+Gemini CLI, in `~/.gemini/settings.json` (the key stays in an environment variable):
+
+```json
+{ "mcpServers": { "hq": { "httpUrl": "https://<your HQ address>/mcp",
+    "headers": { "Authorization": "Bearer $HQ_AGENT_KEY" } } } }
+```
+
+Antigravity takes the same `Authorization` header in its `mcp_config.json`. Use `read` unless the agent
+has to write notes.
+
+## What a profile allows
+
+| profile | tools |
+|---------|-------|
+| `read` | the read list (`SPARK_READONLY_ALLOWLIST`): vault search and read, session reads |
+| `notes` | read, plus adding and editing notes and working tasks (`NOTES_ALLOWLIST`) |
+
+A tool outside the profile answers exactly like one that does not exist. A `notes` agent cannot write
+into HQ's own folders (skills, commands, agents, system): it has no owner standing behind it to
+approve that, the same as a notes key. `worker`, `coordinator` and `full` are not offered to agents
+yet; the owner's own sessions keep their existing keys.
+
+## What is recorded
+
+Every note and task write an agent makes is attributed to `mcp:connector/pr_<name>`, so
+`note_provenance` and task history name the agent, not just "an MCP client". The gateway sets that
+name from the key. An agent cannot send its own: `_hq_*` arguments from a caller are dropped.
+
+## Pause and revoke
+
+A paused agent's calls fail with a plain message naming the agent and the command to resume it. A
+revoked agent's key never works again. Neither touches any other key. Leases an agent holds expire
+on their own time-to-live; releasing them at revoke time comes with the lease work.
+
+## Limits worth knowing
+
+- The key is a bearer secret. Do not put it in a note, a chat, or a repository. Keys are hashed at
+  rest and start with `hqp_`, so secret scanners can find a leaked one.
+- Per-agent byte budgets, lanes and the review lane are later slices.

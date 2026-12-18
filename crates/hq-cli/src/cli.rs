@@ -9,6 +9,7 @@ use crate::commands::backup::{BackupCommand, RestoreArgs};
 use crate::commands::connector::ConnectorAction;
 use crate::commands::edge::EdgeAction;
 use crate::commands::net::NetAction;
+use crate::commands::principal::PrincipalAction;
 use crate::commands::queue::QueueAction;
 use crate::commands::skills::SkillsAction;
 
@@ -760,6 +761,10 @@ pub(crate) enum Commands {
     /// The claude.ai connector: status, allow a new connection, revoke clients
     #[command(subcommand)]
     Connector(ConnectorAction),
+
+    /// Outside agents with a key of their own: add, list, pause, revoke
+    #[command(subcommand)]
+    Principal(PrincipalAction),
 
     /// Connect your own GitHub App so HQ can work on your repositories
     #[command(subcommand)]
