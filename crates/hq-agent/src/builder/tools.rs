@@ -383,6 +383,8 @@ impl SessionBuilder {
                 .and_then(|i| i.web_thread())
                 .map(str::to_string),
         ));
+        // Can HQ be left running tonight: a read from stored facts, chat only.
+        tools.push(Box::new(hq_tools::night::NightReadyTool::new(db.clone())));
         // The owner's own Chrome: native chat only, never the MCP registry, where any local
         // client could read their logged-in pages outside a chat's taint tracking.
         tools.push(Box::new(hq_tools::browser::BrowserTool::new()));
