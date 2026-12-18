@@ -13,7 +13,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.shape.CircleShape
@@ -66,10 +66,21 @@ private fun animatorEnabled(resolver: ContentResolver): Boolean =
     Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
 
 @Composable
-internal fun HomeEditButtons(done: () -> Unit, addWidget: (() -> Unit)?) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Gap, Alignment.CenterHorizontally)) {
+internal fun HomeEditButtons(actions: HomeActions, addWidget: (() -> Unit)?) {
+    val styleLabel = when (actions.iconStyle) {
+        IconStyle.System -> R.string.icon_style_system
+        IconStyle.Squircle -> R.string.icon_style_squircle
+        IconStyle.Themed -> R.string.icon_style_themed
+    }
+    FlowRow(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Gap, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Gap),
+    ) {
         if (addWidget != null) HomeButton(stringResource(R.string.add_widget), addWidget, pillModifier())
-        HomeButton(stringResource(R.string.edit_done), done, pillModifier())
+        HomeButton(stringResource(R.string.edit_done), actions::finishEditing, pillModifier())
+        val label = stringResource(R.string.icon_style, stringResource(styleLabel))
+        HomeButton(label, actions::cycleIconStyle, pillModifier())
     }
 }
 

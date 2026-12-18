@@ -48,7 +48,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
-import androidx.core.graphics.drawable.toBitmap
 import kotlin.math.roundToInt
 
 @Composable
@@ -145,7 +144,7 @@ private fun AppTile(app: LaunchableApp, dock: Boolean, modifier: Modifier) {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        val hasIcon = AppIcon(app, dock, if (dock) app.label else null)
+        val hasIcon = appIcon(app, dock, if (dock) app.label else null)
         if (!dock || !hasIcon) {
             BasicText(
                 app.label,
@@ -158,14 +157,10 @@ private fun AppTile(app: LaunchableApp, dock: Boolean, modifier: Modifier) {
 }
 
 @Composable
-private fun AppIcon(app: LaunchableApp, dock: Boolean, description: String?): Boolean {
-    val density = LocalDensity.current
+private fun appIcon(app: LaunchableApp, dock: Boolean, description: String?): Boolean {
     val size = if (dock) Tokens.DockIcon else Tokens.AppIcon
-    val pixels = with(density) { size.roundToPx() }
-    val dpi = (density.density * android.util.DisplayMetrics.DENSITY_DEFAULT).toInt()
-    val bitmap = remember(app, pixels, dpi) {
-        runCatching { app.info.getBadgedIcon(dpi).toBitmap(pixels, pixels).asImageBitmap() }.getOrNull()
-    } ?: return false
+    val renderer = LocalHomeIcons.current
+    val bitmap = remember(app, renderer) { renderer.bitmapFor(app)?.asImageBitmap() } ?: return false
     Image(bitmap, description, Modifier.size(size))
     return true
 }
@@ -180,7 +175,7 @@ internal fun DraggedHomeIcon(arrangement: HomeArrangement) {
         }.size(Tokens.TouchTarget).background(Tokens.Panel, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        if (!AppIcon(app, dock = false, description = null)) {
+        if (!appIcon(app, dock = false, description = null)) {
             BasicText(app.label, style = TextStyle(color = Tokens.Ink, fontSize = 12.sp), maxLines = 1)
         }
     }
