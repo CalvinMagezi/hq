@@ -144,7 +144,7 @@ pub(crate) fn write_system_file(vault_path: &Path, name: &str, content: &str) ->
     let dir = vault_path.join(SYSTEM_DIR);
     std::fs::create_dir_all(&dir)?;
     let path = dir.join(name);
-    std::fs::write(&path, content)?;
+    hq_core::fs_atomic::write_atomic(&path, content.as_bytes())?;
     debug!(file = name, "wrote system file");
     Ok(())
 }

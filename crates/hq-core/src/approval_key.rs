@@ -10,8 +10,42 @@ const KEY_BYTES: usize = 32;
 const HMAC_BLOCK: usize = 64;
 
 /// `<config dir>/approval.key`, next to the HQ config file.
+///
+/// A cargo test binary never gets the real install key: with no explicit `HQ_CONFIG_PATH`, it
+/// gets a throwaway key in the system temp directory instead (see [`resolve_key_path`]). So a
+/// test run cannot read, create or print the key that signs this machine's real approvals, and
+/// does not depend on what `HOME` holds.
 pub fn key_path() -> PathBuf {
-    let config = crate::config::HqConfig::config_file_path();
+    resolve_key_path(
+        std::env::var_os("HQ_CONFIG_PATH").is_some(),
+        std::env::current_exe().ok().as_deref(),
+        &std::env::temp_dir(),
+        crate::config::HqConfig::config_file_path(),
+    )
+}
+
+/// Where the key lives. `config` is the config file the install uses. A binary that cargo built
+/// for tests sits in a `deps` folder; when it was not pointed at a config file on purpose
+/// (`config_set`), its key is a throwaway one under `temp`. The name carries the user so two
+/// accounts on one machine never share a file.
+fn resolve_key_path(
+    config_set: bool,
+    exe: Option<&std::path::Path>,
+    temp: &std::path::Path,
+    config: PathBuf,
+) -> PathBuf {
+    let is_test_binary = exe
+        .and_then(|e| e.parent())
+        .and_then(|d| d.file_name())
+        .is_some_and(|n| n == "deps");
+    if is_test_binary && !config_set {
+        let user = std::env::var("USER").unwrap_or_else(|_| "user".to_string());
+        let user: String = user
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        return temp.join(format!("hq-test-approval-{user}")).join(KEY_FILE);
+    }
     config
         .parent()
         .map(PathBuf::from)
@@ -187,6 +221,57 @@ mod tests {
                 0o600
             );
         }
+    }
+
+    #[test]
+    fn a_test_binary_never_resolves_to_the_install_key() {
+        use std::path::Path;
+        let home_config = PathBuf::from("/home/me/.hq/config.yaml");
+        let temp = Path::new("/tmp");
+        let test_exe = Path::new("/work/hq/target/debug/deps/hq_db-1a2b3c");
+        let key = resolve_key_path(false, Some(test_exe), temp, home_config.clone());
+        assert!(key.starts_with("/tmp"), "{key:?}");
+        assert!(!key.starts_with("/home/me"), "{key:?}");
+        assert_eq!(key.file_name().unwrap(), KEY_FILE);
+    }
+
+    #[test]
+    fn a_real_binary_or_an_explicit_config_keeps_the_key_beside_the_config() {
+        use std::path::Path;
+        let home_config = PathBuf::from("/home/me/.hq/config.yaml");
+        let temp = Path::new("/tmp");
+        let want = PathBuf::from("/home/me/.hq/approval.key");
+        let installed = Path::new("/usr/local/bin/hq");
+        assert_eq!(
+            resolve_key_path(false, Some(installed), temp, home_config.clone()),
+            want
+        );
+        assert_eq!(
+            resolve_key_path(false, None, temp, home_config.clone()),
+            want
+        );
+        // A test that points `HQ_CONFIG_PATH` at its own folder gets the key beside that file.
+        let test_exe = Path::new("/work/hq/target/debug/deps/hq_db-1a2b3c");
+        let own = PathBuf::from("/tmp/case/config.yaml");
+        assert_eq!(
+            resolve_key_path(true, Some(test_exe), temp, own),
+            PathBuf::from("/tmp/case/approval.key")
+        );
+    }
+
+    #[test]
+    fn signing_in_a_test_process_works_without_a_home_key() {
+        // This process is a test binary, so the key is the throwaway one, made on first use.
+        let path = key_path();
+        assert!(
+            !path.starts_with(crate::config::HqConfig::hq_dir()),
+            "a test must not use {path:?}"
+        );
+        let key = load_or_create_key().unwrap();
+        let message = value_approval_message("item-1", Some("dedup"));
+        let mac = hmac_hex(&key, &message);
+        assert!(verify_hex(&key, &message, &mac));
+        assert_eq!(key, load_or_create_key().unwrap());
     }
 
     #[test]

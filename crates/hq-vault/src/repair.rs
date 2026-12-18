@@ -205,7 +205,7 @@ pub fn apply(vault: &Path, fixes: &[&Fix], ctx: &Context, opts: &Options) -> Res
         if let Some(parent) = backup_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(&backup_path, &current)?;
+        write_atomic(&backup_path, current.as_bytes())?;
         write_atomic(&vault.join(note), new_text.as_bytes())?;
         manifest.entries.push(Entry {
             note: note.to_string(),

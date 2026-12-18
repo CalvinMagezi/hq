@@ -574,7 +574,7 @@ pub(crate) fn update_frontmatter(
         fm.insert(key, value);
     }
     let out = crate::frontmatter::serialize(&fm, &body)?;
-    std::fs::write(&path, &out)?;
+    hq_core::fs_atomic::write_atomic(&path, out.as_bytes())?;
     // Verify the write actually landed — `std::fs::write` returning `Ok`
     // is not proof the bytes on disk match what was requested (see
     // FEATURE-REQUESTS.md FR-007, which hit this same silent-write-loss

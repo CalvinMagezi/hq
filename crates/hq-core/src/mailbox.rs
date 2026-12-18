@@ -50,12 +50,10 @@ pub fn send_message(vault_path: &Path, message: &MailboxMessage) -> Result<()> {
         &message.id[..8]
     );
     let target_path = mailbox_dir.join(&filename);
-    let tmp_path = mailbox_dir.join(format!(".tmp-{}", filename));
 
-    // Atomic write: write to tmp, then rename
+    // Atomic write: temp file, flushed, renamed, directory flushed
     let json = serde_json::to_string_pretty(message)?;
-    std::fs::write(&tmp_path, &json)?;
-    std::fs::rename(&tmp_path, &target_path)?;
+    crate::fs_atomic::write_atomic(&target_path, json.as_bytes())?;
 
     info!(
         from = %message.from,

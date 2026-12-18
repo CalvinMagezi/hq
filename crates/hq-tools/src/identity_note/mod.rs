@@ -266,7 +266,7 @@ fn write_snapshot(vault: &Path, raw: &str, at: DateTime<Utc>, who: Who) -> Resul
         .and_then(|n| parse_snapshot_name(n))
         .map(|(t, _)| t);
     let at = newest.map_or(at, |t| at.max(t + chrono::Duration::seconds(1)));
-    std::fs::write(dir.join(snapshot_name(at, who)), raw)?;
+    hq_core::fs_atomic::write_atomic(&dir.join(snapshot_name(at, who)), raw.as_bytes())?;
     let all = snapshots(vault);
     if all.len() > KEEP_SNAPSHOTS {
         for old in &all[..all.len() - KEEP_SNAPSHOTS] {
@@ -379,10 +379,9 @@ fn write_note(vault: &Path, doc: &Doc) -> Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    // Written beside the note and renamed, so a reader never sees half a note.
-    let tmp = path.with_extension("md.tmp");
-    std::fs::write(&tmp, doc.render())?;
-    std::fs::rename(&tmp, &path)?;
+    // Written beside the note, flushed and renamed, so a reader never sees half a note and a
+    // power cut keeps the old one or the new one.
+    hq_core::fs_atomic::write_atomic(&path, doc.render().as_bytes())?;
     Ok(())
 }
 

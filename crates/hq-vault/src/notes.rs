@@ -1,9 +1,7 @@
 use anyhow::{Context, Result};
 use chrono::Utc;
 use hq_core::types::Note;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use tempfile::NamedTempFile;
 use tracing::debug;
 
 use crate::frontmatter;
@@ -105,23 +103,12 @@ pub(crate) fn read_note(vault_path: &Path, rel_path: &str) -> Result<Note> {
 }
 
 /// Replace a file so readers see the old or the new content, never a partial
-/// write. The temp file sits in the target's directory, so the rename stays on
-/// one filesystem (no EXDEV), and its unique name keeps concurrent writers from
-/// racing on a shared .tmp path; dropped without persist() it is removed.
+/// write, and so the write survives a power cut: the temp file and the
+/// directory are both flushed to disk (`hq_core::fs_atomic`). An existing
+/// note keeps its mode; a new one is created 0600.
 pub fn write_atomic(path: &Path, contents: &[u8]) -> Result<()> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!("vault path has no parent directory"))?;
-    let mut tmp = NamedTempFile::new_in(parent)?;
-    tmp.write_all(contents)?;
-    // The temp file is created 0600; keep an existing note's mode so an edit
-    // does not tighten a 0644 file.
-    if let Ok(meta) = std::fs::metadata(path) {
-        tmp.as_file().set_permissions(meta.permissions())?;
-    }
-    tmp.persist(path)
-        .map_err(|e| anyhow::anyhow!("failed to persist vault write: {}", e.error))?;
-    Ok(())
+    hq_core::fs_atomic::write_atomic(path, contents)
+        .map_err(|e| anyhow::anyhow!("failed to persist vault write to {}: {e}", path.display()))
 }
 
 /// Write a note to the vault.
@@ -474,7 +461,7 @@ mod atomic_write_tests {
 
         write_note(&vault, "test.md", &test_note("test.md")).unwrap();
 
-        // NamedTempFile uses opaque random names (no .tmp suffix), but verify
+        // the temp file has an opaque name (no .tmp suffix), but verify
         // neither the old-style sidecar nor any stray temp file remains.
         let tmp = vault.join("test.md.tmp");
         assert!(
@@ -500,7 +487,7 @@ mod atomic_write_tests {
             "Expected write to fail when target is a directory"
         );
 
-        // No temp files should remain in the vault directory — NamedTempFile
+        // No temp files should remain in the vault directory — the temp file
         // cleans up on drop when persist() was not called or failed.
         let leftover: Vec<_> = std::fs::read_dir(&vault)
             .unwrap()

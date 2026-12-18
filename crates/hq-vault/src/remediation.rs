@@ -57,7 +57,7 @@ pub fn repair_nested_frontmatter(
             if let Some(parent) = backup.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            std::fs::write(&backup, &raw)?;
+            write_atomic(&backup, raw.as_bytes())?;
             write_atomic(&path, repaired.as_bytes())?;
             report.nested.push(rel);
         } else {
