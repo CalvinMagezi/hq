@@ -196,6 +196,30 @@ fn the_summary_reads_as_one_plain_sentence() {
 }
 
 #[test]
+fn it_pauses_every_outside_agent_key_and_the_summary_says_so() {
+    let db = db();
+    let made = db
+        .with_conn(|c| hq_db::principals::create(c, "codex", "openai", "cli-local", "notes"))
+        .unwrap();
+    let report = run(&db);
+    assert_eq!(report.agent_keys_paused, 1);
+    assert!(
+        report.summary().contains("paused 1 outside agent key"),
+        "{}",
+        report.summary()
+    );
+    let standing = db
+        .with_conn(|c| hq_db::principals::standing(c, &made.key))
+        .unwrap();
+    assert!(matches!(standing, hq_db::principals::Standing::Paused(_)));
+    assert_eq!(
+        run(&db).agent_keys_paused,
+        0,
+        "a second press has nothing left to pause"
+    );
+}
+
+#[test]
 fn it_leaves_one_inbox_line_with_the_counts_and_no_names() {
     let db = db();
     hq_db::owner_command_grants::grant(&db, "web:a", "mac", "/Users/alice/p", "git add", 3600)

@@ -96,7 +96,8 @@ impl HqTool for VaultWriteNoteTool {
                 "path": { "type": "string", "description": "Relative markdown note path (e.g. Notebooks/Projects/foo.md)" },
                 "title": { "type": "string", "description": "Note title" },
                 "content": { "type": "string", "description": "Markdown content body" },
-                "tags": { "type": "array", "items": { "type": "string" }, "description": "Optional tags", "default": [] }
+                "tags": { "type": "array", "items": { "type": "string" }, "description": "Optional tags", "default": [] },
+                "if_hash": { "type": "string", "description": "The content_hash you got when you read this note (or `none` if it must not exist yet). The write is refused, and nothing changes, if the note has changed since." }
             },
             "required": ["path", "title", "content"]
         })
@@ -180,8 +181,8 @@ impl HqTool for VaultWriteNoteTool {
 
         let abs_path = self.vault.vault_path().join(&path_ret);
         let warnings = link_warnings(self.vault.clone(), path_ret.clone(), written).await;
-        let mut result =
-            json!({ "ok": true, "path": path_ret, "abs_path": abs_path.to_string_lossy() });
+        let content_hash = crate::provenance::note_hash(self.vault.vault_path(), &path_ret);
+        let mut result = json!({ "ok": true, "path": path_ret, "abs_path": abs_path.to_string_lossy(), "content_hash": content_hash });
         if !filing.is_empty() {
             result["filing"] = serde_json::to_value(&filing)?;
         }
@@ -313,7 +314,8 @@ impl HqTool for VaultPatchSectionTool {
             "properties": {
                 "path": { "type": "string", "description": "Relative note path" },
                 "heading": { "type": "string", "description": "Section heading title to patch" },
-                "content": { "type": "string", "description": "New body content for this section" }
+                "content": { "type": "string", "description": "New body content for this section" },
+                "if_hash": { "type": "string", "description": "The content_hash you got when you read this note (or `none` if it must not exist yet). The write is refused, and nothing changes, if the note has changed since." }
             },
             "required": ["path", "heading", "content"]
         })
@@ -371,8 +373,9 @@ impl HqTool for VaultPatchSectionTool {
         .await??;
 
         let warnings = link_warnings(self.vault.clone(), path.clone(), content).await;
+        let content_hash = crate::provenance::note_hash(self.vault.vault_path(), &path);
         Ok(with_warnings(
-            json!({ "ok": true, "path": path, "patched_heading": heading }),
+            json!({ "ok": true, "path": path, "patched_heading": heading, "content_hash": content_hash }),
             warnings,
         ))
     }

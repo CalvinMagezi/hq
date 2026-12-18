@@ -210,6 +210,15 @@ pub fn pause(conn: &Connection, id: &str) -> Result<bool> {
     )? > 0)
 }
 
+/// Pause every active agent at once (the owner's stop-everything). Returns how many were paused.
+/// Resuming is one at a time, on purpose.
+pub fn pause_all(conn: &Connection) -> Result<usize> {
+    Ok(conn.execute(
+        "UPDATE principals SET state = 'paused' WHERE state = 'active'",
+        [],
+    )?)
+}
+
 /// Let a paused agent call again. A revoked one stays revoked.
 pub fn resume(conn: &Connection, id: &str) -> Result<bool> {
     Ok(conn.execute(
@@ -294,6 +303,22 @@ mod tests {
             assert!(!set_profile(c, "pr_a", "notes")?);
             assert!(matches!(standing(c, &a.key)?, Standing::Revoked(_)));
             assert!(!revoke(c, "pr_a")?);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn pause_all_stops_every_active_agent_and_leaves_revoked_ones_revoked() {
+        db().with_conn(|c| {
+            for n in ["a", "b", "c"] {
+                create(c, n, "openai", "cli-local", "read")?;
+            }
+            revoke(c, "pr_c")?;
+            assert_eq!(pause_all(c)?, 2);
+            assert_eq!(pause_all(c)?, 0);
+            assert_eq!(get(c, "pr_a")?.unwrap().state, "paused");
+            assert_eq!(get(c, "pr_c")?.unwrap().state, "revoked");
             Ok(())
         })
         .unwrap();

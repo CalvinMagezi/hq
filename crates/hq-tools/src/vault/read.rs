@@ -108,6 +108,9 @@ impl HqTool for VaultReadTool {
             "end_line": eff_end,
             "total_lines": total_lines,
             "modified_at": note.modified_at.to_rfc3339(),
+            // Of the whole file, whatever slice was asked for. Send it back as `if_hash` on a
+            // write to refuse it if someone changed the note meanwhile.
+            "content_hash": crate::provenance::note_hash(self.vault.vault_path(), &note.path),
         });
         // The whole note is judged, whatever slice was asked for.
         super::attach_freshness(self.vault.vault_path(), &note, &mut out);
