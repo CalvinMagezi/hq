@@ -13,6 +13,7 @@ import { FindBar } from './find'
 import { addJumpButton } from './jump'
 import { closesEndedPane } from './keyboard'
 import { macKeyAction } from './keys'
+import { Outbox } from './outbox'
 import { screenText } from './askhq'
 import { reopenDelay } from './retry'
 import { clampStep, loadStep, saveStep, zoomKey } from './zoom'
@@ -102,8 +103,7 @@ export class PaneTerm {
   private reopens = 0
   private gaveUp = false
   private hidden = false
-  private outbox = ''
-  private sending = false
+  private readonly outbox: Outbox
   private gl: WebglAddon | undefined
   private lastSize = ''
   private opened = false
@@ -130,6 +130,7 @@ export class PaneTerm {
     options: { watching?: boolean } = {},
   ) {
     this.watching = options.watching ?? false
+    this.outbox = new Outbox((data) => this.backend.input(this.id, data))
     this.el = doc.createElement('div')
     this.el.className = this.watching ? 'pane watching' : 'pane'
     this.el.dataset.pane = id
@@ -373,24 +374,9 @@ export class PaneTerm {
     this.queue(data)
   }
 
-  /** Sends keys in the order they were typed. Calls to the app run on separate threads, so two
-   * sent together could arrive swapped (a line's Return ahead of its text); one goes at a time, and
-   * what is typed meanwhile goes next as one piece. */
+  /** Sends keys in the order they were typed, each piece as its own write (see outbox.ts). */
   private queue(data: string): void {
-    this.outbox += data
-    if (this.sending) return
-    this.sending = true
-    void (async () => {
-      try {
-        while (this.outbox) {
-          const chunk = this.outbox
-          this.outbox = ''
-          await this.backend.input(this.id, chunk).catch(() => undefined)
-        }
-      } finally {
-        this.sending = false
-      }
-    })()
+    this.outbox.push(data)
   }
 
   /** What this pane shows now, for Ask HQ: the visible rows and the recent scrollback. */
