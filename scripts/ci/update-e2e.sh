@@ -203,7 +203,8 @@ expect "the binary is a root-owned plain file" test "$(stat -c '%u %a' /usr/loca
 expect "the trusted key is the one passed" cmp -s "$work/pub" /etc/hq/update.pub
 expect "no update is left half done" test "$(jq -r '.in_progress' /var/lib/hq-update/state.json)" = null
 if command -v systemd-analyze > /dev/null; then
-    systemd-analyze verify /etc/systemd/system/hq-update.service /etc/systemd/system/hq-update.timer > "$work/analyze.out" 2>&1 || true
+    # A hosted image's own units complain about themselves too; only what names ours counts.
+    systemd-analyze verify /etc/systemd/system/hq-update.service /etc/systemd/system/hq-update.timer 2>&1 | grep -E 'hq(-update)?\.(service|timer)' > "$work/analyze.out" || true
     expect "the installed unit files pass systemd-analyze verify" test ! -s "$work/analyze.out"
     [ ! -s "$work/analyze.out" ] || sed 's/^/        /' "$work/analyze.out" >&2
 fi
