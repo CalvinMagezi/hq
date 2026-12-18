@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.sp
 @Composable
 internal fun HqStrip(state: HqState, locked: Boolean, openHq: (() -> Unit)?) {
     val shape = RoundedCornerShape(Tokens.LargeRadius)
+    val agents = state.agents.map(HqAgent::state)
     val click = if (openHq == null) Modifier else Modifier.clickable(role = Role.Button, onClick = openHq)
     Column(
         Modifier.fillMaxWidth().background(Tokens.Panel.copy(alpha = Tokens.PanelOpacity), shape)
@@ -46,14 +47,14 @@ internal fun HqStrip(state: HqState, locked: Boolean, openHq: (() -> Unit)?) {
             BasicText(
                 stringResource(
                     R.string.agent_counts,
-                    state.agents.count { it == AgentState.WORKING },
-                    state.agents.count { it == AgentState.IDLE },
-                    state.agents.count { it == AgentState.WAITING },
+                    agents.count { it == AgentState.WORKING },
+                    agents.count { it == AgentState.IDLE },
+                    agents.count { it == AgentState.WAITING },
                 ),
                 style = TextStyle(color = Tokens.Muted, fontSize = 12.sp),
             )
         } else {
-            AgentDots(state.agents)
+            AgentDots(agents)
         }
     }
 }
@@ -79,7 +80,7 @@ private val AgentState.color: Color
         AgentState.WAITING -> Tokens.Waiting
     }
 
-private val AgentState.label: Int
+internal val AgentState.label: Int
     get() = when (this) {
         AgentState.WORKING -> R.string.agent_working
         AgentState.IDLE -> R.string.agent_idle

@@ -11,7 +11,15 @@ internal enum class AgentState(val wireValue: String) {
     WAITING("waiting"),
 }
 
-internal data class HqState(val approvals: Int, val agents: List<AgentState>, val updatedAt: Long) {
+internal data class HqAgent(val state: AgentState, val name: String?, val taskTitle: String?)
+
+internal data class HqState(
+    val approvals: Int,
+    val agents: List<HqAgent>,
+    val updatedAt: Long,
+    val activeTaskTitle: String? = null,
+    val newestApprovalTitle: String? = null,
+) {
     fun isStale(now: Long): Boolean = updatedAt < now - TEN_MINUTES_MS
 
     companion object {
@@ -25,14 +33,27 @@ internal data class HqState(val approvals: Int, val agents: List<AgentState>, va
                 require(timestamp is Int || timestamp is Long)
                 val updatedAt = (timestamp as Number).toLong()
                 require(approvals >= 0 && updatedAt > 0)
-                HqState(approvals, parseAgents(encoded.getJSONArray("agents")), updatedAt)
-                    .takeUnless { it.isStale(now) }
+                HqState(
+                    approvals,
+                    parseAgents(encoded.getJSONArray("agents")),
+                    updatedAt,
+                    encoded.optJSONObject("tasks")?.optionalTitle("activeTitle"),
+                    encoded.optionalTitle("newestApproval"),
+                ).takeUnless { it.isStale(now) }
             }.getOrNull()
         }
 
-        private fun parseAgents(agents: JSONArray): List<AgentState> = List(agents.length()) { index ->
-            val state = agents.getJSONObject(index).getString("state")
-            AgentState.entries.first { it.wireValue == state }
+        private fun parseAgents(agents: JSONArray): List<HqAgent> = List(agents.length()) { index ->
+            val agent = agents.getJSONObject(index)
+            val state = agent.getString("state")
+            HqAgent(
+                AgentState.entries.first { it.wireValue == state },
+                agent.optionalTitle("name"),
+                agent.optionalTitle("task"),
+            )
         }
+
+        private fun JSONObject.optionalTitle(key: String): String? =
+            (opt(key) as? String)?.takeIf(String::isNotBlank)
     }
 }

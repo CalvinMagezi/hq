@@ -109,7 +109,7 @@ private class HomeSession(private val activity: HomeActivity, savedState: Bundle
     private var hqJob: Job? = null
     private var hqState by mutableStateOf<HqState?>(null)
     private var locked by mutableStateOf(true)
-    private var drawerOpen by mutableStateOf(false)
+    private var drawerOpening by mutableStateOf<DrawerOpening?>(null)
     private var observingLock = false
     private val lockReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = updateLocked()
@@ -119,7 +119,7 @@ private class HomeSession(private val activity: HomeActivity, savedState: Bundle
         val bars = SystemBarStyle.dark(Tokens.Ground.toArgb())
         activity.enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         activity.setContent {
-            HomeScreen(repository, widgets, hqState, locked, drawerOpen, { drawerOpen = it })
+            HomeScreen(repository, widgets, hqState, locked, drawerOpening, { drawerOpening = it })
         }
     }
 
@@ -146,7 +146,7 @@ private class HomeSession(private val activity: HomeActivity, savedState: Bundle
     }
 
     fun closeDrawer() {
-        drawerOpen = false
+        drawerOpening = null
     }
 
     fun updateLocked() {

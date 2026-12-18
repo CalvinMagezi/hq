@@ -22,11 +22,26 @@ class HqStateTest {
         }
     """.trimIndent()
 
-    @Test fun readsOnlyCountsAndDotStates() {
+    @Test fun readsCountsAndSearchDetails() {
         assertEquals(
-            HqState(2, listOf(AgentState.WORKING, AgentState.WAITING, AgentState.IDLE), now),
+            HqState(
+                2,
+                listOf(
+                    HqAgent(AgentState.WORKING, "First", "A"),
+                    HqAgent(AgentState.WAITING, "Second", "B"),
+                    HqAgent(AgentState.IDLE, "Third", null),
+                ),
+                now,
+                activeTaskTitle = "Private title",
+                newestApprovalTitle = "Approval",
+            ),
             HqState.parse(json(), now),
         )
+    }
+
+    @Test fun acceptsVersionOnePayloadWithoutSearchDetails() {
+        val minimal = """{"v":1,"updatedAt":$now,"approvals":0,"agents":[{"state":"idle"}]}"""
+        assertEquals(HqState(0, listOf(HqAgent(AgentState.IDLE, null, null)), now), HqState.parse(minimal, now))
     }
 
     @Test fun rejectsOnlyOnceTimestampIsOlderThanTenMinutes() {

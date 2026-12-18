@@ -93,16 +93,12 @@ private fun HomeTileCell(
 }
 
 @Composable
-internal fun AppDrawer(
+internal fun AppDrawerGrid(
     apps: List<LaunchableApp>,
     arrangement: HomeArrangement,
     close: () -> Unit,
     launch: (LaunchableApp) -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        BasicText(stringResource(R.string.all_apps), modifier = Modifier.weight(1f), style = TextStyle(color = Tokens.Ink, fontSize = 20.sp))
-        HomeButton(stringResource(R.string.close_all_apps), close)
-    }
     LazyVerticalGrid(
         columns = GridCells.Fixed(HOME_COLUMNS),
         modifier = Modifier.fillMaxSize(),
