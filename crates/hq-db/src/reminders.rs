@@ -182,20 +182,24 @@ pub fn get_by_item(db: &Database, item_id: &str) -> Result<Option<Reminder>> {
 /// Reminders in any of `statuses` (all when empty), soonest first, at most `limit`.
 pub fn list(db: &Database, statuses: &[&str], limit: usize) -> Result<Vec<Reminder>> {
     db.with_conn(|c| {
+        // Every status is a bound value; only the marker list (`?2, ?3`) is built as text.
         let wanted = if statuses.is_empty() {
             "1".to_string()
         } else {
-            let quoted: Vec<String> = statuses
-                .iter()
-                .map(|s| format!("'{}'", s.replace('\'', "")))
-                .collect();
-            format!("status IN ({})", quoted.join(","))
+            let marks: Vec<String> = (0..statuses.len()).map(|i| format!("?{}", i + 2)).collect();
+            format!("status IN ({})", marks.join(","))
         };
         let mut stmt = c.prepare(&format!(
             "SELECT {COLS} FROM reminders WHERE {wanted} ORDER BY due_at ASC, created_at ASC LIMIT ?1"
         ))?;
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let args = std::iter::once(rusqlite::types::Value::Integer(limit)).chain(
+            statuses
+                .iter()
+                .map(|s| rusqlite::types::Value::Text((*s).to_string())),
+        );
         let rows = stmt
-            .query_map(params![i64::try_from(limit).unwrap_or(i64::MAX)], map)?
+            .query_map(rusqlite::params_from_iter(args), map)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     })
@@ -588,5 +592,25 @@ mod tests {
         cancel(&db, &a.id, T0 + 1, OUTCOME_DISMISSED).unwrap();
         assert_eq!(list(&db, &[STATUS_ACTIVE], 10).unwrap().len(), 1);
         assert_eq!(list(&db, &[], 10).unwrap().len(), 2);
+    }
+
+    /// A status is a value, not SQL text: a quote or SQL-shaped word in it matches nothing and
+    /// breaks nothing, and several statuses still work together.
+    #[test]
+    fn a_status_filter_is_bound_not_pasted_into_the_query() {
+        let db = Database::open_memory().unwrap();
+        let a = create(&db, &new("a"), T0, LIMITS).unwrap();
+        create(&db, &new("b"), T0, LIMITS).unwrap();
+        cancel(&db, &a.id, T0 + 1, OUTCOME_DISMISSED).unwrap();
+        let hostile = "x') OR 1=1 --";
+        assert!(list(&db, &[hostile], 10).unwrap().is_empty());
+        assert!(list(&db, &["activ'e"], 10).unwrap().is_empty());
+        assert_eq!(list(&db, &[STATUS_ACTIVE, hostile], 10).unwrap().len(), 1);
+        assert_eq!(
+            list(&db, &[STATUS_ACTIVE, STATUS_CANCELLED], 10)
+                .unwrap()
+                .len(),
+            2
+        );
     }
 }
