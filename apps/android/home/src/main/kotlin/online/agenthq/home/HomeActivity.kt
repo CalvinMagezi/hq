@@ -35,7 +35,7 @@ class HomeApplication : android.app.Application() {
         private set
 
     override fun onCreate() {
-        guard = HomeCrashHandler.install(filesDir)
+        guard = HomeCrashHandler.install(this).guard
         super.onCreate()
     }
 }

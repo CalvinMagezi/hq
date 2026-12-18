@@ -23,6 +23,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 
 @Composable
 internal fun HomeScreen(
@@ -52,7 +54,7 @@ internal fun HomeScreen(
     }
 
     Box(
-        Modifier.fillMaxSize().then(if (drawerOpen) Modifier.background(Tokens.Ground) else Modifier).homeGestures(
+        Modifier.fillMaxSize().then(if (drawerOpen) Modifier.background(Tokens.Ground) else Modifier).semantics { testTagsAsResourceId = true }.homeGestures(
             arrangement,
             begin = { at -> beginHomePress(at, arrangement, snapshot, pager.currentPage.toHomePage(), drawerOpen) },
             closeDrawer = closeDrawer,
