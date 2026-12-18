@@ -287,13 +287,13 @@ async fn claude_connects_calls_a_tool_in_scope_refreshes_and_is_revoked() {
     assert_eq!(status, StatusCode::OK);
     assert!(ok.to_string().contains("vault_search"), "{ok}");
     let (_, _, denied) = send(&app, mcp(&access, call("config_edit"))).await;
+    // Out of scope reads as "no such tool", so the grant cannot probe for what HQ has.
+    let message = denied["error"]["message"].as_str().unwrap();
     assert!(
-        denied["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("not permitted"),
+        message.starts_with("unknown tool: config_edit."),
         "{denied}"
     );
+    assert!(!message.contains("permitted"), "{denied}");
 
     let form = post_form(
         "/oauth/token",
