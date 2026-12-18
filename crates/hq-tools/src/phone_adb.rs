@@ -256,7 +256,10 @@ pub fn end_phone_sessions() -> (usize, Vec<String>) {
             Ok(_) => {}
             Err(AgentHostError::Unreachable { .. }) => {}
             Err(AgentHostError::Api { code, .. })
-                if code == "unsupported" || code == "unknown_method" => {}
+                if code == "unsupported"
+                    || code == "unknown_method"
+                    // A test binary is never allowed to reach a real machine's host.
+                    || code == "test_isolation" => {}
             Err(AgentHostError::Api { message, .. }) => {
                 failed.push(format!(
                     "the phone session on {} was not ended ({message})",
