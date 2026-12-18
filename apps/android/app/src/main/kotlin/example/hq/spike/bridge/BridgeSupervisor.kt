@@ -149,6 +149,12 @@ object BridgeSupervisor {
     fun forgetEdge(): Boolean = send(BridgeWire.edgeForget())
     fun enableConnector(): Boolean = send(BridgeWire.connectorEnable(agreeToCaTerms = true))
     fun disableConnector(): Boolean = send(BridgeWire.connectorDisable())
+    fun refreshConnector(): Boolean = send(BridgeWire.connectorStatus())
+    fun armConnector(): Boolean = send(BridgeWire.connectorArm())
+    fun disarmConnector(): Boolean = send(BridgeWire.connectorDisarm())
+    fun revokeGrant(id: String): Boolean = send(BridgeWire.connectorRevoke(id))
+    /** Disconnects every client, then switches the connector off in the config. */
+    fun turnConnectorOff(): Boolean = send(BridgeWire.connectorOff()) && send(BridgeWire.connectorDisable())
     fun refreshEdge(): Boolean = send(BridgeWire.edgeStatus())
     fun dropEdgeResult() = flow.update(BridgeReducer::resetEdge)
     fun revoke(id: String): Boolean = send(BridgeWire.revoke(id))
@@ -271,6 +277,7 @@ object BridgeSupervisor {
         if (event is BridgeEvent.Ready) {
             refreshPeers()
             refreshEdge()
+            refreshConnector()
             pendingCopilot?.let { line -> pendingCopilot = null; send(line) }
         }
         if (event is BridgeEvent.Joined || (event is BridgeEvent.Decision && event.result == "paired")) {

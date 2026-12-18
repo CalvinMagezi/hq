@@ -1,0 +1,1 @@
+**The phone can open the Claude connection window itself.** On the Public address screen, "Allow a new connection" opens a ten-minute window and shows when it closes, the screen lists who is connected with a Disconnect button for each, and turning the connector off disconnects everyone. Before this, opening the window needed a shell the phone does not have.

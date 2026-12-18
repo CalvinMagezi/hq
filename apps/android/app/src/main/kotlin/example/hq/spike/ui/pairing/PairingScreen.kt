@@ -292,11 +292,29 @@ private fun ConnectorRow(vm: PairingViewModel, bridge: BridgeState) {
     var asking by remember { mutableStateOf(false) }
     Spacer(Modifier.height(12.dp))
     val on = bridge.connector
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(on?.armedUntilMs) { while (true) { now = System.currentTimeMillis(); delay(TICK_MS) } }
     if (on == null) {
         PillButton(PairingWords.CONNECTOR_ON, primary = false, tag = "connector-on") { asking = true }
     } else {
-        Body(PairingWords.CONNECTOR_NEXT, Modifier.testTag("connector-next"))
-        Text(on.publicUrl + "/mcp", style = HqType.BodySm.copy(fontFamily = FontFamily.Monospace), color = Mts.Ink, modifier = Modifier.padding(vertical = 8.dp).testTag("connector-url"))
+        Body(PairingWords.CONNECTOR_ADD, Modifier.testTag("connector-next"))
+        Text((on.publicUrl ?: "") + "/mcp", style = HqType.BodySm.copy(fontFamily = FontFamily.Monospace), color = Mts.Ink, modifier = Modifier.padding(vertical = 8.dp).testTag("connector-url"))
+        if (on.armed(now)) {
+            Body(PairingWords.connectorWindow(on.armedUntilMs ?: now), Modifier.testTag("connector-window"))
+            Spacer(Modifier.height(12.dp))
+            PillButton(PairingWords.CONNECTOR_CLOSE, primary = false, tag = "connector-close") { vm.disarmConnector() }
+        } else {
+            PillButton(PairingWords.CONNECTOR_ALLOW, tag = "connector-allow") { vm.armConnector() }
+        }
+        Label(PairingWords.CONNECTOR_CONNECTED)
+        if (on.grants.isEmpty()) Body(PairingWords.CONNECTOR_NONE_CONNECTED)
+        on.grants.forEach { g ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(PairingWords.grantLine(g, now), style = HqType.BodySm, color = Mts.Ink, modifier = Modifier.weight(1f).testTag("grant-line"))
+                TextButton(onClick = { vm.revokeGrant(g.id) }, modifier = Modifier.testTag("grant-disconnect")) { Text(PairingWords.CONNECTOR_DISCONNECT, style = HqType.BodySmBold, color = Mts.Ink) }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
         PillButton(PairingWords.CONNECTOR_OFF, primary = false, tag = "connector-off") { vm.disableConnector() }
     }
     if (asking) {

@@ -107,4 +107,13 @@ class BridgeWireTest {
         assertEquals(BridgeEvent.ConnectorEnabled("https://x.edge.example.com", "http://127.0.0.1:5678"), parse("""{"event":"connector_enabled","public_url":"https://x.edge.example.com","consent_url":"http://127.0.0.1:5678"}"""))
         assertEquals(BridgeEvent.ConnectorDisabled, parse("""{"event":"connector_disabled"}"""))
     }
+
+    @Test fun theConnectorStatusCarriesTheWindowAndTheGrants() {
+        val e = parse("""{"event":"connector_status","enabled":true,"public_url":"https://x.edge.example.com","armed_until":1797564468,"grants":[{"id":"g1","label":"Claude","client":"Claude","scope":"full","last_used_at":null,"expires_at":9}]}""")
+        assertEquals(BridgeEvent.ConnectorStatus(true, "https://x.edge.example.com", 1797564468L, listOf(ConnectorGrant("g1", "Claude", "Claude", "full", null))), e)
+        assertEquals(BridgeEvent.ConnectorStatus(false, null, null, emptyList()), parse("""{"event":"connector_status","enabled":false,"public_url":null,"armed_until":null,"grants":[]}"""))
+        assertEquals(BridgeEvent.ConnectorArmed(5), parse("""{"event":"connector_armed","until":5}"""))
+        assertEquals("connector_arm", JSONObject(BridgeWire.connectorArm()).getString("cmd"))
+        assertEquals("g1", JSONObject(BridgeWire.connectorRevoke("g1")).getString("id"))
+    }
 }

@@ -9,6 +9,9 @@ data class BridgePeer(val id: String, val name: String, val pairedAt: Long, val 
     val active: Boolean get() = revokedAt == null
 }
 
+/** One client Claude connected as. Times are seconds since 1970. [label] and [client] are text the other side chose: show them, never trust them. */
+data class ConnectorGrant(val id: String, val label: String, val client: String, val scope: String, val lastUsedAt: Long?)
+
 /** What `hq bridge run` says on its standard output, one JSON object per line. */
 sealed interface BridgeEvent {
     data class Ready(val id: String, val name: String, val relay: String) : BridgeEvent
@@ -69,6 +72,12 @@ sealed interface BridgeEvent {
     /** The connector settings are written; HQ reads them when it starts, so the app restarts it. */
     data class ConnectorEnabled(val publicUrl: String, val consentUrl: String) : BridgeEvent
     data object ConnectorDisabled : BridgeEvent
+    /** [armedUntil] is seconds since 1970, or null while no connection is being accepted. */
+    data class ConnectorStatus(val enabled: Boolean, val publicUrl: String?, val armedUntil: Long?, val grants: List<ConnectorGrant>) : BridgeEvent
+    data class ConnectorArmed(val until: Long) : BridgeEvent
+    data object ConnectorDisarmed : BridgeEvent
+    data class ConnectorRevoked(val id: String, val changed: Boolean) : BridgeEvent
+    data class ConnectorOff(val revoked: Int) : BridgeEvent
     data object Bye : BridgeEvent
 }
 
@@ -109,6 +118,11 @@ object BridgeWire {
             "edge_failed" -> BridgeEvent.EdgeFailed(o.optString("why"))
             "connector_enabled" -> BridgeEvent.ConnectorEnabled(o.optString("public_url"), o.optString("consent_url"))
             "connector_disabled" -> BridgeEvent.ConnectorDisabled
+            "connector_status" -> BridgeEvent.ConnectorStatus(o.optBoolean("enabled"), o.stringOrNull("public_url"), o.longOrNull("armed_until"), grants(o.optJSONArray("grants")))
+            "connector_armed" -> BridgeEvent.ConnectorArmed(o.optLong("until"))
+            "connector_disarmed" -> BridgeEvent.ConnectorDisarmed
+            "connector_revoked" -> BridgeEvent.ConnectorRevoked(o.optString("id"), o.optBoolean("changed"))
+            "connector_off" -> BridgeEvent.ConnectorOff(o.optInt("revoked"))
             "edge_forgotten" -> BridgeEvent.EdgeForgotten(o.optBoolean("changed"))
             "bye" -> BridgeEvent.Bye
             else -> null
@@ -118,6 +132,11 @@ object BridgeWire {
     private fun peers(a: JSONArray?): List<BridgePeer> = (0 until (a?.length() ?: 0)).mapNotNull { i ->
         val p = a?.optJSONObject(i) ?: return@mapNotNull null
         BridgePeer(p.optString("id"), p.optString("name"), p.optLong("paired_at"), p.longOrNull("last_seen_at"), p.longOrNull("revoked_at"))
+    }
+
+    private fun grants(a: JSONArray?): List<ConnectorGrant> = (0 until (a?.length() ?: 0)).mapNotNull { i ->
+        val g = a?.optJSONObject(i) ?: return@mapNotNull null
+        ConnectorGrant(g.optString("id"), g.optString("label"), g.optString("client"), g.optString("scope"), g.longOrNull("last_used_at"))
     }
 
     private fun JSONObject.stringOrNull(name: String): String? = if (has(name) && !isNull(name)) optString(name) else null
@@ -145,6 +164,11 @@ object BridgeWire {
     /** [agreeToCaTerms] is the owner's yes to the certificate authority's subscriber agreement. */
     fun connectorEnable(agreeToCaTerms: Boolean) = line("connector_enable") { put("agree_to_ca_terms", agreeToCaTerms) }
     fun connectorDisable() = line("connector_disable")
+    fun connectorStatus() = line("connector_status")
+    fun connectorArm(minutes: Int? = null) = line("connector_arm") { if (minutes != null) put("minutes", minutes) }
+    fun connectorDisarm() = line("connector_disarm")
+    fun connectorRevoke(id: String) = line("connector_revoke") { put("id", id) }
+    fun connectorOff() = line("connector_off")
     fun quit() = line("quit")
 
     private fun line(cmd: String, extra: JSONObject.() -> Unit = {}): String = JSONObject().put("cmd", cmd).apply(extra).toString()
