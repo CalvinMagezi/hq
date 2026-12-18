@@ -48,7 +48,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install pinned minisign and jq
-        run: echo "$(bash scripts/release/install-tools.sh "$RUNNER_TEMP/tools")" >> "$GITHUB_PATH"
+        run: bash scripts/release/install-tools.sh "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
 
       - name: Build the stand-in program once, as the runner user
         run: cargo build --quiet -p hq-update --example e2e_hq
