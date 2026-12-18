@@ -60,6 +60,23 @@ object Briefs {
     /** Only a plain tap that changed the card's own state can be taken back. */
     fun canUndo(r: BriefReceipt): Boolean = r == BriefReceipt.Acked || r == BriefReceipt.Snoozed || r == BriefReceipt.Skipped
 
+    /** The buttons along the foot of the card. */
+    enum class Foot { Start, GotIt, Details, Snooze, Skip }
+
+    /**
+     * The foot of the card, in order. Skip today is on it open or closed: the owner can always say "not now" without opening
+     * Details first. Start leads when the card offers work, Got it when it does not.
+     */
+    fun foot(open: Boolean, canStart: Boolean): List<Foot> = buildList {
+        add(if (canStart) Foot.Start else Foot.GotIt)
+        add(Foot.Details)
+        if (open) {
+            if (canStart) add(Foot.GotIt)
+            add(Foot.Snooze)
+        }
+        add(Foot.Skip)
+    }
+
     /** Rows shown on the closed card, as on an approval card. */
     const val CLOSED_ROWS = 3
 
