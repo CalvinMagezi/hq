@@ -35,8 +35,10 @@ class ModesBoundaryTest {
     }
 
     @Test fun theCalendarIsReadOnlyForTimes() {
-        // The slot has no title, place or people, so there is nowhere to put them.
-        val fields = Slot::class.java.declaredFields.filter { !it.isSynthetic }.map { it.name }.toSet()
-        assertTrue(fields.toString(), fields == setOf("id", "beginMs", "endMs", "allDay"))
+        // The slot holds an id, two times and a flag. It has no field a title, place or person could sit in: nothing but numbers and one boolean.
+        val fields = Slot::class.java.declaredFields.filter { !it.isSynthetic && !java.lang.reflect.Modifier.isStatic(it.modifiers) }
+        val types = fields.map { it.type }
+        assertTrue(types.toString(), types.all { it == Long::class.javaPrimitiveType || it == Boolean::class.javaPrimitiveType })
+        assertTrue(types.toString(), types.size == 4)
     }
 }
