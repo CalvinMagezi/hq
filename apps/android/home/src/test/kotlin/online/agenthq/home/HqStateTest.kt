@@ -34,6 +34,7 @@ class HqStateTest {
                 now,
                 activeTaskTitle = "Private title",
                 newestApprovalTitle = "Approval",
+                tasksRunning = 1,
             ),
             HqState.parse(json(), now),
         )

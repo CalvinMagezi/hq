@@ -145,6 +145,6 @@ private fun SearchRow(title: String, detail: String? = null, status: String? = n
     }
 }
 
-private fun Context.openHq(destination: HqDestination): Boolean = runCatching {
+internal fun Context.openHq(destination: HqDestination): Boolean = runCatching {
     startActivity(Intent(Intent.ACTION_VIEW, destination.uri.toUri()).setPackage(HQ_PACKAGE))
 }.isSuccess

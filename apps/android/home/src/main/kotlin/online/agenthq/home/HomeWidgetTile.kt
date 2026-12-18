@@ -35,6 +35,7 @@ internal fun HomeWidgetTile(
     modifier: Modifier,
     width: Dp,
     height: Dp,
+    editing: Boolean,
 ) {
     val info = remember(host, widget.appWidgetId, widget.provider) { host.info(widget) } ?: return
     Box(modifier.size(width, height).clipToBounds()) {
@@ -43,7 +44,7 @@ internal fun HomeWidgetTile(
             factory = { host.createView(widget, info) },
             modifier = Modifier.fillMaxSize(),
             update = { view ->
-                view.importantForAccessibility = if (arrangement.editing) {
+                view.importantForAccessibility = if (editing) {
                     View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                 } else {
                     View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
@@ -51,7 +52,7 @@ internal fun HomeWidgetTile(
                 view.reportSize(width, height)
             },
         )
-        if (arrangement.editing) {
+        if (editing) {
             // Keep RemoteViews taps out of the edit gesture path.
             Box(Modifier.fillMaxSize().pointerInput(Unit) {
                 awaitPointerEventScope { while (true) awaitPointerEvent() }
