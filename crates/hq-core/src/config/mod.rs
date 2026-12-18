@@ -57,7 +57,7 @@ pub use agent_routing::RoutingConfig;
 pub use autonomy::AutonomyConfig;
 pub use backends::{
     BACKENDS_SCHEMA_VERSION, BackendEntry, BackendKind, BackendsConfig, BackgroundScope,
-    BackgroundWork, KEEP_LOADED, LENT_OFF_FILE, SHARED_MODEL_ENDPOINT, SHARED_MODEL_KEY_ENV,
+    BackgroundWork, KEEP_LOADED, LENT_OFF_FILE, Meter, SHARED_MODEL_ENDPOINT, SHARED_MODEL_KEY_ENV,
     SHARED_MODELS_FILE, SharedBackend, WireApi, lent_is_off, read_shared_backends, set_lent_off,
 };
 pub use backup::BackupConfig;

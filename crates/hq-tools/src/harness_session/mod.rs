@@ -11,6 +11,7 @@
 
 pub mod answer;
 mod autonomy;
+pub mod brain_guard;
 mod brief;
 pub mod category;
 pub mod checkout;
@@ -226,5 +227,7 @@ pub use cwd::*;
 pub use launch::*;
 pub use origin::*;
 
+#[cfg(test)]
+mod brain_guard_tests;
 #[cfg(test)]
 mod tests;
