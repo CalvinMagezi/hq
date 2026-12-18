@@ -462,6 +462,8 @@ jobs:
         run: bash scripts/ci/sql-format-audit-test.sh
       - name: Change-size report separates production code, tests and docs
         run: bash scripts/ci/pr-size-test.sh
+      - name: The gate's wait for the pull request's denylist scan passes only a green status
+        run: bash scripts/ci/await-status-test.sh
       - name: Changelog fragments are well formed, and the compile script works
         run: |
           bash scripts/changelog-compile.sh --check
@@ -479,7 +481,8 @@ jobs:
 
   # The private denylist is a repository secret, which fork pull requests never
   # receive, so it only runs on pushes to main. Pull requests get the baseline above, and the
-  # private list is checked on them by personal-data-pr.yml (run from main, as a commit status).
+  # private list is checked on them by personal-data-pr.yml (run from main, as a commit status that
+  # the CI gate below waits for).
   personal-data-denylist:
     name: Personal-data scan (private denylist)
     if: github.event_name == 'push'
@@ -642,10 +645,30 @@ jobs:
       - site
       - deploy-wizard
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
+    permissions:
+      contents: read # checkout of the wait script
+      statuses: read # the private-denylist scan posts a commit status
     steps:
       - name: No needed job failed or was cancelled
         env:
           BAD: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
         run: |
           if [ "$BAD" = "true" ]; then echo "a needed job did not pass"; exit 1; fi
+
+      # The private denylist is a secret, so its scan runs in personal-data-pr.yml and reports a
+      # commit status. A status only blocks a merge if the repository settings require it by name;
+      # this step makes the one required check, `CI gate`, cover it. A pull request from a fork
+      # never gets that scan (the secret is not shared with forks, and the scan prints what it
+      # matched), so there the baseline scan above is what ran. Pushes run the denylist job instead.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        with:
+          persist-credentials: false
+      - name: The private-denylist scan passed on this pull request
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bash scripts/ci/await-status.sh "$REPO" "$HEAD_SHA" "Personal-data scan (private denylist, PR)" 600 15
