@@ -69,13 +69,13 @@ fn a_plain_call_is_not_blocked() {
 fn a_grant_starts_ends_and_lapses() {
     let g = Grant::new();
     assert!(g.admit("s1", "p1").is_none());
-    g.start("s1", "p1");
+    g.start("s1", "p1", g.revokes());
     let ticket = g.admit("s1", "p1").unwrap();
     assert!(g.still(&ticket));
     g.end_session("s1");
     assert!(!g.still(&ticket));
     assert!(g.admit("s1", "p1").is_none());
-    g.start("s1", "p1");
+    g.start("s1", "p1", g.revokes());
     let late = g.admit("s1", "p1").unwrap();
     g.held()
         .get_mut(&("s1".to_string(), "p1".to_string()))
@@ -88,18 +88,34 @@ fn a_grant_starts_ends_and_lapses() {
 #[test]
 fn a_grant_belongs_to_its_session_and_profile() {
     let g = Grant::new();
-    g.start("s1", "p1");
+    g.start("s1", "p1", g.revokes());
     assert!(g.admit("s2", "p1").is_none(), "another session");
     assert!(g.admit("s1", "p2").is_none(), "another profile");
     let ticket = g.admit("s1", "p1").unwrap();
     g.end_session("s1");
-    g.start("s1", "p1");
+    g.start("s1", "p1", g.revokes());
     assert!(
         !g.still(&ticket),
         "a grant made after a revoke is not the old one"
     );
     g.end_all();
     assert!(g.admit("s1", "p1").is_none());
+}
+
+#[test]
+fn a_grant_in_flight_does_not_start_after_a_revoke() {
+    let g = Grant::new();
+    // The call read the count, then asked the owner; a revoke came in meanwhile.
+    let seen = g.revokes();
+    g.end_session("someone-else");
+    assert!(!g.start("s1", "p1", seen));
+    assert!(g.admit("s1", "p1").is_none());
+    // The same through the stop-all, and a fresh read starts normally.
+    let seen = g.revokes();
+    g.end_all();
+    assert!(!g.start("s1", "p1", seen));
+    assert!(g.start("s1", "p1", g.revokes()));
+    assert!(g.admit("s1", "p1").is_some());
 }
 
 #[test]

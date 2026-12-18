@@ -519,6 +519,18 @@ impl TaintTracker {
             .any(|named| host == *named || host.ends_with(&format!(".{named}")))
     }
 
+    /// Whether `host` is exactly one the owner named (`www.` aside): not a subdomain of it, which
+    /// anyone who runs a name under that site can point anywhere.
+    pub fn owner_named_host_exact(&self, host: &str) -> bool {
+        fn bare(h: &str) -> String {
+            let h = h.trim_end_matches('.').to_ascii_lowercase();
+            h.strip_prefix("www.").map(str::to_string).unwrap_or(h)
+        }
+        let host = bare(host);
+        let hosts = self.owner_hosts.lock().expect("TaintTracker lock poisoned");
+        hosts.iter().any(|named| bare(named) == host)
+    }
+
     /// Counts a `web_fetch` made after the session was tainted and returns how many there have
     /// been, so a run that picks among seen addresses cannot leak more than a few bits.
     pub fn count_fetch(&self) -> usize {

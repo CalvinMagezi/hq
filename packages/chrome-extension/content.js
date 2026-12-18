@@ -461,32 +461,73 @@
     return perform(step, el);
   }
 
+  // Whether something other than `el` (or a part of it, or its own label) sits at the point a
+  // trusted click would land, such as an overlay: the click would go to that instead.
+  function covered(el, { x, y, w, h }) {
+    if (w <= 0 || h <= 0) return true;
+    if (typeof document.elementFromPoint !== "function") return false;
+    const top = document.elementFromPoint(x, y);
+    if (!top || top === el || el.contains?.(top) === true) return false;
+    return top.closest?.("label")?.control !== el;
+  }
+
   function locate(msg) {
     const el = resolve(msg.ref);
     if (!el) return fail("not_found", `no element ${msg.ref}: look again, the page changed`);
     el.scrollIntoView?.({ block: "center", inline: "center" });
-    return { ok: true, ...center(el), checked: el.checked === true, sensitive: sensitiveReason(el) };
+    const spot = center(el);
+    return { ok: true, ...spot, checked: el.checked === true, sensitive: sensitiveReason(el), covered: covered(el, spot) };
   }
 
+  // Where a frame sits in this page. The frame is found by its address, so two frames with one
+  // address cannot be told apart: that is refused, never guessed. With a point inside the frame
+  // (px, py) it also says whether something in this page covers that point.
   function iframeRect(msg) {
-    const frame = [...document.querySelectorAll("iframe,frame")].find((f) => f.src === msg.url);
-    if (!frame) return fail("not_found", "no frame with that address");
+    const found = [...document.querySelectorAll("iframe,frame")].filter((f) => f.src === msg.url);
+    if (!found.length) return fail("not_found", "no frame with that address");
+    if (found.length > 1) {
+      return fail("ambiguous_frame", "more than one frame has that address, so a click inside one cannot be aimed safely");
+    }
+    const frame = found[0];
     const r = rectOf(frame);
-    return { ok: true, x: Math.round(r.left + (frame.clientLeft || 0)), y: Math.round(r.top + (frame.clientTop || 0)) };
+    const x = Math.round(r.left + (frame.clientLeft || 0));
+    const y = Math.round(r.top + (frame.clientTop || 0));
+    let hidden = false;
+    if (Number.isFinite(msg.px) && Number.isFinite(msg.py) && typeof document.elementFromPoint === "function") {
+      const top = document.elementFromPoint(x + msg.px, y + msg.py);
+      hidden = Boolean(top) && top !== frame;
+    }
+    return { ok: true, x, y, covered: hidden };
   }
 
   const UPLOAD_ATTR = "data-hq-upload";
+  let markedUpload = null;
   function markUpload(msg) {
     const el = resolve(msg.ref);
     if (!el || el.tagName !== "INPUT" || (el.type || "").toLowerCase() !== "file") {
       return fail("not_file_input", `${msg.ref} is not a file input`);
     }
     el.setAttribute(UPLOAD_ATTR, msg.token);
+    markedUpload = el;
     return { ok: true };
   }
 
+  // Whether the marker sits on the input the owner approved and on nothing else. A page can copy
+  // or move an attribute it can see, so the host asks before it sends files and again after.
+  function verifyUpload(msg) {
+    const el = resolve(msg.ref);
+    const holders = document.querySelectorAll?.(`[${UPLOAD_ATTR}="${msg.token}"]`) ?? [];
+    const ok = Boolean(el) && el === markedUpload && el.getAttribute(UPLOAD_ATTR) === msg.token && holders.length <= 1;
+    return ok ? { ok: true } : fail("marker_moved", "the page changed which input the upload is for");
+  }
+
   function unmarkUpload(msg) {
-    document.querySelector?.(`[${UPLOAD_ATTR}="${msg.token}"]`)?.removeAttribute(UPLOAD_ATTR);
+    // Every holder, not the first: a page may have copied the marker.
+    for (const n of [...(document.querySelectorAll?.(`[${UPLOAD_ATTR}="${msg.token}"]`) ?? [])]) {
+      n.removeAttribute(UPLOAD_ATTR);
+    }
+    markedUpload?.removeAttribute?.(UPLOAD_ATTR);
+    markedUpload = null;
     return { ok: true };
   }
 
@@ -587,6 +628,7 @@
     locate,
     iframe_rect: iframeRect,
     mark_upload: markUpload,
+    verify_upload: verifyUpload,
     unmark_upload: unmarkUpload,
     act_begin: actBegin,
     act_end: actEnd,

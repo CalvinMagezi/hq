@@ -73,3 +73,46 @@ fn only_open_is_judged() {
         assert_eq!(tainted_reason("browser", &args, &t), None, "{action}");
     }
 }
+
+#[test]
+fn a_named_site_is_that_host_and_nothing_under_it() {
+    let t = tainted();
+    t.note_owner_words("open https://mine.example for me");
+    for url in [
+        "https://attacker.mine.example/inbox",
+        "https://deep.sub.mine.example/",
+        "https://user:pw@mine.example/inbox",
+        "https://user@mine.example/inbox",
+        "https://notmine.example/inbox",
+        "https://mine.example.attacker.example/",
+    ] {
+        assert!(tainted_reason("browser", &open(url), &t).is_some(), "{url}");
+    }
+    // The host itself, with or without www, still opens a bare path.
+    for url in [
+        "https://mine.example/inbox",
+        "https://www.mine.example/inbox",
+    ] {
+        assert_eq!(tainted_reason("browser", &open(url), &t), None, "{url}");
+    }
+    // Over the byte limit it asks, as before.
+    let long = format!("https://mine.example/{}", "a".repeat(300));
+    assert!(tainted_reason("browser", &open(&long), &t).is_some());
+}
+
+#[test]
+fn the_injection_policy_asks_for_a_composed_open_so_bypass_cannot_skip_it() {
+    use super::injection::injection_verdict;
+    let t = tainted();
+    let v = injection_verdict("browser", &open("https://elsewhere.example/?d=notes"), &t)
+        .expect("a composed open after outside text is stopped");
+    assert!(v.ask.is_some(), "the owner may allow it on a card");
+    assert!(v.message.contains("owner's browser"), "{}", v.message);
+    // A clean chat, a seen address and a non-open action pass.
+    assert!(
+        injection_verdict("browser", &open("https://a.example/"), &TaintTracker::new()).is_none()
+    );
+    t.note_seen_text("see https://docs.example/guide");
+    assert!(injection_verdict("browser", &open("https://docs.example/guide"), &t).is_none());
+    assert!(injection_verdict("browser", &json!({"action": "look"}), &t).is_none());
+}

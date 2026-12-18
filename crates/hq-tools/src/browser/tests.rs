@@ -191,19 +191,58 @@ fn the_session_is_the_runtimes_word_and_is_signed_for_the_host() {
         Some("web:t1")
     );
     let mut params = json!({});
-    add_session(&mut params, "web:t1").unwrap();
+    add_session(&mut params, "web:t1", "browser.act").unwrap();
     assert_eq!(
-        browser_approval::verified_session(&params).as_deref(),
+        browser_approval::verified_session(&params, "browser.act").as_deref(),
         Some("web:t1")
     );
+    assert_eq!(
+        browser_approval::verified_session(&params, "browser.grant"),
+        None,
+        "the proof is for the call it was made for"
+    );
     params[browser_approval::SESSION_PARAM] = json!("web:t2");
-    assert_eq!(browser_approval::verified_session(&params), None);
+    assert_eq!(
+        browser_approval::verified_session(&params, "browser.act"),
+        None
+    );
+}
+
+#[test]
+fn nested_runtime_keys_a_model_sent_never_reach_the_host() {
+    let args = json!({
+        "action": "act_batch",
+        "_hq_approval": "top",
+        "steps": [
+            {"kind": "click", "ref": "e1", "_hq_session": "web:other", "sensitive": false},
+            {"kind": "fill", "ref": "e2", "text": "hi", "nested": {"_hq_native_x": 1, "ok": 2}}
+        ],
+        "step": {"kind": "click", "ref": "e1", "_hq_session_mac": "0.00"},
+        "clip": {"x": 0, "y": 0, "width": 5, "height": 5, "_hq_approval": "x"}
+    });
+    let p = params_for("act_batch", &args);
+    let text = p.to_string();
+    assert!(!text.contains("_hq_"), "{text}");
+    assert_eq!(p["steps"][0]["kind"], "click");
+    assert_eq!(p["steps"][1]["nested"]["ok"], 2);
+    assert_eq!(p["clip"]["width"], 5);
+}
+
+#[test]
+fn acting_is_for_this_computer_until_a_remote_host_can_check_an_approval() {
+    assert!(is_this_computer("native"));
+    assert!(is_this_computer("local"));
+    assert!(!is_this_computer("work-mac"));
+    assert_eq!(ACTING, ["act", "act_batch", "grant"]);
+    for reading in ["profiles", "tabs", "look", "changes", "screenshot"] {
+        assert!(!ACTING.contains(&reading), "{reading}");
+    }
 }
 
 #[test]
 fn an_approval_the_tool_mints_is_bound_to_method_params_and_session() {
     let mut params = json!({"profile": "p1"});
-    add_session(&mut params, "web:t1").unwrap();
+    add_session(&mut params, "web:t1", "browser.grant").unwrap();
     let token = browser_approval::issue("browser.grant", &params, "web:t1").unwrap();
     params[browser_approval::APPROVAL_PARAM] = json!(token);
     assert!(browser_approval::consume("browser.act", &params).is_err());

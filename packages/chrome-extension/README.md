@@ -20,6 +20,14 @@ Host to extension: `{"type":"cmd","id","op","..."}` with `op` one of `tabs`, `fo
 
 Tiers (`crates/hq-host/src/browser_policy.rs`): 0 reads, free; 1 `act` needs the host's 30-minute session grant; 2 `grant`, `upload` and any step marked `sensitive` ask the owner on a card, and the page step refuses a password field or a control named like a payment or deletion unless marked; 3 reading password values or cookies is blocked in the tool, the host and this extension. Known gap: the cross-origin iframe offset, `DOM.performSearch` upload and the screenshot path are covered by fake-Chrome tests only, not yet run in a live Chrome.
 
+What the host and the tool enforce around those tiers (`browser_approval.rs`, `browser.rs`):
+
+- An owner's card becomes a signed approval: it names the method, a digest of the exact call, the session, when it was issued and when it ends (120 seconds), and the host spends it once. The host refuses any approval issued before it started, so a restart cannot bring a spent one back. The session that comes with a call is signed for that method and runs out after five minutes.
+- A revoke names its session and proves it; one that cannot ends nothing. `browser.revoke_all` (the owner's stop, never in the tool's method list) ends every grant. A grant that was being made when a revoke came in does not start, and a batch looks at its grant again right before each step is sent.
+- Every act is pinned to the tab and origin the card named, checked in the host before each step and again in the extension.
+- A trusted (debugger) click is refused when something covers the control at the point it would land, and a click inside an iframe is refused when two frames share that address or the page covers the frame there. An upload goes only to the one input that holds the marker, checked before and after the files are set.
+- Acting (`grant`, `act`, `act_batch`) works on the computer HQ itself runs on. Another computer's host cannot check an approval signed with this install's key, so the tool refuses before the owner is asked; reading still works there (`docs/techdebt/browser-acting-remote-host.md`).
+
 ## Slice 0 notes
 
 Minimal prototype notes below.

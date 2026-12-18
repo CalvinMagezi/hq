@@ -134,6 +134,9 @@ type Lease = (Instant, u64);
 pub struct Grant {
     held: Mutex<HashMap<Holder, Lease>>,
     next: AtomicU64,
+    /// Counts revokes. A grant starts only if none happened since the call that asked for it read
+    /// this, so a revoke that returned cannot be undone by a grant still in flight.
+    revokes: AtomicU64,
 }
 
 /// What a running batch holds from the moment it was admitted. `Grant::still` says whether the
@@ -154,22 +157,38 @@ impl Grant {
         self.held.lock().expect("grant lock poisoned")
     }
 
-    pub fn start(&self, session: &str, profile: &str) {
+    /// How many revokes have happened. Read it before asking the owner, hand it to [`Grant::start`].
+    pub fn revokes(&self) -> u64 {
+        self.revokes.load(Ordering::SeqCst)
+    }
+
+    /// Starts a grant, unless a revoke happened since `seen` (from [`Grant::revokes`]). Returns
+    /// whether it started.
+    pub fn start(&self, session: &str, profile: &str, seen: u64) -> bool {
+        let mut held = self.held();
+        if self.revokes() != seen {
+            return false;
+        }
         let id = self.next.fetch_add(1, Ordering::Relaxed);
-        self.held().insert(
+        held.insert(
             (session.to_string(), profile.to_string()),
             (Instant::now() + GRANT_TTL, id),
         );
+        true
     }
 
     /// Ends one session's grants, in every profile.
     pub fn end_session(&self, session: &str) {
-        self.held().retain(|(s, _), _| s != session);
+        let mut held = self.held();
+        self.revokes.fetch_add(1, Ordering::SeqCst);
+        held.retain(|(s, _), _| s != session);
     }
 
     /// Ends every grant.
     pub fn end_all(&self) {
-        self.held().clear();
+        let mut held = self.held();
+        self.revokes.fetch_add(1, Ordering::SeqCst);
+        held.clear();
     }
 
     /// The ticket of this holder's live grant, or `None`.

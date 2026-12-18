@@ -547,14 +547,26 @@ async function detachAll() {
 const cdp = (target, method, params) => chrome.debugger.sendCommand(target, method, params);
 
 // Where an iframe's origin sits in the top page, so a point inside the frame can be aimed at.
-async function frameOffset(tabId, frameId) {
+// `point` is where the click lands inside the frame; a frame that is not on top there, or that
+// shares its address with another, is refused, never guessed.
+async function frameOffset(tabId, frameId, point = null) {
   const frames = (await chrome.webNavigation.getAllFrames({ tabId })) ?? [];
   let offset = { x: 0, y: 0 };
   let current = frames.find((f) => f.frameId === frameId);
   while (current && current.frameId !== FRAME_ID_TOP) {
-    const rect = await frameCall(tabId, current.parentFrameId, { hq: "iframe_rect", url: current.url });
+    const rect = await frameCall(tabId, current.parentFrameId, {
+      hq: "iframe_rect",
+      url: current.url,
+      ...(point ? { px: point.x + offset.x, py: point.y + offset.y } : {}),
+    });
+    if (rect?.code === "ambiguous_frame") {
+      throw new CmdError("ambiguous_frame", rect.message);
+    }
     if (!rect?.ok) {
       throw new CmdError("frame_not_found", "could not place the frame on the page");
+    }
+    if (rect.covered) {
+      throw new CmdError("target_covered", "something on the page covers that frame, so a click would land on it instead");
     }
     offset = { x: offset.x + rect.x, y: offset.y + rect.y };
     current = frames.find((f) => f.frameId === current.parentFrameId);
@@ -572,15 +584,26 @@ async function cdpUpload(tab, frameId, step, target) {
     await cdp(target, "DOM.getDocument", { depth: -1, pierce: true });
     const search = await cdp(target, "DOM.performSearch", { query: `[data-hq-upload="${token}"]` });
     try {
+      // Exactly one holder: a page that copied the marker onto its own input is not obeyed.
+      if (search.resultCount !== 1) {
+        throw new CmdError("marker_moved", "the page changed which input the upload is for");
+      }
       const { nodeIds } = await cdp(target, "DOM.getSearchResults", {
         searchId: search.searchId,
         fromIndex: 0,
-        toIndex: Math.max(search.resultCount, 1),
+        toIndex: 1,
       });
-      if (!nodeIds?.length) {
+      if (nodeIds?.length !== 1) {
         throw new CmdError("not_found", "the file input could not be found");
       }
+      const markerHeld = async () => (await frameCall(tab.id, frameId, { hq: "verify_upload", ref: step.ref, token }))?.ok === true;
+      if (!(await markerHeld())) {
+        throw new CmdError("marker_moved", "the page changed which input the upload is for");
+      }
       await cdp(target, "DOM.setFileInputFiles", { files: step.files, nodeId: nodeIds[0] });
+      if (!(await markerHeld())) {
+        throw new CmdError("marker_moved", "the page moved the upload marker while the files were chosen: check where they went");
+      }
     } finally {
       await cdp(target, "DOM.discardSearchResults", { searchId: search.searchId }).catch(() => {});
     }
@@ -646,7 +669,10 @@ async function cdpStep(tab, frameId, step) {
     if (spot.sensitive && step.sensitive !== true) {
       throw new CmdError("approval_required", `${spot.sensitive} needs the owner's approval`);
     }
-    const off = await frameOffset(tab.id, frameId);
+    if (spot.covered) {
+      throw new CmdError("target_covered", "another element covers that control, so a click on it would land elsewhere");
+    }
+    const off = await frameOffset(tab.id, frameId, { x: spot.x, y: spot.y });
     const x = spot.x + off.x;
     const y = spot.y + off.y;
     switch (step.kind) {

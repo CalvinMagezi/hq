@@ -183,15 +183,21 @@ pub(super) fn tainted_reason_for(
 /// Why a `browser` `open` in a session that read outside text must ask the owner, or `None`. The
 /// address carries bytes the model chose when it has a fragment, or a query nobody showed the
 /// model, and a tab on a site the owner did not name is a place to send them. Only an address
-/// that arrived from outside exactly, or a bare path on a site the owner named, opens free.
-fn browser_open_reason(args: &Value, taint: &TaintTracker) -> Option<String> {
+/// that arrived from outside exactly, or a bare path on a site the owner named, opens free. A
+/// "named site" is that host itself, never a subdomain of it (a name under it can be anyone's) and
+/// never an address with a user name or password in front of the host.
+pub(super) fn browser_open_reason(args: &Value, taint: &TaintTracker) -> Option<String> {
     if args.get("action").and_then(Value::as_str) != Some("open") {
         return None;
     }
     let raw = args.get("url").and_then(Value::as_str)?.trim();
     let url = url::Url::parse(raw).ok()?;
     let bare = url.query().is_none() && url.fragment().is_none();
-    let named = url.host_str().is_some_and(|h| taint.owner_named_host(h))
+    let named = url
+        .host_str()
+        .is_some_and(|h| taint.owner_named_host_exact(h))
+        && url.username().is_empty()
+        && url.password().is_none()
         && data_bytes(&url) <= MAX_UNASKED_URL_DATA_BYTES;
     let seen = url.fragment().is_none() && taint.url_seen(raw);
     (!(seen || named && bare)).then(|| {
