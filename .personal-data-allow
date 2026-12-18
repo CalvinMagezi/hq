@@ -1,3 +1,1 @@
 # paths skipped by scripts/personal-data-scan.sh, one per line
-apps/android/home/src/main/baseline-prof.txt
-.personal-data-allow

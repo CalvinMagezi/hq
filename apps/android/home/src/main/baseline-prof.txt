@@ -1,12 +1,2 @@
-# Wildcards cover Home startup and common interactions before a device profile is available.
-HSPLonline/agenthq/home/HomeApplication*;->**(**)**
-HSPLonline/agenthq/home/HomeActivity*;->**(**)**
-HSPLonline/agenthq/home/HomeSession*;->**(**)**
-HSPLonline/agenthq/home/HomeScreenKt*;->**(**)**
-HSPLonline/agenthq/home/HomePagesKt*;->**(**)**
-HSPLonline/agenthq/home/HomeTilesKt*;->**(**)**
-HPLonline/agenthq/home/HomeDrawerSearchKt*;->**(**)**
-HSPLonline/agenthq/home/LauncherRepository*;->**(**)**
-HSPLonline/agenthq/home/LauncherSnapshot*;->**(**)**
-HSPLonline/agenthq/home/LaunchableApp*;->**(**)**
-HSPLonline/agenthq/home/IconRenderer*;->**(**)**
+# One wildcard for the whole small module until a device-generated profile replaces this file.
+HSPLonline/agenthq/**;->**(**)**
