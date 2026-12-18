@@ -350,7 +350,7 @@ fn commit_with(path: &Path, text: &str, load: impl Fn(&Path) -> Result<()>) -> R
     let backup = if path.exists() {
         let stamp = chrono::Utc::now().timestamp_millis().unsigned_abs();
         let target = sibling(path, &format!(".bak-{stamp}"));
-        std::fs::copy(path, &target)?;
+        hq_core::fs_private::copy_private(path, &target)?;
         Some(target)
     } else {
         None
@@ -362,7 +362,7 @@ fn commit_with(path: &Path, text: &str, load: impl Fn(&Path) -> Result<()>) -> R
     if let Err(e) = load(path) {
         match &backup {
             Some(b) => {
-                let _ = std::fs::copy(b, path);
+                let _ = hq_core::fs_private::copy_private(b, path);
             }
             None => {
                 let _ = std::fs::remove_file(path);

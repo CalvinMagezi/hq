@@ -510,3 +510,52 @@ fn the_card_warns_about_every_change_that_loosens_the_sandbox() {
         );
     }
 }
+
+#[cfg(unix)]
+fn mode_of(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+/// A config that was left world-readable (an older install, a hand edit, a copied file) must not
+/// pass that mode on to its backups, nor keep it after HQ rewrites it.
+#[cfg(unix)]
+#[test]
+fn the_config_and_its_backup_are_owner_only_even_when_the_old_file_was_not() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_dir, path) = file_with("daemon:\n  reminders: true\n");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    set(&path, "daemon.reminders", json!(false)).unwrap();
+    assert_eq!(mode_of(&path), 0o600);
+    let kept = backups(&path);
+    assert_eq!(kept.len(), 1);
+    assert_eq!(
+        mode_of(&kept[0].1),
+        0o600,
+        "the backup holds the same secrets"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_config_put_back_after_a_failed_reload_is_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_dir, path) = file_with("daemon:\n  reminders: true\n");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let calls = std::cell::Cell::new(0);
+    // The check of the staged text passes; the reload of the swapped file fails.
+    let result = commit_with(&path, "daemon:\n  reminders: false\n", |_| {
+        calls.set(calls.get() + 1);
+        if calls.get() == 1 {
+            Ok(())
+        } else {
+            bail!("boom")
+        }
+    });
+    assert!(result.is_err());
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "daemon:\n  reminders: true\n"
+    );
+    assert_eq!(mode_of(&path), 0o600);
+}
