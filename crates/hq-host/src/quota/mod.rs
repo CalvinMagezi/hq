@@ -61,6 +61,11 @@ pub(crate) struct Request {
     /// Codex seats with their own `CODEX_HOME` (separate login and allowance).
     #[serde(default)]
     pub codex_profiles: Vec<codex::ProfileSpec>,
+    /// With `lane`: answer with an unknown reading that says why when that agent is not found or
+    /// is turned off, instead of leaving it out. The desktop window asks for this so its chip can
+    /// say what is wrong; the hub's own samplers do not, and keep leaving absent agents out.
+    #[serde(default)]
+    pub explain_missing: bool,
 }
 
 /// Clamps a percentage into 0..=100; `None` for a value that is not a number.
@@ -153,6 +158,7 @@ pub(crate) fn collect(req: &Request) -> Vec<LaneQuota> {
         jobs.push((spec.lane.clone(), Box::new(move || vec![spec.read()])));
     }
 
+    let missing = explain_missing(req, &jobs);
     let (tx, rx) = mpsc::channel();
     let mut results: Vec<(usize, Vec<LaneQuota>)> = Vec::new();
     let mut pending = Vec::new();
@@ -192,7 +198,31 @@ pub(crate) fn collect(req: &Request) -> Vec<LaneQuota> {
         }
     }
     results.sort_by_key(|(i, _)| *i);
-    results.into_iter().flat_map(|(_, r)| r).collect()
+    let mut all: Vec<LaneQuota> = results.into_iter().flat_map(|(_, r)| r).collect();
+    all.extend(missing);
+    all
+}
+
+/// The reading that says why the one lane asked for was left out, when `explain_missing` is set.
+fn explain_missing(req: &Request, jobs: &[(String, Job)]) -> Option<LaneQuota> {
+    if !req.explain_missing {
+        return None;
+    }
+    let lane = req.lane.as_deref()?;
+    if jobs.iter().any(|(l, _)| l == lane) {
+        return None;
+    }
+    let reason = if req.disabled.iter().any(|d| d == lane) {
+        format!("the {lane} reader is turned off (quota.lanes)")
+    } else if KINDS.contains(&lane) {
+        let names = binaries(lane).join(" or ");
+        format!(
+            "`{names}` was not found in the folders this host searches (its PATH plus Homebrew, ~/.local/bin and the other usual folders)"
+        )
+    } else {
+        format!("this host has no reader for {lane}")
+    };
+    Some(LaneQuota::unknown(lane, QuotaSource::Cli, reason))
 }
 
 fn pending_left(pending: &[(usize, String)], done: &[(usize, Vec<LaneQuota>)]) -> usize {
@@ -221,7 +251,30 @@ mod tests {
             custom: Vec::new(),
             claude_profiles: Vec::new(),
             codex_profiles: Vec::new(),
+            explain_missing: false,
         };
         assert!(collect(&req).is_empty());
+    }
+
+    #[test]
+    fn a_lane_asked_for_alone_says_why_it_was_left_out_only_when_asked() {
+        let mut req = Request {
+            lane: Some("claude".into()),
+            disabled: vec!["claude".into()],
+            ..Request::default()
+        };
+        assert!(collect(&req).is_empty());
+        req.explain_missing = true;
+        let got = collect(&req);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].lane, "claude");
+        assert!(got[0].reason.as_deref().unwrap().contains("turned off"));
+        // A lane that is simply not installed gets the search-path sentence.
+        req.disabled.clear();
+        req.lane = Some("opencode".into());
+        let got = collect(&req);
+        if got[0].windows.is_empty() && !installed("opencode") {
+            assert!(got[0].reason.as_deref().unwrap().contains("not found"));
+        }
     }
 }

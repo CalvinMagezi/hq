@@ -8,7 +8,7 @@
 use serde_json::{Value, json};
 
 /// The lane the host reads for an agent kind, in any spelling the host or a helper uses. `None`
-/// for an agent with no reader (OpenCode, Gemini CLI and the rest), which shows nothing.
+/// for an agent with no reader (Gemini CLI and the rest), which shows nothing.
 pub fn lane_of(agent: &str) -> Option<&'static str> {
     match agent.trim().to_ascii_lowercase().as_str() {
         "claude" | "claude-code" => Some("claude"),
@@ -16,6 +16,7 @@ pub fn lane_of(agent: &str) -> Option<&'static str> {
         "copilot" | "github-copilot" => Some("copilot"),
         "agy" | "antigravity" => Some("agy"),
         "cursor" | "cursor-agent" => Some("cursor"),
+        "opencode" | "open-code" | "opencode-go" | "opencode-lean" => Some("opencode"),
         _ => None,
     }
 }
@@ -29,7 +30,7 @@ pub fn reading(lane: &str, quotas: &Value) -> Value {
         .flatten()
         .find(|q| q.get("lane").and_then(Value::as_str) == Some(lane));
     let Some(q) = found else {
-        return json!({ "lane": lane, "confidence": "unknown", "reason": "this computer did not read it", "windows": [] });
+        return json!({ "lane": lane, "confidence": "unknown", "reason": "this computer's terminal host did not report it, probably because it is older than this app and does not know the request; quit and reopen the app so it starts a fresh one", "windows": [] });
     };
     json!({
         "lane": lane,
@@ -57,7 +58,7 @@ mod tests {
 
     #[test]
     fn an_agent_with_no_reader_has_no_lane_and_a_path_is_never_one() {
-        assert_eq!(lane_of("opencode"), None);
+        assert_eq!(lane_of("opencode"), Some("opencode"));
         assert_eq!(lane_of("gemini"), None);
         assert_eq!(lane_of("../../etc/passwd"), None);
         assert_eq!(lane_of(""), None);

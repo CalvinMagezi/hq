@@ -298,10 +298,13 @@ impl Sessions {
 
     /// What is left of one agent lane's allowance on this computer, read by this host from the
     /// agent's own login (`host.quota`). The host caches a reading for a minute. Only the readings
-    /// that match `lane` come back.
+    /// that match `lane` come back, and a lane the host left out comes back as an unknown reading that says why. An older host ignores the flag and sends nothing.
     pub fn quota(&self, lane: &str) -> Result<serde_json::Value, SessionError> {
         let mut client = Client::connect(&self.dir)?;
-        let reply = client.call("host.quota", json!({ "lane": lane }))?;
+        let reply = client.call(
+            "host.quota",
+            json!({ "lane": lane, "explain_missing": true }),
+        )?;
         Ok(reply.get("quotas").cloned().unwrap_or_else(|| json!([])))
     }
 

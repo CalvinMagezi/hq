@@ -45,8 +45,18 @@ pub(crate) fn run_capture(
     cap: usize,
 ) -> Result<Captured, String> {
     let (program, args) = argv.split_first().ok_or("empty command")?;
+    // The host started from a desktop app has a short PATH. Look for the program, and let it find
+    // its own helpers (a script's `node`), along the same search path a pane uses.
+    let path = crate::exec::search_path();
+    let program = if program.contains('/') {
+        std::path::PathBuf::from(program)
+    } else {
+        which::which_in(program, Some(&path), Path::new("/"))
+            .map_err(|_| format!("`{program}` was not found in the folders this host searches"))?
+    };
     let mut cmd = Command::new(program);
-    cmd.args(args)
+    cmd.env("PATH", &path)
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -122,4 +132,29 @@ pub(crate) fn http_get_json(
     }
     resp.json::<Value>()
         .map_err(|_| "answer was not JSON".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_program_that_is_nowhere_says_which_folders_were_searched() {
+        let argv = ["hq-no-such-program-xyz".to_string()];
+        let err = run_capture(&argv, None, Duration::from_secs(1), 1024)
+            .err()
+            .unwrap();
+        assert!(
+            err.contains("not found in the folders this host searches"),
+            "{err}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_on_the_system_path_still_runs() {
+        let argv = ["echo".to_string(), "hi".to_string()];
+        let out = run_capture(&argv, None, Duration::from_secs(5), 1024).unwrap();
+        assert_eq!(out.stdout.trim(), "hi");
+    }
 }
