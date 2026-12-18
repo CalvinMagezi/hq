@@ -201,10 +201,15 @@ internal fun PageDots(page: Int, count: Int) {
 }
 
 @Composable
-internal fun HomeButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun HomeButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
     Box(
         modifier.sizeIn(minWidth = Tokens.TouchTarget, minHeight = Tokens.TouchTarget)
-            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = Tokens.Inset),
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = Tokens.Inset),
         contentAlignment = Alignment.Center,
     ) {
         BasicText(label, style = TextStyle(color = Tokens.Ink, fontSize = 16.sp))

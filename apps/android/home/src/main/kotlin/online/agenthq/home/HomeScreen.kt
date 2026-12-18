@@ -17,6 +17,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
@@ -31,9 +33,10 @@ internal fun HomeScreen(
     drawerOpening: DrawerOpening?,
     setDrawerOpening: (DrawerOpening?) -> Unit,
     hq: HomeHqControls,
+    wallpaper: HomeWallpaper,
 ) {
     val snapshot = repository.snapshot
-    val arrangement = remember { HomeArrangement() }
+    val arrangement = rememberSaveable(saver = HomeArrangementSaver) { HomeArrangement() }
     val layoutPages = snapshot?.layout?.pageCount ?: 1
     val visibility = hq.mode.visibility()
     val pager = rememberPagerState(initialPage = FIRST_HOME_PAGE) {
@@ -49,7 +52,7 @@ internal fun HomeScreen(
     }
 
     Box(
-        Modifier.fillMaxSize().background(Tokens.Ground).homeGestures(
+        Modifier.fillMaxSize().then(if (drawerOpen) Modifier.background(Tokens.Ground) else Modifier).homeGestures(
             arrangement,
             begin = { at -> beginHomePress(at, arrangement, snapshot, pager.currentPage.toHomePage(), drawerOpen) },
             closeDrawer = closeDrawer,
@@ -64,7 +67,7 @@ internal fun HomeScreen(
             if (drawerOpening != null) {
                 AppDrawer(snapshot?.apps.orEmpty(), arrangement, state, locked, drawerOpening, closeDrawer, actions::launch)
             } else {
-                HomePages(snapshot, state, locked, pager, arrangement, actions, openDrawer, openSearch, widgets, hq)
+                HomePages(snapshot, state, locked, pager, arrangement, actions, openDrawer, openSearch, widgets, hq, wallpaper)
             }
         }
         DraggedHomeIcon(arrangement)
@@ -81,6 +84,12 @@ internal fun HomeScreen(
         }
     }
 }
+
+// Wallpaper colors can recreate the activity during an editing session.
+private val HomeArrangementSaver = Saver<HomeArrangement, Boolean>(
+    save = { it.editing },
+    restore = { editing -> HomeArrangement().apply { this.editing = editing } },
+)
 
 private fun beginHomePress(
     at: Offset,
