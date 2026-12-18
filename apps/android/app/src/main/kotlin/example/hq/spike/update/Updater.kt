@@ -64,7 +64,10 @@ object Updater {
     private const val KEY_AUTO = "auto_when_away"
     private const val KEY_AUTO_AT = "auto_installed_at"
     private const val KEY_OPEN_AT = "installing_open_at"
+    private const val KEY_SESSION = "install_session"
+    private const val KEY_INSTALL_AT = "install_at"
     private const val BUSY_RETRY_MS = 5L * 60 * 1000
+    private const val NO_SESSION = -1
     private const val KEY_N_CODE = "notice_code"
     private const val KEY_N_FIRST = "notice_first"
     private const val KEY_N_LAST = "notice_last"
@@ -110,6 +113,10 @@ object Updater {
     /** True while the download in flight was started by the updater itself: it waits for the owner to be away instead of installing at once. */
     @Volatile private var autoDownload = false
     private val autoBusy = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** Android's confirm screen for the install session in flight, kept so one tap can show it again. Never saved: an intent does not outlive the process. */
+    @Volatile private var confirmIntent: Intent? = null
+    @Volatile private var installTask: java.util.concurrent.ScheduledFuture<*>? = null
     @Volatile private var autoTask: java.util.concurrent.ScheduledFuture<*>? = null
     private val scheduler = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "hq-update-auto").apply { isDaemon = true } }
 
@@ -145,6 +152,7 @@ object Updater {
         listenToDownloads()
         if (!UpdateLogic.enabled()) { set(context, UpdateState.Off); return }
         settleInstalled(context)
+        dropStaleSession(context)
         reloadSaved(context)
         if (flow.value is UpdateState.Downloaded) scheduleAuto(context, UpdateLogic.AUTO_AWAY_MS)
     }
@@ -176,7 +184,9 @@ object Updater {
         app = context.applicationContext
         if (!UpdateLogic.enabled()) { set(context, UpdateState.Off); return }
         val before = flow.value
-        if (before == UpdateState.Checking || before == UpdateState.Downloading || before is UpdateState.Installing) return
+        // An install that has gone quiet ends here, so the row's tap is never a dead end; otherwise the install is left to finish.
+        if (before is UpdateState.Installing || before is UpdateState.NeedsConfirm) { recoverInstall(context); return }
+        if (before == UpdateState.Checking || before == UpdateState.Downloading) return
         set(context, UpdateState.Checking)
         try {
             val verdict = fetchVerdict(context)
@@ -281,18 +291,128 @@ object Updater {
             set(context, UpdateState.Problem(ProblemKind.NotInstalled, m))
             return
         }
+        // One session at a time: an earlier one that never answered is put away first, so Android never holds two confirm screens.
+        if (prefs(context).getInt(KEY_SESSION, NO_SESSION) != NO_SESSION) clearInstall(context, abandon = true)
         try {
-            commit(context, apk)
-            prefs(context).edit().putLong(KEY_INSTALLING, m.versionCode).putString(KEY_INSTALLING_NAME, m.version).putLong(KEY_OPEN_AT, if (AppVisibility.visible) System.currentTimeMillis() else 0L).remove(KEY_PENDING).apply()
-            UpdateNotices.clear(context)
-            set(context, UpdateState.Installing)
+            // The state is written before Android is told to commit, so its answer (which can come at once, on another thread) never meets an older state.
+            commit(context, apk) { id ->
+                val now = System.currentTimeMillis()
+                prefs(context).edit().putLong(KEY_INSTALLING, m.versionCode).putString(KEY_INSTALLING_NAME, m.version).putLong(KEY_OPEN_AT, if (AppVisibility.visible) now else 0L)
+                    .putInt(KEY_SESSION, id).putLong(KEY_INSTALL_AT, now).remove(KEY_PENDING).apply()
+                confirmIntent = null
+                UpdateNotices.clear(context)
+                set(context, UpdateState.Installing)
+                watchInstall(context, UpdateLogic.INSTALL_QUIET_MS)
+            }
         } catch (e: IOException) {
             Log.w(TAG, "install failed: ${e.javaClass.simpleName}")
+            clearInstall(context, abandon = false)
             set(context, UpdateState.Problem(ProblemKind.NotInstalled, m))
         } catch (e: SecurityException) {
             Log.w(TAG, "install refused: ${e.javaClass.simpleName}")
+            clearInstall(context, abandon = false)
             set(context, UpdateState.Problem(ProblemKind.NotAllowed, m))
+        } catch (e: RuntimeException) {
+            // Android's installer can also refuse with an illegal-state error; the state must not stay "installing" over it.
+            Log.w(TAG, "install stopped: ${e.javaClass.simpleName}")
+            clearInstall(context, abandon = false)
+            set(context, UpdateState.Problem(ProblemKind.NotInstalled, m))
         }
+    }
+
+    /** True when Android's answer is about the session this run is waiting on; an answer about one already put away is ignored. */
+    internal fun sessionIsCurrent(context: Context, id: Int): Boolean = id < 0 || prefs(context).getInt(KEY_SESSION, NO_SESSION) == id
+
+    /** Forgets the install in flight and, when asked, tells Android to drop its session so no confirm screen is left waiting for a tap nobody will see. */
+    private fun clearInstall(context: Context, abandon: Boolean) {
+        val p = prefs(context)
+        val id = p.getInt(KEY_SESSION, NO_SESSION)
+        // The record goes first: abandoning makes Android answer "aborted", and that answer must find nothing it matches.
+        p.edit().remove(KEY_SESSION).remove(KEY_INSTALL_AT).remove(KEY_INSTALLING).remove(KEY_INSTALLING_NAME).remove(KEY_OPEN_AT).apply()
+        confirmIntent = null
+        installTask?.cancel(false)
+        if (abandon && id != NO_SESSION) try { context.packageManager.packageInstaller.abandonSession(id) } catch (e: Exception) { Log.w(TAG, "abandon refused: ${e.javaClass.simpleName}") }
+    }
+
+    private fun sessionAlive(context: Context): Boolean {
+        val id = prefs(context).getInt(KEY_SESSION, NO_SESSION)
+        return id != NO_SESSION && try { context.packageManager.packageInstaller.getSessionInfo(id) != null } catch (e: Exception) { false }
+    }
+
+    private fun watchInstall(context: Context, afterMs: Long) {
+        val c = context.applicationContext
+        installTask?.cancel(false)
+        installTask = scheduler.schedule(Runnable {
+            try { recoverInstall(c) } catch (e: Exception) { Log.w(TAG, "install watch stopped: ${e.javaClass.simpleName}") }
+        }, afterMs + 1_000, TimeUnit.MILLISECONDS)
+    }
+
+    /**
+     * An install that is neither asking nor answering must not hold the screen forever. Once it has waited long enough (the timer, coming
+     * back to the app, opening the Update page and a check all ask), the session is put away: a plain install is shown as one that did not
+     * finish, with the update one tap away, and a confirm nobody tapped goes back to "downloaded". Safe to call at any time.
+     */
+    fun recoverInstall(context: Context) {
+        app = context.applicationContext
+        val s = flow.value
+        if (s !is UpdateState.Installing && s !is UpdateState.NeedsConfirm) return
+        val p = prefs(context)
+        val needsConfirm = s is UpdateState.NeedsConfirm
+        if (!UpdateLogic.installQuiet(p.getLong(KEY_INSTALL_AT, 0), System.currentTimeMillis(), needsConfirm)) return
+        val m = manifestOf(s) ?: current
+        clearInstall(context, abandon = true)
+        set(context, when {
+            m == null -> UpdateState.Idle
+            needsConfirm -> UpdateState.Downloaded(m)
+            else -> UpdateState.Problem(ProblemKind.NoAnswer, m)
+        })
+    }
+
+    /**
+     * Android's installer needs the owner's OK. With the app in front its screen opens at once; either way the state says so (a row, a line
+     * and a button, not a silent wait) and a notice carries it when the app is away. [confirm] shows the screen again.
+     */
+    internal fun confirmPending(context: Context, screen: Intent?) {
+        app = context.applicationContext
+        confirmIntent = screen
+        prefs(context).edit().putLong(KEY_INSTALL_AT, System.currentTimeMillis()).apply()
+        val m = current
+        if (m != null) set(context, UpdateState.NeedsConfirm(m))
+        watchInstall(context, UpdateLogic.CONFIRM_WAIT_MS)
+        if (AppVisibility.visible && showConfirm(context)) return
+        UpdateNotices.confirmNeeded(context, m?.version ?: prefs(context).getString(KEY_INSTALLING_NAME, null).orEmpty())
+    }
+
+    /** Opens Android's confirm screen; false when there is none to open or Android would not start it. */
+    private fun showConfirm(context: Context): Boolean {
+        val screen = confirmIntent ?: return false
+        return try {
+            context.startActivity(Intent(screen).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "confirm screen would not open: ${e.javaClass.simpleName}")
+            false
+        }
+    }
+
+    /**
+     * The owner's one tap on "Confirm install". The saved confirm screen opens again when Android still holds its session; when the session
+     * is gone (the process restarted, or Android dropped it) the install starts afresh, with the owner here to answer it.
+     */
+    fun confirm(context: Context) {
+        app = context.applicationContext
+        val m = (flow.value as? UpdateState.NeedsConfirm)?.manifest ?: return
+        if (sessionAlive(context) && showConfirm(context)) return
+        clearInstall(context, abandon = true)
+        install(context, m)
+    }
+
+    /** A session saved by an earlier run that never heard Android's answer: put away, so nothing waits for a tap nobody will see. */
+    private fun dropStaleSession(context: Context) {
+        val p = prefs(context)
+        if (p.getInt(KEY_SESSION, NO_SESSION) == NO_SESSION) return
+        if (!UpdateLogic.sessionStale(p.getLong(KEY_INSTALL_AT, 0), System.currentTimeMillis())) return
+        clearInstall(context, abandon = true)
     }
 
     private fun readyApk(context: Context, m: ChannelManifest): Boolean = m.size > 0 && File(Downloads.dirOf(context), APK_NAME).let { it.exists() && it.length() == m.size }
@@ -355,17 +475,13 @@ object Updater {
     }
 
     /** What Android's installer answered, from [InstallResultReceiver]. Success needs no state: the app is replaced. */
-    internal fun finished(status: Int, message: String?) {
-        val kind = UpdateLogic.problemOf(status, message) ?: return
-        set(app, UpdateState.Problem(kind, current))
-    }
-
-    /** The confirm cannot open over another app: the checked update is shown again, and its notice asks to install. */
-    internal fun confirmLater(context: Context) {
+    internal fun finished(context: Context, status: Int, message: String?, session: Int) {
         app = context.applicationContext
-        val m = current ?: return
-        set(context, UpdateState.Downloaded(m))
-        UpdateNotices.downloaded(context, m)
+        if (!sessionIsCurrent(context, session)) return
+        val kind = UpdateLogic.problemOf(status, message) ?: return
+        val m = current ?: manifestOf(flow.value)
+        clearInstall(context, abandon = false)
+        set(context, UpdateState.Problem(kind, m))
     }
 
     /** The first thing after a restart: an install that went through is told once, and what it left behind is removed. */
@@ -376,7 +492,7 @@ object Updater {
         val name = p.getString(KEY_INSTALLING_NAME, null) ?: installedName(context)
         // Only an install that began with the owner in the app, and not long ago, gets the pop-up: a stale stamp never pulls them up later.
         val wasOpen = UpdateLogic.reopenDue(p.getLong(KEY_OPEN_AT, 0), System.currentTimeMillis())
-        p.edit().remove(KEY_INSTALLING).remove(KEY_INSTALLING_NAME).remove(KEY_OPEN_AT).remove(KEY_PENDING).putLong(KEY_INSTALLED_AT, System.currentTimeMillis()).putString(KEY_INSTALLED_NAME, name).apply()
+        p.edit().remove(KEY_INSTALLING).remove(KEY_INSTALLING_NAME).remove(KEY_OPEN_AT).remove(KEY_SESSION).remove(KEY_INSTALL_AT).remove(KEY_PENDING).putLong(KEY_INSTALLED_AT, System.currentTimeMillis()).putString(KEY_INSTALLED_NAME, name).apply()
         dropSaved(context)
         File(Downloads.dirOf(context), APK_NAME).delete()
         UpdateNotices.installed(context, name, comeBack = wasOpen)
@@ -412,6 +528,7 @@ object Updater {
     /** The Update page opened: the dot goes, an old check is renewed, and a checked file waiting for its install goes on. */
     fun pageOpened(context: Context) {
         app = context.applicationContext
+        recoverInstall(context)
         val m = manifestOf(flow.value) ?: current
         if (m != null) prefs(context).edit().putLong(KEY_OPENED, m.versionCode).apply()
         refreshDot()
@@ -432,6 +549,7 @@ object Updater {
      */
     fun onForeground(context: Context) {
         app = context.applicationContext
+        recoverInstall(context)
         val s = flow.value
         val m = (s as? UpdateState.Problem)?.takeIf { it.kind == ProblemKind.NotAllowed }?.manifest
         if (m != null && prefs(context).getLong(KEY_PENDING, 0) == m.versionCode && canInstall(context)) {
@@ -454,6 +572,7 @@ object Updater {
         is UpdateState.Downloaded -> s.manifest
         is UpdateState.Busy -> s.manifest
         is UpdateState.Waiting -> s.manifest
+        is UpdateState.NeedsConfirm -> s.manifest
         is UpdateState.Problem -> s.manifest
         UpdateState.Downloading, UpdateState.Installing -> current
         else -> null
@@ -555,7 +674,8 @@ object Updater {
         false
     }
 
-    private fun commit(context: Context, apk: File) {
+    /** [beforeCommit] gets the session id and runs just before Android is handed the file, so the saved state is ready when its answer arrives. */
+    private fun commit(context: Context, apk: File, beforeCommit: (Int) -> Unit) {
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
         params.setSize(apk.length())
@@ -564,12 +684,19 @@ object Updater {
         // without anything to tap. Where Android does not allow it (a build too soon after the last, or an older Android) it asks as before.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
         val id = installer.createSession(params)
-        installer.openSession(id).use { session ->
-            apk.inputStream().use { input -> session.openWrite(APK_NAME, 0, apk.length()).use { out -> input.copyTo(out, BUFFER_BYTES); session.fsync(out) } }
-            val result = Intent(ACTION_RESULT).setClass(context, InstallResultReceiver::class.java).setPackage(context.packageName)
-            // Mutable because the installer adds its status to the intent.
-            val pending = PendingIntent.getBroadcast(context, REQUEST_CODE, result, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
-            session.commit(pending.intentSender)
+        try {
+            installer.openSession(id).use { session ->
+                apk.inputStream().use { input -> session.openWrite(APK_NAME, 0, apk.length()).use { out -> input.copyTo(out, BUFFER_BYTES); session.fsync(out) } }
+                val result = Intent(ACTION_RESULT).setClass(context, InstallResultReceiver::class.java).setPackage(context.packageName)
+                // Mutable because the installer adds its status to the intent.
+                val pending = PendingIntent.getBroadcast(context, REQUEST_CODE, result, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
+                beforeCommit(id)
+                session.commit(pending.intentSender)
+            }
+        } catch (e: Exception) {
+            // A session that never committed would sit in Android's list for days.
+            try { installer.abandonSession(id) } catch (_: Exception) {}
+            throw e
         }
     }
 

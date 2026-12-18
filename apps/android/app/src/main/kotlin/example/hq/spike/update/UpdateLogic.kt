@@ -46,7 +46,7 @@ data class BusyStatus(val busy: Boolean, val chatTurns: Int, val backup: Boolean
 enum class BusyReason { Chat, Backup, Outbox, Download }
 
 /** Why an update stopped, each with its own line and next step. */
-enum class ProblemKind { Stopped, Blocked, AutoBlocker, NotVerified, NotAllowed, CheckFailed, NotInstalled }
+enum class ProblemKind { Stopped, Blocked, AutoBlocker, NotVerified, NotAllowed, CheckFailed, NotInstalled, NoAnswer }
 
 /** Which release stream the owner follows: `stable` is what an owner promoted, `main` is every build of main. */
 enum class UpdateChannel(val id: String, val tag: String) {
@@ -87,7 +87,10 @@ sealed interface UpdateState {
     data class Downloaded(val manifest: ChannelManifest) : UpdateState
     /** The install or the check could not go on; [manifest] is what a tap tries again. */
     data class Problem(val kind: ProblemKind, val manifest: ChannelManifest? = null) : UpdateState
+    /** The file went to Android's installer and nothing is asked of the owner; Android answers, or [UpdateLogic.installQuiet] ends the wait. */
     data object Installing : UpdateState
+    /** Android's installer is waiting for the owner's OK; one tap ([Updater.confirm]) shows it again, and a wait this long clears itself. */
+    data class NeedsConfirm(val manifest: ChannelManifest) : UpdateState
     data class Failed(val reason: String) : UpdateState
 }
 
@@ -124,6 +127,25 @@ object UpdateLogic {
         PackageInstaller.STATUS_FAILURE_BLOCKED -> UpdateState.Failed(BLOCKED)
         else -> UpdateState.Failed(message?.takeIf { it.isNotBlank() } ?: NOT_INSTALLED)
     }
+
+    /** How long an install may go without Android saying anything, with no confirm asked, before it is treated as lost. A real install takes seconds; the rest is room for Play Protect's own scan. */
+    const val INSTALL_QUIET_MS = 5L * 60 * 1000
+
+    /** How long Android's confirm may wait for a tap before it is put away and the update is offered again with one tap. */
+    const val CONFIRM_WAIT_MS = 30L * 60 * 1000
+
+    /** A session this young belongs to a run that may still be going; an older one found at start is nobody's. */
+    const val SESSION_FRESH_MS = 60L * 1000
+
+    /**
+     * True when an install that started (or began waiting for a confirm) at [startedAt] has waited long enough: [needsConfirm] gives the
+     * longer wait for an owner's tap. Nothing recorded, or a clock that moved back, counts as over: no wait that cannot be measured is kept.
+     */
+    fun installQuiet(startedAt: Long, now: Long, needsConfirm: Boolean): Boolean =
+        startedAt <= 0 || now < startedAt || now - startedAt >= (if (needsConfirm) CONFIRM_WAIT_MS else INSTALL_QUIET_MS)
+
+    /** At the app's start: a saved install session that is not fresh was left by a run that never heard the answer, so it is dropped. */
+    fun sessionStale(startedAt: Long, now: Long): Boolean = startedAt <= 0 || now < startedAt || now - startedAt >= SESSION_FRESH_MS
 
     /** Stable is "the latest release", which the Promote workflow keeps pointing at `channel-stable`; main is its own prerelease. */
     fun manifestUrl(channel: UpdateChannel): String = when (channel) {
@@ -319,9 +341,9 @@ object UpdateLogic {
         is UpdateState.Available -> "Version ${state.manifest.version} is ready"
         is UpdateState.NeedsNewerAndroid -> "A newer version needs ${androidName(state.minSdk)} or newer."
         // The new states are worded from the string catalogue, which needs a Context: see wordsFor.
-        is UpdateState.Busy, is UpdateState.Waiting, is UpdateState.InstalledWithdrawn, is UpdateState.Pulled -> ""
+        is UpdateState.Busy, is UpdateState.Waiting, is UpdateState.InstalledWithdrawn, is UpdateState.Pulled, is UpdateState.NeedsConfirm -> ""
         UpdateState.Downloading -> "Downloading\u2026"
-        UpdateState.Installing -> "Waiting for you to confirm the install"
+        UpdateState.Installing -> "Installing the update. HQ restarts in a moment."
         UpdateState.Off, is UpdateState.Downloaded, is UpdateState.Problem -> ""
         is UpdateState.Failed -> state.reason
     }
@@ -343,6 +365,8 @@ object UpdateLogic {
             is UpdateState.Pulled -> context.getString(example.hq.spike.R.string.update_pulled_body, state.version)
             UpdateState.Off -> context.getString(example.hq.spike.R.string.upd_l_off)
             is UpdateState.Downloaded -> context.getString(example.hq.spike.R.string.upd_l_downloaded, state.manifest.version)
+            is UpdateState.NeedsConfirm -> context.getString(example.hq.spike.R.string.upd_l_confirm, state.manifest.version)
+            UpdateState.Installing -> context.getString(example.hq.spike.R.string.upd_l_installing)
             is UpdateState.Problem -> context.getString(
                 when (state.kind) {
                     ProblemKind.Stopped -> example.hq.spike.R.string.upd_l_stopped
@@ -352,6 +376,7 @@ object UpdateLogic {
                     ProblemKind.NotAllowed -> example.hq.spike.R.string.upd_l_not_allowed
                     ProblemKind.CheckFailed -> example.hq.spike.R.string.upd_l_check_failed
                     ProblemKind.NotInstalled -> example.hq.spike.R.string.upd_l_not_installed
+                    ProblemKind.NoAnswer -> example.hq.spike.R.string.upd_l_no_answer
                 },
             )
             UpdateState.Idle -> context.getString(example.hq.spike.R.string.upd_l_not_checked)

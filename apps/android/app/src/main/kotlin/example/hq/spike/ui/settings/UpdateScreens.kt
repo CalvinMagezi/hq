@@ -65,7 +65,7 @@ private fun waitingManifest(s: UpdateState): ChannelManifest? = when (s) {
 
 /** The version the card and the line offer: one that is ready, not put off with "Not now", and not stuck on a problem other than install permission. */
 internal fun readyManifest(ui: SettingsUi): ChannelManifest? =
-    waitingManifest(ui.update)?.takeIf { !ui.updateHidden && ui.update !is UpdateState.Problem || (ui.update as? UpdateState.Problem)?.kind == ProblemKind.NotAllowed }
+    waitingManifest(ui.update)?.takeIf { !ui.updateHidden && ui.update !is UpdateState.Problem || (ui.update as? UpdateState.Problem)?.kind.let { it == ProblemKind.NotAllowed || it == ProblemKind.NoAnswer } }
 
 /** The Home card for a version that is ready. It is out of the way while "Not now" holds, and gone once the version is installed. */
 @Composable
@@ -89,24 +89,26 @@ internal fun UpdateCard(ui: SettingsUi, actions: SettingsActions) {
  * opens the Update page; Not now puts it (and the Settings card) off for seven days, or until a newer version.
  */
 @Composable
-fun UpdateLine(ui: SettingsUi, onUpdate: () -> Unit, onNotNow: () -> Unit) {
+fun UpdateLine(ui: SettingsUi, onUpdate: () -> Unit, onNotNow: () -> Unit, onConfirm: () -> Unit = {}) {
     val m = readyManifest(ui) ?: return
-    example.hq.spike.ui.shell.AttentionOrInline(example.hq.spike.ui.shell.AttentionKind.UpdateLine, "update") { mod -> UpdateRow(m.version, onUpdate, onNotNow, mod) }
+    // While Android waits for the owner's OK the line's button is that OK, not a trip to a page that then asks again.
+    val confirm = ui.update is UpdateState.NeedsConfirm
+    example.hq.spike.ui.shell.AttentionOrInline(example.hq.spike.ui.shell.AttentionKind.UpdateLine, "update") { mod -> UpdateRow(m.version, confirm, if (confirm) onConfirm else onUpdate, onNotNow, mod) }
 }
 
 @Composable
-private fun UpdateRow(version: String, onUpdate: () -> Unit, onNotNow: () -> Unit, modifier: Modifier) {
+private fun UpdateRow(version: String, confirm: Boolean, onUpdate: () -> Unit, onNotNow: () -> Unit, modifier: Modifier) {
     Row(
         modifier.fillMaxWidth().background(Mts.Surface100).padding(start = 16.dp, end = 4.dp).heightIn(min = 48.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(8.dp).background(Mts.BrandBlue, CircleShape))
         Text(
-            stringResource(R.string.upd_line_ready, version), style = HqType.BodySm, color = Mts.Ink,
+            stringResource(if (confirm) R.string.upd_line_confirm else R.string.upd_line_ready, version), style = HqType.BodySm, color = Mts.Ink,
             maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 8.dp),
         )
         LineButton(stringResource(R.string.confirm_not_now), Mts.InkMuted, onNotNow)
-        LineButton(stringResource(R.string.upd_line_update), Mts.BrandGreen, onUpdate)
+        LineButton(stringResource(if (confirm) R.string.upd_line_confirm_go else R.string.upd_line_update), Mts.BrandGreen, onUpdate)
     }
 }
 
@@ -186,11 +188,13 @@ internal fun UpdatePage(ui: SettingsUi, actions: SettingsActions) {
                 }
             })
         } else {
-            val label = if (state is UpdateState.Installing) null else stringResource(R.string.dl_btn_download_install)
+            val confirming = state is UpdateState.NeedsConfirm
+            val label = if (state is UpdateState.Installing) null else stringResource(if (confirming) R.string.upd_row_confirm else R.string.dl_btn_download_install)
             Text(UpdateLogic.wordsFor(context, state), style = HqType.BodySm, color = if (state is UpdateState.Problem) Mts.Amber else Mts.InkMuted, modifier = Modifier.padding(start = 20.dp, top = 8.dp, end = 20.dp))
             if (label != null) Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 CardButton(label, true) {
-                    if (!facts.canInstall) { sheet = true; actions.onInstallUpdate(m) } else closing = true
+                    if (confirming) actions.onConfirmInstall()
+                    else if (!facts.canInstall) { sheet = true; actions.onInstallUpdate(m) } else closing = true
                 }
                 CardButton(stringResource(R.string.upd_not_now), false) { actions.onUpdateNotNow(); actions.onBack() }
             }
@@ -202,7 +206,8 @@ internal fun UpdatePage(ui: SettingsUi, actions: SettingsActions) {
         if (state is UpdateState.Problem && state.kind == ProblemKind.NotAllowed) {
             CardButton(stringResource(R.string.upd_sheet_open), false) { sheet = true }
         }
-        Text(stringResource(R.string.upd_leave_page), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(start = 20.dp, top = 12.dp, end = 20.dp))
+        // "The download goes on" is no longer true once Android asks for the owner's OK: the one thing left is that tap.
+        if (state !is UpdateState.NeedsConfirm) Text(stringResource(R.string.upd_leave_page), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(start = 20.dp, top = 12.dp, end = 20.dp))
         Text(stringResource(R.string.upd_footnote), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(start = 20.dp, top = 8.dp, end = 20.dp))
     }
     if (sheet) InstallPermissionSheet { sheet = false }

@@ -76,8 +76,10 @@ class UpdateLogicTest {
 
     @Test fun everyStateHasWords() {
         val m = UpdateLogic.parse(json())!!
-        val states = listOf(UpdateState.Idle, UpdateState.Checking, UpdateState.UpToDate, UpdateState.Available(m), UpdateState.NeedsNewerAndroid(30), UpdateState.Downloading, UpdateState.Installing, UpdateState.Failed("No."))
-        states.forEach { assertTrue(UpdateLogic.words(it).isNotBlank()) }
+        val states = listOf(UpdateState.Idle, UpdateState.Checking, UpdateState.UpToDate, UpdateState.Available(m), UpdateState.NeedsNewerAndroid(30), UpdateState.Downloading, UpdateState.Installing, UpdateState.NeedsConfirm(m), UpdateState.Failed("No."))
+        states.filter { it !is UpdateState.NeedsConfirm }.forEach { assertTrue(UpdateLogic.words(it).isNotBlank()) }
+        // An install nobody is asked about never claims it waits for the owner.
+        assertFalse("confirm" in UpdateLogic.words(UpdateState.Installing).lowercase())
         assertNotNull(UpdateLogic.words(UpdateState.Available(m)).takeIf { "0.9.1-main.7" in it })
     }
 
@@ -110,5 +112,30 @@ class UpdateLogicTest {
         assertTrue(UpdateLogic.foregroundDue(1000, 1000 + 6 * hour))
         // A clock set back counts as old, as the daily check does.
         assertTrue(UpdateLogic.foregroundDue(1000, 500))
+    }
+
+    @Test fun anInstallThatGoesQuietEndsItsWait() {
+        val minute = 60L * 1000
+        val t = 1_000_000L
+        // No confirm asked: five minutes of silence, never sooner.
+        assertFalse(UpdateLogic.installQuiet(t, t + 4 * minute, needsConfirm = false))
+        assertTrue(UpdateLogic.installQuiet(t, t + 5 * minute, needsConfirm = false))
+        // A confirm waiting for the owner's tap gets half an hour.
+        assertFalse(UpdateLogic.installQuiet(t, t + 29 * minute, needsConfirm = true))
+        assertTrue(UpdateLogic.installQuiet(t, t + 30 * minute, needsConfirm = true))
+    }
+
+    @Test fun aWaitThatCannotBeMeasuredIsNotKept() {
+        // Nothing saved, or a clock moved back: the wait ends instead of lasting for ever.
+        assertTrue(UpdateLogic.installQuiet(0, 5_000, needsConfirm = false))
+        assertTrue(UpdateLogic.installQuiet(9_000, 5_000, needsConfirm = true))
+    }
+
+    @Test fun aSessionLeftByAnEarlierRunIsDroppedAtStart() {
+        val t = 1_000_000L
+        assertFalse(UpdateLogic.sessionStale(t, t + UpdateLogic.SESSION_FRESH_MS - 1))
+        assertTrue(UpdateLogic.sessionStale(t, t + UpdateLogic.SESSION_FRESH_MS))
+        assertTrue(UpdateLogic.sessionStale(0, t))
+        assertTrue(UpdateLogic.sessionStale(t, t - 1))
     }
 }

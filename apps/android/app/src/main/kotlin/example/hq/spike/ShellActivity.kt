@@ -678,6 +678,7 @@ class ShellActivity : ComponentActivity() {
                         example.hq.spike.ui.settings.UpdateLine(
                             settingsState,
                             onUpdate = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Update) },
+                            onConfirm = settings.actions.onConfirmInstall,
                             onNotNow = settings.actions.onUpdateNotNow,
                         )
                     },

@@ -45,6 +45,12 @@ object UpdateNotices {
         post(c, w.s(R.string.upd_n_downloaded_title, m.version), w.s(R.string.upd_n_downloaded_body), w.s(R.string.upd_n_install))
     }
 
+    /** Android's installer is waiting for the owner's OK and the app is away: one tap opens the Update page, where "Confirm install" is the one button. */
+    fun confirmNeeded(c: Context, version: String) {
+        val w = Words.of(c)
+        post(c, w.s(R.string.upd_n_confirm_title, version), w.s(R.string.upd_n_confirm_body), w.s(R.string.upd_n_confirm))
+    }
+
     /**
      * The update went through. A quiet notice when the app was away; when it was open Android closed it under the owner's thumb,
      * so the notice pops up on its own channel and one tap opens the app again.
