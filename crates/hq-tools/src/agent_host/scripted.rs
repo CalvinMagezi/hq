@@ -612,6 +612,21 @@ impl ScriptedHost {
         serde_json::from_value(v.get("found")?.clone()).ok()
     }
 
+    /// The script gets `hold_awake <json>` with `until` and `reason` and prints the
+    /// `host.hold_awake` reply.
+    pub fn hold_awake(
+        &self,
+        until: i64,
+        reason: &str,
+    ) -> Result<super::AwakeAnswer, AgentHostError> {
+        let params = serde_json::json!({ "until": until, "reason": reason }).to_string();
+        let v = self.json(&["hold_awake", &params], self.command_timeout)?;
+        Ok(super::AwakeAnswer {
+            honoured: v.get("honoured").and_then(Value::as_bool).unwrap_or(false),
+            why: v.get("why").and_then(Value::as_str).map(str::to_string),
+        })
+    }
+
     /// The script gets `desk` and prints the `desktop.look` reply.
     pub fn desk(&self) -> Result<Value, AgentHostError> {
         self.json(&["desk"], self.command_timeout)
@@ -871,6 +886,9 @@ impl HostBackend for ScriptedHost {
     }
     fn desk(&self) -> Result<Value, AgentHostError> {
         ScriptedHost::desk(self)
+    }
+    fn hold_awake(&self, until: i64, reason: &str) -> Result<super::AwakeAnswer, AgentHostError> {
+        ScriptedHost::hold_awake(self, until, reason)
     }
     fn run_command(&self, run: &super::backend::CommandRun) -> Result<(), AgentHostError> {
         ScriptedHost::run_command(self, run)

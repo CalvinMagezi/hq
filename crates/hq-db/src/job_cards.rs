@@ -159,14 +159,12 @@ pub fn active_for_scope(db: &Database, scope: &str, now: i64) -> Result<Option<C
     })
 }
 
-/// Every card in force at `now`, whichever chat holds it, the one that ends last first. For the
-/// night read, which asks whether any card still covers the hours until morning.
-pub fn in_force(db: &Database, now: i64) -> Result<Vec<CardRow>> {
+/// Every card in force at `now`, whichever chat holds it: the ones that keep a computer busy.
+pub fn active(db: &Database, now: i64) -> Result<Vec<CardRow>> {
     db.with_conn(|c| {
         let mut stmt = c.prepare(&format!(
             "SELECT {COLS} FROM job_cards
-             WHERE ended_at IS NULL AND ends_at > ?1
-             ORDER BY ends_at DESC"
+             WHERE ended_at IS NULL AND ends_at > ?1 ORDER BY created_at"
         ))?;
         let rows = stmt.query_map(params![now], read)?;
         Ok(rows.collect::<rusqlite::Result<Vec<CardRow>>>()?)

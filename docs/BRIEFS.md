@@ -66,6 +66,10 @@ inbox item that points at a brief counts as handling it. `kickoff` starts nothin
 that each task is still ready, a computer can run helpers, fewer than three helpers run and an
 allowance is left, then returns one fixed sentence naming task ids. The app sends that sentence as
 the owner's own chat message, so the job card and its Allow still come first.
+From the evening brief the sentence also asks for a card that runs until 07:00 in the owner's
+timezone (`briefs::overnight_minutes`: the minutes to the next 07:00, at most 24 h, never past the 72 h
+cap; a tap with under two hours to 07:00 keeps the usual limits). The number comes from the clock, not
+from a task or a model, and the card shows its time and waits for Allow like any other.
 
 ## Night check and the overnight line
 
@@ -89,4 +93,3 @@ brief is made, and `briefs.suggest_work: false` leaves it out. The tool gives ev
 other exact-call approvals raised since 18:00 yesterday that waited 30 minutes or more, counted by kind with the longest wait.
 A request that was dismissed or ran out unanswered has no answer time and is left out. It names a kind of gate, never a task
 title or the call behind an approval, and it never leaves the device.
-

@@ -42,6 +42,16 @@ same chat sees, uses and ends the card, and no argument can name another chat. A
 | Time limit and ending | An expired card admits and pre-approves nothing from its time on, whether or not the sweep has run (`active_for_*` test `ends_at`). The session supervisor's sweep ends it and stops its running helpers, and tries again next time for one it could not stop, whether or not its link was ever confirmed; a launch still under way under a live card is left alone. `end` ends the card first, then stops the helpers, and returns the ones it could not. |
 | Stop everything | `hq-web/src/stop_everything.rs` ends every card before it stops any helper, so a resumed helper has no pre-approved push. |
 
+## The computer stays awake while a card is in force
+
+A card names one computer. While the card is in force (and while a pipeline CI watch waits),
+the session supervisor asks that computer's host once a minute to stay awake until the card's end
+(`host.hold_awake`). This widens nothing the card allows: it only keeps the machine up so the
+work the owner approved can finish. The host holds it as a short lease and never past the end
+time named, the host's owner can turn it off (`agent_host.hold_for_jobs: false`), and the card's
+end, an expired card or an HQ that stops asking all let the machine sleep again. See
+`docs/AGENT_HOST.md`.
+
 ## Tests
 
 - Chat scope and turns: `job_card::tests::a_card_lasts_across_turns_of_its_chat_and_no_other_chat_sees_it`

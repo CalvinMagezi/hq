@@ -701,6 +701,11 @@ async fn dispatch_task(
             if let Err(e) = tasks_periodic::run_pr_watch(db).await {
                 tracing::warn!(error = %e, "pr-watch failed");
             }
+            // And asks the computers with a live job card or pipeline watch to stay awake (a
+            // lease the host drops by itself), and lets go of the ones with nothing live.
+            if let Err(e) = tasks_periodic::run_awake_holds(db).await {
+                tracing::warn!(error = %e, "awake-holds failed");
+            }
             // And asks the hosts what their desktop apps show, for an agent left waiting.
             if let Err(e) = tasks_periodic::run_desk_waits(db).await {
                 tracing::warn!(error = %e, "desk-waits failed");

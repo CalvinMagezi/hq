@@ -109,6 +109,16 @@ pub struct HostPicture {
 /// What HQ needs from whatever hosts coding agents: the host protocol today, a
 /// built-in host later. Calls block, like the host protocol they wrap, so async
 /// callers use [`super::blocking`].
+/// What a host said to [`HostBackend::hold_awake`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AwakeAnswer {
+    /// The host holds its machine awake for this. False when its owner turned that off
+    /// (`agent_host.hold_for_jobs: false`) or the machine has no way to stay awake.
+    pub honoured: bool,
+    /// Why not, in the host's words.
+    pub why: Option<String>,
+}
+
 pub trait HostBackend: Send + Sync + std::fmt::Debug {
     fn name(&self) -> &str;
     /// Whether HQ can look for a harness binary itself.
@@ -526,6 +536,17 @@ pub trait HostBackend: Send + Sync + std::fmt::Debug {
         Ok(serde_json::Value::Null)
     }
 
+    /// Asks the host's machine to stay awake until `until` (seconds since 1970) for `reason`:
+    /// a lease the host drops by itself a few minutes after the last ask, so HQ renews it while
+    /// the reason holds. An `until` not in the future releases it. Only the built-in host can,
+    /// and only a build that knows the method.
+    fn hold_awake(&self, _until: i64, _reason: &str) -> Result<AwakeAnswer, AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!("host '{}' cannot be asked to stay awake", self.name()),
+        })
+    }
+
     /// Each lane's remaining allowance as this host reads it from the logins on its own machine.
     /// Only the built-in host can.
     fn quota(&self, _ask: &QuotaAsk) -> Result<Vec<LaneQuota>, AgentHostError> {
@@ -830,6 +851,9 @@ impl<T: HostBackend + ?Sized> HostBackend for Arc<T> {
     }
     fn lockdown_status(&self) -> Result<serde_json::Value, AgentHostError> {
         (**self).lockdown_status()
+    }
+    fn hold_awake(&self, until: i64, reason: &str) -> Result<AwakeAnswer, AgentHostError> {
+        (**self).hold_awake(until, reason)
     }
     fn update_call(
         &self,

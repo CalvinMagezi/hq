@@ -124,7 +124,9 @@ pub fn gather(db: &Database, config: &HqConfig, now: DateTime<Utc>) -> NightFact
         .collect();
     hosts.sort_by(|a, b| a.name.cmp(&b.name));
 
-    let cards = hq_db::job_cards::in_force(db, now_ts).unwrap_or_default();
+    let mut cards = hq_db::job_cards::active(db, now_ts).unwrap_or_default();
+    // The card that ends last decides whether the night is covered.
+    cards.sort_by_key(|c| std::cmp::Reverse(c.ends_at));
     let card = cards.first().map(|c| CardFact {
         ends_in_minutes: ((c.ends_at - now_ts).max(0)) / 60,
     });

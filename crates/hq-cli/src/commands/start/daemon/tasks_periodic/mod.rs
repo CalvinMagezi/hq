@@ -4,6 +4,7 @@
 //! task function so callers can continue using `tasks_periodic::run_*` paths.
 
 pub mod adoption_digest;
+pub mod awake_holds;
 pub mod backup;
 pub mod backup_digest;
 pub mod briefs;
@@ -48,6 +49,7 @@ pub mod verify_briefing;
 pub mod verify_dispatch;
 
 pub use adoption_digest::run_adoption_digest;
+pub use awake_holds::run_awake_holds;
 pub use backup::run_backup;
 pub use backup_digest::run_backup_digest;
 pub use briefs::run_briefs;
