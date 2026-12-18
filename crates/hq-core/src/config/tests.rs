@@ -755,3 +755,23 @@ fn a_config_saved_while_topics_defaulted_off_comes_up_on_and_stays_clean() {
     let kept = super::HqConfig::load_from_path(&path).unwrap();
     assert!(!kept.topics.enabled);
 }
+
+/// A fresh install is closed until the owner opens it: no credential that anyone could guess or
+/// read out of the source, nothing reachable from another machine, no one trusted as owner yet,
+/// and the riskier tools off. Loosening any of these is a deliberate change, so it has to edit
+/// this test where a reviewer sees it (the security hardening brief, owner bootstrap).
+#[test]
+fn a_fresh_install_is_closed_until_the_owner_opens_it() {
+    use crate::config::{BashSandboxMode, HqConfig};
+    let config = HqConfig::default();
+    // The web server listens on this machine only, and holds no default token.
+    assert_eq!(config.web_bind, "127.0.0.1");
+    assert!(config.web_auth_token.is_none());
+    // No chat app has an owner until `hq pair` (or the settings screen) redeems a one-time code.
+    assert!(config.relay.telegram_authorized_chat_id.is_none());
+    assert!(config.relay.telegram_users.is_empty());
+    assert!(config.relay.discord_allowed_user_ids.is_empty());
+    // Shell commands need a working sandbox, and HQ cannot rewrite itself.
+    assert_eq!(config.governance.bash.sandbox, BashSandboxMode::Required);
+    assert!(!config.self_update.enabled);
+}
