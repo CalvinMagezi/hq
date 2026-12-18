@@ -75,7 +75,7 @@ object PhoneControl : ControlGate {
 
     /**
      * The owner pressed Stop, on the notice, in Settings, or Stop everything from the app. It works with the screen on or off:
-     * every action ends, rungs 3 and 4 are revoked, and the notice goes. The owner's standing switches (1 and 2) are left as set.
+     * every action ends, every rung goes off, and the notice goes.
      */
     fun stop(c: Context = ctx()) {
         val before = ControlStore.read(c)

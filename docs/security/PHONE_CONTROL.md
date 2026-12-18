@@ -24,7 +24,7 @@ Each rung is its own switch, off until the owner turns it on, in Settings under 
 | 3 | Shell reach from the owner's Mac over adb | Mac shell |
 | 4 | Operator mode (accessibility) | none yet: nothing is built on it |
 
-Rungs 3 and 4 turn themselves off 15 minutes after they are turned on and when the screen goes off. Rungs 1 and 2 stay as the owner set them.
+Rungs 3 and 4 turn themselves off 15 minutes after they are turned on and when the screen goes off. Rungs 1 and 2 stay on until the owner turns them off or presses Stop.
 
 ## What every action goes through
 
@@ -35,7 +35,7 @@ Rungs 3 and 4 turn themselves off 15 minutes after they are turned on and when t
   today) keeps its own permission checks and is not gated.
 - While any action runs, an ongoing **HQ is acting** notice shows with a **Stop** button that works from the shade and the lock
   screen. If the owner has blocked this app's notices, no action starts: HQ does not drive the phone unseen.
-- **Stop** ends every action and revokes rungs 3 and 4. The Stop everything button in Helpers calls it first, before it reaches
+- **Stop** ends every action and turns every rung off, as Stop everything takes back every grant. The owner turns back on what they want. The Stop everything button in Helpers calls it first, before it reaches
   the server, so it works with HQ out of reach.
 - The launcher reads a `control` object in the HQ state: `rungs` (1 to 4, on or off), `acting`, `actingRung`, `expiresAt`,
   `stopRequested`. Switches and times only, never what HQ is doing.
