@@ -49,4 +49,12 @@ class HqStateTest {
         val json = HqState(control = HqState.ControlFacts(rungs = setOf(1), acting = true, actingRung = 1)).toJson().lowercase()
         listOf("notification", "usage", "screen", "text").forEach { assertFalse(it, json.contains(it)) }
     }
+
+    @Test fun theModeRoundTripsAndOldJsonReadsAsNormal() {
+        val s = HqState(Bridge.Linked, control = HqState.ControlFacts(rungs = setOf(1), mode = "meeting"), updatedAtMs = 5L)
+        assertEquals(s, HqState.fromJson(s.toJson()))
+        assertEquals("meeting", org.json.JSONObject(s.toJson()).getJSONObject("control").getString("mode"))
+        assertEquals("normal", HqState.fromJson("{\"v\":1,\"control\":{\"acting\":true}}").control.mode)
+        assertEquals("normal", HqState().control.mode)
+    }
 }

@@ -52,3 +52,38 @@ Rungs 3 and 4 turn themselves off 15 minutes after they are turned on and when t
 4. A retry must not repeat the action: use the module's `RequestLedger`.
 5. The deny list for banking, wallets, money, password managers, authenticators, system UI and the lock screen is
    `ScreenContextRules.DENIED_WORDS`. Reuse it; do not write a second one.
+
+## Modes (rung 1)
+
+A mode is a named state that sets a few things at once: Do Not Disturb, the ringer and the media volume
+(`apps/android/app/src/main/kotlin/example/hq/spike/modes/`). The table of what each mode asks for is `ModeEffects`; a mode leaves
+alone whatever it does not name.
+
+- **Off until two things are true:** the owner's Small switches switch (rung 1) is on, and the owner has given Do Not Disturb access
+  in Android's own settings. Without the second, a mode does not start and nothing is written.
+- **Started by:** the owner's pick in Settings; a calendar event that is on now (any visible calendar; all-day events and events
+  longer than 8 hours are ignored); or the owner's night hours. Calendar and night starts are separate switches, both off by default.
+  A pick stays until the owner changes it; a started-by-itself mode ends with its window.
+- **Every start goes through `PhoneControl`** (action `mode.set`): the HQ is acting notice with its Stop, and one audit line. The
+  calendar read keeps only an id and two times; there is no field for a title, place or person.
+- **Ending never needs the door.** Pressing Stop, turning the switch off, or the window ending puts back what the owner had, even if
+  notices are blocked, so a refusal can never leave the phone in Do Not Disturb. Stop also keeps the window that is on from
+  starting the mode again until it is over. Only the fields a mode changed are written back.
+- The launcher reads the mode name in `control.mode` of the HQ state (`normal`, `meeting`, `focus`, `night`, `driving`). It never
+  edits modes; it only draws them.
+
+## Screen time (rung 1)
+
+The owner's own app use, read on the phone with Android's Usage access
+(`apps/android/app/src/main/kotlin/example/hq/spike/usage/`). It is shown in Settings and, as package ids with milliseconds, to the
+HQ launcher through a signature-protected provider (`<appId>.usage`) for its suggestions.
+
+- **Never sent anywhere and never given to a model.** The usage package may not import HQ's client, the network, a log, a file
+  or the HQ state; `UsageBoundaryTest` fails the build if it does. It is also adoption data under `ADOPTION_DATA.md`: it stays on
+  the device.
+- **Nothing is kept.** Android holds the history. Each look asks Android again; the only thing the app stores is how far back the
+  owner's look goes (today or 7 days).
+- **The deny list wins.** Banking, wallet, money, password manager, authenticator and system apps are never listed, and their
+  time is left out of the total (`ScreenContextRules.denied`). The launcher's own time and this app's are left out too.
+- It needs the Small switches switch and the owner's Usage access, and shows nothing without both.
+
