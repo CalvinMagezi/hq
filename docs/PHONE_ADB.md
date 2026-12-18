@@ -1,3 +1,10 @@
+---
+audience: build
+order: 32
+summary: "HQ working on the plugged-in phone from the Mac over adb: a fixed typed list, a 15 minute session, a card for each install."
+updated: 2026-12-18
+---
+
 # HQ reaching the phone through adb (rung 3, Mac only)
 
 Part of the phone control expansion (rung 3: shell reach from the Mac).
