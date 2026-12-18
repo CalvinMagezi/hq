@@ -84,8 +84,15 @@ async fn run_tool(
 }
 
 /// Create a real local directory with a `.git/config` pointing `origin` at `repo_slug`.
+///
+/// The folder lives under `/tmp`, not `$TMPDIR`: `host_run` refuses a work folder under a system
+/// top folder (`plain_cwd`), and on macOS `$TMPDIR` is `/var/folders/...`, which made every
+/// verified-repo case come out `External` there. `/tmp` is also the root these guardians allow.
 fn make_git_repo(repo_slug: &str) -> TempDir {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::Builder::new()
+        .prefix("hq-s1-")
+        .tempdir_in("/tmp")
+        .unwrap();
     let git_dir = dir.path().join(".git");
     std::fs::create_dir_all(&git_dir).unwrap();
     std::fs::write(
