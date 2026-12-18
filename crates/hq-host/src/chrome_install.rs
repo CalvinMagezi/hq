@@ -12,27 +12,77 @@ use std::io::{self, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-/// The files of the unpacked extension, embedded so an installed `hq` needs no source tree.
-const EXTENSION_FILES: [(&str, &str); 5] = [
+/// The files of the unpacked extension, embedded so an installed `hq` needs no source tree. Bytes,
+/// not text, because the toolbar icons are PNGs. `manifest.json` stays first: the ID and version
+/// are read from it.
+const EXTENSION_FILES: [(&str, &[u8]); 17] = [
     (
         "manifest.json",
-        include_str!("../../../packages/chrome-extension/manifest.json"),
+        include_bytes!("../../../packages/chrome-extension/manifest.json"),
     ),
     (
         "background.js",
-        include_str!("../../../packages/chrome-extension/background.js"),
+        include_bytes!("../../../packages/chrome-extension/background.js"),
     ),
     (
         "content.js",
-        include_str!("../../../packages/chrome-extension/content.js"),
+        include_bytes!("../../../packages/chrome-extension/content.js"),
     ),
     (
         "popup.html",
-        include_str!("../../../packages/chrome-extension/popup.html"),
+        include_bytes!("../../../packages/chrome-extension/popup.html"),
     ),
     (
         "popup.js",
-        include_str!("../../../packages/chrome-extension/popup.js"),
+        include_bytes!("../../../packages/chrome-extension/popup.js"),
+    ),
+    (
+        "icons/connected-16.png",
+        include_bytes!("../../../packages/chrome-extension/icons/connected-16.png"),
+    ),
+    (
+        "icons/connected-32.png",
+        include_bytes!("../../../packages/chrome-extension/icons/connected-32.png"),
+    ),
+    (
+        "icons/connected-48.png",
+        include_bytes!("../../../packages/chrome-extension/icons/connected-48.png"),
+    ),
+    (
+        "icons/connected-128.png",
+        include_bytes!("../../../packages/chrome-extension/icons/connected-128.png"),
+    ),
+    (
+        "icons/paused-16.png",
+        include_bytes!("../../../packages/chrome-extension/icons/paused-16.png"),
+    ),
+    (
+        "icons/paused-32.png",
+        include_bytes!("../../../packages/chrome-extension/icons/paused-32.png"),
+    ),
+    (
+        "icons/paused-48.png",
+        include_bytes!("../../../packages/chrome-extension/icons/paused-48.png"),
+    ),
+    (
+        "icons/paused-128.png",
+        include_bytes!("../../../packages/chrome-extension/icons/paused-128.png"),
+    ),
+    (
+        "icons/disconnected-16.png",
+        include_bytes!("../../../packages/chrome-extension/icons/disconnected-16.png"),
+    ),
+    (
+        "icons/disconnected-32.png",
+        include_bytes!("../../../packages/chrome-extension/icons/disconnected-32.png"),
+    ),
+    (
+        "icons/disconnected-48.png",
+        include_bytes!("../../../packages/chrome-extension/icons/disconnected-48.png"),
+    ),
+    (
+        "icons/disconnected-128.png",
+        include_bytes!("../../../packages/chrome-extension/icons/disconnected-128.png"),
     ),
 ];
 
@@ -58,7 +108,7 @@ pub struct InstallReport {
 
 /// The extension ID the embedded manifest's key gives.
 pub fn extension_id() -> io::Result<String> {
-    let manifest: Value = serde_json::from_str(EXTENSION_FILES[0].1)
+    let manifest: Value = serde_json::from_slice(EXTENSION_FILES[0].1)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     let key = manifest["key"].as_str().unwrap_or_default();
     derive_extension_id(key).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
@@ -66,7 +116,7 @@ pub fn extension_id() -> io::Result<String> {
 
 /// The version in the embedded manifest: what an extension built from this `hq` should report.
 pub fn embedded_version() -> String {
-    serde_json::from_str::<Value>(EXTENSION_FILES[0].1)
+    serde_json::from_slice::<Value>(EXTENSION_FILES[0].1)
         .ok()
         .and_then(|m| m["version"].as_str().map(ToString::to_string))
         .unwrap_or_default()
@@ -111,6 +161,14 @@ fn file_name(path: &Path) -> String {
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
 }
 
+/// Makes the folder a file goes in (the icons live in a subfolder), private like the rest.
+fn ensure_parent(path: &Path) -> io::Result<()> {
+    match path.parent() {
+        Some(dir) if !dir.is_dir() => make_dir(dir, PRIVATE_DIR),
+        _ => Ok(()),
+    }
+}
+
 fn make_dir(path: &Path, mode: u32) -> io::Result<()> {
     std::fs::create_dir_all(path)?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
@@ -139,10 +197,11 @@ pub fn refresh_extension(hq_dir: &Path) -> io::Result<bool> {
     let mut changed = false;
     for (name, body) in EXTENSION_FILES {
         let path = dir.join(name);
-        if std::fs::read(&path).is_ok_and(|on_disk| on_disk == body.as_bytes()) {
+        if std::fs::read(&path).is_ok_and(|on_disk| on_disk == body) {
             continue;
         }
-        write_private(&path, body.as_bytes(), PRIVATE_FILE)?;
+        ensure_parent(&path)?;
+        write_private(&path, body, PRIVATE_FILE)?;
         changed = true;
     }
     Ok(changed)
@@ -162,7 +221,9 @@ pub fn install(plan: &InstallPlan) -> io::Result<InstallReport> {
     make_dir(&plan.hq_dir, PRIVATE_DIR)?;
     make_dir(&extension_dir, PRIVATE_DIR)?;
     for (name, body) in EXTENSION_FILES {
-        write_private(&extension_dir.join(name), body.as_bytes(), PRIVATE_FILE)?;
+        let path = extension_dir.join(name);
+        ensure_parent(&path)?;
+        write_private(&path, body, PRIVATE_FILE)?;
     }
     let wrapper_path = plan.hq_dir.join(WRAPPER_NAME);
     let script = format!(

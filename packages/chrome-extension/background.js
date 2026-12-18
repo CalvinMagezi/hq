@@ -89,6 +89,22 @@ async function setPaused(paused) {
     await setReconnectAttempt(0);
     await connectNative();
   }
+  await paintIcon();
+}
+
+// The toolbar icon says what the bridge is doing: full colour when connected, an amber pause badge
+// when the owner paused it, a red slashed badge when the host is not reachable. Icons are plain
+// files, so a failed paint (no action API, a missing file) never affects a command.
+const ICON_SIZES = [16, 32, 48, 128];
+
+async function paintIcon() {
+  const state = (await isPaused()) ? "paused" : nativePort !== null ? "connected" : "disconnected";
+  const path = Object.fromEntries(ICON_SIZES.map((n) => [n, `icons/${state}-${n}.png`]));
+  try {
+    await chrome.action?.setIcon({ path });
+  } catch (err) {
+    console.warn("[hq-bridge] icon not painted:", err);
+  }
 }
 
 async function popupState() {
@@ -549,6 +565,7 @@ async function doConnectNative() {
   }
 
   nativePort = port;
+  void paintIcon();
 
   port.onMessage.addListener((msg) => {
     void handleNativeMessage(msg);
@@ -560,6 +577,7 @@ async function doConnectNative() {
     if (nativePort === port) {
       nativePort = null;
     }
+    void paintIcon();
     void scheduleReconnect();
   });
 
@@ -633,4 +651,5 @@ chrome.runtime.onStartup.addListener(() => {
 void (async () => {
   await ensureKeepAliveAlarm();
   await connectNative();
+  await paintIcon();
 })();
