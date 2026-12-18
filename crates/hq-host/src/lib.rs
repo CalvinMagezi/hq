@@ -35,7 +35,8 @@ mod browser;
 mod chrome_install;
 #[cfg(unix)]
 pub use chrome_install::{
-    InstallPlan, InstallReport, default_hosts_dir, install as install_chrome_host,
+    InstallPlan, InstallReport, default_hosts_dir, embedded_version as chrome_extension_version,
+    install as install_chrome_host, refresh_extension as refresh_chrome_extension,
 };
 #[cfg(unix)]
 mod claude_trust;

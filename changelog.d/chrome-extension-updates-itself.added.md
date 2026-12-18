@@ -1,0 +1,1 @@
+**The Chrome extension updates itself.** When `hq` updates, the host rewrites the unpacked extension in `~/.hq/chrome-extension/` and the loaded extension reloads to match, so you no longer reload it by hand in `chrome://extensions`. You still load it once after `hq chrome install`.

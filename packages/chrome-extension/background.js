@@ -149,6 +149,16 @@ function sendNative(message) {
   }
 }
 
+// An updated hq has already rewritten these files on disk; reloading picks them up. Once per
+// target version, so a host that is ahead of the files on disk cannot make this loop.
+async function reloadIfStale(expected) {
+  if (!expected || expected === chrome.runtime.getManifest().version) return;
+  const { reloaded_for } = await chrome.storage.local.get("reloaded_for");
+  if (reloaded_for === expected) return;
+  await chrome.storage.local.set({ reloaded_for: expected });
+  chrome.runtime.reload();
+}
+
 async function sendHello() {
   const { profile_id, profile_label } = await getProfileIdentity();
   const summary = await listTabsSummary();
@@ -157,6 +167,7 @@ async function sendHello() {
     profile_id,
     profile_label,
     extension_id: chrome.runtime.id,
+    version: chrome.runtime.getManifest().version,
     ...summary,
   });
 }
@@ -448,6 +459,7 @@ async function handleNativeMessage(msg) {
   switch (msg.type) {
     case "hello_ack":
       await setReconnectAttempt(0);
+      await reloadIfStale(msg.expected_version);
       break;
     case "ping": {
       const { profile_id } = await getProfileIdentity();

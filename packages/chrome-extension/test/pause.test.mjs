@@ -12,6 +12,7 @@ function boot() {
   const sent = [];
   const listeners = {};
   const queries = { count: 0 };
+  const reloads = { count: 0 };
   const area = {
     async get(keys) {
       const list = Array.isArray(keys) ? keys : [keys];
@@ -32,6 +33,8 @@ function boot() {
     },
     runtime: {
       id: "ext",
+      getManifest: () => ({ version: "0.3.0" }),
+      reload: () => { reloads.count += 1; },
       connectNative() {
         const port = {
           disconnected: false,
@@ -53,7 +56,7 @@ function boot() {
   vm.runInNewContext(source, { chrome, console, setTimeout, clearTimeout, crypto, TextEncoder });
   const popup = (msg) =>
     new Promise((resolve) => listeners.popup(msg, { id: "ext" }, resolve));
-  return { ports, sent, popup, queries };
+  return { ports, sent, popup, queries, reloads };
 }
 
 const settle = () => new Promise((r) => setTimeout(r, 20));
@@ -88,4 +91,18 @@ test("pausing refuses host commands until resumed", async () => {
   ports[1].deliver({ type: "cmd", id: "c", op: "tabs" });
   await settle();
   assert.equal(results(sent).at(-1).ok, true);
+});
+
+test("a host expecting another version reloads the extension once", async () => {
+  const { ports, reloads } = boot();
+  await settle();
+  ports[0].deliver({ type: "hello_ack", ok: true, expected_version: "0.3.0" });
+  await settle();
+  assert.equal(reloads.count, 0);
+  ports[0].deliver({ type: "hello_ack", ok: true, expected_version: "0.4.0" });
+  await settle();
+  assert.equal(reloads.count, 1);
+  ports[0].deliver({ type: "hello_ack", ok: true, expected_version: "0.4.0" });
+  await settle();
+  assert.equal(reloads.count, 1);
 });

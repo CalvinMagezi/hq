@@ -64,6 +64,14 @@ pub fn extension_id() -> io::Result<String> {
     derive_extension_id(key).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
+/// The version in the embedded manifest: what an extension built from this `hq` should report.
+pub fn embedded_version() -> String {
+    serde_json::from_str::<Value>(EXTENSION_FILES[0].1)
+        .ok()
+        .and_then(|m| m["version"].as_str().map(ToString::to_string))
+        .unwrap_or_default()
+}
+
 /// Chrome's `NativeMessagingHosts` folder for this user on this system.
 pub fn default_hosts_dir(home: &Path) -> PathBuf {
     if cfg!(target_os = "macos") {
@@ -117,6 +125,27 @@ pub fn host_manifest(wrapper: &Path, extension_id: &str) -> Value {
         "type": "stdio",
         "allowed_origins": [format!("chrome-extension://{extension_id}/")],
     })
+}
+
+/// Rewrites the unpacked extension when its files differ from this build's, so an updated `hq`
+/// brings the extension along. Does nothing when the person never ran `hq chrome install` (no
+/// folder), so a machine that did not opt in gets no files. Returns whether anything changed;
+/// the running extension then learns of it from the host and reloads itself.
+pub fn refresh_extension(hq_dir: &Path) -> io::Result<bool> {
+    let dir = hq_dir.join("chrome-extension");
+    if !dir.is_dir() {
+        return Ok(false);
+    }
+    let mut changed = false;
+    for (name, body) in EXTENSION_FILES {
+        let path = dir.join(name);
+        if std::fs::read(&path).is_ok_and(|on_disk| on_disk == body.as_bytes()) {
+            continue;
+        }
+        write_private(&path, body.as_bytes(), PRIVATE_FILE)?;
+        changed = true;
+    }
+    Ok(changed)
 }
 
 /// Unpacks the extension, writes the wrapper and registers the host. Safe to run again: it

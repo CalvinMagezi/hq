@@ -221,6 +221,7 @@ async fn serve(dir: PathBuf, allow_unsandboxed: bool, caps: Caps) -> Result<()> 
         );
     }
     let gate_config = plan_gate()?;
+    refresh_chrome_extension();
     let mut server = Server::bind(&dir, host.clone())
         .with_context(|| format!("starting the host in {}", dir.display()))?
         .with_chrome_bridge();
@@ -928,5 +929,15 @@ mod wall_tests {
         let paths = hq_paths();
         assert!(paths.readonly_files.contains(&exe));
         assert!(paths.vault.is_some());
+    }
+}
+
+/// An updated `hq` re-unpacks the Chrome extension it carries, if the person installed it, so the
+/// extension can reload itself to match. A failure only means the extension stays as it was.
+fn refresh_chrome_extension() {
+    match hq_host::refresh_chrome_extension(&hq_core::config::HqConfig::hq_dir()) {
+        Ok(true) => println!("hq host refreshed the Chrome extension files"),
+        Ok(false) => {}
+        Err(e) => eprintln!("hq host could not refresh the Chrome extension: {e}"),
     }
 }

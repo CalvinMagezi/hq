@@ -638,6 +638,10 @@ jobs:
         run: |
           sh scripts/check-migration-numbers-test.sh
           sh scripts/check-migration-numbers.sh --base "origin/$BASE_REF"
+      - name: Chrome extension version bump
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: python3 -I scripts/ci/chrome-extension-version.py "origin/$BASE_REF"
 
   # The one check to require. It passes when every needed job passed or was skipped by the changes
   # job, and fails when any failed or was cancelled (a skipped job alone never fails it).
