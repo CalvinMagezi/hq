@@ -28,4 +28,9 @@
   <string name="layout_save_failed">Couldn\'t save the home layout</string>
   <string name="app_info_failed">Couldn\'t open app info</string>
   <string name="shortcut_launch_failed">Couldn\'t open this shortcut</string>
+  <string name="add_widget">Add widget</string>
+  <string name="no_widgets">No widgets available</string>
+  <string name="remove_widget">Remove widget</string>
+  <string name="remove_widget_symbol">×</string>
+  <string name="widget_add_failed">Couldn\'t add this widget</string>
 </resources>

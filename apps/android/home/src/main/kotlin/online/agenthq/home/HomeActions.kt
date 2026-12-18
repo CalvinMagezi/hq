@@ -61,6 +61,11 @@ internal class HomeActions(
         }
     }
 
+    fun dropWidget(source: WidgetPress, position: Offset) {
+        val destination = arrangement.hit(position, pager.currentPage, drawer = false)?.cell as? HomeCell.Grid ?: return
+        edit { it.layout.moveWidget(source.widget.appWidgetId, destination) }
+    }
+
     private fun edit(change: (LauncherSnapshot) -> HomeLayout): Boolean {
         if (repository.updateLayout(change)) return true
         showError(R.string.layout_save_failed)

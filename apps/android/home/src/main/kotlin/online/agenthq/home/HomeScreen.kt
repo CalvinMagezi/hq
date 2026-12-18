@@ -15,6 +15,10 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -30,6 +34,7 @@ import androidx.compose.ui.semantics.semantics
 @Composable
 internal fun HomeScreen(
     repository: LauncherRepository,
+    widgets: HomeWidgetHost,
     state: HqState?,
     locked: Boolean,
     drawerOpen: Boolean,
@@ -51,7 +56,8 @@ internal fun HomeScreen(
             arrangement,
             begin = { at -> beginHomePress(at, arrangement, snapshot, pager.currentPage, drawerOpen) },
             closeDrawer = closeDrawer,
-            drop = { source, at -> actions.drop(source, at) },
+            drop = actions::drop,
+            dropWidget = actions::dropWidget,
         ),
     ) {
         val swipe = if (drawerOpen || arrangement.holdingIcon) Modifier else Modifier.openOnSwipe(openDrawer)
@@ -60,13 +66,21 @@ internal fun HomeScreen(
             if (drawerOpen) {
                 AppDrawer(snapshot?.apps.orEmpty(), arrangement, closeDrawer, actions::launch)
             } else {
-                HomePages(snapshot, state, locked, pager, arrangement, actions, openDrawer)
+                HomePages(snapshot, state, locked, pager, arrangement, actions, openDrawer, widgets)
             }
         }
         DraggedHomeIcon(arrangement)
+        DraggedHomeWidget(arrangement)
         arrangement.menu?.let { HomeAppMenu(it, arrangement, actions, snapshot?.layout?.reduceMotion == true) }
     }
     FlipPageAtEdge(arrangement, pager, pages)
+    val addedPage = widgets.addedPage
+    LaunchedEffect(addedPage) {
+        if (addedPage != null) {
+            pager.scrollToPage(addedPage)
+            widgets.consumeAddedPage()
+        }
+    }
 }
 
 @Composable
@@ -78,13 +92,14 @@ private fun HomePages(
     arrangement: HomeArrangement,
     actions: HomeActions,
     openDrawer: () -> Unit,
+    widgets: HomeWidgetHost,
 ) {
     val drawerLabel = stringResource(R.string.open_all_apps)
     val editLabel = stringResource(R.string.edit_home)
     val tilt = homeWiggle(arrangement.editing && snapshot?.layout?.reduceMotion != true)
     val pages = snapshot?.layout?.pageCount ?: 1
     Column(Modifier.fillMaxSize()) {
-        if (arrangement.editing) EditDone(actions::finishEditing)
+        if (arrangement.editing) WidgetEditControls(pager, arrangement, actions, widgets)
         HorizontalPager(
             state = pager,
             userScrollEnabled = !arrangement.holdingIcon,
@@ -95,8 +110,8 @@ private fun HomePages(
                 )
             },
         ) { page ->
-            if (page >= pages) AddHomePage(actions::addPage)
-            else ExistingHomePage(page, snapshot, state, locked, arrangement, tilt, actions::launch)
+            if (page >= pages) AddHomePage(actions::addPage, Modifier.homeTarget(arrangement, HomeTarget(emptyPage = page)))
+            else ExistingHomePage(page, snapshot, state, locked, arrangement, tilt, actions::launch, widgets)
         }
         PageDots(pager.currentPage, pager.pageCount)
         HomeRow(snapshot, List(DOCK_SLOTS) { HomeCell.Dock(it) }, arrangement, tilt, actions::launch)
@@ -112,13 +127,14 @@ private fun ExistingHomePage(
     arrangement: HomeArrangement,
     tilt: () -> Float,
     launch: (LaunchableApp) -> Unit,
+    widgets: HomeWidgetHost,
 ) {
     Column(Modifier.fillMaxSize()) {
         if (page == 0 && state != null) {
             val hq = snapshot?.apps?.firstOrNull { it.packageName == HQ_PACKAGE }
             HqStrip(state, locked, hq?.let { { launch(it) } })
         }
-        HomeGrid(page, snapshot, Modifier.weight(1f), arrangement, tilt, launch)
+        HomeGrid(page, snapshot, Modifier.weight(1f), arrangement, tilt, launch, widgets)
     }
 }
 
@@ -132,8 +148,34 @@ private fun beginHomePress(
     val background = HomeTarget(emptyPage = page)
     val target = arrangement.hit(at, page, drawer)
         ?: background.takeIf { !drawer && arrangement.bounds(it)?.contains(at) == true }
+    val widget = snapshot?.layout?.widgetAt(target?.cell)
+    if (widget != null) {
+        if (arrangement.editing) arrangement.beginWidget(at, widget)
+        return
+    }
     val id = target?.drawerId ?: target?.cell?.let { snapshot?.layout?.get(it) }
     arrangement.begin(at, target, id?.let { snapshot?.byId?.get(it) })
+}
+
+@Composable
+private fun WidgetEditControls(
+    pager: PagerState,
+    arrangement: HomeArrangement,
+    actions: HomeActions,
+    widgets: HomeWidgetHost,
+) {
+    var pickerPage by remember { mutableStateOf<Int?>(null) }
+    val add: (() -> Unit)? = if (widgets.adding) null else ({ pickerPage = pager.currentPage })
+    HomeEditButtons(actions::finishEditing, add)
+    val page = pickerPage ?: return
+    HomeWidgetPicker(widgets, close = { pickerPage = null }) { provider ->
+        pickerPage = null
+        val grid = arrangement.size(HomeTarget(emptyPage = page)) ?: return@HomeWidgetPicker
+        val span = WidgetSpan.fromSize(
+            provider.minWidth, provider.minHeight, grid.width.toFloat() / HOME_COLUMNS, grid.height.toFloat() / HOME_ROWS,
+        )
+        widgets.add(provider, page, span)
+    }
 }
 
 @Composable

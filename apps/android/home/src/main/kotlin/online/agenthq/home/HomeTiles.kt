@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.absoluteOffset
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -49,37 +50,22 @@ import androidx.core.graphics.drawable.toBitmap
 import kotlin.math.roundToInt
 
 @Composable
-internal fun HomeGrid(
-    page: Int,
-    snapshot: LauncherSnapshot?,
-    modifier: Modifier,
-    arrangement: HomeArrangement,
-    tilt: () -> Float,
-    launch: (LaunchableApp) -> Unit,
-) {
-    val background = HomeTarget(emptyPage = page)
-    Column(modifier.fillMaxWidth().homeTarget(arrangement, background), verticalArrangement = Arrangement.SpaceEvenly) {
-        repeat(HOME_ROWS) { row ->
-            val cells = List(HOME_COLUMNS) { column -> HomeCell.Grid(page, row * HOME_COLUMNS + column) }
-            HomeRow(snapshot, cells, arrangement, tilt, launch)
-        }
-    }
-}
-
-@Composable
 internal fun HomeRow(
     snapshot: LauncherSnapshot?,
     cells: List<HomeCell>,
     arrangement: HomeArrangement,
     tilt: () -> Float,
     launch: (LaunchableApp) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val dock = cells.first() is HomeCell.Dock
     val height = if (dock) Tokens.TouchTarget else Tokens.TileHeight
-    Row(Modifier.fillMaxWidth().heightIn(min = height), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth().heightIn(min = height), verticalAlignment = Alignment.CenterVertically) {
         cells.forEachIndexed { index, cell ->
             val app = snapshot?.layout?.get(cell)?.let(snapshot.byId::get)
-            HomeTileCell(cell, app, arrangement, if (index % 2 == 0) 1 else -1, tilt, launch, Modifier.weight(1f))
+            val track = Modifier.weight(1f)
+            val tile = if (dock) track else track.fillMaxHeight()
+            HomeTileCell(cell, app, arrangement, if (index % 2 == 0) 1 else -1, tilt, launch, tile)
         }
     }
 }

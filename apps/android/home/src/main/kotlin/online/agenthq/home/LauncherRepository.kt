@@ -69,7 +69,11 @@ internal class LauncherRepository(private val context: Context) {
         if (changedUser == user) refresh()
     }
 
-    private fun refresh() {
+    var validWidget: (HomeWidgetPlacement) -> Boolean = { true }
+
+    fun storedWidgetIds(): Set<Int>? = persisted?.widgets?.map { it.appWidgetId }?.toSet()
+
+    fun refresh() {
         val activities = runCatching { launcher.getActivityList(null, user) }.getOrNull() ?: return
         val collator = Collator.getInstance(context.resources.configuration.locales[0])
         val apps = activities.asSequence()
@@ -83,7 +87,7 @@ internal class LauncherRepository(private val context: Context) {
             .toList()
 
         val ids = apps.map(LaunchableApp::id)
-        val updated = layout?.reconcile(ids) ?: HomeLayout.firstRun(ids, dockCandidates(apps))
+        val updated = layout?.reconcile(ids, validWidget) ?: HomeLayout.firstRun(ids, dockCandidates(apps))
         layout = updated
         if (updated != persisted && store.write(updated)) persisted = updated
         snapshot = LauncherSnapshot(apps, updated)
