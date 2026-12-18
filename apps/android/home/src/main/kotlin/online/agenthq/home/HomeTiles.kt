@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -45,6 +46,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import kotlin.math.roundToInt
@@ -186,13 +188,19 @@ internal fun DraggedHomeIcon(arrangement: HomeArrangement) {
 
 @Composable
 internal fun PageDots(page: Int, count: Int) {
-    val description = stringResource(R.string.page_indicator, page + 1, count)
+    val description = if (page == TODAY_PAGE) stringResource(R.string.today)
+        else stringResource(R.string.page_indicator, page, count.toHomePage())
+    val indices = 0 until count
+    val order = if (LocalLayoutDirection.current == LayoutDirection.Rtl) indices.reversed() else indices
     Row(
         Modifier.fillMaxWidth().padding(vertical = Tokens.Gap).semantics { contentDescription = description },
         horizontalArrangement = Arrangement.spacedBy(Tokens.Gap, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        repeat(count) { index ->
-            Box(Modifier.size(Tokens.Indicator).background(if (index == page) Tokens.BrandBlue else Tokens.Hairline, CircleShape))
+        for (index in order) {
+            val size = if (index == TODAY_PAGE) Tokens.TodayIndicator else Tokens.Indicator
+            val color = if (index == page) Tokens.BrandBlue else if (index == TODAY_PAGE) Tokens.Muted else Tokens.Hairline
+            Box(Modifier.size(size).background(color, CircleShape))
         }
     }
 }

@@ -39,4 +39,36 @@
   <string name="remove_widget">Remove widget</string>
   <string name="remove_widget_symbol">×</string>
   <string name="widget_add_failed">Couldn\'t add this widget</string>
+  <string name="today">Today</string>
+  <string name="hq_unreachable">HQ is not reachable</string>
+  <string name="panel_needs_you">Needs you</string>
+  <string name="panel_agents">Agents</string>
+  <string name="panel_tasks">Tasks</string>
+  <string name="panel_digest">Digest</string>
+  <plurals name="panel_pending_count">
+    <item quantity="one">%d approval pending</item>
+    <item quantity="other">%d approvals pending</item>
+  </plurals>
+  <plurals name="panel_running_count">
+    <item quantity="one">%d task running</item>
+    <item quantity="other">%d tasks running</item>
+  </plurals>
+  <string name="digest_app_count">%1$s (%2$d)</string>
+  <plurals name="digest_count">
+    <item quantity="one">%d item</item>
+    <item quantity="other">%d items</item>
+  </plurals>
+  <string name="mode_normal">Normal</string>
+  <string name="mode_focus">Focus</string>
+  <string name="mode_meeting">Meeting</string>
+  <string name="focus_on">Focus is on</string>
+  <string name="turn_off_focus">Turn off</string>
+  <string name="mode_save_failed">Couldn\'t save the mode</string>
+  <string name="hq_is_acting">HQ is acting</string>
+  <string name="acting_stop">Stop</string>
+  <string name="preview_agent_name">Research agent</string>
+  <string name="preview_task_title">Review the project brief</string>
+  <string name="preview_approval_title">Approve the draft</string>
+  <string name="preview_digest_app">Calendar</string>
+  <string name="preview_digest_title">Project check-in</string>
 </resources>

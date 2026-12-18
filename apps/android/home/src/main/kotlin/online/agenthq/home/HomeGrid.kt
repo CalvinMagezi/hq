@@ -18,12 +18,14 @@ internal fun HomeGrid(
     tilt: () -> Float,
     launch: (LaunchableApp) -> Unit,
     host: HomeWidgetHost,
+    showIcons: Boolean,
 ) {
     val background = HomeTarget(emptyPage = page)
-    BoxWithConstraints(modifier.fillMaxWidth().homeTarget(arrangement, background)) {
+    val target = if (showIcons) Modifier.homeTarget(arrangement, background) else Modifier
+    BoxWithConstraints(modifier.fillMaxWidth().then(target)) {
         val cellWidth = maxWidth / HOME_COLUMNS
         val cellHeight = maxHeight / HOME_ROWS
-        Column(Modifier.fillMaxSize()) {
+        if (showIcons) Column(Modifier.fillMaxSize()) {
             repeat(HOME_ROWS) { row ->
                 val cells = List(HOME_COLUMNS) { column -> HomeCell.Grid(page, row * HOME_COLUMNS + column) }
                 HomeRow(snapshot, cells, arrangement, tilt, launch, Modifier.weight(1f))
@@ -35,6 +37,7 @@ internal fun HomeGrid(
                     widget, host, arrangement,
                     Modifier.offset(cellWidth * widget.column, cellHeight * widget.row),
                     cellWidth * widget.span.columns, cellHeight * widget.span.rows,
+                    editing = showIcons && arrangement.editing,
                 )
             }
         }
