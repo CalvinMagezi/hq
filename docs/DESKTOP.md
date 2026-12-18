@@ -140,6 +140,10 @@ missing note changes nothing) and a Mac host with this build.
 | Cmd B | Fold the sidebar to a column of icons, or open it again. Dragging its right edge also resizes it (double-click the edge for the usual width); the width is remembered |
 | Cmd D, Shift Cmd D | Split right, split down |
 | Alt Cmd arrows | Up and down change space, left and right change pane |
+| Ctrl Cmd arrows | Move the focused pane one place that way: it trades places with the pane there, the layout keeps its shape and the shells keep running. At the edge nothing happens |
+| Shift Cmd Enter | Take the focused pane out of a split into a terminal of its own, right after this one |
+| Alt Cmd Enter | Combine this terminal into the one before it (the one after, for the first), side by side. Right-click a terminal in the strip to pick the other one, or stacked instead |
+| Alt Shift Cmd `[` and `]` | Move this terminal one place left or right in the strip (dragging a tab does the same) |
 | Shift Cmd `[` and `]` | The previous and next terminal |
 | Cmd and left or right arrow, Cmd Backspace | Inside a terminal: start of the line, end of the line, delete to the start of the line (what Terminal and Ghostty do) |
 | Option and left or right arrow, Cmd K | Inside a terminal: back or forward one word (`ESC b`, `ESC f`, which zsh and Claude Code both take), and clear the terminal's scrollback (`terminals/keys.ts`) |
@@ -147,7 +151,8 @@ missing note changes nothing) and a Mac host with this build.
 | Cmd click on a web address | Opens it in the browser. Only http and https; the app checks the text again (`terminals/links.rs`) because it came from a program's output |
 | Cmd End, Cmd Home | Inside a terminal: scroll to the newest output, or to the oldest. A terminal scrolled up also shows a small "Newest" button in its corner |
 | Cmd +, Cmd -, Cmd 0 | Text size of every terminal: larger, smaller, back to normal. It is remembered, and is added to the size a desktop mod sets |
-| Right-click in a terminal | A short menu: Copy (when text is selected), Select all, Find, Clear scrollback. Paste is Cmd V |
+| Right-click in a terminal | A short menu: Copy (when text is selected), Select all, Find, Clear scrollback, then Split right, Split down, Move left, right, up or down (only where another pane is), and Move to its own terminal when the terminal is split. Paste is Cmd V |
+| Right-click a terminal in the strip | Rename, Move left or right, Combine with another terminal (side by side or stacked), Close. Combining puts every pane of this terminal into the other and keeps the shells running; a space left empty goes away |
 | Cmd W | Close this pane, which closes its tab and then its space when it was the last one |
 
 Cmd W closes the pane while the terminals are showing, and the HQ view otherwise. Every key lives in the menu bar (`crates/hq-desktop/src/terminals/menu.rs`),

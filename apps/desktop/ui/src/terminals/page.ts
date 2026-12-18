@@ -41,6 +41,7 @@ import { reorderable } from './reorder'
 import * as side from './sidebar'
 import * as sideSections from './sections'
 import { spendBySession, spendLabel, type DeskSpend } from './spend'
+import { mergePartner, sidesWithNeighbour, tabStep, type Side } from './arrange'
 import { activeSpace, activeTab, around, layoutOf, panesOf, ratioAt, tabForNumber, type Divider } from './tree'
 import type { Action, BrowserLane, ModAction, ModsView, Space, Tab, View } from './types'
 
@@ -557,6 +558,16 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     if (command === 'split_right') return go({ type: 'split', pane, dir: 'right' })
     if (command === 'split_down') return go({ type: 'split', pane, dir: 'down' })
     if (command === 'close_pane') return closePaneKey(pane)
+    if (command.startsWith('move_pane:')) return go({ type: 'move_pane', pane, side: command.slice(10) as Side })
+    if (command === 'break_pane') return panesOf(tab.root).length > 1 ? go({ type: 'break_pane', pane }) : undefined
+    if (command === 'move_tab_left' || command === 'move_tab_right') {
+      const to = tabStep(space, tab.id, command === 'move_tab_right')
+      return to === undefined ? undefined : go({ type: 'move_tab', tab: tab.id, to })
+    }
+    if (command === 'merge_tab') {
+      const partner = mergePartner(space, tab.id)
+      return partner ? go({ type: 'merge_tab', tab: tab.id, into: partner.id, dir: 'right' }) : undefined
+    }
     if (command.startsWith('tab:')) {
       const target = tabForNumber(space, Number(command.slice(4)))
       return target ? go({ type: 'show_tab', tab: target.id }) : undefined
@@ -793,6 +804,39 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     el.style.top = `${Math.max(4, Math.min(y, window.innerHeight - el.offsetHeight - 4))}px`
     menuEl = el
   }
+  /** The right-click menu of a terminal in the strip: rename, move along it, combine it with another, close. */
+  function tabMenu(space: Space, t: Tab, label: string, labelEl: HTMLElement, labels: string[]): Array<{ label: string; run: () => void }> {
+    const items: Array<{ label: string; run: () => void }> = [{ label: 'Rename', run: () => labelEl.dispatchEvent(new MouseEvent('dblclick')) }]
+    const left = tabStep(space, t.id, false)
+    const right = tabStep(space, t.id, true)
+    if (left !== undefined) items.push({ label: 'Move left', run: () => void act({ type: 'move_tab', tab: t.id, to: left }) })
+    if (right !== undefined) items.push({ label: 'Move right', run: () => void act({ type: 'move_tab', tab: t.id, to: right }) })
+    // Combining puts every pane of this terminal into the other one; the shells keep running.
+    space.tabs.forEach((other, at) => {
+      if (other.id === t.id || at >= 8) return
+      const name = labels[at]
+      items.push({ label: `Combine with ${name}, side by side`, run: () => void act({ type: 'merge_tab', tab: t.id, into: other.id, dir: 'right' }) })
+      items.push({ label: `Combine with ${name}, stacked`, run: () => void act({ type: 'merge_tab', tab: t.id, into: other.id, dir: 'down' }) })
+    })
+    items.push({ label: `Close ${label}`, run: () => void act({ type: 'close_tab', tab: t.id }) })
+    return items
+  }
+
+  /** The arranging entries of a pane's right-click menu: split, move towards a neighbour, take out. */
+  function paneArrangeItems(id: string): Array<{ label: string; run: () => void }> {
+    const tab = view?.layout.spaces.flatMap((s) => s.tabs).find((x) => panesOf(x.root).includes(id))
+    if (!tab) return []
+    const items: Array<{ label: string; run: () => void }> = [
+      { label: 'Split right', run: () => void act({ type: 'split', pane: id, dir: 'right' }) },
+      { label: 'Split down', run: () => void act({ type: 'split', pane: id, dir: 'down' }) },
+    ]
+    for (const side of sidesWithNeighbour(tab.root, id)) {
+      items.push({ label: `Move ${side}`, run: () => void act({ type: 'move_pane', pane: id, side }) })
+    }
+    if (panesOf(tab.root).length > 1) items.push({ label: 'Move to its own terminal', run: () => void act({ type: 'break_pane', pane: id }) })
+    return items
+  }
+
   // Right-click in a terminal: its own short menu, in place of the web view's (which offers Reload).
   // Paste is the keyboard's job (Cmd V): a page cannot read the clipboard without asking each time.
   stage.addEventListener('contextmenu', (e) => {
@@ -806,6 +850,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       { label: 'Select all', run: () => t.selectAll() },
       { label: 'Find…', run: () => t.openFind() },
       { label: 'Clear scrollback', run: () => t.clearScrollback() },
+      ...paneArrangeItems(box?.dataset.pane ?? ''),
     ])
   })
   // A click on the sidebar or the bars is not a reason to leave the terminal: the keyboard stays where it was
@@ -1057,6 +1102,10 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
         el.append(close)
         el.addEventListener('click', () => {
           if (t.id !== tab?.id || current !== 'terminals' || tests) void act({ type: 'show_tab', tab: t.id })
+        })
+        el.addEventListener('contextmenu', (e) => {
+          e.preventDefault()
+          if (space) openMenu(e.clientX, e.clientY, tabMenu(space, t, labels[i], labelEl, labels))
         })
         return el
       })
