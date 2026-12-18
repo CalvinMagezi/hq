@@ -136,7 +136,8 @@ private class HomeSession(
         // Let Android composite the wallpaper behind Home.
         activity.window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
         activity.window.setBackgroundDrawable(Color.TRANSPARENT.toDrawable())
-        val bars = SystemBarStyle.dark(Tokens.Ground.toArgb())
+        // A transparent scrim lets the wallpaper run behind the bars instead of a black band.
+        val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         activity.enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         activity.setContent {
             HomeIcons(repository.iconStyle, repository.snapshot?.apps) {
