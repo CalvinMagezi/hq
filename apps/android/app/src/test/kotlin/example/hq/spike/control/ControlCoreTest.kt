@@ -60,14 +60,14 @@ class ControlCoreTest {
         assertFalse(ControlCore.end(started, "mode.set.1").isActing)
     }
 
-    @Test fun stopEndsEveryActionAndRevokesTheRungsThatExpireButKeepsTheOwnersStandingSwitches() {
+    @Test fun stopEndsEveryActionAndTurnsEveryRungOff() {
         var s = ControlCore.enable(off, Rung.Switches, Who.Owner, t0)
         s = ControlCore.enable(s, Rung.Shell, Who.Mac, t0)
         s = ControlCore.begin(s, Rung.Switches, "mode.set.1", t0)!!
         s = ControlCore.begin(s, Rung.Shell, "adb.grant.2", t0)!!
         val stopped = ControlCore.stop(s)
         assertFalse(stopped.isActing)
-        assertEquals(setOf(Rung.Switches), stopped.on.keys)
+        assertTrue(stopped.on.isEmpty())
         assertTrue(stopped.stopRequested)
         // Turning a rung on again clears the Stop flag.
         assertFalse(ControlCore.enable(stopped, Rung.Shell, Who.Owner, t0 + 5).stopRequested)

@@ -86,6 +86,6 @@ object ControlCore {
 
     fun end(s: ControlState, actionId: String): ControlState = s.copy(acting = s.acting - actionId)
 
-    /** Stop: every action ends and the rungs that expire are revoked. The owner's standing switches (1 and 2) stay as they chose. */
-    fun stop(s: ControlState): ControlState = screenOff(s).copy(acting = emptyMap(), stopRequested = true)
+    /** Stop: every action ends and every rung goes off, like Stop everything takes back every grant. The owner turns back on what they want. */
+    fun stop(s: ControlState): ControlState = s.copy(on = emptyMap(), acting = emptyMap(), stopRequested = true)
 }
