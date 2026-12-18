@@ -4,6 +4,12 @@
   <string name="all_apps">All apps</string>
   <string name="open_all_apps">Open all apps</string>
   <string name="close_all_apps">Close</string>
+  <string name="home_search">Search</string>
+  <string name="search_apps">Apps</string>
+  <string name="search_hq">HQ</string>
+  <string name="search_ask_hq">Ask HQ: %1$s</string>
+  <string name="search_task_running">In progress</string>
+  <string name="search_approval_pending">Needs approval</string>
   <string name="page_indicator">Page %1$d of %2$d</string>
   <plurals name="approvals_needed">
     <item quantity="one">%d needs you</item>

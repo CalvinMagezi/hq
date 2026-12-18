@@ -37,16 +37,18 @@ internal fun HomeScreen(
     widgets: HomeWidgetHost,
     state: HqState?,
     locked: Boolean,
-    drawerOpen: Boolean,
-    setDrawerOpen: (Boolean) -> Unit,
+    drawerOpening: DrawerOpening?,
+    setDrawerOpening: (DrawerOpening?) -> Unit,
 ) {
     val snapshot = repository.snapshot
     val arrangement = remember { HomeArrangement() }
     val pages = snapshot?.layout?.pageCount ?: 1
     val pager = rememberPagerState { pages + if (arrangement.editing) 1 else 0 }
     val actions = rememberHomeActions(repository, arrangement, pager)
-    val closeDrawer = { setDrawerOpen(false) }
-    val openDrawer = { setDrawerOpen(true) }
+    val drawerOpen = drawerOpening != null
+    val closeDrawer = { setDrawerOpening(null) }
+    val openDrawer = { setDrawerOpening(DrawerOpening.BROWSE) }
+    val openSearch = { setDrawerOpening(DrawerOpening.SEARCH) }
     BackHandler(drawerOpen || arrangement.editing) {
         if (drawerOpen) closeDrawer() else actions.finishEditing()
     }
@@ -63,10 +65,10 @@ internal fun HomeScreen(
         val swipe = if (drawerOpen || arrangement.holdingIcon) Modifier else Modifier.openOnSwipe(openDrawer)
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(horizontal = Tokens.Inset).then(swipe)) {
-            if (drawerOpen) {
-                AppDrawer(snapshot?.apps.orEmpty(), arrangement, closeDrawer, actions::launch)
+            if (drawerOpening != null) {
+                AppDrawer(snapshot?.apps.orEmpty(), arrangement, state, locked, drawerOpening, closeDrawer, actions::launch)
             } else {
-                HomePages(snapshot, state, locked, pager, arrangement, actions, openDrawer, widgets)
+                HomePages(snapshot, state, locked, pager, arrangement, actions, openDrawer, openSearch, widgets)
             }
         }
         DraggedHomeIcon(arrangement)
@@ -92,6 +94,7 @@ private fun HomePages(
     arrangement: HomeArrangement,
     actions: HomeActions,
     openDrawer: () -> Unit,
+    openSearch: () -> Unit,
     widgets: HomeWidgetHost,
 ) {
     val drawerLabel = stringResource(R.string.open_all_apps)
@@ -111,7 +114,7 @@ private fun HomePages(
             },
         ) { page ->
             if (page >= pages) AddHomePage(actions::addPage, Modifier.homeTarget(arrangement, HomeTarget(emptyPage = page)))
-            else ExistingHomePage(page, snapshot, state, locked, arrangement, tilt, actions::launch, widgets)
+            else ExistingHomePage(page, snapshot, state, locked, arrangement, tilt, actions::launch, openSearch, widgets)
         }
         PageDots(pager.currentPage, pager.pageCount)
         HomeRow(snapshot, List(DOCK_SLOTS) { HomeCell.Dock(it) }, arrangement, tilt, actions::launch)
@@ -127,6 +130,7 @@ private fun ExistingHomePage(
     arrangement: HomeArrangement,
     tilt: () -> Float,
     launch: (LaunchableApp) -> Unit,
+    openSearch: () -> Unit,
     widgets: HomeWidgetHost,
 ) {
     Column(Modifier.fillMaxSize()) {
@@ -134,6 +138,7 @@ private fun ExistingHomePage(
             val hq = snapshot?.apps?.firstOrNull { it.packageName == HQ_PACKAGE }
             HqStrip(state, locked, hq?.let { { launch(it) } })
         }
+        if (page == 0) HomeSearchPill(openSearch)
         HomeGrid(page, snapshot, Modifier.weight(1f), arrangement, tilt, launch, widgets)
     }
 }
