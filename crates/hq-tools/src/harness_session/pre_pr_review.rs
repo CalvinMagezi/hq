@@ -190,7 +190,8 @@ pub(super) struct Candidate {
 pub(super) trait Reviewers: Send + Sync {
     /// `hq_advise` on a small change. An error means it could not answer.
     async fn advise(&self, run: &str, author_family: &str, brief: &Brief) -> Result<Opinion>;
-    async fn lanes(&self) -> Result<Vec<Candidate>>;
+    /// The lanes that can take a review on `host`, where the reviewer will really start.
+    async fn lanes(&self, host: &str) -> Result<Vec<Candidate>>;
     async fn helper(&self, lane: &Candidate, prompt: &str, at: &At) -> Result<Opinion>;
     fn family_of_lane(&self, lane: &str) -> String;
 }
@@ -293,7 +294,10 @@ impl Job {
         {
             return Ok(vec![o]);
         }
-        let lanes = reviewers.lanes().await.map_err(|e| format!("{e:#}"))?;
+        let lanes = reviewers
+            .lanes(&self.at.host)
+            .await
+            .map_err(|e| format!("{e:#}"))?;
         let picks = pick_lanes(self.tier, &lanes, &self.author_lane, &self.author_family)?;
         let prompt = helper_prompt(&brief);
         let mut opinions = Vec::new();
@@ -321,13 +325,14 @@ pub(super) async fn run(
             "pre-PR review is on but this host does not report the commit it checked; update the host"
         );
     }
-    if approved_before(db, subject.session, head)? {
+    let tier = classify(brief.plan, cfg);
+    let print = fingerprint(subject, brief, tier);
+    if approved_before(db, subject.session, head, &print)? {
         return Ok(Gate::Proceed(Some(
             json!({ "status": "approved", "cached": true, "head": head }),
         )));
     }
-    let tier = classify(brief.plan, cfg);
-    let key = format!("{}:{head}", subject.session);
+    let key = format!("{}:{head}:{print}", subject.session);
     let mut rx = {
         let mut map = pending.lock();
         match map.get(&key) {
@@ -561,6 +566,18 @@ pub(super) fn parse_verdict(text: &str, reviewer: &str, family: &str) -> Result<
     let Some(criteria) = v["criteria"].as_array().filter(|c| !c.is_empty()) else {
         bail!("the verdict judged no criterion");
     };
+    // Only a verdict on the criterion asked for can approve: a pass on some other text, or a
+    // result that is neither pass nor fail, is not an answer to the question.
+    let asked: Vec<&Value> = criteria
+        .iter()
+        .filter(|c| c["text"].as_str().is_some_and(|t| t.trim() == CRITERION))
+        .collect();
+    let [asked] = asked.as_slice() else {
+        bail!("the verdict did not judge exactly the criterion asked");
+    };
+    if !matches!(asked["result"].as_str(), Some("pass" | "fail")) {
+        bail!("the verdict on the criterion was neither pass nor fail");
+    }
     let approve = criteria.iter().all(|c| c["result"] == "pass");
     let mut findings: Vec<String> = Vec::new();
     for c in criteria.iter().filter(|c| c["result"] != "pass") {
@@ -617,13 +634,35 @@ pub(super) fn opinion_from_advice(v: &Value) -> Option<Opinion> {
     })
 }
 
-fn approved_before(db: &Database, session: &str, head: &str) -> Result<bool> {
+/// What a review was a review of: the commit, its base and repository, the author's words and
+/// the tier it was held to. A verdict, cached or in flight, answers only the same fingerprint.
+fn fingerprint(subject: &Subject<'_>, brief: &Brief<'_>, tier: Tier) -> String {
+    use sha2::{Digest, Sha256};
+    let p = brief.plan;
+    let mut h = Sha256::new();
+    for part in [
+        subject.session,
+        p.head.as_str(),
+        p.base.as_str(),
+        p.repo.as_str(),
+        &format!("{tier:?}"),
+        brief.title,
+        brief.body,
+    ] {
+        h.update((part.len() as u64).to_le_bytes());
+        h.update(part.as_bytes());
+    }
+    hex::encode(h.finalize())
+}
+
+fn approved_before(db: &Database, session: &str, head: &str, print: &str) -> Result<bool> {
     db.with_conn(|c| {
         Ok(c.query_row(
             "SELECT COUNT(*) FROM harness_session_events
              WHERE session_id = ?1 AND kind = ?2
-               AND json_extract(detail, '$.head') = ?3 AND json_extract(detail, '$.verdict') = ?4",
-            rusqlite::params![session, EVENT_KIND, head, VERDICT_APPROVE],
+               AND json_extract(detail, '$.head') = ?3 AND json_extract(detail, '$.verdict') = ?4
+               AND json_extract(detail, '$.fingerprint') = ?5",
+            rusqlite::params![session, EVENT_KIND, head, VERDICT_APPROVE, print],
             |r| r.get::<_, i64>(0),
         )? > 0)
     })
@@ -653,6 +692,7 @@ fn record(
 ) {
     let detail = json!({
         "head": brief.plan.head, "verdict": verdict, "tier": tier,
+        "fingerprint": fingerprint(subject, brief, tier),
         "reviewers": reviewers, "findings": findings,
     });
     let result = db.with_conn(|c| {
@@ -752,8 +792,8 @@ impl Reviewers for Live {
         })
     }
 
-    async fn lanes(&self) -> Result<Vec<Candidate>> {
-        let lanes = super::review_run::review_lanes(&self.db, &self.cfg).await?;
+    async fn lanes(&self, host: &str) -> Result<Vec<Candidate>> {
+        let lanes = super::review_run::review_lanes_on(&self.db, &self.cfg, Some(host)).await?;
         Ok(lanes
             .into_iter()
             .filter(|l| l.unusable.is_none())

@@ -37,9 +37,20 @@ pub struct Ran {
 /// The review lanes in the owner's order. A lane that cannot take a review carries the reason.
 /// An error means the host could not be reached at all.
 pub async fn review_lanes(db: &Arc<Database>, cfg: &HqConfig) -> Result<Vec<Lane>> {
+    review_lanes_on(db, cfg, None).await
+}
+
+/// [`review_lanes`] judged on `host_name`, the host a review will really start on.
+pub async fn review_lanes_on(
+    db: &Arc<Database>,
+    cfg: &HqConfig,
+    host_name: Option<&str>,
+) -> Result<Vec<Lane>> {
     let (db, cfg) = (db.clone(), cfg.clone());
+    let host_name = host_name.map(str::to_string);
     agent_host::blocking(move || -> Result<Vec<Lane>> {
-        let host = agent_host::host(None).map_err(|e| anyhow::anyhow!("host unreachable: {e}"))?;
+        let host = agent_host::host(host_name.as_deref())
+            .map_err(|e| anyhow::anyhow!("host unreachable: {e}"))?;
         let mut lanes = lanes_for(&db, &cfg, &host, Purpose::Review, None);
         for lane in &mut lanes {
             if lane.unusable.is_none()

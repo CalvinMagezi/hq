@@ -1312,9 +1312,10 @@ pub(crate) async fn spawn_on_as(
                 session_id.clone(),
                 base.clone(),
             );
-            // A job card helper gets none of the repository's gitignored files (`.env` and the
-            // like): it runs sealed, with no credentials, and must not be handed one.
-            let copy_ignored = job_card.is_none();
+            // A job card helper or a reviewer gets none of the repository's gitignored files (`.env`
+            // and the like): the first runs sealed, the second reads code for a verdict, and
+            // neither may be handed a credential.
+            let copy_ignored = copies_ignored_files(job_card.is_some(), purpose);
             let made = agent_host::blocking(move || h.worktree_add_with(&f, &id, &b, copy_ignored))
                 .await??;
             if !copy_ignored && !made.copied.is_empty() {
@@ -1322,7 +1323,7 @@ pub(crate) async fn spawn_on_as(
                 let (h, path) = (host.clone(), made.path.clone());
                 let _ = agent_host::blocking(move || h.worktree_remove(&path)).await;
                 bail!(
-                    "this computer's host copied the repository's ignored files into the job's worktree, which a job card does not allow; update the host (host_update) and ask again"
+                    "this computer's host copied the repository's ignored files into a worktree that must not have them (a job card's or a reviewer's); update the host (host_update) and ask again"
                 );
             }
             Some((made, base.clone()))
@@ -1463,6 +1464,25 @@ pub(super) fn with_watch_state(db: &Arc<Database>, session_id: &str, mut report:
         }
     }
     report
+}
+
+/// Whether a new worktree gets the gitignored files `.worktreeinclude` names. A job card helper
+/// and a reviewer never do: neither may be handed a `.env` or another credential.
+fn copies_ignored_files(job_card: bool, purpose: Purpose) -> bool {
+    !job_card && purpose != Purpose::Review
+}
+
+#[cfg(test)]
+mod ignored_copy_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_plain_non_review_worktree_copies_ignored_files() {
+        assert!(copies_ignored_files(false, Purpose::Code));
+        assert!(!copies_ignored_files(true, Purpose::Code));
+        assert!(!copies_ignored_files(false, Purpose::Review));
+        assert!(!copies_ignored_files(true, Purpose::Review));
+    }
 }
 
 #[cfg(test)]

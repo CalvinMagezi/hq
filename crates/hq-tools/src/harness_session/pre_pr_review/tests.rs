@@ -51,6 +51,7 @@ struct Scripted {
     lanes: Vec<Candidate>,
     answers: Mutex<Vec<(String, bool)>>,
     asked: Mutex<Vec<String>>,
+    lane_hosts: Mutex<Vec<String>>,
 }
 
 impl Scripted {
@@ -61,7 +62,13 @@ impl Scripted {
             lanes,
             answers: Mutex::new(answers.iter().map(|(l, a)| (l.to_string(), *a)).collect()),
             asked: Mutex::new(Vec::new()),
+            lane_hosts: Mutex::new(Vec::new()),
         })
+    }
+    fn slow(lanes: Vec<Candidate>, answers: &[(&str, bool)]) -> Arc<Self> {
+        let mut me = Self::new(lanes, answers);
+        Arc::get_mut(&mut me).unwrap().slow = Duration::from_millis(300);
+        me
     }
     async fn delay(&self) {
         tokio::time::sleep(self.slow).await;
@@ -81,7 +88,8 @@ impl Reviewers for Scripted {
             .take()
             .unwrap_or_else(|| Err(anyhow::anyhow!("declined")))
     }
-    async fn lanes(&self) -> Result<Vec<Candidate>> {
+    async fn lanes(&self, host: &str) -> Result<Vec<Candidate>> {
+        self.lane_hosts.lock().unwrap().push(host.to_string());
         Ok(self.lanes.clone())
     }
     async fn helper(&self, lane: &Candidate, _: &str, _: &At) -> Result<Opinion> {
@@ -320,16 +328,113 @@ fn a_sensitive_change_goes_to_claude_total_or_two_families() {
 
 #[test]
 fn a_helper_verdict_is_an_opinion() {
-    let ok = r#"{"criteria":[{"text":"c","result":"pass"}],"summary":"fine"}"#;
-    assert!(parse_verdict(ok, "codex", "openai").unwrap().approve);
-    let bad = r#"{"criteria":[{"text":"c","result":"fail","note":"a.rs: missing check\n\nb.rs: no test"}]}"#;
-    let o = parse_verdict(bad, "codex", "openai").unwrap();
+    let crit = |result: &str, note: &str| {
+        format!(r#"{{"criteria":[{{"text":"{CRITERION}","result":"{result}","note":"{note}"}}]}}"#)
+    };
+    assert!(
+        parse_verdict(&crit("pass", ""), "codex", "openai")
+            .unwrap()
+            .approve
+    );
+    let bad = crit("fail", "a.rs: missing check\\n\\nb.rs: no test");
+    let o = parse_verdict(&bad, "codex", "openai").unwrap();
     assert!(!o.approve);
     assert_eq!(o.findings, ["a.rs: missing check", "b.rs: no test"]);
-    let unclear = r#"{"criteria":[{"text":"c","result":"unclear"}],"summary":"could not tell"}"#;
-    assert!(!parse_verdict(unclear, "x", "y").unwrap().approve);
     assert!(parse_verdict(r#"{"criteria":[]}"#, "x", "y").is_err());
     assert!(parse_verdict("nope", "x", "y").is_err());
+}
+
+#[test]
+fn only_a_verdict_on_the_criterion_asked_can_approve() {
+    let one = |text: &str, result: &str| {
+        format!(r#"{{"criteria":[{{"text":"{text}","result":"{result}"}}]}}"#)
+    };
+    // A pass on some other text is not an answer to the question.
+    assert!(parse_verdict(&one("c", "pass"), "x", "y").is_err());
+    assert!(parse_verdict(r#"{"criteria":[{"result":"pass"}]}"#, "x", "y").is_err());
+    // Neither pass nor fail is no verdict.
+    assert!(parse_verdict(&one(CRITERION, "unclear"), "x", "y").is_err());
+    assert!(parse_verdict(&one(CRITERION, ""), "x", "y").is_err());
+    // The criterion twice is ambiguous.
+    let twice = format!(
+        r#"{{"criteria":[{{"text":"{CRITERION}","result":"pass"}},{{"text":"{CRITERION}","result":"pass"}}]}}"#
+    );
+    assert!(parse_verdict(&twice, "x", "y").is_err());
+    // An extra failing entry still blocks an approval.
+    let mixed = format!(
+        r#"{{"criteria":[{{"text":"{CRITERION}","result":"pass"}},{{"text":"extra","result":"fail","note":"a.rs: no"}}]}}"#
+    );
+    assert!(!parse_verdict(&mixed, "x", "y").unwrap().approve);
+}
+
+#[tokio::test]
+async fn an_approval_answers_only_the_same_text_tier_and_base() {
+    let db = db();
+    let p = plan(100, &["src/a.rs"], false);
+    let r = Scripted::new(vec![cand("agy", "google")], &[("agy", true)]);
+    assert_eq!(status(&gate(&db, &on(), &p, &r).await), "approved");
+    let ask = |p: PublishOutcome, title: &'static str, cfg: PrePrReviewConfig| {
+        let db = db.clone();
+        async move {
+            let r = Scripted::new(vec![cand("agy", "google")], &[("agy", true)]);
+            let brief = Brief {
+                title,
+                body: "B",
+                plan: &p,
+            };
+            let dynr: Arc<dyn Reviewers> = r.clone();
+            let g = run(&db, &cfg, &subject(), &brief, &dynr, &Pending::default())
+                .await
+                .unwrap();
+            (
+                matches!(&g, Gate::Proceed(Some(v)) if v["cached"] == true),
+                r.asked(),
+            )
+        }
+    };
+    assert!(ask(p.clone(), "T", on()).await.0, "same inputs are cached");
+    let (cached, asked) = ask(p.clone(), "Another title", on()).await;
+    assert!(!cached && asked == ["agy"], "a new title is read again");
+    let mut rebased = p.clone();
+    rebased.base = "develop".into();
+    assert!(!ask(rebased, "T", on()).await.0, "a new base is read again");
+    let mut stricter = on();
+    stricter.tier2_paths = vec!["src".into()];
+    assert!(!ask(p, "T", stricter).await.0, "a new tier is read again");
+}
+
+#[tokio::test]
+async fn an_in_flight_review_is_not_reused_for_changed_text() {
+    let db = db();
+    let p = plan(100, &["src/a.rs"], false);
+    let pending = Pending::waiting(Duration::from_millis(10));
+    let slow = Scripted::slow(vec![cand("agy", "google")], &[("agy", true)]);
+    let started = gate_with(&db, &on(), &p, &slow, &pending).await;
+    assert_eq!(status(&started), "review_pending");
+    let other = Scripted::slow(vec![cand("agy", "google")], &[("agy", true)]);
+    let brief = Brief {
+        title: "A different title",
+        body: "B",
+        plan: &p,
+    };
+    let dynr: Arc<dyn Reviewers> = other.clone();
+    run(&db, &on(), &subject(), &brief, &dynr, &pending)
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(
+        other.asked(),
+        ["agy"],
+        "the changed text got its own review"
+    );
+}
+
+#[tokio::test]
+async fn lanes_are_discovered_on_the_host_the_reviewer_starts_on() {
+    let db = db();
+    let r = Scripted::new(vec![cand("agy", "google")], &[("agy", true)]);
+    gate(&db, &on(), &plan(100, &["src/a.rs"], false), &r).await;
+    assert_eq!(*r.lane_hosts.lock().unwrap(), ["local"]);
 }
 
 #[test]
