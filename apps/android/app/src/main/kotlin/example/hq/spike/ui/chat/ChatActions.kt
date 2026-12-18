@@ -25,6 +25,8 @@ class ChatActions(
     /** The brief's taps: the card opens, Got it, Later today, Skip today, Start on some tasks, a small choice on one task, Undo. */
     val brief: BriefActions = BriefActions(),
     val onStop: () -> Unit = {},
+    /** Send now on a message HQ holds for its next step: the running reply ends and HQ answers it at once. */
+    val onSendNow: () -> Unit = {},
     val onRetry: () -> Unit = {},
     /** The way back to the main chat from an earlier one. */
     val onBackToMain: () -> Unit = {},

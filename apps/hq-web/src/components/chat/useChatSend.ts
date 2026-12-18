@@ -6,7 +6,7 @@ import { type useWS } from '~/context/WebSocketContext'
 import { toastNotice } from '~/lib/toast'
 import { t } from '~/strings'
 import { type useSharedConnection } from '~/lib/connection'
-import { sendFailureKey, stopFailureKey, stopReply } from '~/lib/chatConnection'
+import { sendFailureKey, sendNowReply, stopFailureKey, stopReply } from '~/lib/chatConnection'
 import { threadApi, newThread } from '~/lib/threadApi'
 import { rejectSend } from '~/lib/chatEvents'
 import { type ChatAttachment } from '~/lib/chatUploads'
@@ -173,11 +173,19 @@ export function useChatSend(a: Args) {
     })
   }
 
+  /** A message HQ is holding for its next step cuts in: the reply ends and HQ answers the message now. */
+  const handleSendNow = () => {
+    if (!activeThreadId) return
+    void sendNowReply(activeThreadId, send, threadApi.sendNowThread).then((ok) => {
+      if (!ok) useHQStore.getState().setSystemNotice(t(stopFailureKey(connState)))
+    })
+  }
+
   /** The last saved message of mine goes back in the box to be changed and sent again. */
   const editLast = () => {
     const mine = [...messages].reverse().find((m) => m.role === 'user' && isSaved(m))
     if (mine && !liveTurn) startEdit(mine)
   }
 
-  return { sendChat, handleSend, startEdit, regenerate, handleStop, editLast }
+  return { sendChat, handleSend, startEdit, regenerate, handleStop, handleSendNow, editLast }
 }

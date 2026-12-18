@@ -44,6 +44,8 @@
     <string name="outbox_line_behind_reply">HQ is finishing a reply. This one is next.</string>
     <string name="chat_steer_waiting">HQ has this. It will use it at its next step.</string>
     <string name="chat_steer_used">HQ is using this now.</string>
+    <string name="chat_steer_send_now">Send now</string>
+    <string name="chat_steer_send_now_hint">Ends the reply now, keeps what it wrote so far, and answers this message at once.</string>
     <string name="outbox_send_now">Send now</string>
     <string name="outbox_remove">Remove</string>
     <string name="outbox_shared_send">Send turns on when HQ is back. Your text stays in the box.</string>
@@ -2258,6 +2260,7 @@
     <string name="chat_make_task_draft">Make a task from your answer: %1$s</string>
     <string name="chat_live_writing">HQ is writing the answer…</string>
     <string name="chat_live_seconds">%1$s s</string>
+    <string name="chat_live_slow_step">This step has been running for %1$s s. If it looks stuck, send a message and press Send now, or Stop.</string>
     <string name="chat_next_steps">Next:</string>
     <string name="chat_quick_label">Quick replies</string>
     <string name="chat_quick_other">Something else</string>

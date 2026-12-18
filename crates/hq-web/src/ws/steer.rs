@@ -149,6 +149,11 @@ pub(super) fn inject(record: &SharedRecord, text: String) {
     }
 }
 
+/// Whether a message is waiting for the session to take it. Send now acts only on one that is.
+pub(super) fn has_waiting(record: &SharedRecord) -> bool {
+    !port_of(record).lock().pending.is_empty()
+}
+
 /// What the session calls with its inbox, the moment it has one.
 pub(super) fn inbox_hook(record: &SharedRecord) -> Box<dyn FnOnce(SteerInbox) + Send> {
     let port = port_of(record);

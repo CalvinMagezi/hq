@@ -44,6 +44,17 @@ export function secondsRunning(startedAt: number | undefined, now: number): numb
   return Math.max(0, Math.floor((now - startedAt) / 1000))
 }
 
+/** A single step running this long is flagged, so a hung tool call is seen and not guessed at. */
+export const SLOW_STEP_MS = 90_000
+
+/** Whole seconds the longest-running step has run once it passes `SLOW_STEP_MS`, else null. */
+export function slowStepSeconds(steps: Array<StepLike & { startedAt: number }>, now: number): number | null {
+  const running = steps.filter((s) => s.status === 'running')
+  if (running.length === 0) return null
+  const oldest = Math.min(...running.map((s) => s.startedAt))
+  return now - oldest >= SLOW_STEP_MS ? Math.floor((now - oldest) / 1000) : null
+}
+
 export function stopOffered(startedAt: number | undefined, now: number): boolean {
   return startedAt !== undefined && now - startedAt >= STOP_AFTER_MS
 }
