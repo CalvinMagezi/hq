@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { bannerKey, sendFailureKey, stopFailureKey, stopReply } from './chatConnection'
+import { bannerKey, sendFailureKey, sendNowReply, stopFailureKey, stopReply } from './chatConnection'
 import { startSuggestions } from './chatStart'
 import { enterSendsMessage, type EnterInput } from './enterRule'
 import { toThreadMessage, type ApiMessage } from './threadApi'
@@ -68,4 +68,15 @@ test('the chat screens use none of the retired words', () => {
     const src = readFileSync(join(dir, f), 'utf8')
     for (const w of retired) expect(src.includes(w)).toBe(false)
   }
+})
+
+test('Send now goes over HTTP when the socket is down, and fails only when neither reaches HQ', async () => {
+  const frames: unknown[] = []
+  const calls: string[] = []
+  expect(await sendNowReply('t1', (f) => (frames.push(f), true), async (id) => void calls.push(id))).toBe(true)
+  expect(frames).toEqual([{ type: 'send_now', thread_id: 't1' }])
+  expect(calls).toEqual([])
+  expect(await sendNowReply('t1', () => false, async (id) => void calls.push(id))).toBe(true)
+  expect(calls).toEqual(['t1'])
+  expect(await sendNowReply('t1', () => false, async () => { throw new Error('down') })).toBe(false)
 })

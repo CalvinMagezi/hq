@@ -117,6 +117,10 @@ enum ClientMsg {
     Stop {
         thread_id: Option<String>,
     },
+    /// Send now: end the running reply and answer the message waiting behind it at once.
+    SendNow {
+        thread_id: Option<String>,
+    },
     /// A page that reconnected mid-reply asks for the reply so far (web wave 4, chat rule 5).
     Resume {
         thread_id: Option<String>,
@@ -280,6 +284,12 @@ async fn dispatch(state: &Arc<WsState>, text: &str) {
             thread_id: Some(tid),
         } if !tid.is_empty() => stop_chat_turn(state, &tid).await,
         ClientMsg::Stop { .. } => info!("ws chat stop requested with no thread_id"),
+        ClientMsg::SendNow {
+            thread_id: Some(tid),
+        } if !tid.is_empty() => {
+            send_now_chat_turn(state, &tid).await;
+        }
+        ClientMsg::SendNow { .. } => info!("ws chat send-now requested with no thread_id"),
         ClientMsg::Resume {
             thread_id: Some(tid),
         } if !tid.is_empty() => resume_reply(state, &tid).await,
@@ -335,6 +345,38 @@ pub(crate) async fn resume_reply(state: &Arc<WsState>, thread_id: &str) {
 /// Abort the in-flight turn for a thread (if any), keep what it produced so
 /// far, and end it for every tab. Aborting the driver task drops the harness stream.
 pub(crate) async fn stop_chat_turn(state: &Arc<WsState>, thread_id: &str) {
+    end_chat_turn(state, thread_id, AfterEnd::KeepWaiting).await;
+}
+
+/// Send now: the owner's waiting message cuts in. The running reply ends exactly as Stop ends it
+/// (what it wrote so far is saved, its running tool call is dropped, every tab hears `turn_end`),
+/// and each message the reply never took is then sent as an ordinary message, so the next reply
+/// answers it at once. Nothing is interrupted when no message is waiting: the reply took it in the
+/// meantime, and cutting it off then would throw away work for nothing. Returns whether it cut in.
+pub(crate) async fn send_now_chat_turn(state: &Arc<WsState>, thread_id: &str) -> bool {
+    let waiting = state
+        .active_chat_turns
+        .read()
+        .await
+        .get(thread_id)
+        .is_some_and(|s| steer::has_waiting(&s.record));
+    if !waiting {
+        return false;
+    }
+    end_chat_turn(state, thread_id, AfterEnd::SendWaiting).await;
+    true
+}
+
+/// What happens to a message the ended reply never took.
+#[derive(Clone, Copy)]
+enum AfterEnd {
+    /// Stop: it stays in the chat, unanswered.
+    KeepWaiting,
+    /// Send now: it is sent again as an ordinary message and answered.
+    SendWaiting,
+}
+
+async fn end_chat_turn(state: &Arc<WsState>, thread_id: &str, after: AfterEnd) {
     // Settled before the slot goes, so a waiting hq_ask never sees an idle thread and a reason of its own.
     let ask_id = state
         .active_chat_turns
@@ -348,15 +390,27 @@ pub(crate) async fn stop_chat_turn(state: &Arc<WsState>, thread_id: &str) {
     let slot = state.active_chat_turns.write().await.remove(thread_id);
     crate::session_driver::turn_ended();
     let mut message_id = None;
+    let mut resend = None;
     if let Some(slot) = slot {
         slot.abort.abort();
         message_id = save_reply(&state.db, thread_id, &slot.record, None, true);
-        steer::keep_unapplied(&slot.record);
-        info!(thread_id, "chat turn stopped by user");
+        match after {
+            AfterEnd::KeepWaiting => steer::keep_unapplied(&slot.record),
+            AfterEnd::SendWaiting => resend = Some(slot.record.clone()),
+        }
+        info!(
+            thread_id,
+            send_now = resend.is_some(),
+            "chat turn stopped by user"
+        );
     }
     state.broadcast(
         &json!({"type": "turn_end", "thread_id": thread_id, "stopped": true, "message_id": message_id}).to_string(),
     );
+    // After `turn_end`, so every tab shows the old reply as over before the new one starts.
+    if let Some(record) = resend {
+        steer::requeue_unapplied(&record);
+    }
 }
 
 /// Writes a reply once, whichever of finish or Stop calls first. Returns its id.

@@ -81,6 +81,8 @@ fun UserBubble(
     onRetrySend: () -> Unit = {},
     /** Removes a message that waits on the phone. */
     onRemove: () -> Unit = {},
+    /** Send now on a message HQ holds for its next step. */
+    onSendNow: () -> Unit = {},
     /** HQ's reason when it would not take a waiting message. */
     refused: String? = null,
 ) {
@@ -96,7 +98,10 @@ fun UserBubble(
             files.forEach { FileCardView(it, { onOpenFile(it) }) }
             when (sendStatus) {
                 SendStatus.Sending -> Text(stringResource(R.string.chat_sending), style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.align(Alignment.End))
-                SendStatus.SteerWaiting -> Text(stringResource(R.string.chat_steer_waiting), style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.align(Alignment.End))
+                SendStatus.SteerWaiting -> Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.chat_steer_waiting), style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.weight(1f, fill = false))
+                    BubbleAction(stringResource(R.string.chat_steer_send_now), onSendNow)
+                }
                 SendStatus.SteerUsed -> Text(stringResource(R.string.chat_steer_used), style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.align(Alignment.End))
                 SendStatus.NotSent -> Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.chat_not_sent), style = HqType.Caption, color = Mts.DangerText)

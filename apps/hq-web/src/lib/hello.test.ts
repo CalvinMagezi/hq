@@ -1,7 +1,11 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { fetchHello } from './hello'
+import { resetForTest } from './savedCopy'
 
 const realFetch = globalThis.fetch
+// Another test file may have left the saved copy keyed to a different HQ; a hello from "abc" would then try
+// to reload the page (no window here), fail, and answer null. Each test starts as a page that has seen "abc".
+beforeEach(() => resetForTest('abc'))
 afterEach(() => {
   globalThis.fetch = realFetch
 })

@@ -262,6 +262,10 @@ export const threadApi = {
   getMessagesAfter: (threadId: string, limit: number, after: string): Promise<ApiMessage[]> =>
     hqJson(`/api/threads/${encodeURIComponent(threadId)}/messages?limit=${limit}&after=${encodeURIComponent(after)}`),
 
+  /** Send now over HTTP, for a page whose socket dropped: ends the reply and answers the waiting message. */
+  sendNowThread: (threadId: string): Promise<void> =>
+    hqJson(`/api/threads/${encodeURIComponent(threadId)}/send-now`, 'POST'),
+
   /** Stop over HTTP, for a page whose socket dropped. Ends the reply for every tab. */
   stopThread: (threadId: string): Promise<void> =>
     hqJson(`/api/threads/${encodeURIComponent(threadId)}/stop`, 'POST'),

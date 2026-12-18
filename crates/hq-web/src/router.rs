@@ -385,6 +385,10 @@ fn chat_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             "/api/threads/{thread_id}/stop",
             axum::routing::post(threads_api::stop_thread_handler),
         )
+        .route(
+            "/api/threads/{thread_id}/send-now",
+            axum::routing::post(threads_api::send_now_thread_handler),
+        )
         // The owner's "I checked this, it is safe": marks the tainted replies in view as reviewed.
         // No tool or MCP path reaches it (`tests/reviewed_stays_with_the_owner.rs`).
         .route(

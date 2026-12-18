@@ -1,4 +1,5 @@
 import { memo } from 'react'
+import { Zap } from 'lucide-react'
 import { t } from '~/strings'
 import type { ThreadMessage } from '~/store/threadStore'
 import type { MadeNote } from '~/lib/replySources'
@@ -26,6 +27,8 @@ export interface RowActs {
   quickPick: (card: ThreadMessage, text: string) => void
   quickOther: (card: ThreadMessage) => void
   fold: (id: string) => void
+  /** Send now on a message HQ holds for its next step. */
+  sendNow: () => void
 }
 
 export interface RowProps {
@@ -122,6 +125,12 @@ export const MessageRow = memo(function MessageRow({ m, quoted, quick, picking, 
         {m.steering && (
           <p className="hq-steer-line" role="status">
             {t(m.steering === 'waiting' ? 'chat_steer_waiting' : 'chat_steer_used')}
+            {m.steering === 'waiting' && (
+              <button type="button" className="a-btn quiet compact hq-steer-now" onClick={acts.sendNow} title={t('chat_steer_send_now_hint')}>
+                <Zap className="a-ic xs" aria-hidden="true" />
+                {t('chat_steer_send_now')}
+              </button>
+            )}
           </p>
         )}
       </PickRow>

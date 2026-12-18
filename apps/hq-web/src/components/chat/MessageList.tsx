@@ -54,6 +54,8 @@ interface Props {
   onPick?: (text: string) => void
   /** Stops the running reply; the live line offers it after ten seconds. */
   onStop?: () => void
+  /** Cuts in on the running reply so a message HQ is holding for its next step is answered now. */
+  onSendNow?: () => void
   /** Shows a source a reply read in the pane. */
   /** Opens what a reply used. */
   onOpenUsed?: (message: ThreadMessage) => void
@@ -81,7 +83,7 @@ export function quotedFor(messages: ThreadMessage[], replyTo: string | undefined
 }
 
 /** The scrolling message history: older pages on demand, the live reply, and a jump-to-latest button. */
-export function MessageList({ threadId, messages, followSignal, onEdit, onRegenerate, onSave, onMakeTask, onScrub, onPick, onStop, onOpenUsed, onOpenMade, onReply, onStar, onQuickReply, onQuickOther, workInfo, topics }: Props) {
+export function MessageList({ threadId, messages, followSignal, onEdit, onRegenerate, onSave, onMakeTask, onScrub, onPick, onStop, onSendNow, onOpenUsed, onOpenMade, onReply, onStar, onQuickReply, onQuickOther, workInfo, topics }: Props) {
   // Whether a reply is streaming, and how many steps it has: not its text, so the list does not redraw per token.
   const liveTurn = useLiveRunning(threadId)
   const liveSteps = useThreadStore((s) => (threadId ? s.live[threadId]?.toolSteps.length ?? 0 : 0))
@@ -106,8 +108,8 @@ export function MessageList({ threadId, messages, followSignal, onEdit, onRegene
   }, [followSignal, scrollToBottom])
 
   // Handlers are read at call time, so the object is made once and rows are not redrawn when the page is.
-  const latest = useRef({ onEdit, onRegenerate, onSave, onMakeTask, onScrub, onOpenUsed, onOpenMade, onReply, onStar, onQuickReply, onQuickOther, fold: ui.fold })
-  latest.current = { onEdit, onRegenerate, onSave, onMakeTask, onScrub, onOpenUsed, onOpenMade, onReply, onStar, onQuickReply, onQuickOther, fold: ui.fold }
+  const latest = useRef({ onEdit, onRegenerate, onSave, onMakeTask, onScrub, onOpenUsed, onOpenMade, onReply, onStar, onQuickReply, onQuickOther, onSendNow, fold: ui.fold })
+  latest.current = { onEdit, onRegenerate, onSave, onMakeTask, onScrub, onOpenUsed, onOpenMade, onReply, onStar, onQuickReply, onQuickOther, onSendNow, fold: ui.fold }
   const acts: RowActs = useMemo(
     () => ({
       edit: (m) => latest.current.onEdit(m),
@@ -121,6 +123,7 @@ export function MessageList({ threadId, messages, followSignal, onEdit, onRegene
       star: (m) => latest.current.onStar?.(m),
       quickPick: (card, text) => latest.current.onQuickReply?.(card, text),
       quickOther: (card) => latest.current.onQuickOther?.(card),
+      sendNow: () => latest.current.onSendNow?.(),
       fold: (id) => latest.current.fold?.start(id),
     }),
     [],
