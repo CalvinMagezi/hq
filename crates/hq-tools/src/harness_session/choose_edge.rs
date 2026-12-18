@@ -15,8 +15,9 @@ use hq_core::config::HqConfig;
 use hq_db::Database;
 
 use super::Purpose;
-use super::choose::{Choice, lanes_for, resolve_auto};
+use super::choose::{Choice, lanes_for, resolve_auto_for};
 use super::edge::{HARNESS as EDGE, HOST as EDGE_HOST};
+use super::weight::Work;
 use crate::agent_host::HostBackend;
 
 /// What the fallback needs to know about the work. Built by the caller from the start's
@@ -76,7 +77,7 @@ pub fn fallback(
     })
 }
 
-/// [`resolve_auto`] with the fallback. `host_up` is whether `host` answered (see [`host_up`]).
+/// [`resolve_auto_for`] with the fallback. `host_up` is whether `host` answered (see [`host_up`]).
 /// Work that is not code never falls back.
 pub fn route(
     db: &Arc<Database>,
@@ -87,8 +88,24 @@ pub fn route(
     avoid: &[String],
     t: &EdgeTarget,
 ) -> Result<Choice> {
+    route_for(db, cfg, host, host_up, purpose, avoid, t, &Work::standard())
+}
+
+/// [`route`] for work of a known weight (`weight::assess`).
+#[allow(clippy::too_many_arguments)]
+pub fn route_for(
+    db: &Arc<Database>,
+    cfg: &HqConfig,
+    host: &dyn HostBackend,
+    host_up: bool,
+    purpose: Option<Purpose>,
+    avoid: &[String],
+    t: &EdgeTarget,
+    work: &Work,
+) -> Result<Choice> {
+    let resolve = || resolve_auto_for(db, cfg, host, purpose, avoid, None, work);
     if purpose.unwrap_or(Purpose::Code) != Purpose::Code {
-        return resolve_auto(db, cfg, host, purpose, avoid, None);
+        return resolve();
     }
     if !host_up {
         return fallback(
@@ -98,7 +115,7 @@ pub fn route(
             t,
         );
     }
-    match resolve_auto(db, cfg, host, purpose, avoid, None) {
+    match resolve() {
         Ok(choice) => Ok(choice),
         Err(first) => {
             let skipped: Vec<(String, String)> = lanes_for(db, cfg, host, Purpose::Code, None)

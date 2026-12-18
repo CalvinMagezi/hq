@@ -53,6 +53,26 @@ review that asked for changes before an approval that passed is +1 (`review_outc
 for a stack is smoothed, stays between -20 and +20, is 0 until it has three outcomes for that stack,
 and forgets outcomes after 90 days, so no lane is ever shut out for good.
 
+**Weight of the work, and what a lane is trusted with.** HQ gives each start a weight from things
+it can count, with no model judging: a `weight` hint (`light`, `standard`, `heavy`) the caller named,
+else the purpose and the brief. Watching, odd jobs and short research are light; a review of a small
+diff is light and of a large or security diff is heavy; code is standard, heavy when the brief runs
+past 3,000 characters or the session owns six paths or more. A short brief never makes code light on
+its own, only the hint does. Each lane has a ceiling, the heaviest work it is trusted with
+(`claude-code` and `codex` heavy, `pi`, `qwen` and `kimi` light, the rest standard), which
+`agent_host.harness_profiles.<name>.weight` replaces. Standard work is ranked as above. Light work goes
+to the lowest ceiling first, so the strong subscriptions are kept for work that needs them, and heavy
+work puts a lane below its weight last. It only orders: a lane running out of allowance still stays
+behind whatever fits, and nothing is refused. The reply's `chosen.reason` names the weight when it
+moved the pick.
+
+**A lane with a bad record gets another chance.** Routing judges a lane on its last 7 days (the
+`helper_scorecard` view keeps 30). A lane over the crash or zero-diff line is demoted behind the
+rest, and once it has had no work for 6 hours it gets one trial run on light or standard work, with
+the reason in `chosen`, so a lane fixed since (an install, a model swap) can show it before it has
+gone a month unused. Heavy work, a lane that cannot report back and a reviewer's own lane never take a
+trial.
+
 ```yaml
 agent_host:
   routing:

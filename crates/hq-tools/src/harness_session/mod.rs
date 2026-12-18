@@ -82,6 +82,7 @@ mod task_notes;
 pub mod team;
 pub mod tools;
 pub mod unsandboxed;
+pub mod weight;
 
 use crate::agent_host::{
     self, AgentHostError, AgentInfo, AgentStatus, Host, HostBackend, LaunchRequest, Launched,
@@ -229,5 +230,7 @@ pub use origin::*;
 
 #[cfg(test)]
 mod brain_guard_tests;
+#[cfg(test)]
+mod choose_weight_tests;
 #[cfg(test)]
 mod tests;
