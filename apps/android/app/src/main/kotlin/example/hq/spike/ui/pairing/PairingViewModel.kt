@@ -17,7 +17,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-enum class PairingScreen { Home, Show, Scan, Paste, Confirm, Joining, Edge }
+enum class PairingScreen { Home, Show, Scan, Paste, Confirm, Joining, Edge, Finish, Approve, Return }
 
 internal enum class NoticeSource { Ui, Bridge }
 
@@ -41,6 +41,9 @@ data class PairingUi(
     val lineIsError: Boolean = false,
     val askRemove: BridgePeer? = null,
     val removeError: String? = null,
+    /** The pending Claude request to approve (path and query on this phone), and where Claude goes once it is approved. */
+    val entry: String? = null,
+    val callback: String? = null,
 )
 
 class PairingViewModel(app: Application) : AndroidViewModel(app) {
@@ -103,7 +106,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun go(screen: PairingScreen) {
-        mutableUi.update { it.copy(screen = screen, line = null, lineIsError = false, typed = "", link = "") }
+        mutableUi.update { it.copy(screen = screen, line = null, lineIsError = false, typed = "", link = "", entry = null, callback = null) }
         if (BridgeSupervisor.state.value.lineIsError) BridgeSupervisor.dismissLine()
     }
 
@@ -199,6 +202,14 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Leaves whatever screen is open for the home screen, dropping a ticket or a join in progress. */
+    fun finishConnection(pasted: String) {
+        val entry = example.hq.spike.ui.webhost.WebHost.connectEntry(pasted)
+        if (entry == null) mutableUi.update { it.copy(line = PairingWords.FINISH_BAD, lineIsError = true) }
+        else mutableUi.update { it.copy(screen = PairingScreen.Approve, entry = entry, line = null, lineIsError = false) }
+    }
+
+    fun connectionApproved(callback: String) = mutableUi.update { it.copy(screen = PairingScreen.Return, callback = callback, entry = null) }
+
     fun home() {
         if (wantsTicket || bridge.value.join.inFlight()) BridgeSupervisor.cancelPairing()
         wantsTicket = false

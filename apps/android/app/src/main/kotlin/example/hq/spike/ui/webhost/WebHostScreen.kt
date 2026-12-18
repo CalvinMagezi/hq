@@ -104,7 +104,7 @@ private suspend fun waitForHq(client: HqClient, authed: Boolean, giveUpMs: Long)
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun WebHostScreen(page: WebPage, onClose: () -> Unit, onStartHq: () -> Unit = {}, onNotes: () -> Unit = {}) {
+fun WebHostScreen(page: WebPage, onClose: () -> Unit, onStartHq: () -> Unit = {}, onNotes: () -> Unit = {}, entry: String? = null, onExternal: ((String) -> Unit)? = null) {
     val context = LocalContext.current
     var progress by remember { mutableIntStateOf(0) }
     var failed by remember { mutableStateOf(false) }
@@ -167,6 +167,8 @@ fun WebHostScreen(page: WebPage, onClose: () -> Unit, onStartHq: () -> Unit = {}
             val url = request.url.toString()
             if (WebHost.opensNotes(url)) { onNotes(); return true }
             if (WebHost.allows(url)) return false
+            // A screen that wants the address Claude is sent back to takes it instead of opening a browser that cannot finish the connection.
+            if (onExternal != null && url.startsWith("https://")) { onExternal(url); return true }
             if (WebHost.opensInBrowser(url)) {
                 try { context.startActivity(Intent(Intent.ACTION_VIEW, request.url).addCategory(Intent.CATEGORY_BROWSABLE)) } catch (e: ActivityNotFoundException) { }
             }
@@ -181,7 +183,7 @@ fun WebHostScreen(page: WebPage, onClose: () -> Unit, onStartHq: () -> Unit = {}
             if (state.hopping) {
                 state.hopping = false
                 val script = state.script.also { state.script = "" }
-                view.evaluateJavascript(script) { state.clearHistory = true; view.loadUrl(WebHost.url(page)) }
+                view.evaluateJavascript(script) { state.clearHistory = true; view.loadUrl(entry?.let { WebHost.ORIGIN + it } ?: WebHost.url(page)) }
                 return
             }
             if (state.clearHistory) { state.clearHistory = false; view.clearHistory() }
@@ -234,7 +236,7 @@ fun WebHostScreen(page: WebPage, onClose: () -> Unit, onStartHq: () -> Unit = {}
     }
 
     val hq by remember { HqServices.get(context.applicationContext).status }.collectAsState()
-    LaunchedEffect(page) { start(patient = true) }
+    LaunchedEffect(page, entry) { start(patient = true) }
     // A page that could not load comes by itself once HQ answers.
     LaunchedEffect(hq) { if (hq == Connection.Connected && failed && !renderGone) start(patient = true) }
     DisposableEffect(web) {

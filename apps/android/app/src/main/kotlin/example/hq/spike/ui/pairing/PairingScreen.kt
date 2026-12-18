@@ -114,6 +114,11 @@ fun PairingHost(vm: PairingViewModel, onClose: () -> Unit) {
                 PairingScreen.Confirm -> Confirm(vm, ui)
                 PairingScreen.Joining -> Joining(vm, bridge)
                 PairingScreen.Edge -> Edge(vm, ui, bridge)
+                PairingScreen.Finish -> Finish(vm, ui)
+                PairingScreen.Approve -> example.hq.spike.ui.webhost.WebHostScreen(
+                    page = example.hq.spike.ui.webhost.WebPage.Connect, onClose = vm::home, entry = ui.entry, onExternal = vm::connectionApproved,
+                )
+                PairingScreen.Return -> Return(ui)
             }
         }
         ui.askRemove?.let { peer -> ConfirmDialog(ConfirmCopy.removeDevice(androidx.compose.ui.platform.LocalContext.current, peer.name.ifBlank { "Unnamed device" }), { vm.askRemove(null) }, vm::confirmRemove, error = ui.removeError) }
@@ -150,6 +155,9 @@ private fun title(s: PairingScreen) = when (s) {
     PairingScreen.Confirm -> PairingWords.CONFIRM_TITLE
     PairingScreen.Joining -> "Pairing"
     PairingScreen.Edge -> PairingWords.EDGE_TITLE
+    PairingScreen.Finish -> PairingWords.FINISH_TITLE
+    PairingScreen.Approve -> PairingWords.FINISH_TITLE
+    PairingScreen.Return -> PairingWords.RETURN_TITLE
 }
 
 @Composable
@@ -306,6 +314,8 @@ private fun ConnectorRow(vm: PairingViewModel, bridge: BridgeState) {
         } else {
             PillButton(PairingWords.CONNECTOR_ALLOW, tag = "connector-allow") { vm.armConnector() }
         }
+        Spacer(Modifier.height(8.dp))
+        PillButton(PairingWords.FINISH_OPEN, primary = false, tag = "connector-finish") { vm.go(PairingScreen.Finish) }
         Label(PairingWords.CONNECTOR_CONNECTED)
         if (on.grants.isEmpty()) Body(PairingWords.CONNECTOR_NONE_CONNECTED)
         on.grants.forEach { g ->
@@ -477,6 +487,46 @@ private fun Paste(vm: PairingViewModel, ui: PairingUi) {
         )
         Spacer(Modifier.height(16.dp))
         PillButton("Pair", enabled = ui.link.isNotBlank(), tag = "pair-link") { vm.joinText(ui.link) }
+    }
+}
+
+@Composable
+private fun Finish(vm: PairingViewModel, ui: PairingUi) {
+    Page {
+        Body(PairingWords.FINISH_BODY)
+        BasicTextField(
+            value = ui.link, onValueChange = vm::editLink, textStyle = HqType.BodySm.copy(color = Mts.Ink, fontFamily = FontFamily.Monospace),
+            cursorBrush = SolidColor(Mts.BrandGreen), maxLines = 6,
+            modifier = Modifier.fillMaxWidth().padding(top = 16.dp).testTag("finish-field"),
+            decorationBox = { inner ->
+                Box(Modifier.fillMaxWidth().heightIn(min = 96.dp).clip(RoundedCornerShape(12.dp)).background(Mts.Surface100).padding(12.dp)) {
+                    if (ui.link.isEmpty()) Text(PairingWords.PASTE_HINT, style = HqType.BodySm, color = Mts.Line)
+                    inner()
+                }
+            },
+            keyboardOptions = HqKeyboard.Address,
+        )
+        Spacer(Modifier.height(16.dp))
+        PillButton(PairingWords.FINISH_GO, enabled = ui.link.isNotBlank(), tag = "finish-go") { vm.finishConnection(ui.link) }
+    }
+}
+
+@Composable
+private fun Return(ui: PairingUi) {
+    val context = LocalContext.current
+    val address = ui.callback.orEmpty()
+    Page {
+        Body(PairingWords.RETURN_BODY)
+        Text(address, style = HqType.BodySm.copy(fontFamily = FontFamily.Monospace), color = Mts.Ink, maxLines = 6, modifier = Modifier.padding(vertical = 12.dp).testTag("return-url"))
+        PillButton(PairingWords.RETURN_COPY, tag = "return-copy") {
+            val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Claude connection", address))
+        }
+        Spacer(Modifier.height(12.dp))
+        PillButton(PairingWords.RETURN_SHARE, primary = false, tag = "return-share") {
+            val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, address)
+            context.startActivity(android.content.Intent.createChooser(send, null))
+        }
     }
 }
 

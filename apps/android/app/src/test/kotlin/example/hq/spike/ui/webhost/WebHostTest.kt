@@ -56,4 +56,15 @@ class WebHostTest {
         assertTrue(nasty.startsWith("\"") && nasty.endsWith("\""))
         assertEquals("\"a\\\"b\\\\c\\u003c/script\\u003e\\u000a\\u2028\"", nasty)
     }
+
+    @Test fun onlyTheAuthorizeRequestOnALoopbackAddressIsFinishedHere() {
+        val q = "client_id=https%3A%2F%2Fclaude.ai%2Foauth%2Fmcp-oauth-client-metadata&state=a-b&scope=hq+offline_access"
+        assertEquals("/oauth/authorize?$q", WebHost.connectEntry(" http://127.0.0.1:5678/oauth/authorize?$q \n"))
+        assertEquals("/oauth/authorize", WebHost.connectEntry("http://localhost:9/oauth/authorize"))
+        assertNull(WebHost.connectEntry("https://127.0.0.1/oauth/authorize?$q"))
+        assertNull(WebHost.connectEntry("http://evil.example.com/oauth/authorize?$q"))
+        assertNull(WebHost.connectEntry("http://127.0.0.1:5678/settings?$q"))
+        assertNull(WebHost.connectEntry("not a url"))
+    }
 }
+

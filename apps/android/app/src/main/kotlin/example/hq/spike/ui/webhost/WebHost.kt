@@ -11,7 +11,9 @@ import java.net.URISyntaxException
 enum class WebPage(val slug: String, @StringRes val title: Int, @StringRes val subtitle: Int, val path: String) {
     Usage("usage", R.string.place_usage, R.string.web_line_usage, "/settings/spending"),
     Board("board", R.string.web_board, R.string.web_line_board, "/tasks?view=board"),
-    Timeline("timeline", R.string.web_timeline, R.string.web_line_timeline, "/tasks?view=timeline");
+    Timeline("timeline", R.string.web_timeline, R.string.web_line_timeline, "/tasks?view=timeline"),
+    /** Only opened from the Public address screen, with the pending request as its entry. */
+    Connect("connect", R.string.web_connect, R.string.web_line_connect, "/connect");
 
     companion object {
         fun fromSlug(slug: String?): WebPage? = entries.firstOrNull { it.slug == slug?.lowercase() }
@@ -29,6 +31,18 @@ object WebHost {
 
     /** The address to load: the page, with the flag that hides the web app's own header, bars and overlays. */
     fun url(page: WebPage): String = ORIGIN + page.path + (if ('?' in page.path) "&" else "?") + EMBED
+
+    private const val AUTHORIZE_PATH = "/oauth/authorize"
+
+    /**
+     * The page to load for the address Claude's Connect button sent the browser to (it points at this phone's own loopback,
+     * which another computer cannot reach): only the path and query are kept, and only for the authorize request.
+     */
+    fun connectEntry(pasted: String): String? {
+        val u = try { URI(pasted.trim()) } catch (e: URISyntaxException) { return null }
+        if (u.scheme != "http" || (u.host != "127.0.0.1" && u.host != "localhost") || u.path != AUTHORIZE_PATH) return null
+        return u.rawPath + (u.rawQuery?.let { "?$it" } ?: "")
+    }
 
     /** Only the local hq loads in the host; anything else opens in the browser. */
     fun allows(url: String?): Boolean {
