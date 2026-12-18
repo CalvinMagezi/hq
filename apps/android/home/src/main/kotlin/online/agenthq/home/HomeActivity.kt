@@ -131,10 +131,12 @@ private class HomeSession(
         val bars = SystemBarStyle.dark(Tokens.Ground.toArgb())
         activity.enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         activity.setContent {
-            HomeScreen(
-                repository, widgets, hqState, locked, drawerOpening, { drawerOpening = it },
-                HomeHqControls(mode, ::persistMode, digest, acting, onStopActing),
-            )
+            HomeIcons(repository.iconStyle, repository.snapshot?.apps) {
+                HomeScreen(
+                    repository, widgets, hqState, locked, drawerOpening, { drawerOpening = it },
+                    HomeHqControls(mode, ::persistMode, digest, acting, onStopActing),
+                )
+            }
         }
     }
 

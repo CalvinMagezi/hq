@@ -37,6 +37,10 @@ internal class LauncherRepository(private val context: Context) {
     private val launcher = context.getSystemService(LauncherApps::class.java)
     private val user = Process.myUserHandle()
     private val store = LayoutStore(File(context.filesDir, "home-layout.json"))
+    private val iconStyleStore = IconStyleStore(context.filesDir)
+    var iconStyle by mutableStateOf(iconStyleStore.load())
+        private set
+
     private var layout = store.read()
     private var persisted = layout
     private val handler = Handler(Looper.getMainLooper())
@@ -91,6 +95,14 @@ internal class LauncherRepository(private val context: Context) {
         layout = updated
         if (updated != persisted && store.write(updated)) persisted = updated
         snapshot = LauncherSnapshot(apps, updated)
+    }
+
+    fun cycleIconStyle(): Boolean {
+        val styles = IconStyle.entries
+        val next = styles[(iconStyle.ordinal + 1) % styles.size]
+        if (!iconStyleStore.save(next)) return false
+        iconStyle = next
+        return true
     }
 
     fun launch(app: LaunchableApp): Boolean = runCatching {

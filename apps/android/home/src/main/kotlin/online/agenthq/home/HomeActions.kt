@@ -43,6 +43,12 @@ internal class HomeActions(
         if (pager.currentPage > last) scope.launch { pager.scrollToPage(last) }
     }
 
+    val iconStyle: IconStyle get() = repository.iconStyle
+
+    fun cycleIconStyle() {
+        if (!repository.cycleIconStyle()) showError(R.string.icon_style_save_failed)
+    }
+
     fun toggleMotion() {
         edit { it.layout.copy(reduceMotion = !it.layout.reduceMotion) }
     }

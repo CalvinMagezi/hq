@@ -119,7 +119,7 @@ private fun WidgetEditControls(
 ) {
     var pickerPage by remember { mutableStateOf<Int?>(null) }
     val add: (() -> Unit)? = if (widgets.adding) null else ({ pickerPage = pager.currentPage.toHomePage() })
-    HomeEditButtons(actions::finishEditing, add)
+    HomeEditButtons(actions, add)
     val page = pickerPage ?: return
     HomeWidgetPicker(widgets, close = { pickerPage = null }) { provider ->
         pickerPage = null

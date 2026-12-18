@@ -71,4 +71,9 @@
   <string name="preview_approval_title">Approve the draft</string>
   <string name="preview_digest_app">Calendar</string>
   <string name="preview_digest_title">Project check-in</string>
+  <string name="icon_style">Icon style: %1$s</string>
+  <string name="icon_style_system">System</string>
+  <string name="icon_style_squircle">Squircle</string>
+  <string name="icon_style_themed">Themed</string>
+  <string name="icon_style_save_failed">Could not save icon style</string>
 </resources>
