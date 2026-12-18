@@ -26,6 +26,7 @@ import {
 } from './shift'
 import { HOST_DOWN_ACTION, HOST_DOWN_WORDS, HOST_STARTING, nextHostState, type HostState } from './hoststate'
 import { icon } from './icons'
+import { UsageWatch, chipFor, readable } from './usage'
 import { actionForKey, drawMods, paintTheme, spaceFor, xtermTheme } from './mods'
 import * as spine from './spine'
 import { agentMark as agentMarkOf } from './agentmark'
@@ -110,6 +111,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   const fleetEl = $('fleet-view')
   const shiftEl = $('shift-view')
   const clockEl = $<HTMLButtonElement>('clock')
+  const usageEl = $('sig-usage')
 
   let view: View | undefined
   const terms = new Map<string, PaneTerm>()
@@ -1078,9 +1080,46 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     }
   }
 
+  /** What is left of the focused agent's allowance, asked of this computer's own host (never HQ). */
+  const usage = new UsageWatch((kind) => backend.agentUsage(kind), plainError)
+  let usageKey = ''
+
+  /** The usage chip in the signal bar: the agent in the focused pane, when this computer can read its allowance. */
+  function drawUsage(): void {
+    const kind = current === 'terminals' && !tests ? (view?.panes[focused() ?? '']?.agent ?? null) : null
+    const reading = usage.current(kind)
+    if (!kind || !readable(kind)) {
+      usageEl.hidden = true
+      usageKey = ''
+      return
+    }
+    // Asked here so a change of focus or a minute passing is enough; the watch decides whether to go to the host.
+    if (!doc.hidden) void usage.refresh(kind).then((fresh) => fresh && drawUsage())
+    if (!reading) {
+      usageEl.hidden = true
+      return
+    }
+    const chip = chipFor(kind, reading, Date.now())
+    const key = JSON.stringify([kind, chip])
+    usageEl.hidden = false
+    if (key === usageKey) return
+    usageKey = key
+    usageEl.className = `sig-usage ${chip.tone}${chip.stale ? ' stale' : ''}`
+    usageEl.title = chip.title
+    const parts: Node[] = [agentMark(kind, false), h(doc, 'span', 'u-agent', chip.agent)]
+    for (const b of chip.bars) {
+      const gauge = h(doc, 'span', `u-gauge ${b.tone}`, '')
+      gauge.style.setProperty('--pct', `${b.pct}%`)
+      parts.push(h(doc, 'span', 'u-name', b.name), gauge, h(doc, 'span', `u-val ${b.tone}`, b.value))
+    }
+    if (chip.bars.length === 0) parts.push(h(doc, 'span', 'u-val unknown', 'usage not read'))
+    usageEl.replaceChildren(...parts)
+  }
+
   function drawStatus(): void {
     $('working').textContent = view ? workingText(agentRows(view)) : ''
     drawWaiting()
+    drawUsage()
     $('clock').textContent = clock(new Date())
   }
 

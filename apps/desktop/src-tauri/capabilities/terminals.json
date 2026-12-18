@@ -14,6 +14,7 @@
     "allow-terminals-reveal",
     "allow-terminals-open-url",
     "allow-desk-changes",
+    "allow-agent-usage",
     "allow-workspace-show",
     "allow-workspace-sidebar",
     "allow-workspace-current",

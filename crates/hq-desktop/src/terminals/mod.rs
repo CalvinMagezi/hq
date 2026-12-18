@@ -21,5 +21,6 @@ pub mod reveal;
 pub mod session;
 pub mod store;
 pub mod unhooked;
+pub mod usage;
 pub mod watch;
 pub mod wire;

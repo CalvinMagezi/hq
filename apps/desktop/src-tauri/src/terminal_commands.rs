@@ -114,6 +114,14 @@ pub async fn desk_changes(
     blocking(move || term.desk_changes(&pane)).await
 }
 
+/// What is left of the allowance of the agent in the focused pane, read by this computer's own
+/// host from the agent's own login. The window names the agent kind, never a lane or a path.
+#[tauri::command]
+pub async fn agent_usage(term: Term<'_>, agent: String) -> Reply<hq_desktop::hub_read::Json> {
+    let term = term.inner().clone();
+    blocking(move || term.agent_usage(&agent)).await
+}
+
 /// Shows one view of the stage: `terminals`, `hub` or `web:/chat`. Anything else is refused.
 #[tauri::command]
 pub async fn workspace_show(

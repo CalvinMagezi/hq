@@ -48,6 +48,7 @@ const COMMANDS: &[&str] = &[
     "terminals_reveal",
     "terminals_open_url",
     "desk_changes",
+    "agent_usage",
     "workspace_show",
     "workspace_sidebar",
     "workspace_current",

@@ -195,6 +195,7 @@ fn each_window_has_its_own_capability_and_the_two_grant_exactly_the_app_commands
                 "terminals_reveal",
                 "terminals_open_url",
                 "desk_changes",
+                "agent_usage",
                 "workspace_show",
                 "workspace_sidebar",
                 "workspace_current",
