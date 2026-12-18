@@ -1,0 +1,111 @@
+package online.agenthq.home
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.LauncherActivityInfo
+import android.content.pm.LauncherApps
+import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
+import android.os.Process
+import android.os.UserHandle
+import android.provider.MediaStore
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.net.toUri
+import java.io.File
+import java.text.Collator
+
+internal data class LaunchableApp(val info: LauncherActivityInfo, val label: String) {
+    val id: String = info.componentName.flattenToString()
+    val packageName: String = info.componentName.packageName
+}
+
+internal data class LauncherSnapshot(val apps: List<LaunchableApp>, val layout: HomeLayout) {
+    val byId = apps.associateBy(LaunchableApp::id)
+}
+
+internal class LauncherRepository(private val context: Context) {
+    private val launcher = context.getSystemService(LauncherApps::class.java)
+    private val user = Process.myUserHandle()
+    private val store = LayoutStore(File(context.filesDir, "home-layout.json"))
+    private var layout = store.read()
+    private var persisted = layout
+    private val handler = Handler(Looper.getMainLooper())
+
+    var snapshot by mutableStateOf<LauncherSnapshot?>(null)
+        private set
+
+    private val callback = object : LauncherApps.Callback() {
+        override fun onPackageAdded(packageName: String, user: UserHandle) = changed(user)
+        override fun onPackageRemoved(packageName: String, user: UserHandle) = changed(user)
+        override fun onPackageChanged(packageName: String, user: UserHandle) = changed(user)
+        override fun onPackagesAvailable(names: Array<out String>, user: UserHandle, replacing: Boolean) =
+            changed(user)
+
+        override fun onPackagesUnavailable(names: Array<out String>, user: UserHandle, replacing: Boolean) {
+            if (!replacing) changed(user)
+        }
+    }
+
+    fun start() {
+        runCatching { launcher.registerCallback(callback, handler) }
+        refresh()
+    }
+
+    fun stop() {
+        launcher.unregisterCallback(callback)
+    }
+
+    private fun changed(changedUser: UserHandle) {
+        if (changedUser == user) refresh()
+    }
+
+    private fun refresh() {
+        val activities = runCatching { launcher.getActivityList(null, user) }.getOrNull() ?: return
+        val collator = Collator.getInstance(context.resources.configuration.locales[0])
+        val apps = activities.asSequence()
+            .filter { it.componentName.packageName != context.packageName }
+            .map { info ->
+                val label = runCatching { info.label.toString() }.getOrDefault(info.componentName.packageName)
+                LaunchableApp(info, label)
+            }
+            .distinctBy(LaunchableApp::id)
+            .sortedWith(compareBy<LaunchableApp, String>(collator, LaunchableApp::label).thenBy { it.id })
+            .toList()
+
+        val ids = apps.map(LaunchableApp::id)
+        val updated = layout?.reconcile(ids) ?: HomeLayout.firstRun(ids, dockCandidates(apps))
+        layout = updated
+        if (updated != persisted && store.write(updated)) persisted = updated
+        snapshot = LauncherSnapshot(apps, updated)
+    }
+
+    fun launch(app: LaunchableApp): Boolean = runCatching {
+        launcher.startMainActivity(app.info.componentName, user, null, null)
+    }.isSuccess
+
+    private fun dockCandidates(apps: List<LaunchableApp>): List<List<String>> {
+        val hqApps = apps.filter { it.packageName == HQ_PACKAGE }
+        val commonIntents = listOf(
+            Intent(Intent.ACTION_DIAL),
+            Intent(Intent.ACTION_SENDTO, "smsto:".toUri()),
+            Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA),
+            Intent(Intent.ACTION_VIEW, "https://example.invalid".toUri()).addCategory(Intent.CATEGORY_BROWSABLE),
+        )
+        val common = commonIntents.map { intent ->
+            val candidates = apps.filter { it.packageName != HQ_PACKAGE }
+            matchingApps(intent, candidates)
+        }
+        return common + listOf(hqApps.map(LaunchableApp::id))
+    }
+
+    private fun matchingApps(intent: Intent, apps: List<LaunchableApp>): List<String> = runCatching {
+        val manager = context.packageManager
+        val preferred = manager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        val matches = listOfNotNull(preferred) + manager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        val packages = matches.map { it.activityInfo.packageName }.distinct()
+        packages.flatMap { pkg -> apps.filter { it.packageName == pkg }.map(LaunchableApp::id) }
+    }.getOrDefault(emptyList())
+}

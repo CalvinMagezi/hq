@@ -1,5 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
   <string name="app_name">HQ Home</string>
-  <string name="home_placeholder">HQ Home</string>
+  <string name="all_apps">All apps</string>
+  <string name="open_all_apps">Open all apps</string>
+  <string name="close_all_apps">Close</string>
+  <string name="page_indicator">Page %1$d of %2$d</string>
+  <plurals name="approvals_needed">
+    <item quantity="one">%d needs you</item>
+    <item quantity="other">%d need you</item>
+  </plurals>
+  <string name="agent_counts">Working (%1$d), idle (%2$d), waiting (%3$d)</string>
+  <string name="agent_working">Working</string>
+  <string name="agent_idle">Idle</string>
+  <string name="agent_waiting">Waiting</string>
+  <string name="use_usual_home">Use the phone\'s usual home</string>
+  <string name="app_launch_failed">Couldn\'t open this app</string>
+  <string name="home_launch_failed">Couldn\'t open home settings</string>
 </resources>
