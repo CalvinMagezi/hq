@@ -1,6 +1,7 @@
 # Browser credentials: typing a saved login into the owner's Chrome
 
-Status: design, 2026-12-18. Nothing here is built. Task PERSONAL-INBOX-482. It builds on the
+Status: design, 2026-12-18. Slice C1 (the store, the origin parser and `hq browser login`) is built
+(`crates/hq-host/src/browser_logins.rs`); nothing uses a saved login yet. Task PERSONAL-INBOX-482. It builds on the
 browser tool of Slice 2 (PR 1379, not merged when this was written) and must not start before
 that slice has landed and its open security findings are closed. Slice 2 facts below were read from
 branch `feat/browser-act-s2` at `abf583399`; check them against `main` before building.
