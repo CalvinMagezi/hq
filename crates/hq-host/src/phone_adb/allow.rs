@@ -1,0 +1,352 @@
+//! The one list of what HQ may ask `adb` to do to the owner's phone.
+//!
+//! Nothing here takes a command from the caller. An [`Op`] is a typed request ("grant this
+//! permission to this app"), every name in it must be on a list below, and the words `adb` gets are
+//! built from the list entry, never from the caller's text. `adb shell` hands its words to a shell on
+//! the phone, so each value that does reach it is also held to a short, plain alphabet. Adding a
+//! capability means adding an entry here, in one reviewed place, and a test for it.
+
+use serde::Deserialize;
+use std::path::{Path, PathBuf};
+
+/// Apps HQ may grant to, give a role to, install and remove. The three packages HQ ships.
+pub const OWN_PACKAGES: &[&str] = &[
+    "online.agenthq.app",
+    "online.agenthq.home",
+    "online.agenthq.keys",
+];
+
+/// Runtime and special permissions `pm grant` may give one of those apps. Nothing about messages,
+/// contacts, location, the microphone or the camera is here on purpose.
+pub const PERMISSIONS: &[&str] = &[
+    // Lets the app change system settings the owner turned on a mode for; the keystone of the ladder.
+    "android.permission.WRITE_SECURE_SETTINGS",
+    "android.permission.POST_NOTIFICATIONS",
+    "android.permission.READ_CALENDAR",
+];
+
+/// App operations `appops set <app> <op> allow` may switch on.
+pub const APP_OPS: &[&str] = &["GET_USAGE_STATS", "WRITE_SETTINGS"];
+
+/// Roles an app may be made the holder of, by short name.
+pub const ROLES: &[(&str, &str)] = &[
+    ("home", "android.app.role.HOME"),
+    ("assistant", "android.app.role.ASSISTANT"),
+];
+
+/// A setting HQ may change, its table, and what values it takes.
+pub struct SettingRule {
+    pub name: &'static str,
+    pub table: &'static str,
+    pub low: i64,
+    pub high: i64,
+    /// When set, only these values (inside `low..=high`).
+    pub only: Option<&'static [i64]>,
+}
+
+/// Settings `settings put` may change. A mode's quiet hours and screen light, nothing that
+/// installs, trusts or exposes anything (accessibility, adb itself, unknown sources, locks).
+pub const SETTINGS: &[SettingRule] = &[
+    SettingRule {
+        name: "zen_mode",
+        table: "global",
+        low: 0,
+        high: 3,
+        only: None,
+    },
+    SettingRule {
+        name: "screen_brightness",
+        table: "system",
+        low: 1,
+        high: 255,
+        only: None,
+    },
+    SettingRule {
+        name: "screen_brightness_mode",
+        table: "system",
+        low: 0,
+        high: 1,
+        only: None,
+    },
+    SettingRule {
+        name: "screen_off_timeout",
+        table: "system",
+        low: 15_000,
+        high: 1_800_000,
+        only: None,
+    },
+    SettingRule {
+        name: "stay_on_while_plugged_in",
+        table: "global",
+        low: 0,
+        high: 3,
+        only: Some(&[0, 3]),
+    },
+];
+
+/// How big an APK `install` takes, in bytes.
+pub const MAX_APK_BYTES: u64 = 200 * 1024 * 1024;
+
+/// What an operation asks of the owner when it comes up in the chat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Class {
+    /// Covered by the one approval that opened the session.
+    Change,
+    /// Puts an app on the phone or takes one off. Asks again, every time.
+    Install,
+}
+
+/// One typed request. `deny_unknown_fields`: a field this list does not know is a refusal, not a
+/// field quietly ignored.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Op {
+    GrantPermission {
+        package: String,
+        permission: String,
+    },
+    AppOp {
+        package: String,
+        app_op: String,
+    },
+    AllowListener {
+        package: String,
+        /// The service's class name inside that package, such as `example.hq.notifs.Listener`.
+        service: String,
+    },
+    AllowDnd {
+        package: String,
+    },
+    SetRole {
+        role: String,
+        package: String,
+    },
+    PutSetting {
+        name: String,
+        value: i64,
+    },
+    Install {
+        package: String,
+        /// The SHA-256 of the file the owner approved, in hex. The file is checked against it.
+        sha256: String,
+    },
+    Uninstall {
+        package: String,
+    },
+    Screenshot {},
+}
+
+impl Op {
+    pub fn class(&self) -> Class {
+        match self {
+            Op::Install { .. } | Op::Uninstall { .. } => Class::Install,
+            _ => Class::Change,
+        }
+    }
+
+    /// A short word for the audit line and the replies: what kind of thing this was, never its values.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Op::GrantPermission { .. } => "grant_permission",
+            Op::AppOp { .. } => "app_op",
+            Op::AllowListener { .. } => "allow_listener",
+            Op::AllowDnd { .. } => "allow_dnd",
+            Op::SetRole { .. } => "set_role",
+            Op::PutSetting { .. } => "put_setting",
+            Op::Install { .. } => "install",
+            Op::Uninstall { .. } => "uninstall",
+            Op::Screenshot {} => "screenshot",
+        }
+    }
+}
+
+fn own_package(p: &str) -> Result<&'static str, String> {
+    OWN_PACKAGES
+        .iter()
+        .copied()
+        .find(|k| *k == p)
+        .ok_or_else(|| {
+            format!(
+                "{p:?} is not one of the apps HQ may change on the phone ({})",
+                OWN_PACKAGES.join(", ")
+            )
+        })
+}
+
+fn listed<'a>(what: &str, value: &str, list: &'a [&'a str]) -> Result<&'a str, String> {
+    list.iter().copied().find(|k| *k == value).ok_or_else(|| {
+        format!(
+            "{value:?} is not a {what} HQ may set on the phone. It may use: {}",
+            list.join(", ")
+        )
+    })
+}
+
+/// A class name inside an app: letters, digits, dots and underscores. No `$`: the phone's shell
+/// would read it as a variable.
+fn service_name(s: &str) -> Result<&str, String> {
+    let ok = !s.is_empty()
+        && s.len() <= 120
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_')
+        && !s.starts_with('.')
+        && !s.ends_with('.')
+        && !s.contains("..");
+    if ok {
+        Ok(s)
+    } else {
+        Err("service is a class name made of letters, digits, dots and underscores".into())
+    }
+}
+
+/// The words to hand to `adb shell` for a change that runs on the phone (not install, uninstall or
+/// screenshot, which have their own steps). Every word is from a list or already checked.
+pub fn shell_words(op: &Op) -> Result<Vec<String>, String> {
+    let s = |v: &str| v.to_string();
+    Ok(match op {
+        Op::GrantPermission {
+            package,
+            permission,
+        } => vec![
+            s("pm"),
+            s("grant"),
+            s(own_package(package)?),
+            s(listed("permission", permission, PERMISSIONS)?),
+        ],
+        Op::AppOp { package, app_op } => vec![
+            s("appops"),
+            s("set"),
+            s(own_package(package)?),
+            s(listed("app operation", app_op, APP_OPS)?),
+            s("allow"),
+        ],
+        Op::AllowListener { package, service } => vec![
+            s("cmd"),
+            s("notification"),
+            s("allow_listener"),
+            format!("{}/{}", own_package(package)?, service_name(service)?),
+        ],
+        Op::AllowDnd { package } => vec![
+            s("cmd"),
+            s("notification"),
+            s("allow_dnd"),
+            s(own_package(package)?),
+        ],
+        Op::SetRole { role, package } => {
+            let full = ROLES
+                .iter()
+                .find(|(short, _)| short == role)
+                .map(|(_, full)| *full)
+                .ok_or_else(|| {
+                    format!(
+                        "{role:?} is not a role HQ may set. It may use: {}",
+                        ROLES.iter().map(|r| r.0).collect::<Vec<_>>().join(", ")
+                    )
+                })?;
+            vec![
+                s("cmd"),
+                s("role"),
+                s("add-role-holder"),
+                s("--user"),
+                s("0"),
+                s(full),
+                s(own_package(package)?),
+                s("0"),
+            ]
+        }
+        Op::PutSetting { name, value } => {
+            let rule = SETTINGS.iter().find(|r| r.name == name).ok_or_else(|| {
+                format!(
+                    "{name:?} is not a setting HQ may change. It may change: {}",
+                    SETTINGS
+                        .iter()
+                        .map(|r| r.name)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            })?;
+            let allowed = (rule.low..=rule.high).contains(value)
+                && rule.only.is_none_or(|only| only.contains(value));
+            if !allowed {
+                return Err(format!(
+                    "{name} takes a value from {} to {}{}",
+                    rule.low,
+                    rule.high,
+                    rule.only
+                        .map(|o| format!(", and only {o:?}"))
+                        .unwrap_or_default()
+                ));
+            }
+            vec![
+                s("settings"),
+                s("put"),
+                s(rule.table),
+                s(rule.name),
+                value.to_string(),
+            ]
+        }
+        Op::Install { .. } | Op::Uninstall { .. } | Op::Screenshot {} => {
+            return Err("this operation has its own steps".into());
+        }
+    })
+}
+
+/// Checks everything about an install or uninstall that needs no phone: the package is on the list
+/// and the digest is well formed.
+pub fn check_package_op(op: &Op) -> Result<(), String> {
+    match op {
+        Op::Install { package, sha256 } => {
+            own_package(package)?;
+            let ok = sha256.len() == 64 && sha256.chars().all(|c| c.is_ascii_hexdigit());
+            if ok {
+                Ok(())
+            } else {
+                Err("sha256 is the 64 hex characters of the file the owner approved".into())
+            }
+        }
+        Op::Uninstall { package } => own_package(package).map(|_| ()),
+        _ => Ok(()),
+    }
+}
+
+/// Where an app file waits to be installed: one fixed folder, one file per app, so a name never
+/// comes from the caller.
+pub fn apk_path(dir: &Path, package: &str) -> Result<PathBuf, String> {
+    Ok(dir
+        .join("apks")
+        .join(format!("{}.apk", own_package(package)?)))
+}
+
+/// Whether the first word of a name in a denied app list matches the phone's current screen.
+/// The words are the voice assistant's deny list (`ScreenContext.kt`): a test in this module
+/// reads that file and fails when the two differ, so there is one list and not two.
+pub const DENIED_WORDS: &[&str] = &[
+    "bank",
+    "wallet",
+    "momo",
+    "money",
+    "pay",
+    "finance",
+    "bitwarden",
+    "keepass",
+    "lastpass",
+    "1password",
+    "agilebits",
+    "dashlane",
+    "authenticator",
+    "proton.android.pass",
+    "launcher",
+    "systemui",
+    "keyguard",
+    "lockscreen",
+];
+
+/// Whether an app on the screen is one HQ never looks at: the deny list, and HQ's own apps (whose
+/// screens show the owner's chat).
+pub fn screen_denied(package: &str) -> bool {
+    let p = package.to_ascii_lowercase();
+    OWN_PACKAGES
+        .iter()
+        .any(|own| p == *own || p.starts_with(&format!("{own}.")))
+        || DENIED_WORDS.iter().any(|w| p.contains(w))
+}

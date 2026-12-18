@@ -103,6 +103,8 @@ mod merge;
 #[cfg(unix)]
 mod pane;
 #[cfg(unix)]
+mod phone_adb;
+#[cfg(unix)]
 mod programs;
 mod proto;
 #[cfg(unix)]

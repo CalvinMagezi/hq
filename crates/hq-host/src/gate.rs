@@ -23,7 +23,9 @@ pub const GATE_DENIED_EXIT: i32 = 64;
 /// on its own and nothing the caller sends becomes a file or a command (`crate::update`).
 /// `host.exec` runs one command with the machine's own logins; HQ asks for it only after the owner
 /// approved that exact command on a card (`host_run`), and the key is already as powerful as a
-/// shell (`agent.spawn`).
+/// shell (`agent.spawn`). The four `phone.*` methods reach the owner's phone through adb, but only
+/// as typed operations from a fixed list inside a fifteen minute session the owner approved
+/// (`phone_adb`); there is no method that takes a command.
 const ALLOWED: &[&str] = &[
     "host.status",
     "host.update_check",
@@ -59,6 +61,10 @@ const ALLOWED: &[&str] = &[
     "e2e.call",
     "e2e.close",
     "e2e.list",
+    "phone.status",
+    "phone.start",
+    "phone.stop",
+    "phone.run",
     "events.poll",
     "agent.spawn",
     "agent.list",
@@ -194,6 +200,10 @@ mod tests {
             "e2e.call",
             "e2e.close",
             "e2e.list",
+            "phone.status",
+            "phone.start",
+            "phone.stop",
+            "phone.run",
         ] {
             assert!(
                 parse_request(&request(method, r#"{"name":"a"}"#)).is_ok(),
@@ -211,6 +221,8 @@ mod tests {
             "agent.nope",
             "desktop.mod_exec",
             "desktop.write",
+            "phone.shell",
+            "phone.exec",
             "",
         ] {
             assert!(parse_request(&request(method, "{}")).is_err(), "{method}");
