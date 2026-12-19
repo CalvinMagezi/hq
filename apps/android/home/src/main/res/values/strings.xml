@@ -30,6 +30,11 @@
   <string name="wallpaper_night">Night</string>
   <string name="wallpaper_grid">Grid</string>
   <string name="wallpaper_dusk">Dusk</string>
+  <string name="wallpaper_busy">Busy</string>
+  <string name="wallpaper_calm">Calm</string>
+  <string name="wallpaper_private">Private</string>
+  <string name="wallpaper_climbing">Climbing</string>
+  <string name="wallpaper_syncing">Syncing</string>
   <string name="wallpaper_apply_failed">Couldn\'t set wallpaper</string>
   <string name="add_page">+</string>
   <string name="add_home_page">Add home page</string>
