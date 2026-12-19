@@ -18,6 +18,10 @@ pub mod escalate;
 pub mod live;
 pub mod logs;
 pub mod machine;
+#[cfg(feature = "edge-cache")]
+mod mirror;
+#[cfg(all(test, feature = "edge-cache"))]
+mod mirror_tests;
 pub mod phase;
 pub mod progress;
 #[cfg(test)]

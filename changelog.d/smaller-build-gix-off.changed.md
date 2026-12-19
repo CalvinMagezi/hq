@@ -1,0 +1,1 @@
+**The repository mirror's git library is no longer in every build.** `gix` (about 57 crates) was compiled into the app and the Android build for a cache nothing calls yet. It now sits behind the `edge-cache` feature of `hq-tools`, off by default, which makes builds smaller and faster.
