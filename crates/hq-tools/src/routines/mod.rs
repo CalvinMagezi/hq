@@ -20,7 +20,7 @@ use hq_db::Database;
 use hq_db::routines::{self, NewRoutine, Patch, Routine};
 use serde_json::{Value, json};
 
-use crate::owner_attestation::{self, REFUSED};
+use crate::owner_attestation;
 use hq_tool_api::registry::{HqTool, ToolPolicy};
 use schedule::Schedule;
 
@@ -376,9 +376,7 @@ impl HqTool for RoutineTool {
         let now = Utc::now().timestamp();
         match action {
             "create" | "update" | "resume" => {
-                if !owner_attestation::granted(&args) {
-                    bail!(REFUSED);
-                }
+                owner_attestation::require(&args)?;
                 match action {
                     "create" => self.create(&args),
                     "update" => self.update(&args),

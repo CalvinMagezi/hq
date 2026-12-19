@@ -234,7 +234,7 @@ fn the_card_text_names_the_computer_and_the_registry_risk() {
 
 #[test]
 fn the_tool_is_in_the_tables_that_keep_it_with_the_owner() {
-    assert!(owner_attestation::ATTESTED_TOOLS.contains(&TOOL));
+    assert!(owner_attestation::attested_tools().contains(&TOOL));
     assert!(
         hq_core::self_management::TOOLS
             .iter()

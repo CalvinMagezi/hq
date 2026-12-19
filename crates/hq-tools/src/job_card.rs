@@ -199,9 +199,7 @@ impl HqTool for JobCardTool {
         match arg_str(&args, "action").as_str() {
             "start" => {
                 // The owner's yes is the call's: no other path has the secret.
-                if !owner_attestation::granted(&args) {
-                    bail!(owner_attestation::REFUSED);
-                }
+                owner_attestation::require(&args)?;
                 let scope = Self::scope(&args)?;
                 let card = card_of(&args).map_err(anyhow::Error::msg)?;
                 let row = hq_db::job_cards::create_capped(

@@ -102,6 +102,9 @@ pub enum Trait {
     /// token optimization, not a lobotomy: a relay turn that looked vault-shaped once lost shell and
     /// file access. An agent's explicit `deny_tools` still removes it.
     CapabilityFloor,
+    /// Runs a change only with the owner-approval secret (`hq_tools::owner_attestation`), which the
+    /// approval layer sets after the owner approves exactly that call. The tool refuses without it.
+    OwnerAttested,
 }
 
 impl Trait {
@@ -142,6 +145,7 @@ impl Trait {
         Trait::WeakOnly,
         Trait::EagerPhone,
         Trait::CapabilityFloor,
+        Trait::OwnerAttested,
     ];
 
     /// The trait as one word in snake case (`UntrustedSource` is `untrusted_source`), for output a
