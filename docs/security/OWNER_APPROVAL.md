@@ -108,7 +108,7 @@ scope is unclear, a choice is theirs, or helpers finished and it proposes next s
 `ask_owner` with 1 to 3 questions, each with 2 to 4 options (`hq_core::ask` holds every limit).
 The apps always add "Other" with free text. The card is a value item in this chat's approval
 namespace (key `owner-approval:<scope>:ask_owner:<id>`), so it shows inline in the chat and in the
-Inbox, and its questions and answers live in `owner_asks` (`sql/228_owner_asks.sql`,
+Inbox, and its questions and answers live in `owner_asks` (`sql/229_owner_asks.sql`,
 `hq_db::owner_asks`).
 
 - **Parks.** The tool waits up to 60 seconds in the turn. If unanswered it parks (the same

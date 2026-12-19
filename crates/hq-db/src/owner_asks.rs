@@ -1,4 +1,4 @@
-//! The questions HQ put to the owner with `ask_owner` (`sql/228_owner_asks.sql`).
+//! The questions HQ put to the owner with `ask_owner` (`sql/229_owner_asks.sql`).
 //!
 //! The card is a value item; this table keeps what a card cannot (the questions as asked, the
 //! owner's structured answer, a snooze). Whether an ask stands, was answered, declined or lapsed is
