@@ -62,6 +62,7 @@ pub(crate) mod spawn_limits;
 pub mod turn_changes;
 mod turn_origin;
 pub use preflight::plain_binary;
+mod charter_grants;
 mod charter_pacing;
 mod charter_publish;
 pub mod command_request;

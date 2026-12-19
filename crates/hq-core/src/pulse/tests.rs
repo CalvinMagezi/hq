@@ -35,6 +35,7 @@ fn facts(now: i64) -> Facts {
         hash: "h1".into(),
         progress_hash: "p1".into(),
         lane_free_at: None,
+        charter: None,
     }
 }
 
@@ -352,4 +353,103 @@ fn an_ask_without_a_default_stays_waiting_when_dormant() {
     let third = plan(&second, &with_ask(facts(at(16, 31)), at(14, 0), 0)).next;
     let later = plan(&third, &with_ask(facts(at(20, 0)), at(14, 0), 0));
     assert_eq!(later.action, Action::Nothing(Why::Dormant));
+}
+
+// --- charters: carry the work on ------------------------------------------------------------
+
+fn chartered(mut f: Facts, no_progress_turns: u32, wake_at: i64) -> Facts {
+    f.charter = Some(CharterFacts {
+        no_progress_turns,
+        wake_at,
+    });
+    f
+}
+
+#[test]
+fn a_charter_turns_the_wrap_into_a_continue_turn_and_nothing_else_changes() {
+    let f = chartered(facts(at(22, 0)), 3, 0);
+    let step = plan(&episode(), &f);
+    assert_eq!(step.action, Action::Continue);
+    assert_eq!(step.next.state, State::Waking);
+    assert_eq!(step.next.wraps, 1);
+    assert_eq!(step.next.hash, "h1");
+    // The same rules as a wrap: live work, an owner who is here, an unchanged state and a waiting
+    // ask all keep it quiet or come first.
+    let mut live = f.clone();
+    live.live.helpers = 1;
+    assert_eq!(
+        plan(&episode(), &live).action,
+        Action::Nothing(Why::LiveWork)
+    );
+    let here = chartered(facts(seen() + 60), 3, 0);
+    assert_eq!(
+        plan(&episode(), &here).action,
+        Action::Nothing(Why::OwnerHere)
+    );
+    let mut same = step.next.clone();
+    same.state = State::Idle;
+    assert_eq!(plan(&same, &f).action, Action::Nothing(Why::SameState));
+    let asked = with_ask(f.clone(), at(21, 0), 0);
+    assert_eq!(plan(&episode(), &asked).action, Action::Track);
+    let mut nothing_open = f;
+    nothing_open.open = Open::default();
+    assert_eq!(
+        plan(&episode(), &nothing_open).action,
+        Action::Nothing(Why::NoOpenWork)
+    );
+}
+
+#[test]
+fn continue_turns_stop_after_the_charters_turns_without_progress_and_start_over_when_work_moves() {
+    let mut ep = episode();
+    let mut f = chartered(facts(at(22, 0)), 2, 0);
+    // Two turns that change nothing: the work is the same, only other state moved.
+    for round in 1..=2u32 {
+        f.hash = format!("h{round}");
+        let step = plan(&ep, &f);
+        assert_eq!(step.action, Action::Continue, "round {round}");
+        ep = step.next;
+        ep.state = State::Idle;
+        ep.wraps = round;
+    }
+    f.hash = "h3".into();
+    let step = plan(&ep, &f);
+    assert_eq!(step.action, Action::Nothing(Why::WrapCap));
+    // A commit, a task or a helper moved: the count starts over.
+    f.progress_hash = "p2".into();
+    let step = plan(&ep, &f);
+    assert_eq!(step.action, Action::Continue);
+    assert_eq!(step.next.wraps, 1);
+    assert_eq!(step.next.progress_hash, "p2");
+}
+
+#[test]
+fn a_wait_for_a_lane_wakes_the_chat_when_it_ends_even_with_nothing_else_changed() {
+    let wake = at(22, 0) + 3 * HOUR;
+    let mut ep = episode();
+    ep.hash = "h1".into();
+    ep.progress_hash = "p1".into();
+    let mut f = chartered(facts(at(22, 0)), 3, wake);
+    f.open = Open::default();
+    // Still waiting: quiet, and the moment is kept.
+    let step = plan(&ep, &f);
+    assert_eq!(step.action, Action::Nothing(Why::WaitingForLane));
+    assert_eq!(step.next.next_wake_at, wake);
+    // The reset has passed: one continue turn, though no state changed.
+    let mut due = chartered(facts(wake + 60), 3, wake);
+    due.open = Open::default();
+    let step = plan(&ep, &due);
+    assert_eq!(step.action, Action::Continue);
+    assert_eq!(step.next.next_wake_at, 0);
+    // The brain's own lane being out waits as a wrap does.
+    due.lane_free_at = Some(wake + HOUR);
+    let step = plan(&ep, &due);
+    assert_eq!(step.action, Action::Nothing(Why::WaitingForLane));
+    assert_eq!(step.next.next_wake_at, wake + HOUR);
+}
+
+#[test]
+fn without_a_charter_nothing_continues() {
+    let f = facts(at(22, 0));
+    assert_eq!(plan(&episode(), &f).action, Action::Wrap);
 }

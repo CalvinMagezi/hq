@@ -53,6 +53,39 @@ fn hardened(dir: &std::path::Path, _push: bool) -> Option<tokio::process::Comman
     Some(cmd)
 }
 
+/// The repository folder a call names with its `folder` argument, or `None` for the process's own
+/// directory. A charter or an approval reads the same text (`hq_tools::charter::classify`), so the
+/// folder that was approved is the folder git runs in: it must be an absolute path to a folder that
+/// exists, and it is resolved the same way the gate resolves it.
+pub fn folder_arg(args: &Value) -> Result<Option<std::path::PathBuf>> {
+    let Some(raw) = args.get("folder").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    let path = std::path::Path::new(raw);
+    if !path.is_absolute() {
+        anyhow::bail!("folder is the repository's full path, starting with /");
+    }
+    let canonical = std::fs::canonicalize(path)
+        .map_err(|_| anyhow::anyhow!("folder {raw} is not a folder that exists"))?;
+    if !canonical.is_dir() {
+        anyhow::bail!("folder {raw} is not a folder");
+    }
+    Ok(Some(canonical))
+}
+
+/// The `folder` property the two tools that change things take (`git_commit`, `git_pr`). The read
+/// tools stay in HQ's own directory: they run with no card, so they must not reach another repo.
+fn folder_property() -> Value {
+    json!({
+        "type": "string",
+        "description": "Full path of the repository to work in (optional; default: where HQ runs). Needed when the project is not HQ's own folder, for example a checkout a charter covers."
+    })
+}
+
 use crate::registry::HqTool;
 
 use super::{MAX_OUTPUT_BYTES, truncate_output};
@@ -93,7 +126,8 @@ impl HqTool for GitCommitTool {
                 "all": {
                     "type": "boolean",
                     "description": "Stage all modified/deleted files (git add -A) before committing"
-                }
+                },
+                "folder": folder_property()
             }
         })
     }
@@ -111,9 +145,11 @@ impl HqTool for GitCommitTool {
             .and_then(|v| v.as_array())
             .map(|arr| arr.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>());
         let stage_all = args.get("all").and_then(|v| v.as_bool()).unwrap_or(false);
+        let dir = folder_arg(&args)?;
+        let dir = dir.as_deref();
 
         if stage_all {
-            let out = git_in(None)?.args(["add", "-A"]).output().await?;
+            let out = git_in(dir)?.args(["add", "-A"]).output().await?;
             if !out.status.success() {
                 return Ok(
                     json!({"error": format!("git add -A failed: {}", String::from_utf8_lossy(&out.stderr))}),
@@ -121,7 +157,7 @@ impl HqTool for GitCommitTool {
             }
         } else if let Some(files) = &files {
             for file in files {
-                let out = git_in(None)?.args(["add", "--", file]).output().await?;
+                let out = git_in(dir)?.args(["add", "--", file]).output().await?;
                 if !out.status.success() {
                     return Ok(
                         json!({"error": format!("git add {} failed: {}", file, String::from_utf8_lossy(&out.stderr))}),
@@ -130,7 +166,7 @@ impl HqTool for GitCommitTool {
             }
         }
 
-        let out = git_in(None)?
+        let out = git_in(dir)?
             .args(["commit", "-m", message])
             .output()
             .await?;
@@ -512,7 +548,8 @@ impl HqTool for GitPrTool {
                 "push": {
                     "type": "boolean",
                     "description": "Push current branch before creating PR (default: true)"
-                }
+                },
+                "folder": folder_property()
             }
         })
     }
@@ -528,9 +565,10 @@ impl HqTool for GitPrTool {
         let body = args.get("body").and_then(|v| v.as_str()).unwrap_or("");
         let draft = args.get("draft").and_then(|v| v.as_bool()).unwrap_or(false);
         let push = args.get("push").and_then(|v| v.as_bool()).unwrap_or(true);
+        let dir = folder_arg(&args)?;
 
         if push {
-            let out = git_push_in(None)?
+            let out = git_push_in(dir.as_deref())?
                 .args(["push", "-u", "origin", "HEAD"])
                 .output()
                 .await?;
@@ -544,6 +582,9 @@ impl HqTool for GitPrTool {
         }
 
         let mut cmd = tokio::process::Command::new("gh");
+        if let Some(dir) = &dir {
+            cmd.current_dir(dir);
+        }
         cmd.args(["pr", "create", "--title", title, "--body", body]);
 
         if draft {
@@ -657,5 +698,76 @@ mod option_injection_tests {
             staged["diff"].as_str().unwrap().contains("+one"),
             "{staged}"
         );
+    }
+}
+
+#[cfg(test)]
+mod folder_tests {
+    use super::*;
+
+    #[test]
+    fn the_folder_argument_is_a_real_absolute_folder_or_nothing() {
+        assert_eq!(folder_arg(&json!({})).unwrap(), None);
+        assert_eq!(folder_arg(&json!({"folder": "  "})).unwrap(), None);
+        assert!(folder_arg(&json!({"folder": "relative/dir"})).is_err());
+        assert!(folder_arg(&json!({"folder": "/definitely/not/here"})).is_err());
+        let dir = tempfile::tempdir().unwrap();
+        let got = folder_arg(&json!({"folder": dir.path().to_string_lossy()}))
+            .unwrap()
+            .unwrap();
+        assert_eq!(got, std::fs::canonicalize(dir.path()).unwrap());
+        // A file is not a folder.
+        let file = dir.path().join("f");
+        std::fs::write(&file, "x").unwrap();
+        assert!(folder_arg(&json!({"folder": file.to_string_lossy()})).is_err());
+    }
+
+    /// The commit lands in the folder named, not in the directory HQ itself runs in.
+    #[tokio::test]
+    async fn git_commit_commits_in_the_named_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let repo = root.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        let git = |args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .current_dir(&repo)
+                .args(args)
+                .env("GIT_CEILING_DIRECTORIES", root.path())
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@example.com")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@example.com")
+                .output()
+                .unwrap()
+                .status
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q", "."]);
+        std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+        let out = GitCommitTool
+            .execute(json!({
+                "message": "first",
+                "all": true,
+                "folder": repo.to_string_lossy(),
+            }))
+            .await
+            .unwrap();
+        // Identity comes from the environment of the test process; a machine with none set still
+        // proves the folder was used when the error comes from that repository.
+        let said = out.to_string();
+        assert!(
+            out["success"] == true || said.contains("identity") || said.contains("user."),
+            "{said}"
+        );
+        let staged = std::process::Command::new("git")
+            .current_dir(&repo)
+            .args(["status", "--short"])
+            .env("GIT_CEILING_DIRECTORIES", root.path())
+            .output()
+            .unwrap();
+        // `add -A` ran in the named folder: the file is staged or committed there.
+        let status = String::from_utf8_lossy(&staged.stdout).to_string();
+        assert!(!status.contains("??"), "{status}");
     }
 }

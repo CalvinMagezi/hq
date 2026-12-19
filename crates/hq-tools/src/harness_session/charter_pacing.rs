@@ -42,3 +42,113 @@ pub(super) fn for_call(db: &Database, args: &Value) -> Option<(Paced, String)> {
         row.id,
     ))
 }
+
+/// How long from now `at` is, in words the owner reads.
+fn in_words(now: i64, at: i64) -> String {
+    let mins = ((at - now).max(60) + 59) / 60;
+    if mins >= 120 {
+        format!("in about {} hours", (mins + 30) / 60)
+    } else {
+        format!("in about {mins} minute{}", if mins == 1 { "" } else { "s" })
+    }
+}
+
+/// A start that found no lane with room, made inside a charter: the wait is kept on the charter
+/// (`next_wake_at`, the earliest reset HQ can read) so the pulse wakes the chat then
+/// (`hq_core::pulse::CharterFacts`), and the model is told to say so once and stop instead of
+/// asking the owner or trying another way. Returns the error the model reads. The first time for
+/// this wake it also says the owner has not been told yet.
+pub(super) fn queued(
+    db: &Database,
+    cfg: &hq_core::config::HqConfig,
+    (host, purpose): (&str, Purpose),
+    charter: &str,
+    err: anyhow::Error,
+) -> anyhow::Error {
+    let now = chrono::Utc::now().timestamp();
+    let opening = choose::next_opening(db, cfg, host, purpose);
+    let wake = opening
+        .as_ref()
+        .map_or(now + hq_db::refill_waits::gap_secs(0), |(at, _)| *at);
+    let when = in_words(now, wake);
+    let line = match &opening {
+        Some((_, lane)) => format!(
+            "No agent can take the next start right now. HQ keeps it queued and starts it again by itself when a lane opens: the earliest is {lane}, {when}."
+        ),
+        None => "No agent can take the next start right now. HQ keeps it queued and starts it again by itself as soon as a lane is free.".to_string(),
+    };
+    let first = hq_db::charters::note_wait(db, charter, wake, &line).unwrap_or(false);
+    let say = if first {
+        "Say it to the owner once, in one line"
+    } else {
+        "The owner was already told; add nothing"
+    };
+    anyhow::anyhow!(
+        "{err} A charter is in force for this chat, so HQ queued this start: it wakes this chat to start it again {when}. Do not ask the owner, do not start it another way and do not retry now. {say}, and end your turn."
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hq_core::charter::{Charter, Fields, Scope};
+
+    fn charter(db: &Database) -> String {
+        let c = Charter::from_fields(Fields {
+            goal: "Ship the app change",
+            scope: Scope {
+                folders: vec!["/work/app".into()],
+                ..Scope::default()
+            },
+            ..Fields::default()
+        })
+        .unwrap();
+        hq_db::charters::create(db, "web:t1", &c, chrono::Utc::now().timestamp())
+            .unwrap()
+            .id
+    }
+
+    #[test]
+    fn a_start_with_no_lane_inside_a_charter_is_queued_with_a_wake_and_said_once() {
+        let db = Database::open_memory().unwrap();
+        let id = charter(&db);
+        let cfg = hq_core::config::HqConfig::default();
+        let first = queued(
+            &db,
+            &cfg,
+            ("local", Purpose::Code),
+            &id,
+            anyhow::anyhow!("no agent can take code work right now: codex is at its limit."),
+        );
+        let said = format!("{first:#}");
+        // Still a lane wait, so the pipeline and the refill logic keep reading it as one.
+        assert!(
+            crate::harness_session::choose::is_lane_wait(&said),
+            "{said}"
+        );
+        assert!(said.contains("charter") && said.contains("Say it to the owner once"));
+        let row = hq_db::charters::get(&db, &id).unwrap().unwrap();
+        let wake = row.next_wake_at.expect("the wake is kept on the charter");
+        assert!(wake > chrono::Utc::now().timestamp());
+        assert!(
+            row.wait_line
+                .is_some_and(|l| l.contains("No agent can take"))
+        );
+        // The same wake again: the owner is not told twice.
+        let again = queued(
+            &db,
+            &cfg,
+            ("local", Purpose::Code),
+            &id,
+            anyhow::anyhow!("no agent can take code work right now"),
+        );
+        assert!(format!("{again:#}").contains("already told"));
+    }
+
+    #[test]
+    fn waits_are_spoken_in_minutes_then_hours() {
+        assert_eq!(in_words(0, 10), "in about 1 minute");
+        assert_eq!(in_words(0, 45 * 60), "in about 45 minutes");
+        assert_eq!(in_words(0, 3 * 3600), "in about 3 hours");
+    }
+}

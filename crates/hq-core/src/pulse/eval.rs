@@ -98,10 +98,11 @@ fn run(mut w: World, from: i64, to: i64, mut events: Events, ep: Episode) -> (Ta
             hash: format!("h{}", w.hash),
             progress_hash: "p".into(),
             lane_free_at: None,
+            charter: None,
         };
         let step = plan(&ep, &facts);
         match step.action {
-            Action::Wrap => {
+            Action::Wrap | Action::Continue => {
                 t.model_calls += 1;
                 wrap_ends = Some(now + w.wrap_takes);
             }
