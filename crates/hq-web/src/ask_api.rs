@@ -226,13 +226,24 @@ pub(crate) async fn answer_handler(
     Json(body): Json<AnswerBody>,
 ) -> Response {
     crate::owner_seen::note(&state, "answer", hq_db::owner_presence::KIND_ANSWER);
-    match answer(&state, &ask_id, &body.answers) {
-        Ok(()) => Json(json!({ "ok": true, "status": "answered" })).into_response(),
+    match answer(&state, &ask_id, &body.answers).await {
+        Ok(extra) => {
+            let mut v = json!({ "ok": true, "status": "answered" });
+            // A brief's own question may hand back what it did or the one sentence to send.
+            if let (Some(Value::Object(add)), Some(obj)) = (extra, v.as_object_mut()) {
+                obj.extend(add);
+            }
+            Json(v).into_response()
+        }
         Err(e) => e.into_response(),
     }
 }
 
-pub(crate) fn answer(state: &WsState, ask_id: &str, raw: &Value) -> Result<(), ApiError> {
+pub(crate) async fn answer(
+    state: &WsState,
+    ask_id: &str,
+    raw: &Value,
+) -> Result<Option<Value>, ApiError> {
     let now = chrono::Utc::now().timestamp();
     let ask = open_ask(&state.db, ask_id, now)?;
     let questions: Vec<AskQuestion> = parse(Some(&ask.questions_json));
@@ -262,7 +273,7 @@ pub(crate) fn answer(state: &WsState, ask_id: &str, raw: &Value) -> Result<(), A
     hq_agent::governance::ring_answer_bell();
     crate::owner_resume::look_now();
     told(state, &ask, "ask_answer", "approved");
-    Ok(())
+    Ok(crate::brief_asks::after_answer(state, &ask, &valid).await)
 }
 
 /// `POST /api/asks/{ask_id}/snooze`: sets the ask aside for a while. It stays open and unanswered.

@@ -512,7 +512,9 @@ async fn answering_a_question_ends_the_ladder_and_counts_as_the_owner_being_here
     pass(&state).await;
     assert_eq!(episode_of(&state, &thread).state, State::NeedsOwner);
     // The owner answers from the phone: the route notes presence and the ask is settled.
-    crate::ask_api::answer(&state, &id, &json!({"next": {"options": ["b"]}})).unwrap();
+    crate::ask_api::answer(&state, &id, &json!({"next": {"options": ["b"]}}))
+        .await
+        .unwrap();
     state
         .db
         .with_conn(|c| hq_db::owner_presence::touch(c, "phone", "answer", Utc::now().timestamp()))

@@ -1382,6 +1382,24 @@ pub fn kickoff_prompt_until(ids: &[String], window_minutes: Option<i64>) -> Opti
     })
 }
 
+/// The sentence the night ask sends when the owner says go: a charter (not a job card) that runs
+/// until 07:00, so each freed task starts the next one without another tap. Ids only, as for
+/// [`kickoff_prompt_until`]. It stays a proposal: the charter card shows its time and goal and
+/// waits for the owner. `None` for bad ids or a window outside the card's limits.
+pub fn charter_prompt(ids: &[String], window_minutes: i64) -> Option<String> {
+    if !(OVERNIGHT_MIN_MINUTES..=72 * 60).contains(&window_minutes) {
+        return None;
+    }
+    // Reuse the id checks: a prompt is made only if the plain kickoff would be.
+    kickoff_prompt(ids)?;
+    Some(format!(
+        "Start a charter for these tasks that runs until 07:00 ({window_minutes} minutes): start \
+         them as helpers, start the next ready one as each finishes, and tell me when they finish. \
+         Anything that merges, spends or sends as me still asks first: {}.",
+        ids.join(", ")
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2108,6 +2126,17 @@ mod tests {
         }
         // Ids are still checked.
         assert!(kickoff_prompt_until(&["x; y".into()], Some(750)).is_none());
+    }
+
+    #[test]
+    fn the_night_ask_sends_a_charter_sentence_with_plain_ids_only() {
+        let ids = vec!["INB-12".to_string(), "task_9".to_string()];
+        let m = charter_prompt(&ids, 750).unwrap();
+        assert!(m.contains("charter") && m.contains("07:00") && m.contains("INB-12, task_9"));
+        assert!(!m.contains("job card"));
+        assert!(charter_prompt(&ids, 30).is_none());
+        assert!(charter_prompt(&["a; b".to_string()], 750).is_none());
+        assert!(charter_prompt(&[], 750).is_none());
     }
 
     #[test]

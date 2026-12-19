@@ -194,7 +194,7 @@ async fn act(state: &Arc<WsState>, thread: &str, ep: Episode, step: pulse::Step,
             });
         }
         Action::TakeDefaults => {
-            let taken = asks::take_defaults(state, thread, f.now);
+            let taken = asks::take_defaults(state, thread, f.now).await;
             let _ = state.db.with_conn(|c| store::save(c, thread, &next, f.now));
             tracing::info!(
                 taken,

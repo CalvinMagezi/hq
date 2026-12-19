@@ -46,7 +46,7 @@ pub(super) async fn nudge(state: &Arc<WsState>, thread: &str, try_n: u32, now: i
 }
 
 /// Answers every waiting ask that has a reversible default with it. Returns how many were taken.
-pub(super) fn take_defaults(state: &Arc<WsState>, thread: &str, now: i64) -> usize {
+pub(super) async fn take_defaults(state: &Arc<WsState>, thread: &str, now: i64) -> usize {
     let waiting = state
         .db
         .with_conn(|c| hq_db::owner_asks::waiting(c, now))
@@ -64,8 +64,8 @@ pub(super) fn take_defaults(state: &Arc<WsState>, thread: &str, now: i64) -> usi
         if noted.is_err() {
             continue;
         }
-        match crate::ask_api::answer(state, &w.ask.id, &answers) {
-            Ok(()) => taken += 1,
+        match crate::ask_api::answer(state, &w.ask.id, &answers).await {
+            Ok(_) => taken += 1,
             Err(_) => {
                 // Answered, dismissed or lapsed in the meantime: not ours to claim.
                 let _ = state.db.with_conn(|c| store::forget_default(c, &w.ask.id));

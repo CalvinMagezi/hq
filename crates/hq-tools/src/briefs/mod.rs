@@ -5,6 +5,8 @@
 //! No model, no network, no message text. Every read is capped, and a part that cannot be read is
 //! left out, never guessed.
 
+pub mod asks;
+
 use anyhow::Result;
 use chrono::{DateTime, Duration, NaiveDate, TimeZone, Utc};
 use hq_core::brief_words::{LaneRoom, RoomPace, RoomWindow};
@@ -176,6 +178,14 @@ pub fn run_pass(db: &Database, config: &HqConfig, now: DateTime<Utc>) -> Result<
                         record(db, Outcome::Shown, "", now_ts);
                         out.built.push(slot);
                         raise_notice(db, &brief, now);
+                        asks::raise_for(
+                            db,
+                            slot,
+                            &day,
+                            s.stale_work.count,
+                            &brief.startable(),
+                            now,
+                        );
                     }
                 }
             }
