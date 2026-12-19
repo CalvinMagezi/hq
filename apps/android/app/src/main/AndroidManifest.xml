@@ -122,6 +122,10 @@
       </intent-filter>
     </activity>
     <receiver android:name=".update.InstallResultReceiver" android:exported="false"/>
+    <!-- The HQ home screen answers one pending permission request: the explicit broadcast carries only its id and verdict. -->
+    <receiver android:name=".home.ApprovalActionReceiver" android:exported="true" android:permission="${applicationId}.permission.READ_STATE">
+      <intent-filter><action android:name="online.agenthq.app.action.APPROVAL_VERDICT"/></intent-filter>
+    </receiver>
     <receiver android:name=".capture.AskWidget" android:exported="false" android:label="@string/widget_ask_text">
       <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
       <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_ask_info"/>

@@ -142,7 +142,7 @@ final class Alerts {
         }
         try {
             example.hq.spike.capture.Widgets.needs(c, needing, newest);
-            example.hq.spike.home.HqStateFeed.approvals(c, needing, newest);
+            example.hq.spike.home.HqStateFeed.approvals(c, needing, newest, new ArrayList<>(items.values()));
         } catch (Exception e) {
             Log.w(HubService.TAG, "widget update failed: " + e.getClass().getSimpleName());
         }

@@ -27,9 +27,9 @@ class HqStateTest {
             HqState(
                 2,
                 listOf(
-                    HqAgent(AgentState.WORKING, "First", "A"),
-                    HqAgent(AgentState.WAITING, "Second", "B"),
-                    HqAgent(AgentState.IDLE, "Third", null),
+                    HqAgent(AgentState.WORKING, "First", "A", "1", "build", null),
+                    HqAgent(AgentState.WAITING, "Second", "B", "2", "review", null),
+                    HqAgent(AgentState.IDLE, "Third", null, "3", "ops", null),
                 ),
                 now,
                 activeTaskTitle = "Private title",
@@ -43,6 +43,35 @@ class HqStateTest {
     @Test fun acceptsVersionOnePayloadWithoutSearchDetails() {
         val minimal = """{"v":1,"updatedAt":$now,"approvals":0,"agents":[{"state":"idle"}]}"""
         assertEquals(HqState(0, listOf(HqAgent(AgentState.IDLE, null, null)), now), HqState.parse(minimal, now))
+    }
+
+    @Test fun readsWidgetFactsAndIgnoresMalformedEntries() {
+        val json = """
+            {
+              "v": 1, "updatedAt": $now, "approvals": 1,
+              "agents": [{"id":"h1","name":"Builder","lane":"claude-code","state":"waiting","task":"Fix","quota":"60% left"}],
+              "approvalItems": [
+                {"id":"val_1","helper":"reviewer","summary":"reviewer asks to use bash"},
+                {"helper":"no id"}
+              ],
+              "approvalErrorAt": 42,
+              "recentNotes": [
+                {"path":"Notebooks/A.md","title":"A","folder":"Notebooks","modifiedAtMs":1000},
+                {"title":"no path"}
+              ],
+              "calendarEvents": [
+                {"startMs":2000,"endMs":3000,"allDay":false,"title":"Review"},
+                {"title":"no start"}
+              ]
+            }
+        """.trimIndent()
+        val state = HqState.parse(json, now)!!
+        assertEquals(listOf(HqApproval("val_1", "reviewer", "reviewer asks to use bash")), state.approvalItems)
+        assertEquals(42L, state.approvalErrorAt)
+        assertEquals(listOf(HqRecentNote("Notebooks/A.md", "A", "Notebooks", 1000L)), state.recentNotes)
+        assertEquals(listOf(HqCalendarEvent(2000L, 3000L, false, "Review")), state.calendarEvents)
+        assertEquals("claude-code", state.agents.single().harness)
+        assertEquals("60% left", state.agents.single().quota)
     }
 
     @Test fun rejectsOnlyOnceTimestampIsOlderThanTenMinutes() {

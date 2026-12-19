@@ -44,6 +44,8 @@ internal fun TodayPage(
     setMode: (Mode) -> Unit,
     modifier: Modifier = Modifier.fillMaxSize(),
     status: (@Composable () -> Unit)? = null,
+    replacePanels: Boolean = false,
+    widgets: (@Composable () -> Unit)? = null,
     open: (HqDestination) -> Unit,
 ) {
     val title = stringResource(R.string.today)
@@ -55,14 +57,18 @@ internal fun TodayPage(
     ) {
         if (status != null) item { status() }
         item { ModePills(mode, setMode) }
-        when (rows) {
-            TodayRows.Unreachable -> item { PanelDetail(stringResource(R.string.hq_unreachable)) }
-            is TodayRows.Panels -> {
-                if (mode.visibility().needsYouFirst) item { ApprovalPanel(rows, open) }
-                item { AgentsPanel(rows, open) }
-                if (!mode.visibility().needsYouFirst) item { ApprovalPanel(rows, open) }
-                item { TasksPanel(rows, open) }
-                rows.digest?.let { digest -> item { DigestPanel(digest) } }
+        if (replacePanels) {
+            if (widgets != null) item { widgets() }
+        } else {
+            when (rows) {
+                TodayRows.Unreachable -> item { PanelDetail(stringResource(R.string.hq_unreachable)) }
+                is TodayRows.Panels -> {
+                    if (mode.visibility().needsYouFirst) item { ApprovalPanel(rows, open) }
+                    item { AgentsPanel(rows, open) }
+                    if (!mode.visibility().needsYouFirst) item { ApprovalPanel(rows, open) }
+                    item { TasksPanel(rows, open) }
+                    rows.digest?.let { digest -> item { DigestPanel(digest) } }
+                }
             }
         }
     }

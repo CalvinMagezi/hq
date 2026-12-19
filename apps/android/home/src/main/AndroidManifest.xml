@@ -3,6 +3,7 @@
   <uses-permission android:name="online.agenthq.app.permission.READ_STATE"/>
   <uses-permission android:name="android.permission.SET_WALLPAPER"/>
   <queries>
+    <package android:name="online.agenthq.app"/>
     <provider android:authorities="online.agenthq.app.state"/>
     <intent>
       <action android:name="android.intent.action.MAIN"/>

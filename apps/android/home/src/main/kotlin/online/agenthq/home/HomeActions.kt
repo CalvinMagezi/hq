@@ -49,6 +49,12 @@ internal class HomeActions(
 
     val homeStyle: HomeStyle get() = repository.homeStyle
 
+    val todayWidgets: TodayWidgetVisibility get() = repository.todayWidgets
+
+    fun toggleTodayWidget(widget: TodayWidget) {
+        if (!repository.toggleTodayWidget(widget)) showError(R.string.widget_save_failed)
+    }
+
     fun toggleHomeStyle() {
         val next = if (homeStyle == HomeStyle.Minimal) HomeStyle.Classic else HomeStyle.Minimal
         if (!repository.setHomeStyle(next)) {

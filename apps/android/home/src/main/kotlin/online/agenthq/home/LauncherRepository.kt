@@ -39,12 +39,15 @@ internal class LauncherRepository(private val context: Context) {
     private val store = LayoutStore(File(context.filesDir, "home-layout.json"))
     private val iconStyleStore = IconStyleStore(context.filesDir)
     private val homeStyleStore = HomeStyleStore(context.filesDir)
+    private val todayWidgetStore = TodayWidgetStore(context.filesDir)
     var iconStyle by mutableStateOf(iconStyleStore.load())
         private set
 
     private var layout = store.read()
     private var persisted = layout
     var homeStyle by mutableStateOf(homeStyleStore.load(hasSavedLayout = layout != null))
+        private set
+    var todayWidgets by mutableStateOf(todayWidgetStore.load())
         private set
 
     private val handler = Handler(Looper.getMainLooper())
@@ -112,6 +115,13 @@ internal class LauncherRepository(private val context: Context) {
     fun setHomeStyle(style: HomeStyle): Boolean {
         if (!homeStyleStore.save(style)) return false
         homeStyle = style
+        return true
+    }
+
+    fun toggleTodayWidget(widget: TodayWidget): Boolean {
+        val next = todayWidgets.toggle(widget)
+        if (!todayWidgetStore.save(next)) return false
+        todayWidgets = next
         return true
     }
 
