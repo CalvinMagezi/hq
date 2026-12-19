@@ -34,7 +34,7 @@ describe('ask card', () => {
     expect(html).toContain('Starts 2 helpers now')
     expect(html).toContain('HQ waits')
     expect(html).toContain('data-testid="ask-other-next"')
-    expect(html).toContain('HQ is 80% sure of its pick')
+    expect(html).toContain('HQ is 80 per cent sure of its pick')
     expect(html).toContain('Not now')
     // The recommended option starts picked, so Send is on.
     expect(html).toMatch(/<input type="radio"[^>]*checked/)
