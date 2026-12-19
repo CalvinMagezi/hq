@@ -139,16 +139,6 @@ pub fn bind_reminder(
     bind(conn, &reminder_ref(reminder_id), thread_id)
 }
 
-/// Puts a routine under a topic the owner named, replacing a binding it had. The topic must be live.
-pub fn set_routine_topic(conn: &Connection, routine_id: &str, topic: &TopicRow) -> Result<()> {
-    conn.execute(
-        "INSERT INTO topic_work (ref, topic_id, created_at) VALUES (?1, ?2, ?3)
-         ON CONFLICT(ref) DO UPDATE SET topic_id = excluded.topic_id",
-        params![routine_ref(routine_id), topic.id, Utc::now().to_rfc3339()],
-    )?;
-    Ok(())
-}
-
 fn lookup(conn: &Connection, work_ref: &str) -> Result<Option<TopicRow>> {
     let id: Option<String> = conn
         .query_row(

@@ -2,9 +2,8 @@
 
 use std::collections::BTreeSet;
 
-use hq_pack::{contrast, is_hidden, parse_hex};
-
 use crate::key::Key;
+use crate::looks::{contrast, is_hidden, parse_hex};
 use crate::model::{Mod, Theme};
 use crate::{MAX_BYTES, SCHEMA};
 

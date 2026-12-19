@@ -5,7 +5,6 @@ members = [
     "crates/hq-gate",
     "crates/hq-bridge",
     "crates/hq-net",
-    "crates/hq-pack",
     "crates/hq-mods",
     "crates/hq-tunnel",
     "crates/hq-edge",
@@ -32,7 +31,6 @@ members = [
     "crates/hq-backup",
     "crates/hq-finance",
     "crates/hq-books",
-    "crates/hq-rights",
     "crates/hq-host",
     "crates/hq-acp",
     "crates/hq-sandbox",
@@ -55,7 +53,11 @@ members = [
 
 # The Tauri shell pulls in a web view and its system libraries, which the Linux CI job does not
 # have, so it is its own workspace. Everything it does that can be tested lives in hq-desktop.
-exclude = ["apps/desktop/src-tauri"]
+#
+# `hq-pack` and `hq-rights` are parked: nothing depends on either. They stay in git, with their
+# tests, until something calls them (docs/techdebt/parked-rights-and-pack.md). To bring one back,
+# delete it from this list, add it to `members` and add its line to `[workspace.dependencies]`.
+exclude = ["apps/desktop/src-tauri", "crates/hq-pack", "crates/hq-rights"]
 
 [workspace.package]
 version = "0.9.1"
@@ -191,12 +193,10 @@ hq-update = { path = "crates/hq-update" }
 hq-backup = { path = "crates/hq-backup" }
 hq-finance = { path = "crates/hq-finance" }
 hq-books = { path = "crates/hq-books" }
-hq-rights = { path = "crates/hq-rights" }
 hq-host = { path = "crates/hq-host" }
 hq-gate = { path = "crates/hq-gate" }
 hq-bridge = { path = "crates/hq-bridge" }
 hq-net = { path = "crates/hq-net" }
-hq-pack = { path = "crates/hq-pack" }
 hq-mods = { path = "crates/hq-mods" }
 hq-tunnel = { path = "crates/hq-tunnel" }
 hq-desktop = { path = "crates/hq-desktop" }

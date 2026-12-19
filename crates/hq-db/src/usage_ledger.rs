@@ -30,6 +30,17 @@ impl GroupBy {
             GroupBy::DayAndModel => "date(recorded_at, 'unixepoch') || '  ' || model",
         }
     }
+
+    /// The same key over a `usage_daily` row, which already carries the day as text.
+    fn rolled_key_sql(self) -> &'static str {
+        match self {
+            GroupBy::Model => "model",
+            GroupBy::Provider => "provider",
+            GroupBy::Origin => "origin",
+            GroupBy::Day => "day",
+            GroupBy::DayAndModel => "day || '  ' || model",
+        }
+    }
 }
 
 /// Calls, tokens and cost for one group. `unpriced_calls` are calls whose cost is unknown, not zero.
@@ -72,20 +83,34 @@ pub fn sum_rows(rows: &[UsageRow]) -> UsageRow {
     })
 }
 
+/// Spend and tokens grouped by `group` from `since` (unix seconds) on.
+///
+/// Raw rows older than the ledger's retention are folded into `usage_daily` by `rollup_and_prune`
+/// and deleted, so this reads both: a report reaching back past retention still adds up. A rolled
+/// up day counts whole (the fold keeps no time of day), so when `since` falls inside a folded day
+/// that day's earlier calls are included too. The fold does not keep which calls were estimates,
+/// so `estimated_usd` covers raw rows only.
 pub fn grouped_usage(conn: &Connection, since: i64, group: GroupBy) -> Result<Vec<UsageRow>> {
     let sql = format!(
-        "SELECT {key} AS k, COUNT(*),
-                COALESCE(SUM(success = 0), 0),
-                COALESCE(SUM(cost_source = 'unpriced'), 0),
-                COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0),
-                COALESCE(SUM(cache_read_tokens), 0), COALESCE(SUM(cost_usd), 0.0),
-                COALESCE(SUM(reasoning_tokens), 0),
-                COALESCE(SUM(CASE WHEN cost_source = 'estimate' THEN cost_usd END), 0.0)
-         FROM task_outcomes
-         WHERE recorded_at >= ?1
-         GROUP BY k
-         ORDER BY k",
-        key = group.key_sql()
+        "WITH src(k, calls, failed, unpriced, input, output, cache_read, cost, reasoning, estimated) AS (
+            SELECT {key}, 1, success = 0, cost_source = 'unpriced',
+                   COALESCE(input_tokens, 0), COALESCE(output_tokens, 0),
+                   COALESCE(cache_read_tokens, 0), COALESCE(cost_usd, 0.0),
+                   COALESCE(reasoning_tokens, 0),
+                   CASE WHEN cost_source = 'estimate' THEN COALESCE(cost_usd, 0.0) ELSE 0.0 END
+            FROM task_outcomes WHERE recorded_at >= ?1
+            UNION ALL
+            SELECT {rolled_key}, calls, failed_calls, unpriced_calls,
+                   COALESCE(input_tokens, 0), COALESCE(output_tokens, 0),
+                   COALESCE(cache_read_tokens, 0), COALESCE(cost_usd, 0.0),
+                   COALESCE(reasoning_tokens, 0), 0.0
+            FROM usage_daily WHERE day >= date(?1, 'unixepoch')
+         )
+         SELECT k, SUM(calls), SUM(failed), SUM(unpriced), SUM(input), SUM(output),
+                SUM(cache_read), SUM(cost), SUM(reasoning), SUM(estimated)
+         FROM src GROUP BY k ORDER BY k",
+        key = group.key_sql(),
+        rolled_key = group.rolled_key_sql(),
     );
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt
@@ -427,8 +452,13 @@ mod tests {
             )
             .unwrap();
         assert_eq!(rolled, (2, 3.0));
-        let raw = grouped_usage(&conn, 0, GroupBy::Origin).unwrap();
-        assert_eq!(sum_rows(&raw).cost_usd, 4.0);
+        // The report still counts the folded spend: raw 4.0 plus the 3.0 now in `usage_daily`.
+        let all = grouped_usage(&conn, 0, GroupBy::Origin).unwrap();
+        assert_eq!(sum_rows(&all).cost_usd, 7.0);
+        assert_eq!(sum_rows(&all).calls, 3);
+        // A report that starts inside the retention window does not reach into the folded days.
+        let recent = grouped_usage(&conn, NOW - 30 * SECS_PER_DAY, GroupBy::Day).unwrap();
+        assert_eq!(sum_rows(&recent).cost_usd, 4.0);
     }
 
     #[test]

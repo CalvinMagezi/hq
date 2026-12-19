@@ -527,6 +527,7 @@ pub fn blocked_until(
 }
 
 /// The earliest time any of `lanes` has room again (`blocked_until`), for a timed wake.
+#[cfg(test)]
 pub fn earliest_opening(
     cfg: &QuotaConfig,
     stored: &[Sample],

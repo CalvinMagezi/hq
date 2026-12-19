@@ -265,18 +265,11 @@ pub(super) fn delete_content_rows(conn: &Connection, path: &str) -> Result<usize
     })
 }
 
-/// Remove every trace of a deleted note: its search state and its link rows.
+/// Remove every trace of a deleted note from the search state.
 ///
-/// For a note that is gone. A move uses `remove_note` instead, which leaves link rows alone.
+/// For a note that is gone. A move uses `remove_note` instead.
 pub fn remove_path_everywhere(conn: &Connection, path: &str) -> Result<()> {
-    in_savepoint(conn, |conn| {
-        delete_content_rows(conn, path)?;
-        conn.execute(
-            "DELETE FROM graph_links WHERE source_path = ?1 OR target_path = ?1",
-            [path],
-        )?;
-        Ok(())
-    })
+    in_savepoint(conn, |conn| delete_content_rows(conn, path).map(|_| ()))
 }
 
 // ─── Reconciling one file ────────────────────────────────────────────────────

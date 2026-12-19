@@ -13,9 +13,6 @@ pub struct ChartersConfig {
     /// How long a charter lasts when it names no end time, in hours (at most 72).
     #[serde(default = "default_hours")]
     pub default_hours: i64,
-    /// Where an overnight charter ends, `HH:MM` in the owner's time zone.
-    #[serde(default = "default_overnight_until")]
-    pub overnight_until: String,
     /// A soft guide for helpers at once, for the machine's memory, disk and battery.
     #[serde(default = "default_helpers")]
     pub helpers_at_once: i64,
@@ -53,9 +50,6 @@ pub enum PaceTo {
 fn default_hours() -> i64 {
     DEFAULT_HOURS
 }
-fn default_overnight_until() -> String {
-    "07:00".to_string()
-}
 fn default_helpers() -> i64 {
     DEFAULT_HELPERS
 }
@@ -80,7 +74,6 @@ impl Default for ChartersConfig {
     fn default() -> Self {
         Self {
             default_hours: default_hours(),
-            overnight_until: default_overnight_until(),
             helpers_at_once: default_helpers(),
             no_progress_turns: default_no_progress(),
             allowance: AllowanceConfig::default(),
@@ -110,7 +103,6 @@ mod tests {
             (c.default_hours, c.helpers_at_once, c.no_progress_turns),
             (8, 3, 3)
         );
-        assert_eq!(c.overnight_until, "07:00");
         assert_eq!(c.allowance.reserve(), 15.0);
         assert_eq!(c.allowance.pace_to, PaceTo::Warn);
         assert_eq!(c.allowance.metered_soft_usd, None);

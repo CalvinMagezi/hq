@@ -292,9 +292,11 @@ foreground service, so it runs for as long as `hq` does. What a sleeping phone t
 `docs/plans/native-bridge/w4-measurements.md` and in the risk section of
 `docs/plans/native-bridge-sprint.md`.
 
-**Claude on the phone.** The app has no Connect Claude screen: the public claude.ai connector is retired
-(`docs/plans/native-bridge-sprint.md`). Settings, under Your accounts, says that Claude Code and Claude
-Desktop reach HQ through the owner's laptop while it is paired with the phone.
+**Claude on the phone.** No public claude.ai connector is on by default
+(`docs/plans/native-bridge-sprint.md`): Claude Code and Claude Desktop reach HQ through the owner's laptop
+while it is paired with the phone, and Settings, under Your accounts, says so. An owner with a public
+machine can still turn the connector on from the pairing screen's Claude connector row, after reading what
+it does; the same row arms and disarms it and lists the grants, each revocable.
 
 Diagnostics for `adb`, on the pairing screen's intent (it needs a permission only `adb` holds):
 `--es keep <device id>` starts the `keep` trace, `--es keep ""` stops it, `--ez watch false` stops the app

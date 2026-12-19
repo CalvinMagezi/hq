@@ -68,12 +68,6 @@ pub trait AgentTool: Send + Sync {
         self.description()
     }
 
-    /// Whether this tool's full schema should be deferred (not sent every turn).
-    /// Override to return true for tools with large parameter schemas.
-    fn should_defer(&self) -> bool {
-        false
-    }
-
     /// Visibility policy for this tool. Used by `SessionBuilder` to filter the
     /// tool list to those allowed by the active `SessionProfile`.
     /// Defaults to `Standard` so all existing core tools remain visible in
@@ -150,8 +144,8 @@ impl ToolRegistry {
         }
     }
 
-    fn is_deferred(&self, name: &str, tool: &Arc<dyn AgentTool>) -> bool {
-        tool.should_defer() || self.eager.as_ref().is_some_and(|e| !e.contains(name))
+    fn is_deferred(&self, name: &str) -> bool {
+        self.eager.as_ref().is_some_and(|e| !e.contains(name))
     }
 
     /// Register a tool. Overwrites any existing tool with the same name.
@@ -221,7 +215,7 @@ impl ToolRegistry {
         let mut out: Vec<(String, String, bool)> = self
             .tools
             .iter()
-            .filter(|(name, t)| self.is_deferred(name, t))
+            .filter(|(name, _)| self.is_deferred(name))
             .map(|(_, t)| {
                 let hint = t.search_hint();
                 (
@@ -262,13 +256,13 @@ impl ToolRegistry {
         let mut out: Vec<ToolDefinition> = self
             .tools
             .iter()
-            .filter(|(name, t)| !self.is_deferred(name, t) && !self.activated.contains(name))
+            .filter(|(name, _)| !self.is_deferred(name) && !self.activated.contains(name))
             .map(|(_, t)| definition_of(t))
             .collect();
         out.sort_by(|a, b| a.name.cmp(&b.name));
         out.extend(self.activated.iter().filter_map(|name| {
             let tool = self.tools.get(name)?;
-            (!self.is_deferred(name, tool)).then(|| definition_of(tool))
+            (!self.is_deferred(name)).then(|| definition_of(tool))
         }));
         out
     }
@@ -288,7 +282,7 @@ impl ToolRegistry {
         let mut notes: Vec<(&str, &str)> = self
             .tools
             .iter()
-            .filter(|(name, t)| !self.is_deferred(name, t))
+            .filter(|(name, _)| !self.is_deferred(name))
             .filter_map(|(_, t)| t.behavioral_prompt().map(|bp| (t.name(), bp)))
             .collect();
         if notes.is_empty() {

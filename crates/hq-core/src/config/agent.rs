@@ -32,14 +32,6 @@ impl Default for AgentConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DaemonConfig {
-    /// Embedding batch size
-    #[serde(default = "default_embed_batch")]
-    pub embedding_batch_size: usize,
-
-    /// Embedding interval in seconds
-    #[serde(default = "default_embed_interval")]
-    pub embedding_interval_secs: u64,
-
     /// Where note vectors come from. `local` needs no network once its model is on disk.
     #[serde(default)]
     pub embedding_provider: EmbeddingProvider,
@@ -176,19 +168,9 @@ pub enum EmbeddingProvider {
     Remote,
 }
 
-fn default_embed_batch() -> usize {
-    10
-}
-
-fn default_embed_interval() -> u64 {
-    600
-}
-
 impl Default for DaemonConfig {
     fn default() -> Self {
         Self {
-            embedding_batch_size: default_embed_batch(),
-            embedding_interval_secs: default_embed_interval(),
             embedding_provider: EmbeddingProvider::default(),
             memory_extraction: MemoryExtraction::default(),
             memory_consolidation: false,

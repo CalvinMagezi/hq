@@ -857,9 +857,6 @@ impl AgentService {
             tools.push(Box::new(crate::web::WebFetchTool));
         }
 
-        let lsp_manager = crate::lsp_tools::shared_lsp_manager();
-        crate::lsp_tools::register_lsp_tools(&mut tools, lsp_manager);
-
         // Recursion-guarded decomposition tool. A child at `depth + 1` may spawn
         // further children only while that is still under `max_depth`.
         let child_service = self.child_service();
