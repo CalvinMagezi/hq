@@ -1,0 +1,20 @@
+package online.agenthq.keys
+
+import android.text.InputType
+
+internal fun requestedCapsMode(inputType: Int): Int {
+    if (inputType and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT) return 0
+    when (inputType and InputType.TYPE_MASK_VARIATION) {
+        InputType.TYPE_TEXT_VARIATION_PASSWORD,
+        InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+        InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
+        InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
+        InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS,
+        InputType.TYPE_TEXT_VARIATION_URI -> return 0
+    }
+
+    val capsFlags = InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or InputType.TYPE_TEXT_FLAG_CAP_WORDS or
+        InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+    val requested = inputType and capsFlags
+    return if (requested != 0) requested else InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+}

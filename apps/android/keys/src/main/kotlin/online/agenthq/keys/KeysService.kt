@@ -1,10 +1,10 @@
 package online.agenthq.keys
 
 import android.inputmethodservice.InputMethodService
+import android.text.InputType
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.View
-import android.text.InputType
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import androidx.compose.runtime.getValue
@@ -48,21 +48,47 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         if (!restarting) layout = KeyboardLayout()
+        refreshShift()
+    }
+
+    override fun onUpdateSelection(
+        oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int,
+        candidatesStart: Int, candidatesEnd: Int,
+    ) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        // A forwarded backspace can move the cursor after the immediate refresh.
+        if (oldSelStart != newSelStart || oldSelEnd != newSelEnd) refreshShift()
     }
 
     // Keep the editor in the client app even in landscape.
     override fun onEvaluateFullscreenMode() = false
 
     private fun handleKey(view: View, key: Key) {
-        val connection = currentInputConnection ?: return
         view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-        when (key.action) {
-            KeyAction.TEXT -> if (!connection.commitText(key.label, 1)) return
-            KeyAction.BACKSPACE -> sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
-            KeyAction.ENTER -> pressEnter(connection)
-            KeyAction.SHIFT, KeyAction.SWITCH_PAGE -> Unit
-        }
         layout = layout.after(key)
+        when (key.action) {
+            KeyAction.TEXT -> if (currentInputConnection?.commitText(key.label, 1) == true) refreshShift()
+            KeyAction.BACKSPACE -> {
+                sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+                refreshShift()
+            }
+            KeyAction.ENTER -> {
+                val connection = currentInputConnection ?: return
+                pressEnter(connection)
+                refreshShift()
+            }
+            KeyAction.HIDE -> requestHideSelf(0)
+            KeyAction.SWITCH_PAGE -> if (!layout.symbols) refreshShift()
+            KeyAction.SHIFT -> Unit
+        }
+    }
+
+    private fun refreshShift() {
+        if (layout.symbols) return
+        val modes = requestedCapsMode(currentInputEditorInfo?.inputType ?: InputType.TYPE_NULL)
+        // Android can report CAP_MODE_WORDS at a paragraph start for a sentence-caps request.
+        val shifted = modes != 0 && (currentInputConnection?.getCursorCapsMode(modes) ?: 0) != 0
+        layout = layout.copy(shifted = shifted)
     }
 
     // Honor the editor's own action (send, search, go) and fall back to a newline.

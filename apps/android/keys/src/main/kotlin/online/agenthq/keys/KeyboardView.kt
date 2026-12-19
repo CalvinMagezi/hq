@@ -54,6 +54,7 @@ private fun KeyboardKey(key: Key, layout: KeyboardLayout, modifier: Modifier, on
         KeyAction.SWITCH_PAGE -> stringResource(if (layout.symbols) R.string.show_letters else R.string.show_symbols)
         KeyAction.BACKSPACE -> stringResource(R.string.backspace)
         KeyAction.ENTER -> stringResource(R.string.enter)
+        KeyAction.HIDE -> stringResource(R.string.hide_keyboard)
         KeyAction.TEXT -> if (key.label == " ") stringResource(R.string.space) else key.label
     }
     Box(

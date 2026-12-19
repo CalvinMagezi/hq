@@ -9,6 +9,7 @@
     <string name="backspace">Backspace</string>
     <string name="space">Space</string>
     <string name="enter">Enter</string>
+    <string name="hide_keyboard">Hide keyboard</string>
     <string name="show_symbols">Numbers and symbols</string>
     <string name="show_letters">Letters</string>
 </resources>

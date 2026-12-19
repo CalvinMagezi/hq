@@ -15,11 +15,11 @@ class KeyboardLayoutTest {
         assertEquals(KeyAction.SHIFT, rows[2].first().action)
         assertEquals(KeyAction.BACKSPACE, rows[2].last().action)
         assertEquals(KeyAction.SWITCH_PAGE, rows[3].first().action)
-        assertEquals(KeyAction.ENTER, rows[3].last().action)
+        assertEquals(listOf(KeyAction.ENTER, KeyAction.HIDE), rows[3].takeLast(2).map { it.action })
     }
 
     @Test
-    fun shiftUppercasesOneLetterAndCanBeCancelled() {
+    fun manualShiftUppercasesLettersAndCanBeCancelled() {
         val initial = KeyboardLayout()
         val shift = initial.rows()[2].first()
         val shifted = initial.after(shift)
@@ -27,9 +27,7 @@ class KeyboardLayoutTest {
 
         assertTrue(shifted.shifted)
         assertEquals("Q", letter.label)
-        assertEquals(initial, shifted.after(letter))
         assertEquals(initial, shifted.after(shift))
-        assertEquals(shifted, shifted.after(Key(",")))
     }
 
     @Test
@@ -42,7 +40,7 @@ class KeyboardLayoutTest {
         assertTrue(rows.flatten().any { it.label == "?" })
         assertFalse(rows.flatten().any { it.action == KeyAction.SHIFT })
         assertEquals(KeyAction.BACKSPACE, rows[2].last().action)
-        assertEquals(KeyAction.ENTER, rows[3].last().action)
+        assertEquals(listOf(KeyAction.ENTER, KeyAction.HIDE), rows[3].takeLast(2).map { it.action })
         assertEquals(KeyboardLayout(), symbols.after(rows[3].first()))
     }
 }
