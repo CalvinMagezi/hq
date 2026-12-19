@@ -259,7 +259,7 @@ impl AskOwnerTool {
     /// Takes a card back that was made but never shown to anyone.
     fn withdraw(&self, ask: &Ask) {
         if let Some(item) = &ask.item_id {
-            let _ = value_items::answer_by_id(&self.approval.db, item, "dismissed");
+            let _ = value_items::dismiss_by_id(&self.approval.db, item);
         }
         let _ = owner_asks::remove(&self.approval.db, &ask.id);
     }
