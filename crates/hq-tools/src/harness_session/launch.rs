@@ -391,6 +391,22 @@ fn mcp_access(
     }
 }
 
+/// Why a launch that should carry HQ's tools carries none, in words for the owner's chat. The
+/// same three checks [`mcp_access`] makes, in the same order.
+pub(super) fn mcp_gap(db: &Arc<Database>, host: &Host) -> &'static str {
+    let cfg = agent_host_config();
+    let has_endpoint = crate::agent_host::bridge_hosts::mcp_url_in(db, &cfg, host.name())
+        .or(cfg.agent_mcp_url)
+        .is_some();
+    if !has_endpoint {
+        "HQ had no address for the helper to call back on at that moment (the computer's link to HQ was down or not set up)"
+    } else if !host.accepts_mcp() {
+        "the computer's host is too old to hand a helper HQ's tools (update it)"
+    } else {
+        "HQ could not make the helper's session secret"
+    }
+}
+
 /// Whether this harness is handed HQ's session tools: Claude Code always, and the other terminal
 /// agents the host can connect from outside (`hq_host::session_mcp`: Copilot, Codex, opencode), so
 /// every harness HQ runs in a terminal can message its team. An ACP agent gets them only when its
@@ -725,6 +741,13 @@ async fn launch_with(
         let (host, cwd) = (l.host.clone(), l.cwd.to_string());
         if blocking(move || super::autonomy::prepare_scratch(&host, &cwd)).await? {
             env.push(super::autonomy::scratch_env(l.cwd));
+            // A Gradle project gets a Gradle home beside it, so a build needs no grant and no
+            // restart for the owner's `~/.gradle`. Runs on every launch, a restart included.
+            let (host, cwd) = (l.host.clone(), l.cwd.to_string());
+            let cfg = agent_host_config();
+            let gradle =
+                blocking(move || super::autonomy::gradle_launch_env(&cfg, &host, &cwd)).await?;
+            env.extend(gradle);
         }
     }
     let request = LaunchRequest {
@@ -852,6 +875,12 @@ async fn launch_with(
         if !has_hq_tools {
             report["hq_tools_note"] = json!(super::narrow::NO_TOOLS_NOTE);
         }
+    }
+    if !has_hq_tools && wants_session_mcp(harness) {
+        // Any helper that should have HQ's tools and has none, strict or not: a restart that
+        // came back like this is retried (`sandbox_request::restart`), never reported as applied.
+        report["hq_tools_connected"] = json!(false);
+        report["hq_tools_gap"] = json!(mcp_gap(db, &l.host));
     }
     if withheld {
         report["prompt_withheld"] = json!(super::narrow::withheld_note(l.resuming));

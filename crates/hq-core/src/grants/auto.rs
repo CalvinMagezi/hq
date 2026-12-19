@@ -92,6 +92,29 @@ pub fn detect_stacks<S: AsRef<str>>(paths: &[S]) -> Vec<&'static str> {
     out
 }
 
+/// Whether any of `paths` is a Gradle project file, which is when a helper's Gradle needs a home
+/// of its own (`harness_session::autonomy::gradle_env`). Flutter's Android folder counts: its
+/// build runs the same Gradle.
+pub fn uses_gradle<S: AsRef<str>>(paths: &[S]) -> bool {
+    paths.iter().any(|raw| {
+        let base = raw
+            .as_ref()
+            .trim()
+            .rsplit('/')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        matches!(
+            base.as_str(),
+            "build.gradle"
+                | "build.gradle.kts"
+                | "settings.gradle"
+                | "settings.gradle.kts"
+                | "gradlew"
+        )
+    })
+}
+
 /// The sandbox change the presets in `names` stand for, resolved against `home`. An unknown name
 /// adds nothing.
 pub fn preset_delta(names: &[&str], home: &Path) -> SandboxDelta {

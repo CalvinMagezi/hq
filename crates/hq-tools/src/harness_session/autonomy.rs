@@ -12,6 +12,8 @@ use std::path::Path;
 
 /// Longest the project listing may take on the host.
 const LIST_TIMEOUT_SECS: u64 = 5;
+/// Longest the Gradle wrapper seed may take: it copies one distribution, about 130 MB.
+const SEED_TIMEOUT_SECS: u64 = 60;
 /// How far below the project's folder the listing looks, so a monorepo's `apps/web/package.json`
 /// is found and a dependency folder is not walked.
 const LIST_DEPTH: &str = "3";
@@ -32,10 +34,10 @@ pub(crate) fn trusted_start(cfg: &AgentHostConfig, folder: &Path) -> bool {
     cfg.autonomy.silent_spawn_on() && in_work_root(cfg, &folder.to_string_lossy())
 }
 
-/// The toolchain presets the project in `cwd` calls for, read from a bounded `find` on the host.
-/// Empty when the host cannot say (an older host, a failed listing): nothing is guessed.
-pub(super) fn detect_presets(host: &Host, cwd: &str) -> Vec<&'static str> {
-    let argv: Vec<String> = [
+/// The project's files that name a toolchain, read from a bounded `find` on the host. `None` when
+/// the host cannot say (an older host, a failed or timed-out listing): nothing is guessed.
+fn project_files(host: &Host, cwd: &str) -> Option<Vec<String>> {
+    let mut argv: Vec<String> = [
         "find",
         ".",
         "-maxdepth",
@@ -43,79 +45,59 @@ pub(super) fn detect_presets(host: &Host, cwd: &str) -> Vec<&'static str> {
         "(",
         "-name",
         "node_modules",
-        "-o",
-        "-name",
-        "target",
-        "-o",
-        "-name",
-        ".git",
-        "-o",
-        "-name",
-        ".hq-tmp",
-        ")",
-        "-prune",
-        "-o",
-        "-type",
-        "f",
-        "(",
-        "-name",
-        "Cargo.toml",
-        "-o",
-        "-name",
-        "package.json",
-        "-o",
-        "-name",
-        "bun.lock",
-        "-o",
-        "-name",
-        "bun.lockb",
-        "-o",
-        "-name",
-        "pnpm-lock.yaml",
-        "-o",
-        "-name",
-        "yarn.lock",
-        "-o",
-        "-name",
-        "pubspec.yaml",
-        "-o",
-        "-name",
-        "build.gradle",
-        "-o",
-        "-name",
-        "build.gradle.kts",
-        "-o",
-        "-name",
-        "settings.gradle",
-        "-o",
-        "-name",
-        "settings.gradle.kts",
-        "-o",
-        "-name",
-        "pyproject.toml",
-        "-o",
-        "-name",
-        "requirements.txt",
-        "-o",
-        "-name",
-        "uv.lock",
-        ")",
-        "-print",
     ]
     .iter()
     .map(|s| s.to_string())
     .collect();
-    let Ok(done) = host.exec(&ExecAsk {
-        argv,
-        cwd: cwd.to_string(),
-        timeout_secs: Some(LIST_TIMEOUT_SECS),
-    }) else {
+    for pruned in ["target", ".git", ".hq-tmp"] {
+        argv.extend(["-o".to_string(), "-name".to_string(), pruned.to_string()]);
+    }
+    argv.extend([")", "-prune", "-o", "-type", "f", "("].map(String::from));
+    for (i, name) in PROJECT_FILES.iter().enumerate() {
+        if i > 0 {
+            argv.push("-o".to_string());
+        }
+        argv.extend(["-name".to_string(), (*name).to_string()]);
+    }
+    argv.extend([")", "-print"].map(String::from));
+    let done = host
+        .exec(&ExecAsk {
+            argv,
+            cwd: cwd.to_string(),
+            timeout_secs: Some(LIST_TIMEOUT_SECS),
+        })
+        .ok()?;
+    if done.timed_out {
+        return None;
+    }
+    Some(done.stdout.lines().map(str::to_string).collect())
+}
+
+/// The file names `project_files` looks for: one per toolchain the presets know.
+const PROJECT_FILES: &[&str] = &[
+    "Cargo.toml",
+    "package.json",
+    "bun.lock",
+    "bun.lockb",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "pubspec.yaml",
+    "build.gradle",
+    "build.gradle.kts",
+    "settings.gradle",
+    "settings.gradle.kts",
+    "gradlew",
+    "pyproject.toml",
+    "requirements.txt",
+    "uv.lock",
+];
+
+/// The toolchain presets the project in `cwd` calls for. Empty when the host cannot say.
+pub(super) fn detect_presets(host: &Host, cwd: &str) -> Vec<&'static str> {
+    let Some(files) = project_files(host, cwd) else {
         return Vec::new();
     };
-    if done.timed_out {
-        return Vec::new();
-    }
-    let lines: Vec<&str> = done.stdout.lines().collect();
+    let lines: Vec<&str> = files.iter().map(String::as_str).collect();
     auto::detect_stacks(&lines)
 }
 
@@ -172,6 +154,107 @@ pub(super) fn prepare_scratch(host: &Host, cwd: &str) -> bool {
             false
         }
     }
+}
+
+/// The folder inside the worktree that a helper's Gradle uses as its user home.
+const GRADLE_HOME_DIR: &str = ".hq-tmp/gradle";
+
+/// The environment that gives a helper's Gradle a home inside its own worktree, so a build never
+/// writes under the owner's `~/.gradle`. Gradle keeps its daemon registry, native libraries, lock
+/// files and caches there, and the owner's folder also holds `init.d` scripts and credentials
+/// that run or leak outside any sandbox, so it is never handed over whole. The owner's
+/// downloaded dependencies stay usable through Gradle's read-only dependency cache, so a build
+/// does not fetch them again.
+pub(super) fn gradle_env(cwd: &str, home: Option<&Path>) -> Vec<(String, String)> {
+    let mut env = vec![(
+        "GRADLE_USER_HOME".to_string(),
+        format!("{}/{GRADLE_HOME_DIR}", cwd.trim_end_matches('/')),
+    )];
+    if let Some(home) = home {
+        env.push((
+            "GRADLE_RO_DEP_CACHE".to_string(),
+            format!(
+                "{}/.gradle/caches",
+                home.to_string_lossy().trim_end_matches('/')
+            ),
+        ));
+    }
+    env
+}
+
+/// Copies the Gradle distribution each wrapper file in the project names from the owner's
+/// `~/.gradle/wrapper/dists` into the helper's Gradle home, so `./gradlew` does not download it
+/// again for every worktree. A copy on write where the filesystem has one. Best effort: a miss
+/// only means the wrapper downloads it (`services.gradle.org` is in the Gradle preset).
+const SEED_WRAPPER: &str = r#"
+src="$1/.gradle/wrapper/dists"
+dst="$(pwd)/.hq-tmp/gradle/wrapper/dists"
+[ -d "$src" ] || exit 0
+find . -maxdepth 6 \( -name node_modules -o -name .git -o -name .hq-tmp -o -name build \) -prune -o \
+    -name gradle-wrapper.properties -type f -print 2>/dev/null |
+while IFS= read -r props; do
+  dist=$(sed -n 's#^distributionUrl=.*/\(gradle-[^/]*\)\.zip.*$#\1#p' "$props" | head -n 1)
+  [ -n "$dist" ] || continue
+  [ -d "$src/$dist" ] || continue
+  [ -e "$dst/$dist" ] && continue
+  mkdir -p "$dst" || continue
+  cp -cR "$src/$dist" "$dst/" 2>/dev/null || cp -R "$src/$dist" "$dst/" 2>/dev/null || true
+done
+exit 0
+"#;
+
+/// Makes the helper's Gradle home and seeds its wrapper distribution. Best effort, like
+/// [`prepare_scratch`], which must have run first.
+pub(super) fn prepare_gradle_home(host: &Host, cwd: &str, home: &Path) -> bool {
+    let done = host.exec(&ExecAsk {
+        argv: vec![
+            "sh".into(),
+            "-c".into(),
+            format!("mkdir -p {GRADLE_HOME_DIR} && {{ {SEED_WRAPPER}\n}}"),
+            "sh".into(),
+            home.to_string_lossy().into_owned(),
+        ],
+        cwd: cwd.to_string(),
+        timeout_secs: Some(SEED_TIMEOUT_SECS),
+    });
+    match done {
+        Ok(d) if !d.timed_out && d.exit_code == Some(0) => true,
+        other => {
+            tracing::debug!(cwd, result = ?other.map(|d| d.exit_code), "autonomy: gradle home not made");
+            false
+        }
+    }
+}
+
+/// What a launch in `cwd` adds to the helper's environment for Gradle: nothing unless the project
+/// is a Gradle project, the scratch folder is in use, and the host answered. Resolved here, on
+/// the host's own view of `cwd` and home, because that is where the build runs.
+pub(super) fn gradle_launch_env(
+    cfg: &AgentHostConfig,
+    host: &Host,
+    cwd: &str,
+) -> Vec<(String, String)> {
+    if !scratch_wanted(cfg) {
+        return Vec::new();
+    }
+    let Some(files) = project_files(host, cwd) else {
+        return Vec::new();
+    };
+    if !auto::uses_gradle(&files) {
+        return Vec::new();
+    }
+    let home = host
+        .realpaths(&[])
+        .map(|r| std::path::PathBuf::from(r.home));
+    // The read-only cache is a read of the owner's folder, which only the Gradle preset opens.
+    let ro_home = home.as_deref().filter(|_| cfg.autonomy.presets_on());
+    if let Some(home) = &home
+        && !prepare_gradle_home(host, cwd, home)
+    {
+        // No Gradle home: the helper keeps the owner's, as before this existed.
+        return Vec::new();
+    }
+    gradle_env(cwd, ro_home)
 }
 
 /// Codex confines itself with its own Seatbelt profile, and a sandbox cannot be applied inside
@@ -236,6 +319,85 @@ pub(super) fn merge_delta(base: &mut SandboxDelta, more: SandboxDelta) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_gradle_helper_gets_a_home_in_its_worktree_and_the_owners_downloads_read_only() {
+        let env = gradle_env("/w/app/", Some(Path::new("/Users/me")));
+        assert_eq!(
+            env,
+            vec![
+                (
+                    "GRADLE_USER_HOME".to_string(),
+                    "/w/app/.hq-tmp/gradle".to_string()
+                ),
+                (
+                    "GRADLE_RO_DEP_CACHE".to_string(),
+                    "/Users/me/.gradle/caches".to_string()
+                ),
+            ]
+        );
+        // Never the owner's own folder as the user home, which would hand over `init.d`.
+        assert!(!env[0].1.contains("/Users/me"));
+        assert_eq!(gradle_env("/w/app", None).len(), 1);
+    }
+
+    #[test]
+    fn only_gradle_project_files_ask_for_a_gradle_home() {
+        assert!(auto::uses_gradle(&["./apps/android/settings.gradle.kts"]));
+        assert!(auto::uses_gradle(&["./android/gradlew", "./pubspec.yaml"]));
+        assert!(!auto::uses_gradle(&["./Cargo.toml", "./package.json"]));
+        assert!(!auto::uses_gradle::<&str>(&[]));
+    }
+
+    #[test]
+    fn the_wrapper_seed_copies_only_the_distribution_the_project_names() {
+        use std::process::Command;
+        let root = std::env::temp_dir().join(format!("hq-gradle-seed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (home, work) = (root.join("home"), root.join("work"));
+        let dists = home.join(".gradle/wrapper/dists");
+        for (dir, file) in [
+            ("gradle-8.9-bin/abc123", "gradle-8.9/bin/gradle"),
+            ("gradle-7.0-bin/def456", "gradle-7.0/bin/gradle"),
+        ] {
+            let path = dists.join(dir).join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x").unwrap();
+        }
+        let props = work.join("apps/android/gradle/wrapper");
+        std::fs::create_dir_all(&props).unwrap();
+        std::fs::write(
+            props.join("gradle-wrapper.properties"),
+            "distributionUrl=https\\://services.gradle.org/distributions/gradle-8.9-bin.zip\n",
+        )
+        .unwrap();
+        let run = || {
+            Command::new("sh")
+                .args([
+                    "-c",
+                    &format!("mkdir -p {GRADLE_HOME_DIR} && {{ {SEED_WRAPPER}\n}}"),
+                    "sh",
+                ])
+                .arg(&home)
+                .current_dir(&work)
+                .status()
+                .unwrap()
+        };
+        assert!(run().success());
+        let seeded = work.join(GRADLE_HOME_DIR).join("wrapper/dists");
+        assert!(
+            seeded
+                .join("gradle-8.9-bin/abc123/gradle-8.9/bin/gradle")
+                .is_file()
+        );
+        assert!(!seeded.join("gradle-7.0-bin").exists());
+        // A second run leaves what is there alone and still succeeds.
+        assert!(run().success());
+        // No owner distributions at all is not an error.
+        std::fs::remove_dir_all(home.join(".gradle")).unwrap();
+        assert!(run().success());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn a_work_folder_starts_a_helper_without_a_card_until_the_owner_turns_it_off() {
