@@ -71,6 +71,7 @@ agent_host = 2
 wake = 3
 harness_session = 3
 provenance = 4
+roles = 4
 link_capture = 5
 skill_audit = 6
 skills = 7

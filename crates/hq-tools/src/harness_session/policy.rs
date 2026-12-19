@@ -293,6 +293,7 @@ pub const OWN_TOOLS_WITHOUT_ASKING: &[&str] = &[
     "harness_session_unsubscribe",
     "session_message_send",
     "team_roster",
+    "team_template",
     "harness_session_pr_checks",
     "sandbox_request",
     "sandbox_denials",

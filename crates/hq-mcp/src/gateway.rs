@@ -238,6 +238,7 @@ pub const SESSION_ALLOWLIST: &[&str] = &[
     "session_message_send",
     "agent_delegate",
     "team_roster",
+    "team_template",
     "harness_session_publish",
     "harness_session_pr_checks",
     "harness_session_request_merge",
@@ -2619,6 +2620,8 @@ mod tests {
             "task_list",
             "task_release",
             "team_roster",
+            // Reviewed: reads the role catalogue and scores a plan; starts and writes nothing.
+            "team_template",
         ];
         want.sort_unstable();
         assert_eq!(

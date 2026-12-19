@@ -14,17 +14,21 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 use crate::agent_host::AgentStatus;
-use crate::harness_session::{HarnessCategory, Purpose, caller_session};
+use crate::harness_session::{HarnessCategory, caller_session};
 use hq_core::config::TeamsConfig;
 use hq_tool_api::registry::HqTool;
 use hq_tool_api::util::arg_str;
 
 use crate::session_policy::{DELEGATION_LOCK, RATE_WINDOW_MINUTES, check_tree_limits};
+use delegation::{DelegatedTree, Delegation};
 
 mod contract;
+mod delegation;
 mod repo;
+mod role;
 mod space;
 pub mod team_settle;
+mod team_template;
 mod tree;
 
 pub use team_settle::HELD;
@@ -64,6 +68,7 @@ pub fn create_a2a_tools(db: Arc<Database>) -> Vec<Box<dyn HqTool>> {
         Box::new(AgentMessageSendTool { db: db.clone() }),
         Box::new(AgentDelegateTool { db: db.clone() }),
         Box::new(TeamRosterTool { db: db.clone() }),
+        Box::new(team_template::TeamTemplateTool),
         Box::new(space::SpaceStatusTool { db }),
     ]
 }
@@ -613,6 +618,7 @@ impl HqTool for AgentDelegateTool {
                 "harness": { "type": "string", "description": "Optional agent for the worker: your own kind by default, or one the owner listed in agent_host.teams.harnesses. \"auto\" lets HQ pick among those by purpose, availability and load (the reply's `chosen` says why)." },
                 "model": { "type": "string", "description": "Optional model for the worker, passed with its CLI's --model flag" },
                 "purpose": { "type": "string", "enum": ["code", "review", "research", "monitor", "general"], "description": "What the worker is for. Default: code for a coding agent. A reviewer or monitor never moves its task's status." },
+                "role": { "type": "string", "description": "What the worker is, from the role catalogue (team_template lists it): explorer, planner, writer, builder, reviewer, verifier, fixer, or one the owner added. It fills in what you leave out: purpose, command policy, preferred agent and model, and a brief for the worker. A role that only reads takes no owns." },
                 "worktree": { "description": "Give the worker a git worktree of your folder's repository: true for a branch named for its sub-task (hq/<task id>), or {\"branch\": \"<name>\"} or {\"detached\": \"<commit>\"} (a reviewer). Without one it works in your folder, and a second coding worker there is refused unless their owns paths do not overlap." },
                 "owns": { "type": "array", "items": { "type": "string" }, "description": "Paths, relative to your folder, the worker writes to. Workers in one folder must own paths that do not overlap." },
                 "policy": { "type": "string", "description": "The command policy the worker runs under: builder or reviewer, one the owner configured, or none. Default: builder for code, reviewer for review. It may not be wider than your own." },
@@ -822,110 +828,23 @@ fn team_view(c: &rusqlite::Connection, root: &str) -> Result<(Value, Vec<Value>)
     ))
 }
 
-/// What a delegator asks for: the work, and which agent, model and role should do it.
-#[derive(Debug, Clone, Default)]
-pub struct Delegation {
-    pub title: String,
-    pub description: String,
-    /// Empty means the delegator's own agent.
-    pub harness: String,
-    pub model: Option<String>,
-    pub purpose: Option<Purpose>,
-    /// A worktree of its own: `true` is a branch named for its sub-task.
-    pub worktree: DelegatedTree,
-    /// Paths it writes to in the delegator's folder.
-    pub owns: Vec<String>,
-    /// The command policy it runs under: no wider than the delegator's.
-    pub policy: Option<String>,
-    /// What it is to achieve, how that is checked, what to read first, where the result lands.
-    pub contract: Contract,
-    /// The delegator asked to hear once, when its whole team has settled, instead of once per
-    /// finished turn of each worker (`report: "when_settled"`).
-    pub report_when_settled: bool,
-}
-
-/// Where a delegated session writes.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub enum DelegatedTree {
-    /// In the delegator's folder.
-    #[default]
-    Shared,
-    /// A worktree on a branch named for its sub-task (`hq/<task id>`).
-    ForTask,
-    /// A worktree on the branch or commit the delegator named.
-    Base(crate::agent_host::WorktreeBase),
-}
-
-impl DelegatedTree {
-    fn from_args(args: &Value) -> Result<Self> {
-        match args.get("worktree") {
-            None | Some(Value::Null) | Some(Value::Bool(false)) => Ok(Self::Shared),
-            Some(Value::Bool(true)) => Ok(Self::ForTask),
-            Some(_) => Ok(crate::harness_session::checkout::parse_worktree(args)?
-                .map_or(Self::Shared, Self::Base)),
-        }
-    }
-
-    fn base(&self, task_display_id: &str) -> Option<crate::agent_host::WorktreeBase> {
-        match self {
-            Self::Shared => None,
-            Self::ForTask => Some(crate::agent_host::WorktreeBase::Branch {
-                name: format!("hq/{}", task_display_id.to_lowercase()),
-                from: None,
-            }),
-            Self::Base(b) => Some(b.clone()),
-        }
-    }
-}
-
-impl Delegation {
-    pub fn from_args(args: &Value) -> Result<Self> {
-        let request = Self {
-            title: sanitize(&arg_str(args, "title"))
-                .chars()
-                .take(SPAWN_TITLE_CHARS)
-                .collect(),
-            description: sanitize(&arg_str(args, "description")),
-            harness: arg_str(args, "harness").trim().to_string(),
-            model: Some(arg_str(args, "model").trim().to_string()).filter(|m| !m.is_empty()),
-            purpose: Purpose::parse_opt(args.get("purpose").and_then(Value::as_str))?,
-            worktree: DelegatedTree::from_args(args)?,
-            owns: crate::harness_session::checkout::parse_owns(args)?,
-            policy: crate::harness_session::policy::parse(args),
-            contract: Contract::from_args(args),
-            report_when_settled: report_when_settled(args)?,
-        };
-        if request.title.trim().is_empty() || request.description.trim().is_empty() {
-            bail!("a delegation needs a title and a description");
-        }
-        if !request.contract.is_checkable(&request.description) {
-            bail!(contract::REFUSAL);
-        }
-        Ok(request)
-    }
-}
-
-/// `report: "when_settled"` opts the team into one message at the end; `"each_turn"` or nothing
-/// keeps a message per finished turn.
-fn report_when_settled(args: &Value) -> Result<bool> {
-    match arg_str(args, "report").trim() {
-        "" | "each_turn" => Ok(false),
-        "when_settled" => Ok(true),
-        other => bail!("report must be \"when_settled\" or \"each_turn\", not \"{other}\""),
-    }
-}
-
 /// Checks the limits, files the sub-task, starts the worker and records who it
 /// belongs to. Delegations are taken one at a time, so two calls cannot both
 /// pass the limits before either child exists.
 pub async fn run_delegation(
     db: Arc<Database>,
     caller: String,
-    request: Delegation,
+    mut request: Delegation,
 ) -> Result<Value> {
     let _one_at_a_time = DELEGATION_LOCK.lock().await;
     let teams = crate::harness_session::agent_host_config().teams;
     let slot = authorize_delegate(&db, &caller, &teams)?;
+    if request.harness.is_empty()
+        && let Some(lane) =
+            role::preferred_lane(&mut request, &slot.parent.harness, &teams.harnesses)
+    {
+        request.harness = lane;
+    }
     let (harness, chosen) = if crate::harness_session::choose::is_auto(&request.harness)
         && !request.harness.trim().is_empty()
     {
@@ -953,6 +872,7 @@ pub async fn run_delegation(
         )?
     };
     let harness = lane.harness.clone();
+    role::model_for_lane(&mut request, &harness);
     // Before the sub-task exists, so a refused agent or model leaves nothing behind.
     crate::harness_session::resolve(&harness)?.with_model(request.model.as_deref())?;
     let title = &request.title;
@@ -1078,6 +998,9 @@ pub async fn run_delegation(
     }
     if let Some(team) = team {
         report["team_id"] = json!(team);
+    }
+    if let Some(used) = &request.role {
+        report["role"] = used.to_json();
     }
     report["deliverable"] = json!(deliverable);
     if shares_folder {

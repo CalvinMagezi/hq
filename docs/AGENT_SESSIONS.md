@@ -809,6 +809,20 @@ a client adds a session to it. Sessions carry its id as `team_id`, and so do in-
 a task the team owns. `team_roster` shows the row, its live counts and the in-process runs beside
 the sessions.
 
+#### Roles and team templates
+
+A role says what a helper is for: its purpose, command policy, whether it writes, which agents to
+prefer (in order) and the model on each, and a short brief. Seven ship in code (`explorer`,
+`planner`, `writer`, `builder`, `reviewer`, `verifier`, `fixer`); a file `Agents/<role>.md` in the
+vault replaces one or adds one (front matter in `crates/hq-tools/src/roles/mod.rs`). Old names map
+onto roles (`SubagentType`, `Purpose`, the `builder`/`reviewer`/`verifier` policies, the agent
+verticals). `agent_delegate { role }` fills in whatever the caller left out; what the caller names
+wins, and a role that only reads takes no `owns`. `team_template` lists the roles and three team
+shapes (research squad, build pair, feature team, editable as `Agents/templates/<name>.md`), returns
+a `plan.md` skeleton, and runs the formation gate on the parts a lead lists: fewer than two parts, a
+chain, writers whose paths meet, or low value all answer "one helper". Nothing starts a team from a
+template by itself. What is left: `docs/techdebt/team-roles-slice-one.md`.
+
 ### Refusing working directories
 
 Every `cwd` must be an absolute path with no `..` component and none of `~`, `$`, a backtick

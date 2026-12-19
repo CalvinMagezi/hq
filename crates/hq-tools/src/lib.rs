@@ -74,6 +74,7 @@ pub mod pr_watch;
 pub mod prose_lint;
 pub mod provenance;
 pub mod reminders;
+pub mod roles;
 pub mod routines;
 pub mod scorecard;
 pub mod secret_intake;

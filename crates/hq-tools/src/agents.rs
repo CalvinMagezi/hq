@@ -91,8 +91,8 @@ pub fn list_agents(agents_dir: &Path, vertical_filter: Option<&str>) -> Vec<Agen
             continue;
         }
 
-        // Skip hidden directories
-        if vertical.starts_with('.') {
+        // Skip hidden directories, and the owner's team templates (`crate::roles::templates`).
+        if vertical.starts_with('.') || vertical == "templates" {
             continue;
         }
 
