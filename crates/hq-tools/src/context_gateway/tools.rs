@@ -183,7 +183,7 @@ impl HqTool for ContextTool {
             Kind::Read => "context_read",
             Kind::Expand => "context_expand",
             Kind::Related => "context_related",
-            Kind::Ask => "context_ask_hq",
+            Kind::Ask => "context_find",
         }
     }
 
@@ -502,7 +502,7 @@ mod tests {
         f.note(&format!("{IN_DIR}/Plan.md"), "launch happens in september");
         f.note(&format!("{OUT_DIR}/Secret.md"), &format!("launch {SECRET}"));
         let out = f
-            .call("context_ask_hq", attested(json!({ "question": "launch" })))
+            .call("context_find", attested(json!({ "question": "launch" })))
             .await
             .unwrap();
         let dump = serde_json::to_string(&out).unwrap();
@@ -515,7 +515,7 @@ mod tests {
         let f = fixture();
         let out = f
             .call(
-                "context_ask_hq",
+                "context_find",
                 attested(json!({ "question": "anything about zebras" })),
             )
             .await
@@ -523,11 +523,11 @@ mod tests {
         assert!(out["entries"].as_array().unwrap().is_empty());
         assert!(!out["gaps"].as_array().unwrap().is_empty());
         let empty = f
-            .call("context_ask_hq", attested(json!({ "question": "  " })))
+            .call("context_find", attested(json!({ "question": "  " })))
             .await;
         assert!(empty.is_err());
         let anon = f
-            .call("context_ask_hq", json!({ "question": "hello" }))
+            .call("context_find", json!({ "question": "hello" }))
             .await
             .unwrap();
         assert_eq!(anon["unavailable"], "no_identity");
@@ -539,7 +539,7 @@ mod tests {
         f.db.with_conn(|c| hq_db::context_grants::set_allow_prefixes(c, TASK, &[]))
             .unwrap();
         let out = f
-            .call("context_ask_hq", attested(json!({ "question": "q" })))
+            .call("context_find", attested(json!({ "question": "q" })))
             .await
             .unwrap();
         assert_eq!(out["unavailable"], "unmarked");

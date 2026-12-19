@@ -24,11 +24,7 @@ mod picker;
 pub use picker::{Catalog, Lent, PickerList, load_catalog, picker_list};
 
 pub fn create_model_tools() -> Vec<Box<dyn HqTool>> {
-    vec![
-        Box::new(CopilotModelsTool),
-        Box::new(CopilotCreditsTool),
-        Box::new(ModelSwitchTool),
-    ]
+    vec![Box::new(CopilotModelsTool), Box::new(ModelSwitchTool)]
 }
 
 fn backend_view(entry: &BackendEntry, primary: &str) -> Value {

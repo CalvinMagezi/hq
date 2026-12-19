@@ -177,7 +177,7 @@ tasks and handoff scopes (`HANDOFF_SCOPE_ARG`, `TASKS_SCOPE_ARG`, `mark_spawned_
 
 1. **Owner confirmation for high-risk tools.** `CONNECTOR_CONFIRM_TOOLS` in
    `crates/hq-mcp/src/gateway.rs` (a registry test checks every name is a served tool): Google
-   Workspace, `agent_send_message` (it reaches the owner's chat or an agent that acts on it),
+   Workspace, `session_message_send` (it reaches an agent that acts on it),
    `config_edit` (`set` only), `host_add`, `host_send` and `host_read` (any pane, including the owner's),
    `host_lockdown` (one call stops every agent on every host until each machine unlocks),
    self-update install and

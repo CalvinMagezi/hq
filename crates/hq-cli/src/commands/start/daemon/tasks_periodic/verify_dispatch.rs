@@ -97,7 +97,6 @@ async fn pass(vault_path: &Path, db: &Database, config: &HqConfig) -> Result<Dis
         gh: &gh,
         vault_path,
         cfg,
-        route_tags: config.tasks.route_tags,
     };
     let reviewer = reviewer_for(db, config).await;
     let report = dispatch(&env, reviewer.as_ref()).await?;

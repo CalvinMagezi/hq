@@ -19,7 +19,7 @@ const TAINT_DENIED_TOOLS: &[&str] = &["model_switch"];
 const WATCH_STARTING_TOOLS: &[&str] = &[
     "harness_session_spawn",
     // Moves the watching chat (and its Drive switch) to the helper it starts.
-    "harness_session_handover",
+    "helper_handover",
     // Moves the watching chat to the helper on the next lane.
     "harness_session_failover",
     "harness_session_link",
@@ -215,14 +215,14 @@ mod tests {
     fn a_tainted_turn_that_hands_work_over_is_marked_untrusted_so_the_chat_gets_no_drive() {
         let taint = TaintTracker::new();
         let args = json!({ "session_id": "hs-1" });
-        let clean = without_default_drive("harness_session_handover", args.clone(), &taint);
+        let clean = without_default_drive("helper_handover", args.clone(), &taint);
         assert!(
             clean
                 .get(hq_tools::harness_session::UNTRUSTED_TURN_ARG)
                 .is_none()
         );
         taint.mark("web_fetch");
-        let marked = without_default_drive("harness_session_handover", args, &taint);
+        let marked = without_default_drive("helper_handover", args, &taint);
         assert_eq!(marked[hq_tools::harness_session::UNTRUSTED_TURN_ARG], true);
     }
 

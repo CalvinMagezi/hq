@@ -202,7 +202,7 @@ async fn handle_due(
         return;
     }
     if reason == registry::WAKE_HANDED_OVER {
-        // `harness_session_handover` moved the work and this chat with it: one plain line.
+        // `helper_handover` moved the work and this chat with it: one plain line.
         let arc = Arc::new(state.db.clone());
         let line = hq_tools::harness_session::handover::engine::handed_over_line(&arc, &row)
             .unwrap_or_else(|| headline(&row, task.as_ref(), &reason));
@@ -1148,7 +1148,7 @@ pub(crate) fn driver_prompt_for(
          - It is working and making progress: leave it alone.\n\
          - The goal looks met against the definition of done, or you cannot tell: send it no instruction (close it as step 4 says when it is done and idle). Say what the session reports and what is unverified, and let the user decide. Do not mark the task complete yourself: the user completes it, or HQ does when its own checks of the work pass. A session that exited, went idle or says it is done has not shown the goal is met.\n\
          - Never send an instruction that repeats one the session already answered (such as asking again for a wrap-up or a final report) without new evidence. HQ switches Drive off by itself when the instruction budget is used (you have {instructions_left} left), when finished turns show no new tool activity, or when the session or task ends.\n\
-         Before you choose a lane for new work, or move a failed turn to another lane, call the read-only `lane_quotas` tool and avoid a lane near its limit. When the session's screen shows a sign-in, quota or sandbox startup failure and it has changed nothing, call `harness_session_failover` with its session_id: HQ moves the same brief and worktree to the next healthy lane (limited to `agent_host.failover.max_moves`). Do not start a session yourself.\n\n\
+         Before you choose a lane for new work, or move a failed turn to another lane, call the read-only `allowance` tool and avoid a lane near its limit. When the session's screen shows a sign-in, quota or sandbox startup failure and it has changed nothing, call `harness_session_failover` with its session_id: HQ moves the same brief and worktree to the next healthy lane (limited to `agent_host.failover.max_moves`). Do not start a session yourself.\n\n\
          3. A routine follow-up is yours to send, never the user's to confirm: facts the session needs from notes or the task, a read-only check, the next step of the work. Do not ask the user whether to send one. If a send is refused, say in one line what you wanted to send and why it was refused, and carry on with the rest.\n\
          Do not act, and ask the user in your reply instead, when the next step is outside the goal, deletes or overwrites data, force-pushes, touches credentials or secrets, deploys or pushes to production unless the goal says to, spends money, or you are unsure what the user wants.\n\n\
          {closing}\

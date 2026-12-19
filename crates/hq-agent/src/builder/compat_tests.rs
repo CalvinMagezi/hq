@@ -12,7 +12,7 @@ const CLOUD_MODEL: &str = "claude-sonnet-5-5";
 /// Tools a web-chat turn uses to spawn and steer coding sessions and children.
 pub(super) const SPAWN_AND_STEER_TOOLS: &[&str] = &[
     "harness_session_spawn",
-    "harness_session_handoff",
+    "work_intake",
     "harness_session_failover",
     "harness_session_attach",
     "harness_session_goal",

@@ -226,9 +226,9 @@ pub(super) struct ApplyArgs {
     pub(super) sends_back: bool,
 }
 
-/// What the transaction did: the recorded verdict, how it moved the task, and the task (with what
-/// it unblocked) when someone is to be told.
-pub(super) type Applied = (t::Verdict, Moved, Option<(t::Task, Vec<t::Task>)>);
+/// What the transaction did: the recorded verdict, how it moved the task, and the task when
+/// someone is to be told.
+pub(super) type Applied = (t::Verdict, Moved, Option<t::Task>);
 
 /// Records the verdict and applies it in one transaction. `Err(reason)` inside means the work was
 /// submitted or changed again, so nothing was written.
@@ -322,7 +322,7 @@ pub(super) fn apply_verdict(
                 None,
             )?;
             let task = t::get_task(c, task_id)?;
-            return Ok(Ok((recorded, Moved::Held, task.map(|t| (t, Vec::new())))));
+            return Ok(Ok((recorded, Moved::Held, task)));
         }
         if applies {
             let ctx = t::WriteCtx {
@@ -337,9 +337,7 @@ pub(super) fn apply_verdict(
             let done =
                 t::update_task_as(c, task_id, &patch, Some(t::STATUS_READY_FOR_REVIEW), &ctx)?;
             t::add_comment(c, task_id, "verifier", &completion_note(&recorded), None)?;
-            let unblocked =
-                crate::tasks::unblocked_by_transition(c, Some(t::STATUS_READY_FOR_REVIEW), &done)?;
-            return Ok(Ok((recorded, Moved::Completed, Some((done, unblocked)))));
+            return Ok(Ok((recorded, Moved::Completed, Some(done))));
         }
         if sends_back {
             let reworked = t::send_back(c, task_id, verifier, reasons, *max_attempts)?;
@@ -352,7 +350,7 @@ pub(super) fn apply_verdict(
                 .then(|| t::get_task(c, task_id))
                 .transpose()?
                 .flatten();
-            return Ok(Ok((recorded, moved, task.map(|t| (t, Vec::new())))));
+            return Ok(Ok((recorded, moved, task)));
         }
         Ok(Ok((recorded, Moved::Nothing, None)))
     })

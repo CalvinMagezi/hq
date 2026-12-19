@@ -109,7 +109,7 @@ pub const HANDOFF_ALLOWLIST: &[&str] = &[
     "task_update",
     "task_comment_add",
     "harness_session_spawn",
-    "harness_session_handoff",
+    "work_intake",
     "hq_ask",
     "hq_ask_result",
 ];
@@ -158,7 +158,7 @@ pub const TASKS_ALLOWLIST: &[&str] = &[
 /// recording who a person is (`vault_person_record_fact`), deciding a note's review state
 /// (`note_review`), identity, running code or reading files outside the vault (shell, `file_edit_batch`,
 /// git), settings (`config_edit`), updating HQ (`self_update_*`), starting or messaging sessions and
-/// agents (`harness_session_*`, `agent_delegate`, `agent_message_send`, `hq_ask`) and every
+/// agents (`harness_session_*`, `agent_delegate`, `session_message_send`, `hq_ask`) and every
 /// tool that sends something to a person or an outside account. A note tool cannot write into a
 /// folder HQ loads as instructions or keeps private (see [`touches_system_folder`]) on this key: on
 /// a connector grant the same write waits for the owner's approval instead. An exact list, so a
@@ -229,7 +229,7 @@ pub const SESSION_ALLOWLIST: &[&str] = &[
     "harness_session_wait",
     "harness_session_subscribe",
     "harness_session_unsubscribe",
-    "agent_message_send",
+    "session_message_send",
     "agent_delegate",
     "team_roster",
     "harness_session_publish",
@@ -247,7 +247,7 @@ pub const SESSION_ALLOWLIST: &[&str] = &[
     "context_read",
     "context_expand",
     "context_related",
-    "context_ask_hq",
+    "context_find",
     // The one write into the vault: a new note beside what the task names, or an appended section
     // to a note it names. Never an overwrite or a delete, and nothing outside the task's notes.
     "context_note_write",
@@ -655,8 +655,19 @@ async fn handle_call_as(
             None,
         ));
     };
-    let args: CallArgs = serde_json::from_value(Value::Object(obj.clone()))
+    let mut args: CallArgs = serde_json::from_value(Value::Object(obj.clone()))
         .map_err(|e| ErrorData::invalid_params(format!("invalid call args: {e}"), None))?;
+    // An old name becomes the current one before any list is checked, so every allowlist and
+    // approval rule sees one name per tool. Aliases are not registered, so no catalogue shows them.
+    let alias = hq_tool_api::aliases::alias_for(&args.tool);
+    if let Some(alias) = alias {
+        args.tool = alias.new.to_string();
+    } else if let Some(why) = hq_tool_api::aliases::retired_reason(&args.tool) {
+        return Err(ErrorData::invalid_params(
+            format!("{} is retired: {why}.", args.tool),
+            None,
+        ));
+    }
 
     // A tool outside the key's scope is answered exactly like one that does not exist, so a
     // scoped key cannot learn which tools HQ has beyond its own list by probing names.
@@ -681,6 +692,9 @@ async fn handle_call_as(
     let mut call_args = args.args.unwrap_or(json!({}));
     if call_args.is_null() {
         call_args = json!({});
+    }
+    if let Some(alias) = alias {
+        hq_tool_api::aliases::apply_preset(alias, &mut call_args);
     }
     if MARKED_DENIED_TOOLS.contains(&args.tool.as_str())
         && hq_tools::harness_session::spawned_session(&call_args).is_some()
@@ -763,6 +777,12 @@ pub async fn call_tool_whole(
     args: Value,
     allowed: Option<&[&str]>,
 ) -> Result<Value, String> {
+    // An old name answers as the tool it became (see `handle_call_as`).
+    let alias = hq_tool_api::aliases::alias_for(tool);
+    let tool = alias.map_or(tool, |a| a.new);
+    if let Some(why) = hq_tool_api::aliases::retired_reason(tool) {
+        return Err(format!("{tool} is retired: {why}."));
+    }
     // Out of scope looks the same as missing (see `handle_call_as`).
     let in_scope = allowed.is_none_or(|a| a.contains(&tool));
     let t = registry.get(tool).filter(|_| in_scope).ok_or_else(|| {
@@ -772,6 +792,9 @@ pub async fn call_tool_whole(
         )
     })?;
     let mut args = if args.is_null() { json!({}) } else { args };
+    if let Some(alias) = alias {
+        hq_tool_api::aliases::apply_preset(alias, &mut args);
+    }
     mark_scope(&mut args, allowed, None);
     hq_tool_api::registry::validate_and_execute(t, args)
         .await
@@ -790,7 +813,6 @@ const MARKED_DENIED_TOOLS: &[&str] = &["config_edit"];
 /// (`hq_vault::rel_path::system_folders`), and a task call never does.
 pub const CONNECTOR_CONFIRM_TOOLS: &[&str] = &[
     "google_workspace",
-    "agent_send_message",
     "host_add",
     "self_update_install",
     "self_update_rollback",
@@ -1135,7 +1157,7 @@ mod tests {
             "task_update",
             "task_comment_add",
             "harness_session_spawn",
-            "harness_session_handoff",
+            "work_intake",
         ] {
             assert!(
                 HANDOFF_ALLOWLIST.contains(&name),
@@ -1225,13 +1247,12 @@ mod tests {
             "skill_manage",
             "slash_command_manage",
             "agent_delegate",
-            "agent_message_send",
-            "agent_send_message",
+            "session_message_send",
             "hq_ask",
             "hq_ask_result",
             "harness_session_spawn",
             "harness_session_send",
-            "harness_session_handoff",
+            "work_intake",
             "host_run",
             "host_send",
             "host_lockdown",
@@ -1410,7 +1431,7 @@ mod tests {
         }
         for name in [
             "harness_session_spawn",
-            "harness_session_handoff",
+            "work_intake",
             "harness_session_send",
             "harness_session_logs",
             "harness_session_list",
@@ -1430,7 +1451,7 @@ mod tests {
             "config_edit",
             "host_send",
             "bash",
-            "agent_message_send",
+            "session_message_send",
             "agent_delegate",
         ] {
             assert!(
@@ -1453,7 +1474,6 @@ mod tests {
             "task_restore",
             "task_link_add",
             "task_link_remove",
-            "task_routing_audit",
         ] {
             assert!(
                 !TASKS_ALLOWLIST.contains(&name),
@@ -1520,7 +1540,7 @@ mod tests {
     fn a_desktop_pane_reaches_the_roster_and_its_space_and_nothing_that_acts() {
         assert_eq!(DESKTOP_SESSION_ALLOWLIST, ["team_roster", "space_status"]);
         for name in [
-            "agent_message_send",
+            "session_message_send",
             "agent_delegate",
             "task_comment_add",
             "harness_session_spawn",
@@ -2346,6 +2366,106 @@ mod tests {
         assert_eq!(agent, "mcp-external");
     }
 
+    fn call_map(tool: &str, args: serde_json::Value) -> serde_json::Map<String, Value> {
+        serde_json::json!({"tool": tool, "args": args})
+            .as_object()
+            .unwrap()
+            .clone()
+    }
+
+    /// A renamed tool answers to its old name, and the key's allowlist judges the new name only:
+    /// a scope that lists the new name reaches it by the old one, and one that lists only the old
+    /// name does not, so no list needs both spellings.
+    #[tokio::test]
+    async fn an_old_tool_name_is_judged_as_the_new_one() {
+        let mut registry = ToolRegistry::new();
+        registry.register(Box::new(DummyTool {
+            name: "session_message_send",
+        }));
+        let db = hq_db::Database::open_memory().unwrap();
+        let old = call_map("agent_message_send", serde_json::json!({}));
+
+        let allowed = ["session_message_send"];
+        assert!(
+            handle_call(&registry, Some(&old), &db, Some(&allowed))
+                .await
+                .is_ok()
+        );
+        let stale_list = ["agent_message_send"];
+        assert!(
+            handle_call(&registry, Some(&old), &db, Some(&stale_list))
+                .await
+                .is_err(),
+            "a list that only names the old spelling does not grant the new tool"
+        );
+        let whole =
+            call_tool_whole(&registry, "agent_message_send", json!({}), Some(&allowed)).await;
+        assert!(whole.is_ok(), "{whole:?}");
+    }
+
+    /// A merged tool keeps its meaning: the old name of a view sets that view.
+    #[tokio::test]
+    async fn a_merged_tool_name_sets_the_view_it_stood_for() {
+        let mut registry = ToolRegistry::new();
+        registry.register(Box::new(EchoTool("allowance")));
+        let db = hq_db::Database::open_memory().unwrap();
+
+        let out = handle_call(
+            &registry,
+            Some(&call_map("lane_quotas", serde_json::json!({"host": "mac"}))),
+            &db,
+            None,
+        )
+        .await
+        .unwrap();
+        let text = format!("{out:?}");
+        assert!(text.contains("lanes") && text.contains("mac"), "{text}");
+
+        let whole = call_tool_whole(&registry, "copilot_credits", json!({}), None)
+            .await
+            .unwrap();
+        assert_eq!(whole["view"], "copilot");
+    }
+
+    /// A retired tool says where to go, and a name nobody ever had is still just unknown.
+    #[tokio::test]
+    async fn a_retired_tool_says_what_replaced_it() {
+        let registry = ToolRegistry::new();
+        let db = hq_db::Database::open_memory().unwrap();
+
+        let err = handle_call(
+            &registry,
+            Some(&call_map("agent_send_message", serde_json::json!({}))),
+            &db,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            err.message.contains("retired") && err.message.contains("session_message_send"),
+            "{}",
+            err.message
+        );
+        let err = call_tool_whole(&registry, "agent_read_inbox", json!({}), None)
+            .await
+            .unwrap_err();
+        assert!(err.contains("task_comment_list"), "{err}");
+
+        let unknown = handle_call(
+            &registry,
+            Some(&call_map("never_existed", serde_json::json!({}))),
+            &db,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            unknown.message.contains("unknown tool"),
+            "{}",
+            unknown.message
+        );
+    }
+
     /// hq-web's /mcp serializes these types directly, so their JSON is the HTTP wire format.
     #[tokio::test]
     async fn dispatch_results_serialize_to_the_2024_11_05_shape() {
@@ -2449,9 +2569,9 @@ mod tests {
         have.sort_unstable();
         let mut want = vec![
             "agent_delegate",
-            "agent_message_send",
+            "session_message_send",
             "command_request",
-            "context_ask_hq",
+            "context_find",
             "context_expand",
             "context_note_write",
             "context_orient",

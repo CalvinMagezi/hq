@@ -34,11 +34,10 @@ use activity::TaskActivityTool;
 use from_note::TaskCreateFromNoteTool;
 pub use json::{
     TASK_AUDIT_SOURCE, TASK_AUTONOMY_SOURCE, TASK_BRIEFING_SOURCE, TASK_EXCEPTION_SOURCE,
-    TASK_QUEUE_ALERT_SOURCE, TASK_REVIEW_SOURCE, TASK_VETO_SOURCE, added_tags,
-    apply_dependency_changes, notify_audit_digest, notify_autonomy_withdrawn, notify_briefing,
-    notify_owner_exception, notify_queue_alert, notify_ready_for_review, notify_recipients,
-    notify_tags, notify_unblocked, notify_veto_window, task_json, task_json_with_warnings,
-    task_review_link, unblocked_by_transition,
+    TASK_QUEUE_ALERT_SOURCE, TASK_REVIEW_SOURCE, TASK_VETO_SOURCE, apply_dependency_changes,
+    notify_audit_digest, notify_autonomy_withdrawn, notify_briefing, notify_owner_exception,
+    notify_queue_alert, notify_ready_for_review, notify_veto_window, task_json,
+    task_json_with_warnings, task_review_link, unblocked_by_transition,
 };
 pub use placement::{
     Placement, create_task_in, derive_id_prefix, find_or_create_folder, find_or_create_initiative,
@@ -49,7 +48,7 @@ use tools_graph::TaskRelatedTool;
 use tools_lease::*;
 pub use tools_lease::{lease_ttl_secs, task_settings};
 use tools_links::*;
-use tools_ops::{InitiativeProgressTool, TaskRoutingAuditTool, TaskStaleTool};
+use tools_ops::{InitiativeProgressTool, TaskStaleTool};
 use tools_org::*;
 use tools_shelf::*;
 pub use tools_task::TAINTED_SESSION_ARG;
@@ -141,7 +140,6 @@ pub(crate) fn build_task_tools(
     let create = || TaskCreateTool {
         settings: settings.clone(),
         origin_thread: origin_thread.clone(),
-        vault_path: vault_path.clone(),
         db: db.clone(),
     };
     let update = || TaskUpdateTool {
@@ -212,11 +210,6 @@ pub(crate) fn build_task_tools(
             settings: settings.clone(),
             db: db.clone(),
         }),
-        Box::new(TaskRoutingAuditTool {
-            settings: settings.clone(),
-            vault_path: vault_path.clone(),
-            db: db.clone(),
-        }),
         Box::new(TaskLinkAddTool {
             settings: settings.clone(),
             db: db.clone(),
@@ -234,11 +227,7 @@ pub(crate) fn build_task_tools(
             vault: vault.clone(),
             db: db.clone(),
         }),
-        Box::new(TaskCreateFromNoteTool {
-            route_tags: settings.route_tags,
-            vault,
-            db,
-        }),
+        Box::new(TaskCreateFromNoteTool { vault, db }),
     ]
 }
 

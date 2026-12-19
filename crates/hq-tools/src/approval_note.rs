@@ -93,7 +93,7 @@ pub fn summary_with_completeness(tool: &str, args: &Value) -> Option<(Value, boo
 fn acts_on_stored_text(tool: &str) -> bool {
     matches!(
         tool,
-        "harness_session_handoff"
+        "work_intake"
             | crate::pr_merge::TOOL
             | crate::my_tool::TOOL
             | crate::desktop_mod::TOOL
@@ -241,7 +241,6 @@ pub fn title_for(tool: &str, args: &Value) -> Option<String> {
         "contacts_search" => "look up a contact",
         "finance_import_messages" => "read your mobile-money messages",
         "host_send" => "type into a helper",
-        "agent_send_message" => "message another agent",
         "google_workspace" => "use your Google account",
         crate::pr_merge::TOOL => "merge pull requests",
         "self_update_install" => "install an update to itself",
@@ -276,7 +275,7 @@ pub fn title_for(tool: &str, args: &Value) -> Option<String> {
 }
 
 /// Text a call will act on that its arguments do not carry, read from the store as it stands
-/// now: for `harness_session_handoff` with no `prompt`, the stored task text it would type into
+/// now: for `work_intake` with no `prompt`, the stored task text it would type into
 /// the agent. An approval shows it and is bound to it ([`bound_digest`]).
 pub fn stored_text(
     db: &hq_db::Database,
@@ -284,9 +283,7 @@ pub fn stored_text(
     args: &Value,
 ) -> anyhow::Result<Option<String>> {
     match tool {
-        "harness_session_handoff" => {
-            db.with_conn(|c| crate::harness_session::handoff::stored_prompt(c, args))
-        }
+        "work_intake" => db.with_conn(|c| crate::harness_session::handoff::stored_prompt(c, args)),
         // The pull requests as HQ read them. An error here is a `pr_merge::Refusal`: the call
         // names something HQ has not checked, so the owner is not asked.
         crate::pr_merge::TOOL => crate::pr_merge::card_text(args),
@@ -578,9 +575,7 @@ mod stored_tests {
         let db = hq_db::Database::open_memory().unwrap();
         let id = task(&db, "Run the tests.");
         let args = json!({ "task_id": id, "harness": "pi" });
-        let first = stored_text(&db, "harness_session_handoff", &args)
-            .unwrap()
-            .unwrap();
+        let first = stored_text(&db, "work_intake", &args).unwrap().unwrap();
         assert!(first.contains("Run the tests."), "{first}");
         let digest = "abc";
         let approved = bound_digest(digest, Some(&first));
@@ -593,16 +588,11 @@ mod stored_tests {
             Ok(())
         })
         .unwrap();
-        let now = stored_text(&db, "harness_session_handoff", &args)
-            .unwrap()
-            .unwrap();
+        let now = stored_text(&db, "work_intake", &args).unwrap().unwrap();
         assert_ne!(bound_digest(digest, Some(&now)), approved);
 
         let own = json!({ "task_id": id, "prompt": "Only run the tests." });
-        assert_eq!(
-            stored_text(&db, "harness_session_handoff", &own).unwrap(),
-            None
-        );
+        assert_eq!(stored_text(&db, "work_intake", &own).unwrap(), None);
         assert_eq!(bound_digest(digest, None), digest);
         assert_eq!(stored_text(&db, "bash", &args).unwrap(), None);
     }

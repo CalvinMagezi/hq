@@ -23,8 +23,9 @@ Notes for working under `crates/hq-agent/`, moved out of the root `CLAUDE.md` so
 - **Execution**: sub-agents run through the unified `spawn_subagents` tool
   (`SpawnSubagentsTool`) over `AgentService` (single, parallel, race and graph
   modes, in process). It is the only sub-agent substrate.
-  `agent_send_message` and `agent_read_inbox` are plain vault-mailbox tools for
-  handing text to `relay` or another local mailbox id.
+  Agents reach each other through task-thread messages (`session_message_send`); the vault
+  mailbox tools `agent_send_message` and `agent_read_inbox` were retired (their names answer with
+  where to go instead).
 - **Explorers only look.** A sub-agent with `role: explorer` is built without `write_file`, `edit_file`,
   `file_edit_batch`, `rollback_file`, `todo_write` and `spawn_subagents` (`READ_ONLY_DENIED_TOOLS` in
   `agents/service.rs`), whether or not it is confined with `allowed_paths`; the prompt's "you cannot write"

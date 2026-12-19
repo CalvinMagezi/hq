@@ -19,7 +19,7 @@ pub struct HarnessSessionHandoffTool {
 #[async_trait]
 impl HqTool for HarnessSessionHandoffTool {
     fn name(&self) -> &str {
-        "harness_session_handoff"
+        "work_intake"
     }
     fn description(&self) -> &str {
         "Hand a piece of work to an agent in one call: files an HQ task (or reuses one), starts a session linked to it with the goal and acceptance criteria, and opens a web chat thread that owns the session so its finished turns, blocks and Drive show up there instead of the relay. Returns the task id and display id, session id, thread id and web links (/chat?thread=<id>, /tasks?task=<id>). Idempotent: the same external_id returns the same task, and a task that already has a live session gets no second one. If the host is unreachable or the agent stops at a dialog the result says so (blocked_at_dialog, prompt not typed) and nothing is claimed as running."

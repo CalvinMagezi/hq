@@ -300,12 +300,6 @@ fn tasks_watches_and_messages_carry_what_the_gate_needs() {
         (class, call.recipient.as_deref()),
         (Class::HelperMessages, Some("s1"))
     );
-    let (_, call) = work(classify(
-        "agent_send_message",
-        &json!({"recipient": "pi"}),
-        None,
-    ));
-    assert_eq!(call.recipient.as_deref(), Some("pi"));
 }
 
 #[test]

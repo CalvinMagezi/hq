@@ -138,7 +138,7 @@ the tree's turn count is the measurable proxy and is reported in the roster.
 - New tool `team_roster` (also in the delegation prompt): for the caller's tree,
   each session's id, harness, purpose, depth, task, owned paths, status and last
   reply line.
-- `agent_message_send` gains `to_session: "parent"` and `"root"` shorthands.
+- `session_message_send` gains `to_session: "parent"` and `"root"` shorthands.
 - The supervisor tells a parent when a child finishes, blocks or exits (as
   today). The root additionally gets a one-line notice when any session in its
   tree blocks, since that is the one event a lead must not miss.

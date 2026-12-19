@@ -1,4 +1,4 @@
-//! `harness_session_handover`: moving a task's work from one helper session to the next without
+//! `helper_handover`: moving a task's work from one helper session to the next without
 //! losing what it did, forking its history or opening a second pull request.
 //!
 //! Four paths ([`decide::Path`]): one helper to another on the same computer, the owner's

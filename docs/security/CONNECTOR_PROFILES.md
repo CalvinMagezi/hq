@@ -31,7 +31,7 @@ Only `full` has: deleting, moving, importing or pinning notes; recording facts a
 review decisions (`note_review`); the identity note; deleting tasks and writing task links;
 running shell commands, editing files, git and GitHub tools; `config_edit`; self-update; skills,
 slash commands and agent definitions; starting, messaging or reading sessions beyond the read
-list; `agent_delegate` and `agent_message_send`; `hq_ask`; hosts and terminals; Google Workspace;
+list; `agent_delegate` and `session_message_send`; `hq_ask`; hosts and terminals; Google Workspace;
 and everything that sends something to a person or an outside account.
 
 ## Folders a notes key cannot write

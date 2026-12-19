@@ -147,7 +147,7 @@ pub struct Placement<'a> {
 /// Resolves the target initiative and inserts the task row. A sub-task always
 /// lands in its parent's initiative; otherwise the initiative comes from its
 /// id or find-or-create by space/folder/name. Shared by `task_create`,
-/// `task_create_from_note` and `harness_session_handoff`. The flag is false when
+/// `task_create_from_note` and `work_intake`. The flag is false when
 /// `new.external_id` matched a task the space already held.
 pub fn create_task_in(
     conn: &rusqlite::Connection,

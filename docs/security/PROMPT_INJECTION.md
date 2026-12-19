@@ -31,7 +31,7 @@ normal and the `BypassPermissions` paths.
 2. **Taint** (`taint.rs`). The session is tainted once one of these returns:
    - `web_fetch`, `web_search`, `google_workspace`, `convert_to_markdown`,
      `ocr_extract_text`;
-   - `agent_read_inbox`, `harness_session_logs`, `host_read`,
+   - `harness_session_logs`, `host_read`,
      `session_search`;
    - the note-reading vault tools (`vault_read`, `vault_batch_read`,
      `vault_read_section`, `vault_search`, `vault_find`,
@@ -130,7 +130,7 @@ normal and the `BypassPermissions` paths.
      Changing a goal from such a turn stays refused, and a driver turn or `hq_ask` reply never
      starts driving. A helper started after outside text runs narrowed (strict sandbox, brief from
      the stored task) with no card; lifting the sandbox and folders outside the work roots still ask.
-   - `harness_session_spawn`, `harness_session_handoff` and `harness_session_resume`, which start
+   - `harness_session_spawn`, `work_intake` and `harness_session_resume`, which start
      or bring back a helper. They no longer put a card in front of the owner (the tainted-launch
      card of earlier versions is retired, `governed_tool::tainted_launch_note` returns `None`).
      Once the chat has read outside text, or when the call works on a task whose text was written
@@ -138,7 +138,7 @@ normal and the `BypassPermissions` paths.
      model's prompt is dropped for the task's stored text, a task is required, the strict sandbox
      is forced and a harness that cannot be isolated is refused (`harness_session::narrow`,
      `launch::launch_is_narrowed`). Where nobody can be asked the same holds. `agent_delegate`
-     stays narrowed and its sub-task is marked `origin_tainted`. `harness_session_handover` is not
+     stays narrowed and its sub-task is marked `origin_tainted`. `helper_handover` is not
      a card either; it is capped, checks that the branch can be pushed, and is narrowed after
      outside text like any other start. A sandbox lift and a folder outside the work roots are
      still cards, since those widen what the helper can reach.
@@ -164,7 +164,7 @@ normal and the `BypassPermissions` paths.
 5. **Nobody to ask.** A session with no approval store cannot wait for the
    owner, so once tainted:
    - it never starts, briefs or types into another agent:
-     `harness_session_spawn`, `harness_session_handoff`, `agent_delegate` and
+     `harness_session_spawn`, `work_intake`, `agent_delegate` and
      `harness_session_send` are refused on every surface without an approval
      store (the terminal chat, `governance.ask_owner: false`, an `hq_ask`);
    - an unattended turn (a `/watch` firing, a web chat Drive turn, a sub-agent
@@ -244,7 +244,7 @@ typing into a running agent, a change to HQ's settings, a message or a calendar 
 mark also still stamps the reply this turn writes, so the view keeps holding it as before.
 
 Starting a local coding helper asks `is_fresh` instead (`GovernedTool::launch_tainted`), in a chat the
-owner drives: `harness_session_spawn`, `harness_session_handoff`, `harness_session_resume`, the
+owner drives: `harness_session_spawn`, `work_intake`, `harness_session_resume`, the
 `origin_tainted` flag on a task a turn writes, and the `untrusted_turn` marker on a helper call.
 The owner's fresh instruction naming a repository and a task is not held up by research from many
 turns ago, and the helper's own boundary (the sandbox, no credentials, `hq/*` branches, a merge that

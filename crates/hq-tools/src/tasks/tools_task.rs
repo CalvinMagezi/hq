@@ -56,7 +56,6 @@ pub(super) struct TaskCreateTool {
     pub(super) settings: TasksConfig,
     /// The web chat thread this toolset serves, recorded as the origin of tasks it creates.
     pub(super) origin_thread: Option<String>,
-    pub(super) vault_path: PathBuf,
     pub(super) db: Arc<Database>,
 }
 
@@ -91,7 +90,7 @@ impl HqTool for TaskCreateTool {
                 "parent_id": { "type": "string", "description": "Parent task (id or display id), must be top level" },
                 "depends_on": { "type": "array", "items": { "type": "string" }, "description": "Tasks (ids or display ids) that must complete first" },
                 "assignees": { "type": "array", "items": { "type": "string" }, "description": "Who it is for: agent ids or people (e.g. 'hq'). Mailed when added; found with task_list assignee or task_next." },
-                "tags": { "type": "array", "items": { "type": "string" }, "description": "What it is about. A tag matching an agent mailbox still routes to it; use assignees to hand work over." },
+                "tags": { "type": "array", "items": { "type": "string" }, "description": "What it is about. Use assignees to hand work over." },
                 "created_by": { "type": "string", "description": "Who is filing; ignored with a valid `lease`", "default": "unknown" },
                 "lease": { "type": "string", "description": "Your lease token from task_claim" },
                 "external_id": { "type": "string", "description": "Idempotency key, unique per space (max 200 chars): the same key returns the existing task with deduplicated=true" }
@@ -119,8 +118,8 @@ impl HqTool for TaskCreateTool {
         let start_date = opt_str(&args, "start_date");
         let parent_id = opt_str(&args, "parent_id");
         let depends_on = tags_from_args(&args, "depends_on");
-        // The tasks scope sets no routing tags or assignees (each names a mailbox that an agent
-        // or the owner's chat drains) and cannot choose who a write is attributed to.
+        // The tasks scope sets no tags or assignees (they are the owner's labels and hand-overs)
+        // and cannot choose who a write is attributed to.
         let scoped = crate::harness_session::is_tasks_scope(&args);
         if scoped {
             check_scoped_text(&args)?;
@@ -238,9 +237,6 @@ impl HqTool for TaskCreateTool {
             let mut out = task_json(&task);
             out["deduplicated"] = json!(true);
             return Ok(out);
-        }
-        if !crate::harness_session::writes_no_mail(&args) {
-            notify_recipients(&self.vault_path, &task, None, self.settings.route_tags);
         }
         let skip_advice = args.get(SKIP_ADVICE_ARG) == Some(&json!(true));
         let (links, advice) = self
@@ -729,9 +725,8 @@ impl HqTool for TaskUpdateTool {
         "Update a task. Only fields present in the call change (null clears priority, dates, \
          estimate, parent). Set expected_status to make a status change claim-safe: if the task is no \
          longer in that status (another agent claimed it) the update is rejected, not overwritten. \
-         Only newly added tags and assignees are notified. Dependencies are soft: starting or \
-         completing a task with open ones succeeds with a warning, and completing a task notifies the \
-         agents on any task it unblocked."
+         Dependencies are soft: starting or \
+         completing a task with open ones succeeds with a warning, and a task whose last blocker completes is unblocked."
     }
     fn parameters(&self) -> Value {
         json!({
@@ -791,8 +786,7 @@ impl HqTool for TaskUpdateTool {
             due_date: args.get("due_date").map(|v| v.as_str().map(String::from)),
             start_date: args.get("start_date").map(|v| v.as_str().map(String::from)),
             parent_task_id: args.get("parent_id").map(|v| v.as_str().map(String::from)),
-            // The tasks scope cannot set routing tags or assignees: they name mailboxes other
-            // parties drain.
+            // The tasks scope cannot set tags or assignees: they are the owner's to choose.
             tags: if scoped {
                 None
             } else {
@@ -847,7 +841,7 @@ impl HqTool for TaskUpdateTool {
         let entering_in_progress = patch.status.as_deref() == Some(t::STATUS_IN_PROGRESS);
         // One transaction: the status and the dependency change commit together
         // or not at all, and "previous" is read under the same write lock.
-        let (task, previous, unblocked, lease_warning, queued) = self.db.with_conn(move |c| {
+        let (task, previous, lease_warning, queued) = self.db.with_conn(move |c| {
             t::in_write_tx(c, |c| {
                 let previous = t::get_task(c, &id_for_update)?
                     .ok_or_else(|| anyhow::anyhow!("task {id_for_update} not found"))?;
@@ -894,26 +888,11 @@ impl HqTool for TaskUpdateTool {
                     task = t::get_task(c, &task.id)?
                         .ok_or_else(|| anyhow::anyhow!("task vanished after update"))?;
                 }
-                let unblocked = unblocked_by_transition(c, Some(&previous.status), &task)?;
-                Ok((task, previous, unblocked, lease_warning, queued))
+                Ok((task, previous, lease_warning, queued))
             })
         })?;
         let became_ready_for_review = task.status == t::STATUS_READY_FOR_REVIEW
             && previous.status != t::STATUS_READY_FOR_REVIEW;
-        if !crate::harness_session::writes_no_mail(&args) {
-            notify_unblocked(
-                &self.vault_path,
-                &task,
-                &unblocked,
-                self.settings.route_tags,
-            );
-            notify_recipients(
-                &self.vault_path,
-                &task,
-                Some(&previous),
-                self.settings.route_tags,
-            );
-        }
         // A web-UI approval item with text the caller chose, one per task: not for the tasks scope.
         if became_ready_for_review && !scoped {
             notify_ready_for_review(self.vault_path.clone(), task.clone()).await;

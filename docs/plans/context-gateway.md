@@ -61,9 +61,9 @@ session token can call them. The session comes only from the id the gateway atte
 one whose grant cannot be resolved, returns a typed `unavailable` result and reads nothing. One
 rate limiter is shared across the five tools.
 
-## Phase 4: `context_ask_hq` and the retrieval trail
+## Phase 4: `context_find` and the retrieval trail
 
-`context_ask_hq` takes one bounded question (at most `ASK_MAX_QUESTION_CHARS`). It is answered
+`context_find` takes one bounded question (at most `ASK_MAX_QUESTION_CHARS`). It is answered
 only from the task's folders: a keyword search over the same scope, at most five cited sources
 and a smaller character budget, so it never widens access and calls no other tool. When nothing
 in scope matches it returns an empty result with a `no_match` gap; HQ never answers from memory.

@@ -62,7 +62,7 @@ the table above). `governance.orchestrator_role` no longer exists; a config.yaml
   frontmatter tools (which also refuse `_trash`) and the connector gateway. Skills and slash
   commands change only through `skill_manage` and `slash_command_manage`. The vault read tools
   refuse `_data`, which holds keys and the database.
-- `harness_session_spawn`, `harness_session_handoff` and `spawn_with` refuse a working directory that
+- `harness_session_spawn`, `work_intake` and `spawn_with` refuse a working directory that
   is the vault, HQ's config directory, a private vault folder, or a folder above the vault that is not
   a git checkout, on the host that holds the vault. A repo with its vault in `.vault/` can still be a
   session directory. Other hosts keep their own paths. Paths are compared as written, so a symlink into

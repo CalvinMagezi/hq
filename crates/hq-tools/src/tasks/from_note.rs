@@ -241,7 +241,6 @@ pub(super) async fn choose_placement_via_jev(
 }
 
 pub(super) struct TaskCreateFromNoteTool {
-    pub(super) route_tags: bool,
     pub(super) vault: Arc<VaultClient>,
     pub(super) db: Arc<Database>,
 }
@@ -412,11 +411,6 @@ impl HqTool for TaskCreateFromNoteTool {
                 Ok((task, earlier))
             })
         })?;
-
-        // A connector's note tags would put text in a mailbox without the owner's approval.
-        if crate::harness_session::connector_label(&args).is_none() {
-            notify_recipients(self.vault.vault_path(), &task, None, self.route_tags);
-        }
 
         let mut out = json!({
             "task": task_json(&task),

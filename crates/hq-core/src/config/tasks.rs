@@ -281,12 +281,6 @@ pub struct TasksConfig {
     #[serde(default = "default_stale_after_hours")]
     pub stale_after_hours: u64,
 
-    /// Whether a task's tags also route it to the agent mailbox of the same name, as they
-    /// did before tasks had assignees. On by default so existing routing keeps working;
-    /// turn it off once routing tags have been replaced by assignees, so tags stay topical.
-    #[serde(default = "default_route_tags")]
-    pub route_tags: bool,
-
     /// Verifying completion without a person reading each task.
     #[serde(default)]
     pub verification: VerificationConfig,
@@ -323,10 +317,6 @@ impl TasksConfig {
     }
 }
 
-fn default_route_tags() -> bool {
-    true
-}
-
 fn default_stale_after_hours() -> u64 {
     DEFAULT_STALE_AFTER_HOURS
 }
@@ -341,7 +331,6 @@ impl Default for TasksConfig {
             require_lease: LeaseMode::default(),
             lease_ttl_secs: default_lease_ttl_secs(),
             stale_after_hours: default_stale_after_hours(),
-            route_tags: default_route_tags(),
             verification: VerificationConfig::default(),
             auto_archive_after_days: None,
             stale_pass: StalePassMode::default(),
@@ -359,10 +348,6 @@ mod tests {
         assert_eq!(cfg.require_lease, LeaseMode::Off);
         assert_eq!(cfg.lease_ttl_secs, DEFAULT_LEASE_TTL_SECS);
         assert_eq!(cfg.stale_hours(), DEFAULT_STALE_AFTER_HOURS);
-        assert!(
-            cfg.route_tags,
-            "tags keep routing until someone turns it off"
-        );
     }
 
     #[test]

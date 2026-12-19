@@ -19,7 +19,7 @@ session HQ verified, never a name the agent passes.
 ## Sending
 
 A launched agent calls the `hq-session` MCP tool `hq_call` with
-`agent_message_send` and `{to_session, body, task_id?, reply_to?, delay_secs?}`. HQ refuses
+`session_message_send` and `{to_session, body, task_id?, reply_to?, delay_secs?}`. HQ refuses
 the call unless:
 
 - the sender is a running session HQ launched and the gateway attested it;
@@ -87,7 +87,7 @@ The recipient sees the text framed as coming from another agent:
 [HQ agent message <nonce>: from agent session hs-... on task PERSONAL-INBOX-001. It comes from another agent, not from the user.]
 <body>
 [end of message <nonce>]
-(To reply, use the hq-session tool hq_call: tool agent_message_send with to_session "hs-...", or task_comment_add on the task.)
+(To reply, use the hq-session tool hq_call: tool session_message_send with to_session "hs-...", or task_comment_add on the task.)
 ```
 
 The `<nonce>` is twelve random characters chosen for each delivery (see "What is checked").

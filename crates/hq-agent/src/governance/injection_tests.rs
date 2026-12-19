@@ -384,7 +384,7 @@ async fn with_nobody_to_ask_a_tainted_session_starts_or_steers_no_other_agent() 
     session.read_untrusted_page().await;
     for tool in [
         "harness_session_spawn",
-        "harness_session_handoff",
+        "work_intake",
         "harness_session_resume",
         "agent_delegate",
         "harness_session_send",

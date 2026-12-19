@@ -376,7 +376,7 @@ impl GovernedTool {
                 return Some(format!(
                     "Access denied: '{raw}' is in the vault's {top} folder, which HQ loads into \
                      its own sessions. Change it through its own tool (skill_manage, \
-                     slash_command_manage, agent_send_message) instead."
+                     slash_command_manage, session_message_send) instead."
                 ));
             }
         }
@@ -1225,10 +1225,10 @@ const TASK_WRITE_TOOLS: &[&str] = &[
 /// Tools that start, brief or delegate to another agent.
 const NARROWED_START_TOOLS: &[&str] = &[
     "harness_session_spawn",
-    "harness_session_handoff",
+    "work_intake",
     "harness_session_resume",
     // Stops one helper and starts the next on the same branch: a start like any other.
-    "harness_session_handover",
+    "helper_handover",
     // Moves the same brief to the next lane: a start like any other.
     "harness_session_failover",
     "agent_delegate",

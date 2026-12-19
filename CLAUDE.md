@@ -91,6 +91,16 @@ placeholders (`example.com`, `hq.example.ts.net`, `<owner>/<repo>`).
   `docs/security/ADOPTION_DATA.md`.
 - **Identity is never model-writable.** Tools learn the caller only from reserved `_hq_*` arguments the runtime sets (`_hq_connector`, `_hq_caller_session`, `_hq_native_*`). A native session strips every `_hq_*` key the model sent before it sets its own, and the MCP gateway strips `_hq_native_*` from callers. Provenance is recorded only where a write path knows the caller; otherwise it is `unknown`. Review state changes only through `note_review`.
 
+## Glossary
+
+One word per meaning, in tools, docs and UI. The older names still answer for one release (`hq_tool_api::aliases`).
+
+- **Deliverable**: a finished note staged for the owner's one tap (`handoff`).
+- **Intake**: an outside request turned into a task and a helper (`work_intake`).
+- **Handover**: one helper's work moved to another (`helper_handover`).
+- **Allowance**: what is left of a coding-agent lane or Copilot credits (`allowance`); lanes are budgeted, not dollars.
+- **Session message**: one agent to another on a task thread (`session_message_send`). The vault mailbox carries no agent mail.
+
 ## Where things live
 
 Every area keeps its entry points, paths and area rules in a `CLAUDE.md` beside its code, which an
@@ -245,9 +255,9 @@ a document.
 | `hq-db` | SQLite pool, FTS5, embeddings, graph links |
 | `hq-llm` | LLM provider trait, OpenRouter, Ollama, backend chains |
 | `hq-agent` | Session loop, sub-agents, coding tools, governance, 5-layer context engine (`context/`) |
-| `hq-tools` | HQ tools (vault, tasks, skills, agents, harness sessions, web, git), registered in `crates/hq-mcp/src/registry.rs::create_default_registry()`. Its modules are layered: `crates/hq-tools/layers.toml` gives each top-level module a layer and `tests/layering.rs` fails when one reaches up to a higher layer outside `allowed_back_edges`, a list that only shrinks (a new module needs a layer; measure with `python3 -I scripts/ci/module-graph.py`) |
+| `hq-tools` | HQ tools (vault, tasks, skills, agents, harness sessions, web, git), registered in `crates/hq-mcp/src/registry.rs::create_default_registry()`. Its modules are layered: `crates/hq-tools/layers.toml` gives each top-level module a layer and `tests/layering.rs` fails when one reaches up to a higher layer outside `allowed_back_edges`, a list that only shrinks (a new module needs a layer; `python3 -I scripts/ci/module-graph.py` measures) |
 | `hq-tool-api` | The `HqTool` trait and `ToolRegistry` (`registry`), shared helpers (`util`). Depends only on `hq-core`; name it as `hq_tool_api::...` (`hq-tools` no longer re-exports the modules) |
-| `hq-tools-office` | The `office_file` tool (make a document in the vault smaller), over `hq-suite-adapter`. Split out of `hq-tools` so a change in the HQ Suite no longer rebuilds every tool; `hq-mcp` builds it under its `suite` feature. The tool's name and the actions that move an original are in `hq-tool-api::office` (re-exported as `hq_tools::office`) |
+| `hq-tools-office` | The `office_file` tool over `hq-suite-adapter`, split out so a Suite change does not rebuild every tool; `hq-mcp` builds it under its `suite` feature. Its name and the actions that move an original are in `hq-tool-api::office` |
 | `hq-tools-web` | The web tools (`web`: search, fetch, the engine pool), the remote MCP bridge (`remote_mcp`) and `imagegen`, split out of `hq-tools`; consumers import `hq_tools_web::...` directly |
 | `hq-tools-coding` | The coding tools (`coding`: read, write, edit, search, git, shell) and the file-edit engine under them (`file_edit`), split out of `hq-tools`; consumers import `hq_tools_coding::...` directly |
 | `hq-mcp` | MCP stdio server (2-tool gateway) |
@@ -258,17 +268,17 @@ a document.
 | `hq-convert` | Document conversion both ways, OCR, brand kits |
 | `hq-export` | Native note export (PDF, PNG, SVG through embedded Typst; DOCX; HTML, spreadsheets, JSON, XML, LaTeX, notebooks, Jira markup) with no external tools |
 | `hq-update` | Signed pull-based updater (library behind `hq update`) |
-| `hq-backup` | Encrypted backup and restore of a vault and its database: ChaCha20-Poly1305 in authenticated chunks, Argon2id or a key file, a hash manifest, hostile-archive checks. Pure Rust, no network |
+| `hq-backup` | Encrypted backup and restore of a vault and its database: ChaCha20-Poly1305 chunks, Argon2id or a key file, hostile-archive checks. Pure Rust, no network |
 | `hq-books` | Local-only ledger (customers, instalments, corrections) under `_data/books/`; no model or network dependency (`tests/boundary.rs`) |
 | `hq-host` | Built-in coding-agent host: pty panes, emulated screen, control socket, state detection |
 | `hq-gate` | Signed TCP transport for the host gate over a private tunnel (Ed25519 challenge, unix only); used by `hq host serve` and the `tcp` host transport |
-| `hq-net` | `hq net`: the WireGuard private plane (key and subnet setup, peer store, device configs, QR) and `hq-net-apply`, the Linux-only strict-grammar root applier. Root-only code is `cfg(target_os = "linux")`, never `cfg(unix)` |
-| `hq-pack` | Deployment pack manifest types and validator: a pack is one `pack.yaml` (look, words, narrowing, a few defaults), checked as untrusted input. Leaf crate, nothing loads a pack yet; see `docs/PACKS.md` |
-| `hq-mods` | Desktop mods: format (theme, actions, panels), checker, plain-words summary, and the mods folder with the owner's answers (`folder`, re-exported as `hq_desktop::mods`); data only, a leaf crate over `hq-pack`'s contrast check. See `docs/DESKTOP_MODS.md` |
+| `hq-net` | `hq net`: the WireGuard private plane (keys, subnet, peer store, device configs, QR) and `hq-net-apply`, the Linux-only root applier. Root-only code is `cfg(target_os = "linux")`, never `cfg(unix)` |
+| `hq-pack` | Deployment pack manifest and validator (one `pack.yaml`, checked as untrusted input). Nothing loads a pack yet; `docs/PACKS.md` |
+| `hq-mods` | Desktop mods (theme, actions, panels): format, checker, plain-words summary and the mods folder; data only. See `docs/DESKTOP_MODS.md` |
 | `hq-bridge` | Native Bridge pairing over iroh: one-time `hqpair://` ticket and QR, six digits typed on the host, paired list in `hq-db`, reconnect by key, revocation. Library only; details in its `CLAUDE.md` |
-| `hq-desktop` | The desktop app's logic with no GUI dependency: host lifecycle, pairing on `hq-bridge`, Connect Claude, and the loopback proxy. The Tauri shell in `apps/desktop` is a thin layer over it and is not a workspace member; details in its `CLAUDE.md` |
-| `hq-tunnel` | A userspace WireGuard peer for a phone (boringtun and smoltcp, no `VpnService`): serve and reach maps between the tunnel and loopback, join-text parser, status file. Library only so far |
-| `hq-edge` | `hq edge`: the blind public forwarder (SNI routing to a registered device over iroh, per-device caps, the `Registry` seam, a co-hosted `iroh-relay` that admits registered devices only). Unix only; not linked into the Android or Windows builds |
+| `hq-desktop` | The desktop app's logic with no GUI dependency: host lifecycle, pairing on `hq-bridge`, Connect Claude, and the loopback proxy. The Tauri shell in `apps/desktop` is a thin layer over it, not a workspace member; see its `CLAUDE.md` |
+| `hq-tunnel` | A userspace WireGuard peer for a phone (boringtun and smoltcp, no `VpnService`): serve and reach maps, join-text parser, status file. Library only |
+| `hq-edge` | `hq edge`: the blind public forwarder (SNI routing to a registered device over iroh, per-device caps, the `Registry` seam, a co-hosted `iroh-relay`). Unix only; not linked into the Android or Windows builds |
 | `hq-sandbox` | Process sandbox policy for one coding agent (`sandbox-exec` or `bwrap`) |
 | `hq-suite-*` | The HQ Suite, in `crates/suite/`: `md` (hqmd), `ingest`, `shrink`, `adapter`. Free of HQ except the adapter; see `crates/suite/CLAUDE.md` |
 | `hq-cli` | The `hq` binary and its CLI commands |

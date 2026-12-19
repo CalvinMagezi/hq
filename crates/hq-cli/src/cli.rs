@@ -561,7 +561,7 @@ pub(crate) enum Commands {
     Profile(commands::profile::ProfileArgs),
 
     // ─── Agents ──────────────────────────────────────────────────────
-    /// Inspect and maintain the inter-agent mailboxes
+    /// Inspect and maintain the vault mailboxes (relay and agent-worker)
     Mailbox {
         /// Subcommand: list (default), archive
         #[arg(default_value = "list")]

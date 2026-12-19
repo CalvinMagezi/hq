@@ -11,7 +11,7 @@ use serde_json::Value;
 /// launched with). A caller that sets it itself only restricts itself.
 pub const SPAWNED_SESSION_ARG: &str = "_hq_spawned_session";
 
-pub const SPAWNED_REFUSAL: &str = "HQ-spawned sessions cannot resume, hand off or type into other sessions, or run full-mode asks; start a teammate with agent_delegate (or harness_session_spawn with from_session) and talk to it with agent_message_send";
+pub const SPAWNED_REFUSAL: &str = "HQ-spawned sessions cannot resume, hand off or type into other sessions, or run full-mode asks; start a teammate with agent_delegate (or harness_session_spawn with from_session) and talk to it with session_message_send";
 
 /// The id of the HQ-spawned session this call came from, when the gateway marked it.
 pub fn spawned_session(args: &Value) -> Option<&str> {

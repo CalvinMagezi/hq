@@ -205,7 +205,7 @@ pub struct AgentHostConfig {
     /// Directories no session may start in, matched as case-insensitive
     /// substrings of the working directory after `.` and `..` are resolved
     /// (`/clients/acme` also blocks `/home/me/clients/acme/app`). Applies to
-    /// `harness_session_spawn`, `harness_session_handoff` and resume. Empty by
+    /// `harness_session_spawn`, `work_intake` and resume. Empty by
     /// default. The match is on the path as written, so a symlink into a denied
     /// directory is not caught.
     #[serde(default)]

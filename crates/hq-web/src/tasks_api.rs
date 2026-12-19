@@ -15,8 +15,8 @@ use axum::{
 use hq_db::tasks as t;
 use hq_tools::tasks::{
     activity, apply_dependency_changes, derive_id_prefix, find_or_create_folder,
-    find_or_create_initiative, notify_unblocked, resolve_space_id, slug, task_json,
-    task_json_with_warnings, unblocked_by_transition,
+    find_or_create_initiative, resolve_space_id, slug, task_json, task_json_with_warnings,
+    unblocked_by_transition,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -42,19 +42,8 @@ fn vanished(id: &str) -> anyhow::Error {
     ApiError::Internal(format!("task {id} vanished after write")).into()
 }
 
-/// Mails `notify` (the tags this write introduced) and tells every open web
-/// client. An edit that adds no tag mails nobody.
-fn notify_and_broadcast(
-    state: &Arc<WsState>,
-    task: &t::Task,
-    event_type: &str,
-    previous: Option<&t::Task>,
-) {
-    // Lite has no agents to route to, and the mailbox folders are hidden from it.
-    if !state.profile().is_lite() {
-        let route_tags = hq_tools::tasks::task_settings().route_tags;
-        hq_tools::tasks::notify_recipients(&state.vault_path, task, previous, route_tags);
-    }
+/// Tells every open web client that a task changed.
+fn notify_and_broadcast(state: &Arc<WsState>, task: &t::Task, event_type: &str) {
     state.broadcast(&json!({ "type": event_type, "task": task_json(task) }).to_string());
 }
 
@@ -450,7 +439,7 @@ pub(crate) async fn create_task_handler(
             Json(out).into_response()
         }
         Ok((task, true)) => {
-            notify_and_broadcast(&state, &task, "task:created", None);
+            notify_and_broadcast(&state, &task, "task:created");
             broadcast_related(&state, task.parent_task_id.iter().cloned().collect());
             Json(task_json(&task)).into_response()
         }
@@ -559,15 +548,7 @@ pub(crate) async fn update_task_handler(
     match result {
         Ok((task, became_ready_for_review, unblocked, previous)) => {
             let old_parent = previous.parent_task_id.clone();
-            notify_and_broadcast(&state, &task, "task:updated", Some(&previous));
-            if !state.profile().is_lite() {
-                notify_unblocked(
-                    &state.vault_path,
-                    &task,
-                    &unblocked,
-                    hq_tools::tasks::task_settings().route_tags,
-                );
-            }
+            notify_and_broadcast(&state, &task, "task:updated");
             let mut related: Vec<String> = unblocked.into_iter().map(|u| u.id).collect();
             related.extend(task.parent_task_id.iter().cloned());
             related.extend(old_parent.filter(|p| task.parent_task_id.as_ref() != Some(p)));
@@ -920,7 +901,7 @@ pub(crate) async fn restore_task_handler(
     {
         Ok(task) => {
             // Restored, not new: nobody is mailed again.
-            notify_and_broadcast(&state, &task, "task:created", Some(&task.clone()));
+            notify_and_broadcast(&state, &task, "task:created");
             broadcast_related(&state, task.parent_task_id.iter().cloned().collect());
             Json(task_json(&task)).into_response()
         }

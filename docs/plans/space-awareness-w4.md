@@ -7,7 +7,7 @@ the review changes recorded in section 5. It depends on no other workstream and 
 
 A shell opened in the desktop app gets only `HQ_PANE` (`hq-desktop/src/terminals/session.rs`,
 `env_for`). If the owner runs `claude` in it, the registry has no row, there is no session secret, and
-`agent_message_send` and `team_roster` (`hq-tools/src/a2a.rs`) cannot see it. Every session with an
+`session_message_send` and `team_roster` (`hq-tools/src/a2a.rs`) cannot see it. Every session with an
 identity today was launched by HQ, which wrote a row, minted a secret in `hq_db::session_tokens` and
 gave the agent an MCP config at launch.
 

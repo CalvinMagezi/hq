@@ -11,7 +11,7 @@ updated: 2026-11-19
 HQ's own chat agent and read the answer back. The exchange is an ordinary web chat thread, so the
 owner can open it from `links.chat` and carry on in the same conversation. It is not a harness
 session and writes nothing to the host session registry. For work that should end in a coding
-agent running somewhere, use `harness_session_handoff` instead (see `docs/AGENT_SESSIONS.md`).
+agent running somewhere, use `work_intake` instead (see `docs/AGENT_SESSIONS.md`).
 
 ## The two tools
 

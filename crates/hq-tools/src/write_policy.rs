@@ -75,7 +75,9 @@ pub(crate) fn instruction_folder_hint(folder: &str) -> &'static str {
     match folder {
         "skills" | "_skills" => "use skill_manage to create or change a skill",
         "_commands" => "use slash_command_manage to create or change a slash command",
-        "_mailboxes" => "use agent_send_message to leave a message",
+        "_mailboxes" => {
+            "HQ keeps its own message plumbing there; to reach a helper use session_message_send, to reach the owner use notify_owner"
+        }
         _ => "the owner edits agent definitions directly",
     }
 }

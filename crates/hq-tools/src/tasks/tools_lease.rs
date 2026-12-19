@@ -741,7 +741,6 @@ impl HqTool for TaskReleaseTool {
             .filter(|cp| !cp.is_empty())
         });
         let scoped = crate::harness_session::is_tasks_scope(&args);
-        let mails_no_one = crate::harness_session::writes_no_mail(&args);
         // Handing work over is the cheapest time to find what it produced, while the agent still
         // has it in context.
         let mut handover_warning = None;
@@ -779,7 +778,7 @@ impl HqTool for TaskReleaseTool {
                 }
             }
         }
-        let (done, previous_status, unblocked) = self.db.with_conn(move |c| {
+        let (done, previous_status) = self.db.with_conn(move |c| {
             t::in_write_tx(c, |c| {
                 check_scope_owns_lease(c, &args, &token)?;
                 let previous_status = match t::lease_for_token(c, &token)? {
@@ -807,21 +806,11 @@ impl HqTool for TaskReleaseTool {
                         &cp,
                     )?;
                 }
-                let unblocked = unblocked_by_transition(c, previous_status.as_deref(), &done.task)?;
-                Ok((done, previous_status, unblocked))
+                Ok((done, previous_status))
             })
         })?;
-        // A release says where the work stands just as task_update does, so it tells the same
-        // people: the agents behind tasks it unblocked, and the owner's review queue. Not on the
-        // tasks scope, whose text must not reach a mailbox or the owner's approvals.
-        if !mails_no_one {
-            notify_unblocked(
-                &self.vault_path,
-                &done.task,
-                &unblocked,
-                self.settings.route_tags,
-            );
-        }
+        // A release says where the work stands just as task_update does, so it tells the owner's
+        // review queue. Not on the tasks scope, whose text must not reach the owner's approvals.
         if !scoped {
             let became_ready = done.task.status == t::STATUS_READY_FOR_REVIEW
                 && previous_status.as_deref() != Some(t::STATUS_READY_FOR_REVIEW);

@@ -288,7 +288,7 @@ pub const OWN_TOOLS_WITHOUT_ASKING: &[&str] = &[
     "harness_session_wait",
     "harness_session_subscribe",
     "harness_session_unsubscribe",
-    "agent_message_send",
+    "session_message_send",
     "team_roster",
     "harness_session_pr_checks",
     "sandbox_request",
@@ -302,7 +302,7 @@ pub const OWN_TOOLS_WITHOUT_ASKING: &[&str] = &[
     "context_read",
     "context_expand",
     "context_related",
-    "context_ask_hq",
+    "context_find",
     "context_note_write",
     "office_part",
 ];

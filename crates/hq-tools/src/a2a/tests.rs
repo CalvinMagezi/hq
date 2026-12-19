@@ -896,7 +896,7 @@ fn the_worker_is_told_who_delegated_what_and_how_to_report() {
         "HQ-7",
         "17 times 23",
         "task_comment_add",
-        "agent_message_send",
+        "session_message_send",
         "led by session hs-root",
         "team_roster",
         "never approval",

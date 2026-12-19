@@ -2916,7 +2916,7 @@ async fn a_spawn_from_inside_a_session_is_a_delegation_and_a_handoff_is_refused(
         let err = spawn.execute(args).await.unwrap_err().to_string();
         assert!(err.contains("delegating session is not running"), "{err}");
     }
-    let handoff = tool(&db, None, "harness_session_handoff");
+    let handoff = tool(&db, None, "work_intake");
     let err = handoff.execute(marked).await.unwrap_err();
     assert_eq!(err.to_string(), SPAWNED_REFUSAL);
 
@@ -3014,7 +3014,7 @@ async fn a_driver_turn_cannot_start_attach_or_link_sessions_and_an_ask_reply_can
 {
     let db = Arc::new(Database::open_memory().unwrap());
     let launch_args = json!({"harness": "claude-code", "cwd": "/srv/x"});
-    for name in ["harness_session_spawn", "harness_session_handoff"] {
+    for name in ["harness_session_spawn", "work_intake"] {
         let err = tool(&db, Some(driver_chat()), name)
             .execute(launch_args.clone())
             .await
@@ -4533,7 +4533,7 @@ fn hq_own_session_tools_are_answered_without_a_question() {
     }
     for inner in [
         "task_comment_add",
-        "agent_message_send",
+        "session_message_send",
         "team_roster",
         "command_request",
     ] {

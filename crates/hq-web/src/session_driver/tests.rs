@@ -617,7 +617,7 @@ fn a_driver_prompt_carries_the_goal_and_the_escalation_limits() {
 #[test]
 fn a_driver_prompt_points_at_lane_quotas_and_carries_no_balance() {
     let prompt = driver_prompt(&row(true), None, "finished", 8);
-    assert!(prompt.contains("call the read-only `lane_quotas` tool"));
+    assert!(prompt.contains("call the read-only `allowance` tool"));
     assert!(prompt.contains("move a failed turn to another lane"));
     assert!(!prompt.contains("used_percent") && !prompt.contains('%'));
 }

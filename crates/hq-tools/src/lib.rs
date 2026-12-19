@@ -6,7 +6,6 @@
 //! browser automation, and workflow orchestration.
 
 pub mod a2a;
-pub mod agent_comm;
 pub mod agents;
 pub mod ask;
 pub mod background_turns;
@@ -20,6 +19,7 @@ pub mod subagent_runs;
 
 pub mod advisor;
 pub mod agent_host;
+pub mod allowance;
 pub mod approval_note;
 pub mod awake_hold;
 pub mod brand;
