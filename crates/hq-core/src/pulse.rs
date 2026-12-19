@@ -33,6 +33,10 @@ pub const MAX_WRAPS: u32 = 3;
 pub const WAKE_LOST_SECS: i64 = 15 * 60;
 /// Tasks touched within this long count as live work; older ones are the park batch's.
 pub const FRESH_SECS: i64 = 48 * 60 * 60;
+/// An episode whose `ask_ref` starts with this follows `ask_owner` cards, not a wrap turn's reply.
+pub const ASK_REF_PREFIX: &str = "ask:";
+/// After the third try went out, an ask with a reversible default waits this long before HQ takes it.
+pub const DEFAULT_GRACE_SECS: i64 = 30 * 60;
 
 /// Where an away episode stands. "Active" and "idle with work" are read from the facts, not kept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -199,6 +203,16 @@ impl Open {
     }
 }
 
+/// The `ask_owner` cards that wait for an answer (not snoozed, not lapsed, not answered).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Asks {
+    pub waiting: u32,
+    /// When the oldest of them was put to the owner.
+    pub oldest: i64,
+    /// How many of them carry a reversible `default_after`.
+    pub defaults: u32,
+}
+
 /// Everything one pass reads, as plain values.
 #[derive(Debug, Clone)]
 pub struct Facts {
@@ -210,6 +224,7 @@ pub struct Facts {
     pub sleep: Option<Sleep>,
     pub live: Live,
     pub open: Open,
+    pub asks: Asks,
     pub hash: String,
     pub progress_hash: String,
     /// The earliest moment a lane the wrap turn could run on is usable again, when none is now.
@@ -260,6 +275,12 @@ pub enum Action {
     },
     /// The owner is back after a dormant stretch: show one card built from the ledgers.
     Return,
+    /// `ask_owner` cards are waiting and the owner is away: start the ladder (the cards' own push
+    /// was try 1).
+    Track,
+    /// Three tries went unseen and the grace passed: answer every waiting ask that has a
+    /// reversible default with it, and say so on the return card.
+    TakeDefaults,
 }
 
 #[derive(Debug, Clone)]
@@ -291,7 +312,19 @@ pub fn plan(ep: &Episode, f: &Facts) -> Step {
         return nothing(next, Why::OwnerHere);
     }
     match ep.state {
-        State::Dormant => nothing(next, Why::Dormant),
+        State::Dormant => {
+            let due = ep.next_wake_at > 0 && f.now >= ep.next_wake_at;
+            if due {
+                next.next_wake_at = 0;
+            }
+            if due && f.asks.defaults > 0 {
+                return Step {
+                    action: Action::TakeDefaults,
+                    next,
+                };
+            }
+            nothing(next, Why::Dormant)
+        }
         State::Waking => {
             if f.now - ep.waking_since >= WAKE_LOST_SECS {
                 next.state = State::Idle;
@@ -302,6 +335,21 @@ pub fn plan(ep: &Episode, f: &Facts) -> Step {
         }
         State::NeedsOwner => ladder(ep, f, next),
         State::Idle => {
+            // A question on a card outranks everything else: no wrap, no waiting for helpers.
+            if f.asks.waiting > 0 {
+                let began = f.asks.oldest.max(ep.owner_seen_at);
+                let first = f.sleep.map_or(began, |s| s.hold(began));
+                next.state = State::NeedsOwner;
+                next.ask_ref = Some(format!("{ASK_REF_PREFIX}cards"));
+                next.urgent = false;
+                next.tries = 1;
+                next.try_due = first + SECOND_TRY_SECS;
+                next.next_try_at = f.sleep.map_or(next.try_due, |s| s.hold(next.try_due));
+                return Step {
+                    action: Action::Track,
+                    next,
+                };
+            }
             if f.live.any() {
                 return nothing(next, Why::LiveWork);
             }
@@ -340,7 +388,19 @@ fn nothing(next: Episode, why: Why) -> Step {
 }
 
 fn ladder(ep: &Episode, f: &Facts, mut next: Episode) -> Step {
-    if f.live.any() {
+    let on_cards = ep
+        .ask_ref
+        .as_deref()
+        .is_some_and(|r| r.starts_with(ASK_REF_PREFIX));
+    if on_cards {
+        // The cards were answered, dismissed, snoozed or lapsed: nothing to repeat.
+        if f.asks.waiting == 0 {
+            next.state = State::Idle;
+            next.ask_ref = None;
+            next.tries = 0;
+            return nothing(next, Why::NoOpenWork);
+        }
+    } else if f.live.any() {
         return nothing(next, Why::LiveWork);
     }
     if f.now < ep.next_try_at {
@@ -356,6 +416,11 @@ fn ladder(ep: &Episode, f: &Facts, mut next: Episode) -> Step {
     if try_n >= MAX_TRIES {
         next.state = State::Dormant;
         next.dormant_since = f.now;
+        next.next_wake_at = if on_cards && f.asks.defaults > 0 {
+            f.now + DEFAULT_GRACE_SECS
+        } else {
+            0
+        };
     } else {
         (next.try_due, next.next_try_at) = next_try(ep.try_due, f.now, f.sleep);
     }
@@ -404,5 +469,7 @@ pub fn after_wrap(
     next
 }
 
+#[cfg(test)]
+mod eval;
 #[cfg(test)]
 mod tests;

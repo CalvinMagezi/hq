@@ -129,8 +129,10 @@ Inbox, and its questions and answers live in `owner_asks` (`sql/230_owner_asks.s
 - **Risk is worked out by HQ.** Any sensitive word in the ask (`quick_replies::is_sensitive`: money,
   delete, publish, access, credentials) makes it R2 whatever the model says; the model may only say
   R0 or R1. An R2 ask is shown in full but has no lock-screen button. `default_after` (HQ takes the
-  recommended option after three unanswered tries) is accepted only on a single-choice, R0 ask; it is
-  stored for the pulse, and nothing here acts on it yet.
+  recommended option after three unanswered tries) is accepted only on a single-choice, R0 ask; the
+  pulse (`hq_web::pulse::asks`) takes it half an hour after the third try, by answering through the same
+  answer path the owner uses, with a ledger row first so the resume turn is told "HQ chose, not the
+  owner" and the return card counts it.
 - **An answer approves nothing else.** No gate reads an `ask_owner` key, `needs_owner` is false for
   the tool, and a test checks that an answer leaves every other call's gate at Ask. A sensitive
   option still raises its own approval card when the model acts on it.

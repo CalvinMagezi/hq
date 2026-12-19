@@ -232,6 +232,36 @@ pub fn view_by_item(c: &rusqlite::Connection, item_id: &str) -> Result<Option<(A
     .optional()?)
 }
 
+/// An ask that still waits and is not snoozed, for the pulse's ladder and its defaults.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WaitingAsk {
+    pub ask: Ask,
+    pub item_id: String,
+}
+
+/// The asks whose card is open (not answered, dismissed or lapsed) and not snoozed, oldest first.
+/// One indexed read; no chat text beyond what the pulse needs to answer a default.
+pub fn waiting(c: &rusqlite::Connection, now: i64) -> Result<Vec<WaitingAsk>> {
+    let mut stmt = c.prepare(&format!(
+        "SELECT {COLS_A}, v.id FROM owner_asks a JOIN value_items v ON v.id = a.item_id
+         WHERE a.answers_json IS NULL AND a.expires_at > ?1
+           AND (a.snoozed_until IS NULL OR a.snoozed_until <= ?1)
+           AND v.state IN ('pending', 'routed', 'delivered')
+           AND (v.expires_at IS NULL OR v.expires_at > datetime(?1, 'unixepoch'))
+         ORDER BY a.created_at"
+    ))?;
+    let rows = stmt
+        .query_map([now], |r| {
+            Ok(WaitingAsk {
+                ask: row(r)?,
+                item_id: r.get(18)?,
+            })
+        })?
+        .filter_map(|r| r.ok())
+        .collect();
+    Ok(rows)
+}
+
 /// Removes an ask whose card was withdrawn before anyone saw it.
 pub fn remove(db: &Database, id: &str) -> Result<()> {
     db.with_conn(|c| {

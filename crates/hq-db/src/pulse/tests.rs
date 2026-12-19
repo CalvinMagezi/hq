@@ -189,3 +189,95 @@ fn the_summary_names_the_state_and_the_last_things_done() {
     })
     .unwrap();
 }
+
+fn ask(db: &Database, id: &str, risk: &str, default: Option<&str>, created: i64) -> String {
+    use crate::owner_asks::{self, Ask};
+    use hq_core::types::{ValueItem, ValueKind};
+    let key = format!("owner-approval:web:main:ask_owner:{id}");
+    let item = ValueItem::new("owner-ask", ValueKind::ActionNeeded, "t", "b")
+        .with_dedup_key(key.clone())
+        .owner_only(true);
+    crate::value_items::insert(db, &item).unwrap();
+    let questions = r#"[{"id":"next","header":"Next","question":"Which?","multi":false,"options":[{"id":"a","label":"A"},{"id":"b","label":"B"}]}]"#;
+    owner_asks::insert(
+        db,
+        &Ask {
+            id: id.into(),
+            scope: "web:main".into(),
+            dedup_key: key,
+            item_id: Some(item.id.clone()),
+            title: "t".into(),
+            context: String::new(),
+            urgency: "today".into(),
+            risk: risk.into(),
+            task_id: None,
+            initiative_id: None,
+            confidence: None,
+            questions_json: questions.into(),
+            default_after_json: default.map(|o| format!(r#"{{"option":"{o}","after":"try3"}}"#)),
+            answers_json: None,
+            snoozed_until: None,
+            created_at: created,
+            answered_at: None,
+            expires_at: created + 86_400,
+        },
+    )
+    .unwrap();
+    item.id
+}
+
+#[test]
+fn waiting_asks_are_counted_and_only_a_reversible_default_counts_as_one() {
+    let db = Database::open_memory().unwrap();
+    let now = chrono::Utc::now().timestamp();
+    ask(&db, "old", "R1", None, now - 600);
+    ask(&db, "dflt", "R0", Some("a"), now - 300);
+    let snoozed = ask(&db, "snz", "R0", Some("b"), now - 200);
+    crate::owner_asks::snooze(&db, "snz", now + 3600).unwrap();
+    let _ = snoozed;
+    // R1 with a default (a model asked for it anyway) is never taken.
+    ask(&db, "r1dflt", "R1", Some("a"), now - 100);
+    db.with_conn(|c| {
+        let g = gather(c, THREAD, now, 0)?;
+        assert_eq!(g.asks.waiting, 3, "the snoozed one does not wait");
+        assert_eq!(g.asks.oldest, now - 600);
+        assert_eq!(g.asks.defaults, 1);
+        let dflt = crate::owner_asks::waiting(c, now)?
+            .into_iter()
+            .find(|w| w.ask.id == "dflt")
+            .unwrap();
+        assert_eq!(default_of(&dflt.ask), Some(("next".into(), "a".into())));
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn an_answered_dismissed_or_lapsed_ask_no_longer_waits_and_a_default_is_remembered() {
+    let db = Database::open_memory().unwrap();
+    let now = chrono::Utc::now().timestamp();
+    let item = ask(&db, "x", "R0", Some("a"), now - 100);
+    db.with_conn(|c| {
+        assert_eq!(gather(c, THREAD, now, 0)?.asks.waiting, 1);
+        assert!(!default_taken(c, "x")?);
+        log(c, THREAD, now, KIND_DEFAULT_TAKEN, "x")?;
+        assert!(default_taken(c, "x")?);
+        forget_default(c, "x")?;
+        assert!(!default_taken(c, "x")?);
+        Ok(())
+    })
+    .unwrap();
+    crate::value_items::answer_by_id(&db, &item, "dismissed").unwrap();
+    db.with_conn(|c| {
+        assert_eq!(gather(c, THREAD, now, 0)?.asks.waiting, 0);
+        Ok(())
+    })
+    .unwrap();
+    // A lapsed ask is not waiting either.
+    ask(&db, "late", "R0", None, now - 2 * 86_400);
+    db.with_conn(|c| {
+        assert_eq!(gather(c, THREAD, now, 0)?.asks.waiting, 0);
+        Ok(())
+    })
+    .unwrap();
+}
