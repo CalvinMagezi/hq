@@ -1,4 +1,4 @@
-//! The handover packet and the audit rows behind `harness_session_handover`.
+//! The handover packet and the audit rows behind `helper_handover`.
 //!
 //! The packet is what the next session needs to continue the work without asking: where the
 //! branch stands, what is done, what is left, what not to try again. It is stored on the task

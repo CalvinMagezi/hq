@@ -104,7 +104,7 @@ pub(crate) fn alerts_owner(
 /// The tools whose approval card is a helper start (`owner-approval:<chat>:<tool>:<digest>`).
 const HELPER_START_TOOLS: [&str; 3] = [
     "harness_session_spawn",
-    "harness_session_handoff",
+    "work_intake",
     "harness_session_resume",
 ];
 

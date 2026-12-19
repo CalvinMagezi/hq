@@ -97,7 +97,7 @@ pub(super) fn default_prompt(task: &t::Task, acceptance: &str) -> String {
     prompt
 }
 
-/// The prompt a `harness_session_handoff` call with `args` would type that its arguments do not
+/// The prompt a `work_intake` call with `args` would type that its arguments do not
 /// spell out: the stored task's text, when the call writes no `prompt` of its own and works on a
 /// task already filed (`task_id`, or an `external_id` an earlier call used). `None` when the
 /// arguments carry everything the agent will be told. An approval of the call is bound to this

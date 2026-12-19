@@ -152,7 +152,7 @@ async fn the_notes_profile_writes_notes_and_files_tasks_and_nothing_more() {
         "config_edit",
         "file_edit_batch",
         "agent_delegate",
-        "agent_message_send",
+        "session_message_send",
         "harness_session_spawn",
         "hq_ask",
         "task_delete",

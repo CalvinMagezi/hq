@@ -31,7 +31,7 @@ The balance belongs to whichever account owns the token HQ resolves, which may n
 
 ## Surfaces
 
-- Tool `copilot_credits` (owner sessions, read-only, `refresh` defaults to true and stores a sample first).
+- Tool `allowance` with `view: "copilot"` (was `copilot_credits`; owner sessions, read-only, `refresh` defaults to true and stores a sample first).
 - REST `GET /api/copilot-usage`: `{active, quota, burn, samples}`, with the live read cached for 60 seconds. `{active: false}` without a Copilot backend.
 - Web: a "Copilot credits" section on the Settings page and a `N left` chip in the header, both polling every 60 seconds.
 

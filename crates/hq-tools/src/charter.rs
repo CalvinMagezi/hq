@@ -566,13 +566,6 @@ pub fn classify(tool: &str, args: &Value, cwd: Option<&str>) -> Option<Classifie
                 },
             ))
         }
-        "agent_send_message" => Some(Work(
-            Class::HelperMessages,
-            Call {
-                recipient: text(args, "recipient"),
-                ..Call::default()
-            },
-        )),
         "harness_session_send" => Some(Work(
             Class::HelperMessages,
             Call {

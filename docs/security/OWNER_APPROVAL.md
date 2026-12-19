@@ -43,7 +43,7 @@ off everywhere.
 - scheduling an unattended turn: `watch_create`. A watch firing runs later with the owner's tools
   and nobody to ask, so the model (or text it read) setting one up is asked about once, here
 - installing coding helpers and opening their sign-in on a computer (`helper_setup` with `setup`, `install` or `login`): one approval for the whole batch, asked in every mode but bypass; `docs/HELPER_SETUP.md`
-- other machines and agents: `host_add`, `host_send`, `agent_send_message`, and starting a coding agent (`harness_session_spawn`, `harness_session_handoff`, `agent_delegate`), which is as strong as `bash`. Steering an agent already started (`harness_session_send`, `harness_session_answer`) does not ask in a clean session; see below for a tainted one
+- other machines and agents: `host_add`, `host_send`, and starting a coding agent (`harness_session_spawn`, `work_intake`, `agent_delegate`), which is as strong as `bash`. Steering an agent already started (`harness_session_send`, `harness_session_answer`) does not ask in a clean session; see below for a tainted one
 - a command on one of the owner's computers (`host_run`): the computer, the folder and the command as a list of words, shown verbatim on the card with each word quoted so no two commands look alike. Like the calendar changes it asks in every mode but bypass and in a clean chat, except for a fixed set of read-only looks (`which`, `--version`, `--help`, `ls`/`cat`/`head`, and `sed -n` printing numbered lines, inside a project folder, `git status|log|diff`, `gh ... view|list|status`: `crates/hq-tools/src/host_run/probe.rs`) that run with no card in the owner's own chat (`which`, `--version` and `--help` also after it read outside text; the ones that read files, history or GitHub only before it, except that a chat whose only outside text came from an earlier local look (`ls`, `cat`, `head`, `sed -n`, `git ...`, never `gh`) taints softly, `taint::SOFT_SOURCE`, and still lets another local look run: any other source replaces the soft one, for the rest of the turn and in the next turn's stamp), and that ask like any command otherwise or when nobody is there to ask, never runs in a turn with nobody to ask, and is refused to a helper, a team or a connector. The tool runs only with a marker the governance layer sets after spending an approval of exactly those arguments, so another word, folder or computer needs its own approval and one approval is one run, except that the owner can allow one workspace kind (`git commit`, `cargo test`, ...) in one folder on one computer for one chat for 8 hours (`owner_command_grants`); a cloud command from a short list of programs can be allowed by its exact label (below); every other sensitive command (a push outside `hq/`, delete, anything that runs another program) never gets that offer. Secrets on the command line are refused before any card, and what it prints taints the chat like other outside text. `docs/AGENT_HOST.md`, "Running a command from chat"
 - moving an office file's original to the trash: `office_file` with `action: confirm` (the HQ Suite; the original stays recoverable for 30 days, and `status`, `shrink`, `abandon` and `undo` never ask)
 - exports to a path: `convert_from_markdown`, `vault_export` and `vault_export_pdf` when given `output`
@@ -325,7 +325,7 @@ counted approval toward a rule are the single card's own. R2 and R3 never batch.
   (`hq_core::approval_key::args_digest`, shared with the connector).
 - A call that acts on stored text its arguments do not carry is bound to that text too
   (`hq_tools::approval_note::stored_text` and `bound_digest`). Today that is
-  `harness_session_handoff` with no `prompt` of its own, which types the task's title, description
+  `work_intake` with no `prompt` of its own, which types the task's title, description
   and acceptance criteria into the agent: the request quotes that prompt as it stands, its hash is
   folded into the digest, and the text is read again just before the call runs. If the task was
   edited after the owner approved, nothing runs and the next call asks about the new text. The
@@ -486,7 +486,7 @@ route and no shortcut. The answered card stays in the chat for a moment with "Ap
 `governance::owner_approval::zone_of` sorts every tool into a zone:
 
 - **A, never asked:** notes, tasks, research and web reads, and starting, briefing or delegating
-  to a helper (`harness_session_spawn`, `harness_session_handoff`, `agent_delegate`).
+  to a helper (`harness_session_spawn`, `work_intake`, `agent_delegate`).
 - **B, asked and pushed:** where work leaves HQ or changes the machine: shell and file edits
   (unless a folder allow covers them), git and GitHub, mail and messages, input to another
   agent, deleting tasks, the owner's other accounts.

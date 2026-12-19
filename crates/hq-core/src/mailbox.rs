@@ -1,6 +1,10 @@
-//! Agent Mailbox — point-to-point messaging between harnesses.
+//! Vault mailboxes: files in `.vault/_mailboxes/{id}/`, read by the daemon and the relays.
 //!
-//! Each harness gets a mailbox directory at `.vault/_mailboxes/{harness-id}/`.
+//! Agents no longer message each other here (they use task-thread messages, `session_message_send`),
+//! and tasks no longer mail tagged agents. What is left is machinery: `agent-worker` (events the
+//! daemon reasons about) and `relay` (drained, since chat relays carry chat only).
+//!
+//! Each mailbox gets a directory at `.vault/_mailboxes/{harness-id}/`.
 //! Messages are atomic JSON files (tmp + rename) consumed in FIFO order.
 //!
 //! Lives in `hq-core` because `hq-daemon`, `hq-relay`, `hq-web`, `hq-tools`,
@@ -150,115 +154,6 @@ pub fn peek_messages(vault_path: &Path, harness_id: &str) -> Result<Vec<MailboxM
 /// `hq-agent`, which `hq-daemon` itself depends on — can still tag their
 /// messages. See FEATURE-REQUESTS.md FR-001b.
 pub const META_INTERRUPT: &str = "interrupt";
-
-/// Broadcast a message to all harnesses with mailboxes, except the relay's: a
-/// broadcast is never a chat message.
-pub fn broadcast(
-    vault_path: &Path,
-    from: &str,
-    msg_type: MailboxMessageType,
-    content: &str,
-) -> Result<usize> {
-    broadcast_with_meta(vault_path, from, msg_type, content, &[])
-}
-
-/// Same as [`broadcast`], with caller-supplied metadata attached to every
-/// copy — e.g. `("interrupt", "true")` so `notif_gate::gate_decision` treats
-/// a `Nudge` as urgent instead of falling through to the learned gate. See
-/// FEATURE-REQUESTS.md FR-001b.
-pub fn broadcast_with_meta(
-    vault_path: &Path,
-    from: &str,
-    msg_type: MailboxMessageType,
-    content: &str,
-    meta: &[(&str, &str)],
-) -> Result<usize> {
-    let mailbox_base = vault_path.join(MAILBOX_DIR);
-    if !mailbox_base.exists() {
-        return Ok(0);
-    }
-
-    let harnesses: Vec<String> = std::fs::read_dir(&mailbox_base)?
-        .filter_map(|e| e.ok())
-        .filter(|e| e.path().is_dir())
-        .map(|e| e.file_name().to_string_lossy().to_string())
-        .filter(|name| name != from && !name.eq_ignore_ascii_case(RELAY_MAILBOX))
-        .collect();
-
-    let mut sent = 0;
-    for harness in &harnesses {
-        let mut msg = new_message(from, harness, msg_type.clone(), None, content, None);
-        for (k, v) in meta {
-            msg.meta.insert((*k).to_string(), (*v).to_string());
-        }
-        if send_message(vault_path, &msg).is_ok() {
-            sent += 1;
-        }
-    }
-
-    Ok(sent)
-}
-
-/// `MailboxMessage.meta` key carrying a task's internal id, set by
-/// [`notify_tagged_agents`] so a recipient can look the task up directly
-/// instead of parsing it back out of `subject`/`content`.
-pub const META_TASK_ID: &str = "task_id";
-
-/// Push a `Direct` message to every tag in `tags` that already has a mailbox
-/// (`_mailboxes/<tag>/` exists) — the same discovery rule [`broadcast`] uses,
-/// so `hermes`/`hq`-style routing tags work with zero extra config. Called
-/// synchronously right after a task create/update from both the MCP tool
-/// layer (`hq-tools::tasks`) and the web REST layer (`hq-web::tasks_api`),
-/// so routing is identical regardless of who filed the task. Nothing here
-/// polls anything — see docs/plans/native-tasks for why a poll isn't needed
-/// once tasks live in `hq-db` instead of an external API.
-pub fn notify_tagged_agents(
-    vault_path: &Path,
-    task_id: &str,
-    display_id: &str,
-    title: &str,
-    tags: &[String],
-) -> Result<usize> {
-    notify_tagged_agents_with(
-        vault_path,
-        task_id,
-        display_id,
-        &format!("New/updated task: {title}"),
-        tags,
-    )
-}
-
-/// Same routing as [`notify_tagged_agents`], with the message body chosen by
-/// the caller (e.g. "Unblocked: ..." when a dependency completes).
-pub fn notify_tagged_agents_with(
-    vault_path: &Path,
-    task_id: &str,
-    display_id: &str,
-    content: &str,
-    tags: &[String],
-) -> Result<usize> {
-    let mut sent = 0;
-    for tag in tags {
-        let mailbox_dir = vault_path.join(MAILBOX_DIR).join(tag);
-        if !mailbox_dir.exists() {
-            continue;
-        }
-        let mut msg = new_message(
-            "tasks",
-            tag,
-            MailboxMessageType::Direct,
-            Some(display_id),
-            content,
-            None,
-        );
-        msg.meta
-            .insert(META_TASK_ID.to_string(), task_id.to_string());
-        if send_message(vault_path, &msg).is_ok() {
-            sent += 1;
-        }
-    }
-    Ok(sent)
-}
 
 /// Create a new mailbox message with generated ID and timestamp.
 pub fn new_message(
@@ -453,44 +348,6 @@ mod tests {
         assert!(received[0].content.contains("message 0"));
         assert!(received[1].content.contains("message 1"));
         assert!(received[2].content.contains("message 2"));
-    }
-
-    #[test]
-    fn test_broadcast() {
-        let tmp = TempDir::new().unwrap();
-        let vault = tmp.path();
-
-        // Create mailbox dirs for 3 agents
-        ensure_mailbox(vault, "agent-a").unwrap();
-        ensure_mailbox(vault, "agent-b").unwrap();
-        ensure_mailbox(vault, "agent-c").unwrap();
-
-        let sent = broadcast(
-            vault,
-            "agent-a",
-            MailboxMessageType::Idle,
-            "I'm idle, available for work.",
-        )
-        .unwrap();
-
-        assert_eq!(sent, 2); // b and c, not a (sender excluded)
-
-        assert_eq!(message_count(vault, "agent-b").unwrap(), 1);
-        assert_eq!(message_count(vault, "agent-c").unwrap(), 1);
-        assert_eq!(message_count(vault, "agent-a").unwrap(), 0);
-    }
-
-    // A broadcast (which any caller can make) must never land in the relay mailbox.
-    #[test]
-    fn a_broadcast_never_reaches_the_relay_mailbox() {
-        let tmp = TempDir::new().unwrap();
-        let vault = tmp.path();
-        ensure_mailbox(vault, RELAY_MAILBOX).unwrap();
-        ensure_mailbox(vault, "agent-b").unwrap();
-        let sent = broadcast(vault, "agent-a", MailboxMessageType::Nudge, "hello").unwrap();
-        assert_eq!(sent, 1);
-        assert_eq!(message_count(vault, RELAY_MAILBOX).unwrap(), 0);
-        assert_eq!(message_count(vault, "agent-b").unwrap(), 1);
     }
 
     /// Write a message backdated past the archival cutoff.

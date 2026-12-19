@@ -14,9 +14,9 @@ use super::taint::TaintTracker;
 /// injected text with its own tools.
 const NO_ASK_DENIED_TOOLS: &[&str] = &[
     "harness_session_spawn",
-    "harness_session_handoff",
+    "work_intake",
     "harness_session_resume",
-    "harness_session_handover",
+    "helper_handover",
     "agent_delegate",
     "harness_session_send",
 ];
@@ -682,9 +682,9 @@ mod tests {
         );
         for tool in [
             "harness_session_spawn",
-            "harness_session_handoff",
+            "work_intake",
             "harness_session_resume",
-            "harness_session_handover",
+            "helper_handover",
             "agent_delegate",
         ] {
             assert!(

@@ -4,7 +4,6 @@ use super::from_note::{
 use super::placement::prefix_slug;
 use super::*;
 use hq_core::config::{DecisionMode, SITE_TASK_PLACEMENT};
-use hq_core::mailbox;
 use hq_db::tasks as t;
 use hq_llm::decision::Decisions;
 use hq_tool_api::util::generate_id;
@@ -22,8 +21,8 @@ fn tools() -> Vec<Box<dyn HqTool>> {
 }
 
 #[test]
-fn factory_returns_thirty_six_tools() {
-    assert_eq!(tools().len(), 36);
+fn factory_returns_thirty_five_tools() {
+    assert_eq!(tools().len(), 35);
 }
 
 /// The task tools ride in every phone request, so their descriptions are short. Short must not
@@ -304,11 +303,10 @@ async fn task_create_with_an_external_id_is_idempotent_per_space() {
 }
 
 #[tokio::test]
-async fn subtasks_dependencies_and_unblock_notifications() {
+async fn subtasks_and_dependencies() {
     let db = Arc::new(Database::open_memory().unwrap());
     let vault_dir = tempfile::tempdir().unwrap();
     let vault_path = vault_dir.path().to_path_buf();
-    std::fs::create_dir_all(vault_path.join(mailbox::MAILBOX_DIR).join("reviewer")).unwrap();
     let vault = Arc::new(VaultClient::new(vault_path.clone()).unwrap());
     let tools = create_task_tools(vault_path.clone(), vault, db.clone());
     let tool = |name: &str| tools.iter().find(|t| t.name() == name).unwrap();
@@ -347,18 +345,10 @@ async fn subtasks_dependencies_and_unblock_notifications() {
         "starting a blocked task should warn, not fail"
     );
 
-    let inbox = vault_path.join(mailbox::MAILBOX_DIR).join("reviewer");
-    let count_messages = || walk_files(&inbox);
-    let before = count_messages();
     tool("task_update")
         .execute(json!({ "id": child_id, "status": "complete" }))
         .await
         .unwrap();
-    assert_eq!(
-        count_messages(),
-        before + 1,
-        "completing the blocker notifies the dependent's tags"
-    );
 
     let got = tool("task_get")
         .execute(json!({ "id": parent_id }))
@@ -389,23 +379,6 @@ async fn subtasks_dependencies_and_unblock_notifications() {
         .await
         .unwrap();
     assert_eq!(deleted["deleted_ids"].as_array().unwrap().len(), 2);
-}
-
-fn walk_files(dir: &std::path::Path) -> usize {
-    std::fs::read_dir(dir)
-        .map(|entries| {
-            entries
-                .filter_map(|e| e.ok())
-                .map(|e| {
-                    if e.path().is_dir() {
-                        walk_files(&e.path())
-                    } else {
-                        1
-                    }
-                })
-                .sum()
-        })
-        .unwrap_or(0)
 }
 
 /// The value item fires only on the actual transition into
@@ -1183,25 +1156,6 @@ async fn a_launched_agent_reaches_only_its_own_task_through_the_task_tools() {
 
 // ─── the tasks scope ────────────────────────────────────────────────────
 
-fn mailbox_files(vault: &std::path::Path, tag: &str) -> usize {
-    fn count(dir: &std::path::Path) -> usize {
-        std::fs::read_dir(dir)
-            .map(|rd| {
-                rd.flatten()
-                    .map(|e| {
-                        if e.path().is_dir() {
-                            count(&e.path())
-                        } else {
-                            1
-                        }
-                    })
-                    .sum()
-            })
-            .unwrap_or(0)
-    }
-    count(&vault.join("_mailboxes").join(tag))
-}
-
 struct ScopeFixture {
     _vault: tempfile::TempDir,
     path: PathBuf,
@@ -1210,12 +1164,9 @@ struct ScopeFixture {
 }
 
 impl ScopeFixture {
-    fn new(tags_with_mailbox: &[&str]) -> Self {
+    fn new() -> Self {
         let vault = tempfile::tempdir().unwrap();
         let path = vault.path().to_path_buf();
-        for tag in tags_with_mailbox {
-            std::fs::create_dir_all(path.join("_mailboxes").join(tag)).unwrap();
-        }
         let db = Arc::new(Database::open_memory().unwrap());
         let client = Arc::new(VaultClient::new(path.clone()).unwrap());
         let tools = create_task_tools(path.clone(), client, db.clone());
@@ -1236,31 +1187,15 @@ impl ScopeFixture {
     }
 }
 
-/// The owner is not asked to approve a task Claude files through the connector, so that task
-/// must not push text at an agent or the owner's chat: tags and assignees are kept as the
-/// task's own labels, and no mailbox hears of the create, the update or the unblock.
+/// A task Claude files through the connector keeps its tags and assignees as the task's own
+/// labels, and is attributed to the connection.
 #[tokio::test]
-async fn a_connector_task_keeps_its_tags_and_assignees_but_mails_no_one() {
-    let fx = ScopeFixture::new(&["relay", "claude-code"]);
+async fn a_connector_task_keeps_its_tags_and_assignees() {
+    let fx = ScopeFixture::new();
     let connector = |mut args: serde_json::Value| {
         args[crate::harness_session::CONNECTOR_ARG] = json!("Claude on the web");
         args
     };
-
-    // Control: the same call from the owner reaches both mailboxes.
-    fx.tool("task_create")
-        .execute(json!({"title": "owner task", "tags": ["relay"], "assignees": ["claude-code"]}))
-        .await
-        .unwrap();
-    assert!(
-        mailbox_files(&fx.path, "relay") >= 1,
-        "the control must deliver"
-    );
-    assert!(mailbox_files(&fx.path, "claude-code") >= 1);
-    let before = (
-        mailbox_files(&fx.path, "relay"),
-        mailbox_files(&fx.path, "claude-code"),
-    );
 
     let made = fx
         .tool("task_create")
@@ -1282,20 +1217,12 @@ async fn a_connector_task_keeps_its_tags_and_assignees_but_mails_no_one() {
         })))
         .await
         .unwrap();
-    let after = (
-        mailbox_files(&fx.path, "relay"),
-        mailbox_files(&fx.path, "claude-code"),
-    );
-    assert_eq!(
-        before, after,
-        "no mailbox hears of a connector's task writes"
-    );
 }
 
 /// A claude.ai connection's writes carry its own name, and nobody else may borrow that name.
 #[tokio::test]
 async fn a_connector_write_is_attributed_to_the_connection() {
-    let fx = ScopeFixture::new(&[]);
+    let fx = ScopeFixture::new();
     let create = fx.tool("task_create");
     let mut args = json!({"title": "from Claude", "created_by": "the owner"});
     args[crate::harness_session::CONNECTOR_ARG] = json!("Claude on the web");
@@ -1313,7 +1240,7 @@ async fn a_connector_write_is_attributed_to_the_connection() {
 /// A tasks-scope connector grant works its own leases like the tasks key does, under its own name.
 #[tokio::test]
 async fn a_tasks_scope_connector_can_claim_heartbeat_and_release() {
-    let fx = ScopeFixture::new(&[]);
+    let fx = ScopeFixture::new();
     let marked = |mut args: serde_json::Value| {
         args[crate::harness_session::TASKS_SCOPE_ARG] = json!(true);
         args[crate::harness_session::CONNECTOR_ARG] = json!("Claude");
@@ -1352,7 +1279,7 @@ async fn a_tasks_scope_connector_can_claim_heartbeat_and_release() {
 /// Bulk items carry the call's connection, never one an item names for itself.
 #[tokio::test]
 async fn bulk_items_take_the_connection_from_the_call_only() {
-    let fx = ScopeFixture::new(&[]);
+    let fx = ScopeFixture::new();
     let mut args = json!({"tasks": [{"title": "a"}, {"title": "b", crate::harness_session::CONNECTOR_ARG: "forged"}]});
     args[crate::harness_session::CONNECTOR_ARG] = json!("Claude");
     let made = fx.tool("task_create_many").execute(args).await.unwrap();
@@ -1383,27 +1310,11 @@ fn tasks_scope(mut args: serde_json::Value) -> serde_json::Value {
     args
 }
 
-/// The tasks key must not be a way to put text in front of an agent or the owner's chat:
-/// a routing tag names a mailbox that the relay, the agent worker and harnesses drain.
+/// The tasks key sets no tags: a tag is a label the owner chose, not the caller's to write.
 #[tokio::test]
-async fn the_tasks_scope_sets_no_routing_tags_and_writes_no_mailbox() {
-    let fx = ScopeFixture::new(&["relay", "agent-worker", "claude-code"]);
+async fn the_tasks_scope_sets_no_tags() {
+    let fx = ScopeFixture::new();
     let create = fx.tool("task_create");
-
-    // Control: without the scope marker the same call does reach the mailboxes.
-    create
-        .execute(json!({"title": "owner task", "tags": ["relay", "claude-code"]}))
-        .await
-        .unwrap();
-    assert!(
-        mailbox_files(&fx.path, "relay") >= 1,
-        "the control must deliver"
-    );
-    let before = (
-        mailbox_files(&fx.path, "relay"),
-        mailbox_files(&fx.path, "agent-worker"),
-        mailbox_files(&fx.path, "claude-code"),
-    );
 
     let made = create
         .execute(tasks_scope(json!({
@@ -1418,28 +1329,17 @@ async fn the_tasks_scope_sets_no_routing_tags_and_writes_no_mailbox() {
         made["created_by"], "mcp:tasks",
         "and cannot choose who it writes as"
     );
-    let after = (
-        mailbox_files(&fx.path, "relay"),
-        mailbox_files(&fx.path, "agent-worker"),
-        mailbox_files(&fx.path, "claude-code"),
-    );
-    assert_eq!(
-        before, after,
-        "no mailbox may receive anything from the tasks scope"
-    );
 }
 
 #[tokio::test]
-async fn the_tasks_scope_cannot_retag_or_renotify_through_an_update() {
-    let fx = ScopeFixture::new(&["relay", "claude-code"]);
+async fn the_tasks_scope_cannot_retag_through_an_update() {
+    let fx = ScopeFixture::new();
     let made = fx
         .tool("task_create")
         .execute(json!({"title": "owner task", "tags": ["relay"]}))
         .await
         .unwrap();
     let id = made["id"].as_str().unwrap().to_string();
-    let delivered = mailbox_files(&fx.path, "relay");
-    assert!(delivered >= 1);
 
     let updated = fx
         .tool("task_update")
@@ -1457,31 +1357,26 @@ async fn the_tasks_scope_cannot_retag_or_renotify_through_an_update() {
         json!(["relay"]),
         "but the tag set is not theirs to change"
     );
-    assert_eq!(
-        mailbox_files(&fx.path, "relay"),
-        delivered,
-        "and an update does not notify"
-    );
 
-    assert_eq!(mailbox_files(&fx.path, "claude-code"), 0);
-
-    // Control: the owner's own update still notifies the tag it adds.
-    fx.tool("task_update")
+    // Control: the owner's own update still sets the tag.
+    let owner = fx
+        .tool("task_update")
         .execute(json!({"id": id, "status": "to_do", "tags": ["relay", "claude-code"]}))
         .await
         .unwrap();
+    let tags = owner["tags"].as_array().unwrap();
     assert!(
-        mailbox_files(&fx.path, "claude-code") >= 1,
-        "the control must deliver"
+        tags.contains(&json!("claude-code")) && tags.contains(&json!("relay")),
+        "{owner}"
     );
 }
 
 /// A lease token is proof of who is acting, so one taken with the full key must not let a
 /// tasks-scope caller write under that name.
-/// An assignee is mailed like a routing tag, so the tasks scope can set neither.
+/// An assignee is the owner's choice, so the tasks scope can set neither assignees nor tags.
 #[tokio::test]
 async fn the_tasks_scope_assigns_no_one() {
-    let fx = ScopeFixture::new(&["reviewer"]);
+    let fx = ScopeFixture::new();
     let made = fx
         .tool("task_create")
         .execute(tasks_scope(
@@ -1498,24 +1393,21 @@ async fn the_tasks_scope_assigns_no_one() {
         .await
         .unwrap();
     assert_eq!(updated["assignees"], json!([]), "{updated}");
-    assert_eq!(mailbox_files(&fx.path, "reviewer"), 0);
 
-    // Control: the owner's assignment is mailed.
-    fx.tool("task_update")
+    // Control: the owner's assignment is kept.
+    let owner = fx
+        .tool("task_update")
         .execute(json!({"id": made["id"], "assignees": ["reviewer"]}))
         .await
         .unwrap();
-    assert!(
-        mailbox_files(&fx.path, "reviewer") >= 1,
-        "the control must deliver"
-    );
+    assert_eq!(owner["assignees"], json!(["reviewer"]), "{owner}");
 }
 
 /// The scope edits text only on tasks filed as `mcp:tasks`, so no other caller may file or
 /// write under that name.
 #[tokio::test]
 async fn only_the_tasks_scope_writes_under_its_name() {
-    let fx = ScopeFixture::new(&[]);
+    let fx = ScopeFixture::new();
     for name in ["mcp:tasks", "mcp:tasks/laptop", "mcp:tasks\u{200b}/laptop"] {
         let filed = fx
             .tool("task_create")
@@ -1537,7 +1429,7 @@ async fn only_the_tasks_scope_writes_under_its_name() {
 
 #[tokio::test]
 async fn the_tasks_scope_cannot_write_under_a_lease_it_did_not_take() {
-    let fx = ScopeFixture::new(&[]);
+    let fx = ScopeFixture::new();
     let made = fx
         .tool("task_create")
         .execute(json!({"title": "owner task"}))
@@ -1574,7 +1466,7 @@ async fn the_tasks_scope_cannot_write_under_a_lease_it_did_not_take() {
 
 #[tokio::test]
 async fn the_tasks_scope_sees_who_holds_a_task_but_not_where_they_work() {
-    let fx = ScopeFixture::new(&[]);
+    let fx = ScopeFixture::new();
     let made = fx
         .tool("task_create")
         .execute(json!({"title": "owner task"}))
@@ -1611,7 +1503,7 @@ async fn the_tasks_scope_sees_who_holds_a_task_but_not_where_they_work() {
 
 #[tokio::test]
 async fn the_tasks_scope_sees_a_resume_point_without_machine_paths() {
-    let fx = ScopeFixture::new(&[]);
+    let fx = ScopeFixture::new();
     let made = fx
         .tool("task_create")
         .execute(json!({"title": "a"}))
@@ -1646,7 +1538,7 @@ async fn the_tasks_scope_sees_a_resume_point_without_machine_paths() {
 
 #[tokio::test]
 async fn the_tasks_scope_neither_sees_nor_adds_note_links() {
-    let fx = ScopeFixture::new(&[]);
+    let fx = ScopeFixture::new();
     let made = fx
         .tool("task_create")
         .execute(json!({"title": "owner task", "links": [
@@ -1675,8 +1567,8 @@ async fn the_tasks_scope_neither_sees_nor_adds_note_links() {
 }
 
 #[tokio::test]
-async fn the_tasks_scope_comments_as_itself_and_completing_a_task_notifies_no_one() {
-    let fx = ScopeFixture::new(&["relay"]);
+async fn the_tasks_scope_comments_as_itself() {
+    let fx = ScopeFixture::new();
     let blocker = fx
         .tool("task_create")
         .execute(json!({"title": "blocker"}))
@@ -1684,32 +1576,9 @@ async fn the_tasks_scope_comments_as_itself_and_completing_a_task_notifies_no_on
         .unwrap();
     let dependent = fx
         .tool("task_create")
-        .execute(json!({"title": "dependent", "tags": ["relay"], "depends_on": [blocker["id"]]}))
+        .execute(json!({"title": "dependent", "depends_on": [blocker["id"]]}))
         .await
         .unwrap();
-    let delivered = mailbox_files(&fx.path, "relay");
-
-    // Control: the same completion without the scope marker does notify the dependent's tag,
-    // so the unchanged count below is not just a dependency that never unblocked.
-    let control_blocker = fx
-        .tool("task_create")
-        .execute(json!({"title": "control blocker"}))
-        .await
-        .unwrap();
-    fx.tool("task_create")
-        .execute(json!({"title": "control dependent", "tags": ["relay"], "depends_on": [control_blocker["id"]]}))
-        .await
-        .unwrap();
-    let before_control = mailbox_files(&fx.path, "relay");
-    fx.tool("task_update")
-        .execute(json!({"id": control_blocker["id"], "status": "complete"}))
-        .await
-        .unwrap();
-    assert!(
-        mailbox_files(&fx.path, "relay") > before_control,
-        "an owner completion unblocks and notifies"
-    );
-    let delivered = delivered.max(mailbox_files(&fx.path, "relay"));
 
     let comment = fx
         .tool("task_comment_add")
@@ -1726,17 +1595,12 @@ async fn the_tasks_scope_comments_as_itself_and_completing_a_task_notifies_no_on
         ))
         .await
         .unwrap();
-    assert_eq!(
-        mailbox_files(&fx.path, "relay"),
-        delivered,
-        "unblocking a tagged task is a notification the scope must not send"
-    );
     let _ = &fx.db;
 }
 
 #[tokio::test]
 async fn the_tasks_scope_edits_text_only_on_tasks_it_filed_and_bounds_what_it_writes() {
-    let fx = ScopeFixture::new(&[]);
+    let fx = ScopeFixture::new();
     let owner_task = fx
         .tool("task_create")
         .execute(json!({"title": "owner task", "description": "owner words"}))
@@ -1814,7 +1678,7 @@ async fn the_tasks_scope_edits_text_only_on_tasks_it_filed_and_bounds_what_it_wr
 
 #[tokio::test]
 async fn the_tasks_scope_emits_no_review_item_and_cannot_force_an_index_rebuild() {
-    let fx = ScopeFixture::new(&[]);
+    let fx = ScopeFixture::new();
     let made = fx
         .tool("task_create")
         .execute(json!({"title": "reviewable"}))
@@ -1852,66 +1716,6 @@ async fn the_tasks_scope_emits_no_review_item_and_cannot_force_an_index_rebuild(
         review_items(&fx),
         1,
         "an owner transition raises an approval item"
-    );
-}
-
-#[test]
-fn added_tags_lists_only_what_the_write_introduced() {
-    let tags = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    assert_eq!(
-        super::json::added_tags(&tags(&["a"]), &tags(&["a", "b"])),
-        tags(&["b"])
-    );
-    assert!(super::json::added_tags(&tags(&["a", "b"]), &tags(&["a", "b"])).is_empty());
-    assert!(super::json::added_tags(&tags(&["a", "b"]), &tags(&["a"])).is_empty());
-}
-
-#[tokio::test]
-async fn an_update_notifies_only_newly_added_tags() {
-    let db = Arc::new(Database::open_memory().unwrap());
-    let vault_dir = tempfile::tempdir().unwrap();
-    let vault_path = vault_dir.path().to_path_buf();
-    let inbox = vault_path.join(mailbox::MAILBOX_DIR).join("reviewer");
-    std::fs::create_dir_all(&inbox).unwrap();
-    let vault = Arc::new(VaultClient::new(vault_path.clone()).unwrap());
-    let tools = create_task_tools(vault_path, vault, db);
-    let tool = |name: &str| tools.iter().find(|t| t.name() == name).unwrap();
-
-    let created = tool("task_create")
-        .execute(json!({ "title": "Review me", "tags": ["reviewer"] }))
-        .await
-        .unwrap();
-    let id = created["display_id"].as_str().unwrap().to_string();
-    let after_create = walk_files(&inbox);
-    assert_eq!(after_create, 1, "creating a tagged task notifies once");
-
-    for patch in [
-        json!({ "id": id, "title": "Renamed" }),
-        json!({ "id": id, "status": "in_progress" }),
-        json!({ "id": id, "tags": ["reviewer"] }),
-    ] {
-        tool("task_update").execute(patch).await.unwrap();
-    }
-    assert_eq!(
-        walk_files(&inbox),
-        after_create,
-        "edits that add no tag stay silent"
-    );
-
-    std::fs::create_dir_all(inbox.with_file_name("other")).unwrap();
-    tool("task_update")
-        .execute(json!({ "id": id, "tags": ["reviewer", "other"] }))
-        .await
-        .unwrap();
-    assert_eq!(
-        walk_files(&inbox),
-        after_create,
-        "an existing tag is not re-notified"
-    );
-    assert_eq!(
-        walk_files(&inbox.with_file_name("other")),
-        1,
-        "the new tag is"
     );
 }
 
@@ -3933,102 +3737,6 @@ async fn the_blocked_reason_rule_cannot_be_met_with_nothing_or_dropped_later() {
     assert!(freed.is_ok(), "leaving blocked may clear the reason");
 }
 
-fn tools_in(
-    vault_dir: &std::path::Path,
-    settings: hq_core::config::TasksConfig,
-) -> Vec<Box<dyn HqTool>> {
-    let vault = Arc::new(VaultClient::new(vault_dir.to_path_buf()).unwrap());
-    create_task_tools_with(
-        vault_dir.to_path_buf(),
-        vault,
-        Arc::new(Database::open_memory().unwrap()),
-        settings,
-    )
-}
-
-fn mailbox_count(vault_dir: &std::path::Path, name: &str) -> usize {
-    walk_files(&vault_dir.join(mailbox::MAILBOX_DIR).join(name))
-}
-
-#[tokio::test]
-async fn an_assignee_is_mailed_when_added_and_a_tag_only_while_tag_routing_is_on() {
-    for route_tags in [true, false] {
-        let dir = tempfile::tempdir().unwrap();
-        for name in ["worker", "reviewer"] {
-            std::fs::create_dir_all(dir.path().join(mailbox::MAILBOX_DIR).join(name)).unwrap();
-        }
-        let settings = hq_core::config::TasksConfig {
-            route_tags,
-            ..Default::default()
-        };
-        let tools = tools_in(dir.path(), settings);
-        let made = call_tool(
-            &tools,
-            "task_create",
-            json!({ "title": "Routed", "assignees": ["worker"], "tags": ["reviewer"] }),
-        )
-        .await
-        .unwrap();
-        assert_eq!(made["assignees"], json!(["worker"]));
-        assert_eq!(
-            mailbox_count(dir.path(), "worker"),
-            1,
-            "an assignee is always mailed"
-        );
-        assert_eq!(
-            mailbox_count(dir.path(), "reviewer"),
-            usize::from(route_tags),
-            "route_tags={route_tags}"
-        );
-
-        let id = made["display_id"].as_str().unwrap().to_string();
-        call_tool(
-            &tools,
-            "task_update",
-            json!({ "id": id, "title": "Renamed" }),
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            mailbox_count(dir.path(), "worker"),
-            1,
-            "an edit that adds nobody mails nobody"
-        );
-        call_tool(
-            &tools,
-            "task_update",
-            json!({ "id": id, "assignees": ["worker", "reviewer"] }),
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            mailbox_count(dir.path(), "reviewer"),
-            usize::from(route_tags) + 1,
-            "the newly assigned is mailed"
-        );
-        assert_eq!(
-            mailbox_count(dir.path(), "worker"),
-            1,
-            "the one who was already assigned is not mailed again"
-        );
-    }
-}
-
-#[tokio::test]
-async fn a_name_that_is_both_tag_and_assignee_is_mailed_once() {
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(dir.path().join(mailbox::MAILBOX_DIR).join("hq")).unwrap();
-    let tools = tools_in(dir.path(), Default::default());
-    call_tool(
-        &tools,
-        "task_create",
-        json!({ "title": "Both", "assignees": ["hq"], "tags": ["hq"] }),
-    )
-    .await
-    .unwrap();
-    assert_eq!(mailbox_count(dir.path(), "hq"), 1);
-}
-
 #[tokio::test]
 async fn the_list_finds_a_queue_searches_polls_and_sorts() {
     let tools = tools_with(hq_core::config::LeaseMode::Off);
@@ -4227,66 +3935,6 @@ async fn claiming_a_task_assigned_to_someone_else_goes_through_with_a_warning() 
     .await
     .unwrap();
     assert!(claim.get("warnings").is_none() || claim["warnings"].as_array().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn the_routing_audit_shows_what_tags_still_route_before_anyone_switches_them_off() {
-    let dir = tempfile::tempdir().unwrap();
-    for name in ["hq", "reviewer"] {
-        std::fs::create_dir_all(dir.path().join(mailbox::MAILBOX_DIR).join(name)).unwrap();
-    }
-    let tools = tools_in(dir.path(), Default::default());
-    call_tool(
-        &tools,
-        "task_create",
-        json!({ "title": "A", "tags": ["hq"] }),
-    )
-    .await
-    .unwrap();
-    call_tool(
-        &tools,
-        "task_create",
-        json!({ "title": "B", "tags": ["hq"], "assignees": ["hq"] }),
-    )
-    .await
-    .unwrap();
-    call_tool(
-        &tools,
-        "task_create",
-        json!({ "title": "C", "assignees": ["reviewer"] }),
-    )
-    .await
-    .unwrap();
-    let audit = call_tool(&tools, "task_routing_audit", json!({}))
-        .await
-        .unwrap();
-    assert_eq!(audit["route_tags"], true);
-    let row = |name: &str| {
-        audit["mailboxes"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|m| m["mailbox"] == name)
-            .unwrap()
-            .clone()
-    };
-    assert_eq!(
-        (
-            row("hq")["open_tasks_tagged"].as_i64(),
-            row("hq")["open_tasks_assigned"].as_i64(),
-            row("hq")["tagged_but_not_assigned"].as_i64()
-        ),
-        (Some(2), Some(1), Some(1))
-    );
-    assert_eq!(
-        (
-            row("reviewer")["open_tasks_tagged"].as_i64(),
-            row("reviewer")["tagged_but_not_assigned"].as_i64()
-        ),
-        (Some(0), Some(0))
-    );
-    let before = call_tool(&tools, "task_list", json!({})).await.unwrap()["total"].clone();
-    assert_eq!(before, 3, "the audit changed nothing");
 }
 
 #[tokio::test]
@@ -4584,47 +4232,6 @@ async fn a_bulk_call_cannot_name_another_session_and_a_reused_prefix_is_an_error
 }
 
 #[tokio::test]
-async fn unblocking_mails_assignees_and_honors_route_tags() {
-    for route_tags in [true, false] {
-        let dir = tempfile::tempdir().unwrap();
-        for name in ["worker", "tagged"] {
-            std::fs::create_dir_all(dir.path().join(mailbox::MAILBOX_DIR).join(name)).unwrap();
-        }
-        let settings = hq_core::config::TasksConfig {
-            route_tags,
-            ..Default::default()
-        };
-        let tools = tools_in(dir.path(), settings);
-        let blocker = call_tool(&tools, "task_create", json!({ "title": "Blocker" }))
-            .await
-            .unwrap();
-        let waiting = call_tool(&tools, "task_create", json!({ "title": "Waiting", "assignees": ["worker"], "tags": ["tagged"], "depends_on": [blocker["display_id"]] })).await.unwrap();
-        let (w, t) = (
-            mailbox_count(dir.path(), "worker"),
-            mailbox_count(dir.path(), "tagged"),
-        );
-        call_tool(
-            &tools,
-            "task_update",
-            json!({ "id": blocker["display_id"], "status": "complete" }),
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            mailbox_count(dir.path(), "worker"),
-            w + 1,
-            "the assignee hears it ({})",
-            waiting["display_id"]
-        );
-        assert_eq!(
-            mailbox_count(dir.path(), "tagged"),
-            t + usize::from(route_tags),
-            "route_tags={route_tags}"
-        );
-    }
-}
-
-#[tokio::test]
 async fn task_next_ignores_a_task_that_has_not_started_and_cleans_the_name_it_is_given() {
     let tools = tools_with(hq_core::config::LeaseMode::Off);
     call_tool(
@@ -4663,10 +4270,10 @@ fn pending_review_items(fx: &ScopeFixture) -> usize {
 }
 
 /// A client on the tasks key works a task under a lease like any agent, but its name always
-/// says which key it came in on, and its release reaches no mailbox and no approval queue.
+/// says which key it came in on, and its release reaches no approval queue.
 #[tokio::test]
 async fn the_tasks_scope_works_a_task_under_a_lease_named_for_the_scope() {
-    let fx = ScopeFixture::new(&["relay", "codex"]);
+    let fx = ScopeFixture::new();
     let blocker = fx
         .tool("task_create")
         .execute(json!({"title": "blocker", "assignees": ["codex"]}))
@@ -4676,10 +4283,6 @@ async fn the_tasks_scope_works_a_task_under_a_lease_named_for_the_scope() {
         .execute(json!({"title": "dependent", "tags": ["relay"], "depends_on": [blocker["id"]]}))
         .await
         .unwrap();
-    let mail_before = (
-        mailbox_files(&fx.path, "relay"),
-        mailbox_files(&fx.path, "codex"),
-    );
 
     let next = fx
         .tool("task_next")
@@ -4719,20 +4322,12 @@ async fn the_tasks_scope_works_a_task_under_a_lease_named_for_the_scope() {
         .await
         .unwrap();
     assert_eq!(done["task"]["status"], "complete");
-    assert_eq!(
-        (
-            mailbox_files(&fx.path, "relay"),
-            mailbox_files(&fx.path, "codex")
-        ),
-        mail_before,
-        "an unblocked dependent's tag is not mailed from the scope"
-    );
     assert_eq!(pending_review_items(&fx), 0);
 }
 
 #[tokio::test]
 async fn a_scope_release_raises_no_review_item_but_an_owner_task_release_does() {
-    let fx = ScopeFixture::new(&[]);
+    let fx = ScopeFixture::new();
     let scoped_task = fx
         .tool("task_create")
         .execute(json!({"title": "a"}))
@@ -4799,38 +4394,8 @@ async fn a_scope_release_raises_no_review_item_but_an_owner_task_release_does() 
 }
 
 #[tokio::test]
-async fn an_owner_release_that_completes_a_blocker_tells_the_dependent() {
-    let fx = ScopeFixture::new(&["reviewer"]);
-    let blocker = fx
-        .tool("task_create")
-        .execute(json!({"title": "blocker"}))
-        .await
-        .unwrap();
-    fx.tool("task_create")
-        .execute(
-            json!({"title": "dependent", "assignees": ["reviewer"], "depends_on": [blocker["id"]]}),
-        )
-        .await
-        .unwrap();
-    let before = mailbox_files(&fx.path, "reviewer");
-    let claim = fx
-        .tool("task_claim")
-        .execute(json!({"task_id": blocker["id"], "actor": "builder"}))
-        .await
-        .unwrap();
-    fx.tool("task_release")
-        .execute(json!({"lease": claim["lease"], "status": "complete", "summary": "done"}))
-        .await
-        .unwrap();
-    assert!(
-        mailbox_files(&fx.path, "reviewer") > before,
-        "the unblocked dependent's assignee is told"
-    );
-}
-
-#[tokio::test]
 async fn scope_names_and_leases_do_not_cross_between_keys() {
-    let fx = ScopeFixture::new(&[]);
+    let fx = ScopeFixture::new();
     let task = fx
         .tool("task_create")
         .execute(json!({"title": "a"}))
@@ -4875,7 +4440,7 @@ async fn scope_names_and_leases_do_not_cross_between_keys() {
 /// cannot shed its scope for its items.
 #[tokio::test]
 async fn a_scoped_bulk_call_keeps_the_scope_for_every_item() {
-    let fx = ScopeFixture::new(&["relay"]);
+    let fx = ScopeFixture::new();
     let made = fx
         .tool("task_create_many")
         .execute(tasks_scope(json!({
@@ -4898,7 +4463,6 @@ async fn a_scoped_bulk_call_keeps_the_scope_for_every_item() {
         assert_eq!(task["assignees"], json!([]), "{task}");
         assert_eq!(task["created_by"], "mcp:tasks");
     }
-    assert_eq!(mailbox_files(&fx.path, "relay"), 0);
 
     let id = made["results"][0]["id"].clone();
     fx.tool("task_update_many")
@@ -4913,12 +4477,11 @@ async fn a_scoped_bulk_call_keeps_the_scope_for_every_item() {
         .await
         .unwrap();
     assert_eq!(task["tags"], json!([]));
-    assert_eq!(mailbox_files(&fx.path, "relay"), 0);
 }
 
 #[tokio::test]
 async fn the_scope_link_list_leaves_out_notes() {
-    let fx = ScopeFixture::new(&[]);
+    let fx = ScopeFixture::new();
     let made = fx
         .tool("task_create")
         .execute(json!({"title": "a", "links": [
@@ -4950,7 +4513,7 @@ async fn the_scope_link_list_leaves_out_notes() {
 
 #[tokio::test]
 async fn the_tasks_scope_cannot_take_over_a_lease() {
-    let fx = ScopeFixture::new(&[]);
+    let fx = ScopeFixture::new();
     let made = fx
         .tool("task_create")
         .execute(json!({"title": "a"}))
@@ -4977,7 +4540,7 @@ async fn the_tasks_scope_cannot_take_over_a_lease() {
 
 #[tokio::test]
 async fn a_scoped_claim_resumes_without_machine_paths() {
-    let fx = ScopeFixture::new(&[]);
+    let fx = ScopeFixture::new();
     let made = fx
         .tool("task_create")
         .execute(json!({"title": "a"}))
@@ -5008,7 +4571,7 @@ async fn a_scoped_claim_resumes_without_machine_paths() {
 
 #[tokio::test]
 async fn a_scoped_claim_of_a_held_task_is_not_told_to_take_it_over() {
-    let fx = ScopeFixture::new(&[]);
+    let fx = ScopeFixture::new();
     let made = fx
         .tool("task_create")
         .execute(json!({"title": "a"}))

@@ -39,7 +39,6 @@ const ZONE_B_TOOLS: &[&str] = &[
     "task_delete",
     "host_send",
     "host_run",
-    "agent_send_message",
     "google_workspace",
     // Merges pull requests. Only `merge` asks (`needs_owner`); reading them asks nobody.
     "pr_merge",

@@ -19,12 +19,16 @@ const DEFAULT_BREAKDOWN_ROWS: usize = 20;
 /// Said once a breakdown holds Copilot dollars: they are not a bill.
 const ESTIMATES_NOTE: &str = "usd_estimated is what Copilot calls would cost at list price (Copilot bills credits, not dollars), so treat it as an estimate. The real meter is the Copilot credit balance.";
 
-pub fn create_budget_status_tools(db: Arc<Database>) -> Vec<Box<dyn HqTool>> {
-    vec![Box::new(BudgetStatusTool { db })]
-}
-
+/// The dollar view of `allowance`. It is not registered on its own: `allowance` holds it, and only
+/// the old `budget_status` name asks for it (see `hq_tool_api::aliases`).
 pub struct BudgetStatusTool {
     db: Arc<Database>,
+}
+
+impl BudgetStatusTool {
+    pub fn new(db: Arc<Database>) -> Self {
+        Self { db }
+    }
 }
 
 #[async_trait]

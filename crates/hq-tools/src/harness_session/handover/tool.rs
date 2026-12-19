@@ -1,4 +1,4 @@
-//! The `harness_session_handover` tool: the owner (or a lead) moves a task's work to another
+//! The `helper_handover` tool: the owner (or a lead) moves a task's work to another
 //! helper by hand. The automatic triggers call [`super::live::supervisor_command`].
 
 use super::decide::Cause;
@@ -19,7 +19,7 @@ pub struct HarnessSessionHandoverTool {
 #[async_trait]
 impl HqTool for HarnessSessionHandoverTool {
     fn name(&self) -> &str {
-        "harness_session_handover"
+        "helper_handover"
     }
     fn description(&self) -> &str {
         "Hand a task's work from one helper session to another without losing it: saves a handover packet on the task, commits uncommitted files as a safety commit, pushes the branch when the next helper runs elsewhere, stops the outgoing session, starts the next one on the same branch (same pull request), and moves the watching chat to it. `to` is any helper lane or hq-edge; omit it and HQ picks the first lane that is not resting. A computer that dropped off with unpushed work is waited for, never forked. Automatic hand-overs are capped at two per task per hour, and the same error on two different helpers stops the task for review."

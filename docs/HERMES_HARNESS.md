@@ -34,8 +34,9 @@ it was retired as well, not just its Hermes-specific parts.
   `mission_executor.rs`.
 - **Peer messaging tools** (`agent_ask`, `agent_bus_inbox`, `agent_bus_reply`,
   `agent_broadcast_status`, `fleet_status`, `peer_review`, `team_task_*`) —
-  deleted outright; `agent_send_message`/`agent_read_inbox` remain as
-  pure vault-mailbox tools, unaffected since they never depended on the bus.
+  deleted outright; `agent_send_message`/`agent_read_inbox` stayed as
+  pure vault-mailbox tools until 2026-12-19, when they were retired too (agents message each other
+  through `session_message_send` on the task thread).
 
 ## What this was (historical reference below)
 

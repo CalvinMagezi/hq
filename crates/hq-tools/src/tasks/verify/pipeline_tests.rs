@@ -143,7 +143,6 @@ impl World {
             gh: self.gh.as_ref(),
             vault_path: self.vault.path(),
             cfg: &self.cfg,
-            route_tags: true,
         }
     }
 
@@ -1656,7 +1655,6 @@ async fn work_is_sent_back_once_then_passes_and_the_owner_is_never_asked() {
         gh: &green,
         vault_path: w.vault.path(),
         cfg: &w.cfg,
-        route_tags: true,
     };
     let ev = gather(&env, &get(&w.db)).await.unwrap();
     let ids: Vec<String> = ["pr_state", "required_checks", "diff_excerpt"]

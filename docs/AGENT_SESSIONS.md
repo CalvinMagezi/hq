@@ -143,7 +143,7 @@ that is usable now and has not failed in this chain.
 During a Drive turn, `harness_session_failover` is the one bounded exception to the rule against
 starting sessions. It reads the driven session's live screen and moves only a detected sign-in,
 quota or sandbox startup failure before any work. It keeps the task brief and the same clean
-worktree. `harness_session_spawn` and `harness_session_handoff` remain refused during Drive.
+worktree. `harness_session_spawn` and `work_intake` remain refused during Drive.
 
 - **Nothing changed** means no `finished` or `commit` event, no `report_done`, and the host's own look
   at the folder (`worktree.status` against the commit it started at) shows no changed file and no new
@@ -168,7 +168,7 @@ off, the instruction budget, the key allowance and the no-progress stop stay off
 
 ### Choosing the model
 
-`harness_session_spawn`, `harness_session_handoff` and `hq sessions spawn --model <id>` take an
+`harness_session_spawn`, `work_intake` and `hq sessions spawn --model <id>` take an
 optional `model`, passed to the agent's CLI with its `--model` flag (Claude Code, Codex, Cursor,
 Pi, OpenCode, Copilot CLI, Kimi, Qwen and Antigravity all take one). The id is the CLI's own,
 for example `sonnet` or `haiku` for Claude Code. It is stored with the session, so a resume or a
@@ -285,11 +285,11 @@ app, and list every agent on a machine with `hq host status`.
 
 A remote client (a claude.ai connection, a web chat, the owner's own key) that starts a lead,
 a builder and a reviewer used to get three unrelated sessions. `team: <root session id>` on
-`harness_session_spawn` and `harness_session_handoff` starts the new session under that root
+`harness_session_spawn` and `work_intake` starts the new session under that root
 instead, with everything a delegated worker gets:
 
 - the team's roster (`team_roster`);
-- messages between members (`agent_message_send`);
+- messages between members (`session_message_send`);
 - stop-with-root;
 - the limits in `agent_host.teams`: depth, children per session, running sessions per team
   and starts per hour.
@@ -434,7 +434,7 @@ agent_host:
       deny: ["cargo publish"]
 ```
 
-- **Which one.** `harness_session_spawn`, `harness_session_handoff`, `agent_delegate` and
+- **Which one.** `harness_session_spawn`, `work_intake`, `agent_delegate` and
   `hq sessions spawn --policy` take `policy`. Without one, a coding session gets `builder` and a
   review gets `reviewer`; monitors, researchers and general-purpose agents get none, and
   `policy: none` asks for none (every dialog goes to the owner, as before). The built-ins are
@@ -537,7 +537,7 @@ it needs to do it:
 Two agents editing one working tree overwrite each other, and one running `git stash` or
 `git checkout` takes the other's changes with it. HQ keeps writers apart:
 
-- **A worktree of its own.** `harness_session_spawn`, `harness_session_handoff`, `hq sessions
+- **A worktree of its own.** `harness_session_spawn`, `work_intake`, `hq sessions
   spawn --branch <name>` and the web's New agent dialog ("Its own branch") take `worktree`:
   - `{"branch": "<name>"}` for a writer. The host makes a git worktree of the folder's
     repository at `<HQ folder>/worktrees/<repository>/<session>`, on that branch (made from the
@@ -683,10 +683,10 @@ comment never had the sentence. The finish record carries what HQ can read for i
 **Reports to a lead.** `report_to_parent` quotes the helper's stored `report_done` summary when there is
 one; otherwise it quotes the screen and says so ("It made no report_done, so this is its screen, not a report").
 
-## Handing work over from outside (`harness_session_handoff`)
+## Handing work over from outside (`work_intake`)
 
 A client that is not a web chat (an MCP client such as another agent) can start tracked work
-in one call. `harness_session_handoff` takes `title`, `description`, `acceptance` (alias
+in one call. `work_intake` takes `title`, `description`, `acceptance` (alias
 `done_criteria`), `harness`, `cwd`, optional `host` (default local), `external_id`, `task_id`,
 `prompt`, `space_id`, `initiative` and `drive`. It then:
 
@@ -745,7 +745,7 @@ second transport limit, with an orphan pane behind it. Now:
   workspace; if the close fails the error says so and names the workspace.
 - **One launch per agent.** A second launch of the same agent name on the same host (a resume
   retried while the first is still waiting) is refused with "already in progress".
-- **Disconnects.** `harness_session_handoff` and every launch (spawn, resume) run on their own
+- **Disconnects.** `work_intake` and every launch (spawn, resume) run on their own
   task, so a client that drops the connection cannot skip the cleanup or leave a thread, a
   workspace or the process-wide lock behind. The bound above is what makes a real error likely
   to arrive before the client gives up. The one launch step that can still outlast the limit
@@ -800,7 +800,7 @@ only caught through `agent_host.spawn_cwd_deny`.
 
 `agent_host.spawn_cwd_deny` is a list of path fragments. A `cwd` that contains any entry
 (case-insensitive, trailing and doubled slashes ignored on both sides) is refused by
-`harness_session_spawn`, `harness_session_handoff`, `harness_session_resume` and
+`harness_session_spawn`, `work_intake`, `harness_session_resume` and
 `hq sessions spawn`, with an error naming the entry. It is empty by default. The match is on
 the path as written, so a symlink into a denied directory is not caught, and a remote host's
 paths are matched as text.
@@ -818,7 +818,7 @@ agent_host:
 
 Give an external client `AGENTHQ_HANDOFF_API_KEY` instead of the full key. It reaches the
 read tools (except `harness_session_logs`) plus `task_create`, `task_update`,
-`task_comment_add`, `harness_session_spawn` and `harness_session_handoff` (see
+`task_comment_add`, `harness_session_spawn` and `work_intake` (see
 `docs/security/WEB_AUTH.md`). It cannot stop, resume, relink, re-goal, send to or read the
 output of sessions, delete tasks or write the vault. Send and logs are withheld because the
 registry does not record which key started a session. It can also ask HQ's own chat agent a
@@ -986,7 +986,7 @@ row (`drive_off_reason`, in the sessions payload and shown under the Drive switc
 | Times HQ is asked to decide on a helper that is done and idle (the finished turn's own wake is the first; a helper that says `report_done` counts the same). 0 or 1 sends only that first ask | 3 (0 to 10) | `agent_host.settle_pings` |
 | Seconds between those asks | 30 (10 to 600) | `agent_host.settle_ping_secs` |
 | Minutes after the finished turn at which a helper HQ did not decide on is closed. 0 never closes one | 10 (0 to 1440) | `agent_host.settle_close_minutes` |
-| Running sessions started by an MCP client with no chat (`harness_session_spawn`, `harness_session_handoff`), recorded in `harness_sessions.origin` | 3 (1 to 500) | `agent_host.max_mcp_started_sessions` |
+| Running sessions started by an MCP client with no chat (`harness_session_spawn`, `work_intake`), recorded in `harness_sessions.origin` | 3 (1 to 500) | `agent_host.max_mcp_started_sessions` |
 | Running sessions started from a chat an `hq_ask` created, including by handoff | 2 (0 to 100) | `agent_host.max_ask_spawned_sessions` |
 | Full-mode `hq_ask` questions waiting at once | 2 (1 to 10) | `agent_host.max_full_asks` |
 
@@ -1077,7 +1077,7 @@ session (the marker only adds restrictions, so the caller cannot gain anything b
 omitting it). A marked call to `harness_session_spawn`, or one that names its session in
 `from_session`, becomes a delegation from that session: the new session is its worker, on a
 sub-task, in its folder and host, under the team limits in `agent_host.teams` (see "Delegating" in
-`docs/AGENT_MESSAGING.md`). A marked `harness_session_handoff` is refused, and `hq_ask` is refused
+`docs/AGENT_MESSAGING.md`). A marked `work_intake` is refused, and `hq_ask` is refused
 in `mode: full` (`read_only` still works).
 
 - **HTTP `/mcp`**: the client config sends header `x-hq-session-id` filled from the variable.
@@ -1400,7 +1400,7 @@ inbox when the screen moves again or the session ends. An idle session that alre
 parked, not stuck, and is never counted. A moving spinner or timer changes the screen, so this finds
 stillness, not slowness; a daemon restart starts the clock again, so a stall is told late, not twice.
 
-A helper started from a chat has no parent session, so `agent_message_send` to `parent` fails for it.
+A helper started from a chat has no parent session, so `session_message_send` to `parent` fails for it.
 `report_blocked` with kind `decision` is how it asks the driver a question mid-turn.
 
 **A chat that read outside text** starts every helper narrowed (strict sandbox, brief from the task's
@@ -1655,7 +1655,7 @@ refuse, and HQ does not strand an owner who chose the lane. At or above `quota.w
 normal and carries the same `quota_warning`. An unknown or missing reading, or one older than twice
 `quota.interval_minutes`, never blocks (an old one may warn, with `stale: true`), and `quota.enabled: false`
 or `quota.lanes.<lane>: false` turns the check off. The driver prompt tells a driver to call the read-only
-`lane_quotas` tool before choosing a lane; no balance is put in the prompt.
+`allowance` tool before choosing a lane; no balance is put in the prompt.
 
 Built-in ACP commands: `opencode acp`, `agy acp`, `cursor-agent acp`, `kimi acp`, `hermes acp`,
 `copilot --acp --stdio`. A base without one (or a different command) sets `acp_args`. Not supported over

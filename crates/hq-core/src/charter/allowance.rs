@@ -66,7 +66,7 @@ pub enum Step {
     },
     /// Run the slice as standard instead of heavy, or split it, then plan again.
     Reweight,
-    /// A refused helper moves to this lane (`harness_session_handover`).
+    /// A refused helper moves to this lane (`helper_handover`).
     HandOver { to: String },
     /// Queue it with a timed wake at the earliest reset.
     Wait { until: DateTime<Utc> },

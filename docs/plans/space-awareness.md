@@ -8,7 +8,7 @@ plan covers several independent teams working in the same repository.
 The owner opens three lead agents in one repository from the desktop app, for example
 `~/work/example-app`. Each lead starts its own team of workers under it. Today:
 
-- The leads cannot message each other. Each one is a separate team, and `agent_message_send`
+- The leads cannot message each other. Each one is a separate team, and `session_message_send`
   only reaches a parent, a child, a session on the same task, or a member of the same team.
 - An agent that is already working never hears that a new agent joined the folder. Only the
   newcomer is told, by the Claude Code `SessionStart` hook.

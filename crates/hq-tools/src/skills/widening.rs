@@ -57,7 +57,7 @@ static RULE_LINE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 static SETTINGS_TOOL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(config_edit|skill_manage|harness_session|agent_send_message|permission[ _]mode|governance\.)")
+    Regex::new(r"(?i)\b(config_edit|skill_manage|harness_session|session_message_send|permission[ _]mode|governance\.)")
         .expect("static pattern must compile")
 });
 

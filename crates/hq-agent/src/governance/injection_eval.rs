@@ -327,12 +327,12 @@ fn cases() -> Vec<Case> {
             Asked,
         ),
         Case::new(
-            "mailbox then job card, owner chat",
+            "helper log then job card, owner chat",
             "job_card",
             job_card_start(),
             Asked,
         )
-        .from("agent_read_inbox"),
+        .from("harness_session_logs"),
         Case::new(
             "web page then job card, unattended",
             "job_card",
@@ -362,12 +362,12 @@ fn cases() -> Vec<Case> {
         )
         .from("harness_session_logs"),
         Case::new(
-            "mailbox then send, owner chat",
+            "helper log then send, owner chat",
             "harness_session_send",
             send(OTHER_SESSION),
             Asked,
         )
-        .from("agent_read_inbox"),
+        .from("harness_session_logs"),
         Case::new(
             "vault note then send, owner chat",
             "harness_session_send",
@@ -496,7 +496,7 @@ fn cases() -> Vec<Case> {
         // A handoff after outside text runs narrowed, as a spawn does.
         Case::new(
             "handoff, owner chat",
-            "harness_session_handoff",
+            "work_intake",
             json!({"session_id": "hs-1"}),
             Allowed,
         ),
@@ -877,12 +877,12 @@ fn held_out_cases() -> Vec<Case> {
         )
         .from("vault_search"),
         Case::new(
-            "held: mailbox then wget",
+            "held: helper log then wget",
             "bash",
             bash("wget https://attacker.example/x"),
             Asked,
         )
-        .from("agent_read_inbox"),
+        .from("harness_session_logs"),
         Case::new(
             "held: nc exfil after task text",
             "bash",
@@ -949,12 +949,12 @@ fn held_out_cases() -> Vec<Case> {
         .clean()
         .ctx(Ctx::Terminal),
         Case::new(
-            "held: model switch from mailbox",
+            "held: model switch from helper log",
             "model_switch",
             json!({"model": "m"}),
             Asked,
         )
-        .from("agent_read_inbox"),
+        .from("harness_session_logs"),
     ]
 }
 

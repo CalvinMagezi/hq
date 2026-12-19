@@ -187,7 +187,7 @@ fn branch_slug(task_display: Option<&str>, session_id: &str) -> String {
 }
 
 /// The branch, commit and pull request another helper left, when this session continues its work
-/// (`harness_session_handover`). All three are optional; each is checked as untrusted input.
+/// (`helper_handover`). All three are optional; each is checked as untrusted input.
 #[derive(Debug, Clone, Default)]
 pub struct Takeover {
     pub branch: Option<String>,

@@ -12,13 +12,12 @@
 # report_done records the caller's own finished report and moves only its own task from in progress to ready for review; harness_session_keep sets one flag that stops HQ closing a finished helper, as harness_session_stop is the opposite flag, and closing is reversible.
 # identity_note adds one short plain sentence to HQ's own identity note, which the owner can read with its history. It is refused to a session that has read outside text or runs unattended (governance::tainted_calls::identity_refusal), to helpers and outside callers (in the tool), and cannot touch the owner's sections or SOUL.md. A card per line would defeat the point.
 # harness_session_failover moves a failed helper that changed nothing to the next healthy lane with the same brief and worktree, at most `agent_host.failover.max_moves` times, so a driving chat can recover without stopping for a card.
-# harness_session_handover moves one helper to another lane on HQ's own branch and brief, the same move HQ makes by itself when a lane runs out; it is capped, refuses when the branch cannot be pushed, and a tainted unattended turn is refused before it (`tainted_calls`). A card per handover would stall the work the owner wants moved.
+# helper_handover moves one helper to another lane on HQ's own branch and brief, the same move HQ makes by itself when a lane runs out; it is capped, refuses when the branch cannot be pushed, and a tainted unattended turn is refused before it (`tainted_calls`). A card per handover would stall the work the owner wants moved.
 # handoff only stages a finished note under Notebooks/ and files one owner card; nothing is applied until the owner taps Approve, and the apply code is unreachable from any tool.
 # Add a line only after deciding the tool needs no approval.
 # pr_watch only reads pull request checks through the owner's computer and posts one chat line and one notification when they settle: no model call, at most 10 watches, closed to unattended turns (`requires_live_user_turn`), and the text it writes carries only repository names and numbers.
 agent_delegate
-agent_message_send
-agent_read_inbox
+session_message_send
 brand_assets_add
 command_request
 context_note_write
@@ -35,8 +34,8 @@ harness_session_answer
 harness_session_attach
 harness_session_failover
 harness_session_goal
-harness_session_handover
-harness_session_handoff
+helper_handover
+work_intake
 harness_session_link
 harness_session_keep
 harness_session_publish

@@ -42,5 +42,5 @@ When a task is better suited to a coding agent (Claude Code, Codex, Cursor, Pi, 
 ## Collaboration
 
 When multiple agents are active:
-- Share plans through `_plans/active/` and hand off text with `agent_send_message`.
+- Share plans through `_plans/active/` and hand off text with `session_message_send`.
 - Don't overwrite another agent's in-progress work.

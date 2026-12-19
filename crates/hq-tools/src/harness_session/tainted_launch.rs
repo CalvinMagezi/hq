@@ -14,7 +14,7 @@
 //! cannot attest its own launch. A session with nobody to ask never gets here: the launch stays
 //! refused or narrowed there (`tainted_calls::unasked_denial_for`).
 //!
-//! The same card covers `harness_session_handoff` and `harness_session_resume`, and a start or a
+//! The same card covers `work_intake` and `harness_session_resume`, and a start or a
 //! handoff on a task whose text was written after outside text, in any chat the owner drives. What
 //! the call acts on that its arguments do not spell out (the task's stored text, the session a
 //! resume brings back) is [`stored_text`]: shown on the card and bound into the approval, so a
@@ -26,7 +26,7 @@ use hq_db::harness_sessions_registry as registry;
 use serde_json::Value;
 
 pub const SPAWN_TOOL: &str = "harness_session_spawn";
-pub const HANDOFF_TOOL: &str = "harness_session_handoff";
+pub const HANDOFF_TOOL: &str = "work_intake";
 pub const RESUME_TOOL: &str = "harness_session_resume";
 /// Set by the governance layer after the owner approved exactly this call; never by a caller.
 pub const MARKER_ARG: &str = "_hq_native_tainted_launch";

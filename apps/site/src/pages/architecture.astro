@@ -488,7 +488,7 @@ const updateSteps = [
           </p>
           <h3>Handoff</h3>
           <p>
-            <code>harness_session_handoff</code> lets an outside client, such as another agent over MCP, start
+            <code>work_intake</code> lets an outside client, such as another agent over MCP, start
             tracked work in one call. It files or reuses a task by an idempotency key, starts one linked
             session with the acceptance criteria as its definition of done, and makes the one main chat the
             session's owner, so its notices land where you already look. It is idempotent: the same key returns the same task, and a task that already has a
@@ -552,7 +552,7 @@ const updateSteps = [
             CLI.
           </p>
           <p>
-            Tagging a task routes it to an agent mailbox synchronously. A person's tasks live in a private space
+            Tags are labels; work is handed over by assignee, and nothing is pushed at an agent. A person's tasks live in a private space
             that only that person's turns can read. See <a href={links.nativeTasks}>the design note</a>, and
             <a href={`${REPO_BLOB}/docs/TASK_VERIFICATION.md`}>docs/TASK_VERIFICATION.md</a> for the opt-in
             verification.

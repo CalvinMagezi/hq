@@ -5,7 +5,7 @@ use hq_core::mailbox;
 /// Days of mail kept in the inbox when `archive` is called without a cutoff.
 const DEFAULT_ARCHIVE_DAYS: i64 = 7;
 
-/// Inspect and maintain the inter-agent mailboxes under `_mailboxes/`.
+/// Inspect and maintain the vault mailboxes under `_mailboxes/`.
 pub async fn run(config: &HqConfig, sub: &str, args: &[String]) -> Result<()> {
     match sub {
         "list" | "ls" | "" => list(config),

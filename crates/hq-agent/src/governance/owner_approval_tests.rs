@@ -271,8 +271,8 @@ fn starting_a_helper_is_zone_a_and_the_edge_stays_asked() {
     use super::{Zone, zone_of};
     for tool in [
         "harness_session_spawn",
-        "harness_session_handoff",
-        "harness_session_handover",
+        "work_intake",
+        "helper_handover",
         "agent_delegate",
     ] {
         assert_eq!(zone_of(tool), Zone::A, "{tool}");
@@ -378,9 +378,9 @@ async fn a_handoff_approval_shows_the_task_text_and_lapses_when_it_changes() {
     let (db, approval) = approval();
     let id = stored_task(&db, "Run the tests and report.");
     let args = json!({ "task_id": id, "harness": "pi", "cwd": "/tmp" });
-    let first = approval.check("harness_session_handoff", &args).await;
+    let first = approval.check("work_intake", &args).await;
     assert!(first.unwrap().contains("Waiting for the owner"));
-    let item = request_id(&db, "harness_session_handoff");
+    let item = request_id(&db, "work_intake");
     let body: String = db
         .with_conn(|c| {
             Ok(
@@ -404,7 +404,7 @@ async fn a_handoff_approval_shows_the_task_text_and_lapses_when_it_changes() {
         Ok(())
     })
     .unwrap();
-    let after = approval.check("harness_session_handoff", &args).await;
+    let after = approval.check("work_intake", &args).await;
     assert!(
         after.unwrap().contains("Waiting for the owner"),
         "an approval of the old text does not cover the new one"

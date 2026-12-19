@@ -52,8 +52,6 @@ pub struct Env<'a> {
     pub gh: &'a dyn GitHubRead,
     pub vault_path: &'a Path,
     pub cfg: &'a VerificationConfig,
-    /// `tasks.route_tags`, for mailing the agents on tasks a completion unblocks.
-    pub route_tags: bool,
 }
 
 /// Who or what a waiting task is waiting on. Only `Owner` counts against the owner.
@@ -1008,7 +1006,7 @@ pub async fn finish_as(
 
     let findings = planned.reasons.clone();
     let waiting_for = planned.waiting_for;
-    let (route_tags, vault_path) = (env.route_tags, env.vault_path);
+    let vault_path = env.vault_path;
     let args = ApplyArgs {
         task_id: ev.task.id.clone(),
         marker: ev.marker,
@@ -1042,15 +1040,14 @@ pub async fn finish_as(
                 .await;
             }
             match (moved, follow_up) {
-                (Moved::Completed, Some((task, unblocked))) => {
-                    crate::tasks::notify_unblocked(vault_path, &task, &unblocked, route_tags);
+                (Moved::Completed, Some(task)) => {
                     crate::tasks::notify_completed(vault_path, &task, &completion_how(&verdict));
                 }
-                (Moved::Escalated, Some((task, _))) => {
+                (Moved::Escalated, Some(task)) => {
                     crate::tasks::notify_owner_exception(vault_path.to_path_buf(), task, findings)
                         .await;
                 }
-                (Moved::Held, Some((task, _))) => {
+                (Moved::Held, Some(task)) => {
                     crate::tasks::notify_veto_window(
                         vault_path.to_path_buf(),
                         task,
@@ -1128,8 +1125,7 @@ pub async fn release_due_holds(env: &Env<'_>) -> Result<Released> {
             Some(why) => Some(why),
             None => bar,
         };
-        let (max_attempts, route_tags, vault_path) =
-            (env.cfg.max_attempts, env.route_tags, env.vault_path);
+        let (max_attempts, vault_path) = (env.cfg.max_attempts, env.vault_path);
         let verifier = new_verifier_id();
         let outcome = env.db.with_conn(move |c| {
             t::in_write_tx(c, |c| {
@@ -1222,19 +1218,13 @@ pub async fn release_due_holds(env: &Env<'_>) -> Result<Released> {
                     ),
                     None,
                 )?;
-                let unblocked = crate::tasks::unblocked_by_transition(
-                    c,
-                    Some(t::STATUS_READY_FOR_REVIEW),
-                    &done,
-                )?;
-                Ok(Some((Released::default().with_completed(), Some((done, unblocked)))))
+                Ok(Some((Released::default().with_completed(), Some(done))))
             })
         })?;
         if let Some((counts, follow_up)) = outcome {
             out.completed += counts.completed;
             out.changed += counts.changed;
-            if let Some((task, unblocked)) = follow_up {
-                crate::tasks::notify_unblocked(vault_path, &task, &unblocked, route_tags);
+            if let Some(task) = follow_up {
                 crate::tasks::notify_completed(
                     vault_path,
                     &task,

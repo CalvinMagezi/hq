@@ -319,7 +319,7 @@ on its deploy and data commands) go in the owner's own config, not the defaults.
 
 **2.3 Choosing a policy.**
 
-- `harness_session_spawn`, `harness_session_handoff` and `agent_delegate` take
+- `harness_session_spawn`, `work_intake` and `agent_delegate` take
   `policy`. The default follows purpose: `code` gets `builder`, `review` gets
   `reviewer`, anything else gets none (every dialog escalates, as today).
 - The connector and the web chat may name any configured policy. A session token
@@ -566,7 +566,7 @@ own identity. A reviewer in a team observes the team's writers by default.
 
 ### What phases 4.1 to 4.3 built
 
-- **4.1** as designed, on `harness_session_spawn`, `harness_session_handoff`, `agent_delegate`
+- **4.1** as designed, on `harness_session_spawn`, `work_intake`, `agent_delegate`
   (`worktree: true` is a branch `hq/<task id>`), `hq sessions spawn --branch`, and the web's New
   agent dialog. The host's `worktree.add` makes it under
   `<HQ folder>/worktrees/<repository>/<session>` (the repository's main folder names it, so a

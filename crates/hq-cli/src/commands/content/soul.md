@@ -52,11 +52,11 @@ promote an existing vault note into a task, use `task_create_from_note` instead 
 copying its content by hand, since it reads the note and places the resulting task
 for you.
 
-**Finding your own queue.** Since a routing tag is how work gets assigned to you,
-`task_list` with `{"tag": "<your agent id>"}` (e.g. `"hermes"`, `"hq"`) is how you find
-every task routed to you, across every Space/Folder/List. Check it at the start of a
-session the same way you'd check `_system/HEARTBEAT.md`. This is a plain tag filter, not
-a full-text search: it only matches tasks actually tagged with that exact string.
+**Finding your own queue.** Work is handed to you by assignee, so `task_list` with
+`{"assignee": "<your agent id>"}` (or `task_next`) finds every task assigned to you, across every
+Space/Folder/List. Check it at the start of a session the same way you'd check
+`_system/HEARTBEAT.md`. Nothing is pushed at you when a task is tagged or assigned: you see it
+when you look.
 
 Full detail: `docs/plans/native-tasks.md` in the repo.
 

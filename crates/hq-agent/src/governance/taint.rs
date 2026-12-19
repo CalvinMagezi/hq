@@ -25,7 +25,6 @@ const UNTRUSTED_SOURCE_TOOLS: &[&str] = &[
     "ocr_extract_text",
     // A picture can carry words (a screenshot of a page) as text can.
     "look_at_image",
-    "agent_read_inbox",
     "harness_session_logs",
     "harness_session_pending",
     "harness_session_events",

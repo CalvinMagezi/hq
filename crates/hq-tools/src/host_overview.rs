@@ -454,7 +454,7 @@ impl HqTool for HostOverviewTool {
         "host_overview"
     }
     fn description(&self) -> &str {
-        "One read-only snapshot of every configured host: whether it answers right now (reachable, unreachable, or unknown when it did not answer in time, never assumed from config), when that was checked, its version, the coding agents it runs, what the desktop app on that computer shows in the owner's own terminals (`desk`: spaces, folders, the agent in each pane and its state, never terminal titles; `app` is running, stale or not_running; where the app is, `terminals_host` names the host to read and type into those terminals with: host_agents, host_read and host_send take it), which agent programs it can start where it can tell (otherwise unknown), and each lane's allowance with status (available, not_exposed, check_failed, stale), metric, units, source and observed_at. Reachable means the host answered; it does not mean an agent is signed in or can start a session. A configured limit is not a remaining balance, and an old reading is stale, never live. One host failing keeps the others. It asks the hosts only: it does not scan any filesystem and reads no credentials. `mode` is cached (default: readings within the sampling interval, with their age) or refresh (ask now); both obey the time limits."
+        "One read-only snapshot of every configured host: whether it answers right now (reachable, unreachable, or unknown when it did not answer in time, never assumed from config), when that was checked, its version, the coding agents it runs, what the desktop app on that computer shows in the owner's own terminals (`desk`: spaces, folders, the agent in each pane and its state, never terminal titles; `app` is running, stale or not_running; where the app is, `terminals_host` names the host to read and type into those terminals with: host_agents, host_read and host_send take it), which agent programs it can start where it can tell (otherwise unknown), and each lane's allowance with status (available, not_exposed, check_failed, stale), metric, units, source and observed_at. Reachable means the host answered; it does not mean an agent is signed in or can start a session. A configured limit is not a remaining balance, and an old reading is stale, never live. One host failing keeps the others. It asks the hosts only: it does not scan any filesystem and reads no credentials. `mode` is cached (default: readings within the sampling interval, with their age) or refresh (ask now); both obey the time limits. To read only how much allowance is left, call allowance."
     }
     fn parameters(&self) -> Value {
         json!({
@@ -504,9 +504,7 @@ pub fn create_host_tools_in_chat(
 ) -> Vec<Box<dyn HqTool>> {
     let mut tools = crate::agent_host::tools::create_host_tools(db.clone());
     tools.push(Box::new(HostOverviewTool::new(db.clone())));
-    tools.push(Box::new(crate::lane_quotas::LaneQuotasTool::new(
-        db.clone(),
-    )));
+    tools.push(Box::new(crate::allowance::AllowanceTool::new(db.clone())));
     tools.push(Box::new(crate::helper_setup::HelperSetupTool::new(
         db.clone(),
     )));

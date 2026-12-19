@@ -496,12 +496,8 @@ async fn apply_item(env: &Env<'_>, sweep: &t::Sweep, item: &t::SweepItem) -> Res
         return Ok(Applied::Kept("left where it is".into()));
     }
     let verifier = format!("verify:sweep-{}", sweep.id);
-    let (max_attempts, veto_hours, route_tags, vault_path) = (
-        env.cfg.max_attempts,
-        env.cfg.veto_hours,
-        env.route_tags,
-        env.vault_path,
-    );
+    let (max_attempts, veto_hours, vault_path) =
+        (env.cfg.max_attempts, env.cfg.veto_hours, env.vault_path);
 
     if verdict.verdict == t::VERDICT_PASS {
         if !verdict.applied {
@@ -547,7 +543,7 @@ async fn apply_item(env: &Env<'_>, sweep: &t::Sweep, item: &t::SweepItem) -> Res
                     )?;
                     let task = t::get_task(c, &task_id)?
                         .ok_or_else(|| anyhow::anyhow!("task vanished"))?;
-                    return Ok((task, Vec::new(), Some(at)));
+                    return Ok((task, Some(at)));
                 }
                 let ctx = t::WriteCtx {
                     actor: Some(&verifier),
@@ -571,21 +567,14 @@ async fn apply_item(env: &Env<'_>, sweep: &t::Sweep, item: &t::SweepItem) -> Res
                     &format!("Sweep {sweep_id}. {}", completion_note(&verdict)),
                     None,
                 )?;
-                let unblocked = crate::tasks::unblocked_by_transition(
-                    c,
-                    Some(t::STATUS_READY_FOR_REVIEW),
-                    &done,
-                )?;
                 let done = t::get_task(c, &task_id)?.unwrap_or(done);
-                Ok((done, unblocked, None))
+                Ok((done, None))
             })
         })?;
-        let (done, unblocked, window) = outcome;
+        let (done, window) = outcome;
         if let Some(at) = window {
             crate::tasks::notify_veto_window(vault_path.to_path_buf(), done.clone(), clock(at))
                 .await;
-        } else {
-            crate::tasks::notify_unblocked(vault_path, &done, &unblocked, route_tags);
         }
         return Ok(Applied::Moved {
             status: done.status.clone(),

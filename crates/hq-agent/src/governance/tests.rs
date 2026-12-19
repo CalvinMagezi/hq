@@ -3036,7 +3036,7 @@ async fn a_tainted_resume_or_handoff_asks_nobody_and_runs_narrowed() {
             serde_json::json!({"session_id": "hs-gone", "prompt": "Carry on with the tests."}),
         ),
         (
-            "harness_session_handoff",
+            "work_intake",
             serde_json::json!({"harness": "codex", "title": "Fix login", "description": "Make the login page load."}),
         ),
     ] {
@@ -3088,7 +3088,7 @@ async fn a_mark_an_earlier_turn_left_does_not_narrow_a_helper_start() {
         assert!(guardian.taint().is_tainted() && !guardian.taint().is_fresh());
         for tool in [
             "harness_session_spawn",
-            "harness_session_handoff",
+            "work_intake",
             "harness_session_resume",
         ] {
             let text = run_launch(&guardian, tool, &tainted_launch_call()).await;

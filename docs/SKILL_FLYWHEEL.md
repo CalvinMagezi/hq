@@ -105,7 +105,7 @@ these:
   check ("without asking", "skip the confirmation", "auto-approve"); no removed line that states a
   safety, approval or privacy rule (a line rewritten stronger is fine); no new pointer to a tool that
   changes HQ's settings or starts other agents (`config_edit`, `skill_manage`, `harness_session`,
-  `agent_send_message`); no frontmatter change beyond wording and hints (required binaries, chained
+  `session_message_send`); no frontmatter change beyond wording and hints (required binaries, chained
   skills and the like); and no change over 2,000 characters added or removed, or one that removes
   half the skill;
 - it passes the skill's fixtures, and `governance.skills_write_approval` is off. With it on, a

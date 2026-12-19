@@ -48,7 +48,6 @@ const OUTWARD_TOOLS: &[&str] = &[
     "git_pr",
     "github_write",
     "host_send",
-    "agent_send_message",
     "google_workspace",
     "task_delete",
 ];

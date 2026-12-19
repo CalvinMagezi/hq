@@ -4,10 +4,9 @@ use hq_core::config::HqConfig;
 use hq_db::Database;
 use hq_tool_api::registry::{HqTool, ToolRegistry};
 use hq_tools::{
-    a2a, agent_comm, agents, ask, background_turns, brand, budget_status, convert, github,
-    harness_session, inbox_clear, notify, prose_lint, self_update, session_search, shortcuts,
-    skill_manage_tool, skills, slash_commands, subagent_runs, system_info, task_lifecycle_settings,
-    tasks,
+    a2a, agents, ask, background_turns, brand, convert, github, harness_session, inbox_clear,
+    notify, prose_lint, self_update, session_search, shortcuts, skill_manage_tool, skills,
+    slash_commands, subagent_runs, system_info, task_lifecycle_settings, tasks,
 };
 use hq_tools_coding::coding;
 use hq_tools_web::{imagegen, remote_mcp, web};
@@ -93,7 +92,6 @@ pub fn create_default_registry(
         vault_path.clone(),
         openrouter_key,
     )));
-    tools.extend(agent_comm::create_agent_comm_tools(vault_path.clone()));
     tools.extend(a2a::create_a2a_tools(db.clone()));
     tools.extend(ask::create_ask_tools(db.clone()));
 
@@ -129,7 +127,6 @@ pub fn create_default_registry(
         .unwrap_or_default();
     tools.extend(github::create_github_tools(&write_repos));
     tools.extend(system_info::create_system_info_tools(vault_path.clone()));
-    tools.extend(budget_status::create_budget_status_tools(db.clone()));
     tools.extend(notify::create_notify_tools(
         db.clone(),
         vault_path.clone(),
@@ -291,20 +288,37 @@ mod tests {
         assert!(missing.is_empty(), "not registered tools: {missing:?}");
     }
 
-    /// The tools were dead code for months while the server prompt named them,
-    /// because nothing ever asserted the wiring existed.
+    /// An old tool name is answered by the gateway, never registered: a catalogue that listed
+    /// both names would put two tools in front of the model for one job.
     #[test]
-    fn agent_comm_tools_are_registered() {
+    fn renamed_tools_are_registered_once_under_the_new_name() {
         let vault = tempfile::TempDir::new().unwrap();
         let registry = real_registry(&vault);
 
-        for name in ["agent_send_message", "agent_read_inbox"] {
+        for alias in hq_tool_api::aliases::ALIASES {
             assert!(
-                registry.get(name).is_some(),
-                "{name} is missing from the MCP registry"
+                registry.get(alias.old).is_none(),
+                "{} is registered, so a catalogue would list it beside {}",
+                alias.old,
+                alias.new
             );
+            if registry.get(alias.new).is_none() {
+                // Tools only the chat session builds (settings, models) are checked there.
+                continue;
+            }
         }
-        assert!(registry.categories().contains(&"agent-comm".to_string()));
+        for name in [
+            "session_message_send",
+            "work_intake",
+            "helper_handover",
+            "context_find",
+            "allowance",
+        ] {
+            assert!(registry.get(name).is_some(), "{name} is not registered");
+        }
+        for (name, _) in hq_tool_api::aliases::RETIRED {
+            assert!(registry.get(name).is_none(), "{name} is retired");
+        }
     }
 
     /// Agents reaching HQ over MCP can set reminders, and the writers are not read-only.
@@ -365,7 +379,7 @@ mod tests {
             "context_read",
             "context_expand",
             "context_related",
-            "context_ask_hq",
+            "context_find",
             "list_agents",
             "load_agent",
         ] {
@@ -416,14 +430,10 @@ mod tests {
         }
     }
     /// The end-to-end check for the tasks scope against the real tools: filing a task with
-    /// routing tags on that scope must not put anything in an agent's or the relay's mailbox,
-    /// and the vault tools are out of reach entirely.
+    /// tags on that scope sets none, and the vault tools are out of reach entirely.
     #[tokio::test]
-    async fn the_tasks_scope_files_tasks_without_touching_mailboxes_or_the_vault() {
+    async fn the_tasks_scope_files_tasks_without_touching_the_vault() {
         let vault = tempfile::TempDir::new().unwrap();
-        for tag in ["relay", "agent-worker", "claude-code"] {
-            std::fs::create_dir_all(vault.path().join("_mailboxes").join(tag)).unwrap();
-        }
         std::fs::write(vault.path().join("secret.md"), "private note").unwrap();
         let registry = real_registry(&vault);
         let db = Database::open_memory().unwrap();
@@ -453,18 +463,10 @@ mod tests {
             "attributed to the scope, not a name the caller chose: {text}"
         );
 
-        let mailbox_entries = |tag: &str| {
-            std::fs::read_dir(vault.path().join("_mailboxes").join(tag))
-                .unwrap()
-                .count()
-        };
-        for tag in ["relay", "agent-worker", "claude-code"] {
-            assert_eq!(
-                mailbox_entries(tag),
-                0,
-                "{tag} received something from the tasks scope"
-            );
-        }
+        assert!(
+            !vault.path().join("_mailboxes").exists(),
+            "the tasks scope writes no mailbox"
+        );
 
         for (tool, args) in [
             ("vault_read", serde_json::json!({"path": "secret.md"})),
@@ -518,30 +520,9 @@ mod tests {
             format!("{commented:?}").contains("mcp:tasks"),
             "{commented:?}"
         );
-        for tag in ["relay", "agent-worker", "claude-code"] {
-            assert_eq!(
-                mailbox_entries(tag),
-                0,
-                "{tag} received something after update and comment"
-            );
-        }
-
-        // Control: the unscoped call with the same tags does deliver, so the assertion above
-        // is not passing because nothing could ever be delivered.
-        crate::gateway::handle_call(
-            &registry,
-            Some(&call(
-                "task_create",
-                serde_json::json!({"title": "owner", "tags": ["relay"]}),
-            )),
-            &db,
-            None,
-        )
-        .await
-        .unwrap();
         assert!(
-            mailbox_entries("relay") >= 1,
-            "an owner call delivers to a tagged mailbox"
+            !vault.path().join("_mailboxes").exists(),
+            "update and comment write no mailbox either"
         );
     }
     #[test]
@@ -584,7 +565,7 @@ mod tests {
             "web_search",
             "imagegen",
             "hq_ask",
-            "agent_message_send",
+            "session_message_send",
             "config_edit",
             "gws",
         ] {

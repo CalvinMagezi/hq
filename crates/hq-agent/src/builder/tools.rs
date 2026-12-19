@@ -156,11 +156,6 @@ impl SessionBuilder {
             ));
         }
 
-        // Mailbox messaging (relay and local agent mailboxes).
-        tools.extend(hq_tools::agent_comm::create_agent_comm_tools(
-            vault_path.to_path_buf(),
-        ));
-
         // Document conversion + OCR (image → text via macOS Vision, on-device,
         // model-agnostic). Was previously MCP-only (hq-mcp/src/registry.rs),
         // so hq's own native session — including the relay/Telegram agent —

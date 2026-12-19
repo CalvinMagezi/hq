@@ -55,7 +55,7 @@ thresholds. A window that reset after it was read is marked `expired` and flags 
 - `hq quota [--json] [--refresh] [--lane x] [--host y]` prints a table; windows at or above
   the warn line carry `!`, at or above the block line `!!`.
 - `GET /api/lane-quotas?host=&lane=&refresh=` with the usual owner auth.
-- The read-only tool `lane_quotas {host?, lane?, refresh?}`.
+- The read-only tool `allowance {view?: "lanes", host?, lane?, refresh?}` (was `lane_quotas`).
 - `hq doctor` lists lanes with no reading and the reason.
 
 Without `refresh`, a stored reading younger than `quota.interval_minutes` is used and no host is
@@ -136,7 +136,7 @@ reserve. Nothing here refuses a start: a pressed lane goes behind the others, an
 a lane it is queued with a wake at the earliest reset HQ can read (`choose::next_opening`), told to
 the owner once. There is no dollar governor.
 
-**Driver prompt.** It tells the driver to call `lane_quotas` before choosing a lane or moving a failed
+**Driver prompt.** It tells the driver to call `allowance` before choosing a lane or moving a failed
 turn. No balance is put in the prompt.
 
 **Alerts.** After each sample the `lane-quotas` task looks at each live lane's worst open window. When
@@ -151,6 +151,6 @@ These items are device only: no web push, like the adoption digest.
 ## Privacy
 
 Readings are owner-only. They are kept in the local database, shown to the owner by the CLI and
-the web app, and returned by `lane_quotas` to a session the owner drives. They are not put into
+the web app, and returned by `allowance` to a session the owner drives. They are not put into
 a model's prompt by HQ, not pushed, and not sent to a third party. The driver prompt names the tool and
 carries no figure; the alert item stays on the owner's devices.

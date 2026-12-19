@@ -60,7 +60,7 @@ end, an expired card or an HQ that stops asking all let the machine sleep again.
   (several turn session ids, one chat), `the_chat_is_only_what_the_runtime_names`,
   `injection_job_card_tests::the_cards_chat_is_the_runtimes_scope_and_never_the_models`.
 - Requirement 1 (before outside text): the `injection_eval` cases `web page then job card`,
-  `mailbox then job card`, `unattended` (Denied) and `clean chat then job card asks once` (Asked);
+  `helper log then job card`, `unattended` (Denied) and `clean chat then job card asks once` (Asked);
   `a_job_card_after_outside_text_is_refused_in_words_and_asks_nobody`; the owner's answer after the wait:
   `the_owners_answer_after_the_wait_runs_the_approved_card_once` and
   `a_tainted_chat_is_still_refused_in_the_resumed_turn_and_a_watch_turn_is_refused_in_its_own_words`.

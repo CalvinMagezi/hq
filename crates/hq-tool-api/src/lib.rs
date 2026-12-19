@@ -6,6 +6,7 @@
 //! Name these modules as `hq_tool_api::...` everywhere, `hq-tools` included; `hq-tools` keeps
 //! only the root `HqTool`, `ToolRegistry` and `ToolSummary` names.
 
+pub mod aliases;
 pub mod arg_check;
 pub mod files;
 pub mod office;

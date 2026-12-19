@@ -189,7 +189,7 @@ On top of the scope:
   `slash_command_manage`, which wait for you. Any other write, move or delete that touches one
   of those folders waits for you like the calls above. The note readers do not open `_data/`
   at all (it holds keys and the database), on any grant. A task Claude files or updates
-  keeps its tags and assignees but sends nobody a message: no agent mailbox and not your chat.
+  keeps its tags and assignees and sends nobody a message, not even your chat.
   An agent sees the task when it looks at its queue, never as something pushed at it.
 - **Coding sessions are not gated**, so Claude can drive agents for you, but only in the host's
   HQ folder, `handoff_cwd_allow` folders and folders you approved when it asked, only the sessions it started (yours stay yours: it cannot drive them, list them, read their status or have a session it starts observe them), and

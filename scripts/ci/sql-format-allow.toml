@@ -514,12 +514,6 @@ kind = "fragment"
 reason = "`marks` is one `?` per tool name; the names are bound."
 
 [[allow]]
-file = "crates/hq-tools/src/tasks/tools_ops.rs"
-id = "139712795d1d"
-kind = "identifier"
-reason = "`join` is one of two literals (`task_tags`, `task_assignees`) written at the two closures' call sites; the name is bound."
-
-[[allow]]
 file = "crates/hq-web/src/session_driver.rs"
 id = "f1ba4d5fd838"
 kind = "not-sql"
