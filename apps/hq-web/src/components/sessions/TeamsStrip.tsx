@@ -11,7 +11,7 @@ const TEAM_EVENTS = ['helpers:change', 'sessions:sync'] as const
 const TEAMS_POLL_MS = 15_000
 
 /** What a team is doing now, in one line: how many work, how many wait on the person. */
-export function teamLine(team: Pick<Team, 'state' | 'live' | 'waiting'>): string {
+export function teamLine(team: { state: Team['state']; live: number; waiting: number }): string {
   if (team.state === 'settled') return t('teams_settled')
   if (team.live === 0) return t('teams_quiet')
   return [tn('teams_working', team.live), team.waiting > 0 ? tn('teams_waiting', team.waiting) : null].filter(Boolean).join(' · ')
