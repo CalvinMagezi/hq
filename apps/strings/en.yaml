@@ -6161,7 +6161,7 @@ usage_none: "No app use to show yet."
 
 # Edge coding worker: live progress notifications, shade quick actions, and compact diff card
 channel_edge_progress_name: "Coding worker progress"
-channel_edge_progress_description: "Live progress updates while a coding worker runs on this phone"
+channel_edge_progress_description: "Progress updates while a coding worker runs on this phone"
 edge_phase_cloning: "Cloning"
 edge_phase_editing: "Editing"
 edge_phase_publishing: "Publishing PR"

@@ -6137,7 +6137,7 @@
     <string name="usage_minutes">%1$s min</string>
     <string name="usage_none">No app use to show yet.</string>
     <string name="channel_edge_progress_name">Coding worker progress</string>
-    <string name="channel_edge_progress_description">Live progress updates while a coding worker runs on this phone</string>
+    <string name="channel_edge_progress_description">Progress updates while a coding worker runs on this phone</string>
     <string name="edge_phase_cloning">Cloning</string>
     <string name="edge_phase_editing">Editing</string>
     <string name="edge_phase_publishing">Publishing PR</string>
