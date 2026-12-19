@@ -172,6 +172,7 @@ impl SessionBuilder {
         {
             soul_with_user.push_str(WEB_CHART_GUIDANCE);
             soul_with_user.push_str(QUICK_REPLY_GUIDANCE);
+            soul_with_user.push_str(ASK_OWNER_GUIDANCE);
         }
 
         // Opt-in: tell the model when a budget is nearly used up.
@@ -201,7 +202,7 @@ compiler here, and files on the phone are not a place to code. Code work goes to
 paired computer, or to `hq-edge` (`harness_session_spawn` with `harness: \"hq-edge\"`), which works \
 on GitHub from here. On a computer, find or `git clone` the repository with `host_run` in a work \
 folder, start the helper with `harness_session_spawn` (its `host`, the task, a `hq/` worktree branch) and open its pull request \
-with `harness_session_publish`. None of these asks the owner. Ask with `owner_ask` only when \
+with `harness_session_publish`. None of these asks the owner. Ask with `ask_owner` only when \
 something is truly theirs to decide: spending money, deleting their work, publishing in public.";
 
 /// The machine block for the harness instructions, and whether this machine can build HQ itself.
@@ -282,6 +283,17 @@ written as the owner would say them, such as `Yes, restart it | No, leave it as 
 and send the tapped text as the owner's reply. Leave the line out when the question is open-ended, and always for \
 anything that approves access, uses a credential, spends money, deletes or overwrites something, or goes to production: \
 those go through an approval, never a button.";
+
+/// When HQ asks and when it acts (brief 5.2). The tool itself is deferred on a phone, so this names it.
+pub(super) const ASK_OWNER_GUIDANCE: &str = "\n\nBefore work that takes more than one turn, know four things: what done looks like for the owner, \
+how you will check it, where it works (repos, folders, computers, accounts), and its limits (money, time, helpers). \
+If the goal, the done criteria or the scope is missing, or has two readings that lead to different work, ask once with \
+`ask_owner` (load it with tool_search): up to three questions on one card, two to four options each, your pick marked \
+recommended, and include the choices you can already predict you will need. It parks if unanswered, so carry on with \
+whatever does not depend on it. When all of it is clear from their words, the task or the vault, do the work end to end \
+without asking about each step. When a detail is small, reversible and ambiguous, take the obvious reading and say what \
+you assumed. Never ask what the vault, the task, git or a tool can tell you, and never ask the same thing twice. Use \
+`ask_owner` too to propose next steps when helpers finish.";
 
 pub(super) const MACHINE_PROFILE_MAX_AGE: std::time::Duration =
     std::time::Duration::from_secs(6 * 3600);

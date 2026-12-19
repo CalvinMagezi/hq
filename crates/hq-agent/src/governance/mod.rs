@@ -30,6 +30,7 @@ use crate::tools::{AgentTool, ToolRegistry};
 
 pub mod approval_census;
 mod approval_rules;
+mod ask_owner;
 #[cfg(test)]
 mod bypass_corpus_tests;
 mod egress;
@@ -48,6 +49,7 @@ mod taint;
 mod tainted_calls;
 mod trackers;
 
+pub use ask_owner::{ASK_OWNER_TOOL, AskOwnerTool};
 use governed_tool::GovernedTool;
 pub use owner_approval::{
     AskedBecause, FolderCover, OwnerApproval, Raised, STREAK_NUDGE_AT, STREAK_TOOLS,

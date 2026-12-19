@@ -2,7 +2,7 @@
 audience: start
 order: 85
 summary: "When HQ stops to ask you, what it is asking, and how to answer without worrying."
-updated: 2026-12-08
+updated: 2026-12-19
 ---
 
 # What HQ asks you, and why
@@ -14,6 +14,10 @@ HQ can read and write your Vault and your tasks without asking. Anything that re
 As a card in **Needs you** (the count beside "HQ" at the top of the chat), and in the chat where HQ asked. The card says exactly what HQ wants to do. On the phone you also get a notification with the same buttons, and in the web app a push if you turned them on. Nothing happens until you answer.
 
 A chat never ends in "run it yourself". When a rule stops a call, such as a command that opens a network connection after the chat read a web page, the call waits for you on a card that says why it is there and shows the exact call. One yes runs it once. Your SSH and cloud keys and HQ's own config stay closed either way.
+
+## When HQ has a question for you
+
+Sometimes HQ is not asking permission but asking what you want: the goal is unclear, there are two ways to go, or helpers finished and it wants to know what comes next. That is a **question card**: one to three questions, two to four options each, HQ's own pick marked as recommended and a line saying what each option does. **Other** is always there, so you can type your own answer. A question never stops the work. If you do not answer within a minute, HQ parks it and carries on with everything that does not depend on it, and when you answer, HQ picks the job up again with your words. **Not now** sets the question aside for a few hours, and dismissing it tells HQ you chose not to answer (it will not ask again in other words). An answer to a question is only information: it never approves anything else, and a risky step still asks for its own card.
 
 ## What waits for you
 

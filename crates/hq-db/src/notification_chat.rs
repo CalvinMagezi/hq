@@ -20,6 +20,24 @@ pub fn chat_of(
     {
         return Ok(Some(thread.to_string()));
     }
+    // An `ask_owner` question: the chat is the one its `owner_asks` row was made in. A card some
+    // other tool wrote under the same source has no such row and so belongs to no chat.
+    if source_task == "owner-ask"
+        && let Some(key) = dedup_key
+    {
+        let scope: Option<String> = conn
+            .query_row(
+                "SELECT scope FROM owner_asks WHERE dedup_key = ?1",
+                [key],
+                |r| r.get(0),
+            )
+            .optional()?;
+        return Ok(scope
+            .as_deref()
+            .and_then(|s| s.strip_prefix("web:"))
+            .filter(|t| !t.is_empty() && *t != "new")
+            .map(str::to_string));
+    }
     if let Some(sid) = dialog_session_id.filter(|s| !s.is_empty()) {
         return chat_for_session(conn, sid);
     }
