@@ -14,7 +14,8 @@ fun LargeDownload?.perform(op: Op) {
         Op.Resume -> e.resume()
         Op.Cancel -> e.cancel()
         Op.TryAgain -> e.tryAgain()
-        Op.Download, Op.DownloadLeft -> e.request()
+        Op.Download -> e.request()
+        Op.DownloadLeft -> e.resumeWithConsent()
     }
 }
 

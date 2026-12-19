@@ -35,6 +35,7 @@
   <permission android:name="${applicationId}.permission.READ_STATE" android:protectionLevel="signature"/>
   <queries>
     <package android:name="online.agenthq.home"/>
+    <package android:name="online.agenthq.keys"/>
     <!-- So the apps in Screen time can be named: only apps with a launcher icon are visible to this app. -->
     <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent>
     <intent><action android:name="android.settings.VOICE_INPUT_SETTINGS"/></intent>

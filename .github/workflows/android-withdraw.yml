@@ -71,6 +71,7 @@ jobs:
           # seq is the signing time, so this file outranks the one it replaces on every phone.
           new_seq=$(date -u +%s)
           [ "$new_seq" -gt "$cur_seq" ] || { echo "the clock is behind the current manifest's seq $cur_seq" >&2; exit 1; }
+          # Update only channel policy fields so signed package entries (including home and keys) carry through.
           jq --argjson code "$CODE" --argjson seq "$new_seq" --arg issued "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --argjson stop "$STOP" \
             '.withdrawn = (((.withdrawn // []) + [$code]) | unique) | .seq = $seq | .issued_at = $issued

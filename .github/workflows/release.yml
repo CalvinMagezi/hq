@@ -609,6 +609,7 @@ jobs:
     outputs:
       apk_sha256: ${{ steps.apk.outputs.apk_sha256 }}
       home_apk_sha256: ${{ steps.apk.outputs.home_apk_sha256 }}
+      keys_apk_sha256: ${{ steps.apk.outputs.keys_apk_sha256 }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
@@ -667,7 +668,7 @@ jobs:
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
           # versionCode rises with every release run, which is all Android needs to accept the update.
-          bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" ./gradlew :app:assembleRelease :home:assembleRelease --no-daemon --console=plain \
+          bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" ./gradlew :app:assembleRelease :home:assembleRelease :keys:assembleRelease --no-daemon --console=plain \
             -Phq.bin="$GITHUB_WORKSPACE/android-in/hq/hq-android-arm64" \
             -Phq.web="$GITHUB_WORKSPACE/android-in/web" \
             -Phq.versionCode="$RUN_NUMBER" -Phq.versionName="$VERSION" \
@@ -678,19 +679,21 @@ jobs:
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
-          apk=apps/android/app/build/outputs/apk/release/app-release.apk
-          bash scripts/release/android-check.sh "$apk"
-          # The HQ home screen is a second package signed by the same key (and checked against its own id).
-          home=$(find apps/android -path '*/build/outputs/apk/release/home-release.apk' | head -n 1)
-          [ -n "$home" ] || { echo "the home APK was not built" >&2; exit 1; }
-          bash scripts/release/android-check.sh "$home" online.agenthq.home
           mkdir -p android-out
-          cp "$apk" android-out/agent-hq-android.apk
-          cp "$home" android-out/agent-hq-home-android.apk
-          sum=$(sha256sum android-out/agent-hq-android.apk)
-          echo "apk_sha256=${sum%% *}" >> "$GITHUB_OUTPUT"
-          home_sum=$(sha256sum android-out/agent-hq-home-android.apk)
-          echo "home_apk_sha256=${home_sum%% *}" >> "$GITHUB_OUTPUT"
+          for package in app home keys; do
+            apks=(apps/android/*/build/outputs/apk/release/"$package-release.apk")
+            [ "${#apks[@]}" -eq 1 ] && [ -f "${apks[0]}" ] || { echo "expected exactly one $package APK" >&2; exit 1; }
+            bash scripts/release/android-check.sh "${apks[0]}" "online.agenthq.$package"
+            asset=agent-hq-android.apk
+            output=apk_sha256
+            if [ "$package" != app ]; then
+              asset="agent-hq-$package-android.apk"
+              output="${package}_apk_sha256"
+            fi
+            cp "${apks[0]}" "android-out/$asset"
+            sum=$(sha256sum "android-out/$asset")
+            echo "$output=${sum%% *}" >> "$GITHUB_OUTPUT"
+          done
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -698,6 +701,7 @@ jobs:
           path: |
             android-out/agent-hq-android.apk
             android-out/agent-hq-home-android.apk
+            android-out/agent-hq-keys-android.apk
           if-no-files-found: error
           retention-days: 7
 
@@ -753,22 +757,28 @@ jobs:
         env:
           APK_SHA256: ${{ needs.android-apk.outputs.apk_sha256 }}
           HOME_APK_SHA256: ${{ needs.android-apk.outputs.home_apk_sha256 }}
+          KEYS_APK_SHA256: ${{ needs.android-apk.outputs.keys_apk_sha256 }}
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
-          [ "$(find android-out -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort | tr '\n' ' ')" = "agent-hq-android.apk agent-hq-home-android.apk " ] || { echo "android-out holds something other than the two APKs" >&2; exit 1; }
-          [[ "$HOME_APK_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "android-apk did not publish the home APK hash" >&2; exit 1; }
-          echo "$HOME_APK_SHA256  android-out/agent-hq-home-android.apk" | sha256sum --check --strict -
-          # The APK android-apk built, by the hash it published as a job output, not just any APK
-          # someone uploaded under the artifact's name.
-          [[ "$APK_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "android-apk did not publish the APK hash" >&2; exit 1; }
-          echo "$APK_SHA256  android-out/agent-hq-android.apk" | sha256sum --check --strict -
+          [ "$(find android-out -mindepth 1 -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort | tr '\n' ' ')" = "agent-hq-android.apk agent-hq-home-android.apk agent-hq-keys-android.apk " ] || { echo "android-out is missing expected APKs or contains extra files" >&2; exit 1; }
+          [ -z "$(find android-out -mindepth 1 ! -type f)" ] || { echo "android-out must contain regular files only" >&2; exit 1; }
+          # Trust the build job outputs as the expected hashes, independently of the artifact.
+          for package in app home keys; do
+            case "$package" in
+              app) asset=agent-hq-android.apk; expected=$APK_SHA256 ;;
+              home) asset=agent-hq-home-android.apk; expected=$HOME_APK_SHA256 ;;
+              keys) asset=agent-hq-keys-android.apk; expected=$KEYS_APK_SHA256 ;;
+            esac
+            [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || { echo "android-apk did not publish the $package APK hash" >&2; exit 1; }
+            echo "$expected  android-out/$asset" | sha256sum --check --strict -
+            (cd android-out && sha256sum "$asset" > "$asset.sha256")
+          done
           # seq is the signing time in seconds, so it rises across release, promote and withdraw, and a
           # phone refuses a replayed older manifest (resolutions.md D-3).
           bash scripts/release/android-channel.sh --apk android-out/agent-hq-android.apk --version "$VERSION" --tag "$TAG" \
             --repo "$GH_REPO" --out android-out/android-channel.json --seq "$(date -u +%s)" \
-            --home-apk android-out/agent-hq-home-android.apk
-          (cd android-out && sha256sum agent-hq-android.apk > agent-hq-android.apk.sha256 && sha256sum agent-hq-home-android.apk > agent-hq-home-android.apk.sha256)
+            --home-apk android-out/agent-hq-home-android.apk --keys-apk android-out/agent-hq-keys-android.apk
           cat android-out/android-channel.json
 
       - name: Sign the update manifest
@@ -783,6 +793,7 @@ jobs:
         run: |
           gh release upload "$TAG" android-out/agent-hq-android.apk android-out/agent-hq-android.apk.sha256 \
             android-out/agent-hq-home-android.apk android-out/agent-hq-home-android.apk.sha256 \
+            android-out/agent-hq-keys-android.apk android-out/agent-hq-keys-android.apk.sha256 \
             android-out/android-channel.json android-out/android-channel.json.minisig
           gh release upload channel-main android-out/android-channel.json android-out/android-channel.json.minisig --clobber
 

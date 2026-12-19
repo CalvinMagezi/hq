@@ -41,7 +41,7 @@ import example.hq.spike.download.DownloadRules
 import example.hq.spike.download.DownloadWords
 import example.hq.spike.download.Downloads
 import example.hq.spike.download.NetKind
-import example.hq.spike.download.Op
+import example.hq.spike.download.perform
 import example.hq.spike.measure.Counter
 import example.hq.spike.measure.Counters
 import example.hq.spike.measure.TrafficWatch
@@ -51,6 +51,8 @@ import example.hq.spike.ui.shell.rememberWords
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
 import example.hq.spike.update.ChannelManifest
+import example.hq.spike.update.SecondaryPackage
+import example.hq.spike.update.SecondaryState
 import example.hq.spike.update.ProblemKind
 import example.hq.spike.update.UpdateLogic
 import example.hq.spike.update.UpdateState
@@ -148,7 +150,11 @@ internal fun UpdatePage(ui: SettingsUi, actions: SettingsActions) {
     // The install ends with HQ shutting for a few seconds, so it says so first.
     var closing by remember { mutableStateOf(false) }
     Page {
-        if (state is UpdateState.NeedsNewerAndroid) { TooOld(state, facts); return@Page }
+        if (state is UpdateState.NeedsNewerAndroid) {
+            TooOld(state, facts)
+            SecondaryUpdateRows(ui, actions) { sheet = true }
+            return@Page
+        }
         Facts(
             listOfNotNull(
                 FactRow(stringResource(R.string.upd_fact_phone), w.s(R.string.upd_fact_version, facts.installedVersion, facts.installedBuild.toString())),
@@ -158,7 +164,7 @@ internal fun UpdatePage(ui: SettingsUi, actions: SettingsActions) {
         )
         WhatsNewRow()
         Box(Modifier.padding(top = 12.dp)) { UpdateGroup(ui, actions, checkRow = m == null, busyDialog = false) }
-        HomeUpdateRow(ui.homeUpdate, actions.onInstallHome)
+        SecondaryUpdateRows(ui, actions) { sheet = true }
         // The check row above already says where the update stands, so there is nothing more to add until a version waits.
         if (m == null) return@Page
         val notes = m.notes[java.util.Locale.getDefault().language] ?: m.notes["en"]
@@ -178,16 +184,7 @@ internal fun UpdatePage(ui: SettingsUi, actions: SettingsActions) {
         val engine = { Downloads.get(item.id) }
         val busy = state is UpdateState.Downloading || dl !is DlState.Ready && dl !is DlState.Done && dl !is DlState.Cancelled && dl !is DlState.Mismatch
         if (busy || dl is DlState.Mismatch || dl is DlState.ServerFailing) {
-            DownloadRow(item, dl, { op ->
-                val e = engine()
-                when (op) {
-                    Op.Pause -> e?.pause()
-                    Op.Resume -> e?.resume()
-                    Op.Cancel -> e?.cancel()
-                    Op.TryAgain -> e?.tryAgain()
-                    Op.Download, Op.DownloadLeft -> e?.request()
-                }
-            })
+            DownloadRow(item, dl, { op -> Downloads.get(item.id).perform(op) })
         } else {
             val confirming = state is UpdateState.NeedsConfirm
             val label = if (state is UpdateState.Installing) null else stringResource(if (confirming) R.string.upd_row_confirm else R.string.dl_btn_download_install)
@@ -215,19 +212,51 @@ internal fun UpdatePage(ui: SettingsUi, actions: SettingsActions) {
     if (closing && m != null) InstallClosesDialog(onGo = { closing = false; actions.onInstallUpdate(m) }, onClose = { closing = false })
 }
 
-/** The HQ home screen's update: shown only while one is offered, and Android asks for the owner's OK before it installs. */
 @Composable
-private fun HomeUpdateRow(home: example.hq.spike.update.HomeState, onInstall: () -> Unit) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val failed = home as? example.hq.spike.update.HomeState.Failed
-    if (home is example.hq.spike.update.HomeState.None) return
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(stringResource(R.string.home_upd_title), style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.semantics { heading() })
-        val body = if (failed != null) UpdateLogic.wordsFor(context, UpdateState.Problem(failed.kind)) else stringResource(if (home is example.hq.spike.update.HomeState.Working) R.string.home_upd_working else R.string.home_upd_body)
-        Text(body, style = HqType.BodySm, color = if (failed != null) Mts.Amber else Mts.InkMuted)
-        if (home !is example.hq.spike.update.HomeState.Working) CardButton(stringResource(R.string.home_upd_button), false, onInstall)
+private fun SecondaryUpdateRows(ui: SettingsUi, actions: SettingsActions, onPermission: () -> Unit) {
+    for (pkg in SecondaryPackage.entries) {
+        val state = ui.secondaryUpdates[pkg] ?: continue
+        if (state == SecondaryState.None) continue
+        SecondaryUpdateRow(pkg, state, ui.downloads, onPermission) { actions.onInstallSecondary(pkg) }
     }
 }
+
+@Composable
+private fun SecondaryUpdateRow(
+    pkg: SecondaryPackage,
+    state: SecondaryState,
+    downloads: Map<String, DlState>,
+    onPermission: () -> Unit,
+    onInstall: () -> Unit,
+) {
+    val context = LocalContext.current
+    val failed = state as? SecondaryState.Failed
+    val working = state as? SecondaryState.Working
+    val (title, ready, updating, button) = when (pkg) {
+        SecondaryPackage.Home -> SecondaryWords(R.string.home_upd_title, R.string.home_upd_body, R.string.home_upd_working, R.string.home_upd_button)
+        SecondaryPackage.Keys -> SecondaryWords(R.string.keys_upd_title, R.string.keys_upd_body, R.string.keys_upd_working, R.string.keys_upd_button)
+    }
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(title), style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.semantics { heading() })
+        val body = if (failed != null) UpdateLogic.wordsFor(context, UpdateState.Problem(failed.kind))
+            else stringResource(if (working != null) updating else ready)
+        Text(body, style = HqType.BodySm, color = if (failed != null) Mts.Amber else Mts.InkMuted)
+        if (working == null) {
+            CardButton(stringResource(button), false) {
+                if (!context.packageManager.canRequestPackageInstalls()) onPermission() else onInstall()
+            }
+        } else if (working.confirm != null) {
+            CardButton(stringResource(R.string.upd_row_confirm), false) { onInstall() }
+        } else if (!working.verifying) {
+            val item = working.item
+            val dl = downloads[item.id] ?: DlState.Ready
+            DownloadRow(item, dl, { op -> Downloads.get(item.id).perform(op) })
+            DownloadDialogs(item, dl) { Downloads.get(item.id) }
+        }
+    }
+}
+
+private data class SecondaryWords(val title: Int, val ready: Int, val updating: Int, val button: Int)
 
 /** Said before an install the owner started with HQ open: Android closes the app while it replaces it, and a notice is the way back. */
 @Composable
