@@ -51,7 +51,7 @@ pub const COPILOT_FAMILY: &str = "github-copilot";
 /// [`lane_family`] with the configuration behind it: a profile's model and the model of the
 /// Copilot backend decide the family of a lane the built-in table cannot.
 pub fn lane_family_in(lane: &str, cfg: &HqConfig) -> String {
-    let models = |name: &str| active_model(name, cfg);
+    let models = |name: &str| active_model(name, cfg, true);
     lane_family_with(
         lane,
         &cfg.tasks.verification.reviewer_lane_families,
@@ -59,9 +59,21 @@ pub fn lane_family_in(lane: &str, cfg: &HqConfig) -> String {
     )
 }
 
-/// The model a lane is set to start on: its own profile's, else (for Copilot) the configured
-/// Copilot backend's.
-fn active_model(lane: &str, cfg: &HqConfig) -> Option<String> {
+/// The family of the model a review session on `lane` really starts on. A review spawns the
+/// lane's own profile (no model override), so HQ's Copilot backend model, which only drives
+/// HQ's chat, never decides it: a Copilot lane without a profile model stays [`COPILOT_FAMILY`].
+pub fn session_lane_family(lane: &str, cfg: &HqConfig) -> String {
+    let models = |name: &str| active_model(name, cfg, false);
+    lane_family_with(
+        lane,
+        &cfg.tasks.verification.reviewer_lane_families,
+        &models,
+    )
+}
+
+/// The model a lane is set to start on: its own profile's, else (when `backend`, for Copilot) the
+/// configured Copilot backend's.
+fn active_model(lane: &str, cfg: &HqConfig, backend: bool) -> Option<String> {
     let name = crate::harness_alias::canonical_name(lane.trim());
     let set = |m: &Option<String>| m.clone().filter(|m| !m.trim().is_empty());
     if let Some(m) = cfg
@@ -72,7 +84,7 @@ fn active_model(lane: &str, cfg: &HqConfig) -> Option<String> {
     {
         return Some(m);
     }
-    if !COPILOT_LANES.contains(&name) {
+    if !backend || !COPILOT_LANES.contains(&name) {
         return None;
     }
     cfg.backends
@@ -386,6 +398,23 @@ mod family_tests {
         b.enabled = true;
         cfg.backends.backends.push(b);
         assert_eq!(lane_family_in("github-copilot", &cfg), "anthropic");
+    }
+
+    #[test]
+    fn a_review_session_ignores_the_copilot_backend_model() {
+        let mut cfg = HqConfig::default();
+        let mut b: hq_core::config::BackendEntry = serde_yaml::from_str(
+            "name: c\nkind: github-copilot-api\nmodel: claude-sonnet-5\nenabled: true\n",
+        )
+        .unwrap();
+        b.enabled = true;
+        cfg.backends.backends.push(b);
+        assert_eq!(lane_family_in("github-copilot", &cfg), "anthropic");
+        assert_eq!(session_lane_family("github-copilot", &cfg), COPILOT_FAMILY);
+        cfg.agent_host.harness_profiles =
+            serde_yaml::from_str("copilot-lean:\n  base: github-copilot\n  model: gpt-6-luna\n")
+                .unwrap();
+        assert_eq!(session_lane_family("copilot-lean", &cfg), "openai");
     }
 
     #[test]

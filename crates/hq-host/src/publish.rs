@@ -173,6 +173,32 @@ fn check_replace(path: &Path, branch: &str, old: &str, base: &str) -> Result<(),
     Ok(())
 }
 
+/// Added and removed lines, and those that are more than comment or blank. Only lines inside a
+/// hunk count, so a `--- a/f` header is skipped but a removed line that reads `-- note` is not.
+fn count_changed_lines(diff: &str) -> (u32, u32) {
+    let (mut lines, mut code_lines) = (0u32, 0u32);
+    let mut in_hunk = false;
+    for l in diff.lines() {
+        if l.starts_with("diff --git ") {
+            in_hunk = false;
+        } else if l.starts_with("@@") {
+            in_hunk = true;
+        }
+        if !in_hunk {
+            continue;
+        }
+        let body = match (l.strip_prefix('+'), l.strip_prefix('-')) {
+            (Some(b), _) | (_, Some(b)) => b,
+            _ => continue,
+        };
+        lines += 1;
+        if !is_comment_or_blank(body) {
+            code_lines += 1;
+        }
+    }
+    (lines, code_lines)
+}
+
 /// What a reviewer's risk sort needs: size, whether the change is only prose, and a small diff.
 fn facts_of(path: &Path, changes: &[Change], base: &str) -> Result<Report, WorktreeError> {
     let fork = git(path, &["merge-base", base, "HEAD"])?;
@@ -188,18 +214,7 @@ fn facts_of(path: &Path, changes: &[Change], base: &str) -> Result<Report, Workt
             "HEAD",
         ],
     )?;
-    let (mut lines, mut code_lines) = (0u32, 0u32);
-    for l in diff.lines() {
-        let body = match (l.strip_prefix('+'), l.strip_prefix('-')) {
-            (Some(b), _) if !l.starts_with("+++") => b,
-            (_, Some(b)) if !l.starts_with("---") => b,
-            _ => continue,
-        };
-        lines += 1;
-        if !is_comment_or_blank(body) {
-            code_lines += 1;
-        }
-    }
+    let (lines, code_lines) = count_changed_lines(&diff);
     let all_docs = changes
         .iter()
         .all(|c| hq_core::publish_check::is_doc_path(&c.path));
@@ -603,6 +618,15 @@ fn last_line(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn counts_lines_that_look_like_file_headers() {
+        let diff =
+            "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n--- old\n+++ new\n-- sql\n+x\n";
+        assert_eq!(super::count_changed_lines(diff), (4, 3));
+        let two = "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-a\n+b\ndiff --git a/c b/c\n--- a/c\n+++ b/c\n@@ -1 +1 @@\n-c\n+d\n";
+        assert_eq!(super::count_changed_lines(two), (4, 4));
+    }
+
     use super::*;
     use crate::worktree::{Base, add};
     use std::fs;
