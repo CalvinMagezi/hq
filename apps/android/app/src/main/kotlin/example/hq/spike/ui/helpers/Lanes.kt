@@ -78,6 +78,16 @@ object Lanes {
         )
     }
 
+    /**
+     * The allowance behind one helper, as the line its lane gets on the Helpers place. Nothing running is counted: the ring round a
+     * helper shows the lane's room, not its load. A lane that cannot be read comes back as [LaneTone.Unknown], never as empty.
+     */
+    fun lineFor(report: LaneReport?, harness: String, now: Instant = Instant.now()): LaneLine {
+        val lane = laneOf(harness)
+        val readings = if (report?.enabled == true) report.lanes.filter { it.lane == lane } else emptyList()
+        return describe(lane, pick(readings), now, 0, 0)
+    }
+
     private fun rank(l: LaneLine) = when {
         l.needs > 0 -> 0
         l.tone == LaneTone.Danger -> 1

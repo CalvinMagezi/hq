@@ -108,7 +108,7 @@ class WorkRowsTest {
     }
 
     private fun session(id: String, label: String, running: Boolean, status: String) =
-        WatchedSession(id, label, "claude", status, running, drive = true, pendingWake = false, taskDisplayId = null)
+        WatchedSession(id, label, "claude", status, running, pendingWake = false, taskDisplayId = null)
 
     @Test fun aWorkingHelperRunsAndItsLabelIsTheName() {
         val sessions = listOf(session("s1", "website UX", true, "working"), session("s2", "", true, "done"))

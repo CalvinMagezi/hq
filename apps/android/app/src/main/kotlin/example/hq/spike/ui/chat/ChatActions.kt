@@ -75,12 +75,11 @@ class ChatActions(
     /** "Fewer like this" and "Never show this" on a pill, by HQ's capability id. */
     val onFewer: (String) -> Unit = {},
     val onNever: (String) -> Unit = {},
-    val onOpenSessions: () -> Unit = {},
+    /** Opens one helper's details, by its id; the circles over the chat call it. */
+    val onOpenSessions: (String) -> Unit = {},
     val onCloseSessions: () -> Unit = {},
-    /** Reads the watched agents once, without opening the sheet: the Helpers pane in Needs you asks for it when it shows. */
+    /** Reads the watched agents once, without opening the details: the Helpers pane in Needs you asks for it when it shows. */
     val onRefreshSessions: () -> Unit = {},
-    /** Turns Drive on or off for a watched session, by its id. */
-    val onSessionDrive: (String, Boolean) -> Unit = { _, _ -> },
     val onStopWatching: (String) -> Unit = {},
     val onLocalOfferAnswer: (LocalOfferKind, Boolean) -> Unit = { _, _ -> },
     /** Swipe or Reply on a message: the next send answers it. */

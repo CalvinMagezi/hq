@@ -81,11 +81,7 @@ private fun TaskRow(task: TaskItem, status: String, onOpen: (TaskItem) -> Unit) 
     }
 }
 
-/**
- * Who may act: the agents this chat watches, each with the switch that lets HQ answer its prompts. The rows are the ones the chat's
- * agents sheet lists, so a switch here and a switch there are the same switch. When HQ refuses a switch, the chat's own line says why
- * through the shell's snackbar, which shows over the sheet.
- */
+/** The agents this chat watches, with their state and a way to stop watching. HQ drives each one it starts, so there is no switch. */
 @Composable
 internal fun HelpersPane(sessions: SessionsUi, actions: ChatActions, doors: WorkDoors) {
     LaunchedEffect(Unit) { actions.onRefreshSessions() }
@@ -93,7 +89,6 @@ internal fun HelpersPane(sessions: SessionsUi, actions: ChatActions, doors: Work
         item(key = "head") {
             Text(stringResource(R.string.sessions_title).uppercase(), style = HqType.Group.copy(letterSpacing = 0.06.em), color = Mts.InkMuted, modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp))
         }
-        item(key = "note") { Text(stringResource(R.string.sessions_drive_note), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
         if (sessions.live.isEmpty()) item(key = "none") { Text(stringResource(R.string.sessions_empty), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp)) }
         items(sessions.live, key = { it.id }) { s -> SessionRow(s, busy = s.id in sessions.busy, actions) }
         item(key = "doors") { DoorsRow(doors) }
