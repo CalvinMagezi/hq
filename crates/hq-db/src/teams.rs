@@ -1,4 +1,4 @@
-//! The team record (`sql/233_teams.sql`). A team is one row; its members are the harness sessions,
+//! The team record (`sql/234_teams.sql`). A team is one row; its members are the harness sessions,
 //! in-process sub-agent runs and edge sessions that carry its `team_id`. The tree of sessions
 //! (`parent_session_id`) stays the way a session finds its team's root; this table adds what a
 //! tree cannot hold: the goal, the folder and a status, and a way to count helpers that are not
