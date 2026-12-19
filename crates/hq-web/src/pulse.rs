@@ -16,6 +16,8 @@ use serde_json::json;
 
 use crate::WsState;
 
+mod asks;
+
 /// What a wrap turn must end its reply with when it has nothing to tell the owner.
 pub(crate) const NO_REPLY: &str = "NO_REPLY";
 /// Source of the return card. Device only, with the briefs' own cap (one per away episode).
@@ -50,7 +52,9 @@ pub(crate) async fn pass(state: &Arc<WsState>) {
         if !away && !returned {
             return;
         }
-        if ep.state == State::Dormant && !returned {
+        // A dormant stretch is silent, except for the moment a reversible default falls due.
+        let default_due = ep.next_wake_at > 0 && ts >= ep.next_wake_at;
+        if ep.state == State::Dormant && !returned && !default_due {
             return;
         }
     }
@@ -87,6 +91,7 @@ pub(crate) async fn pass(state: &Arc<WsState>) {
         sleep,
         live,
         open: gathered.open,
+        asks: gathered.asks,
         hash: gathered.hash,
         progress_hash: gathered.progress_hash,
         lane_free_at: None,
@@ -176,19 +181,48 @@ async fn act(state: &Arc<WsState>, thread: &str, ep: Episode, step: pulse::Step,
                 });
             }
         }
-        Action::Outreach { try_n, .. } => {
-            // The same ask, once more, through the one place that decides about notices. The
-            // frame names the saved message; nothing new is written to the chat.
-            state.broadcast(
-                &json!({
-                    "type": "turn_end",
-                    "thread_id": thread,
-                    "message_id": ep.ask_ref,
-                    "needs_owner": true,
-                    "pulse_try": try_n,
-                })
-                .to_string(),
+        Action::Track => {
+            let _ = state.db.with_conn(|c| {
+                store::log(
+                    c,
+                    thread,
+                    f.now,
+                    store::KIND_ASKED,
+                    &format!("cards {}", f.asks.waiting),
+                )?;
+                store::save(c, thread, &next, f.now)
+            });
+        }
+        Action::TakeDefaults => {
+            let taken = asks::take_defaults(state, thread, f.now);
+            let _ = state.db.with_conn(|c| store::save(c, thread, &next, f.now));
+            tracing::info!(
+                taken,
+                "pulse: reversible defaults taken after three unanswered tries"
             );
+        }
+        Action::Outreach { try_n, .. } => {
+            if ep
+                .ask_ref
+                .as_deref()
+                .is_some_and(|r| r.starts_with(pulse::ASK_REF_PREFIX))
+            {
+                // Question cards: the same questions once more, in fixed words.
+                asks::nudge(state, thread, *try_n, f.now).await;
+            } else {
+                // A reply that proposed something: the one place that decides about reply
+                // notices hears the saved message again; nothing new is written to the chat.
+                state.broadcast(
+                    &json!({
+                        "type": "turn_end",
+                        "thread_id": thread,
+                        "message_id": ep.ask_ref,
+                        "needs_owner": true,
+                        "pulse_try": try_n,
+                    })
+                    .to_string(),
+                );
+            }
             let dormant = next.state == State::Dormant;
             let _ = state.db.with_conn(|c| {
                 store::log(
@@ -299,6 +333,13 @@ fn return_card(
             g.open.blocked as usize,
             "task is blocked",
             "tasks are blocked",
+        ));
+    }
+    if g.asks.waiting > 0 {
+        lines.push(plural(
+            g.asks.waiting as usize,
+            "question still waits for you",
+            "questions still wait for you",
         ));
     }
     if tries > 0 {

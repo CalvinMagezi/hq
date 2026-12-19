@@ -305,7 +305,7 @@ impl WebPush {
                 hq_db::value_items::claim_push(db, &item.id)?;
                 continue;
             }
-            let decision = if rings_always(&item) {
+            let decision = if rings_always(&item) || rings_in_sleep(db, &item) {
                 gate::Decision::Send
             } else {
                 self.gate.decide(Utc::now(), is_urgent(&item))
@@ -466,6 +466,22 @@ fn rings_always(item: &ValueItem) -> bool {
         item.source_task.as_str(),
         hq_core::types::DUE_REMINDER_SOURCE | hq_core::types::REMINDER_SOURCE
     )
+}
+
+/// A question that is urgent and sensitive (it names money, access, deletion or publishing, and
+/// the model said `urgency: now`) may buzz once during quiet hours. It is the only way a push gets
+/// through them; the pulse's repeats never do (`pulse::asks`).
+pub(crate) fn rings_in_sleep(db: &hq_db::Database, item: &ValueItem) -> bool {
+    if item.source_task != "owner-ask" {
+        return false;
+    }
+    hq_db::owner_asks::get_by_item(db, &item.id)
+        .ok()
+        .flatten()
+        .is_some_and(|ask| {
+            ask.urgency == hq_core::ask::Urgency::Now.as_str()
+                && hq_core::ask::Risk::parse(&ask.risk).is_some_and(|r| r >= hq_core::ask::Risk::R2)
+        })
 }
 
 /// Which notification switch an item belongs to (`push_subscriptions.kinds`).

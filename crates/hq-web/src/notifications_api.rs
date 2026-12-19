@@ -1016,6 +1016,8 @@ pub(crate) async fn notification_action_handler(
         return ApiError::bad_request(format!("unknown action '{}' for value item", body.action))
             .into_response();
     };
+    // An answer from a phone or browser is the owner being here, whatever card it was for.
+    crate::owner_seen::note(&state, "answer", hq_db::owner_presence::KIND_ANSWER);
     if let Err(e) = refuse_unanswered_dialog(&state.db, val_id, &body.action) {
         return e.into_response();
     }

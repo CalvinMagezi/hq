@@ -5,7 +5,7 @@
 //! one row in the ledger, and a stretch of silence is one row per change of reason.
 
 use anyhow::Result;
-use hq_core::pulse::{Episode, FRESH_SECS, Live, Open, State};
+use hq_core::pulse::{Asks, Episode, FRESH_SECS, Live, Open, State};
 use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 
@@ -157,6 +157,7 @@ pub fn summary(conn: &Connection, thread: &str, now: i64) -> Result<String> {
 pub struct Gathered {
     pub live: Live,
     pub open: Open,
+    pub asks: Asks,
     pub hash: String,
     pub progress_hash: String,
 }
@@ -264,9 +265,81 @@ pub fn gather(conn: &Connection, thread: &str, now: i64, owner_seen: i64) -> Res
             idle_in_progress,
             finished_unseen,
         },
+        asks: asks_facts(conn, now)?,
         hash,
         progress_hash: digest(&moved),
     })
+}
+
+/// The `ask_owner` cards waiting on the owner, as counts, and how many carry a reversible default.
+fn asks_facts(conn: &Connection, now: i64) -> Result<Asks> {
+    let waiting = crate::owner_asks::waiting(conn, now)?;
+    Ok(Asks {
+        waiting: waiting.len() as u32,
+        oldest: waiting.first().map_or(0, |w| w.ask.created_at),
+        defaults: waiting
+            .iter()
+            .filter(|w| default_of(&w.ask).is_some())
+            .count() as u32,
+    })
+}
+
+/// The reversible default of an ask, if it has one: only a single-choice R0 ask whose option still
+/// exists. The tool refuses anything else, and this checks again at the moment it is used.
+pub fn default_of(ask: &crate::owner_asks::Ask) -> Option<(String, String)> {
+    if ask.risk != "R0" {
+        return None;
+    }
+    let default: hq_core::ask::DefaultAfter =
+        serde_json::from_str(ask.default_after_json.as_deref()?).ok()?;
+    if default.after != hq_core::ask::AFTER_THIRD_TRY {
+        return None;
+    }
+    let questions: Vec<hq_core::ask::AskQuestion> =
+        serde_json::from_str(&ask.questions_json).ok()?;
+    let [q] = questions.as_slice() else {
+        return None;
+    };
+    (!q.multi && q.options.iter().any(|o| o.id == default.option))
+        .then(|| (q.id.clone(), default.option))
+}
+
+/// How many times the waiting question cards have been put to the owner (2 or 3: try 1 is the card's
+/// own notice) and whether that was the last call. `None` while the ladder has not repeated them.
+/// One indexed read, for the card the apps draw.
+pub fn ask_nudge(conn: &Connection) -> Option<(u32, bool)> {
+    let tries: i64 = conn
+        .query_row(
+            "SELECT tries FROM pulse_episodes
+             WHERE ask_ref LIKE 'ask:%' AND state IN ('needs_owner', 'dormant') LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten()?;
+    (tries >= 2).then_some((tries as u32, tries as u32 >= hq_core::pulse::MAX_TRIES))
+}
+
+/// Whether HQ answered this ask itself, after three unanswered tries.
+pub fn default_taken(conn: &Connection, ask_id: &str) -> Result<bool> {
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM pulse_ledger WHERE kind = ?1 AND detail = ?2 LIMIT 1",
+            params![KIND_DEFAULT_TAKEN, ask_id],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}
+
+/// Takes the note back when the answer could not be stored after all.
+pub fn forget_default(conn: &Connection, ask_id: &str) -> Result<()> {
+    conn.execute(
+        "DELETE FROM pulse_ledger WHERE kind = ?1 AND detail = ?2",
+        params![KIND_DEFAULT_TAKEN, ask_id],
+    )?;
+    Ok(())
 }
 
 /// The owner's sleep hours: their own answer on the Notifications card, else `default_spec` (the

@@ -44,7 +44,17 @@ fn status_word(ask: &Ask, state: AskState, parked: bool, now: i64) -> &'static s
 }
 
 /// `metadata.ask` of an Inbox item.
-pub(crate) fn card(ask: &Ask, state: AskState, parked: bool, now: i64) -> Value {
+///
+/// `nudge` is how often the pulse has put the waiting questions to the owner again (try 2 or 3, and
+/// whether it was the last call): the phone's background notifier polls the list, so the card
+/// carries the state and the phone posts its notice again when the try number rises.
+pub(crate) fn card(
+    ask: &Ask,
+    state: AskState,
+    parked: bool,
+    now: i64,
+    nudge: Option<(u32, bool)>,
+) -> Value {
     let questions: Vec<AskQuestion> = parse(Some(&ask.questions_json));
     let risk = Risk::parse(&ask.risk).unwrap_or(Risk::R2);
     let mut v = json!({
@@ -83,6 +93,13 @@ pub(crate) fn card(ask: &Ask, state: AskState, parked: bool, now: i64) -> Value 
             ask.snoozed_until.filter(|at| *at > now).map(Value::from),
         );
         put(&mut v, "quick", ask::quick(&questions, risk));
+        if ask.snoozed_until.is_none_or(|at| at <= now) {
+            put(
+                &mut v,
+                "nudge",
+                nudge.map(|(try_n, last)| json!({ "try": try_n, "last": last })),
+            );
+        }
     }
     if state == AskState::Answered {
         let answers: Answers = parse(ask.answers_json.as_deref());
@@ -123,7 +140,13 @@ pub(crate) fn row_view(
     let state = owner_asks::state_of(&ask, item_state, engagement, None, now);
     let waiting = state == AskState::Waiting;
     Some(RowView {
-        card: card(&ask, state, parked, now),
+        card: card(
+            &ask,
+            state,
+            parked,
+            now,
+            waiting.then(|| hq_db::pulse::ask_nudge(conn)).flatten(),
+        ),
         notice: waiting.then(|| notice(&ask)),
         actions: waiting.then(|| WAITING_ACTIONS.iter().map(|a| a.to_string()).collect()),
     })
@@ -202,6 +225,7 @@ pub(crate) async fn answer_handler(
     AxumPath(ask_id): AxumPath<String>,
     Json(body): Json<AnswerBody>,
 ) -> Response {
+    crate::owner_seen::note(&state, "answer", hq_db::owner_presence::KIND_ANSWER);
     match answer(&state, &ask_id, &body.answers) {
         Ok(()) => Json(json!({ "ok": true, "status": "answered" })).into_response(),
         Err(e) => e.into_response(),
@@ -247,6 +271,7 @@ pub(crate) async fn snooze_handler(
     AxumPath(ask_id): AxumPath<String>,
     body: Option<Json<SnoozeBody>>,
 ) -> Response {
+    crate::owner_seen::note(&state, "answer", hq_db::owner_presence::KIND_ANSWER);
     let minutes = body
         .and_then(|Json(b)| b.minutes)
         .unwrap_or(DEFAULT_SNOOZE_MINUTES)
@@ -281,6 +306,18 @@ pub(crate) fn resume_text(db: &hq_db::Database, dedup_key: &str, answered: bool)
     }
     let questions: Vec<AskQuestion> = parse(Some(&ask.questions_json));
     let answers: Answers = parse(ask.answers_json.as_deref());
+    let by_default = db
+        .with_conn(|c| hq_db::pulse::default_taken(c, &ask.id))
+        .unwrap_or(false);
+    if by_default {
+        return Some(format!(
+            "- {head}: the owner did not answer after three tries, so HQ took the default it \
+             had named (reversible by design). This is HQ's own choice, not the owner's:\n{}\n\
+             Carry on with it, and say plainly in your next reply to the owner that you chose it \
+             and how to change it.",
+            ask::answers_text(&questions, &answers)
+        ));
+    }
     Some(format!(
         "- {head} was answered:\n{}",
         ask::answers_text(&questions, &answers)

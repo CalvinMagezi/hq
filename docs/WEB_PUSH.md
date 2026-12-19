@@ -225,6 +225,14 @@ helpers finished at night and nobody looked".
 - A reply that asks you something rides the reply notice above. If it goes unseen HQ repeats it twice
   more, 30 minutes and then 2 hours later, and never inside quiet hours (those tries move to the end of
   them). After the third try it goes dormant: no pushes and no model turns until you come back.
+- Questions HQ put on a card (`ask_owner`) ride the same ladder with no wrap turn: the card's own push is
+  try 1 (held to the morning in quiet hours), try 2 comes 30 minutes later and try 3 two hours after that,
+  each an `ask_nudge` socket frame (`count`, `try`, `last`, `item_ids`) plus one web push in fixed words, and the card's `metadata.ask.nudge` (`{try, last}`, only while it waits) for a phone that only polls the list
+  ("HQ needs you"). A card you answer, dismiss or snooze ends the ladder. Only a question the model marked
+  `urgency: now` that also names money, access, deletion or publishing may ring once in quiet hours (its
+  first push); repeats never do. After the third try, a question with a reversible default (R0, one
+  single-choice question, `default_after`) is answered with that default 30 minutes later, and the next turn
+  is told that HQ chose it. Any answer, dismissal or snooze from a phone or browser counts as you being here.
 - When you come back after a dormant stretch you get one "While you were away" card with counts only.
 - Every wake, every notice and every stretch of silence is a row in `pulse_ledger` (one row per change
   of reason, kept 30 days). `_system/HEARTBEAT.md` shows the state and the last five rows under
