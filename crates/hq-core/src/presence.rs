@@ -49,6 +49,17 @@ const TOOL_WORDS: &[(&[&str], Activity)] = &[
 /// A gateway call names the tool it wraps in its `tool` argument.
 const GATEWAY_TOOL: &str = "hq_call";
 
+/// Where the desktop app writes its space notes and claims (`HQ_PRESENCE_DIR` overrides it, as for
+/// `hq space`).
+pub fn space_notes_dir() -> std::path::PathBuf {
+    match std::env::var_os("HQ_PRESENCE_DIR") {
+        Some(dir) if !dir.is_empty() => dir.into(),
+        _ => crate::config::HqConfig::hq_dir()
+            .join("desktop")
+            .join("presence"),
+    }
+}
+
 pub fn activity_for_tool(tool: &str, arguments: &Value) -> Activity {
     let name = match arguments.get("tool").and_then(Value::as_str) {
         Some(inner) if tool == GATEWAY_TOOL => inner,

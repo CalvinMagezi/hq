@@ -28,7 +28,7 @@ fn key_of(folder: &str) -> Option<String> {
 /// Blocking: it runs `git`. Best effort: a claim that cannot be written leaves the hard rules
 /// in place and is only logged.
 pub fn declare(db: &Arc<Database>, session_id: &str) {
-    declare_in(db, session_id, &crate::a2a::notes_dir());
+    declare_in(db, session_id, &hq_core::presence::space_notes_dir());
 }
 
 fn declare_in(db: &Arc<Database>, session_id: &str, dir: &Path) {
@@ -67,7 +67,7 @@ fn declare_in(db: &Arc<Database>, session_id: &str, dir: &Path) {
 
 /// Takes back the claim of a session that ended. Blocking, best effort.
 pub fn withdraw(db: &Arc<Database>, session_id: &str) {
-    withdraw_in(db, session_id, &crate::a2a::notes_dir());
+    withdraw_in(db, session_id, &hq_core::presence::space_notes_dir());
 }
 
 fn withdraw_in(db: &Arc<Database>, session_id: &str, dir: &Path) {

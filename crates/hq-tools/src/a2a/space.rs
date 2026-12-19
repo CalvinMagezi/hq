@@ -6,7 +6,6 @@ use async_trait::async_trait;
 use hq_db::Database;
 use hq_db::harness_sessions_registry as registry;
 use serde_json::{Value, json};
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::harness_session::caller_session;
@@ -19,15 +18,7 @@ pub struct SpaceStatusTool {
     pub db: Arc<Database>,
 }
 
-/// Where the desktop app writes its space notes (`HQ_PRESENCE_DIR` overrides it, as for `hq space`).
-pub(crate) fn notes_dir() -> PathBuf {
-    match std::env::var_os("HQ_PRESENCE_DIR") {
-        Some(dir) if !dir.is_empty() => dir.into(),
-        _ => hq_core::config::HqConfig::hq_dir()
-            .join("desktop")
-            .join("presence"),
-    }
-}
+pub(crate) use hq_core::presence::space_notes_dir as notes_dir;
 
 #[async_trait]
 impl HqTool for SpaceStatusTool {

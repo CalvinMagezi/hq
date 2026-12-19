@@ -24,7 +24,6 @@ use crate::session_policy::{DELEGATION_LOCK, RATE_WINDOW_MINUTES, check_tree_lim
 mod contract;
 mod repo;
 mod space;
-pub(crate) use space::notes_dir;
 mod tree;
 
 pub use contract::Contract;
