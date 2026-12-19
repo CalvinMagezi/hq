@@ -27,7 +27,9 @@ class ApprovalRulesTest {
         InboxWords.card(item(HqClient.ApprovalFacts("host_run", "{}", loses = false, verb = null, rule = rule))).copy(kind = kind, canAllow = canAllow)
 
     @Test fun aCardOffersTheRuleOnlyWhenHqSentOne() {
-        assertEquals("acme/widgets:feat-a", approvalFacts(meta("""{"project":"acme/widgets","destination":"acme/widgets:feat-a","shape":"git push"}"""))?.rule)
+        // An HQ that sends only the destination offered pushes alone, so the words say so.
+        assertEquals("pushing acme/widgets:feat-a", approvalFacts(meta("""{"project":"acme/widgets","destination":"acme/widgets:feat-a","shape":"git push"}"""))?.rule)
+        assertEquals("git commit in /work/app on laptop", approvalFacts(meta("""{"project":"laptop:/work/app","destination":"git commit","shape":"workspace","what":"git commit in /work/app on laptop"}"""))?.rule)
         assertNull(approvalFacts(JSONObject("""{"approval":{"tool":"host_run","args":"{}"}}"""))?.rule)
         assertNull(approvalFacts(meta("null"))?.rule)
         assertNull(approvalFacts(meta("""{"project":"acme/widgets","destination":"  "}"""))?.rule)
