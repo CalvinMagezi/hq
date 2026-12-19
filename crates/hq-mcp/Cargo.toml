@@ -7,8 +7,8 @@ edition.workspace = true
 default = [
     "gws",
 ]
-gws = ["hq-tools/gws"]
-suite = ["dep:hq-tools-office"]
+gws = ["hq-tools/gws", "hq-tool-catalogue/gws"]
+suite = ["hq-tool-catalogue/suite"]
 
 [dependencies]
 hq-core = { workspace = true }
@@ -16,7 +16,7 @@ hq-tools = { workspace = true }
 hq-tools-coding = { workspace = true }
 hq-tools-web = { workspace = true }
 hq-tool-api = { workspace = true }
-hq-tools-office = { workspace = true, optional = true }
+hq-tool-catalogue = { workspace = true }
 hq-vault = { workspace = true }
 hq-db = { workspace = true }
 rmcp = { workspace = true }

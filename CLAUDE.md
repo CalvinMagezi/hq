@@ -255,11 +255,12 @@ a document.
 | `hq-db` | SQLite pool, FTS5, embeddings, graph links |
 | `hq-llm` | LLM provider trait, OpenRouter, Ollama, backend chains |
 | `hq-agent` | Session loop, sub-agents, coding tools, governance, 5-layer context engine (`context/`) |
-| `hq-tools` | HQ tools (vault, tasks, skills, agents, harness sessions, web, git), registered in `crates/hq-mcp/src/registry.rs::create_default_registry()`. Its modules are layered: `crates/hq-tools/layers.toml` gives each top-level module a layer and `tests/layering.rs` fails when one reaches up to a higher layer outside `allowed_back_edges`, a list that only shrinks (a new module needs a layer; `python3 -I scripts/ci/module-graph.py` measures) |
-| `hq-tool-api` | The `HqTool` trait and `ToolRegistry` (`registry`), shared helpers (`util`). Depends only on `hq-core`; name it as `hq_tool_api::...` (`hq-tools` no longer re-exports the modules) |
-| `hq-tools-office` | The `office_file` tool over `hq-suite-adapter`, split out so a Suite change does not rebuild every tool; `hq-mcp` builds it under its `suite` feature. Its name and the actions that move an original are in `hq-tool-api::office` |
-| `hq-tools-web` | The web tools (`web`: search, fetch, the engine pool), the remote MCP bridge (`remote_mcp`) and `imagegen`, split out of `hq-tools`; consumers import `hq_tools_web::...` directly |
-| `hq-tools-coding` | The coding tools (`coding`: read, write, edit, search, git, shell) and the file-edit engine under them (`file_edit`), split out of `hq-tools`; consumers import `hq_tools_coding::...` directly |
+| `hq-tools` | HQ tools (vault, tasks, skills, agents, harness sessions, git). Its modules are layered: `crates/hq-tools/layers.toml` gives each top-level module a layer and `tests/layering.rs` fails when one reaches up to a higher layer outside `allowed_back_edges`, a list that only shrinks (a new module needs a layer; `python3 -I scripts/ci/module-graph.py` measures) |
+| `hq-tool-catalogue` | The one list of tools: groups (`ToolSpec`) that `build_tools` builds for the MCP server and the native chat. A new tool goes into a group there, never into a registry; `tests/wiring.rs` enforces it |
+| `hq-tool-api` | The `HqTool` trait and `ToolRegistry` (`registry`), shared helpers (`util`). Depends only on `hq-core`; name it as `hq_tool_api::...` |
+| `hq-tools-office` | The `office_file` tool over `hq-suite-adapter`, split out so a Suite change does not rebuild every tool; built under the `suite` feature. Its name and the actions that move an original are in `hq-tool-api::office` |
+| `hq-tools-web` | The web tools (`web`: search, fetch, the engine pool), the remote MCP bridge (`remote_mcp`) and `imagegen`, split out of `hq-tools` |
+| `hq-tools-coding` | The coding tools (`coding`: read, write, edit, search, git, shell) and the file-edit engine under them (`file_edit`), split out of `hq-tools` |
 | `hq-mcp` | MCP stdio server (2-tool gateway) |
 | `hq-daemon` | Agent worker, value bus, memory cycle, email triage (recurring prompts are `/watch`, not a daemon task) |
 | `hq-memory` | Consolidator, ingester, querier, forgetter, entity graph |
