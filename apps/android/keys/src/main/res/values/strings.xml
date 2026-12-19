@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">HQ Keys</string>
+    <string name="enable_keyboard">1. Enable HQ Keys</string>
+    <string name="select_keyboard">2. Select HQ Keys</string>
+    <string name="enable_help">Turn on HQ Keys in Android’s on-screen keyboard settings.</string>
+    <string name="select_help">Choose HQ Keys in Android’s keyboard picker.</string>
+    <string name="shift">Shift</string>
+    <string name="backspace">Backspace</string>
+    <string name="space">Space</string>
+    <string name="enter">Enter</string>
+    <string name="show_symbols">Numbers and symbols</string>
+    <string name="show_letters">Letters</string>
+</resources>
