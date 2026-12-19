@@ -41,7 +41,7 @@ internal fun HqStrip(state: HqState, locked: Boolean, openHq: (() -> Unit)?) {
     ) {
         BasicText(
             pluralStringResource(R.plurals.approvals_needed, state.approvals, state.approvals),
-            style = TextStyle(color = Tokens.Ink, fontSize = 16.sp),
+            style = TextStyle(fontFamily = Tokens.Font, color = Tokens.Ink, fontSize = 16.sp),
         )
         if (locked) {
             BasicText(
@@ -51,7 +51,7 @@ internal fun HqStrip(state: HqState, locked: Boolean, openHq: (() -> Unit)?) {
                     agents.count { it == AgentState.IDLE },
                     agents.count { it == AgentState.WAITING },
                 ),
-                style = TextStyle(color = Tokens.Muted, fontSize = 12.sp),
+                style = TextStyle(fontFamily = Tokens.Font, color = Tokens.Muted, fontSize = 12.sp),
             )
         } else {
             AgentDots(agents)

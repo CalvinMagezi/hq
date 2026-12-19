@@ -59,7 +59,7 @@ internal fun DrawerSearchField(
         BasicTextField(
             state = field,
             modifier = modifier.focusRequester(focus).semantics { contentDescription = hint },
-            textStyle = TextStyle(color = Tokens.Ink, fontSize = SearchFieldTextSize),
+            textStyle = TextStyle(fontFamily = Tokens.Font, color = Tokens.Ink, fontSize = SearchFieldTextSize),
             cursorBrush = SolidColor(Tokens.BrandBlue),
             keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
             lineLimits = TextFieldLineLimits.SingleLine,
@@ -74,7 +74,7 @@ internal fun DrawerSearchField(
                         BasicText(
                             hint,
                             Modifier.clearAndSetSemantics {},
-                            TextStyle(color = Tokens.Muted, fontSize = SearchFieldTextSize),
+                            TextStyle(fontFamily = Tokens.Font, color = Tokens.Muted, fontSize = SearchFieldTextSize),
                         )
                     }
                     input()

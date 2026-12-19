@@ -6,7 +6,7 @@ internal class IconStyleStore(filesDir: File) {
     private val file = File(filesDir, STYLE_FILE)
 
     fun load(): IconStyle =
-        runCatching { IconStyle.valueOf(file.readText().trim()) }.getOrDefault(IconStyle.System)
+        runCatching { IconStyle.valueOf(file.readText().trim()) }.getOrDefault(IconStyle.Hq)
 
     @Synchronized
     fun save(style: IconStyle): Boolean = runCatching { writeAtomically(file, style.name) }.isSuccess

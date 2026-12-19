@@ -50,7 +50,7 @@ private fun applyWallpaper(context: Context, preset: WallpaperPreset, screen: Di
         if (!manager.isWallpaperSupported || !manager.isSetWallpaperAllowed) return false
         val width = clampWallpaperDimension(screen.widthPixels, screen.widthPixels)
         val height = clampWallpaperDimension(screen.heightPixels, screen.heightPixels)
-        val bitmap = WallpaperRenderer.render(preset, width, height)
+        val bitmap = WallpaperRenderer.render(context, preset, width, height)
         try {
             val targets = WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK
             manager.setBitmap(bitmap, null, true, targets) > 0

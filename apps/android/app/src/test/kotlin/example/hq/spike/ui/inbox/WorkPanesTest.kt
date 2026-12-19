@@ -39,8 +39,8 @@ class WorkPanesTest {
     private fun task(id: String, status: String = "to_do", priority: String? = null, parent: String? = null, archived: String? = null, title: String = "Task $id") =
         TaskItem(id, "T-$id", title, "", status, priority, null, null, emptyList(), emptyList(), parent, 0, 0, null, null, "2026-10-01 10:00:00", archivedAt = archived)
 
-    private fun session(id: String, label: String, drive: Boolean = false, status: String = "working") =
-        WatchedSession(id, label, "claude-code", status, true, drive, false, "T-1")
+    private fun session(id: String, label: String, status: String = "working") =
+        WatchedSession(id, label, "claude-code", status, true, false, "T-1")
 
     private val doors = WorkDoors(onTasks = {}, onHelpers = {})
 
@@ -136,19 +136,12 @@ class WorkPanesTest {
         rule.setContent { HqTheme { HelpersPane(sessions, actions, doors) } }
     }
 
-    @Test fun theHelpersPaneListsTheAgentsThisChatWatchesWithTheirDriveSwitch() {
-        showHelpers(SessionsUi(sessions = listOf(session("s1", "Fix the tests", drive = true), session("s2", "Sort the receipts"))))
+    @Test fun theHelpersPaneListsTheAgentsThisChatWatchesWithNoDriveSwitch() {
+        showHelpers(SessionsUi(sessions = listOf(session("s1", "Fix the tests"), session("s2", "Sort the receipts"))))
         rule.onNodeWithText("AGENTS IN THIS CHAT").assertIsDisplayed()
         rule.onNodeWithText("Fix the tests").assertIsDisplayed()
         rule.onNodeWithText("Sort the receipts").assertIsDisplayed()
-        assertEquals(2, rule.onAllNodesWithText("Let HQ drive").fetchSemanticsNodes().size)
-    }
-
-    @Test fun theDriveSwitchHereIsTheSameSwitchAsInTheAgentsSheet() {
-        val asked = mutableListOf<Pair<String, Boolean>>()
-        showHelpers(SessionsUi(sessions = listOf(session("s1", "Fix the tests"))), ChatActions(onSessionDrive = { id, on -> asked += id to on }))
-        rule.onNodeWithContentDescription("Let HQ drive Fix the tests").performClick()
-        assertEquals(listOf("s1" to true), asked)
+        assertEquals(0, rule.onAllNodesWithText("Let HQ drive").fetchSemanticsNodes().size)
     }
 
     @Test fun withNoAgentsTheHelpersPaneSaysSoAndKeepsTheDoors() {

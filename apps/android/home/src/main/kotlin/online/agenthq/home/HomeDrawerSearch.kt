@@ -128,19 +128,19 @@ private fun SearchHeading(label: String) {
     BasicText(
         label,
         Modifier.padding(Tokens.Gap).semantics { heading() },
-        TextStyle(color = Tokens.Muted, fontSize = SearchDetailSize),
+        TextStyle(fontFamily = Tokens.Font, color = Tokens.Muted, fontSize = SearchDetailSize),
     )
 }
 
 @Composable
 private fun SearchRow(title: String, detail: String? = null, status: String? = null, open: () -> Unit) {
-    val secondary = TextStyle(color = Tokens.Muted, fontSize = SearchDetailSize)
+    val secondary = TextStyle(fontFamily = Tokens.Font, color = Tokens.Muted, fontSize = SearchDetailSize)
     Column(
         Modifier.fillMaxWidth().heightIn(min = Tokens.TouchTarget).clickable(role = Role.Button, onClick = open)
             .padding(horizontal = Tokens.Gap, vertical = Tokens.Gap),
         verticalArrangement = Arrangement.Center,
     ) {
-        BasicText(title, style = TextStyle(color = Tokens.Ink, fontSize = SearchTextSize))
+        BasicText(title, style = TextStyle(fontFamily = Tokens.Font, color = Tokens.Ink, fontSize = SearchTextSize))
         if (detail != null) BasicText(detail, style = secondary)
         if (status != null) BasicText(status, style = secondary)
     }

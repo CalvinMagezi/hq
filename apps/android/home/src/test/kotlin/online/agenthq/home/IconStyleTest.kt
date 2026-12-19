@@ -9,6 +9,7 @@ class IconStyleTest {
             for (hasMonochrome in listOf(false, true)) {
                 assertEquals(IconStyle.System, tileFor(IconStyle.System, hasMonochrome, sdk))
                 assertEquals(IconStyle.Squircle, tileFor(IconStyle.Squircle, hasMonochrome, sdk))
+                assertEquals(IconStyle.Hq, tileFor(IconStyle.Hq, hasMonochrome, sdk))
             }
         }
     }

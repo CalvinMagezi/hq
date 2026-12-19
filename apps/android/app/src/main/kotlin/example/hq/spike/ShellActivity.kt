@@ -831,7 +831,7 @@ class ShellActivity : ComponentActivity() {
     @androidx.compose.runtime.Composable
     private fun InboxPlace(inboxState: InboxUi, chatState: ChatUiState, tasksState: TasksUi) {
         val go = LocalGoTo.current
-        // The Tasks and Helpers panes open a task or take drive switches in place; the doors lead to the whole screens, which stay as they were.
+        // The Tasks and Helpers panes open a task or show state in place; the doors lead to the whole screens, which stay as they were.
         val doors = example.hq.spike.ui.inbox.WorkDoors(onTasks = { go(Place.Tasks) }, onHelpers = { go(Place.Helpers) })
         // The sheet opens on Needs each time, not on the tab it was left on.
         example.hq.spike.ui.inbox.NeedsTabOnClose { inbox.actions.onTab(example.hq.spike.ui.inbox.InboxTab.Needs) }

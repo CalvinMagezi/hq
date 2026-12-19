@@ -73,6 +73,7 @@ internal fun HomeEditButtons(actions: HomeActions, addWidget: (() -> Unit)?, wal
         IconStyle.System -> R.string.icon_style_system
         IconStyle.Squircle -> R.string.icon_style_squircle
         IconStyle.Themed -> R.string.icon_style_themed
+        IconStyle.Hq -> R.string.icon_style_hq
     }
     FlowRow(
         Modifier.fillMaxWidth(),

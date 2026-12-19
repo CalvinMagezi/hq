@@ -102,7 +102,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         onNoteMenu = { open -> _state.update { it.copy(noteMenu = open) } }, onTogglePin = noteFiles::togglePin,
         onExport = { _state.value.note?.let { n -> _state.update { it.copy(noteMenu = false) }; exporter.choose(n.path, n.title, n.body) } }, onExportFormat = exporter::start, onExportClose = exporter::close, onExportAgain = exporter::again,
         onLoadOlder = ::loadOlder, onLoadNewer = ::loadNewer, onToLatest = { viewModelScope.launch { toLatest() } }, onOffer = ::answerOffer, onScheduleOffer = ::scheduleOffer, onFewer = { id -> tellHq(id, "fewer", R.string.chat_pill_fewer_done) }, onNever = { id -> tellHq(id, "never", R.string.chat_pill_never_done) },
-        onOpenSessions = sessions::open, onCloseSessions = sessions::close, onRefreshSessions = sessions::refreshOnce, onSessionDrive = sessions::setDrive, onStopWatching = sessions::stopWatching,
+        onOpenSessions = sessions::open, onCloseSessions = sessions::close, onRefreshSessions = sessions::refreshOnce, onStopWatching = sessions::stopWatching,
         onLocalOfferAnswer = localOffers::answer,
         onReply = ::replyTo, onCancelReply = { _state.update { it.copy(replyingTo = null) } },
         onToggleOffRecord = { _state.update { it.copy(offRecord = !it.offRecord) } }, onStar = ::star,

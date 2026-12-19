@@ -14,9 +14,9 @@ class InstallResultReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         val session = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
-        // The home screen's install has its own session; the hub's handling below is not touched by it.
-        if (HomeUpdater.owns(context, session)) {
-            HomeUpdater.onResult(context, status, if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) screenOf(intent) else null, intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE))
+        val secondary = SecondaryPackage.entries.map(SecondaryUpdater::forPackage).firstOrNull { it.owns(context, session) }
+        if (secondary != null) {
+            secondary.onResult(context, status, if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) screenOf(intent) else null, intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE))
             return
         }
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {

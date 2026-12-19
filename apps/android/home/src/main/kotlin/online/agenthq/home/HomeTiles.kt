@@ -148,7 +148,7 @@ private fun AppTile(app: LaunchableApp, dock: Boolean, modifier: Modifier) {
         if (!dock || !hasIcon) {
             BasicText(
                 app.label,
-                style = TextStyle(color = Tokens.Ink, fontSize = 12.sp, textAlign = TextAlign.Center),
+                style = TextStyle(fontFamily = Tokens.Font, color = Tokens.Ink, fontSize = 12.sp, textAlign = TextAlign.Center),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -176,7 +176,7 @@ internal fun DraggedHomeIcon(arrangement: HomeArrangement) {
         contentAlignment = Alignment.Center,
     ) {
         if (!appIcon(app, dock = false, description = null)) {
-            BasicText(app.label, style = TextStyle(color = Tokens.Ink, fontSize = 12.sp), maxLines = 1)
+            BasicText(app.label, style = TextStyle(fontFamily = Tokens.Font, color = Tokens.Ink, fontSize = 12.sp), maxLines = 1)
         }
     }
 }
@@ -212,6 +212,6 @@ internal fun HomeButton(
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = Tokens.Inset),
         contentAlignment = Alignment.Center,
     ) {
-        BasicText(label, style = TextStyle(color = Tokens.Ink, fontSize = 16.sp))
+        BasicText(label, style = TextStyle(fontFamily = Tokens.Font, color = Tokens.Ink, fontSize = 16.sp))
     }
 }

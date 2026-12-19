@@ -15,13 +15,7 @@ import org.json.JSONObject
 suspend fun HqClient.watchedSessions(threadId: String): List<WatchedSession> =
     send(authed("/api/threads/${java.net.URLEncoder.encode(threadId, "UTF-8")}/sessions").build()) { example.hq.spike.data.watchedSessions(it) }
 
-/** Turns Drive on or off for a watched session and returns it as saved. 409 means HQ refused to turn it on; 404 that it is no longer watched. */
-suspend fun HqClient.setSessionDrive(id: String, drive: Boolean): WatchedSession =
-    send(authed("/api/harness-sessions/${java.net.URLEncoder.encode(id, "UTF-8")}/drive").post(JSONObject().put("drive", drive).toString().toRequestBody("application/json".toMediaType())).build()) {
-        WatchedSession.from(JSONObject(it).getJSONObject("session"))
-    }
-
-/** Stops the chat watching a session; the server also switches its Drive off. */
+/** Stops the chat watching a session; HQ's own driving of it ends with it. */
 suspend fun HqClient.unwatchSession(id: String) {
     send(authed("/api/harness-sessions/${java.net.URLEncoder.encode(id, "UTF-8")}/unwatch").post(HqClient.EMPTY_JSON).build()) { }
 }

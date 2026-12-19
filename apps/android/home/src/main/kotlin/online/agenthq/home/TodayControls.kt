@@ -54,7 +54,7 @@ private fun ModePill(mode: Mode, selected: Boolean, choose: () -> Unit) {
             .selectable(selected, role = Role.RadioButton, onClick = choose).padding(horizontal = Tokens.Inset),
         contentAlignment = Alignment.Center,
     ) {
-        BasicText(stringResource(label), style = TextStyle(color = Tokens.Ink, fontSize = 14.sp))
+        BasicText(stringResource(label), style = TextStyle(fontFamily = Tokens.Font, color = Tokens.Ink, fontSize = 14.sp))
     }
 }
 
