@@ -158,7 +158,7 @@ fn next_opening(ctx: &Ctx<'_>, card: &hq_db::job_cards::CardRow) -> Option<(i64,
 /// The one line the owner gets when work starts waiting for a lane (`never-stuck ladder`: queue
 /// with a timed wake, say so once, ask nothing).
 fn wait_line(now: i64, opening: Option<&(i64, String)>) -> String {
-    let base = "No agent can take the next task right now. HQ keeps it queued and tries again by itself as soon as a lane is free (a quota window resets, a rest ends, or you add an agent).";
+    let base = "No agent can take the next task right now. HQ keeps it queued and tries again by itself as soon as a lane is free (a quota window resets, a rest ends, the computer eases, or you add an agent).";
     match opening {
         Some((at, lane)) => {
             let mins = ((at - now).max(60) + 59) / 60;
@@ -232,6 +232,20 @@ async fn refill(
     }
     let ready = ready_tasks(ctx.db, initiative, free + REFILL_LOOKAHEAD);
     out.drained = ready.is_empty();
+    // A swamped computer would only slow every build further: queued work waits, as it does for
+    // a free lane. Reviews and fixes are never held here, and naming an agent outright never is.
+    if !ready.is_empty()
+        && let Some(why) = ctx.ops.machine_busy(&card.host).await
+    {
+        out.waiting = true;
+        if !quiet_failures {
+            out.lines.push(format!(
+                "Held back the next task: {} is busy ({why}).",
+                card.host
+            ));
+        }
+        return out;
+    }
     for task in ready {
         if out.started == free {
             break;
