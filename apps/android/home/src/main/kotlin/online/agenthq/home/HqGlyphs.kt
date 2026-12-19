@@ -37,6 +37,8 @@ internal enum class HqGlyph(objectPath: String, actingPath: String) {
 }
 
 private val knownPackages = mapOf(
+    "com.google.android.apps.messaging" to HqGlyph.Messages,
+    "com.samsung.android.messaging" to HqGlyph.Messages,
     "com.android.documentsui" to HqGlyph.Files,
     "com.google.android.documentsui" to HqGlyph.Files,
     "com.google.android.apps.nbu.files" to HqGlyph.Files,
