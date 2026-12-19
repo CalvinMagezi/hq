@@ -39,7 +39,9 @@ Inside the scope, with no card:
 | Publish | A push or pull request of an `hq/` branch of a charter repository, from the chat or from a helper the chat drives (`harness_session/charter_publish.rs`). Never a default or release branch. |
 | Builds | A `host_run` of a workspace build or test kind, on a charter computer, in a charter folder. |
 | Grants | A sandbox or folder request for a charter folder (table and tests only; see techdebt). |
-| Driver limits, follow-ups, next task, CI and lane work | Table rows with tests; the driver does not read them yet (see techdebt). |
+| Driver limits | The chain's five-turn cap is lifted (`session_driver/chain.rs`), and a driven helper that reported done with nothing unsure and a task at review is closed by the driver itself, with no settle pings (`session_driver/charter.rs`). Turns in a row that change nothing end the charter. |
+| Next freed task | The chain wake's prompt says the charter covers starting it (`session_driver/charter.rs`). |
+| Follow-ups, CI and lane work | Table rows with tests; nothing reads them yet (see techdebt). |
 | Tasks and watches | Task changes inside the charter's tasks, and a watch that ends before the charter does. |
 | Helper messages | A message to a helper this chat started and drives. |
 

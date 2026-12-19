@@ -7,11 +7,10 @@
 
 What is enforced today is in `docs/security/CHARTERS.md`. Left out on purpose:
 
-- **Driver rows of 6.1** (settle pings and chain depth inside a charter, "next freed task", CI and
-  lane work): `hq_core::charter::Class` names them and `covers` is tested, but the session driver
-  does not ask a charter before its own caps (`session_driver/chain.rs` MAX_CHAIN_DEPTH). Nothing
-  calls `charters::note_progress` either, so the no-progress end never fires on its own; the time
-  limit, Stop and Stop everything do.
+- **Driver rows of 6.1, what is left**: the chain depth cap, the settle pings for a clean helper, the
+  next freed task and the no-progress end are now read from the charter (`session_driver/charter.rs`).
+  Not read: a follow-up or CI and lane work row, and the no-progress count only moves when a chain
+  wake would start a turn (a charter whose chat is quiet for other reasons ends on its time).
 - **Grants row**: a sandbox or folder request for a charter folder still shows its card
   (`folder_request.rs`, `sandbox_request`); `Class::Grants` is in the table only.
 - **`git_pr` and `git_commit` use the process working folder**, not the chat's session folder, so on

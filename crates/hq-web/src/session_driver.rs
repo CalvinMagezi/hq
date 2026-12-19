@@ -120,6 +120,8 @@ fn checkin_minutes(cfg: &hq_core::config::AgentHostConfig) -> u64 {
 async fn drive_due(state: &Arc<WsState>) {
     let cfg = agent_host_config(state);
     slots::rebalance(state, &cfg);
+    // Inside a charter a plainly finished helper is closed by the driver, before any ping.
+    charter::close_clean(state).await;
     settle::pass(state, &cfg).await;
     chain::sweep_closed(state, &cfg).await;
     pipeline::sweep(state, &cfg).await;
@@ -568,9 +570,38 @@ async fn chain_wake(
         .with_conn(|c| hq_db::session_tokens::standing(c, &row.id))
         .ok()
         .is_none_or(|standing| standing.is_some());
+    let charter = charter::covering(&state.db, thread, hq_core::charter::Class::DriverLimits);
+    // The rule that replaces the depth cap: turns in a row that moved nothing end the charter,
+    // and the chain stops with it. The owner hears it once, and the wake is not handed back.
+    if let Some(c) = &charter
+        && charter::no_progress_ends(state, thread, c)
+    {
+        let _ = state.db.with_conn(|c| {
+            registry::record_event(
+                c,
+                &row.id,
+                chain::EVENT_CHAIN_WAKE,
+                registry::ACTOR_HQ,
+                Some("charter ended: no progress"),
+            )
+        });
+        crate::ws::post_assistant_message(
+            state,
+            thread,
+            &charter::ended_line(c),
+            &json!({"driver": {"session_id": row.id, "reason": reason, "mode": MODE_UPDATE, "guard": true, "charter_no_progress": true}}),
+        );
+        broadcast_sync(state, thread);
+        return;
+    }
+    let charter_note = charter
+        .as_ref()
+        .map(|c| charter::section(c, chrono::Utc::now().timestamp()))
+        .unwrap_or_default();
     let prompt = format!(
-        "{}{}",
+        "{}{}{}",
         chain::section(facts),
+        charter_note,
         driver_prompt_for(
             row,
             task,
@@ -1191,6 +1222,7 @@ pub(crate) fn attach_review_verdict_event(
 }
 
 mod chain;
+mod charter;
 mod pipeline;
 pub(crate) use pipeline::ci_fix::{
     Reaction as CiFixReaction, branch_of as ci_fix_branch, on_conflict as ci_fix_on_conflict,
