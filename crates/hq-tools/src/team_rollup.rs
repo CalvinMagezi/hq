@@ -1,4 +1,4 @@
-//! What follows a settled team (`team_settle`): the roll-up note in the team's folder, the one
+//! What follows a settled team (`a2a::team_settle`): the roll-up note in the team's folder, the one
 //! card for the owner, and the close of the workers that are done.
 //!
 //! HQ writes the note from what the workers reported, by reference: each worker's own words are
@@ -23,7 +23,9 @@ use hq_tool_api::registry::HqTool;
 use hq_vault::VaultClient;
 use serde_json::json;
 
-use super::team_settle::{self, MemberResult, Outcome, counts, needs_a_look, results, rollup_path};
+use crate::a2a::team_settle::{
+    self, MemberResult, Outcome, counts, needs_a_look, results, rollup_path,
+};
 
 /// The note, as markdown. Everything quoted from a helper is already one plain line.
 pub fn rollup_markdown(
@@ -115,7 +117,7 @@ fn team_settle_plain(text: &str) -> String {
 }
 
 /// Makes the team's folder exist, with a note that says what the team is for, the first time a
-/// worker is delegated. Workers add their deliverables beside it and HQ writes `rollup.md` there
+/// team asked to hear once. Workers add their deliverables beside it and HQ writes `rollup.md` there
 /// when the team settles. Best effort and never over an existing note.
 pub fn ensure_folder(db: &Arc<Database>, vault: &Path, team_id: &str) {
     let path = format!("{}/team.md", teams::vault_folder(team_id));
@@ -353,6 +355,11 @@ pub async fn pass(db: &Arc<Database>, vault: &Path, close_secs: i64) {
         }
     };
     let now = Utc::now().timestamp();
+    for team in &quiet {
+        // The folder the team's workers write in, with a note saying what it is for.
+        let (db2, vault2, id) = (db.clone(), vault.to_path_buf(), team.id.clone());
+        let _ = tokio::task::spawn_blocking(move || ensure_folder(&db2, &vault2, &id)).await;
+    }
     for team in quiet
         .into_iter()
         .filter(|t| t.status == teams::STATUS_SETTLED)

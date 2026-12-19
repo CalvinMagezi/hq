@@ -1612,7 +1612,7 @@ async fn the_sweep_settles_a_team_whose_last_worker_was_stopped_and_stages_one_c
     })
     .unwrap();
     let vault = tempfile::tempdir().unwrap();
-    settle_teams(&w.db, vault.path(), 0).await;
+    crate::team_rollup::pass(&w.db, vault.path(), 0).await;
     let all = messages(&w);
     assert_eq!(all.len(), 1, "{all:?}");
     assert!(
@@ -1641,7 +1641,7 @@ async fn the_sweep_settles_a_team_whose_last_worker_was_stopped_and_stages_one_c
     );
     let handoff = row.rollup_handoff.clone().expect("one card for the owner");
     // Again: the note and the card are not made twice.
-    settle_teams(&w.db, vault.path(), 0).await;
+    crate::team_rollup::pass(&w.db, vault.path(), 0).await;
     let staged: i64 =
         w.db.with_conn(|c| {
             Ok(c.query_row(

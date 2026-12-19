@@ -13,9 +13,9 @@ team slice reads them.
   needs the verifier to start from the sub-task description and the deliverable path.
 - `context_ask_hq` (the helper's "ask HQ" call) is neither renamed nor routed to the lead; it is not
   on the helper allowlist, so no helper reaches it.
-- The team folder `Notebooks/Teams/<team id>` is derived from the team id, not stored. The first
-  delegation now writes `team.md` there and a settled team gets `rollup.md` (T6,
-  `team-settle-slice-one.md`); a team made by a client or the pipeline gets no `team.md`.
+- The team folder `Notebooks/Teams/<team id>` is derived from the team id, not stored. The
+  supervisor sweep now writes `team.md` there for a team that asked to hear once, and a settled team
+  gets `rollup.md` (T6, `team-settle-slice-one.md`); other teams get no folder note.
 - Wikilinks are indexed for notes under `Notebooks/` only, the same set as the note index. Links
   are matched by file name, so two notes with one name both answer.
 - A heartbeat from a launched session refreshes its lease; the stale-lease sweep still ignores

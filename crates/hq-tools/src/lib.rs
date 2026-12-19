@@ -96,6 +96,7 @@ pub mod task_classifier;
 pub mod task_lifecycle_settings;
 pub mod task_placement;
 pub mod tasks;
+pub mod team_rollup;
 pub mod topic_manage;
 pub mod topic_read;
 pub mod usage_forecast;

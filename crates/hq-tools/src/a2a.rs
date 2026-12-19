@@ -24,11 +24,9 @@ use crate::session_policy::{DELEGATION_LOCK, RATE_WINDOW_MINUTES, check_tree_lim
 mod contract;
 mod repo;
 mod space;
-mod team_rollup;
-mod team_settle;
+pub mod team_settle;
 mod tree;
 
-pub use team_rollup::pass as settle_teams;
 pub use team_settle::HELD;
 
 pub use contract::Contract;
@@ -977,11 +975,6 @@ pub async fn run_delegation(
         .ok()
     };
     let team_folder = team_row.as_deref().map(hq_db::teams::vault_folder);
-    if let Some(team) = team_row.as_deref()
-        && let Ok(cfg) = hq_core::config::HqConfig::load()
-    {
-        team_rollup::ensure_folder(&db, &cfg.vault_path, team);
-    }
     let description = request.contract.describe(&request.description);
     let sub = file_subtask(&db, &slot, &caller, title, &description)?;
     // The worker inherits what its delegator may read, plus the team's folder and its inputs.

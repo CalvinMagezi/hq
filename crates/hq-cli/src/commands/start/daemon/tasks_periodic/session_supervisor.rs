@@ -334,7 +334,7 @@ pub async fn run_session_supervisor(db: &Database, config: &HqConfig) -> Result<
 /// workers closed after the settle grace. Cheap when no team asked: one query.
 async fn settle_teams(db: &Database, config: &HqConfig) {
     let (_, _, close_secs) = config.agent_host.settle();
-    hq_tools::a2a::settle_teams(&Arc::new(db.clone()), &config.vault_path, close_secs).await;
+    hq_tools::team_rollup::pass(&Arc::new(db.clone()), &config.vault_path, close_secs).await;
 }
 
 /// Moves `hq-edge` work that stopped for a build only the owner's computer can run onto a paired
