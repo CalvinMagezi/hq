@@ -1199,7 +1199,11 @@ mod tests {
         ) -> Result<pre_pr_review::Opinion> {
             bail!("declined")
         }
-        async fn lanes(&self, _host: &str) -> Result<Vec<pre_pr_review::Candidate>> {
+        async fn lanes(
+            &self,
+            _host: &str,
+            _: pre_pr_review::Tier,
+        ) -> Result<Vec<pre_pr_review::Candidate>> {
             Ok(vec![pre_pr_review::Candidate {
                 lane: "agy".into(),
                 family: "google".into(),

@@ -118,14 +118,11 @@ pub fn publish_with(
         return refuse("there are uncommitted changes; commit them first");
     }
     let base = format!("{REMOTE}/{default}");
-    if let Some(old) = req.replace {
-        check_replace(&path, req.branch, old, &base)?;
-    }
-    let commits = commits_ahead(&path, &base)?;
-    let changes = changes_since(&path, &base)?;
-    let bytes = check_changes(&path, &changes, req)?;
-    check_history(&path, &base, req)?;
     let head = git(&path, &["rev-parse", "HEAD"])?;
+    let base_tip = git(&path, &["rev-parse", "--verify", &base])?;
+    if let Some(old) = req.replace {
+        check_replace(&path, req.branch, old, &base_tip, &head)?;
+    }
     if let Some(want) = req.expect_head
         && !head.eq_ignore_ascii_case(want)
     {
@@ -133,7 +130,8 @@ pub fn publish_with(
             "the branch is at {head}, not the reviewed commit {want}; publish again so the new commit is reviewed"
         ));
     }
-    let merge_base = git(&path, &["merge-base", &base, "HEAD"])?;
+    let merge_base = git(&path, &["merge-base", &base_tip, &head])
+        .map_err(|_| WorktreeError::Refused(format!("{base} and this branch share no history")))?;
     if let Some(want) = req.expect_merge_base
         && !merge_base.eq_ignore_ascii_case(want)
     {
@@ -141,6 +139,11 @@ pub fn publish_with(
             "the branch now forks from {base} at {merge_base}, not the reviewed {want}; publish again so the change is reviewed again"
         ));
     }
+    let commits = commits_ahead(&path, &base_tip, &head, &base)?;
+    let changes = changes_since(&path, &merge_base, &head)?;
+    let bytes = check_changes(&path, &changes, req)?;
+    check_history(&path, &base_tip, &head, req)?;
+    let review = facts_of(&path, &changes, &merge_base, &head)?;
     let mut report = Report {
         repo: slug.clone(),
         branch: req.branch.into(),
@@ -153,7 +156,7 @@ pub fn publish_with(
         head: head.clone(),
         merge_base,
         paths: changes.iter().map(|c| c.path.clone()).collect(),
-        ..facts_of(&path, &changes, &base)?
+        ..review
     };
     if req.check_only {
         return Ok(report);
@@ -168,18 +171,23 @@ pub fn publish_with(
 /// What must hold before a branch may replace the one HQ pushed: the owner's one allowed force.
 /// The name is an `hq/*` one, the commit it replaces is a full commit id, the branch really moved,
 /// and it was rebased: the base's tip is part of its history.
-fn check_replace(path: &Path, branch: &str, old: &str, base: &str) -> Result<(), WorktreeError> {
+fn check_replace(
+    path: &Path,
+    branch: &str,
+    old: &str,
+    base: &str,
+    head: &str,
+) -> Result<(), WorktreeError> {
     if !branch.starts_with("hq/") {
         return refuse("only an hq/* branch can replace the one HQ pushed");
     }
     if !matches!(old.len(), 40 | 64) || !old.chars().all(|c| c.is_ascii_hexdigit()) {
         return refuse("the commit to replace must be a full commit id");
     }
-    let head = git(path, &["rev-parse", "HEAD"])?;
     if head.eq_ignore_ascii_case(old) {
         return refuse("the branch is where HQ pushed it; there is nothing to replace");
     }
-    if git(path, &["merge-base", "--is-ancestor", base, "HEAD"]).is_err() {
+    if git(path, &["merge-base", "--is-ancestor", base, head]).is_err() {
         return refuse(format!(
             "the branch is not rebased onto {base}; fetch it and rebase first"
         ));
@@ -214,8 +222,12 @@ fn count_changed_lines(diff: &str) -> (u32, u32) {
 }
 
 /// What a reviewer's risk sort needs: size, whether the change is only prose, and a small diff.
-fn facts_of(path: &Path, changes: &[Change], base: &str) -> Result<Report, WorktreeError> {
-    let fork = git(path, &["merge-base", base, "HEAD"])?;
+fn facts_of(
+    path: &Path,
+    changes: &[Change],
+    fork: &str,
+    head: &str,
+) -> Result<Report, WorktreeError> {
     let diff = git(
         path,
         &[
@@ -224,8 +236,8 @@ fn facts_of(path: &Path, changes: &[Change], base: &str) -> Result<Report, Workt
             "--no-renames",
             "--no-textconv",
             "--no-ext-diff",
-            &fork,
-            "HEAD",
+            fork,
+            head,
         ],
     )?;
     let (lines, code_lines) = count_changed_lines(&diff);
@@ -361,19 +373,24 @@ fn default_branch(path: &Path) -> Result<String, WorktreeError> {
     )
 }
 
-fn commits_ahead(path: &Path, base: &str) -> Result<u32, WorktreeError> {
-    let n = git(path, &["rev-list", "--count", &format!("{base}..HEAD")])?;
+fn commits_ahead(
+    path: &Path,
+    base: &str,
+    head: &str,
+    base_name: &str,
+) -> Result<u32, WorktreeError> {
+    let n = git(path, &["rev-list", "--count", &format!("{base}..{head}")])?;
     match n.parse::<u32>() {
-        Ok(0) => refuse(format!("no commits ahead of {base}; nothing to publish")),
+        Ok(0) => refuse(format!(
+            "no commits ahead of {base_name}; nothing to publish"
+        )),
         Ok(n) => Ok(n),
         Err(_) => refuse("could not count the commits ahead of the base"),
     }
 }
 
 /// The files changed from where this branch left the base, as git's raw diff lists them.
-fn changes_since(path: &Path, base: &str) -> Result<Vec<Change>, WorktreeError> {
-    let fork = git(path, &["merge-base", base, "HEAD"])
-        .map_err(|_| WorktreeError::Refused(format!("{base} and this branch share no history")))?;
+fn changes_since(path: &Path, fork: &str, head: &str) -> Result<Vec<Change>, WorktreeError> {
     let raw = git(
         path,
         &[
@@ -383,8 +400,8 @@ fn changes_since(path: &Path, base: &str) -> Result<Vec<Change>, WorktreeError> 
             "--no-renames",
             "--no-textconv",
             "--no-ext-diff",
-            &fork,
-            "HEAD",
+            fork,
+            head,
         ],
     )?;
     parse_raw(&raw)
@@ -457,8 +474,8 @@ fn check_changes(path: &Path, changes: &[Change], req: &Request) -> Result<u64, 
 
 /// Every file version in every commit a push would carry, whatever the final diff shows: a
 /// credential added in one commit and removed in the next is still in the history that goes up.
-fn check_history(path: &Path, base: &str, req: &Request) -> Result<(), WorktreeError> {
-    let range = format!("{base}..HEAD");
+fn check_history(path: &Path, base: &str, head: &str, req: &Request) -> Result<(), WorktreeError> {
+    let range = format!("{base}..{head}");
     if git(path, &["rev-list", "--merges", "--count", &range])? != "0" {
         return refuse("the branch holds a merge commit; rebase it onto the base first");
     }

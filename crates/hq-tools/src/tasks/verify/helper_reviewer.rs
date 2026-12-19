@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use async_trait::async_trait;
-use hq_core::config::HqConfig;
+use hq_core::config::{BackendKind, HqConfig};
 use hq_db::Database;
 
 use super::reviewer::{
@@ -75,7 +75,16 @@ pub fn session_lane_family(lane: &str, cfg: &HqConfig) -> String {
 /// configured Copilot backend's.
 fn active_model(lane: &str, cfg: &HqConfig, backend: bool) -> Option<String> {
     let name = crate::harness_alias::canonical_name(lane.trim());
-    let set = |m: &Option<String>| m.clone().filter(|m| !m.trim().is_empty());
+    let set = |m: &Option<String>| {
+        m.as_ref()
+            .filter(|m| {
+                !matches!(
+                    m.trim().to_ascii_lowercase().as_str(),
+                    "" | "auto" | "default"
+                )
+            })
+            .cloned()
+    };
     if let Some(m) = cfg
         .agent_host
         .harness_profiles
@@ -90,7 +99,13 @@ fn active_model(lane: &str, cfg: &HqConfig, backend: bool) -> Option<String> {
     cfg.backends
         .backends
         .iter()
-        .filter(|b| b.enabled && format!("{:?}", b.kind).contains("Copilot"))
+        .filter(|b| {
+            b.enabled
+                && matches!(
+                    b.kind,
+                    BackendKind::GithubCopilotCli | BackendKind::GithubCopilotApi
+                )
+        })
         .find_map(|b| set(&b.model))
 }
 

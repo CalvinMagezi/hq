@@ -94,7 +94,7 @@ impl Reviewers for Scripted {
             .take()
             .unwrap_or_else(|| Err(anyhow::anyhow!("declined")))
     }
-    async fn lanes(&self, host: &str) -> Result<Vec<Candidate>> {
+    async fn lanes(&self, host: &str, _: Tier) -> Result<Vec<Candidate>> {
         self.lane_hosts.lock().unwrap().push(host.to_string());
         Ok(self.lanes.clone())
     }
@@ -299,9 +299,28 @@ fn lanes_that_did_not_write_it_come_first_and_pressed_ones_last() {
         pressed,
         cand("claude-code", "anthropic"),
     ];
-    let g = pick_lanes(Tier::Code, &lanes, "codex", "openai").unwrap();
+    let g = pick_lanes(Tier::Code, &lanes, "codex", "openai", false).unwrap();
     let order: Vec<&str> = g[0].iter().map(|c| c.lane.as_str()).collect();
     assert_eq!(order, ["claude-code", "agy", "codex"]);
+}
+
+#[test]
+fn tier_one_prefers_healthy_independent_subscription_lanes() {
+    let mut claude = cand("claude-code", "anthropic");
+    claude.pressed = true;
+    let lanes = [
+        claude,
+        cand("other", "google"),
+        cand("github-copilot", "google"),
+        cand("agy", "google"),
+        cand("codex", "openai"),
+    ];
+    let ranked = pick_lanes(Tier::Code, &lanes, "codex", "openai", false).unwrap();
+    let names: Vec<_> = ranked[0].iter().map(|lane| lane.lane.as_str()).collect();
+    assert_eq!(
+        names,
+        ["github-copilot", "agy", "other", "claude-code", "codex"]
+    );
 }
 
 #[test]
@@ -311,7 +330,7 @@ fn a_sensitive_change_goes_to_claude_total_or_two_families() {
         cand("claude-total", "anthropic"),
         cand("agy", "google"),
     ];
-    let g = pick_lanes(Tier::Sensitive, &lanes, "codex", "openai").unwrap();
+    let g = pick_lanes(Tier::Sensitive, &lanes, "codex", "openai", false).unwrap();
     assert_eq!(g.len(), 1);
     assert_eq!(g[0][0].lane, "claude-total");
     let no_total = vec![
@@ -319,23 +338,23 @@ fn a_sensitive_change_goes_to_claude_total_or_two_families() {
         cand("claude-code", "anthropic"),
         cand("agy", "google"),
     ];
-    let g = pick_lanes(Tier::Sensitive, &no_total, "codex", "openai").unwrap();
+    let g = pick_lanes(Tier::Sensitive, &no_total, "codex", "openai", false).unwrap();
     assert_eq!(g.len(), 2);
     assert_ne!(g[0][0].family, g[1][0].family);
     let one_family = vec![cand("codex", "openai"), cand("opencode", "openai")];
     assert!(
-        pick_lanes(Tier::Sensitive, &one_family, "x", "y")
+        pick_lanes(Tier::Sensitive, &one_family, "x", "y", false)
             .unwrap_err()
             .contains("model families")
     );
-    assert!(pick_lanes(Tier::Code, &[], "x", "y").is_err());
+    assert!(pick_lanes(Tier::Code, &[], "x", "y", false).is_err());
     // The author's own claude-total is not an independent reviewer.
     let own = vec![
         cand("claude-total", "anthropic"),
         cand("codex", "openai"),
         cand("agy", "google"),
     ];
-    let g = pick_lanes(Tier::Sensitive, &own, "claude-total", "anthropic").unwrap();
+    let g = pick_lanes(Tier::Sensitive, &own, "claude-total", "anthropic", false).unwrap();
     assert_eq!(g.len(), 2);
 }
 
@@ -578,6 +597,56 @@ async fn a_moved_merge_base_is_a_new_review_and_the_helper_is_told_where_it_fork
 }
 
 #[tokio::test]
+async fn concurrent_publishes_share_one_review_and_one_refusal_round() {
+    let db = db();
+    let cfg = on();
+    let p = plan(100, &["src/a.rs"], false);
+    let r = Scripted::slow(vec![cand("agy", "google")], &[("agy", false)]);
+    let pending = Pending::default();
+    let (first, second) = tokio::join!(
+        gate_with(&db, &cfg, &p, &r, &pending),
+        gate_with(&db, &cfg, &p, &r, &pending),
+    );
+    for result in [first, second] {
+        let Gate::Refuse(v) = result else {
+            panic!("expected a refusal");
+        };
+        assert_eq!(v["round"], 1);
+        assert_eq!(v["rounds_remaining"], 1);
+    }
+    assert_eq!(r.asked(), ["agy"]);
+    let rows = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT COUNT(*) FROM harness_session_events WHERE session_id = ?1 AND kind = ?2",
+                [SESSION, EVENT_KIND],
+                |r| r.get::<_, i64>(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(rows, 1);
+}
+
+#[tokio::test]
+async fn requiring_two_families_rechecks_an_approval_from_the_single_lane_policy() {
+    let db = db();
+    let mut cfg = on();
+    let p = plan(100, &["src/auth.rs"], false);
+    let lanes = vec![cand("claude-total", "anthropic"), cand("agy", "google")];
+    let r = Scripted::new(lanes.clone(), &[("claude-total", true)]);
+    assert_eq!(status(&gate(&db, &cfg, &p, &r).await), "approved");
+    assert_eq!(r.asked(), ["claude-total"]);
+
+    cfg.tier2_require_two_families = true;
+    let r = Scripted::new(lanes, &[("agy", true), ("claude-total", false)]);
+    assert_eq!(
+        status(&gate(&db, &cfg, &p, &r).await),
+        "review_changes_needed"
+    );
+    assert_eq!(r.asked(), ["agy", "claude-total"]);
+}
+
+#[tokio::test]
 async fn a_refused_commit_is_refused_again_for_free_and_keeps_its_round() {
     let db = db();
     let cfg = on();
@@ -666,6 +735,7 @@ async fn changes_needed_refuses_with_findings_then_escalates_past_the_rounds() {
             panic!("expected a refusal")
         };
         assert_eq!(v["status"], "review_changes_needed");
+        assert_eq!(v["round"], round);
         assert_eq!(v["rounds_remaining"], left);
         assert_eq!(v["findings"][0], "agy: fix src/a.rs");
     }
@@ -747,7 +817,7 @@ async fn a_slow_review_answers_pending_then_settles_without_a_second_reviewer() 
     assert_eq!(slow.asked(), ["agy"]);
     tokio::time::sleep(Duration::from_millis(800)).await;
     let third = gate_with(&db, &on(), &p, &slow, &pending).await;
-    assert_eq!(status(&third), "approved");
+    assert!(matches!(&third, Gate::Proceed(Some(v)) if v["cached"] == true));
     assert_eq!(
         slow.asked(),
         ["agy"],
@@ -761,15 +831,15 @@ fn a_family_nobody_knows_is_never_a_second_opinion() {
         cand("copilot", UNKNOWN_FAMILY),
         cand("cursor", UNKNOWN_FAMILY),
     ];
-    assert!(pick_lanes(Tier::Sensitive, &two_unknown, "x", "y").is_err());
+    assert!(pick_lanes(Tier::Sensitive, &two_unknown, "x", "y", false).is_err());
     let one_known = vec![cand("copilot", UNKNOWN_FAMILY), cand("codex", "openai")];
-    assert!(pick_lanes(Tier::Sensitive, &one_known, "x", "y").is_err());
+    assert!(pick_lanes(Tier::Sensitive, &one_known, "x", "y", false).is_err());
     let two_known = vec![
         cand("copilot", UNKNOWN_FAMILY),
         cand("codex", "openai"),
         cand("agy", "google"),
     ];
-    let g = pick_lanes(Tier::Sensitive, &two_known, "x", "y").unwrap();
+    let g = pick_lanes(Tier::Sensitive, &two_known, "x", "y", false).unwrap();
     assert!(g.iter().flatten().all(|c| c.family != UNKNOWN_FAMILY));
 }
 

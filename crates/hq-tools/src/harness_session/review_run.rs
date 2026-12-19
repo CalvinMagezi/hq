@@ -129,14 +129,18 @@ fn is_stale_review(row: &hq_db::harness_sessions_registry::HarnessSessionRow) ->
 }
 
 /// Stops the review session however the wait ends, a cut-off pass included.
-struct StopOnDrop(Arc<Database>, String);
+struct StopOnDrop(Arc<Database>, Option<String>);
 
 impl Drop for StopOnDrop {
     fn drop(&mut self) {
-        let (db, id) = (self.0.clone(), self.1.clone());
-        std::thread::spawn(move || {
-            let _ = control::stop(&db, &id);
-        });
+        if let Some(id) = self.1.take() {
+            let db = self.0.clone();
+            std::thread::spawn(move || {
+                if let Err(error) = control::stop(&db, &id) {
+                    tracing::warn!(session = %id, %error, "could not stop review session");
+                }
+            });
+        }
     }
 }
 
@@ -208,6 +212,7 @@ pub async fn run_in(
                 .path
         }
     };
+    let pre_pr = checkout.is_some();
     let base = checkout.map(|c| agent_host::WorktreeBase::Detached(c.commit.to_string()));
     let report = spawn_on(db, host, review_request(lane, prompt, &dir, base)).await?;
     let id = report["session_id"]
@@ -215,11 +220,28 @@ pub async fn run_in(
         .ok_or_else(|| anyhow::anyhow!("the review session reported no id"))?
         .to_string();
     let harness = report["harness"].as_str().unwrap_or(lane).to_string();
-    let _stop = StopOnDrop(db.clone(), id.clone());
+    let mut stop = StopOnDrop(db.clone(), Some(id.clone()));
+    let result = wait_for_verdict(db, &id, harness, timeout).await;
+    if pre_pr {
+        let (db, id) = (db.clone(), id.clone());
+        let stopped = agent_host::blocking(move || control::stop(&db, &id)).await;
+        if matches!(stopped, Ok(Ok(_))) {
+            stop.1 = None;
+        }
+    }
+    result
+}
+
+async fn wait_for_verdict(
+    db: &Arc<Database>,
+    id: &str,
+    harness: String,
+    timeout: Duration,
+) -> Result<Ran> {
     let deadline = Instant::now() + timeout;
     loop {
         let verdict = {
-            let (d, i) = (db.clone(), id.clone());
+            let (d, i) = (db.clone(), id.to_string());
             db_read(d, i).await?
         };
         if let Some(verdict) = verdict {
@@ -228,7 +250,7 @@ pub async fn run_in(
         if Instant::now() >= deadline {
             bail!("{harness} gave no verdict within {}s", timeout.as_secs());
         }
-        let (d, i) = (db.clone(), id.clone());
+        let (d, i) = (db.clone(), id.to_string());
         let waited = agent_host::blocking(move || {
             control::wait(&d, &i, &[AgentStatus::Done, AgentStatus::Blocked], SLICE)
         })
@@ -236,7 +258,7 @@ pub async fn run_in(
         match waited["agent_status"].as_str() {
             Some("blocked") => bail!("{harness} stopped at a dialog before it gave a verdict"),
             Some("done") => {
-                let (d, i) = (db.clone(), id.clone());
+                let (d, i) = (db.clone(), id.to_string());
                 return match db_read(d, i).await? {
                     Some(verdict) => Ok(Ran { harness, verdict }),
                     None => bail!("{harness} ended without a verdict"),

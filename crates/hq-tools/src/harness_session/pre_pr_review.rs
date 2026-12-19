@@ -159,12 +159,10 @@ fn under_tier2_path(path: &str, tier2: &[String]) -> bool {
 }
 
 pub(super) fn classify(plan: &PublishOutcome, cfg: &PrePrReviewConfig) -> Tier {
-    // Only code paths count: a note under docs/security/ is still a note.
-    let sensitive = plan
-        .paths
-        .iter()
-        .filter(|p| !hq_core::publish_check::is_doc_path(p))
-        .any(|p| names_sensitive_area(p) || under_tier2_path(p, &cfg.tier2_paths));
+    let sensitive = plan.paths.iter().any(|p| {
+        under_tier2_path(p, &cfg.tier2_paths)
+            || (!hq_core::publish_check::is_doc_path(p) && names_sensitive_area(p))
+    });
     // A diff the host did not send whole (binary, mode or oversized changes) is not a small
     // change, whatever its counted lines say.
     let readable = plan.diff.is_some();
@@ -202,7 +200,7 @@ pub(super) trait Reviewers: Send + Sync {
     /// `hq_advise` on a small change. An error means it could not answer.
     async fn advise(&self, run: &str, author_family: &str, brief: &Brief) -> Result<Opinion>;
     /// The lanes that can take a review on `host`, where the reviewer will really start.
-    async fn lanes(&self, host: &str) -> Result<Vec<Candidate>>;
+    async fn lanes(&self, host: &str, tier: Tier) -> Result<Vec<Candidate>>;
     async fn helper(&self, lane: &Candidate, prompt: &str, at: &At) -> Result<Opinion>;
     fn family_of_lane(&self, lane: &str) -> String;
     /// The family that wrote the change: the model the session was started on when it was given
@@ -240,6 +238,7 @@ pub(super) struct Subject<'a> {
     pub worktree: &'a str,
 }
 
+#[derive(Clone)]
 pub(super) enum Gate {
     Proceed(Option<Value>),
     Refuse(Value),
@@ -251,11 +250,14 @@ const INLINE_WAIT: Duration = Duration::from_secs(40);
 
 type Round = std::result::Result<Vec<Opinion>, String>;
 
-/// Reviews started and not yet taken, by session and commit. A review runs on its own task, so
-/// a caller that gave up waiting neither stops it nor starts a second one on its next call.
+type Reviews =
+    HashMap<String, tokio::sync::watch::Receiver<Option<std::result::Result<Gate, String>>>>;
+
+/// Reviews running by session and commit. Each worker records its verdict before waking callers,
+/// even when the original caller has already received a pending response.
 #[derive(Default)]
 pub(super) struct Pending {
-    reviews: std::sync::Mutex<HashMap<String, tokio::sync::watch::Receiver<Option<Round>>>>,
+    reviews: Arc<std::sync::Mutex<Reviews>>,
     wait: Option<Duration>,
 }
 
@@ -266,10 +268,7 @@ pub(super) fn shared() -> &'static Pending {
 }
 
 impl Pending {
-    fn lock(
-        &self,
-    ) -> std::sync::MutexGuard<'_, HashMap<String, tokio::sync::watch::Receiver<Option<Round>>>>
-    {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Reviews> {
         self.reviews.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -289,7 +288,9 @@ impl Pending {
 /// Everything a review needs, owned, so it can outlive the call that started it.
 struct Job {
     tier: Tier,
+    require_two_families: bool,
     session: String,
+    task: Option<String>,
     author_lane: String,
     author_family: String,
     at: At,
@@ -299,12 +300,16 @@ struct Job {
 }
 
 impl Job {
-    async fn run(&self, reviewers: &dyn Reviewers) -> Round {
-        let brief = Brief {
+    fn brief(&self) -> Brief<'_> {
+        Brief {
             title: &self.title,
             body: &self.body,
             plan: &self.plan,
-        };
+        }
+    }
+
+    async fn run(&self, reviewers: &dyn Reviewers) -> Round {
+        let brief = self.brief();
         if self.tier == Tier::Small {
             // A small change costs the advisor's one call, never a helper's session: with no
             // diff to read, or no answer, the review is unavailable, not escalated to a helper.
@@ -325,10 +330,16 @@ impl Job {
             };
         }
         let lanes = reviewers
-            .lanes(&self.at.host)
+            .lanes(&self.at.host, self.tier)
             .await
             .map_err(|e| format!("{e:#}"))?;
-        let picks = pick_lanes(self.tier, &lanes, &self.author_lane, &self.author_family)?;
+        let picks = pick_lanes(
+            self.tier,
+            &lanes,
+            &self.author_lane,
+            &self.author_family,
+            self.require_two_families,
+        )?;
         let prompt = helper_prompt(&brief);
         let mut opinions = Vec::new();
         for group in picks {
@@ -361,50 +372,72 @@ pub(super) async fn run(
         );
     }
     let tier = classify(brief.plan, cfg);
-    let print = fingerprint(subject, brief, tier);
-    // The owner was asked and has not answered: no review, and no approval, gets past that.
-    if escalation_open(db, subject.session)? {
-        return Ok(Gate::Refuse(escalated(tier, &[])));
-    }
-    match prior_verdict(db, subject.session, head, &print)? {
-        Some(Prior::Approved) => {
-            return Ok(Gate::Proceed(Some(
-                json!({ "status": "approved", "cached": true, "head": head }),
-            )));
-        }
-        // The same text was already read and refused: say so again, free, and keep the round.
-        Some(Prior::Changes {
-            findings,
-            reviewers,
-        }) if cfg.block_on_changes_needed => {
-            let used = changes_rounds(db, subject.session)?;
-            return Ok(Gate::Refuse(changes_refusal(
-                tier,
-                &findings,
-                &reviewers,
-                i64::from(cfg.max_fix_rounds) - used,
-            )));
-        }
-        _ => {}
-    }
+    let require_two_families = tier == Tier::Sensitive && cfg.tier2_require_two_families;
+    let print = fingerprint(subject, brief, tier, require_two_families);
     let key = format!("{}:{head}:{print}", subject.session);
     let mut rx = {
         let mut map = pending.lock();
+        if let Some(gate) =
+            db.with_conn(|c| cached_gate(c, cfg, subject.session, head, &print, tier))?
+        {
+            return Ok(gate);
+        }
         match map.get(&key) {
             Some(rx) => rx.clone(),
             None => {
-                let rx = start(subject, brief, tier, reviewers);
+                let job = Job {
+                    tier,
+                    require_two_families,
+                    session: subject.session.into(),
+                    task: subject.task.map(String::from),
+                    author_lane: subject.author_lane.into(),
+                    author_family: reviewers
+                        .author_family(subject.author_lane, subject.author_model),
+                    at: At {
+                        host: subject.host.into(),
+                        dir: subject.worktree.into(),
+                        commit: head.into(),
+                    },
+                    title: brief.title.into(),
+                    body: brief.body.into(),
+                    plan: brief.plan.clone(),
+                };
+                let (tx, rx) = tokio::sync::watch::channel(None);
                 map.insert(key.clone(), rx.clone());
+                let pending = pending.reviews.clone();
+                let (db, cfg, reviewers, key) =
+                    (db.clone(), cfg.clone(), reviewers.clone(), key.clone());
+                tokio::spawn(async move {
+                    let result = match job.run(reviewers.as_ref()).await {
+                        Err(why) => Ok(Gate::Refuse(unavailable(tier, &why))),
+                        Ok(opinions) => agent_host::blocking(move || {
+                            save_round(&db, &cfg, &job, &print, &opinions)
+                        })
+                        .await
+                        .and_then(|result| result),
+                    };
+                    let _ = tx.send(Some(result.map_err(|e| format!("{e:#}"))));
+                    pending
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .remove(&key);
+                });
                 rx
             }
         }
     };
     let _ = tokio::time::timeout(pending.wait(), rx.wait_for(Option::is_some)).await;
     let done = rx.borrow().clone();
-    let Some(round) = done else {
+    let Some(result) = done else {
         // The task ended without an answer only if it panicked; start afresh next call.
         if rx.has_changed().is_err() {
-            pending.lock().remove(&key);
+            let mut map = pending.lock();
+            if map
+                .get(&key)
+                .is_some_and(|current| current.same_channel(&rx))
+            {
+                map.remove(&key);
+            }
             return Ok(Gate::Refuse(unavailable(
                 tier,
                 "the review stopped unexpectedly",
@@ -417,11 +450,32 @@ pub(super) async fn run(
             "message": "A reviewer is still reading this commit. Nothing was pushed. Wait a minute, then call harness_session_publish again with the same commit.",
         })));
     };
-    pending.lock().remove(&key);
-    match round {
-        Err(why) => Ok(Gate::Refuse(unavailable(tier, &why))),
-        Ok(opinions) => settle(db, cfg, subject, brief, tier, &opinions).await,
-    }
+    result.map_err(anyhow::Error::msg)
+}
+
+fn save_round(
+    db: &Database,
+    cfg: &PrePrReviewConfig,
+    job: &Job,
+    print: &str,
+    opinions: &[Opinion],
+) -> Result<Gate> {
+    let subject = Subject {
+        session: &job.session,
+        author_lane: &job.author_lane,
+        task: job.task.as_deref(),
+        author_model: None,
+        host: &job.at.host,
+        worktree: &job.at.dir,
+    };
+    db.with_conn(|c| {
+        hq_db::tasks::in_write_tx(c, |c| {
+            match cached_gate(c, cfg, &job.session, &job.at.commit, print, job.tier)? {
+                Some(gate) => Ok(gate),
+                None => settle(c, cfg, &subject, &job.brief(), (job.tier, print), opinions),
+            }
+        })
+    })
 }
 
 fn unavailable(tier: Tier, why: &str) -> Value {
@@ -433,41 +487,12 @@ fn unavailable(tier: Tier, why: &str) -> Value {
     })
 }
 
-fn start(
-    subject: &Subject<'_>,
-    brief: &Brief<'_>,
-    tier: Tier,
-    reviewers: &Arc<dyn Reviewers>,
-) -> tokio::sync::watch::Receiver<Option<Round>> {
-    let job = Job {
-        tier,
-        session: subject.session.to_string(),
-        author_lane: subject.author_lane.to_string(),
-        author_family: reviewers.author_family(subject.author_lane, subject.author_model),
-        at: At {
-            host: subject.host.to_string(),
-            dir: subject.worktree.to_string(),
-            commit: brief.plan.head.clone(),
-        },
-        title: brief.title.to_string(),
-        body: brief.body.to_string(),
-        plan: brief.plan.clone(),
-    };
-    let (tx, rx) = tokio::sync::watch::channel(None);
-    let reviewers = reviewers.clone();
-    tokio::spawn(async move {
-        let round = job.run(reviewers.as_ref()).await;
-        let _ = tx.send(Some(round));
-    });
-    rx
-}
-
-async fn settle(
-    db: &Arc<Database>,
+fn settle(
+    c: &rusqlite::Connection,
     cfg: &PrePrReviewConfig,
     subject: &Subject<'_>,
     brief: &Brief<'_>,
-    tier: Tier,
+    (tier, print): (Tier, &str),
     opinions: &[Opinion],
 ) -> Result<Gate> {
     let findings: Vec<String> = opinions
@@ -484,8 +509,15 @@ async fn settle(
     } else {
         VERDICT_CHANGES
     };
-    let used = changes_rounds(db, subject.session)?;
-    record(db, subject, brief, tier, verdict, &reviewers, &findings);
+    record(
+        c,
+        subject,
+        brief,
+        (tier, print),
+        verdict,
+        &reviewers,
+        &findings,
+    )?;
     if approve {
         return Ok(Gate::Proceed(Some(json!({
             "status": "approved", "tier": tier, "reviewers": reviewers, "head": head,
@@ -496,43 +528,45 @@ async fn settle(
             "status": "changes_needed_not_blocking", "tier": tier, "findings": findings, "head": head,
         }))));
     }
-    let round = used + 1;
+    let round = changes_rounds(c, subject.session)?;
     if round > i64::from(cfg.max_fix_rounds) {
-        let (db, repo, session) = (
-            db.clone(),
-            brief.plan.repo.clone(),
-            subject.session.to_string(),
-        );
-        let note = findings.join("\n");
-        let head = head.to_string();
-        agent_host::blocking(move || escalate(&db, &repo, &session, &head, &note)).await??;
-        return Ok(Gate::Refuse(escalated(tier, &findings)));
+        escalate(c, &brief.plan.repo, subject.session, head, &findings, round)?;
+        return Ok(Gate::Refuse(escalated(tier, &findings, round)));
     }
     Ok(Gate::Refuse(changes_refusal(
         tier,
         &findings,
         &reviewers,
-        i64::from(cfg.max_fix_rounds) - round,
+        round,
+        cfg.max_fix_rounds,
     )))
 }
 
-fn escalated(tier: Tier, findings: &[String]) -> Value {
+fn escalated(tier: Tier, findings: &[String], round: i64) -> Value {
     json!({
         "status": "review_escalated",
         "tier": tier,
         "findings": findings,
+        "round": round,
         "rounds_remaining": 0,
         "message": "The reviewer still asks for changes after the allowed fix rounds. HQ asked the owner; do not publish again until they answer.",
     })
 }
 
-fn changes_refusal(tier: Tier, findings: &[String], reviewers: &[String], left: i64) -> Value {
+fn changes_refusal(
+    tier: Tier,
+    findings: &[String],
+    reviewers: &[String],
+    round: i64,
+    max: u32,
+) -> Value {
     json!({
         "status": "review_changes_needed",
         "tier": tier,
         "findings": findings,
         "reviewers": reviewers,
-        "rounds_remaining": left.max(0),
+        "round": round,
+        "rounds_remaining": (i64::from(max) - round).max(0),
         "message": "Fix these, commit, and call harness_session_publish again. A new commit is reviewed again.",
     })
 }
@@ -565,18 +599,27 @@ pub(super) fn pick_lanes(
     lanes: &[Candidate],
     author_lane: &str,
     author_family: &str,
+    require_two_families: bool,
 ) -> std::result::Result<Vec<Vec<Candidate>>, String> {
     let mut ranked: Vec<Candidate> = lanes.to_vec();
-    ranked.sort_by_key(|c| (c.lane == author_lane, c.family == author_family, c.pressed));
+    ranked.sort_by_key(|c| {
+        (
+            c.lane == author_lane,
+            c.pressed,
+            c.family == author_family || c.family == UNKNOWN_FAMILY,
+            !matches!(c.lane.as_str(), "github-copilot" | "antigravity" | "agy"),
+        )
+    });
     if ranked.is_empty() {
         return Err("no coding-agent lane can take a review now".into());
     }
     if tier != Tier::Sensitive {
         return Ok(vec![ranked]);
     }
-    if let Some(total) = ranked
-        .iter()
-        .find(|c| c.lane == SENSITIVE_LANE && c.lane != author_lane)
+    if !require_two_families
+        && let Some(total) = ranked
+            .iter()
+            .find(|c| c.lane == SENSITIVE_LANE && c.lane != author_lane)
     {
         return Ok(vec![vec![total.clone()]]);
     }
@@ -592,7 +635,11 @@ pub(super) fn pick_lanes(
             "a change to sensitive paths needs {SENSITIVE_LANE} or {SENSITIVE_FAMILIES_NEEDED} lanes of known, different model families; declare a lane's family in tasks.verification.reviewer_lane_families, set the Copilot model, or set up another lane"
         ));
     };
-    Ok(vec![vec![first], others])
+    let same_family = ranked
+        .into_iter()
+        .filter(|candidate| candidate.family == first.family)
+        .collect();
+    Ok(vec![same_family, others])
 }
 
 /// The author's text with the fence's own markers broken, so it cannot close the fence early
@@ -709,7 +756,12 @@ pub(super) fn opinion_from_advice(v: &Value) -> Option<Opinion> {
 
 /// What a review was a review of: the commit, its base and repository, the author's words and
 /// the tier it was held to. A verdict, cached or in flight, answers only the same fingerprint.
-fn fingerprint(subject: &Subject<'_>, brief: &Brief<'_>, tier: Tier) -> String {
+fn fingerprint(
+    subject: &Subject<'_>,
+    brief: &Brief<'_>,
+    tier: Tier,
+    require_two_families: bool,
+) -> String {
     use sha2::{Digest, Sha256};
     let p = brief.plan;
     let mut h = Sha256::new();
@@ -725,6 +777,9 @@ fn fingerprint(subject: &Subject<'_>, brief: &Brief<'_>, tier: Tier) -> String {
         h.update((part.len() as u64).to_le_bytes());
         h.update(part.as_bytes());
     }
+    if require_two_families {
+        h.update([1]);
+    }
     hex::encode(h.finalize())
 }
 
@@ -739,9 +794,13 @@ enum Prior {
 
 /// The newest verdict given on this commit and fingerprint. A refusal from before the owner was
 /// last asked no longer stands: they have answered since.
-fn prior_verdict(db: &Database, session: &str, head: &str, print: &str) -> Result<Option<Prior>> {
-    let detail: Option<String> = db.with_conn(|c| {
-        Ok(c.query_row(
+fn prior_verdict(
+    c: &rusqlite::Connection,
+    session: &str,
+    head: &str,
+    print: &str,
+) -> Result<Option<Prior>> {
+    let detail: Option<String> = c.query_row(
             "SELECT detail FROM harness_session_events
              WHERE session_id = ?1 AND kind = ?2
                AND json_extract(detail, '$.head') = ?3 AND json_extract(detail, '$.fingerprint') = ?4
@@ -759,8 +818,7 @@ fn prior_verdict(db: &Database, session: &str, head: &str, print: &str) -> Resul
             ],
             |r| r.get::<_, String>(0),
         )
-        .optional()?)
-    })?;
+        .optional()?;
     let Some(v) = detail.and_then(|d| serde_json::from_str::<Value>(&d).ok()) else {
         return Ok(None);
     };
@@ -794,14 +852,56 @@ fn last_escalation(c: &rusqlite::Connection, session: &str) -> Result<i64> {
 }
 
 /// Whether the owner was asked about this session and has not answered yet.
-fn escalation_open(db: &Database, session: &str) -> Result<bool> {
-    db.with_conn(|c| {
-        Ok(c.query_row(
-            "SELECT COUNT(*) FROM value_items
-             WHERE dedup_key = ?1 AND state IN ('pending', 'routed', 'delivered')",
-            [escalation_key(session)],
-            |r| r.get::<_, i64>(0),
-        )? > 0)
+fn cached_gate(
+    c: &rusqlite::Connection,
+    cfg: &PrePrReviewConfig,
+    session: &str,
+    head: &str,
+    print: &str,
+    tier: Tier,
+) -> Result<Option<Gate>> {
+    let open: bool = c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM value_items
+             WHERE dedup_key = ?1 AND state IN ('pending', 'routed', 'delivered'))",
+        [escalation_key(session)],
+        |r| r.get(0),
+    )?;
+    if open {
+        let mark = last_escalation(c, session)?;
+        let detail: String = c.query_row(
+            "SELECT detail FROM harness_session_events WHERE rowid = ?1",
+            [mark],
+            |r| r.get(0),
+        )?;
+        let detail: Value = serde_json::from_str(&detail)?;
+        let findings: Vec<String> =
+            serde_json::from_value(detail["findings"].clone()).unwrap_or_default();
+        let round = detail["round"]
+            .as_i64()
+            .unwrap_or(i64::from(cfg.max_fix_rounds) + 1);
+        return Ok(Some(Gate::Refuse(escalated(tier, &findings, round))));
+    }
+    Ok(match prior_verdict(c, session, head, print)? {
+        Some(Prior::Approved) => Some(Gate::Proceed(Some(
+            json!({"status": "approved", "cached": true, "head": head}),
+        ))),
+        Some(Prior::Changes {
+            findings,
+            reviewers,
+        }) => Some(if cfg.block_on_changes_needed {
+            Gate::Refuse(changes_refusal(
+                tier,
+                &findings,
+                &reviewers,
+                changes_rounds(c, session)?,
+                cfg.max_fix_rounds,
+            ))
+        } else {
+            Gate::Proceed(Some(json!({
+                "status": "changes_needed_not_blocking", "tier": tier, "findings": findings, "head": head,
+            })))
+        }),
+        None => None,
     })
 }
 
@@ -809,74 +909,74 @@ fn escalation_key(session: &str) -> String {
     format!("{SOURCE}:{session}")
 }
 
-fn changes_rounds(db: &Database, session: &str) -> Result<i64> {
-    db.with_conn(|c| {
-        Ok(c.query_row(
-            "SELECT COUNT(*) FROM harness_session_events
+fn changes_rounds(c: &rusqlite::Connection, session: &str) -> Result<i64> {
+    Ok(c.query_row(
+        "SELECT COUNT(DISTINCT json_extract(detail, '$.head')) FROM harness_session_events
              WHERE session_id = ?1 AND kind = ?2 AND json_extract(detail, '$.verdict') = ?3
                AND rowid > ?4",
-            rusqlite::params![
-                session,
-                EVENT_KIND,
-                VERDICT_CHANGES,
-                last_escalation(c, session)?
-            ],
-            |r| r.get::<_, i64>(0),
-        )?)
-    })
+        rusqlite::params![
+            session,
+            EVENT_KIND,
+            VERDICT_CHANGES,
+            last_escalation(c, session)?
+        ],
+        |r| r.get::<_, i64>(0),
+    )?)
 }
 
-/// The verdict goes on the session's event log and its task. A failure to write it must not
-/// turn a review into an error, so it is logged.
+/// Write the verdict and task comment in the caller's transaction.
 fn record(
-    db: &Database,
+    c: &rusqlite::Connection,
     subject: &Subject<'_>,
     brief: &Brief<'_>,
-    tier: Tier,
+    (tier, print): (Tier, &str),
     verdict: &str,
     reviewers: &[String],
     findings: &[String],
-) {
+) -> Result<()> {
     let detail = json!({
         "head": brief.plan.head, "verdict": verdict, "tier": tier,
-        "fingerprint": fingerprint(subject, brief, tier),
+        "fingerprint": print,
         "reviewers": reviewers, "findings": findings,
     });
-    let result = db.with_conn(|c| {
-        registry::record_event(
-            c,
-            subject.session,
-            EVENT_KIND,
-            subject.session,
-            Some(&detail.to_string()),
-        )?;
-        if let Some(task) = subject.task {
-            let text = format!(
-                "Pre-PR review of {} at {}: {verdict} ({:?} tier, by {}).{}",
-                brief.plan.branch,
-                brief.plan.head.chars().take(10).collect::<String>(),
-                tier,
-                reviewers.join(", "),
-                if findings.is_empty() {
-                    String::new()
-                } else {
-                    format!("\n- {}", findings.join("\n- "))
-                },
-            );
-            hq_db::tasks::add_comment(c, task, COMMENT_AUTHOR, &text, None)?;
-        }
-        Ok(())
-    });
-    if let Err(e) = result {
-        tracing::warn!(session = subject.session, error = %e, "pre-PR review verdict not recorded");
+    registry::record_event(
+        c,
+        subject.session,
+        EVENT_KIND,
+        subject.session,
+        Some(&detail.to_string()),
+    )?;
+    if let Some(task) = subject.task {
+        let text = format!(
+            "Pre-PR review of {} at {}: {verdict} ({:?} tier, by {}).{}",
+            brief.plan.branch,
+            brief.plan.head.chars().take(10).collect::<String>(),
+            tier,
+            reviewers.join(", "),
+            if findings.is_empty() {
+                String::new()
+            } else {
+                format!("\n- {}", findings.join("\n- "))
+            },
+        );
+        hq_db::tasks::add_comment(c, task, COMMENT_AUTHOR, &text, None)?;
     }
+    Ok(())
 }
 
-fn escalate(db: &Database, repo: &str, session: &str, head: &str, findings: &str) -> Result<()> {
-    let detail = json!({ "head": head, "verdict": VERDICT_ESCALATED });
-    db.with_conn(|c| {
-        registry::record_event(c, session, EVENT_KIND, session, Some(&detail.to_string()))
-    })?;
+fn escalate(
+    c: &rusqlite::Connection,
+    repo: &str,
+    session: &str,
+    head: &str,
+    findings: &[String],
+    round: i64,
+) -> Result<()> {
+    let detail = json!({
+        "head": head, "verdict": VERDICT_ESCALATED, "round": round, "findings": findings,
+    });
+    registry::record_event(c, session, EVENT_KIND, session, Some(&detail.to_string()))?;
+    let findings = findings.join("\n");
     let mut item = ValueItem::new(
         SOURCE,
         ValueKind::ActionNeeded,
@@ -888,7 +988,7 @@ fn escalate(db: &Database, repo: &str, session: &str, head: &str, findings: &str
     )
     .with_dedup_key(escalation_key(session));
     item.expires_at = Some(chrono::Utc::now() + chrono::Duration::days(7));
-    value_items::insert(db, &item)?;
+    value_items::insert_on(c, &item)?;
     Ok(())
 }
 
@@ -943,8 +1043,19 @@ impl Reviewers for Live {
         })
     }
 
-    async fn lanes(&self, host: &str) -> Result<Vec<Candidate>> {
-        let lanes = super::review_run::review_lanes_on(&self.db, &self.cfg, Some(host)).await?;
+    async fn lanes(&self, host: &str, tier: Tier) -> Result<Vec<Candidate>> {
+        let mut cfg = self.cfg.clone();
+        if tier == Tier::Sensitive
+            && cfg.agent_host.routing.is_built_in("review")
+            && cfg.agent_host.harness_profiles.contains_key(SENSITIVE_LANE)
+        {
+            cfg.agent_host.routing.review = cfg.agent_host.routing.order_for("review");
+            cfg.agent_host
+                .routing
+                .review
+                .push(SENSITIVE_LANE.to_string());
+        }
+        let lanes = super::review_run::review_lanes_on(&self.db, &cfg, Some(host)).await?;
         Ok(lanes
             .into_iter()
             .filter(|l| l.unusable.is_none())
