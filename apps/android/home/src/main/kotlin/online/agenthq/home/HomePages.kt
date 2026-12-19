@@ -142,6 +142,13 @@ private fun HomeToday(
             sendFailed = true
         }
     }
+    val sendAsk = { id: String, optionId: String ->
+        pendingApprovalId = id
+        if (!context.sendAskChoice(id, optionId)) {
+            pendingApprovalId = null
+            sendFailed = true
+        }
+    }
     val widgetSlot: (@Composable () -> Unit)? = if (widgetRows != null && widgetRows.hasContent) {
         {
             TodayWidgetGroup(
@@ -149,6 +156,8 @@ private fun HomeToday(
                 pendingApprovalId,
                 now,
                 failApproval,
+                sendAsk,
+                onOpenAsks = { context.openHqLink("hq://inbox") },
                 onOpenNote = { path -> context.openHqLink(noteHqLink(path)) },
                 onOpenVault = { context.openHqLink("hq://vault") },
                 onOpenHelper = { id -> context.openHqLink(helperHqLink(id)) },

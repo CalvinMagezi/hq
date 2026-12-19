@@ -3,11 +3,13 @@ package example.hq.spike
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.RemoteInput
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
+import example.hq.spike.ui.inbox.AskDrafts
 import example.hq.spike.ui.inbox.CardKind
 import example.hq.spike.ui.helpers.AnswerCheck
 import example.hq.spike.ui.helpers.AnswerWords
@@ -37,6 +39,11 @@ class AnswerReceiver : BroadcastReceiver() {
             return
         }
         val kind = intent.getStringExtra(KIND)
+        // A question HQ asked goes straight to the ask, with the owner's pick or the words typed into the notice; it needs no details switch.
+        if (kind == CardKind.Ask.name) {
+            answerAsk(context, intent, id)
+            return
+        }
         val dialog = intent.getBooleanExtra(DIALOG, false)
         val title = intent.getStringExtra(TITLE).orEmpty()
         val excerpt = intent.getStringExtra(EXCERPT).orEmpty().lines()
@@ -127,6 +134,47 @@ class AnswerReceiver : BroadcastReceiver() {
                 // Once the key is in, a retry must not send it again: it would land on whatever the helper asks next.
                 if (keySent) nm.notify(nid, say(context, AnswerWords.sentNotRecorded(w), null))
                 else nm.notify(nid, say(context, failure(context, e), intent))
+            } finally {
+                AlertPoster.answeredNow(id)
+                inFlight.remove(id)
+                pending.finish()
+            }
+        }.start()
+    }
+
+    /**
+     * Answers a question HQ asked from its notice: [ASK_OPTION] is a button's pick, otherwise the words typed into the inline reply
+     * are Other. Sent as `{question: {options, other}}` to the ask; 409 means it was answered or lapsed first. A typed reply cannot be
+     * retried from the notice (the words are not kept), so a failure says to open HQ.
+     */
+    private fun answerAsk(context: Context, intent: Intent, id: String) {
+        val askId = intent.getStringExtra(ASK_ID)?.takeIf { it.isNotBlank() } ?: return
+        val question = intent.getStringExtra(ASK_QUESTION)?.takeIf { it.isNotBlank() } ?: return
+        val option = intent.getStringExtra(ASK_OPTION)
+        val typed = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(KEY_ASK_OTHER)?.toString()
+        val answers = if (option != null) AskDrafts.quickAnswers(question, option) else AskDrafts.otherAnswers(question, typed.orEmpty()) ?: return
+        if (!inFlight.add(id)) return
+        val pending = goAsync()
+        val w = Words.of(context)
+        val deadline = SystemClock.elapsedRealtime() + DEADLINE_MS
+        val nm = context.getSystemService(NotificationManager::class.java)
+        val nid = AlertPoster.notificationId(id)
+        AlertPoster.answeredNow(id)
+        Thread {
+            try {
+                nm.notify(nid, say(context, AnswerWords.sending(w), null))
+                val target = Hq.of(context, id)
+                if (target == null) {
+                    nm.notify(nid, say(context, AnswerWords.Say("Not sent", "This phone is no longer signed in to your server HQ."), null))
+                    return@Thread
+                }
+                when (postStatus("/api/asks/" + java.net.URLEncoder.encode(askId, "UTF-8") + "/answer", JSONObject().put("answers", answers), target, deadline)) {
+                    in 200..299 -> nm.notify(nid, say(context, AnswerWords.Say(context.getString(R.string.ask_notice_sent_title), context.getString(R.string.ask_notice_sent_body)), null))
+                    409 -> nm.notify(nid, say(context, AnswerWords.alreadyAnswered(w), null))
+                    else -> throw java.io.IOException("ask answer refused")
+                }
+            } catch (e: Exception) {
+                nm.notify(nid, say(context, AnswerWords.Say(context.getString(R.string.fail_send_answer_title), context.getString(R.string.ask_notice_not_sent_body)), null))
             } finally {
                 AlertPoster.answeredNow(id)
                 inFlight.remove(id)
@@ -251,6 +299,11 @@ class AnswerReceiver : BroadcastReceiver() {
         private const val DIALOG = "dialog"
         private const val WRIST = "wrist"
         private const val ASKED = "asked_at"
+        private const val ASK_ID = "ask_id"
+        private const val ASK_QUESTION = "ask_question"
+        private const val ASK_OPTION = "ask_option"
+        /** The key of the inline reply on a question's notice: the owner's own words, which are Other. */
+        const val KEY_ASK_OTHER = "ask_other_text"
         private const val CHECK_LINES = 81
         private const val HISTORY_LIMIT = 100
         private const val DEADLINE_MS = 10_000L
@@ -261,6 +314,20 @@ class AnswerReceiver : BroadcastReceiver() {
         private const val SENDING_STUCK_MS = 15_000L
         private const val SDK_AUTH_ACTION = 31
         private val inFlight: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+        private fun askBase(c: Context, card: InboxCard, questionId: String): Intent =
+            Intent(c, AnswerReceiver::class.java).putExtra(ID, card.id).putExtra(ANSWER, "ask").putExtra(KIND, card.kind.name).putExtra(TITLE, card.title)
+                .putExtra(ASKED, card.createdAt).putExtra(ASK_ID, card.ask?.askId).putExtra(ASK_QUESTION, questionId)
+
+        /** A button that answers one question with one option: the id of the ask and the option travel with the tap. */
+        fun askIntent(c: Context, card: InboxCard, questionId: String, optionId: String): PendingIntent =
+            PendingIntent.getBroadcast(c, (card.id + "ask" + optionId).hashCode(), askBase(c, card, questionId).putExtra(ASK_OPTION, optionId), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+        /** The inline reply: mutable, so the system can add what the owner typed. */
+        fun askOtherIntent(c: Context, card: InboxCard, questionId: String): PendingIntent {
+            val mutable = if (Build.VERSION.SDK_INT >= SDK_AUTH_ACTION) PendingIntent.FLAG_MUTABLE else 0
+            return PendingIntent.getBroadcast(c, (card.id + "ask-other").hashCode(), askBase(c, card, questionId), mutable or PendingIntent.FLAG_UPDATE_CURRENT)
+        }
 
         fun intent(c: Context, card: InboxCard, answer: String, wrist: Boolean = false): PendingIntent {
             val i = Intent(c, AnswerReceiver::class.java).putExtra(ID, card.id).putExtra(ANSWER, answer).putExtra(SESSION, card.sessionId)

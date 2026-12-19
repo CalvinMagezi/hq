@@ -94,6 +94,8 @@
   <string name="widget_running_helpers">Running helpers</string>
   <string name="widget_recent_vault">Recent vault</string>
   <string name="widget_calendar">Calendar</string>
+  <string name="widget_asks">Questions from HQ</string>
+  <string name="widget_ask_open">Open HQ</string>
   <string name="widget_approve">Approve</string>
   <string name="widget_deny">Deny</string>
   <string name="widget_pending">Pending</string>

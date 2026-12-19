@@ -126,4 +126,34 @@ class TodayWidgetsTest {
         assertEquals("hq://helpers/hs-1", helperHqLink("hs-1"))
         assertEquals("hq://helpers", helperHqLink(null))
     }
+
+    private val quickAsk = HqAsk("n1", "Start 023 and 024 on the launcher", "next", listOf(HqAskChoice("a", "Go"), HqAskChoice("b", "Wait"), HqAskChoice("c", "Never")))
+
+    @Test fun anAskRowCarriesAtMostTwoChoicesAndOnlyWithAQuestion() {
+        val rows = askWidgetRows(listOf(quickAsk, HqAsk("n2", "A longer question", null, emptyList()), HqAsk("n3", "Needs the card", null, listOf(HqAskChoice("x", "X")))))
+        assertEquals(listOf("a", "b"), rows[0].choices.map { it.id })
+        assertTrue(rows[1].choices.isEmpty())
+        assertTrue("without a question id the row only opens HQ", rows[2].choices.isEmpty())
+        assertEquals(3, askWidgetRows(List(5) { quickAsk.copy(id = "n$it") }).size)
+    }
+
+    @Test fun asksShowOnTheApprovalsWidgetOnlyWhenUnlocked() {
+        val withAsk = state.copy(askItems = listOf(quickAsk))
+        assertEquals(1, todayWidgetRows(withAsk, locked = false, now, TodayWidgetVisibility())!!.asks.size)
+        assertTrue(todayWidgetRows(withAsk, locked = true, now, TodayWidgetVisibility())!!.asks.isEmpty())
+    }
+
+    @Test fun anAskBroadcastCarriesOnlyTheIdAndTheOption() {
+        val b = askBroadcast("n1", "a")
+        assertEquals("online.agenthq.app", b.targetPackage)
+        assertEquals(APPROVAL_VERDICT_ACTION, b.action)
+        assertEquals(mapOf(APPROVAL_ID_EXTRA to "n1", ASK_OPTION_EXTRA to "a"), b.extras)
+    }
+
+    @Test fun askItemsSurviveTheStateJson() {
+        val json = """{"v":1,"approvals":1,"updatedAt":$now,"agents":[],
+            "askItems":[{"id":"n1","title":"Pick","questionId":"next","options":[{"id":"a","label":"Go"}]},{"id":"","title":"drop"}]}"""
+        val parsed = HqState.parse(json, now)!!
+        assertEquals(listOf(HqAsk("n1", "Pick", "next", listOf(HqAskChoice("a", "Go")))), parsed.askItems)
+    }
 }

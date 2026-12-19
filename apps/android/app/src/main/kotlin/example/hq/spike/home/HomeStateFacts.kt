@@ -23,6 +23,9 @@ internal const val APPROVAL_SUMMARY_MAX = 80
 internal const val RECENT_NOTES_CAP = 4
 internal const val RECENT_TITLE_MAX = 60
 internal const val CALENDAR_EVENTS_CAP = 3
+internal const val ASK_ITEMS_CAP = 3
+internal const val ASK_TITLE_MAX = 60
+internal const val ASK_CHOICE_MAX = 20
 
 internal enum class ApprovalRoute { Dialog, Sandbox, Approval }
 
@@ -35,6 +38,26 @@ internal fun approvalItems(items: List<JSONObject>): List<HqState.ApprovalItem> 
 
 internal fun approvalItemsFromInbox(items: List<HqClient.InboxItem>): List<HqState.ApprovalItem> =
     items.filter { !it.silenced }.mapNotNull(::approvalItem).take(APPROVAL_ITEMS_CAP)
+
+/** The open questions HQ asked, for the launcher. Buttons ride along only for the one-question, low-risk ask the server marked quick. */
+internal fun askItemsFromInbox(items: List<HqClient.InboxItem>): List<HqState.AskItem> =
+    items.filter { !it.silenced }.mapNotNull(::askItem).take(ASK_ITEMS_CAP)
+
+internal fun askItem(item: HqClient.InboxItem): HqState.AskItem? {
+    val ask = item.ask?.takeIf { it.open } ?: return null
+    val title = truncate(Plain.oneLine(ask.title.ifBlank { item.title }).replace(WHITESPACE, " ").trim(), ASK_TITLE_MAX)
+    if (title.isBlank()) return null
+    val quick = ask.quick?.takeIf { ask.risk == "R0" || ask.risk == "R1" }
+    return HqState.AskItem(
+        item.id,
+        title,
+        quick?.questionId,
+        quick?.options.orEmpty().map { HqState.AskChoice(it.id, truncate(it.label.trim(), ASK_CHOICE_MAX)) },
+    )
+}
+
+internal fun asksFromJson(items: List<JSONObject>): List<HqState.AskItem> =
+    askItemsFromInbox(items.mapNotNull { runCatching { AlertPoster.itemOf(it) }.getOrNull() })
 
 internal fun approvalItem(item: HqClient.InboxItem): HqState.ApprovalItem? {
     approvalRoute(item) ?: return null
