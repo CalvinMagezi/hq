@@ -12,6 +12,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("session_message_send", &[KeySession, OwnToolNoAsk]),
     ("space_status", &[KeyDesktopSession]),
     ("team_roster", &[KeySession, KeyDesktopSession, OwnToolNoAsk]),
+    ("team_template", &[KeySession, OwnToolNoAsk]),
     // agents
     ("hq_presence", &[KeyRead, KeyPresence, KeyHandoff, KeyNotes]),
     ("list_agents", &[]),

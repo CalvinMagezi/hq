@@ -2440,6 +2440,8 @@ mod tests {
             "task_list",
             "task_release",
             "team_roster",
+            // Reviewed: reads the role catalogue and scores a plan; starts and writes nothing.
+            "team_template",
         ];
         want.sort_unstable();
         assert_eq!(

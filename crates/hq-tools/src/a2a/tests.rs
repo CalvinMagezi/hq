@@ -1,5 +1,6 @@
 use super::team_settle::rollup_path;
 use super::*;
+use crate::harness_session::Purpose;
 use crate::session_policy::check_session_access;
 use hq_db::harness_sessions_registry::{NewSession, Placement};
 
@@ -1667,4 +1668,143 @@ fn the_report_argument_takes_two_words_and_refuses_the_rest() {
     assert!(!Delegation::from_args(&off).unwrap().report_when_settled);
     let bad = json!({"title": "t", "description": "d\nAcceptance:\n- ok", "report": "never"});
     assert!(Delegation::from_args(&bad).is_err());
+}
+
+// ─── Roles (audit T8) ───────────────────────────────────────────────────────
+
+fn delegation_args(extra: Value) -> Value {
+    let mut base = json!({
+        "title": "Look into it",
+        "description": "Find out why the cache is cold.",
+        "done_criteria": ["a note with the cause"],
+    });
+    for (k, v) in extra.as_object().unwrap() {
+        base[k] = v.clone();
+    }
+    base
+}
+
+#[test]
+fn a_role_fills_in_what_the_caller_left_open() {
+    let cat = crate::roles::Catalogue::builtin();
+    let d = Delegation::from_args_with(&delegation_args(json!({"role": "reviewer"})), Some(&cat))
+        .unwrap();
+    assert_eq!(d.purpose, Some(Purpose::Review));
+    assert_eq!(d.policy.as_deref(), Some("reviewer"));
+    assert!(
+        d.description.contains("## Your role: reviewer"),
+        "{}",
+        d.description
+    );
+    let used = d.role.unwrap();
+    assert_eq!(used.filled, ["purpose", "policy", "brief"]);
+}
+
+#[test]
+fn what_the_caller_names_wins_over_the_role() {
+    let cat = crate::roles::Catalogue::builtin();
+    let args = delegation_args(json!({"role": "builder", "purpose": "general", "policy": "none"}));
+    let d = Delegation::from_args_with(&args, Some(&cat)).unwrap();
+    assert_eq!(d.purpose, Some(Purpose::General));
+    assert_eq!(d.policy.as_deref(), Some("none"));
+    assert_eq!(d.role.unwrap().filled, ["brief"]);
+}
+
+#[test]
+fn a_read_only_role_takes_no_owns_and_no_code_purpose() {
+    let cat = crate::roles::Catalogue::builtin();
+    let owns = delegation_args(json!({"role": "explorer", "owns": ["src"]}));
+    let err = Delegation::from_args_with(&owns, Some(&cat))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("only reads") && err.contains("builder"),
+        "{err}"
+    );
+    let code = delegation_args(json!({"role": "verifier", "purpose": "code"}));
+    assert!(Delegation::from_args_with(&code, Some(&cat)).is_err());
+    // A role that writes takes owns.
+    let ok = delegation_args(json!({"role": "builder", "owns": ["src"]}));
+    assert!(Delegation::from_args_with(&ok, Some(&cat)).is_ok());
+}
+
+#[test]
+fn an_unknown_role_is_refused_with_the_catalogue() {
+    let cat = crate::roles::Catalogue::builtin();
+    let err = Delegation::from_args_with(&delegation_args(json!({"role": "wizard"})), Some(&cat))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("unknown role") && err.contains("explorer"),
+        "{err}"
+    );
+    // No role, no change: the delegation reads as before.
+    let plain = Delegation::from_args_with(&delegation_args(json!({})), Some(&cat)).unwrap();
+    assert!(plain.role.is_none() && plain.purpose.is_none());
+}
+
+#[test]
+fn a_role_prefers_the_first_agent_the_team_may_start() {
+    let mut cat_dir = std::env::temp_dir();
+    cat_dir.push(format!("hq-role-lane-{}", std::process::id()));
+    std::fs::create_dir_all(cat_dir.join("Agents")).unwrap();
+    std::fs::write(
+        cat_dir.join("Agents/scout.md"),
+        "---\npurpose: research\nlanes: [codex, opencode, claude]\n---\nLook.\n",
+    )
+    .unwrap();
+    let cat = crate::roles::Catalogue::load(&cat_dir);
+    let mut d =
+        Delegation::from_args_with(&delegation_args(json!({"role": "scout"})), Some(&cat)).unwrap();
+    // codex is not open to this team; opencode is.
+    let lane = role::preferred_lane(&mut d, "claude", &["opencode".to_string()]);
+    assert_eq!(lane.as_deref(), Some("opencode"));
+    assert!(d.role.as_ref().unwrap().filled.contains(&"harness"));
+    // None open and none its own: the usual choice, and the reply says so.
+    let mut d =
+        Delegation::from_args_with(&delegation_args(json!({"role": "scout"})), Some(&cat)).unwrap();
+    assert_eq!(role::preferred_lane(&mut d, "gemini", &[]), None);
+    assert!(d.role.unwrap().notes[0].contains("none of the role's agents"));
+}
+
+#[test]
+fn the_team_template_tool_lists_then_gates() {
+    let cat = crate::roles::Catalogue::builtin();
+    let (all, broken) =
+        crate::roles::templates::load(&std::env::temp_dir().join("hq-no-such-vault"));
+    let list = team_template::answer(&json!({}), &cat, &all, &broken).unwrap();
+    assert_eq!(list["roles"].as_array().unwrap().len(), 7);
+    assert_eq!(list["templates"].as_array().unwrap().len(), 3);
+
+    let one = team_template::answer(
+        &json!({"template": "feature-team", "goal": "Add export"}),
+        &cat,
+        &all,
+        &broken,
+    )
+    .unwrap();
+    assert!(
+        one["template"]["plan_md"]
+            .as_str()
+            .unwrap()
+            .starts_with("# Team plan: Add export")
+    );
+    assert_eq!(one["template"]["integrate"], true);
+    assert!(team_template::answer(&json!({"template": "nope"}), &cat, &all, &broken).is_err());
+
+    let gated = team_template::answer(
+        &json!({"parts": [
+            {"title": "a", "role": "explorer"},
+            {"title": "b", "role": "explorer"}
+        ]}),
+        &cat,
+        &all,
+        &broken,
+    )
+    .unwrap();
+    assert_eq!(gated["gate"]["verdict"], "team");
+    assert!(
+        gated.get("roles").is_none(),
+        "an answer to a question is not the whole catalogue"
+    );
 }
