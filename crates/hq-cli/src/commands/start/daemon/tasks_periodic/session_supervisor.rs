@@ -323,9 +323,18 @@ pub async fn run_session_supervisor(db: &Database, config: &HqConfig) -> Result<
     end_unsandboxed(db, config).await;
     end_job_cards(db).await;
     end_charters(db).await;
+    settle_teams(db, config).await;
     promote_waiting_edge(db).await;
     resume_and_dispatch_edge(db).await;
     swept
+}
+
+/// Teams that asked to hear once settle here when no finished turn did it (the last worker was
+/// stopped or exited), get their roll-up note and the owner's one card, and have their finished
+/// workers closed after the settle grace. Cheap when no team asked: one query.
+async fn settle_teams(db: &Database, config: &HqConfig) {
+    let (_, _, close_secs) = config.agent_host.settle();
+    hq_tools::a2a::settle_teams(&Arc::new(db.clone()), &config.vault_path, close_secs).await;
 }
 
 /// Moves `hq-edge` work that stopped for a build only the owner's computer can run onto a paired
