@@ -2,8 +2,8 @@ package example.hq.spike.ui.chat
 
 import org.json.JSONObject
 
-/** One line of a brief. [start] is a task the line offers to begin. */
-data class BriefRow(val key: String, val text: String, val start: String?)
+/** One line of a brief. [start] is a task the line offers to begin; [act] is a one-tap action on the whole line (park_stale). */
+data class BriefRow(val key: String, val text: String, val start: String?, val act: String? = null)
 
 data class BriefGroup(val section: String, val rows: List<BriefRow>, val more: Int)
 
@@ -17,7 +17,7 @@ data class Brief(val id: String, val slot: String, val headline: String, val gro
 }
 
 /** What a tap left behind: one line, and for the first three an Undo. */
-enum class BriefReceipt { Acked, Snoozed, Skipped, Started, Tomorrow, Dismissed }
+enum class BriefReceipt { Acked, Snoozed, Skipped, Started, Tomorrow, Dismissed, Parked }
 
 /** The line shown in place of the card after a tap. */
 data class BriefReceiptState(val what: BriefReceipt, val id: String)
@@ -47,7 +47,8 @@ object Briefs {
                 val key = r.optString("key").trim()
                 val text = r.optString("text").trim()
                 val start = r.optString("start").trim()
-                if (key.isEmpty() || text.isEmpty()) null else BriefRow(key, text, start.ifEmpty { null })
+                val act = r.optString("act").trim()
+                if (key.isEmpty() || text.isEmpty()) null else BriefRow(key, text, start.ifEmpty { null }, act.ifEmpty { null })
             }
             if (section.isEmpty() || parsed.isEmpty()) null else BriefGroup(section, parsed, g.optInt("more", 0))
         }

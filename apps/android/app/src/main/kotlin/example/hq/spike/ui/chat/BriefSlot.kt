@@ -44,6 +44,7 @@ data class BriefActions(
     val onStart: (List<String>) -> Unit = {},
     val onChoose: (String, String) -> Unit = { _, _ -> },
     val onUndo: () -> Unit = {},
+    val onRowAct: (String) -> Unit = {},
 )
 
 private fun sectionTitle(section: String): Int = when (section) {
@@ -74,6 +75,7 @@ private fun receiptWords(what: BriefReceipt): Int = when (what) {
     BriefReceipt.Started -> R.string.brief_receipt_started
     BriefReceipt.Tomorrow -> R.string.brief_receipt_tomorrow
     BriefReceipt.Dismissed -> R.string.brief_receipt_dismissed
+    BriefReceipt.Parked -> R.string.brief_receipt_parked
 }
 
 /**
@@ -114,6 +116,12 @@ fun BriefSlot(state: ChatUiState, actions: BriefActions) {
                     g.rows.forEach { r ->
                         Text(r.text, style = HqType.BodySm, color = Mts.Ink)
                         val task = r.start
+                        val act = r.act
+                        if (act != null) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                BriefButton(stringResource(R.string.brief_park_all), Mts.Surface200, Mts.Ink, Modifier) { actions.onRowAct(act) }
+                            }
+                        }
                         if (task != null) {
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 BriefButton(stringResource(R.string.brief_start_row), Mts.BrandGreen, Mts.OnGreen, Modifier) { actions.onStart(listOf(task)) }
