@@ -103,3 +103,16 @@ suspend fun HqClient.answerAsk(askId: String, answers: JSONObject) {
 suspend fun HqClient.snoozeAsk(askId: String, minutes: Int = ASK_SNOOZE_MINUTES) {
     send(authed("/api/asks/${java.net.URLEncoder.encode(askId, "UTF-8")}/snooze").post(json(JSONObject().put("minutes", minutes))).build()) { }
 }
+
+/** What one Approve all did: how many cards were approved and how many were left waiting for their own look. */
+data class BatchResult(val approved: Int, val left: Int)
+
+/**
+ * Approves several low-risk cards at once. HQ checks every id again (an approval that loses something, must be read first or is not
+ * low risk is skipped and stays waiting) and answers each by the ordinary approve, so nothing is approved here that one tap could not.
+ */
+suspend fun HqClient.approveLowRisk(ids: List<String>): BatchResult =
+    send(authed("/api/notifications/approve-low-risk").post(json(JSONObject().put("ids", JSONArray(ids)))).build()) { text ->
+        val o = JSONObject(text)
+        BatchResult(o.optJSONArray("approved")?.length() ?: 0, o.optJSONArray("skipped")?.length() ?: 0)
+    }

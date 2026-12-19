@@ -1,0 +1,1 @@
+**Approve all (low risk) on the phone.** When two or more plain approvals wait and HQ rates each of them low risk with nothing to read first, Needs you offers one button for the lot, with the list a tap away. HQ checks every card again before approving it, so anything that loses something, came after outside text or is not low risk keeps its own card.
