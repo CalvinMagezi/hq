@@ -42,7 +42,8 @@ public class HubService extends Service {
     private static final long MAX_LOG_BYTES = 5L << 20;
     private static final long RECOVER_MIN_GAP_MS = 5 * 60 * 1000L;
     private static final long NOTICE_LOOK_MS = 2_000;
-    private static final long NOTICE_LOOK_AWAY_MS = 15_000;
+    /** With the screen away the notice is looked at once a minute, or at once when the connection state moves ({@link #wakeNotice}). */
+    private static final long NOTICE_LOOK_AWAY_MS = 60_000;
     private static final String SIGN_IN_MARK = "#token=";
     private static final long MODE_FILE_MAX_BYTES = 64;
 
@@ -347,6 +348,35 @@ public class HubService extends Service {
                 .setContentText(t.getBody()).setContentIntent(tap).setOnlyAlertOnce(true).setSmallIcon(statIcon(this)).build();
     }
 
+    private static final Object NOTICE_WAKE = new Object();
+    private static boolean noticePoked;
+
+    /** Rung when the connection state changes, so the notice in the shade is looked at now and not at the end of its wait. */
+    public static void wakeNotice() {
+        synchronized (NOTICE_WAKE) {
+            noticePoked = true;
+            NOTICE_WAKE.notifyAll();
+        }
+    }
+
+    /** Rung when hq says something changed (a frame on the chat socket), so the alert loop looks now and not at the end of its wait. */
+    public static void wakeAlerts() {
+        Alerts.wake();
+    }
+
+    /** Waits up to {@code ms}, or until {@link #wakeNotice} is rung (a ring that came before the wait counts). */
+    private static void awaitNoticeWake(long ms) throws InterruptedException {
+        synchronized (NOTICE_WAKE) {
+            long end = android.os.SystemClock.elapsedRealtime() + ms;
+            while (!noticePoked) {
+                long left = end - android.os.SystemClock.elapsedRealtime();
+                if (left <= 0) break;
+                NOTICE_WAKE.wait(left);
+            }
+            noticePoked = false;
+        }
+    }
+
     /** Posts the notice again when its words change (a step, a restart, a stop), never for the seconds. */
     private void watchNotice(int gen) {
         String shown = null;
@@ -361,7 +391,7 @@ public class HubService extends Service {
                 }
                 // The words change when a start step or the link changes, which the screen shows within a second; the notice in the
                 // shade can lag by seconds, and with the screen away nobody is reading it, so it looks a few times a minute then.
-                Thread.sleep(example.hq.spike.data.PollWhileShownKt.beatMs(NOTICE_LOOK_MS, NOTICE_LOOK_AWAY_MS, example.hq.spike.update.AppVisibility.INSTANCE.getVisible()));
+                awaitNoticeWake(example.hq.spike.data.PollWhileShownKt.beatMs(NOTICE_LOOK_MS, NOTICE_LOOK_AWAY_MS, example.hq.spike.update.AppVisibility.INSTANCE.getVisible()));
             } catch (InterruptedException e) {
                 return;
             } catch (RuntimeException e) {

@@ -14,6 +14,10 @@ import kotlinx.coroutines.delay
 import example.hq.spike.update.AppVisibility
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
@@ -97,6 +101,11 @@ class HqServices private constructor(private val app: Context) {
         scope.launch {
             connection.connected.collect { up -> if (up) edgeProgress.reconcile(::edgePhase) }
         }
+        // The chat socket is the one event line: a frame that says hq's state moved wakes the alert loop at once, so it can wait long between looks.
+        connection.onFrame = { frame -> if (ChangeFrames.wakesAlerts(frame)) HubService.wakeAlerts() }
+        scope.launch {
+            connection.connected.collect { up -> if (up) HubService.wakeAlerts() }
+        }
         scope.launch(Dispatchers.IO) { client.warmUp() }
         scope.launch {
             while (true) {
@@ -112,7 +121,7 @@ class HqServices private constructor(private val app: Context) {
                     FirstLaunch.markDone(app)
                     if (downSince - StartRules.lastAnswer(app) >= ANSWER_MARK_MS) StartRules.markAnswer(app, downSince)
                     recompute()
-                    delay(beatMs(LIVE_POLL_MS, AWAY_LIVE_POLL_MS))
+                    waitForNextLook()
                 } else {
                     sawDown = true
                     healthy = false
@@ -133,6 +142,22 @@ class HqServices private constructor(private val app: Context) {
         scope.launch {
             kotlinx.coroutines.flow.combine(connection.connected, status) { up, s -> up && s !is Connection.Offline }
                 .collect { chatSender.setReady(it) }
+        }
+    }
+
+    /**
+     * The wait between two health looks at a hq that answers. With the screen in front, or no chat socket, it is the usual few seconds.
+     * With the screen away and the socket up, the socket is the watch: it closes at once when hq stops, and the screen coming back looks
+     * at once, so a look on a timer finds nothing the socket has not. It waits a minute, or until either happens.
+     */
+    private suspend fun waitForNextLook() {
+        val usual = beatMs(LIVE_POLL_MS, AWAY_LIVE_POLL_MS)
+        if (AppVisibility.visible || !connection.connected.value) {
+            delay(usual)
+            return
+        }
+        withTimeoutOrNull(LINKED_AWAY_POLL_MS) {
+            merge(connection.connected.filter { !it }, AppVisibility.onScreen.filter { it }).first()
         }
     }
 
@@ -166,6 +191,7 @@ class HqServices private constructor(private val app: Context) {
         val probe = lastProbe
         if (connection.connected.value || !healthy) socketDownSince = 0L else if (socketDownSince == 0L) socketDownSince = now
         val socketDown = socketDownSince
+        val before = _status.value
         _status.value = ConnectionRules.decide(
             ConnectionInputs(
                 nowMs = now, processAlive = if (healthy) true else probe?.alive ?: true, restarting = !healthy && HubService.restarting(),
@@ -178,6 +204,8 @@ class HqServices private constructor(private val app: Context) {
                 aiFailingService = aiFailure?.failingService, aiFailingAtMs = aiFailure?.failedAtMs, aiFailingKind = aiFailure?.kind,
             ),
         )
+        // The notice in the shade waits long with the screen away; a changed state is what it is waiting for.
+        if (_status.value != before) HubService.wakeNotice()
     }
 
     @Volatile private var socketDownSince = 0L
@@ -214,6 +242,7 @@ class HqServices private constructor(private val app: Context) {
         /** With the screen away nothing is drawn from these: the state is decided again every few seconds, and a healthy hq is asked half as often. */
         private const val AWAY_BEAT_MS = 10_000L
         private const val AWAY_LIVE_POLL_MS = 15_000L
+        private const val LINKED_AWAY_POLL_MS = 60_000L
         private const val ANSWER_MARK_MS = 60_000L
         private const val PORT_TIMEOUT_MS = 300
         private const val SOCKET_GRACE_MS = 5_000L

@@ -49,6 +49,9 @@ class ChatConnection(private val client: HqClient, scope: CoroutineScope) {
 
     @Volatile private var socket: WebSocket? = null
 
+    /** Looks at each raw frame before it is read, for the few that mean "something changed" (see [ChangeFrames]). Set once, by [HqServices]. */
+    @Volatile var onFrame: ((String) -> Unit)? = null
+
     init {
         scope.launch { keepConnected() }
         scope.launch { keepPresence() }
@@ -134,6 +137,7 @@ class ChatConnection(private val client: HqClient, scope: CoroutineScope) {
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
+            onFrame?.invoke(text)
             ChatEvent.parse(text)?.let { _events.tryEmit(it) }
             if (AppLock.isLockedRefusal(text)) AppLock.locked()
         }
@@ -182,4 +186,16 @@ class ChatConnection(private val client: HqClient, scope: CoroutineScope) {
         /** A connection that lasted this long was a working one; a shorter one keeps the growing wait. */
         private const val STABLE_OPEN_MS = 5_000L
     }
+}
+
+/**
+ * The frames that mean hq's state moved while the app may be in the background: a place changed (inbox, notes, helpers, budget,
+ * settings), the notification counts moved, or a reply ended (a turn is where reminders and questions are made). The alert loop
+ * looks at once on one of these and otherwise waits for its own long turn.
+ */
+object ChangeFrames {
+    private const val SHORT_FRAME = 600
+
+    fun wakesAlerts(frame: String): Boolean =
+        frame.length < SHORT_FRAME && (frame.contains(":change\"") || frame.contains("\"notification:badge_count\"") || frame.contains("\"turn_end\""))
 }
