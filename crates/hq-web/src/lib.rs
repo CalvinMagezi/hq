@@ -45,6 +45,7 @@ mod helper_runs_api;
 mod helper_setup_api;
 mod host_state;
 mod lane_quotas_api;
+mod list_etag;
 mod mcp_http;
 mod memory_api;
 mod model_api;

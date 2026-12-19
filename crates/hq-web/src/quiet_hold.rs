@@ -12,6 +12,22 @@ use chrono::{DateTime, Utc};
 
 use crate::notifications_api::NotificationItem;
 
+/// The quiet window the config file names (UTC), which the owner's own answer overrides.
+pub(crate) fn configured(state: &crate::WsState) -> Option<String> {
+    let config = state.hq_config.as_ref()?;
+    config.web_push.quiet_hours_utc.clone()
+}
+
+/// `res` with its items marked for now.
+pub(crate) fn held(
+    mut res: crate::notifications_api::NotificationsResponse,
+    db: &hq_db::Database,
+    configured: Option<&str>,
+) -> crate::notifications_api::NotificationsResponse {
+    mark(db, configured, Utc::now(), &mut res.notifications);
+    res
+}
+
 /// Marks the items of `list` the phone must not buzz for right now.
 pub(crate) fn mark(
     db: &hq_db::Database,
