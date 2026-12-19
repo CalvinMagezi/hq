@@ -250,9 +250,9 @@ fn the_built_in_engines_count_as_a_usable_backend_when_enabled() {
 /// to call the profile stale; a changed one is written.
 #[test]
 fn an_unchanged_probe_renews_the_age_and_writes_nothing() {
-    use super::refresh;
     let dir = tempfile::tempdir().unwrap();
-    refresh(dir.path()).unwrap();
+    let profile = probe_machine_fast(None);
+    cache::store(dir.path(), &profile).unwrap();
     let md = dir.path().join("_system/MACHINE.md");
     let json = dir.path().join("_system/machine.json");
     let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 3600);
@@ -261,7 +261,7 @@ fn an_unchanged_probe_renews_the_age_and_writes_nothing() {
         f.set_modified(old).unwrap();
     }
     let json_before = std::fs::read_to_string(&json).unwrap();
-    refresh(dir.path()).unwrap();
+    cache::store(dir.path(), &profile).unwrap();
     let age = |p: &std::path::Path| {
         std::fs::metadata(p)
             .unwrap()

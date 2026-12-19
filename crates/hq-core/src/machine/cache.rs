@@ -15,21 +15,27 @@ fn json_path(vault_path: &Path) -> PathBuf {
 /// Probe and write both cache files. Blocking.
 pub fn refresh(vault_path: &Path) -> anyhow::Result<MachineProfile> {
     let profile = probe_machine(Some(vault_path));
+    store(vault_path, &profile)?;
+    Ok(profile)
+}
+
+/// Writes the cache files for `profile`, or only renews the markdown's age when it reads the same.
+pub(super) fn store(vault_path: &Path, profile: &MachineProfile) -> anyhow::Result<()> {
     let system_dir = vault_path.join("_system");
     std::fs::create_dir_all(&system_dir)?;
-    let markdown = render_markdown(&profile);
+    let markdown = render_markdown(profile);
     // Unchanged since the last probe: write nothing, only renew the file's age, which is what a
     // prompt build reads to call a profile stale. Flash writes are a phone's battery.
     if std::fs::read_to_string(markdown_path(vault_path)).is_ok_and(|old| old == markdown) {
         touch(&markdown_path(vault_path));
-        return Ok(profile);
+        return Ok(());
     }
     std::fs::write(markdown_path(vault_path), markdown)?;
     std::fs::write(
         json_path(vault_path),
-        serde_json::to_string_pretty(&profile)?,
+        serde_json::to_string_pretty(profile)?,
     )?;
-    Ok(profile)
+    Ok(())
 }
 
 /// Sets a file's modified time to now without rewriting it. Best effort.
