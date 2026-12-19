@@ -108,10 +108,9 @@ fun ChatScreen(
         Column(Modifier.fillMaxSize()) {
             if (problemBar == null) example.hq.spike.ui.connection.ChatBanner(status, onStartHq, onAiKeys)
             // One long chat: no chat name row and no switcher. The bar shows only while an earlier chat is open, from a search result or a link.
-            if (state.earlier || state.sessions.count > 0) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (state.earlier) EarlierBar(actions.onBackToMain, Modifier.weight(1f)) else Box(Modifier.weight(1f))
-                if (state.sessions.count > 0) SessionsButton(state.sessions, actions.onOpenSessions)
-            }
+            if (state.earlier) EarlierBar(actions.onBackToMain, Modifier.fillMaxWidth())
+            // One circle per helper that runs now; nothing is drawn while none does.
+            HelperStoryRow(state.sessions, actions.onOpenSessions)
             away()
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 val topicPage = state.topics.page
@@ -201,7 +200,7 @@ fun ChatOverlays(state: ChatUiState, actions: ChatActions, onOpenInNotes: (Strin
             ))
         }
         state.export?.let { ExportOverlay(it, ExportActions(actions.onExportFormat, actions.onExportClose, actions.onExportAgain, actions.onNotice)) }
-        if (state.sessions.open) SessionsSheet(state.sessions, actions)
+        if (state.sessions.open) HelperDetailSheet(state.sessions, actions)
         if (state.addOpen) AddSheet(actions, pickers)
         state.picker?.let { PickerSheet(it, actions) }
         state.pressed?.let { id -> state.findMessage(id)?.let { MessageActionsSheet(state, it, blocks, actions) } }
