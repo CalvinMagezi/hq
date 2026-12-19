@@ -470,6 +470,21 @@ fn text(args: &Value, key: &str) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// The folder a git tool runs in: its `folder` argument (resolved the way the tool resolves it, so
+/// a link out of a charter folder is the folder it points at), else the working folder of the
+/// session making the call. The tool and the gate read the same text, so what is covered is what
+/// runs (`hq_tools_coding::coding::git::folder_arg`).
+fn git_folder(args: &Value, cwd: Option<&str>) -> Option<String> {
+    match text(args, "folder") {
+        Some(f) => Some(
+            std::fs::canonicalize(&f)
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or(f),
+        ),
+        None => cwd.map(str::to_string),
+    }
+}
+
 /// What a charter should ask about for this call, or `None` when the tool is none of its business
 /// (it asks as it always did). `cwd` is the working folder of the session making the call, used by
 /// the git tools, which have no folder argument of their own.
@@ -487,18 +502,19 @@ pub fn classify(tool: &str, args: &Value, cwd: Option<&str>) -> Option<Classifie
         "git_commit" => Some(Work(
             Class::WorktreeWork,
             Call {
-                folder: cwd.map(str::to_string),
+                folder: git_folder(args, cwd),
                 ..Call::default()
             },
         )),
-        // The branch and the repository come from the working folder's own git files, never from
+        // The branch and the repository come from the repository folder's own git files, never from
         // an argument: a pull request goes from the branch that is checked out.
         "git_pr" => {
-            let facts = cwd.and_then(|d| git_facts(Path::new(d)));
+            let folder = git_folder(args, cwd);
+            let facts = folder.as_deref().and_then(|d| git_facts(Path::new(d)));
             Some(Work(
                 Class::Publish,
                 Call {
-                    folder: cwd.map(str::to_string),
+                    folder,
                     repo: facts.as_ref().map(|f| f.repo.clone()),
                     branch: facts.map(|f| f.branch),
                     ..Call::default()

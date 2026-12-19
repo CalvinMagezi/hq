@@ -34,7 +34,7 @@ pub(super) fn covering(db: &hq_db::Database, thread: &str, class: Class) -> Opti
 }
 
 /// What the owner is told, and what the model reads, about a chain wake inside a charter.
-pub(super) fn section(row: &Row, now: i64) -> String {
+pub(crate) fn section(row: &Row, now: i64) -> String {
     let left = (row.ends_at - now).max(0);
     let hours = left / 3600;
     let minutes = (left % 3600) / 60;
