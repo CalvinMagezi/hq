@@ -530,7 +530,7 @@ function ApprovalEntry({ item, threadId, canReview = true, grants, starters, bus
                 title={t('approval_rule_note')}
                 onClick={() => onAnswer('approve_rule')}
               >
-                {t('approval_allow_rule', { destination: rule.destination })}
+                {t('approval_allow_rule', { what: rule.what ?? `pushing ${rule.destination}` })}
               </button>
             )}
           </>

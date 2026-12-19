@@ -37,7 +37,7 @@ export interface ApprovalQuote {
   /** The kind of command on a computer this chat can be allowed to run there without asking. */
   pattern?: { label: string; runs_code: boolean } | null
   /** Set when the card offers "always allow this here": the project and the one destination HQ read from the computer. */
-  rule?: { project: string; destination: string; shape: string } | null
+  rule?: { project: string; destination: string; shape: string; /** What it lets run, in words: `pushing acme/widgets:feat-a`, `git commit in /work/app on laptop`. Absent from an older HQ, which only offered pushes. */ what?: string } | null
   /** Approvals for commands and edits this chat raised lately, and when the card starts offering a way out. */
   recent_requests?: number
   nudge_at?: number

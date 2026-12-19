@@ -230,6 +230,9 @@ pub struct CommandCover {
     pub kind: String,
     /// A cloud command (`host_run::cloud`): using it trips the push tripwire.
     pub cloud: bool,
+    /// The owner's standing rule for this kind in this folder (made from a streak of approvals,
+    /// `docs/security/APPROVAL_RULES.md`), when that is what covers it and no chat allow does.
+    pub rule: Option<super::approval_rules::KindRule>,
 }
 
 /// The tools whose approvals count toward the nudge: the ones a folder allow or a helper spares.
@@ -353,17 +356,27 @@ impl OwnerApproval {
                 .map(|v| v.trim().to_string())
         };
         let (host, cwd) = (text("host")?, text("cwd")?);
-        hq_db::owner_command_grants::allows(&self.db, &self.scope, &host, &cwd, &kind)
-            .unwrap_or_else(|e| {
-                tracing::warn!(%e, "owner approval: reading command allows failed");
-                false
-            })
-            .then_some(CommandCover {
-                host,
-                cwd,
-                kind,
-                cloud,
-            })
+        let granted =
+            hq_db::owner_command_grants::allows(&self.db, &self.scope, &host, &cwd, &kind)
+                .unwrap_or_else(|e| {
+                    tracing::warn!(%e, "owner approval: reading command allows failed");
+                    false
+                });
+        // No chat allow: a standing rule for this exact kind, folder and computer may cover it
+        // (`governance/approval_rules.rs` reads it; only the listed local kinds ever have one,
+        // never a cloud command, and a store that cannot be read covers nothing).
+        let rule = if granted || cloud {
+            None
+        } else {
+            super::approval_rules::kind_rule_covering(&self.db, args)
+        };
+        (granted || rule.is_some()).then_some(CommandCover {
+            host,
+            cwd,
+            kind,
+            cloud,
+            rule,
+        })
     }
 
     /// Whether this chat ran a cloud read or a cloud command allow, so a push of an `hq/` branch
@@ -384,6 +397,11 @@ impl OwnerApproval {
 
     /// Counts a call a command allow let through, for the chat's list.
     pub fn note_command_use(&self, cover: &CommandCover) {
+        if let Some(rule) = &cover.rule {
+            // A rule's use moves its end forward (until it is kept) and is counted for its list.
+            super::approval_rules::note_kind_rule_use(&self.db, rule);
+            return;
+        }
         if let Err(e) = hq_db::owner_command_grants::record_use(
             &self.db,
             &self.scope,
