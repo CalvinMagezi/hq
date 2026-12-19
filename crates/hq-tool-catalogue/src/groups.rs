@@ -1,0 +1,485 @@
+//! The groups, in the order the chat lists them.
+
+use hq_tool_api::registry::HqTool;
+use hq_tools_coding::coding;
+use hq_tools_coding::file_edit::{FileHistory, FileStateCache};
+use hq_tools_web::{imagegen, remote_mcp, web};
+
+use crate::{Surface, Surfaces, ToolServices, ToolSpec};
+
+type Tools = Vec<Box<dyn HqTool>>;
+
+const fn spec(id: &'static str, surfaces: Surfaces, build: fn(&ToolServices) -> Tools) -> ToolSpec {
+    ToolSpec {
+        id,
+        surfaces,
+        needs_db: false,
+        gated: false,
+        build,
+    }
+}
+
+impl ToolSpec {
+    const fn db(mut self) -> Self {
+        self.needs_db = true;
+        self
+    }
+    const fn gated(mut self) -> Self {
+        self.gated = true;
+        self
+    }
+}
+
+pub(crate) const CATALOGUE: &[ToolSpec] = &[
+    // Notes, memory and the knowledge graph.
+    spec("vault", Surfaces::Both, vault),
+    spec("context", Surfaces::Mcp, context).db(),
+    spec("convert", Surfaces::Both, convert),
+    spec("look_at_image", Surfaces::Chat, look_at_image),
+    spec("office", Surfaces::Both, office),
+    spec("prose_lint", Surfaces::Both, prose_lint),
+    spec("brand", Surfaces::Both, brand),
+    // Sessions, hosts and helpers.
+    spec("session_history", Surfaces::Both, session_history).db(),
+    spec("topics", Surfaces::Chat, topics).db(),
+    spec("self_update", Surfaces::Both, self_update).db(),
+    spec("harness_session", Surfaces::Both, harness_session).db(),
+    spec("host", Surfaces::Both, host).db(),
+    spec("night", Surfaces::Chat, night).db(),
+    spec("browser", Surfaces::Chat, browser).db(),
+    spec("background_turns", Surfaces::Both, background_turns).db(),
+    spec("subagent_runs", Surfaces::Both, subagent_runs).db(),
+    spec("watches", Surfaces::Chat, watches).db(),
+    spec("tasks", Surfaces::Both, tasks).db(),
+    spec("presence", Surfaces::Mcp, presence).db(),
+    spec("a2a", Surfaces::Mcp, a2a).db(),
+    spec("ask", Surfaces::Mcp, ask).db(),
+    // Skills, agents and the owner's own settings.
+    spec("skills", Surfaces::Both, skills),
+    spec("agents", Surfaces::Mcp, agents),
+    spec("task_lifecycle", Surfaces::Both, task_lifecycle).gated(),
+    spec("slash_commands", Surfaces::Both, slash_commands),
+    spec("config_edit", Surfaces::Both, config_edit).gated(),
+    spec("model_control", Surfaces::Chat, model_control).gated(),
+    spec("settings_show", Surfaces::Chat, settings_show).gated(),
+    spec("routines", Surfaces::Chat, routines).db().gated(),
+    // The outside world.
+    spec("remote_mcp", Surfaces::Both, remote_mcp_tools),
+    spec("web", Surfaces::Mcp, web_tools),
+    spec("imagegen", Surfaces::Mcp, image_gen),
+    #[cfg(feature = "gws")]
+    spec("google_workspace", Surfaces::Mcp, google_workspace),
+    spec("github", Surfaces::Both, github),
+    spec("advisor", Surfaces::Chat, advisor).db(),
+    // The machine.
+    spec("coding", Surfaces::Both, coding_files),
+    spec("git", Surfaces::Both, git),
+    spec("system_info", Surfaces::Both, system_info),
+    // Talking to the owner.
+    spec("notify", Surfaces::Both, notify).db(),
+    spec("wake", Surfaces::Both, wake).db(),
+    spec("handoff", Surfaces::Both, handoff).db(),
+    spec("inbox_clear", Surfaces::Both, inbox_clear).db(),
+    spec("epic_plan", Surfaces::Both, epic_plan).db(),
+    spec("identity_note", Surfaces::Mcp, identity_note).db(),
+    spec("reminders", Surfaces::Both, reminders).db(),
+    spec("shortcuts", Surfaces::Both, shortcuts).db(),
+];
+
+fn vault(s: &ToolServices) -> Tools {
+    let mut tools =
+        hq_tools::vault_reorg::create_vault_tools_with_reorg(s.vault_path.clone(), s.db.clone());
+    // The owner's own web chat may read its own thread's messages through `context_packet`.
+    if let (Surface::Chat, Some(thread), Some(vault)) = (s.surface, s.web_thread(), s.vault.clone())
+    {
+        tools.retain(|t| t.name() != "context_packet");
+        tools.push(Box::new(
+            hq_tools::vault::ContextPacketTool::new(vault, s.db.clone()).with_chat_thread(thread),
+        ));
+    }
+    tools
+}
+
+fn context(s: &ToolServices) -> Tools {
+    match s.vault.clone() {
+        Some(vault) => hq_tools::context_gateway::create_context_tools(vault, s.db()),
+        None => Vec::new(),
+    }
+}
+
+fn convert(s: &ToolServices) -> Tools {
+    hq_tools::convert::create_convert_tools(s.vault_path.clone())
+}
+
+/// Show the model a picture from the vault (a rendered slide, a screenshot). Chat only: a
+/// connector or helper over MCP has no way to be shown the picture.
+fn look_at_image(s: &ToolServices) -> Tools {
+    vec![Box::new(hq_tools::look_at_image::LookAtImageTool::new(
+        s.vault_path.clone(),
+    ))]
+}
+
+fn office(s: &ToolServices) -> Tools {
+    #[cfg(feature = "suite")]
+    {
+        if s.surface == Surface::Mcp {
+            // A helper's `office_part picture` reads the file through the host that runs it.
+            hq_tool_api::office::set_picture_source(
+                s.db.clone()
+                    .map(hq_tools::harness_session::pictures::picture_source),
+            );
+        }
+        hq_tools_office::create_office_tools(
+            s.vault_path.clone(),
+            hq_tools::provenance::office_seam(s.db.as_ref(), &s.vault_path),
+        )
+    }
+    #[cfg(not(feature = "suite"))]
+    {
+        let _ = s;
+        Vec::new()
+    }
+}
+
+fn prose_lint(_: &ToolServices) -> Tools {
+    hq_tools::prose_lint::create_prose_lint_tools()
+}
+
+fn brand(s: &ToolServices) -> Tools {
+    hq_tools::brand::create_brand_tools(s.vault_path.clone())
+}
+
+fn session_history(s: &ToolServices) -> Tools {
+    let db = s.db();
+    // Fold blocks and spill notes name these tools. They read every thread.
+    let mut tools: Tools = vec![
+        Box::new(hq_tools::session_search::SessionSearchTool::new(db.clone())),
+        Box::new(hq_tools::session_search::HistoryRestoreTool::new(
+            db.clone(),
+        )),
+    ];
+    if s.surface == Surface::Chat {
+        tools.push(Box::new(hq_tools::chat_scrub::ChatScrubSecretTool::new(
+            db.clone(),
+        )));
+        tools.push(Box::new(hq_tools::spill::ToolOutputReadTool::new(
+            s.vault_path.clone(),
+        )));
+    }
+    tools
+}
+
+/// Opens one topic of the main chat, and tidies them when asked. Only while Topics is on, so a
+/// phone that never turned it on pays nothing for it.
+fn topics(s: &ToolServices) -> Tools {
+    let db = s.db();
+    let on = s.config.is_some_and(|c| c.topics.enabled);
+    if !hq_db::owner_prefs::topics_on(&db, on) {
+        return Vec::new();
+    }
+    vec![
+        Box::new(hq_tools::topic_read::TopicReadTool::new(db.clone())),
+        Box::new(hq_tools::topic_manage::TopicManageTool::new(db)),
+    ]
+}
+
+/// Self-update lifecycle: branch, test and reinstall of HQ's own binary.
+fn self_update(s: &ToolServices) -> Tools {
+    match s.config.filter(|c| c.self_update.enabled) {
+        Some(cfg) => hq_tools::self_update::create_self_update_tools(cfg, s.db()),
+        None => Vec::new(),
+    }
+}
+
+fn harness_session(s: &ToolServices) -> Tools {
+    let db = s.db();
+    let chat = s
+        .identity()
+        .and_then(|identity| crate::chat::watching_chat(identity, &db));
+    let tools = hq_tools::harness_session::tools::create_harness_session_tools(db, chat);
+    if s.surface == Surface::Chat {
+        hq_tools::a2a::install_delegation();
+    }
+    tools
+}
+
+fn host(s: &ToolServices) -> Tools {
+    hq_tools::host_overview::create_host_tools_in_chat(s.db(), s.web_thread())
+}
+
+/// Can HQ be left running tonight: a read from stored facts, chat only.
+fn night(s: &ToolServices) -> Tools {
+    vec![Box::new(hq_tools::night::NightReadyTool::new(s.db()))]
+}
+
+/// The owner's own Chrome: native chat only, never the MCP registry, where any local client
+/// could read their logged-in pages outside a chat's taint tracking.
+fn browser(_: &ToolServices) -> Tools {
+    vec![Box::new(hq_tools::browser::BrowserTool::new())]
+}
+
+fn watch_origin(s: &ToolServices) -> Option<hq_tools::background_turns::WatchOrigin> {
+    s.identity()
+        .and_then(hq_tools::background_turns::WatchOrigin::from_identity)
+}
+
+fn background_turns(s: &ToolServices) -> Tools {
+    // MCP callers hold an owner's key, so they look across every chat.
+    hq_tools::background_turns::create_background_turn_tools(s.db(), watch_origin(s))
+}
+
+fn subagent_runs(s: &ToolServices) -> Tools {
+    // A session with no chat (CLI, proxy) sees only unrouted runs, never another chat's. An MCP
+    // caller looks across every chat.
+    let origin = match s.surface {
+        Surface::Mcp => None,
+        Surface::Chat => Some(
+            s.identity()
+                .and_then(crate::chat::run_origin)
+                .unwrap_or_else(hq_db::subagent_runs::Origin::unrouted),
+        ),
+    };
+    hq_tools::subagent_runs::create_subagent_run_tools(s.db(), origin)
+}
+
+fn watches(s: &ToolServices) -> Tools {
+    hq_tools::background_turns::create_watch_tools(s.db(), watch_origin(s))
+}
+
+fn tasks(s: &ToolServices) -> Tools {
+    match s.vault.clone() {
+        Some(vault) => hq_tools::tasks::create_task_tools_from_config(
+            s.vault_path.clone(),
+            vault,
+            s.db(),
+            s.web_thread(),
+        ),
+        None => Vec::new(),
+    }
+}
+
+fn presence(s: &ToolServices) -> Tools {
+    vec![Box::new(hq_tools::presence::PresenceTool::new(s.db()))]
+}
+
+fn a2a(s: &ToolServices) -> Tools {
+    hq_tools::a2a::create_a2a_tools(s.db())
+}
+
+fn ask(s: &ToolServices) -> Tools {
+    hq_tools::ask::create_ask_tools(s.db())
+}
+
+/// `load_skill` for every session, `skill_manage` so it can fix a skill it used, and over MCP
+/// `list_skills`. The prompt's skill catalog tells the agent to call `load_skill`.
+fn skills(s: &ToolServices) -> Tools {
+    let write_approval = s.config.is_some_and(|c| c.governance.skills_write_approval);
+    let load: Box<dyn HqTool> = match s.db.clone() {
+        Some(db) => Box::new(hq_tools::skills::LoadSkillTool::with_telemetry(
+            s.skills_dir.clone(),
+            db,
+            s.session_id.clone(),
+        )),
+        None => Box::new(hq_tools::skills::LoadSkillTool::new(s.skills_dir.clone())),
+    };
+    let mut manage =
+        hq_tools::skill_manage_tool::SkillManageTool::new(s.skills_dir.clone(), write_approval);
+    if let Some(db) = s.db.clone() {
+        manage = manage.with_ask(db);
+    }
+    let mut tools: Tools = Vec::new();
+    if s.surface == Surface::Mcp {
+        tools.push(Box::new(hq_tools::skills::ListSkillsTool::new(
+            s.skills_dir.clone(),
+        )));
+    }
+    tools.push(load);
+    tools.push(Box::new(manage));
+    tools
+}
+
+fn agents(s: &ToolServices) -> Tools {
+    vec![
+        Box::new(hq_tools::agents::ListAgentsTool::new(s.agents_dir.clone())),
+        Box::new(hq_tools::agents::LoadAgentTool::new(s.agents_dir.clone())),
+    ]
+}
+
+/// The owner's chat can switch on how HQ closes tasks. The tool writes only after the owner
+/// approves that exact call, so a sub-agent or an unattended turn does not even list it.
+fn task_lifecycle(_: &ToolServices) -> Tools {
+    vec![Box::new(
+        hq_tools::task_lifecycle_settings::TaskLifecycleSetTool,
+    )]
+}
+
+/// Custom slash commands: lets the agent create, list and delete the `_commands/*.md` templates
+/// the terminal's `/name` dispatch reads.
+fn slash_commands(s: &ToolServices) -> Tools {
+    vec![Box::new(
+        hq_tools::slash_commands::SlashCommandManageTool::new(s.vault_path.clone()),
+    )]
+}
+
+/// Settings (`get` is free, `set` runs only on a call the owner approved) and, in the chat,
+/// remote MCP servers: the same rule, and the same card for each change.
+fn config_edit(s: &ToolServices) -> Tools {
+    match s.surface {
+        Surface::Mcp => vec![Box::new(hq_tools::config_edit::ConfigEditTool)],
+        Surface::Chat => hq_tools::config_edit::create_config_edit_tools(),
+    }
+}
+
+fn model_control(_: &ToolServices) -> Tools {
+    hq_tools::model_control::create_model_tools()
+}
+
+fn settings_show(_: &ToolServices) -> Tools {
+    hq_tools::settings_show::create_settings_show_tools()
+}
+
+fn routines(s: &ToolServices) -> Tools {
+    hq_tools::routines::create_routine_tools(s.db(), s.vault_path.clone())
+}
+
+/// Remote MCP servers from `remote_mcp:`. The guardian drops the ones marked
+/// `live_user_turn_only` from unattended sessions.
+fn remote_mcp_tools(s: &ToolServices) -> Tools {
+    let Some(config) = s.config else {
+        return Vec::new();
+    };
+    let remotes = hq_db::bridge_setup::resolve_remote_mcp(config);
+    remote_mcp::create_remote_mcp_tools(&remotes, config.governance.remote_mcp_ask)
+}
+
+/// `web_search`: SearxNG when configured, then the built-in keyless engines, then Brave. The chat
+/// has its own native pair, which `hq-agent` wires beside its shell and file tools.
+fn web_tools(s: &ToolServices) -> Tools {
+    let (searxng_url, brave_api_key, native) = s
+        .config
+        .map(|c| {
+            (
+                c.searxng_url.clone(),
+                c.brave_api_key.clone(),
+                c.web_search_native,
+            )
+        })
+        .unwrap_or((None, None, true));
+    vec![
+        Box::new(web::WebSearchHqTool::new(
+            searxng_url,
+            brave_api_key,
+            native,
+        )),
+        Box::new(web::WebFetchHqTool),
+    ]
+}
+
+fn image_gen(s: &ToolServices) -> Tools {
+    let key = s.config.and_then(|c| c.openrouter_api_key.clone());
+    vec![Box::new(imagegen::ImageGenTool::new(
+        s.vault_path.clone(),
+        key,
+    ))]
+}
+
+#[cfg(feature = "gws")]
+fn google_workspace(_: &ToolServices) -> Tools {
+    vec![Box::new(hq_tools::gws::GoogleWorkspaceTool::new())]
+}
+
+/// GitHub without a shell: reads for every session, and `github_write` for the repositories the
+/// owner listed.
+fn github(s: &ToolServices) -> Tools {
+    let repos = s
+        .config
+        .map(|c| c.github_write.repos.clone())
+        .unwrap_or_default();
+    hq_tools::github::create_github_tools(&repos)
+}
+
+/// A second opinion from another model family, read from `advisor:` in the config.
+fn advisor(s: &ToolServices) -> Tools {
+    match s.config {
+        Some(config) => hq_tools::advisor::create_advisor_tools(s.db(), config),
+        None => Vec::new(),
+    }
+}
+
+/// The multi-file edit, the todo list and, over MCP, directory listing and session listing. The
+/// chat shares one file-state cache between these and its own read, write and edit tools.
+fn coding_files(s: &ToolServices) -> Tools {
+    let (cache, history) = match &s.file_state {
+        Some(state) => (state.cache.clone(), state.history.clone()),
+        None => (
+            FileStateCache::new(),
+            FileHistory::new(50, 10 * 1024 * 1024),
+        ),
+    };
+    let mut tools: Tools = vec![
+        Box::new(coding::BatchEditTool::new(cache, history)),
+        Box::new(coding::TodoWriteTool::new(coding::TodoStore::new())),
+    ];
+    if s.surface == Surface::Mcp {
+        tools.push(Box::new(coding::ListDirTool));
+        tools.push(Box::new(coding::SessionListTool));
+    }
+    tools
+}
+
+fn git(_: &ToolServices) -> Tools {
+    vec![
+        Box::new(coding::GitStatusTool),
+        Box::new(coding::GitDiffTool),
+        Box::new(coding::GitLogTool),
+        Box::new(coding::GitCommitTool),
+        Box::new(coding::GitPrTool),
+    ]
+}
+
+fn system_info(s: &ToolServices) -> Tools {
+    hq_tools::system_info::create_system_info_tools(s.vault_path.clone())
+}
+
+fn notify(s: &ToolServices) -> Tools {
+    hq_tools::notify::create_notify_tools(s.db(), s.vault_path.clone(), s.config)
+}
+
+fn wake(s: &ToolServices) -> Tools {
+    hq_tools::wake::create_wake_tools(s.db())
+}
+
+/// Finished non-code work waits for the owner's one tap. The tool only stages.
+fn handoff(s: &ToolServices) -> Tools {
+    hq_tools::handoff::create_handoff_tools(s.db(), s.vault_path.clone())
+}
+
+fn inbox_clear(s: &ToolServices) -> Tools {
+    hq_tools::inbox_clear::create_inbox_clear_tools(s.db(), s.config)
+}
+
+/// "Build me X" as one plan: an initiative with slices, acceptance and waits. It starts nothing.
+fn epic_plan(s: &ToolServices) -> Tools {
+    hq_tools::epic_plan::create_epic_plan_tools(s.db())
+}
+
+fn identity_note(s: &ToolServices) -> Tools {
+    hq_tools::identity_note::create_identity_note_tools(s.vault_path.clone(), s.db())
+}
+
+/// Reminders ring the owner's phone. An MCP caller has no chat, so a reminder from there has no
+/// thread.
+fn reminders(s: &ToolServices) -> Tools {
+    let db = s.db();
+    let origin = s
+        .identity()
+        .map(|id| hq_tools::reminders::tools::ReminderOrigin::from_identity(&db, id));
+    let limits = s.config.map(|c| c.reminders.clone()).unwrap_or_default();
+    hq_tools::reminders::tools::create_remind_tools(db, s.vault_path.clone(), origin, &limits)
+}
+
+/// Lightweight wrappers for weak sessions, registered before the profile filter so they have
+/// tools.
+fn shortcuts(s: &ToolServices) -> Tools {
+    hq_tools::shortcuts::create_shortcut_tools(s.vault_path.clone(), s.db())
+}

@@ -229,7 +229,7 @@ fn skill_hint_tool_names() -> Vec<String> {
 
 /// Tools the capabilities list or a skill names that a native chat session does not carry, each
 /// with the reason. A new entry here needs a reason a reviewer accepts; the usual fix is to
-/// register the tool in `hq_tool_catalog`.
+/// add the tool to a group of `hq-tool-catalogue`.
 const NOT_IN_NATIVE_CATALOGUE: &[(&str, &str)] = &[
     (
         "finance_import_messages",
@@ -285,7 +285,7 @@ async fn every_advertised_tool_is_in_the_native_catalogue() {
     assert!(
         missing.is_empty(),
         "advertised but not in the native session catalogue: {missing:?}. Register them in \
-         hq_tool_catalog, or add them to NOT_IN_NATIVE_CATALOGUE with a reason. Have: {names:?}"
+         a group of hq-tool-catalogue, or add them to NOT_IN_NATIVE_CATALOGUE with a reason. Have: {names:?}"
     );
 }
 

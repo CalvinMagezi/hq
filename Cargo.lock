@@ -4617,9 +4617,9 @@ dependencies = [
  "hq-memory",
  "hq-syntax",
  "hq-tool-api",
+ "hq-tool-catalogue",
  "hq-tools",
  "hq-tools-coding",
- "hq-tools-office",
  "hq-tools-web",
  "hq-vault",
  "libc",
@@ -5031,9 +5031,9 @@ dependencies = [
  "hq-core",
  "hq-db",
  "hq-tool-api",
+ "hq-tool-catalogue",
  "hq-tools",
  "hq-tools-coding",
- "hq-tools-office",
  "hq-tools-web",
  "hq-vault",
  "rmcp",
@@ -5341,6 +5341,23 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "hq-tool-catalogue"
+version = "0.9.1"
+dependencies = [
+ "hq-core",
+ "hq-db",
+ "hq-tool-api",
+ "hq-tools",
+ "hq-tools-coding",
+ "hq-tools-office",
+ "hq-tools-web",
+ "hq-vault",
+ "tempfile",
  "tracing",
  "uuid",
 ]

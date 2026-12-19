@@ -8,10 +8,10 @@ edition.workspace = true
 # Never enabled by a release build.
 test-util = []
 # The office authoring tools (`office_create`, `office_export`, `office_file`) in the native catalogue.
-suite = ["dep:hq-tools-office"]
+suite = ["hq-tool-catalogue/suite"]
 
 [dependencies]
-hq-tools-office = { workspace = true, optional = true }
+hq-tool-catalogue = { workspace = true }
 hq-core = { workspace = true }
 hq-vault = { workspace = true }
 hq-db = { workspace = true }
