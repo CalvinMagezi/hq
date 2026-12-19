@@ -737,6 +737,10 @@ fn session_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
         .route("/api/briefs/{id}/snooze", post(briefs_api::snooze_handler))
         .route("/api/briefs/{id}/undo", post(briefs_api::undo_handler))
         .route(
+            "/api/briefs/{id}/row-act",
+            post(briefs_api::row_act_handler),
+        )
+        .route(
             "/api/briefs/{id}/kickoff",
             post(briefs_api::kickoff_handler),
         )

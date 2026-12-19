@@ -6063,6 +6063,8 @@
     <string name="brief_receipt_started">Sent to the chat. Allow the job card there and the helpers begin.</string>
     <string name="brief_receipt_tomorrow">It leads tomorrow morning\'s brief.</string>
     <string name="brief_receipt_dismissed">Kept off the list for three days.</string>
+    <string name="brief_receipt_parked">Put them back on your to do list.</string>
+    <string name="brief_park_all">Park all</string>
     <string name="brief_failed">That did not go through. Try again.</string>
     <string name="brief_section_needs_you">Needs you</string>
     <string name="brief_section_due">Due</string>

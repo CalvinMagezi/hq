@@ -3535,6 +3535,8 @@ export const en = {
   brief_receipt_started: "Sent to the chat. Allow the job card there and the helpers begin.",
   brief_receipt_tomorrow: "It leads tomorrow morning's brief.",
   brief_receipt_dismissed: "Kept off the list for three days.",
+  brief_receipt_parked: "Put them back on your to do list.",
+  brief_park_all: "Park all",
   brief_failed: "That did not go through. Try again.",
   brief_section_needs_you: "Needs you",
   brief_section_due: "Due",

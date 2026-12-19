@@ -28,12 +28,14 @@ fn seed(state: &WsState) -> (String, String) {
                 text: "T-1 Tidy the notes".to_string(),
                 open: Some("task:T-1".to_string()),
                 start: Some("T-1".to_string()),
+                act: None,
             }],
             more: 0,
         }],
         actionable: true,
         suggestions: 1,
         notice: false,
+        notice_line: None,
         signature: "sig".to_string(),
     };
     let id = store::insert_built(&state.db, &brief, Some(&item.id), Utc::now().timestamp())
@@ -172,15 +174,131 @@ async fn tomorrow_morning_carries_the_task_and_restore_takes_it_back() {
     assert_eq!(res.status(), axum::http::StatusCode::BAD_REQUEST);
 }
 
+/// A stored morning brief whose only row is the cleanup row, and `n` in-progress tasks that sat
+/// for `days` days with nobody on them.
+fn seed_park(state: &WsState, n: usize, days: i64) -> String {
+    state
+        .db
+        .with_conn(|c| {
+            hq_db::tasks::create_initiative(c, "in-p", "personal", None, "Park", "park", "PARK")?;
+            for i in 0..n {
+                let id = format!("tk-p{i}");
+                hq_db::tasks::create_task(
+                    c,
+                    &id,
+                    "in-p",
+                    &hq_db::tasks::NewTask {
+                        title: "Old work",
+                        created_by: "test",
+                        ..Default::default()
+                    },
+                )?;
+                c.execute(
+                    "UPDATE tasks SET status = 'in_progress', \
+                     updated_at = datetime('now', ?1), created_at = datetime('now', ?1) \
+                     WHERE id = ?2",
+                    rusqlite::params![format!("-{days} days"), id],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let brief = Brief {
+        slot: Slot::Evening,
+        day: today(state),
+        headline: "1 stuck".to_string(),
+        groups: vec![Group {
+            section: Section::Stuck,
+            rows: vec![Row {
+                key: "stale:9:3".to_string(),
+                text: "9 tasks sat in progress with nobody on them, the oldest 82 days".to_string(),
+                open: Some("tasks".to_string()),
+                start: None,
+                act: Some(briefs::ACT_PARK_STALE.to_string()),
+            }],
+            more: 0,
+        }],
+        actionable: false,
+        suggestions: 0,
+        notice: false,
+        notice_line: None,
+        signature: "sig2".to_string(),
+    };
+    store::insert_built(&state.db, &brief, None, Utc::now().timestamp())
+        .unwrap()
+        .unwrap()
+}
+
+fn status_of(state: &WsState, id: &str) -> String {
+    state
+        .db
+        .with_conn(|c| Ok(hq_db::tasks::get_task(c, id)?.unwrap().status))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn park_all_puts_the_quiet_tasks_back_and_the_row_goes_with_them() {
+    let (_d, st) = state();
+    let id = seed_park(&st, 4, 30);
+    let out = json_of(current_handler(State(st.clone())).await).await;
+    assert_eq!(
+        out["brief"]["brief"]["groups"][0]["rows"][0]["act"],
+        "park_stale"
+    );
+
+    let body = RowActBody {
+        act: "park_stale".to_string(),
+    };
+    let res = row_act_handler(State(st.clone()), AxumPath(id.clone()), Json(body)).await;
+    assert_eq!(res.status(), axum::http::StatusCode::OK);
+    let out = json_of(res).await;
+    assert_eq!(
+        (out["ok"].clone(), out["parked"].clone()),
+        (true.into(), 4.into())
+    );
+    for i in 0..4 {
+        assert_eq!(status_of(&st, &format!("tk-p{i}")), "to_do");
+    }
+    // The card had nothing else, so it is no card; a second tap moves nothing.
+    assert!(json_of(current_handler(State(st.clone())).await).await["brief"].is_null());
+    let body = RowActBody {
+        act: "park_stale".to_string(),
+    };
+    let again = json_of(row_act_handler(State(st), AxumPath(id), Json(body)).await).await;
+    assert_eq!(again["parked"], 0);
+}
+
+#[tokio::test]
+async fn a_row_action_that_is_not_on_the_card_is_refused_and_moves_nothing() {
+    let (_d, st) = state();
+    let id = seed_park(&st, 4, 30);
+    for act in ["explode", ""] {
+        let body = RowActBody {
+            act: act.to_string(),
+        };
+        let res = row_act_handler(State(st.clone()), AxumPath(id.clone()), Json(body)).await;
+        assert_eq!(res.status(), axum::http::StatusCode::BAD_REQUEST, "{act:?}");
+    }
+    // A brief with no cleanup row cannot be used to run one.
+    let (other, _) = seed(&st);
+    let body = RowActBody {
+        act: "park_stale".to_string(),
+    };
+    let res = row_act_handler(State(st.clone()), AxumPath(other), Json(body)).await;
+    assert_eq!(res.status(), axum::http::StatusCode::BAD_REQUEST);
+    assert_eq!(status_of(&st, "tk-p0"), "in_progress");
+}
+
 /// No model, helper or connector can act on a brief: the tools, the agent and the MCP gateway
 /// never name this module or its store writers.
 #[test]
 fn no_tool_or_mcp_path_can_handle_a_brief() {
-    const NAMES: [&str; 4] = [
+    const NAMES: [&str; 5] = [
         "briefs_api",
         "briefs::act(",
         "briefs::undo(",
         "briefs::carry_add(",
+        "briefs::park_stale(",
     ];
     let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     for krate in ["hq-tools/src", "hq-mcp/src", "hq-agent/src"] {

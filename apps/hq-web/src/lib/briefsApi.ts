@@ -6,6 +6,8 @@ export interface BriefRow {
   text: string
   open: string | null
   start: string | null
+  /** A one-tap action the row offers besides opening it. Only `park_stale` is known today. */
+  act?: string | null
 }
 
 export interface BriefGroup {
@@ -71,6 +73,12 @@ export type KickoffAnswer = { ok: true; prompt: string; ids: string[] } | { ok: 
 /** Asks the server to check again that these tasks can start, and for the one sentence the chat sends. */
 export async function kickoffBrief(id: string, ids: string[]): Promise<KickoffAnswer> {
   return hqJson<KickoffAnswer>(`/api/briefs/${encodeURIComponent(id)}/kickoff`, 'POST', { ids })
+}
+
+/** Puts the in-progress tasks nobody holds back on the to do list. Returns how many moved. */
+export async function parkStale(id: string): Promise<number> {
+  const out = await hqJson<{ parked?: number }>(`/api/briefs/${encodeURIComponent(id)}/row-act`, 'POST', { act: 'park_stale' })
+  return typeof out?.parked === 'number' ? out.parked : 0
 }
 
 export type SuggestionChoice = 'defer' | 'dismiss' | 'restore'
