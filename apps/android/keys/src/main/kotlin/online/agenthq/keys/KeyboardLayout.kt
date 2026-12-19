@@ -26,7 +26,7 @@ internal data class KeyboardLayout(val symbols: Boolean = false, val shifted: Bo
             Key("↵", KeyAction.ENTER, WideKey),
             Key("⌄", KeyAction.HIDE, WideKey),
         )
-        return characters.dropLast(1) + listOf(editingRow, bottom)
+        return listOf(digits.map { Key(it.toString()) }) + characters.dropLast(1) + listOf(editingRow, bottom)
     }
 
     fun after(key: Key): KeyboardLayout = when (key.action) {
@@ -39,6 +39,7 @@ internal data class KeyboardLayout(val symbols: Boolean = false, val shifted: Bo
         const val WideKey = 1.5f
         const val SpaceKey = 3f
         val letterRows = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
-        val symbolRows = listOf("1234567890", "@#%&*()-+", "!?\"':;/")
+        const val digits = "1234567890"
+        val symbolRows = listOf("@#%&*()-+", "_=$~|[]{}", "!?\"':;/")
     }
 }
