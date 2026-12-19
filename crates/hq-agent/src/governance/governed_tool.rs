@@ -35,8 +35,6 @@ pub(super) struct GovernedTool {
     /// Shared set of file paths read during this session. Used to warn
     /// when a write targets a file that hasn't been read first.
     pub(super) files_read: Arc<Mutex<HashSet<PathBuf>>>,
-    /// Mirrors `ToolGuardian::allow_defer`; gates `should_defer()`.
-    pub(super) allow_defer: bool,
     /// Session taint shared with every other tool and with sub-agents.
     pub(super) taint: TaintTracker,
     /// Who wrote each version of a note, for `owner_notes_only`.
@@ -1262,19 +1260,13 @@ impl AgentTool for GovernedTool {
 
     // Governance wraps every tool in the session, so anything this impl fails
     // to forward collapses to the `AgentTool` trait default for the whole
-    // registry. That is why `should_defer` was permanently false (deferred
-    // schemas and the `tool_search` meta-tool were unreachable) and why
-    // `category` read "general" everywhere downstream.
+    // registry. That is why `category` once read "general" everywhere downstream.
     fn category(&self) -> &str {
         self.inner.category()
     }
 
     fn search_hint(&self) -> &str {
         self.inner.search_hint()
-    }
-
-    fn should_defer(&self) -> bool {
-        self.allow_defer && self.inner.should_defer()
     }
 
     fn tool_policy(&self) -> hq_tool_api::registry::ToolPolicy {

@@ -42,9 +42,10 @@ never a record of what happened.
   `debounce_ms` of quiet (and no longer than a maximum wait) before it is read, so fifty
   saves are one index operation. The queue is bounded; when it fills it is dropped and
   replaced by a single scan of everything, so a flood costs work, never correctness.
-- **Moves and deletes.** A rename is a delete at the old path and a create at the new one;
-  graph links follow the note (`move_graph_links`). A delete clears the note's rows in
-  `notes_fts`, `embeddings`, `sync_state`, `vault_cache`, `note_index` and `graph_links`.
+- **Moves and deletes.** A rename is a delete at the old path and a create at the new one,
+  and the topic records follow the note. A delete clears the note's rows in
+  `notes_fts`, `embeddings`, `sync_state`, `vault_cache` and `note_index`. (`graph_links` has no
+  writer and no reader any more; the empty table stays in the schema.)
 
 ### The note index
 

@@ -1037,7 +1037,6 @@ mod tests {
                 contact_name: "A".into(),
                 role: "owner".into(),
             },
-            vault_prefix: "Notebooks/Companies/acme".into(),
             listeners: vec![crate::config::ListenerDef {
                 id: "inbox".into(),
                 kind: "email".into(),
