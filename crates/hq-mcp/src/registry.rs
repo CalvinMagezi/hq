@@ -482,7 +482,7 @@ mod tests {
         // task_update and task_comment_add go through the same gateway marker.
         // The created task's id, read out of the tool result (Debug-escaped JSON text).
         let id = text
-            .split("\\\"id\\\": \\\"")
+            .split("\\\"id\\\":\\\"")
             .nth(1)
             .and_then(|rest| rest.split('\\').next())
             .unwrap_or("")

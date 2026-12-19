@@ -127,6 +127,31 @@ async fn initialized_client_at(protocol_version: &str) -> (Client, Value) {
     (client, init)
 }
 
+/// Everything `hq_discover` shows: the bare call, then each category it names.
+async fn discover_everything(client: &mut Client, first_id: u64) -> String {
+    let bare = client
+        .request(
+            first_id,
+            "tools/call",
+            json!({"name": "hq_discover", "arguments": {}}),
+        )
+        .await;
+    let text = bare["result"]["content"][0]["text"].as_str().unwrap();
+    let index: Value = serde_json::from_str(text).unwrap();
+    let mut all = text.to_string();
+    for (i, category) in index["categories"].as_object().unwrap().keys().enumerate() {
+        let reply = client
+            .request(
+                first_id + 1 + i as u64,
+                "tools/call",
+                json!({"name": "hq_discover", "arguments": {"category": category}}),
+            )
+            .await;
+        all.push_str(reply["result"]["content"][0]["text"].as_str().unwrap());
+    }
+    all
+}
+
 #[tokio::test]
 async fn initialize_reports_server_identity_and_tools_capability() {
     let (_client, init) = initialized_client().await;
@@ -152,7 +177,7 @@ async fn initialize_reports_server_identity_and_tools_capability() {
         result["instructions"]
             .as_str()
             .unwrap()
-            .contains("**echo_tool**")
+            .contains("Categories: ")
     );
 }
 
@@ -220,9 +245,8 @@ async fn tools_call_discover_lists_registered_tools() {
         .await;
     assert_eq!(reply["result"]["isError"], false);
     assert!(
-        reply["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap()
+        discover_everything(&mut client, 40)
+            .await
             .contains("echo_tool")
     );
 }
@@ -383,14 +407,7 @@ async fn a_tasks_scoped_server_runs_task_tools_and_refuses_the_rest() {
         );
     }
 
-    let found = client
-        .request(
-            6,
-            "tools/call",
-            json!({"name": "hq_discover", "arguments": {}}),
-        )
-        .await;
-    let text = found["result"]["content"][0]["text"].as_str().unwrap();
+    let text = discover_everything(&mut client, 60).await;
     assert!(text.contains("task_create"), "{text}");
     for hidden in ["task_delete", "harness_session_spawn", "bash"] {
         assert!(

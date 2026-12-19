@@ -387,7 +387,7 @@ fn run_discover(
     } else {
         discover_matches(&results, &args)
     };
-    let json_str = serde_json::to_string_pretty(&body).unwrap_or_else(|_| "[]".to_string());
+    let json_str = serde_json::to_string(&body).unwrap_or_else(|_| "[]".to_string());
 
     let matched = args.query.is_some().then_some(results.len());
     Ok((
@@ -453,17 +453,16 @@ fn discover_matches(results: &[hq_tool_api::registry::ToolSummary], args: &Disco
 /// Longest one-line summary the index gives a tool.
 const INDEX_SUMMARY_CHARS: usize = 100;
 
-/// Every tool by category, with a one-line summary and no parameter schemas.
+/// The categories and how many tools each holds, nothing else: the whole catalog is about 190
+/// tools, which as an index ran to 20 KB or more on every bare call. `hq_discover(category)`
+/// lists a category's tools.
 fn discover_index(results: &[hq_tool_api::registry::ToolSummary]) -> Value {
-    let mut categories: std::collections::BTreeMap<&str, Vec<Value>> = Default::default();
+    let mut categories: std::collections::BTreeMap<&str, usize> = Default::default();
     for t in results {
-        categories
-            .entry(t.category.as_str())
-            .or_default()
-            .push(json!({ "name": t.name, "summary": index_summary(t) }));
+        *categories.entry(t.category.as_str()).or_default() += 1;
     }
     json!({
-        "next": "Call hq_discover with a category or a query for parameter schemas, or hq_call a tool by name.",
+        "next": "Call hq_discover with a category (its tools) or a query (best matches), then hq_call a tool by name. A tool's exact name gives its schema and usage notes.",
         "tool_count": results.len(),
         "categories": categories,
     })
@@ -488,8 +487,6 @@ pub const SCOPED_INSTRUCTIONS: &str = "Agent-HQ (restricted access). \
 `hq_discover(category?, query?)` lists the tools this connection may use and \
 `hq_call(tool, args)` runs one. Tools outside that list are refused.";
 
-/// Server instructions sent on `initialize`: how to use the two gateway tools
-/// plus the tool catalog, so a client knows the tools without calling hq_discover.
 /// How any agent works a task, in the text every MCP client receives on connect. Short on
 /// purpose; the installable `hq-tasks` skill has the long version.
 const TASK_PROTOCOL_STEPS: &str = "## Working on tasks\n\
@@ -528,29 +525,30 @@ pub fn session_scope_instructions() -> String {
     )
 }
 
+/// Server instructions sent on `initialize`: how to use the two gateway tools, the task
+/// protocol and the category names with counts. Under 2 KB, so a client does not cut it.
 pub fn server_instructions(registry: &ToolRegistry) -> String {
-    let categories = registry.categories();
-    let mut instructions = String::with_capacity(8192);
+    let mut instructions = String::with_capacity(2048);
     instructions.push_str(&format!(
-        "Agent-HQ: Local-first AI agent hub with {} tools across {} categories.\n\n",
+        "Agent-HQ: {} tools behind two calls.\n\
+         - `hq_call(tool, args)` runs a tool by name.\n\
+         - `hq_discover(category?, query?)` lists categories; a category or query lists tools; a tool's exact name gives its schema and usage notes.\n\n",
         registry.len(),
-        categories.len()
     ));
-    instructions.push_str(
-        "## How to use\n\
-         - `hq_call(tool, args)` invokes any tool directly by name\n\
-         - `hq_discover(category?, query?)` browses tools: no arguments gives the index, a category or query gives schemas\n\n\
-         Prefer `hq_call` when you know which tool to use. Use `hq_discover` to explore.\n\n",
-    );
     if registry.get("task_claim").is_some() {
         instructions.push_str(TASK_PROTOCOL_STEPS);
         instructions.push_str(TASK_PROTOCOL_LINKS);
     }
-    // The full catalog lives only here: hq_call reaches every tool and no tool
-    // schemas ship over MCP. Hints cost about a third of full descriptions.
-    instructions.push_str(&registry.catalog_block());
+    // Names and counts only. The full catalog (about 24 KB here) was cut by clients after a few
+    // categories, so what mattered was never seen; the lists sit behind `hq_discover(category)`.
+    instructions.push_str("Categories: ");
+    let line: Vec<String> = registry
+        .category_counts()
+        .into_iter()
+        .map(|(name, count)| format!("{name} {count}"))
+        .collect();
+    instructions.push_str(&line.join(", "));
     instructions.push('\n');
-    instructions.push_str(&registry.behavioral_block(180));
     instructions
 }
 
@@ -743,7 +741,8 @@ async fn handle_call_as(
 
     match call_result {
         Ok(result) => {
-            let text = serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string());
+            // Compact: the model reads this, and pretty printing adds about a quarter more tokens.
+            let text = serde_json::to_string(&result).unwrap_or_else(|_| result.to_string());
             Ok(CallToolResult::success(vec![ContentBlock::text(
                 compact_output(text, &args.tool),
             )]))
@@ -1095,6 +1094,24 @@ mod tests {
         async fn execute(&self, _args: serde_json::Value) -> anyhow::Result<serde_json::Value> {
             Ok(serde_json::json!({"ok": true}))
         }
+    }
+
+    /// Everything `hq_discover` shows for `allowed`: the bare call, then each category it names.
+    fn discover_everything(registry: &ToolRegistry, allowed: Option<&[&str]>) -> String {
+        let text_of = |args: Option<&serde_json::Map<String, Value>>| {
+            handle_discover(registry, args, allowed).unwrap().content[0]
+                .as_text()
+                .unwrap()
+                .text
+                .clone()
+        };
+        let index: Value = serde_json::from_str(&text_of(None)).unwrap();
+        let mut all = text_of(None);
+        for category in index["categories"].as_object().unwrap().keys() {
+            let args = json!({ "category": category, "limit": 50 });
+            all.push_str(&text_of(args.as_object()));
+        }
+        all
     }
 
     #[test]
@@ -1510,8 +1527,7 @@ mod tests {
                 "tasks must not call {name}"
             );
         }
-        let found = handle_discover(&registry, None, Some(TASKS_ALLOWLIST)).unwrap();
-        let text = format!("{found:?}");
+        let text = discover_everything(&registry, Some(TASKS_ALLOWLIST));
         assert!(text.contains("task_create"));
         assert!(!text.contains("harness_session_spawn") && !text.contains("task_delete"));
     }
@@ -1997,13 +2013,7 @@ mod tests {
                 .is_ok()
         );
 
-        let text = handle_discover(&registry, None, Some(HANDOFF_ALLOWLIST))
-            .unwrap()
-            .content[0]
-            .as_text()
-            .unwrap()
-            .text
-            .clone();
+        let text = discover_everything(&registry, Some(HANDOFF_ALLOWLIST));
         assert!(text.contains("task_create") && !text.contains("task_delete"));
     }
 
@@ -2018,8 +2028,7 @@ mod tests {
         }));
 
         let allowed = ["vault_search"];
-        let result = handle_discover(&registry, None, Some(&allowed)).unwrap();
-        let text = result.content[0].as_text().unwrap().text.clone();
+        let text = discover_everything(&registry, Some(&allowed));
 
         assert!(text.contains("vault_search"));
         assert!(!text.contains("vault_write_note"));
@@ -2032,8 +2041,7 @@ mod tests {
             name: "vault_write_note",
         }));
 
-        let result = handle_discover(&registry, None, None).unwrap();
-        let text = result.content[0].as_text().unwrap().text.clone();
+        let text = discover_everything(&registry, None);
 
         assert!(text.contains("vault_write_note"));
     }
@@ -2051,15 +2059,18 @@ mod tests {
 
         let index = text_of(None);
         assert_eq!(index["tool_count"], 1);
-        let entry = &index["categories"]
-            .as_object()
-            .unwrap()
-            .values()
-            .next()
-            .unwrap()[0];
-        assert_eq!(entry["name"], "vault_search");
-        assert_eq!(entry["summary"], "test tool");
+        // A bare call is the categories and their counts, no tool lines at all.
+        let categories = index["categories"].as_object().unwrap();
+        assert_eq!(categories.len(), 1);
+        assert_eq!(categories.values().next().unwrap(), 1);
+        assert!(!index.to_string().contains("vault_search"));
         assert!(!index.to_string().contains("parameters"));
+
+        let category = categories.keys().next().unwrap().clone();
+        let in_category = json!({ "category": category });
+        let listed = text_of(in_category.as_object());
+        assert_eq!(listed["tools"][0]["name"], "vault_search");
+        assert_eq!(listed["tools"][0]["summary"], "test tool");
 
         // A query is compact by default: the call shape and a summary, no schema.
         let query = json!({"query": "vault"});
@@ -2361,7 +2372,7 @@ mod tests {
             .await
             .unwrap();
 
-        let expected_text = serde_json::to_string_pretty(&serde_json::json!({"ok": true})).unwrap();
+        let expected_text = serde_json::to_string(&serde_json::json!({"ok": true})).unwrap();
         assert_eq!(
             serde_json::to_value(&result).unwrap(),
             serde_json::json!({

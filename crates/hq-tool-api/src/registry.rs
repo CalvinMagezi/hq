@@ -458,6 +458,15 @@ impl ToolRegistry {
         cats
     }
 
+    /// Each category with how many tools it holds, sorted by name.
+    pub fn category_counts(&self) -> Vec<(String, usize)> {
+        let mut counts: std::collections::BTreeMap<String, usize> = Default::default();
+        for t in self.tools.values() {
+            *counts.entry(t.category().to_string()).or_default() += 1;
+        }
+        counts.into_iter().collect()
+    }
+
     /// Drop every tool `keep` rejects.
     pub fn retain(&mut self, keep: impl Fn(&dyn HqTool) -> bool) {
         self.tools.retain(|_, t| keep(t.as_ref()));
