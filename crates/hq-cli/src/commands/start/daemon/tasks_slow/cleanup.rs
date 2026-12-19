@@ -88,23 +88,6 @@ pub async fn run_vault_cleanup(vault_path: &Path, db: &Database) -> Result<()> {
             Err(e) => tracing::warn!(%e, "vault-cleanup: skill telemetry retention failed"),
         }
 
-        // Garbage-collect presence files whose process is long gone.
-        match hq_core::heartbeat::detect_dead_harnesses(vault_path, 3600) {
-            Ok(dead) if !dead.is_empty() => {
-                let mut cleared = 0;
-                for h in &dead {
-                    if hq_core::heartbeat::clear_heartbeat(vault_path, &h.0).is_ok() {
-                        cleared += 1;
-                    }
-                }
-                if cleared > 0 {
-                    actions.push(format!("Cleared {cleared} dead presence files"));
-                }
-            }
-            Ok(_) => {}
-            Err(e) => tracing::warn!(%e, "vault-cleanup: presence sweep failed"),
-        }
-
         if !actions.is_empty() {
             info!(?actions, "vault-cleanup: completed");
         }

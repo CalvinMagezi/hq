@@ -748,14 +748,58 @@ pub fn roster(c: &rusqlite::Connection, session: &str) -> Result<Value> {
         }));
     }
     let left_out = total - members.len();
+    let (team, in_process) = team_view(c, &root)?;
     Ok(json!({
         "root": root,
         "running": running,
+        "team": team,
+        "in_process": in_process,
         "tree": tree::lines(&nodes),
         "rollup": tree::rollup(&nodes),
         "members": members,
         "ended_not_listed": left_out,
     }))
+}
+
+/// Most in-process runs a roster lists.
+const ROSTER_MAX_RUNS: usize = 30;
+
+/// The team record behind a tree and the in-process sub-agent runs that belong to it: the helpers
+/// of the team that are not sessions, which the tree alone never showed. `null` and an empty list
+/// for a tree that has no team row yet (no session has delegated).
+fn team_view(c: &rusqlite::Connection, root: &str) -> Result<(Value, Vec<Value>)> {
+    let Some(id) = hq_db::teams::of_session(c, root)? else {
+        return Ok((Value::Null, Vec::new()));
+    };
+    let Some(team) = hq_db::teams::get(c, &id)? else {
+        return Ok((Value::Null, Vec::new()));
+    };
+    let live = hq_db::teams::live_in_team(c, &id)?;
+    let runs = hq_db::teams::runs_in_team(c, &id)?
+        .into_iter()
+        .take(ROSTER_MAX_RUNS)
+        .map(|run| {
+            json!({
+                "run_id": run.run_id,
+                "child": run.child_id,
+                "role": run.role,
+                "goal": run.goal.chars().take(ROSTER_LABEL_CHARS).collect::<String>(),
+                "status": run.exec_status,
+                "kind": "in_process",
+            })
+        })
+        .collect();
+    Ok((
+        json!({
+            "id": team.id,
+            "lead": team.lead,
+            "goal": team.goal,
+            "status": team.status,
+            "root_task": team.root_task_id,
+            "live": { "sessions": live.sessions, "in_process": live.in_process },
+        }),
+        runs,
+    ))
 }
 
 /// What a delegator asks for: the work, and which agent, model and role should do it.
@@ -853,6 +897,22 @@ pub async fn run_delegation(
             None,
         )
     };
+    // The same quota plan and per-lane caps a plain spawn goes through (`admit`): a lane at its
+    // block line or full is passed over for the next lane this delegator may use. Before the
+    // sub-task exists, so a wait leaves nothing behind.
+    let lane = {
+        let cfg = hq_core::config::HqConfig::load()?;
+        let mut allowed = vec![slot.parent.harness.clone()];
+        allowed.extend(teams.harnesses.iter().cloned());
+        crate::harness_session::admit::delegation_lane(
+            &db,
+            &cfg,
+            &slot.parent.host,
+            &harness,
+            &allowed,
+        )?
+    };
+    let harness = lane.harness.clone();
     // Before the sub-task exists, so a refused agent or model leaves nothing behind.
     crate::harness_session::resolve(&harness)?.with_model(request.model.as_deref())?;
     let (title, description) = (&request.title, &request.description);
@@ -894,6 +954,8 @@ pub async fn run_delegation(
         .and_then(Value::as_str)
         .ok_or_else(|| anyhow::anyhow!("the new session reported no id"))?
         .to_string();
+    // The worker belongs to its root's team (made now if this is the root's first worker).
+    let team = crate::harness_session::admit::join_team(&db, &place.root, &child);
     // The worker joins its root's chat and Drive switch. A failure here must not undo a worker
     // that is already running: it then simply has no driver, as before.
     let worker = child.clone();
@@ -917,6 +979,15 @@ pub async fn run_delegation(
     });
     if let Some(chosen) = chosen {
         report["chosen"] = chosen.to_json();
+    }
+    if let Some(team) = team {
+        report["team_id"] = json!(team);
+    }
+    if let Some(moved) = lane.to_json().get("fell_back") {
+        report["fell_back"] = moved.clone();
+    }
+    if let Some(warning) = lane.warning {
+        report["quota_warning"] = warning;
     }
     Ok(report)
 }

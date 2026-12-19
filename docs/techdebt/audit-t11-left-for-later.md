@@ -1,0 +1,14 @@
+# Parts of the T11 dead-code list that were checked and left
+
+**Reason skipped:** each one needs a measurement that cannot be taken from a cloud session, an owner decision, or a larger change than a prune.
+**Date:** 2026-12-19
+**Where:** `crates/hq-web/Cargo.toml` (instant-acme, rcgen), `crates/hq-export`, `crates/hq-syntax`, `crates/hq-web/src/router.rs`, `crates/hq-db/src/charters.rs`
+**Remove when:** the measurement or decision named in each line is made.
+
+- **ACME on ring (finding 34).** Switching `instant-acme` and `rcgen` to their ring features would not remove `aws-lc-rs` from a build: `cargo tree -i aws-lc-rs` also lists `rustls` (through `tokio-rustls`, whose default provider hq-web names in `tls/acceptor.rs` and `tls/certs.rs`), `rustls-webpki`, `x509-parser` and, on desktop and server builds, `quinn-proto` through iroh. Dropping it means moving hq-web's own TLS code to ring and re-running the ACME flow against a real directory, which is a security change to make on purpose. Measure first with `scripts/check-suite-size.sh aarch64-linux-android`.
+- **Typst and tree-sitter on Android (finding 35).** Both are in the phone build (`cargo tree -p hq-cli --no-default-features --features telegram,suite,tunnel,bridge --target aarch64-linux-android` lists `typst` 0.15 with its 25 crates and ten `tree-sitter-*` grammars). How much of the APK they are needs `cargo bloat --crates` on the Android target, which needs the NDK. Gating `export-pdf` or the heavier grammars should wait for that number.
+- **Routes with no caller in the repo (push-back list).** Five of the thirteen are left, and none is certainly dead: `/api/notifications/mark-all-read` is kept for older installed apps (its own doc says so), `/api/tasks/unshelve` is called through a built path in `tasksApi.ts`, `/api/memory/export` is the owner's data export, `/api/verification/status` belongs to the verification route family, and `/api/github/repos/scan` belongs to the GitHub connect flow. The `/api/socket` and `/api/stream` hits are test routes.
+- **`charter_grants` is never filled (finding 39).** `hq_db::charters::add_grant` is called only by tests. It is the half-built part of charters (a grant tied to a charter), not leftover code, so it stays until that work is finished or dropped.
+- **`list_handovers` and `handover_packet_of`** stay: the team work (T5) exposes them through one `task_history` read.
+- **Android step words.** `StepWords.kt` still maps the retired code-intelligence tool names to "looked at files". Harmless; removed with the next Android change.
+- **Doc drift that was not checked:** `docs/AGENT_SESSIONS.md` around the containment paragraph, `docs/plans/remote-driven-teams.md` status line, and whether the `hq-fleet` plugin skill's `cwd` and `host` arguments are ignored by any start path.

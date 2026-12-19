@@ -168,7 +168,7 @@ const SCOPE_REWAKE_POLLS: u32 = 720;
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            max_fixes: 3,
+            max_fixes: super::MAX_FIXES,
             poll: Duration::from_secs(30),
             max_polls: 120,
             max_syntax_fixes: 2,

@@ -86,7 +86,7 @@ impl HqTool for VaultSearchTool {
     }
 
     fn description(&self) -> &str {
-        "Search vault notes by keyword, semantic, hybrid, or recency. Supports filtering by notebook and tags, and sorting by relevance or recency. Each result includes when it was last touched and any related notes."
+        "Search vault notes by keyword, semantic, hybrid, or recency. Supports filtering by notebook and tags, and sorting by relevance or recency. Each result includes when it was last touched."
     }
 
     fn parameters(&self) -> Value {
@@ -147,10 +147,9 @@ impl HqTool for VaultSearchTool {
         let query_owned = query.clone();
         let sort_by_owned = sort_by.clone();
 
-        let (results, mtimes, related): (
+        let (results, mtimes): (
             Vec<hq_core::types::SearchResult>,
             std::collections::HashMap<String, i64>,
-            std::collections::HashMap<String, Vec<String>>,
         ) = tokio::task::spawn_blocking(move || {
             db.with_conn(|conn| {
                 let mut results = match mode_owned.as_str() {
@@ -195,16 +194,7 @@ impl HqTool for VaultSearchTool {
                 }
                 results.truncate(limit);
 
-                let mut related = std::collections::HashMap::new();
-                for r in &results {
-                    if let Ok(paths) = hq_db::search::get_related_paths(conn, &r.note_path, 3)
-                        && !paths.is_empty()
-                    {
-                        related.insert(r.note_path.clone(), paths);
-                    }
-                }
-
-                Ok((results, mtimes, related))
+                Ok((results, mtimes))
             })
         })
         .await??;
@@ -216,7 +206,6 @@ impl HqTool for VaultSearchTool {
                 let last_touched = mtimes
                     .get(&r.note_path)
                     .map(|mtime| humanize_age(now, *mtime));
-                let related_paths = related.get(&r.note_path).cloned().unwrap_or_default();
                 let mut hit = json!({
                     "path": r.note_path,
                     "title": r.title,
@@ -226,7 +215,6 @@ impl HqTool for VaultSearchTool {
                     "match_type": format!("{:?}", r.match_type),
                     "tags": r.tags,
                     "last_touched": last_touched,
-                    "related": related_paths,
                 });
                 // A hit has no text to read, so only what the name and the date say can be told
                 // here (a model's insight note, a dated snapshot, a long-untouched note); the

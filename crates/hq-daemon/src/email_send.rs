@@ -59,7 +59,6 @@ mod tests {
                 contact_name: "Alex".into(),
                 role: "Owner".into(),
             },
-            vault_prefix: format!("Notebooks/Companies/{id}"),
             listeners: vec![],
             connectors,
         }

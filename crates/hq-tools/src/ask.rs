@@ -185,11 +185,6 @@ pub const HANDOFF_ASK_DENIED_PREFIXES: &[&str] = &[
     "background_turn",
     "load_agent",
     "list_agents",
-    "document_symbols",
-    "workspace_symbols",
-    "goto_definition",
-    "find_references",
-    "hover",
 ];
 
 /// Sliding window per key, in memory: a restart forgets it, which only loosens

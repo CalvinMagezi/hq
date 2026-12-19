@@ -195,6 +195,29 @@ pub fn format_report(
     })
 }
 
+/// The builder lanes' record on the owner's own work: first-push CI green and red on approved
+/// work, reviews that sent it back, and the bounded score routing uses as a tie-break.
+fn builds_json(rows: &[hq_db::builder_outcomes::LaneBuilds]) -> Value {
+    Value::Array(
+        rows.iter()
+            .map(|l| {
+                json!({
+                    "harness": l.harness,
+                    "first_ci_green": l.green,
+                    "first_ci_red": l.red,
+                    "sent_back_by_review": l.rework,
+                    "score": l.score,
+                    "counts_in_routing": l.green + l.red + l.rework >= hq_db::review_outcomes::MIN_SAMPLES,
+                })
+            })
+            .collect(),
+    )
+}
+
+fn now_secs() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
 pub struct HelperScorecardTool {
     pub(super) db: Arc<Database>,
 }
@@ -206,7 +229,7 @@ impl HqTool for HelperScorecardTool {
     }
 
     fn description(&self) -> &str {
-        "Read-only rolling scorecard of coding and general helpers grouped by harness and purpose: reliability (runs, non-crash rate, zero-diff exit rate, auth/quota/sandbox failures), effectiveness (report_done rate, commits per session, first-pass review pass rate), friction and cost (policy escalations per session, median dialog wait, tokens and cost per completed task), plus plain-language agent_host.routing suggestions for the owner to review. Never edits config.yaml."
+        "Read-only rolling scorecard of coding and general helpers grouped by harness and purpose: reliability (runs, non-crash rate, zero-diff exit rate, auth/quota/sandbox failures), effectiveness (report_done rate, commits per session, first-pass review pass rate), friction and cost (policy escalations per session, median dialog wait, tokens and cost per completed task), plus plain-language agent_host.routing suggestions for the owner to review, and `builds`: how each builder lane fared on the owner's own work (first-push CI result, reviews that sent it back) with the score routing uses as a tie-break. Never edits config.yaml."
     }
 
     fn search_hint(&self) -> Option<&str> {
@@ -261,7 +284,14 @@ impl HqTool for HelperScorecardTool {
                     Default::default()
                 }
             };
-            Ok(format_report(&rows, days, purpose.as_deref(), &routing))
+            let mut report = format_report(&rows, days, purpose.as_deref(), &routing);
+            if purpose.as_deref().is_none_or(|p| p == "code") {
+                let builds = db
+                    .with_conn(|c| hq_db::builder_outcomes::rollup(c, now_secs(), days))
+                    .unwrap_or_default();
+                report["builds"] = builds_json(&builds);
+            }
+            Ok(report)
         })
         .await?
     }
@@ -270,6 +300,20 @@ impl HqTool for HelperScorecardTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_builds_list_says_whether_a_lane_has_enough_outcomes_to_count() {
+        let rows = [hq_db::builder_outcomes::LaneBuilds {
+            harness: "codex".into(),
+            green: 2,
+            red: 0,
+            rework: 0,
+            score: 0,
+        }];
+        let v = builds_json(&rows);
+        assert_eq!(v[0]["harness"], "codex");
+        assert_eq!(v[0]["counts_in_routing"], false);
+    }
 
     fn row(
         harness: &str,

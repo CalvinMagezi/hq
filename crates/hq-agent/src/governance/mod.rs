@@ -183,11 +183,6 @@ pub struct ToolGuardian {
     /// Tracks file paths that have been read during this session.
     /// Used to emit soft warnings when a write targets an unread file.
     files_read: Arc<Mutex<HashSet<PathBuf>>>,
-    /// When false, `should_defer()` is forced off for every governed tool and
-    /// all schemas ship every turn. Deferral was unreachable before governance
-    /// started forwarding `should_defer`; this is the switch to put it back if
-    /// a model handles the `tool_search` indirection badly.
-    allow_defer: bool,
     /// Session taint, shared with sub-agents via `set_taint`.
     taint: TaintTracker,
     /// Where note authorship is recorded, so a read of notes only the owner wrote leaves the chat
@@ -274,7 +269,6 @@ impl ToolGuardian {
             owner_approval: None,
             notified_denials: Arc::new(Mutex::new(HashSet::new())),
             files_read: Arc::new(Mutex::new(HashSet::new())),
-            allow_defer: true,
             taint: TaintTracker::new(),
             note_provenance: None,
             allowed_repos: None,
@@ -373,7 +367,6 @@ impl ToolGuardian {
             owner_approval: self.owner_approval.clone(),
             notified_denials: self.notified_denials.clone(),
             files_read: self.files_read.clone(),
-            allow_defer: self.allow_defer,
             taint: self.taint.clone(),
             note_provenance: self.note_provenance.clone(),
             allowed_repos: self.allowed_repos.clone(),

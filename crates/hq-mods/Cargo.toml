@@ -10,7 +10,6 @@ name = "hq_mods"
 path = "src/lib.rs"
 
 [dependencies]
-hq-pack = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 hex = { workspace = true }

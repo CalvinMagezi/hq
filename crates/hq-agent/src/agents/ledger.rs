@@ -126,6 +126,17 @@ impl Drop for CancelWatch {
     }
 }
 
+/// Why a child that waited for a helper slot did not start.
+pub(super) enum SlotWait {
+    Cancelled,
+    NoRoom(Duration),
+}
+
+/// How often a child waiting for a helper slot looks again, and how long it waits before it is
+/// reported blocked instead of holding its parent forever.
+pub(super) const SLOT_WAIT: (Duration, Duration) =
+    (Duration::from_secs(2), Duration::from_secs(15 * 60));
+
 struct Entry {
     run_id: String,
     role: String,
@@ -185,6 +196,13 @@ impl Ledger {
                         followup_depth: depth,
                     };
                     runs::insert_run(c, &run, now())?;
+                    // A child working on a task a team owns is one of its members, so the roster
+                    // and the shared helper count see it.
+                    if let Some(task) = &child.task_id
+                        && let Some(team) = hq_db::teams::for_task(c, task)?
+                    {
+                        hq_db::teams::assign_run(c, &entries[&child.id].run_id, &team)?;
+                    }
                 }
                 Ok(())
             });
@@ -250,6 +268,38 @@ impl Ledger {
         let timeout = i64::try_from(timeout_secs).unwrap_or(i64::MAX / 4);
         if let Err(e) = db.with_conn(|c| runs::mark_running(c, &entry.run_id, now(), timeout)) {
             warn!(error = %e, "subagent runs: could not mark running");
+        }
+    }
+
+    /// Takes the child's slot under the shared helper ceiling (`hq_tools::harness_session::admit`)
+    /// and marks it running, waiting in line while the ceiling is reached. `Err` says why it gave
+    /// up: cancelled while it waited, or no slot freed within `max_wait`. A plan with no registry
+    /// has nothing to count and starts at once.
+    pub(super) async fn start_when_room(
+        &self,
+        child_id: &str,
+        timeout_secs: u64,
+        ceiling: i64,
+        (poll, max_wait): (Duration, Duration),
+    ) -> Result<(), SlotWait> {
+        let Some(db) = self.db.clone() else {
+            self.started(child_id, timeout_secs);
+            return Ok(());
+        };
+        let began = std::time::Instant::now();
+        loop {
+            if self.is_cancelled(child_id) {
+                return Err(SlotWait::Cancelled);
+            }
+            if hq_tools::harness_session::admit::start_in_process(&db, ceiling, || {
+                self.started(child_id, timeout_secs)
+            }) {
+                return Ok(());
+            }
+            if began.elapsed() >= max_wait {
+                return Err(SlotWait::NoRoom(max_wait));
+            }
+            tokio::time::sleep(poll).await;
         }
     }
 
@@ -382,4 +432,112 @@ pub(super) fn completion_summary(outcome: &ChildOutcome) -> String {
         outcome.error.as_deref().unwrap_or_default()
     };
     runs::preview(text, runs::RESULT_PREVIEW_BYTES)
+}
+
+#[cfg(test)]
+mod slot_tests {
+    use super::*;
+    use crate::agents::types::{ChildPlan, ChildRequest};
+
+    const FAST: (Duration, Duration) = (Duration::from_millis(5), Duration::from_millis(60));
+
+    fn request(id: &str, task: Option<&str>) -> ChildRequest {
+        let mut r = ChildRequest::new(id, "look something up");
+        r.task_id = task.map(str::to_string);
+        r
+    }
+
+    fn open(db: &Arc<Database>, ids: &[&str]) -> Arc<Ledger> {
+        let plan = ChildPlan::parallel(ids.iter().map(|i| request(i, None)).collect(), 4);
+        Ledger::open(Some(db.clone()), &plan, &ChildExecContext::default(), false)
+    }
+
+    #[tokio::test]
+    async fn a_child_waits_for_a_slot_and_starts_when_one_frees() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        let ledger = open(&db, &["a", "b"]);
+        assert!(ledger.start_when_room("a", 60, 1, FAST).await.is_ok());
+        // The ceiling is one and `a` holds it: `b` gives up after the wait, still queued.
+        assert!(matches!(
+            ledger.start_when_room("b", 60, 1, FAST).await,
+            Err(SlotWait::NoRoom(_))
+        ));
+        let b_status = |db: &Database, id: &str| {
+            db.with_conn(|c| runs::get(c, &ledger.run_id(id).unwrap()))
+                .unwrap()
+                .unwrap()
+                .exec_status
+        };
+        assert_eq!(b_status(&db, "b"), runs::EXEC_QUEUED);
+        // `a` settles, which frees the slot.
+        let mut outcome = ChildOutcome::blocked("a", "done");
+        ledger.settle(&mut outcome);
+        assert!(ledger.start_when_room("b", 60, 1, FAST).await.is_ok());
+        assert_eq!(b_status(&db, "b"), runs::EXEC_RUNNING);
+    }
+
+    #[tokio::test]
+    async fn a_child_cancelled_while_it_waits_stops_waiting() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        let ledger = open(&db, &["a", "b"]);
+        assert!(ledger.start_when_room("a", 60, 1, FAST).await.is_ok());
+        let run = ledger.run_id("b").unwrap();
+        assert!(db.with_conn(|c| runs::cancel(c, &run, 9)).unwrap());
+        assert!(matches!(
+            ledger
+                .start_when_room(
+                    "b",
+                    60,
+                    1,
+                    (Duration::from_millis(5), Duration::from_secs(30))
+                )
+                .await,
+            Err(SlotWait::Cancelled)
+        ));
+    }
+
+    #[test]
+    fn a_child_on_a_teams_task_is_registered_as_a_member() {
+        use hq_db::harness_sessions_registry::{NewSession, Placement};
+        let db = Arc::new(Database::open_memory().unwrap());
+        db.with_conn(|c| {
+            hq_db::harness_sessions_registry::insert(
+                c,
+                &NewSession {
+                    id: "root",
+                    harness: "claude-code",
+                    label: "lead",
+                    cwd: "/t",
+                    mission_id: Some("task-9"),
+                    placement: Placement {
+                        host: "local",
+                        agent_name: "root",
+                        workspace_id: "w",
+                        pane_id: "w:p",
+                    },
+                    purpose: None,
+                },
+            )?;
+            hq_db::teams::ensure_for_root(c, "root", 1)?;
+            Ok(())
+        })
+        .unwrap();
+        let plan = ChildPlan::parallel(vec![request("a", Some("task-9")), request("b", None)], 2);
+        let ledger = Ledger::open(Some(db.clone()), &plan, &ChildExecContext::default(), false);
+        let team_of = |id: &str| -> Option<String> {
+            db.with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT team_id FROM subagent_runs WHERE run_id = ?1",
+                    [ledger.run_id(id).unwrap()],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap()
+        };
+        assert!(
+            team_of("a").is_some(),
+            "the child on the team's task is a member"
+        );
+        assert!(team_of("b").is_none());
+    }
 }

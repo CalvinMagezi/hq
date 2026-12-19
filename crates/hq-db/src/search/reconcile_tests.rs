@@ -71,18 +71,6 @@ fn rows(conn: &Connection, path: &str) -> (i64, i64, i64, i64) {
     )
 }
 
-fn link_rows(conn: &Connection, path: &str) -> i64 {
-    count(
-        conn,
-        "SELECT COUNT(*) FROM graph_links WHERE source_path = ?1 OR target_path = ?1",
-        path,
-    )
-}
-
-fn seed_links(conn: &Connection, path: &str) {
-    add_graph_link(conn, path, "Notebooks/other.md", 0.9, "applied").unwrap();
-}
-
 #[test]
 fn first_scan_indexes_every_note_and_a_second_pass_changes_nothing() {
     let conn = db();
@@ -127,7 +115,6 @@ fn a_deleted_note_leaves_nothing_behind_in_any_derived_table() {
     vault.sync(&conn);
     store_embedding(&conn, "Notebooks/gone.md", &[1.0, 2.0, 3.0], "m").unwrap();
     store_embedding(&conn, "Notebooks/kept.md", &[3.0, 2.0, 1.0], "m").unwrap();
-    seed_links(&conn, "Notebooks/gone.md");
     assert_eq!(rows(&conn, "Notebooks/gone.md"), (1, 1, 1, 1));
 
     vault.remove("Notebooks/gone.md");
@@ -135,7 +122,6 @@ fn a_deleted_note_leaves_nothing_behind_in_any_derived_table() {
 
     assert_eq!((report.removed, report.unchanged), (1, 1));
     assert_eq!(rows(&conn, "Notebooks/gone.md"), (0, 0, 0, 0));
-    assert_eq!(link_rows(&conn, "Notebooks/gone.md"), 0);
     assert_eq!(rows(&conn, "Notebooks/kept.md"), (1, 1, 1, 1));
     let semantic = semantic_search(&conn, &[1.0, 2.0, 3.0], "m", 10).unwrap();
     assert!(semantic.iter().all(|r| r.note_path != "Notebooks/gone.md"));
@@ -430,22 +416,6 @@ fn reconcile_path_refuses_a_path_reached_through_a_symlink() {
 }
 
 #[test]
-fn a_move_keeps_link_rows_but_a_delete_drops_them() {
-    let conn = db();
-    index_note(&conn, "Notebooks/moved.md", "m", "body", "").unwrap();
-    index_note(&conn, "Notebooks/deleted.md", "d", "body", "").unwrap();
-    seed_links(&conn, "Notebooks/moved.md");
-    seed_links(&conn, "Notebooks/deleted.md");
-
-    remove_note(&conn, "Notebooks/moved.md").unwrap();
-    remove_path_everywhere(&conn, "Notebooks/deleted.md").unwrap();
-
-    assert_eq!(rows(&conn, "Notebooks/moved.md"), (0, 0, 0, 0));
-    assert_eq!(link_rows(&conn, "Notebooks/moved.md"), 1);
-    assert_eq!(link_rows(&conn, "Notebooks/deleted.md"), 0);
-}
-
-#[test]
 fn rebuild_index_applies_the_same_exclusions_as_the_scan() {
     let conn = db();
     let vault = Vault::new();
@@ -732,7 +702,6 @@ fn seed_ghost(conn: &Connection, path: &str) {
         [path],
     )
     .unwrap();
-    seed_links(conn, path);
 }
 
 #[test]
@@ -822,7 +791,6 @@ fn repair_reports_leftovers_in_every_table_and_removes_them_only_when_asked() {
     assert_eq!(applied.removed, 3);
     for ghost in ["Notebooks/ghost.md", "Skills/ghost.md"] {
         assert_eq!(rows(&conn, ghost), (0, 0, 0, 0), "{ghost}");
-        assert_eq!(link_rows(&conn, ghost), 0, "{ghost}");
     }
     assert_eq!(rows(&conn, "Notebooks/real.md"), (1, 1, 1, 0));
     assert_eq!(
@@ -835,81 +803,6 @@ fn repair_reports_leftovers_in_every_table_and_removes_them_only_when_asked() {
     let again = repair_orphans(&conn, vault.root(), true).unwrap();
     assert!(again.orphan_paths().is_empty());
     assert_eq!(again.removed, 0);
-}
-
-#[test]
-fn a_moved_notes_links_follow_it_in_both_directions() {
-    let conn = db();
-    add_graph_link(&conn, "Notebooks/old.md", "Notebooks/a.md", 0.9, "applied").unwrap();
-    add_graph_link(
-        &conn,
-        "Notebooks/b.md",
-        "Notebooks/old.md",
-        0.8,
-        "suggested",
-    )
-    .unwrap();
-    add_graph_link(&conn, "Notebooks/c.md", "Notebooks/d.md", 0.7, "applied").unwrap();
-
-    assert_eq!(
-        move_graph_links(&conn, "Notebooks/old.md", "Notebooks/new.md").unwrap(),
-        2
-    );
-
-    let related = |path: &str| get_related_paths(&conn, path, 10).unwrap();
-    assert!(related("Notebooks/old.md").is_empty());
-    let mut moved = related("Notebooks/new.md");
-    moved.sort();
-    assert_eq!(moved, vec!["Notebooks/a.md", "Notebooks/b.md"]);
-    assert_eq!(related("Notebooks/a.md"), vec!["Notebooks/new.md"]);
-    assert_eq!(
-        related("Notebooks/c.md"),
-        vec!["Notebooks/d.md"],
-        "other links are untouched"
-    );
-}
-
-#[test]
-fn moving_a_note_over_one_it_was_linked_to_drops_the_self_link_and_keeps_the_rest() {
-    let conn = db();
-    add_graph_link(
-        &conn,
-        "Notebooks/old.md",
-        "Notebooks/new.md",
-        0.9,
-        "applied",
-    )
-    .unwrap();
-    add_graph_link(&conn, "Notebooks/old.md", "Notebooks/x.md", 0.6, "applied").unwrap();
-    // The destination already has a link to x; the move replaces it rather than failing.
-    add_graph_link(
-        &conn,
-        "Notebooks/new.md",
-        "Notebooks/x.md",
-        0.2,
-        "suggested",
-    )
-    .unwrap();
-
-    move_graph_links(&conn, "Notebooks/old.md", "Notebooks/new.md").unwrap();
-
-    assert_eq!(link_rows(&conn, "Notebooks/old.md"), 0);
-    assert_eq!(
-        get_related_paths(&conn, "Notebooks/new.md", 10).unwrap(),
-        vec!["Notebooks/x.md"]
-    );
-    let self_links: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM graph_links WHERE source_path = target_path",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(self_links, 0);
-    assert_eq!(
-        move_graph_links(&conn, "Notebooks/same.md", "Notebooks/same.md").unwrap(),
-        0
-    );
 }
 
 /// `notes_fts_rows` is what makes a path lookup a key lookup instead of a scan of every note body.

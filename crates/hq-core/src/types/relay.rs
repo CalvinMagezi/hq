@@ -49,29 +49,3 @@ pub struct MailboxMessage {
     #[serde(default)]
     pub meta: HashMap<String, String>,
 }
-
-/// Heartbeat record for an active harness.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct HarnessHeartbeat {
-    pub harness_id: String,
-    pub pid: u32,
-    pub last_heartbeat: DateTime<Utc>,
-    pub current_job_id: Option<String>,
-    pub status: String, // "working", "idle", "connected"
-    #[serde(default)]
-    pub harness_type: Option<String>, // "worker", "mcp", "relay-discord", "relay-telegram", "subagent"
-    #[serde(default)]
-    pub working_directory: Option<String>,
-    #[serde(default)]
-    pub task_summary: Option<String>,
-    #[serde(default)]
-    pub capabilities: Vec<String>,
-    #[serde(default)]
-    pub parent_session_id: Option<String>,
-    #[serde(default)]
-    pub started_at: Option<DateTime<Utc>>,
-    /// Device ID for presence federation. When set and differs from local,
-    /// PID liveness checks are skipped (remote heartbeats use staleness only).
-    #[serde(default)]
-    pub device_id: Option<String>,
-}
