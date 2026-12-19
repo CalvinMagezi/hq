@@ -235,6 +235,13 @@ impl Database {
         Ok(db)
     }
 
+    /// Open the database without joining the process's shared pool, so dropping the handle
+    /// closes the file. For a test fixture or a one-off tool that must leave a clean, closed
+    /// database behind; everything else uses [`Database::open`].
+    pub fn open_unshared(db_path: &Path) -> Result<Self> {
+        Self::open_uncached(db_path)
+    }
+
     fn open_uncached(db_path: &Path) -> Result<Self> {
         if let Some(parent) = db_path.parent().filter(|p| !p.as_os_str().is_empty()) {
             hq_core::fs_private::create_private_dir_all(parent)?;

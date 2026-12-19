@@ -55,7 +55,7 @@ pub fn fixture() -> Fixture {
     write(&home.join("run/host/session.json"), text.as_bytes());
     write(&home.join("config.yaml"), b"vault: x\n");
     let db = vault.join("_data/vault.db");
-    let database = hq_db::Database::open(&db).unwrap();
+    let database = hq_db::Database::open_unshared(&db).unwrap();
     database
         .with_conn(|c| {
             c.execute(
@@ -164,7 +164,7 @@ pub fn books_fixture() -> Books {
     let id = b.add_customer(NAME).unwrap();
     let other = b.add_customer(OTHER).unwrap();
     let db = vault.join("_data/vault.db");
-    drop(hq_db::Database::open(&db).unwrap());
+    drop(hq_db::Database::open_unshared(&db).unwrap());
     let roots = Roots {
         vault,
         database: Some(db),
