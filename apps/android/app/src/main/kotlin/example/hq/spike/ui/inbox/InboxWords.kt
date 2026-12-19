@@ -12,7 +12,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 
-enum class CardKind { HelperAsks, TaskReview, Approval, SandboxGrant, HelperStuck, Update, SignIn, Reminder }
+enum class CardKind { HelperAsks, TaskReview, Approval, SandboxGrant, HelperStuck, Update, SignIn, Reminder, Ask }
 
 enum class CardIcon { Sparkle, Info, Pause, Check, Task, Warning }
 
@@ -98,6 +98,8 @@ data class InboxCard(
     val hasChat: Boolean = false,
     /** HQ's label and risk tier for this ask; notices word themselves from it when HQ sends it. */
     val notice: example.hq.spike.data.NoticeFacts? = null,
+    /** For a structured question HQ asked (`ask_owner`): its questions and options. Such a card is never answered with Allow. */
+    val ask: example.hq.spike.data.AskFacts? = null,
 ) {
     /** The file's name, for the button. */
     val fileName: String? get() = file?.substringAfterLast('/')?.ifBlank { null }
@@ -148,7 +150,7 @@ object InboxWords {
             title = plainTitle(c.title), silenced = item.silenced, group = item.sourceGroup, ownerOnly = item.ownerOnly,
             expiredReason = item.expiredReason, siteApprovals = item.siteApprovals, digest = item.sourceTask == DIGEST_SOURCE,
             openLabel = bringBackLabel(item), read = item.read, sourceTask = item.sourceTask, fromHelper = item.dialog != null, file = item.file,
-            chat = item.chat, hasChat = item.hasChat, notice = item.notice,
+            chat = item.chat, hasChat = item.hasChat, notice = item.notice, ask = item.ask,
         )
     }
 
@@ -188,6 +190,11 @@ object InboxWords {
                     state = item.state, sandboxGrant = parsed,
                 )
             }
+            // HQ's own question: answered on its card with a pick or the owner's words, never with Allow.
+            item.ask != null -> InboxCard(
+                item.id, CardKind.Ask, Plain.strip(item.ask.title.ifBlank { item.title }.trim()), Plain.strip(item.ask.context.orEmpty().ifBlank { item.description }.trim()),
+                whereOf(item, null), item.createdAt, CardIcon.Sparkle, null, false, "", item.link, askedBy(item, null), item.state,
+            )
             // A reminder the owner set rang: Done and Snooze answer it, and it is never "News".
             item.sourceTask == REMINDER_SOURCE -> InboxCard(
                 item.id, CardKind.Reminder, Plain.strip(item.title.trim()), Plain.strip(item.description.trim()), "Reminder", item.createdAt, CardIcon.Info,
