@@ -386,4 +386,23 @@ class NoticePostingTest {
         assertFalse(AlertPoster.wristFresh("yesterday", now))
         assertFalse(AlertPoster.wristFresh(null, now))
     }
+
+    @Test fun aReplyNoticeIsReadableOnTheLockScreenByDefault() {
+        keyguard(secure = true, locked = true)
+        assertTrue(AlertPoster.showReplyText(c))
+        val n = AlertPoster.replyNotice(c, AlertPoster.UPDATES, "HQ answered", "I moved the meeting to Friday.", "I moved the meeting to Friday.\nNothing else changed.", AlertPoster.open(c))
+        assertEquals(Notification.VISIBILITY_PUBLIC, n.visibility)
+        assertEquals(Notification.CATEGORY_MESSAGE, n.category)
+        assertEquals("I moved the meeting to Friday.", n.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertTrue(n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString().contains("Nothing else changed."))
+    }
+
+    @Test fun theReplyWordsSwitchStartsOnAndCanBeTurnedOff() {
+        assertTrue(AlertPoster.showReplyText(c))
+        AlertPoster.setShowReplyText(c, false)
+        assertFalse(AlertPoster.showReplyText(c))
+        // The general notice stays private whatever this says: approvals have their own switch.
+        val general = AlertPoster.simpleNotice(c, AlertPoster.UPDATES, "HQ answered", "Tap to read.", AlertPoster.open(c))
+        assertEquals(Notification.VISIBILITY_PRIVATE, general.visibility)
+    }
 }

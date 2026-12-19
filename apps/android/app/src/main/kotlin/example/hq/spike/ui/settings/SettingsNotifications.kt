@@ -134,6 +134,7 @@ internal fun Notifications(ui: SettingsUi, actions: SettingsActions) {
             )
         }
         Label(stringResource(R.string.notif_group_show))
+        ReplyTextRow()
         DetailsRow(n, onChange = { on -> if (on) asking = true else actions.onDetails(false) })
         if (n.secure) {
             val compact = LocalConfiguration.current.let { it.fontScale >= 2f && it.screenWidthDp <= 360 }
@@ -215,6 +216,29 @@ private fun SilenceSection(silences: Silences, busy: Boolean, actions: SettingsA
                     ),
                 )
             }
+        }
+    }
+}
+
+/** The switch for a chat reply's own words in its notice, lock screen and watch included. On by default; it touches no approval or helper question. */
+@Composable
+private fun ReplyTextRow() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var on by remember { mutableStateOf(AlertPoster.showReplyText(context)) }
+    Group {
+        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.notif_reply_text_title), style = HqType.BodyBold, color = Mts.Ink)
+                Text(stringResource(if (on) R.string.notif_reply_text_on_line else R.string.notif_reply_text_off_line), style = HqType.BodySm, color = Mts.InkMuted)
+            }
+            Switch(
+                checked = on,
+                onCheckedChange = { on = it; AlertPoster.setShowReplyText(context, it) },
+                colors = SwitchDefaults.colors(
+                    checkedTrackColor = Mts.BrandGreen, checkedThumbColor = Mts.OnGreen, checkedBorderColor = Mts.BrandGreen,
+                    uncheckedTrackColor = Mts.Surface200, uncheckedThumbColor = Mts.Line, uncheckedBorderColor = Mts.Line,
+                ),
+            )
         }
     }
 }

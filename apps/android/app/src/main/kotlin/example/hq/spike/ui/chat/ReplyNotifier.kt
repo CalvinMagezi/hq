@@ -11,6 +11,7 @@ import example.hq.spike.NoticeWords
 import example.hq.spike.data.ChatEvent
 import example.hq.spike.data.HqClient
 import example.hq.spike.data.HqUnavailable
+import example.hq.spike.ui.chat.blocks.Plain
 import example.hq.spike.update.AppVisibility
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,29 +31,30 @@ class ReplyNotifier(
         val link = event.threadId ?: state.value.threadId
         val words = NoticeWords.replied(app, event.count, event.needs)
         val channel = if (event.needs) AlertPoster.NEEDS else AlertPoster.UPDATES
-        // A burst or a question says only that: the preview of one reply would be a guess about which one mattered.
-        if (event.needs || event.count > 1 || link == null || !AlertPoster.detailsNow(app)) {
-            postReplyNotice(app, link, channel, words.title, words.body)
+        // The reply's own words are the default, so the lock screen and a watch show what HQ said. The owner can switch them off in Settings.
+        if (link == null || !AlertPoster.showReplyText(app)) {
+            postReplyNotice(app, link, channel, words.title, words.body, null)
             return
         }
         scope.launch {
-            postReplyNotice(app, link, channel, words.title, replyPreview(link) ?: words.body)
+            val text = replyNoticeText(replyText(link))
+            postReplyNotice(app, link, channel, words.title, text?.line ?: words.body, text?.expanded)
         }
     }
 
-    private suspend fun replyPreview(threadId: String): String? {
+    /** The newest answer in [threadId], from what the chat already holds, else from HQ; null when neither has one. */
+    private suspend fun replyText(threadId: String): String? {
         val local = if (threadId == state.value.threadId) state.value.messages.lastOrNull { it.speaker == Speaker.Reply }?.text else null
-        val raw = local ?: try {
+        return local ?: try {
             client.messages(threadId, limit = REPLY_PREVIEW_MESSAGES).lastOrNull { it.role != "user" }?.content
         } catch (e: HqUnavailable) {
             null
         }
-        return raw?.trim()?.take(REPLY_PREVIEW_CHARS)?.ifBlank { null }
     }
 
-    private fun postReplyNotice(c: Context, threadId: String?, channel: String, title: String, body: String) {
+    private fun postReplyNotice(c: Context, threadId: String?, channel: String, title: String, body: String, expanded: String?) {
         val tap = AlertPoster.open(c, if (threadId == null) "hq://chat" else "hq://chat/$threadId", counted = true)
-        val notice = AlertPoster.simpleNotice(c, channel, title, body, tap)
+        val notice = if (expanded != null) AlertPoster.replyNotice(c, channel, title, body, expanded, tap) else AlertPoster.simpleNotice(c, channel, title, body, tap)
         // One id for every reply notice: the newest takes the place of the last, so the shade never fills up.
         c.getSystemService(NotificationManager::class.java)?.notify(replyNoticeId(), notice)
     }
@@ -62,9 +64,26 @@ class ReplyNotifier(
             c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
     private companion object {
-        const val REPLY_PREVIEW_CHARS = 160
         const val REPLY_PREVIEW_MESSAGES = 10
     }
+}
+
+/** What a reply notice says of the reply: [line] for the collapsed shade and a watch, [expanded] for the open shade. */
+internal data class ReplyNoticeText(val line: String, val expanded: String)
+
+private const val NOTICE_LINE_CHARS = 200
+private const val NOTICE_EXPANDED_CHARS = 700
+
+/**
+ * The reply's words without markdown, trimmed on a word: one line of up to 200 characters, and the paragraphs of up to 700 more for the
+ * expanded shade. Null for a reply with nothing to show (an empty one, or only a code fence), so the notice keeps its general words.
+ */
+internal fun replyNoticeText(markdown: String?): ReplyNoticeText? {
+    if (markdown.isNullOrBlank()) return null
+    val line = ReplyText.cut(Plain.preview(markdown), NOTICE_LINE_CHARS)
+    if (line.isBlank()) return null
+    val paragraphs = Plain.strip(markdown).lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
+    return ReplyNoticeText(line, ReplyText.cut(paragraphs, NOTICE_EXPANDED_CHARS))
 }
 
 private const val REPLY_NOTICE_PREFIX = "reply:"
