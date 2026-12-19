@@ -230,7 +230,16 @@ pub(super) async fn publish_with(
         cfg: hq,
     });
     let pending = pre_pr_review::shared();
-    publish_reviewed(db, &cfg, session_id, text, replace, team, host, (&live, pending)).await
+    publish_reviewed(
+        db,
+        &cfg,
+        session_id,
+        text,
+        (replace, team),
+        host,
+        (&live, pending),
+    )
+    .await
 }
 
 /// [`publish_with`] with the reviewers passed in so a test can script them.
@@ -239,8 +248,7 @@ pub(super) async fn publish_reviewed(
     cfg: &PublishConfig,
     session_id: &str,
     (title, body): (&str, &str),
-    replace: Option<&str>,
-    team: bool,
+    (replace, team): (Option<&str>, bool),
     host: impl FnOnce(&str) -> Result<Host>,
     (reviewers, reviews): (&Arc<dyn pre_pr_review::Reviewers>, &pre_pr_review::Pending),
 ) -> Result<Value> {
@@ -259,6 +267,7 @@ pub(super) async fn publish_reviewed(
     let wt = if team {
         let (lead, team_id, branch) = super::team_branch::lead_of(db, session_id)?;
         let made = (host.take().expect("host is taken once"))(&lead.host)?;
+        let (lead_harness, lead_model) = (lead.harness.clone(), lead.model.clone());
         let on = made.clone();
         let target = agent_host::blocking(move || {
             super::team_branch::target(&lead, &team_id, &branch, &*on)
@@ -270,6 +279,8 @@ pub(super) async fn publish_reviewed(
             path: target.path,
             branch: target.branch,
             task: target.task,
+            harness: lead_harness,
+            model: lead_model,
         }
     } else {
         // One pull request per team that folds into a branch, not one per member.
@@ -1243,8 +1254,7 @@ mod tests {
             &cfg,
             SESSION,
             ("Add", "Because."),
-            None,
-            false,
+            (None, false),
             |_| Ok(host),
             (&reviewers, &pending),
         )
