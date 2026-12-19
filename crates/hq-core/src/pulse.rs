@@ -229,6 +229,19 @@ pub struct Facts {
     pub progress_hash: String,
     /// The earliest moment a lane the wrap turn could run on is usable again, when none is now.
     pub lane_free_at: Option<i64>,
+    /// The chat's charter, when one that covers the driver's limits is in force.
+    pub charter: Option<CharterFacts>,
+}
+
+/// What the planner needs of a charter (`docs/security/CHARTERS.md`): the owner already said yes to
+/// the work, so a quiet chat is carried on, not just wrapped up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CharterFacts {
+    /// Turns in a row that may leave the work unchanged before the pulse stops (the charter's own
+    /// no-progress rule).
+    pub no_progress_turns: u32,
+    /// When work that waited for a lane may start again (its quota window resets then). 0: no wait.
+    pub wake_at: i64,
 }
 
 /// Why nothing was done. Written to the ledger once per change, so "why was HQ quiet" has an answer.
@@ -268,6 +281,9 @@ pub enum Action {
     Nothing(Why),
     /// Start one wrap turn: summarise what finished, propose the next step or say nothing.
     Wrap,
+    /// A charter is in force: start one turn that carries the work on (start the next freed task,
+    /// open the pull request, move to a free lane) and says what it did, or nothing.
+    Continue,
     /// Repeat the ask (`try_n` is 2 or 3), at the same words.
     Outreach {
         try_n: u32,
@@ -353,6 +369,9 @@ pub fn plan(ep: &Episode, f: &Facts) -> Step {
             if f.live.any() {
                 return nothing(next, Why::LiveWork);
             }
+            if let Some(charter) = f.charter {
+                return carry_on(ep, f, charter, next);
+            }
             if !f.open.any() {
                 return nothing(next, Why::NoOpenWork);
             }
@@ -366,17 +385,58 @@ pub fn plan(ep: &Episode, f: &Facts) -> Step {
                 next.next_wake_at = at;
                 return nothing(next, Why::WaitingForLane);
             }
-            next.next_wake_at = 0;
-            next.state = State::Waking;
-            next.waking_since = f.now;
-            next.hash = f.hash.clone();
-            next.progress_hash = f.progress_hash.clone();
-            next.wraps += 1;
             Step {
                 action: Action::Wrap,
-                next,
+                next: start_turn(next, f),
             }
         }
+    }
+}
+
+/// Marks the episode as running a turn that began now, for the state it saw.
+fn start_turn(mut next: Episode, f: &Facts) -> Episode {
+    next.next_wake_at = 0;
+    next.state = State::Waking;
+    next.waking_since = f.now;
+    next.hash = f.hash.clone();
+    next.progress_hash = f.progress_hash.clone();
+    next.wraps += 1;
+    next
+}
+
+/// The owner is away, nothing is live and a charter is in force: carry the work on instead of only
+/// summarising it. The same quiet rules hold (an unchanged state never wakes the model twice), plus
+/// two charter ones: a timed wait that has ended starts a turn even with nothing else changed, and
+/// the cap is the charter's no-progress rule, counted in turns that left the work as it was
+/// (`progress_hash` moved: the count starts over).
+fn carry_on(ep: &Episode, f: &Facts, charter: CharterFacts, mut next: Episode) -> Step {
+    let waiting = charter.wake_at > f.now;
+    if waiting {
+        next.next_wake_at = charter.wake_at;
+        return nothing(next, Why::WaitingForLane);
+    }
+    let wait_over = charter.wake_at > 0;
+    if !wait_over {
+        if !f.open.any() {
+            return nothing(next, Why::NoOpenWork);
+        }
+        if f.hash == ep.hash {
+            return nothing(next, Why::SameState);
+        }
+    }
+    if f.progress_hash != ep.progress_hash {
+        next.wraps = 0;
+    }
+    if next.wraps >= charter.no_progress_turns.max(1) {
+        return nothing(next, Why::WrapCap);
+    }
+    if let Some(at) = f.lane_free_at.filter(|at| *at > f.now) {
+        next.next_wake_at = at;
+        return nothing(next, Why::WaitingForLane);
+    }
+    Step {
+        action: Action::Continue,
+        next: start_turn(next, f),
     }
 }
 

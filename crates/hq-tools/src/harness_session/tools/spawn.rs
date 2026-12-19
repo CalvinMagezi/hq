@@ -838,10 +838,14 @@ impl HarnessSessionSpawnTool {
             .filter(|id| !id.is_empty());
         let target = crate::harness_session::edge::target_for(&self.db, args);
         // The chat's charter paces the allowance for this start (reserve, burst windows free).
-        let pacing = super::super::charter_pacing::for_call(&self.db, args).map(|(p, _)| p);
+        let charter = super::super::charter_pacing::for_call(&self.db, args);
+        let pacing = charter.as_ref().map(|(p, _)| *p);
+        let charter_id = charter.map(|(_, id)| id);
+        let (host_name, queue_cfg) = (host.name().to_string(), cfg.clone());
+        let queue_purpose = purpose.unwrap_or(crate::harness_session::Purpose::Code);
         let args = args.clone();
         let db = self.db.clone();
-        crate::agent_host::blocking(move || {
+        let routed = crate::agent_host::blocking(move || {
             let mut profile = None;
             if let Some(id) = &builder {
                 if let Ok(Some(row)) = db.with_conn(|c| registry::get(c, id)) {
@@ -888,7 +892,22 @@ impl HarnessSessionSpawnTool {
             )
             .map(|c| (c, None))
         })
-        .await?
+        .await?;
+        // Inside a charter, no lane with room is a queued start with a timed wake, not a question.
+        match (routed, charter_id) {
+            (Err(e), Some(id))
+                if crate::harness_session::choose::is_lane_wait(&format!("{e:#}")) =>
+            {
+                Err(super::super::charter_pacing::queued(
+                    &self.db,
+                    &queue_cfg,
+                    (&host_name, queue_purpose),
+                    &id,
+                    e,
+                ))
+            }
+            (routed, _) => routed,
+        }
     }
 
     /// Records a helper review the pipeline started, with the stacks of the code it reviews, so

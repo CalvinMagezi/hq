@@ -1395,6 +1395,9 @@ pub fn charter_prompt(ids: &[String], window_minutes: i64) -> Option<String> {
     Some(format!(
         "Start a charter for these tasks that runs until 07:00 ({window_minutes} minutes): start \
          them as helpers, start the next ready one as each finishes, and tell me when they finish. \
+         Put every call you expect to need in the card's `expected` list (starting each task's \
+         helper, pushing its hq/ branch and opening its pull request, builds and tests on the \
+         computer), so my one yes covers the night. \
          Anything that merges, spends or sends as me still asks first: {}.",
         ids.join(", ")
     ))
@@ -2134,6 +2137,8 @@ mod tests {
         let m = charter_prompt(&ids, 750).unwrap();
         assert!(m.contains("charter") && m.contains("07:00") && m.contains("INB-12, task_9"));
         assert!(!m.contains("job card"));
+        // The pre-flight batch: the model is asked to list what it expects, so one yes covers it.
+        assert!(m.contains("`expected`") && m.contains("pull request") && m.contains("builds"));
         assert!(charter_prompt(&ids, 30).is_none());
         assert!(charter_prompt(&["a; b".to_string()], 750).is_none());
         assert!(charter_prompt(&[], 750).is_none());

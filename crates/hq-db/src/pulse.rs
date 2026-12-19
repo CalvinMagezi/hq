@@ -15,6 +15,8 @@ const LEDGER_KEEP_SECS: i64 = 30 * 24 * 60 * 60;
 const LEASE_FRESH_SECS: i64 = 30 * 60;
 
 pub const KIND_WRAP: &str = "wrap";
+/// A turn that carried a charter's work on, not only wrapped it up.
+pub const KIND_CONTINUE: &str = "continue";
 pub const KIND_ASKED: &str = "asked";
 pub const KIND_QUIET_TURN: &str = "quiet_turn";
 pub const KIND_OUTREACH: &str = "outreach";

@@ -426,3 +426,47 @@ fn git_pr_is_judged_by_the_branch_that_is_checked_out_never_by_an_argument() {
     let (_, none) = work(classify("git_pr", &args, Some("/nowhere/at/all")));
     assert_eq!((none.repo, none.branch), (None, None));
 }
+
+#[test]
+fn git_tools_follow_their_folder_argument_not_the_process_folder() {
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path().join("app");
+    repo_with(
+        &dir,
+        "ref: refs/heads/hq/home-1\n",
+        "https://github.com/acme/app",
+    );
+    // The gate reads the folder the tool will run in: resolved, so it is the same text.
+    let folder = std::fs::canonicalize(&dir)
+        .unwrap()
+        .to_string_lossy()
+        .to_string();
+    let args = json!({"title": "x", "message": "m", "folder": folder});
+    let (class, call) = work(classify("git_commit", &args, Some("/somewhere/else")));
+    assert_eq!(class, Class::WorktreeWork);
+    assert_eq!(call.folder.as_deref(), Some(folder.as_str()));
+    let (class, call) = work(classify("git_pr", &args, Some("/somewhere/else")));
+    assert_eq!(class, Class::Publish);
+    assert_eq!(call.folder.as_deref(), Some(folder.as_str()));
+    assert_eq!(call.repo.as_deref(), Some("acme/app"));
+    assert_eq!(call.branch.as_deref(), Some("hq/home-1"));
+    // A link that leaves the charter's folder is judged by where it leads.
+    #[cfg(unix)]
+    {
+        let link = t.path().join("link");
+        std::os::unix::fs::symlink(&dir, &link).unwrap();
+        let (_, via) = work(classify(
+            "git_commit",
+            &json!({"message": "m", "folder": link.to_string_lossy()}),
+            None,
+        ));
+        assert_eq!(via.folder.as_deref(), Some(folder.as_str()));
+    }
+    // No folder argument: the session's own folder, as before.
+    let (_, own) = work(classify(
+        "git_commit",
+        &json!({"message": "m"}),
+        Some("/work/app"),
+    ));
+    assert_eq!(own.folder.as_deref(), Some("/work/app"));
+}
