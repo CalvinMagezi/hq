@@ -318,7 +318,7 @@ pub fn ask_nudge(conn: &Connection) -> Option<(u32, bool)> {
         .optional()
         .ok()
         .flatten()?;
-    (tries >= 2).then(|| (tries as u32, tries as u32 >= hq_core::pulse::MAX_TRIES))
+    (tries >= 2).then_some((tries as u32, tries as u32 >= hq_core::pulse::MAX_TRIES))
 }
 
 /// Whether HQ answered this ask itself, after three unanswered tries.
