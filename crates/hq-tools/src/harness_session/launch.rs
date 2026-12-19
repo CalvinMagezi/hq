@@ -603,7 +603,7 @@ fn launch_prompt(
 /// those through `context_read`; the result is the part of the brief that carries them. Nothing
 /// found, or no readable vault, is an empty string: a brief only gains.
 fn task_notes_for(db: &Arc<Database>, task: &str, goal: &str) -> String {
-    let Ok(cfg) = hq_core::config::HqConfig::load() else {
+    let Ok(cfg) = hq_core::config::HqConfig::load_cached() else {
         return String::new();
     };
     let linked: Vec<String> = db
@@ -1203,7 +1203,7 @@ pub async fn spawn(
 
 pub async fn spawn_with(db: &Arc<Database>, req: SpawnRequest<'_>) -> Result<Value> {
     require_allowed_cwd(Some(&req.cwd.to_string_lossy()))?;
-    let cfg = hq_core::config::HqConfig::load()?;
+    let cfg = hq_core::config::HqConfig::load_cached()?;
     check_cwd_outside_vault(
         req.cwd,
         req.host.unwrap_or_default(),

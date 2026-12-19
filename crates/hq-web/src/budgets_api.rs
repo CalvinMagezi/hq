@@ -14,14 +14,14 @@ use crate::error::ApiError;
 fn current(state: &WsState) -> BudgetsConfig {
     match state.hq_config.as_deref() {
         Some(c) => c.budgets.clone(),
-        None => HqConfig::load().unwrap_or_default().budgets,
+        None => HqConfig::load_cached().unwrap_or_default().budgets,
     }
 }
 
 pub(crate) async fn budgets_handler(
     State(state): State<Arc<WsState>>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let config = HqConfig::load()
+    let config = HqConfig::load_cached()
         .map(|c| c.budgets)
         .unwrap_or_else(|_| current(&state));
     let now = chrono::Utc::now().timestamp();

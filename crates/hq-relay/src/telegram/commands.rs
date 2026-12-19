@@ -111,7 +111,7 @@ pub async fn handle_backend(ctx: &CommandContext<'_>) -> anyhow::Result<bool> {
         return Ok(false);
     }
 
-    let config = hq_core::config::HqConfig::load().unwrap_or_default();
+    let config = hq_core::config::HqConfig::load_cached().unwrap_or_default();
 
     if is_bare {
         // List the chain with per-backend capabilities so the tradeoff of each

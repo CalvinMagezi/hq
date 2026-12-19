@@ -16,7 +16,7 @@ pub(super) async fn value_bus_callback_handler(
         return Ok(());
     };
 
-    let config = hq_core::config::HqConfig::load().unwrap_or_default();
+    let config = hq_core::config::HqConfig::load_cached().unwrap_or_default();
     let vault_path = config.vault_path.clone();
     let sender = callback.from.id.0 as i64;
     if !super::access::callback_sender_allowed(&vault_path, &config.relay, sender) {

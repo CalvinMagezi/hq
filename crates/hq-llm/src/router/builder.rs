@@ -653,7 +653,7 @@ impl LlmRouter {
     /// is set and its scope covers that kind, the cheaper backend answers first and the normal
     /// chain stays behind it. Calls somebody waits on use [`from_env`](Self::from_env).
     pub fn from_env_for(work: Option<hq_core::config::BackgroundWork>) -> Self {
-        let cfg = hq_core::config::HqConfig::load().ok();
+        let cfg = hq_core::config::HqConfig::load_cached().ok();
         if let Some(cfg) = &cfg {
             // local_only skips every cloud provider.
             if cfg.local_only {

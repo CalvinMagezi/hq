@@ -478,7 +478,7 @@ impl HqTool for HostOverviewTool {
         };
         let inputs = Inputs {
             db: self.db.clone(),
-            cfg: HqConfig::load()?,
+            cfg: HqConfig::load_cached()?,
             refresh,
             bounds: Bounds::default(),
         };

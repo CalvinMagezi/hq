@@ -24,7 +24,8 @@ use std::time::Duration;
 use crate::WsState;
 
 /// How often the dispatcher looks for new inbox items.
-const DISPATCH_INTERVAL: Duration = Duration::from_secs(3);
+/// How often an item held back (quiet hours) is looked at again.
+const HELD_RECHECK: Duration = Duration::from_secs(60);
 /// Items older than this are never pushed, so a server that was down does not replay them.
 const PUSH_WINDOW_MINUTES: i64 = 60;
 /// How long a push service keeps a message for a device that is offline.
@@ -695,12 +696,25 @@ pub(crate) fn spawn_dispatcher(state: Arc<WsState>) {
         return;
     };
     tokio::spawn(async move {
-        let mut tick = tokio::time::interval(DISPATCH_INTERVAL);
+        let mut changes = state.db.changes();
         loop {
-            tick.tick().await;
             if let Err(e) = push.dispatch_once(&state.db).await {
                 tracing::warn!("web push: dispatch failed: {e:#}");
             }
+            // An item left unpushed (held until quiet hours end) is looked at again soon; with
+            // none, sleep until the inbox changes. It used to look every 3 s.
+            let held = hq_db::value_items::list_unpushed(
+                &state.db,
+                &(Utc::now() - chrono::Duration::minutes(PUSH_WINDOW_MINUTES)),
+            )
+            .map(|items| !items.is_empty())
+            .unwrap_or(true);
+            let wait = if held {
+                HELD_RECHECK
+            } else {
+                hq_db::changes::IDLE_FALLBACK
+            };
+            changes.wait(wait).await;
         }
     });
 }

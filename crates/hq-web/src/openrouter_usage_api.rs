@@ -82,7 +82,7 @@ pub(crate) async fn openrouter_usage_handler(
 ) -> Result<impl IntoResponse, ApiError> {
     let config = match state.hq_config.as_deref() {
         Some(c) => c.clone(),
-        None => HqConfig::load().unwrap_or_default(),
+        None => HqConfig::load_cached().unwrap_or_default(),
     };
     let Some(backend) = openrouter_primary(&config) else {
         return Ok(Json(json!({ "active": false })));

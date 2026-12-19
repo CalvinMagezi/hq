@@ -148,7 +148,7 @@ pub(super) async fn run_once(
         bot_token: token.to_string(),
         thread_sync: crate::thread_sync::ThreadSync::new(db.clone(), thread_events),
         db,
-        hq_cfg: hq_core::config::HqConfig::load().unwrap_or_default(),
+        hq_cfg: hq_core::config::HqConfig::load_cached().unwrap_or_default(),
     });
     let message_handler = move |bot: Bot, msg: teloxide::types::Message| {
         let relay = relay.clone();

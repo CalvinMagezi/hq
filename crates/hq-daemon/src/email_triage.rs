@@ -170,7 +170,7 @@ pub async fn resolve_email_action(
             let body = revision.unwrap_or(pe.draft);
             // Falls back to the configured default company for legacy pending emails.
             let company_id = if pe.company_id.is_empty() {
-                hq_core::config::HqConfig::load()
+                hq_core::config::HqConfig::load_cached()
                     .ok()
                     .map(|c| c.default_company)
                     .filter(|s| !s.is_empty())

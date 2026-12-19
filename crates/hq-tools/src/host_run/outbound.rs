@@ -679,7 +679,7 @@ async fn run_check(
 ) -> (Option<String>, Verdict) {
     let named = arg_str(args, "host").trim().to_string();
     let cwd = arg_str(args, "cwd");
-    let allowed = hq_core::config::HqConfig::load()
+    let allowed = hq_core::config::HqConfig::load_cached()
         .map(|c| c.agent_host.publish.repos)
         .unwrap_or_default();
     let secrets = env_secrets();

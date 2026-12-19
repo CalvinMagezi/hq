@@ -932,7 +932,7 @@ fn choose_worker_agent(
 ) -> Result<(String, crate::harness_session::choose::Choice)> {
     let mut allowed = vec![slot.parent.harness.clone()];
     allowed.extend(teams.harnesses.iter().cloned());
-    let cfg = hq_core::config::HqConfig::load()?;
+    let cfg = hq_core::config::HqConfig::load_cached()?;
     let host = crate::agent_host::host(Some(slot.parent.host.as_str()))?;
     let choice = crate::harness_session::choose::resolve_auto(
         db,

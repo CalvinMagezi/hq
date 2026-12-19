@@ -138,7 +138,7 @@ pub(super) fn with_quote(state: &WsState, thread_id: Option<&str>, req: &ChatReq
 
 /// The fold settings for a turn, read fresh so an edit applies without a restart.
 pub(crate) fn fold_config(state: &WsState) -> hq_core::config::ContextFoldConfig {
-    hq_core::config::HqConfig::load()
+    hq_core::config::HqConfig::load_cached()
         .ok()
         .map(|c| c.context_fold)
         .or_else(|| state.hq_config.as_ref().map(|c| c.context_fold.clone()))

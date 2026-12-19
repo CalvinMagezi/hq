@@ -493,7 +493,7 @@ impl HqTool for HqAskTool {
         };
         // Full-mode replies hold every tool, so few may run at once whatever the client says about itself.
         if known.is_none() && req.mode == AskMode::Full {
-            let cap = hq_core::config::HqConfig::load()
+            let cap = hq_core::config::HqConfig::load_cached()
                 .map(|c| c.agent_host)
                 .unwrap_or_default()
                 .full_ask_cap();

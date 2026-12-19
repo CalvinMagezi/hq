@@ -254,7 +254,7 @@ impl HqTool for HelperScorecardTool {
         tokio::task::spawn_blocking(move || {
             let rows =
                 db.with_conn(|c| hq_db::helper_scorecard::rollup(c, days, purpose.as_deref()))?;
-            let routing = match HqConfig::load() {
+            let routing = match HqConfig::load_cached() {
                 Ok(c) => c.agent_host.routing,
                 Err(e) => {
                     tracing::warn!(error = %e, "config did not load, routing suggestions use the built-in order");

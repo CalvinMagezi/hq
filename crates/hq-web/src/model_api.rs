@@ -80,7 +80,7 @@ pub(crate) async fn background_handler(
     if name.is_some_and(|n| n.len() > 200 || n.chars().any(char::is_control)) {
         return Err(ApiError::bad_request("Pick a model from the list."));
     }
-    let current = hq_core::config::HqConfig::load()
+    let current = hq_core::config::HqConfig::load_cached()
         .unwrap_or_default()
         .backends
         .background_scope;

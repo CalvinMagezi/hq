@@ -41,7 +41,7 @@ pub(crate) fn enabled(state: &WsState) -> bool {
 pub(crate) fn timings(state: &WsState) -> (u32, u32) {
     let from =
         |c: &hq_core::config::HqConfig| (c.topics.fold_after_minutes, c.topics.settle_after_days);
-    hq_core::config::HqConfig::load()
+    hq_core::config::HqConfig::load_cached()
         .map(|c| from(&c))
         .ok()
         .or_else(|| state.hq_config.as_deref().map(from))

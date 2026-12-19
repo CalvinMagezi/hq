@@ -41,6 +41,10 @@ pub fn install_ledger(db: std::sync::Arc<hq_db::Database>) {
     instruments.set_sink(outcome_sink::DbOutcomeSink::new(db.clone()));
     instruments.set_gate(budget_gate::LedgerBudgetGate::new(
         db,
-        std::sync::Arc::new(|| hq_core::config::HqConfig::load().ok().map(|c| c.budgets)),
+        std::sync::Arc::new(|| {
+            hq_core::config::HqConfig::load_cached()
+                .ok()
+                .map(|c| c.budgets)
+        }),
     ));
 }

@@ -45,7 +45,7 @@ fn now() -> i64 {
 
 /// Runs one of the reminder tools as the Reminders screen.
 async fn run_tool(state: &WsState, name: &str, args: Value) -> Result<Value, ApiError> {
-    let config = hq_core::config::HqConfig::load()
+    let config = hq_core::config::HqConfig::load_cached()
         .map(|c| c.reminders)
         .unwrap_or_default();
     let origin = ReminderOrigin {

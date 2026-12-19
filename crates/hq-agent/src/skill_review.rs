@@ -259,8 +259,8 @@ pub async fn run(
     ))) as std::sync::Arc<dyn hq_llm::provider::LlmProvider>;
     let llm = hq_memory::MemoryLlm::with_provider(router, "bulk".to_string());
     // An unreadable config holds every write rather than guessing it allows them.
-    let write_approval =
-        hq_core::config::HqConfig::load().map_or(true, |c| c.governance.skills_write_approval);
+    let write_approval = hq_core::config::HqConfig::load_cached()
+        .map_or(true, |c| c.governance.skills_write_approval);
     let review = Review {
         vault_path,
         session_id,

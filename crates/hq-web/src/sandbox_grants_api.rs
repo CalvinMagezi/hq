@@ -127,7 +127,7 @@ pub(crate) async fn revoke_handler(
 }
 
 pub(crate) async fn profiles_handler() -> Response {
-    let cfg = match hq_core::config::HqConfig::load() {
+    let cfg = match hq_core::config::HqConfig::load_cached() {
         Ok(c) => c,
         Err(e) => return ApiError::Internal(e.to_string()).into_response(),
     };
@@ -164,7 +164,7 @@ pub(crate) async fn bind_handler(
     State(state): State<Arc<WsState>>,
     Json(body): Json<BindBody>,
 ) -> Response {
-    let cfg = match hq_core::config::HqConfig::load() {
+    let cfg = match hq_core::config::HqConfig::load_cached() {
         Ok(c) => c,
         Err(e) => return ApiError::Internal(e.to_string()).into_response(),
     };

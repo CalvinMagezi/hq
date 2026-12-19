@@ -13,22 +13,28 @@ pub(crate) mod green;
 
 use serde_json::json;
 use std::sync::Arc;
-use std::time::Duration;
 
 use hq_db::pr_watch_wakes as wakes;
 use hq_tools::pr_watch::react::{self, GhAccess, Resolved};
 
 use crate::WsState;
 
-const PASS_EVERY: Duration = Duration::from_secs(15);
 const MODE: &str = "pr_watch";
 
 pub(crate) fn spawn_pr_watch_wake(state: Arc<WsState>) {
     tokio::spawn(async move {
-        let mut pass = tokio::time::interval(PASS_EVERY);
+        let mut changes = state.db.changes();
         loop {
-            pass.tick().await;
             run_pass(&state).await;
+            // A wake is written by the watcher that saw the CI result, which wakes this at once.
+            let next =
+                hq_db::pr_watch_wakes::next_due_in(&state.db, chrono::Utc::now().timestamp());
+            changes
+                .wait(hq_db::changes::sleep_until(
+                    next,
+                    hq_db::changes::IDLE_FALLBACK,
+                ))
+                .await;
         }
     });
 }

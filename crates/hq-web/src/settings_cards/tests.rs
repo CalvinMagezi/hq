@@ -451,7 +451,10 @@ async fn a_tap_changes_one_row_its_undo_puts_it_back_and_an_old_card_cannot_over
     .await);
     assert!(lowered.undo.is_none());
     assert_eq!(lowered.card.row("limit.Daily").unwrap().value, json!(2));
-    assert_eq!(HqConfig::load().unwrap().budgets.budgets[0].limit_usd, 2.0);
+    assert_eq!(
+        HqConfig::load_cached().unwrap().budgets.budgets[0].limit_usd,
+        2.0
+    );
     assert!(matches!(
         apply_to(
             &state,
@@ -470,7 +473,10 @@ async fn a_tap_changes_one_row_its_undo_puts_it_back_and_an_old_card_cannot_over
         .await,
         Err(Refusal::BadValue(_))
     ));
-    assert_eq!(HqConfig::load().unwrap().budgets.budgets[0].limit_usd, 2.0);
+    assert_eq!(
+        HqConfig::load_cached().unwrap().budgets.budgets[0].limit_usd,
+        2.0
+    );
 
     unsafe { std::env::remove_var("HQ_CONFIG_PATH") };
 }

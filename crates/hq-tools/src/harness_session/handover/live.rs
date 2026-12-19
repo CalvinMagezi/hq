@@ -418,7 +418,7 @@ pub async fn supervisor_command(
     session_id: &str,
     cause: decide::Cause,
 ) -> Result<Value> {
-    let cfg = HqConfig::load()?;
+    let cfg = HqConfig::load_cached()?;
     let key = session_id.to_string();
     let row = db
         .with_conn(move |c| hq_db::harness_sessions_registry::get(c, &key))?

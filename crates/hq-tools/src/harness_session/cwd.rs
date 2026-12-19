@@ -246,7 +246,7 @@ pub fn require_cwd_in(
 /// `require_cwd_in` with the config read from disk. A config that cannot be
 /// read fails the check rather than skipping it.
 pub fn require_allowed_cwd(cwd: Option<&str>) -> Result<PathBuf> {
-    let cfg = hq_core::config::HqConfig::load().map_err(|e| {
+    let cfg = hq_core::config::HqConfig::load_cached().map_err(|e| {
         anyhow::anyhow!("cannot read the config to check agent_host.spawn_cwd_deny: {e}")
     })?;
     require_cwd_in(cwd, &cfg.agent_host, CwdBound::Any)

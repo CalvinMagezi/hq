@@ -656,7 +656,7 @@ pub(crate) async fn blocking<T: Send + 'static>(
 
 /// The host a caller named, or the configured default.
 pub fn host(name: Option<&str>) -> anyhow::Result<Host> {
-    let cfg = HqConfig::load()
+    let cfg = HqConfig::load_cached()
         .context("loading config for hosts")?
         .agent_host;
     let name = name.unwrap_or(&cfg.default_host).to_string();
@@ -802,7 +802,7 @@ pub fn gate_key_path(name: &str) -> std::path::PathBuf {
 
 /// The key file for the host `name` as the config sets it, or the default location.
 pub fn configured_gate_key_path(name: &str) -> std::path::PathBuf {
-    let custom = HqConfig::load().ok().and_then(|c| {
+    let custom = HqConfig::load_cached().ok().and_then(|c| {
         c.agent_host
             .hosts
             .get(name)
@@ -838,7 +838,9 @@ pub fn local() -> anyhow::Result<Host> {
 /// Names of the hosts HQ may talk to: this machine's built-in host and every
 /// configured remote.
 pub fn native_host_names() -> Vec<String> {
-    let cfg = HqConfig::load().map(|c| c.agent_host).unwrap_or_default();
+    let cfg = HqConfig::load_cached()
+        .map(|c| c.agent_host)
+        .unwrap_or_default();
     let remotes = bridge_hosts::merged(cfg, &bridge_hosts::load()).hosts;
     std::iter::once(NATIVE_HOST.to_string())
         .chain(remotes.into_keys())
@@ -847,7 +849,7 @@ pub fn native_host_names() -> Vec<String> {
 
 /// This machine's host plus every configured remote.
 pub fn all_hosts() -> anyhow::Result<Vec<Host>> {
-    let cfg = HqConfig::load()
+    let cfg = HqConfig::load_cached()
         .context("loading config for hosts")?
         .agent_host;
     let setup = bridge_hosts::load();

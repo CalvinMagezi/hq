@@ -561,7 +561,9 @@ fn builtin_names() -> Vec<String> {
 }
 
 pub fn agent_host_config() -> AgentHostConfig {
-    HqConfig::load().map(|c| c.agent_host).unwrap_or_default()
+    HqConfig::load_cached()
+        .map(|c| c.agent_host)
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

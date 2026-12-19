@@ -48,7 +48,9 @@ fn limit_row(key: String, label: &str, detail: String, limit: f64) -> Row {
 }
 
 pub(super) fn view(_state: &WsState) -> CardView {
-    let config = HqConfig::load().map(|c| c.budgets).unwrap_or_default();
+    let config = HqConfig::load_cached()
+        .map(|c| c.budgets)
+        .unwrap_or_default();
     let mut list: Vec<Row> = config
         .budgets
         .iter()

@@ -281,7 +281,7 @@ fn host_of(endpoint: &str) -> String {
 
 /// The list for the settings screens. `refresh` skips the cache.
 pub async fn picker_list(refresh: bool) -> PickerList {
-    let config = HqConfig::load().unwrap_or_default();
+    let config = HqConfig::load_cached().unwrap_or_default();
     let catalog = if hq_core::config::copilot_active(&config) {
         load_catalog(refresh).await
     } else {

@@ -371,7 +371,7 @@ impl Escalator for LiveEscalator {
     async fn reachable_host(&self) -> Option<String> {
         let (db,) = (self.db.clone(),);
         crate::agent_host::blocking(move || {
-            let cfg = hq_core::config::HqConfig::load().ok()?;
+            let cfg = hq_core::config::HqConfig::load_cached().ok()?;
             let mut hosts = crate::agent_host::all_hosts().ok()?;
             // A computer called `laptop` first, then the rest in configured order.
             hosts.sort_by_key(|h| h.name() != "laptop");
@@ -398,7 +398,7 @@ impl Escalator for LiveEscalator {
     }
 
     async fn promote(&self, session_id: &str, host: &str) -> Result<Value> {
-        let cfg = hq_core::config::HqConfig::load()?;
+        let cfg = hq_core::config::HqConfig::load_cached()?;
         let world = crate::harness_session::handover::live::Live {
             db: self.db.clone(),
             cfg,

@@ -337,7 +337,7 @@ fn rebase_prompt(pr: &str, task: &str) -> String {
 macro_rules! with_ctx {
     ($state:expr, $thread:expr, |$ctx:ident| $body:expr) => {{
         let ops = HostOps($state);
-        let config = hq_core::config::HqConfig::load().ok();
+        let config = hq_core::config::HqConfig::load_cached().ok();
         let allowed_repos = config
             .as_ref()
             .map(|c| c.github_write.repos.clone())

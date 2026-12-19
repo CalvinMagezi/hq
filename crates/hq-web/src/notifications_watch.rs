@@ -4,10 +4,6 @@
 
 use crate::WsState;
 use std::sync::Arc;
-use std::time::Duration;
-
-/// Poll interval for checking notification changes.
-const NOTIFICATION_POLL_INTERVAL: Duration = Duration::from_secs(3);
 
 /// Snapshot representing the latest state of notification sources.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,7 +30,6 @@ pub(crate) fn take_notifications_snapshot(db: &hq_db::Database) -> Notifications
     NotificationsSnapshot { value_items_latest }
 }
 
-/// Spawn the notifications watcher loop on the Tokio runtime.
 /// What the notes index last saw: how many notes, and the newest sync. A change means a note was
 /// written, moved or deleted, by the owner or an agent.
 pub(crate) fn notes_fingerprint(db: &hq_db::Database) -> Option<(i64, i64)> {
@@ -48,13 +43,16 @@ pub(crate) fn notes_fingerprint(db: &hq_db::Database) -> Option<(i64, i64)> {
     .ok()
 }
 
+/// Spawn the notifications watcher loop on the Tokio runtime.
 pub(crate) fn spawn_notifications_watcher(state: Arc<WsState>) {
     tokio::spawn(async move {
         let mut last = take_notifications_snapshot(&state.db);
         let mut notes = notes_fingerprint(&state.db);
-        let mut tick = tokio::time::interval(NOTIFICATION_POLL_INTERVAL);
+        // Wakes when the database changed (this process at once, another within seconds while a
+        // client is connected), and looks anyway every ten minutes. It used to look every 3 s.
+        let mut changes = state.db.changes();
         loop {
-            tick.tick().await;
+            changes.wait(hq_db::changes::IDLE_FALLBACK).await;
             let now_notes = notes_fingerprint(&state.db);
             if now_notes != notes {
                 notes = now_notes;

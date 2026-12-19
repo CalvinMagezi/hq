@@ -219,6 +219,17 @@ pub fn due(db: &Database, now: i64, limit: usize) -> Result<Vec<Reminder>> {
     })
 }
 
+/// When the soonest active reminder is due, if any is waiting.
+pub fn next_due_at(db: &Database) -> Result<Option<i64>> {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT MIN(due_at) FROM reminders WHERE status = 'active'",
+            [],
+            |r| r.get(0),
+        )?)
+    })
+}
+
 pub fn count_active(db: &Database) -> Result<i64> {
     db.with_conn(|c| {
         Ok(c.query_row(

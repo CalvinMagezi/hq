@@ -170,68 +170,72 @@ impl HqTool for TaskCreateTool {
         let origin_thread = self.origin_thread.clone();
         let caller_session = crate::harness_session::caller_session(&args).map(str::to_string);
         let tainted_write = from_tainted_session(&args);
-        let (task, created) = self.db.with_conn(move |c| {
-            t::in_write_tx(c, |c| {
-                // Bad links are refused before the task exists.
-                check_links(c, &requests)?;
-                // A live lease names the filer; otherwise the caller's own words.
-                let created_by = hints.resolve(c, &settings, None)?.name;
-                let (task, created) = create_task_in(
-                    c,
-                    &id,
-                    initiative_id.as_deref(),
-                    &Placement {
-                        space_id: &space_id,
-                        folder_name: folder_name.as_deref(),
-                        initiative_name: &initiative_name,
-                    },
-                    &t::NewTask {
-                        title: &title,
-                        description: &description,
-                        priority: priority.as_deref(),
-                        due_date: due_date.as_deref(),
-                        start_date: start_date.as_deref(),
-                        parent_task_id: parent_id.as_deref(),
-                        tags: &tags,
-                        assignees: &assignees,
-                        created_by: &created_by,
-                        external_id: external_id.as_deref(),
-                        estimate_minutes,
-                        long_horizon,
-                    },
-                )?;
-                if !created {
-                    return Ok((task, false));
-                }
-                if tainted_write {
-                    t::mark_origin_tainted(c, &task.id)?;
-                }
-                if !depends_on.is_empty() {
-                    apply_dependency_changes(c, &task.id, &depends_on, &[], &created_by)?;
-                }
-                for r in &requests {
-                    t::add_task_link(
+        let (task, created) = self
+            .db
+            .call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
+                t::in_write_tx(c, |c| {
+                    // Bad links are refused before the task exists.
+                    check_links(c, &requests)?;
+                    // A live lease names the filer; otherwise the caller's own words.
+                    let created_by = hints.resolve(c, &settings, None)?.name;
+                    let (task, created) = create_task_in(
+                        c,
+                        &id,
+                        initiative_id.as_deref(),
+                        &Placement {
+                            space_id: &space_id,
+                            folder_name: folder_name.as_deref(),
+                            initiative_name: &initiative_name,
+                        },
+                        &t::NewTask {
+                            title: &title,
+                            description: &description,
+                            priority: priority.as_deref(),
+                            due_date: due_date.as_deref(),
+                            start_date: start_date.as_deref(),
+                            parent_task_id: parent_id.as_deref(),
+                            tags: &tags,
+                            assignees: &assignees,
+                            created_by: &created_by,
+                            external_id: external_id.as_deref(),
+                            estimate_minutes,
+                            long_horizon,
+                        },
+                    )?;
+                    if !created {
+                        return Ok((task, false));
+                    }
+                    if tainted_write {
+                        t::mark_origin_tainted(c, &task.id)?;
+                    }
+                    if !depends_on.is_empty() {
+                        apply_dependency_changes(c, &task.id, &depends_on, &[], &created_by)?;
+                    }
+                    for r in &requests {
+                        t::add_task_link(
+                            c,
+                            &task.id,
+                            &r.kind,
+                            &r.reference,
+                            &r.label,
+                            r.direction.as_deref(),
+                            &created_by,
+                        )?;
+                    }
+                    record_origin(
                         c,
                         &task.id,
-                        &r.kind,
-                        &r.reference,
-                        &r.label,
-                        r.direction.as_deref(),
+                        origin_thread.as_deref(),
+                        caller_session.as_deref(),
                         &created_by,
-                    )?;
-                }
-                record_origin(
-                    c,
-                    &task.id,
-                    origin_thread.as_deref(),
-                    caller_session.as_deref(),
-                    &created_by,
-                );
-                let task = t::get_task(c, &task.id)?
-                    .ok_or_else(|| anyhow::anyhow!("task {} vanished after creation", task.id))?;
-                Ok((task, true))
+                    );
+                    let task = t::get_task(c, &task.id)?.ok_or_else(|| {
+                        anyhow::anyhow!("task {} vanished after creation", task.id)
+                    })?;
+                    Ok((task, true))
+                })
             })
-        })?;
+            .await?;
 
         if !created {
             let mut out = task_json(&task);
@@ -239,18 +243,20 @@ impl HqTool for TaskCreateTool {
             return Ok(out);
         }
         let skip_advice = args.get(SKIP_ADVICE_ARG) == Some(&json!(true));
+        let for_advice = task.clone();
         let (links, advice) = self
             .db
-            .with_conn(|c| {
+            .call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
                 Ok((
-                    t::list_task_links(c, &task.id).unwrap_or_default(),
+                    t::list_task_links(c, &for_advice.id).unwrap_or_default(),
                     if skip_advice {
                         json!({})
                     } else {
-                        advice_for_new_task(c, &task)
+                        advice_for_new_task(c, &for_advice)
                     },
                 ))
             })
+            .await
             .unwrap_or_default();
         let mut out = task_json(&task);
         if !links.is_empty() {
@@ -389,11 +395,14 @@ impl HqTool for TaskListTool {
         };
         // The server's clock a second before the read: the next `updated_since` for a poll. A change
         // may be seen twice, never missed, since updates are stamped to the second.
-        let as_of = self.db.with_conn(|c| {
-            Ok(c.query_row("SELECT datetime('now', '-1 second')", [], |r| {
-                r.get::<_, String>(0)
-            })?)
-        })?;
+        let as_of = self
+            .db
+            .call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
+                Ok(c.query_row("SELECT datetime('now', '-1 second')", [], |r| {
+                    r.get::<_, String>(0)
+                })?)
+            })
+            .await?;
         let with_description = args
             .get("include_description")
             .and_then(|v| v.as_bool())
@@ -408,60 +417,63 @@ impl HqTool for TaskListTool {
         // reaching up a layer for it).
         let topics_on = hq_db::owner_prefs::topics_on(
             &self.db,
-            hq_core::config::HqConfig::load()
+            hq_core::config::HqConfig::load_cached()
                 .map(|c| c.topics.enabled)
                 .unwrap_or(false),
         );
         let want_stale = args.get("stale").and_then(Value::as_bool).unwrap_or(false);
         let stale_hours = i64::try_from(self.settings.stale_hours()).unwrap_or(i64::MAX);
         let ttl = super::tools_lease::ttl_secs(&self.settings);
-        let (tasks, total) = self.db.with_conn(move |c| {
-            let scope = match &caller {
-                // A launched agent sees only the tasks it may use, so the scope is
-                // applied before paging and the total counts what it can see.
-                Some(session) => Some(crate::a2a::task_scope(c, session)?),
-                None => None,
-            };
-            let stale_ids: Option<std::collections::HashSet<String>> = if want_stale {
-                filter.status = Some(t::STATUS_IN_PROGRESS.to_string());
-                Some(
-                    t::stale_tasks(c, stale_hours, ttl, usize::MAX >> 1)?
-                        .into_iter()
-                        .map(|s| s.task_id)
-                        .collect(),
-                )
-            } else {
-                None
-            };
-            // A scope and a stale set are both "only these ids": ask the database for exactly
-            // them (the intersection when both apply), so paging and the total stay in SQL.
-            filter.ids = match (scope, stale_ids) {
-                (Some(scope), Some(stale)) => {
-                    Some(scope.into_iter().filter(|id| stale.contains(id)).collect())
-                }
-                (Some(only), None) | (None, Some(only)) => Some(only.into_iter().collect()),
-                (None, None) => None,
-            };
-            // A topic narrows the same way: only its ids, and a tag that names no topic finds
-            // nothing rather than everything.
-            if let Some(tag) = &topic_tag {
-                let ids: Vec<String> = match topics_on
-                    .then(|| hq_db::topics::store::resolve(c, tag))
-                    .transpose()?
-                    .flatten()
-                {
-                    Some(topic) => hq_db::topics::work::task_ids(c, &topic)?,
-                    None => Vec::new(),
+        let (tasks, total) = self
+            .db
+            .call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
+                let scope = match &caller {
+                    // A launched agent sees only the tasks it may use, so the scope is
+                    // applied before paging and the total counts what it can see.
+                    Some(session) => Some(crate::a2a::task_scope(c, session)?),
+                    None => None,
                 };
-                filter.ids = Some(match filter.ids.take() {
-                    Some(have) => have.into_iter().filter(|id| ids.contains(id)).collect(),
-                    None => ids.into_iter().collect(),
-                });
-            }
-            filter.limit = Some(limit);
-            filter.offset = offset;
-            Ok((t::list_tasks(c, &filter)?, t::count_tasks(c, &filter)?))
-        })?;
+                let stale_ids: Option<std::collections::HashSet<String>> = if want_stale {
+                    filter.status = Some(t::STATUS_IN_PROGRESS.to_string());
+                    Some(
+                        t::stale_tasks(c, stale_hours, ttl, usize::MAX >> 1)?
+                            .into_iter()
+                            .map(|s| s.task_id)
+                            .collect(),
+                    )
+                } else {
+                    None
+                };
+                // A scope and a stale set are both "only these ids": ask the database for exactly
+                // them (the intersection when both apply), so paging and the total stay in SQL.
+                filter.ids = match (scope, stale_ids) {
+                    (Some(scope), Some(stale)) => {
+                        Some(scope.into_iter().filter(|id| stale.contains(id)).collect())
+                    }
+                    (Some(only), None) | (None, Some(only)) => Some(only.into_iter().collect()),
+                    (None, None) => None,
+                };
+                // A topic narrows the same way: only its ids, and a tag that names no topic finds
+                // nothing rather than everything.
+                if let Some(tag) = &topic_tag {
+                    let ids: Vec<String> = match topics_on
+                        .then(|| hq_db::topics::store::resolve(c, tag))
+                        .transpose()?
+                        .flatten()
+                    {
+                        Some(topic) => hq_db::topics::work::task_ids(c, &topic)?,
+                        None => Vec::new(),
+                    };
+                    filter.ids = Some(match filter.ids.take() {
+                        Some(have) => have.into_iter().filter(|id| ids.contains(id)).collect(),
+                        None => ids.into_iter().collect(),
+                    });
+                }
+                filter.limit = Some(limit);
+                filter.offset = offset;
+                Ok((t::list_tasks(c, &filter)?, t::count_tasks(c, &filter)?))
+            })
+            .await?;
         // Full descriptions push a list past the MCP gateway's size cap, which cuts
         // the middle out of the JSON and silently drops tasks.
         let rows = tasks.iter().map(|task| {
@@ -610,35 +622,38 @@ impl HqTool for TaskGetTool {
             verdict,
             waiting,
             related,
-        ) = self.db.with_conn(move |c| {
-            let task =
-                t::get_task(c, &id)?.ok_or_else(|| anyhow::anyhow!("no task found for that id"))?;
-            crate::a2a::check_task_access(c, caller.as_deref(), &task.id)?;
-            let subtasks = t::list_subtasks(c, &task.id)?;
-            let dependents = t::list_dependents(c, &task.id)?;
-            let events = t::list_task_events(c, &task.id)?;
-            // A lease that went silent is closed first, so a crashed session is
-            // never shown as still working.
-            t::expire_stale_leases(c, ttl)?;
-            let sessions = t::list_work_sessions(c, &task.id, WORK_SESSIONS_SHOWN)?;
-            let time = t::time_summary(c, &task.id, ttl)?;
-            let links = t::list_task_links(c, &task.id)?;
-            let checkpoint = t::latest_checkpoint(c, &task.id)?;
-            let stale = t::is_stale_now(c, &task.id, stale_hours)?;
-            let verdict = t::latest_verdict(c, &task.id)?;
-            let waiting = t::waiting_state(c, &task)?;
-            // Work already done around the task. A tasks-scope caller is not shown other tasks'
-            // titles and links.
-            let related = if scoped {
-                Vec::new()
-            } else {
-                t::related_work(c, &task.id, t::MAX_RELATED)?
-            };
-            Ok::<_, anyhow::Error>((
-                task, subtasks, dependents, events, sessions, time, links, checkpoint, stale,
-                verdict, waiting, related,
-            ))
-        })?;
+        ) = self
+            .db
+            .call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
+                let task = t::get_task(c, &id)?
+                    .ok_or_else(|| anyhow::anyhow!("no task found for that id"))?;
+                crate::a2a::check_task_access(c, caller.as_deref(), &task.id)?;
+                let subtasks = t::list_subtasks(c, &task.id)?;
+                let dependents = t::list_dependents(c, &task.id)?;
+                let events = t::list_task_events(c, &task.id)?;
+                // A lease that went silent is closed first, so a crashed session is
+                // never shown as still working.
+                t::expire_stale_leases(c, ttl)?;
+                let sessions = t::list_work_sessions(c, &task.id, WORK_SESSIONS_SHOWN)?;
+                let time = t::time_summary(c, &task.id, ttl)?;
+                let links = t::list_task_links(c, &task.id)?;
+                let checkpoint = t::latest_checkpoint(c, &task.id)?;
+                let stale = t::is_stale_now(c, &task.id, stale_hours)?;
+                let verdict = t::latest_verdict(c, &task.id)?;
+                let waiting = t::waiting_state(c, &task)?;
+                // Work already done around the task. A tasks-scope caller is not shown other tasks'
+                // titles and links.
+                let related = if scoped {
+                    Vec::new()
+                } else {
+                    t::related_work(c, &task.id, t::MAX_RELATED)?
+                };
+                Ok::<_, anyhow::Error>((
+                    task, subtasks, dependents, events, sessions, time, links, checkpoint, stale,
+                    verdict, waiting, related,
+                ))
+            })
+            .await?;
         let mut value = task_json(&task);
         value["subtasks"] = json!(subtasks.iter().map(task_summary).collect::<Vec<_>>());
         value["dependents"] = json!(dependents.iter().map(task_summary).collect::<Vec<_>>());
@@ -815,7 +830,13 @@ impl HqTool for TaskUpdateTool {
         if matches!(
             patch.status.as_deref(),
             Some(t::STATUS_READY_FOR_REVIEW | t::STATUS_COMPLETE)
-        ) && let Some(current) = self.db.with_conn(|c| t::get_task(c, &id))?
+        ) && let Some(current) = self
+            .db
+            .call_waiting(hq_db::pool::INTERACTIVE_WAIT, {
+                let id = id.clone();
+                move |c| t::get_task(c, &id)
+            })
+            .await?
             && !matches!(
                 current.status.as_str(),
                 t::STATUS_READY_FOR_REVIEW | t::STATUS_COMPLETE
@@ -841,7 +862,7 @@ impl HqTool for TaskUpdateTool {
         let entering_in_progress = patch.status.as_deref() == Some(t::STATUS_IN_PROGRESS);
         // One transaction: the status and the dependency change commit together
         // or not at all, and "previous" is read under the same write lock.
-        let (task, previous, lease_warning, queued) = self.db.with_conn(move |c| {
+        let (task, previous, lease_warning, queued) = self.db.call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
             t::in_write_tx(c, |c| {
                 let previous = t::get_task(c, &id_for_update)?
                     .ok_or_else(|| anyhow::anyhow!("task {id_for_update} not found"))?;
@@ -890,7 +911,7 @@ impl HqTool for TaskUpdateTool {
                 }
                 Ok((task, previous, lease_warning, queued))
             })
-        })?;
+        }).await?;
         let became_ready_for_review = task.status == t::STATUS_READY_FOR_REVIEW
             && previous.status != t::STATUS_READY_FOR_REVIEW;
         // A web-UI approval item with text the caller chose, one per task: not for the tasks scope.
@@ -966,15 +987,18 @@ impl HqTool for TaskDeleteTool {
         let hints = ActorHints::from_args(&args, "actor");
         let settings = self.settings.clone();
         let target = id.clone();
-        let (ids, who) = self.db.with_conn(move |c| {
-            let who = hints.resolve(c, &settings, None)?.name;
-            let ids = if purge {
-                t::purge_task(c, &target, &who)?
-            } else {
-                t::archive_task(c, &target, cascade, &who)?
-            };
-            Ok((ids, who))
-        })?;
+        let (ids, who) = self
+            .db
+            .call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
+                let who = hints.resolve(c, &settings, None)?.name;
+                let ids = if purge {
+                    t::purge_task(c, &target, &who)?
+                } else {
+                    t::archive_task(c, &target, cascade, &who)?
+                };
+                Ok((ids, who))
+            })
+            .await?;
         let key = if purge { "purged" } else { "archived" };
         Ok(json!({ key: true, "deleted": true, "id": id, "deleted_ids": ids, "by": who }))
     }
@@ -1012,10 +1036,13 @@ impl HqTool for TaskRestoreTool {
         let id = task_ref(&args)?;
         let hints = ActorHints::from_args(&args, "actor");
         let settings = self.settings.clone();
-        let task = self.db.with_conn(move |c| {
-            let who = hints.resolve(c, &settings, None)?.name;
-            t::restore_task(c, &id, &who)
-        })?;
+        let task = self
+            .db
+            .call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
+                let who = hints.resolve(c, &settings, None)?.name;
+                t::restore_task(c, &id, &who)
+            })
+            .await?;
         Ok(task_json(&task))
     }
 }
@@ -1065,13 +1092,16 @@ impl HqTool for TaskCommentAddTool {
         let hints = ActorHints::from_args(&args, "author");
         let settings = self.settings.clone();
         let caller = crate::harness_session::caller_session(&args).map(str::to_string);
-        let comment = self.db.with_conn(move |c| {
-            let task = t::get_task(c, &task_id)?
-                .ok_or_else(|| anyhow::anyhow!("no task found for that id"))?;
-            crate::a2a::check_task_access(c, caller.as_deref(), &task.id)?;
-            let author = hints.resolve(c, &settings, Some(&task.id))?.name;
-            t::add_comment(c, &task.id, &author, &body, None)
-        })?;
+        let comment = self
+            .db
+            .call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
+                let task = t::get_task(c, &task_id)?
+                    .ok_or_else(|| anyhow::anyhow!("no task found for that id"))?;
+                crate::a2a::check_task_access(c, caller.as_deref(), &task.id)?;
+                let author = hints.resolve(c, &settings, Some(&task.id))?.name;
+                t::add_comment(c, &task.id, &author, &body, None)
+            })
+            .await?;
         Ok(json!({
             "id": comment.id,
             "task_id": comment.task_id,
@@ -1112,12 +1142,15 @@ impl HqTool for TaskCommentListTool {
     async fn execute(&self, args: Value) -> Result<Value> {
         let task_id = task_ref(&args)?;
         let caller = crate::harness_session::caller_session(&args).map(str::to_string);
-        let comments = self.db.with_conn(move |c| {
-            let task = t::get_task(c, &task_id)?
-                .ok_or_else(|| anyhow::anyhow!("no task found for that id"))?;
-            crate::a2a::check_task_access(c, caller.as_deref(), &task.id)?;
-            t::list_comments(c, &task.id)
-        })?;
+        let comments = self
+            .db
+            .call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
+                let task = t::get_task(c, &task_id)?
+                    .ok_or_else(|| anyhow::anyhow!("no task found for that id"))?;
+                crate::a2a::check_task_access(c, caller.as_deref(), &task.id)?;
+                t::list_comments(c, &task.id)
+            })
+            .await?;
         Ok(json!({
             "count": comments.len(),
             "comments": comments.iter().map(|c| json!({

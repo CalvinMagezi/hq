@@ -76,7 +76,7 @@ pub(crate) async fn copilot_usage_handler(
 ) -> Result<impl IntoResponse, ApiError> {
     let config = match state.hq_config.as_deref() {
         Some(c) => c.clone(),
-        None => HqConfig::load().unwrap_or_default(),
+        None => HqConfig::load_cached().unwrap_or_default(),
     };
     if !copilot_active(&config) {
         return Ok(Json(json!({ "active": false })));

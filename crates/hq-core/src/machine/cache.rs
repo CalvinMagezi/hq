@@ -17,12 +17,26 @@ pub fn refresh(vault_path: &Path) -> anyhow::Result<MachineProfile> {
     let profile = probe_machine(Some(vault_path));
     let system_dir = vault_path.join("_system");
     std::fs::create_dir_all(&system_dir)?;
-    std::fs::write(markdown_path(vault_path), render_markdown(&profile))?;
+    let markdown = render_markdown(&profile);
+    // Unchanged since the last probe: write nothing, only renew the file's age, which is what a
+    // prompt build reads to call a profile stale. Flash writes are a phone's battery.
+    if std::fs::read_to_string(markdown_path(vault_path)).is_ok_and(|old| old == markdown) {
+        touch(&markdown_path(vault_path));
+        return Ok(profile);
+    }
+    std::fs::write(markdown_path(vault_path), markdown)?;
     std::fs::write(
         json_path(vault_path),
         serde_json::to_string_pretty(&profile)?,
     )?;
     Ok(profile)
+}
+
+/// Sets a file's modified time to now without rewriting it. Best effort.
+fn touch(path: &Path) {
+    if let Ok(file) = std::fs::OpenOptions::new().write(true).open(path) {
+        let _ = file.set_modified(std::time::SystemTime::now());
+    }
 }
 
 /// Read the cached structured profile, if the daemon has written one.

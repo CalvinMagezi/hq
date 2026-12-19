@@ -345,7 +345,7 @@ pub(super) fn with_next_lane(report: &mut Value, harness: &str) {
     if !unavailable {
         return;
     }
-    let Ok(cfg) = hq_core::config::HqConfig::load() else {
+    let Ok(cfg) = hq_core::config::HqConfig::load_cached() else {
         return;
     };
     if let Some(next) = super::fallback::fallbacks_of(&cfg, harness).first() {

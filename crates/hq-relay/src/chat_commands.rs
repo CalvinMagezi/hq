@@ -223,7 +223,7 @@ fn unwatch(db: &Database, chat: &ChatRef<'_>, turn_ref: &str) -> String {
 /// `model` lists the backend chain; `model <name>` switches its primary.
 /// `cmd` is how the user types the command here, for the hints in the reply.
 pub(crate) fn model(name: &str, cmd: &str) -> String {
-    let config = hq_core::config::HqConfig::load().unwrap_or_default();
+    let config = hq_core::config::HqConfig::load_cached().unwrap_or_default();
     if name.is_empty() {
         if !config.backends.is_configured() {
             return format!(
@@ -419,7 +419,7 @@ pub(crate) async fn status_fields<K: Eq + Hash>(
         .await
         .get(key)
         .map_or(0, |s| s.messages.len());
-    let config = hq_core::config::HqConfig::load().unwrap_or_default();
+    let config = hq_core::config::HqConfig::load_cached().unwrap_or_default();
     StatusFields {
         model: session_info::resolve_session_model(&config),
         messages,

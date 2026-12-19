@@ -5,9 +5,23 @@ use std::path::PathBuf;
 use std::time::Duration;
 use tracing::{info, warn};
 
-/// How often the host is re-probed. Installs and `gh auth login` are the
+/// How often a computer is re-probed. Installs and `gh auth login` are the
 /// events that matter, and neither is frequent.
 const REFRESH_INTERVAL: Duration = Duration::from_secs(30 * 60);
+
+/// How often a phone is re-probed: about 30 subprocesses for tools a phone does not have, so a
+/// day is plenty. A prompt build calls the profile stale after six hours, so an unchanged probe
+/// renews the file's age instead of leaving it to age out (`hq_core::machine::refresh`).
+const MOBILE_REFRESH_INTERVAL: Duration = Duration::from_secs(24 * 3600);
+
+/// How often the host is re-probed on a given edition.
+pub fn refresh_interval(mobile: bool) -> Duration {
+    if mobile {
+        MOBILE_REFRESH_INTERVAL
+    } else {
+        REFRESH_INTERVAL
+    }
+}
 
 async fn refresh_once(vault_path: PathBuf) {
     // The probe fans out ~30 subprocesses; keep it off the async runtime.
@@ -24,12 +38,12 @@ async fn refresh_once(vault_path: PathBuf) {
     }
 }
 
-/// Probe once at startup, then every 30 minutes.
-pub fn spawn_machine_profile_loop(vault_path: PathBuf) {
+/// Probe once at startup, then every `every` ([`refresh_interval`]).
+pub fn spawn_machine_profile_loop(vault_path: PathBuf, every: Duration) {
     tokio::spawn(async move {
         refresh_once(vault_path.clone()).await;
 
-        let mut interval = tokio::time::interval(REFRESH_INTERVAL);
+        let mut interval = tokio::time::interval(every);
         interval.tick().await; // consume the immediate tick
         loop {
             interval.tick().await;

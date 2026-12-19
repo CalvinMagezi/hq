@@ -110,7 +110,7 @@ pub fn current_config() -> HqConfig {
     if let Some(cfg) = tests::override_config() {
         return cfg;
     }
-    HqConfig::load().unwrap_or_else(|e| {
+    HqConfig::load_cached().unwrap_or_else(|e| {
         tracing::warn!(error = %e, "brain guard could not read the config, so it assumes none");
         HqConfig::default()
     })

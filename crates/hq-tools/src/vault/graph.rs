@@ -60,7 +60,7 @@ impl VaultSearchTool {
 /// The on-device embedder when this instance embeds locally. A remote one is never used for
 /// queries: it would turn every search into a paid network call.
 pub fn configured_query_embedder() -> Option<(QueryEmbedder, String)> {
-    let config = hq_core::config::HqConfig::load().ok()?;
+    let config = hq_core::config::HqConfig::load_cached().ok()?;
     if !config.embeds_locally() {
         return None;
     }

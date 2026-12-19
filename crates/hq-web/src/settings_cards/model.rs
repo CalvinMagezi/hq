@@ -167,7 +167,7 @@ fn label_of(model: Option<&str>, backend: &str, list: &PickerList) -> String {
 }
 
 pub(super) async fn view(_state: &WsState) -> CardView {
-    let config = HqConfig::load().unwrap_or_default();
+    let config = HqConfig::load_cached().unwrap_or_default();
     build(&config, &picker_list(false).await)
 }
 
@@ -189,7 +189,7 @@ pub(super) async fn apply(state: &WsState, change: Change) -> Result<Applied, Re
     else {
         return Err(Refusal::BadValue("pick a model from the card".into()));
     };
-    let config = HqConfig::load().unwrap_or_default();
+    let config = HqConfig::load_cached().unwrap_or_default();
     let before = match hq_tools::model_control::Lent::of(&config).front {
         Some(lent) => lent.name,
         None => config.backends.primary,
@@ -223,7 +223,7 @@ pub(super) async fn apply(state: &WsState, change: Change) -> Result<Applied, Re
 
 /// One of the background rows: the model that takes it, or one of the three kinds of work.
 async fn apply_background(state: &WsState, change: Change) -> Result<Applied, Refusal> {
-    let config = HqConfig::load().unwrap_or_default();
+    let config = HqConfig::load_cached().unwrap_or_default();
     let current = config.backends.background.trim().to_string();
     let mut scope = config.backends.background_scope.clone();
     let (name, before, summary): (Option<String>, Value, String) = match change.key.as_str() {

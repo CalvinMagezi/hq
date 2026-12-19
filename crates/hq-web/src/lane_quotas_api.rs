@@ -28,7 +28,7 @@ pub(crate) async fn lane_quotas_handler(
 ) -> Result<impl IntoResponse, ApiError> {
     let config = match state.hq_config.as_deref() {
         Some(c) => c.clone(),
-        None => HqConfig::load().unwrap_or_default(),
+        None => HqConfig::load_cached().unwrap_or_default(),
     };
     let named = |v: Option<String>| v.filter(|s| !s.is_empty());
     let opts = Options {

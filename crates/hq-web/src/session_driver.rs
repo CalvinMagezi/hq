@@ -106,7 +106,7 @@ pub(crate) fn broadcast_sync(state: &WsState, thread_id: &str) {
 }
 
 pub(crate) fn agent_host_config(state: &WsState) -> hq_core::config::AgentHostConfig {
-    hq_core::config::HqConfig::load()
+    hq_core::config::HqConfig::load_cached()
         .ok()
         .map(|c| c.agent_host)
         .or_else(|| state.hq_config.as_ref().map(|c| c.agent_host.clone()))

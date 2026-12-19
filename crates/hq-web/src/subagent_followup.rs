@@ -8,30 +8,40 @@
 
 use serde_json::json;
 use std::sync::Arc;
-use std::time::Duration;
 
 use hq_agent::followup::{self, Followup};
 
 use crate::WsState;
 
-/// Short enough that a settled child is picked up well inside a minute.
-const PASS_EVERY: Duration = Duration::from_secs(10);
 const PLATFORM: &str = "web";
 const MODE: &str = "subagent_followup";
 
 pub(crate) fn spawn_subagent_followup(state: Arc<WsState>) {
     let claimant = format!("web-{}-{}", std::process::id(), uuid::Uuid::new_v4());
     tokio::spawn(async move {
-        let mut pass = tokio::time::interval(PASS_EVERY);
+        let mut changes = state.db.changes();
         loop {
-            pass.tick().await;
             run_pass(&state, &claimant).await;
+            // A settled child writes an event, which wakes this at once. Otherwise sleep until
+            // the soonest retry or stale claim (a chat that was busy), and never past ten minutes.
+            let next = state
+                .db
+                .with_conn(|c| {
+                    hq_db::subagent_runs::next_due_in(c, PLATFORM, chrono::Utc::now().timestamp())
+                })
+                .unwrap_or(Some(60));
+            changes
+                .wait(hq_db::changes::sleep_until(
+                    next,
+                    hq_db::changes::IDLE_FALLBACK,
+                ))
+                .await;
         }
     });
 }
 
 fn collaboration(state: &WsState) -> hq_core::config::CollaborationConfig {
-    hq_core::config::HqConfig::load()
+    hq_core::config::HqConfig::load_cached()
         .ok()
         .map(|c| c.collaboration)
         .or_else(|| state.hq_config.as_ref().map(|c| c.collaboration.clone()))

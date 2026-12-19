@@ -116,7 +116,7 @@ impl Handler {
             && is_message_author_allowed(&self.vault_path, user_id, &self.discord_allowed_user_ids)
                 .await;
         crate::chat_commands::login_reply(is_dm, is_owner, || {
-            let cfg = hq_core::config::HqConfig::load().ok()?;
+            let cfg = hq_core::config::HqConfig::load_cached().ok()?;
             crate::chat_commands::mint_login_link(&cfg, crate::chat_commands::DISCORD_LOGIN_LABEL)
         })
     }
@@ -183,7 +183,7 @@ impl Handler {
             effective_channel.get(),
             None,
             || {
-                let config = hq_core::config::HqConfig::load().ok()?;
+                let config = hq_core::config::HqConfig::load_cached().ok()?;
                 Database::open(&config.db_path()).ok().map(Arc::new)
             },
         );

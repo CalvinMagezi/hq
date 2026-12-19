@@ -107,7 +107,9 @@ pub(super) fn host_workspace_unasked(tool: &str, args: &Value, taint: &TaintTrac
     if tool != hq_tools::host_run::TOOL || taint.is_unattended() {
         return false;
     }
-    let cfg = hq_core::config::HqConfig::load().map(|c| c.agent_host).ok();
+    let cfg = hq_core::config::HqConfig::load_cached()
+        .map(|c| c.agent_host)
+        .ok();
     let (on, roots) = cfg
         .map(|c| (c.host_run_unasked_in_work_folders, c.host_run_work_roots))
         .unwrap_or((true, Vec::new()));

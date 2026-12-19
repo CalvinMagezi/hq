@@ -27,7 +27,7 @@ const DEFAULT_MESSAGES: i64 = 20;
 
 /// Whether Topics is on: the owner's own switch, or the config key.
 pub fn topics_on(db: &Database) -> bool {
-    let config_on = hq_core::config::HqConfig::load()
+    let config_on = hq_core::config::HqConfig::load_cached()
         .map(|c| c.topics.enabled)
         .unwrap_or(false);
     hq_db::owner_prefs::topics_on(db, config_on)

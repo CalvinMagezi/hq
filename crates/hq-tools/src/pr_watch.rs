@@ -622,7 +622,7 @@ impl PrWatchTool {
         let minutes = minutes_of(args)?;
         let host_name = crate::pr_merge::plain_host(args)?
             .or_else(|| crate::pr_merge::host_of_repo(&self.db, &prs[0].repo));
-        let cfg = hq_core::config::HqConfig::load()?.agent_host.publish;
+        let cfg = hq_core::config::HqConfig::load_cached()?.agent_host.publish;
         self.create_with(prs, minutes, host_name, &cfg, &|name| {
             crate::agent_host::host(name)
         })
