@@ -23,6 +23,8 @@ private const val GRID_ALPHA = 0.06f
 private const val DOT_SPACING_DP = 20f
 private const val DOT_ALPHA = 0.14f
 private const val FADE_END_ALPHA = 0.9f
+// The home mock-up shows the art at this strength so labels stay readable over it.
+private const val ART_ALPHA = 0.6f
 private const val GRID_SLOPE = 0.57735026f
 
 internal object WallpaperRenderer {
@@ -108,6 +110,7 @@ internal object WallpaperRenderer {
                 canvas.scale(geometry.scale, geometry.scale)
                 val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
                     xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
+                    alpha = (ART_ALPHA * 255).toInt()
                 }
                 canvas.drawBitmap(art, 0f, 0f, paint)
                 canvas.restoreToCount(save)
