@@ -259,3 +259,7 @@ They call `GET /api/adoption` and `GET /api/offers/replay`, which need the web t
 token (no MCP key reaches them). `HQ_PHONE_URL` points the script elsewhere than the bridge's
 `http://127.0.0.1:47480`. Do not pull `vault.db` or chats off the phone to read them elsewhere
 (`docs/security/ADOPTION_DATA.md`).
+
+## The HQ home screen package
+
+`online.agenthq.home` (module `:home`) is a separate app signed with the same release key and built with no network permission: `:home:assembleDebug` and `:home:assembleRelease` fail when its merged manifest asks for one. `release.yml` builds it beside the hub app and attaches `agent-hq-home-android.apk` and its `.sha256` to each release. Its hash and size are in the signed `android-channel.json` under `home`, so install it by checking that entry first. The hub app's updater ignores the `home` entry, and nothing installs the home package for the owner yet. An installer for the home package must also honour the top-level `withdrawn` and `rollout`: the `home` entry carries neither, and its `versionCode` equals the hub app's.

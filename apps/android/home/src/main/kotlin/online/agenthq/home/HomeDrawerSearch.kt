@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -68,7 +69,7 @@ internal fun AppDrawer(
     val launchMatch: (LaunchableApp) -> Unit = { app -> launch(app); dismiss() }
     val pane = stringResource(R.string.all_apps)
 
-    Column(Modifier.fillMaxSize().imePadding().semantics { paneTitle = pane }) {
+    Column(Modifier.fillMaxSize().imePadding().testTag("home-drawer").semantics { paneTitle = pane }) {
         Row(
             Modifier.fillMaxWidth().padding(bottom = Tokens.Gap),
             verticalAlignment = Alignment.CenterVertically,

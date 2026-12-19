@@ -13,6 +13,18 @@ interface ControlGate {
     /** A token when the rung is on and the action is a machine name; null means do not act. Every token must be passed to [end]. */
     fun begin(rung: Rung, actionName: String): String?
     fun end(token: String, actionName: String, rung: Rung, outcome: AuditLine.Outcome)
+
+    /** One audit line for something that must happen whether or not the owner's notices are on, such as putting the phone's settings back. */
+    fun record(rung: Rung, actionName: String, outcome: AuditLine.Outcome) {}
+}
+
+/** What reacts when the owner takes control back: a standing state HQ set, such as a mode, is put back as the owner had it. */
+interface ControlListener {
+    /** Stop was pressed, from the notice, Settings, or Stop everything. */
+    fun onStop(c: Context)
+
+    /** The owner turned [rung] off. */
+    fun onRungOff(c: Context, rung: Rung)
 }
 
 /**
@@ -26,6 +38,10 @@ object PhoneControl : ControlGate {
     @Volatile private var lastFlushMs = 0L
     private const val FLUSH_EVERY_MS = 60_000L
     @Volatile private var app: Context? = null
+    private val listeners = java.util.concurrent.CopyOnWriteArrayList<ControlListener>()
+
+    /** Registered once at start. Each one is called after the switches have changed, and one failing never stops the next. */
+    fun listen(l: ControlListener) { if (l !in listeners) listeners.add(l) }
 
     /** Called once from the application. Nothing here works before it. */
     fun attach(c: Context) { app = c.applicationContext }
@@ -45,7 +61,11 @@ object PhoneControl : ControlGate {
         ControlStore.update(c) { ControlCore.disable(it, rung) }
         ControlChip.sync(c, ControlStore.read(c))
         if (rung in before.on) audit(rung, "switch.off", AuditLine.Phase.Finished, AuditLine.Outcome.Ok)
+        listeners.forEach { runCatching { it.onRungOff(c, rung) } }
     }
+
+    override fun record(rung: Rung, actionName: String, outcome: AuditLine.Outcome) =
+        audit(rung, actionName, AuditLine.Phase.Finished, outcome)
 
     override fun begin(rung: Rung, actionName: String): String? {
         val c = ctx()
@@ -75,13 +95,14 @@ object PhoneControl : ControlGate {
 
     /**
      * The owner pressed Stop, on the notice, in Settings, or Stop everything from the app. It works with the screen on or off:
-     * every action ends, rungs 3 and 4 are revoked, and the notice goes. The owner's standing switches (1 and 2) are left as set.
+     * every action ends, every rung goes off, and the notice goes.
      */
     fun stop(c: Context = ctx()) {
         val before = ControlStore.read(c)
         val next = ControlStore.update(c) { ControlCore.stop(it) }
         ControlChip.sync(c, next)
         before.acting.values.toSet().ifEmpty { setOf(Rung.Shell) }.forEach { audit(it, "stop", AuditLine.Phase.Stopped, AuditLine.Outcome.Ok, c) }
+        listeners.forEach { runCatching { it.onStop(c) } }
     }
 
     /** The screen went off: rungs 3 and 4 do not outlive it. */

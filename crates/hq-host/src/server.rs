@@ -629,6 +629,8 @@ impl Conn {
                     .get("reason")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
+                // A phone session is permission to act: a locked-down host holds none.
+                crate::phone_adb::end_session();
                 Ok(json!({ "lockdown": self.host.lockdown(reason, "operator") }))
             }
             // Paths as this machine sees them, for a grant decided by an HQ that runs elsewhere.
@@ -835,6 +837,23 @@ impl Conn {
                 || m.starts_with("browser.") =>
             {
                 self.desk_arm(m, &params)
+            }
+            // The owner's phone through adb (`phone_adb`). Ending a session is always allowed, even
+            // on a locked-down host; nothing else is.
+            m if m.starts_with("phone.") => {
+                if m != "phone.stop"
+                    && let Some(lock) = self.host.lockdown_status()
+                {
+                    crate::phone_adb::end_session();
+                    return Err(body(
+                        "locked_down",
+                        format!(
+                            "this host is locked down ({}); nothing runs until it is unlocked there",
+                            lock.reason
+                        ),
+                    ));
+                }
+                crate::phone_adb::call(m, &params).map_err(|(code, message)| body(code, message))
             }
             m if m.starts_with("agent.") => self.agent_call(m, &params),
             other => Err(body("unknown_method", format!("no method {other:?}"))),

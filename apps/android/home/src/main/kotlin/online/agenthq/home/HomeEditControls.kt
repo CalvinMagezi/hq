@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -66,7 +67,8 @@ private fun animatorEnabled(resolver: ContentResolver): Boolean =
     Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
 
 @Composable
-internal fun HomeEditButtons(actions: HomeActions, addWidget: (() -> Unit)?) {
+internal fun HomeEditButtons(actions: HomeActions, addWidget: (() -> Unit)?, wallpaper: HomeWallpaper) {
+    val view = LocalView.current
     val styleLabel = when (actions.iconStyle) {
         IconStyle.System -> R.string.icon_style_system
         IconStyle.Squircle -> R.string.icon_style_squircle
@@ -78,6 +80,12 @@ internal fun HomeEditButtons(actions: HomeActions, addWidget: (() -> Unit)?) {
         verticalArrangement = Arrangement.spacedBy(Tokens.Gap),
     ) {
         if (addWidget != null) HomeButton(stringResource(R.string.add_widget), addWidget, pillModifier())
+        HomeButton(
+            stringResource(R.string.apply_wallpaper, stringResource(wallpaper.nextPreset.label)),
+            { wallpaper.applyNext(view.context.applicationContext, view.display) },
+            pillModifier(),
+            enabled = !wallpaper.applying,
+        )
         HomeButton(stringResource(R.string.edit_done), actions::finishEditing, pillModifier())
         val label = stringResource(R.string.icon_style, stringResource(styleLabel))
         HomeButton(label, actions::cycleIconStyle, pillModifier())

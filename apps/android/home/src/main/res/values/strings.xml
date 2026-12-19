@@ -26,6 +26,11 @@
   <string name="remove_from_home">Remove from home</string>
   <string name="edit_home">Edit home</string>
   <string name="edit_done">Done</string>
+  <string name="apply_wallpaper">Wallpaper: %1$s</string>
+  <string name="wallpaper_night">Night</string>
+  <string name="wallpaper_grid">Grid</string>
+  <string name="wallpaper_dusk">Dusk</string>
+  <string name="wallpaper_apply_failed">Couldn\'t set wallpaper</string>
   <string name="add_page">+</string>
   <string name="add_home_page">Add home page</string>
   <string name="reduce_motion">Reduce motion</string>

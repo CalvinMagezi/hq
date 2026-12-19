@@ -101,4 +101,9 @@ internal fun ControlCard() {
             NotifListenerRow(rungOn = Rung.Switches in state.on)
         }
     }
+    // What the small-switches switch unlocks. Each part reads the phone itself and shows nothing unless the switch is on.
+    if (Rung.Switches in state.on) {
+        ModesSection()
+        UsageSection()
+    }
 }

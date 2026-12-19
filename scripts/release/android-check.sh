@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Fails unless an APK is signed by the AgentHQ release key (and only that key) and has the public app id.
-#   android-check.sh APK
+#   android-check.sh APK [APP_ID]
+# APP_ID defaults to the hub app; the HQ home screen package is checked with its own id and the same key.
 # Prints "versionCode minSdk" on success. Needs apksigner and aapt2 from the Android SDK build-tools
 # (found through ANDROID_HOME or ANDROID_SDK_ROOT, or already on PATH).
 set -euo pipefail
@@ -9,9 +10,15 @@ set -euo pipefail
 # one cannot update installed copies.
 EXPECTED_CERT_SHA256="fc6b48a79fdc3dea9045864b7a09a0f9cc992cb24066a3d64391ff412a07295a"
 EXPECTED_APP_ID="online.agenthq.app"
+HOME_APP_ID="online.agenthq.home"
 
-[ $# -eq 1 ] && [ -f "$1" ] || { echo "usage: android-check.sh APK" >&2; exit 2; }
+[ $# -ge 1 ] && [ $# -le 2 ] && [ -f "$1" ] || { echo "usage: android-check.sh APK [APP_ID]" >&2; exit 2; }
 apk=$1
+if [ $# -eq 2 ]; then
+    # Only the two public ids may be named, so a typo cannot loosen the check.
+    [ "$2" = "$EXPECTED_APP_ID" ] || [ "$2" = "$HOME_APP_ID" ] || { echo "android-check.sh: unknown app id $2" >&2; exit 2; }
+    EXPECTED_APP_ID=$2
+fi
 
 sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
 if [ -n "$sdk" ]; then

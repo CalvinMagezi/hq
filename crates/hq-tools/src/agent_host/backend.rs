@@ -457,6 +457,20 @@ pub trait HostBackend: Send + Sync + std::fmt::Debug {
         })
     }
 
+    /// One `phone.*` method of the owner's phone, reached through adb from this computer
+    /// (`phone_adb`). Only the built-in host can; a host too old to know them answers
+    /// `unknown_method`.
+    fn phone(
+        &self,
+        _method: &str,
+        _params: &serde_json::Value,
+    ) -> Result<serde_json::Value, AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!("host '{}' cannot reach a phone", self.name()),
+        })
+    }
+
     /// One `e2e.*` method of the browser lanes this computer runs (`e2e`). Only the built-in host
     /// can; a host too old to know them answers `unknown_method`.
     fn lane(
@@ -828,6 +842,13 @@ impl<T: HostBackend + ?Sized> HostBackend for Arc<T> {
         params: &serde_json::Value,
     ) -> Result<serde_json::Value, AgentHostError> {
         (**self).desk_mod(method, params)
+    }
+    fn phone(
+        &self,
+        method: &str,
+        params: &serde_json::Value,
+    ) -> Result<serde_json::Value, AgentHostError> {
+        (**self).phone(method, params)
     }
     fn lane(
         &self,

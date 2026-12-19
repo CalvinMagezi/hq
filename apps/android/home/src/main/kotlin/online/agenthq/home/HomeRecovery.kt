@@ -2,18 +2,22 @@ package online.agenthq.home
 
 import android.app.Activity
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Process
 import android.provider.Settings
-import java.io.File
 
 private const val SAMSUNG_HOME = "com.sec.android.app.launcher"
+private const val CRASH_MARKER = "home-crashes.txt"
 
-internal class HomeCrashHandler(
-    private val guard: CrashGuard,
+internal class HomeCrashHandler private constructor(
+    context: Context,
     private val previous: Thread.UncaughtExceptionHandler?,
 ) : Thread.UncaughtExceptionHandler {
+    // Disk access during initialization would itself leave a gap in crash recording.
+    val guard = CrashGuard(marker = { context.filesDir?.resolve(CRASH_MARKER) })
+
     override fun uncaughtException(thread: Thread, failure: Throwable) {
         runCatching { guard.recordCrash() }
         if (previous != null) {
@@ -25,13 +29,12 @@ internal class HomeCrashHandler(
 
     companion object {
         @Synchronized
-        fun install(filesDir: File): CrashGuard {
-            val guard = CrashGuard(File(filesDir, "home-crashes.txt"))
+        fun install(context: Context): HomeCrashHandler {
             val previous = Thread.getDefaultUncaughtExceptionHandler()
-            if (previous !is HomeCrashHandler) {
-                Thread.setDefaultUncaughtExceptionHandler(HomeCrashHandler(guard, previous))
+            if (previous is HomeCrashHandler) return previous
+            return HomeCrashHandler(context, previous).also {
+                Thread.setDefaultUncaughtExceptionHandler(it)
             }
-            return guard
         }
     }
 }

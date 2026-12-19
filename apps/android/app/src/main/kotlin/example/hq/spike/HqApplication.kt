@@ -27,6 +27,8 @@ class HqApplication : Application() {
         if (!isMainProcess() || CrashMarker.tripped(filesDir)) return
         val app = this
         PhoneControl.attach(app)
+        // A mode HQ set is put back when the owner presses Stop or turns the switch off.
+        example.hq.spike.modes.ModeRunner.attach()
         // Rungs 3 and 4 do not outlive the screen. Registered here because Android does not deliver SCREEN_OFF to a manifest receiver.
         ContextCompat.registerReceiver(this, object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) = PhoneControl.screenOff(context)

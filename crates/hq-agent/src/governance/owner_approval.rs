@@ -180,6 +180,9 @@ pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
     if tool == hq_tools::e2e::TOOL {
         return hq_tools::e2e::changes_computer(args);
     }
+    if tool == hq_tools::phone_adb::TOOL {
+        return hq_tools::phone_adb::changes_phone(args);
+    }
     if tool == hq_tools::browser::TOOL {
         return hq_tools::browser::needs_owner_card(args);
     }
@@ -700,6 +703,10 @@ impl OwnerApproval {
         let taint = taint.or_else(|| {
             (because.tainted && tool == hq_tools::e2e::TOOL)
                 .then(|| hq_tools::e2e::TAINT_NOTE.to_string())
+        });
+        let taint = taint.or_else(|| {
+            (because.tainted && tool == hq_tools::phone_adb::TOOL)
+                .then(|| hq_tools::phone_adb::TAINT_NOTE.to_string())
         });
         let note = why_here
             .map(str::to_string)
