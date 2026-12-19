@@ -351,6 +351,23 @@ fn frames(rx: &mut tokio::sync::broadcast::Receiver<String>) -> Vec<serde_json::
     out
 }
 
+fn card_of(state: &WsState, ask_id: &str) -> serde_json::Value {
+    let item = hq_db::owner_asks::get(&state.db, ask_id)
+        .unwrap()
+        .unwrap()
+        .item_id
+        .unwrap();
+    crate::notifications_api::aggregate_notifications(&state.db, None, None, 50, true)
+        .unwrap()
+        .notifications
+        .into_iter()
+        .find(|n| n.id == format!("val_{item}"))
+        .expect("the ask is listed")
+        .metadata
+        .ask
+        .expect("an ask card")
+}
+
 #[tokio::test]
 async fn a_waiting_question_climbs_the_ladder_and_a_reversible_default_is_taken_at_the_end() {
     let state = state();
@@ -378,6 +395,7 @@ async fn a_waiting_question_climbs_the_ladder_and_a_reversible_default_is_taken_
     assert_eq!(ep.state, State::NeedsOwner);
     assert_eq!(ep.tries, 1);
     assert!(frames(&mut rx).iter().all(|f| f["type"] != "ask_nudge"));
+    assert!(card_of(&state, &with_default).get("nudge").is_none());
 
     // Try 2 and try 3 are the same question in fixed words, and nothing is written to the chat.
     for (n, last) in [(2u64, false), (3, true)] {
@@ -397,6 +415,10 @@ async fn a_waiting_question_climbs_the_ladder_and_a_reversible_default_is_taken_
         assert_eq!(nudges[0]["last"], last);
         assert_eq!(nudges[0]["count"], 1);
         assert_eq!(nudges[0]["item_ids"].as_array().unwrap().len(), 1);
+        // The card itself says how often it was repeated, for the phone that only polls.
+        let card = card_of(&state, &with_default);
+        assert_eq!(card["nudge"]["try"], n, "try {n}");
+        assert_eq!(card["nudge"]["last"], last, "try {n}");
     }
     let dormant = episode_of(&state, &thread);
     assert_eq!(dormant.state, State::Dormant);

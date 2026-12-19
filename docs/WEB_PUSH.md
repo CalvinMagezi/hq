@@ -227,7 +227,7 @@ helpers finished at night and nobody looked".
   them). After the third try it goes dormant: no pushes and no model turns until you come back.
 - Questions HQ put on a card (`ask_owner`) ride the same ladder with no wrap turn: the card's own push is
   try 1 (held to the morning in quiet hours), try 2 comes 30 minutes later and try 3 two hours after that,
-  each an `ask_nudge` socket frame (`count`, `try`, `last`, `item_ids`) plus one web push in fixed words
+  each an `ask_nudge` socket frame (`count`, `try`, `last`, `item_ids`) plus one web push in fixed words, and the card's `metadata.ask.nudge` (`{try, last}`, only while it waits) for a phone that only polls the list
   ("HQ needs you"). A card you answer, dismiss or snooze ends the ladder. Only a question the model marked
   `urgency: now` that also names money, access, deletion or publishing may ring once in quiet hours (its
   first push); repeats never do. After the third try, a question with a reversible default (R0, one

@@ -44,7 +44,17 @@ fn status_word(ask: &Ask, state: AskState, parked: bool, now: i64) -> &'static s
 }
 
 /// `metadata.ask` of an Inbox item.
-pub(crate) fn card(ask: &Ask, state: AskState, parked: bool, now: i64) -> Value {
+///
+/// `nudge` is how often the pulse has put the waiting questions to the owner again (try 2 or 3, and
+/// whether it was the last call): the phone's background notifier polls the list, so the card
+/// carries the state and the phone posts its notice again when the try number rises.
+pub(crate) fn card(
+    ask: &Ask,
+    state: AskState,
+    parked: bool,
+    now: i64,
+    nudge: Option<(u32, bool)>,
+) -> Value {
     let questions: Vec<AskQuestion> = parse(Some(&ask.questions_json));
     let risk = Risk::parse(&ask.risk).unwrap_or(Risk::R2);
     let mut v = json!({
@@ -83,6 +93,13 @@ pub(crate) fn card(ask: &Ask, state: AskState, parked: bool, now: i64) -> Value 
             ask.snoozed_until.filter(|at| *at > now).map(Value::from),
         );
         put(&mut v, "quick", ask::quick(&questions, risk));
+        if ask.snoozed_until.is_none_or(|at| at <= now) {
+            put(
+                &mut v,
+                "nudge",
+                nudge.map(|(try_n, last)| json!({ "try": try_n, "last": last })),
+            );
+        }
     }
     if state == AskState::Answered {
         let answers: Answers = parse(ask.answers_json.as_deref());
@@ -123,7 +140,13 @@ pub(crate) fn row_view(
     let state = owner_asks::state_of(&ask, item_state, engagement, None, now);
     let waiting = state == AskState::Waiting;
     Some(RowView {
-        card: card(&ask, state, parked, now),
+        card: card(
+            &ask,
+            state,
+            parked,
+            now,
+            waiting.then(|| hq_db::pulse::ask_nudge(conn)).flatten(),
+        ),
         notice: waiting.then(|| notice(&ask)),
         actions: waiting.then(|| WAITING_ACTIONS.iter().map(|a| a.to_string()).collect()),
     })

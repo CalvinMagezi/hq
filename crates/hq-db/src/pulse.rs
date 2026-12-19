@@ -304,6 +304,23 @@ pub fn default_of(ask: &crate::owner_asks::Ask) -> Option<(String, String)> {
         .then(|| (q.id.clone(), default.option))
 }
 
+/// How many times the waiting question cards have been put to the owner (2 or 3: try 1 is the card's
+/// own notice) and whether that was the last call. `None` while the ladder has not repeated them.
+/// One indexed read, for the card the apps draw.
+pub fn ask_nudge(conn: &Connection) -> Option<(u32, bool)> {
+    let tries: i64 = conn
+        .query_row(
+            "SELECT tries FROM pulse_episodes
+             WHERE ask_ref LIKE 'ask:%' AND state IN ('needs_owner', 'dormant') LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten()?;
+    (tries >= 2).then(|| (tries as u32, tries as u32 >= hq_core::pulse::MAX_TRIES))
+}
+
 /// Whether HQ answered this ask itself, after three unanswered tries.
 pub fn default_taken(conn: &Connection, ask_id: &str) -> Result<bool> {
     Ok(conn
