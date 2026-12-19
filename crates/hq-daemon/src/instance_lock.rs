@@ -13,7 +13,7 @@ use tracing::{debug, info, warn};
 const LOCK_FILE: &str = "_system/.daemon-lock";
 
 /// If a lock file is older than this (seconds), consider it stale regardless of PID.
-const STALE_THRESHOLD_SECS: u64 = 300; // 5 minutes (heartbeat touches every tick)
+const STALE_THRESHOLD_SECS: u64 = 300; // 5 minutes (the daemon touches the lock every minute)
 
 #[derive(Serialize, Deserialize)]
 struct LockBody {
@@ -99,7 +99,8 @@ impl DaemonLock {
         }
     }
 
-    /// Touch the lock file's mtime to signal liveness. Called every tick.
+    /// Touch the lock file's mtime to signal liveness. The daemon calls it once a minute; a lock
+    /// older than the stale threshold counts as abandoned.
     pub fn heartbeat(&self) -> Result<()> {
         let now = filetime::FileTime::now();
         filetime::set_file_mtime(&self.path, now).context("failed to touch daemon lock")?;

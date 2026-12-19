@@ -28,6 +28,7 @@ use crate::{
     config::{EdgeConfig, LimitsConfig},
     hello::{MAX_HELLO_BYTES, read_client_hello},
     limits::{PendingGuard, PendingLimiter, TokenBucket},
+    link::{Change, Link, plain},
     pipe::{PipeEnd, PipeLimits, pipe},
     registry::{Registered, Registry, device_label},
     relay::{RelayHost, RelayParams, RelayTls},
@@ -124,9 +125,51 @@ struct DeviceState {
     /// streams of other clients may still be running on them, but they stay known so that a
     /// revoke closes them too and so they are let go once those streams must have ended.
     retired: Mutex<Vec<(Connection, std::time::Instant)>>,
+    /// Whether the device answered the last time, so the log says when it stops and starts.
+    link: Mutex<Link>,
 }
 
 impl DeviceState {
+    /// The device answered. Logs once when it had been unreachable, or on the first contact.
+    fn note_reached(&self, label: &str) {
+        let change = {
+            let mut link = self.link.lock().unwrap_or_else(|e| e.into_inner());
+            link.reached(std::time::Instant::now())
+        };
+        if let Change::Up { was_down_for } = change {
+            match was_down_for {
+                Some(gap) => tracing::info!(
+                    device = &label[..LOG_PREFIX],
+                    down_for = %plain(gap),
+                    "device reachable again"
+                ),
+                None => tracing::info!(device = &label[..LOG_PREFIX], "device reachable"),
+            }
+        }
+    }
+
+    /// The device could not be reached in time. Logs once per outage with how long ago it last
+    /// answered, so a sleeping phone is told apart from a broken edge.
+    fn note_unreachable(&self, label: &str) {
+        let change = {
+            let mut link = self.link.lock().unwrap_or_else(|e| e.into_inner());
+            link.failed(std::time::Instant::now())
+        };
+        if let Change::Down { last_reached_ago } = change {
+            match last_reached_ago {
+                Some(ago) => tracing::info!(
+                    device = &label[..LOG_PREFIX],
+                    last_reached_ago = %plain(ago),
+                    "device unreachable"
+                ),
+                None => tracing::info!(
+                    device = &label[..LOG_PREFIX],
+                    "device unreachable (not reached since the edge started)"
+                ),
+            }
+        }
+    }
+
     /// The connection the edge holds to the device, if it is still open.
     async fn live_connection(&self) -> Option<Connection> {
         let cached = self.conn.lock().await;
@@ -517,6 +560,7 @@ impl Shared {
                     )),
                     conn: tokio::sync::Mutex::new(None),
                     retired: Mutex::new(Vec::new()),
+                    link: Mutex::new(Link::default()),
                 })
             })
             .clone()
@@ -536,14 +580,16 @@ impl Shared {
             tcp.write_all(&reached.first).await?;
             Ok::<_, anyhow::Error>(reached)
         };
+        let label = device_label(&device.id);
         let Ok(Ok(Reached { send, recv, .. })) =
             tokio::time::timeout(self.limits.dial_timeout(), setup).await
         else {
             inc(&self.stats.dial_failed);
+            state.note_unreachable(&label);
             return;
         };
+        state.note_reached(&label);
         inc(&self.stats.forwarded);
-        let label = device_label(&device.id);
         tracing::debug!(device = &label[..LOG_PREFIX], "forwarding a connection");
         let end = pipe(
             tcp.into_split(),

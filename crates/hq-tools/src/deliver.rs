@@ -220,9 +220,7 @@ fn deliver(vault: &Path, raw: &Path, name: Option<&str>) -> Result<Value> {
     let dir = vault.join(exports_month_dir());
     std::fs::create_dir_all(&dir)?;
     let dest = unique_path(&dir, &stem, kind.ext);
-    let part = dest.with_extension(format!("{}.part", kind.ext));
-    std::fs::write(&part, &bytes)?;
-    std::fs::rename(&part, &dest)?;
+    hq_core::fs_atomic::write_atomic(&dest, &bytes)?;
     let rel = dest.strip_prefix(&vault)?.to_string_lossy().into_owned();
     Ok(result(&vault, &rel))
 }

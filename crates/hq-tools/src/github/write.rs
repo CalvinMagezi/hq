@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use super::app::{AppClient, Step, Store};
 use super::changes::{Change, changes};
 use super::tarball::{Base, load_base};
-use super::{API_HOST_URL, InFlight, USER_AGENT, clone_root, records_root, repo, text};
+use super::{API_HOST_URL, InFlight, clone_root, records_root, repo, text};
 use crate::harness_session::edge::machine::SyntaxRejected;
 use hq_tool_api::registry::HqTool;
 
@@ -300,11 +300,7 @@ struct Api {
 
 impl Api {
     fn new(base: &str, repo: &str, token: String) -> Result<Self> {
-        let client = reqwest::Client::builder()
-            .timeout(REQUEST_TIMEOUT)
-            .user_agent(USER_AGENT)
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
+        let client = super::pinned_client(REQUEST_TIMEOUT)?;
         Ok(Self {
             client,
             base: base.to_string(),
@@ -550,12 +546,10 @@ fn remember_pushed(records: &Path, branch: &str, commit: &str) -> Result<()> {
     let excess = shas.len().saturating_sub(PUSHED_KEPT);
     shas.drain(..excess);
     std::fs::create_dir_all(records)?;
-    let tmp = records.join(format!(
-        "{PUSHED_RECORD_FILE}.{}.tmp",
-        uuid::Uuid::new_v4().simple()
-    ));
-    std::fs::write(&tmp, serde_json::to_vec_pretty(&all)?)?;
-    std::fs::rename(&tmp, records.join(PUSHED_RECORD_FILE))?;
+    hq_core::fs_atomic::write_atomic(
+        &records.join(PUSHED_RECORD_FILE),
+        &serde_json::to_vec_pretty(&all)?,
+    )?;
     Ok(())
 }
 

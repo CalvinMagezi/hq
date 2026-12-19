@@ -89,9 +89,7 @@ fn save(vault: &Path, plan: &Plan) -> Result<()> {
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = file.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec(plan)?)?;
-    std::fs::rename(&tmp, &file)?;
+    hq_core::fs_atomic::write_atomic(&file, &serde_json::to_vec(plan)?)?;
     Ok(())
 }
 

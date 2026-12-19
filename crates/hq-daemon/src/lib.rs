@@ -10,6 +10,7 @@ pub mod instance_lock;
 pub mod machine_profile;
 pub mod memory;
 pub mod notif_gate;
+pub mod run_files;
 pub mod task_state;
 pub mod turn_reconciler;
 pub mod user_model;

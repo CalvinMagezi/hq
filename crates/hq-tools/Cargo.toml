@@ -35,7 +35,7 @@ url = { workspace = true }
 sha2 = { workspace = true }
 # Pure-Rust git for the hq-edge repository cache (shallow clone, delta fetch). The network client
 # is the blocking one over rustls; no libgit2, no libcurl.
-gix = { version = "0.91", default-features = false, features = ["sha1", "blocking-network-client", "blocking-http-transport-reqwest-rust-tls", "worktree-mutation"] }
+gix = { optional = true, version = "0.91", default-features = false, features = ["sha1", "blocking-network-client", "blocking-http-transport-reqwest-rust-tls", "worktree-mutation"] }
 # Hand-tuned SHA-256 for the Mojeek proof of work; already in the tree through rustls.
 ring = "0.17"
 hex = { workspace = true }
@@ -57,6 +57,9 @@ default = [
 # default-on today, matching every build that exists; a future non-default
 # build is what would actually exercise turning one off.
 gws = []
+# The pure-Rust git mirror of the `hq-edge` repository cache (`gix`, about 57 crates). Nothing calls
+# it yet (docs/techdebt/edge-cache-not-wired-to-clone.md), so it is off until it is wired.
+edge-cache = ["dep:gix"]
 # Test doubles other crates' tests use (a scripted host).
 test-support = []
 

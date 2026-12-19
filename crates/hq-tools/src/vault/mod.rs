@@ -498,4 +498,62 @@ mod instruction_folder_tests {
         // The vault root still lists.
         list.execute(json!({})).await.unwrap();
     }
+
+    /// With no range the first page comes back with where to go on; a range is exact. The hash
+    /// is of the whole file either way, so a write that names it still works after a paged read.
+    #[tokio::test]
+    async fn a_long_note_is_read_a_page_at_a_time_and_the_hash_is_of_the_whole_file() {
+        let (dir, vault) = vault();
+        let rel = "Notebooks/long.md";
+        let body: String = (1..=1000).map(|n| format!("line {n}\n")).collect();
+        std::fs::create_dir_all(dir.path().join("Notebooks")).unwrap();
+        std::fs::write(dir.path().join(rel), &body).unwrap();
+        let read = VaultReadTool::new(vault.clone());
+
+        let first = read.execute(json!({"path": rel})).await.unwrap();
+        assert_eq!(first["total_lines"], 1000);
+        assert_eq!(first["end_line"], 400);
+        assert_eq!(first["more"], true);
+        assert_eq!(first["next_start_line"], 401);
+        let text = first["content"].as_str().unwrap();
+        assert!(text.starts_with("line 1\n") && text.ends_with("line 400"));
+        assert_eq!(
+            first["content_hash"],
+            json!(hq_db::search::content_hash(&body))
+        );
+
+        // The next page, by the number the first one gave.
+        let next = read
+            .execute(json!({"path": rel, "start_line": 401, "end_line": 1000}))
+            .await
+            .unwrap();
+        assert!(next.get("more").is_none());
+        assert_eq!(next["content_hash"], first["content_hash"]);
+        assert!(next["content"].as_str().unwrap().ends_with("line 1000"));
+
+        // A short note is whole, with no page marks.
+        std::fs::write(dir.path().join("Notebooks/short.md"), "one\ntwo\n").unwrap();
+        let short = read
+            .execute(json!({"path": "Notebooks/short.md"}))
+            .await
+            .unwrap();
+        assert!(short.get("more").is_none());
+        assert_eq!(short["end_line"], 2);
+    }
+
+    /// A few very long lines are held to the character cap, not only the line cap.
+    #[tokio::test]
+    async fn a_page_of_very_long_lines_stops_at_the_character_cap() {
+        let (dir, vault) = vault();
+        let wide = "x".repeat(10_000);
+        let body: String = (0..20).map(|_| format!("{wide}\n")).collect();
+        std::fs::create_dir_all(dir.path().join("Notebooks")).unwrap();
+        std::fs::write(dir.path().join("Notebooks/wide.md"), body).unwrap();
+        let first = VaultReadTool::new(vault.clone())
+            .execute(json!({"path": "Notebooks/wide.md"}))
+            .await
+            .unwrap();
+        assert_eq!(first["end_line"], 3, "three lines of 10,000 fit in 40,000");
+        assert_eq!(first["next_start_line"], 4);
+    }
 }

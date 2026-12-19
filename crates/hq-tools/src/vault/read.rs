@@ -9,6 +9,12 @@ use std::sync::Arc;
 use super::{note_to_json, validate_path_in_vault};
 use hq_tool_api::registry::HqTool;
 
+/// The most lines `vault_read` returns when the caller names no range.
+const DEFAULT_PAGE_LINES: usize = 400;
+/// The most characters it returns for that default page, so a note of a few very long lines does
+/// not slip through the line cap.
+const DEFAULT_PAGE_CHARS: usize = 40_000;
+
 /// Read a single note by relative path with line slicing options.
 pub struct VaultReadTool {
     vault: Arc<VaultClient>,
@@ -31,7 +37,7 @@ impl HqTool for VaultReadTool {
     }
 
     fn description(&self) -> &str {
-        "Read a vault note by relative path. Supports line range slicing (start_line, end_line) for token efficiency."
+        "Read a vault note by relative path. With no range it returns the first page (about 400 lines) and `next_start_line` when there is more; pass start_line and end_line for any other part."
     }
 
     fn parameters(&self) -> Value {
@@ -40,7 +46,7 @@ impl HqTool for VaultReadTool {
             "properties": {
                 "path": { "type": "string", "description": "Relative path inside the vault (e.g. Notebooks/Projects/foo.md)" },
                 "start_line": { "type": "integer", "description": "Optional 1-indexed start line" },
-                "end_line": { "type": "integer", "description": "Optional 1-indexed end line" },
+                "end_line": { "type": "integer", "description": "Optional 1-indexed end line. With neither line given the first page is returned" },
                 "include_frontmatter": { "type": "boolean", "description": "Include YAML frontmatter metadata (default true)", "default": true }
             },
             "required": ["path"]
@@ -69,7 +75,9 @@ impl HqTool for VaultReadTool {
 
         let vault = self.vault.clone();
         let path_owned = path.to_string();
-        let note = tokio::task::spawn_blocking(move || vault.read_note(&path_owned)).await??;
+        // One read of the file gives the note and the text the hash is taken from.
+        let (note, raw) =
+            tokio::task::spawn_blocking(move || vault.read_note_with_raw(&path_owned)).await??;
 
         let lines: Vec<&str> = note.content.lines().collect();
         let total_lines = lines.len();
@@ -96,8 +104,10 @@ impl HqTool for VaultReadTool {
                 let end_idx = e.min(total_lines);
                 (lines[..end_idx].join("\n"), 1, end_idx)
             }
-            _ => (note.content.clone(), 1, total_lines),
+            _ => first_page(&lines),
         };
+        // With no range asked for, a note longer than a page comes back as its first page.
+        let paged = start_line.is_none() && end_line.is_none() && eff_end < total_lines;
 
         let mut out = json!({
             "path": note.path,
@@ -110,12 +120,33 @@ impl HqTool for VaultReadTool {
             "modified_at": note.modified_at.to_rfc3339(),
             // Of the whole file, whatever slice was asked for. Send it back as `if_hash` on a
             // write to refuse it if someone changed the note meanwhile.
-            "content_hash": crate::provenance::note_hash(self.vault.vault_path(), &note.path),
+            "content_hash": hq_db::search::content_hash(&raw),
         });
+        if paged {
+            out["more"] = json!(true);
+            out["next_start_line"] = json!(eff_end + 1);
+        }
         // The whole note is judged, whatever slice was asked for.
         super::attach_freshness(self.vault.vault_path(), &note, &mut out);
         Ok(out)
     }
+}
+
+/// The first page of a note: up to [`DEFAULT_PAGE_LINES`] lines and [`DEFAULT_PAGE_CHARS`]
+/// characters, always at least one line when the note has any. Returns the text and the 1-indexed
+/// first and last line it covers.
+fn first_page(lines: &[&str]) -> (String, usize, usize) {
+    let mut chars = 0usize;
+    let mut take = 0usize;
+    for line in lines.iter().take(DEFAULT_PAGE_LINES) {
+        let next = chars + line.chars().count() + 1;
+        if take > 0 && next > DEFAULT_PAGE_CHARS {
+            break;
+        }
+        chars = next;
+        take += 1;
+    }
+    (lines[..take].join("\n"), 1, take)
 }
 
 // ─── VaultOutlineTool ───────────────────────────────────────────

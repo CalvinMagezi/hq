@@ -114,47 +114,13 @@ pub async fn run_vault_cleanup(vault_path: &Path, db: &Database) -> Result<()> {
     Ok(())
 }
 
-/// Weekly VACUUM and WAL checkpoint for all vault SQLite databases.
-/// Reclaims fragmented pages from vault.db and checkpoints large WAL files.
-pub async fn run_db_vacuum(vault_path: &Path, db: &Database) -> Result<()> {
-    // 1. PRAGMA incremental_vacuum on the main vault.db
+/// Weekly incremental vacuum of `vault.db`, which reclaims fragmented pages.
+pub async fn run_db_vacuum(_vault_path: &Path, db: &Database) -> Result<()> {
     db.with_conn(|conn| {
         conn.execute_batch("PRAGMA incremental_vacuum(2000);")?;
         Ok(())
     })?;
     info!("vault.db incremental vacuum complete");
-
-    // 2. Walk all .db files in _embeddings/ and checkpoint WAL if >50MB
-    let embeddings_dir = vault_path.join("_embeddings");
-    if embeddings_dir.exists() {
-        let entries = std::fs::read_dir(&embeddings_dir)?;
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("db") {
-                continue;
-            }
-            let wal_path = path.with_extension("db-wal");
-            let wal_size = std::fs::metadata(&wal_path).map(|m| m.len()).unwrap_or(0);
-            if wal_size > 50 * 1024 * 1024 {
-                // WAL > 50MB — force checkpoint and truncate
-                match rusqlite::Connection::open(&path) {
-                    Ok(conn) => {
-                        let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
-                        info!(
-                            db = %path.display(),
-                            wal_mb = wal_size / 1024 / 1024,
-                            "WAL truncated"
-                        );
-                    }
-                    Err(e) => {
-                        // DB may be locked — non-fatal, log and skip
-                        info!(db = %path.display(), error = %e, "skipped WAL checkpoint (locked)");
-                    }
-                }
-            }
-        }
-    }
-
     Ok(())
 }
 

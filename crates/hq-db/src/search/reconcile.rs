@@ -411,14 +411,67 @@ fn prefix_range(prefix: &str) -> (String, String) {
     (prefix.to_string(), upper)
 }
 
-fn load_known_hashes(conn: &Connection, prefix: &str) -> Result<HashMap<String, String>> {
+/// What the index recorded about a note the last time the scan read it.
+struct Known {
+    hash: String,
+    /// When the scan recorded it (`sync_state.synced_at`, seconds).
+    synced_at: i64,
+    /// The file's time and size as the note index holds them, when it has a row that agrees
+    /// with `hash`. Together with `synced_at` this lets a scan skip reading an unchanged file.
+    stat: Option<(i64, i64)>,
+}
+
+fn load_known(conn: &Connection, prefix: &str) -> Result<HashMap<String, Known>> {
     let (lower, upper) = prefix_range(prefix);
-    let mut stmt =
-        conn.prepare("SELECT path, content_hash FROM sync_state WHERE path >= ?1 AND path < ?2")?;
+    let mut stmt = conn.prepare(
+        "SELECT s.path, s.content_hash, s.synced_at, n.mtime, n.size, n.hash
+           FROM sync_state s LEFT JOIN note_index n ON n.path = s.path
+          WHERE s.path >= ?1 AND s.path < ?2",
+    )?;
     let rows = stmt.query_map([&lower, &upper], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        let hash: String = r.get(1)?;
+        let index_hash: Option<String> = r.get(5)?;
+        let stat = match (r.get::<_, Option<i64>>(3)?, r.get::<_, Option<i64>>(4)?) {
+            (Some(mtime), Some(size)) if index_hash.as_deref() == Some(hash.as_str()) => {
+                Some((mtime, size))
+            }
+            _ => None,
+        };
+        Ok((
+            r.get::<_, String>(0)?,
+            Known {
+                hash,
+                synced_at: r.get(2)?,
+                stat,
+            },
+        ))
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// A file whose time and size are what the index recorded, and whose time is older than the
+/// moment the scan recorded it, has not changed: the scan can skip reading and hashing it.
+///
+/// The "older than" margin is the racy-timestamp rule: a write in the same second as the scan
+/// can leave the same time and size with new text, so a file that new is always read again.
+fn unchanged_by_stat(abs: &Path, known: &Known) -> bool {
+    let Some((mtime, size)) = known.stat else {
+        return false;
+    };
+    let Ok(meta) = std::fs::metadata(abs) else {
+        return false;
+    };
+    let Some(file_mtime) = meta
+        .modified()
+        .ok()
+        .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|d| i64::try_from(d.as_secs()).ok())
+    else {
+        return false;
+    };
+    file_mtime == mtime
+        && i64::try_from(meta.len()).is_ok_and(|len| len == size)
+        && file_mtime + 2 <= known.synced_at
 }
 
 /// Every path under `prefix` that any derived table still holds. A note written through a tool
@@ -480,13 +533,18 @@ fn sync_tree(conn: &Connection, notebooks_dir: &Path, subtree: Option<&str>) -> 
         ),
         Some(rel_dir) => (walk_subtree(vault_path, rel_dir), format!("{rel_dir}/")),
     };
-    let known = load_known_hashes(conn, &prefix)?;
+    let known = load_known(conn, &prefix)?;
     report.unlisted_dirs = walk.unlisted.len();
 
     let mut seen: HashSet<&str> = HashSet::with_capacity(walk.files.len());
     for (abs, rel) in &walk.files {
         seen.insert(rel);
-        match reconcile_file(conn, abs, rel, known.get(rel).map(String::as_str)) {
+        let known_note = known.get(rel);
+        if known_note.is_some_and(|k| unchanged_by_stat(abs, k)) {
+            report.unchanged += 1;
+            continue;
+        }
+        match reconcile_file(conn, abs, rel, known_note.map(|k| k.hash.as_str())) {
             Ok(PathOutcome::Indexed) => report.indexed += 1,
             Ok(PathOutcome::Removed) => report.removed += 1,
             Ok(_) => report.unchanged += 1,

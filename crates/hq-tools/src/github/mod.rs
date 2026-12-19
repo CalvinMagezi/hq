@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 use std::time::Duration;
 
 use hq_tool_api::registry::HqTool;
@@ -305,18 +305,82 @@ async fn http_get_as(
     max_chars: usize,
     token: Option<&str>,
 ) -> Result<String> {
-    let client = reqwest::Client::builder()
-        .timeout(COMMAND_TIMEOUT)
-        .user_agent(USER_AGENT)
-        .build()?;
+    let client = read_client()?;
     let url = format!("{API_HOST_URL}{path}");
     let resp = tarball::authed(&client, &url, accept, token).send().await?;
     let status = resp.status();
-    let body = resp.text().await?;
+    let body = read_capped(resp, max_chars).await?;
     if !status.is_success() {
         bail!("GitHub returned {status}: {}", cap(body));
     }
-    Ok(cap_to(body, max_chars))
+    Ok(body)
+}
+
+/// The client for the read tools, built once. A client holds a connection pool and the TLS
+/// roots; building one per call parsed the certificate store again on every read, on a phone.
+fn read_client() -> Result<reqwest::Client> {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    shared_client(&CLIENT, || {
+        reqwest::Client::builder()
+            .timeout(COMMAND_TIMEOUT)
+            .user_agent(USER_AGENT)
+            .build()
+    })
+}
+
+/// The one client in `cell`, built by `build` the first time. A `reqwest::Client` is a shared
+/// handle, so the copy returned shares the pool.
+fn shared_client(
+    cell: &'static OnceLock<reqwest::Client>,
+    build: impl FnOnce() -> reqwest::Result<reqwest::Client>,
+) -> Result<reqwest::Client> {
+    if let Some(client) = cell.get() {
+        return Ok(client.clone());
+    }
+    let built = build()?;
+    Ok(cell.get_or_init(|| built).clone())
+}
+
+/// A client that never follows a redirect, for calls that carry a token: `timeout` is how long
+/// one request may take. Shared by the GitHub App and the write path, one per timeout.
+fn pinned_client(timeout: Duration) -> Result<reqwest::Client> {
+    static SHORT: OnceLock<reqwest::Client> = OnceLock::new();
+    static LONG: OnceLock<reqwest::Client> = OnceLock::new();
+    let cell = if timeout <= Duration::from_secs(30) {
+        &SHORT
+    } else {
+        &LONG
+    };
+    shared_client(cell, || {
+        reqwest::Client::builder()
+            .timeout(timeout)
+            .user_agent(USER_AGENT)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+    })
+}
+
+/// The response body as text, reading no more than `max_chars` worth of it. A UTF-8 character is
+/// at most four bytes, so four bytes a character is the most the cap can need; a huge answer
+/// (a diff of a whole repository) is dropped after that instead of being held in memory first.
+async fn read_capped(mut resp: reqwest::Response, max_chars: usize) -> Result<String> {
+    let max_bytes = max_chars.saturating_mul(4);
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut cut = false;
+    while let Some(chunk) = resp.chunk().await? {
+        if bytes.len() + chunk.len() > max_bytes {
+            bytes.extend_from_slice(&chunk[..max_bytes - bytes.len()]);
+            cut = true;
+            break;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    let mut text = cap_to(text, max_chars);
+    if cut && !text.ends_with(TRUNCATED_MARK) {
+        text.push_str(TRUNCATED_MARK);
+    }
+    Ok(text)
 }
 
 /// The read tools, plus `github_write`: with a GitHub App it publishes to the repositories the
@@ -1168,6 +1232,64 @@ mod tests {
             CiState::Failed
         );
         assert_eq!(ci_state(&[run("completed", Value::Null)]), CiState::Failed);
+    }
+
+    /// An answer far over the cap is read only as far as the cap needs, and says it was cut.
+    #[tokio::test]
+    async fn a_huge_answer_is_read_to_the_cap_and_marked_cut() {
+        use wiremock::matchers::any;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        Mock::given(any())
+            .respond_with(ResponseTemplate::new(200).set_body_string("é".repeat(500_000)))
+            .mount(&server)
+            .await;
+        let resp = read_client()
+            .unwrap()
+            .get(server.uri())
+            .send()
+            .await
+            .unwrap();
+        let text = read_capped(resp, 1_000).await.unwrap();
+        assert!(
+            text.ends_with(TRUNCATED_MARK),
+            "{}",
+            &text[text.len() - 40..]
+        );
+        assert_eq!(text.chars().count(), 1_000 + TRUNCATED_MARK.chars().count());
+
+        // A small answer comes back whole and unmarked.
+        server.reset().await;
+        Mock::given(any())
+            .respond_with(ResponseTemplate::new(200).set_body_string("{\"ok\":true}"))
+            .mount(&server)
+            .await;
+        let resp = read_client()
+            .unwrap()
+            .get(server.uri())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(read_capped(resp, 1_000).await.unwrap(), "{\"ok\":true}");
+    }
+
+    /// The client that carries tokens never follows a redirect, however many times it is asked for.
+    #[tokio::test]
+    async fn the_token_client_does_not_follow_redirects() {
+        use wiremock::matchers::path;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        Mock::given(path("/moved"))
+            .respond_with(ResponseTemplate::new(302).insert_header("location", "/elsewhere"))
+            .mount(&server)
+            .await;
+        let url = format!("{}/moved", server.uri());
+        let a = pinned_client(Duration::from_secs(30)).unwrap();
+        let b = pinned_client(Duration::from_secs(30)).unwrap();
+        for client in [a, b] {
+            let resp = client.get(&url).send().await.unwrap();
+            assert_eq!(resp.status().as_u16(), 302, "the redirect is not followed");
+        }
     }
 
     #[test]

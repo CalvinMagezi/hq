@@ -288,6 +288,68 @@ fn the_cache_carries_the_files_mtime_not_the_time_of_indexing() {
     assert_eq!(recent[0].note_path, "Notebooks/old.md");
 }
 
+/// Set a file's modification time to `secs_ago` seconds before now.
+fn age(vault: &Vault, rel: &str, secs_ago: u64) {
+    let file = fs::File::options()
+        .write(true)
+        .open(vault.root().join(rel))
+        .unwrap();
+    let when = std::time::SystemTime::now() - std::time::Duration::from_secs(secs_ago);
+    file.set_modified(when).unwrap();
+}
+
+#[test]
+fn a_scan_skips_reading_a_note_whose_time_and_size_still_match() {
+    let vault = Vault::new();
+    let conn = db();
+    vault.write("Notebooks/old.md", "# Old\nsame size one\n");
+    age(&vault, "Notebooks/old.md", 600);
+    assert_eq!(vault.sync(&conn).indexed, 1);
+
+    // Same time and size, different text: only a scan that reads the file would notice. A
+    // scan that trusts time and size leaves the index alone, which is the saving.
+    let before = rows(&conn, "Notebooks/old.md");
+    vault.write("Notebooks/old.md", "# Old\nsame size two\n");
+    age(&vault, "Notebooks/old.md", 600);
+    let report = vault.sync(&conn);
+    assert_eq!((report.indexed, report.unchanged), (0, 1));
+    assert_eq!(rows(&conn, "Notebooks/old.md"), before);
+}
+
+#[test]
+fn a_changed_size_or_time_is_still_read_and_indexed() {
+    let vault = Vault::new();
+    let conn = db();
+    vault.write("Notebooks/n.md", "# N\nfirst\n");
+    age(&vault, "Notebooks/n.md", 600);
+    vault.sync(&conn);
+
+    vault.write(
+        "Notebooks/n.md",
+        "# N\nfirst, and then a longer second line\n",
+    );
+    age(&vault, "Notebooks/n.md", 600);
+    assert_eq!(vault.sync(&conn).indexed, 1, "a different size is a change");
+
+    vault.write(
+        "Notebooks/n.md",
+        "# N\nfirst, and then a longer third line\n",
+    );
+    age(&vault, "Notebooks/n.md", 300);
+    assert_eq!(vault.sync(&conn).indexed, 1, "a different time is a change");
+}
+
+#[test]
+fn a_note_written_in_the_same_second_as_the_scan_is_always_read_again() {
+    let vault = Vault::new();
+    let conn = db();
+    vault.write("Notebooks/race.md", "# R\nversion A\n");
+    assert_eq!(vault.sync(&conn).indexed, 1);
+    // Same size, and a file time within the scan's own second: time and size cannot tell.
+    vault.write("Notebooks/race.md", "# R\nversion B\n");
+    assert_eq!(vault.sync(&conn).indexed, 1);
+}
+
 #[test]
 fn reconcile_path_acts_on_the_file_as_it_is_now() {
     let conn = db();

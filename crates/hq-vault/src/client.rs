@@ -29,6 +29,11 @@ impl VaultClient {
         notes::read_note(&self.vault_path, rel_path)
     }
 
+    /// The note and the file's text as read, from one read of the file.
+    pub fn read_note_with_raw(&self, rel_path: &str) -> Result<(Note, String)> {
+        notes::read_note_with_raw(&self.vault_path, rel_path)
+    }
+
     /// Write a note. The path must end in `.md`; returns an error for any
     /// other extension to enforce the markdown-first vault invariant.
     pub fn write_note(&self, rel_path: &str, note: &Note) -> Result<()> {

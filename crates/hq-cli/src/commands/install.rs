@@ -9,10 +9,7 @@ use super::content;
 const VAULT_DIRS: &[&str] = &[
     "_system",
     "_system/guides",
-    "_approvals/pending",
-    "_approvals/resolved",
     "_logs",
-    "_embeddings",
     "_agent-sessions",
     "_moc",
     "_templates",
