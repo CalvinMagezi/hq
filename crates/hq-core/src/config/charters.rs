@@ -128,12 +128,12 @@ mod tests {
 
     #[test]
     fn a_silly_reserve_is_held_to_its_limits() {
-        let mut a = AllowanceConfig::default();
-        a.owner_reserve_percent = 400.0;
-        assert_eq!(a.reserve(), MAX_RESERVE_PERCENT);
-        a.owner_reserve_percent = -3.0;
-        assert_eq!(a.reserve(), 0.0);
-        a.owner_reserve_percent = f64::NAN;
-        assert_eq!(a.reserve(), DEFAULT_OWNER_RESERVE_PERCENT);
+        let with = |owner_reserve_percent| AllowanceConfig {
+            owner_reserve_percent,
+            ..AllowanceConfig::default()
+        };
+        assert_eq!(with(400.0).reserve(), MAX_RESERVE_PERCENT);
+        assert_eq!(with(-3.0).reserve(), 0.0);
+        assert_eq!(with(f64::NAN).reserve(), DEFAULT_OWNER_RESERVE_PERCENT);
     }
 }

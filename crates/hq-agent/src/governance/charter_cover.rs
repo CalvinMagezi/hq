@@ -117,9 +117,7 @@ impl OwnerApproval {
                 return None;
             }
             if tool == folder_scope::BASH_TOOL {
-                if crate::bash_sandbox::available_backend_for(false).is_none() {
-                    return None;
-                }
+                crate::bash_sandbox::available_backend_for(false)?;
                 work.folder = roots.first().map(|r| r.to_string_lossy().into_owned());
                 confine = Some(roots);
             } else if let Some(root) = folder_scope::file_call_root(tool, args, &roots) {
