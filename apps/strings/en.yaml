@@ -1623,6 +1623,18 @@ handoff_desk_done:
   other: "Filed {n} notes."
 handoff_desk_partial: "Filed {n}. {failed} could not be filed and are still waiting."
 handoff_desk_failed: "Could not file them. Try again."
+batch_approve_title: "Low-risk requests"
+batch_approve_waiting:
+  one: "{n} low-risk request is waiting"
+  other: "{n} low-risk requests are waiting"
+batch_approve_body: "Looking at your calendar, saving a commit and the like. Anything that loses something, comes after outside text or needs a read keeps its own card."
+batch_approve_all: "Approve all {n} (low risk)"
+batch_approve_show: "What they are"
+batch_approve_done:
+  one: "Approved {n} request."
+  other: "Approved {n} requests."
+batch_approve_partial: "Approved {n}. {left} still need their own look."
+batch_approve_failed: "Could not approve them. Try again."
 inbox_search: "Search the Inbox"
 inbox_open_title: "Open {title}"
 push_not_subscribed: "This browser does not have notifications on."

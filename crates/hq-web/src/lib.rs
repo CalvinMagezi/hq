@@ -18,6 +18,7 @@ mod capabilities_api;
 mod chat_apps;
 pub use chat_apps::set_discord_built;
 mod approval_rules_api;
+mod batch_approve;
 mod briefs_api;
 mod chat_folders_api;
 mod chat_reviewed_api;

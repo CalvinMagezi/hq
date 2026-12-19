@@ -452,6 +452,10 @@ fn notification_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             axum::routing::post(notifications_api::mark_all_read_handler),
         )
         .route(
+            "/api/notifications/approve-low-risk",
+            post(batch_approve::approve_low_risk_handler),
+        )
+        .route(
             "/api/notifications/archive-all",
             post(notifications_api::archive_all_handler),
         )
