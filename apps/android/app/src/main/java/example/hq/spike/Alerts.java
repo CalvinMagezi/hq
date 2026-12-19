@@ -156,11 +156,23 @@ final class Alerts {
         List<String> seen = stored == null || stored.isEmpty() ? new ArrayList<String>() : Arrays.asList(stored.split(SEP));
         // A silenced item gets no notice, but it is remembered as seen: turning its topic back on must not post what arrived meanwhile.
         List<String> quiet = silencedIds(all);
+        // A question the owner put off is taken down and forgotten, so it is new again, with a notice, when its time comes.
+        List<String> putOff = putOffIds(all);
         Map<String, JSONObject> items = new LinkedHashMap<>(all);
         items.keySet().removeAll(quiet);
+        items.keySet().removeAll(putOff);
         List<String> quietNew = HubConfig.unseen(quiet, seen);
-        List<String> fresh = HubConfig.unseen(new ArrayList<>(items.keySet()), seen);
-        if (stored != null) AlertPoster.cancelGone(c, seen, items.keySet());
+        // Inside quiet hours HQ marks what must not buzz: it stays unseen, so it is posted when the hours end.
+        List<String> held = heldIds(items);
+        List<String> postable = new ArrayList<>(items.keySet());
+        postable.removeAll(held);
+        List<String> before = seen;
+        if (!putOff.isEmpty()) {
+            seen = new ArrayList<>(seen);
+            seen.removeAll(putOff);
+        }
+        List<String> fresh = HubConfig.unseen(postable, seen);
+        if (stored != null) AlertPoster.cancelGone(c, before, items.keySet());
         synchronized (SHOWN) {
             for (String id : seen) if (!items.containsKey(id)) SHOWN.remove(id);
         }
@@ -210,6 +222,24 @@ final class Alerts {
     static List<String> silencedIds(Map<String, JSONObject> items) {
         List<String> out = new ArrayList<>();
         for (Map.Entry<String, JSONObject> e : items.entrySet()) if (e.getValue().optBoolean(SILENCED, false) || !mayAlert(e.getValue())) out.add(e.getKey());
+        return out;
+    }
+
+    /** The ids of open questions the owner put off until later (HQ's `metadata.ask.status` is `snoozed`). */
+    static List<String> putOffIds(Map<String, JSONObject> items) {
+        List<String> out = new ArrayList<>();
+        for (Map.Entry<String, JSONObject> e : items.entrySet()) {
+            JSONObject meta = e.getValue().optJSONObject("metadata");
+            JSONObject ask = meta == null ? null : meta.optJSONObject("ask");
+            if (ask != null && "snoozed".equals(ask.optString("status", ""))) out.add(e.getKey());
+        }
+        return out;
+    }
+
+    /** The ids HQ says not to buzz for now (`held`: the owner's quiet hours are in force). An older HQ never sends it. */
+    static List<String> heldIds(Map<String, JSONObject> items) {
+        List<String> out = new ArrayList<>();
+        for (Map.Entry<String, JSONObject> e : items.entrySet()) if (e.getValue().optBoolean("held", false)) out.add(e.getKey());
         return out;
     }
 

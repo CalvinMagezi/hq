@@ -198,6 +198,11 @@ class HomeStateFactsTest {
         assertEquals(listOf("n3"), rows.map { it.id })
     }
 
+    @Test fun aQuestionPutOffLeavesTheLauncherUntilItsTimeComes() {
+        val rows = askItemsFromInbox(listOf(askInbox("R0", status = "snoozed"), askInbox("R0", id = "n2", status = "parked")))
+        assertEquals(listOf("n2"), rows.map { it.id })
+    }
+
     @Test fun anAskIsNotAnApprovalRow() {
         assertTrue(approvalItemsFromInbox(listOf(askInbox("R0"))).isEmpty())
     }

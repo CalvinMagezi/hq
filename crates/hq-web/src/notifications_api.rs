@@ -232,6 +232,10 @@ pub(crate) struct NotificationItem {
     /// Whether it may buzz a device at all (`web_push::alerts_owner`): the phone posts a notice
     /// only for these. An item that does not stays in the Inbox, and counts where it counted before.
     pub(crate) alert: bool,
+    /// Inside the owner's quiet hours: the phone leaves it unposted until they end (`quiet_hold`).
+    /// Absent when false, so the list is the same bytes outside quiet hours.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) held: bool,
     /// The web chat this notification belongs to, or `null` when it does not belong to one chat.
     pub(crate) chat: Option<String>,
     /// Why it left Needs you by itself (`auto_tidy:<rule>`), for the Done list's "No longer
@@ -525,6 +529,7 @@ fn notification_from_row(
             dedup_key.as_deref(),
             false,
         ),
+        held: false,
         chat,
         expired_reason: row.get(23)?,
         notice_words,
@@ -978,6 +983,10 @@ pub(crate) async fn list_notifications_handler(
     // Reads and enriches every open item, and the client polls: keep it off the async runtime.
     let db = state.db.clone();
     let include_agent = params.include_agent.as_deref() == Some("1");
+    let quiet = state
+        .hq_config
+        .as_ref()
+        .and_then(|c| c.web_push.quiet_hours_utc.clone());
     let aggregated = tokio::task::spawn_blocking(move || {
         aggregate_notifications(
             &db,
@@ -986,6 +995,10 @@ pub(crate) async fn list_notifications_handler(
             limit,
             include_agent,
         )
+        .map(|mut res| {
+            crate::quiet_hold::mark(&db, quiet.as_deref(), Utc::now(), &mut res.notifications);
+            res
+        })
     })
     .await
     .unwrap_or_else(|e| Err(anyhow::anyhow!("notifications task failed: {e}")));

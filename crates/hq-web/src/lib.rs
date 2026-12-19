@@ -68,6 +68,7 @@ mod prefs_api;
 mod profile_gate;
 mod provider_keys;
 mod pulse;
+mod quiet_hold;
 mod reminder_actions;
 mod reminders_api;
 mod reply_notice;
