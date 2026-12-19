@@ -301,6 +301,9 @@
     <string name="channel_off_line">Off in Android settings</string>
     <string name="notif_group_show">What notifications show</string>
     <string name="notif_group_channels">Channels</string>
+    <string name="notif_reply_text_title">Show HQ\'s replies in notifications</string>
+    <string name="notif_reply_text_on_line">On: a reply\'s words show on the lock screen and on your watch.</string>
+    <string name="notif_reply_text_off_line">Off: a reply notice says only that HQ answered.</string>
     <string name="notif_details_title">Show details in notifications</string>
     <string name="notif_details_off_line">Off: they say who and what kind</string>
     <string name="notif_details_on_line">Details show only while the phone is unlocked. Allow asks you to unlock first.</string>

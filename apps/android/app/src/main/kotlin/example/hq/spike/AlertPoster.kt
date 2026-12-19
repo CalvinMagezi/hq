@@ -44,6 +44,7 @@ object AlertPoster {
     private const val PREFS = "alerts"
     private const val SHOW_DETAILS = "show_details"
     private const val SHOW_REMINDER_TEXT = "show_reminder_text"
+    private const val SHOW_REPLY_TEXT = "show_reply_text"
     private const val WRIST_MODE = "wrist_mode"
     /** An ask older than this can be denied from a watch but not allowed: allowing wants a look at the phone. */
     private const val WRIST_APPROVE_MS = 10 * 60_000L
@@ -126,6 +127,20 @@ object AlertPoster {
     /** Whether a reminder's own words show on the lock screen. On unless the owner turned it off: they wrote it, and a reminder that says only "a reminder is due" is hard to act on. */
     @JvmStatic
     fun showReminderText(c: Context): Boolean = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(SHOW_REMINDER_TEXT, true)
+
+    /**
+     * Whether a chat reply's own words show in its notice, on the lock screen and on a paired watch too. On unless the owner turned it off:
+     * the words are HQ's answer to what they typed, and a notice that says only "HQ answered" sends them into the app for every reply.
+     * It never covers approvals or helper questions, which keep their own switch ([showDetails]).
+     */
+    @JvmStatic
+    fun showReplyText(c: Context): Boolean = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(SHOW_REPLY_TEXT, true)
+
+    /** Stores the choice. A reply notice already on the shade keeps its words until the next reply replaces it. */
+    @JvmStatic
+    fun setShowReplyText(c: Context, on: Boolean) {
+        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(SHOW_REPLY_TEXT, on).apply()
+    }
 
     /** Stores the choice and re-posts the shown notices at once. */
     @JvmStatic
@@ -337,6 +352,15 @@ object AlertPoster {
         Notification.Builder(c, channel).setSmallIcon(HubService.statIcon(c)).setContentTitle(title).setContentText(body)
             .setStyle(Notification.BigTextStyle().bigText(body)).setContentIntent(tap).setAutoCancel(true)
             .setVisibility(if (ownWords) Notification.VISIBILITY_PUBLIC else Notification.VISIBILITY_PRIVATE).setPublicVersion(publicVersion(c, channel)).build()
+
+    /**
+     * A chat reply's notice with HQ's own words: [body] is the short line a watch and the collapsed shade show, [expanded] the longer text
+     * the shade opens to. Public on the lock screen, so the words are there without unlocking; a message category, so a watch treats it as one.
+     */
+    internal fun replyNotice(c: Context, channel: String, title: String, body: String, expanded: String, tap: PendingIntent): Notification =
+        Notification.Builder(c, channel).setSmallIcon(HubService.statIcon(c)).setContentTitle(title).setContentText(body)
+            .setStyle(Notification.BigTextStyle().bigText(expanded)).setContentIntent(tap).setAutoCancel(true)
+            .setCategory(Notification.CATEGORY_MESSAGE).setVisibility(Notification.VISIBILITY_PUBLIC).build()
 
     internal fun build(c: Context, card: InboxCard, details: Boolean, quiet: Boolean): Notification {
         val needs = card.kind != CardKind.Update

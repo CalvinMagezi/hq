@@ -194,7 +194,9 @@ each item's `alert` field, so the phone posts a notice only for those.
 - Otherwise the replies of a 15 second window fold into one notice, and notices come at most once a
   minute, so replies that arrive meanwhile join the next one: "HQ replied (3)", or "HQ needs you (2)"
   when one of them asks you something.
-- The notice has fixed words, never the reply. It goes out as a `reply_notice` frame on the socket
+- The notice from the server has fixed words, never the reply, so a push service never sees it. The phone app
+  then reads the newest reply from your own HQ and shows its words in its own notice, on the lock screen and a
+  watch too (Settings, Notifications, "Show HQ's replies in notifications", on by default). It goes out as a `reply_notice` frame on the socket
   (the phone app and an open page show it) and as one Web Push per browser. Both use the same tag, and
   the push carries a `Topic` so a push service holds only the newest for a device that is offline, for
   one hour at most. Quiet hours drop it: the reply is in the chat.
