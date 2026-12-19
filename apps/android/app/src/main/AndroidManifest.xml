@@ -33,6 +33,8 @@
   <uses-feature android:name="android.hardware.microphone" android:required="false"/>
   <!-- Only an app signed with the same key can read the HQ state (the HQ home screen); nothing else on the phone can. -->
   <permission android:name="${applicationId}.permission.READ_STATE" android:protectionLevel="signature"/>
+  <!-- Answering a pending permission request is a write power, kept separate from reading the state. -->
+  <permission android:name="${applicationId}.permission.APPROVE_REQUEST" android:protectionLevel="signature"/>
   <queries>
     <package android:name="online.agenthq.home"/>
     <package android:name="online.agenthq.keys"/>
@@ -123,7 +125,7 @@
     </activity>
     <receiver android:name=".update.InstallResultReceiver" android:exported="false"/>
     <!-- The HQ home screen answers one pending permission request: the explicit broadcast carries only its id and verdict. -->
-    <receiver android:name=".home.ApprovalActionReceiver" android:exported="true" android:permission="${applicationId}.permission.READ_STATE">
+    <receiver android:name=".home.ApprovalActionReceiver" android:exported="true" android:permission="${applicationId}.permission.APPROVE_REQUEST">
       <intent-filter><action android:name="online.agenthq.app.action.APPROVAL_VERDICT"/></intent-filter>
     </receiver>
     <receiver android:name=".capture.AskWidget" android:exported="false" android:label="@string/widget_ask_text">

@@ -11,9 +11,9 @@ import kotlinx.coroutines.runBlocking
 
 /**
  * Takes the launcher's Approve or Deny tap for one pending permission request. The launcher has no network, so it sends
- * only the request id and the verdict over an explicit broadcast protected by the signature permission. This receiver
- * answers through the app's HQ client, then refreshes the state the launcher reads; a failed answer is recorded as a
- * short error row rather than shown as a success.
+ * only the request id and the verdict over an explicit broadcast protected by the separate APPROVE_REQUEST signature
+ * permission (never READ_STATE, which is read-only). This receiver answers through the app's HQ client, then refreshes
+ * the state the launcher reads; a failed answer is recorded as a short error row rather than shown as a success.
  */
 class ApprovalActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
