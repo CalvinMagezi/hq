@@ -27,6 +27,7 @@ toml = { workspace = true }
 zeroize = "1"
 
 [target.'cfg(unix)'.dependencies]
+hq-gate = { path = "../hq-gate" }
 nix = { version = "0.28", default-features = false, features = ["signal", "user", "poll"] }
 
 which = "7"

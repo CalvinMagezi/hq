@@ -467,6 +467,9 @@ fn plan_gate() -> Result<Option<hq_gate::ServerConfig>> {
         limits: hq_gate::Limits::default(),
     };
     config.validate().context("agent_host gate settings")?;
+    // The keys that may call the gate may also sign the owner's browser approvals from that
+    // computer. With no gate there are none, so no remote approval is ever accepted.
+    hq_host::browser_approval::trust_gate_keys_in(config.authorized_keys.clone());
     Ok(Some(config))
 }
 

@@ -45,6 +45,8 @@ const MAX_DIFF_ENTRIES: usize = 40;
 /// Binds the bridge socket for this host process. Safe to call twice; a socket another bridge
 /// already serves is reported and left alone.
 pub fn start() -> Result<(), ChromeBridgeError> {
+    // Approvals issued before this moment are refused: the list of spent ones lives in memory.
+    browser_approval::mark_boot();
     let mut slot = BRIDGE.lock().expect("bridge lock poisoned");
     if slot.is_none() {
         *slot = Some(Arc::new(ProbeServer::bind(default_socket_path())?));
@@ -295,22 +297,26 @@ fn approval_fail(why: Refusal) -> Fail {
             "approval_spent",
             "The owner's card for this call was already used. Ask again.",
         ),
+        Refusal::BeforeRestart => fail(
+            "approval_expired",
+            "The host restarted after the owner's card for this call. Ask again.",
+        ),
         Refusal::NoKey => fail(
             "approval_unavailable",
             "The host cannot read this install's approval key.",
         ),
         Refusal::Missing | Refusal::Forged => fail(
             "approval_required",
-            "This call needs the owner's card first. It arrives only through the browser tool after the owner said yes.",
+            "This call needs the owner's card first. It arrives only through the browser tool after the owner said yes. From another computer, the hub\'s gate key must be listed in this host\'s gate_authorized_keys and the two clocks must agree within a few seconds.",
         ),
     }
 }
 
-fn session_of(params: &Value) -> Result<String, Fail> {
-    browser_approval::verified_session(params).ok_or_else(|| {
+fn session_of(params: &Value, method: &str) -> Result<String, Fail> {
+    browser_approval::verified_session(params, method).ok_or_else(|| {
         fail(
             "session_required",
-            "This call must come from a chat through the browser tool: it names no signed session.",
+            "This call must come from a chat through the browser tool: it names no signed session, or its proof is for another call or has run out.",
         )
     })
 }
@@ -479,17 +485,21 @@ fn run_steps(
     let deadline = Instant::now() + ACT_TIMEOUT;
     let mut progress = Progress::new();
     for step in steps {
-        let stop = stop_before_step(ticket, deadline).or_else(|| {
-            let left = deadline.saturating_duration_since(Instant::now());
-            match origin_of_tab(server, profile, tab, left) {
-                Ok(origin) if origin == expect => None,
-                Ok(_) => Some(fail(
-                    "origin_mismatch",
-                    "The tab is on a different site than the owner approved.",
-                )),
-                Err(e) => Some(e),
-            }
-        });
+        let stop = stop_before_step(ticket, deadline)
+            .or_else(|| {
+                let left = deadline.saturating_duration_since(Instant::now());
+                match origin_of_tab(server, profile, tab, left) {
+                    Ok(origin) if origin == expect => None,
+                    Ok(_) => Some(fail(
+                        "origin_mismatch",
+                        "The tab is on a different site than the owner approved.",
+                    )),
+                    Err(e) => Some(e),
+                }
+            })
+            // The look at the tab takes a round trip to the browser: look at the grant again
+            // right before the step goes out, so a revoke during it still stops this step.
+            .or_else(|| stop_before_step(ticket, deadline));
         if let Some((code, message)) = stop {
             if progress.steps.is_empty() {
                 return Err((code, message));
@@ -520,7 +530,7 @@ fn run_steps(
 fn act(server: &ProbeServer, op: &str, params: &Value) -> Result<Value, Fail> {
     let tier = browser_policy::classify(op, params);
     let sent = extension_params(op, params)?;
-    let session = session_of(params)?;
+    let session = session_of(params, &format!("browser.{op}"))?;
     let profile = profile_of(server, params)?;
     let target = act_target(params)?;
     let ticket = match tier {
@@ -557,13 +567,19 @@ fn run(server: &ProbeServer, op: &str, params: &Value) -> Result<Value, Fail> {
     unwrap_reply(&reply)
 }
 
-/// Ends the grants of the session that asked, or every grant when the caller names none. Takes
-/// no bridge lock and waits for no command in flight.
-fn revoke(params: &Value) -> Value {
-    match browser_approval::verified_session(params) {
-        Some(session) => GRANT.end_session(&session),
-        None => GRANT.end_all(),
-    }
+/// Ends the grants of the session that asked. The session must prove itself: a call that names
+/// none, or whose proof does not hold, ends nothing. Takes no bridge lock and waits for no command
+/// in flight.
+fn revoke(params: &Value) -> Result<Value, Fail> {
+    let session = session_of(params, "browser.revoke")?;
+    GRANT.end_session(&session);
+    Ok(json!({ "granted": false }))
+}
+
+/// Ends every grant of every session, for the owner's own "stop" (a typed command on this
+/// computer). The `browser` tool cannot name it, and nothing a page or a model sends reaches it.
+fn revoke_all() -> Value {
+    GRANT.end_all();
     json!({ "granted": false })
 }
 
@@ -571,17 +587,27 @@ fn grant(server: &ProbeServer, params: &Value) -> Result<Value, Fail> {
     if browser_policy::classify("grant", params) == Tier::Blocked {
         return Err(fail("blocked", browser_policy::HARD_BLOCK_MESSAGE));
     }
-    let session = session_of(params)?;
+    // Read before the owner's card is spent: a revoke from here on beats this grant.
+    let session = session_of(params, "browser.grant")?;
+    let seen = GRANT.revokes(&session);
     let profile = profile_of(server, params)?;
     browser_approval::consume("browser.grant", params).map_err(approval_fail)?;
-    GRANT.start(&session, &profile);
+    if !GRANT.start(&session, &profile, seen) {
+        return Err(fail(
+            "grant_revoked",
+            "A revoke came in while this grant was being made, so it did not start. Ask again.",
+        ));
+    }
     Ok(json!({ "granted_for_secs": browser_policy::GRANT_TTL.as_secs() }))
 }
 
 /// Answers a `browser.*` method.
 pub(crate) fn call(method: &str, params: &Value) -> Result<Value, Fail> {
     if method == "browser.revoke" {
-        return Ok(revoke(params));
+        return revoke(params);
+    }
+    if method == "browser.revoke_all" {
+        return Ok(revoke_all());
     }
     let server = BRIDGE.lock().expect("bridge lock poisoned").clone();
     let Some(server) = server else {
@@ -611,7 +637,8 @@ fn answer(server: &ProbeServer, method: &str, params: &Value) -> Result<Value, F
             Ok(json!({ "profiles": profiles }))
         }
         "browser.grant" => grant(server, params),
-        "browser.revoke" => Ok(revoke(params)),
+        "browser.revoke" => revoke(params),
+        "browser.revoke_all" => Ok(revoke_all()),
         "browser.tabs"
         | "browser.focus"
         | "browser.open"

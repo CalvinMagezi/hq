@@ -118,6 +118,23 @@ pub(super) fn injection_verdict(
             ask: Some(asked_because_tainted("the model configuration")),
         });
     }
+    // An open the chat composed after outside text can carry what it read in the address. This is
+    // here, and not only in `tainted_reason_for`, because BypassPermissions skips that one.
+    if tool_name == hq_tools::browser::TOOL
+        && let Some(source) = tainted_by.as_deref()
+        && super::tainted_calls::browser_open_reason(args, taint).is_some()
+    {
+        return Some(Verdict {
+            message: tainted_message(
+                tool_name,
+                "an address the chat composed in the owner's browser",
+                Some(source),
+            ),
+            ask: Some(asked_because_tainted(
+                "an address the chat composed in the owner's browser",
+            )),
+        });
+    }
     if tool_name != BASH_TOOL {
         return None;
     }

@@ -220,3 +220,78 @@ test("the frame reports the origin of the document it holds", () => {
   const { ask } = page([]);
   assert.deepEqual(ask("origin"), { ok: true, origin: "https://example.com" });
 });
+
+test("locate says when something covers the control, and a label over its own input is fine", () => {
+  const btn = el("button", {}, "Go");
+  const overlay = el("div", {});
+  const input = el("input", { type: "checkbox" });
+  const label = el("label", {});
+  label.control = input;
+  const under = el("span", {});
+  under.closest = (sel) => (sel === "label" ? label : null);
+  const { ask, document } = page([btn, input]);
+  ask("look");
+  assert.equal(ask("locate", { ref: "e1" }).covered, false, "nothing on top");
+  document.top = btn;
+  assert.equal(ask("locate", { ref: "e1" }).covered, false, "the control itself");
+  document.top = overlay;
+  assert.equal(ask("locate", { ref: "e1" }).covered, true, "an overlay");
+  document.top = under;
+  assert.equal(ask("locate", { ref: "e2" }).covered, false, "its own label");
+  btn.rect = { left: 0, top: 0, width: 0, height: 0 };
+  document.top = null;
+  assert.equal(ask("locate", { ref: "e1" }).covered, true, "collapsed");
+});
+
+test("a control inside an open shadow tree is looked up in its own root, not reported as its host", () => {
+  const btn = el("button", {}, "Go");
+  const host = el("div", {});
+  const { ask, document } = page([btn]);
+  ask("look");
+  btn.getRootNode = () => ({ elementFromPoint: () => btn });
+  document.top = host;
+  assert.equal(ask("locate", { ref: "e1" }).covered, false, "the shadow root says the button is on top");
+  btn.getRootNode = () => ({ elementFromPoint: () => host });
+  assert.equal(ask("locate", { ref: "e1" }).covered, true, "something else is on top inside the root");
+});
+
+test("a frame is found by its address only when exactly one has it, and says if it is covered", () => {
+  const { ask, document } = page([]);
+  const frame = (src, left) => ({ src, clientLeft: 0, clientTop: 0, getBoundingClientRect: () => ({ left, top: 30, width: 200, height: 100 }) });
+  const a = frame("https://pay.example.net/f", 100);
+  document.querySelectorAll = () => [a, frame("https://pay.example.net/f", 400)];
+  const two = ask("iframe_rect", { url: "https://pay.example.net/f" });
+  assert.equal(two.code, "ambiguous_frame");
+  document.querySelectorAll = () => [a];
+  assert.deepEqual(ask("iframe_rect", { url: "https://other.example/" }).code, "not_found");
+  assert.deepEqual(ask("iframe_rect", { url: "https://pay.example.net/f" }), { ok: true, x: 100, y: 30, covered: false });
+  document.top = a;
+  assert.equal(ask("iframe_rect", { url: "https://pay.example.net/f", px: 5, py: 6 }).covered, false);
+  document.top = el("div", {});
+  assert.equal(ask("iframe_rect", { url: "https://pay.example.net/f", px: 5, py: 6 }).covered, true);
+});
+
+test("the upload marker is checked for who holds it and removed from every holder", () => {
+  const input = el("input", { type: "file" });
+  input.type = "file";
+  const attrs = new Map();
+  input.setAttribute = (k, v) => attrs.set(k, v);
+  input.getAttribute = (k) => attrs.get(k) ?? null;
+  input.removeAttribute = (k) => attrs.delete(k);
+  const copy = { removeAttribute: () => copy.cleared++, cleared: 0 };
+  const { ask, document } = page([input]);
+  ask("look");
+  assert.equal(ask("mark_upload", { ref: "e1", token: "t1" }).ok, true);
+  document.querySelectorAll = () => [input];
+  assert.equal(ask("verify_upload", { ref: "e1", token: "t1" }).ok, true);
+  document.querySelectorAll = () => [input, copy];
+  assert.equal(ask("verify_upload", { ref: "e1", token: "t1" }).code, "marker_moved", "copied");
+  attrs.delete("data-hq-upload");
+  document.querySelectorAll = () => [];
+  assert.equal(ask("verify_upload", { ref: "e1", token: "t1" }).code, "marker_moved", "taken off");
+  attrs.set("data-hq-upload", "t1");
+  document.querySelectorAll = () => [input, copy];
+  ask("unmark_upload", { token: "t1" });
+  assert.equal(copy.cleared, 1, "the copy is cleaned up too");
+  assert.equal(attrs.has("data-hq-upload"), false);
+});

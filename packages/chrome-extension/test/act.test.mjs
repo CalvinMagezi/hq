@@ -346,3 +346,103 @@ test("a trusted fill fails closed when focus moves after it was confirmed", asyn
   assert.equal(JSON.stringify(res).includes('"focus_mismatch"'), true, JSON.stringify(res));
   assert.ok(!ext.cdpCalls.some((c) => c.method === "Input.insertText"), "nothing typed after focus moved");
 });
+
+test("a trusted click on a control something else covers is refused before any mouse event", async () => {
+  const ext = boot({
+    onFrame: frames({ locate: () => ({ ok: true, x: 10, y: 20, checked: false, covered: true }) }),
+  });
+  const res = await ext.run({ op: "act", step: { ...click, trusted: true } });
+  assert.equal(res.result.ok, false);
+  assert.equal(res.result.error.code, "target_covered");
+  assert.deepEqual(mouseTypes(ext.cdpCalls), []);
+  assert.equal(ext.log.detach, ext.log.attach);
+});
+
+test("two frames with one address, or a page element over the frame, stop a trusted click inside it", async () => {
+  const framesList = [
+    { frameId: 0, parentFrameId: -1, url: "https://example.com/a" },
+    { frameId: 2, parentFrameId: 0, url: "https://pay.example.net/f" },
+  ];
+  const locate = () => ({ ok: true, x: 10, y: 20, checked: false });
+  const ambiguous = boot({
+    frames: framesList,
+    onFrame: frames({
+      locate,
+      iframe_rect: () => ({ ok: false, code: "ambiguous_frame", message: "more than one frame has that address" }),
+    }),
+  });
+  const a = await ambiguous.run({ op: "act", step: { kind: "click", ref: "f2:e1" } });
+  assert.equal(a.result.error.code, "ambiguous_frame");
+  assert.deepEqual(mouseTypes(ambiguous.cdpCalls), []);
+
+  const covered = boot({
+    frames: framesList,
+    onFrame: frames({ locate, iframe_rect: () => ({ ok: true, x: 100, y: 50, covered: true }) }),
+  });
+  const c = await covered.run({ op: "act", step: { kind: "click", ref: "f2:e1" } });
+  assert.equal(c.result.error.code, "target_covered");
+  assert.deepEqual(mouseTypes(covered.cdpCalls), []);
+  // The frame is asked about the point the click would land on, in the page's own coordinates.
+  const asked = covered.frameCalls.find((f) => f.hq === "iframe_rect");
+  assert.deepEqual([asked.px, asked.py], [10, 20]);
+});
+
+const searchWith = (resultCount) => (method) =>
+  method === "DOM.performSearch"
+    ? { searchId: "s", resultCount }
+    : method === "DOM.getSearchResults"
+      ? { nodeIds: Array.from({ length: resultCount }, (_, i) => 40 + i) }
+      : {};
+const setFiles = (ext) => ext.cdpCalls.filter((c) => c.method === "DOM.setFileInputFiles");
+
+test("an upload whose marker the page copied, or moved before or after, sends nothing it cannot vouch for", async () => {
+  const step = { kind: "upload", ref: "e2", files: ["/tmp/a.txt"] };
+  // The page copied the marker onto a second input of its own.
+  const copied = boot({ onFrame: frames({ mark_upload: () => ({ ok: true }) }), onCdp: searchWith(2) });
+  const c = await copied.run({ op: "act", step });
+  assert.equal(c.result.error.code, "marker_moved");
+  assert.equal(setFiles(copied).length, 0);
+  assert.ok(copied.frameCalls.some((f) => f.hq === "unmark_upload"), "cleanup still ran");
+
+  // The page moved it between the search and the send.
+  const movedBefore = boot({
+    onFrame: frames({ mark_upload: () => ({ ok: true }), verify_upload: () => ({ ok: false, code: "marker_moved" }) }),
+    onCdp: searchWith(1),
+  });
+  const b = await movedBefore.run({ op: "act", step });
+  assert.equal(b.result.error.code, "marker_moved");
+  assert.equal(setFiles(movedBefore).length, 0);
+
+  // The page moved it while the files were chosen: the step fails and says so.
+  let checks = 0;
+  const movedAfter = boot({
+    onFrame: frames({
+      mark_upload: () => ({ ok: true }),
+      verify_upload: () => (++checks === 1 ? { ok: true } : { ok: false, code: "marker_moved" }),
+    }),
+    onCdp: searchWith(1),
+  });
+  const a = await movedAfter.run({ op: "act", step });
+  assert.equal(a.result.error.code, "marker_moved");
+  assert.match(a.result.error.message, /check where they went/);
+  assert.ok(movedAfter.frameCalls.some((f) => f.hq === "unmark_upload"));
+});
+
+test("focus and fill never need the point checks: a covered or look-alike frame does not stop them", async () => {
+  const framesList = [
+    { frameId: 0, parentFrameId: -1, url: "https://example.com/a" },
+    { frameId: 2, parentFrameId: 0, url: "https://pay.example.net/f" },
+  ];
+  const ext = boot({
+    frames: framesList,
+    onFrame: frames({
+      locate: () => ({ ok: true, x: 10, y: 20, checked: false, covered: true }),
+      iframe_rect: () => ({ ok: false, code: "ambiguous_frame", message: "two frames" }),
+      confirm_focus: () => ({ ok: true }),
+    }),
+  });
+  const res = await ext.run({ op: "act", step: { kind: "fill", ref: "f2:e1", text: "hi", trusted: true } });
+  assert.equal(res.result.ok, true, JSON.stringify(res.result));
+  assert.ok(ext.cdpCalls.some((c) => c.method === "Input.insertText"));
+  assert.equal(ext.frameCalls.some((c) => c.hq === "iframe_rect"), false);
+});

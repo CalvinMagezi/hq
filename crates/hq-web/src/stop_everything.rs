@@ -251,6 +251,12 @@ pub fn run(db: &Database) -> Report {
         r.agent_keys_paused = db.with_conn(hq_db::principals::pause_all)?;
         Ok(())
     });
+    // A browser grant lets acting steps run with no card for up to 30 minutes, and lives in the
+    // host's memory: only the host can end it.
+    step(&mut report, "the browser permissions", |r| {
+        r.failed.extend(hq_tools::browser::end_all_grants());
+        Ok(())
+    });
     step(&mut report, "the waiting requests", |r| {
         for id in hq_db::value_items::waiting_requests(db, REQUEST_SOURCES)? {
             if matches!(

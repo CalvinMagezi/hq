@@ -180,6 +180,22 @@ fn read_refusal(args: &Value) -> Option<String> {
     None
 }
 
+/// `value` without any key that starts `_hq_`, at any depth. Those are the runtime's own words
+/// (who is asking, what the owner approved); a model or a page cannot supply one, not even inside
+/// a step.
+fn without_reserved(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .filter(|(k, _)| !k.starts_with("_hq_"))
+                .map(|(k, v)| (k.clone(), without_reserved(v)))
+                .collect(),
+        ),
+        Value::Array(list) => Value::Array(list.iter().map(without_reserved).collect()),
+        other => other.clone(),
+    }
+}
+
 fn params_for(action: &str, args: &Value) -> Value {
     let mut p = json!({});
     for key in ["profile", "scope", "query", "url"] {
@@ -193,7 +209,7 @@ fn params_for(action: &str, args: &Value) -> Value {
     }
     for key in ["step", "steps", "clip", "wait_ms"] {
         if let Some(v) = args.get(key).filter(|v| !v.is_null()) {
-            p[key] = v.clone();
+            p[key] = without_reserved(v);
         }
     }
     if matches!(action, "look" | "changes") {
@@ -278,6 +294,65 @@ fn resolve_act_target(host: &Host, args: &Value) -> Result<(String, i64, String)
     Ok((profile, tab, origin))
 }
 
+/// Whether `host` is the computer HQ itself runs on.
+fn is_this_computer(host: &str) -> bool {
+    host == hq_core::config::NATIVE_HOST || host == hq_core::config::LOCAL_HOST
+}
+
+/// How the approval and the session proof a call carries are signed, which depends on who checks
+/// them. The host on this computer shares this install's approval key. A host on another computer
+/// cannot, so it checks an Ed25519 signature by the gate key this server already calls it with,
+/// against its own authorized keys (`hq_host::browser_approval`).
+enum Signing {
+    Install,
+    #[cfg(unix)]
+    Gate(Box<hq_gate::ClientKey>),
+}
+
+impl Signing {
+    /// The signing for host `name`. Another computer needs this server's gate key for it, made by
+    /// `hq host gate-key <name>` and listed on that computer; without one nothing is signed, so
+    /// the owner is not asked a question the host would then refuse.
+    fn for_host(name: &str) -> Result<Self> {
+        if is_this_computer(name) {
+            return Ok(Self::Install);
+        }
+        #[cfg(unix)]
+        {
+            let path = crate::agent_host::configured_gate_key_path(name);
+            hq_gate::ClientKey::load(&path)
+                .map(|k| Self::Gate(Box::new(k)))
+                .map_err(|_| {
+                    anyhow::anyhow!(
+                        "Acting in the browser on {name} needs this server's gate key for it, which is not set up (`hq host gate-key {name}`, then authorize it on that computer). Reading its tabs and pages works without it."
+                    )
+                })
+        }
+        #[cfg(not(unix))]
+        bail!("Acting in the browser on {name} is not available on this platform.")
+    }
+
+    fn session_proof(&self, id: &str, method: &str) -> Result<String> {
+        match self {
+            Self::Install => browser_approval::session_proof(id, method).map_err(|_| {
+                anyhow::anyhow!("the approval key could not be read on this machine.")
+            }),
+            #[cfg(unix)]
+            Self::Gate(key) => Ok(browser_approval::session_proof_remote(id, method, key)),
+        }
+    }
+
+    fn approval(&self, method: &str, params: &Value, session: &str) -> Result<String> {
+        match self {
+            Self::Install => browser_approval::issue(method, params, session).map_err(|_| {
+                anyhow::anyhow!("the approval key could not be read on this machine.")
+            }),
+            #[cfg(unix)]
+            Self::Gate(key) => Ok(browser_approval::issue_remote(method, params, session, key)),
+        }
+    }
+}
+
 async fn host_for(args: &Value) -> Result<Host> {
     let named = word(args, "host");
     Ok(if named.is_empty() {
@@ -305,6 +380,8 @@ pub async fn pin_target(args: &mut Value) -> Result<()> {
         return Ok(());
     }
     let host = host_for(args).await?;
+    // The same check `execute` makes, before the owner is asked anything.
+    Signing::for_host(host.name())?;
     let snapshot = args.clone();
     if action == "grant" {
         args["profile"] = json!(blocking(move || live_profile(&host, &snapshot)).await??);
@@ -347,10 +424,10 @@ pub mod test_target {
     }
 }
 
-/// Adds the signed session to the host params, so the host can tell whose grant a call is.
-fn add_session(params: &mut Value, session: &str) -> Result<()> {
-    let proof = browser_approval::session_proof(session)
-        .map_err(|_| anyhow::anyhow!("the approval key could not be read on this machine."))?;
+/// Adds the signed session to the host params, so the host can tell whose grant a call is. The
+/// proof is for `method` only and runs out in minutes.
+fn add_session(params: &mut Value, session: &str, method: &str, signing: &Signing) -> Result<()> {
+    let proof = signing.session_proof(session, method)?;
     params[browser_approval::SESSION_PARAM] = json!(session);
     params[browser_approval::SESSION_MAC_PARAM] = json!(proof);
     Ok(())
@@ -441,6 +518,33 @@ fn host_error(host: &Host, e: &AgentHostError) -> anyhow::Error {
     }
 }
 
+/// Ends every browser grant on every computer HQ can reach, for the owner's "stop everything". A
+/// grant lives only in a running host's memory, so a computer that is off or too old to know the
+/// call has none to end. Returns a line for each computer that should have answered and did not.
+pub fn end_all_grants() -> Vec<String> {
+    let Ok(hosts) = crate::agent_host::all_hosts() else {
+        return Vec::new();
+    };
+    let mut failed = Vec::new();
+    for host in hosts {
+        match host.browser("browser.revoke_all", &json!({})) {
+            Ok(_) => {}
+            Err(AgentHostError::Unreachable { .. }) => {}
+            Err(AgentHostError::Api { code, .. })
+                if matches!(
+                    code.as_str(),
+                    // `test_isolation`: a test binary is never let through to a real host.
+                    "unsupported" | "unknown_method" | "chrome_not_running" | "test_isolation"
+                ) => {}
+            Err(e) => failed.push(format!(
+                "the browser permissions on {} stay ({e})",
+                host.name()
+            )),
+        }
+    }
+    failed
+}
+
 pub struct BrowserTool;
 
 impl BrowserTool {
@@ -511,6 +615,13 @@ impl HqTool for BrowserTool {
         }
         let action = action_of(&args);
         let host = host_for(&args).await?;
+        // Only a call that carries a proof or an approval is signed; reading a remote computer's
+        // tabs needs no key beyond the gate's own login.
+        let signing = if matches!(action.as_str(), "act" | "act_batch" | "grant" | "revoke") {
+            Signing::for_host(host.name())?
+        } else {
+            Signing::Install
+        };
         let mut params = params_for(&action, &args);
         let needs_card = needs_owner_card(&args);
         let session = session_of(&args);
@@ -537,13 +648,11 @@ impl HqTool for BrowserTool {
                 bail!("The Chrome profile is not the one the owner's card named. Nothing was done; ask again.");
             }
             if let Some(session) = session.as_deref().filter(|_| signs || action == "revoke") {
-                add_session(&mut params, session)?;
+                add_session(&mut params, session, &method, &signing)?;
             }
             if needs_card {
                 let session = session.as_deref().unwrap_or_default();
-                let token = browser_approval::issue(&method, &params, session).map_err(|_| {
-                    anyhow::anyhow!("the approval key could not be read on this machine.")
-                })?;
+                let token = signing.approval(&method, &params, session)?;
                 params[browser_approval::APPROVAL_PARAM] = json!(token);
             }
             host.browser(&method, &params)

@@ -61,6 +61,25 @@ const ALLOWED: &[&str] = &[
     "e2e.call",
     "e2e.close",
     "e2e.list",
+    // The owner's Chrome. Acting and the grant carry an approval the hub signed with its gate key
+    // (`browser_approval`); the host checks it against the gate's authorized keys. Reads and tab
+    // management need no approval, so a caller of this list reads the owner's tabs: the ssh gate
+    // key is as powerful as a shell already, so that widens nothing.
+    "browser.profiles",
+    "browser.tabs",
+    "browser.focus",
+    "browser.open",
+    "browser.close",
+    "browser.look",
+    "browser.changes",
+    "browser.act",
+    "browser.act_batch",
+    "browser.screenshot",
+    "browser.console_errors",
+    "browser.network_errors",
+    "browser.grant",
+    "browser.revoke",
+    "browser.revoke_all",
     "phone.status",
     "phone.start",
     "phone.stop",
