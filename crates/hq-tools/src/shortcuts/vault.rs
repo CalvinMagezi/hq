@@ -250,7 +250,7 @@ impl HqTool for VaultNoteShortcut {
                 }
                 return Err(e.into());
             }
-            if let Err(e) = std::fs::write(&note_path, body) {
+            if let Err(e) = hq_core::fs_atomic::write_atomic(&note_path, body.as_bytes()) {
                 if let Some(ref rec) = recorder {
                     rec.discard_kept(&rel, &args);
                 }

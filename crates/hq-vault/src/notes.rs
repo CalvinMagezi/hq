@@ -36,6 +36,13 @@ fn ensure_inside_vault(vault_path: &Path, rel_path: &str) -> Result<()> {
 /// If the path has no extension and the exact file doesn't exist, tries
 /// appending `.md` automatically (Obsidian-style wikilink tolerance).
 pub(crate) fn read_note(vault_path: &Path, rel_path: &str) -> Result<Note> {
+    read_note_with_raw(vault_path, rel_path).map(|(note, _)| note)
+}
+
+/// Like [`read_note`], also returning the file's text exactly as read, so a caller that needs to
+/// hash or measure the file does it on the bytes it already has rather than reading it again
+/// (the file can change between two reads, and the second read costs the same as the first).
+pub(crate) fn read_note_with_raw(vault_path: &Path, rel_path: &str) -> Result<(Note, String)> {
     ensure_inside_vault(vault_path, rel_path)?;
     let exact = vault_path.join(rel_path);
     let (full_path, effective_rel) = if exact.exists() {
@@ -86,7 +93,7 @@ pub(crate) fn read_note(vault_path: &Path, rel_path: &str) -> Result<Note> {
 
     let pinned = fm.get("pinned").and_then(|v| v.as_bool()).unwrap_or(false);
 
-    Ok(Note {
+    let note = Note {
         path: rel_path.to_string(),
         title,
         content,
@@ -99,7 +106,8 @@ pub(crate) fn read_note(vault_path: &Path, rel_path: &str) -> Result<Note> {
         created_at: None,
         updated_at: None,
         modified_at,
-    })
+    };
+    Ok((note, raw))
 }
 
 /// Replace a file so readers see the old or the new content, never a partial

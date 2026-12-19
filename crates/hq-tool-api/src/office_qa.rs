@@ -64,9 +64,7 @@ pub fn write(vault: &Path, receipt: &Receipt) -> Result<()> {
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = file.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec(receipt)?)?;
-    std::fs::rename(&tmp, &file)?;
+    hq_core::fs_atomic::write_atomic(&file, &serde_json::to_vec(receipt)?)?;
     Ok(())
 }
 

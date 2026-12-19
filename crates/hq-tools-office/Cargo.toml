@@ -6,6 +6,7 @@ license.workspace = true
 description = "The office_file tool: make a document in the vault smaller, from a chat. Split out of hq-tools so a change in the HQ Suite does not rebuild every tool."
 
 [dependencies]
+hq-core = { workspace = true }
 hq-tool-api = { workspace = true }
 hq-suite-adapter = { workspace = true }
 hq-convert = { workspace = true }

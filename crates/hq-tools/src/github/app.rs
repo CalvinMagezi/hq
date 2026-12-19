@@ -17,7 +17,7 @@ use ring::signature::{RSA_PKCS1_SHA256, RsaKeyPair};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{API_HOST_URL, USER_AGENT, records_root};
+use super::{API_HOST_URL, records_root};
 
 pub const KEY_FILE: &str = "app.pem";
 pub const RECORD_FILE: &str = "app.json";
@@ -485,11 +485,7 @@ impl AppClient {
     }
 
     pub fn new(store: Store, base: &str) -> Result<Self> {
-        let client = reqwest::Client::builder()
-            .timeout(REQUEST_TIMEOUT)
-            .user_agent(USER_AGENT)
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
+        let client = super::pinned_client(REQUEST_TIMEOUT)?;
         Ok(Self {
             store,
             base: base.to_string(),

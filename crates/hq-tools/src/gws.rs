@@ -4,8 +4,13 @@ use anyhow::{Result, bail};
 use async_trait::async_trait;
 use serde_json::{Value, json};
 use std::process::Stdio;
+use std::time::Duration;
 
 use hq_tool_api::registry::HqTool;
+
+/// How long one `gws` command may run. Its calls are Drive, Gmail and Calendar requests, which
+/// answer in seconds; a command still running after two minutes is stuck.
+const GWS_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Executes Google Workspace operations via the `gws` CLI binary.
 pub struct GoogleWorkspaceTool;
@@ -65,12 +70,21 @@ impl HqTool for GoogleWorkspaceTool {
                 bail!("shell injection not allowed in gws command");
             }
 
-            let output = tokio::process::Command::new(hq_core::paths::resolve_gws_binary())
+            // `kill_on_drop` ends the process when the wait below gives up, so a `gws` that
+            // hangs on a stuck network never holds a tool call (or a phone's CPU) forever.
+            let child = tokio::process::Command::new(hq_core::paths::resolve_gws_binary())
                 .args(shell_words(command))
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
-                .output()
-                .await?;
+                .kill_on_drop(true)
+                .spawn()?;
+            let output = match tokio::time::timeout(GWS_TIMEOUT, child.wait_with_output()).await {
+                Ok(done) => done?,
+                Err(_) => bail!(
+                    "gws did not finish within {} seconds and was stopped; try a smaller request",
+                    GWS_TIMEOUT.as_secs()
+                ),
+            };
 
             let stdout = String::from_utf8_lossy(&output.stdout).to_string();
             let stderr = String::from_utf8_lossy(&output.stderr).to_string();
