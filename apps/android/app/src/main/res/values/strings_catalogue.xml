@@ -520,6 +520,10 @@
     <string name="home_upd_body">A newer HQ home screen is ready. Android asks for your OK before it installs.</string>
     <string name="home_upd_working">Updating the HQ home screen. Android may ask for your OK.</string>
     <string name="home_upd_button">Update home screen</string>
+    <string name="keys_upd_title">HQ keyboard update</string>
+    <string name="keys_upd_body">A newer HQ keyboard is ready. Android asks for your OK before it installs.</string>
+    <string name="keys_upd_working">Updating the HQ keyboard. Android may ask for your OK.</string>
+    <string name="keys_upd_button">Update keyboard</string>
     <string name="upd_l_confirm">Version %1$s is waiting for your OK · tap to confirm the install</string>
     <string name="upd_l_installing">Installing the update. HQ restarts in a moment.</string>
     <string name="upd_l_no_answer">Android did not finish the install. Tap to try again.</string>

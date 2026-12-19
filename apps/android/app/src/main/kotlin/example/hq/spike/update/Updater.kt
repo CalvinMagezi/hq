@@ -127,7 +127,8 @@ object Updater {
 
     fun channel(context: Context): UpdateChannel = UpdateChannel.of(prefs(context).getString(KEY_CHANNEL, null))
 
-    fun setChannel(context: Context, channel: UpdateChannel) {
+    @Synchronized fun setChannel(context: Context, channel: UpdateChannel) {
+        SecondaryPackage.entries.forEach { SecondaryUpdater.forPackage(it).clearOffer() }
         prefs(context).edit().putString(KEY_CHANNEL, channel.id).putLong(KEY_LAST_CHECK, 0).remove(KEY_PENDING).apply()
         dropSaved(context)
         set(context, if (UpdateLogic.enabled()) UpdateState.Idle else UpdateState.Off)
@@ -608,7 +609,8 @@ object Updater {
 
     /** Null when the manifest is older than one already seen: the state stays as it was. A good one is saved, with its signature, for the next start. */
     private fun fetchVerdict(context: Context): UpdateVerdict? {
-        val url = UpdateLogic.manifestUrl(channel(context))
+        val selectedChannel = channel(context)
+        val url = UpdateLogic.manifestUrl(selectedChannel)
         val staging = File(savedDir(context), "staging").apply { deleteRecursively(); mkdirs() }
         // The signature names the file it signed, so the manifest is saved under its release name.
         val manifestFile = File(staging, UpdateLogic.CHANNEL_FILE)
@@ -618,22 +620,31 @@ object Updater {
             sigFile.writeBytes(getCapped(context, "$url.minisig"))
             if (!signatureHolds(context, manifestFile, sigFile)) throw UpdateException("The update information is not signed by the AgentHQ release key. Nothing was installed.")
             val manifest = UpdateLogic.parse(manifestFile.readText()) ?: throw UpdateException("The update information is not in a form this version understands.")
-            val p = prefs(context)
-            if (!UpdateLogic.seqOk(manifest, p.getLong(KEY_SEQ, 0))) return null
-            HomeUpdater.consider(context, manifest, Build.VERSION.SDK_INT, bucket(context), channel(context) == UpdateChannel.Main)
-            p.edit().putLong(KEY_SEQ, manifest.seq).putBoolean(KEY_SAVE_COPY, manifest.switches.saveCopy).putBoolean(KEY_START_COVER, manifest.switches.startCoverRemoval)
-                .putBoolean(KEY_LOCK_ASSIST, manifest.switches.lockScreenAssistant).putStringSet(KEY_LOCK_OFF_MODELS, manifest.switches.lockScreenAssistOffModels.toSet()).apply()
-            val offered = p.getLong(KEY_OFFERED, 0) == manifest.versionCode
-            val verdict = UpdateLogic.verdict(manifest, installedCode(context), Build.VERSION.SDK_INT, bucket(context), channel(context) == UpdateChannel.Main, offered)
-            if (verdict is UpdateVerdict.Available || verdict is UpdateVerdict.NeedsNewerAndroid || verdict is UpdateVerdict.InstalledWithdrawn) {
-                val dir = savedDir(context)
-                manifestFile.copyTo(File(dir, UpdateLogic.CHANNEL_FILE), overwrite = true)
-                sigFile.copyTo(File(dir, UpdateLogic.CHANNEL_FILE + ".minisig"), overwrite = true)
-            }
-            return verdict
+            return acceptManifest(context, selectedChannel, manifest, manifestFile, sigFile)
         } finally {
             staging.deleteRecursively()
         }
+    }
+
+    @Synchronized
+    private fun acceptManifest(context: Context, selectedChannel: UpdateChannel, manifest: ChannelManifest, manifestFile: File, sigFile: File): UpdateVerdict? {
+        val p = prefs(context)
+        if (selectedChannel != channel(context) || !UpdateLogic.seqOk(manifest, p.getLong(KEY_SEQ, 0))) return null
+        val bucket = bucket(context)
+        val ignoreRollout = selectedChannel == UpdateChannel.Main
+        for (pkg in SecondaryPackage.entries) {
+            SecondaryUpdater.forPackage(pkg).consider(context, manifest, Build.VERSION.SDK_INT, bucket, ignoreRollout)
+        }
+        p.edit().putLong(KEY_SEQ, manifest.seq).putBoolean(KEY_SAVE_COPY, manifest.switches.saveCopy).putBoolean(KEY_START_COVER, manifest.switches.startCoverRemoval)
+            .putBoolean(KEY_LOCK_ASSIST, manifest.switches.lockScreenAssistant).putStringSet(KEY_LOCK_OFF_MODELS, manifest.switches.lockScreenAssistOffModels.toSet()).apply()
+        val offered = p.getLong(KEY_OFFERED, 0) == manifest.versionCode
+        val verdict = UpdateLogic.verdict(manifest, installedCode(context), Build.VERSION.SDK_INT, bucket, ignoreRollout, offered)
+        if (verdict is UpdateVerdict.Available || verdict is UpdateVerdict.NeedsNewerAndroid || verdict is UpdateVerdict.InstalledWithdrawn) {
+            val dir = savedDir(context)
+            manifestFile.copyTo(File(dir, UpdateLogic.CHANNEL_FILE), overwrite = true)
+            sigFile.copyTo(File(dir, UpdateLogic.CHANNEL_FILE + ".minisig"), overwrite = true)
+        }
+        return verdict
     }
 
     private fun installedCode(context: Context): Long {

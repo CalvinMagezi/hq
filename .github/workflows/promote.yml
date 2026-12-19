@@ -105,16 +105,26 @@ jobs:
           gh release download "$TAG" --dir promote-android --pattern android-channel.json --pattern android-channel.json.minisig
           minisign -V -p release/minisign.pub -m promote-android/android-channel.json -x promote-android/android-channel.json.minisig -q
           [ "$(jq -r .version promote-android/android-channel.json)" = "${TAG#v}" ] || { echo "android manifest version does not match the tag" >&2; exit 1; }
-          # The APK goes along so the website can link one fixed address (releases/latest/download/...).
-          gh release download "$TAG" --dir promote-android --pattern agent-hq-android.apk --pattern agent-hq-android.apk.sha256
-          (cd promote-android && sha256sum -c agent-hq-android.apk.sha256)
-          [ "$(sha256sum promote-android/agent-hq-android.apk | cut -d' ' -f1)" = "$(jq -r .sha256 promote-android/android-channel.json)" ] || { echo "the APK does not match its signed manifest" >&2; exit 1; }
-          # The home screen APK, when the manifest names one, is held to the same check before its hash is re-signed.
-          if [ "$(jq -r '.home // empty | .sha256' promote-android/android-channel.json)" != "" ]; then
-            gh release download "$TAG" --dir promote-android --pattern agent-hq-home-android.apk --pattern agent-hq-home-android.apk.sha256
-            (cd promote-android && sha256sum -c agent-hq-home-android.apk.sha256)
-            [ "$(sha256sum promote-android/agent-hq-home-android.apk | cut -d' ' -f1)" = "$(jq -r .home.sha256 promote-android/android-channel.json)" ] || { echo "the home APK does not match its signed manifest" >&2; exit 1; }
-          fi
+          # Verify every APK named by the signed manifest before re-signing it.
+          # Older releases may omit one or both secondary packages.
+          for package in app home keys; do
+            asset=agent-hq-android.apk
+            entry='.'
+            if [ "$package" != app ]; then
+              if ! jq -e --arg package "$package" 'has($package)' promote-android/android-channel.json > /dev/null; then
+                continue
+              fi
+              asset="agent-hq-$package-android.apk"
+              entry=".$package"
+            fi
+            expected=$(jq -er "$entry | .sha256 | select(type == \"string\")" promote-android/android-channel.json)
+            [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || { echo "invalid signed digest for $asset" >&2; exit 1; }
+            gh release download "$TAG" --dir promote-android --pattern "$asset" --pattern "$asset.sha256"
+            (cd promote-android
+              echo "$expected  $asset" | sha256sum --check --strict -
+              [ "$(cat "$asset.sha256")" = "$expected  $asset" ] || { echo "checksum asset does not match the signed digest for $asset" >&2; exit 1; }
+            )
+          done
           # A new file from the verified one, signed again: promote sets its own rollout and a higher
           # seq, so a phone can tell it from the release's and never takes an older one back.
           [[ "$ROLLOUT" =~ ^[0-9]+$ ]] && [ "$ROLLOUT" -le 100 ] || { echo "rollout is 0 to 100" >&2; exit 1; }
