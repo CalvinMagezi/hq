@@ -20,17 +20,17 @@ class IconStyleStoreTest {
         }
     }
 
-    @Test fun missingAndBadFilesDefaultToSystem() {
+    @Test fun missingAndBadFilesDefaultToHq() {
         val store = IconStyleStore(folder.root)
-        assertEquals(IconStyle.System, store.load())
+        assertEquals(IconStyle.Hq, store.load())
         File(folder.root, IconStyleStore.STYLE_FILE).writeText("unrecognized")
-        assertEquals(IconStyle.System, store.load())
+        assertEquals(IconStyle.Hq, store.load())
     }
 
     @Test fun unreadableDestinationReportsSaveFailure() {
         folder.newFolder(IconStyleStore.STYLE_FILE)
         val store = IconStyleStore(folder.root)
         assertFalse(store.save(IconStyle.Themed))
-        assertEquals(IconStyle.System, store.load())
+        assertEquals(IconStyle.Hq, store.load())
     }
 }
