@@ -40,9 +40,10 @@ internal class IconRenderer(
         override fun sizeOf(key: Key, value: Bitmap): Int = value.allocationByteCount
     }
     private val bounds = RectF(0f, 0f, pixels.toFloat(), pixels.toFloat())
-    private val shape = if (style == IconStyle.Hq) hqShape() else squircle(pixels.toFloat())
+    private val isHq = style == IconStyle.Hq
+    private val shape = if (isHq) hqShape() else squircle(pixels.toFloat())
     private val panel = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = (if (this@IconRenderer.style == IconStyle.Hq) Tokens.MarkGround else Tokens.Panel).toArgb()
+        color = (if (isHq) Tokens.MarkGround else Tokens.Panel).toArgb()
     }
     private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Tokens.Hairline.toArgb()
