@@ -136,7 +136,6 @@ describe('DeskTray', () => {
           sessions: [],
           desks,
           busy: new Set(),
-          onDrive: () => {},
           onUnwatch: () => {},
         }),
       )

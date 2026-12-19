@@ -49,6 +49,36 @@ pub(super) async fn try_move(
             Tried::Moved
         }
         Outcome::Worked(why) => {
+            // A real limit or refused sign-in after real work: the work is kept, not moved by
+            // failover, but it is not left to sit on a lane that cannot go on. A broad phrase
+            // (which a helper prints as ordinary output) never moves anything.
+            if row.status == registry::STATUS_RUNNING
+                && !failure.broad
+                && !failure.keychain
+                && matches!(failure.kind, failover::Kind::Quota | failover::Kind::Auth)
+            {
+                match hq_tools::harness_session::handover::live::hand_over_failed_lane(
+                    &arc, row, failure,
+                )
+                .await
+                {
+                    Ok(report) if report["handover"] == "moved" => {
+                        tracing::info!(
+                            session = %row.id,
+                            kind = failure.kind.as_str(),
+                            "session-supervisor: a helper that ran out after real work was handed to another lane"
+                        );
+                        alerts::refresh_digest(db);
+                        return Tried::Moved;
+                    }
+                    Ok(report) => {
+                        tracing::info!(session = %row.id, report = %report, "session-supervisor: a helper that ran out after real work was not handed over");
+                    }
+                    Err(e) => {
+                        tracing::debug!(session = %row.id, error = %e, "session-supervisor: no handover for a helper that ran out");
+                    }
+                }
+            }
             tracing::debug!(session = %row.id, %why, "session-supervisor: not a lane failure");
             Tried::Worked
         }

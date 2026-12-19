@@ -238,6 +238,99 @@ pub fn remaining_pct(
     Some((100.0 - used).round().clamp(0.0, 100.0) as u8)
 }
 
+/// What a helper's quota ring shows: the lane's allowance left, from the newest reading.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ring {
+    /// Allowance left in the lane's limiting window, 0 to 100.
+    pub remaining_pct: u8,
+    /// The window it is counted in (`5 hour`, `week`).
+    pub window: String,
+    pub resets_at: Option<DateTime<Utc>>,
+    /// False when the reading is old or only a guess: the ring is the last known state.
+    pub fresh: bool,
+}
+
+/// The newest reading of `lane` on `host` as one ring, whether or not it is fresh. `None` when HQ
+/// has never read the lane or the reading carries no percentage.
+pub fn ring(
+    cfg: &QuotaConfig,
+    stored: &[Sample],
+    host: &str,
+    lane: &str,
+    now: DateTime<Utc>,
+) -> Option<Ring> {
+    if !cfg.lane_enabled(lane) {
+        return None;
+    }
+    let q = &stored
+        .iter()
+        .find(|s| s.host == host && s.quota.lane == lane)?
+        .quota;
+    let (window, used) = lane_window(&q.windows, now)?;
+    let max_age = Duration::minutes(cfg.interval_minutes.max(1) as i64 * STALE_AFTER_INTERVALS);
+    Some(Ring {
+        remaining_pct: (100.0 - used).round().clamp(0.0, 100.0) as u8,
+        window: window.label,
+        resets_at: window.resets_at,
+        fresh: q.confidence == Confidence::Live && now - q.observed_at <= max_age,
+    })
+}
+
+/// Hours before a weekly or monthly allowance resets in which unused room counts as about to be lost.
+pub const EXPIRY_HOURS: i64 = 36;
+/// Below this much unused room (percent) a window about to reset is not worth steering work for.
+pub const EXPIRING_MIN_PCT: f64 = 20.0;
+
+/// How much allowance the lane will lose unused, 0 to 100, from a fresh live reading: the room left
+/// in a weekly, monthly, credit or dollar window that resets within [`EXPIRY_HOURS`], when the lane
+/// can still use it (no other window of the pool is nearly full). `None` when nothing worth using
+/// is about to lapse, and for a stale, missing or unknown reading, so a guess never steers work.
+/// A start that has a choice goes to such a lane first: unused allowance cannot be kept.
+pub fn expiring_room(
+    cfg: &QuotaConfig,
+    stored: &[Sample],
+    host: &str,
+    lane: &str,
+    now: DateTime<Utc>,
+) -> Option<u8> {
+    use hq_core::quota::WindowKind;
+    if !cfg.lane_enabled(lane) {
+        return None;
+    }
+    let q = &stored
+        .iter()
+        .find(|s| s.host == host && s.quota.lane == lane)?
+        .quota;
+    let max_age = Duration::minutes(cfg.interval_minutes.max(1) as i64 * STALE_AFTER_INTERVALS);
+    if q.confidence != Confidence::Live || now - q.observed_at > max_age {
+        return None;
+    }
+    let soon = now + Duration::hours(EXPIRY_HOURS);
+    let lapses = |w: &QuotaWindow| {
+        !matches!(w.kind, WindowKind::FiveHour) && w.resets_at.is_some_and(|r| r > now && r <= soon)
+    };
+    // The healthiest pool speaks for the lane, as it does for every other reading.
+    pools(&q.windows, now)
+        .iter()
+        .filter_map(|pool| {
+            let (_, worst_used) = worst_window(pool, now)?;
+            if worst_used >= cfg.block_percent {
+                return None;
+            }
+            let unused = pool
+                .iter()
+                .filter(|w| lapses(w))
+                .filter_map(|w| w.used_percent)
+                .map(|used| 100.0 - used)
+                .fold(f64::NEG_INFINITY, f64::max);
+            // What can be spent is bounded by the busiest window of the pool.
+            let room = unused.min(100.0 - worst_used);
+            (room >= EXPIRING_MIN_PCT).then_some(room)
+        })
+        .max_by(f64::total_cmp)
+        .map(|room| room.round().clamp(0.0, 100.0) as u8)
+}
+
 /// A lane that is on course to run out before its allowance resets, from a fresh reading.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pressure {
@@ -398,6 +491,54 @@ mod tests {
             assert!(pressure(&cfg, &spent, "laptop", "agy", now).is_some());
             assert!(!verified(&cfg, &spent, "laptop", "agy", now));
         }
+    }
+
+    #[test]
+    fn the_ring_shows_the_last_reading_and_says_when_it_is_old() {
+        let (cfg, now) = (QuotaConfig::default(), Utc::now());
+        let s = sample(&[(None, 30.0)], now);
+        let r = ring(&cfg, &s, "laptop", "agy", now).unwrap();
+        assert_eq!((r.remaining_pct, r.fresh), (70, true));
+        assert_eq!(r.window, "all week");
+        let later = now + Duration::days(3);
+        let mut old = sample(&[(None, 30.0)], now);
+        old[0].quota.windows[0].resets_at = Some(later + Duration::days(1));
+        let r = ring(&cfg, &old, "laptop", "agy", later).unwrap();
+        assert!(!r.fresh, "a reading days old is only the last known state");
+        assert!(ring(&cfg, &s, "laptop", "other", now).is_none());
+    }
+
+    #[test]
+    fn room_in_a_window_about_to_reset_is_expiring_and_only_from_a_fresh_reading() {
+        let (cfg, now) = (QuotaConfig::default(), Utc::now());
+        let mut s = sample(&[(None, 30.0)], now);
+        // Resets in a day with 70% unused: about to be lost.
+        assert_eq!(expiring_room(&cfg, &s, "laptop", "agy", now), Some(70));
+        // Resets in a week: not about to lapse.
+        s[0].quota.windows[0].resets_at = Some(now + Duration::days(7));
+        assert_eq!(expiring_room(&cfg, &s, "laptop", "agy", now), None);
+        // A short burst window is for using fast, never counted.
+        s[0].quota.windows[0].resets_at = Some(now + Duration::hours(2));
+        s[0].quota.windows[0].kind = WindowKind::FiveHour;
+        assert_eq!(expiring_room(&cfg, &s, "laptop", "agy", now), None);
+        // Little room left is not worth steering work for.
+        let low = sample(&[(None, 90.0)], now);
+        assert_eq!(expiring_room(&cfg, &low, "laptop", "agy", now), None);
+        // A reading that is not live guesses nothing.
+        let mut guess = sample(&[(None, 30.0)], now);
+        guess[0].quota.confidence = Confidence::Unknown;
+        assert_eq!(expiring_room(&cfg, &guess, "laptop", "agy", now), None);
+        // Room bounded by another window of the pool that is nearly full.
+        let mut tight = sample(&[(None, 30.0)], now);
+        tight[0].quota.windows.push(QuotaWindow {
+            pool: None,
+            label: "five hours".into(),
+            kind: WindowKind::FiveHour,
+            used_percent: Some(85.0),
+            remaining: None,
+            resets_at: Some(now + Duration::hours(1)),
+        });
+        assert_eq!(expiring_room(&cfg, &tight, "laptop", "agy", now), None);
     }
 
     #[test]

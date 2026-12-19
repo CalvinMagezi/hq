@@ -15,7 +15,7 @@ const BASH_TOOL: &str = "bash";
 /// Tools that change what HQ runs on; a session that read outside text must not change them.
 const TAINT_DENIED_TOOLS: &[&str] = &["model_switch"];
 
-/// Tools that can start a web chat watching a harness session, which by default drives it.
+/// Tools that can start a web chat watching a harness session.
 const WATCH_STARTING_TOOLS: &[&str] = &[
     "harness_session_spawn",
     // Moves the watching chat (and its Drive switch) to the helper it starts.
@@ -25,7 +25,6 @@ const WATCH_STARTING_TOOLS: &[&str] = &[
     "harness_session_link",
     "harness_session_watch",
     "harness_session_attach",
-    "harness_session_mode",
     "harness_session_goal",
 ];
 
@@ -36,9 +35,8 @@ const INFERRED_ONLY_TOOLS: &[&str] = &["vault_person_record_fact"];
 /// option that widens what the agent may do from now on, nor press keys at a dialog.
 const DIALOG_ANSWER_TOOLS: &[&str] = &["harness_session_answer", "harness_session_send"];
 
-/// A tainted turn must not hand itself prompt approvals, so what it newly
-/// watches starts with Drive off, and its answers to a dialog are one-time
-/// answers only; the user's switch and buttons in the web panel still work.
+/// A tainted turn's call is marked `untrusted_turn`: it may not rewrite a session's goal, and its
+/// answers to a dialog are one-time answers only. Drive itself is HQ's and is not affected.
 pub(super) fn without_default_drive(
     tool_name: &str,
     mut args: Value,

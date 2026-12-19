@@ -161,8 +161,6 @@ mod tests {
         WatchingChat {
             thread: "th-1".into(),
             driver_turn: true,
-            drive_new: false,
-            drive_after_untrusted: false,
             from_ask: false,
         }
     }

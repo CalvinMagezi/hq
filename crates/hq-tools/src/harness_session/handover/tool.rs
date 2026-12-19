@@ -108,10 +108,6 @@ impl HqTool for HarnessSessionHandoverTool {
                 grace_secs: super::decide::DEFAULT_GRACE_SECS,
                 now: chrono::Utc::now().timestamp(),
                 target_folder: Some(arg_str(&args, "folder")).filter(|f| !f.trim().is_empty()),
-                untrusted_turn: args
-                    .get(crate::harness_session::UNTRUSTED_TURN_ARG)
-                    .and_then(Value::as_bool)
-                    == Some(true),
             },
         )
         .await

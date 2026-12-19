@@ -63,7 +63,6 @@ describe('Chat on the panes', () => {
   test('the details pane is the design card list, not the old strip', () => {
     const panel = read('SessionsPanel.tsx')
     expect(panel).toContain('className="hq-chat-side"')
-    expect(panel).toContain('className="a-sw" role="switch"')
     expect(panel).not.toMatch(/neutral-|max-w-4xl|border-white/)
   })
   test('the thread, messages and composer are the design ones (AlignedChat)', () => {

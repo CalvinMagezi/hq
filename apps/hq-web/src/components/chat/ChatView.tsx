@@ -445,7 +445,6 @@ export function ChatView({ active, threadId, openTopic }: Props) {
           sessions={watched.sessions}
           desks={runningDesks}
           busy={watched.busy}
-          onDrive={(id, drive) => void watched.setDrive(id, drive)}
           onUnwatch={(id) => void watched.unwatch(id)}
           threadId={activeThreadId}
         />

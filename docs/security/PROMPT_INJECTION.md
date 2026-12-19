@@ -120,44 +120,28 @@ normal and the `BypassPermissions` paths.
      owner chat is not asked per send to a session it drives itself (the driver is the sender);
      a send to any other session still asks. The session driver's own turn, which has nobody
      to ask, may send to the session its chat drives although it read a note or the helper's
-     screen (same accepted risk and the same switch, below); the tool still lets it send only to
+     screen (same accepted risk, below); the tool still lets it send only to
      that session, within the nudge budget, and refuses a repeated instruction. Starting,
      handing over, resuming and publishing stay denied for it.
-   - Accepted risk, by the owner's decision: with `agent_host.drive_after_untrusted_reads`
-     (default true) an owner chat turn that read outside text may start or turn on Drive for
-     sessions its chat watches, so injected text could steer a driven session within the goal
-     gate, the daily turn cap and the nudge and loop limits. Each automatic Drive-on is logged
-     as a `drive_on` event (actor `hq`) and announced in the chat. Setting it to false restores
-     Drive-off after untrusted reads and per-send asks. Changing a goal from such a turn stays
-     refused, and a driver turn or `hq_ask` reply never starts driving.
+   - Accepted risk, by the owner's decision: Drive is always on, so an owner chat turn that read
+     outside text still starts Drive for sessions its chat watches, and injected text could steer a
+     driven session within the goal gate, the daily turn cap and the nudge and loop limits. Each
+     automatic Drive-on is logged as a `drive_on` event (actor `hq`) and announced in the chat.
+     Changing a goal from such a turn stays refused, and a driver turn or `hq_ask` reply never
+     starts driving. A helper started after outside text runs narrowed (strict sandbox, brief from
+     the stored task) with no card; lifting the sandbox and folders outside the work roots still ask.
    - `harness_session_spawn`, `harness_session_handoff` and `harness_session_resume`, which start
-     or bring back a helper. Once the chat has read outside text, or when the call works on a task
-     whose text was written after outside text (`origin_tainted`, in a clean chat too), the call in a
-     chat the owner drives is a card, not a narrowed launch (`harness_session::tainted_launch`). The
-     card names the harness, the computer, the folder, the model, the repository, the sandbox policy
-     and the whole prompt exactly as it will be typed (anything invisible in it is written out as
-     `[U+XXXX]`), names the HQ skills whose text is added after it, and says plainly that a harness
-     that cannot be isolated (`hq_host::isolation`, for example agy) can reach the owner's own MCP
-     servers and connectors. What the call acts on that its arguments do not spell out is quoted and
-     bound into the approval (`tainted_launch::stored_text`): a tainted task's stored text, and for a
-     resume the session it brings back (harness, computer, folder, model, whether it runs without its
-     sandbox or under the strict one). A change to either after the owner said yes runs nothing and
-     asks again. Nothing is cut: a call whose arguments and stored text pass
-     `tainted_launch::CARD_CHARS` is refused before any card exists (`approval_note::card_limit`).
-     On approval the call runs exactly as shown, with the policy a clean chat gets (the normal
-     sandbox, the model's own prompt, no `task_id` beyond what a clean chat needs), on the agent the
-     card named: no lane fallback and no quota skip to another agent (`spawn.rs`, `pinned`; the same
-     now holds for a start with the sandbox off). A session already held to the strict sandbox stays
-     there. The approval is bound to the call's argument digest by `_hq_native_tainted_launch`, set
-     only by the governance layer after an approval it just spent and stripped from whatever the
-     model sends; any changed argument asks again. No "allow all", folder allow, command allow or
-     approval rule covers this card: those clear only other tools, or only a chat that read nothing
-     outside, and the marker is set only after `check_asked_noted` spent an approval of exactly this
-     call. The helper's watch still starts with Drive off (`UNTRUSTED_TURN_ARG`), as for every start
-     from a tainted turn. Where nobody can be asked (no approval store, a watch, a turn nobody typed)
-     these launches are still refused or narrowed as before. `agent_delegate` is not a card: only a
-     launched helper can call it (it needs the caller's own session id), never the owner's chat, so a
-     tainted delegation stays narrowed and its sub-task is marked `origin_tainted`.
+     or bring back a helper. They no longer put a card in front of the owner (the tainted-launch
+     card of earlier versions is retired, `governed_tool::tainted_launch_note` returns `None`).
+     Once the chat has read outside text, or when the call works on a task whose text was written
+     after outside text (`origin_tainted`, in a clean chat too), the start runs narrowed: the
+     model's prompt is dropped for the task's stored text, a task is required, the strict sandbox
+     is forced and a harness that cannot be isolated is refused (`harness_session::narrow`,
+     `launch::launch_is_narrowed`). Where nobody can be asked the same holds. `agent_delegate`
+     stays narrowed and its sub-task is marked `origin_tainted`. `harness_session_handover` is not
+     a card either; it is capped, checks that the branch can be pushed, and is narrowed after
+     outside text like any other start. A sandbox lift and a folder outside the work roots are
+     still cards, since those widen what the helper can reach.
    - `job_card` `start`, and `topic_manage` `fold`, `suggest` and `settle`. These used to be refused
      by code once the chat had read outside text. In a chat with an approval store they are a card
      now (the call runs exactly as shown, only on the owner's yes); where nobody can be asked, and

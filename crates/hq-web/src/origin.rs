@@ -138,8 +138,8 @@ const PROVIDER_KEY_PATH: &str = "/api/settings/provider-key";
 /// Endpoints that type into, take over or answer for a session. A cached PWA older than the
 /// header loses `drive`, `goal` and `unwatch` until its worker updates the shell, which is a
 /// smaller risk than any page on the internet driving a session.
-const HEADER_GUARDED_ACTIONS: [&str; 10] = [
-    "send", "adopt", "stop", "resume", "rename", "archive", "drive", "goal", "unwatch", "answer",
+const HEADER_GUARDED_ACTIONS: [&str; 9] = [
+    "send", "adopt", "stop", "resume", "rename", "archive", "goal", "unwatch", "answer",
 ];
 
 /// Answering an Inbox item approves or declines on the owner's behalf.
@@ -396,7 +396,7 @@ mod tests {
     #[test]
     fn session_posts_need_the_client_header() {
         let post = |path: &str, header: bool| missing_client_header(&Method::POST, path, header);
-        for path in ["send", "adopt", "drive", "goal", "unwatch", "answer"] {
+        for path in ["send", "adopt", "goal", "unwatch", "answer"] {
             let full = format!("/api/harness-sessions/hs-1/{path}");
             assert!(post(&full, false), "{path} without the header");
             assert!(!post(&full, true), "{path} with the header");

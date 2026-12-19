@@ -10,7 +10,6 @@ use tracing::{debug, info, warn};
 use super::injection::{injection_denial, injection_verdict, without_default_drive};
 use super::paths::{PATH_TOOLS, path_values};
 use super::taint::{TaintTracker, is_untrusted_source};
-use super::tainted_calls::drive_after_untrusted_reads;
 use super::tainted_calls::{
     always_ask_reason, host_probe_asks, host_probe_unasked, host_workspace_unasked,
     tainted_reason_for, unasked_denial_for, web_ask_note,
@@ -322,20 +321,14 @@ impl GovernedTool {
         denial
     }
 
-    /// The first line of the tainted-launch card, when this call is one: a helper start, handoff
-    /// or resume from a chat that read outside text, or on a task written after outside text.
-    /// Only where the owner can be asked; elsewhere such a launch stays narrowed or refused.
-    fn tainted_launch_note(&self, args: &Value) -> Option<&'static str> {
-        let tool = self.inner.name();
-        if !self.can_ask() || !hq_tools::harness_session::tainted_launch::applies(tool) {
-            return None;
-        }
-        if self.launch_tainted() && !self.s1_ctx().is_exempt_sandboxed_launch(tool, args) {
-            return Some(hq_tools::harness_session::tainted_launch::TAINT_NOTE);
-        }
-        let approval = self.owner_approval.as_ref()?;
-        hq_tools::harness_session::tainted_launch::from_tainted_task(&approval.db, tool, args)
-            .then_some(hq_tools::harness_session::tainted_launch::TASK_NOTE)
+    /// A helper start, handoff or resume never waits on the owner's card any more: HQ starts and
+    /// drives helpers on its own. After outside text the start runs narrowed instead (strict
+    /// sandbox, a brief built from the stored task, `narrows_helper_start`), and a start on a
+    /// task written after outside text is narrowed by its task (`launch::launch_is_narrowed`).
+    /// What still asks is a widening the owner would not expect: lifting the sandbox, or a folder
+    /// outside the work roots.
+    fn tainted_launch_note(&self, _args: &Value) -> Option<&'static str> {
+        None
     }
 
     /// The owner approved exactly this helper start after the chat read outside text: bind that to
@@ -662,11 +655,9 @@ impl GovernedTool {
     }
 
     /// A tainted chat's send to a session it drives is not asked per send
-    /// (`agent_host.drive_after_untrusted_reads`, an accepted risk); any other send still asks.
+    /// (Drive is always on, an accepted risk); any other send still asks.
     fn sends_to_own_driven_session(&self, approval: &super::OwnerApproval, args: &Value) -> bool {
-        self.inner.name() == "harness_session_send"
-            && drive_after_untrusted_reads()
-            && approval.drives_target(args)
+        self.inner.name() == "harness_session_send" && approval.drives_target(args)
     }
 
     /// A read-only look on a computer that needs no card gets the same marker an approval earns,

@@ -944,18 +944,9 @@ fn only_a_clean_submit_goes_without_a_note() {
     assert!(timed_out.unwrap().contains("timed out"));
 }
 
-fn strict_chat(drive_new: bool) -> WatchingChat {
+fn chat() -> WatchingChat {
     WatchingChat {
-        drive_after_untrusted: false,
-        ..chat(drive_new)
-    }
-}
-
-fn chat(drive_new: bool) -> WatchingChat {
-    WatchingChat {
-        drive_after_untrusted: true,
         thread: "th-1".into(),
-        drive_new,
         driver_turn: false,
         from_ask: false,
     }
@@ -969,9 +960,9 @@ async fn a_session_launched_from_a_chat_is_watched_and_driven_by_default() {
         ("agent get", agent_json("hs-t3", "idle"), None),
     ]);
     let db = Arc::new(Database::open_memory().unwrap());
-    let web = chat(true);
+    let web = chat();
     let l = Launch {
-        watch: Some(web.new_watch(&json!({}))),
+        watch: Some(web.new_watch()),
         goal: goal_text(),
         ..launch(host, "hs-t3", None)
     };
@@ -989,20 +980,20 @@ async fn a_session_launched_from_a_chat_is_watched_and_driven_by_default() {
 }
 
 #[tokio::test]
-async fn a_session_launched_without_a_usable_goal_is_watched_but_not_driven() {
+async fn a_session_launched_with_a_thin_goal_gets_it_repaired_and_is_driven() {
     let (_dir, host) = fake_host(&[
         ("workspace create", CREATED.into(), None),
         ("agent start", OK.into(), None),
         ("agent get", agent_json("hs-t5", "idle"), None),
     ]);
     let db = Arc::new(Database::open_memory().unwrap());
-    let web = chat(true);
+    let web = chat();
     let vague = GoalText {
         goal: Some(GOAL),
         done_criteria: Some("when done"),
     };
     let l = Launch {
-        watch: Some(web.new_watch(&json!({}))),
+        watch: Some(web.new_watch()),
         goal: vague,
         ..launch(host, "hs-t5", None)
     };
@@ -1012,19 +1003,14 @@ async fn a_session_launched_without_a_usable_goal_is_watched_but_not_driven() {
         .unwrap();
 
     let state = with_watch_state(&db, "hs-t5", json!({}));
-    assert_eq!(state["drive"], false);
-    assert_eq!(state["mode"], "observe");
+    assert_eq!(state["drive"], true, "{state}");
+    let row = get_row(&db, "hs-t5").unwrap();
+    assert_eq!(row.owner_thread.as_deref(), Some("th-1"));
+    assert!(row.drive);
     assert!(
-        state["drive_blocked_by"][0]
-            .as_str()
-            .unwrap()
-            .contains("definition of done"),
-        "{state}"
-    );
-    assert_eq!(
-        get_row(&db, "hs-t5").unwrap().owner_thread.as_deref(),
-        Some("th-1"),
-        "still watched"
+        hq_db::harness_drive_gate::gaps(row.goal.as_deref(), row.done_criteria.as_deref())
+            .is_empty(),
+        "the stored text passes the gate"
     );
 }
 
@@ -1057,15 +1043,6 @@ fn seed_watched(db: &Arc<Database>, id: &str, goal: Option<GoalText<'_>>) {
     .unwrap();
 }
 
-fn mode_req(drive: bool) -> ModeRequest<'static> {
-    ModeRequest {
-        thread: "th-1",
-        drive,
-        untrusted: false,
-        actor: registry::ACTOR_HQ,
-    }
-}
-
 fn alive(name: &str) -> Liveness {
     Liveness::Alive(Box::new(AgentInfo {
         name: Some(name.into()),
@@ -1088,191 +1065,12 @@ fn alive(name: &str) -> Liveness {
 }
 
 #[test]
-fn drive_toggles_mid_chat_and_never_touches_the_agent() {
-    let db = Arc::new(Database::open_memory().unwrap());
-    seed_watched(&db, "hs-m", None);
-    let row = get_row(&db, "hs-m").unwrap();
-
-    let refused = set_mode_with(&db, &row, &alive("hs-m"), mode_req(true)).unwrap();
-    assert_eq!(refused["mode"], "observe");
-    assert!(
-        refused["drive_blocked_by"][0]
-            .as_str()
-            .unwrap()
-            .contains("goal is missing"),
-        "{refused}"
-    );
-    assert!(
-        !get_row(&db, "hs-m").unwrap().drive,
-        "the gate failed, so HQ stays observing"
-    );
-
-    set_goal(&db, "hs-m", goal_text(), registry::ACTOR_HQ).unwrap();
-    let driving = set_mode_with(
-        &db,
-        &get_row(&db, "hs-m").unwrap(),
-        &alive("hs-m"),
-        mode_req(true),
-    )
-    .unwrap();
-    assert_eq!(driving["mode"], "drive");
-    assert!(get_row(&db, "hs-m").unwrap().drive);
-
-    let observing = set_mode_with(
-        &db,
-        &get_row(&db, "hs-m").unwrap(),
-        &alive("hs-m"),
-        mode_req(false),
-    )
-    .unwrap();
-    assert_eq!(observing["mode"], "observe");
-    assert!(observing["agent_untouched"].is_string());
-    assert!(
-        !get_row(&db, "hs-m").unwrap().drive,
-        "drive off takes effect at once"
-    );
-    assert_eq!(
-        get_row(&db, "hs-m").unwrap().status,
-        registry::STATUS_RUNNING,
-        "the agent's session is untouched"
-    );
-
-    let events = db
-        .with_conn(|c| registry::list_events(c, "hs-m", 20))
-        .unwrap();
-    let kinds: Vec<&str> = events.iter().map(|e| e.kind.as_str()).collect();
-    assert_eq!(
-        kinds,
-        ["drive_refused", "goal_set", "drive_on", "drive_off"]
-    );
-    assert_eq!(
-        events[2].goal.as_deref(),
-        Some(GOAL),
-        "the audit record carries the goal"
-    );
-}
-
-#[test]
-fn drive_is_refused_for_a_gone_session_an_unreachable_host_and_an_untrusted_turn() {
-    let db = Arc::new(Database::open_memory().unwrap());
-    seed_watched(&db, "hs-x", Some(goal_text()));
-    let row = get_row(&db, "hs-x").unwrap();
-
-    let gone = set_mode_with(&db, &row, &Liveness::Gone, mode_req(true)).unwrap_err();
-    assert!(gone.to_string().contains("has ended"), "{gone}");
-    let away = set_mode_with(
-        &db,
-        &row,
-        &Liveness::HostUnreachable("no route".into()),
-        mode_req(true),
-    )
-    .unwrap_err();
-    assert!(
-        away.to_string().contains("unreachable") && away.to_string().contains("not enabled"),
-        "{away}"
-    );
-    let tainted = ModeRequest {
-        untrusted: true,
-        ..mode_req(true)
-    };
-    assert!(set_mode_with(&db, &row, &alive("hs-x"), tainted).is_err());
-    assert!(
-        !get_row(&db, "hs-x").unwrap().drive,
-        "nothing pretended success"
-    );
-
-    let elsewhere = ModeRequest {
-        thread: "th-2",
-        ..mode_req(false)
-    };
-    let other_chat = set_mode_with(&db, &row, &alive("hs-x"), elsewhere).unwrap_err();
-    assert!(
-        other_chat.to_string().contains("not watched by this chat"),
-        "{other_chat}"
-    );
-}
-
-#[test]
-fn observe_still_works_when_the_host_cannot_be_reached() {
-    let db = Arc::new(Database::open_memory().unwrap());
-    seed_watched(&db, "hs-o", Some(goal_text()));
-    set_mode_with(
-        &db,
-        &get_row(&db, "hs-o").unwrap(),
-        &alive("hs-o"),
-        mode_req(true),
-    )
-    .unwrap();
-
-    let report = set_mode_with(
-        &db,
-        &get_row(&db, "hs-o").unwrap(),
-        &Liveness::HostUnreachable("no route".into()),
-        mode_req(false),
-    )
-    .unwrap();
-
-    assert_eq!(report["mode"], "observe");
-    assert_eq!(
-        report["agent"]["state"], "unknown",
-        "it does not claim to know the agent's state"
-    );
-    assert!(!get_row(&db, "hs-o").unwrap().drive);
-}
-
-#[test]
-fn an_ended_session_drops_out_of_drive_and_a_resume_keeps_its_goal() {
-    let db = Arc::new(Database::open_memory().unwrap());
-    seed_watched(&db, "hs-r", Some(goal_text()));
-    db.with_conn(|c| registry::set_status(c, "hs-r", registry::STATUS_EXITED))
-        .unwrap();
-    let ended = set_mode_with(
-        &db,
-        &get_row(&db, "hs-r").unwrap(),
-        &alive("hs-r"),
-        mode_req(true),
-    )
-    .unwrap();
-    assert_eq!(
-        ended["mode"], "observe",
-        "a stale row is not driven even if a same-named agent shows up"
-    );
-
-    db.with_conn(|c| {
-        registry::relaunch(
-            c,
-            "hs-r",
-            &Placement {
-                host: "local",
-                agent_name: "hs-r",
-                workspace_id: "w2",
-                pane_id: "w2:p1",
-            },
-        )
-    })
-    .unwrap();
-    let back = set_mode_with(
-        &db,
-        &get_row(&db, "hs-r").unwrap(),
-        &alive("hs-r"),
-        mode_req(true),
-    )
-    .unwrap();
-    assert_eq!(back["mode"], "drive");
-    assert_eq!(get_row(&db, "hs-r").unwrap().goal.as_deref(), Some(GOAL));
-}
-
-#[test]
-fn changing_a_goal_to_something_vague_switches_a_driven_session_to_observing() {
+fn changing_a_goal_to_something_vague_is_repaired_and_drive_stays_on() {
     let db = Arc::new(Database::open_memory().unwrap());
     seed_watched(&db, "hs-v", Some(goal_text()));
-    set_mode_with(
-        &db,
-        &get_row(&db, "hs-v").unwrap(),
-        &alive("hs-v"),
-        mode_req(true),
-    )
-    .unwrap();
+    db.with_conn(|c| registry::request_drive(c, "hs-v", true, registry::ACTOR_HQ))
+        .unwrap();
+    assert!(get_row(&db, "hs-v").unwrap().drive);
 
     let report = set_goal(
         &db,
@@ -1285,16 +1083,50 @@ fn changing_a_goal_to_something_vague_switches_a_driven_session_to_observing() {
     )
     .unwrap();
 
-    assert_eq!(report["mode"], "observe");
+    assert!(report["goal_filled_in"].is_string(), "{report}");
     assert!(
-        report["drive_stopped"].is_string() && report["drive_blocked_by"].is_array(),
-        "{report}"
+        get_row(&db, "hs-v").unwrap().drive,
+        "thin text is filled in, Drive is never switched off for it"
     );
     assert!(
         set_goal(&db, "hs-v", GoalText::default(), registry::ACTOR_USER).is_err(),
         "nothing to set"
     );
     assert!(set_goal(&db, "hs-none", goal_text(), registry::ACTOR_USER).is_err());
+}
+
+#[test]
+fn the_owner_writing_to_a_helper_hq_stopped_driving_hands_it_back_to_hq() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    seed_watched(&db, "hs-r", Some(goal_text()));
+    db.with_conn(|c| {
+        registry::request_drive(c, "hs-r", true, registry::ACTOR_HQ)?;
+        registry::stop_drive(
+            c,
+            "hs-r",
+            registry::ACTOR_GUARD,
+            "The nudge budget is used up",
+        )
+    })
+    .unwrap();
+    assert!(!get_row(&db, "hs-r").unwrap().drive);
+
+    control::re_engage(&db, "hs-r");
+    assert!(get_row(&db, "hs-r").unwrap().drive, "HQ drives it again");
+
+    // A session that is not running stays as it is.
+    db.with_conn(|c| {
+        registry::stop_drive(
+            c,
+            "hs-r",
+            registry::ACTOR_GUARD,
+            "The nudge budget is used up",
+        )?;
+        registry::set_status(c, "hs-r", registry::STATUS_STOPPED)
+    })
+    .unwrap();
+    control::re_engage(&db, "hs-r");
+    assert!(!get_row(&db, "hs-r").unwrap().drive);
 }
 
 const HAND_STARTED: &str = r#"{"id":"x","result":{"type":"agent_info","agent":{"agent":"claude","agent_status":"idle","cwd":"/work/app","name":"by-hand","pane_id":"w3:p1","workspace_id":"w3","tab_id":"w3:t1","state_change_seq":4}}}"#;
@@ -1362,30 +1194,28 @@ fn attach_reports_a_missing_agent_and_an_unreachable_host_instead_of_pretending(
 }
 
 #[test]
-fn a_new_watch_drives_unless_opted_out_untrusted_or_started_by_the_driver() {
-    let on = chat(true);
-    assert!(on.new_watch(&json!({})).drive);
-    assert!(!on.new_watch(&json!({"drive": false})).drive);
-    assert!(on.new_watch(&json!({"drive": false})).opted_out);
-    let untrusted = on.new_watch(&json!({ UNTRUSTED_TURN_ARG: true }));
+fn a_new_watch_always_drives_except_in_a_thread_an_outside_ask_opened() {
+    assert!(chat().new_watch().drive);
+    let driver = WatchingChat {
+        driver_turn: true,
+        ..chat()
+    };
     assert!(
-        untrusted.drive,
-        "an owner turn that read outside text still starts Drive by default"
+        driver.new_watch().drive,
+        "no turn can start a watch without Drive"
     );
-    let strict_chat = strict_chat(true);
-    let strict = strict_chat.new_watch(&json!({ UNTRUSTED_TURN_ARG: true }));
+    let asked = WatchingChat {
+        from_ask: true,
+        ..chat()
+    };
     assert!(
-        !strict.drive && !strict.opted_out,
-        "with drive_after_untrusted_reads off an untrusted turn loses the default but stops nothing"
-    );
-    assert!(
-        !chat(false).new_watch(&json!({})).drive,
-        "driver turns and drive_new_watches: false"
+        !asked.new_watch().drive,
+        "an outside ask must not fill the driven cap"
     );
 }
 
 #[tokio::test]
-async fn the_watch_tool_defaults_drive_on_and_never_turns_it_back_on() {
+async fn the_watch_tool_always_drives_and_nothing_can_switch_it_off() {
     let db = Arc::new(Database::open_memory().unwrap());
     db.with_conn(|c| {
         for id in ["hs-a", "hs-b", "hs-c"] {
@@ -1420,7 +1250,7 @@ async fn the_watch_tool_defaults_drive_on_and_never_turns_it_back_on() {
         Ok(())
     })
     .unwrap();
-    let tools = tools::create_harness_session_tools(db.clone(), Some(chat(true)));
+    let tools = tools::create_harness_session_tools(db.clone(), Some(chat()));
     let watch_tool = tools
         .iter()
         .find(|t| t.name() == "harness_session_watch")
@@ -1436,17 +1266,7 @@ async fn the_watch_tool_defaults_drive_on_and_never_turns_it_back_on() {
         .execute(json!({"session_id": "hs-a", "drive": false}))
         .await
         .unwrap();
-    assert!(!drive("hs-a"), "drive=false stops driving");
-    watch_tool
-        .execute(json!({"session_id": "hs-a"}))
-        .await
-        .unwrap();
-    assert!(!drive("hs-a"), "watching again keeps the switch off");
-    let refused = watch_tool
-        .execute(json!({"session_id": "hs-a", "drive": true}))
-        .await;
-    assert!(refused.is_err());
-    assert!(!drive("hs-a"));
+    assert!(drive("hs-a"), "no argument can switch Drive off");
 
     watch_tool
         .execute(json!({"session_id": "hs-b", UNTRUSTED_TURN_ARG: true}))
@@ -1498,18 +1318,13 @@ async fn the_watch_tool_defaults_drive_on_and_never_turns_it_back_on() {
         "and it is stamped with the work it is about"
     );
 
-    let strict_tools = tools::create_harness_session_tools(db.clone(), Some(strict_chat(true)));
-    let strict_watch = strict_tools
-        .iter()
-        .find(|t| t.name() == "harness_session_watch")
-        .unwrap();
-    strict_watch
+    watch_tool
         .execute(json!({"session_id": "hs-c", UNTRUSTED_TURN_ARG: true}))
         .await
         .unwrap();
     assert!(
-        !drive("hs-c"),
-        "drive_after_untrusted_reads: false keeps today's behaviour"
+        drive("hs-c"),
+        "an owner turn that read outside text still starts Drive"
     );
 
     let goal_tool = tools
@@ -1523,31 +1338,6 @@ async fn the_watch_tool_defaults_drive_on_and_never_turns_it_back_on() {
         refused.is_err(),
         "changing a goal from an untrusted turn stays refused"
     );
-}
-
-#[test]
-fn only_a_strict_chat_stops_an_untrusted_turn_turning_drive_on() {
-    let tainted = json!({ UNTRUSTED_TURN_ARG: true });
-    assert!(!chat(true).untrusted_blocks_drive(&tainted));
-    assert!(strict_chat(true).untrusted_blocks_drive(&tainted));
-    assert!(!strict_chat(true).untrusted_blocks_drive(&json!({})));
-}
-
-#[test]
-fn a_driver_turn_and_an_ask_reply_never_start_drive_even_after_untrusted_reads() {
-    let tainted = json!({ UNTRUSTED_TURN_ARG: true });
-    let driver = WatchingChat {
-        drive_new: false,
-        driver_turn: true,
-        ..chat(true)
-    };
-    let ask = WatchingChat {
-        drive_new: false,
-        from_ask: true,
-        ..chat(true)
-    };
-    assert!(!driver.new_watch(&tainted).drive);
-    assert!(!ask.new_watch(&tainted).drive);
 }
 
 #[test]
@@ -1576,19 +1366,10 @@ fn linking_from_a_chat_reports_whether_it_drives() {
             Ok(id)
         })
         .unwrap();
-    let web = strict_chat(true);
-    let linked = link(
-        &db,
-        "hs-l",
-        &task,
-        Some(web.new_watch(&json!({ UNTRUSTED_TURN_ARG: true }))),
-    )
-    .unwrap();
+    let web = chat();
+    let linked = link(&db, "hs-l", &task, Some(web.new_watch())).unwrap();
     assert_eq!(linked["watched_by_thread"], "th-1");
-    assert_eq!(
-        linked["drive"], false,
-        "the result says Drive is off, so the model cannot claim otherwise"
-    );
+    assert_eq!(linked["drive"], true, "a linked session is driven too");
 }
 
 #[test]
@@ -2909,9 +2690,8 @@ fn tool(
 
 fn driver_chat() -> WatchingChat {
     WatchingChat {
-        drive_after_untrusted: true,
         driver_turn: true,
-        ..chat(false)
+        ..chat()
     }
 }
 
@@ -2966,7 +2746,7 @@ fn a_driver_turn_sends_only_to_the_session_its_chat_drives_and_within_its_budget
         budget,
         "a refused send is not counted"
     );
-    sent(&db, "hs-b", Some(&chat(false)), SendKind::Text).unwrap();
+    sent(&db, "hs-b", Some(&chat()), SendKind::Text).unwrap();
     sent(&db, "hs-b", None, SendKind::Text).unwrap();
 
     db.with_conn(|c| registry::request_drive(c, "hs-b", true, registry::ACTOR_USER))
@@ -3047,7 +2827,7 @@ fn a_send_from_anyone_but_the_driver_rearms_the_one_wake_per_nudge_rule() {
     sent(&db, "hs-r", Some(&driver_chat()), SendKind::Text).unwrap();
     let row = get_row(&db, "hs-r").unwrap();
     assert_eq!((row.nudges_sent, row.last_wake_nudges), (1, Some(0)));
-    sent(&db, "hs-r", Some(&chat(false)), SendKind::Text).unwrap();
+    sent(&db, "hs-r", Some(&chat()), SendKind::Text).unwrap();
     let row = get_row(&db, "hs-r").unwrap();
     assert_eq!((row.nudges_sent, row.last_wake_nudges), (1, None));
 }
@@ -3091,7 +2871,6 @@ fn a_default_on_watch_past_the_driven_session_cap_starts_observing_and_says_why(
         let watch = NewWatch {
             thread: "th-1",
             drive: true,
-            opted_out: false,
         };
         db.with_conn(|c| start_watch_capped(c, id, watch, cap))
             .unwrap();
@@ -3111,15 +2890,17 @@ fn a_default_on_watch_past_the_driven_session_cap_starts_observing_and_says_why(
     assert_eq!(with_watch_state(&db, "hs-c2", json!({}))["mode"], "observe");
 }
 
-#[tokio::test]
-async fn the_mode_tool_lets_a_driver_turn_observe_but_never_drive() {
+#[test]
+fn there_is_no_tool_that_changes_drive() {
     let db = Arc::new(Database::open_memory().unwrap());
-    seed_watched(&db, "hs-m2", Some(goal_text()));
-    let err = tool(&db, Some(driver_chat()), "harness_session_mode")
-        .execute(json!({"session_id": "hs-m2", "mode": "drive"}))
-        .await
-        .unwrap_err();
-    assert!(err.to_string().contains("only the user can"), "{err}");
+    let names: Vec<String> = tools::create_harness_session_tools(db, None)
+        .iter()
+        .map(|t| t.name().to_string())
+        .collect();
+    assert!(
+        !names.iter().any(|n| n == "harness_session_mode"),
+        "{names:?}"
+    );
 }
 
 #[tokio::test]
@@ -3214,9 +2995,8 @@ async fn chats_an_ask_started_may_own_only_so_many_running_sessions() {
         tag_origin(&db, &json!({"session_id": id}), registry::ORIGIN_ASK);
     }
     let from_ask = WatchingChat {
-        drive_after_untrusted: true,
         from_ask: true,
-        ..chat(false)
+        ..chat()
     };
     let err = tool(&db, Some(from_ask), "harness_session_spawn")
         .execute(json!({"harness": "claude-code", "cwd": "/srv/x"}))
@@ -3246,9 +3026,8 @@ async fn a_driver_turn_cannot_start_attach_or_link_sessions_and_an_ask_reply_can
         );
     }
     let from_ask = WatchingChat {
-        drive_after_untrusted: true,
         from_ask: true,
-        ..chat(false)
+        ..chat()
     };
     for chat in [driver_chat(), from_ask] {
         for (name, args) in [
@@ -3273,7 +3052,7 @@ async fn a_driver_turn_cannot_start_attach_or_link_sessions_and_an_ask_reply_can
 #[tokio::test]
 async fn failover_is_not_available_outside_a_driver_turn() {
     let db = Arc::new(Database::open_memory().unwrap());
-    let err = tool(&db, Some(chat(false)), "harness_session_failover")
+    let err = tool(&db, Some(chat()), "harness_session_failover")
         .execute(json!({"session_id": "hs-missing"}))
         .await
         .unwrap_err()
@@ -3316,53 +3095,6 @@ fn failover_schema_offers_a_narrowing_exclude_list() {
     assert_eq!(p["required"], json!(["session_id"]));
 }
 
-#[tokio::test]
-async fn an_ask_reply_cannot_turn_drive_on() {
-    let db = Arc::new(Database::open_memory().unwrap());
-    seed_watched(&db, "hs-ask-m", Some(goal_text()));
-    let from_ask = WatchingChat {
-        drive_after_untrusted: true,
-        from_ask: true,
-        ..chat(false)
-    };
-    let err = tool(&db, Some(from_ask), "harness_session_mode")
-        .execute(json!({"session_id": "hs-ask-m", "mode": "drive"}))
-        .await
-        .unwrap_err();
-    assert!(err.to_string().contains("only the user can"), "{err}");
-}
-
-#[test]
-fn hq_driving_past_the_cap_through_the_mode_tool_is_refused_while_the_user_is_not() {
-    let db = Arc::new(Database::open_memory().unwrap());
-    let cap = agent_host_config().driven_session_cap();
-    for n in 0..=cap {
-        seed_watched(&db, &format!("hs-cap{n}"), Some(goal_text()));
-    }
-    for n in 0..cap {
-        let row = get_row(&db, &format!("hs-cap{n}")).unwrap();
-        set_mode_with(&db, &row, &alive(&row.id), mode_req(true)).unwrap();
-    }
-    let last = get_row(&db, &format!("hs-cap{cap}")).unwrap();
-    let refused = set_mode_with(&db, &last, &alive(&last.id), mode_req(true)).unwrap();
-    assert_eq!(refused["mode"], "observe");
-    assert!(
-        refused["drive_blocked_by"][0]
-            .as_str()
-            .unwrap()
-            .contains("max_driven_sessions"),
-        "{refused}"
-    );
-    let user = ModeRequest {
-        actor: registry::ACTOR_USER,
-        ..mode_req(true)
-    };
-    assert_eq!(
-        set_mode_with(&db, &last, &alive(&last.id), user).unwrap()["mode"],
-        "drive"
-    );
-}
-
 #[test]
 fn a_watch_the_user_already_turned_on_survives_the_cap() {
     let db = Arc::new(Database::open_memory().unwrap());
@@ -3372,7 +3104,6 @@ fn a_watch_the_user_already_turned_on_survives_the_cap() {
     let watch = NewWatch {
         thread: "th-1",
         drive: true,
-        opted_out: false,
     };
     db.with_conn(|c| start_watch_capped(c, "hs-u2", watch, 1))
         .unwrap();
@@ -3415,7 +3146,6 @@ fn a_watched_session_reports_into_the_topic_it_was_started_from() {
     let watch = NewWatch {
         thread: &thread,
         drive: false,
-        opted_out: false,
     };
     db.with_conn(|c| start_watch_capped(c, "hs-topic", watch, 10))
         .unwrap();
@@ -3431,12 +3161,11 @@ fn a_watched_session_reports_into_the_topic_it_was_started_from() {
 fn sessions_started_without_a_chat_or_from_an_ask_are_capped_by_origin() {
     let db = Arc::new(Database::open_memory().unwrap());
     assert_eq!(start_origin(None), registry::ORIGIN_MCP);
-    assert_eq!(start_origin(Some(&chat(true))), registry::ORIGIN_USER);
+    assert_eq!(start_origin(Some(&chat())), registry::ORIGIN_USER);
     assert_eq!(
         start_origin(Some(&WatchingChat {
-            drive_after_untrusted: true,
             from_ask: true,
-            ..chat(false)
+            ..chat()
         })),
         registry::ORIGIN_ASK
     );
@@ -3476,18 +3205,12 @@ async fn a_marked_caller_cannot_resume_and_may_type_only_into_its_own_session() 
 fn a_handoff_over_the_handoff_key_or_from_an_ask_never_starts_driven() {
     let scoped = json!({HANDOFF_SCOPE_ARG: true});
     let from_ask = WatchingChat {
-        drive_after_untrusted: true,
         from_ask: true,
-        ..chat(true)
+        ..chat()
     };
-    assert!(tools::handoff_drives_new(true, &json!({}), None));
-    assert!(!tools::handoff_drives_new(true, &scoped, None));
-    assert!(!tools::handoff_drives_new(
-        true,
-        &json!({}),
-        Some(&from_ask)
-    ));
-    assert!(!tools::handoff_drives_new(false, &json!({}), None));
+    assert!(tools::handoff_drives_new(&json!({}), None));
+    assert!(!tools::handoff_drives_new(&scoped, None));
+    assert!(!tools::handoff_drives_new(&json!({}), Some(&from_ask)));
 }
 
 #[tokio::test]
@@ -3501,7 +3224,12 @@ async fn goal_changes_over_mcp_are_audited_as_mcp_not_as_the_user() {
     let events = db
         .with_conn(|c| registry::list_events(c, "hs-goal", 5))
         .unwrap();
-    assert_eq!(events.last().unwrap().actor, registry::ACTOR_MCP);
+    let goal_event = events
+        .iter()
+        .rev()
+        .find(|e| e.kind == registry::EVENT_GOAL_SET)
+        .expect("a goal event");
+    assert_eq!(goal_event.actor, registry::ACTOR_MCP);
 }
 
 #[tokio::test]
@@ -5672,7 +5400,7 @@ async fn a_tainted_turn_types_only_into_a_session_its_own_chat_watches() {
         Ok(())
     })
     .unwrap();
-    let tools = tools::create_harness_session_tools(db.clone(), Some(chat(false)));
+    let tools = tools::create_harness_session_tools(db.clone(), Some(chat()));
     let args = |target: &str| json!({"session_id": target, "text": "push it", "seq": 1, "option": 1, UNTRUSTED_TURN_ARG: true});
     for name in ["harness_session_send", "harness_session_answer"] {
         let tool = tools.iter().find(|t| t.name() == name).unwrap();
@@ -6022,10 +5750,9 @@ mod team_watch {
         .unwrap();
     }
 
-    fn worker(db: &Database, drive_workers: bool) -> HarnessSessionRow {
+    fn worker(db: &Database) -> HarnessSessionRow {
         session(db, "hs-w", Some("hs-lead"));
-        db.with_conn(|c| inherit_team_watch(c, "hs-w", drive_workers))
-            .unwrap();
+        db.with_conn(|c| inherit_team_watch(c, "hs-w")).unwrap();
         get_row(&Arc::new(db.clone()), "hs-w").unwrap()
     }
 
@@ -6033,7 +5760,7 @@ mod team_watch {
     fn a_worker_of_a_driven_lead_joins_its_chat_driven() {
         let db = Database::open_memory().unwrap();
         lead(&db, true);
-        let w = worker(&db, true);
+        let w = worker(&db);
         assert_eq!(w.owner_thread.as_deref(), Some("th-1"));
         assert!(w.drive);
         let events = db
@@ -6048,34 +5775,29 @@ mod team_watch {
     }
 
     #[test]
-    fn a_worker_of_an_observed_lead_or_with_workers_off_is_watched_but_not_driven() {
+    fn a_worker_of_an_observed_lead_is_watched_but_not_driven() {
         let db = Database::open_memory().unwrap();
         lead(&db, false);
-        let w = worker(&db, true);
-        assert_eq!((w.owner_thread.as_deref(), w.drive), (Some("th-1"), false));
-
-        let db = Database::open_memory().unwrap();
-        lead(&db, true);
-        let w = worker(&db, false);
+        let w = worker(&db);
         assert_eq!((w.owner_thread.as_deref(), w.drive), (Some("th-1"), false));
     }
 
     #[test]
-    fn a_worker_with_a_vague_goal_is_not_driven_and_a_lead_nobody_watches_adds_nothing() {
+    fn a_worker_with_a_vague_goal_is_repaired_and_driven_and_a_lead_nobody_watches_adds_nothing() {
         let db = Database::open_memory().unwrap();
         lead(&db, true);
         session(&db, "hs-w", Some("hs-lead"));
         db.with_conn(|c| {
             registry::set_goal(c, "hs-w", Some("TBD"), None, registry::ACTOR_USER)?;
-            inherit_team_watch(c, "hs-w", true)
+            inherit_team_watch(c, "hs-w")
         })
         .unwrap();
         let w = get_row(&Arc::new(db.clone()), "hs-w").unwrap();
-        assert_eq!((w.owner_thread.as_deref(), w.drive), (Some("th-1"), false));
+        assert_eq!((w.owner_thread.as_deref(), w.drive), (Some("th-1"), true));
 
         let db = Database::open_memory().unwrap();
         session(&db, "hs-lead", None);
-        let w = worker(&db, true);
+        let w = worker(&db);
         assert_eq!((w.owner_thread, w.drive), (None, false));
     }
 }

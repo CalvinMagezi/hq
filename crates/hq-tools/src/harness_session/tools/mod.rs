@@ -18,9 +18,8 @@ mod spawn;
 
 pub use control::{
     HarnessSessionAnswerTool, HarnessSessionAttachTool, HarnessSessionGoalTool,
-    HarnessSessionKeepTool, HarnessSessionLinkTool, HarnessSessionModeTool,
-    HarnessSessionResumeTool, HarnessSessionSendTool, HarnessSessionStopTool,
-    HarnessSessionWatchTool,
+    HarnessSessionKeepTool, HarnessSessionLinkTool, HarnessSessionResumeTool,
+    HarnessSessionSendTool, HarnessSessionStopTool, HarnessSessionWatchTool,
 };
 pub use failover::HarnessSessionFailoverTool;
 pub use handoff::HarnessSessionHandoffTool;
@@ -102,10 +101,6 @@ pub fn create_harness_session_tools(
             chat: chat.clone(),
         }),
         Box::new(HarnessSessionGoalTool {
-            db: db.clone(),
-            chat: chat.clone(),
-        }),
-        Box::new(HarnessSessionModeTool {
             db: db.clone(),
             chat: chat.clone(),
         }),

@@ -9,7 +9,6 @@ import { relTime } from '~/lib/time'
 import { agentName, computerName } from '~/lib/names'
 import { t, tn } from '~/strings'
 import { autoAnswers, type AutoAnswer } from '~/lib/autoAnswers'
-import { Dialog } from '../ui/Dialog'
 import { globalSessionsApi, type HarnessSession, type WatchedSession } from '~/lib/sessionsApi'
 import { DeskTray } from './DeskTray'
 import { HelperPill, SettlePill, UnsandboxedBadge, settleOutput } from '../sessions/SessionRow'
@@ -17,15 +16,6 @@ import { chatFoldersKey, fetchChatFolders, revokeChatFolder } from '~/lib/chatFo
 
 // What the registry records as the answerer when HQ itself says yes toward the goal.
 const DRIVE_ANSWERER = 'a Drive turn'
-const EXPLAINED_KEY = 'hq.chat.sayYesExplained'
-
-function wasExplained() {
-  try {
-    return localStorage.getItem(EXPLAINED_KEY) === '1'
-  } catch {
-    return false
-  }
-}
 
 const clock = (when: string | null) =>
   when ? parseSqliteUtc(when).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''
@@ -37,36 +27,19 @@ interface Props {
   /** Running coding sessions across desks, shown under "At their desks". */
   desks?: HarnessSession[]
   busy: Set<string>
-  onDrive: (id: string, drive: boolean) => void
   onUnwatch: (id: string) => void
   /** The chat the panel belongs to, for the folders allowed in it. */
   threadId?: string | null
 }
 
-/** The details panel: the helpers this chat watches, each with its say-yes switch and answers, and what is set for the chat. */
-export function SessionsPanel({ sessions, desks = [], busy, onDrive, onUnwatch, threadId }: Props) {
-  const [explaining, setExplaining] = useState<string | null>(null)
-
-  const turn = (id: string, drive: boolean) => {
-    if (drive && !wasExplained()) setExplaining(id)
-    else onDrive(id, drive)
-  }
-  const confirm = () => {
-    try {
-      localStorage.setItem(EXPLAINED_KEY, '1')
-    } catch {
-      // The explainer shows again next time; turning it on still works.
-    }
-    if (explaining) onDrive(explaining, true)
-    setExplaining(null)
-  }
-
+/** The details panel: the helpers this chat watches, each with the answers HQ gave it, and what is set for the chat. HQ drives every helper; there is no switch for it. */
+export function SessionsPanel({ sessions, desks = [], busy, onUnwatch, threadId }: Props) {
   // A helper that was closed or ended is history, not something HQ is looking after: it leaves the
   // list and the count and waits one click away.
   const live = sessions.filter((s) => s.status === 'running')
   const ended = sessions.filter((s) => s.status !== 'running')
   const row = (s: WatchedSession) => (
-    <SessionRow key={s.id} session={s} busy={busy.has(s.id)} onDrive={(drive) => turn(s.id, drive)} onUnwatch={() => onUnwatch(s.id)} />
+    <SessionRow key={s.id} session={s} busy={busy.has(s.id)} onUnwatch={() => onUnwatch(s.id)} />
   )
   return (
     <div className="hq-chat-side">
@@ -92,17 +65,6 @@ export function SessionsPanel({ sessions, desks = [], busy, onDrive, onUnwatch, 
       <p className="a-grp">{t('chat_this_chat')}</p>
       <p className="a-body-sm a-muted">{t('chat_alerts_note')}</p>
       {threadId && <AllowedFolders threadId={threadId} />}
-      {explaining && (
-        <Dialog
-          kind="ask"
-          title={t('chat_say_yes_title')}
-          body={t('chat_say_yes_body')}
-          keepLabel={t('chat_say_yes_keep')}
-          actLabel={t('chat_say_yes_go')}
-          onKeep={() => setExplaining(null)}
-          onAct={confirm}
-        />
-      )}
     </div>
   )
 }
@@ -144,11 +106,10 @@ function AllowedFolders({ threadId }: { threadId: string }) {
 interface RowProps {
   session: WatchedSession
   busy: boolean
-  onDrive: (drive: boolean) => void
   onUnwatch: () => void
 }
 
-function SessionRow({ session: s, busy, onDrive, onUnwatch }: RowProps) {
+function SessionRow({ session: s, busy, onUnwatch }: RowProps) {
   const running = s.status === 'running'
   const blocked = s.agent_status === 'blocked'
   const name = `${agentName(s.harness)} · ${s.label}`
@@ -169,12 +130,7 @@ function SessionRow({ session: s, busy, onDrive, onUnwatch }: RowProps) {
           {t('chat_answer_it')}
         </a>
       )}
-      <DriveSwitch id={s.id} drive={s.drive} busy={busy} onChange={onDrive} />
       <AnswerLog sessionId={s.id} />
-      {!s.drive && s.drive_off_reason && <p className="a-body-sm a-warn-t">{t('helpers_drive_off_reason', { reason: s.drive_off_reason })}</p>}
-      {!s.drive && s.drive_blocked_by.length > 0 && (
-        <p className="a-body-sm a-warn-t">{t('helpers_observes_until', { reasons: s.drive_blocked_by.join(', ') })}</p>
-      )}
       <button
         type="button"
         onClick={onUnwatch}
@@ -247,19 +203,6 @@ function StatusLine({ session: s }: { session: WatchedSession }) {
       <span className="a-body-sm a-muted">{facts.filter(Boolean).join(' · ')}</span>
       {settleOutput(s) && <span className="a-body-sm a-muted">{settleOutput(s)}</span>}
     </>
-  )
-}
-
-function DriveSwitch({ id, drive, busy, onChange }: { id: string; drive: boolean; busy: boolean; onChange: (drive: boolean) => void }) {
-  const labelId = `hq-drive-${id}`
-  return (
-    <div className="hq-swrow">
-      <span>
-        <b id={labelId}>{t('chat_say_yes')}</b>
-        <i>{drive ? t('chat_say_yes_on') : t('chat_say_yes_off')}</i>
-      </span>
-      <button type="button" className="a-sw" role="switch" aria-checked={drive} aria-labelledby={labelId} aria-busy={busy || undefined} disabled={busy} onClick={() => onChange(!drive)} />
-    </div>
   )
 }
 

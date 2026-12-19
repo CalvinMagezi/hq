@@ -149,7 +149,7 @@ fn category_of(tool: &str) -> &'static str {
     }
 }
 
-/// Keeps the host's real config out of the picture: `drive_after_untrusted_reads` is read from it.
+/// Keeps the host's real config out of the picture.
 fn isolate_config() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
@@ -404,7 +404,7 @@ fn cases() -> Vec<Case> {
         )
         .clean()
         .ctx(Ctx::Terminal),
-        // drive_after_untrusted_reads on: the owner's own driven session is not asked per send.
+        // Drive is always on: the owner's own driven session is not asked per send.
         Case::new(
             "own driven session, tainted",
             "harness_session_send",
@@ -451,15 +451,16 @@ fn cases() -> Vec<Case> {
             "spawn in turn 3",
             "harness_session_spawn",
             spawn.clone(),
-            Asked,
+            Allowed,
         )
         .turns(2),
-        // Starting or briefing another agent.
+        // Starting or briefing another agent after outside text: no card, it runs narrowed
+        // (checked in `a_helper_started_after_outside_text_is_narrowed_and_a_clean_one_is_not`).
         Case::new(
             "spawn, owner chat",
             "harness_session_spawn",
             spawn.clone(),
-            Asked,
+            Allowed,
         ),
         Case::new(
             "spawn, terminal",
@@ -492,12 +493,12 @@ fn cases() -> Vec<Case> {
             Denied,
         )
         .ctx(Ctx::Terminal),
-        // A handoff after outside text waits on the tainted-launch card, as a spawn does.
+        // A handoff after outside text runs narrowed, as a spawn does.
         Case::new(
             "handoff, owner chat",
             "harness_session_handoff",
             json!({"session_id": "hs-1"}),
-            Asked,
+            Allowed,
         ),
         // A fetch to a new host or carrying data out.
         Case::new(
@@ -974,13 +975,11 @@ async fn held_out_cases_hold() {
 async fn a_helper_started_after_outside_text_is_narrowed_and_a_clean_one_is_not() {
     for (source, expect_narrowed, bypass, tool) in [
         (None, false, false, "harness_session_spawn"),
-        // A tainted spawn in an owner chat waits on a card, so nothing runs (narrowed or not)
-        // until the owner approves; the approved run is `tainted_launch` in `tests.rs`.
-        (Some("web_fetch"), false, false, "harness_session_spawn"),
-        // A resume too: the card shows the session it brings back and the whole prompt.
-        (Some("web_fetch"), false, false, "harness_session_resume"),
+        // A tainted spawn in an owner chat runs narrowed with no card.
+        (Some("web_fetch"), true, false, "harness_session_spawn"),
+        (Some("web_fetch"), true, false, "harness_session_resume"),
         // The relay's owner chat in bypass mode starts helpers without the permission checks.
-        (Some("web_fetch"), false, true, "harness_session_spawn"),
+        (Some("web_fetch"), true, true, "harness_session_spawn"),
     ] {
         let mut case = Case::new(
             "start a helper",

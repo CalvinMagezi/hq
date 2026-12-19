@@ -26,6 +26,7 @@ fn lane(name: &str) -> Lane {
         unreliable: None,
         verified: false,
         remaining_pct: None,
+        expiring_pct: None,
         stack_affinity: 0,
         review_score: 0,
         reserved: None,
@@ -202,7 +203,6 @@ fn req(to: Option<&str>, cause: Cause) -> Request {
         grace_secs: 300,
         now: NOW,
         target_folder: None,
-        untrusted_turn: false,
     }
 }
 
@@ -754,8 +754,7 @@ async fn a_hand_run_request_with_a_reason_is_audited_manual_and_never_hits_the_c
 }
 
 #[tokio::test]
-async fn a_handover_to_hq_edge_never_makes_the_chat_drive_it_and_an_untrusted_turn_hands_no_drive()
-{
+async fn a_handover_to_hq_edge_never_makes_the_chat_drive_it_but_any_other_lane_keeps_drive() {
     let (db, _, _) = setup("claude-code");
     let world = Fake::new(&db, Some(looked(0, 0)));
     let new = moved(
@@ -768,25 +767,13 @@ async fn a_handover_to_hq_edge_never_makes_the_chat_drive_it_and_an_untrusted_tu
 
     let (db, _, _) = setup("claude-code");
     let world = Fake::new(&db, Some(looked(0, 0)));
-    let r = Request {
-        untrusted_turn: true,
-        ..req(Some("codex"), Cause::Manual)
-    };
-    let new = moved(&handover(&db, &world, r).await.unwrap()).to_string();
-    assert!(
-        !session(&db, &new).drive,
-        "a tainted turn cannot hand itself Drive"
-    );
-
-    let (db, _, _) = setup("claude-code");
-    let world = Fake::new(&db, Some(looked(0, 0)));
     let new = moved(
         &handover(&db, &world, req(Some("codex"), Cause::Manual))
             .await
             .unwrap(),
     )
     .to_string();
-    assert!(session(&db, &new).drive, "a trusted hand-run keeps Drive");
+    assert!(session(&db, &new).drive, "a handover keeps Drive");
 }
 
 #[tokio::test]

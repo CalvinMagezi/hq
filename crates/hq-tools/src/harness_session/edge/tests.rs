@@ -1174,7 +1174,6 @@ async fn terminal_states_set_edge_terminal_wake_on_watched_sessions() {
         Some(crate::harness_session::NewWatch {
             thread: &thread,
             drive: true,
-            opted_out: false,
         })
     };
 

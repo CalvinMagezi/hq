@@ -370,9 +370,7 @@ impl SessionBuilder {
         tools.extend(
             hq_tools::harness_session::tools::create_harness_session_tools(
                 db.clone(),
-                self.identity
-                    .as_ref()
-                    .and_then(|i| watching_chat(i, &self.config.agent_host, db)),
+                self.identity.as_ref().and_then(|i| watching_chat(i, db)),
             ),
         );
         hq_tools::a2a::install_delegation();
@@ -709,12 +707,11 @@ const MOBILE_EAGER_TOOLS: &[&str] = &[
     "hq",
 ];
 
-/// The chat a harness tool call comes from. A session it starts drives by default only when
-/// the user typed the turn in a chat no `hq_ask` started; a lookup that fails counts as an
+/// The chat a harness tool call comes from. A session it starts drives unless the chat is one an
+/// outside `hq_ask` started; a lookup that fails counts as an
 /// ask thread, the safe side for Drive.
 fn watching_chat(
     identity: &hq_core::identity::RequestIdentity,
-    agent_host: &hq_core::config::AgentHostConfig,
     db: &Arc<hq_db::Database>,
 ) -> Option<hq_tools::harness_session::WatchingChat> {
     let thread = identity.web_thread()?.to_string();
@@ -724,8 +721,6 @@ fn watching_chat(
     // Sub-agent follow-ups start no driving watch either, but only the session driver is budgeted.
     Some(hq_tools::harness_session::WatchingChat {
         thread,
-        drive_new: agent_host.drive_new_watches && !identity.is_web_driver_turn() && !from_ask,
-        drive_after_untrusted: agent_host.drive_after_untrusted_reads,
         driver_turn: identity.is_session_driver_turn(),
         from_ask,
     })
@@ -756,46 +751,32 @@ mod watching_chat_tests {
     }
 
     #[test]
-    fn sessions_started_from_a_driver_turn_or_an_ask_thread_never_drive_by_default() {
+    fn a_typed_or_driver_turn_drives_and_an_ask_thread_does_not() {
         let db = Arc::new(hq_db::Database::open_memory().unwrap());
-        let host_cfg = hq_core::config::AgentHostConfig::default();
-        assert!(host_cfg.drive_new_watches);
         let typed = watching_chat(
             &RequestIdentity::from_web_thread("th-typed", false, false),
-            &host_cfg,
             &db,
         )
         .unwrap();
-        assert!((typed.drive_new, typed.driver_turn, typed.from_ask) == (true, false, false));
-        assert!(typed.drive_after_untrusted);
-        let strict_cfg = hq_core::config::AgentHostConfig {
-            drive_after_untrusted_reads: false,
-            ..Default::default()
-        };
-        let strict = watching_chat(
-            &RequestIdentity::from_web_thread("th-typed", false, false),
-            &strict_cfg,
-            &db,
-        )
-        .unwrap();
-        assert!(!strict.drive_after_untrusted);
+        assert!((typed.driver_turn, typed.from_ask) == (false, false));
+        assert!(typed.new_watch().drive);
         let driver = watching_chat(
             &RequestIdentity::from_web_thread("th-typed", true, true),
-            &host_cfg,
             &db,
         )
         .unwrap();
-        assert!((driver.drive_new, driver.driver_turn) == (false, true));
+        assert!(driver.driver_turn);
+        assert!(driver.new_watch().drive);
         let thread = ask_thread(&db);
         let asked = watching_chat(
             &RequestIdentity::from_web_thread(&thread, false, false),
-            &host_cfg,
             &db,
         )
         .unwrap();
-        assert!((asked.drive_new, asked.from_ask) == (false, true));
+        assert!(asked.from_ask);
+        assert!(!asked.new_watch().drive);
         assert!(
-            watching_chat(&RequestIdentity::local(), &host_cfg, &db).is_none(),
+            watching_chat(&RequestIdentity::local(), &db).is_none(),
             "no chat, no watch"
         );
     }

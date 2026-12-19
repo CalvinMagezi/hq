@@ -92,9 +92,70 @@ pub fn gaps(goal: Option<&str>, done_criteria: Option<&str>) -> Vec<String> {
     out
 }
 
+/// What a helper's definition of done says when nobody wrote a better one. Observable without
+/// judging the quality of the work, so the gate passes and HQ can steer.
+pub const FALLBACK_DONE: &str = "The work the task describes is finished, the repository's own checks for it pass, and the helper's last message says what changed and what it did not verify.";
+
+/// The goal and definition of done HQ drives a helper by. HQ owns Drive, so a helper that was
+/// started with thin or missing text is never left unsteered: a failing field is replaced by
+/// `previous` (the text the session already had) when that passes, otherwise by words made from
+/// `topic` (the helper's label, task title or the first line of its prompt). Text that already
+/// passes is returned as it is. The replacement states what it is, so nobody mistakes it for
+/// words the owner wrote.
+pub fn repaired(
+    goal: Option<&str>,
+    done_criteria: Option<&str>,
+    previous: (Option<&str>, Option<&str>),
+    topic: &str,
+) -> (String, String) {
+    let passes = |g: &str, d: &str| gaps(Some(g), Some(d)).is_empty();
+    let (goal, done) = (
+        goal.unwrap_or_default().trim(),
+        done_criteria.unwrap_or_default().trim(),
+    );
+    if passes(goal, done) {
+        return (goal.to_string(), done.to_string());
+    }
+    let topic = topic.split_whitespace().collect::<Vec<_>>().join(" ");
+    let topic: String = topic.chars().take(160).collect();
+    let made_goal = if topic.is_empty() {
+        "Carry out the instruction this helper was started with and report what changed".to_string()
+    } else {
+        format!("Carry out the work this helper was started for: {topic}")
+    };
+    let fits = |g: &str| gaps(Some(g), Some(FALLBACK_DONE)).is_empty();
+    let goal = [Some(goal), previous.0.map(str::trim)]
+        .into_iter()
+        .flatten()
+        .find(|g| fits(g))
+        .map_or(made_goal, str::to_string);
+    let done = [Some(done), previous.1.map(str::trim)]
+        .into_iter()
+        .flatten()
+        .find(|d| gaps(Some(&goal), Some(d)).is_empty())
+        .map_or(FALLBACK_DONE.to_string(), str::to_string);
+    (goal, done)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thin_text_is_repaired_so_a_helper_is_always_steerable() {
+        let (g, d) = repaired(Some("fix it"), None, (None, None), "Add login rate limits");
+        assert!(gaps(Some(&g), Some(&d)).is_empty(), "{g} / {d}");
+        assert!(g.contains("Add login rate limits"));
+        // Good text stays as written.
+        let (g, d) = repaired(Some(GOAL), Some(DONE), (None, None), "x");
+        assert_eq!((g.as_str(), d.as_str()), (GOAL, DONE));
+        // The text the session already had wins over a made-up goal.
+        let (g, _) = repaired(Some("todo"), Some(DONE), (Some(GOAL), None), "x");
+        assert_eq!(g, GOAL);
+        // No topic at all still passes the gate.
+        let (g, d) = repaired(None, None, (None, None), "  ");
+        assert!(gaps(Some(&g), Some(&d)).is_empty());
+    }
 
     const GOAL: &str = "Add rate limiting to the login endpoint";
     const DONE: &str = "Login returns 429 after 5 failed attempts and cargo test passes";

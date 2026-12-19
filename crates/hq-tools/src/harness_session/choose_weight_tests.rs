@@ -25,6 +25,7 @@ fn lane(name: &str) -> Lane {
         silent: false,
         verified: false,
         remaining_pct: None,
+        expiring_pct: None,
         stack_affinity: 0,
         review_score: 0,
         reserved: None,

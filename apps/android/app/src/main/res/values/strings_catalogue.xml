@@ -1602,8 +1602,6 @@
     <string name="connect_decline">Decline</string>
     <string name="helpers_goal">Goal</string>
     <string name="helpers_done_when">Done when</string>
-    <string name="helpers_drive_off_reason">HQ stopped answering for it: %1$s</string>
-    <string name="helpers_observes_until">HQ only watches until: %1$s.</string>
     <string name="helpers_open_task">Open the task</string>
     <string name="helpers_wake_pending">waiting to wake: %1$s</string>
     <string name="count_progress_sub">%1$s of %2$s sub-tasks done</string>
@@ -2578,17 +2576,10 @@
     <string name="chat_answer_in_helpers">Answer it in Helpers</string>
     <string name="chat_stop_watching">Stop watching</string>
     <string name="chat_stop_watching_hint">Its updates stop coming here. It keeps working.</string>
-    <string name="chat_say_yes">Let HQ say yes to its requests</string>
-    <string name="chat_say_yes_off">Off. When on, HQ answers this helper toward the task\'s goal. Never a request that deletes or stops something.</string>
-    <string name="chat_say_yes_on">On. HQ answers this helper toward the task\'s goal. It never says yes to deleting or stopping something.</string>
     <plurals name="chat_say_yes_log">
         <item quantity="one">What HQ said yes to · %1$s</item>
         <item quantity="other">What HQ said yes to · %1$s</item>
     </plurals>
-    <string name="chat_say_yes_title">Let HQ say yes to its requests\?</string>
-    <string name="chat_say_yes_body">HQ answers this helper\'s questions and allows its steps, toward the task\'s goal. It never says yes to deleting or stopping something. Those wait for you. Every answer it gives is listed under Watching.</string>
-    <string name="chat_say_yes_keep">Keep asking me</string>
-    <string name="chat_say_yes_go">Let HQ say yes</string>
     <string name="chat_alerts_note">Alerts when a reply finishes are set once for this browser, not per chat. Find them in Settings, This browser, Notifications.</string>
     <string name="chat_this_chat">This chat</string>
     <string name="chat_approval_head">HQ needs your OK to finish</string>
@@ -2618,8 +2609,6 @@
     <string name="chat_say_yes_allowed">%1$s · HQ said yes to a %2$s request.</string>
     <string name="chat_say_yes_declined">%1$s · HQ said no to a %2$s request.</string>
     <string name="chat_say_yes_by">%1$s · %2$s answered a %3$s request.</string>
-    <string name="chat_say_yes_failed_on">Couldn\'t turn this on. Try again.</string>
-    <string name="chat_say_yes_failed_off">Couldn\'t turn this off. Try again.</string>
     <string name="chat_unwatch_failed">Couldn\'t stop watching this helper. Try again.</string>
     <string name="chat_copy">Copy</string>
     <string name="chat_copied">Copied</string>
@@ -3696,9 +3685,6 @@
     <string name="settings_helpers_idle">Stop idle helpers after</string>
     <string name="settings_helpers_idle_value">%1$s h</string>
     <string name="settings_helpers_idle_never">Never</string>
-    <string name="settings_helpers_answer">New helpers: HQ answers their questions</string>
-    <string name="settings_helpers_untrusted">Keep answering helpers after reading outside text</string>
-    <string name="settings_helpers_untrusted_sub">Accepted risk. When on, HQ\'s own chat may keep giving a helper instructions after it read text someone else could have written, such as a web page or a note. Off stops that until you say yes. Set in the config file.</string>
     <string name="settings_helpers_check">How often HQ checks on helpers</string>
     <string name="settings_helpers_check_value">%1$s min</string>
     <string name="settings_helpers_budget">How many instructions HQ may give one helper</string>

@@ -1150,7 +1150,6 @@ mod tests {
             "harness_session_resume",
             "harness_session_link",
             "harness_session_goal",
-            "harness_session_mode",
             "harness_session_attach",
             "host_send",
             "config_edit",

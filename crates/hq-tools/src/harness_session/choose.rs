@@ -254,6 +254,10 @@ pub struct Lane {
     /// How much allowance a fresh live reading says is left, 0 to 100 (`lane_gate::remaining_pct`).
     /// `None` when HQ has no fresh reading.
     pub remaining_pct: Option<u8>,
+    /// How much allowance this agent will lose unused when a weekly or monthly window resets soon
+    /// (`lane_gate::expiring_room`), 0 to 100. A start with a choice goes here first: allowance
+    /// that lapses cannot be kept. `None` when nothing worth using is about to lapse.
+    pub expiring_pct: Option<u8>,
     /// How well the stacks the owner listed for this agent fit the code under review.
     pub stack_affinity: i32,
     /// What this agent's past reviews of that code earned (`review_outcomes`), in [-20, 20].
@@ -318,9 +322,11 @@ pub fn pick_with(
     // The allowance group first (so a lane running out stays behind whatever fits), then how well
     // the lane fits the work, then the allowance band and the stack fit. Standard work has no
     // difference in fit, so its order is what it was.
+    // Allowance about to lapse comes right after fit: it is spent now or never.
     usable.sort_by_key(|l| {
         let (group, band, fit) = rank_key(l);
-        (group, ctx.misfit(&l.name), band, fit)
+        let lapsing = Reverse(l.expiring_pct.map_or(0, |p| p / 10 + 1));
+        (group, ctx.misfit(&l.name), lapsing, band, fit)
     });
     if let (Some(was), Some(now)) = (before, usable.first().copied())
         && was.name != now.name
@@ -496,6 +502,14 @@ fn why_first(was: &Lane, now: &Lane, ctx: &Context) -> String {
             ctx.work.why,
             now.name,
             was.name
+        );
+    }
+    if let (None, Some(lapse)) = (was.expiring_pct, now.expiring_pct)
+        && a.0 == b.0
+    {
+        return format!(
+            "{} would lose about {lapse}% of its allowance when it resets soon, so {} goes first and uses it",
+            now.name, now.name
         );
     }
     if a.0 == 1 && b.0 == 0 {
@@ -687,6 +701,9 @@ pub fn lanes_for_with(
             let remaining_pct = quota_lane.as_ref().and_then(|lane| {
                 crate::lane_gate::remaining_pct(&cfg.quota, &stored, host.name(), lane, now)
             });
+            let expiring_pct = quota_lane.as_ref().and_then(|lane| {
+                crate::lane_gate::expiring_room(&cfg.quota, &stored, host.name(), lane, now)
+            });
             let stack_affinity = ctx.review.as_ref().map_or(0, |profile| {
                 let strengths = cfg
                     .agent_host
@@ -718,6 +735,7 @@ pub fn lanes_for_with(
                 silent,
                 verified,
                 remaining_pct,
+                expiring_pct,
                 stack_affinity,
                 review_score,
                 reserved,
@@ -818,6 +836,7 @@ mod tests {
             silent: false,
             verified: false,
             remaining_pct: None,
+            expiring_pct: None,
             stack_affinity: 0,
             review_score: 0,
             reserved: None,
@@ -943,6 +962,7 @@ mod tests {
     fn with_room(name: &str, left: u8) -> Lane {
         Lane {
             remaining_pct: Some(left),
+            expiring_pct: None,
             verified: true,
             ..lane(name, 0, None)
         }
@@ -969,6 +989,31 @@ mod tests {
     }
 
     #[test]
+    fn allowance_that_is_about_to_lapse_is_spent_first_even_with_less_headroom() {
+        let lapsing = Lane {
+            expiring_pct: Some(60),
+            ..with_room("codex", 60)
+        };
+        let lanes = [with_room("claude-code", 90), lapsing];
+        let c = pick(&lanes, 3, &[]).unwrap();
+        assert_eq!(c.harness, "codex");
+        assert!(
+            c.reason.contains("60%") && c.reason.contains("resets soon"),
+            "{}",
+            c.reason
+        );
+        assert_eq!(c.then, ["claude-code"]);
+        // A lane running out is still behind every other group, lapsing room or not.
+        let pressed = Lane {
+            expiring_pct: Some(60),
+            pressure: Some("week at 40%, heading for 140%".into()),
+            ..with_room("pressed", 60)
+        };
+        let c = pick(&[pressed, with_room("claude-code", 10)], 3, &[]).unwrap();
+        assert_eq!(c.harness, "claude-code");
+    }
+
+    #[test]
     fn headroom_is_compared_in_bands_of_ten_so_small_gaps_never_move_anyone() {
         // 82 and 88 share a band: the owner's order stands.
         let same = [with_room("claude-code", 82), with_room("codex", 88)];
@@ -984,6 +1029,7 @@ mod tests {
     fn known_room_goes_ahead_of_unknown_and_unknown_ahead_of_running_out() {
         let running_out = Lane {
             remaining_pct: Some(95),
+            expiring_pct: None,
             pressure: Some("week at 40%, heading for 140%".into()),
             ..with_room("pressed", 95)
         };

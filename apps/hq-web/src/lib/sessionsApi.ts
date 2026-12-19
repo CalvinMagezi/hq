@@ -67,11 +67,6 @@ export const sessionsApi = {
     return res.sessions ?? []
   },
 
-  setDrive: async (id: string, drive: boolean): Promise<WatchedSession> => {
-    const res = await hqJson<{ session: WatchedSession }>(`${sessionPath(id)}/drive`, 'POST', { drive })
-    return res.session
-  },
-
   unwatch: (id: string): Promise<{ ok: boolean }> => hqJson(`${sessionPath(id)}/unwatch`, 'POST'),
 }
 

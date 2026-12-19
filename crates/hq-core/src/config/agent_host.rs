@@ -128,25 +128,6 @@ pub struct AgentHostConfig {
     #[serde(default = "default_driver_grace_minutes")]
     pub driver_grace_minutes: u64,
 
-    /// Whether a session a web chat starts watching starts with Drive on.
-    /// Off keeps every new watch at updates only until the user flips the switch.
-    #[serde(default = "default_drive_new_watches")]
-    pub drive_new_watches: bool,
-
-    /// Whether the workers a driven lead brings in (`agent_delegate`, a spawn from inside a
-    /// session) are driven too: they join the root's chat, take its Drive switch and wake HQ only
-    /// when they block, stall or exit while their lead answers their finished turns. Off leaves
-    /// them to their lead alone, and a worker's dialog then waits for you.
-    #[serde(default = "default_drive_team_workers")]
-    pub drive_team_workers: bool,
-
-    /// Whether the owner's own chat turn may start or turn on Drive after it read text an
-    /// outsider could have written (pane text, vault notes, the web), and send to a session it
-    /// drives without asking each time. An accepted prompt-injection risk, by the owner's
-    /// decision; false keeps such a turn to giving Drive up only.
-    #[serde(default = "default_drive_after_untrusted_reads")]
-    pub drive_after_untrusted_reads: bool,
-
     /// Whether `host_run` commands that only work inside a project (git add, commit, switch,
     /// fetch, pull, merge; building and testing) run with no card
     /// when the folder is one of your work folders (`host_run_work_roots`, or the usual places
@@ -956,18 +937,6 @@ fn default_driver_checkin_minutes() -> u64 {
     30
 }
 
-fn default_drive_new_watches() -> bool {
-    true
-}
-
-fn default_drive_team_workers() -> bool {
-    true
-}
-
-fn default_drive_after_untrusted_reads() -> bool {
-    true
-}
-
 fn default_host_run_unasked_in_work_folders() -> bool {
     true
 }
@@ -1126,9 +1095,6 @@ impl Default for AgentHostConfig {
             unsandboxed: Default::default(),
             autonomy: Default::default(),
             update: Default::default(),
-            drive_new_watches: default_drive_new_watches(),
-            drive_team_workers: default_drive_team_workers(),
-            drive_after_untrusted_reads: default_drive_after_untrusted_reads(),
             host_run_unasked_in_work_folders: default_host_run_unasked_in_work_folders(),
             host_run_work_roots: Vec::new(),
             driver_nudge_budget: default_driver_nudge_budget(),
@@ -1215,16 +1181,11 @@ mod tests {
         let cfg: AgentHostConfig = serde_yaml::from_str("{}").unwrap();
         assert_eq!(cfg.default_host, NATIVE_HOST);
         assert!(cfg.hosts.is_empty());
-        assert!(
-            cfg.drive_new_watches,
-            "new watches drive unless the config opts out"
-        );
-        let off: AgentHostConfig = serde_yaml::from_str("drive_new_watches: false").unwrap();
-        assert!(!off.drive_new_watches);
-        assert!(cfg.drive_after_untrusted_reads);
-        let strict: AgentHostConfig =
-            serde_yaml::from_str("drive_after_untrusted_reads: false").unwrap();
-        assert!(!strict.drive_after_untrusted_reads);
+        // Drive is HQ's, not a setting: a config that still carries the retired keys loads.
+        let _old: AgentHostConfig = serde_yaml::from_str(
+            "drive_new_watches: false\ndrive_after_untrusted_reads: false\ndrive_team_workers: false",
+        )
+        .unwrap();
         assert!(
             cfg.spawn_cwd_deny.is_empty(),
             "nothing is denied unless configured"

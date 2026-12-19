@@ -268,8 +268,6 @@ fn auth_failure() -> Failure {
 fn driver_chat() -> super::super::WatchingChat {
     super::super::WatchingChat {
         thread: "th-1".into(),
-        drive_new: false,
-        drive_after_untrusted: false,
         driver_turn: true,
         from_ask: false,
     }

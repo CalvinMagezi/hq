@@ -60,10 +60,9 @@ test('answers HQ gave come from the answers list, the owner own answers left out
 
 const session = { id: 'hs-1', harness: 'claude', label: 'Gradle', host: 'native', cwd: '/x', status: 'running', agent_status: 'idle', last_seen_at: null, drive: false, mode: 'observe', goal: null, done_criteria: null, drive_blocked_by: [], drive_off_reason: null, nudges_sent: 0, pending_wake: null, last_driven_at: null, created_at: '2026-11-05 10:00:00', task: null } as WatchedSession
 
-test('the details panel says what Let HQ say yes does, lists answers or an empty state, and notes alerts', () => {
-  const html = renderToStaticMarkup(createElement(SessionsPanel, { sessions: [session], busy: new Set(), onDrive() {}, onUnwatch() {} }))
-  expect(html).toContain(t('chat_say_yes'))
-  expect(html).toContain(t('chat_say_yes_off').replace("'", '&#x27;'))
+test('the details panel has no Drive switch, lists answers or an empty state, and notes alerts', () => {
+  const html = renderToStaticMarkup(createElement(SessionsPanel, { sessions: [session], busy: new Set(), onUnwatch() {} }))
+  expect(html).not.toContain('role="switch"')
   expect(html).toContain(t('chat_say_yes_none'))
   expect(html).toContain(t('chat_alerts_note'))
   expect(html).not.toContain('Drive')
