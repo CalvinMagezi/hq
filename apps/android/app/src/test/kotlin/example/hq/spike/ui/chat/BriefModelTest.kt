@@ -46,6 +46,15 @@ class BriefModelTest {
         assertFalse(Briefs.canUndo(BriefReceipt.Started))
         assertFalse(Briefs.canUndo(BriefReceipt.Tomorrow))
         assertFalse(Briefs.canUndo(BriefReceipt.Dismissed))
+        assertFalse(Briefs.canUndo(BriefReceipt.Parked))
+    }
+
+    @Test fun aRowKeepsItsOneTapAction() {
+        val body = """{"brief":{"id":"x","slot":"morning","brief":{"headline":"h","groups":[{"section":"stuck","rows":[
+            {"key":"stale:4:2","text":"4 tasks sat","act":"park_stale"},{"key":"k","text":"plain"}]}]}}}"""
+        val rows = Briefs.parse(body)!!.groups.single().rows
+        assertEquals("park_stale", rows[0].act)
+        assertNull(rows[1].act)
     }
 
     @Test fun skipTodayIsOnTheCardOpenOrClosed() {

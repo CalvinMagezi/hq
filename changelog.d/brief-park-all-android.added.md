@@ -1,0 +1,1 @@
+**Park all on the phone's morning brief.** When the brief says three or more tasks sat in progress with nobody on them, the phone card now offers the same Park all button as the web, and puts them back on your to do list.
