@@ -31,6 +31,10 @@ pub const VERIFIER: &str = "verifier";
 /// `terraform`, `az`, `gh` and `kubectl`. Writing verbs are never listed, so each goes to the owner
 /// as a dialog; the few that must not even be asked (secret dumps, a login, an apply) are denied.
 pub const CLOUD_PLAN: &str = "cloud-plan";
+/// The built-in policy for a helper that reads and checks but changes nothing: the builder's,
+/// less the git verbs that move or record work, and every file edit refused. It is no wider than
+/// `builder`, so a lead on the default policy may start one (`reviewer` is wider: it may push).
+pub const READER: &str = "reader";
 /// The name that asks for no policy: every dialog goes to the owner, as before policies.
 pub const NONE: &str = "none";
 
@@ -290,6 +294,20 @@ pub fn builtins() -> BTreeMap<String, PolicyConfig> {
         ]),
         ..Default::default()
     };
+    let reader = PolicyConfig {
+        extends: Some(BUILDER.into()),
+        allow_remove: list(&[
+            "git add",
+            "git commit",
+            "git branch",
+            "git switch",
+            "git merge",
+            "git cherry-pick",
+            "git pull",
+        ]),
+        edits: Some(Edits::Deny),
+        ..Default::default()
+    };
     // A reviewer may fetch, check out the commit it reviews and push it to the team branch,
     // never by force.
     let reviewer = PolicyConfig {
@@ -393,6 +411,7 @@ pub fn builtins() -> BTreeMap<String, PolicyConfig> {
     BTreeMap::from([
         (BUILDER.into(), builder),
         (REVIEWER.into(), reviewer),
+        (READER.into(), reader),
         (VERIFIER.into(), verifier),
         (CLOUD_PLAN.into(), cloud_plan),
     ])
@@ -1463,6 +1482,26 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn reader_reads_and_checks_and_is_narrower_than_builder() {
+        let (reader, builder, reviewer) = (policy(READER), policy(BUILDER), policy(REVIEWER));
+        assert!(
+            reader.no_wider_than(&builder),
+            "a builder lead may start a reader"
+        );
+        assert!(reader.no_wider_than(&reviewer));
+        assert!(!builder.no_wider_than(&reader));
+        assert!(
+            !reviewer.no_wider_than(&builder),
+            "the reviewer policy is why a role needs this one"
+        );
+        assert_eq!(reader.edits, Edits::Deny);
+        assert_eq!(decide(&reader, "git diff main"), "allow");
+        assert_eq!(decide(&reader, "cargo test"), "allow");
+        assert_eq!(decide(&reader, "git commit -m x"), "escalate");
+        assert_eq!(decide(&reader, "git push"), "deny");
+    }
+
     fn policy(name: &str) -> Policy {
         resolve(name, &BTreeMap::new()).unwrap().unwrap()
     }
@@ -1738,7 +1777,7 @@ mod tests {
         assert!(
             resolve("nope", &configured)
                 .unwrap_err()
-                .contains("builder, cloud-plan, loop, reviewer, strict, verifier")
+                .contains("builder, cloud-plan, loop, reader, reviewer, strict, verifier")
         );
         assert_eq!(resolve(NONE, &configured).unwrap(), None);
         let bad = BTreeMap::from([(

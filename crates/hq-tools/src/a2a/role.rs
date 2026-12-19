@@ -153,3 +153,39 @@ pub(super) fn model_for_lane(request: &mut Delegation, lane: &str) {
         ));
     }
 }
+
+/// A read-only role's policy that the delegator may not start (a lead on a policy the role's is
+/// not within) falls back to `verifier`, which allows no command at all and so is within any.
+/// Only a policy the role chose is changed: one the caller named is the caller's to get right,
+/// and a role that writes keeps its own, so the start's own error names it.
+pub(super) fn fit_policy(
+    db: &std::sync::Arc<hq_db::Database>,
+    request: &mut Delegation,
+    parent: &str,
+) {
+    use hq_core::command_policy as cp;
+    let Some(used) = request.role.as_mut() else {
+        return;
+    };
+    if used.role.writer || !used.filled.contains(&"policy") {
+        return;
+    }
+    let (Some(name), Some(theirs)) = (
+        request.policy.clone(),
+        crate::harness_session::policy::of(db, parent),
+    ) else {
+        return;
+    };
+    let configured = crate::harness_session::agent_host_config().command_policies;
+    let within =
+        |n: &str| matches!(cp::resolve(n, &configured), Ok(Some(p)) if p.no_wider_than(&theirs));
+    if within(&name) || !within(cp::VERIFIER) {
+        return;
+    }
+    used.notes.push(format!(
+        "the role's '{name}' command policy is wider than the delegator's '{}', so it runs under '{}', which allows no command",
+        theirs.name,
+        cp::VERIFIER
+    ));
+    request.policy = Some(cp::VERIFIER.to_string());
+}

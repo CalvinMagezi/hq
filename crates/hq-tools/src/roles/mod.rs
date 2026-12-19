@@ -287,6 +287,7 @@ pub fn for_policy(policy: &str) -> Option<&'static str> {
         hq_core::command_policy::BUILDER => Some("builder"),
         hq_core::command_policy::REVIEWER => Some("reviewer"),
         hq_core::command_policy::VERIFIER => Some("verifier"),
+        hq_core::command_policy::READER => Some("explorer"),
         _ => None,
     }
 }

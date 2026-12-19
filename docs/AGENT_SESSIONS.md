@@ -447,7 +447,7 @@ agent_host:
   inline code, rewrites history (`git rebase`, `git checkout .`) or writes to GitHub. It denies `git push`, `git stash`, `git reset --hard`, `git clean`, `git checkout --`,
   `git restore`, `rm -r`, `env` and `printenv`; `reviewer` extends it and may also
   `git checkout --detach` and `git push`, never with `--force`, `-f`, `--force-with-lease`,
-  `--mirror` or `--delete`. `cloud-plan` extends `builder` for infrastructure work: it also allows
+  `--mirror` or `--delete`. `reader` extends `builder` for helpers that read and check: it drops the git verbs that record or move work (`add`, `commit`, `branch`, `switch`, `merge`, `cherry-pick`, `pull`) and refuses every file edit. It is no wider than `builder`, so a lead on the default policy may start one; `reviewer` is wider (it may push) and a builder lead may not. The read-only roles (explorer, planner, reviewer, verifier) use it. `cloud-plan` extends `builder` for infrastructure work: it also allows
   `terraform` fmt, validate, init, plan, version, providers and `state list`; `az` account, group and
   resource reads; `gh pr`, `run` and `issue` reads; and `kubectl` reads of pods, deployments, services,
   nodes, namespaces and events, plus `logs`. It denies `terraform apply`, `destroy`, `import`, state
