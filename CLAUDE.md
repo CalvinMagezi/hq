@@ -125,6 +125,7 @@ assistant loads when it works there. Start from the file nearest the code you ar
 | `crates/hq-pack/CLAUDE.md` | Deployment packs (manifest and validator) |
 | `crates/hq-relay/CLAUDE.md` | Discord and Telegram |
 | `crates/hq-rights/CLAUDE.md` | Data rights |
+| `crates/hq-tool-catalogue/CLAUDE.md` | The tool catalogue |
 | `crates/hq-tools/CLAUDE.md` | HQ tools, harness sessions and the features built on them |
 | `crates/hq-tools-web/CLAUDE.md` | Web tools and remote MCP servers |
 | `crates/hq-vault/CLAUDE.md` | The vault client |
@@ -256,7 +257,7 @@ a document.
 | `hq-llm` | LLM provider trait, OpenRouter, Ollama, backend chains |
 | `hq-agent` | Session loop, sub-agents, coding tools, governance, 5-layer context engine (`context/`) |
 | `hq-tools` | HQ tools (vault, tasks, skills, agents, harness sessions, git). Its modules are layered: `crates/hq-tools/layers.toml` gives each top-level module a layer and `tests/layering.rs` fails when one reaches up to a higher layer outside `allowed_back_edges`, a list that only shrinks (a new module needs a layer; `python3 -I scripts/ci/module-graph.py` measures) |
-| `hq-tool-catalogue` | The one list of tools: groups (`ToolSpec`) that `build_tools` builds for the MCP server and the native chat. A new tool goes into a group there, never into a registry; `tests/wiring.rs` enforces it |
+| `hq-tool-catalogue` | The one list of tools (groups of `ToolSpec`), built for the MCP server and the native chat; a new tool goes into a group there, never a registry |
 | `hq-tool-api` | The `HqTool` trait and `ToolRegistry` (`registry`), shared helpers (`util`). Depends only on `hq-core`; name it as `hq_tool_api::...` |
 | `hq-tools-office` | The `office_file` tool over `hq-suite-adapter`, split out so a Suite change does not rebuild every tool; built under the `suite` feature. Its name and the actions that move an original are in `hq-tool-api::office` |
 | `hq-tools-web` | The web tools (`web`: search, fetch, the engine pool), the remote MCP bridge (`remote_mcp`) and `imagegen`, split out of `hq-tools` |
