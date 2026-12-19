@@ -38,10 +38,10 @@ Inside the scope, with no card:
 | Work in a worktree | A file edit, a commit or a shell command inside a charter folder. A shell command runs with its sandbox confined to the charter folders (as a folder allow does); a host with no sandbox is not covered. |
 | Publish | A push or pull request of an `hq/` branch of a charter repository, from the chat or from a helper the chat drives (`harness_session/charter_publish.rs`). Never a default or release branch. |
 | Builds | A `host_run` of a workspace build or test kind, on a charter computer, in a charter folder. |
-| Grants | A sandbox or folder request for a charter folder (table and tests only; see techdebt). |
+| Grants | A helper's sandbox request to read or write a path inside a charter folder, from a helper the chat drives (`harness_session/charter_grants.rs`). A login, a refusal, a port or a host name is decided as before; a folder request from a connector or the handoff key is not a charter's. The grant says it came from the charter. |
 | Driver limits | The chain's five-turn cap is lifted (`session_driver/chain.rs`), and a driven helper that reported done with nothing unsure and a task at review is closed by the driver itself, with no settle pings (`session_driver/charter.rs`). Turns in a row that change nothing end the charter. |
 | Next freed task | The chain wake's prompt says the charter covers starting it (`session_driver/charter.rs`). |
-| Follow-ups, CI and lane work | Table rows with tests; nothing reads them yet (see techdebt). |
+| Follow-ups, CI and lane work | See techdebt for what the driver reads of these two rows. |
 | Tasks and watches | Task changes inside the charter's tasks, and a watch that ends before the charter does. |
 | Helper messages | A message to a helper this chat started and drives. |
 
@@ -85,8 +85,17 @@ owner already sees it (`docs/LANE_QUOTAS.md`). What a charter adds is how lanes 
   charter (`next_wake_at`, `wait_line`). The owner is told **once**; a question is asked only when
   every lane is blocked and the charter would end before one opens.
 
-The ladder's pure rules and the routing pace are tested. The queue's timed wake runs today for the
-pipeline's refills; see techdebt for the rest.
+The ladder's pure rules and the routing pace are tested. The queue's timed wake runs for the
+pipeline's refills and for a chat's own starts: a `harness_session_spawn` that finds no lane with
+room, inside a charter, stores the wake on the charter (`charter_pacing::queued`), tells the model to
+say it once and stop, and the pulse starts a turn when the wake falls due (below).
+
+**The pulse carries a charter on.** With a charter that covers the driver's limits in force, the
+owner away and nothing running, the pulse's wrap turn becomes a continue turn
+(`hq_core::pulse::Action::Continue`, `hq-web/src/pulse.rs`): the same quiet rules (an unchanged state
+never wakes the model twice), the charter's section in its prompt, and a cap that is the charter's
+no-progress count, counted in continue turns that left the work as it was. A commit, task or helper
+change starts the count over. A ended lane wait starts one turn even when nothing else changed.
 
 ## Where it is enforced
 

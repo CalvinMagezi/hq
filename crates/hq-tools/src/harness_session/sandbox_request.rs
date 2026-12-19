@@ -558,6 +558,16 @@ pub(super) fn decide(
         // The rule that approved it, so revoking the rule revokes this grant too.
         approved_note = store::rule_note(&rule_id);
     }
+    // The chat's charter names the folder (`docs/security/CHARTERS.md`, class "grants"): a path
+    // inside it is the owner's yes already. A login, a refusal, a port and a host never get here.
+    if matches!(decision, Decision::Ask(_))
+        && !credential
+        && approved_note.is_empty()
+        && super::charter_grants::covers(db, asker.session, &req, now)
+    {
+        decision = Decision::Approve(delta_for_owner_approval(&req));
+        approved_note = super::charter_grants::NOTE.to_string();
+    }
     // What is routine for the helper's own project (a registry, a build cache, a scratch folder,
     // a test port) is answered by HQ's fixed policy, not by a card. Never a saved login, and a
     // refusal stands. The grant is logged like any other, as decided by policy.
@@ -1457,13 +1467,13 @@ mod tests {
             for id in ["hs-tag", "hs-bound"] {
                 registry::insert(
                     c,
-                    &registry::NewSession {
+                    &hq_db::harness_sessions_registry::NewSession {
                         id,
                         harness: "codex",
                         label: "",
                         cwd: "/t",
                         mission_id: Some("tk-tagged"),
-                        placement: registry::Placement {
+                        placement: hq_db::harness_sessions_registry::Placement {
                             host: "local",
                             agent_name: id,
                             workspace_id: "w",
@@ -1553,13 +1563,13 @@ mod tests {
             )?;
             registry::insert(
                 c,
-                &registry::NewSession {
+                &hq_db::harness_sessions_registry::NewSession {
                     id: "hs-new",
                     harness: "codex",
                     label: "",
                     cwd: &wt_str,
                     mission_id: None,
-                    placement: registry::Placement {
+                    placement: hq_db::harness_sessions_registry::Placement {
                         host: "local",
                         agent_name: "hs-new",
                         workspace_id: "w",
@@ -1975,5 +1985,69 @@ mod tests {
             ask(&f, Capability::Egress, "crates.io"),
             Outcome::Approved { .. }
         ));
+    }
+
+    /// The chat's charter names a folder: a helper it drives asking for a path inside it is
+    /// answered at once, and the note says so. A credential folder, a refusal, a host and a path
+    /// outside the charter's folders are decided exactly as before.
+    #[test]
+    fn a_charter_folder_is_approved_without_a_card_and_nothing_wider() {
+        let f = fixture(false);
+        f.db.with_conn(|c| {
+            hq_db::harness_sessions_registry::insert(
+                c,
+                &hq_db::harness_sessions_registry::NewSession {
+                    id: SESSION,
+                    harness: "codex",
+                    label: "",
+                    cwd: &f.cwd.to_string_lossy(),
+                    mission_id: None,
+                    placement: hq_db::harness_sessions_registry::Placement {
+                        host: "local",
+                        agent_name: SESSION,
+                        workspace_id: "w",
+                        pane_id: "p",
+                    },
+                    purpose: None,
+                },
+            )?;
+            hq_db::harness_sessions_registry::watch_from_chat(c, SESSION, "t1", true)
+        })
+        .unwrap();
+        let folder = f.home.join("proj/app");
+        let charter = hq_core::charter::Charter::from_fields(hq_core::charter::Fields {
+            goal: "Ship the app change",
+            scope: hq_core::charter::Scope {
+                folders: vec![folder.to_string_lossy().into_owned()],
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .unwrap();
+        let now = chrono::Utc::now().timestamp();
+        hq_db::charters::create(&f.db, "web:t1", &charter, now).unwrap();
+        let out = ask(&f, Capability::FsWrite, &f.at("proj/app/.cache/tool"));
+        assert!(matches!(out, Outcome::Approved { .. }), "{out:?}");
+        let grants = store::for_session(&f.db, SESSION, 10).unwrap();
+        let g = grants
+            .iter()
+            .find(|g| g.resource.ends_with(".cache/tool"))
+            .expect("the grant is filed");
+        assert_eq!(g.decided_by, store::BY_POLICY);
+        assert_eq!(g.decision_note, super::super::charter_grants::NOTE);
+        // A refusal stays a refusal, ahead of the charter.
+        let out = ask(&f, Capability::FsRead, &f.at(".ssh/id_ed25519"));
+        assert!(matches!(out, Outcome::Refused(_)), "{out:?}");
+        // Not covered: another folder, a sibling sharing a prefix, a host.
+        for (cap, res) in [
+            (Capability::FsWrite, f.at("proj/other")),
+            (Capability::FsWrite, f.at("proj/app2")),
+            (Capability::Egress, "example.org".to_string()),
+        ] {
+            assert!(
+                matches!(ask(&f, cap, &res), Outcome::Pending { .. }),
+                "{res}"
+            );
+        }
     }
 }

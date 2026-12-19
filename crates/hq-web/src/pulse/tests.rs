@@ -58,6 +58,7 @@ fn facts(open: Open) -> Facts {
         hash: "h".into(),
         progress_hash: "p".into(),
         lane_free_at: None,
+        charter: None,
     }
 }
 
@@ -521,4 +522,76 @@ async fn answering_a_question_ends_the_ladder_and_counts_as_the_owner_being_here
         .unwrap();
     pass(&state).await;
     assert_eq!(episode_of(&state, &thread).state, State::Idle);
+}
+
+fn charter_for(
+    state: &WsState,
+    thread: &str,
+    classes: Option<Vec<hq_core::charter::Class>>,
+) -> String {
+    let c = hq_core::charter::Charter::from_fields(hq_core::charter::Fields {
+        goal: "Ship the app change",
+        scope: hq_core::charter::Scope {
+            folders: vec!["/work/app".into()],
+            ..Default::default()
+        },
+        classes,
+        no_progress_turns: Some(2),
+        ..Default::default()
+    })
+    .unwrap();
+    hq_db::charters::create(&state.db, &format!("web:{thread}"), &c, NOW)
+        .unwrap()
+        .id
+}
+
+#[test]
+fn the_pulse_reads_the_charter_that_covers_the_drivers_limits_and_its_wait() {
+    let state = state();
+    let thread = main_thread(&state);
+    assert_eq!(charter_facts(&state, &thread, NOW), None);
+    let id = charter_for(&state, &thread, None);
+    let got = charter_facts(&state, &thread, NOW).unwrap();
+    assert_eq!(got.no_progress_turns, 2);
+    assert_eq!(got.wake_at, 0);
+    // A wait for a lane is the wake the pulse keeps; clearing it is what a started turn does.
+    hq_db::charters::note_wait(&state.db, &id, NOW + 600, "waiting").unwrap();
+    assert_eq!(
+        charter_facts(&state, &thread, NOW).unwrap().wake_at,
+        NOW + 600
+    );
+    clear_charter_wait(&state, &thread, NOW);
+    assert_eq!(charter_facts(&state, &thread, NOW).unwrap().wake_at, 0);
+    // A charter the owner left the driver's limits out of does not carry the chat on.
+    let other = main_thread(&state);
+    hq_db::charters::end_scope(
+        &state.db,
+        &format!("web:{other}"),
+        hq_core::charter::EndWhy::Stopped,
+        NOW,
+    )
+    .unwrap();
+    charter_for(&state, &other, Some(vec![hq_core::charter::Class::Publish]));
+    assert_eq!(charter_facts(&state, &other, NOW), None);
+}
+
+#[test]
+fn the_continue_prompt_carries_the_charter_and_ends_without_a_question() {
+    let state = state();
+    let thread = main_thread(&state);
+    helper(&state, "hs-a", &thread, reg::STATUS_EXITED);
+    charter_for(&state, &thread, None);
+    let ep = Episode::fresh(0, "h");
+    let f = facts(Open {
+        finished_unseen: 1,
+        ..Default::default()
+    });
+    let f = Facts { now: NOW, ..f };
+    let prompt = continue_prompt(&state, &thread, &ep, &f);
+    assert!(prompt.contains("hs-a"), "{prompt}");
+    assert!(prompt.contains("A charter is in force"), "{prompt}");
+    assert!(prompt.contains("NO_REPLY") && prompt.contains("no `Quick replies`"));
+    // The wrap's own endings are gone: it must not ask, and it may start work.
+    assert!(!prompt.contains("do not start new work"), "{prompt}");
+    assert!(prompt.len() < 4_500, "{} bytes", prompt.len());
 }
