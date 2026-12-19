@@ -13,7 +13,18 @@ data class HqState(
     val activeTitle: String? = null,
     val updatedAtMs: Long = 0L,
     val control: ControlFacts = ControlFacts(),
+    /** Up to three pending permission requests, newest first, for the launcher's Approve and Deny buttons. */
+    val approvalItems: List<ApprovalItem> = emptyList(),
+    /** When the last permission answer failed, so the launcher can show a short error row; zero once an answer or poll clears it. */
+    val approvalErrorAt: Long = 0L,
+    /** The four newest vault notes, titles and folders only, never their bodies. */
+    val recentNotes: List<RecentNote> = emptyList(),
+    /** The next three events today and tomorrow, read on this phone only. */
+    val calendarEvents: List<CalendarEvent> = emptyList(),
 ) {
+    data class ApprovalItem(val id: String, val helper: String, val summary: String)
+    data class RecentNote(val path: String, val title: String, val folder: String, val modifiedAtMs: Long = 0L)
+    data class CalendarEvent(val startMs: Long, val endMs: Long, val allDay: Boolean, val title: String)
     enum class Bridge { Unpaired, Offline, Linked }
     enum class Scene { Busy, Calm, Private, Climbing, Syncing }
 
@@ -31,7 +42,7 @@ data class HqState(
         val mode: String = HqState.MODE_NORMAL,
     )
 
-    data class AgentFact(val id: String, val name: String, val lane: String, val state: String, val task: String?)
+    data class AgentFact(val id: String, val name: String, val lane: String, val state: String, val task: String?, val quota: String? = null)
 
     /** Chosen on the device from the facts above; the Private scene is for a mode the owner picks, never derived. */
     fun scene(): Scene = when {
@@ -46,9 +57,20 @@ data class HqState(
         put("bridge", bridge.name.lowercase())
         put("agents", JSONArray(agents.map { a ->
             JSONObject().put("id", a.id).put("name", a.name).put("lane", a.lane).put("state", a.state).put("task", a.task ?: JSONObject.NULL)
+                .put("quota", a.quota ?: JSONObject.NULL)
         }))
         put("approvals", approvals)
         put("newestApproval", newestApproval ?: JSONObject.NULL)
+        put("approvalItems", JSONArray(approvalItems.map { a ->
+            JSONObject().put("id", a.id).put("helper", a.helper).put("summary", a.summary)
+        }))
+        put("approvalErrorAt", approvalErrorAt)
+        put("recentNotes", JSONArray(recentNotes.map { n ->
+            JSONObject().put("path", n.path).put("title", n.title).put("folder", n.folder).put("modifiedAtMs", n.modifiedAtMs)
+        }))
+        put("calendarEvents", JSONArray(calendarEvents.map { e ->
+            JSONObject().put("startMs", e.startMs).put("endMs", e.endMs).put("allDay", e.allDay).put("title", e.title)
+        }))
         put("tasks", JSONObject().put("running", tasksRunning).put("activeTitle", activeTitle ?: JSONObject.NULL))
         put("scene", scene().name.lowercase())
         put("updatedAt", updatedAtMs)
@@ -78,7 +100,7 @@ data class HqState(
             HqState(
                 bridge = Bridge.entries.firstOrNull { it.name.equals(o.optString("bridge"), true) } ?: Bridge.Unpaired,
                 agents = (0 until agents.length()).map { i -> agents.getJSONObject(i) }.map {
-                    AgentFact(it.optString("id"), it.optString("name"), it.optString("lane"), it.optString("state"), it.optStringOrNull("task"))
+                    AgentFact(it.optString("id"), it.optString("name"), it.optString("lane"), it.optString("state"), it.optStringOrNull("task"), it.optStringOrNull("quota"))
                 },
                 approvals = o.optInt("approvals"),
                 newestApproval = o.optStringOrNull("newestApproval"),
@@ -86,6 +108,16 @@ data class HqState(
                 activeTitle = tasks.optStringOrNull("activeTitle"),
                 updatedAtMs = o.optLong("updatedAt"),
                 control = controlFrom(o.optJSONObject("control")),
+                approvalItems = listOfObjects(o.optJSONArray("approvalItems")).mapNotNull {
+                    ApprovalItem(it.optString("id").ifBlank { return@mapNotNull null }, it.optString("helper"), it.optString("summary"))
+                },
+                approvalErrorAt = o.optLong("approvalErrorAt"),
+                recentNotes = listOfObjects(o.optJSONArray("recentNotes")).mapNotNull {
+                    RecentNote(it.optString("path").ifBlank { return@mapNotNull null }, it.optString("title"), it.optString("folder"), it.optLong("modifiedAtMs"))
+                },
+                calendarEvents = listOfObjects(o.optJSONArray("calendarEvents")).mapNotNull {
+                    CalendarEvent(it.optLong("startMs"), it.optLong("endMs"), it.optBoolean("allDay"), it.optString("title"))
+                },
             )
         } catch (e: org.json.JSONException) {
             HqState()
@@ -105,6 +137,9 @@ data class HqState(
         }
 
         private fun JSONObject.optStringOrNull(key: String): String? = if (isNull(key)) null else optString(key).ifBlank { null }
+
+        private fun listOfObjects(array: JSONArray?): List<JSONObject> =
+            if (array == null) emptyList() else (0 until array.length()).mapNotNull { array.optJSONObject(it) }
 
         /** Maps a helper row's agent status to the three states the launcher draws. */
         fun agentState(agentStatus: String): String = when (agentStatus) {

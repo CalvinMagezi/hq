@@ -96,6 +96,9 @@ internal fun HomeEditButtons(actions: HomeActions, addWidget: (() -> Unit)?, wal
         )
         val label = stringResource(R.string.icon_style, stringResource(styleLabel))
         HomeButton(label, actions::cycleIconStyle, pillModifier())
+        if (actions.homeStyle == HomeStyle.Minimal) {
+            TodayWidgetToggles(actions.todayWidgets, actions::toggleTodayWidget)
+        }
     }
 }
 

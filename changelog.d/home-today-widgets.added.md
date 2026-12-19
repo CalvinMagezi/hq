@@ -1,0 +1,1 @@
+The Minimal home now shows HQ widgets on its Today page: pending approvals you can approve or deny in place, running helpers with their last logged quota, recent vault notes and the next calendar events. Everything is read on the phone, hidden when the phone is locked, and each widget can be turned off from Edit home.

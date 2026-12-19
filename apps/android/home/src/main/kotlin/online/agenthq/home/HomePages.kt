@@ -12,6 +12,7 @@ import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,7 +87,7 @@ internal fun HomePages(
                 val page = index.toHomePage()
                 when {
                     index == TODAY_PAGE -> HomeToday(
-                        state, locked, hq, hqApp, actions::launch, reduceMotion, minimal, openSearch, arrangement,
+                        state, locked, hq, hqApp, actions::launch, reduceMotion, minimal, openSearch, arrangement, actions.todayWidgets,
                     )
                     minimal -> AlphabeticalApps(snapshot?.apps.orEmpty(), reduceMotion, actions::launch)
                     page >= pages -> AddHomePage(
@@ -116,19 +117,56 @@ private fun HomeToday(
     minimal: Boolean,
     openSearch: () -> Unit,
     arrangement: HomeArrangement,
+    todayWidgets: TodayWidgetVisibility,
 ) {
     val context = LocalContext.current
     val target = if (minimal) Modifier.homeTarget(arrangement, HomeTarget(emptyPage = TODAY_PAGE.toHomePage()))
         else Modifier
+    val now = System.currentTimeMillis()
+    val widgetRows = if (minimal) todayWidgetRows(state, locked, now, todayWidgets) else null
+    var pendingApprovalId by remember { mutableStateOf<String?>(null) }
+    var seenUpdatedAt by remember { mutableStateOf(state?.updatedAt ?: 0L) }
+    var sendFailed by remember { mutableStateOf(false) }
+    val stamp = state?.updatedAt ?: 0L
+    LaunchedEffect(stamp) {
+        if (stamp != seenUpdatedAt) {
+            seenUpdatedAt = stamp
+            pendingApprovalId = null
+            sendFailed = false
+        }
+    }
+    val failApproval = { id: String, verdict: ApprovalVerdict ->
+        pendingApprovalId = id
+        if (!context.sendApprovalVerdict(id, verdict)) {
+            pendingApprovalId = null
+            sendFailed = true
+        }
+    }
+    val widgetSlot: (@Composable () -> Unit)? = if (widgetRows != null && widgetRows.hasContent) {
+        {
+            TodayWidgetGroup(
+                widgetRows.copy(approvalFailed = widgetRows.approvalFailed || sendFailed),
+                pendingApprovalId,
+                now,
+                failApproval,
+                onOpenNote = { path -> context.openHqLink(noteHqLink(path)) },
+                onOpenVault = { context.openHqLink("hq://vault") },
+                onOpenHelper = { id -> context.openHqLink(helperHqLink(id)) },
+                onOpenCalendar = { context.openCalendarApp() },
+            )
+        }
+    } else null
     Column(target.fillMaxSize()) {
         if (minimal) HomeSearchPill(openSearch)
         val status: (@Composable () -> Unit)? = if (minimal && state != null) {
             { HqStrip(state, locked, hqApp?.let { { launch(it) } }) }
         } else null
         TodayPage(
-            todayRows(state, hq.digest, locked, System.currentTimeMillis()), hq.mode, reduceMotion, hq.setMode,
+            todayRows(state, hq.digest, locked, now), hq.mode, reduceMotion, hq.setMode,
             modifier = if (minimal) Modifier.fillMaxWidth() else Modifier.fillMaxSize(),
             status = status,
+            replacePanels = minimal,
+            widgets = widgetSlot,
         ) { context.openHq(it) }
     }
 }

@@ -16,6 +16,8 @@ data class LaneWindow(
     val expired: Boolean,
     /** Used percent at the reset if use goes on at this rate, when the server worked it out and it is past the pace line. */
     val overPaceProjected: Double?,
+    /** Human text for what is left, when the source gives one (`75 of 300 left`, `100% left`, `$87 left`). Null when absent. */
+    val remaining: String? = null,
 )
 
 /** One lane on one computer and account. */
@@ -44,6 +46,7 @@ fun parseLaneReport(text: String): LaneReport {
                 block = w.optBoolean("block"),
                 expired = w.optBoolean("expired"),
                 overPaceProjected = pace?.takeIf { it.optString("status") != "on_pace" }?.optDouble("projected_percent"),
+                remaining = w.optStringOrNull("remaining")?.trim()?.takeIf { it.isNotEmpty() },
             )
         }
         LaneReading(lane, windows, l.optString("confidence", "unknown"), l.optStringOrNull("reason"), l.optLong("age_seconds"))

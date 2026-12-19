@@ -208,6 +208,7 @@ object AlertPoster {
             chat = if (o.isNull("chat")) null else o.optString("chat", "").ifBlank { null },
             hasChat = o.has("chat"),
             notice = example.hq.spike.data.NoticeFacts.parse(o.optJSONObject("notice_words")),
+            silenced = o.optBoolean("silenced", false),
         )
     }
 

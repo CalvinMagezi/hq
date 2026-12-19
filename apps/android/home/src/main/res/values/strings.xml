@@ -90,4 +90,24 @@
   <string name="icon_style_themed">Themed</string>
   <string name="icon_style_hq">HQ</string>
   <string name="icon_style_save_failed">Could not save icon style</string>
+  <string name="widget_approvals">Approvals</string>
+  <string name="widget_running_helpers">Running helpers</string>
+  <string name="widget_recent_vault">Recent vault</string>
+  <string name="widget_calendar">Calendar</string>
+  <string name="widget_approve">Approve</string>
+  <string name="widget_deny">Deny</string>
+  <string name="widget_pending">Pending</string>
+  <string name="widget_approval_failed">Couldn\'t send. Try again.</string>
+  <string name="widget_save_failed">Couldn\'t save widget settings</string>
+  <string name="widget_tasks_line">%1$s · %2$s</string>
+  <plurals name="widget_tasks_running">
+    <item quantity="one">%d task running</item>
+    <item quantity="other">%d tasks running</item>
+  </plurals>
+  <string name="vault_age_now">now</string>
+  <string name="vault_age_minutes">%1$dm</string>
+  <string name="vault_age_hours">%1$dh</string>
+  <string name="vault_age_days">%1$dd</string>
+  <string name="calendar_all_day">All day</string>
+  <string name="calendar_tomorrow">Tomorrow %1$s</string>
 </resources>
