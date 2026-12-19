@@ -58,3 +58,22 @@ class HqStateTest {
         assertEquals("normal", HqState().control.mode)
     }
 }
+
+class HqStateHeartbeatTest {
+    private val base = HqState(updatedAtMs = 1_000_000L)
+
+    @org.junit.Test
+    fun unchangedStateIsNotRewrittenWithinTheHeartbeat() {
+        org.junit.Assert.assertFalse(HqStateStore.needsWrite(base, base, base.updatedAtMs + HqStateStore.HEARTBEAT_MS - 1))
+    }
+
+    @org.junit.Test
+    fun unchangedStateIsRestampedOnceTheHeartbeatPasses() {
+        org.junit.Assert.assertTrue(HqStateStore.needsWrite(base, base, base.updatedAtMs + HqStateStore.HEARTBEAT_MS))
+    }
+
+    @org.junit.Test
+    fun aChangeAlwaysWrites() {
+        org.junit.Assert.assertTrue(HqStateStore.needsWrite(base, base.copy(approvals = 2), base.updatedAtMs + 1))
+    }
+}
