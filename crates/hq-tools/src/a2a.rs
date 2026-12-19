@@ -13,8 +13,8 @@ use hq_db::tasks as t;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-use crate::agent_host::AgentStatus;
-use crate::harness_session::{HarnessCategory, Purpose, caller_session};
+use crate::agent_host::{AgentStatus, WorktreeBase};
+use crate::harness_session::{HarnessCategory, Purpose, caller_session, team_branch};
 use hq_core::config::TeamsConfig;
 use hq_tool_api::registry::HqTool;
 use hq_tool_api::util::arg_str;
@@ -603,6 +603,7 @@ impl HqTool for AgentDelegateTool {
                 "purpose": { "type": "string", "enum": ["code", "review", "research", "monitor", "general"], "description": "What the worker is for. Default: code for a coding agent. A reviewer or monitor never moves its task's status." },
                 "worktree": { "description": "Give the worker a git worktree of your folder's repository: true for a branch named for its sub-task (hq/<task id>), or {\"branch\": \"<name>\"} or {\"detached\": \"<commit>\"} (a reviewer). Without one it works in your folder, and a second coding worker there is refused unless their owns paths do not overlap." },
                 "owns": { "type": "array", "items": { "type": "string" }, "description": "Paths, relative to your folder, the worker writes to. Workers in one folder must own paths that do not overlap." },
+                "integrate": { "type": "boolean", "description": "Give the team one branch: the worker gets a worktree started from the team's integration branch, its finished work is folded into it when it calls report_done, and you publish the one pull request with harness_session_publish {team: true}. Use it for parts of one feature in one repository." },
                 "policy": { "type": "string", "description": "The command policy the worker runs under: builder or reviewer, one the owner configured, or none. Default: builder for code, reviewer for review. It may not be wider than your own." },
                 "done_criteria": { "type": "array", "items": { "type": "string" }, "description": "Checkable lines: the work is done when each holds. Required (or an Acceptance: section in the description)." },
                 "objective": { "type": "string", "description": "One sentence: what the worker is for." },
@@ -826,6 +827,8 @@ pub struct Delegation {
     pub policy: Option<String>,
     /// What it is to achieve, how that is checked, what to read first, where the result lands.
     pub contract: Contract,
+    /// Fold its finished work into the team's one integration branch (`team_branch`).
+    pub integrate: bool,
 }
 
 /// Where a delegated session writes.
@@ -848,6 +851,10 @@ impl DelegatedTree {
             Some(_) => Ok(crate::harness_session::checkout::parse_worktree(args)?
                 .map_or(Self::Shared, Self::Base)),
         }
+    }
+
+    fn is_detached(&self) -> bool {
+        matches!(self, Self::Base(WorktreeBase::Detached(_)))
     }
 
     fn base(&self, task_display_id: &str) -> Option<crate::agent_host::WorktreeBase> {
@@ -877,7 +884,11 @@ impl Delegation {
             owns: crate::harness_session::checkout::parse_owns(args)?,
             policy: crate::harness_session::policy::parse(args),
             contract: Contract::from_args(args),
+            integrate: args.get("integrate").and_then(Value::as_bool) == Some(true),
         };
+        if request.integrate && request.worktree.is_detached() {
+            bail!("integrate needs the worker on a branch, not a detached checkout");
+        }
         if request.title.trim().is_empty() || request.description.trim().is_empty() {
             bail!("a delegation needs a title and a description");
         }
@@ -935,14 +946,21 @@ pub async fn run_delegation(
     };
     // The team exists before its first worker does, so the worker's task can be opened to the
     // team's folder before it starts (a failed start leaves an empty team row, nothing more).
-    let team_folder = {
+    let team_id = {
         let root = root.clone();
         db.with_conn(move |c| {
             hq_db::teams::ensure_for_root(c, &root, chrono::Utc::now().timestamp())
         })
-        .map(|team| hq_db::teams::vault_folder(&team))
         .map_err(|e| tracing::warn!(error = %e, "a2a: no team folder for a new worker"))
         .ok()
+    };
+    let team_folder = team_id.as_deref().map(hq_db::teams::vault_folder);
+    // The team's one branch, made before the sub-task exists so a refusal leaves nothing behind.
+    let integration = if request.integrate {
+        let (host, cwd) = (&slot.parent.host, &slot.parent.cwd);
+        Some(team_branch::prepare_on(&db, host, cwd, team_id.as_deref()).await?)
+    } else {
+        None
     };
     let description = request.contract.describe(&request.description);
     let sub = file_subtask(&db, &slot, &caller, title, &description)?;
@@ -970,14 +988,16 @@ pub async fn run_delegation(
         may_delegate: slot.depth < teams.depth_limit(),
     };
     // Paths owned in the delegator's own folder: both sides are told they are the worker's.
-    let shares_folder = request.worktree == DelegatedTree::Shared && !request.owns.is_empty();
+    let shares_folder = integration.is_none()
+        && request.worktree == DelegatedTree::Shared
+        && !request.owns.is_empty();
     let shared_owns_tail = if shares_folder {
         contract::owns_tail(&request.owns)
     } else {
         String::new()
     };
     let prompt = format!(
-        "{}{}{}",
+        "{}{}{}{}",
         delegation_prompt(
             &slot.parent.id,
             &sub.display_id,
@@ -991,6 +1011,10 @@ pub async fn run_delegation(
             &inherited.refused_inputs
         ),
         shared_owns_tail,
+        integration
+            .as_deref()
+            .map(team_branch::member_tail)
+            .unwrap_or_default(),
     );
     let spawned = crate::harness_session::spawn_with(
         &db,
@@ -1008,7 +1032,11 @@ pub async fn run_delegation(
             purpose: request.purpose,
             observe: &[],
             model: request.model.as_deref(),
-            worktree: request.worktree.base(&sub.display_id),
+            worktree: team_branch::base_for(
+                integration.as_deref(),
+                request.worktree.base(&sub.display_id),
+                &sub.display_id,
+            ),
             owns: &request.owns,
             policy: request.policy.as_deref(),
         },
@@ -1051,6 +1079,9 @@ pub async fn run_delegation(
     report["deliverable"] = json!(deliverable);
     if shares_folder {
         report["owns_note"] = json!(contract::owns_note(&request.owns));
+    }
+    if let Some(branch) = &integration {
+        report["integration"] = json!({ "branch": branch, "note": team_branch::lead_note(branch) });
     }
     if !inherited.refused_inputs.is_empty() {
         report["inputs_not_opened"] = json!(inherited.refused_inputs);

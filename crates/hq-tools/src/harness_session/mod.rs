@@ -87,6 +87,7 @@ pub mod tainted_launch;
 mod task_notes;
 pub use task_notes::{Inherited, MAX_INPUTS, inherit_scope};
 pub mod team;
+pub mod team_branch;
 pub mod tools;
 pub mod unsandboxed;
 pub mod weight;
