@@ -104,6 +104,9 @@ impl<'a> Signals<'a> {
 pub struct Work {
     pub weight: Weight,
     pub why: String,
+    /// The allowance policy of the chat's charter, when one is in force: how the lanes are paced
+    /// for this start (`charter_pacing`). `None` routes as before.
+    pub pacing: Option<super::charter_pacing::Paced>,
 }
 
 impl Work {
@@ -116,6 +119,7 @@ impl Work {
         Self {
             weight,
             why: why.to_string(),
+            pacing: None,
         }
     }
 }

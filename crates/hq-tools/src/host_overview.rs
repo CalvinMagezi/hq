@@ -517,6 +517,7 @@ pub fn create_host_tools_in_chat(
     tools.push(Box::new(crate::e2e::E2eTool::new()));
     tools.push(Box::new(crate::phone_adb::PhoneAdbTool::new()));
     tools.push(Box::new(crate::job_card::JobCardTool::new(db.clone())));
+    tools.push(Box::new(crate::charter::CharterTool::new(db.clone())));
     tools.push(Box::new(
         crate::host_run::HostRunTool::new().with_db(db.clone()),
     ));

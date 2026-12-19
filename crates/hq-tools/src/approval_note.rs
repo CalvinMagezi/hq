@@ -22,6 +22,7 @@ pub fn for_call(tool: &str, args: &Value) -> Option<String> {
         crate::host_update::TOOL => crate::host_update::describe(args),
         crate::desktop_mod::TOOL => crate::desktop_mod::describe(args),
         crate::job_card::TOOL => crate::job_card::describe(args),
+        crate::charter::TOOL => crate::charter::describe(args),
         crate::e2e::TOOL => crate::e2e::describe(args),
         crate::phone_adb::TOOL => crate::phone_adb::describe(args),
         crate::harness_session::unsandboxed::SPAWN_TOOL => {
@@ -258,6 +259,7 @@ pub fn title_for(tool: &str, args: &Value) -> Option<String> {
         crate::routines::TOOL => "set up a routine",
         crate::desktop_mod::TOOL => "change your desktop window",
         crate::job_card::TOOL => "run one long job without asking at every step",
+        crate::charter::TOOL => "work on one thing without asking at every step",
         crate::e2e::TOOL => "test a web app in a browser",
         crate::phone_adb::TOOL => "change your phone through USB debugging",
         crate::helper_setup::TOOL => "install coding helpers",

@@ -172,4 +172,38 @@ class HomeStateFactsTest {
         assertTrue(old.approvalItems.isEmpty() && old.recentNotes.isEmpty() && old.calendarEvents.isEmpty())
         assertEquals(0L, old.approvalErrorAt)
     }
+
+    private fun askInbox(risk: String, quick: Boolean = true, status: String = "pending", id: String = "n_ask") = inbox(
+        id, "ignored", actions = listOf("ask_answer", "snooze", "dismiss"), kind = "action_needed",
+    ).copy(
+        ask = example.hq.spike.data.AskFacts(
+            askId = "ask-1", title = "Start 023 and 024 on the launcher", context = null, urgency = "now", risk = risk, confidence = null,
+            status = status, snoozedUntil = null,
+            questions = listOf(example.hq.spike.data.AskQuestion("next", "Next", "What next?", false, listOf(example.hq.spike.data.AskOption("a", "Go"), example.hq.spike.data.AskOption("b", "Wait")))),
+            quick = if (quick) example.hq.spike.data.AskQuick("next", listOf(example.hq.spike.data.AskOption("a", "Go"), example.hq.spike.data.AskOption("b", "Wait"))) else null,
+        ),
+    )
+
+    @Test fun anAskGetsButtonsOnlyWhenQuickAndLowRisk() {
+        val rows = askItemsFromInbox(listOf(askInbox("R0"), askInbox("R2", id = "n2"), askInbox("R1", quick = false, id = "n3")))
+        assertEquals(listOf("n_ask", "n2", "n3"), rows.map { it.id })
+        assertEquals(listOf("a", "b"), rows[0].options.map { it.id })
+        assertEquals("next", rows[0].questionId)
+        assertTrue("a risky ask is never one tap", rows[1].options.isEmpty() && rows[1].questionId == null)
+        assertTrue(rows[2].options.isEmpty())
+    }
+
+    @Test fun anAnsweredOrSilencedAskLeavesTheLauncher() {
+        val rows = askItemsFromInbox(listOf(askInbox("R0", status = "answered"), askInbox("R0", id = "n2").copy(silenced = true), askInbox("R0", id = "n3")))
+        assertEquals(listOf("n3"), rows.map { it.id })
+    }
+
+    @Test fun anAskIsNotAnApprovalRow() {
+        assertTrue(approvalItemsFromInbox(listOf(askInbox("R0"))).isEmpty())
+    }
+
+    @Test fun askItemsRoundTripThroughTheLauncherJson() {
+        val state = HqState(askItems = askItemsFromInbox(listOf(askInbox("R0"))), updatedAtMs = 5L)
+        assertEquals(state.askItems, HqState.fromJson(state.toJson()).askItems)
+    }
 }

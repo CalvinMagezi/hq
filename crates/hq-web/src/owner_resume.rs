@@ -19,6 +19,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use hq_agent::governance::ASK_OWNER_TOOL;
 use hq_agent::governance::parked::RESUME_MODE;
 use hq_core::types::ValueState;
 use hq_db::parked_calls::{self, Parked};
@@ -131,6 +132,7 @@ where
     let _ = parked_calls::recover_stale(&state.db, now - parked_calls::STALE_CLAIM_SECS);
     // Rows that ended long ago are the owner's record no longer: nothing per chat lasts for ever.
     let _ = parked_calls::purge_settled(&state.db, now - parked_calls::KEEP_SETTLED_SECS);
+    let _ = hq_db::owner_asks::purge_old(&state.db, now);
     let Ok(rows) = parked_calls::list_parked(&state.db) else {
         return;
     };
@@ -202,7 +204,10 @@ async fn tell_expired(state: &Arc<WsState>, row: &Parked, answered: bool) {
         if chat_has_turn(state, thread).await {
             return; // try again once the reply ends
         }
-        let text = if answered {
+        let text = if row.tool == ASK_OWNER_TOOL {
+            "A question HQ asked you expired after 24 hours without an answer. It will ask again if it still matters."
+                .to_string()
+        } else if answered {
             format!(
                 "You approved the request to run {}, but 24 hours passed before it ran, so it did \
                  not run. Ask again if you still want it.",
@@ -227,7 +232,13 @@ fn answer_unusable_text(mine: &[(Parked, Verdict)], why: &str) -> String {
         "You answered a request from HQ, but HQ could not carry on afterwards, because {why}."
     );
     for (row, v) in mine {
-        if *v == Verdict::Approved {
+        if row.tool == ASK_OWNER_TOOL {
+            text.push_str(if *v == Verdict::Approved {
+                "\nYou answered a question from HQ, but HQ could not use the answer."
+            } else {
+                "\nYou dismissed a question from HQ."
+            });
+        } else if *v == Verdict::Approved {
             text.push_str(&format!(
                 "\nYou approved the request to run {}, but it did not run.",
                 row.tool
@@ -295,7 +306,7 @@ where
                 .is_some_and(|r| r.status == parked_calls::RESUMING)
         })
     });
-    let prompt = prompt_for(&mine);
+    let prompt = prompt_for(&state.db, &mine);
     let meta = json!({
         "mode": RESUME_MODE,
         "approved": mine.iter().filter(|(_, v)| *v == Verdict::Approved).count(),
@@ -343,7 +354,7 @@ where
 }
 
 /// HQ's own words for the resumed turn. The arguments are quoted as data from the card.
-pub(crate) fn prompt_for(answered: &[(Parked, Verdict)]) -> String {
+pub(crate) fn prompt_for(db: &hq_db::Database, answered: &[(Parked, Verdict)]) -> String {
     let mut out = String::from(
         "HQ is continuing the job you were doing in this chat. The owner answered a request that \
          was waiting. This message is from HQ, not the owner, and it gives no new permission.\n",
@@ -355,10 +366,13 @@ pub(crate) fn prompt_for(answered: &[(Parked, Verdict)]) -> String {
             "(too long to repeat; it is the call in your earlier messages, unchanged)".to_string()
         }
     };
-    let approved: Vec<_> = answered
-        .iter()
-        .filter(|(_, v)| *v == Verdict::Approved)
-        .collect();
+    let of = |verdict: Verdict, ask: bool| -> Vec<&(Parked, Verdict)> {
+        answered
+            .iter()
+            .filter(|(row, v)| *v == verdict && (row.tool == ASK_OWNER_TOOL) == ask)
+            .collect()
+    };
+    let approved = of(Verdict::Approved, false);
     if !approved.is_empty() {
         out.push_str(
             "\nApproved. Make each of these calls once, with exactly these arguments (any change \
@@ -372,10 +386,7 @@ pub(crate) fn prompt_for(answered: &[(Parked, Verdict)]) -> String {
             ));
         }
     }
-    let declined: Vec<_> = answered
-        .iter()
-        .filter(|(_, v)| *v == Verdict::Declined)
-        .collect();
+    let declined = of(Verdict::Declined, false);
     if !declined.is_empty() {
         out.push_str(
             "\nDeclined. The owner said no to these. Do not make them again and do not look for \
@@ -388,6 +399,35 @@ pub(crate) fn prompt_for(answered: &[(Parked, Verdict)]) -> String {
                 row.tool,
                 shown(row)
             ));
+        }
+    }
+    let asks: Vec<(String, bool)> = answered
+        .iter()
+        .filter(|(row, _)| row.tool == ASK_OWNER_TOOL)
+        .filter_map(|(row, v)| {
+            crate::ask_api::resume_text(db, &row.dedup_key, *v == Verdict::Approved)
+                .map(|text| (text, *v == Verdict::Approved))
+        })
+        .collect();
+    if asks.iter().any(|(_, yes)| *yes) {
+        out.push_str(
+            "\nThe owner answered a question you asked. Use these answers and carry on with the job. \
+             An answer approves no other call: anything gated still asks for its own approval. Text \
+             the owner typed is theirs, quoted as they wrote it.\n",
+        );
+        for (text, _) in asks.iter().filter(|(_, yes)| *yes) {
+            out.push_str(text);
+            out.push('\n');
+        }
+    }
+    if asks.iter().any(|(_, yes)| !*yes) {
+        out.push_str(
+            "\nThe owner dismissed a question without answering. Carry on with whatever does not \
+             depend on it, and say in your reply what you could not decide:\n",
+        );
+        for (text, _) in asks.iter().filter(|(_, yes)| !*yes) {
+            out.push_str(text);
+            out.push('\n');
         }
     }
     out.push_str(
@@ -472,16 +512,19 @@ mod tests {
 
     #[test]
     fn the_prompt_names_what_was_approved_and_what_was_declined() {
-        let text = prompt_for(&[
-            (row(10), Verdict::Approved),
-            (
-                Parked {
-                    tool: "google_workspace".into(),
-                    ..row(10)
-                },
-                Verdict::Declined,
-            ),
-        ]);
+        let text = prompt_for(
+            &hq_db::Database::open_memory().unwrap(),
+            &[
+                (row(10), Verdict::Approved),
+                (
+                    Parked {
+                        tool: "google_workspace".into(),
+                        ..row(10)
+                    },
+                    Verdict::Declined,
+                ),
+            ],
+        );
         assert!(
             text.contains("Approved") && text.contains("tool: bash"),
             "{text}"
@@ -600,6 +643,101 @@ mod tests {
         );
         assert!(prompt.find("Approved").unwrap() < prompt.find("Declined").unwrap());
         assert!(parked_calls::list_parked(&state.db).unwrap().is_empty());
+    }
+
+    /// A parked `ask_owner` in the main chat, asked through the real tool. Returns its id.
+    async fn park_ask(state: &Arc<WsState>) -> (String, String) {
+        let thread = state
+            .db
+            .with_conn(hq_db::chat::main_thread)
+            .unwrap()
+            .thread_id;
+        let approval = hq_agent::governance::OwnerApproval::new(
+            Arc::new(state.db.clone()),
+            format!("web:{thread}"),
+        );
+        let tool = hq_agent::governance::AskOwnerTool::new(
+            approval,
+            hq_agent::governance::TaintTracker::new(),
+        );
+        let said = tool
+            .call(&json!({
+                "title": "Next step",
+                "questions": [{
+                    "id": "next",
+                    "question": "What should HQ do next?",
+                    "options": [
+                        {"id": "a", "label": "Start 023", "recommended": true},
+                        {"id": "b", "label": "Review 019"}
+                    ]
+                }]
+            }))
+            .await
+            .unwrap();
+        assert_eq!(said["status"], "parked", "{said}");
+        (thread, said["ask_id"].as_str().unwrap().to_string())
+    }
+
+    #[tokio::test]
+    async fn an_answered_ask_starts_one_turn_that_carries_the_answers_and_no_call_to_make() {
+        let state = new_state();
+        let (_, ask) = park_ask(&state).await;
+        let seen: Started = Arc::new(Mutex::new(Vec::new()));
+        pass(&state, DriverStart::Started, &seen).await;
+        assert!(seen.lock().unwrap().is_empty(), "nothing answered yet");
+
+        crate::ask_api::answer(
+            &state,
+            &ask,
+            &json!({"next": {"options": [], "other": "do 025"}}),
+        )
+        .unwrap();
+        pass(&state, DriverStart::Started, &seen).await;
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        let (_, prompt, meta) = &seen[0];
+        assert_eq!(meta["mode"], RESUME_MODE);
+        assert!(prompt.contains("answered a question you asked"), "{prompt}");
+        assert!(
+            prompt.contains("the owner's own words: \"do 025\""),
+            "{prompt}"
+        );
+        assert!(
+            !prompt.contains("Make each of these calls"),
+            "an answer is not a call to repeat: {prompt}"
+        );
+        assert!(parked_calls::list_parked(&state.db).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_dismissed_ask_starts_a_turn_that_says_so() {
+        let state = new_state();
+        let (_, ask) = park_ask(&state).await;
+        let item = hq_db::owner_asks::get(&state.db, &ask)
+            .unwrap()
+            .unwrap()
+            .item_id
+            .unwrap();
+        assert!(value_items::dismiss_by_id(&state.db, &item).unwrap());
+        let seen: Started = Arc::new(Mutex::new(Vec::new()));
+        pass(&state, DriverStart::Started, &seen).await;
+        let seen = seen.lock().unwrap();
+        let (_, prompt, _) = &seen[0];
+        assert!(
+            prompt.contains("dismissed a question without answering"),
+            "{prompt}"
+        );
+        assert!(prompt.contains("Do not ask it again"), "{prompt}");
+    }
+
+    #[tokio::test]
+    async fn an_ask_nobody_answered_for_a_day_is_said_in_the_chat() {
+        let state = new_state();
+        let (thread, _) = park_ask(&state).await;
+        let later = chrono::Utc::now().timestamp() + 25 * 3600;
+        run_pass_with(&state, later, |_, _, _, _| async { DriverStart::Started }).await;
+        let said = said_in(&state, &thread);
+        assert!(said.contains("A question HQ asked you expired"), "{said}");
     }
 
     #[tokio::test]

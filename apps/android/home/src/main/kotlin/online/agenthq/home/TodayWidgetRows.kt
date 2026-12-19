@@ -7,6 +7,12 @@ internal enum class ApprovalVerdict(val wire: String) {
     Deny("deny"),
 }
 
+internal const val ASK_OPTION_EXTRA = "ask_option"
+
+/** The launcher's one tap on an ask: the notification id and the option id, sent to the same signature-protected receiver. */
+internal fun askBroadcast(id: String, optionId: String): ApprovalBroadcast =
+    ApprovalBroadcast(HQ_PACKAGE, APPROVAL_VERDICT_ACTION, mapOf(APPROVAL_ID_EXTRA to id, ASK_OPTION_EXTRA to optionId))
+
 internal const val APPROVAL_VERDICT_ACTION = "online.agenthq.app.action.APPROVAL_VERDICT"
 internal const val APPROVAL_ID_EXTRA = "approval_id"
 internal const val APPROVAL_VERDICT_EXTRA = "verdict"
@@ -18,6 +24,8 @@ internal fun approvalBroadcast(id: String, verdict: ApprovalVerdict): ApprovalBr
     ApprovalBroadcast(HQ_PACKAGE, APPROVAL_VERDICT_ACTION, mapOf(APPROVAL_ID_EXTRA to id, APPROVAL_VERDICT_EXTRA to verdict.wire))
 
 internal data class ApprovalWidgetRow(val id: String, val helper: String, val summary: String)
+/** [choices] is empty unless the server allowed a one-tap answer; then the row says "Open HQ" instead. */
+internal data class AskWidgetRow(val id: String, val title: String, val questionId: String?, val choices: List<HqAskChoice>)
 internal data class VaultWidgetRow(val path: String, val title: String, val folder: String, val ageMinutes: Long?)
 internal data class HelperWidgetRow(
     val id: String?,
@@ -34,17 +42,20 @@ internal data class TodayWidgetRows(
     val approvalCount: Int = 0,
     val approvals: List<ApprovalWidgetRow> = emptyList(),
     val approvalFailed: Boolean = false,
+    val asks: List<AskWidgetRow> = emptyList(),
     val helpers: List<HelperWidgetRow> = emptyList(),
     val taskLine: TaskWidgetRow? = null,
     val vault: List<VaultWidgetRow> = emptyList(),
     val calendar: List<CalendarWidgetRow> = emptyList(),
 ) {
     val hasContent: Boolean
-        get() = approvalCount > 0 || approvals.isNotEmpty() || approvalFailed ||
+        get() = approvalCount > 0 || approvals.isNotEmpty() || approvalFailed || asks.isNotEmpty() ||
             helpers.isNotEmpty() || taskLine != null || vault.isNotEmpty() || calendar.isNotEmpty()
 }
 
 internal const val APPROVAL_SUMMARY_MAX = 80
+internal const val ASK_ROWS_CAP = 3
+internal const val ASK_CHOICES_CAP = 2
 internal const val VAULT_ROWS_CAP = 4
 internal const val HELPER_ROWS_CAP = 5
 internal const val CALENDAR_ROWS_CAP = 3
@@ -67,6 +78,7 @@ internal fun todayWidgetRows(
         }
     } else emptyList()
     val approvalFailed = approvalShown && !locked && state.approvalErrorAt != 0L
+    val asks = if (approvalShown && !locked) askWidgetRows(state.askItems) else emptyList()
     val helpers = if (visibility.shows(TodayWidget.Helpers) && !locked) helperWidgetRows(state.agents) else emptyList()
     val taskLine = if (!locked && state.tasksRunning > 0 && state.agents.none { !it.taskTitle.isNullOrBlank() }) {
         TaskWidgetRow(state.tasksRunning, state.activeTaskTitle?.takeIf { it.isNotBlank() })
@@ -77,11 +89,17 @@ internal fun todayWidgetRows(
         approvalCount = if (approvalShown) state.approvals else 0,
         approvals = approvals,
         approvalFailed = approvalFailed,
+        asks = asks,
         helpers = helpers,
         taskLine = taskLine,
         vault = vault,
         calendar = calendar,
     )
+}
+
+internal fun askWidgetRows(items: List<HqAsk>): List<AskWidgetRow> = items.take(ASK_ROWS_CAP).map { ask ->
+    val choices = if (ask.questionId.isNullOrBlank()) emptyList() else ask.options.take(ASK_CHOICES_CAP)
+    AskWidgetRow(ask.id, truncateWidgetText(ask.title.ifBlank { ask.id }, WIDGET_TITLE_MAX), ask.questionId, choices)
 }
 
 internal fun recentVaultRows(notes: List<HqRecentNote>, nowMs: Long): List<VaultWidgetRow> =

@@ -41,6 +41,7 @@ pub const ATTESTED_TOOLS: &[&str] = &[
     "routine",
     "desktop_mod",
     "job_card",
+    "charter",
     "e2e",
     "phone_adb",
 ];

@@ -48,6 +48,8 @@ internal fun TodayWidgetGroup(
     pendingApprovalId: String?,
     nowMs: Long,
     onApprovalVerdict: (String, ApprovalVerdict) -> Unit,
+    onAskChoice: (String, String) -> Unit,
+    onOpenAsks: () -> Unit,
     onOpenNote: (String) -> Unit,
     onOpenVault: () -> Unit,
     onOpenHelper: (String?) -> Unit,
@@ -58,6 +60,7 @@ internal fun TodayWidgetGroup(
         if (rows.approvalCount > 0 || rows.approvals.isNotEmpty() || rows.approvalFailed) {
             ApprovalsWidget(rows, pendingApprovalId, onApprovalVerdict)
         }
+        if (rows.asks.isNotEmpty()) AsksWidget(rows.asks, pendingApprovalId, onAskChoice, onOpenAsks)
         if (rows.helpers.isNotEmpty()) RunningHelpersWidget(rows.helpers, onOpenHelper)
         rows.taskLine?.let { TaskLine(it) }
         if (rows.vault.isNotEmpty()) RecentVaultWidget(rows.vault, onOpenNote, onOpenVault)
@@ -111,6 +114,37 @@ private fun ApprovalRowView(row: ApprovalWidgetRow, pending: Boolean, onVerdict:
             ) {
                 VerdictButton(stringResource(R.string.widget_approve), accept = true) { onVerdict(row.id, ApprovalVerdict.Approve) }
                 VerdictButton(stringResource(R.string.widget_deny), accept = false) { onVerdict(row.id, ApprovalVerdict.Deny) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AsksWidget(asks: List<AskWidgetRow>, pendingId: String?, onChoice: (String, String) -> Unit, onOpen: () -> Unit) {
+    WidgetCard(stringResource(R.string.widget_asks), onHeaderClick = onOpen) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Gap)) {
+            asks.forEach { row ->
+                BasicText(
+                    row.title,
+                    style = TextStyle(fontFamily = Tokens.Font, color = Tokens.Ink, fontSize = WidgetBodySize),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (pendingId == row.id) {
+                    WidgetDetail(stringResource(R.string.widget_pending), Tokens.Muted)
+                } else {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(Tokens.Gap),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (row.choices.isEmpty()) {
+                            VerdictButton(stringResource(R.string.widget_ask_open), accept = true, onClick = onOpen)
+                        } else {
+                            row.choices.forEach { choice -> VerdictButton(choice.label, accept = true) { onChoice(row.id, choice.id) } }
+                        }
+                    }
+                }
             }
         }
     }
@@ -338,6 +372,14 @@ internal fun Context.sendApprovalVerdict(id: String, verdict: ApprovalVerdict): 
     val intent = Intent(message.action).setPackage(message.targetPackage)
     intent.putExtra(APPROVAL_ID_EXTRA, message.extras.getValue(APPROVAL_ID_EXTRA))
     intent.putExtra(APPROVAL_VERDICT_EXTRA, message.extras.getValue(APPROVAL_VERDICT_EXTRA))
+    sendBroadcast(intent)
+}.isSuccess
+
+internal fun Context.sendAskChoice(id: String, optionId: String): Boolean = runCatching {
+    val message = askBroadcast(id, optionId)
+    val intent = Intent(message.action).setPackage(message.targetPackage)
+    intent.putExtra(APPROVAL_ID_EXTRA, message.extras.getValue(APPROVAL_ID_EXTRA))
+    intent.putExtra(ASK_OPTION_EXTRA, message.extras.getValue(ASK_OPTION_EXTRA))
     sendBroadcast(intent)
 }.isSuccess
 

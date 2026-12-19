@@ -32,6 +32,7 @@ object HqStateFeed {
                 approvals = count,
                 newestApproval = newest,
                 approvalItems = approvalItems(items),
+                askItems = asksFromJson(items),
                 approvalErrorAt = 0L,
             )
         }
@@ -87,6 +88,7 @@ object HqStateFeed {
                 approvals = waiting.size,
                 newestApproval = waiting.firstOrNull()?.title?.ifBlank { null },
                 approvalItems = approvalItemsFromInbox(waiting),
+                askItems = askItemsFromInbox(waiting),
                 approvalErrorAt = if (failed) now else 0L,
             )
         }

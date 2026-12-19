@@ -36,6 +36,7 @@ suspend fun HqClient.notifications(state: String?, limit: Int = 50): HqClient.In
                     file = meta?.optStringOrNull("artifact_path"),
                     chat = n.optStringOrNull("chat"),
                     hasChat = n.has("chat"),
+                    ask = AskFacts.parse(meta),
                 )
             },
             o.optInt("unread_count", 0), o.optInt("pending_approvals_count", 0),
@@ -86,3 +87,19 @@ suspend fun HqClient.markThreadReviewed(threadId: String, through: String): Int 
     ) { text ->
         JSONObject(text).optInt("reviewed", 0)
     }
+
+/** The longest a "Not now" waits before HQ asks again, in minutes: the server's own default. */
+const val ASK_SNOOZE_MINUTES = 240
+
+/**
+ * Sends the owner's answers to a question HQ asked: [answers] is `{question id: {options: [ids], other: text or null}}`. The server
+ * records them and wakes HQ. 409 means it was answered, dismissed or lapsed first; 400 carries the server's plain words.
+ */
+suspend fun HqClient.answerAsk(askId: String, answers: JSONObject) {
+    send(authed("/api/asks/${java.net.URLEncoder.encode(askId, "UTF-8")}/answer").post(json(JSONObject().put("answers", answers))).build()) { }
+}
+
+/** Not now on a question: it stays open and HQ asks again after [minutes]. */
+suspend fun HqClient.snoozeAsk(askId: String, minutes: Int = ASK_SNOOZE_MINUTES) {
+    send(authed("/api/asks/${java.net.URLEncoder.encode(askId, "UTF-8")}/snooze").post(json(JSONObject().put("minutes", minutes))).build()) { }
+}

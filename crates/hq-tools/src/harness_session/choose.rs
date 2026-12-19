@@ -720,9 +720,17 @@ pub fn lanes_for_with(
                 Some(why) if hard_cap && unusable.is_none() => Some(format!("{why} (hard cap)")),
                 _ => unusable,
             };
+            let pacing = ctx.work.pacing.map(|p| p.pacing());
             let pressure = quota_lane
                 .and_then(|lane| {
-                    crate::lane_gate::pressure(&cfg.quota, &stored, host.name(), &lane, now)
+                    crate::lane_gate::pressure_paced(
+                        &cfg.quota,
+                        &stored,
+                        host.name(),
+                        &lane,
+                        now,
+                        pacing,
+                    )
                 })
                 .map(|p| p.words());
             let unreliable = ctx.reliability_demotion(&name, Some(purpose));
@@ -752,6 +760,44 @@ const NO_LANE_NOW: &str = "no agent can take";
 /// later is worth it. A misconfiguration ("no agent is allowed") or any other error is not.
 pub fn is_lane_wait(message: &str) -> bool {
     message.contains(NO_LANE_NOW)
+}
+
+/// When the first agent of `purpose`'s routing order is known to be usable again on `host`, and
+/// which: the earlier of a rest that ends (`lane_health`) and a quota window that resets
+/// (`lane_gate::blocked_until`), for a timed wake instead of polling. `None` when nothing says.
+/// Unix seconds.
+pub fn next_opening(
+    db: &Database,
+    cfg: &HqConfig,
+    host: &str,
+    purpose: Purpose,
+) -> Option<(i64, String)> {
+    let now = chrono::Utc::now();
+    let stored = stored_readings(db, cfg);
+    let order = with_seats(
+        &cfg.agent_host,
+        cfg.agent_host.routing.order_for(purpose.as_str()),
+    );
+    order
+        .into_iter()
+        .filter_map(|name| {
+            let canon = super::spec::canonical_name(&name).to_string();
+            let rest = hq_db::lane_health::active_for(db, host, &canon, now.timestamp())
+                .ok()
+                .flatten()
+                .map(|c| c.cooldown_until);
+            let reset = crate::lane_gate::lane_for(&cfg.agent_host, &name)
+                .and_then(|lane| {
+                    crate::lane_gate::blocked_until(&cfg.quota, &stored, host, &lane, now)
+                })
+                .map(|at| at.timestamp());
+            let at = match (rest, reset) {
+                (Some(a), Some(b)) => Some(a.max(b)),
+                (a, b) => a.or(b),
+            }?;
+            Some((at, name))
+        })
+        .min_by_key(|(at, _)| *at)
 }
 
 /// The agent for a start that names none, or an error saying what each candidate lacked.
@@ -1792,6 +1838,72 @@ mod db_tests {
         };
         db.with_conn(|c| hq_db::lane_quota_samples::insert(c, host, &q))
             .unwrap();
+    }
+
+    /// A week at `used`% with a day left: on course for about ten points more.
+    fn weekly_reading(db: &Database, host: &str, lane: &str, used: f64) {
+        use hq_core::quota::{Confidence, LaneQuota, QuotaSource, QuotaWindow, WindowKind};
+        let q = LaneQuota {
+            lane: lane.into(),
+            account: None,
+            windows: vec![QuotaWindow {
+                pool: None,
+                label: "week".into(),
+                kind: WindowKind::Weekly,
+                used_percent: Some(used),
+                remaining: None,
+                resets_at: Some(chrono::Utc::now() + chrono::Duration::days(1)),
+            }],
+            source: QuotaSource::Api,
+            observed_at: chrono::Utc::now(),
+            confidence: Confidence::Live,
+            reason: None,
+        };
+        db.with_conn(|c| hq_db::lane_quota_samples::insert(c, host, &q))
+            .unwrap();
+    }
+
+    /// A charter keeps the owner's reserve of a weekly window: a lane that is fine for any other
+    /// start is pressed for the charter's, so the charter's work goes to a lane with room first.
+    #[test]
+    fn a_charter_holds_back_the_reserve_of_a_weekly_window() {
+        use crate::harness_session::charter_pacing::Paced;
+        let db = Arc::new(Database::open_memory().unwrap());
+        let mut cfg = HqConfig::default();
+        cfg.agent_host.routing.code = vec!["claude-code".into(), "codex".into()];
+        let h = host();
+        weekly_reading(&db, h.name(), "claude", 60.0);
+        weekly_reading(&db, h.name(), "codex", 20.0);
+        let pressed = |ctx: &Context| {
+            lanes_for_with(&db, &cfg, &h, Purpose::Code, None, ctx)
+                .into_iter()
+                .map(|l| (l.name, l.pressure.is_some()))
+                .collect::<Vec<_>>()
+        };
+        let plain = Context::default();
+        assert_eq!(
+            pressed(&plain),
+            vec![("claude-code".into(), false), ("codex".into(), false)]
+        );
+        let mut paced = Context::default();
+        paced.work.pacing = Some(Paced {
+            reserve_percent: 15,
+            to_block: false,
+        });
+        assert_eq!(
+            pressed(&paced),
+            vec![("claude-code".into(), true), ("codex".into(), false)]
+        );
+        // The pressed lane is not closed: with the other lane gone it still takes the work.
+        let only = lanes_for_with(
+            &db,
+            &cfg,
+            &h,
+            Purpose::Code,
+            Some(&["claude-code".into()]),
+            &paced,
+        );
+        assert!(pick_with(&only, 0, &[], &paced).is_some());
     }
 
     #[test]

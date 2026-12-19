@@ -214,6 +214,8 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
         val hasChat: Boolean = false,
         /** HQ's label and risk tier for a waiting ask, for a notice's words. Null from an older HQ and on every other item. */
         val notice: NoticeFacts? = null,
+        /** For a structured question HQ asked (`ask_owner`): the questions and options. Null on every other item and from an older HQ. */
+        val ask: AskFacts? = null,
     )
 
     /** What HQ says an approval is about: [tool] and [args] verbatim, [loses] and [verb] (one of [LOSING_VERBS]) decided by HQ, never by the card's words. */

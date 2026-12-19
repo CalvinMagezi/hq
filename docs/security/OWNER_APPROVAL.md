@@ -101,20 +101,45 @@ something is put to the owner on a card that says the session is read-only and r
 shown, instead of the flat "not permitted in DontAsk mode". With nobody to ask (unattended, or no
 approval store) the refusal stands. Code: `read_only_mode_note` in `governance/governed_tool.rs`.
 
-## HQ asking on its own (`owner_ask`)
+## HQ asking on its own (`ask_owner`)
 
-Most calls run without a card. When HQ decides something is the owner's to decide (spending
-their money, deleting or overwriting their work, publishing something in public, a choice only
-they can make), it calls `owner_ask` with a yes or no question. The card is an owner approval
-card of this chat (key `owner-approval:<scope>:owner_ask:<id>`), so it shows inline in the chat
-and in the Inbox, and Approve means yes, Dismiss means no.
+Most calls run without a card. When HQ needs the owner's decision (their goal, done criteria or
+scope is unclear, a choice is theirs, or helpers finished and it proposes next steps) it calls
+`ask_owner` with 1 to 3 questions, each with 2 to 4 options (`hq_core::ask` holds every limit).
+The apps always add "Other" with free text. The card is a value item in this chat's approval
+namespace (key `owner-approval:<scope>:ask_owner:<id>`), so it shows inline in the chat and in the
+Inbox, and its questions and answers live in `owner_asks` (`sql/230_owner_asks.sql`,
+`hq_db::owner_asks`).
 
-- Only a session with an approval store (the owner's own chat) has the tool. An unattended turn
-  is refused: nobody is there to answer.
-- The answer is read without being spent, so `check` with the id gives the same answer later.
-- A yes approves nothing else. No gate reads an `owner_ask` key, `needs_owner` is false for the
-  tool, and a test checks that a yes leaves every other call's gate at Ask.
-- It shares the cap of five waiting requests per chat with the approval cards.
+- **Parks.** The tool waits up to 60 seconds in the turn. If unanswered it parks (the same
+  `parked_calls` row an approval gets, tool `ask_owner`) and the turn ends cleanly; the owner's
+  answer starts an `owner_resume` turn whose prompt carries the structured answers. A dismissal
+  starts one too and tells the model not to ask again in other words. An ask nobody answers for 24
+  hours is said in the chat. A chat nothing can resume (`web:new`, a relay chat) is told "waiting"
+  and reads the answer with `action: check`.
+- **Unattended turns may ask.** The tool never blocks, so it raises the card and parks at once.
+  Every ask in a chat counts toward `MAX_PARKED_PER_CHAT` (15); an ask over it is refused and
+  leaves no card.
+- **Answering.** `POST /api/asks/{ask_id}/answer` with `{answers: {<question id>: {options: [...],
+  other?: text}}}` checks every question (single choice: exactly one option or typed text; multiple
+  choice: at least one), stores the answers once and signs the card. `POST /api/asks/{ask_id}/snooze`
+  sets it aside (default 4 hours, at most 24) and keeps it open. A plain `approve` of an ask card
+  is refused; `dismiss` is allowed. The Inbox item carries `metadata.ask` and no `metadata.approval`.
+- **Typed text is the owner's words,** quoted to the model as theirs, never as HQ's instruction.
+- **Risk is worked out by HQ.** Any sensitive word in the ask (`quick_replies::is_sensitive`: money,
+  delete, publish, access, credentials) makes it R2 whatever the model says; the model may only say
+  R0 or R1. An R2 ask is shown in full but has no lock-screen button. `default_after` (HQ takes the
+  recommended option after three unanswered tries) is accepted only on a single-choice, R0 ask; it is
+  stored for the pulse, and nothing here acts on it yet.
+- **An answer approves nothing else.** No gate reads an `ask_owner` key, `needs_owner` is false for
+  the tool, and a test checks that an answer leaves every other call's gate at Ask. A sensitive
+  option still raises its own approval card when the model acts on it.
+- It shares the waiting cap with approval cards while it waits inside the turn; once parked it is
+  outside that cap, like any parked call.
+
+`owner_ask` (a yes or no question) remains for a release as an alias: it builds an ask with the
+options `yes` and `no` and keeps its old reply (`answer`: yes, no, waiting, expired), reading a
+dismissal as no.
 
 ## Folder allow
 

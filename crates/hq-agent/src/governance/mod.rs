@@ -30,8 +30,10 @@ use crate::tools::{AgentTool, ToolRegistry};
 
 pub mod approval_census;
 mod approval_rules;
+mod ask_owner;
 #[cfg(test)]
 mod bypass_corpus_tests;
+mod charter_cover;
 mod egress;
 mod fleet_s1;
 pub mod folder_scope;
@@ -48,6 +50,7 @@ mod taint;
 mod tainted_calls;
 mod trackers;
 
+pub use ask_owner::{ASK_OWNER_TOOL, AskOwnerTool};
 use governed_tool::GovernedTool;
 pub use owner_approval::{
     AskedBecause, FolderCover, OwnerApproval, Raised, STREAK_NUDGE_AT, STREAK_TOOLS,
@@ -435,6 +438,9 @@ impl ToolGuardian {
 
 #[cfg(test)]
 mod approval_rules_tests;
+
+#[cfg(test)]
+mod charter_gate_tests;
 
 #[cfg(test)]
 mod tests;

@@ -362,6 +362,32 @@ pub fn pressure(
     lane: &str,
     now: DateTime<Utc>,
 ) -> Option<Pressure> {
+    pressure_paced(cfg, stored, host, lane, now, None)
+}
+
+/// How a charter paces the allowance (`docs/security/CHARTERS.md`, "Allowance"): a burst window is
+/// free up to the block line, a budget window is held back by the owner's reserve.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pacing {
+    /// Percent of a budget window kept for the owner.
+    pub reserve_percent: f64,
+    /// Pace budget windows to the block line, not the warn line.
+    pub to_block: bool,
+}
+
+/// [`pressure`] under a charter's pacing, when it has one. Without it, exactly [`pressure`]. With
+/// it, a five hour window is never pressed before the block line (the block verdict already
+/// closes the lane there), and a budget window is pressed when its projected use reaches the
+/// pace line minus the reserve. Nothing here ever closes a lane: a pressed lane takes work after
+/// the ones that are not.
+pub fn pressure_paced(
+    cfg: &QuotaConfig,
+    stored: &[Sample],
+    host: &str,
+    lane: &str,
+    now: DateTime<Utc>,
+    pacing: Option<Pacing>,
+) -> Option<Pressure> {
     use crate::lane_pace as pace;
     use hq_core::quota::WindowKind;
     if !cfg.lane_enabled(lane) {
@@ -375,15 +401,32 @@ pub fn pressure(
     if q.confidence != Confidence::Live || now - q.observed_at > max_age {
         return None;
     }
+    let budget_line = match pacing {
+        Some(p) => {
+            let line = if p.to_block {
+                cfg.block_percent
+            } else {
+                cfg.warn_percent
+            };
+            (line - p.reserve_percent.clamp(0.0, 50.0)).max(1.0)
+        }
+        None => cfg.warn_percent,
+    };
     let of_window = |w: &QuotaWindow| {
         let used = w.used_percent?;
-        let projected = if w.kind == WindowKind::FiveHour {
+        let burst = w.kind == WindowKind::FiveHour;
+        let projected = if burst {
             used
         } else {
             pace::pace(w, q.observed_at, cfg.warn_percent, cfg.block_percent)
                 .map_or(used, |p| p.projected_percent.max(used))
         };
-        (projected >= cfg.warn_percent).then(|| Pressure {
+        let line = match (burst, pacing) {
+            (true, Some(_)) => cfg.block_percent,
+            (true, None) => cfg.warn_percent,
+            (false, _) => budget_line,
+        };
+        (projected >= line).then(|| Pressure {
             window: w.label.clone(),
             used_percent: used,
             projected_percent: projected,
@@ -442,6 +485,59 @@ pub fn check(
     } else {
         Verdict::Clear
     }
+}
+
+/// When `lane` on `host` has room again, from its stored reading: the time its blocking windows
+/// reset, for the healthiest pool. `None` when the lane is not blocked, when no reset time is
+/// known, or when the reading is missing. Unlike the other readings this one is useful when it is
+/// old: a reset time that is still ahead does not go stale.
+pub fn blocked_until(
+    cfg: &QuotaConfig,
+    stored: &[Sample],
+    host: &str,
+    lane: &str,
+    now: DateTime<Utc>,
+) -> Option<DateTime<Utc>> {
+    if !cfg.lane_enabled(lane) {
+        return None;
+    }
+    let q = &stored
+        .iter()
+        .find(|s| s.host == host && s.quota.lane == lane)?
+        .quota;
+    let mut opens: Option<DateTime<Utc>> = None;
+    for pool in pools(&q.windows, now) {
+        let blocking: Vec<&QuotaWindow> = pool
+            .iter()
+            .filter(|w| w.used_percent.is_some_and(|u| u >= cfg.block_percent))
+            .collect();
+        if blocking.is_empty() {
+            return None;
+        }
+        // The pool has room again when its last blocking window has reset.
+        let at = blocking
+            .iter()
+            .map(|w| w.resets_at)
+            .collect::<Option<Vec<_>>>()?
+            .into_iter()
+            .max()?;
+        opens = Some(opens.map_or(at, |o| o.min(at)));
+    }
+    opens.filter(|at| *at > now)
+}
+
+/// The earliest time any of `lanes` has room again (`blocked_until`), for a timed wake.
+pub fn earliest_opening(
+    cfg: &QuotaConfig,
+    stored: &[Sample],
+    host: &str,
+    lanes: &[String],
+    now: DateTime<Utc>,
+) -> Option<DateTime<Utc>> {
+    lanes
+        .iter()
+        .filter_map(|lane| blocked_until(cfg, stored, host, lane, now))
+        .min()
 }
 
 #[cfg(test)]
@@ -584,5 +680,76 @@ mod tests {
         old[0].quota.observed_at = now - Duration::minutes(age);
         assert_eq!(remaining_pct(&cfg, &old, "laptop", "agy", now), None);
         assert_eq!(remaining_pct(&cfg, &fresh, "desktop", "agy", now), None);
+    }
+    fn paced(reserve: f64, to_block: bool) -> Option<Pacing> {
+        Some(Pacing {
+            reserve_percent: reserve,
+            to_block,
+        })
+    }
+
+    /// Charter allowance policy: a burst window is free up to the block line, a budget window is
+    /// held back by the owner's reserve, and no pacing is exactly the old reading.
+    #[test]
+    fn a_charter_spends_a_burst_window_freely_and_keeps_a_reserve_of_a_budget_window() {
+        let (cfg, now) = (QuotaConfig::default(), Utc::now());
+        let at = |kind, used| {
+            let mut s = sample(&[(None, used)], now);
+            s[0].quota.windows[0].kind = kind;
+            s[0].quota.windows[0].resets_at = Some(match kind {
+                WindowKind::FiveHour => now + Duration::hours(1),
+                _ => now + Duration::days(1),
+            });
+            s
+        };
+        let press = |s: &[Sample], pacing| pressure_paced(&cfg, s, "laptop", "agy", now, pacing);
+        // A five hour window at 85% is pressed by the old reading and free for a charter.
+        let burst = at(WindowKind::FiveHour, 85.0);
+        assert!(press(&burst, None).is_some());
+        assert!(press(&burst, paced(15.0, false)).is_none());
+        // Past the block line it is still pressed (and the block verdict closes the lane).
+        let spent = at(WindowKind::FiveHour, 99.0);
+        assert!(press(&spent, paced(15.0, false)).is_some());
+        // A week at 60% with a day left is on course for about 70%: inside the old warn line (80),
+        // past the line minus a 15 point reserve (65).
+        let week = at(WindowKind::Weekly, 60.0);
+        assert!(press(&week, None).is_none());
+        let reserved = press(&week, paced(15.0, false));
+        assert!(reserved.is_some(), "the reserve moves the line down");
+        // Pacing to the block line lifts the line back up by the reserve.
+        assert!(press(&week, paced(15.0, true)).is_none());
+        // No reserve and the old line is the same reading.
+        assert_eq!(press(&week, paced(0.0, false)), press(&week, None));
+    }
+
+    #[test]
+    fn a_blocked_lane_names_when_it_opens_and_an_open_lane_names_nothing() {
+        let (cfg, now) = (QuotaConfig::default(), Utc::now());
+        let spent = sample(&[(None, 99.0)], now);
+        assert_eq!(
+            blocked_until(&cfg, &spent, "laptop", "agy", now),
+            Some(now + Duration::days(1))
+        );
+        let open = sample(&[(None, 10.0)], now);
+        assert_eq!(blocked_until(&cfg, &open, "laptop", "agy", now), None);
+        // One pool with room keeps the lane open: nothing to wait for.
+        let one = sample(&[(Some("claude"), 99.0), (Some("gemini"), 10.0)], now);
+        assert_eq!(blocked_until(&cfg, &one, "laptop", "agy", now), None);
+        // Both spent: the first pool to reset opens the lane.
+        let mut both = sample(&[(Some("claude"), 99.0), (Some("gemini"), 98.0)], now);
+        both[0].quota.windows[1].resets_at = Some(now + Duration::hours(3));
+        assert_eq!(
+            blocked_until(&cfg, &both, "laptop", "agy", now),
+            Some(now + Duration::hours(3))
+        );
+        // A window that does not say when it resets gives no time to wait for.
+        let mut vague = sample(&[(None, 99.0)], now);
+        vague[0].quota.windows[0].resets_at = None;
+        assert_eq!(blocked_until(&cfg, &vague, "laptop", "agy", now), None);
+        let lanes = vec!["agy".to_string(), "other".to_string()];
+        assert_eq!(
+            earliest_opening(&cfg, &spent, "laptop", &lanes, now),
+            Some(now + Duration::days(1))
+        );
     }
 }

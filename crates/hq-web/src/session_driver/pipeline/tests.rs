@@ -853,6 +853,121 @@ async fn work_that_no_lane_can_take_waits_and_starts_by_itself_when_one_is_free(
     assert!(hq_db::refill_waits::due(&db, i64::MAX).unwrap().is_empty());
 }
 
+/// Never stuck: when every lane is spent the work is queued with a wake at the earliest reset, the
+/// owner is told once when that is, and a charter in force keeps the time and the line. Nothing
+/// asks the owner and nothing stops.
+#[tokio::test]
+async fn a_wait_for_a_lane_wakes_at_the_earliest_reset_and_the_charter_keeps_the_line() {
+    use hq_core::quota::{Confidence, LaneQuota, QuotaSource, QuotaWindow, WindowKind};
+    let (db, _) = world();
+    new_task(&db, "tk-0", "task 0");
+    let real_now = chrono::Utc::now();
+    let stamp = real_now.timestamp();
+    hq_db::sandbox_grants::add_rule(
+        &db,
+        &format!("{}example/repo", hq_db::sandbox_grants::REPO_SCOPE),
+        "egress",
+        "registry.npmjs.org:443",
+        "standing grant",
+        stamp,
+        Some(stamp + 86_400),
+    )
+    .unwrap();
+    // The card the world made is long over by the real clock: a fresh one, as an owner would.
+    let card = job_cards::create(
+        &db,
+        &format!("web:{THREAD}"),
+        (FOLDER, "laptop", "example/repo", BRANCH),
+        (3600, 4),
+        stamp,
+    )
+    .unwrap();
+    for (lane, minutes) in [("claude", 90), ("codex", 25)] {
+        let q = LaneQuota {
+            lane: lane.into(),
+            account: None,
+            windows: vec![QuotaWindow {
+                pool: None,
+                label: "5 hours".into(),
+                kind: WindowKind::FiveHour,
+                used_percent: Some(99.0),
+                remaining: None,
+                resets_at: Some(real_now + chrono::Duration::minutes(minutes)),
+            }],
+            source: QuotaSource::Api,
+            observed_at: real_now,
+            confidence: Confidence::Live,
+            reason: None,
+        };
+        db.with_conn(|c| hq_db::lane_quota_samples::insert(c, "laptop", &q))
+            .unwrap();
+    }
+    let charter = hq_core::charter::Charter::from_fields(hq_core::charter::Fields {
+        goal: "Build the launcher",
+        scope: hq_core::charter::Scope {
+            hosts: vec![],
+            folders: vec![FOLDER.into()],
+            repos: vec!["example/repo".into()],
+            tasks: vec![],
+        },
+        ..Default::default()
+    })
+    .unwrap();
+    let row = hq_db::charters::create(
+        &db,
+        &format!("web:{THREAD}"),
+        &charter,
+        real_now.timestamp(),
+    )
+    .unwrap();
+    let ops = FakeOps {
+        db: Some(db.clone()),
+        spawn_error: StdMutex::new(Some(NO_LANE.to_string())),
+        ..FakeOps::default()
+    };
+    let lines =
+        slots::refill_from_queue(&ctx_at(&db, &ops, real_now.timestamp()), &card, "in-1").await;
+    let said = lines
+        .iter()
+        .find(|l| l.contains("tries again by itself"))
+        .unwrap_or_else(|| panic!("said once: {lines:?}"));
+    assert!(
+        said.contains("earliest opening is codex, in about 25 minutes"),
+        "{said}"
+    );
+    // The next try is just after the codex window resets, not at the gap.
+    let wait = hq_db::refill_waits::due(&db, i64::MAX).unwrap().remove(0);
+    assert_eq!(
+        wait.next_at,
+        real_now.timestamp() + 120,
+        "the first gap is shorter still"
+    );
+    // Later tries wake at the reset (25 minutes) rather than the 30 minute gap.
+    let at = real_now.timestamp() + 1;
+    let quiet = slots::retry_one(&ctx_at(&db, &ops, at), &wait).await;
+    assert!(quiet.is_empty(), "{quiet:?}");
+    // The charter kept the wake time and the line for its brief.
+    let stored = hq_db::charters::get(&db, &row.id).unwrap().unwrap();
+    assert!(
+        stored
+            .wait_line
+            .as_deref()
+            .is_some_and(|l| l.contains("earliest opening"))
+    );
+    let reset = (real_now + chrono::Duration::minutes(25)).timestamp();
+    assert!((stored.next_wake_at.unwrap() - reset).abs() <= 2);
+    // A lane is free again: the wait and the charter's note of it are gone.
+    *ops.spawn_error.lock().unwrap() = None;
+    let later = hq_db::refill_waits::due(&db, i64::MAX).unwrap().remove(0);
+    let started = slots::retry_one(&ctx_at(&db, &ops, at + 600), &later).await;
+    assert!(
+        started.iter().any(|l| l.starts_with("Started")),
+        "{started:?}"
+    );
+    let stored = hq_db::charters::get(&db, &row.id).unwrap().unwrap();
+    assert!(stored.wait_line.is_none() && stored.next_wake_at.is_none());
+}
+
 #[tokio::test]
 async fn a_wait_for_a_lane_is_dropped_when_the_card_ends_or_a_day_passes() {
     let (db, short) = world();

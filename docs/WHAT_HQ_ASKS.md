@@ -2,7 +2,7 @@
 audience: start
 order: 85
 summary: "When HQ stops to ask you, what it is asking, and how to answer without worrying."
-updated: 2026-12-08
+updated: 2026-12-19
 ---
 
 # What HQ asks you, and why
@@ -14,6 +14,10 @@ HQ can read and write your Vault and your tasks without asking. Anything that re
 As a card in **Needs you** (the count beside "HQ" at the top of the chat), and in the chat where HQ asked. The card says exactly what HQ wants to do. On the phone you also get a notification with the same buttons, and in the web app a push if you turned them on. Nothing happens until you answer.
 
 A chat never ends in "run it yourself". When a rule stops a call, such as a command that opens a network connection after the chat read a web page, the call waits for you on a card that says why it is there and shows the exact call. One yes runs it once. Your SSH and cloud keys and HQ's own config stay closed either way.
+
+## When HQ has a question for you
+
+Sometimes HQ is not asking permission but asking what you want: the goal is unclear, there are two ways to go, or helpers finished and it wants to know what comes next. That is a **question card**: one to three questions, two to four options each, HQ's own pick marked as recommended and a line saying what each option does. **Other** is always there, so you can type your own answer. A question never stops the work. If you do not answer within a minute, HQ parks it and carries on with everything that does not depend on it, and when you answer, HQ picks the job up again with your words. **Not now** sets the question aside for a few hours, and dismissing it tells HQ you chose not to answer (it will not ask again in other words). An answer to a question is only information: it never approves anything else, and a risky step still asks for its own card.
 
 ## What waits for you
 
@@ -29,12 +33,21 @@ In plain words, HQ asks before it:
 
 The card shows the exact tool and the exact details, and your answer covers that one request only. Approving one thing never approves the next.
 
+## One yes for a piece of work
+
+For a long piece of work you can say yes once, to a **charter**: the goal, the folders and
+repositories it may touch, and how long it lasts. Inside that, edits, commits, builds and `hq/`
+branches go ahead with no card. A charter never covers merging (you tap Merge on the pull request),
+spending, sending as you, your keys, HQ's own settings or your phone, and Stop everything ends it.
+See `docs/security/CHARTERS.md`.
+
 ## How to answer
 
 - **Allow once** lets that one request run.
 - Declining stops it, and HQ says that nothing ran.
 - Leaving it alone is safe. An unanswered request is pushed a second time after 15 minutes. If it expires with no answer, the chat is told that nothing ran. At most five cards wait at once: a new one retires the oldest that has waited over ten minutes.
-- A choice HQ cannot make alone arrives as a **question card** (on the web, in Needs you and in the chat where HQ asked): up to four questions, each with two to four options, HQ's own pick starred and already selected, one line under each option on what it does, and **Other** for your own words. **Send** answers it, **Not now** brings it back in four hours, and **Not answering** tells HQ no answer is coming so it carries on without one. Your typed words reach HQ exactly as you wrote them.
+- A choice HQ cannot make alone arrives as a **question card** (on the web and on the phone, in Needs you and in the chat where HQ asked): up to four questions, each with two to four options, HQ's own pick starred and already selected, one line under each option on what it does, and **Other** for your own words. **Send** answers it, **Not now** brings it back in four hours, and **Not answering** tells HQ no answer is coming so it carries on without one. Your typed words reach HQ exactly as you wrote them.
+- On the phone the same question also arrives as a **notice**. A low-risk question with one choice to make carries its two best answers as buttons, so you can answer from the lock screen or the watch without opening the app; any other question carries **Open**, and a single question also takes a typed reply (**Other**) right in the notice. The notice shows the question's words only when "Show HQ's reply text" is on. The Today widget on the HQ launcher lists open questions under the approvals, with the same two buttons only for a low-risk question and **Open HQ** otherwise. A risky question (anything that changes or sends something) never gets a one-tap button.
 - A plain question ("should I restart the session?") has two or three tap answers and **Something else**. A question about access, a login, money, deleting something or production keeps its approval card instead.
 - A helper's request can be allowed for the task, for the repository, or as a starter set (Node, Rust, mobile dev), so the next request of that kind does not ask. A command a helper's policy refuses can be allowed once for that session from one card that names the helper, the rule and the command. Your yes carries itself out: HQ restarts that helper with the line allowed and tells whoever asked, even if the helper had already stopped.
 

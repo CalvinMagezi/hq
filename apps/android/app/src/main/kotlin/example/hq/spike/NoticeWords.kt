@@ -21,6 +21,8 @@ object NoticeWords {
         card.kind == CardKind.Reminder ->
             if (AlertPoster.showReminderText(c)) Words(card.title, card.body.ifBlank { c.getString(R.string.notice_reminder_body) })
             else Words(c.getString(R.string.notice_reminder_title), c.getString(R.string.notice_reminder_body))
+        // A question HQ asked: its own words are posted by [ask], under the owner's lock-screen switch; this is the fallback.
+        card.kind == CardKind.Ask -> Words(c.getString(R.string.ask_notice_title), c.getString(R.string.notice_open_to_see_body))
         card.kind == CardKind.Update -> Words(c.getString(R.string.notice_update_title), c.getString(R.string.notice_update_body))
         card.kind == CardKind.HelperStuck -> Words(c.getString(R.string.notice_helper_stuck_title), c.getString(R.string.notice_stuck_body))
         // A new sign-in is never a task needing an OK, and it is answered in the app, not from the shade.
@@ -83,6 +85,31 @@ object NoticeWords {
         val line = card.notice?.wristLine?.let(::wristSafe) ?: return null
         if (card.kind !in NAMED_ASKS) return null
         return Words(c.getString(R.string.notice_wrist_title), line)
+    }
+
+    /** The longest an option's name is on a button: the shade crops more, and a watch shows less. */
+    const val BUTTON_MAX = 24
+
+    /** [label] as a button's name: whitespace tidied, cut with an ellipsis past [BUTTON_MAX]. */
+    fun buttonLabel(label: String): String {
+        val tidy = label.trim().replace(Regex("\\s+"), " ")
+        return if (tidy.length <= BUTTON_MAX) tidy else tidy.take(BUTTON_MAX - 1).trimEnd() + "…"
+    }
+
+    /**
+     * The words of a question HQ asked. On a watch: a fixed title and the title of the ask as plain ASCII. With HQ's words switched on:
+     * the ask's title and its context, which are HQ speaking to the owner and never a request's arguments. Otherwise the general words.
+     */
+    fun ask(c: Context, card: InboxCard, showText: Boolean, wrist: Boolean): Words {
+        if (wrist) {
+            val line = wristSafe(card.title)
+            if (line != null) return Words(c.getString(R.string.notice_wrist_title), line)
+        }
+        if (showText && card.title.isNotBlank()) {
+            val body = card.body.trim().let { if (it.length > MAX_BODY) it.take(MAX_BODY) + "…" else it }
+            return Words(card.title, body.ifBlank { c.getString(R.string.notice_open_to_see_body) })
+        }
+        return Words(c.getString(R.string.ask_notice_title), c.getString(R.string.notice_open_to_see_body))
     }
 
     /** The general title with the card's own body; a task's or an update's own title is never a notification title. */

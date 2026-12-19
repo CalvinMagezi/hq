@@ -7,6 +7,7 @@ mod backends;
 mod backup;
 mod bridge;
 mod budgets;
+mod charters;
 mod collaboration;
 pub mod company;
 mod context_fold;
@@ -67,6 +68,7 @@ pub use bridge::{
     valid_service_name,
 };
 pub use budgets::{Budget, BudgetAction, BudgetPeriod, BudgetScope, BudgetsConfig};
+pub use charters::{AllowanceConfig, ChartersConfig, PaceTo};
 pub use collaboration::*;
 pub use company::{CompanyConfig, CompanyIdentity, ConnectorBinding, ListenerDef, company_by_id};
 pub use context_fold::ContextFoldConfig;
@@ -330,6 +332,10 @@ pub struct HqConfig {
     /// The safety reserve beside the database, freed when the disk runs low
     #[serde(default)]
     pub disk_reserve: DiskReserveConfig,
+
+    /// Charters: one yes for a piece of work, with limits that follow lane allowances
+    #[serde(default)]
+    pub charters: ChartersConfig,
 
     /// Reminders the owner set: quiet hours for follow-ups and the limits on how many exist.
     #[serde(default)]
@@ -605,6 +611,7 @@ impl Default for HqConfig {
             self_update: SelfUpdateConfig::default(),
             disk_watchdog: DiskWatchdogConfig::default(),
             disk_reserve: DiskReserveConfig::default(),
+            charters: ChartersConfig::default(),
             reminders: RemindersConfig::default(),
             topics: TopicsConfig::default(),
             inbox: InboxConfig::default(),

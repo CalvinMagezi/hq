@@ -56,6 +56,9 @@ pub(crate) struct NotificationMetadata {
     /// For a new sign-in: the device, so "Sign it out" signs out exactly that one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) sign_in: Option<serde_json::Value>,
+    /// For an `ask_owner` question: the questions, their state and the owner's answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) ask: Option<serde_json::Value>,
 }
 
 /// The approval columns of a joined row: `{tool, args, loses, verb, summary, tainted}`, the verb from the tool.
@@ -469,8 +472,17 @@ fn notification_from_row(
         actions
     };
     let approval = approval_from_row(row)?;
+    let ask = crate::ask_api::row_view(conn, &id, &state_str);
+    let actions: Vec<String> = match ask.as_ref().and_then(|a| a.actions.clone()) {
+        Some(own) => own,
+        None => actions.iter().map(|a| a.to_string()).collect(),
+    };
     let notice_words = (state == NotificationState::Pending)
-        .then(|| crate::notice_words::notice_for(approval.as_ref(), dialog.as_ref()))
+        .then(|| {
+            ask.as_ref()
+                .and_then(|a| a.notice.clone())
+                .or_else(|| crate::notice_words::notice_for(approval.as_ref(), dialog.as_ref()))
+        })
         .flatten();
     Ok(NotificationItem {
         id: format!("val_{id}"),
@@ -492,8 +504,9 @@ fn notification_from_row(
             dialog,
             approval,
             sign_in,
+            ask: ask.map(|a| a.card),
         },
-        actions: actions.iter().map(|a| a.to_string()).collect(),
+        actions,
         read: row.get(21)?,
         topic: topic.to_string(),
         silenced: false,
@@ -1035,6 +1048,9 @@ pub(crate) async fn notification_action_handler(
         return e.into_response();
     }
     if let Err(e) = crate::envelope_api::guard(&state.db, val_id, &body.action) {
+        return e.into_response();
+    }
+    if let Err(e) = crate::ask_api::guard(&state.db, val_id, &body.action) {
         return e.into_response();
     }
     // `open` is only for the item of a Later offer: on anything else it would be an approval.
