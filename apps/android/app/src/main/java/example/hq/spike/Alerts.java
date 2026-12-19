@@ -167,9 +167,10 @@ final class Alerts {
         List<String> postable = new ArrayList<>(items.keySet());
         postable.removeAll(held);
         List<String> before = seen;
+        boolean forgot = false;
         if (!putOff.isEmpty()) {
             seen = new ArrayList<>(seen);
-            seen.removeAll(putOff);
+            forgot = seen.removeAll(putOff);
         }
         List<String> fresh = HubConfig.unseen(postable, seen);
         if (stored != null) AlertPoster.cancelGone(c, before, items.keySet());
@@ -195,7 +196,8 @@ final class Alerts {
             for (String id : AlertPoster.post(c, items, replay, MAX_PER_POLL, true)) back.put(id, items.get(id));
             track(back);
         }
-        if (fresh.isEmpty() && quietNew.isEmpty() && stored != null) return;
+        // Forgetting a put-off question is saved even when nothing is new: its next time must count as new.
+        if (fresh.isEmpty() && quietNew.isEmpty() && stored != null && !forgot) return;
         if (stored != null && on && !fresh.isEmpty()) {
             List<String> shown = AlertPoster.post(c, items, fresh, MAX_PER_POLL);
             Map<String, JSONObject> mine = new LinkedHashMap<>();
