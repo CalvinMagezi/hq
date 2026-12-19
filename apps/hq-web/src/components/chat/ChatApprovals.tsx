@@ -11,6 +11,7 @@ import {
   type SecretResolution,
 } from '~/lib/secretsApi'
 import { DialogAnswer, openDialog } from '~/components/notifications/DialogAnswer'
+import { AskAnswer, openAsk } from '~/components/notifications/AskAnswer'
 import { SignOffActions, signOffKind } from '~/components/notifications/SignOffItem'
 import { ReviewedSafeButton } from './ReviewedSafeButton'
 import { HqHttpError } from '~/lib/hqAuth'
@@ -215,6 +216,8 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
     recordOutcome(id, choice === 'approve' ? 'approved' : 'denied')
     void client.invalidateQueries({ queryKey: key })
   }
+  // A question HQ asked is not an approval: no "Approved" receipt, the card says what was chosen.
+  const onAskAnswered = () => void client.invalidateQueries({ queryKey: key })
 
   const resolvedSecretIds = new Set(secretReceipts.map((r) => r.request_id))
   const threadSecrets = (pendingSecretsQuery.data ?? []).filter(
@@ -291,6 +294,7 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
             error={errors[item.id] ?? null}
             onAnswer={(a, opts) => void answer(item, a, opts)}
             onDialogAnswered={onDialogAnswered}
+                    onAskAnswered={onAskAnswered}
             reviewedThrough={reviewedThrough}
             streaming={isStreaming}
             onReviewed={() => void client.invalidateQueries({ queryKey: key })}
@@ -347,6 +351,7 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
                     error={errors[item.id] ?? null}
                     onAnswer={(a, opts) => void answer(item, a, opts)}
                     onDialogAnswered={onDialogAnswered}
+                    onAskAnswered={onAskAnswered}
                     onReviewed={() => void client.invalidateQueries({ queryKey: key })}
                   />
                 ))}
@@ -385,13 +390,25 @@ interface EntryProps {
   error?: string | null
   onAnswer: (action: ApprovalAction, opts?: { starter?: string }) => void
   onDialogAnswered: (id: string, choice: 'approve' | 'decline') => void
+  onAskAnswered?: () => void
   reviewedThrough?: string
   streaming?: boolean
   onReviewed: () => void
   onRefreshThread?: ThreadRefresh
 }
 
-function ApprovalEntry({ item, threadId, canReview = true, grants, starters, busy, error, onAnswer, onDialogAnswered, reviewedThrough, streaming = false, onReviewed, onRefreshThread }: EntryProps) {
+function ApprovalEntry({ item, threadId, canReview = true, grants, starters, busy, error, onAnswer, onDialogAnswered, onAskAnswered, reviewedThrough, streaming = false, onReviewed, onRefreshThread }: EntryProps) {
+  const ask = openAsk(item)
+  if (ask) {
+    return (
+      <div>
+        <p className="text-xs font-semibold px-1 pb-1">
+          {item.title} · <span style={{ color: 'var(--warn)' }}>{t('chat_approval_state')}</span>
+        </p>
+        <AskAnswer notification={item} ask={ask} onAnswered={() => onAskAnswered?.()} onDismiss={() => onAnswer('dismiss')} />
+      </div>
+    )
+  }
   const dialog = openDialog(item)
   if (dialog) {
     return (

@@ -21,6 +21,7 @@ import { useQuery } from '@tanstack/react-query'
 import { listDevices, signOutDevice } from '~/lib/deviceSignIn'
 import { toastAlert, toastNotice } from '~/lib/toast'
 import { downloadVaultFile } from '~/lib/vaultApi'
+import { AskAnswer, openAsk } from './AskAnswer'
 import { DialogAnswer, openDialog } from './DialogAnswer'
 import { SignInActions, SignInBody } from './SignInItem'
 import { SignOffActions, signOffKind } from './SignOffItem'
@@ -91,6 +92,7 @@ export function NotificationDetail({ notification, onAction, onAnswered, loading
   }
   const n = notification
   const dialog = openDialog(n)
+  const ask = openAsk(n)
   const isPending = n.state === 'pending'
   const approval = n.metadata.approval
   const parsedGrant = isSandboxGrant ? parseSandboxGrantNotification(n, sandboxGrants.data?.grants) : null
@@ -108,7 +110,8 @@ export function NotificationDetail({ notification, onAction, onAnswered, loading
   const plainBody = signInId ? <SignInBody device={device} createdAt={n.created_at} /> : <p className="hq-inbox-text">{n.description}</p>
   const signOff = signOffKind(n)
   const askable = !dialog && !signInId && !isSandboxGrant && approvable
-  const clearable = !dialog && !signInId && !isSandboxGrant && !approvable && !signOff
+  // An ask is answered on its own card, never cleared or snoozed like a reminder.
+  const clearable = !dialog && !ask && !n.metadata.ask && !signInId && !isSandboxGrant && !approvable && !signOff
   // A reminder's ping carries `snooze`: only HQ's own reminders do.
   const isReminder = clearable && n.actions.includes('snooze')
   const act = async (action: string, opts?: NotificationActionOpts) => {
@@ -250,6 +253,7 @@ export function NotificationDetail({ notification, onAction, onAnswered, loading
         <div className="hq-inbox-foot">
           {failure && <p role="alert" className="a-cap a-muted">{failure}</p>}
           {dialog && <DialogAnswer notification={n} dialog={dialog} onAnswered={onAnswered} />}
+          {ask && <AskAnswer notification={n} ask={ask} onAnswered={onAnswered} onDismiss={() => void act('dismiss')} />}
           {signInId && (
             <SignInActions
               device={device}
