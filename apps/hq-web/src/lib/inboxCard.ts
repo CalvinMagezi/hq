@@ -5,7 +5,7 @@ import { t } from '~/strings'
 import { dateByAge, displayZone } from './time'
 import type { NotificationItem } from './notificationsApi'
 
-export type CardKind = 'sign_in' | 'question' | 'approval' | 'task_check' | 'stuck' | 'update'
+export type CardKind = 'sign_in' | 'question' | 'ask' | 'approval' | 'task_check' | 'stuck' | 'update'
 
 /** The task a ready-to-check item is about, from the link the server gives it (`/tasks?task=<id>`). */
 export function taskCheckId(n: NotificationItem): string | null {
@@ -27,6 +27,8 @@ const HELPER_SUPERVISOR_SOURCE = 'session-supervisor'
 export function cardKind(n: NotificationItem): CardKind {
   if (n.metadata.sign_in) return 'sign_in'
   if (n.metadata.dialog) return 'question'
+  // HQ's own structured question: never an approval, whatever actions it lists.
+  if (n.metadata.ask) return 'ask'
   if (n.metadata.approval) return 'approval'
   const source = n.metadata.extra?.source_task
   if (source === 'task_ready_for_review') return 'task_check'
