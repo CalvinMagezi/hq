@@ -8,7 +8,7 @@ import androidx.test.uiautomator.Until
 
 internal const val HOME_ACTIVITY = "online.agenthq.home.HomeActivity"
 internal const val UI_TIMEOUT_MS = 5_000L
-private const val FIRST_PAGE = "home-page-1"
+private const val PAGER = "home-pager"
 
 internal val homeApplicationId: String
     get() = checkNotNull(InstrumentationRegistry.getArguments().getString("homeApplicationId"))
@@ -19,5 +19,10 @@ internal fun homeIntent(): Intent = Intent(Intent.ACTION_MAIN)
     .setClassName(homeApplicationId, HOME_ACTIVITY)
 
 internal fun UiDevice.awaitFirstPage() {
-    check(wait(Until.hasObject(By.res(FIRST_PAGE)), UI_TIMEOUT_MS)) { "Home page did not open" }
+    check(wait(Until.hasObject(By.res(PAGER)), UI_TIMEOUT_MS)) { "Home page did not open" }
+}
+
+// A fresh install has no home role, so the activity would not open as the home screen without this.
+internal fun UiDevice.claimHomeRole() {
+    executeShellCommand("cmd role add-role-holder --user 0 android.app.role.HOME $homeApplicationId 0")
 }

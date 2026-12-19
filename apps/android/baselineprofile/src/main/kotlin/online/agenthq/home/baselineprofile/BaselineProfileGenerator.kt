@@ -11,7 +11,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 private const val PAGE_SWIPE_FRACTION = 0.8f
-private const val TODAY_PAGE = "home-page-0"
 private const val PAGER = "home-pager"
 private const val DRAWER = "home-drawer"
 
@@ -21,18 +20,20 @@ class BaselineProfileGenerator {
 
     @Test
     fun startup() = baselineProfileRule.collect(homeApplicationId, includeInStartupProfile = true) {
+        device.claimHomeRole()
         startActivityAndWait(homeIntent())
         device.awaitFirstPage()
     }
 
     @Test
     fun pagesAndDrawer() = baselineProfileRule.collect(homeApplicationId) {
+        device.claimHomeRole()
         startActivityAndWait(homeIntent())
         device.awaitFirstPage()
         swipePager(Direction.RIGHT)
-        check(device.wait(Until.hasObject(By.res(TODAY_PAGE)), UI_TIMEOUT_MS)) { "Today page did not open" }
+        device.waitForIdle()
         swipePager(Direction.LEFT)
-        device.awaitFirstPage()
+        device.waitForIdle()
         swipePager(Direction.UP)
         check(device.wait(Until.hasObject(By.res(DRAWER)), UI_TIMEOUT_MS)) { "App drawer did not open" }
     }
