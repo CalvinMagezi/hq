@@ -31,6 +31,7 @@ fn facts(now: i64) -> Facts {
             review: 2,
             ..Default::default()
         },
+        asks: Asks::default(),
         hash: "h1".into(),
         progress_hash: "p1".into(),
         lane_free_at: None,
@@ -264,4 +265,91 @@ fn an_unseen_owner_counts_as_away() {
     f.owner_last_seen = None;
     let ep = Episode::fresh(0, "");
     assert_eq!(plan(&ep, &f).action, Action::Wrap);
+}
+
+fn with_ask(mut f: Facts, created: i64, defaults: u32) -> Facts {
+    f.asks = Asks {
+        waiting: 1,
+        oldest: created,
+        defaults,
+    };
+    f
+}
+
+#[test]
+fn a_waiting_ask_card_starts_the_ladder_even_with_helpers_running() {
+    let mut f = with_ask(facts(at(15, 0)), at(14, 0), 0);
+    f.live.helpers = 2;
+    f.open = Open::default();
+    let step = plan(&episode(), &f);
+    assert_eq!(step.action, Action::Track);
+    assert_eq!(step.next.state, State::NeedsOwner);
+    assert_eq!(step.next.tries, 1);
+    // The card's own push at 14:00 was try 1; try 2 is due 30 minutes later.
+    assert_eq!(step.next.try_due, at(14, 30));
+    assert_eq!(step.next.next_try_at, at(14, 30));
+    // It is due at 14:30, not before.
+    let early = with_ask(facts(at(14, 20)), at(14, 0), 0);
+    assert_eq!(
+        plan(&step.next, &early).action,
+        Action::Nothing(Why::LadderWaiting)
+    );
+    let second = plan(&step.next, &with_ask(facts(at(14, 31)), at(14, 0), 0));
+    assert!(matches!(second.action, Action::Outreach { try_n: 2, .. }));
+    let third = plan(&second.next, &with_ask(facts(at(16, 31)), at(14, 0), 0));
+    assert!(matches!(third.action, Action::Outreach { try_n: 3, .. }));
+    assert_eq!(third.next.state, State::Dormant);
+    assert_eq!(third.next.next_wake_at, 0, "no default, no grace");
+}
+
+#[test]
+fn an_ask_put_in_sleep_hours_counts_from_the_morning() {
+    let step = plan(&episode(), &with_ask(facts(at(2, 0)), at(1, 0), 0));
+    assert_eq!(step.action, Action::Track);
+    // Its push went out at 07:00, so try 2 is 07:30, not 01:30 (which would sleep anyway).
+    assert_eq!(step.next.try_due, at(7, 30));
+    let at_seven = plan(&step.next, &with_ask(facts(at(7, 10)), at(1, 0), 0));
+    assert_eq!(at_seven.action, Action::Nothing(Why::LadderWaiting));
+    let later = plan(&step.next, &with_ask(facts(at(7, 31)), at(1, 0), 0));
+    assert!(matches!(later.action, Action::Outreach { try_n: 2, .. }));
+}
+
+#[test]
+fn an_answered_or_snoozed_ask_ends_the_ladder() {
+    let step = plan(&episode(), &with_ask(facts(at(15, 0)), at(14, 0), 0));
+    let mut gone = facts(at(15, 0));
+    gone.open = Open::default();
+    let ended = plan(&step.next, &gone);
+    assert_eq!(ended.action, Action::Nothing(Why::NoOpenWork));
+    assert_eq!(ended.next.state, State::Idle);
+    assert_eq!(ended.next.tries, 0);
+}
+
+#[test]
+fn a_reversible_default_is_taken_half_an_hour_after_the_last_try() {
+    let mut ep = plan(&episode(), &with_ask(facts(at(14, 1)), at(14, 0), 1)).next;
+    let second = plan(&ep, &with_ask(facts(at(14, 31)), at(14, 0), 1));
+    ep = second.next;
+    let third = plan(&ep, &with_ask(facts(at(16, 31)), at(14, 0), 1));
+    assert_eq!(third.next.state, State::Dormant);
+    assert_eq!(third.next.next_wake_at, at(16, 31) + DEFAULT_GRACE_SECS);
+    // Dormant and not yet due: quiet.
+    let wait = plan(&third.next, &with_ask(facts(at(16, 50)), at(14, 0), 1));
+    assert_eq!(wait.action, Action::Nothing(Why::Dormant));
+    // Due: take it once, then stay dormant.
+    let take = plan(&third.next, &with_ask(facts(at(17, 2)), at(14, 0), 1));
+    assert_eq!(take.action, Action::TakeDefaults);
+    assert_eq!(take.next.next_wake_at, 0);
+    assert_eq!(take.next.state, State::Dormant);
+    let after = plan(&take.next, &with_ask(facts(at(17, 40)), at(14, 0), 1));
+    assert_eq!(after.action, Action::Nothing(Why::Dormant));
+}
+
+#[test]
+fn an_ask_without_a_default_stays_waiting_when_dormant() {
+    let ep = plan(&episode(), &with_ask(facts(at(14, 1)), at(14, 0), 0)).next;
+    let second = plan(&ep, &with_ask(facts(at(14, 31)), at(14, 0), 0)).next;
+    let third = plan(&second, &with_ask(facts(at(16, 31)), at(14, 0), 0)).next;
+    let later = plan(&third, &with_ask(facts(at(20, 0)), at(14, 0), 0));
+    assert_eq!(later.action, Action::Nothing(Why::Dormant));
 }

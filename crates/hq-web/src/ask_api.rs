@@ -202,6 +202,7 @@ pub(crate) async fn answer_handler(
     AxumPath(ask_id): AxumPath<String>,
     Json(body): Json<AnswerBody>,
 ) -> Response {
+    crate::owner_seen::note(&state, "answer", hq_db::owner_presence::KIND_ANSWER);
     match answer(&state, &ask_id, &body.answers) {
         Ok(()) => Json(json!({ "ok": true, "status": "answered" })).into_response(),
         Err(e) => e.into_response(),
@@ -247,6 +248,7 @@ pub(crate) async fn snooze_handler(
     AxumPath(ask_id): AxumPath<String>,
     body: Option<Json<SnoozeBody>>,
 ) -> Response {
+    crate::owner_seen::note(&state, "answer", hq_db::owner_presence::KIND_ANSWER);
     let minutes = body
         .and_then(|Json(b)| b.minutes)
         .unwrap_or(DEFAULT_SNOOZE_MINUTES)
@@ -281,6 +283,18 @@ pub(crate) fn resume_text(db: &hq_db::Database, dedup_key: &str, answered: bool)
     }
     let questions: Vec<AskQuestion> = parse(Some(&ask.questions_json));
     let answers: Answers = parse(ask.answers_json.as_deref());
+    let by_default = db
+        .with_conn(|c| hq_db::pulse::default_taken(c, &ask.id))
+        .unwrap_or(false);
+    if by_default {
+        return Some(format!(
+            "- {head}: the owner did not answer after three tries, so HQ took the default it \
+             had named (reversible by design). This is HQ's own choice, not the owner's:\n{}\n\
+             Carry on with it, and say plainly in your next reply to the owner that you chose it \
+             and how to change it.",
+            ask::answers_text(&questions, &answers)
+        ));
+    }
     Some(format!(
         "- {head} was answered:\n{}",
         ask::answers_text(&questions, &answers)

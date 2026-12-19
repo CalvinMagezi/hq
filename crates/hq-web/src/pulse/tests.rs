@@ -54,6 +54,7 @@ fn facts(open: Open) -> Facts {
         sleep: None,
         live: Live::default(),
         open,
+        asks: hq_core::pulse::Asks::default(),
         hash: "h".into(),
         progress_hash: "p".into(),
         lane_free_at: None,
@@ -290,4 +291,210 @@ fn the_wrap_prompt_is_short_names_ids_and_asks_for_one_of_two_endings() {
     assert!(prompt.contains("hs-a"), "{prompt}");
     assert!(prompt.contains("Quick replies:") && prompt.contains("NO_REPLY"));
     assert!(prompt.len() < 2_500, "{} bytes", prompt.len());
+}
+
+fn key_dir() {
+    static DIR: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    let dir = DIR.get_or_init(|| tempfile::tempdir().unwrap());
+    // SAFETY: set once to one value before any approval is signed.
+    unsafe { std::env::set_var("HQ_CONFIG_PATH", dir.path().join("config.yaml")) };
+}
+
+/// Puts a question to the owner through the real tool, in the main chat, and returns its id.
+async fn put_ask(state: &Arc<WsState>, thread: &str, extra: serde_json::Value) -> String {
+    use hq_agent::governance::{AskOwnerTool, OwnerApproval, TaintTracker};
+    key_dir();
+    let mut args = json!({
+        "title": "Next for the launcher",
+        "context": "Two tasks are free.",
+        "wait_seconds": 0,
+        "questions": [{
+            "id": "next",
+            "header": "Next step",
+            "question": "What should HQ do next?",
+            "options": [
+                {"id": "a", "label": "Start 023 and 024", "recommended": true},
+                {"id": "b", "label": "Review 019 first"}
+            ]
+        }]
+    });
+    for (k, v) in extra.as_object().unwrap() {
+        args[k] = v.clone();
+    }
+    let approval = OwnerApproval::new(Arc::new(state.db.clone()), format!("web:{thread}"));
+    let said = AskOwnerTool::new(approval, TaintTracker::new())
+        .call(&args)
+        .await
+        .unwrap();
+    said["ask_id"].as_str().unwrap().to_string()
+}
+
+fn quiet_off(state: &WsState) {
+    hq_db::owner_prefs::set(&state.db, hq_db::owner_prefs::NOTIFY_QUIET_HOURS, "off").unwrap();
+}
+
+fn episode_of(state: &WsState, thread: &str) -> Episode {
+    state
+        .db
+        .with_conn(|c| store::load(c, thread))
+        .unwrap()
+        .unwrap()
+}
+
+fn frames(rx: &mut tokio::sync::broadcast::Receiver<String>) -> Vec<serde_json::Value> {
+    let mut out = Vec::new();
+    while let Ok(f) = rx.try_recv() {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&f) {
+            out.push(v);
+        }
+    }
+    out
+}
+
+#[tokio::test]
+async fn a_waiting_question_climbs_the_ladder_and_a_reversible_default_is_taken_at_the_end() {
+    let state = state();
+    quiet_off(&state);
+    let thread = main_thread(&state);
+    let now = Utc::now().timestamp();
+    let long_ago = now - 5 * 3600;
+    state
+        .db
+        .with_conn(|c| hq_db::owner_presence::touch(c, "phone", "message", long_ago))
+        .unwrap();
+    // The first pass learns; then the question arrives.
+    pass(&state).await;
+    let with_default = put_ask(
+        &state,
+        &thread,
+        json!({"risk": "R0", "default_after": {"option": "a", "after": "try3"}}),
+    )
+    .await;
+    let mut rx = state.tx.subscribe();
+
+    // Away, a question waits: the ladder starts (the card's own push was try 1).
+    pass(&state).await;
+    let ep = episode_of(&state, &thread);
+    assert_eq!(ep.state, State::NeedsOwner);
+    assert_eq!(ep.tries, 1);
+    assert!(frames(&mut rx).iter().all(|f| f["type"] != "ask_nudge"));
+
+    // Try 2 and try 3 are the same question in fixed words, and nothing is written to the chat.
+    for (n, last) in [(2u64, false), (3, true)] {
+        let mut ep = episode_of(&state, &thread);
+        ep.next_try_at = 0;
+        state
+            .db
+            .with_conn(|c| store::save(c, &thread, &ep, now))
+            .unwrap();
+        pass(&state).await;
+        let nudges: Vec<_> = frames(&mut rx)
+            .into_iter()
+            .filter(|f| f["type"] == "ask_nudge")
+            .collect();
+        assert_eq!(nudges.len(), 1, "try {n}");
+        assert_eq!(nudges[0]["try"], n);
+        assert_eq!(nudges[0]["last"], last);
+        assert_eq!(nudges[0]["count"], 1);
+        assert_eq!(nudges[0]["item_ids"].as_array().unwrap().len(), 1);
+    }
+    let dormant = episode_of(&state, &thread);
+    assert_eq!(dormant.state, State::Dormant);
+    assert!(
+        dormant.next_wake_at > now,
+        "the default waits out a grace period"
+    );
+    // Quiet while the grace runs.
+    pass(&state).await;
+    assert!(
+        hq_db::owner_asks::get(&state.db, &with_default)
+            .unwrap()
+            .unwrap()
+            .answers_json
+            .is_none()
+    );
+
+    // The grace is over: HQ answers with its default, through the owner's own answer path.
+    let mut due = dormant;
+    due.next_wake_at = 1;
+    state
+        .db
+        .with_conn(|c| store::save(c, &thread, &due, now))
+        .unwrap();
+    pass(&state).await;
+    let ask = hq_db::owner_asks::get(&state.db, &with_default)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        ask.answers_json.as_deref(),
+        Some(r#"{"next":{"options":["a"],"other":null}}"#)
+    );
+    assert!(
+        state
+            .db
+            .with_conn(|c| store::default_taken(c, &with_default))
+            .unwrap()
+    );
+    let told = crate::ask_api::resume_text(&state.db, &ask.dedup_key, true).unwrap();
+    assert!(told.contains("HQ took the default"), "{told}");
+    assert!(told.contains("not the owner's"), "{told}");
+    // And it stays dormant: no second take, no new nudge.
+    assert_eq!(episode_of(&state, &thread).state, State::Dormant);
+    assert_eq!(episode_of(&state, &thread).next_wake_at, 0);
+}
+
+#[tokio::test]
+async fn a_question_without_a_reversible_default_is_never_answered_for_the_owner() {
+    let state = state();
+    quiet_off(&state);
+    let thread = main_thread(&state);
+    let now = Utc::now().timestamp();
+    state
+        .db
+        .with_conn(|c| hq_db::owner_presence::touch(c, "phone", "message", now - 5 * 3600))
+        .unwrap();
+    pass(&state).await;
+    let id = put_ask(&state, &thread, json!({})).await;
+    pass(&state).await;
+    let mut ep = episode_of(&state, &thread);
+    // Fast-forward to the end of the ladder.
+    ep.state = State::Dormant;
+    ep.next_wake_at = 1;
+    state
+        .db
+        .with_conn(|c| store::save(c, &thread, &ep, now))
+        .unwrap();
+    pass(&state).await;
+    pass(&state).await;
+    assert!(
+        hq_db::owner_asks::get(&state.db, &id)
+            .unwrap()
+            .unwrap()
+            .answers_json
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn answering_a_question_ends_the_ladder_and_counts_as_the_owner_being_here() {
+    let state = state();
+    quiet_off(&state);
+    let thread = main_thread(&state);
+    let now = Utc::now().timestamp();
+    state
+        .db
+        .with_conn(|c| hq_db::owner_presence::touch(c, "phone", "message", now - 5 * 3600))
+        .unwrap();
+    pass(&state).await;
+    let id = put_ask(&state, &thread, json!({})).await;
+    pass(&state).await;
+    assert_eq!(episode_of(&state, &thread).state, State::NeedsOwner);
+    // The owner answers from the phone: the route notes presence and the ask is settled.
+    crate::ask_api::answer(&state, &id, &json!({"next": {"options": ["b"]}})).unwrap();
+    state
+        .db
+        .with_conn(|c| hq_db::owner_presence::touch(c, "phone", "answer", Utc::now().timestamp()))
+        .unwrap();
+    pass(&state).await;
+    assert_eq!(episode_of(&state, &thread).state, State::Idle);
 }
