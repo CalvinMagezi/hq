@@ -159,7 +159,15 @@ impl HqTool for HarnessSessionStopTool {
         let db = self.db.clone();
         let id = arg_str(&args, "session_id");
         crate::harness_session::connector_may_drive(&db, &args, &id)?;
-        tokio::task::spawn_blocking(move || crate::harness_session::stop(&db, &id)).await?
+        // HQ's own close: the one stop a finished helper's chain may follow.
+        tokio::task::spawn_blocking(move || {
+            crate::harness_session::stop_with_reason(
+                &db,
+                &id,
+                hq_db::harness_sessions_registry::STOP_DRIVER_CLOSE,
+            )
+        })
+        .await?
     }
 }
 

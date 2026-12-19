@@ -393,6 +393,14 @@ impl PresenceTool {
         body.to_string().hash(&mut hasher);
         body["cursor"] = json!(format!("{:016x}", hasher.finish()));
         body["as_of"] = json!(instant(now));
+        // Not in the cursor: it moves every minute the owner is around, which is no change in the work.
+        body["owner_last_seen"] = self
+            .db
+            .with_conn(hq_db::owner_presence::last_seen)
+            .ok()
+            .flatten()
+            .and_then(|at| DateTime::<Utc>::from_timestamp(at, 0))
+            .map_or(Value::Null, |at| json!(instant(at)));
         Ok(body)
     }
 }

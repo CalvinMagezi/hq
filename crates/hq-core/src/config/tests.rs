@@ -31,15 +31,23 @@ mod load_figment_layering_tests {
         assert_eq!(config.relay.session_exit_summary_timeout_secs, 90);
     }
 
-    /// Automatic sub-agent follow-up is opt-in: an empty config leaves it off.
+    /// Automatic sub-agent follow-up is on by default: an empty config keeps it on,
+    /// and an explicit `false` still turns it off.
     #[test]
-    fn subagent_followup_is_off_by_default_with_a_daily_cap() {
+    fn subagent_followup_is_on_by_default_with_a_daily_cap() {
         let config: HqConfig = Figment::from(Serialized::defaults(HqConfig::default()))
             .merge(Yaml::string("{}"))
             .extract()
             .unwrap();
-        assert!(!config.collaboration.supervision_followup);
+        assert!(config.collaboration.supervision_followup);
         assert_eq!(config.collaboration.followups_per_chat_per_day, 48);
+        let off: HqConfig = Figment::from(Serialized::defaults(HqConfig::default()))
+            .merge(Yaml::string(
+                "collaboration:\n  supervision_followup: false",
+            ))
+            .extract()
+            .unwrap();
+        assert!(!off.collaboration.supervision_followup);
     }
 
     /// The README's local-model example must stay a config HQ actually loads.

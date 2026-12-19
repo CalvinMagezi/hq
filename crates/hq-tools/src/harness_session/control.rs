@@ -1190,13 +1190,22 @@ pub fn wait_all(
     json!({ "settled": settled, "results": results })
 }
 
+/// Stops a session and records why as `STOP_OWNER`, the reason that never chains a next step:
+/// this is what the owner's own stop, the CLI and every guard use. HQ's own closes of a finished
+/// helper say so with [`stop_with_reason`].
 pub fn stop(db: &Arc<Database>, session_id: &str) -> Result<Value> {
+    stop_with_reason(db, session_id, registry::STOP_OWNER)
+}
+
+/// [`stop`] with the reason in the `stopped` event (`registry::STOP_*`), so the session driver can
+/// tell a helper HQ closed after it finished from one the owner or a failure ended.
+pub fn stop_with_reason(db: &Arc<Database>, session_id: &str, reason: &str) -> Result<Value> {
     let row = get_row_to_act(db, session_id)?;
     if super::edge::is_edge(&row) {
         return super::edge::stop(db, session_id);
     }
     let (host, agent) = locate(&row)?;
-    stop_on(db, &host, &row, agent)
+    stop_on(db, &host, &row, agent, reason)
 }
 
 /// `stop` on a host the caller already resolved, so a caller that holds one (and a test) need not
@@ -1206,8 +1215,9 @@ pub(super) fn stop_on(
     host: &Host,
     row: &HarnessSessionRow,
     agent: Option<AgentInfo>,
+    reason: &str,
 ) -> Result<Value> {
-    stop_on_with_checkout(db, host, row, agent, false)
+    stop_on_with_checkout(db, host, row, agent, false, reason)
 }
 
 /// Stop a failed session while leaving its clean worktree in place for the replacement lane.
@@ -1217,7 +1227,7 @@ pub(super) fn stop_on_preserving_checkout(
     row: &HarnessSessionRow,
     agent: Option<AgentInfo>,
 ) -> Result<Value> {
-    stop_on_with_checkout(db, host, row, agent, true)
+    stop_on_with_checkout(db, host, row, agent, true, registry::STOP_FAILURE)
 }
 
 fn stop_on_with_checkout(
@@ -1226,6 +1236,7 @@ fn stop_on_with_checkout(
     row: &HarnessSessionRow,
     agent: Option<AgentInfo>,
     preserve_checkout: bool,
+    reason: &str,
 ) -> Result<Value> {
     let session_id = row.id.as_str();
     let workspace = row
@@ -1239,9 +1250,10 @@ fn stop_on_with_checkout(
         }
     }
     let id = session_id.to_string();
+    let reason = reason.to_string();
     db.with_conn(move |c| {
         registry::set_status(c, &id, registry::STATUS_STOPPED)?;
-        registry::record_event(c, &id, "stopped", "hq", None)
+        registry::record_event(c, &id, "stopped", "hq", Some(&reason))
     })?;
     screen_changed(session_id);
     // Sessions started for this one stop with it.

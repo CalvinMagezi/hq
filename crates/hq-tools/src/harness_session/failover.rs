@@ -1067,7 +1067,7 @@ async fn try_attempt(
             if preserve {
                 super::control::stop_on_preserving_checkout(&db2, &host2, &row2, agent)
             } else {
-                super::control::stop_on(&db2, &host2, &row2, agent)
+                super::control::stop_on(&db2, &host2, &row2, agent, registry::STOP_FAILURE)
             }
         })
         .await??;

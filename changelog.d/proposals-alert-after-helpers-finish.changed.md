@@ -1,0 +1,1 @@
+**HQ tells you when it proposes a next step.** After a helper finishes, HQ's "what next" reply used to be saved in the chat and never pushed, because only a reply starting with "Needs you:" alerted. A reply that ends with a `Quick replies:` line now alerts like any other question, and the wake after a close is told to end that way.

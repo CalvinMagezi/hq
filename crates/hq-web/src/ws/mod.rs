@@ -263,6 +263,8 @@ async fn dispatch(state: &Arc<WsState>, text: &str) {
             let files = chat_uploads::resolve(&state.vault_path, attachments).await;
             let trimmed = text.trim();
             if !trimmed.is_empty() || !files.is_empty() {
+                // A message says the owner is here; the screen that sent it is not told apart.
+                crate::owner_seen::note(state, "chat", hq_db::owner_presence::KIND_MESSAGE);
                 handle_chat(
                     state,
                     ChatRequest {
@@ -302,6 +304,9 @@ async fn dispatch(state: &Arc<WsState>, text: &str) {
             state
                 .reply_notices
                 .presence(&client, looking, std::time::Instant::now());
+            if looking {
+                crate::owner_seen::note(state, &client, hq_db::owner_presence::KIND_LOOKING);
+            }
             crate::topic_idle::note_presence(state, looking).await;
         }
         ClientMsg::Other => info!(msg = %text, "ws client message"),
@@ -786,7 +791,11 @@ pub(crate) fn post_assistant_message(
             "thread_id": thread_id,
             "message_id": saved.message_id,
             "for_owner": for_owner,
-            "needs_owner": crate::reply_notice::asks_owner(content),
+            "needs_owner": crate::reply_notice::proposes_to_owner(content)
+                || meta
+                    .get("quick_replies")
+                    .and_then(|q| q.as_array())
+                    .is_some_and(|q| !q.is_empty()),
         })
         .to_string(),
     );
@@ -1231,7 +1240,7 @@ impl ChatTurn {
             }
             let followup_on = hq_core::config::HqConfig::load()
                 .map(|c| c.collaboration.supervision_followup)
-                .unwrap_or(false);
+                .unwrap_or(true);
             let Some(thread) = tid.as_deref().filter(|_| !followup_on) else {
                 return;
             };
@@ -1330,7 +1339,7 @@ impl ChatTurn {
             "needs_owner": !for_owner
                 && failure.is_none()
                 && self.ask.is_none()
-                && crate::reply_notice::asks_owner(content),
+                && crate::reply_notice::proposes_to_owner(content),
         }));
         let Some(t) = &self.tid else { return };
         let mut guard = self.turns.write().await;
@@ -1858,6 +1867,18 @@ mod tests {
         let stuck = finished_turn_end(false, "Needs you: which repo should it use?").await;
         assert_eq!(stuck["for_owner"], false);
         assert_eq!(stuck["needs_owner"], true);
+        // A proposal HQ makes on its own, with options as buttons, is a need too, so a chain
+        // wake that says what is next reaches the owner instead of sitting in the history.
+        let proposed = finished_turn_end(
+            false,
+            "2 tasks are free.\nQuick replies: Start 023 and 024 | Review 019 first",
+        )
+        .await;
+        assert_eq!(proposed["for_owner"], false);
+        assert_eq!(proposed["needs_owner"], true);
+        // A plain question that only the app's yes/no guess would turn into buttons is not.
+        let plain = finished_turn_end(false, "Should I restart the host?").await;
+        assert_eq!(plain["needs_owner"], false);
         // The listener that turns these into one notice reads exactly these frames.
         assert!(crate::reply_notice::reply_in(&typed.to_string()).is_some());
         assert!(crate::reply_notice::reply_in(&steered.to_string()).is_none());

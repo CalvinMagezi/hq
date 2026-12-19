@@ -72,6 +72,7 @@ pub mod owner_command_grants;
 pub mod owner_decisions;
 pub mod owner_folder_grants;
 pub mod owner_prefs;
+pub mod owner_presence;
 pub mod owner_push_tripwire;
 pub mod parked_calls;
 pub mod pool;
