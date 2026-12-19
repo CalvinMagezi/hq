@@ -1,6 +1,10 @@
 import { useState } from 'react'
 import { AskCard } from '~/components/ui/AskCard'
+import { useWS } from '~/context/WebSocketContext'
+import { queueChatLine } from '~/components/chat/useChatOutbox'
 import { answerAsk, answerWords, openAsk, snoozeAsk, type AskAnswers, type AskMeta } from '~/lib/askApi'
+import { lineOf, sendAnswerLine } from '~/lib/askSend'
+import { threadApi } from '~/lib/threadApi'
 import { answerErrorLine } from '~/lib/inboxCard'
 import type { NotificationItem } from '~/lib/notificationsApi'
 import { t } from '~/strings'
@@ -37,14 +41,32 @@ export function AskAnswer({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [receipt, setReceipt] = useState<string | null>(null)
+  // What the server would not do, or the message that did not reach the chat: shown under the receipt.
+  const [note, setNote] = useState<string | null>(null)
+  const { send: sendFrame } = useWS()
   const [putOff, setPutOff] = useState<string | null>(snoozedLine(ask))
 
   const send = async (answers: AskAnswers) => {
     setBusy(true)
     setError(null)
     try {
-      await answerAsk(ask.ask_id, answers)
+      const res = await answerAsk(ask.ask_id, answers)
       setReceipt(t('ask_answered', { answer: answerWords(ask, answers) }))
+      const line = lineOf(res)
+      if (line.refused) setNote(line.refused)
+      else if (line.send) {
+        const sent = await sendAnswerLine({
+          askId: ask.ask_id,
+          text: line.send,
+          send: sendFrame,
+          mainThread: async () => {
+            const r = await threadApi.listThreads()
+            return r.main_thread_id ?? r.threads[0]?.thread_id ?? null
+          },
+          queue: queueChatLine,
+        })
+        if (sent === 'failed') setNote(t('ask_line_not_sent', { line: line.send }))
+      }
       onAnswered(notification.id, 'approve')
     } catch (e) {
       setError(answerErrorLine(e))
@@ -66,9 +88,16 @@ export function AskAnswer({
   }
   if (receipt) {
     return (
-      <p role="status" className="a-cap a-muted" data-testid="ask-receipt">
-        {receipt}
-      </p>
+      <>
+        <p role="status" className="a-cap a-muted" data-testid="ask-receipt">
+          {receipt}
+        </p>
+        {note && (
+          <p role="status" className="a-cap a-muted" data-testid="ask-note">
+            {note}
+          </p>
+        )}
+      </>
     )
   }
   return (
