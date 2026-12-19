@@ -3255,6 +3255,7 @@ export const en = {
   ask_dismiss: "Not answering",
   ask_confidence: "HQ is {percent} per cent sure of its pick",
   ask_answered: "You answered: {answer}",
+  ask_line_not_sent: "Saved, but HQ did not get your message. Send it yourself: {line}",
   ask_back_at: "Put off until {time}",
   ask_back_later: "Put off until later",
   chat_approval_approved: "Approved",
