@@ -106,7 +106,7 @@ change starts the count over. A ended lane wait starts one turn even when nothin
 | The decision | `hq_core::charter::Charter::covers` over an `Act` built by `hq_tools::charter::classify`; floor first, then end, class, scope |
 | The gate | `OwnerApproval::charter_cover` (`governance/charter_cover.rs`), called from `GovernedTool::owner_decision` only for a call that would ask and that no rule of its own forces to a card |
 | Every decision is written down | `charter_audit` (append-only, 90 days): covered, outside and owner, with the class and the reason; `charter brief` reads it back |
-| Only the owner makes one | `charter` is in `owner_attestation::ATTESTED_TOOLS`, zone C, `self_management`, and floor `HqSelf` |
+| Only the owner makes one | `charter` is in `owner_attestation::attested_tools()`, zone C, `self_management`, and floor `HqSelf` |
 | Helpers publish | `harness_session::charter_publish::allows_publish`, beside `job_card::allows_publish`, only for a helper whose `owner_thread` is the charter's chat and that is driven |
 | Over, with a brief | Session supervisor `end_charters`: ends expired charters and raises one `charter-brief` item for each charter that ended |
 | Stop everything | `hq-web/src/stop_everything.rs` (`charters` in the report) |

@@ -552,7 +552,7 @@ impl GovernedTool {
         // What a rule refuses but the owner may allow goes to them on a card; a tool that needs
         // the owner's attestation is not one (it is not reached from here).
         let askable = self.can_ask()
-            && !hq_tools::owner_attestation::ATTESTED_TOOLS.contains(&tool_name)
+            && !hq_tools::owner_attestation::attested_tools().contains(&tool_name)
             && self.ask_instead_note(&args, false).is_some();
         if PATH_TOOLS.contains(&tool_name)
             && !askable
@@ -983,7 +983,7 @@ impl GovernedTool {
         }
         // Only now does the settings tool get the secret that lets it write. No other path sets it.
         if denial.is_none()
-            && hq_tools::owner_attestation::ATTESTED_TOOLS.contains(&tool_name)
+            && hq_tools::owner_attestation::attested_tools().contains(&tool_name)
             && let Some(map) = args.as_object_mut()
         {
             map.insert(
