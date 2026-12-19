@@ -230,10 +230,6 @@ relay:
 agent:
   name: "hq-agent"
 
-daemon:
-  embedding_batch_size: 10
-  embedding_interval_secs: 600
-
 # Optional: bridge remote MCP servers into HQ's tools as <name>_discover / <name>_call.
 # remote_mcp:
 #   - name: diagrams

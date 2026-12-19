@@ -15,8 +15,6 @@ pub mod failure_words;
 pub mod fold;
 pub mod followup;
 pub mod governance;
-pub(crate) mod lsp;
-pub(crate) mod lsp_tools;
 pub(crate) mod middleware_runtime;
 pub mod native_hq;
 pub(crate) mod outcome_sink;

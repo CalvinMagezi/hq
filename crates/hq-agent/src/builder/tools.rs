@@ -71,10 +71,6 @@ impl SessionBuilder {
             tools.push(Box::new(HqToolAdapter { inner: tool }));
         }
 
-        // LSP tools (deferred, read-only)
-        let lsp_manager = crate::lsp_tools::shared_lsp_manager();
-        crate::lsp_tools::register_lsp_tools(&mut tools, lsp_manager);
-
         tools
     }
 

@@ -122,9 +122,9 @@ assistant loads when it works there. Start from the file nearest the code you ar
 | `crates/hq-mcp/CLAUDE.md` | The MCP server |
 | `crates/hq-memory/CLAUDE.md` | The memory system |
 | `crates/hq-net/CLAUDE.md` | The private network |
-| `crates/hq-pack/CLAUDE.md` | Deployment packs (manifest and validator) |
+| `crates/hq-pack/CLAUDE.md` | Deployment packs (parked) |
 | `crates/hq-relay/CLAUDE.md` | Discord and Telegram |
-| `crates/hq-rights/CLAUDE.md` | Data rights |
+| `crates/hq-rights/CLAUDE.md` | Data rights (parked) |
 | `crates/hq-tool-catalogue/CLAUDE.md` | The tool catalogue |
 | `crates/hq-tools/CLAUDE.md` | HQ tools, harness sessions and the features built on them |
 | `crates/hq-tools-web/CLAUDE.md` | Web tools and remote MCP servers |
@@ -275,7 +275,7 @@ a document.
 | `hq-host` | Built-in coding-agent host: pty panes, emulated screen, control socket, state detection |
 | `hq-gate` | Signed TCP transport for the host gate over a private tunnel (Ed25519 challenge, unix only); used by `hq host serve` and the `tcp` host transport |
 | `hq-net` | `hq net`: the WireGuard private plane (keys, subnet, peer store, device configs, QR) and `hq-net-apply`, the Linux-only root applier. Root-only code is `cfg(target_os = "linux")`, never `cfg(unix)` |
-| `hq-pack` | Deployment pack manifest and validator (one `pack.yaml`, checked as untrusted input). Nothing loads a pack yet; `docs/PACKS.md` |
+| `hq-pack`, `hq-rights` | Parked: not in the workspace (nothing calls them), kept in git with their tests. `docs/techdebt/parked-rights-and-pack.md` |
 | `hq-mods` | Desktop mods (theme, actions, panels): format, checker, plain-words summary and the mods folder; data only. See `docs/DESKTOP_MODS.md` |
 | `hq-bridge` | Native Bridge pairing over iroh: one-time `hqpair://` ticket and QR, six digits typed on the host, paired list in `hq-db`, reconnect by key, revocation. Library only; details in its `CLAUDE.md` |
 | `hq-desktop` | The desktop app's logic with no GUI dependency: host lifecycle, pairing on `hq-bridge`, Connect Claude, and the loopback proxy. The Tauri shell in `apps/desktop` is a thin layer over it, not a workspace member; see its `CLAUDE.md` |

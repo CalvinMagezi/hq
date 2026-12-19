@@ -5,8 +5,6 @@ pub struct CompanyConfig {
     pub id: String,
     pub name: String,
     pub identity: CompanyIdentity,
-    /// Vault-relative prefix, e.g. "Notebooks/Companies/acme"
-    pub vault_prefix: String,
     #[serde(default)]
     pub listeners: Vec<ListenerDef>,
     #[serde(default)]
@@ -50,7 +48,6 @@ mod tests {
                     contact_name: "Alice Example".into(),
                     role: "CTO".into(),
                 },
-                vault_prefix: "Notebooks/Companies/northwind".into(),
                 listeners: vec![],
                 connectors: vec![],
             },
@@ -61,7 +58,6 @@ mod tests {
                     contact_name: "Alice Example".into(),
                     role: "Director".into(),
                 },
-                vault_prefix: "Notebooks/Companies/acme".into(),
                 listeners: vec![],
                 connectors: vec![],
             },
@@ -76,7 +72,6 @@ name: Northwind Logistics Limited
 identity:
   contact_name: Alice Example
   role: CTO
-vault_prefix: Notebooks/Companies/northwind
 listeners:
   - id: gmail-inbox
     kind: email

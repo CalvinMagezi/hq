@@ -67,19 +67,10 @@ pub fn filter(tools: Vec<Box<dyn AgentTool>>, preset: Preset) -> Vec<Box<dyn Age
     tools
         .into_iter()
         .filter(|t| match &preset {
-            Preset::LocalGemma => {
-                // Local Gemma sees the core tools and spawn_subagents. Drop the raw
-                // spawn_subagent / coordinator duplicates.
-                t.name() != "spawn_subagent" && t.name() != "coordinate"
-            }
-            // Cloud premium sees everything.
-            Preset::Cloud => true,
-            Preset::Subagent => {
-                // Subagents only get core tools (no nesting).
-                t.name() != "spawn_subagent"
-                    && t.name() != "coordinate"
-                    && t.name() != "spawn_subagents"
-            }
+            // A small local model and a cloud one see the same tools; only the prompt differs.
+            Preset::LocalGemma | Preset::Cloud => true,
+            // Subagents only get core tools (no nesting).
+            Preset::Subagent => t.name() != "spawn_subagents",
             Preset::Named(profile) => {
                 let name = t.name();
                 let cat = t.category();
@@ -187,45 +178,33 @@ mod tests {
     }
 
     #[test]
-    fn local_gemma_drops_spawn_subagent_keeps_spawn_subagents() {
-        let t = tools(&[
-            "bash",
-            "spawn_subagent",
-            "spawn_subagents",
-            "generate_image",
-        ]);
+    fn local_gemma_keeps_spawn_subagents_and_the_core_tools() {
+        let t = tools(&["bash", "spawn_subagents", "generate_image"]);
         let filtered = filter(t, Preset::LocalGemma);
         let names: Vec<_> = filtered.iter().map(|t| t.name().to_string()).collect();
         assert!(names.contains(&"bash".into()));
         assert!(names.contains(&"spawn_subagents".into()));
         // Core hq-tools (e.g. generate_image) stay visible to local Gemma.
         assert!(names.contains(&"generate_image".into()));
-        assert!(!names.contains(&"spawn_subagent".into()));
     }
 
     #[test]
     fn cloud_keeps_everything() {
-        let t = tools(&["bash", "spawn_subagent", "generate_image"]);
+        let t = tools(&["bash", "spawn_subagents", "generate_image"]);
         let filtered = filter(t, Preset::Cloud);
         let names: Vec<_> = filtered.iter().map(|t| t.name().to_string()).collect();
         assert!(names.contains(&"bash".into()));
-        assert!(names.contains(&"spawn_subagent".into()));
+        assert!(names.contains(&"spawn_subagents".into()));
         assert!(names.contains(&"generate_image".into()));
     }
 
     #[test]
     fn subagent_gets_core_only() {
-        let t = tools(&[
-            "bash",
-            "spawn_subagent",
-            "spawn_subagents",
-            "generate_image",
-        ]);
+        let t = tools(&["bash", "spawn_subagents", "generate_image"]);
         let filtered = filter(t, Preset::Subagent);
         let names: Vec<_> = filtered.iter().map(|t| t.name().to_string()).collect();
         assert!(names.contains(&"bash".into()));
         assert!(names.contains(&"generate_image".into()));
-        assert!(!names.contains(&"spawn_subagent".into()));
         assert!(!names.contains(&"spawn_subagents".into()));
     }
 
@@ -347,7 +326,6 @@ mod tests {
             "vault_context",
             "claude_code_spawn",
             "claude_code_status",
-            "spawn_subagent",
         ]);
         let filtered = filter(t, Preset::Cloud);
         let names: Vec<_> = filtered.iter().map(|t| t.name().to_string()).collect();
@@ -356,6 +334,5 @@ mod tests {
         assert!(names.contains(&"vault_context".into()));
         assert!(names.contains(&"claude_code_spawn".into()));
         assert!(names.contains(&"claude_code_status".into()));
-        assert!(names.contains(&"spawn_subagent".into()));
     }
 }

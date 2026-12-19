@@ -383,9 +383,9 @@ reason = "Columns are STORED_COLUMNS with a prefix; `cmp`, `order` and `only_top
 
 [[allow]]
 file = "crates/hq-db/src/usage_ledger.rs"
-id = "b8235f461e21"
+id = "7ba2a586e141"
 kind = "identifier"
-reason = "`key_sql` is a match on the closed `GroupBy` enum returning literal expressions."
+reason = "`key_sql` and `rolled_key_sql` are matches on the closed `GroupBy` enum returning literal expressions."
 
 [[allow]]
 file = "crates/hq-db/src/usage_ledger.rs"

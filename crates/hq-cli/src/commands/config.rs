@@ -56,16 +56,6 @@ pub async fn run(config: &HqConfig, key: Option<&str>, value: Option<&str>) -> R
         "  telegram_token:        {}",
         mask_key(&config.relay.telegram_token)
     );
-    println!();
-    println!("Daemon:");
-    println!(
-        "  embedding_batch_size:  {}",
-        config.daemon.embedding_batch_size
-    );
-    println!(
-        "  embedding_interval:    {}s",
-        config.daemon.embedding_interval_secs
-    );
 
     Ok(())
 }

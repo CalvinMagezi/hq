@@ -151,9 +151,9 @@ Limits apply to the team: every session reachable through delegation from one ro
 agent_host:
   teams:
     max_depth: 3            # levels below the root; 1 makes every worker a leaf (1..=8)
-    max_live_per_tree: 8    # running sessions in the team, root included (2..=40)
-    max_live_children: 5    # running children of one session (1..=20)
-    max_spawns_per_hour: 30 # sessions the team starts per hour, ended ones included (1..=120)
+    max_live_per_tree: 8    # running sessions in the team, root included (2..=400)
+    max_live_children: 5    # running children of one session (1..=40)
+    max_spawns_per_hour: 30 # sessions the team starts per hour, ended ones included (1..=2400)
     harnesses: []           # other agents a delegator may start, e.g. [pi, copilot-lean]
 ```
 
@@ -198,10 +198,11 @@ itself and the sessions of its team.
 - Messaging reaches a session on the same task, a parent and a child, or any two running
   sessions of one team. Leases, broader permissions and quotas beyond the hourly cap are
   later work.
-- Only an agent that was given the `hq-session` connection can send. That is Claude Code, and any
-  agent whose harness profile runs over ACP with `hq_mcp: true` (`docs/AGENT_SESSIONS.md`). Agents
-  that run in a terminal (Codex, Copilot, Pi and the rest) get no session token yet, so they can
-  receive messages but cannot send them or read `team_roster`.
+- Only an agent that was given the `hq-session` connection can send. Claude Code, Codex, opencode and
+  Copilot get it for each run (`crates/hq-host/src/session_mcp.rs`), and any agent whose harness profile
+  runs over ACP with `hq_mcp: true` does too, which covers Cursor and Antigravity
+  (`docs/AGENT_SESSIONS.md`). Pi has neither route yet (`docs/techdebt/session-tools-cursor-agy-pi.md`),
+  so a Pi session can receive messages but cannot send them or read `team_roster`.
 - A message waits for its recipient to be idle. There is no way to interrupt a busy agent, and the
   body is plain text.
 - Reports to a parent and to observers stop after three sessions in a row have woken each other,

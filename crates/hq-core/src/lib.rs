@@ -86,17 +86,6 @@ pub fn skills_dir(vault_path: &std::path::Path) -> std::path::PathBuf {
     canonical
 }
 
-/// Get a stable device identifier based on hostname (first 16 hex chars of SHA-256).
-/// Used for presence federation to distinguish local vs remote heartbeats.
-pub fn device_id() -> String {
-    use sha2::{Digest, Sha256};
-    let host = hostname::get()
-        .map(|h| h.to_string_lossy().to_string())
-        .unwrap_or_else(|_| "unknown".to_string());
-    let hash = Sha256::digest(host.as_bytes());
-    hex::encode(&hash[..8])
-}
-
 #[cfg(test)]
 mod skills_dir_tests {
     use super::skills_dir;

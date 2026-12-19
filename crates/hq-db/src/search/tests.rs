@@ -263,16 +263,3 @@ fn recent_notes_orders_newest_first_and_respects_limit() {
     assert_eq!(results[1].note_path, "c.md");
     assert_eq!(results[0].match_type, MatchType::Recent);
 }
-
-#[test]
-fn get_related_paths_bidirectional_excludes_wikilinks() {
-    let conn = setup_test_db();
-    add_graph_link(&conn, "a.md", "b.md", 0.9, "suggested").unwrap();
-    add_graph_link(&conn, "c.md", "a.md", 0.8, "applied").unwrap();
-    add_graph_link(&conn, "/abs/a.md", "Some Title", 1.0, "wikilink").unwrap();
-
-    let related = get_related_paths(&conn, "a.md", 10).unwrap();
-    assert_eq!(related.len(), 2);
-    assert!(related.contains(&"b.md".to_string()));
-    assert!(related.contains(&"c.md".to_string()));
-}

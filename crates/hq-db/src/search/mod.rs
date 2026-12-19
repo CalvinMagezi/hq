@@ -1,10 +1,9 @@
 //! Full search client — FTS5 keyword search, vector embeddings, cosine similarity,
-//! hybrid search, and graph links.
+//! and hybrid search.
 //!
 //! Port of the TypeScript `SearchClient` from `packages/vault-client/src/search.ts`.
 
 mod fts;
-mod graph;
 mod reconcile;
 #[cfg(test)]
 mod reconcile_tests;
@@ -13,7 +12,6 @@ mod semantic;
 mod tests;
 
 pub use fts::*;
-pub use graph::*;
 pub use reconcile::*;
 pub use semantic::*;
 

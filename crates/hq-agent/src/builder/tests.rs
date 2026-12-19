@@ -612,17 +612,18 @@ async fn the_system_prompt_carries_the_always_on_memories_only_when_recall_is_no
 }
 
 /// Governance wraps every tool, so a metadata method it fails to forward
-/// collapses to the trait default for the entire registry. `should_defer`
-/// was permanently false, which made `deferred_catalog()` always empty and
-/// the `tool_search` meta-tool unreachable — while the LSP tools that opt
-/// into deferral shipped full schemas every turn anyway.
+/// collapses to the trait default for the entire registry. A phone defers the schemas outside its
+/// eager set behind `tool_search`; that must survive the wrapping.
 #[tokio::test]
 async fn governed_tools_preserve_deferral_and_category() {
-    let standard = build_measurement_session(SessionProfile::Standard).await;
+    let standard = build_measurement_session_with(SessionProfile::Standard, |c| {
+        c.profile = hq_core::config::Profile::Mobile;
+    })
+    .await;
     let deferred = standard.deferred_tool_catalog().await;
     assert!(
         !deferred.is_empty(),
-        "no tools deferred after governance — should_defer is being dropped again"
+        "no tools deferred after governance: deferral is being dropped again"
     );
     assert!(
         standard.active_tool_definitions().await.len() < standard.tool_count(),
