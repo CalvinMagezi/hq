@@ -2,6 +2,7 @@
 
 pub mod approval_key;
 pub mod brief_words;
+pub mod ask;
 pub mod briefs;
 pub mod build_info;
 pub mod command_policy;
