@@ -447,6 +447,8 @@ fn notification_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             "/api/notifications/{id}/answer",
             post(dialog_answer::answer_handler),
         )
+        .route("/api/asks/{ask_id}/answer", post(ask_api::answer_handler))
+        .route("/api/asks/{ask_id}/snooze", post(ask_api::snooze_handler))
         .route(
             "/api/notifications/mark-all-read",
             axum::routing::post(notifications_api::mark_all_read_handler),

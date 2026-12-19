@@ -1478,8 +1478,14 @@ async fn an_owner_ask_card_answered_through_the_inbox_reads_yes() {
     let id = asked["id"].as_str().unwrap().to_string();
     let items = scan_value_items(&db, Some("pending")).unwrap();
     let card = items.iter().find(|i| i.title == "Spend $5?").unwrap();
-    assert_eq!(card.metadata.approval.as_ref().unwrap()["thread_id"], "t1");
+    // The card is an ask, not an approval, and it still belongs to its chat.
+    assert!(card.metadata.approval.is_none());
+    assert_eq!(card.chat.as_deref(), Some("t1"));
+    assert_eq!(card.metadata.ask.as_ref().unwrap()["ask_id"], id.as_str());
     let val_id = card.id.strip_prefix("val_").unwrap_or(&card.id).to_string();
+    // The answer route stores the choice, then signs the card.
+    let stored = r#"{"answer":{"options":["yes"],"other":null}}"#;
+    assert!(hq_db::owner_asks::record_answers(&db, &id, stored, 1).unwrap());
     record_action(&db, &val_id, ENGAGEMENT_APPROVED).unwrap();
     let said = tool
         .call(&serde_json::json!({"action": "check", "id": id}))

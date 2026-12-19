@@ -228,3 +228,39 @@ async fn a_pinned_soul_is_in_the_prompt_once() {
         "a pin the prompt has no other section for stays"
     );
 }
+
+/// A chat the owner types into says when to ask with `ask_owner` and when to act (the clarity rule),
+/// names the tool because it is deferred on a phone, and carries the same words every turn so the
+/// cached front does not move.
+#[tokio::test]
+async fn a_web_chat_prompt_carries_the_clarity_rule_and_names_ask_owner() {
+    let (dir, db) = vault();
+    let config = phone_config(dir.path());
+    let identity = hq_core::identity::RequestIdentity::from_web_thread("t1", false, false);
+    let web = build(&config, |b| b.with_identity(identity.clone())).await;
+    let front = front_of(&web).await;
+    for needle in [
+        "ask once with `ask_owner`",
+        "up to three questions on one card",
+        "do the work end to end",
+        "Never ask what the vault, the task, git or a tool can tell you",
+    ] {
+        assert!(front.contains(needle), "missing {needle:?}");
+    }
+    assert!(
+        front.contains(
+            prompt::ASK_OWNER_GUIDANCE
+                .trim_start()
+                .split('.')
+                .next()
+                .unwrap()
+        )
+    );
+    // A turn that is not a web chat gets none of it.
+    let cli = build(&config, |b| b).await;
+    assert!(!front_of(&cli).await.contains("ask_owner` (load it"));
+    // Two turns of the same chat send the same words.
+    let again = build(&config, |b| b.with_identity(identity.clone())).await;
+    assert_eq!(front_of(&again).await, front);
+    drop(db);
+}

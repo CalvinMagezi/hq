@@ -15,6 +15,10 @@ As a card in **Needs you** (the count beside "HQ" at the top of the chat), and i
 
 A chat never ends in "run it yourself". When a rule stops a call, such as a command that opens a network connection after the chat read a web page, the call waits for you on a card that says why it is there and shows the exact call. One yes runs it once. Your SSH and cloud keys and HQ's own config stay closed either way.
 
+## When HQ has a question for you
+
+Sometimes HQ is not asking permission but asking what you want: the goal is unclear, there are two ways to go, or helpers finished and it wants to know what comes next. That is a **question card**: one to three questions, two to four options each, HQ's own pick marked as recommended and a line saying what each option does. **Other** is always there, so you can type your own answer. A question never stops the work. If you do not answer within a minute, HQ parks it and carries on with everything that does not depend on it, and when you answer, HQ picks the job up again with your words. **Not now** sets the question aside for a few hours, and dismissing it tells HQ you chose not to answer (it will not ask again in other words). An answer to a question is only information: it never approves anything else, and a risky step still asks for its own card.
+
 ## What waits for you
 
 In plain words, HQ asks before it:
