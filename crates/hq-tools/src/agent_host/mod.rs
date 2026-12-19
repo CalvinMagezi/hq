@@ -332,6 +332,22 @@ pub struct WorktreeStatus {
     pub behind: Option<u32>,
 }
 
+/// What folding a member's branch into a team's integration branch did (`worktree.integrate`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(tag = "result", rename_all = "snake_case")]
+pub enum IntegrateOutcome {
+    /// The member's work is on the integration branch, in `commit`.
+    Merged {
+        commit: String,
+        files: usize,
+        commits: u32,
+    },
+    /// Nothing on the member's branch was missing from the integration branch.
+    Already,
+    /// The two changed the same lines; nothing moved.
+    Conflict { files: Vec<String> },
+}
+
 /// A publish asked of the host: the helper's committed branch pushed and its pull request opened.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PublishAsk {

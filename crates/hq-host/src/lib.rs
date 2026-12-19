@@ -91,6 +91,8 @@ mod tool_run;
 pub use host_git::{for_push as hardened_git_for_push, hardened as hardened_git};
 #[cfg(unix)]
 pub mod browser_logins;
+#[cfg(unix)]
+mod integrate;
 pub mod isolation;
 #[cfg(unix)]
 mod keys;

@@ -43,6 +43,15 @@ pub(super) struct WorktreeRemoveParams {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(super) struct WorktreeIntegrateParams {
+    /// The team's integration worktree.
+    pub(super) path: String,
+    /// The member's branch, one of HQ's own (`hq/...`).
+    pub(super) from: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct WorktreeStatusParams {
     pub(super) path: String,
     /// A commit or ref to count commits ahead of and behind.

@@ -1,8 +1,8 @@
 use super::{
     AgentHostError, AgentInfo, AgentStatus, AnswerOutcome, ExecAsk, ExecOutcome, GitHead,
-    LaunchRequest, Launched, LogsSince, MergeAsk, MergeOutcome, PendingRead, PrChecks, PrChecksAsk,
-    PromptOutcome, PublishAsk, PublishOutcome, WorktreeBase, WorktreeInfo, WorktreeRemoved,
-    WorktreeStatus,
+    IntegrateOutcome, LaunchRequest, Launched, LogsSince, MergeAsk, MergeOutcome, PendingRead,
+    PrChecks, PrChecksAsk, PromptOutcome, PublishAsk, PublishOutcome, WorktreeBase, WorktreeInfo,
+    WorktreeRemoved, WorktreeStatus,
 };
 use hq_core::quota::LaneQuota;
 use serde::Serialize;
@@ -289,6 +289,19 @@ pub trait HostBackend: Send + Sync + std::fmt::Debug {
         Err(AgentHostError::Api {
             code: "unsupported".into(),
             message: format!("host '{}' cannot read worktrees", self.name()),
+        })
+    }
+
+    /// Adds a member's branch to a team's integration branch, checked out in `path`, as one
+    /// commit on top of it. Only the built-in host can.
+    fn worktree_integrate(
+        &self,
+        _path: &str,
+        _from: &str,
+    ) -> Result<IntegrateOutcome, AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!("host '{}' cannot fold branches together", self.name()),
         })
     }
 
@@ -785,6 +798,13 @@ impl<T: HostBackend + ?Sized> HostBackend for Arc<T> {
         against: Option<&str>,
     ) -> Result<WorktreeStatus, AgentHostError> {
         (**self).worktree_status(path, against)
+    }
+    fn worktree_integrate(
+        &self,
+        path: &str,
+        from: &str,
+    ) -> Result<IntegrateOutcome, AgentHostError> {
+        (**self).worktree_integrate(path, from)
     }
     fn worktree_publish(&self, ask: &PublishAsk) -> Result<PublishOutcome, AgentHostError> {
         (**self).worktree_publish(ask)

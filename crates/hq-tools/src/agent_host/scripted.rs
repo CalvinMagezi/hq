@@ -7,9 +7,9 @@ use super::backend::HostBackend;
 use super::transport::{RawOutput, run_with_deadline};
 use super::{
     AgentHostError, AgentInfo, AgentStatus, AnswerOutcome, ExecAsk, ExecOutcome, GitHead, Host,
-    INVALID_KEYS_CODE, LaunchRequest, Launched, MergeAsk, MergeOutcome, PendingRead, PrChecks,
-    PrChecksAsk, PromptOutcome, PublishAsk, PublishOutcome, QuotaAsk, WorktreeBase, WorktreeInfo,
-    WorktreeRemoved, WorktreeStatus, bad_reply, validate_keys,
+    INVALID_KEYS_CODE, IntegrateOutcome, LaunchRequest, Launched, MergeAsk, MergeOutcome,
+    PendingRead, PrChecks, PrChecksAsk, PromptOutcome, PublishAsk, PublishOutcome, QuotaAsk,
+    WorktreeBase, WorktreeInfo, WorktreeRemoved, WorktreeStatus, bad_reply, validate_keys,
 };
 use hq_core::quota::LaneQuota;
 use serde_json::Value;
@@ -548,6 +548,18 @@ impl ScriptedHost {
         serde_json::from_value(v).map_err(|e| bad_reply("worktree remove", e))
     }
 
+    pub fn worktree_integrate(
+        &self,
+        path: &str,
+        from: &str,
+    ) -> Result<IntegrateOutcome, AgentHostError> {
+        let v = self.json(
+            &["worktree", "integrate", path, "--from", from],
+            self.command_timeout,
+        )?;
+        serde_json::from_value(v).map_err(|e| bad_reply("worktree integrate", e))
+    }
+
     pub fn worktree_status(
         &self,
         path: &str,
@@ -859,6 +871,13 @@ impl HostBackend for ScriptedHost {
         against: Option<&str>,
     ) -> Result<WorktreeStatus, AgentHostError> {
         ScriptedHost::worktree_status(self, path, against)
+    }
+    fn worktree_integrate(
+        &self,
+        path: &str,
+        from: &str,
+    ) -> Result<IntegrateOutcome, AgentHostError> {
+        ScriptedHost::worktree_integrate(self, path, from)
     }
     fn worktree_publish(&self, ask: &PublishAsk) -> Result<PublishOutcome, AgentHostError> {
         ScriptedHost::worktree_publish(self, ask)

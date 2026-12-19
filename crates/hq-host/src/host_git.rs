@@ -213,7 +213,61 @@ fn local_signing_programs(dir: &Path) -> Option<Vec<&'static (&'static str, &'st
     )
 }
 
+/// What a merge driver is set to: a command that fails, so a file that names one is reported as
+/// a conflict instead of running whatever the repository wrote there.
+const MERGE_DRIVER_OFF: &str = "exit 1";
+
+/// The merge drivers the configuration seen from `dir` names (`merge.<name>.driver`). `None` when
+/// git cannot say.
+fn merge_drivers(dir: &Path) -> Option<Vec<String>> {
+    let out = base(dir)
+        .args([
+            "config",
+            "--null",
+            "--name-only",
+            "--get-regexp",
+            r"^merge\..+\.driver$",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    match out.status.code() {
+        Some(0) | Some(1) => {}
+        _ => return None,
+    }
+    let mut names: Vec<String> = Vec::new();
+    for key in out.stdout.split(|b| *b == 0).filter(|k| !k.is_empty()) {
+        let key = String::from_utf8_lossy(key);
+        let Some(rest) = key.strip_prefix("merge.") else {
+            continue;
+        };
+        let Some((name, _)) = rest.rsplit_once('.') else {
+            continue;
+        };
+        if !names.iter().any(|n| n == name) {
+            names.push(name.to_string());
+        }
+    }
+    Some(names)
+}
+
+/// [`command`] for a command that merges (`merge-tree`): every merge driver the repository
+/// names is turned into one that fails. `None` as for [`command`], and when the drivers cannot
+/// be read or are too many to pin.
+pub(crate) fn for_merge(dir: &Path) -> Option<Command> {
+    let drivers = merge_drivers(dir)?;
+    if drivers.len() > MAX_DRIVERS {
+        return None;
+    }
+    pinned_with(dir, false, &drivers)
+}
+
 fn pinned(dir: &Path, transport: bool) -> Option<Command> {
+    pinned_with(dir, transport, &[])
+}
+
+fn pinned_with(dir: &Path, transport: bool, merge_drivers: &[String]) -> Option<Command> {
     let drivers = filter_drivers(dir)?;
     if drivers.len() > MAX_DRIVERS {
         return None;
@@ -234,6 +288,14 @@ fn pinned(dir: &Path, transport: bool) -> Option<Command> {
             .env(format!("GIT_CONFIG_VALUE_{n}"), value);
             n += 1;
         }
+    }
+    for name in merge_drivers {
+        cmd.env(
+            format!("GIT_CONFIG_KEY_{n}"),
+            format!("merge.{name}.driver"),
+        )
+        .env(format!("GIT_CONFIG_VALUE_{n}"), MERGE_DRIVER_OFF);
+        n += 1;
     }
     cmd.env("GIT_CONFIG_COUNT", n.to_string());
     Some(cmd)
