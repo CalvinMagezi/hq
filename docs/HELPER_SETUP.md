@@ -124,3 +124,8 @@ the profile keeps it for starts that name it. A Claude profile (`CLAUDE_CONFIG_D
 allowance reading the same way, but is only tried by HQ when it says `auto_route: true`, since it may
 be an account you set up only to name. A profile that only changes the model or flags shares its
 base's login and is never added by itself.
+
+A profile paid by the call instead of a plan (an API key, a gateway that bills tokens) is kept for
+last: `metered: true` on the profile, or a non-empty `*_API_KEY` in its `env`, and `metered: false`
+to say it is not. HQ tries every plan lane first and falls back to a metered one only when no plan
+lane can take the work.
