@@ -302,3 +302,41 @@ fn it_ends_every_job_card_of_every_chat() {
     );
     assert_eq!(run(&db).job_cards, 0, "a second press finds none");
 }
+
+/// A charter is a standing yes for a piece of work: the press ends every one, and the summary says so.
+#[test]
+fn it_ends_every_charter_of_every_chat() {
+    use hq_core::charter::{Charter, Fields, Scope};
+    let db = db();
+    let now = chrono::Utc::now().timestamp();
+    let charter = Charter::from_fields(Fields {
+        goal: "Build the launcher",
+        scope: Scope {
+            hosts: vec![],
+            folders: vec!["/work/app".into()],
+            repos: vec!["acme/app".into()],
+            tasks: vec![],
+        },
+        ..Fields::default()
+    })
+    .unwrap();
+    for chat in ["web:a", "web:b"] {
+        hq_db::charters::create(&db, chat, &charter, now).unwrap();
+    }
+    let report = run(&db);
+    assert_eq!(report.charters, 2);
+    assert!(!report.nothing_was_open());
+    assert!(
+        report.summary().contains("2 charters"),
+        "{}",
+        report.summary()
+    );
+    for chat in ["web:a", "web:b"] {
+        assert!(
+            hq_db::charters::active_for_scope(&db, chat, now + 1)
+                .unwrap()
+                .is_none()
+        );
+    }
+    assert_eq!(run(&db).charters, 0, "a second press finds none");
+}

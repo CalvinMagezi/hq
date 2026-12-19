@@ -247,6 +247,11 @@ impl GovernedTool {
                     "make a job card (one yes for a long job)",
                 ));
             }
+            if tool == hq_tools::charter::TOOL && hq_tools::charter::changes_hq(args) {
+                return Some(asked_after_outside_text(
+                    "make a charter (one yes for a piece of work)",
+                ));
+            }
             if tool == hq_tools::topic_manage::TOOL
                 && hq_tools::topic_manage::needs_clean_chat(args)
             {
@@ -863,6 +868,30 @@ impl GovernedTool {
             return None;
         }
         let asks = default_ask || always_ask || tainted_ask || instead.is_some();
+        // The chat's charter (`charter_cover.rs`): inside its scope the per-step ask comes off. Not
+        // for a call a rule of its own forces to a card, and never for the floor, which the
+        // charter itself refuses to cover.
+        if asks
+            && !always_ask
+            && !tainted_ask
+            && instead.is_none()
+            && !held
+            && let Some(cover) = approval.charter_cover(tool_name, args, self.taint.is_tainted())
+        {
+            if let Some(roots) = &cover.confine
+                && let Some(map) = args.as_object_mut()
+            {
+                map.insert(
+                    super::folder_scope::CONFINE_ARG.into(),
+                    roots.iter().map(|r| r.to_string_lossy()).collect(),
+                );
+            }
+            if cover.host_run {
+                Self::mark_host_run(args);
+                Self::mark_pushed_scanned(tool_name, args);
+            }
+            return None;
+        }
         // A call that would ask may be covered by a rule the owner made for exactly this project,
         // shape and destination (`approval_rules.rs`). Never while the cloud tripwire is set.
         // Not past a read-only session or a call a rule would have refused outright (`instead`):
@@ -974,7 +1003,10 @@ impl GovernedTool {
         // The browser keys the owner's grant on the chat, so the host can tell whose it is.
         let key = if tool == hq_tools::browser::TOOL {
             hq_tools::browser::SESSION_ARG
-        } else if tool == hq_tools::job_card::TOOL || tool == "harness_session_spawn" {
+        } else if tool == hq_tools::job_card::TOOL
+            || tool == hq_tools::charter::TOOL
+            || tool == "harness_session_spawn"
+        {
             hq_tools::harness_session::job_card::SCOPE_ARG
         } else {
             return;

@@ -33,6 +33,14 @@ In plain words, HQ asks before it:
 
 The card shows the exact tool and the exact details, and your answer covers that one request only. Approving one thing never approves the next.
 
+## One yes for a piece of work
+
+For a long piece of work you can say yes once, to a **charter**: the goal, the folders and
+repositories it may touch, and how long it lasts. Inside that, edits, commits, builds and `hq/`
+branches go ahead with no card. A charter never covers merging (you tap Merge on the pull request),
+spending, sending as you, your keys, HQ's own settings or your phone, and Stop everything ends it.
+See `docs/security/CHARTERS.md`.
+
 ## How to answer
 
 - **Allow once** lets that one request run.

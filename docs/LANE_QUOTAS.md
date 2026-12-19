@@ -128,6 +128,14 @@ five-hour window already at that line (using a burst window fast is what it is f
 moves nothing, and when every lane is under pressure the order stands. The reason of the choice
 (`reason`, `skipped`) says which lane was passed over and why.
 
+**Under a charter** (`docs/security/CHARTERS.md`) the pace is the owner's, with a reserve. A five-hour
+window is free up to `quota.block_percent`. A week or month is pressed when its projected use reaches
+`quota.warn_percent` minus `charters.allowance.owner_reserve_percent` (default 15), so the owner always
+has some left; `charters.allowance.pace_to: block` moves the line to `block_percent` minus the same
+reserve. Nothing here refuses a start: a pressed lane goes behind the others, and when work waits for
+a lane it is queued with a wake at the earliest reset HQ can read (`choose::next_opening`), told to
+the owner once. There is no dollar governor.
+
 **Driver prompt.** It tells the driver to call `lane_quotas` before choosing a lane or moving a failed
 turn. No balance is put in the prompt.
 

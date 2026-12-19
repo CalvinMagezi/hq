@@ -5,6 +5,7 @@ pub mod ask;
 pub mod brief_words;
 pub mod briefs;
 pub mod build_info;
+pub mod charter;
 pub mod command_policy;
 pub mod config;
 pub mod contributor;

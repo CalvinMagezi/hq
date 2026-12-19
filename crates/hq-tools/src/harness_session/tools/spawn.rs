@@ -837,6 +837,8 @@ impl HarnessSessionSpawnTool {
             .then(|| arg_str(args, crate::harness_session::review_profile::REVIEW_OF_ARG))
             .filter(|id| !id.is_empty());
         let target = crate::harness_session::edge::target_for(&self.db, args);
+        // The chat's charter paces the allowance for this start (reserve, burst windows free).
+        let pacing = super::super::charter_pacing::for_call(&self.db, args).map(|(p, _)| p);
         let args = args.clone();
         let db = self.db.clone();
         crate::agent_host::blocking(move || {
@@ -860,13 +862,14 @@ impl HarnessSessionSpawnTool {
                     });
             }
             let up = crate::harness_session::choose_edge::host_up(&*host);
-            let work = crate::harness_session::weight::assess(
+            let mut work = crate::harness_session::weight::assess(
                 &crate::harness_session::weight::Signals::from_args(
                     &args,
                     purpose,
                     profile.as_ref(),
                 ),
             );
+            work.pacing = pacing;
             if profile.is_some() {
                 // A review never falls back to the edge worker, so it routes here directly.
                 let ctx = crate::harness_session::choose::Context::load(

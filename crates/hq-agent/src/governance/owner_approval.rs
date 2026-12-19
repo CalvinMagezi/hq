@@ -71,6 +71,9 @@ const ZONE_C_TOOLS: &[&str] = &[
     // Lets one long job run without asking at every step. Only `start` asks (`needs_owner`);
     // status and end ask nobody.
     "job_card",
+    // The same, for a piece of work: a goal, what it reaches and what it may do without asking.
+    // Only `start` asks (`needs_owner`); status, brief and end ask nobody.
+    "charter",
 ];
 
 /// The zone of a tool by name. A tool in neither list is zone A; `needs_owner` adds the calls
@@ -174,6 +177,9 @@ pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
     }
     if tool == hq_tools::job_card::TOOL {
         return hq_tools::job_card::changes_hq(args);
+    }
+    if tool == hq_tools::charter::TOOL {
+        return hq_tools::charter::changes_hq(args);
     }
     if tool == hq_tools::e2e::TOOL {
         return hq_tools::e2e::changes_computer(args);
@@ -423,6 +429,11 @@ impl OwnerApproval {
         let Some(id) = args.get("session_id").and_then(Value::as_str) else {
             return false;
         };
+        self.drives_session(id)
+    }
+
+    /// Whether the session `id` is one this chat itself drives.
+    pub fn drives_session(&self, id: &str) -> bool {
         let thread = self
             .scope
             .strip_prefix(WEB_SCOPE_PREFIX)

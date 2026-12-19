@@ -122,18 +122,73 @@ pub(super) async fn refill_from_queue(
 ) -> Vec<String> {
     let out = refill(ctx, card, initiative, false).await;
     if out.waiting {
-        let first = hq_db::refill_waits::note(ctx.db, &card.id, initiative, ctx.thread, ctx.now)
-            .unwrap_or(false);
+        let opening = next_opening(ctx, card);
+        let first = hq_db::refill_waits::note_by(
+            ctx.db,
+            &card.id,
+            initiative,
+            ctx.thread,
+            ctx.now,
+            opening.as_ref().map(|(at, _)| *at),
+        )
+        .unwrap_or(false);
         if first {
             let mut lines = out.lines;
-            lines.push(
-                "No agent can take the next task right now. HQ keeps it queued and tries again by itself as soon as a lane is free (a quota window resets, a rest ends, or you add an agent)."
-                    .to_string(),
-            );
+            let line = wait_line(ctx.now, opening.as_ref());
+            note_charter_wait(ctx, opening.as_ref(), &line);
+            lines.push(line);
             return lines;
         }
     }
     out.lines
+}
+
+/// When a lane is known to open again for this card's work, from the stored allowance readings and
+/// the rests (`choose::next_opening`), and which agent it is.
+fn next_opening(ctx: &Ctx<'_>, card: &hq_db::job_cards::CardRow) -> Option<(i64, String)> {
+    let cfg = hq_core::config::HqConfig::load().ok()?;
+    hq_tools::harness_session::choose::next_opening(
+        ctx.db,
+        &cfg,
+        &card.host,
+        hq_tools::harness_session::Purpose::Code,
+    )
+}
+
+/// The one line the owner gets when work starts waiting for a lane (`never-stuck ladder`: queue
+/// with a timed wake, say so once, ask nothing).
+fn wait_line(now: i64, opening: Option<&(i64, String)>) -> String {
+    let base = "No agent can take the next task right now. HQ keeps it queued and tries again by itself as soon as a lane is free (a quota window resets, a rest ends, or you add an agent).";
+    match opening {
+        Some((at, lane)) => {
+            let mins = ((at - now).max(60) + 59) / 60;
+            let when = if mins >= 120 {
+                format!("about {} hours", (mins + 30) / 60)
+            } else {
+                format!("about {mins} minutes")
+            };
+            format!("{base} The earliest opening is {lane}, in {when}.")
+        }
+        None => base.to_string(),
+    }
+}
+
+/// A charter in force for this chat keeps the wake time and the line, so its brief can say what
+/// the work waited for.
+fn note_charter_wait(ctx: &Ctx<'_>, opening: Option<&(i64, String)>, line: &str) {
+    let scope = format!("web:{}", ctx.thread);
+    let Ok(Some(row)) = hq_db::charters::active_for_scope(ctx.db, &scope, ctx.now) else {
+        return;
+    };
+    let wake = opening.map_or(ctx.now + hq_db::refill_waits::gap_secs(0), |(at, _)| *at);
+    let _ = hq_db::charters::note_wait(ctx.db, &row.id, wake, line);
+}
+
+fn clear_charter_wait(ctx: &Ctx<'_>) {
+    let scope = format!("web:{}", ctx.thread);
+    if let Ok(Some(row)) = hq_db::charters::active_for_scope(ctx.db, &scope, ctx.now) {
+        let _ = hq_db::charters::clear_wait(ctx.db, &row.id);
+    }
 }
 
 struct Refilled {
@@ -258,11 +313,18 @@ pub(super) async fn retry_one(ctx: &Ctx<'_>, wait: &hq_db::refill_waits::Wait) -
     }
     let out = refill(ctx, &card, &wait.initiative, true).await;
     if out.waiting {
-        let _ = hq_db::refill_waits::tried_again_later(ctx.db, wait, ctx.now);
+        let opening = next_opening(ctx, &card);
+        let _ = hq_db::refill_waits::tried_again_by(
+            ctx.db,
+            wait,
+            ctx.now,
+            opening.as_ref().map(|(at, _)| *at),
+        );
     } else {
         // Started, nothing left to start, or failed for another reason (said once in the
         // lines): none of these is a wait for a lane any more.
         clear();
+        clear_charter_wait(ctx);
     }
     out.lines
 }

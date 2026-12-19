@@ -322,6 +322,7 @@ pub async fn run_session_supervisor(db: &Database, config: &HqConfig) -> Result<
     apply_command_answers(db).await;
     end_unsandboxed(db, config).await;
     end_job_cards(db).await;
+    end_charters(db).await;
     promote_waiting_edge(db).await;
     resume_and_dispatch_edge(db).await;
     swept
@@ -421,6 +422,28 @@ async fn end_job_cards(db: &Database) {
             "session-supervisor: job cards ended"
         ),
         Err(e) => tracing::warn!(error = %e, "session-supervisor: job card sweep failed"),
+    }
+}
+
+/// Ends the charters whose time ran out and raises the owner's brief for every charter that ended
+/// lately (once each: the item carries the charter's id). A failure is logged and costs nothing.
+async fn end_charters(db: &Database) {
+    let db = Arc::new(db.clone());
+    let swept = tokio::task::spawn_blocking(move || {
+        let now = chrono::Utc::now().timestamp();
+        hq_db::charters::sweep_expired(&db, now)?;
+        let since = now - 24 * 3600;
+        let ended = hq_db::charters::ended_since(&db, since)?;
+        for row in &ended {
+            hq_tools::charter::tell_owner(&db, row, now);
+        }
+        anyhow::Ok(ended.len())
+    })
+    .await;
+    match swept {
+        Ok(Ok(_)) => {}
+        Ok(Err(e)) => tracing::warn!(error = %e, "session-supervisor: charter sweep failed"),
+        Err(e) => tracing::warn!(error = %e, "session-supervisor: charter sweep failed"),
     }
 }
 
