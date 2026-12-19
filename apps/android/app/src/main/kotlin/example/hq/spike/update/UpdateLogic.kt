@@ -23,7 +23,15 @@ data class ChannelManifest(
     val notes: Map<String, List<String>> = emptyMap(),
     val size: Long = 0,
     val switches: Switches = Switches(),
+    /** The HQ home screen build from the same release run; null when the manifest has none or it is malformed. */
+    val home: HomeEntry? = null,
 )
+
+/** The home screen APK in the signed manifest. It has no withdrawn list or rollout of its own: the manifest's top-level ones govern it. */
+data class HomeEntry(val versionCode: Long, val url: String, val sha256: String, val minSdk: Int, val size: Long)
+
+/** Why a downloaded home APK is refused before Android's installer sees it. */
+enum class HomeRefusal { Hash, Package, Version }
 
 /** Remote switches in the signed manifest; each one defaults to the safe choice when the manifest does not name it. */
 data class Switches(
@@ -109,6 +117,9 @@ object UpdateLogic {
     const val MANIFEST_MAX_BYTES = 16L * 1024
     const val APK_MAX_BYTES = 200L * 1024 * 1024
 
+    const val HOME_PACKAGE = "online.agenthq.home"
+    const val HOME_APK_NAME = "agent-hq-home-android.apk"
+    private const val HASH_CHUNK_BYTES = 64 * 1024
     private const val SHA256_HEX_CHARS = 64
     private const val VERSION_MAX_CHARS = 64
     const val NOTES_MAX_LINES = 3
@@ -179,10 +190,54 @@ object UpdateLogic {
                 saveCopy = sw?.optBoolean("saveCopy", true) ?: true,
                 autoInstall = sw?.optBoolean("autoInstall", true) ?: true,
             ),
+            home = parseHome(o.optJSONObject("home")),
         )
         manifest.takeIf { valid(it) }
     } catch (_: JSONException) {
         null
+    }
+
+    /** The home entry, or null when it is absent or any field is off: a bad home entry never costs the hub its own update. */
+    private fun parseHome(o: JSONObject?): HomeEntry? = try {
+        o?.let { HomeEntry(it.getLong("versionCode"), it.getString("url"), it.getString("sha256").lowercase(), it.getInt("minSdk"), it.getLong("size")) }
+            ?.takeIf { homeValid(it) }
+    } catch (_: JSONException) {
+        null
+    }
+
+    private fun homeValid(h: HomeEntry): Boolean = h.versionCode > 0 && h.minSdk > 0 && h.size in 1..APK_MAX_BYTES &&
+        h.sha256.length == SHA256_HEX_CHARS && h.sha256.all { it in '0'..'9' || it in 'a'..'f' } && apkUrlOk(h.url, HOME_APK_NAME)
+
+    /** The one URL rule for every APK: the release repo's download path, no whitespace, and `.apk` (or the exact [name] when one is given). */
+    private fun apkUrlOk(url: String, name: String? = null): Boolean =
+        url.startsWith(APK_URL_PREFIX) && url.none { it.isWhitespace() } && if (name == null) url.endsWith(".apk") else url.endsWith("/$name")
+
+    /**
+     * The home update to offer, or null. It needs the home package installed below the manifest's build, a phone that can run it, a manifest
+     * that has not withdrawn the build, and the same rollout gate the hub uses. [homeInstalled] is null when the package is not installed.
+     */
+    fun homeOffer(m: ChannelManifest, homeInstalled: Long?, sdk: Int, bucket: Int = 0, ignoreRollout: Boolean = true): HomeEntry? {
+        val h = m.home ?: return null
+        val blocked = m.versionCode in m.withdrawn || h.versionCode in m.withdrawn || (!ignoreRollout && bucket >= m.rollout)
+        return h.takeIf { homeInstalled != null && homeInstalled < it.versionCode && sdk >= it.minSdk && !blocked }
+    }
+
+    /** What is wrong with a downloaded home APK, or null: the hash is the signed one and the archive is exactly the home package at the signed build. */
+    fun homeRefusal(sha256: String, archivePackage: String?, archiveCode: Long, h: HomeEntry): HomeRefusal? = when {
+        !sha256.equals(h.sha256, ignoreCase = true) -> HomeRefusal.Hash
+        archivePackage != HOME_PACKAGE -> HomeRefusal.Package
+        archiveCode != h.versionCode -> HomeRefusal.Version
+        else -> null
+    }
+
+    /** Lowercase hex SHA-256 of a file, read in chunks. */
+    fun sha256Of(file: java.io.File): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(HASH_CHUNK_BYTES)
+            while (true) { val n = input.read(buffer); if (n < 0) break; digest.update(buffer, 0, n) }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     private fun longs(a: org.json.JSONArray?): List<Long> = List(a?.length() ?: 0) { a!!.getLong(it) }
@@ -213,7 +268,7 @@ object UpdateLogic {
         m.rollout in 0..100 && m.version.isNotBlank() && m.version.length <= VERSION_MAX_CHARS && m.version.none(Char::isWhitespace) &&
             m.versionCode > 0 && m.minSdk > 0 &&
             m.sha256.length == SHA256_HEX_CHARS && m.sha256.all { it in '0'..'9' || it in 'a'..'f' } &&
-            m.url.startsWith(APK_URL_PREFIX) && m.url.none { it.isWhitespace() } && m.url.endsWith(".apk")
+            apkUrlOk(m.url)
 
     /** A build is newer only by its version code: Android refuses to install anything that is not, and a version name proves nothing. */
     fun verdict(

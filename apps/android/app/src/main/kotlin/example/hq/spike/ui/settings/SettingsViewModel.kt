@@ -119,6 +119,8 @@ data class SettingsUi(
     val updateDot: Boolean = false,
     val updateHidden: Boolean = false,
     val updateFacts: Updater.Facts = Updater.Facts(),
+    /** The HQ home screen's own update, offered only when that app is installed and older than the release. */
+    val homeUpdate: example.hq.spike.update.HomeState = example.hq.spike.update.HomeState.None,
     /** Every large download's state, by id, and the Wi-Fi and unfinished-download figures the Mobile data and Storage groups show. */
     val downloads: Map<String, example.hq.spike.download.DlState> = emptyMap(),
     val wifiFree: Int = 0,
@@ -228,6 +230,7 @@ class SettingsActions(
     val onInstallUpdate: (ChannelManifest) -> Unit = {},
     /** Android's installer is waiting for the owner's OK: show its screen again, or start the install afresh when Android no longer holds it. */
     val onConfirmInstall: () -> Unit = {},
+    val onInstallHome: () -> Unit = {},
     /** The busy dialog: wait until HQ is free, stop what runs and install, or leave it offered. */
     val onWaitThenInstall: (ChannelManifest) -> Unit = {},
     val onStopAndInstall: (ChannelManifest) -> Unit = {},
@@ -317,6 +320,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         onCheckUpdate = { viewModelScope.launch(Dispatchers.IO) { Updater.check(ctx()) } },
         onInstallUpdate = { m -> viewModelScope.launch(Dispatchers.IO) { Updater.install(ctx(), m) } },
         onConfirmInstall = { viewModelScope.launch(Dispatchers.IO) { Updater.confirm(ctx()) } },
+        onInstallHome = { viewModelScope.launch(Dispatchers.IO) { example.hq.spike.update.HomeUpdater.install(ctx()) } },
         onWaitThenInstall = { m -> viewModelScope.launch(Dispatchers.IO) { Updater.waitThenInstall(ctx(), m) } },
         onStopAndInstall = { m -> viewModelScope.launch(Dispatchers.IO) { Updater.install(ctx(), m, stopAndInstall = true) } },
         onBusyDismiss = { m -> Updater.dismissBusy(m) },
@@ -376,6 +380,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     init {
         _state.update { it.copy(updateMain = Updater.channel(app) == UpdateChannel.Main) }
         viewModelScope.launch { Updater.state.collect { s -> _state.update { it.copy(update = s).withDownloadFacts() } } }
+        viewModelScope.launch { example.hq.spike.update.HomeUpdater.state.collect { h -> _state.update { it.copy(homeUpdate = h) } } }
         viewModelScope.launch { Updater.dot.collect { d -> _state.update { it.copy(updateDot = d) } } }
         viewModelScope.launch { Updater.hidden.collect { h -> _state.update { it.copy(updateHidden = h) } } }
         viewModelScope.launch { Updater.line.collect { l -> if (l != null) { _state.update { it.copy(line = ctx().getString(l.id, l.arg)) }; Updater.clearLine() } } }

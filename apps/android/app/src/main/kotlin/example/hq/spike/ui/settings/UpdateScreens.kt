@@ -158,6 +158,7 @@ internal fun UpdatePage(ui: SettingsUi, actions: SettingsActions) {
         )
         WhatsNewRow()
         Box(Modifier.padding(top = 12.dp)) { UpdateGroup(ui, actions, checkRow = m == null, busyDialog = false) }
+        HomeUpdateRow(ui.homeUpdate, actions.onInstallHome)
         // The check row above already says where the update stands, so there is nothing more to add until a version waits.
         if (m == null) return@Page
         val notes = m.notes[java.util.Locale.getDefault().language] ?: m.notes["en"]
@@ -212,6 +213,20 @@ internal fun UpdatePage(ui: SettingsUi, actions: SettingsActions) {
     }
     if (sheet) InstallPermissionSheet { sheet = false }
     if (closing && m != null) InstallClosesDialog(onGo = { closing = false; actions.onInstallUpdate(m) }, onClose = { closing = false })
+}
+
+/** The HQ home screen's update: shown only while one is offered, and Android asks for the owner's OK before it installs. */
+@Composable
+private fun HomeUpdateRow(home: example.hq.spike.update.HomeState, onInstall: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val failed = home as? example.hq.spike.update.HomeState.Failed
+    if (home is example.hq.spike.update.HomeState.None) return
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(R.string.home_upd_title), style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.semantics { heading() })
+        val body = if (failed != null) UpdateLogic.wordsFor(context, UpdateState.Problem(failed.kind)) else stringResource(if (home is example.hq.spike.update.HomeState.Working) R.string.home_upd_working else R.string.home_upd_body)
+        Text(body, style = HqType.BodySm, color = if (failed != null) Mts.Amber else Mts.InkMuted)
+        if (home !is example.hq.spike.update.HomeState.Working) CardButton(stringResource(R.string.home_upd_button), false, onInstall)
+    }
 }
 
 /** Said before an install the owner started with HQ open: Android closes the app while it replaces it, and a notice is the way back. */
