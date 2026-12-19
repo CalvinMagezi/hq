@@ -5637,6 +5637,11 @@
     <string name="ask_answered">You answered: %1$s</string>
     <string name="ask_back_at">Put off. HQ asks again at %1$s.</string>
     <string name="ask_back_later">Put off. HQ asks again later.</string>
+    <string name="ask_notice_title">HQ has a question</string>
+    <string name="ask_notice_other">Other</string>
+    <string name="ask_notice_sent_title">Answer sent</string>
+    <string name="ask_notice_sent_body">HQ is carrying on.</string>
+    <string name="ask_notice_not_sent_body">Open HQ to answer it.</string>
     <string name="chat_approval_approved">Approved</string>
     <string name="chat_approval_denied">Denied</string>
     <string name="chat_stub_open">Open %1$s in Needs you</string>
