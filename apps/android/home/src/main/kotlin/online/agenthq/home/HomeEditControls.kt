@@ -88,6 +88,12 @@ internal fun HomeEditButtons(actions: HomeActions, addWidget: (() -> Unit)?, wal
             enabled = !wallpaper.applying,
         )
         HomeButton(stringResource(R.string.edit_done), actions::finishEditing, pillModifier())
+        val layout = if (actions.homeStyle == HomeStyle.Minimal) R.string.layout_minimal else R.string.layout_classic
+        HomeButton(
+            stringResource(R.string.home_style, stringResource(layout)),
+            actions::toggleHomeStyle,
+            pillModifier(),
+        )
         val label = stringResource(R.string.icon_style, stringResource(styleLabel))
         HomeButton(label, actions::cycleIconStyle, pillModifier())
     }

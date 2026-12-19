@@ -37,10 +37,26 @@ internal class HomeActions(
     }
 
     fun finishEditing() {
+        if (homeStyle == HomeStyle.Minimal) {
+            arrangement.editing = false
+            return
+        }
         if (!edit { it.layout.prunePages() }) return
         arrangement.editing = false
         val last = (repository.snapshot?.layout?.pageCount ?: 1).toPagerPage() - 1
         if (pager.currentPage > last) scope.launch { pager.scrollToPage(last) }
+    }
+
+    val homeStyle: HomeStyle get() = repository.homeStyle
+
+    fun toggleHomeStyle() {
+        val next = if (homeStyle == HomeStyle.Minimal) HomeStyle.Classic else HomeStyle.Minimal
+        if (!repository.setHomeStyle(next)) {
+            showError(R.string.layout_save_failed)
+            return
+        }
+        arrangement.cancel()
+        arrangement.editing = false
     }
 
     val iconStyle: IconStyle get() = repository.iconStyle

@@ -41,6 +41,6 @@ private fun TodaySample(locked: Boolean, mode: Mode) {
     )
     Column(Modifier.fillMaxSize().background(Tokens.Ground).padding(Tokens.Inset)) {
         ActingChipSlot(acting) {}
-        TodayPage(todayRows(state, digest, locked, PREVIEW_NOW), mode, reduceMotion = true, {}, {})
+        TodayPage(todayRows(state, digest, locked, PREVIEW_NOW), mode, reduceMotion = true, {}) {}
     }
 }

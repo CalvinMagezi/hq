@@ -42,15 +42,18 @@ internal fun TodayPage(
     mode: Mode,
     reduceMotion: Boolean,
     setMode: (Mode) -> Unit,
+    modifier: Modifier = Modifier.fillMaxSize(),
+    status: (@Composable () -> Unit)? = null,
     open: (HqDestination) -> Unit,
 ) {
     val title = stringResource(R.string.today)
     LazyColumn(
-        Modifier.fillMaxSize().semantics { paneTitle = title },
+        modifier.semantics { paneTitle = title },
         verticalArrangement = Arrangement.spacedBy(Tokens.Gap),
         overscrollEffect = if (reduceMotion) null else rememberOverscrollEffect(),
         flingBehavior = if (reduceMotion) NoScrollFling else ScrollableDefaults.flingBehavior(),
     ) {
+        if (status != null) item { status() }
         item { ModePills(mode, setMode) }
         when (rows) {
             TodayRows.Unreachable -> item { PanelDetail(stringResource(R.string.hq_unreachable)) }
