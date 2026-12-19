@@ -25,7 +25,7 @@ class AskDraftTest {
         assertEquals(listOf("hq", "ek"), d.getValue("where").picked)
     }
 
-    @Test fun aSingleQuestionSwapsAndOtherDropsThePick() {
+    @Test fun aSingleQuestionSwapsAndOtherClearsThePick() {
         var d = AskDrafts.initial(qs)
         d = AskDrafts.pickOption(d, single, "b")
         assertEquals(listOf("b"), d.getValue("next").picked)
