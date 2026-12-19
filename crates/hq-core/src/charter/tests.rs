@@ -210,11 +210,65 @@ fn row_4_grants_stay_inside_the_folders() {
 }
 
 #[test]
-fn rows_5_6_10_hold_while_the_charter_is_live() {
+fn rows_5_and_6_hold_while_the_charter_is_live() {
     let c = charter();
-    for class in [Class::DriverLimits, Class::FollowUp, Class::CiAndLane] {
+    for class in [Class::DriverLimits, Class::FollowUp] {
         assert!(c.covers(&Act::work(class, t()), &live()).is_covered());
     }
+}
+
+#[test]
+fn row_10_ci_and_lane_work_is_an_hq_branch_of_a_charter_repo_or_a_helper_of_the_chat() {
+    let c = charter();
+    let on = |repo, branch, host| {
+        Act::work(
+            Class::CiAndLane,
+            Target {
+                repo,
+                branch,
+                host,
+                ..t()
+            },
+        )
+    };
+    let covered = |act: &Act<'_>| c.covers(act, &live()).is_covered();
+    // A CI fix or a rebase of a pull request's own hq/ branch, on the charter's computer.
+    assert!(covered(&on(
+        Some("acme/app"),
+        Some("hq/home-1"),
+        Some("laptop")
+    )));
+    assert!(covered(&on(Some("ACME/app"), Some("hq/home-1"), None)));
+    // Another repository, another computer, a branch that is not an hq/ one: asks.
+    assert!(!covered(&on(Some("acme/other"), Some("hq/home-1"), None)));
+    assert!(!covered(&on(
+        Some("acme/app"),
+        Some("hq/home-1"),
+        Some("desktop")
+    )));
+    assert!(!covered(&on(Some("acme/app"), Some("feat/x"), None)));
+    // A default branch is the floor's merge: the owner's, whatever the charter says.
+    for branch in ["main", "master", "release/1"] {
+        let verdict = c.covers(&on(Some("acme/app"), Some(branch), None), &live());
+        assert!(matches!(verdict, Cover::Owner(_)), "{branch}: {verdict:?}");
+    }
+    // A lane move names no repository: only a helper the chat started.
+    let lane = |own_helper| Act::work(Class::CiAndLane, Target { own_helper, ..t() });
+    assert!(covered(&lane(true)));
+    assert!(!covered(&lane(false)));
+    // The owner left the row out: it asks.
+    let no_ci = Charter::from_fields(Fields {
+        goal: "g",
+        scope: scope(),
+        classes: Some(vec![Class::Publish]),
+        ..Fields::default()
+    })
+    .unwrap();
+    assert!(
+        !no_ci
+            .covers(&on(Some("acme/app"), Some("hq/home-1"), None), &live())
+            .is_covered()
+    );
 }
 
 #[test]

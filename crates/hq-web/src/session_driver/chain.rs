@@ -30,6 +30,9 @@ pub(super) struct Facts {
     pub unblocked: Vec<Unblocked>,
     /// This wake's place in the chain, counting from 1.
     pub depth: i64,
+    /// The helper finished while its task was still being worked, and a charter that covers
+    /// follow-ups is in force: the wake asks HQ to see whether the work is really done.
+    pub follow_up: bool,
 }
 
 #[derive(Debug)]
@@ -95,16 +98,24 @@ pub(super) fn assess(
         return Close::Ignore;
     };
     let is_edge_terminal = reason == registry::WAKE_EDGE_TERMINAL;
+    let mut follow_up = false;
     if !is_edge_terminal {
         let Some(task) = task else {
             return Close::Ignore;
         };
         let ended = reason == "exited";
+        let at_review = matches!(
+            task.status.as_str(),
+            t::STATUS_READY_FOR_REVIEW | t::STATUS_COMPLETE
+        );
+        // A charter that covers follow-ups also looks at a helper that finished with its task still
+        // in progress (`docs/security/CHARTERS.md`, row 6): HQ sees whether it is really done.
+        follow_up = !at_review
+            && task.status == t::STATUS_IN_PROGRESS
+            && super::charter::covering(&state.db, thread, hq_core::charter::Class::FollowUp)
+                .is_some();
         if !(ended || reason == registry::settle::WAKE_REPORTED_DONE)
-            || !matches!(
-                task.status.as_str(),
-                t::STATUS_READY_FOR_REVIEW | t::STATUS_COMPLETE
-            )
+            || !(at_review || follow_up)
             || !hq_tools::harness_session::Purpose::parse(&row.purpose)
                 .map_or(true, |p| p.does_the_tasks_work())
         {
@@ -187,6 +198,7 @@ pub(super) fn assess(
             task_status: task.map(|t| t.status.clone()),
             unblocked,
             depth: depth + 1,
+            follow_up,
         })))
     });
     result.unwrap_or(Close::Ignore)
@@ -238,6 +250,13 @@ pub(super) fn section(f: &Facts) -> String {
             "- Tasks that wait on nothing else once this one is accepted: {}.\n",
             tasks.join(", ")
         ));
+    }
+    if f.follow_up {
+        text.push_str(
+            "- This helper finished while its task is still in progress, so the work may be unfinished. The charter covers following it up: do not ask the owner for this.\n\
+             Read what it did first (`harness_session_logs`, `task_get`, its report). If something is missing, resume it once with one precise note (`harness_session_resume`); if the work is in fact done, say what is left for review and move the task on; if you cannot tell, say what you saw in one line. Do not mark a task complete yourself.\n\n",
+        );
+        return text;
     }
     text.push_str(
         "Read the work first (`harness_session_logs`, `task_get`). If a freed task is within the goal and ready, start its helper with `harness_session_spawn` and its `task_id`; otherwise say what is next and end the reply with one line `Quick replies: <option> | <option>` (two or three choices, the one you recommend first) so the owner is alerted and can tap. A push, a merge or a sandbox widening still waits for the owner's approval card: ask for it as usual and do not work around it. Do not mark a task complete yourself.\n\n",

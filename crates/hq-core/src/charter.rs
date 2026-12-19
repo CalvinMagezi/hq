@@ -581,6 +581,42 @@ impl Charter {
         None
     }
 
+    /// The Publish rule, shared with CI and lane work: the repository is a charter's, the computer
+    /// is one of its computers, and the branch is an `hq/` one, never a default branch (which is the
+    /// floor's merge).
+    fn branch_of_a_charter_repo(
+        &self,
+        t: &Target<'_>,
+        host: Result<(), Cover>,
+    ) -> Result<(), Cover> {
+        let outside = Cover::Outside;
+        let Some(repo) = t.repo.filter(|r| self.covers_repo(r)) else {
+            return Err(outside(format!(
+                "the charter publishes to {} only",
+                if self.scope.repos.is_empty() {
+                    "no repository".to_string()
+                } else {
+                    self.scope.repos.join(", ")
+                }
+            )));
+        };
+        host?;
+        if let Some(branch) = t.branch {
+            let ok = DestinationBinding::new(repo, repo, &format!("{BRANCH_PREFIX}*"))
+                .is_some_and(|b| b.allows_branch(branch));
+            if !ok {
+                return Err(if is_protected_branch(branch, None) {
+                    Cover::Owner(Floor::Merge.why())
+                } else {
+                    outside(format!(
+                        "the charter pushes {BRANCH_PREFIX} branches only, not {branch}"
+                    ))
+                });
+            }
+        }
+        Ok(())
+    }
+
     /// Whether this charter lets `act` happen without asking the owner. The floor is checked first
     /// and nothing below it can cover it. `Outside` means ask as usual; it is never a refusal.
     pub fn covers(&self, act: &Act<'_>, state: &State) -> Cover {
@@ -627,35 +663,21 @@ impl Charter {
                 }
             }
             Class::Publish => {
-                let Some(repo) = t.repo.filter(|r| self.covers_repo(r)) else {
-                    return outside(format!(
-                        "the charter publishes to {} only",
-                        if self.scope.repos.is_empty() {
-                            "no repository".to_string()
-                        } else {
-                            self.scope.repos.join(", ")
-                        }
-                    ));
-                };
-                if let Err(c) = host_ok(t.host) {
+                if let Err(c) = self.branch_of_a_charter_repo(t, host_ok(t.host)) {
                     return c;
                 }
-                // A push or pull request is for an hq/ branch of a charter repository, never the
-                // default branch, which is the floor's merge.
-                if let Some(branch) = t.branch {
-                    let ok = DestinationBinding::new(repo, repo, &format!("{BRANCH_PREFIX}*"))
-                        .is_some_and(|b| b.allows_branch(branch));
-                    if !ok {
-                        return if is_protected_branch(branch, None) {
-                            Cover::Owner(Floor::Merge.why())
-                        } else {
-                            outside(format!(
-                                "the charter pushes {BRANCH_PREFIX} branches only, not {branch}"
-                            ))
-                        };
+            }
+            // CI and lane work: the fix, the rebase and the lane move all happen on an hq/ branch
+            // of a charter repository, or on a helper this chat started. Never a default branch.
+            Class::CiAndLane => match t.repo {
+                Some(_) => {
+                    if let Err(c) = self.branch_of_a_charter_repo(t, host_ok(t.host)) {
+                        return c;
                     }
                 }
-            }
+                None if t.own_helper => {}
+                None => return outside("that is not a helper this charter's chat started".into()),
+            },
             Class::TasksAndWatches => {
                 if let Some(task) = t.task
                     && !self.covers_task(task)
@@ -681,7 +703,7 @@ impl Charter {
                 Some(task) if self.covers_task(task) => {}
                 _ => return outside("that task is not in the charter's initiative".into()),
             },
-            Class::DriverLimits | Class::FollowUp | Class::CiAndLane => {}
+            Class::DriverLimits | Class::FollowUp => {}
         }
         Cover::Covered
     }

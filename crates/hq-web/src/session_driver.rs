@@ -191,7 +191,8 @@ async fn handle_due(
         let arc = Arc::new(state.db.clone());
         let line = hq_tools::harness_session::failover::moved_line(&arc, &row)
             .unwrap_or_else(|| headline(&row, task.as_ref(), &reason));
-        let text = format!("{line}{}", task_sentence(task.as_ref()));
+        let note = charter::lane_move_note(&state.db, &thread).unwrap_or_default();
+        let text = format!("{line}{}{note}", task_sentence(task.as_ref()));
         crate::ws::post_assistant_message(
             state,
             &thread,
@@ -206,7 +207,8 @@ async fn handle_due(
         let arc = Arc::new(state.db.clone());
         let line = hq_tools::harness_session::handover::engine::handed_over_line(&arc, &row)
             .unwrap_or_else(|| headline(&row, task.as_ref(), &reason));
-        let text = format!("{line}{}", task_sentence(task.as_ref()));
+        let note = charter::lane_move_note(&state.db, &thread).unwrap_or_default();
+        let text = format!("{line}{}{note}", task_sentence(task.as_ref()));
         crate::ws::post_assistant_message(
             state,
             &thread,

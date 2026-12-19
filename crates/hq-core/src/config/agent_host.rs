@@ -835,6 +835,13 @@ pub struct HarnessProfileConfig {
     /// `pi`, `qwen` and `kimi` light, the rest standard).
     #[serde(default)]
     pub weight: Option<String>,
+
+    /// Whether this lane is paid by the call (an API key, a gateway that bills tokens) instead of a
+    /// plan with an allowance. Routing keeps a metered lane behind every lane that costs nothing
+    /// extra, so it takes work only when no plan lane can. Unset is `true` when the profile's `env`
+    /// carries a non-empty `*_API_KEY`, and `false` otherwise; `true` or `false` here overrides that.
+    #[serde(default)]
+    pub metered: Option<bool>,
 }
 
 /// A command that prints one `LaneQuota` JSON object on stdout.

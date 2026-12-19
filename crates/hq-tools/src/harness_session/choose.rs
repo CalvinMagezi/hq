@@ -265,6 +265,9 @@ pub struct Lane {
     /// `Some(why)` when the agent shares a meter with HQ's brain: it is used only when no other
     /// agent can take the work.
     pub reserved: Option<String>,
+    /// True when the lane is paid by the call (`metered::is_metered`): it still takes work, but
+    /// after every lane that costs nothing extra, so a plan's allowance is spent first.
+    pub metered: bool,
 }
 
 /// The agent chosen, why, what was passed over, and the usable agents after it (tried in turn if
@@ -332,6 +335,20 @@ pub fn pick_with(
         && was.name != now.name
     {
         reason = why_first(was, now, ctx);
+    }
+    // A lane paid by the call goes behind every lane that costs nothing extra, so a plan's
+    // allowance is spent first. The stricter rules below (reliability, silence, review
+    // independence, the brain's meter) still decide over it.
+    let (plan, paid): (Vec<&Lane>, Vec<&Lane>) = usable.iter().partition(|l| !l.metered);
+    if !plan.is_empty()
+        && !paid.is_empty()
+        && let Some(first) = usable.first().filter(|l| l.metered)
+    {
+        reason = format!(
+            "{} is paid by the call, so {} goes first",
+            first.name, plan[0].name
+        );
+        usable = plan.into_iter().chain(paid).collect();
     }
     // Bounded reliability demotion: a lane with >=3 runs and >40% crash or zero-diff exits goes
     // behind reliable lanes, never hard-blocked so it can recover.
@@ -647,7 +664,7 @@ pub fn lanes_for(
 ) -> Vec<Lane> {
     let mut lanes = lanes_for_with(db, cfg, host, purpose, allowed, &Context::default());
     // These callers take the first usable lane; `pick_with` orders reserved ones itself.
-    lanes.sort_by_key(|l| l.reserved.is_some());
+    lanes.sort_by_key(|l| (l.reserved.is_some(), l.metered));
     lanes
 }
 
@@ -716,6 +733,7 @@ pub fn lanes_for_with(
             });
             let review_score = ctx.review_score(&name);
             let reserved = super::brain_guard::reserved_why(cfg, &name);
+            let metered = super::metered::is_metered(&cfg.agent_host, &name);
             let unusable = match &reserved {
                 Some(why) if hard_cap && unusable.is_none() => Some(format!("{why} (hard cap)")),
                 _ => unusable,
@@ -747,6 +765,7 @@ pub fn lanes_for_with(
                 stack_affinity,
                 review_score,
                 reserved,
+                metered,
             }
         })
         .collect()
@@ -886,6 +905,7 @@ mod tests {
             stack_affinity: 0,
             review_score: 0,
             reserved: None,
+            metered: false,
         }
     }
 
@@ -1090,6 +1110,25 @@ mod tests {
         // Without a known lane the unknown one still beats the one running out.
         let two = [lanes[0].clone(), lanes[1].clone()];
         assert_eq!(pick(&two, 3, &[]).unwrap().harness, "unknown");
+    }
+
+    #[test]
+    fn a_lane_paid_by_the_call_goes_behind_plan_lanes_but_still_takes_work_alone() {
+        let metered = Lane {
+            metered: true,
+            ..with_room("gateway", 99)
+        };
+        let c = pick(&[metered.clone(), with_room("codex", 10)], 3, &[]).unwrap();
+        assert_eq!(c.harness, "codex");
+        assert!(c.reason.contains("paid by the call"), "{}", c.reason);
+        assert_eq!(c.then, vec!["gateway".to_string()]);
+        // Nothing else usable: it is chosen, never dropped.
+        let gone = Lane {
+            unusable: Some("full".into()),
+            ..with_room("codex", 10)
+        };
+        let c = pick(&[metered, gone], 3, &[]).unwrap();
+        assert_eq!(c.harness, "gateway");
     }
 
     #[test]

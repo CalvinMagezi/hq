@@ -1,4 +1,6 @@
-use super::super::charter::{ended_line, is_clean_finish, no_progress_ends, scope, section};
+use super::super::charter::{
+    ended_line, is_clean_finish, lane_move_note, no_progress_ends, scope, section,
+};
 use super::*;
 use hq_core::charter::{Charter, Class, Fields, Scope};
 use hq_db::charters::Row;
@@ -190,4 +192,74 @@ fn a_helper_that_reported_done_and_went_idle_is_listed_for_the_charter_close() {
         .with_conn(|c| registry::settle::keep(c, "hs-w"))
         .unwrap();
     assert_eq!(listed(&state), 0);
+}
+
+#[test]
+fn a_charter_that_covers_follow_ups_wakes_hq_for_a_helper_that_finished_with_its_task_in_progress()
+{
+    let state = test_state();
+    let (thread, _) = closed_clean(&state, t::STATUS_IN_PROGRESS);
+    let reason = registry::settle::WAKE_REPORTED_DONE;
+    // Without a charter the status is left to surface as it always did.
+    assert!(matches!(assess_now(&state, reason), chain::Close::Ignore));
+    // A charter that leaves the row out changes nothing.
+    let row = charter_for(&state, &thread, Some(vec![Class::DriverLimits]), 3);
+    assert!(matches!(assess_now(&state, reason), chain::Close::Ignore));
+    hq_db::charters::end(
+        &state.db,
+        &row.id,
+        hq_core::charter::EndWhy::Stopped,
+        chrono::Utc::now().timestamp(),
+    )
+    .unwrap();
+    // With the row in, HQ is woken, and the prompt says what is covered and what to do.
+    charter_for(&state, &thread, None, 3);
+    let facts = expect_wake(assess_now(&state, reason));
+    assert!(facts.follow_up);
+    let text = chain::section(&facts);
+    assert!(text.contains("still in progress") && text.contains("harness_session_resume"));
+    assert!(text.contains("do not ask the owner") && !text.contains("freed task"));
+    assert!(text.contains("Do not mark a task complete yourself"));
+}
+
+#[test]
+fn a_helper_whose_task_is_at_review_is_a_close_not_a_follow_up() {
+    let state = test_state();
+    let (thread, _) = closed_clean(&state, t::STATUS_READY_FOR_REVIEW);
+    charter_for(&state, &thread, None, 3);
+    let facts = expect_wake(assess_now(&state, registry::settle::WAKE_REPORTED_DONE));
+    assert!(!facts.follow_up);
+    assert!(chain::section(&facts).contains("freed task"));
+}
+
+#[test]
+fn a_task_that_is_not_in_progress_is_never_a_follow_up() {
+    let state = test_state();
+    let (thread, _) = closed_clean(&state, t::STATUS_BLOCKED);
+    charter_for(&state, &thread, None, 3);
+    assert!(matches!(
+        assess_now(&state, registry::settle::WAKE_REPORTED_DONE),
+        chain::Close::Ignore
+    ));
+}
+
+#[test]
+fn a_lane_move_inside_a_charter_is_explained_once_and_never_without_one() {
+    let state = test_state();
+    assert!(lane_move_note(&state.db, "thread-a").is_none());
+    let first = charter_for(&state, "thread-a", None, 3);
+    let note = lane_move_note(&state.db, "thread-a").expect("first move is explained");
+    assert!(
+        note.contains("charter carries on") && note.contains("once"),
+        "{note}"
+    );
+    assert!(lane_move_note(&state.db, "thread-a").is_none());
+    // Another chat has its own charter and its own first note.
+    assert!(lane_move_note(&state.db, "thread-b").is_none());
+    charter_for(&state, "thread-b", None, 3);
+    assert!(lane_move_note(&state.db, "thread-b").is_some());
+    // A new charter in the same chat (a second start replaces the first) is told once more.
+    hq_db::charters::end(&state.db, &first.id, hq_core::charter::EndWhy::Done, 0).ok();
+    charter_for(&state, "thread-a", None, 3);
+    assert!(lane_move_note(&state.db, "thread-a").is_some());
 }

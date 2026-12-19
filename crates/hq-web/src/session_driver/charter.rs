@@ -90,6 +90,36 @@ pub(super) fn ended_line(row: &Row) -> String {
     )
 }
 
+/// Audit class of the one-time lane-move note (a row of the charter's own log, no migration).
+const LANE_MOVED: &str = "lane_moved";
+
+/// The sentence added to the first "work moved to another lane" line of a charter, and `None`
+/// when the chat has no charter in force or already read it. Said once per charter: later moves
+/// post their plain line alone.
+pub(super) fn lane_move_note(db: &hq_db::Database, thread: &str) -> Option<&'static str> {
+    let now = chrono::Utc::now().timestamp();
+    let row = hq_db::charters::active_for_scope(db, &scope(thread), now)
+        .ok()
+        .flatten()?;
+    let told = hq_db::charters::log(db, &row.id, 200)
+        .ok()?
+        .iter()
+        .any(|e| e.class == LANE_MOVED);
+    if told {
+        return None;
+    }
+    hq_db::charters::append(
+        db,
+        &row.id,
+        (LANE_MOVED, "lane_move", &row.goal, "covered", "told once"),
+        now,
+    )
+    .ok()?;
+    Some(
+        " The charter carries on: while it lasts HQ moves work between agents by what each allowance has left, and tells you this once, not at every move.",
+    )
+}
+
 /// Whether a finished helper is plainly clean: it reported done with nothing it was unsure of, and
 /// its task is waiting for review or complete.
 pub(super) fn is_clean_finish(

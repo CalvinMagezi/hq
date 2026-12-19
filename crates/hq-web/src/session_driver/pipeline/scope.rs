@@ -83,12 +83,52 @@ pub(super) async fn resolve_pr(
         return None;
     }
     let origin = ctx.ops.origin_repo(&row.host, folder).await?;
-    (origin.eq_ignore_ascii_case(repo) && granted(ctx, &origin, branch)).then(|| Scope {
+    (origin.eq_ignore_ascii_case(repo)
+        && (granted(ctx, &origin, branch) || chartered(ctx, &row.host, &origin, branch)))
+    .then(|| Scope {
         host: row.host.clone(),
         folder: folder.to_string(),
         branch: branch.to_string(),
         card: None,
     })
+}
+
+/// Whether the chat's charter covers CI and lane work (a CI fix, a rebase) on `branch` of `repo`
+/// on `host` (`docs/security/CHARTERS.md`, row 10): an `hq/` branch of a charter repository, on one
+/// of its computers. Each answer is logged against the charter. Used only for a pull request that
+/// is already open: a charter is no grant for starting a task's builder through the pipeline.
+fn chartered(ctx: &Ctx<'_>, host: &str, repo: &str, branch: &str) -> bool {
+    use hq_core::charter::{Act, Class, Target};
+    let scope = format!("web:{}", ctx.thread);
+    let Ok(Some(row)) = hq_db::charters::active_for_scope(ctx.db, &scope, ctx.now) else {
+        return false;
+    };
+    let Ok(charter) = row.charter() else {
+        return false;
+    };
+    let act = Act::work(
+        Class::CiAndLane,
+        Target {
+            host: Some(host),
+            repo: Some(repo),
+            branch: Some(branch),
+            ..Target::default()
+        },
+    );
+    let verdict = charter.covers(&act, &row.state(ctx.now));
+    let _ = hq_db::charters::append(
+        ctx.db,
+        &row.id,
+        (
+            Class::CiAndLane.as_str(),
+            "pipeline_ci_fix",
+            &format!("{repo} {branch}"),
+            verdict.verdict(),
+            verdict.why(),
+        ),
+        ctx.now,
+    );
+    verdict.is_covered()
 }
 
 /// Whether the owner allowed automated work on `branch` of `repo`: listed for HQ's writes, or
