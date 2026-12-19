@@ -1,0 +1,1 @@
+**A computer connecting or a budget line no longer re-bills the whole chat.** The skills that need a paired computer and the "budget nearly used" note moved from the cached system prompt into the per-turn note, so they cannot change the front of the request between turns.

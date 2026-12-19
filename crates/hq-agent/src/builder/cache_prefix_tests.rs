@@ -264,3 +264,88 @@ async fn a_web_chat_prompt_carries_the_clarity_rule_and_names_ask_owner() {
     assert_eq!(front_of(&again).await, front);
     drop(db);
 }
+
+/// A budget crossing its line used to put a note in the system message, so the first turn after
+/// it re-billed the whole cached history. It now rides in the per-turn note.
+#[tokio::test]
+async fn a_budget_note_rides_in_the_turn_note_and_never_moves_the_front() {
+    let (dir, db) = vault();
+    let mut config = phone_config(dir.path());
+    config.budgets = serde_yaml::from_str(
+        "guidance: true\nbudgets:\n  - {name: month, scope: global, period: month, limit_usd: 10}\n",
+    )
+    .unwrap();
+
+    let before = build(&config, |b| b).await;
+    assert!(
+        before
+            .turn_context()
+            .is_none_or(|c| !c.contains("Budget note"))
+    );
+    let front_before = front_of(&before).await;
+
+    let mut spent = hq_db::task_outcomes::TaskOutcome::now("s", 0, "m", "haiku", "chat");
+    spent.cost_usd = 9.5;
+    db.with_conn(|c| hq_db::task_outcomes::insert(c, &spent))
+        .unwrap();
+
+    let after = build(&config, |b| b).await;
+    assert!(
+        after
+            .turn_context()
+            .is_some_and(|c| c.contains("Budget note")),
+        "the note is in the per-turn context: {:?}",
+        after.turn_context()
+    );
+    assert_eq!(
+        front_before,
+        front_of(&after).await,
+        "crossing a budget line moved the front"
+    );
+}
+
+/// A skill that needs a computer is in the catalog only while one is connected. Its line used to
+/// sit in the system message, so a computer coming or going moved the front.
+#[tokio::test]
+async fn a_computer_connecting_adds_skill_lines_to_the_turn_note_not_the_front() {
+    let (dir, db) = vault();
+    let skill = dir.path().join("skills").join("laptop-only");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: laptop-only\ndescription: \"Do a thing on the paired computer\"\nrequires:\n  host: default\n---\nbody\n",
+    )
+    .unwrap();
+    let config = phone_config(dir.path());
+
+    let alone = build(&config, |b| b).await;
+    let front_alone = front_of(&alone).await;
+    assert!(!front_alone.contains("laptop-only"));
+    assert!(
+        alone
+            .turn_context()
+            .is_none_or(|c| !c.contains("laptop-only"))
+    );
+
+    hq_db::host_builds::note_answered(
+        &db,
+        "laptop",
+        "1.0.0",
+        "abc",
+        chrono::Utc::now().timestamp(),
+    )
+    .unwrap();
+    let connected = build(&config, |b| b).await;
+    assert_eq!(
+        front_alone,
+        front_of(&connected).await,
+        "a computer connecting moved the front"
+    );
+    assert!(
+        connected
+            .turn_context()
+            .is_some_and(|c| c.contains("laptop-only")),
+        "the skill line is in the per-turn note: {:?}",
+        connected.turn_context()
+    );
+}

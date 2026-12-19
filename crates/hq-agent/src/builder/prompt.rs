@@ -52,6 +52,7 @@ impl SessionBuilder {
                 .unwrap_or_default();
 
             let soul_with_user = self.compose_soul(&inputs);
+            let budget_note = self.budget_note(&inputs);
 
             // Dynamic memory from MemoryQuerier (merged with static MEMORY.md).
             // The always-on list of the most important memories stays only while recall is
@@ -136,12 +137,16 @@ impl SessionBuilder {
             let connected = connected_hosts(&inputs.shared_db);
             let skill_index =
                 hq_tools::skills::SkillHintIndex::build_for_hosts(&skills_dir, &connected);
+            // The system prompt is a cached prefix, so its catalog is the host-free one; the
+            // skills a connected computer adds ride in the per-turn note.
+            let prefix_index = hq_tools::skills::SkillHintIndex::build_for_hosts(&skills_dir, &[]);
+            let host_lines = skill_index.catalog_lines_beyond(&prefix_index);
             // Catalog only: hint matching needs the user's instruction, which
             // does not exist yet. The session runs the match itself on the
             // first turn (`enrich_with_matching_skills`) — passing an empty
             // instruction here is why no skill had ever auto-loaded.
             let (enriched, _) = hq_tools::skills::enrich_system_prompt(
-                &skill_index,
+                &prefix_index,
                 &system_prompt,
                 "",
                 None,
@@ -149,8 +154,30 @@ impl SessionBuilder {
             );
             session.set_system_prompt(enriched);
             session.set_skill_index(std::sync::Arc::new(skill_index), MAX_SKILL_TOKENS);
+            // What changes between turns goes in the per-turn note, after the cached prefix.
+            let per_turn: Vec<String> = [budget_note, host_lines].into_iter().flatten().collect();
+            if !per_turn.is_empty() {
+                let extra = per_turn.join("\n");
+                let note = match session.turn_context() {
+                    Some(existing) => format!("{existing}\n{extra}"),
+                    None => extra,
+                };
+                session.set_turn_context(note);
+            }
         }
     }
+    /// Opt-in: tell the model when a budget is nearly used up. It changes as spending crosses a
+    /// line, so it rides in the per-turn note and never in the cached system prompt.
+    fn budget_note(&self, inputs: &PromptInputs<'_>) -> Option<String> {
+        let db = inputs.shared_db.as_ref()?;
+        hq_tools::usage_forecast::budget_note(
+            db,
+            &self.config.budgets,
+            chrono::Utc::now().timestamp(),
+        )
+        .map(|note| note.trim().to_string())
+    }
+
     /// The soul text a session starts from: the soul file with the owner's user model, who and where
     /// HQ is, and the notes for this interface, budget and capabilities.
     fn compose_soul(&self, inputs: &PromptInputs<'_>) -> String {
@@ -173,17 +200,6 @@ impl SessionBuilder {
             soul_with_user.push_str(WEB_CHART_GUIDANCE);
             soul_with_user.push_str(QUICK_REPLY_GUIDANCE);
             soul_with_user.push_str(ASK_OWNER_GUIDANCE);
-        }
-
-        // Opt-in: tell the model when a budget is nearly used up.
-        if let Some(db) = &inputs.shared_db
-            && let Some(note) = hq_tools::usage_forecast::budget_note(
-                db,
-                &self.config.budgets,
-                chrono::Utc::now().timestamp(),
-            )
-        {
-            soul_with_user.push_str(&note);
         }
 
         if let Some(block) = inputs.capability_block.as_ref() {
