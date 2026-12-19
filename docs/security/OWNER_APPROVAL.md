@@ -129,8 +129,9 @@ Inbox, and its questions and answers live in `owner_asks` (`sql/230_owner_asks.s
   owner's side) and `refused` (why nothing was done; then `send` is ignored). Every app sends `send` itself,
   once, as the owner's own message in the one chat under client id `local-ask-<ask_id>` (HQ drops a repeat), whether
   the answer came from the card, a notice button, the Today widget or the watch. The server returns `send` only
-  from the call that records the answer, never on the 409. The sentence is a message like any the owner types: it
-  carries the owner's authority only because the owner's device sent it after the owner's tap.
+  from the call that records the answer, never on the 409. The sentence arrives in the chat as the owner's own
+  words, so the server builds it from fixed words and the owner's choice, never from the ask's own text (a
+  model wrote that), and no model call can reach the route that returns it.
 - **Typed text is the owner's words,** quoted to the model as theirs, never as HQ's instruction.
 - **Risk is worked out by HQ.** Any sensitive word in the ask (`quick_replies::is_sensitive`: money,
   delete, publish, access, credentials) makes it R2 whatever the model says; the model may only say
