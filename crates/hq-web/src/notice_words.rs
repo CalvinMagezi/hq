@@ -4,6 +4,7 @@
 //! the host of a fetch), never from words a model wrote, so a watch and its history keep a label and
 //! no arguments, paths or message text.
 
+use hq_tool_api::traits::{self, Trait};
 use serde_json::{Value, json};
 
 /// The longest wrist line, in characters. A watch cuts anything longer in its own place.
@@ -42,35 +43,6 @@ impl Tier {
         }
     }
 }
-
-/// Tools that only look, so allowing one changes nothing.
-const R0_TOOLS: &[&str] = &["calendar_list_events", "contacts_search"];
-
-/// Tools that change something small and bounded outside HQ's own notes.
-const R1_TOOLS: &[&str] = &[
-    "calendar_create_event",
-    "calendar_update_event",
-    "git_commit",
-    "routine",
-    "watch_create",
-    "web_fetch",
-];
-
-/// Tools that change who or what can reach HQ, or HQ itself.
-const R3_TOOLS: &[&str] = &[
-    "config_edit",
-    "remote_mcp_add",
-    "remote_mcp_remove",
-    "host_add",
-    "self_update_install",
-    "self_update_rollback",
-    "skill_manage",
-    "slash_command_manage",
-    "my_tool",
-    "helper_setup",
-    "task_lifecycle_set",
-    "model_switch",
-];
 
 /// The name of a kind of ask, with no argument in it. A tool with no line here is "A tool call".
 fn tool_label(tool: &str) -> &'static str {
@@ -115,15 +87,15 @@ fn tool_label(tool: &str) -> &'static str {
 /// An ask HQ marks as losing something, one that must be read first, or one a chat made after
 /// reading outside text is R2 whatever the tool is, and a tool nobody classified is R2.
 fn approval_tier(tool: &str, loses: bool, read_first: bool, tainted: bool) -> Tier {
-    if R3_TOOLS.contains(&tool) {
+    if traits::has(tool, Trait::NoticeR3) {
         return Tier::R3;
     }
     if loses || read_first || tainted {
         return Tier::R2;
     }
-    if R0_TOOLS.contains(&tool) {
+    if traits::has(tool, Trait::NoticeR0) {
         Tier::R0
-    } else if R1_TOOLS.contains(&tool) {
+    } else if traits::has(tool, Trait::NoticeR1) {
         Tier::R1
     } else {
         Tier::R2

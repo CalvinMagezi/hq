@@ -458,7 +458,7 @@ agent_host:
   listed. Ask for it with `policy: cloud-plan`. An entry of the same name in your config replaces a built-in.
   HQ's own session tools are answered under every policy, `none` included: `hq_discover`, and `hq_call` of
   `report_done`, `report_blocked`, `report_review`, the task, message, roster and scoped context tools
-  (`policy::OWN_TOOLS_WITHOUT_ASKING`, a subset of the session server's own list). `harness_session_publish`,
+  (`policy::Trait::OwnToolNoAsk`, a subset of the session server's own list). `harness_session_publish`,
   `harness_session_request_merge` and `agent_delegate` still ask, and so does a gateway call whose inner tool
   the agent does not show, or one named for another server.
   A session started by another session may run only under a policy no wider than its
@@ -1390,7 +1390,7 @@ Not covered: a helper that goes silent while still showing `working` is the stal
 
 ## When a helper is stuck (`report_blocked`)
 
-A helper's token opens a short list of tools (`SESSION_ALLOWLIST` in `crates/hq-mcp/src/gateway.rs`), not
+A helper's token opens a short list of tools (`session_allowlist()` in `crates/hq-mcp/src/gateway.rs`), not
 the catalog, and HQ moves its task itself: ready for review when its turn ends, blocked if it exits or
 stops at an error. So a helper is told, on connect (the MCP instructions of a session token) and in the
 brief of a narrowed start (`HELPER_GUIDE`), to read notes with `context_read` (a page at a time: every result says whether it is COMPLETE or PARTIAL and where `next_offset` points, and a helper reads until it is null before judging a note, or says in its task comment which parts it did not read), to comment with

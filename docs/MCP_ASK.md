@@ -77,7 +77,7 @@ background-turn lookups and the code-intelligence tools
 skills and web search and fetch remain. The full key's read-only turns keep the whole read-only set.
 
 A **claude.ai connector** ask in `read_only` mode loses the same tools plus every tool a connector
-may call only with the owner's approval (`hq_mcp::gateway::CONNECTOR_CONFIRM_TOOLS`: `host_read`,
+may call only with the owner's approval (`hq_mcp::gateway::connector_confirm_tools()`: `host_read`,
 the convert and OCR tools, `list_dir`, the git tools and the rest). Ask turns run without owner
 approval, so without this a read-only question would reach what the connector itself has to ask
 for. The scope comes from the `_hq_connector` marker the gateway sets, never from an argument. A

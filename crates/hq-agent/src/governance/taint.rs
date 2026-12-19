@@ -2,60 +2,11 @@
 //! written, later privileged calls are held to a stricter policy no matter
 //! what the model says.
 
+use hq_tool_api::traits::{self, Trait};
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
-
-/// Tools whose results carry text from outside the operator's control: the
-/// web, email, converted documents, other agents' mailboxes, terminal output
-/// of other agents, and vault notes (which hold clipped pages and mail).
-const UNTRUSTED_SOURCE_TOOLS: &[&str] = &[
-    "web_fetch",
-    "web_search",
-    "github_read",
-    "github_clone",
-    "google_workspace",
-    "convert_to_markdown",
-    "vault_import",
-    // A workbook, document or deck someone else made, opened as a note.
-    "office_open",
-    // The pages of a note, drawn and shown: a picture can carry words as text can.
-    "office_check",
-    "ocr_extract_text",
-    // A picture can carry words (a screenshot of a page) as text can.
-    "look_at_image",
-    "harness_session_logs",
-    "harness_session_pending",
-    "harness_session_events",
-    "task_decisions",
-    "host_read",
-    // What a command printed on the owner's computer: a pull request's text, a file, a log.
-    "host_run",
-    // What a web page said, read in a test lane. Starting and finishing a run stay clean (`stays_clean`).
-    "e2e",
-    // What a tab said, read in the owner's own Chrome. Naming a profile, focusing, opening and
-    // closing a tab stay clean (`stays_clean`).
-    "browser",
-    // What a tool that reads folders printed. One with no folders stays clean (`stays_clean`).
-    "my_tool",
-    "session_search",
-    "history_restore",
-    // The summary is clean (`stays_clean`); the topic's own messages are not.
-    "topic_read",
-    "tool_output_read",
-    "vault_read",
-    "vault_batch_read",
-    "vault_read_section",
-    "vault_search",
-    "vault_find",
-    "vault_find_similar",
-    "vault_context",
-    "context_packet",
-    "subagent_run_status",
-    "subagent_run_result",
-    "hq",
-];
 
 /// The source a local read-only look on the owner's computer (`ls`, `cat`, `git log` inside a
 /// project folder) leaves behind. Its text may come from other people, so the chat counts as
@@ -242,7 +193,7 @@ const UNTRUSTED_SOURCE_CATEGORY: &str = "remote_mcp";
 /// is one: calendar titles and message senders come from other people.
 pub fn is_untrusted_source(tool_name: &str, category: &str) -> bool {
     category == UNTRUSTED_SOURCE_CATEGORY
-        || UNTRUSTED_SOURCE_TOOLS.contains(&tool_name)
+        || traits::has(tool_name, Trait::UntrustedSource)
         || hq_tools::device_actions::is_untrusted_source(tool_name)
 }
 

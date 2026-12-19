@@ -128,7 +128,7 @@ mod tests {
         ];
         let vault = tempfile::TempDir::new().unwrap();
         let registry = real_registry(&vault);
-        let missing: Vec<_> = crate::gateway::CONNECTOR_CONFIRM_TOOLS
+        let missing: Vec<_> = crate::gateway::connector_confirm_tools()
             .iter()
             .filter(|name| registry.get(name).is_none() && !OPTIONAL.contains(name))
             .collect();
@@ -262,11 +262,11 @@ mod tests {
         let registry = real_registry(&vault);
 
         for (scope, list) in [
-            ("spark", crate::gateway::SPARK_READONLY_ALLOWLIST),
-            ("handoff", crate::gateway::HANDOFF_ALLOWLIST),
-            ("tasks", crate::gateway::TASKS_ALLOWLIST),
-            ("notes", crate::gateway::NOTES_ALLOWLIST),
-            ("presence", crate::gateway::PRESENCE_ALLOWLIST),
+            ("spark", crate::gateway::spark_readonly_allowlist()),
+            ("handoff", crate::gateway::handoff_allowlist()),
+            ("tasks", crate::gateway::tasks_allowlist()),
+            ("notes", crate::gateway::notes_allowlist()),
+            ("presence", crate::gateway::presence_allowlist()),
         ] {
             for name in list {
                 assert!(
@@ -284,7 +284,7 @@ mod tests {
         std::fs::write(vault.path().join("secret.md"), "private note").unwrap();
         let registry = real_registry(&vault);
         let db = Database::open_memory().unwrap();
-        let tasks = Some(crate::gateway::TASKS_ALLOWLIST);
+        let tasks = Some(crate::gateway::tasks_allowlist());
 
         let call = |tool: &str, args: serde_json::Value| {
             serde_json::json!({"tool": tool, "args": args})

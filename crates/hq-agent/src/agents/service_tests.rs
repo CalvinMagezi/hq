@@ -323,7 +323,7 @@ fn a_confined_child_has_file_tools_and_no_shell() {
     assert!(
         confined
             .iter()
-            .all(|n| CONFINED_CHILD_TOOLS.contains(&n.as_str())),
+            .all(|n| hq_tool_api::traits::has(n, hq_tool_api::traits::Trait::ConfinedChild)),
         "{confined:?}"
     );
     assert!(!confined.iter().any(|n| n == "bash"));
@@ -351,7 +351,7 @@ fn an_explorer_has_only_tools_that_look() {
     assert!(!child_is_read_only(&ChildRequest::new("g", "look")));
     for confined in [true, false] {
         let looking = names(confined, true);
-        for denied in READ_ONLY_DENIED_TOOLS {
+        for denied in hq_tool_api::traits::names(hq_tool_api::traits::Trait::ReadOnlyDenied) {
             assert!(
                 !looking.iter().any(|n| n == denied),
                 "{denied} in {looking:?}"

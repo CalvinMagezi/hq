@@ -45,7 +45,7 @@ fn every_tool_that_changes_things_has_a_zone() {
         .collect();
     assert!(
         unclassified.is_empty(),
-        "these tools change things and have no zone. Decide whether the owner must approve them: add them to ZONE_B_TOOLS or ZONE_C_TOOLS, or to crates/hq-cli/tests/zone_a_tools.txt: {unclassified:?}"
+        "these tools change things and have no zone. Decide whether the owner must approve them: add them to Trait::ZoneB or Trait::ZoneC, or to crates/hq-cli/tests/zone_a_tools.txt: {unclassified:?}"
     );
 }
 

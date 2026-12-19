@@ -5349,6 +5349,8 @@ dependencies = [
 name = "hq-tool-catalogue"
 version = "0.9.1"
 dependencies = [
+ "anyhow",
+ "async-trait",
  "hq-core",
  "hq-db",
  "hq-tool-api",
@@ -5357,7 +5359,9 @@ dependencies = [
  "hq-tools-office",
  "hq-tools-web",
  "hq-vault",
+ "serde_json",
  "tempfile",
+ "tokio",
  "tracing",
  "uuid",
 ]

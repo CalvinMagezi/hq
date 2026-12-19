@@ -8,14 +8,14 @@ HQ-SEC-001, HQ-SEC-004 and HQ-SEC-005.
 
 `/mcp` needs `AGENTHQ_API_KEY` (full access), `AGENTHQ_SPARK_API_KEY` (a
 read-only tool allowlist that includes the vault, session logs and session events), `AGENTHQ_TASKS_API_KEY`
-(task tools only, listed in `hq_mcp::gateway::TASKS_ALLOWLIST`: list, get, create, update and
+(task tools only, listed in `hq_mcp::gateway::tasks_allowlist()`: list, get, create, update and
 comment on tasks, work them under a lease with `task_claim`, `task_next`, `task_heartbeat` and
 `task_release`, file or move many with `task_create_many` and `task_update_many`, read links and
 time, and list or create folders and initiatives) `AGENTHQ_NOTES_API_KEY` (the read-only set plus note writes and the task tools, as listed in
-`hq_mcp::gateway::NOTES_ALLOWLIST`; see `CONNECTOR_PROFILES.md`) or `AGENTHQ_HANDOFF_API_KEY` (the read-only set minus
+`hq_mcp::gateway::notes_allowlist()`; see `CONNECTOR_PROFILES.md`) or `AGENTHQ_HANDOFF_API_KEY` (the read-only set minus
 `harness_session_logs`, plus `task_create`, `task_update`, `task_comment_add`,
 `harness_session_spawn`, `work_intake`, `hq_ask` and `hq_ask_result`, as listed in
-`hq_mcp::gateway::HANDOFF_ALLOWLIST`; no deletes, no session stop, resume,
+`hq_mcp::gateway::handoff_allowlist()`; no deletes, no session stop, resume,
 send or goal changes, no vault writes). **The handoff key is equivalent to
 code execution on every configured host**: a spawned `claude-code`
 session runs with permissions skipped. It cannot send to or read the output of

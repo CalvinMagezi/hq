@@ -6,6 +6,7 @@
 //! calls that could simply run (reads), or calls that deserve a person (outward and
 //! irreversible ones)?
 
+use hq_tool_api::traits::{self, Trait};
 use std::collections::BTreeMap;
 
 use hq_db::owner_approvals::{Outcome, Request, Why};
@@ -43,18 +44,9 @@ impl ApprovalClass {
     }
 }
 
-/// Tools that act on the world outside this machine, or cannot be taken back.
-const OUTWARD_TOOLS: &[&str] = &[
-    "git_pr",
-    "github_write",
-    "host_send",
-    "google_workspace",
-    "task_delete",
-];
-
 /// The class of a call by its tool and arguments.
 pub fn classify(tool: &str, args: &Value) -> ApprovalClass {
-    if OUTWARD_TOOLS.contains(&tool) {
+    if traits::has(tool, Trait::Outward) {
         return ApprovalClass::Outward;
     }
     match zone_of(tool) {

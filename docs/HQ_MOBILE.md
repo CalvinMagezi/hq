@@ -75,7 +75,7 @@ starts HQ.
 
 - Most tool schemas from each chat request. Every tool's full schema rides in every request, which
   on Full is about 114 KB. On Mobile only the daily tools send schemas (notes, tasks, the web,
-  session status and messages, skills, `notify_owner`; `MOBILE_EAGER_TOOLS` in
+  session status and messages, skills, `notify_owner`; `Trait::EagerPhone` in
   `crates/hq-agent/src/builder/tools.rs`). The rest are listed by name with a short hint, and the
   agent loads one with `tool_search` when it needs it; from then on it is declared like the
   others. A Mobile request is about 42 KB instead of 122 KB
