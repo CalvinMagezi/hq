@@ -213,7 +213,9 @@ pub(super) async fn publish_with(
     check_text(title, body)?;
     super::envelope::refuse_if_paused(db, session_id)?;
     if team && replace.is_some() {
-        bail!("a team's branch is published as it is; it cannot replace an earlier push");
+        bail!(
+            "a team's branch is published as it is and cannot replace an earlier push: call harness_session_publish with team true and no replace"
+        );
     }
     let mut host = Some(host);
     let mut reopened: Option<Host> = None;
