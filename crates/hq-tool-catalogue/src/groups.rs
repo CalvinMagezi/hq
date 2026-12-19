@@ -52,6 +52,7 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     spec("watches", Surfaces::Chat, watches).db(),
     spec("tasks", Surfaces::Both, tasks).db(),
     spec("presence", Surfaces::Mcp, presence).db(),
+    spec("explain", Surfaces::Mcp, explain).db(),
     spec("a2a", Surfaces::Mcp, a2a).db(),
     spec("ask", Surfaces::Mcp, ask).db(),
     // Skills, agents and the owner's own settings.
@@ -260,6 +261,18 @@ fn tasks(s: &ToolServices) -> Tools {
 
 fn presence(s: &ToolServices) -> Tools {
     vec![Box::new(hq_tools::presence::PresenceTool::new(s.db()))]
+}
+
+/// The debug call that says why a tool is or is not available to a caller.
+fn explain(s: &ToolServices) -> Tools {
+    match s.vault.clone() {
+        Some(vault) => vec![Box::new(crate::explain::ExplainTool::new(
+            vault,
+            s.db(),
+            s.config,
+        ))],
+        None => Vec::new(),
+    }
 }
 
 fn a2a(s: &ToolServices) -> Tools {

@@ -84,5 +84,5 @@ if it is too chatty.
 how its closing line is read, `mod.rs` the `routine` tool and its card text), the runner
 `crates/hq-web/src/routine_runner.rs` (it starts the same kind of turn as the session driver,
 `start_driver_turn`, in the main chat), and the close-out in `crates/hq-web/src/ws/mod.rs`
-(`close_routine_run`). The tool is in `ZONE_C_TOOLS`, `owner_attestation::ATTESTED_TOOLS` and the
+(`close_routine_run`). The tool is in `Trait::ZoneC`, `owner_attestation::ATTESTED_TOOLS` and the
 self-management table, so only the owner's own typed turn has it.

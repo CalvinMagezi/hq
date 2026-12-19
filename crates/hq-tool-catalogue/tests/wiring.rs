@@ -376,3 +376,50 @@ fn impl_hq_tool_for(text: &str) -> Vec<String> {
     }
     out
 }
+
+#[tokio::test]
+async fn explain_tool_visibility_says_where_a_tool_is_built_and_who_reaches_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = rich_config(dir.path());
+    let services = mcp_services(dir.path(), &config);
+    let tools = build_tools(&services);
+    let explain = tools
+        .iter()
+        .find(|t| t.name() == "explain_tool_visibility")
+        .expect("the MCP surface carries the explain call");
+    let out = explain
+        .execute(serde_json::json!({"tool": "vault_search"}))
+        .await
+        .unwrap();
+    assert_eq!(out["built_for_mcp_by"], "vault");
+    assert_eq!(out["built_for_chat_by"], "vault");
+    assert_eq!(out["result_taints_a_session"], true);
+    assert!(
+        out["scoped_keys_that_reach_it"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|k| k == "notes")
+    );
+    assert_eq!(out["phone_schema"], "eager: its schema goes out every turn");
+
+    // An old name resolves to the new tool, and a chat-only tool is not an MCP one.
+    let old = explain
+        .execute(serde_json::json!({"tool": "context_ask_hq"}))
+        .await
+        .unwrap();
+    assert_eq!(old["tool"], "context_find");
+    let chat_only = explain
+        .execute(serde_json::json!({"tool": "settings_show"}))
+        .await
+        .unwrap();
+    assert!(chat_only["built_for_mcp_by"].is_null());
+    assert_eq!(chat_only["built_for_chat_by"], "settings_show");
+    assert_eq!(chat_only["owner_approval"], "none");
+    let git = explain
+        .execute(serde_json::json!({"tool": "git_commit"}))
+        .await
+        .unwrap();
+    assert_eq!(git["owner_approval"], "zone B: the owner's tap");
+    assert_eq!(git["dropped_on_a_phone_install"], true);
+}

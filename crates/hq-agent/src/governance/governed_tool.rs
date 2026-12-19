@@ -1,6 +1,7 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use hq_core::types::{PermissionMode, ToolResult, ToolResultContent, ValidationResult};
+use hq_tool_api::traits::{self, Trait};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -151,7 +152,7 @@ impl GovernedTool {
     /// note was ever written by anyone else, an older indexed one is the owner's too. A result
     /// that is not whole JSON (cut short, an error) taints as before.
     fn owner_results_only(&self, result: &Result<ToolResult>) -> bool {
-        if !OWNER_RESULT_TOOLS.contains(&self.inner.name()) {
+        if !traits::has(self.inner.name(), Trait::OwnerResult) {
             return false;
         }
         let (Some(db), Some(root), Ok(tr)) = (&self.note_provenance, &self.vault_root, result)
@@ -1151,7 +1152,7 @@ impl GovernedTool {
             false => self.launch_tainted(),
         };
         if written_after_outside_text
-            && TASK_WRITE_TOOLS.contains(&tool_name)
+            && traits::has(tool_name, Trait::TaskWrite)
             && let Some(map) = args.as_object_mut()
         {
             map.insert(hq_tools::tasks::TAINTED_SESSION_ARG.into(), true.into());
@@ -1175,7 +1176,7 @@ impl GovernedTool {
         {
             return false;
         }
-        self.launch_tainted() && NARROWED_START_TOOLS.contains(&self.inner.name())
+        self.launch_tainted() && traits::has(self.inner.name(), Trait::NarrowedStart)
     }
 
     /// The refusal for a tainted `web_fetch` or `web_search` the web policy does not let through.
@@ -1202,35 +1203,6 @@ fn asked_after_outside_text(what: &str) -> String {
         "This chat has read outside text (a web page, a file or another agent), which someone else could have written, and this would {what}. Check it is what you asked for: it runs exactly as shown, and only if you approve."
     )
 }
-
-/// Tools whose results list addresses HQ itself saw arrive from outside.
-const SEEN_URL_SOURCES: &[&str] = &["web_search", "web_fetch"];
-
-/// Tools that write a task's text. A tainted session's writes mark the task `origin_tainted`.
-const TASK_WRITE_TOOLS: &[&str] = &[
-    "task_create",
-    "task_create_many",
-    "task_create_from_note",
-    "task_update",
-    "task_update_many",
-    // A reminder set after reading outside text is shown to the owner as such.
-    "remind_create",
-    "remind_update",
-    // Staged work made after outside text carries the same mark, so its card says so.
-    "handoff",
-];
-
-/// Tools that start, brief or delegate to another agent.
-const NARROWED_START_TOOLS: &[&str] = &[
-    "harness_session_spawn",
-    "work_intake",
-    "harness_session_resume",
-    // Stops one helper and starts the next on the same branch: a start like any other.
-    "helper_handover",
-    // Moves the same brief to the next lane: a start like any other.
-    "harness_session_failover",
-    "agent_delegate",
-];
 
 #[async_trait]
 impl AgentTool for GovernedTool {
@@ -1282,7 +1254,7 @@ impl AgentTool for GovernedTool {
         let repeat_advisory = self.repeat_call_tracker.record_call(tool_name, &args);
         let args = without_default_drive(tool_name, args, &self.taint);
         let mut result = self.execute_governed(id, args).await;
-        if SEEN_URL_SOURCES.contains(&tool_name)
+        if traits::has(tool_name, Trait::SeenUrlSource)
             && let Ok(tr) = &result
         {
             for part in &tr.content {
@@ -1301,8 +1273,6 @@ impl AgentTool for GovernedTool {
     }
 }
 
-/// Vault searches whose results name the notes they quote, so the taint can follow those notes.
-const OWNER_RESULT_TOOLS: &[&str] = &["vault_search", "vault_find", "vault_find_similar"];
 /// More paths than this in one result taints without checking each.
 const MAX_RESULT_PATHS: usize = 60;
 

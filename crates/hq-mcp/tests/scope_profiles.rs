@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use hq_core::config::HqConfig;
 use hq_db::Database;
-use hq_mcp::gateway::{NOTES_ALLOWLIST, SPARK_READONLY_ALLOWLIST, dispatch};
+use hq_mcp::gateway::{dispatch, notes_allowlist, spark_readonly_allowlist};
 use hq_mcp::registry::create_default_registry;
 use hq_tool_api::registry::ToolRegistry;
 use hq_vault::VaultClient;
@@ -94,7 +94,7 @@ fn assert_missing(denied: Result<CallToolResult, String>, tool: &str, who: &str)
 #[tokio::test]
 async fn the_read_profile_reads_and_nothing_else() {
     let s = setup();
-    let read = Some(SPARK_READONLY_ALLOWLIST);
+    let read = Some(spark_readonly_allowlist());
     assert!(ran(&call(&s, read, "vault_list", json!({})).await));
     for tool in [
         "vault_note",
@@ -117,7 +117,7 @@ async fn the_read_profile_reads_and_nothing_else() {
 #[tokio::test]
 async fn the_notes_profile_writes_notes_and_files_tasks_and_nothing_more() {
     let s = setup();
-    let notes = Some(NOTES_ALLOWLIST);
+    let notes = Some(notes_allowlist());
 
     // It writes a note and reads it back.
     let wrote = call(

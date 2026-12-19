@@ -4,22 +4,11 @@
 //! wait for the owner's approval (`OwnerApproval`); where nobody can be asked they do not run.
 //! See docs/security/PROMPT_INJECTION.md, "After the session has read outside text".
 
+use hq_tool_api::traits::{self, Trait};
 use serde_json::Value;
 
 use super::owner_approval::Zone;
 use super::taint::TaintTracker;
-
-/// Starting, briefing or typing into another agent: a tainted session without anyone to ask
-/// may never do these, whatever surface it runs on, because the other agent then acts on the
-/// injected text with its own tools.
-const NO_ASK_DENIED_TOOLS: &[&str] = &[
-    "harness_session_spawn",
-    "work_intake",
-    "harness_session_resume",
-    "helper_handover",
-    "agent_delegate",
-    "harness_session_send",
-];
 
 /// Bytes of path, query and fragment a tainted `web_fetch` may carry unasked. Ordinary page
 /// addresses (an article slug, a few tracking parameters) fit well under it; a paragraph of
@@ -405,7 +394,7 @@ pub(super) fn unasked_denial_for(
     if driver_send_allowed(tool, taint) {
         return None;
     }
-    let hands_work_over = NO_ASK_DENIED_TOOLS.contains(&tool);
+    let hands_work_over = traits::has(tool, Trait::NoAskDenied);
     let why = if hands_work_over {
         Some("would hand work to another agent".to_string())
     } else if taint.is_unattended() {
@@ -654,7 +643,7 @@ mod tests {
     #[test]
     fn with_nobody_to_ask_a_tainted_session_never_hands_work_to_another_agent() {
         let taint = tainted();
-        for tool in NO_ASK_DENIED_TOOLS {
+        for tool in traits::names(Trait::NoAskDenied) {
             let denial = unasked_denial(tool, &json!({}), &taint, false).expect(tool);
             assert!(denial.contains("left for the owner"), "{denial}");
         }

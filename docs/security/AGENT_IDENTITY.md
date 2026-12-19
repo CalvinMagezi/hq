@@ -19,7 +19,7 @@ work) is attributed to a session HQ launched, not to a name the agent typed.
    stays connected.
 4. `/mcp` accepts the secret like a key, but it identifies one session, only
    while that session is running, and only the tools in
-   `hq_mcp::gateway::SESSION_ALLOWLIST` (task reads, `task_comment_add`,
+   `hq_mcp::gateway::session_allowlist()` (task reads, `task_comment_add`,
    `harness_session_status`, `task_heartbeat` and `task_release` on the session's own lease only). Everything else, including vault reads, settings
    and session spawning, is refused. The gateway sets `_hq_caller_session` on the
    call, and removes any value a caller supplied itself, so a tool that reads it

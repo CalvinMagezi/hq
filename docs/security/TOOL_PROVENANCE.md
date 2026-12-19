@@ -99,6 +99,6 @@ A caller with the full MCP key (`AGENTHQ_API_KEY`) is the owner for every tool t
 it can run `bash`, edit files and call `config_edit` with `get` (a `set` still needs an approved card), because nothing can tell it
 from the owner. That is a decision, not a gap: guard the key like the owner's own login (a
 root-only env file, never in a repository or a chat). The self-managing tools above are not
-offered through the gateway, and the connector's confirm list (`CONNECTOR_CONFIRM_TOOLS`) still
+offered through the gateway, and the connector's confirm list (`connector_confirm_tools()`) still
 asks for a click on the tools it names. The read-only key (`AGENTHQ_SPARK_API_KEY`) has none of
 this.

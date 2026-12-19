@@ -32,7 +32,7 @@ impl ServeScope {
     pub fn allowlist(self) -> Option<&'static [&'static str]> {
         match self {
             Self::Full => None,
-            Self::Tasks => Some(hq_mcp::gateway::TASKS_ALLOWLIST),
+            Self::Tasks => Some(hq_mcp::gateway::tasks_allowlist()),
         }
     }
 
@@ -780,7 +780,7 @@ mod tests {
         assert!(ServeScope::Full.allowlist().is_none());
         assert_eq!(
             ServeScope::Tasks.allowlist(),
-            Some(hq_mcp::gateway::TASKS_ALLOWLIST)
+            Some(hq_mcp::gateway::tasks_allowlist())
         );
     }
 

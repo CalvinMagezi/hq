@@ -383,7 +383,7 @@ async fn weak_session_profile_has_far_fewer_tools_than_standard() {
         weak.tool_count() <= 16,
         "SessionProfile::Weak should keep only the small vault/dev shortcut \
          tool set (~9 tools tagged ToolPolicy::Weak, plus system_info and the \
-         5-tool CAPABILITY_FLOOR) — got {}",
+         5-tool Trait::CapabilityFloor) — got {}",
         weak.tool_count()
     );
     assert!(
@@ -462,7 +462,7 @@ fn harness_block_omits_the_catalog_when_not_weak() {
 async fn weak_profile_keeps_capability_floor() {
     let weak = build_measurement_session(SessionProfile::Weak).await;
     let names = weak.tool_names().await;
-    for required in CAPABILITY_FLOOR {
+    for required in hq_tool_api::traits::names(hq_tool_api::traits::Trait::CapabilityFloor) {
         assert!(
             names.iter().any(|n| n == required),
             "SessionProfile::Weak dropped {required}; have {names:?}"

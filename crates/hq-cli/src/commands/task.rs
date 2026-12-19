@@ -326,7 +326,7 @@ async fn call_peer(
     tool: &str,
     args: Value,
 ) -> Result<Value> {
-    if !hq_mcp::gateway::TASKS_ALLOWLIST.contains(&tool) {
+    if !hq_mcp::gateway::tasks_allowlist().contains(&tool) {
         bail!("`{tool}` is not a task tool");
     }
     let call = hq_tools_web::remote_mcp::call_named_server(
@@ -360,7 +360,7 @@ async fn call_local(config: &HqConfig, tool: &str, args: Value) -> Result<Value>
         &registry,
         tool,
         args,
-        Some(hq_mcp::gateway::TASKS_ALLOWLIST),
+        Some(hq_mcp::gateway::tasks_allowlist()),
     )
     .await
     .map_err(|e| anyhow::anyhow!("{e}"))
@@ -425,7 +425,7 @@ mod tests {
             },
         ] {
             let (tool, _) = call_for(&cmd, &mut no_stdin).unwrap();
-            assert!(hq_mcp::gateway::TASKS_ALLOWLIST.contains(&tool), "{tool}");
+            assert!(hq_mcp::gateway::tasks_allowlist().contains(&tool), "{tool}");
         }
     }
 
