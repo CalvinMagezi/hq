@@ -407,3 +407,73 @@ fn a_brief_nobody_opened_comes_back_with_its_asks_marked_still_waiting() {
     let text = serde_json::to_string(&stored.brief).unwrap();
     assert!(text.contains("Still waiting: "), "{text}");
 }
+
+fn charter_in_force(db: &Database, tasks: &[&str], classes: Option<Vec<hq_core::charter::Class>>) {
+    use hq_core::charter::{Charter, Fields, Scope};
+    let c = Charter::from_fields(Fields {
+        goal: "Build the launcher",
+        done: vec!["tests pass".into()],
+        scope: Scope {
+            hosts: vec!["laptop".into()],
+            folders: vec!["/work/app".into()],
+            repos: vec!["acme/app".into()],
+            tasks: tasks.iter().map(|t| t.to_string()).collect(),
+        },
+        classes,
+        ..Fields::default()
+    })
+    .unwrap();
+    hq_db::charters::create(db, "web:t1", &c, Utc::now().timestamp()).unwrap();
+}
+
+fn ready(id: &str) -> TaskRef {
+    TaskRef {
+        id: id.into(),
+        title: "Add the grid".into(),
+        tainted: false,
+    }
+}
+
+#[test]
+fn a_charter_lists_the_ready_tasks_of_its_scope_and_the_merge_cards_that_wait() {
+    let (db, _) = setup();
+    charter_in_force(&db, &["WK-3", "WK-4"], None);
+    let item =
+        hq_core::types::ValueItem::new("owner-approval", ValueKind::ActionNeeded, "Merge", "green")
+            .with_dedup_key("owner-approval:web:t1:pr_merge:abc".to_string());
+    hq_db::value_items::insert(&db, &item).unwrap();
+    hq_db::owner_approvals::record(
+        &db,
+        &item.id,
+        "pr_merge",
+        &serde_json::json!({"action": "merge", "repo": "acme/app", "number": 7}),
+    )
+    .unwrap();
+    let mut s = Signals {
+        ready: vec![ready("WK-3"), ready("WK-9")],
+        ..Signals::default()
+    };
+    charter_signals(&db, Utc::now(), &mut s);
+    assert_eq!(s.merge_cards, 1);
+    assert_eq!(s.charters.len(), 1);
+    // Only the tasks that are both in the charter and ready: WK-4 is not ready, WK-9 is not its.
+    let next: Vec<_> = s.charters[0].next.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(next, ["WK-3"]);
+    // The time is the owner's own clock, so it reads as HH:MM.
+    assert_eq!(s.charters[0].until.len(), 5);
+    assert_eq!(&s.charters[0].until[2..3], ":");
+}
+
+#[test]
+fn a_charter_that_leaves_the_next_task_out_still_says_it_is_in_force_but_lists_none() {
+    let (db, _) = setup();
+    charter_in_force(&db, &["WK-3"], Some(vec![hq_core::charter::Class::Publish]));
+    let mut s = Signals {
+        ready: vec![ready("WK-3")],
+        ..Signals::default()
+    };
+    charter_signals(&db, Utc::now(), &mut s);
+    assert_eq!(s.charters.len(), 1);
+    assert!(s.charters[0].next.is_empty());
+    assert_eq!(s.merge_cards, 0);
+}

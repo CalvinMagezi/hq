@@ -435,6 +435,22 @@ pub struct Signals {
     pub lane_room: Vec<crate::brief_words::LaneRoom>,
     /// In-progress tasks nobody holds that have been quiet for weeks, for the park row.
     pub stale_work: StaleWork,
+    /// Charters in force, with the tasks each one will start next (`HQ will do next`).
+    pub charters: Vec<CharterRef>,
+    /// Pull requests that are green and wait for the owner's Merge tap (waiting `pr_merge` cards).
+    pub merge_cards: usize,
+}
+
+/// A charter in force, as a brief says it: what HQ will do inside it before the owner is asked.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CharterRef {
+    pub id: String,
+    /// The goal the owner approved, one line.
+    pub goal: String,
+    /// When it ends, on the owner's own clock (`07:00`).
+    pub until: String,
+    /// Tasks in the charter's scope that are ready to start and that HQ will start by itself.
+    pub next: Vec<TaskRef>,
 }
 
 /// In-progress tasks nobody holds and nothing has touched for [`STALE_PARK_DAYS`].
@@ -704,6 +720,8 @@ fn morning(s: &Signals) -> Vec<Group> {
     push(&mut g, topic(s));
     // Like the night row, the headroom is never the reason a brief is made.
     if !g.is_empty() {
+        add_charter_rows(&mut g, s);
+        add_row(&mut g, Section::Allowance, merge_row(s));
         add_row(&mut g, Section::Allowance, room_row(s));
     }
     g
@@ -796,9 +814,57 @@ fn evening(ctx: &Context, s: &Signals) -> Vec<Group> {
         }
     }
     if !g.is_empty() {
+        add_charter_rows(&mut g, s);
+        add_row(&mut g, Section::Allowance, merge_row(s));
         add_row(&mut g, Section::Allowance, room_row(s));
     }
     g
+}
+
+/// What HQ will do next on its own, inside each charter in force, so the owner can stop it
+/// instead of having to approve it. One line per charter, then up to two tasks it will start.
+/// Never the reason a brief is made. The goal is the one the owner approved; a task is named only
+/// when it passed the same checks as a start offer (`TaskRef::tainted` is never shown).
+fn add_charter_rows(groups: &mut Vec<Group>, s: &Signals) {
+    for c in &s.charters {
+        add_row(
+            groups,
+            Section::Lanes,
+            Some(row(
+                format!("charter:{}", c.id),
+                format!("Charter until {}: {}", c.until, one_line(&c.goal)),
+                Some("helpers"),
+            )),
+        );
+        for t in c.next.iter().filter(|t| !t.tainted).take(2) {
+            add_row(
+                groups,
+                Section::Lanes,
+                Some(row(
+                    format!("charter-next:{}:{}", c.id, t.id),
+                    format!("HQ will start {} by itself", t.shown()),
+                    Some(&format!("task:{}", t.id)),
+                )),
+            );
+        }
+    }
+}
+
+/// Green pull requests waiting on the owner's Merge tap. HQ never merges, so this is the one thing
+/// a charter's work always ends in.
+fn merge_row(s: &Signals) -> Option<Row> {
+    if s.merge_cards == 0 {
+        return None;
+    }
+    let text = if s.merge_cards == 1 {
+        "1 pull request is green and waits for your Merge".to_string()
+    } else {
+        format!(
+            "{} pull requests are green and wait for your Merge",
+            s.merge_cards
+        )
+    };
+    Some(row(format!("merge:{}", s.merge_cards), text, Some("inbox")))
 }
 
 /// Adds `row` to the group of `section`, making the group when the brief has none.
@@ -1822,6 +1888,92 @@ mod tests {
         };
         assert_eq!(plan(&ctx(Slot::Morning), &only), Plan::Hold(Rule::Empty));
         assert_eq!(plan(&ctx(Slot::Evening), &only), Plan::Hold(Rule::Empty));
+    }
+
+    fn chartered(next: Vec<TaskRef>) -> Vec<CharterRef> {
+        vec![CharterRef {
+            id: "charter-1".into(),
+            goal: "Build the launcher".into(),
+            until: "07:00".into(),
+            next,
+        }]
+    }
+
+    #[test]
+    fn a_charter_says_what_hq_will_do_next_in_next_steps_and_names_only_clean_tasks() {
+        let tainted = TaskRef {
+            id: "FR-9".into(),
+            title: "from a web page".into(),
+            tainted: true,
+        };
+        let s = Signals {
+            requests: 1,
+            charters: chartered(vec![task("FR-3", "Add the grid"), tainted]),
+            ..Signals::default()
+        };
+        for slot in [Slot::Morning, Slot::Evening] {
+            let b = built(plan(&ctx(slot), &s));
+            let lanes = b
+                .groups
+                .iter()
+                .find(|g| g.section == Section::Lanes)
+                .unwrap_or_else(|| panic!("{slot:?}: no next steps"));
+            assert_eq!(
+                lanes.rows[0].text,
+                "Charter until 07:00: Build the launcher"
+            );
+            assert_eq!(
+                lanes.rows[1].text,
+                "HQ will start FR-3 Add the grid by itself"
+            );
+            assert_eq!(lanes.rows[1].open.as_deref(), Some("task:FR-3"));
+            assert!(
+                lanes.rows.iter().all(|r| !r.text.contains("web page")),
+                "{slot:?}"
+            );
+            assert!(
+                lanes
+                    .rows
+                    .iter()
+                    .all(|r| r.act.is_none() && r.start.is_none())
+            );
+        }
+        // Never the reason a brief is made.
+        let only = Signals {
+            charters: chartered(vec![task("FR-3", "Add the grid")]),
+            ..Signals::default()
+        };
+        assert_eq!(plan(&ctx(Slot::Morning), &only), Plan::Hold(Rule::Empty));
+    }
+
+    #[test]
+    fn green_pull_requests_waiting_for_a_merge_tap_are_one_allowance_row() {
+        let mut s = Signals {
+            requests: 1,
+            merge_cards: 1,
+            ..Signals::default()
+        };
+        let row_text = |s: &Signals| {
+            let b = built(plan(&ctx(Slot::Morning), s));
+            b.groups
+                .iter()
+                .find(|g| g.section == Section::Allowance)
+                .map(|g| (g.rows[0].text.clone(), g.rows[0].open.clone()))
+        };
+        assert_eq!(
+            row_text(&s),
+            Some((
+                "1 pull request is green and waits for your Merge".into(),
+                Some("inbox".into())
+            ))
+        );
+        s.merge_cards = 3;
+        assert_eq!(
+            row_text(&s).unwrap().0,
+            "3 pull requests are green and wait for your Merge"
+        );
+        s.merge_cards = 0;
+        assert_eq!(row_text(&s), None);
     }
 
     #[test]
