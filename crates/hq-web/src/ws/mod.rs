@@ -1307,6 +1307,16 @@ impl ChatTurn {
         task_id: tokio::task::Id,
         failure: Option<&str>,
     ) {
+        // A pulse turn that found nothing for the owner says `NO_REPLY`: nothing is saved or shown.
+        let silent = failure.is_none() && {
+            let mut record = self.record.lock().unwrap_or_else(|e| e.into_inner());
+            let silent = record.is_pulse_wrap() && content.trim() == crate::pulse::NO_REPLY;
+            if silent {
+                record.silence();
+            }
+            silent
+        };
+        let content = if silent { "" } else { content };
         let saved = self
             .tid
             .as_deref()
@@ -1776,6 +1786,53 @@ mod tests {
             if ev["type"] == "turn_end" {
                 return ev;
             }
+        }
+    }
+
+    /// A pulse wrap turn that says `NO_REPLY` leaves nothing in the chat and no alert; any other
+    /// reply from the same turn is saved like one from a driver.
+    #[tokio::test]
+    async fn a_wrap_turn_that_says_no_reply_saves_nothing() {
+        for (text, saved) in [("NO_REPLY", false), ("Two helpers finished.", true)] {
+            let state = test_state();
+            let tid = state
+                .db
+                .with_conn(|c| hq_db::chat::create_thread(c, "t", "user", "user"))
+                .unwrap()
+                .thread_id;
+            let mut record = TurnRecord::with_driver(
+                json!({"mode": hq_db::pulse::WRAP_MODE, "waking_since": 1}),
+            );
+            record.observe(&hq_core::types::SessionEvent::TextDelta(text.to_string()));
+            let turn = ChatTurn {
+                db: state.db.clone(),
+                tx: state.tx.clone(),
+                turns: state.active_chat_turns.clone(),
+                tid: Some(tid.clone()),
+                record: Arc::new(std::sync::Mutex::new(record)),
+                ask: None,
+                spoken: None,
+                offer: None,
+                device: None,
+                secret_requests: state.secret_requests.clone(),
+            };
+            let mut rx = state.tx.subscribe();
+            let id = tokio::spawn(async {}).id();
+            turn.finish(text, true, id, None).await;
+            let end = loop {
+                let ev = next_event(&mut rx);
+                if ev["type"] == "turn_end" {
+                    break ev;
+                }
+            };
+            let messages = state
+                .db
+                .with_conn(|c| hq_db::chat::get_messages(c, &tid, 10))
+                .unwrap();
+            let assistant = messages.iter().filter(|m| m.role == "assistant").count();
+            assert_eq!(assistant == 1, saved, "{text}");
+            assert_eq!(end["message_id"].is_null(), !saved, "{text}");
+            assert_eq!(end["needs_owner"], false);
         }
     }
 

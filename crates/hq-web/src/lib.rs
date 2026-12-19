@@ -65,6 +65,7 @@ mod pr_watch_wake;
 mod prefs_api;
 mod profile_gate;
 mod provider_keys;
+mod pulse;
 mod reminder_actions;
 mod reminders_api;
 mod reply_notice;

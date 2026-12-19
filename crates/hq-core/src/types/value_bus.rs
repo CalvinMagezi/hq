@@ -170,6 +170,7 @@ pub const HOST_BEHIND_SOURCE: &str = "host_behind";
 pub use crate::briefs::BRIEF_SOURCE;
 pub const DEVICE_ONLY_SOURCES: &[&str] = &[
     BRIEF_SOURCE,
+    crate::pulse::RETURN_SOURCE,
     crate::handoff::SOURCE,
     HOST_BEHIND_SOURCE,
     DESK_WAIT_SOURCE,
@@ -308,6 +309,7 @@ impl ValueItem {
 /// Whether `source` is one of the housekeeping sources the nudge budget covers.
 pub fn is_budgeted_source(source: &str) -> bool {
     source != BRIEF_SOURCE
+        && source != crate::pulse::RETURN_SOURCE
         && (DEVICE_ONLY_SOURCES.contains(&source) || DIGEST_SOURCES.contains(&source))
 }
 

@@ -140,6 +140,8 @@ async fn drive_due(state: &Arc<WsState>) {
         handle_due(state, row, every, &cfg).await;
     }
     pipeline::flush_digest(state);
+    // Last, so a wake the loop just handled (a chain turn, a settle) is seen as live work.
+    crate::pulse::pass(state).await;
 }
 
 async fn handle_due(
