@@ -1,0 +1,1 @@
+**HQ's questions arrive as a card you can answer in one tap (web).** When HQ needs a choice it cannot make alone, Needs you and the chat show a question card: its recommended option is already picked and starred, each option says what happens, Other takes your own words, and Not now puts it off for four hours. The phone cards and lock-screen buttons follow.

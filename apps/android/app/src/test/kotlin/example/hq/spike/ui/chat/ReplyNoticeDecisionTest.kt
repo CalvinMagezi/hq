@@ -42,4 +42,30 @@ class ReplyNoticeDecisionTest {
         assertTrue(frame.getBoolean("looking"))
         assertFalse(frame.has("thread_id"))
     }
+
+    @Test
+    fun aReplyNoticeCarriesTheRepliesWordsWithoutMarkdown() {
+        val text = replyNoticeText("## Plan\n\nI **moved** the meeting to `Friday`. See [the note](hq://n/1) for why.\n\nNothing else changed.")!!
+        assertFalse(text.line.contains("**"))
+        assertFalse(text.line.contains("`"))
+        assertFalse(text.line.contains("]("))
+        assertTrue(text.line.contains("moved the meeting to Friday"))
+        assertTrue(text.expanded.contains("Nothing else changed."))
+    }
+
+    @Test
+    fun aLongReplyIsTrimmedOnAWordForTheLineAndTheExpandedText() {
+        val long = (1..400).joinToString(" ") { "word$it" }
+        val text = replyNoticeText(long)!!
+        assertTrue(text.line.length <= 201)
+        assertTrue(text.line.endsWith("…"))
+        assertFalse(text.line.dropLast(1).endsWith("wor"))
+        assertTrue(text.expanded.length in text.line.length..701)
+    }
+
+    @Test
+    fun aReplyWithNothingToShowKeepsTheGeneralWords() {
+        assertEquals(null, replyNoticeText(null))
+        assertEquals(null, replyNoticeText("   \n "))
+    }
 }

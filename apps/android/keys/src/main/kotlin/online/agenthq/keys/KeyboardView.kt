@@ -23,17 +23,19 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
 
 @Composable
-internal fun KeyboardView(layout: KeyboardLayout, onKey: (Key) -> Unit) {
+internal fun KeyboardView(layout: KeyboardLayout, strip: Strip, onKey: (Key) -> Unit, onPick: (Candidate) -> Unit) {
     val gap = Tokens.Gap / 2
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Column(
             modifier = Modifier.fillMaxWidth().background(Tokens.Ground).padding(gap),
             verticalArrangement = Arrangement.spacedBy(gap),
         ) {
+            if (strip.visible) SuggestionStrip(strip.candidates, onPick)
             for (row in layout.rows()) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
                     for (key in row) {
@@ -69,5 +71,39 @@ private fun KeyboardKey(key: Key, layout: KeyboardLayout, modifier: Modifier, on
         contentAlignment = Alignment.Center,
     ) {
         BasicText(key.label, style = TextStyle(color = if (highlighted) Tokens.Ground else Tokens.Ink, fontSize = 18.sp))
+    }
+}
+
+@Composable
+private fun SuggestionStrip(candidates: List<Candidate>, onPick: (Candidate) -> Unit) {
+    val gap = Tokens.Gap / 2
+    val label = stringResource(R.string.suggestions)
+    Row(
+        Modifier.fillMaxWidth().semantics { contentDescription = label },
+        horizontalArrangement = Arrangement.spacedBy(gap),
+    ) {
+        for (slot in 0 until 3) {
+            val candidate = candidates.getOrNull(slot)
+            val slotModifier = Modifier.weight(1f).heightIn(min = Tokens.TouchTarget).clip(RoundedCornerShape(Tokens.SmallRadius))
+            if (candidate == null) {
+                Box(slotModifier)
+            } else {
+                val shown = if (candidate.typed) "\"${candidate.text}\"" else candidate.text
+                Box(
+                    modifier = slotModifier.background(Tokens.Panel)
+                        .clickable(role = Role.Button, onClick = { onPick(candidate) })
+                        .semantics { contentDescription = shown },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    BasicText(
+                        shown,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = Tokens.Gap),
+                        style = TextStyle(color = if (candidate.typed) Tokens.Muted else Tokens.Ink, fontSize = 18.sp),
+                    )
+                }
+            }
+        }
     }
 }

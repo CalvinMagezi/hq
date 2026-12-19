@@ -1,5 +1,6 @@
 import { HqHttpError, hqJson } from './hqAuth'
 import { t } from '~/strings'
+import type { AskMeta } from './askApi'
 
 export type NotificationKind = 'action_needed' | 'value_item'
 export type NotificationState = 'pending' | 'approved' | 'dismissed' | 'expired'
@@ -16,6 +17,8 @@ interface NotificationMetadata {
   approval?: ApprovalQuote
   /** Set on the item a new sign-in leaves: the device that signed in. */
   sign_in?: { device_id: string }
+  /** A structured question HQ asks (`ask_owner`); such an item never carries `approval`. */
+  ask?: AskMeta
 }
 
 /** What a request would run, and whether allowing it loses something (a delete, an overwrite). */

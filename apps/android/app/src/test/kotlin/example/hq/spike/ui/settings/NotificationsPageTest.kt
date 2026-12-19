@@ -41,7 +41,7 @@ class NotificationsPageTest {
     @Test fun turningDetailsOnAsksFirstAndKeepHiddenLeavesItOff() {
         val seen = mutableListOf<Boolean>()
         show(NotifFacts(), SettingsActions(onDetails = { seen += it }))
-        rule.onAllNodes(isToggleable())[0].performClick()
+        rule.onAllNodes(isToggleable())[1].performClick()
         rule.onNodeWithText("Show details in notifications?").assertExists()
         rule.onNodeWithText("Keep hidden").performClick()
         assertEquals(emptyList<Boolean>(), seen)
@@ -50,7 +50,7 @@ class NotificationsPageTest {
     @Test fun showDetailsInTheDialogTurnsItOn() {
         val seen = mutableListOf<Boolean>()
         show(NotifFacts(), SettingsActions(onDetails = { seen += it }))
-        rule.onAllNodes(isToggleable())[0].performClick()
+        rule.onAllNodes(isToggleable())[1].performClick()
         rule.onNodeWithText("Show details").performClick()
         assertEquals(listOf(true), seen)
     }
@@ -97,7 +97,7 @@ class NotificationsPageTest {
 
     @Test fun theWatchSwitchAsksFirstAndKeepOffLeavesItOff() {
         show(NotifFacts())
-        rule.onAllNodes(isToggleable())[1].performClick()
+        rule.onAllNodes(isToggleable())[2].performClick()
         rule.onNodeWithText("Show asks on your watch?").assertExists()
         rule.onNodeWithText("Keep off").performClick()
         assertFalse(AlertPoster.wristMode(context))
@@ -105,10 +105,19 @@ class NotificationsPageTest {
 
     @Test fun turningTheWatchOnInTheDialogKeepsItOnAndOffIsOneTap() {
         show(NotifFacts())
-        rule.onAllNodes(isToggleable())[1].performClick()
+        rule.onAllNodes(isToggleable())[2].performClick()
         rule.onNodeWithText("Turn on").performClick()
         assertTrue(AlertPoster.wristMode(context))
-        rule.onAllNodes(isToggleable())[1].performClick()
+        rule.onAllNodes(isToggleable())[2].performClick()
         assertFalse(AlertPoster.wristMode(context))
+    }
+
+    @Test fun theReplyWordsSwitchComesFirstStartsOnAndSavesTheChoice() {
+        show(NotifFacts())
+        assertTrue(AlertPoster.showReplyText(context))
+        rule.onAllNodes(isToggleable())[0].performClick()
+        assertFalse(AlertPoster.showReplyText(context))
+        rule.onAllNodes(isToggleable())[0].performClick()
+        assertTrue(AlertPoster.showReplyText(context))
     }
 }

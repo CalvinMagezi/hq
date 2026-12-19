@@ -16,6 +16,7 @@ import {
   parseSandboxGrantNotification,
 } from '~/lib/sandboxGrantsApi'
 import { relTime } from '~/lib/time'
+import { AskAnswer, openAsk } from './AskAnswer'
 import { DialogAnswer, openDialog } from './DialogAnswer'
 import { SignInActions, SignInBody } from './SignInItem'
 import { SignOffActions, signOffKind } from './SignOffItem'
@@ -35,6 +36,7 @@ interface Props {
 const KIND_ICON: Record<CardKind, ComponentType<{ className?: string; 'aria-hidden'?: 'true' }>> = {
   sign_in: ShieldAlert,
   question: Sparkles,
+  ask: Sparkles,
   approval: Sparkles,
   task_check: ClipboardCheck,
   stuck: LifeBuoy,
@@ -68,6 +70,7 @@ export function NotificationCard({ notification, selected, onAction, onAnswered,
     }
   }
   const dialog = openDialog(notification)
+  const ask = openAsk(notification)
   const signInId = notification.metadata.sign_in?.device_id
   const devices = useQuery({ queryKey: ['auth-devices'], queryFn: listDevices, enabled: !!signInId && isPending })
   const sandboxGrants = useQuery({
@@ -106,10 +109,12 @@ export function NotificationCard({ notification, selected, onAction, onAnswered,
     ) : null
 
   const parsedGrant = sandboxGrant ? parseSandboxGrantNotification(notification, sandboxGrants.data?.grants) : null
-  const quoted = !ranOut && !stuckOpen && !dialog && !signInActions && (sandboxGrant || approvable)
+  const quoted = !ranOut && !stuckOpen && !dialog && !ask && !signInActions && (sandboxGrant || approvable)
   let answer: ReactNode = null
   if (!ranOut && !stuckOpen) {
-    if (dialog) {
+    if (ask) {
+      answer = <AskAnswer notification={notification} ask={ask} onAnswered={onAnswered} onDismiss={() => void act(notification.id, 'dismiss')} />
+    } else if (dialog) {
       answer = <DialogAnswer notification={notification} dialog={dialog} onAnswered={onAnswered} />
     } else if (signInActions) {
       answer = signInActions
@@ -186,7 +191,7 @@ export function NotificationCard({ notification, selected, onAction, onAnswered,
         </span>
       </div>
       {signInId && <SignInBody device={device} createdAt={notification.created_at} />}
-      {!signInId && !quoted && !dialog && <p className="a-body-sm">{taskCheck ? t('tasks_finished_plain') : notification.description}</p>}
+      {!signInId && !quoted && !dialog && !ask && <p className="a-body-sm">{taskCheck ? t('tasks_finished_plain') : notification.description}</p>}
       {failure && !approvable && (
         <p role="alert" className="a-stale">
           <TriangleAlert className="a-ic" aria-hidden="true" />

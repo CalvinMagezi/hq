@@ -301,6 +301,9 @@
     <string name="channel_off_line">Off in Android settings</string>
     <string name="notif_group_show">What notifications show</string>
     <string name="notif_group_channels">Channels</string>
+    <string name="notif_reply_text_title">Show HQ\'s replies in notifications</string>
+    <string name="notif_reply_text_on_line">On: a reply\'s words show on the lock screen and on your watch.</string>
+    <string name="notif_reply_text_off_line">Off: a reply notice says only that HQ answered.</string>
     <string name="notif_details_title">Show details in notifications</string>
     <string name="notif_details_off_line">Off: they say who and what kind</string>
     <string name="notif_details_on_line">Details show only while the phone is unlocked. Allow asks you to unlock first.</string>
@@ -5623,6 +5626,17 @@
     <string name="approval_read_outside">This chat has read outside text. Look at what this does before you allow it.</string>
     <string name="approval_read_long">The request is too long to show here in full. Open the details, then allow.</string>
     <string name="approval_more_facts">%1$s more details</string>
+    <string name="ask_recommended">Recommended</string>
+    <string name="ask_other">Other</string>
+    <string name="ask_other_placeholder">Type your answer</string>
+    <string name="ask_send">Send</string>
+    <string name="ask_sending">Sending</string>
+    <string name="ask_not_now">Not now</string>
+    <string name="ask_dismiss">Not answering</string>
+    <string name="ask_confidence">HQ is %1$s per cent sure of its pick</string>
+    <string name="ask_answered">You answered: %1$s</string>
+    <string name="ask_back_at">Put off. HQ asks again at %1$s.</string>
+    <string name="ask_back_later">Put off. HQ asks again later.</string>
     <string name="chat_approval_approved">Approved</string>
     <string name="chat_approval_denied">Denied</string>
     <string name="chat_stub_open">Open %1$s in Needs you</string>

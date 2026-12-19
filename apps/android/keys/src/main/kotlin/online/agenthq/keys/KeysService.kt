@@ -25,6 +25,13 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
     override val savedStateRegistry get() = stateController.savedStateRegistry
 
     private var layout by mutableStateOf(KeyboardLayout())
+    private var strip by mutableStateOf(Strip.Off)
+
+    // Held in memory only, for the word just fixed and the word the person took back. Never stored.
+    private var fieldAllowed = false
+    private var lastAuto: AutoCorrection? = null
+    private var rejected: String? = null
+    private val dictionary by lazy { WordDictionary(resources) { refreshSuggestions() } }
 
     override fun onCreate() {
         super.onCreate()
@@ -41,14 +48,25 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
         }
         return ComposeView(this).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
-            setContent { KeyboardView(layout) { key -> handleKey(this, key) } }
+            setContent { KeyboardView(layout, strip, { key -> handleKey(this, key) }, ::pick) }
         }
     }
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         if (!restarting) layout = KeyboardLayout()
-        refreshShift()
+        fieldAllowed = suggestionsAllowed(attribute?.inputType ?: InputType.TYPE_NULL)
+        lastAuto = null
+        rejected = null
+        refreshState()
+    }
+
+    override fun onFinishInput() {
+        super.onFinishInput()
+        fieldAllowed = false
+        lastAuto = null
+        rejected = null
+        strip = Strip.Off
     }
 
     override fun onUpdateSelection(
@@ -57,7 +75,7 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
         // A forwarded backspace can move the cursor after the immediate refresh.
-        if (oldSelStart != newSelStart || oldSelEnd != newSelEnd) refreshShift()
+        if (oldSelStart != newSelStart || oldSelEnd != newSelEnd) refreshState()
     }
 
     // Keep the editor in the client app even in landscape.
@@ -67,20 +85,91 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
         view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         layout = layout.after(key)
         when (key.action) {
-            KeyAction.TEXT -> if (currentInputConnection?.commitText(key.label, 1) == true) refreshShift()
+            KeyAction.TEXT -> {
+                val connection = currentInputConnection ?: return
+                val separator = key.label.singleOrNull()?.takeIf(::endsWord)
+                val fixed = if (separator != null) autoCorrect(connection) else null
+                lastAuto = null
+                if (connection.commitText(key.label, 1)) {
+                    lastAuto = if (fixed != null && separator != null) fixed.copy(separator = separator) else null
+                    refreshState()
+                }
+            }
             KeyAction.BACKSPACE -> {
-                sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
-                refreshShift()
+                val fixed = lastAuto
+                lastAuto = null
+                if (fixed == null || !revert(fixed)) sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+                refreshState()
             }
             KeyAction.ENTER -> {
                 val connection = currentInputConnection ?: return
+                autoCorrect(connection)
+                lastAuto = null
                 pressEnter(connection)
-                refreshShift()
+                refreshState()
             }
             KeyAction.HIDE -> requestHideSelf(0)
-            KeyAction.SWITCH_PAGE -> if (!layout.symbols) refreshShift()
+            KeyAction.SWITCH_PAGE -> if (!layout.symbols) refreshState()
             KeyAction.SHIFT -> Unit
         }
+    }
+
+    private fun refreshState() {
+        refreshShift()
+        refreshSuggestions()
+    }
+
+    private fun wordBeforeCursor(connection: InputConnection): TypedWord? =
+        connection.getTextBeforeCursor(LOOKBACK, 0)?.let(::typedWordBefore)
+
+    private fun refreshSuggestions() {
+        if (!fieldAllowed) {
+            strip = Strip.Off
+            return
+        }
+        // The first call starts the background load; until it lands the strip is empty.
+        val index = dictionary.current()
+        val word = if (index != null) currentInputConnection?.let(::wordBeforeCursor) else null
+        if (word?.text != rejected) rejected = null
+        strip = Strip(visible = true, candidates = if (word != null && index != null) suggest(word, index).candidates else emptyList())
+    }
+
+    // Replaces the word before the cursor with its clear correction, if it has one. Run before a
+    // separator is committed. Returns what it did so a backspace can take it back.
+    private fun autoCorrect(connection: InputConnection): AutoCorrection? {
+        if (!fieldAllowed) return null
+        val index = dictionary.current() ?: return null
+        val word = wordBeforeCursor(connection) ?: return null
+        if (word.text == rejected) return null
+        val fix = suggest(word, index).autoCorrect ?: return null
+        replaceWord(connection, word.text.length, fix)
+        return AutoCorrection(word.text, fix, ' ')
+    }
+
+    // Backspace right after an autocorrection puts the typed word back, without its separator.
+    private fun revert(fixed: AutoCorrection): Boolean {
+        val connection = currentInputConnection ?: return false
+        val written = fixed.corrected + fixed.separator
+        if (connection.getTextBeforeCursor(written.length, 0)?.toString() != written) return false
+        replaceWord(connection, written.length, fixed.typed)
+        rejected = fixed.typed
+        return true
+    }
+
+    private fun pick(candidate: Candidate) {
+        val connection = currentInputConnection ?: return
+        val word = wordBeforeCursor(connection) ?: return
+        replaceWord(connection, word.text.length, candidate.text + " ")
+        lastAuto = null
+        rejected = null
+        refreshState()
+    }
+
+    private fun replaceWord(connection: InputConnection, length: Int, with: String) {
+        connection.beginBatchEdit()
+        connection.deleteSurroundingText(length, 0)
+        connection.commitText(with, 1)
+        connection.endBatchEdit()
     }
 
     private fun refreshShift() {
@@ -102,7 +191,10 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
     }
 
     override fun onDestroy() {
+        dictionary.release()
         lifecycle.currentState = Lifecycle.State.DESTROYED
         super.onDestroy()
     }
 }
+
+private data class AutoCorrection(val typed: String, val corrected: String, val separator: Char)
