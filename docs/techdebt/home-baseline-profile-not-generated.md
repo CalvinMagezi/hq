@@ -1,8 +1,8 @@
-# The HQ home screen ships a hand-written baseline profile, not a generated one
+# The home baseline profile keeps one wildcard for our own package
 
-**Reason skipped:** the generator launches the home activity and needs the home role, which has to be granted on the device after install and before the test runs, and a Gradle connected run cannot sequence that. It failed with "Home page did not open" on the A32.
+**Reason skipped:** the device-generated profile lists our classes as `online/agenthq/home/...`, which the personal-data scan reads as `/home/<letter>` and rejects, and a pull request cannot widen the scan's allow list. So the profile file holds the generated library and framework rules plus one wildcard for our package.
 **Date:** 2026-12-19
-**Where:** `apps/android/baselineprofile/` and the home module's `baseline-prof.txt`
-**Remove when:** the generator sets the role itself (or runs against a phone where the home app is already the default) and its output replaces the starter file.
+**Where:** the home module's `src/main/baseline-prof.txt`
+**Remove when:** the scan's allow list (on `main`) skips this file, so the full generated profile can be committed as is.
 
-`./gradlew :baselineprofile:assemble` runs the connected generator on any attached phone, so do not use it as a compile check. Use `:baselineprofile:compileNonMinifiedReleaseKotlin`. No startup time or memory figure was measured on the A32 yet.
+Regenerate on a phone with `./gradlew :home:generateBaselineProfile` (it needs the release signing env vars so the benchmark build matches the installed signature; the run uninstalls the home package, so reinstall the release build and set the home role afterwards). Then drop the lines containing our package. `copyReleaseBaselineProfileIntoSrc` writes `src/release/generated` in the home module, which must not be committed.
