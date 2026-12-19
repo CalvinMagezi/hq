@@ -223,6 +223,11 @@ fn write_in(
                 .filter(|b| b != "HEAD")
         });
     let owns = checkout.as_ref().map(|c| c.owns.as_slice()).unwrap_or(&[]);
+    let held: Vec<turn_changes::Held> = session_checkouts::held_by_children(conn, &row.id)
+        .unwrap_or_default()
+        .into_iter()
+        .map(Into::into)
+        .collect();
 
     let record = compose(&Inputs {
         when,
@@ -230,6 +235,7 @@ fn write_in(
         commit: own_commit.map(|sha| (sha, subject)),
         changes: seen.changes,
         owns,
+        held: &held,
         said: said.as_ref(),
         wanted: &wanted,
         files: seen.files,
@@ -297,6 +303,8 @@ struct Inputs<'a> {
     commit: Option<(&'a str, Option<&'a str>)>,
     changes: Option<&'a TurnChanges>,
     owns: &'a [String],
+    /// Paths workers this session started own in its folder.
+    held: &'a [turn_changes::Held],
     said: Option<&'a settle::DoneReport>,
     wanted: &'a [String],
     files: Option<&'a [FileFact]>,
@@ -393,6 +401,7 @@ fn compose(i: &Inputs<'_>) -> Option<Checkpoint> {
         && let Some(sentence) = turn_changes::sentence(changes, i.owns)
     {
         lines.push(sentence);
+        lines.extend(turn_changes::held_sentence(changes, i.held));
         files.extend(changes.files.iter().map(|f| f.path.clone()));
         facts = true;
     }

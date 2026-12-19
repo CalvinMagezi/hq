@@ -52,6 +52,7 @@ pub mod narrow;
 pub mod network_drop;
 mod origin;
 pub mod owner_note;
+pub mod owns_claim;
 pub mod pictures;
 pub mod policy;
 pub mod pr_checks;

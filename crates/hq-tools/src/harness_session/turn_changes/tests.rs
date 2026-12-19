@@ -183,3 +183,64 @@ fn the_task_note_counts_the_agents_plan_without_quoting_it() {
     let none = AcpFacts::default();
     assert!(crate::harness_session::mission::turn_note_owning(&none, &[]).is_none());
 }
+
+fn reported(paths: &[&str], unreported: &[&str]) -> TurnChanges {
+    TurnChanges {
+        unreported: unreported.iter().map(|p| p.to_string()).collect(),
+        ..changes(paths)
+    }
+}
+
+fn held() -> Vec<Held> {
+    vec![Held {
+        worker: "hs-api".into(),
+        owns: vec!["src/api".into()],
+    }]
+}
+
+#[test]
+fn an_edit_of_its_own_inside_a_workers_paths_is_named() {
+    let c = reported(&["src/api/a.rs", "docs/x.md"], &["docs/x.md"]);
+    assert_eq!(
+        inside_held(&c, &held()),
+        [("src/api/a.rs".to_string(), "hs-api".to_string())]
+    );
+    let s = held_sentence(&c, &held()).unwrap();
+    assert!(
+        s.contains("hs-api owns: src/api/a.rs") && s.contains("only the worker writes there"),
+        "{s}"
+    );
+}
+
+#[test]
+fn a_change_no_edit_report_named_is_not_charged_to_the_session() {
+    // Git shows the worker's own file in the shared folder; the session reported none of it.
+    let c = reported(&["src/api/a.rs"], &["src/api/a.rs"]);
+    assert!(inside_held(&c, &held()).is_empty());
+    assert_eq!(held_sentence(&c, &held()), None);
+    assert_eq!(held_sentence(&reported(&["src/api/a.rs"], &[]), &[]), None);
+    assert!(inside_held(&reported(&["src/apix/a.rs"], &[]), &held()).is_empty());
+}
+
+#[test]
+fn the_status_view_carries_the_flag_and_the_finish_record_says_it() {
+    let c = reported(&["src/api/a.rs"], &[]);
+    let mut view = json!({ "turn": { "changed": view(&c, &[]) } });
+    flag_held(&mut view, &[]);
+    assert!(view["turn"]["changed"].get("inside_workers_owns").is_none());
+    flag_held(&mut view, &held());
+    assert_eq!(
+        view["turn"]["changed"]["inside_workers_owns"],
+        json!([{ "path": "src/api/a.rs", "worker": "hs-api" }])
+    );
+    let note = crate::harness_session::mission::turn_note_holding(
+        &crate::agent_host::AcpFacts {
+            changes: Some(c),
+            ..Default::default()
+        },
+        &[],
+        &held(),
+    )
+    .unwrap();
+    assert!(note.contains("hs-api owns"), "{note}");
+}

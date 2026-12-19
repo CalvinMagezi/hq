@@ -181,10 +181,11 @@ pub(super) async fn alert_finished(
         .flatten()
         .map(|c| c.owns)
         .unwrap_or_default();
+    let held = checkout::held_by_workers(&Arc::new(db.clone()), &row.id);
     let note = agent
         .acp
         .as_ref()
-        .and_then(|facts| mission::turn_note_owning(facts, &owns));
+        .and_then(|facts| mission::turn_note_holding(facts, &owns, &held));
     let link = record_on_task_with_note(db, row, Event::Finished, note.as_deref());
     record_event(db, &row.id, "finished", serde_json::json!({ "seq": seq }));
     hq_tools::harness_session::policy::post_summary(&Arc::new(db.clone()), row);

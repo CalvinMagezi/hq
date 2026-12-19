@@ -139,9 +139,20 @@ pub fn turn_note(facts: &crate::agent_host::AcpFacts) -> Option<String> {
 /// [`turn_note`] for a helper that owns paths in a folder it shares (`owns`, relative to its
 /// folder): a change outside them is named.
 pub fn turn_note_owning(facts: &crate::agent_host::AcpFacts, owns: &[String]) -> Option<String> {
+    turn_note_holding(facts, owns, &[])
+}
+
+/// [`turn_note_owning`] for a session that also started workers who own paths in its folder
+/// (`held`): an edit of its own inside those paths is named.
+pub fn turn_note_holding(
+    facts: &crate::agent_host::AcpFacts,
+    owns: &[String],
+    held: &[super::turn_changes::Held],
+) -> Option<String> {
     let mut parts = Vec::new();
     if let Some(changes) = &facts.changes {
         parts.extend(super::turn_changes::sentence(changes, owns));
+        parts.extend(super::turn_changes::held_sentence(changes, held));
     } else if !facts.touched.is_empty() {
         let shown: Vec<String> = facts
             .touched

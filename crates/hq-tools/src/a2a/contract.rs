@@ -129,6 +129,26 @@ pub fn prompt_tail(folder: Option<&str>, deliverable: &str, refused: &[String]) 
     out
 }
 
+/// What a worker that writes in its delegator's folder is told about the paths it owns: the only
+/// places it writes, and the places nobody else writes, its delegator included.
+pub fn owns_tail(owns: &[String]) -> String {
+    if owns.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\nYou share your delegator's folder and own these paths in it: {}. Write only inside them. Nobody else writes there while you run, your delegator included; if the work needs a file outside them, ask your delegator with agent_message_send.",
+        owns.join(", ")
+    )
+}
+
+/// What the delegator is told back: the paths now belong to the worker.
+pub fn owns_note(owns: &[String]) -> String {
+    format!(
+        "{} now belong to the worker while it runs: do not edit inside them. HQ flags an edit of yours there in your turn record, and the pre-edit hook of `hq space` warns you where it runs.",
+        owns.join(", ")
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -154,6 +174,15 @@ mod tests {
         assert!(none.is_checkable("Fix it.\nDone when the test passes"));
         let given = Contract::from_args(&json!({ "done_criteria": ["it passes"] }));
         assert!(given.is_checkable("Look into it."));
+    }
+
+    #[test]
+    fn owned_paths_are_told_to_both_sides_and_nothing_is_said_without_any() {
+        assert_eq!(owns_tail(&[]), "");
+        let owns = vec!["src/auth".to_string(), "docs/auth.md".to_string()];
+        let worker = owns_tail(&owns);
+        assert!(worker.contains("src/auth, docs/auth.md") && worker.contains("delegator included"));
+        assert!(owns_note(&owns).contains("do not edit inside them"));
     }
 
     #[test]

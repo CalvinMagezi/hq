@@ -1409,6 +1409,11 @@ pub(crate) async fn spawn_on_as(
     }
     if !req.owns.is_empty() {
         report["owns"] = json!(req.owns);
+        if worktree_ref.is_none() {
+            // The area is marked taken for every pane in the repository, its delegator included.
+            let (db2, id) = (db.clone(), session_id.clone());
+            let _ = agent_host::blocking(move || super::owns_claim::declare(&db2, &id)).await;
+        }
     }
     if let Some(policy) = &policy {
         policy::record(db, &session_id, policy);

@@ -24,6 +24,7 @@ use crate::session_policy::{DELEGATION_LOCK, RATE_WINDOW_MINUTES, check_tree_lim
 mod contract;
 mod repo;
 mod space;
+pub(crate) use space::notes_dir;
 mod tree;
 
 pub use contract::Contract;
@@ -969,8 +970,15 @@ pub async fn run_delegation(
         depth: slot.depth,
         may_delegate: slot.depth < teams.depth_limit(),
     };
+    // Paths owned in the delegator's own folder: both sides are told they are the worker's.
+    let shares_folder = request.worktree == DelegatedTree::Shared && !request.owns.is_empty();
+    let shared_owns_tail = if shares_folder {
+        contract::owns_tail(&request.owns)
+    } else {
+        String::new()
+    };
     let prompt = format!(
-        "{}{}",
+        "{}{}{}",
         delegation_prompt(
             &slot.parent.id,
             &sub.display_id,
@@ -982,7 +990,8 @@ pub async fn run_delegation(
             team_folder.as_deref(),
             &deliverable,
             &inherited.refused_inputs
-        )
+        ),
+        shared_owns_tail,
     );
     let spawned = crate::harness_session::spawn_with(
         &db,
@@ -1041,6 +1050,9 @@ pub async fn run_delegation(
         report["team_id"] = json!(team);
     }
     report["deliverable"] = json!(deliverable);
+    if shares_folder {
+        report["owns_note"] = json!(contract::owns_note(&request.owns));
+    }
     if !inherited.refused_inputs.is_empty() {
         report["inputs_not_opened"] = json!(inherited.refused_inputs);
     }
