@@ -6,6 +6,7 @@
 //! envelopes back to the parent, and returns structured [`ChildOutcome`]s for
 //! the parent to synthesize. It never synthesizes a final answer itself.
 
+use hq_tool_api::traits::{self, Trait};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -31,33 +32,6 @@ use super::types::{
 
 /// The in-process executor label (mirrors the historical "hq" harness name).
 pub const INPROCESS_BACKEND: &str = "hq";
-/// All a confined child may call: the tools its path limit actually binds, and its own children.
-const CONFINED_CHILD_TOOLS: &[&str] = &[
-    "read_file",
-    "document_outline",
-    "read_symbol",
-    "write_file",
-    "edit_file",
-    "file_edit_batch",
-    "rollback_file",
-    "find_files",
-    "grep",
-    "list_dir",
-    "todo_write",
-    "spawn_subagents",
-];
-
-/// What a read-only child (the explorer role) never gets: the tools that change a file, and the ones
-/// that start more children. Taken from the set it would otherwise have, so a new tool stays in.
-const READ_ONLY_DENIED_TOOLS: &[&str] = &[
-    "write_file",
-    "edit_file",
-    "file_edit_batch",
-    "rollback_file",
-    "todo_write",
-    "spawn_subagents",
-];
-
 /// The unified child-execution runtime.
 ///
 /// Cheap to clone (every field is `Arc`/`Copy`/small), so it can be moved into
@@ -901,12 +875,12 @@ impl AgentService {
         // Path limits bind file tools only, so a confined child gets nothing else: a shell or a
         // language server would walk straight out of the folder.
         if confined {
-            tools.retain(|t| CONFINED_CHILD_TOOLS.contains(&t.name()));
+            tools.retain(|t| traits::has(t.name(), Trait::ConfinedChild));
         }
         // An explorer is told it cannot write; here it really cannot. It also starts no children:
         // each one is another model stream, and a look at code is one bounded job.
         if read_only {
-            tools.retain(|t| !READ_ONLY_DENIED_TOOLS.contains(&t.name()));
+            tools.retain(|t| !traits::has(t.name(), Trait::ReadOnlyDenied));
         }
         tools
     }

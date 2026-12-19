@@ -348,7 +348,7 @@ async fn tasks_scoped_client() -> Client {
     }
     let db = hq_db::Database::open_memory().unwrap();
     let server =
-        HqMcpServer::new(Arc::new(registry), db).with_allowlist(hq_mcp::gateway::TASKS_ALLOWLIST);
+        HqMcpServer::new(Arc::new(registry), db).with_allowlist(hq_mcp::gateway::tasks_allowlist());
     let (client_io, server_io) = tokio::io::duplex(PIPE_BUFFER_BYTES);
     tokio::spawn(async move {
         let running = rmcp::serve_server(server, server_io).await.unwrap();
@@ -423,7 +423,7 @@ async fn a_scoped_server_sends_instructions_without_the_catalog() {
     registry.register(Box::new(NamedTool("bash")));
     let db = hq_db::Database::open_memory().unwrap();
     let server =
-        HqMcpServer::new(Arc::new(registry), db).with_allowlist(hq_mcp::gateway::TASKS_ALLOWLIST);
+        HqMcpServer::new(Arc::new(registry), db).with_allowlist(hq_mcp::gateway::tasks_allowlist());
     let (client_io, server_io) = tokio::io::duplex(PIPE_BUFFER_BYTES);
     tokio::spawn(async move {
         let running = rmcp::serve_server(server, server_io).await.unwrap();

@@ -1,15 +1,14 @@
 //! Tool registration, profile and preset filtering, and governance for
 //! `SessionBuilder::build`.
 
+use hq_tool_api::traits::{self, Trait};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hq_llm::provider::LlmProvider;
 use hq_tool_catalogue::{ChatTurn, FileState, ToolServices};
 
-use super::{
-    CAPABILITY_FLOOR, HqToolAdapter, SessionBuilder, SessionProfile, inbox_denial_notifier,
-};
+use super::{HqToolAdapter, SessionBuilder, SessionProfile, inbox_denial_notifier};
 use crate::governance::{GovernedRegistry, ToolGuardian};
 use crate::session::SessionConfig;
 use crate::tools::AgentTool;
@@ -240,12 +239,14 @@ impl SessionBuilder {
         let profile_policy = self.session_profile.max_policy();
         let tools = tools
             .into_iter()
-            .filter(|t| t.tool_policy() <= profile_policy || CAPABILITY_FLOOR.contains(&t.name()))
+            .filter(|t| {
+                t.tool_policy() <= profile_policy || traits::has(t.name(), Trait::CapabilityFloor)
+            })
             // A model that can call `vault_find`, `vault_note` and `vault_log` by name has no use
             // for the alias that forwards to them, and its schema and note ride in every request.
             .filter(|t| {
                 matches!(self.session_profile, SessionProfile::Weak)
-                    || !WEAK_ONLY_TOOLS.contains(&t.name())
+                    || !traits::has(t.name(), Trait::WeakOnly)
             })
             .collect::<Vec<_>>();
         let tools = tools
@@ -298,57 +299,21 @@ impl SessionBuilder {
             crate::governance::LiveUserTurn::from_session_config(session_config),
         );
         if slim {
-            governed_registry.keep_eager_only(MOBILE_EAGER_TOOLS.iter().map(|n| n.to_string()));
+            governed_registry.keep_eager_only(
+                traits::names(Trait::EagerPhone)
+                    .iter()
+                    .map(|n| n.to_string()),
+            );
         } else if self.slim_tools {
             // Off the phone the file and shell tools stay in full: a message the keyword rule
             // called vault-shaped may still need them, and they are five small schemas.
             governed_registry.keep_eager_only(
-                MOBILE_EAGER_TOOLS
+                traits::names(Trait::EagerPhone)
                     .iter()
-                    .chain(super::CAPABILITY_FLOOR)
+                    .chain(traits::names(Trait::CapabilityFloor))
                     .map(|n| n.to_string()),
             );
         }
         (governed_registry, preset)
     }
 }
-
-/// Tools only a weak session gets: they point a small model at tools a standard one calls by name.
-const WEAK_ONLY_TOOLS: &[&str] = &["hq"];
-
-/// On a phone, the tools whose schemas go out with every turn: the daily work of reading and
-/// writing notes, tasks, the web and running sessions. Every other tool is listed by name and
-/// loaded with `tool_search` when needed, which keeps the fixed prompt small for a phone's
-/// connection and, later, for a model on the phone itself.
-const MOBILE_EAGER_TOOLS: &[&str] = &[
-    "vault_search",
-    "vault_read",
-    "vault_write_note",
-    "vault_append_note",
-    "vault_patch_section",
-    "vault_list",
-    "vault_find",
-    "task_list",
-    "task_get",
-    "task_create",
-    "task_update",
-    "task_comment_add",
-    "task_next",
-    "web_search",
-    "web_fetch",
-    "harness_session_list",
-    "harness_session_status",
-    "harness_session_send",
-    "harness_session_logs",
-    "load_skill",
-    "notify_owner",
-    "remind_create",
-    "remind_list",
-    "report_progress",
-    "background_turn_status",
-    // Every fold block names history_restore, so the model calls it without a search first.
-    "session_search",
-    "history_restore",
-    // Only a weak session has it (`WEAK_ONLY_TOOLS`); kept here so that one stays eager.
-    "hq",
-];

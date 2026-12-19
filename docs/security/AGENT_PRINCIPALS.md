@@ -47,8 +47,8 @@ has to write notes.
 
 | profile | tools |
 |---------|-------|
-| `read` | the read list (`SPARK_READONLY_ALLOWLIST`): vault search and read, session reads |
-| `notes` | read, plus adding and editing notes and working tasks (`NOTES_ALLOWLIST`) |
+| `read` | the read list (`spark_readonly_allowlist()`): vault search and read, session reads |
+| `notes` | read, plus adding and editing notes and working tasks (`notes_allowlist()`) |
 
 A tool outside the profile answers exactly like one that does not exist. A `notes` agent cannot write
 into HQ's own folders (skills, commands, agents, system): it has no owner standing behind it to

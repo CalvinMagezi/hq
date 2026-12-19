@@ -64,6 +64,14 @@ pub trait HqTool: Send + Sync {
         std::any::type_name::<Self>()
     }
 
+    /// What this tool is to the policy code (which keys reach it, whether its result taints a
+    /// session, whether the owner must approve it). `None` is a tool with no row in
+    /// [`crate::traits`], which a test refuses. A tool whose name is not fixed (a remote MCP
+    /// server's) overrides this.
+    fn traits(&self) -> Option<crate::traits::TraitSet> {
+        crate::traits::traits_of(self.name())
+    }
+
     /// Optional category tag used for filtering in `discover`.
     fn category(&self) -> &str {
         "general"

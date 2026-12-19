@@ -38,7 +38,7 @@ impl HqMcpServer {
         }
     }
 
-    /// Limit this server to `allowed` (for example [`gateway::TASKS_ALLOWLIST`]).
+    /// Limit this server to `allowed` (for example [`gateway::tasks_allowlist()`]).
     pub fn with_allowlist(mut self, allowed: &'static [&'static str]) -> Self {
         self.allowed = Some(allowed);
         self
@@ -60,7 +60,7 @@ impl ServerHandler for HqMcpServer {
             .with_server_info(Implementation::new("agent-hq", env!("CARGO_PKG_VERSION")))
             .with_instructions(match self.allowed {
                 None => gateway::server_instructions(&self.registry),
-                Some(allowed) if allowed == gateway::TASKS_ALLOWLIST => {
+                Some(allowed) if allowed == gateway::tasks_allowlist() => {
                     gateway::tasks_scope_instructions()
                 }
                 Some(_) => gateway::SCOPED_INSTRUCTIONS.to_string(),
@@ -155,7 +155,7 @@ mod tests {
     /// most of it, and the names alone tell it what a wider key would reach.
     #[test]
     fn a_scoped_server_sends_no_catalog() {
-        let server = server_with_stub_registry().with_allowlist(gateway::TASKS_ALLOWLIST);
+        let server = server_with_stub_registry().with_allowlist(gateway::tasks_allowlist());
         let info = server.get_info();
         let text = info.instructions.clone().unwrap_or_default();
         assert_eq!(text, gateway::tasks_scope_instructions());

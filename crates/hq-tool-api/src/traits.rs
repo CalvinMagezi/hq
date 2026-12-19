@@ -1,0 +1,269 @@
+//! What each tool is, declared once.
+//!
+//! Policy used to live in 37 hand-kept lists of tool names spread over 12 files (which keys reach a
+//! tool, whether its result taints a session, whether the owner must approve it, whether a phone
+//! ships its schema every turn). Whether a tool was untrusted-source or outward was decided far
+//! from the tool, and a new tool had to be remembered in each list. Now every tool has one row in
+//! [`table`]: the [`Trait`]s it carries. The old lists are derived from the rows ([`names`]) or
+//! asked of them ([`has`]), and a test in `hq-tool-catalogue` fails for a tool with no row.
+//!
+//! A trait is a plain yes about one tool. Add a trait when policy code needs a new kind of
+//! question, not a new list of names.
+
+mod table;
+
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+/// One thing a tool can be. The variants keep the meaning of the list each one replaced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[repr(u8)]
+pub enum Trait {
+    // Which scoped MCP keys reach the tool. An exact opt-in: a tool with none of these is denied to
+    // every scoped key until its row says otherwise.
+    /// A read-only key (`AGENTHQ_SPARK_API_KEY`, a read connector grant): read and status only.
+    KeyRead,
+    /// The presence key: the polled screen read and nothing else.
+    KeyPresence,
+    /// The handoff key: reads, filing and updating tasks, and starting coding-agent sessions.
+    /// Code-execution equivalent on every configured host.
+    KeyHandoff,
+    /// The tasks key: task work and nothing on the vault or a session.
+    KeyTasks,
+    /// The notes key: the reads, note writes and task work.
+    KeyNotes,
+    /// A launched agent's own session token: its team's task threads, roster and sessions.
+    KeySession,
+    /// An agent the owner runs by hand in a desktop pane: the roster and its space.
+    KeyDesktopSession,
+    // Approval and taint.
+    /// A caller inside an HQ-spawned session may not use it: it rewrites HQ's own settings.
+    MarkedDenied,
+    /// A connector call waits for the owner's approval before the tool runs.
+    ConnectorConfirm,
+    /// Writes a note: the gateway checks its path arguments against the folders HQ keeps private.
+    VaultWrite,
+    /// What it returns is text from outside (a page, a file, a log, a note): a session that read it
+    /// is tainted.
+    UntrustedSource,
+    /// Zone B: changes things and always waits for the owner's one tap.
+    ZoneB,
+    /// Zone C: changes HQ itself and waits for the owner's tap, on the owner's own turn only.
+    ZoneC,
+    /// Sends a document out of the vault: its approval card names the destination.
+    Export,
+    /// Counts toward the "you approved this N times, allow it?" nudge.
+    Streak,
+    /// A tool whose result carries URLs the session may later fetch without asking.
+    SeenUrlSource,
+    /// Files or changes a task or a reminder: refused when the turn only read untrusted text.
+    TaskWrite,
+    /// Starts or hands over work: in a tainted launch it is narrowed to the folder it names.
+    NarrowedStart,
+    /// A search whose result is the owner's own notes: a turn that only ran it is not tainted.
+    OwnerResult,
+    /// Never runs once a session is tainted, with no card to ask.
+    TaintDenied,
+    /// Starts or steers a watch on a session: refused on a turn the owner did not type.
+    WatchStarting,
+    /// Records a fact HQ inferred and may not take from untrusted text.
+    InferredOnly,
+    /// Answers a dialog a helper raised: not from a tainted turn.
+    DialogAnswer,
+    /// Refused to a tainted turn outright, since the owner could not tell what it would hand over.
+    NoAskDenied,
+    /// Sends something to a person or an outside account.
+    Outward,
+    /// A launched helper may call it through `hq_call` with no dialog. Always also `KeySession`,
+    /// which the helper's own token already limits to its team and task. Left out, so they still
+    /// ask: the tools that push work out or start more of it. `command_request` and
+    /// `sandbox_request` are in because each raises its own card for the owner.
+    OwnToolNoAsk,
+    /// How the push notice describes the call: reads the owner's device.
+    NoticeR0,
+    /// How the push notice describes the call: changes something outside HQ, in reach of undo.
+    NoticeR1,
+    /// How the push notice describes the call: changes HQ itself.
+    NoticeR3,
+    // Who gets the tool.
+    /// All a confined child agent may call: the tools its path limit actually binds, and its own
+    /// children.
+    ConfinedChild,
+    /// A read-only child (the explorer role) never gets it: the tools that change a file and the
+    /// ones that start more children. An opt-out, so a new tool stays in.
+    ReadOnlyDenied,
+    /// A skill tool: a call to it counts as the session using a skill.
+    SkillTool,
+    /// Only a weak session lists it.
+    WeakOnly,
+    /// A phone ships its full schema every turn; every other tool is loaded with `tool_search`.
+    EagerPhone,
+    /// Survives the weak-session profile filter whatever its `tool_policy`. The weak tier is a
+    /// token optimization, not a lobotomy: a relay turn that looked vault-shaped once lost shell and
+    /// file access. An agent's explicit `deny_tools` still removes it.
+    CapabilityFloor,
+}
+
+impl Trait {
+    /// Every trait, in declaration order.
+    pub const ALL: &'static [Trait] = &[
+        Trait::KeyRead,
+        Trait::KeyPresence,
+        Trait::KeyHandoff,
+        Trait::KeyTasks,
+        Trait::KeyNotes,
+        Trait::KeySession,
+        Trait::KeyDesktopSession,
+        Trait::MarkedDenied,
+        Trait::ConnectorConfirm,
+        Trait::VaultWrite,
+        Trait::UntrustedSource,
+        Trait::ZoneB,
+        Trait::ZoneC,
+        Trait::Export,
+        Trait::Streak,
+        Trait::SeenUrlSource,
+        Trait::TaskWrite,
+        Trait::NarrowedStart,
+        Trait::OwnerResult,
+        Trait::TaintDenied,
+        Trait::WatchStarting,
+        Trait::InferredOnly,
+        Trait::DialogAnswer,
+        Trait::NoAskDenied,
+        Trait::Outward,
+        Trait::OwnToolNoAsk,
+        Trait::NoticeR0,
+        Trait::NoticeR1,
+        Trait::NoticeR3,
+        Trait::ConfinedChild,
+        Trait::ReadOnlyDenied,
+        Trait::SkillTool,
+        Trait::WeakOnly,
+        Trait::EagerPhone,
+        Trait::CapabilityFloor,
+    ];
+
+    /// The trait as one word in snake case (`UntrustedSource` is `untrusted_source`), for output a
+    /// person reads.
+    pub fn label(self) -> String {
+        let mut out = String::new();
+        for (i, c) in format!("{self:?}").chars().enumerate() {
+            if c.is_ascii_uppercase() && i > 0 {
+                out.push('_');
+            }
+            out.push(c.to_ascii_lowercase());
+        }
+        out
+    }
+
+    fn bit(self) -> u64 {
+        1u64 << (self as u8)
+    }
+}
+
+/// The traits of one tool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TraitSet(u64);
+
+impl TraitSet {
+    pub fn contains(self, t: Trait) -> bool {
+        self.0 & t.bit() != 0
+    }
+
+    /// The traits in declaration order.
+    pub fn iter(self) -> impl Iterator<Item = Trait> {
+        Trait::ALL
+            .iter()
+            .copied()
+            .filter(move |t| self.contains(*t))
+    }
+}
+
+/// Every row: a tool name and the traits it carries, grouped by what the tool is.
+pub fn table() -> &'static [(&'static str, &'static [Trait])] {
+    table::TABLE
+}
+
+struct Index {
+    by_name: HashMap<&'static str, TraitSet>,
+    by_trait: Vec<Vec<&'static str>>,
+}
+
+fn index() -> &'static Index {
+    static INDEX: OnceLock<Index> = OnceLock::new();
+    INDEX.get_or_init(|| {
+        let mut by_name = HashMap::new();
+        let mut by_trait = vec![Vec::new(); Trait::ALL.len()];
+        for (name, traits) in table::TABLE {
+            let set = TraitSet(traits.iter().fold(0, |acc, t| acc | t.bit()));
+            by_name.insert(*name, set);
+            for t in *traits {
+                by_trait[*t as usize].push(*name);
+            }
+        }
+        Index { by_name, by_trait }
+    })
+}
+
+/// The traits `name` declares, or `None` when it has no row.
+pub fn traits_of(name: &str) -> Option<TraitSet> {
+    index().by_name.get(name).copied()
+}
+
+/// Whether `name` has a row at all.
+pub fn declared(name: &str) -> bool {
+    index().by_name.contains_key(name)
+}
+
+/// Whether `name` carries `t`. A tool with no row carries nothing.
+pub fn has(name: &str, t: Trait) -> bool {
+    traits_of(name).is_some_and(|set| set.contains(t))
+}
+
+/// Every tool that carries `t`, in table order: the list a policy used to keep by hand.
+pub fn names(t: Trait) -> &'static [&'static str] {
+    &index().by_trait[t as usize]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_has_one_row_and_no_trait_twice() {
+        let mut seen = std::collections::HashSet::new();
+        for (name, traits) in table() {
+            assert!(seen.insert(*name), "{name} has two rows");
+            let mut own = std::collections::HashSet::new();
+            for t in *traits {
+                assert!(own.insert(*t), "{name} lists {t:?} twice");
+            }
+        }
+    }
+
+    #[test]
+    fn all_lists_every_variant_once_in_discriminant_order() {
+        for (i, t) in Trait::ALL.iter().enumerate() {
+            assert_eq!(*t as usize, i, "{t:?} is out of order in Trait::ALL");
+        }
+        assert!(Trait::ALL.len() <= 64);
+    }
+
+    #[test]
+    fn a_label_is_the_variant_in_snake_case() {
+        assert_eq!(Trait::UntrustedSource.label(), "untrusted_source");
+        assert_eq!(Trait::KeyRead.label(), "key_read");
+        assert_eq!(Trait::NoticeR0.label(), "notice_r0");
+    }
+
+    #[test]
+    fn lookups_follow_the_rows() {
+        assert!(has("web_fetch", Trait::UntrustedSource));
+        assert!(!has("vault_list", Trait::ZoneB));
+        assert!(!has("no_such_tool", Trait::KeyRead));
+        assert!(declared("vault_list"));
+        assert!(!declared("no_such_tool"));
+        assert!(names(Trait::ZoneC).contains(&"config_edit"));
+    }
+}

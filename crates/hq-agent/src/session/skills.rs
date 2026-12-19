@@ -2,14 +2,12 @@
 
 use anyhow::Result;
 use hq_core::types::{SessionResult, ToolCall};
+use hq_tool_api::traits::{self, Trait};
 
 use super::AgentSession;
 
 /// Argument bytes scanned per tool call for skill hints, so a huge payload stays cheap.
 const MAX_HINT_SCAN_BYTES: usize = 2_000;
-/// Calls that already are skill handling, so a hint in them is not a missed skill.
-const SKILL_TOOLS: &[&str] = &["load_skill", "list_skills", "skill_manage"];
-
 impl AgentSession {
     /// Nudge toward a catalog skill whose hint shows up in a tool call the
     /// agent made without loading it. At most once per skill per session.
@@ -24,7 +22,7 @@ impl AgentSession {
             {
                 self.skills_in_play.insert(name.to_string());
             }
-            if SKILL_TOOLS.contains(&tc.name.as_str()) {
+            if traits::has(tc.name.as_str(), Trait::SkillTool) {
                 continue;
             }
             let args = tc.arguments.to_string();

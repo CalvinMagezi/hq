@@ -1,9 +1,9 @@
 //! Caller identity resolution for `/mcp`: `AGENTHQ_API_KEY` (full access),
-//! `AGENTHQ_SPARK_API_KEY` (restricted to `hq_mcp::gateway::SPARK_READONLY_ALLOWLIST`
-//! by the caller), `AGENTHQ_TASKS_API_KEY` (`TASKS_ALLOWLIST`: task reads and writes
-//! and nothing that runs code) and `AGENTHQ_HANDOFF_API_KEY` (`HANDOFF_ALLOWLIST`: task
+//! `AGENTHQ_SPARK_API_KEY` (restricted to `hq_mcp::gateway::spark_readonly_allowlist()`
+//! by the caller), `AGENTHQ_TASKS_API_KEY` (`tasks_allowlist()`: task reads and writes
+//! and nothing that runs code) and `AGENTHQ_HANDOFF_API_KEY` (`handoff_allowlist()`: task
 //! writes and session spawn/send on top of the reads) and `AGENTHQ_NOTES_API_KEY`
-//! (`NOTES_ALLOWLIST`: the reads plus note writes and task work). With none set, `/mcp` refuses every request unless the
+//! (`notes_allowlist()`: the reads plus note writes and task work). With none set, `/mcp` refuses every request unless the
 //! loopback-only development switch `HQ_MCP_DEV_NO_AUTH=1` is on.
 //!
 //! The web token for `/ws` and `/api` travels only in the Authorization header.
@@ -52,15 +52,15 @@ pub(crate) enum ApiIdentity {
     /// The Spark-scoped key. Callers must apply their own tool allowlist.
     Spark,
     /// The tasks-scoped key: the task tools and nothing else (no vault, no session
-    /// tools, no code execution). Callers must apply `TASKS_ALLOWLIST`.
+    /// tools, no code execution). Callers must apply `tasks_allowlist()`.
     Tasks,
     /// The handoff-scoped key: Spark's reads plus task writes and session
-    /// spawn/send. Callers must apply `HANDOFF_ALLOWLIST`.
+    /// spawn/send. Callers must apply `handoff_allowlist()`.
     Handoff,
-    /// The presence-scoped key: `PRESENCE_ALLOWLIST` and nothing else.
+    /// The presence-scoped key: `presence_allowlist()` and nothing else.
     Presence,
     /// The notes-scoped key: the read profile plus note writes and task work. Callers must apply
-    /// `NOTES_ALLOWLIST`.
+    /// `notes_allowlist()`.
     Notes,
 }
 

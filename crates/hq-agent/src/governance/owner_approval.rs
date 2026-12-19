@@ -1,6 +1,7 @@
 //! Owner approval for one tool call in `PermissionMode::Default`: the call waits until the
 //! owner approves exactly this tool with exactly these arguments in their inbox.
 
+use hq_tool_api::traits::{self, Trait};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -24,71 +25,18 @@ pub enum Zone {
     C,
 }
 
-/// Zone B tools. Narrower than the connector's list (`CONNECTOR_CONFIRM_TOOLS` in hq-mcp), which
-/// also guards reads from a remote caller; here the caller is the owner's own chat, so reading is
-/// never asked about.
-const ZONE_B_TOOLS: &[&str] = &[
-    "bash",
-    "write_file",
-    "edit_file",
-    "rollback_file",
-    "file_edit_batch",
-    "git_commit",
-    "git_pr",
-    "github_write",
-    "task_delete",
-    "host_send",
-    "host_run",
-    "google_workspace",
-    // Merges pull requests. Only `merge` asks (`needs_owner`); reading them asks nobody.
-    "pr_merge",
-];
-
-/// Zone C tools: they change HQ itself. A watch fires unattended on an interval with no owner to
-/// ask, so creating one is asked.
-const ZONE_C_TOOLS: &[&str] = &[
-    "self_update_install",
-    "self_update_rollback",
-    "host_add",
-    "skill_manage",
-    "slash_command_manage",
-    "watch_create",
-    // Changes how HQ closes tasks. Reading it (`get`) is handled in `needs_owner` and asks nobody.
-    "task_lifecycle_set",
-    // The model every chat runs on. Listing the chain asks nobody (`needs_owner`).
-    "model_switch",
-    // Settings and remote MCP servers. Reading the settings asks nobody.
-    "config_edit",
-    "remote_mcp_add",
-    "remote_mcp_remove",
-    // Tools HQ made for itself. Listing, showing, running and turning one off ask nobody here
-    // (`needs_owner`); bringing one back and removing one do.
-    "my_tool",
-    // A rule that asks the model on a schedule with nobody there. Listing, pausing and removing
-    // ask nobody (`needs_owner`); making, editing and resuming do.
-    "routine",
-    // Lets one long job run without asking at every step. Only `start` asks (`needs_owner`);
-    // status and end ask nobody.
-    "job_card",
-    // The same, for a piece of work: a goal, what it reaches and what it may do without asking.
-    // Only `start` asks (`needs_owner`); status, brief and end ask nobody.
-    "charter",
-];
-
 /// The zone of a tool by name. A tool in neither list is zone A; `needs_owner` adds the calls
 /// that are zone B or C only for some arguments.
 pub fn zone_of(tool: &str) -> Zone {
-    if ZONE_C_TOOLS.contains(&tool) {
+    if traits::has(tool, Trait::ZoneC) {
         Zone::C
-    } else if ZONE_B_TOOLS.contains(&tool) {
+    } else if traits::has(tool, Trait::ZoneB) {
         Zone::B
     } else {
         Zone::A
     }
 }
 
-/// Exports write a file anywhere the HQ user can when they are given an `output` path.
-const EXPORT_TOOLS: &[&str] = &["convert_from_markdown", "vault_export", "vault_export_pdf"];
 const EXPORT_PATH_ARG: &str = "output";
 
 /// How long a call waits in the turn for the owner before it returns as pending.
@@ -196,7 +144,7 @@ pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
             .unwrap_or_default();
         return hq_tool_api::office::moves_original(action);
     }
-    if EXPORT_TOOLS.contains(&tool) {
+    if traits::has(tool, Trait::Export) {
         return args
             .get(EXPORT_PATH_ARG)
             .and_then(Value::as_str)
@@ -234,14 +182,6 @@ pub struct CommandCover {
     pub rule: Option<super::approval_rules::KindRule>,
 }
 
-/// The tools whose approvals count toward the nudge: the ones a folder allow or a helper spares.
-pub const STREAK_TOOLS: &[&str] = &[
-    "bash",
-    "write_file",
-    "edit_file",
-    "rollback_file",
-    "file_edit_batch",
-];
 /// Requests in a row, within [`STREAK_WINDOW_SECS`], after which the owner is offered a way out
 /// of approving one call at a time: this folder for this chat, or a helper.
 pub const STREAK_NUDGE_AT: usize = 3;
@@ -434,7 +374,7 @@ impl OwnerApproval {
         hq_db::owner_folder_grants::recent_requests(
             &self.db,
             &self.prefix(),
-            STREAK_TOOLS,
+            traits::names(Trait::Streak),
             STREAK_WINDOW_SECS,
         )
         .unwrap_or(0)
@@ -829,7 +769,7 @@ impl OwnerApproval {
             )
         });
         let requests = self.recent_requests();
-        if requests >= STREAK_NUDGE_AT && STREAK_TOOLS.contains(&tool) {
+        if requests >= STREAK_NUDGE_AT && traits::has(tool, Trait::Streak) {
             text.push_str(&streak_hint(requests));
         }
         Some(text)
