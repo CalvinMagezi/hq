@@ -13,6 +13,8 @@ internal object Tokens {
     val Muted = Color(0xFFD0D2D3)
     val Hairline = Color(0xFF4A4647)
     val BrandBlue = Color(0xFF00ADEE)
+    val BrandGreen = Color(0xFF22FF37)
+    val MarkGround = Color(0xFF0A0A0F)
     val Waiting = Color(0xFFFFB300)
     val Indigo = Color(0xFF2E3191)
     val Green = Color(0xFF22FF37)

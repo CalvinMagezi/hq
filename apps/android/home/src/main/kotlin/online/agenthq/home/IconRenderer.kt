@@ -20,8 +20,19 @@ import kotlin.math.roundToInt
 private const val CACHE_BYTES = 8 * 1024 * 1024
 private const val SQUIRCLE_HANDLE = 0.92f
 private const val LEGACY_ICON_FRACTION = 0.75f
+private const val HQ_CORNER_FRACTION = 0.32f
+private const val HQ_CORNER_HANDLE = 0.67f
+private const val HQ_BORDER_PIXELS = 1f
+private const val GLYPH_GRID = 48f
+private const val GLYPH_TILE_FRACTION = 0.59f
+private const val GLYPH_STROKE = 3.5f
 
-internal class IconRenderer(private val style: IconStyle, private val pixels: Int, private val dpi: Int) {
+internal class IconRenderer(
+    private val style: IconStyle,
+    private val pixels: Int,
+    private val dpi: Int,
+    private val glyphs: Map<String, HqGlyph>,
+) {
     // Activity aliases can supply distinct icons inside the same package.
     private data class Key(val packageName: String, val style: IconStyle, val activity: String)
 
@@ -29,8 +40,20 @@ internal class IconRenderer(private val style: IconStyle, private val pixels: In
         override fun sizeOf(key: Key, value: Bitmap): Int = value.allocationByteCount
     }
     private val bounds = RectF(0f, 0f, pixels.toFloat(), pixels.toFloat())
-    private val shape = squircle(pixels.toFloat())
-    private val panel = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Tokens.Panel.toArgb() }
+    private val shape = if (style == IconStyle.Hq) hqShape() else squircle(pixels.toFloat())
+    private val panel = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = (if (this@IconRenderer.style == IconStyle.Hq) Tokens.MarkGround else Tokens.Panel).toArgb()
+    }
+    private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Tokens.Hairline.toArgb()
+        this.style = Paint.Style.STROKE
+        strokeWidth = HQ_BORDER_PIXELS
+    }
+    private val glyphPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        this.style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
     private val mask = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN) }
 
     fun bitmapFor(app: LaunchableApp): Bitmap? {
@@ -44,16 +67,24 @@ internal class IconRenderer(private val style: IconStyle, private val pixels: In
     private fun render(app: LaunchableApp): Bitmap {
         if (style == IconStyle.System) return app.info.getBadgedIcon(dpi).toBitmap(pixels, pixels)
 
-        val icon = app.info.getIcon(dpi).mutate()
-        val adaptive = icon as? AdaptiveIconDrawable
-        val monochrome = monochromeFor(adaptive)
-        val tile = tileFor(style, monochrome != null, Build.VERSION.SDK_INT)
         val bitmap = createBitmap(pixels, pixels)
         val canvas = Canvas(bitmap)
         canvas.drawPath(shape, panel)
         // Compositing into the filled path keeps the mask edges antialiased.
         val layer = canvas.saveLayer(bounds, mask)
         canvas.drawRect(bounds, panel)
+        val glyph = glyphs[app.packageName]
+        if (glyph == null) drawAppIcon(canvas, app) else drawGlyph(canvas, glyph)
+        canvas.restoreToCount(layer)
+        if (style == IconStyle.Hq) canvas.drawPath(shape, border)
+        return bitmap
+    }
+
+    private fun drawAppIcon(canvas: Canvas, app: LaunchableApp) {
+        val icon = app.info.getIcon(dpi).mutate()
+        val adaptive = icon as? AdaptiveIconDrawable
+        val monochrome = monochromeFor(adaptive)
+        val tile = tileFor(style, monochrome != null, Build.VERSION.SDK_INT)
         when {
             tile == IconStyle.Themed && monochrome != null -> {
                 monochrome.setTint(Tokens.BrandBlue.toArgb())
@@ -66,8 +97,44 @@ internal class IconRenderer(private val style: IconStyle, private val pixels: In
             }
             else -> icon.drawIn(canvas, legacyBounds(icon))
         }
-        canvas.restoreToCount(layer)
-        return bitmap
+    }
+
+    private fun drawGlyph(canvas: Canvas, glyph: HqGlyph) {
+        val side = pixels * GLYPH_TILE_FRACTION
+        val stroke = side * GLYPH_STROKE / GLYPH_GRID
+        val area = glyph.bounds
+        val scale = (side - stroke) / maxOf(area.width(), area.height())
+        val saved = canvas.save()
+        canvas.translate(bounds.centerX(), bounds.centerY())
+        canvas.scale(scale, scale)
+        canvas.translate(-area.centerX(), -area.centerY())
+        glyphPaint.strokeWidth = stroke / scale
+        glyphPaint.color = Tokens.BrandBlue.toArgb()
+        canvas.drawPath(glyph.objectStroke, glyphPaint)
+        glyphPaint.color = Tokens.BrandGreen.toArgb()
+        canvas.drawPath(glyph.actingStroke, glyphPaint)
+        canvas.restoreToCount(saved)
+    }
+
+    private fun hqShape(): Path {
+        val inset = HQ_BORDER_PIXELS / 2
+        val edge = pixels - inset
+        val near = pixels * HQ_CORNER_FRACTION
+        val far = pixels - near
+        val low = near - (near - inset) * HQ_CORNER_HANDLE
+        val high = pixels - low
+        return Path().apply {
+            moveTo(near, inset)
+            lineTo(far, inset)
+            cubicTo(high, inset, edge, low, edge, near)
+            lineTo(edge, far)
+            cubicTo(edge, high, high, edge, far, edge)
+            lineTo(near, edge)
+            cubicTo(low, edge, inset, high, inset, far)
+            lineTo(inset, near)
+            cubicTo(inset, low, low, inset, near, inset)
+            close()
+        }
     }
 
     private fun monochromeFor(icon: AdaptiveIconDrawable?): Drawable? {

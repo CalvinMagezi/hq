@@ -85,5 +85,6 @@
   <string name="icon_style_system">System</string>
   <string name="icon_style_squircle">Squircle</string>
   <string name="icon_style_themed">Themed</string>
+  <string name="icon_style_hq">HQ</string>
   <string name="icon_style_save_failed">Could not save icon style</string>
 </resources>
