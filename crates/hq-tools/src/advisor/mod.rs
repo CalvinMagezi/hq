@@ -64,6 +64,10 @@ impl crate::harness_session::pre_pr_review::Outside for PublishOutside {
             f => f,
         }
     }
+
+    fn model_family(&self, model: &str) -> String {
+        family_of(model)
+    }
 }
 
 /// Lets the pre-PR review in `harness_session_publish` ask the advisor. Call once at start-up.

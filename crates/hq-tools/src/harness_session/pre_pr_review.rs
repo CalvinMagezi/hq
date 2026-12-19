@@ -14,6 +14,7 @@ use async_trait::async_trait;
 use hq_core::config::{HqConfig, PrePrReviewConfig};
 use hq_core::types::{ValueItem, ValueKind};
 use hq_db::value_items;
+use rusqlite::OptionalExtension;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -22,6 +23,9 @@ const SOURCE: &str = "pre-pr-review";
 const COMMENT_AUTHOR: &str = "HQ";
 const VERDICT_APPROVE: &str = "approve";
 const VERDICT_CHANGES: &str = "changes_needed";
+/// Marks the point where the owner was asked: rounds count from here, and nothing is reviewed
+/// while that request is still open.
+const VERDICT_ESCALATED: &str = "escalated";
 /// The one criterion a review helper answers, in the shape `report_review` takes.
 const CRITERION: &str = "The change is correct, safe and complete, and does what its title says";
 /// The lane that takes a sensitive change alone.
@@ -67,6 +71,8 @@ pub trait Outside: Send + Sync {
         briefing: (&str, &str, &str),
     ) -> Result<Value>;
     fn lane_family(&self, lane: &str, cfg: &HqConfig) -> String;
+    /// The family of a model named by its id, `unknown` when it names none.
+    fn model_family(&self, model: &str) -> String;
 }
 
 static OUTSIDE: OnceLock<Arc<dyn Outside>> = OnceLock::new();
@@ -199,6 +205,12 @@ pub(super) trait Reviewers: Send + Sync {
     async fn lanes(&self, host: &str) -> Result<Vec<Candidate>>;
     async fn helper(&self, lane: &Candidate, prompt: &str, at: &At) -> Result<Opinion>;
     fn family_of_lane(&self, lane: &str) -> String;
+    /// The family that wrote the change: the model the session was started on when it was given
+    /// one, else its lane's own.
+    fn author_family(&self, lane: &str, model: Option<&str>) -> String {
+        let _ = model;
+        self.family_of_lane(lane)
+    }
 }
 
 /// Where the commit under review lives: the host that holds the worktree, and the commit.
@@ -222,6 +234,8 @@ pub(super) struct Subject<'a> {
     pub session: &'a str,
     pub author_lane: &'a str,
     pub task: Option<&'a str>,
+    /// The model the author session was started on, when it was not the lane's default.
+    pub author_model: Option<&'a str>,
     pub host: &'a str,
     pub worktree: &'a str,
 }
@@ -291,13 +305,24 @@ impl Job {
             body: &self.body,
             plan: &self.plan,
         };
-        if self.tier == Tier::Small
-            && self.plan.diff.is_some()
-            && let Ok(o) = reviewers
+        if self.tier == Tier::Small {
+            // A small change costs the advisor's one call, never a helper's session: with no
+            // diff to read, or no answer, the review is unavailable, not escalated to a helper.
+            if self.plan.diff.is_none() {
+                return Err(
+                    "the change is too large or not plain text for the advisor to read whole"
+                        .into(),
+                );
+            }
+            return match reviewers
                 .advise(&self.session, &self.author_family, &brief)
                 .await
-        {
-            return Ok(vec![o]);
+            {
+                Ok(o) => Ok(vec![o]),
+                Err(e) => Err(format!(
+                    "the advisor could not review this small change: {e:#}"
+                )),
+            };
         }
         let lanes = reviewers
             .lanes(&self.at.host)
@@ -330,12 +355,37 @@ pub(super) async fn run(
             "pre-PR review is on but this host does not report the commit it checked; update the host"
         );
     }
+    if brief.plan.merge_base.is_empty() {
+        bail!(
+            "pre-PR review is on but this host does not report the merge base it checked; update the host"
+        );
+    }
     let tier = classify(brief.plan, cfg);
     let print = fingerprint(subject, brief, tier);
-    if approved_before(db, subject.session, head, &print)? {
-        return Ok(Gate::Proceed(Some(
-            json!({ "status": "approved", "cached": true, "head": head }),
-        )));
+    // The owner was asked and has not answered: no review, and no approval, gets past that.
+    if escalation_open(db, subject.session)? {
+        return Ok(Gate::Refuse(escalated(tier, &[])));
+    }
+    match prior_verdict(db, subject.session, head, &print)? {
+        Some(Prior::Approved) => {
+            return Ok(Gate::Proceed(Some(
+                json!({ "status": "approved", "cached": true, "head": head }),
+            )));
+        }
+        // The same text was already read and refused: say so again, free, and keep the round.
+        Some(Prior::Changes {
+            findings,
+            reviewers,
+        }) if cfg.block_on_changes_needed => {
+            let used = changes_rounds(db, subject.session)?;
+            return Ok(Gate::Refuse(changes_refusal(
+                tier,
+                &findings,
+                &reviewers,
+                i64::from(cfg.max_fix_rounds) - used,
+            )));
+        }
+        _ => {}
     }
     let key = format!("{}:{head}:{print}", subject.session);
     let mut rx = {
@@ -393,7 +443,7 @@ fn start(
         tier,
         session: subject.session.to_string(),
         author_lane: subject.author_lane.to_string(),
-        author_family: reviewers.family_of_lane(subject.author_lane),
+        author_family: reviewers.author_family(subject.author_lane, subject.author_model),
         at: At {
             host: subject.host.to_string(),
             dir: subject.worktree.to_string(),
@@ -454,23 +504,37 @@ async fn settle(
             subject.session.to_string(),
         );
         let note = findings.join("\n");
-        agent_host::blocking(move || escalate(&db, &repo, &session, &note)).await??;
-        return Ok(Gate::Refuse(json!({
-            "status": "review_escalated",
-            "tier": tier,
-            "findings": findings,
-            "rounds_remaining": 0,
-            "message": "The reviewer still asks for changes after the allowed fix rounds. HQ asked the owner; do not publish again until they answer.",
-        })));
+        let head = head.to_string();
+        agent_host::blocking(move || escalate(&db, &repo, &session, &head, &note)).await??;
+        return Ok(Gate::Refuse(escalated(tier, &findings)));
     }
-    Ok(Gate::Refuse(json!({
+    Ok(Gate::Refuse(changes_refusal(
+        tier,
+        &findings,
+        &reviewers,
+        i64::from(cfg.max_fix_rounds) - round,
+    )))
+}
+
+fn escalated(tier: Tier, findings: &[String]) -> Value {
+    json!({
+        "status": "review_escalated",
+        "tier": tier,
+        "findings": findings,
+        "rounds_remaining": 0,
+        "message": "The reviewer still asks for changes after the allowed fix rounds. HQ asked the owner; do not publish again until they answer.",
+    })
+}
+
+fn changes_refusal(tier: Tier, findings: &[String], reviewers: &[String], left: i64) -> Value {
+    json!({
         "status": "review_changes_needed",
         "tier": tier,
         "findings": findings,
         "reviewers": reviewers,
-        "rounds_remaining": i64::from(cfg.max_fix_rounds) - round,
+        "rounds_remaining": left.max(0),
         "message": "Fix these, commit, and call harness_session_publish again. A new commit is reviewed again.",
-    })))
+    })
 }
 
 /// The first lane of a group that gives a verdict.
@@ -542,7 +606,7 @@ fn helper_prompt(brief: &Brief<'_>) -> String {
     let p = brief.plan;
     format!(
         "You are the reviewer of one branch before its pull request is opened. Your working folder \
-         is a read-only checkout of commit {head}. Read the change with `git diff origin/{base}...HEAD` \
+         is a read-only checkout of commit {head}. Read the change with `git diff {merge_base} HEAD` \
          and the files it touches, and judge it as a skeptical senior engineer: wrong behaviour, \
          missed callers, security holes, missing tests, anything that would be caught in review. \
          Do not edit, create or delete anything, do not publish, push or merge.\n\n\
@@ -554,7 +618,7 @@ fn helper_prompt(brief: &Brief<'_>) -> String {
          if you found nothing that must change (otherwise fail), and in `note` one finding per \
          line, most serious first, each naming the file and what to do. Then end your turn.",
         head = p.head,
-        base = p.base,
+        merge_base = p.merge_base,
         title = fence_safe(brief.title),
         body = fence_safe(brief.body),
         files = p.files,
@@ -652,7 +716,7 @@ fn fingerprint(subject: &Subject<'_>, brief: &Brief<'_>, tier: Tier) -> String {
     for part in [
         subject.session,
         p.head.as_str(),
-        p.base.as_str(),
+        p.merge_base.as_str(),
         p.repo.as_str(),
         &format!("{tier:?}"),
         brief.title,
@@ -664,25 +728,99 @@ fn fingerprint(subject: &Subject<'_>, brief: &Brief<'_>, tier: Tier) -> String {
     hex::encode(h.finalize())
 }
 
-fn approved_before(db: &Database, session: &str, head: &str, print: &str) -> Result<bool> {
+/// What an earlier review of exactly this text said.
+enum Prior {
+    Approved,
+    Changes {
+        findings: Vec<String>,
+        reviewers: Vec<String>,
+    },
+}
+
+/// The newest verdict given on this commit and fingerprint. A refusal from before the owner was
+/// last asked no longer stands: they have answered since.
+fn prior_verdict(db: &Database, session: &str, head: &str, print: &str) -> Result<Option<Prior>> {
+    let detail: Option<String> = db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT detail FROM harness_session_events
+             WHERE session_id = ?1 AND kind = ?2
+               AND json_extract(detail, '$.head') = ?3 AND json_extract(detail, '$.fingerprint') = ?4
+               AND (json_extract(detail, '$.verdict') = ?5
+                    OR (json_extract(detail, '$.verdict') = ?6 AND rowid > ?7))
+             ORDER BY rowid DESC LIMIT 1",
+            rusqlite::params![
+                session,
+                EVENT_KIND,
+                head,
+                print,
+                VERDICT_APPROVE,
+                VERDICT_CHANGES,
+                last_escalation(c, session)?
+            ],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?)
+    })?;
+    let Some(v) = detail.and_then(|d| serde_json::from_str::<Value>(&d).ok()) else {
+        return Ok(None);
+    };
+    let strings = |k: &str| -> Vec<String> {
+        v[k].as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    Ok(Some(if v["verdict"] == VERDICT_APPROVE {
+        Prior::Approved
+    } else {
+        Prior::Changes {
+            findings: strings("findings"),
+            reviewers: strings("reviewers"),
+        }
+    }))
+}
+
+/// The row of the newest escalation of this session, 0 when it never was.
+fn last_escalation(c: &rusqlite::Connection, session: &str) -> Result<i64> {
+    Ok(c.query_row(
+        "SELECT COALESCE(MAX(rowid), 0) FROM harness_session_events
+         WHERE session_id = ?1 AND kind = ?2 AND json_extract(detail, '$.verdict') = ?3",
+        rusqlite::params![session, EVENT_KIND, VERDICT_ESCALATED],
+        |r| r.get(0),
+    )?)
+}
+
+/// Whether the owner was asked about this session and has not answered yet.
+fn escalation_open(db: &Database, session: &str) -> Result<bool> {
     db.with_conn(|c| {
         Ok(c.query_row(
-            "SELECT COUNT(*) FROM harness_session_events
-             WHERE session_id = ?1 AND kind = ?2
-               AND json_extract(detail, '$.head') = ?3 AND json_extract(detail, '$.verdict') = ?4
-               AND json_extract(detail, '$.fingerprint') = ?5",
-            rusqlite::params![session, EVENT_KIND, head, VERDICT_APPROVE, print],
+            "SELECT COUNT(*) FROM value_items
+             WHERE dedup_key = ?1 AND state IN ('pending', 'routed', 'delivered')",
+            [escalation_key(session)],
             |r| r.get::<_, i64>(0),
         )? > 0)
     })
+}
+
+fn escalation_key(session: &str) -> String {
+    format!("{SOURCE}:{session}")
 }
 
 fn changes_rounds(db: &Database, session: &str) -> Result<i64> {
     db.with_conn(|c| {
         Ok(c.query_row(
             "SELECT COUNT(*) FROM harness_session_events
-             WHERE session_id = ?1 AND kind = ?2 AND json_extract(detail, '$.verdict') = ?3",
-            rusqlite::params![session, EVENT_KIND, VERDICT_CHANGES],
+             WHERE session_id = ?1 AND kind = ?2 AND json_extract(detail, '$.verdict') = ?3
+               AND rowid > ?4",
+            rusqlite::params![
+                session,
+                EVENT_KIND,
+                VERDICT_CHANGES,
+                last_escalation(c, session)?
+            ],
             |r| r.get::<_, i64>(0),
         )?)
     })
@@ -734,7 +872,11 @@ fn record(
     }
 }
 
-fn escalate(db: &Database, repo: &str, session: &str, findings: &str) -> Result<()> {
+fn escalate(db: &Database, repo: &str, session: &str, head: &str, findings: &str) -> Result<()> {
+    let detail = json!({ "head": head, "verdict": VERDICT_ESCALATED });
+    db.with_conn(|c| {
+        registry::record_event(c, session, EVENT_KIND, session, Some(&detail.to_string()))
+    })?;
     let mut item = ValueItem::new(
         SOURCE,
         ValueKind::ActionNeeded,
@@ -744,7 +886,7 @@ fn escalate(db: &Database, repo: &str, session: &str, findings: &str) -> Result<
              its pull request was not opened. Latest findings:\n{findings}"
         ),
     )
-    .with_dedup_key(format!("{SOURCE}:{session}"));
+    .with_dedup_key(escalation_key(session));
     item.expires_at = Some(chrono::Utc::now() + chrono::Duration::days(7));
     value_items::insert(db, &item)?;
     Ok(())
@@ -828,6 +970,16 @@ impl Reviewers for Live {
 
     fn family_of_lane(&self, lane: &str) -> String {
         self.lane_family(lane)
+    }
+
+    fn author_family(&self, lane: &str, model: Option<&str>) -> String {
+        let named = model.filter(|m| !m.trim().is_empty()).and_then(|m| {
+            OUTSIDE
+                .get()
+                .map(|o| o.model_family(m))
+                .filter(|f| f != UNKNOWN_FAMILY)
+        });
+        named.unwrap_or_else(|| self.lane_family(lane))
     }
 }
 

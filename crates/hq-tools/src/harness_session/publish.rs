@@ -149,6 +149,8 @@ struct Worktree {
     task: Option<String>,
     /// The agent that wrote the work, so its review is asked of another.
     harness: String,
+    /// The model the session was started on, when not its lane's default.
+    model: Option<String>,
 }
 
 fn worktree_of(db: &Database, session_id: &str) -> Result<Worktree> {
@@ -171,6 +173,7 @@ fn worktree_of(db: &Database, session_id: &str) -> Result<Worktree> {
         branch,
         task: row.mission_id,
         harness: row.harness,
+        model: row.model,
     })
 }
 
@@ -314,6 +317,7 @@ pub(super) async fn publish_reviewed(
         max_bytes: cfg.bytes(),
         replace: replace.map(str::to_string),
         expect_head: None,
+        expect_merge_base: None,
     };
     let plan = call(db, &host, &ask).await?;
     // A job card the owner approved names this repository and this branch: nothing else is allowed
@@ -347,6 +351,7 @@ pub(super) async fn publish_reviewed(
         session: session_id,
         author_lane: &wt.harness,
         task: wt.task.as_deref(),
+        author_model: wt.model.as_deref(),
         host: &wt.host,
         worktree: &wt.path,
     };
@@ -364,6 +369,7 @@ pub(super) async fn publish_reviewed(
         };
     ask.check_only = false;
     ask.expect_head = Some(plan.head.clone()).filter(|h| !h.is_empty());
+    ask.expect_merge_base = Some(plan.merge_base.clone()).filter(|h| !h.is_empty());
     ask.repo_slug = Some(plan.repo.clone());
     credit_body(cfg, &plan.repo, &mut ask.body);
     let done = call(db, &host, &ask).await?;
@@ -753,6 +759,7 @@ mod tests {
             max_bytes: 1,
             replace: None,
             expect_head: None,
+            expect_merge_base: None,
         })
         .unwrap();
         assert!(
@@ -1219,7 +1226,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_review_that_wants_changes_stops_the_push() {
-        let plan = r#"{"repo":"acme/widgets","branch":"feat/x","base":"main","files":2,"bytes":10,"commits":1,"head":"abc123","lines":400,"paths":["src/a.rs"]}"#;
+        let plan = r#"{"repo":"acme/widgets","branch":"feat/x","base":"main","files":2,"bytes":10,"commits":1,"head":"abc123","merge_base":"def456","lines":400,"paths":["src/a.rs"]}"#;
         let f = fixture(DONE);
         std::fs::write(f.dir.path().join("plan.json"), plan).unwrap();
         let mut cfg = PublishConfig::default();

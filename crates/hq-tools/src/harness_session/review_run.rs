@@ -93,6 +93,10 @@ fn endpoint_for(db: &Arc<Database>, cfg: &HqConfig, host: &str) -> Option<String
 
 /// The label every review session carries, which is how a stale one is told from any other.
 const LABEL: &str = "verification review";
+/// The label of a review of a branch before its pull request: a detached checkout that a publish
+/// call is waiting on. The stale sweep never matches it, since the daemon that runs the sweep is
+/// not the caller that owns this review.
+const PRE_PR_LABEL: &str = "pre-PR review";
 
 /// Stops review sessions still running from an earlier pass: the daemon restarted mid-review, so
 /// nothing waits on them and nothing would stop them. Only a session with this label, no task and
@@ -145,13 +149,19 @@ fn review_request<'a>(
     cwd: &'a std::path::Path,
     worktree: Option<agent_host::WorktreeBase>,
 ) -> SpawnRequest<'a> {
+    // A review of a checkout is a pre-PR one; every other review is a task verification.
+    let label = if worktree.is_some() {
+        PRE_PR_LABEL
+    } else {
+        LABEL
+    };
     SpawnRequest {
         origin: None,
         host: None,
         harness: lane,
         prompt: Some(prompt),
         cwd,
-        label: LABEL,
+        label,
         mission_id: None,
         watch: None,
         parent: None,
@@ -288,6 +298,7 @@ mod tests {
         mk("hs-task-review", LABEL, Some("tk-1"), "review");
         mk("hs-other-label", "my review", None, "review");
         mk("hs-code", LABEL, None, "code");
+        mk("hs-pre-pr", PRE_PR_LABEL, None, "review");
         let stale: Vec<String> = db
             .with_conn(|c| registry::list(c, Some(registry::STATUS_RUNNING), 50))
             .unwrap()

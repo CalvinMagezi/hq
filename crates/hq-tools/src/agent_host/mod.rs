@@ -370,6 +370,10 @@ pub struct PublishAsk {
     /// does not know the field and refuses the request, which is the safe way to fail.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expect_head: Option<String>,
+    /// The merge base the review read the change against; the host refuses a push whose branch
+    /// forks from the base anywhere else.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expect_merge_base: Option<String>,
 }
 
 /// What the host's checks found, and the pull request once it is open.
@@ -388,6 +392,8 @@ pub struct PublishOutcome {
     /// What the review gate reads; an older host sends none of it.
     #[serde(default)]
     pub head: String,
+    #[serde(default)]
+    pub merge_base: String,
     #[serde(default)]
     pub lines: u32,
     #[serde(default)]

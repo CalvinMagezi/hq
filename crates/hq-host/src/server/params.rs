@@ -78,6 +78,9 @@ pub(super) struct WorktreePublishParams {
     /// The commit the caller approved; the push is refused if the branch is elsewhere.
     #[serde(default)]
     pub(super) expect_head: Option<String>,
+    /// The merge base the caller reviewed against; refused if the branch forks elsewhere now.
+    #[serde(default)]
+    pub(super) expect_merge_base: Option<String>,
 }
 
 #[derive(Deserialize)]

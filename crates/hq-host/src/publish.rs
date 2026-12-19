@@ -41,6 +41,9 @@ pub struct Request<'a> {
     pub replace: Option<&'a str>,
     /// The commit the caller reviewed and approved: the push is refused if the branch is anywhere else.
     pub expect_head: Option<&'a str>,
+    /// The merge base the caller reviewed against: the push is refused if the branch now forks
+    /// from the base anywhere else, since the change the reviewer read would differ.
+    pub expect_merge_base: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -58,6 +61,8 @@ pub struct Report {
     pub existing: bool,
     /// The commit the checks ran on, which a review of this branch is keyed by.
     pub head: String,
+    /// The commit the branch forks from the base at, so a review names the exact change it read.
+    pub merge_base: String,
     /// Lines added and removed across the whole change.
     pub lines: u32,
     /// Every changed line is a comment or blank, or every changed file is documentation.
@@ -128,6 +133,14 @@ pub fn publish_with(
             "the branch is at {head}, not the reviewed commit {want}; publish again so the new commit is reviewed"
         ));
     }
+    let merge_base = git(&path, &["merge-base", &base, "HEAD"])?;
+    if let Some(want) = req.expect_merge_base
+        && !merge_base.eq_ignore_ascii_case(want)
+    {
+        return refuse(format!(
+            "the branch now forks from {base} at {merge_base}, not the reviewed {want}; publish again so the change is reviewed again"
+        ));
+    }
     let mut report = Report {
         repo: slug.clone(),
         branch: req.branch.into(),
@@ -138,6 +151,7 @@ pub fn publish_with(
         url: None,
         existing: false,
         head: head.clone(),
+        merge_base,
         paths: changes.iter().map(|c| c.path.clone()).collect(),
         ..facts_of(&path, &changes, &base)?
     };
@@ -242,6 +256,7 @@ fn facts_of(path: &Path, changes: &[Change], base: &str) -> Result<Report, Workt
         url: None,
         existing: false,
         head: String::new(),
+        merge_base: String::new(),
         lines,
         docs_or_comments_only: all_docs || (whole && code_lines == 0),
         paths: Vec::new(),
@@ -735,6 +750,7 @@ mod tests {
                 max_bytes: MAX_BYTES,
                 replace: None,
                 expect_head: None,
+                expect_merge_base: None,
             }
         }
 
@@ -1115,6 +1131,46 @@ mod tests {
         assert!(!f.remote_has("feat/x"));
         let now = f.publish(&req).unwrap().head;
         push.expect_head = Some(&now);
+        f.publish(&push).unwrap();
+        assert!(f.remote_has("feat/x"));
+    }
+
+    #[test]
+    fn a_push_refuses_a_branch_whose_merge_base_moved_off_the_reviewed_one() {
+        let f = fixture();
+        f.commit("a.txt", "one\n");
+        let mut req = f.req("feat/x");
+        req.check_only = true;
+        req.repo_slug = None;
+        let reviewed = f.publish(&req).unwrap().merge_base;
+        assert_eq!(reviewed.len(), 40);
+        // The base moves on and the branch is rebased onto it: the diff a reviewer read is gone.
+        let tip = run(&f.worktree, &["rev-parse", "origin/main"]);
+        let tree = run(&f.worktree, &["rev-parse", "origin/main^{tree}"]);
+        let next = run(
+            &f.worktree,
+            &[
+                "commit-tree",
+                tree.trim(),
+                "-p",
+                tip.trim(),
+                "-m",
+                "base moved",
+            ],
+        );
+        run(
+            &f.worktree,
+            &["update-ref", "refs/remotes/origin/main", next.trim()],
+        );
+        run(&f.worktree, &["rebase", "-q", "origin/main"]);
+        let mut push = f.req("feat/x");
+        push.expect_merge_base = Some(&reviewed);
+        let err = f.publish(&push).unwrap_err();
+        assert!(err.message().contains("forks from"), "{err:?}");
+        assert!(!f.remote_has("feat/x"));
+        let now = f.publish(&req).unwrap().merge_base;
+        assert_ne!(now, reviewed);
+        push.expect_merge_base = Some(&now);
         f.publish(&push).unwrap();
         assert!(f.remote_has("feat/x"));
     }

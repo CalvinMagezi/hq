@@ -4,6 +4,7 @@ use std::time::Duration;
 
 const SESSION: &str = "hs-rev";
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
+const FORK: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 fn plan(lines: u32, paths: &[&str], docs: bool) -> PublishOutcome {
     PublishOutcome {
@@ -16,6 +17,7 @@ fn plan(lines: u32, paths: &[&str], docs: bool) -> PublishOutcome {
         url: None,
         existing: false,
         head: HEAD.into(),
+        merge_base: FORK.into(),
         lines,
         docs_or_comments_only: docs,
         paths: paths.iter().map(|p| p.to_string()).collect(),
@@ -52,6 +54,8 @@ struct Scripted {
     answers: Mutex<Vec<(String, bool)>>,
     asked: Mutex<Vec<String>>,
     lane_hosts: Mutex<Vec<String>>,
+    /// The author family each advisor call was told to avoid.
+    avoided: Mutex<Vec<String>>,
 }
 
 impl Scripted {
@@ -63,6 +67,7 @@ impl Scripted {
             answers: Mutex::new(answers.iter().map(|(l, a)| (l.to_string(), *a)).collect()),
             asked: Mutex::new(Vec::new()),
             lane_hosts: Mutex::new(Vec::new()),
+            avoided: Mutex::new(Vec::new()),
         })
     }
     fn slow(lanes: Vec<Candidate>, answers: &[(&str, bool)]) -> Arc<Self> {
@@ -80,7 +85,8 @@ impl Scripted {
 
 #[async_trait]
 impl Reviewers for Scripted {
-    async fn advise(&self, _: &str, _: &str, _: &Brief) -> Result<Opinion> {
+    async fn advise(&self, _: &str, avoid: &str, _: &Brief) -> Result<Opinion> {
+        self.avoided.lock().unwrap().push(avoid.to_string());
         self.asked.lock().unwrap().push("advisor".into());
         self.advice
             .lock()
@@ -103,6 +109,12 @@ impl Reviewers for Scripted {
         let (_, approve) = all.remove(at);
         Ok(opinion(approve, &lane.lane, &lane.family))
     }
+    fn author_family(&self, lane: &str, model: Option<&str>) -> String {
+        match model {
+            Some(m) if m.starts_with("gemini") => "google".into(),
+            _ => self.family_of_lane(lane),
+        }
+    }
     fn family_of_lane(&self, lane: &str) -> String {
         if lane == "codex" {
             "openai".into()
@@ -124,6 +136,7 @@ fn subject() -> Subject<'static> {
         session: SESSION,
         author_lane: "codex",
         task: None,
+        author_model: None,
         host: "local",
         worktree: "/w",
     }
@@ -396,8 +409,11 @@ async fn an_approval_answers_only_the_same_text_tier_and_base() {
     let (cached, asked) = ask(p.clone(), "Another title", on()).await;
     assert!(!cached && asked == ["agy"], "a new title is read again");
     let mut rebased = p.clone();
-    rebased.base = "develop".into();
-    assert!(!ask(rebased, "T", on()).await.0, "a new base is read again");
+    rebased.merge_base = "d".repeat(40);
+    assert!(
+        !ask(rebased, "T", on()).await.0,
+        "a new merge base is read again"
+    );
     let mut stricter = on();
     stricter.tier2_paths = vec!["src".into()];
     assert!(!ask(p, "T", stricter).await.0, "a new tier is read again");
@@ -484,12 +500,140 @@ async fn a_small_change_is_read_by_the_advisor_and_starts_no_helper() {
 }
 
 #[tokio::test]
-async fn a_declined_advisor_falls_back_to_a_helper() {
+async fn a_small_change_the_advisor_cannot_read_never_spawns_a_helper() {
     let db = db();
     let r = Scripted::new(vec![cand("agy", "google")], &[("agy", true)]);
     let g = gate(&db, &on(), &plan(5, &["src/a.rs"], false), &r).await;
-    assert_eq!(status(&g), "approved");
-    assert_eq!(r.asked(), ["advisor", "agy"]);
+    assert_eq!(status(&g), "review_unavailable");
+    assert_eq!(
+        r.asked(),
+        ["advisor"],
+        "a declined advisor is the end of it"
+    );
+    // A diff the host did not send whole is not offered to the advisor at all.
+    let mut p = plan(5, &["README.md"], true);
+    p.diff = None;
+    p.head = "b".repeat(40);
+    let r = Scripted::new(vec![cand("agy", "google")], &[("agy", true)]);
+    let g = gate(&db, &on(), &p, &r).await;
+    assert_eq!(status(&g), "review_unavailable");
+    assert!(r.asked().is_empty());
+    assert!(r.lane_hosts.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_authors_session_model_decides_its_family() {
+    let db = db();
+    let r = Scripted::new(vec![], &[]);
+    *r.advice.lock().unwrap() = Some(Ok(opinion(true, "advisor", "openai")));
+    let brief = Brief {
+        title: "T",
+        body: "B",
+        plan: &plan(5, &["src/a.rs"], false),
+    };
+    let dynr: Arc<dyn Reviewers> = r.clone();
+    let by_model = Subject {
+        author_model: Some("gemini-4-neon"),
+        ..subject()
+    };
+    run(&db, &on(), &by_model, &brief, &dynr, &Pending::default())
+        .await
+        .unwrap();
+    assert_eq!(*r.avoided.lock().unwrap(), ["google"]);
+}
+
+#[tokio::test]
+async fn a_moved_merge_base_is_a_new_review_and_the_helper_is_told_where_it_forks() {
+    let db = db();
+    let p = plan(100, &["src/a.rs"], false);
+    let r = Scripted::new(vec![cand("agy", "google")], &[("agy", true)]);
+    assert_eq!(status(&gate(&db, &on(), &p, &r).await), "approved");
+    let mut moved = p.clone();
+    moved.merge_base = "c".repeat(40);
+    let again = Scripted::new(vec![cand("agy", "google")], &[("agy", true)]);
+    let g = gate(&db, &on(), &moved, &again).await;
+    assert!(matches!(&g, Gate::Proceed(Some(v)) if v["cached"] != true));
+    assert_eq!(again.asked(), ["agy"], "the old approval did not cover it");
+    let brief = Brief {
+        title: "T",
+        body: "B",
+        plan: &moved,
+    };
+    let prompt = helper_prompt(&brief);
+    assert!(prompt.contains(&format!("git diff {} HEAD", moved.merge_base)));
+    assert!(!prompt.contains("origin/"));
+    let mut headless = p.clone();
+    headless.merge_base.clear();
+    let brief = Brief {
+        title: "T",
+        body: "B",
+        plan: &headless,
+    };
+    let dynr: Arc<dyn Reviewers> = again.clone();
+    assert!(
+        run(&db, &on(), &subject(), &brief, &dynr, &Pending::default())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn a_refused_commit_is_refused_again_for_free_and_keeps_its_round() {
+    let db = db();
+    let cfg = on();
+    let p = plan(100, &["src/a.rs"], false);
+    let first = Scripted::new(vec![cand("agy", "google")], &[("agy", false)]);
+    assert_eq!(
+        status(&gate(&db, &cfg, &p, &first).await),
+        "review_changes_needed"
+    );
+    for _ in 0..3 {
+        let retry = Scripted::new(vec![cand("agy", "google")], &[("agy", true)]);
+        let Gate::Refuse(v) = gate(&db, &cfg, &p, &retry).await else {
+            panic!("a refused commit must stay refused")
+        };
+        assert_eq!(v["status"], "review_changes_needed");
+        assert_eq!(v["rounds_remaining"], 1, "a retry is not a new round");
+        assert_eq!(v["findings"][0], "agy: fix src/a.rs");
+        assert!(
+            retry.asked().is_empty(),
+            "no second paid review of the same text"
+        );
+    }
+}
+
+#[tokio::test]
+async fn nothing_is_reviewed_or_approved_while_the_owner_has_not_answered() {
+    let db = db();
+    let cfg = on();
+    for n in 1..=3 {
+        let mut p = plan(100, &["src/a.rs"], false);
+        p.head = format!("{n:040}");
+        let r = Scripted::new(vec![cand("agy", "google")], &[("agy", false)]);
+        gate(&db, &cfg, &p, &r).await;
+    }
+    let mut next = plan(100, &["src/a.rs"], false);
+    next.head = format!("{:040}", 4);
+    let ok = Scripted::new(vec![cand("agy", "google")], &[("agy", true)]);
+    assert_eq!(
+        status(&gate(&db, &cfg, &next, &ok).await),
+        "review_escalated"
+    );
+    assert!(
+        ok.asked().is_empty(),
+        "no review, so no approval to get past the owner"
+    );
+    // The owner answers: reviewing resumes, with the rounds counted afresh.
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE value_items SET state = 'dismissed' WHERE source_task = ?1",
+            [SOURCE],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(status(&gate(&db, &cfg, &next, &ok).await), "approved");
+    assert_eq!(ok.asked(), ["agy"]);
 }
 
 #[tokio::test]
