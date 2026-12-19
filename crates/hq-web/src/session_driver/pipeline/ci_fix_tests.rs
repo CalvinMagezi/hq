@@ -762,3 +762,83 @@ async fn a_rebase_the_remote_moved_under_is_parked_at_once_not_retried() {
         "tried once, not retried"
     );
 }
+
+/// A charter for the chat, over `repo`, in force at the tests' clock (`NOW` is 1,000).
+fn chartered(db: &Database, repo: &str, classes: Option<Vec<hq_core::charter::Class>>) {
+    let c = hq_core::charter::Charter::from_fields(hq_core::charter::Fields {
+        goal: "Ship the feature",
+        scope: hq_core::charter::Scope {
+            folders: vec![FOLDER.into()],
+            repos: vec![repo.into()],
+            ..Default::default()
+        },
+        classes,
+        ..Default::default()
+    })
+    .unwrap();
+    hq_db::charters::create(db, &format!("web:{THREAD}"), &c, 900).unwrap();
+}
+
+/// What the owner's repository grant did before the charter: nothing else covers the pull request.
+fn take_the_grant_back(db: &Database) {
+    db.with_conn(|c| {
+        c.execute("DELETE FROM sandbox_grants", [])?;
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_charter_alone_lets_hq_fix_ci_on_its_own_hq_branch_and_nothing_wider() {
+    let (db, ops, task) = published().await;
+    settle_red(&db);
+    take_the_grant_back(&db);
+    let wake = wake_for(&db, HEAD);
+    // No grant and no charter: left to the chat, no round spent.
+    let got = react(&ctx(&db, &ops, 3), &ci(), &wake, &tail("error[E1]: x")).await;
+    assert_eq!(got, Reaction::Fallback);
+    // A charter that leaves CI and lane work out, or names another repository, covers nothing.
+    chartered(&db, ORIGIN, Some(vec![hq_core::charter::Class::Publish]));
+    let got = react(&ctx(&db, &ops, 3), &ci(), &wake, &tail("error[E1]: x")).await;
+    assert_eq!(got, Reaction::Fallback);
+    hq_db::charters::end_scope(
+        &db,
+        &format!("web:{THREAD}"),
+        hq_core::charter::EndWhy::Stopped,
+        950,
+    )
+    .unwrap();
+    chartered(&db, "other/repo", None);
+    let got = react(&ctx(&db, &ops, 3), &ci(), &wake, &tail("error[E1]: x")).await;
+    assert_eq!(got, Reaction::Fallback);
+    assert_eq!(guards::rounds_used(&db, ORIGIN, 7), 0, "no round was spent");
+    // The charter over this repository starts the one fix builder, and logs the decision.
+    hq_db::charters::end_scope(
+        &db,
+        &format!("web:{THREAD}"),
+        hq_core::charter::EndWhy::Stopped,
+        960,
+    )
+    .unwrap();
+    chartered(&db, ORIGIN, None);
+    let got = react(&ctx(&db, &ops, 3), &ci(), &wake, &tail("error[E1]: x")).await;
+    assert_eq!(
+        got,
+        Reaction::Handled {
+            done_as: "ci_fix",
+            say: None
+        }
+    );
+    let args = ops.calls_to(SPAWN_TOOL).pop().unwrap();
+    assert_eq!(args["worktree"]["branch"], BRANCH);
+    assert_eq!(status_of(&db, &task), t::STATUS_IN_PROGRESS);
+    let row = hq_db::charters::active_for_scope(&db, &format!("web:{THREAD}"), 1_000)
+        .unwrap()
+        .unwrap();
+    let log = hq_db::charters::log(&db, &row.id, 10).unwrap();
+    assert!(
+        log.iter()
+            .any(|e| e.class == "ci_and_lane" && e.verdict == "covered"),
+        "{log:?}"
+    );
+}

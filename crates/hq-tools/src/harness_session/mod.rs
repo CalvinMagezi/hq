@@ -45,6 +45,7 @@ mod lane_walk;
 mod launch;
 mod lead_brief;
 pub mod merge;
+pub mod metered;
 pub mod mission;
 pub mod narrow;
 pub mod network_drop;

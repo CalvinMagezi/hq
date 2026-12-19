@@ -248,6 +248,7 @@ pub(crate) mod fake {
             stack_affinity: 0,
             review_score: 0,
             reserved: None,
+            metered: false,
         }
     }
 
@@ -265,6 +266,7 @@ pub(crate) mod fake {
             stack_affinity: 0,
             review_score: 0,
             reserved: None,
+            metered: false,
         }
     }
 }

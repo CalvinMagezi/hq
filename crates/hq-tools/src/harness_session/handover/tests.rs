@@ -30,6 +30,7 @@ fn lane(name: &str) -> Lane {
         stack_affinity: 0,
         review_score: 0,
         reserved: None,
+        metered: false,
     }
 }
 

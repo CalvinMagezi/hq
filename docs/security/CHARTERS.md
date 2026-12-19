@@ -41,7 +41,7 @@ Inside the scope, with no card:
 | Grants | A helper's sandbox request to read or write a path inside a charter folder, from a helper the chat drives (`harness_session/charter_grants.rs`). A login, a refusal, a port or a host name is decided as before; a folder request from a connector or the handoff key is not a charter's. The grant says it came from the charter. |
 | Driver limits | The chain's five-turn cap is lifted (`session_driver/chain.rs`), and a driven helper that reported done with nothing unsure and a task at review is closed by the driver itself, with no settle pings (`session_driver/charter.rs`). Turns in a row that change nothing end the charter. |
 | Next freed task | The chain wake's prompt says the charter covers starting it (`session_driver/charter.rs`). |
-| Follow-ups, CI and lane work | See techdebt for what the driver reads of these two rows. |
+| Follow-ups, CI and lane work | Follow-up: a task still in progress under the charter wakes the chat (`chain::assess`, "carry on, resume once"). CI and lane work: HQ fixes CI and rebases an already open pull request of the charter's repository on an `hq/` branch of the charter's host (`pipeline/scope.rs::chartered`); the default branch is the floor. The first lane move under a charter is explained once (`charter::lane_move_note`). |
 | Tasks and watches | Task changes inside the charter's tasks, and a watch that ends before the charter does. |
 | Helper messages | A message to a helper this chat started and drives. |
 
@@ -76,8 +76,10 @@ owner already sees it (`docs/LANE_QUOTAS.md`). What a charter adds is how lanes 
   `block_percent` with `pace_to: block`) **minus the owner's reserve**, default 15 points. A lane
   projected past that line is pressed: it still takes work, after lanes that are not
   (`lane_gate::pressure_paced`, carried by `Work.pacing` into `choose::lanes_for_with`).
-- A lane that cannot be read ranks after lanes with known room. Metered lanes (paid by the call)
-  come last, and past an optional soft line (`metered_soft_usd`) they leave the order.
+- A lane that cannot be read ranks after lanes with known room. Metered lanes (paid by the call:
+  `harness_profiles.<n>.metered`, else a non-empty `*_API_KEY` in the profile `env`) come last
+  (`harness_session/metered.rs`). The optional soft line (`metered_soft_usd`) is stored and shown;
+  no cost reading takes a lane out of the order yet (techdebt).
 - **Never stuck** (`hq_core::charter::allowance::plan`, the ladder): fall back to another lane,
   re-weight heavy work to a lighter lane, hand over a helper a vendor rate-limited, and otherwise
   queue with a timed wake. The wake is the earliest reset time HQ can read
