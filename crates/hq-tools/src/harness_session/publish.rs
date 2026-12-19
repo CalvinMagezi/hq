@@ -429,7 +429,7 @@ impl HqTool for HarnessSessionPublishTool {
             "properties": {
                 "title": { "type": "string", "description": "Pull request title" },
                 "body": { "type": "string", "description": "Pull request description" },
-                "team": { "type": "boolean", "description": "Lead of a team that folds into one branch (integrate: true): publish the team's integration branch as one pull request instead of a branch of your own." }
+                "team": { "type": "boolean", "description": "For the lead of a team that folds its work together (integrate: true): send the team's combined work as one pull request instead of your own." }
             },
             "required": ["title"]
         })
