@@ -21,6 +21,8 @@ internal data class HqAgent(
 )
 
 internal data class HqApproval(val id: String, val helper: String, val summary: String)
+internal data class HqAskChoice(val id: String, val label: String)
+internal data class HqAsk(val id: String, val title: String, val questionId: String?, val options: List<HqAskChoice>)
 internal data class HqRecentNote(val path: String, val title: String, val folder: String, val modifiedAtMs: Long)
 internal data class HqCalendarEvent(val startMs: Long, val endMs: Long, val allDay: Boolean, val title: String)
 
@@ -35,6 +37,7 @@ internal data class HqState(
     val approvalErrorAt: Long = 0L,
     val recentNotes: List<HqRecentNote> = emptyList(),
     val calendarEvents: List<HqCalendarEvent> = emptyList(),
+    val askItems: List<HqAsk> = emptyList(),
 ) {
     fun isStale(now: Long): Boolean = updatedAt < now - TEN_MINUTES_MS
 
@@ -61,6 +64,7 @@ internal data class HqState(
                     approvalErrorAt = encoded.optLong("approvalErrorAt").coerceAtLeast(0),
                     recentNotes = parseRecentNotes(encoded.optJSONArray("recentNotes")),
                     calendarEvents = parseCalendarEvents(encoded.optJSONArray("calendarEvents")),
+                    askItems = parseAskItems(encoded.optJSONArray("askItems")),
                 ).takeUnless { it.isStale(now) }
             }.getOrNull()
         }
@@ -81,6 +85,14 @@ internal data class HqState(
         private fun parseApprovalItems(array: JSONArray?): List<HqApproval> = array.objects().mapNotNull {
             val id = it.optString("id").ifBlank { return@mapNotNull null }
             HqApproval(id, it.optString("helper"), it.optString("summary"))
+        }
+
+        private fun parseAskItems(array: JSONArray?): List<HqAsk> = array.objects().mapNotNull {
+            val id = it.optString("id").ifBlank { return@mapNotNull null }
+            val options = it.optJSONArray("options").objects().mapNotNull { o ->
+                HqAskChoice(o.optString("id").ifBlank { return@mapNotNull null }, o.optString("label"))
+            }
+            HqAsk(id, it.optString("title"), it.optionalText("questionId"), options)
         }
 
         private fun parseRecentNotes(array: JSONArray?): List<HqRecentNote> = array.objects().mapNotNull {
