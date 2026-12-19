@@ -1,0 +1,1 @@
+**The morning and evening cards say what HQ will do next on its own.** While a charter is in force, "Next steps" shows its end time and goal and the ready tasks HQ will start by itself, each opening its task, so you can stop it instead of having to approve it. When green pull requests wait for your Merge tap, one row says how many and opens the inbox.

@@ -9,8 +9,9 @@ use anyhow::Result;
 use chrono::{DateTime, Duration, NaiveDate, TimeZone, Utc};
 use hq_core::brief_words::{LaneRoom, RoomPace, RoomWindow};
 use hq_core::briefs::{
-    self, BRIEF_SOURCE, CiRef, Context, DueRef, HelperCounts, HelperRef, LaneLine, LaneWhat,
-    NOTICE_SOURCE, Plan, Pre, Rule, STALE_PARK_DAYS, Signals, Slot, StaleWork, TaskRef, TopicRef,
+    self, BRIEF_SOURCE, CharterRef, CiRef, Context, DueRef, HelperCounts, HelperRef, LaneLine,
+    LaneWhat, NOTICE_SOURCE, Plan, Pre, Rule, STALE_PARK_DAYS, Signals, Slot, StaleWork, TaskRef,
+    TopicRef,
 };
 use hq_core::config::HqConfig;
 use hq_core::types::{ValueItem, ValueKind};
@@ -353,7 +354,54 @@ pub fn gather(db: &Database, config: &HqConfig, now: DateTime<Utc>, today: Naive
             hq_db::helper_status::any_installed(db)? && hq_db::host_outages::list(db)?.is_empty();
         Ok(())
     });
+    ok_or_log("charters", || {
+        charter_signals(db, now, &mut s);
+        Ok(())
+    });
     s
+}
+
+/// The key every owner-approval card starts with (`governance::owner_approval`); this crate sits
+/// below the governance layer, so the word is spelled out here.
+const APPROVAL_KEY_PREFIX: &str = "owner-approval:";
+
+/// What a charter will do next, and how many green pull requests wait for the owner's Merge.
+/// Reads only HQ's own rows: no model, no host.
+fn charter_signals(db: &Database, now: DateTime<Utc>, s: &mut Signals) {
+    s.merge_cards = hq_db::owner_approvals::waiting_calls(db, APPROVAL_KEY_PREFIX, "pr_merge")
+        .map_or(0, |calls| calls.len());
+    let Ok(rows) = hq_db::charters::active(db, now.timestamp()) else {
+        return;
+    };
+    for row in rows {
+        // A charter that does not cover the next freed task still says it is in force.
+        let covers_next = row
+            .classes
+            .iter()
+            .any(|c| c == hq_core::charter::Class::NextTask.as_str());
+        let next = if covers_next {
+            row.tasks
+                .iter()
+                .filter_map(|id| s.ready.iter().find(|t| &t.id == id).cloned())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        s.charters.push(CharterRef {
+            id: row.id.clone(),
+            goal: row.goal.clone(),
+            until: clock_in(db, DateTime::from_timestamp(row.ends_at, 0).unwrap_or(now)),
+            next,
+        });
+    }
+}
+
+/// `07:00`, in the owner's time zone.
+fn clock_in(db: &Database, at: DateTime<Utc>) -> String {
+    match hq_db::owner_prefs::timezone(db) {
+        Some(tz) => at.with_timezone(&tz).format("%H:%M").to_string(),
+        None => at.with_timezone(&chrono::Local).format("%H:%M").to_string(),
+    }
 }
 
 /// Why a start tapped on a brief may not go ahead now, in plain words, or `Ok` when every task is
