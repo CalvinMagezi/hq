@@ -1,7 +1,11 @@
-# Charter rows with a table and tests but no driver behind them
+# Charter rows that have a table and tests but no driver behind them
 
-Written with the charters slice (W5, 2026-12-19). What is enforced today is in
-`docs/security/CHARTERS.md`. Left out on purpose, each a shortcut:
+**Reason skipped:** the charters slice (W5) enforces the gate, helper publish, Stop everything, the expiry sweep and the allowance pace. The rows below need the session driver, the router or the `ask_owner` thread's PR, each a bigger change than this slice.
+**Date:** 2026-12-19
+**Where:** `crates/hq-core/src/charter.rs` (`Class`), `crates/hq-db/src/charters.rs` (`note_progress`), `crates/hq-web/src/session_driver/`, `crates/hq-tools/src/harness_session/choose.rs`, `crates/hq-core/src/charter/allowance.rs`
+**Remove when:** each bullet below is wired, then delete the bullet.
+
+What is enforced today is in `docs/security/CHARTERS.md`. Left out on purpose:
 
 - **Driver rows of 6.1** (settle pings and chain depth inside a charter, "next freed task", CI and
   lane work): `hq_core::charter::Class` names them and `covers` is tested, but the session driver
