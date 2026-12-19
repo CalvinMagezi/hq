@@ -207,6 +207,29 @@ each item's `alert` field, so the phone posts a notice only for those.
 No setting was added. The Updates switch on a browser (and the phone's Updates channel) controls the
 reply notice, and Needs you controls the "needs you" one.
 
+### The pulse: what HQ does while you are away
+
+`hq_core::pulse` (pure planner), `hq_db::pulse` (tables `pulse_episodes` and `pulse_ledger`, facts)
+and `hq_web::pulse` (the runner, the last step of each driver pass) are HQ's one answer to "the
+helpers finished at night and nobody looked".
+
+- You are away when no device is looking and 20 minutes have passed since your last message, answer or
+  look (`owner_presence`). Every pass does nothing before that, and does nothing at all while you are
+  here or while the pulse is dormant.
+- When you are away, no work is live, some work is open (review, blocked, idle in progress, a helper
+  finished and unseen) and the picture changed since the last wrap, HQ runs one short turn in the main
+  chat (a "wrap", at most 3 per away stretch, only when the model lane has room). The turn writes the
+  next step and ends with `Quick replies:` if it asks you something, or with exactly `NO_REPLY`, which
+  saves nothing and sends nothing.
+- A reply that asks you something rides the reply notice above. If it goes unseen HQ repeats it twice
+  more, 30 minutes and then 2 hours later, and never inside quiet hours (those tries move to the end of
+  them). After the third try it goes dormant: no pushes and no model turns until you come back.
+- When you come back after a dormant stretch you get one "While you were away" card with counts only.
+- Every wake, every notice and every stretch of silence is a row in `pulse_ledger` (one row per change
+  of reason, kept 30 days). `_system/HEARTBEAT.md` shows the state and the last five rows under
+  `## Pulse`.
+- The return card has its own cap, outside the daily nudge budget, like the briefs.
+
 ## Who a push is for
 
 A push is sent only for items whose audience is the owner (`hq_db::inbox_prefs::audience`, see

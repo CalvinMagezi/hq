@@ -1,0 +1,293 @@
+use super::*;
+use hq_core::pulse::{Facts, Live, Open};
+use hq_db::harness_sessions_registry::{self as reg, NewSession, Placement};
+
+const NOW: i64 = 1_800_000_000;
+
+fn state() -> Arc<WsState> {
+    Arc::new(WsState::new(
+        std::env::temp_dir().join(format!("hq-pulse-test-{}", uuid::Uuid::new_v4())),
+        None,
+    ))
+}
+
+fn main_thread(state: &WsState) -> String {
+    state
+        .db
+        .with_conn(hq_db::chat::main_thread)
+        .unwrap()
+        .thread_id
+}
+
+fn helper(state: &WsState, id: &str, thread: &str, status: &str) {
+    state
+        .db
+        .with_conn(|c| {
+            reg::insert(
+                c,
+                &NewSession {
+                    id,
+                    harness: "agy",
+                    label: "work",
+                    cwd: "/tmp",
+                    mission_id: None,
+                    placement: Placement {
+                        host: "local",
+                        agent_name: id,
+                        workspace_id: "w",
+                        pane_id: "w:p",
+                    },
+                    purpose: None,
+                },
+            )?;
+            reg::set_owner(c, id, Some(thread))?;
+            reg::set_status(c, id, status)
+        })
+        .unwrap();
+}
+
+fn facts(open: Open) -> Facts {
+    Facts {
+        now: NOW,
+        owner_last_seen: Some(NOW - 6 * 3600),
+        looking: false,
+        sleep: None,
+        live: Live::default(),
+        open,
+        hash: "h".into(),
+        progress_hash: "p".into(),
+        lane_free_at: None,
+    }
+}
+
+fn wrap_message(
+    state: &WsState,
+    thread: &str,
+    waking_since: i64,
+    text: &str,
+    quick: bool,
+) -> String {
+    let mut meta = json!({"driver": {"mode": store::WRAP_MODE, "waking_since": waking_since}});
+    if quick {
+        meta["quick_replies"] = json!(["Start 023", "Review first"]);
+    }
+    state
+        .db
+        .with_conn(|c| {
+            hq_db::chat::add_message_with_meta(c, thread, "assistant", text, Some(&meta))
+        })
+        .unwrap()
+        .message_id
+}
+
+fn waking(thread_since: i64) -> Episode {
+    let mut ep = Episode::fresh(NOW - 6 * 3600, "h");
+    ep.state = State::Waking;
+    ep.waking_since = thread_since;
+    ep
+}
+
+#[test]
+fn a_wrap_that_proposes_something_starts_the_ladder_and_one_that_does_not_ends_quietly() {
+    let state = state();
+    let thread = main_thread(&state);
+    let id = wrap_message(
+        &state,
+        &thread,
+        NOW,
+        "Both PRs are green.\nQuick replies: Start 023 | Review first",
+        true,
+    );
+    let asked = settle_wrap(&state, &thread, waking(NOW), NOW + 30, None);
+    assert_eq!(asked.state, State::NeedsOwner);
+    assert_eq!(
+        (asked.tries, asked.ask_ref.as_deref()),
+        (1, Some(id.as_str()))
+    );
+    assert_eq!(asked.next_try_at, NOW + 30 + pulse::SECOND_TRY_SECS);
+    let rows = state
+        .db
+        .with_conn(|c| store::ledger_since(c, &thread, 0))
+        .unwrap();
+    assert_eq!(rows.last().unwrap().kind, store::KIND_ASKED);
+
+    // Said something but asked for nothing: it is history in the chat, and the pulse is idle again.
+    let state = self::state();
+    let thread = main_thread(&state);
+    wrap_message(
+        &state,
+        &thread,
+        NOW,
+        "Two helpers finished; nothing needs you.",
+        false,
+    );
+    let quiet = settle_wrap(&state, &thread, waking(NOW), NOW + 30, None);
+    assert_eq!((quiet.state, quiet.tries), (State::Idle, 0));
+
+    // NO_REPLY saves nothing at all.
+    let state = self::state();
+    let thread = main_thread(&state);
+    let quiet = settle_wrap(&state, &thread, waking(NOW), NOW + 30, None);
+    assert_eq!(quiet.state, State::Idle);
+    let rows = state
+        .db
+        .with_conn(|c| store::ledger_since(c, &thread, 0))
+        .unwrap();
+    assert_eq!(rows.last().unwrap().kind, store::KIND_QUIET_TURN);
+}
+
+#[test]
+fn an_outreach_repeats_the_same_ask_as_a_notice_frame_and_goes_dormant_after_the_third() {
+    let state = state();
+    let thread = main_thread(&state);
+    let mut ep = Episode::fresh(NOW - 6 * 3600, "h");
+    ep.state = State::NeedsOwner;
+    ep.tries = 2;
+    ep.ask_ref = Some("msg-1".into());
+    ep.next_try_at = NOW - 10;
+    ep.try_due = NOW - 10;
+    let f = facts(Open {
+        review: 1,
+        ..Default::default()
+    });
+    let step = pulse::plan(&ep, &f);
+    assert!(matches!(step.action, Action::Outreach { try_n: 3, .. }));
+    let mut rx = state.tx.subscribe();
+    let (s, t, e) = (state.clone(), thread.clone(), ep.clone());
+    futures_lite_block(async move { act(&s, &t, e, step, &f).await });
+    let frame = rx.try_recv().expect("a notice frame");
+    let reply = crate::reply_notice::reply_in(&frame).expect("the notice listener reads it");
+    assert!(reply.needs);
+    assert!(frame.contains("msg-1"));
+    let stored = state
+        .db
+        .with_conn(|c| store::load(c, &thread))
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.state, State::Dormant);
+    let kinds: Vec<_> = state
+        .db
+        .with_conn(|c| store::ledger_since(c, &thread, 0))
+        .unwrap()
+        .into_iter()
+        .map(|r| r.kind)
+        .collect();
+    assert_eq!(kinds, [store::KIND_OUTREACH, store::KIND_DORMANT]);
+}
+
+/// Runs a future to completion inside a test that is not itself async.
+fn futures_lite_block<F: std::future::Future>(f: F) -> F::Output {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(f)
+}
+
+#[test]
+fn the_return_card_after_a_dormant_stretch_is_one_card_with_counts_only() {
+    // Real time: the helper's row is stamped by the database clock.
+    let now = Utc::now().timestamp();
+    let state = state();
+    let thread = main_thread(&state);
+    helper(&state, "hs-a", &thread, reg::STATUS_EXITED);
+    let mut ep = Episode::fresh(now - 24 * 3600, "h");
+    ep.state = State::Dormant;
+    ep.dormant_since = now - 3600;
+    ep.tries = 3;
+    state
+        .db
+        .with_conn(|c| {
+            store::log(c, &thread, now - 7200, store::KIND_ASKED, "m1")?;
+            store::log(c, &thread, now - 5400, store::KIND_OUTREACH, "try 2")?;
+            store::log(c, &thread, now - 3600, store::KIND_OUTREACH, "try 3")?;
+            store::save(c, &thread, &ep, now - 3600)
+        })
+        .unwrap();
+    // The owner signs in again.
+    let mut f = facts(Open::default());
+    f.now = now;
+    f.owner_last_seen = Some(now - 60);
+    let step = pulse::plan(&ep, &f);
+    assert_eq!(step.action, Action::Return);
+    let (s, t, e) = (state.clone(), thread.clone(), ep.clone());
+    futures_lite_block(async move { act(&s, &t, e, step, &f).await });
+    let items: Vec<(String, String, String)> = state
+        .db
+        .with_conn(|c| {
+            let mut stmt = c.prepare("SELECT source_task, title, body FROM value_items")?;
+            let rows = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .filter_map(|r| r.ok())
+                .collect();
+            Ok(rows)
+        })
+        .unwrap();
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items[0].0, RETURN_SOURCE);
+    assert_eq!(items[0].1, "While you were away");
+    assert!(items[0].2.contains("1 helper finished"), "{}", items[0].2);
+    assert!(items[0].2.contains("asked you 3 times"), "{}", items[0].2);
+    let stored = state
+        .db
+        .with_conn(|c| store::load(c, &thread))
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.state, State::Idle);
+    assert_eq!(stored.owner_seen_at, now - 60);
+}
+
+#[tokio::test]
+async fn the_first_pass_only_learns_and_a_pass_with_the_owner_here_writes_nothing() {
+    let state = state();
+    let thread = main_thread(&state);
+    helper(&state, "hs-a", &thread, reg::STATUS_EXITED);
+    pass(&state).await;
+    let ep = state
+        .db
+        .with_conn(|c| store::load(c, &thread))
+        .unwrap()
+        .expect("the first pass records a baseline");
+    assert_eq!(ep.state, State::Idle);
+    assert!(!ep.hash.is_empty());
+    // No wrap, no ledger row.
+    assert!(
+        state
+            .db
+            .with_conn(|c| store::ledger_since(c, &thread, 0))
+            .unwrap()
+            .is_empty()
+    );
+
+    // The owner is here now (a sign inside the away window): the next pass changes nothing.
+    state
+        .db
+        .with_conn(|c| hq_db::owner_presence::touch(c, "phone", "message", Utc::now().timestamp()))
+        .unwrap();
+    pass(&state).await;
+    pass(&state).await;
+    let after = state
+        .db
+        .with_conn(|c| store::load(c, &thread))
+        .unwrap()
+        .unwrap();
+    // The sign ended the episode once (owner_seen_at moved); nothing else did.
+    assert_eq!(after.state, State::Idle);
+    assert_eq!(after.wraps, 0);
+}
+
+#[test]
+fn the_wrap_prompt_is_short_names_ids_and_asks_for_one_of_two_endings() {
+    let state = state();
+    let thread = main_thread(&state);
+    helper(&state, "hs-a", &thread, reg::STATUS_EXITED);
+    let ep = Episode::fresh(0, "h");
+    let f = facts(Open {
+        finished_unseen: 1,
+        ..Default::default()
+    });
+    let prompt = wrap_prompt(&state, &thread, &ep, &f);
+    assert!(prompt.contains("hs-a"), "{prompt}");
+    assert!(prompt.contains("Quick replies:") && prompt.contains("NO_REPLY"));
+    assert!(prompt.len() < 2_500, "{} bytes", prompt.len());
+}

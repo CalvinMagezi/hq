@@ -247,6 +247,22 @@ impl TurnRecord {
             .unwrap_or_default()
     }
 
+    /// Whether the pulse started this reply to see if anything is left for the owner.
+    pub(super) fn is_pulse_wrap(&self) -> bool {
+        self.driver
+            .as_ref()
+            .is_some_and(|d| d.get("mode").and_then(Value::as_str) == Some(hq_db::pulse::WRAP_MODE))
+    }
+
+    /// Drops everything this reply has so far, so that nothing is saved for it. A wrap turn that
+    /// found nothing to say ends this way.
+    pub(super) fn silence(&mut self) {
+        self.content.clear();
+        self.reasoning.clear();
+        self.steps.clear();
+        self.files.clear();
+    }
+
     /// Whether the session driver started this reply, not the user.
     /// Whether the session driver (not a sub-agent follow-up) started this reply.
     pub(super) fn is_session_driver_turn(&self) -> bool {

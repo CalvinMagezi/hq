@@ -8,6 +8,20 @@ use super::super::helpers::*;
 
 const HEARTBEAT_PENDING_HEADING: &str = "## Pending";
 
+/// The pulse section: what the owner-away heartbeat is doing, from the database (see
+/// `hq_db::pulse`). Regenerated every time, so it never goes stale. A database that cannot answer
+/// leaves a one-line note rather than failing the heartbeat.
+fn pulse_section(db: &Database) -> String {
+    let now = chrono::Utc::now().timestamp();
+    let body = db
+        .with_conn(|c| {
+            let thread = hq_db::chat::main_thread(c)?.thread_id;
+            hq_db::pulse::summary(c, &thread, now)
+        })
+        .unwrap_or_else(|_| "- State: unavailable\n".to_string());
+    format!("## Pulse\n\n{body}\n")
+}
+
 /// Everything from `## Pending` onward, preserved verbatim across
 /// regenerations. Without this, an agent has nowhere durable to record "awaiting a reply"
 /// or similar: this file is otherwise blind-overwritten every 5 minutes.
@@ -19,12 +33,13 @@ fn preserved_pending(existing: &str) -> String {
 }
 
 /// Update HEARTBEAT.md with daemon status.
-pub async fn run_heartbeat(vault_path: &Path) -> Result<()> {
+pub async fn run_heartbeat(vault_path: &Path, db: &Database) -> Result<()> {
     let sys_dir = vault_path.join("_system");
     ensure_dir(&sys_dir);
     let heartbeat_path = sys_dir.join("HEARTBEAT.md");
     let existing = std::fs::read_to_string(&heartbeat_path).unwrap_or_default();
     let pending = preserved_pending(&existing);
+    let pulse = pulse_section(db);
     let now = chrono::Utc::now().to_rfc3339();
     let uptime_secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -36,7 +51,7 @@ pub async fn run_heartbeat(vault_path: &Path) -> Result<()> {
          - **Last heartbeat**: {now}\n\
          - **System uptime**: {}h {}m\n\
          - **Components**: daemon, agent-worker\n\n\
-         {pending}",
+         {pulse}{pending}",
         uptime_secs / 3600,
         (uptime_secs % 3600) / 60
     );
@@ -81,5 +96,32 @@ mod heartbeat_tests {
         let pending = preserved_pending("# Heartbeat\n\nDaemon is alive.\n");
         assert!(pending.contains(HEARTBEAT_PENDING_HEADING));
         assert!(pending.contains("nothing pending"));
+    }
+}
+
+#[cfg(test)]
+mod pulse_section_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn the_heartbeat_file_carries_the_pulse_and_keeps_pending() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open_memory().unwrap();
+        let sys = dir.path().join("_system");
+        std::fs::create_dir_all(&sys).unwrap();
+        std::fs::write(
+            sys.join("HEARTBEAT.md"),
+            "# Heartbeat\n\n## Pending\n- waiting on Alex\n",
+        )
+        .unwrap();
+        run_heartbeat(dir.path(), &db).await.unwrap();
+        let text = std::fs::read_to_string(sys.join("HEARTBEAT.md")).unwrap();
+        assert!(text.contains("## Pulse"), "{text}");
+        assert!(text.contains("- State:"), "{text}");
+        assert!(text.contains("waiting on Alex"), "{text}");
+        // A second run does not stack a second pulse section.
+        run_heartbeat(dir.path(), &db).await.unwrap();
+        let again = std::fs::read_to_string(sys.join("HEARTBEAT.md")).unwrap();
+        assert_eq!(again.matches("## Pulse").count(), 1, "{again}");
     }
 }

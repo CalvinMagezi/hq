@@ -690,7 +690,7 @@ async fn dispatch_task(
         "value-bus-deliver" => hq_daemon::run_value_bus_delivery(vault_path, db).await,
 
         // Periodic (5 min — 1 hour)
-        "heartbeat" => tasks_periodic::run_heartbeat(vault_path).await,
+        "heartbeat" => tasks_periodic::run_heartbeat(vault_path, db).await,
         "subagent-supervisor" => tasks_periodic::run_subagent_supervisor(db),
         "session-supervisor" => {
             // The same tick notices background runs that ended (`host_run` with `background`).
