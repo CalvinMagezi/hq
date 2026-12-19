@@ -151,6 +151,50 @@ fn make_private(db_path: &Path) {
     }
 }
 
+/// WAL mode makes these files, or an older build made them with a looser mode.
+fn make_side_files_private(db_path: &Path) {
+    for suffix in ["-wal", "-shm"] {
+        let mut side = db_path.as_os_str().to_owned();
+        side.push(suffix);
+        if let Err(e) = hq_core::fs_private::make_private(Path::new(&side)) {
+            warn!(path = ?side, "could not make the database file private: {e}");
+        }
+    }
+}
+
+type CacheEntry = ((u64, u64), Database);
+
+/// The databases this process has open, by absolute path, each with the identity of the file it
+/// was opened on.
+fn open_cache()
+-> &'static std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, CacheEntry>> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, CacheEntry>>,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+/// Where the database is, spelled one way. None when the path cannot be resolved (it does not
+/// exist yet).
+fn cache_key(db_path: &Path) -> Option<std::path::PathBuf> {
+    std::fs::canonicalize(db_path).ok()
+}
+
+/// Device and inode of the file, so a database replaced at the same path (a restore, a reset)
+/// is not served from a pool that still holds the old file. Unix only: elsewhere nothing is
+/// cached.
+#[cfg(unix)]
+fn file_identity(db_path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(db_path).ok()?;
+    Some((meta.dev(), meta.ino()))
+}
+
+#[cfg(not(unix))]
+fn file_identity(_db_path: &Path) -> Option<(u64, u64)> {
+    None
+}
+
 /// Thread-safe SQLite database wrapper backed by an r2d2 connection pool.
 ///
 /// WAL mode allows true parallel reads; the pool hands out independent
@@ -168,7 +212,30 @@ impl Database {
     /// shared-memory files are this user's alone (0600), folders this creates are 0700, and a
     /// vault's `_data` and the vault itself are tightened to 0700 when looser. The notes and
     /// every token HQ keeps are in there.
+    ///
+    /// One process keeps one pool per database file: a second `open` of the same file (75
+    /// production call sites do it, three per chat turn) returns a clone of the first instead of
+    /// building a pool, a connection and a migration check each time. A file that was replaced
+    /// or deleted since is opened afresh.
     pub fn open(db_path: &Path) -> Result<Self> {
+        let mut cache = open_cache().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(key) = cache_key(db_path)
+            && let Some((identity, db)) = cache.get(&key)
+            && file_identity(db_path) == Some(*identity)
+        {
+            // A loosened mode is still put right on every open.
+            make_private(db_path);
+            make_side_files_private(db_path);
+            return Ok(db.clone());
+        }
+        let db = Self::open_uncached(db_path)?;
+        if let (Some(key), Some(identity)) = (cache_key(db_path), file_identity(db_path)) {
+            cache.insert(key, (identity, db.clone()));
+        }
+        Ok(db)
+    }
+
+    fn open_uncached(db_path: &Path) -> Result<Self> {
         if let Some(parent) = db_path.parent().filter(|p| !p.as_os_str().is_empty()) {
             hq_core::fs_private::create_private_dir_all(parent)?;
         }
@@ -202,14 +269,7 @@ impl Database {
             })
         })?;
 
-        // WAL mode made these files just now, or an older build made them with a looser mode.
-        for suffix in ["-wal", "-shm"] {
-            let mut side = db_path.as_os_str().to_owned();
-            side.push(suffix);
-            if let Err(e) = hq_core::fs_private::make_private(Path::new(&side)) {
-                warn!(path = ?side, "could not make the database file private: {e}");
-            }
-        }
+        make_side_files_private(db_path);
 
         info!(path = %db_path.display(), "database opened (pooled, max_size=8)");
         Ok(Self {
@@ -483,5 +543,46 @@ mod idle_connection_tests {
                 .is_err()
         );
         assert_eq!(held_bytes(&reserve_path(&path)), 1024 * 1024);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod one_database_per_path_tests {
+    use super::*;
+
+    /// Mutation: `open` builds a new pool on every call. The disk guard is built once per open,
+    /// so two handles that share it share the pool.
+    #[test]
+    fn opening_the_same_file_twice_shares_one_pool() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("vault.db");
+        let a = Database::open(&path).unwrap();
+        let b = Database::open(&path).unwrap();
+        assert!(std::sync::Arc::ptr_eq(
+            a.guard.as_ref().unwrap(),
+            b.guard.as_ref().unwrap()
+        ));
+    }
+
+    #[test]
+    fn a_database_replaced_at_the_same_path_is_opened_afresh() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("vault.db");
+        let first = Database::open(&path).unwrap();
+        first
+            .with_conn(|c| Ok(c.execute_batch("CREATE TABLE marker (x);")?))
+            .unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let second = Database::open(&path).unwrap();
+        let has_marker: i64 = second
+            .with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE name = 'marker'",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(has_marker, 0, "a fresh file, not the old pool");
     }
 }
