@@ -222,10 +222,10 @@ pub fn list_checkpoints(
 ) -> Result<Vec<TaskCheckpoint>> {
     let task = get_task(conn, task_ref)?.ok_or_else(|| anyhow::anyhow!("no task '{task_ref}'"))?;
     let mut stmt = conn.prepare(&format!(
-        "SELECT {CHECKPOINT_COLS} FROM task_checkpoints WHERE task_id = ?1 ORDER BY id DESC LIMIT {limit}"
+        "SELECT {CHECKPOINT_COLS} FROM task_checkpoints WHERE task_id = ?1 ORDER BY id DESC LIMIT ?2"
     ))?;
     let rows = stmt
-        .query_map(params![task.id], row_to_checkpoint)?
+        .query_map(params![task.id, limit as i64], row_to_checkpoint)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
