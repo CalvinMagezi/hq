@@ -85,7 +85,7 @@ pub(super) fn block_note(kind: &str, reason: &str, replies: &[String]) -> Result
 /// gets a wake (a driving chat acts on it, a watching chat posts an update), a session that
 /// delegated it gets a message, and a helper nobody answers for reaches the owner's inbox. One
 /// open item per session. Best effort: the task already says it, so a failure here is logged.
-fn tell_whoever_answers(db: &Database, row: &registry::HarnessSessionRow, note: &str) {
+pub(super) fn tell_whoever_answers(db: &Database, row: &registry::HarnessSessionRow, note: &str) {
     // The lead hears it whether or not a chat also answers for the worker: it may be able to
     // unblock its own worker, and it must not be surprised by an answer it never saw.
     let reported = row
