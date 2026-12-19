@@ -75,6 +75,15 @@ true comes back with "Still waiting:" in front, so an unread card is carried, no
   names no task and goes away once the tasks are moved. `POST /api/briefs/{id}/row-act` with
   `{"act":"park_stale"}` does it; the brief must carry that row.
 
+## What HQ will do next, and merges waiting
+
+While a charter is in force (`docs/security/CHARTERS.md`) the morning and evening cards add to "Next steps":
+one line, "Charter until 07:00: <the goal you approved>", and up to two lines "HQ will start WK-3 <title> by
+itself", for the tasks in the charter's scope that are ready and that the charter lets HQ start. Each row
+opens its task. A task whose title came from outside text is never named. These rows never make a brief on
+their own. When pull requests are green and wait for your Merge, the Allowance group says so in one row
+("2 pull requests are green and wait for your Merge") that opens the inbox. HQ never merges: that tap is yours.
+
 ## The card
 
 Closed, the card shows the facts, one primary button (Start N tasks, or Got it when nothing is offered),
