@@ -21,9 +21,12 @@ use hq_tool_api::util::arg_str;
 
 use crate::session_policy::{DELEGATION_LOCK, RATE_WINDOW_MINUTES, check_tree_limits};
 
+mod contract;
 mod repo;
 mod space;
 mod tree;
+
+pub use contract::Contract;
 
 /// Longest message body, in characters.
 pub const MAX_MESSAGE_CHARS: usize = 8000;
@@ -600,9 +603,13 @@ impl HqTool for AgentDelegateTool {
                 "purpose": { "type": "string", "enum": ["code", "review", "research", "monitor", "general"], "description": "What the worker is for. Default: code for a coding agent. A reviewer or monitor never moves its task's status." },
                 "worktree": { "description": "Give the worker a git worktree of your folder's repository: true for a branch named for its sub-task (hq/<task id>), or {\"branch\": \"<name>\"} or {\"detached\": \"<commit>\"} (a reviewer). Without one it works in your folder, and a second coding worker there is refused unless their owns paths do not overlap." },
                 "owns": { "type": "array", "items": { "type": "string" }, "description": "Paths, relative to your folder, the worker writes to. Workers in one folder must own paths that do not overlap." },
-                "policy": { "type": "string", "description": "The command policy the worker runs under: builder or reviewer, one the owner configured, or none. Default: builder for code, reviewer for review. It may not be wider than your own." }
+                "policy": { "type": "string", "description": "The command policy the worker runs under: builder or reviewer, one the owner configured, or none. Default: builder for code, reviewer for review. It may not be wider than your own." },
+                "done_criteria": { "type": "array", "items": { "type": "string" }, "description": "Checkable lines: the work is done when each holds. Required (or an Acceptance: section in the description)." },
+                "objective": { "type": "string", "description": "One sentence: what the worker is for." },
+                "inputs": { "type": "array", "items": { "type": "string" }, "description": "Vault notes or folders to read first. They are opened to the worker only if you can read them yourself." },
+                "deliverable": { "type": "string", "description": "Where the result must land: a vault note path (default: a note in your team's folder), a branch, or both." }
             },
-            "required": ["title", "description"]
+            "required": ["title", "description", "done_criteria"]
         })
     }
     fn category(&self) -> &str {
@@ -817,6 +824,8 @@ pub struct Delegation {
     pub owns: Vec<String>,
     /// The command policy it runs under: no wider than the delegator's.
     pub policy: Option<String>,
+    /// What it is to achieve, how that is checked, what to read first, where the result lands.
+    pub contract: Contract,
 }
 
 /// Where a delegated session writes.
@@ -867,9 +876,13 @@ impl Delegation {
             worktree: DelegatedTree::from_args(args)?,
             owns: crate::harness_session::checkout::parse_owns(args)?,
             policy: crate::harness_session::policy::parse(args),
+            contract: Contract::from_args(args),
         };
         if request.title.trim().is_empty() || request.description.trim().is_empty() {
             bail!("a delegation needs a title and a description");
+        }
+        if !request.contract.is_checkable(&request.description) {
+            bail!(contract::REFUSAL);
         }
         Ok(request)
     }
@@ -915,18 +928,62 @@ pub async fn run_delegation(
     let harness = lane.harness.clone();
     // Before the sub-task exists, so a refused agent or model leaves nothing behind.
     crate::harness_session::resolve(&harness)?.with_model(request.model.as_deref())?;
-    let (title, description) = (&request.title, &request.description);
-    let sub = file_subtask(&db, &slot, &caller, title, description)?;
+    let title = &request.title;
     let root = {
         let id = slot.parent.id.clone();
         db.with_conn(move |c| registry::tree_root(c, &id))?
     };
+    // The team exists before its first worker does, so the worker's task can be opened to the
+    // team's folder before it starts (a failed start leaves an empty team row, nothing more).
+    let team_folder = {
+        let root = root.clone();
+        db.with_conn(move |c| {
+            hq_db::teams::ensure_for_root(c, &root, chrono::Utc::now().timestamp())
+        })
+        .map(|team| hq_db::teams::vault_folder(&team))
+        .map_err(|e| tracing::warn!(error = %e, "a2a: no team folder for a new worker"))
+        .ok()
+    };
+    let description = request.contract.describe(&request.description);
+    let sub = file_subtask(&db, &slot, &caller, title, &description)?;
+    // The worker inherits what its delegator may read, plus the team's folder and its inputs.
+    let inherited = {
+        let (task, sub_id) = (slot.task_id.clone(), sub.id.clone());
+        let (folder, inputs) = (team_folder.clone(), request.contract.inputs.clone());
+        db.with_conn(move |c| {
+            crate::harness_session::inherit_scope(c, &task, &sub_id, folder.as_deref(), &inputs)
+        })
+        .unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "a2a: the worker's task could not inherit a scope");
+            Default::default()
+        })
+    };
+    let deliverable = request.contract.deliverable.clone().unwrap_or_else(|| {
+        team_folder.as_deref().map_or_else(
+            || "a note beside the notes your task names".to_string(),
+            |f| format!("{f}/{}.md", sub.display_id.to_lowercase()),
+        )
+    });
     let place = TeamPlace {
         root,
         depth: slot.depth,
         may_delegate: slot.depth < teams.depth_limit(),
     };
-    let prompt = delegation_prompt(&slot.parent.id, &sub.display_id, title, description, &place);
+    let prompt = format!(
+        "{}{}",
+        delegation_prompt(
+            &slot.parent.id,
+            &sub.display_id,
+            title,
+            &description,
+            &place
+        ),
+        contract::prompt_tail(
+            team_folder.as_deref(),
+            &deliverable,
+            &inherited.refused_inputs
+        )
+    );
     let spawned = crate::harness_session::spawn_with(
         &db,
         crate::harness_session::SpawnRequest {
@@ -982,6 +1039,10 @@ pub async fn run_delegation(
     }
     if let Some(team) = team {
         report["team_id"] = json!(team);
+    }
+    report["deliverable"] = json!(deliverable);
+    if !inherited.refused_inputs.is_empty() {
+        report["inputs_not_opened"] = json!(inherited.refused_inputs);
     }
     if let Some(moved) = lane.to_json().get("fell_back") {
         report["fell_back"] = moved.clone();
@@ -1054,11 +1115,7 @@ fn spawn_as_delegation(args: &Value) -> Result<(Delegation, Vec<&'static str>)> 
         .chars()
         .take(SPAWN_TITLE_CHARS)
         .collect();
-    let parts = [
-        (prompt.trim(), ""),
-        (goal.trim(), "Goal: "),
-        (done.trim(), "Done when: "),
-    ];
+    let parts = [(prompt.trim(), ""), (goal.trim(), "Goal: ")];
     let description = parts
         .iter()
         .filter(|(text, _)| !text.is_empty())
@@ -1071,6 +1128,10 @@ fn spawn_as_delegation(args: &Value) -> Result<(Delegation, Vec<&'static str>)> 
         "harness": arg_str(args, "harness"),
         "model": arg_str(args, "model"),
         "purpose": args.get("purpose").cloned().unwrap_or(Value::Null),
+        "done_criteria": done,
+        "objective": args.get("objective").cloned().unwrap_or(Value::Null),
+        "inputs": args.get("inputs").cloned().unwrap_or(Value::Null),
+        "deliverable": args.get("deliverable").cloned().unwrap_or(Value::Null),
     }))?;
     let given = |v: &Value| !v.is_null() && v != "" && v != &json!([]);
     let ignored = TEAM_OWNED_SPAWN_ARGS

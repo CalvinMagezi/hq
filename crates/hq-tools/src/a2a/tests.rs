@@ -1100,7 +1100,12 @@ fn a_spawn_from_a_session_becomes_a_delegation_of_the_same_work() {
     assert_eq!(request.title, "Check the parser");
     assert_eq!(
         request.description,
-        "Review crates/x/src/parse.rs\n\nGoal: Check the parser\nin depth\n\nDone when: all parser tests pass"
+        "Review crates/x/src/parse.rs\n\nGoal: Check the parser\nin depth"
+    );
+    assert_eq!(
+        request.contract.done_criteria,
+        ["all parser tests pass"],
+        "the done criteria travel as the contract, and reach the task as Acceptance lines"
     );
     assert_eq!(
         (request.harness.as_str(), request.model.as_deref()),
@@ -1116,6 +1121,32 @@ fn a_spawn_from_a_session_becomes_a_delegation_of_the_same_work() {
         spawn_as_delegation(&json!({"harness": "pi"})).is_err(),
         "a worker needs to be told what to do"
     );
+    let err = spawn_as_delegation(&json!({"prompt": "Look into the flaky test"}))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("done criteria"), "{err}");
+}
+
+#[test]
+fn a_delegation_without_done_criteria_is_refused_and_says_what_to_pass() {
+    let bare = json!({ "title": "Audit CI", "description": "Look at the slow CI jobs." });
+    let err = Delegation::from_args(&bare).unwrap_err().to_string();
+    assert!(
+        err.contains("done_criteria") && err.contains("Acceptance"),
+        "{err}"
+    );
+
+    let mut listed = bare.clone();
+    listed["done_criteria"] = json!(["a note names the slowest job"]);
+    let ok = Delegation::from_args(&listed).unwrap();
+    assert_eq!(ok.contract.done_criteria, ["a note names the slowest job"]);
+
+    // Criteria written into the description count too.
+    let inline = json!({
+        "title": "Audit CI",
+        "description": "Look at the slow CI jobs.\n\nAcceptance: a note names the slowest job",
+    });
+    assert!(Delegation::from_args(&inline).is_ok());
 }
 
 #[test]

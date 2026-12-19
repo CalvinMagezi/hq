@@ -253,8 +253,10 @@ pub(super) fn folders_section(folders: &[String]) -> String {
     )
 }
 
-/// Marks `task_id` readable through the context gateway for exactly these notes and folders, only
-/// when the task has no scope yet: a scope the owner or another path set is never replaced or widened.
+/// Marks `task_id` readable through the context gateway for exactly these notes and folders. A
+/// scope the owner or another path set is never replaced or widened, with one exception: a
+/// delegated sub-task has already inherited its delegator's scope (`inherit_scope`), and the notes
+/// its own text names are added to that, as they would have been had it started with none.
 pub(super) fn mark_scope(
     db: &hq_db::Database,
     task_id: &str,
@@ -269,15 +271,113 @@ pub(super) fn mark_scope(
         .map(|n| n.path.clone())
         .chain(folders.iter().cloned())
         .collect();
-    let result = db.with_conn(|c| {
-        if hq_db::context_grants::allow_prefixes(c, task_id)?.is_some() {
-            return Ok(());
-        }
-        hq_db::context_grants::set_allow_prefixes(c, task_id, &paths)
-    });
+    let result = db.with_conn(
+        |c| match hq_db::context_grants::allow_prefixes(c, task_id)? {
+            None => hq_db::context_grants::set_allow_prefixes(c, task_id, &paths),
+            Some(have) if is_delegated(c, task_id)? => {
+                hq_db::context_grants::set_allow_prefixes(c, task_id, &union(have, &paths))
+            }
+            Some(_) => Ok(()),
+        },
+    );
     if let Err(e) = result {
         tracing::warn!(task = task_id, error = %e, "could not open the task's notes to its helper");
     }
+}
+
+/// A task filed under another (what a delegation does), as opposed to one the owner or a chat made.
+fn is_delegated(conn: &rusqlite::Connection, task_id: &str) -> anyhow::Result<bool> {
+    Ok(hq_db::tasks::get_task(conn, task_id)?.is_some_and(|t| t.parent_task_id.is_some()))
+}
+
+/// `have` followed by what `more` adds, without repeats and without a folder already covered by
+/// one in the list.
+fn union(mut have: Vec<String>, more: &[String]) -> Vec<String> {
+    for path in more {
+        if !inside_any(&have, path) {
+            have.retain(|h| !inside(path, h));
+            have.push(path.clone());
+        }
+    }
+    have
+}
+
+/// Whether `path` is `folder` or below it, by whole path parts.
+fn inside(path: &str, folder: &str) -> bool {
+    path == folder
+        || path
+            .strip_prefix(folder)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+fn inside_any(folders: &[String], path: &str) -> bool {
+    folders.iter().any(|f| inside(path, f))
+}
+
+/// Most inputs one delegation may open to its worker.
+pub const MAX_INPUTS: usize = 12;
+
+/// What a delegated sub-task was opened to, and what was asked for but not allowed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Inherited {
+    /// Everything the sub-task may now read and add notes under.
+    pub prefixes: Vec<String>,
+    /// Inputs that were not readable to the delegator itself, or not vault paths at all.
+    pub refused_inputs: Vec<String>,
+}
+
+/// Opens the sub-task `sub_task` to what its delegator may read, the team's own folder and the
+/// `inputs` the delegator names: the sub-task inherits the delegator's scope (or, when the
+/// delegator's task has none, that of its parent task, so a team resolves to one root), plus the
+/// team folder, plus its inputs. The delegator's own task is opened to the team folder too, so a
+/// lead can read what its members write there.
+///
+/// An input is honoured only when the delegator could read it itself (inside its scope or the team
+/// folder): a delegation hands on access, it never widens it. The folder and a vault path are
+/// checked the way the context gateway checks a source (`readable_path`).
+pub fn inherit_scope(
+    conn: &rusqlite::Connection,
+    delegator_task: &str,
+    sub_task: &str,
+    team_folder: Option<&str>,
+    inputs: &[String],
+) -> anyhow::Result<Inherited> {
+    use hq_db::context_grants as grants;
+    let team_folder = team_folder.and_then(readable_path);
+    let mut own = grants::allow_prefixes(conn, delegator_task)?;
+    if own.is_none()
+        && let Some(parent) =
+            hq_db::tasks::get_task(conn, delegator_task)?.and_then(|t| t.parent_task_id)
+    {
+        own = grants::allow_prefixes(conn, &parent)?;
+    }
+    let mut delegator = own.unwrap_or_default();
+    if let Some(folder) = &team_folder {
+        delegator = union(delegator, std::slice::from_ref(folder));
+        // The lead reads what its members write: its own task gets the folder as well.
+        let mut mine = grants::allow_prefixes(conn, delegator_task)?.unwrap_or_default();
+        if !inside_any(&mine, folder) {
+            mine = union(mine, std::slice::from_ref(folder));
+            grants::set_allow_prefixes(conn, delegator_task, &mine)?;
+        }
+    }
+    let mut inherited = delegator.clone();
+    let mut refused = Vec::new();
+    for raw in inputs.iter().take(MAX_INPUTS) {
+        match readable_path(raw.trim().trim_end_matches('/')) {
+            Some(path) if inside_any(&delegator, &path) => {
+                inherited = union(inherited, &[path]);
+            }
+            _ => refused.push(raw.clone()),
+        }
+    }
+    if !inherited.is_empty() {
+        grants::set_allow_prefixes(conn, sub_task, &inherited)?;
+    }
+    Ok(Inherited {
+        prefixes: inherited,
+        refused_inputs: refused,
+    })
 }
 
 #[cfg(test)]
@@ -537,5 +637,150 @@ mod tests {
             .with_conn(|c| hq_db::context_grants::allow_prefixes(c, "t-1"))
             .unwrap();
         assert_eq!(stored, Some(vec!["Notebooks/A.md".to_string()]));
+    }
+    /// A parent task with a scope, a sub-task under it, and a top-level task, in one database.
+    fn family() -> hq_db::Database {
+        use hq_db::tasks::{self, NewTask};
+        let db = hq_db::Database::open_memory().unwrap();
+        db.with_conn(|c| {
+            tasks::create_initiative(c, "in-1", "personal", None, "Demo", "demo", "DEMO")?;
+            for (id, parent) in [("lead", None), ("member", Some("lead")), ("solo", None)] {
+                tasks::create_task(
+                    c,
+                    id,
+                    "in-1",
+                    &NewTask {
+                        title: "x",
+                        parent_task_id: parent,
+                        created_by: "test",
+                        ..Default::default()
+                    },
+                )?;
+            }
+            hq_db::context_grants::set_allow_prefixes(
+                c,
+                "lead",
+                &["Notebooks/Projects/Demo".to_string()],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        db
+    }
+
+    fn outside_note() -> TaskNote {
+        TaskNote {
+            path: "Notebooks/Projects/Else/n.md".into(),
+            body: String::new(),
+            truncated: false,
+            total_chars: 0,
+        }
+    }
+
+    fn scope(db: &hq_db::Database, task: &str) -> Option<Vec<String>> {
+        db.with_conn(|c| hq_db::context_grants::allow_prefixes(c, task))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_delegated_task_inherits_its_delegators_scope_the_team_folder_and_readable_inputs() {
+        let db = family();
+        let inputs = [
+            "Notebooks/Projects/Demo/brief.md".to_string(),
+            "Notebooks/Teams/team-1/plan.md".to_string(),
+            "Notebooks/Projects/Other/secret.md".to_string(),
+            "_system/SOUL.md".to_string(),
+            "../etc/passwd".to_string(),
+        ];
+        let got = db
+            .with_conn(|c| {
+                inherit_scope(c, "lead", "member", Some("Notebooks/Teams/team-1"), &inputs)
+            })
+            .unwrap();
+        assert_eq!(
+            got.prefixes,
+            ["Notebooks/Projects/Demo", "Notebooks/Teams/team-1"],
+            "inputs already inside the scope add nothing new"
+        );
+        assert_eq!(
+            got.refused_inputs,
+            [
+                "Notebooks/Projects/Other/secret.md",
+                "_system/SOUL.md",
+                "../etc/passwd"
+            ],
+            "a delegation hands on access, it never widens it"
+        );
+        assert_eq!(scope(&db, "member"), Some(got.prefixes));
+        // The lead reads what its members write.
+        assert_eq!(
+            scope(&db, "lead"),
+            Some(vec![
+                "Notebooks/Projects/Demo".to_string(),
+                "Notebooks/Teams/team-1".to_string()
+            ])
+        );
+    }
+
+    #[test]
+    fn a_worker_with_no_paths_in_its_description_still_reads_and_writes_the_team_folder() {
+        let db = family();
+        // A lead that never had a scope: the team folder is all a worker gets, and it is enough.
+        let got = db
+            .with_conn(|c| inherit_scope(c, "solo", "member", Some("Notebooks/Teams/team-9"), &[]))
+            .unwrap();
+        assert_eq!(got.prefixes, ["Notebooks/Teams/team-9"]);
+        assert_eq!(
+            scope(&db, "member"),
+            Some(vec!["Notebooks/Teams/team-9".to_string()])
+        );
+        // Resolved at the root: a delegator without a scope of its own uses its parent task's.
+        let nested = db
+            .with_conn(|c| {
+                hq_db::tasks::create_task(
+                    c,
+                    "deep",
+                    "in-1",
+                    &hq_db::tasks::NewTask {
+                        title: "y",
+                        parent_task_id: Some("lead"),
+                        created_by: "test",
+                        ..Default::default()
+                    },
+                )?;
+                inherit_scope(c, "deep", "solo", None, &[])
+            })
+            .unwrap();
+        assert_eq!(nested.prefixes, ["Notebooks/Projects/Demo"]);
+    }
+
+    #[test]
+    fn what_a_delegated_tasks_own_text_names_is_added_to_its_inherited_scope() {
+        let db = family();
+        db.with_conn(|c| inherit_scope(c, "lead", "member", Some("Notebooks/Teams/team-1"), &[]))
+            .unwrap();
+        let note = TaskNote {
+            path: "Notebooks/Projects/Demo/extra.md".into(),
+            body: String::new(),
+            truncated: false,
+            total_chars: 0,
+        };
+        mark_scope(&db, "member", std::slice::from_ref(&note), &[]);
+        assert!(
+            scope(&db, "member")
+                .unwrap()
+                .contains(&"Notebooks/Projects/Demo".to_string()),
+            "a note inside a folder it already holds adds no second entry"
+        );
+        mark_scope(&db, "member", &[outside_note()], &[]);
+        assert!(
+            scope(&db, "member")
+                .unwrap()
+                .contains(&"Notebooks/Projects/Else/n.md".to_string())
+        );
+        // A top-level task keeps the scope someone set: nothing is added to it.
+        let before = scope(&db, "lead");
+        mark_scope(&db, "lead", &[outside_note()], &[]);
+        assert_eq!(scope(&db, "lead"), before);
     }
 }

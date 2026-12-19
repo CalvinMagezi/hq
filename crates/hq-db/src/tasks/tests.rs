@@ -1730,6 +1730,60 @@ fn reopening_a_session_replaces_its_open_lease() {
 }
 
 #[test]
+fn a_session_heartbeats_and_releases_only_its_own_lease_by_its_session_id() {
+    let (db, initiative) = setup();
+    make(&db, "tk-1", &initiative, None).unwrap();
+    make(&db, "tk-2", &initiative, None).unwrap();
+    register_session(&db, "hs-1");
+    register_session(&db, "hs-2");
+    db.with_conn(|c| open_for_session(c, "tk-1", "hs-1", "hs-1", "claude-code", "", ""))
+        .unwrap();
+    db.with_conn(|c| open_for_session(c, "tk-2", "hs-2", "hs-2", "claude-code", "", ""))
+        .unwrap();
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE task_work_sessions SET last_heartbeat_at = datetime('now', '-1 hours')",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+
+    let beat = db.with_conn(|c| heartbeat_session(c, "hs-1")).unwrap();
+    assert_eq!(beat.task_id, "tk-1");
+    let other = db
+        .with_conn(|c| lease_for_session(c, "hs-2"))
+        .unwrap()
+        .unwrap();
+    assert!(
+        beat.last_heartbeat_at > other.last_heartbeat_at,
+        "the other session's lease was not touched"
+    );
+
+    let done = db
+        .with_conn(|c| release_session(c, "hs-1", Some(STATUS_READY_FOR_REVIEW), "all done", TTL))
+        .unwrap();
+    assert!(done.status_applied && done.current);
+    assert_eq!(get(&db, "tk-1").status, STATUS_READY_FOR_REVIEW);
+    assert_eq!(
+        get(&db, "tk-2").status,
+        "to_do",
+        "another task is untouched"
+    );
+    assert!(
+        db.with_conn(|c| lease_for_session(c, "hs-1"))
+            .unwrap()
+            .is_none()
+    );
+    // With no lease left there is nothing to heartbeat or release.
+    assert!(db.with_conn(|c| heartbeat_session(c, "hs-1")).is_err());
+    assert!(
+        db.with_conn(|c| release_session(c, "hs-1", None, "", TTL))
+            .is_err()
+    );
+}
+
+#[test]
 fn deleting_a_task_removes_its_leases() {
     let (db, initiative) = setup();
     make(&db, "tk-1", &initiative, None).unwrap();

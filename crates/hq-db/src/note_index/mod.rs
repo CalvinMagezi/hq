@@ -9,6 +9,7 @@
 //!
 //! Who wrote a note is not stored here (see `sql/182_note_index.sql`).
 
+pub mod links;
 pub mod meta;
 
 use anyhow::Result;
@@ -62,6 +63,7 @@ pub fn upsert(conn: &Connection, rel: &str, raw: &str, mtime: i64, hash: &str) -
             meta_json,
         ],
     )?;
+    links::replace(conn, rel, raw)?;
     Ok(())
 }
 
@@ -77,18 +79,26 @@ pub fn ensure(conn: &Connection, rel: &str, raw: &str, mtime: i64, hash: &str) -
         )
         .optional()?;
     match row {
-        Some((h, m)) if h == hash && m == mtime => Ok(()),
+        // Until a full pass has parsed every note's links, a current row may still lack them.
+        Some((h, m)) if h == hash && m == mtime => {
+            if !links::filled(conn) {
+                links::replace(conn, rel, raw)?;
+            }
+            Ok(())
+        }
         _ => upsert(conn, rel, raw, mtime, hash),
     }
 }
 
 /// Remove a note's row. Returns how many rows went.
 pub fn remove(conn: &Connection, rel: &str) -> Result<usize> {
+    links::remove(conn, rel)?;
     Ok(conn.execute("DELETE FROM note_index WHERE path = ?1", [rel])?)
 }
 
 /// Record that a pass over the whole of `Notebooks` finished with nothing left unread.
 pub fn mark_complete(conn: &Connection) -> Result<()> {
+    links::mark_filled(conn)?;
     conn.execute(
         "INSERT INTO note_index_state (key, value) VALUES (?1, ?2)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value",
