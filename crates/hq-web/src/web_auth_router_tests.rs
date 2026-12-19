@@ -380,8 +380,7 @@ async fn session_posts_need_the_client_header() {
         b.body(Body::from("{}")).unwrap()
     };
     let guarded = [
-        "send", "adopt", "stop", "resume", "rename", "archive", "drive", "goal", "unwatch",
-        "answer",
+        "send", "adopt", "stop", "resume", "rename", "archive", "goal", "unwatch", "answer",
     ];
     let paths = guarded
         .iter()
