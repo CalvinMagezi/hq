@@ -76,6 +76,10 @@ pub(crate) fn alerts_owner(
     if audience(source, owner_only, needs_answer) != Audience::Owner {
         return false;
     }
+    // The morning brief's one notice: counts only, raised at most once a day by the brief itself.
+    if source == hq_core::briefs::NOTICE_SOURCE {
+        return true;
+    }
     // Starting, resuming or handing work to a helper is routine plumbing. The card waits in
     // Needs you; the outcome (done, stuck, a gate at the outer boundary) is what buzzes.
     if is_helper_start_key(dedup_key) {
@@ -438,6 +442,8 @@ impl WebPush {
 fn is_urgent(item: &ValueItem) -> bool {
     PushKind::of(item) == PushKind::Needs
         || ALWAYS_PUSHED_SOURCES.contains(&item.source_task.as_str())
+        // One a day, and it is the point of the brief: never folded into an earlier push.
+        || item.source_task == hq_core::briefs::NOTICE_SOURCE
 }
 
 /// A reminder rings at the time the owner chose, quiet hours or not: the follow-ups of a nudge are
@@ -797,6 +803,9 @@ mod tests {
         assert!(!update("daily_brief", false));
         assert!(!update("backup_digest", false));
         assert!(update("daily_brief", true));
+        // The morning brief's one notice rings on its own; the brief card it points at does not.
+        assert!(update(hq_core::briefs::NOTICE_SOURCE, false));
+        assert!(!update(hq_core::briefs::BRIEF_SOURCE, false));
         // A helper's notify_owner is the helpers' own traffic, whatever push_all says.
         assert!(!update(hq_tools::notify::HELPER_NOTIFY_SOURCE, false));
         assert!(!update(hq_tools::notify::HELPER_NOTIFY_SOURCE, true));
@@ -918,6 +927,41 @@ mod tests {
         hq_db::value_items::emit(&db, &item).unwrap();
         assert_eq!(push(dir.path(), false).dispatch_once(&db).await.unwrap(), 1);
         assert_eq!(received.requests.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_morning_notice_is_pushed_as_counts_and_the_brief_itself_never_is() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let db = hq_db::Database::open_memory().unwrap();
+        let (base, received) = mock_push_service().await;
+        subscribe(&db, &format!("{base}/ok/a"));
+        let brief = ValueItem::new(
+            hq_core::briefs::BRIEF_SOURCE,
+            ValueKind::Fyi,
+            "Morning",
+            "2 need you",
+        );
+        let notice = ValueItem::new(
+            hq_core::briefs::NOTICE_SOURCE,
+            ValueKind::Fyi,
+            "Morning: 2 decisions, 1 failed overnight",
+            "",
+        )
+        .with_dedup_key("brief-notice-2030-01-02");
+        assert!(
+            is_urgent(&notice),
+            "one a day: never folded into an earlier push"
+        );
+        hq_db::value_items::emit(&db, &brief).unwrap();
+        hq_db::value_items::emit(&db, &notice).unwrap();
+        // Only the notice goes, even with push_all on.
+        assert_eq!(push(dir.path(), true).dispatch_once(&db).await.unwrap(), 1);
+        assert_eq!(received.requests.lock().unwrap().len(), 1);
+        let said = parsed(&notice, None, true);
+        assert_eq!(said["title"], "Morning: 2 decisions, 1 failed overnight");
+        assert_eq!(said["body"], "");
+        assert_eq!(said["kind"], "updates");
+        assert_eq!(said["url"], "/inbox");
     }
 
     #[tokio::test]

@@ -9,6 +9,7 @@ import {
   fetchBrief,
   kickoffBrief,
   offeredTasks,
+  parkStale,
   type Brief,
   type BriefAct,
   type SuggestionChoice,
@@ -23,7 +24,7 @@ const REFRESH_MS = 2 * 60 * 1000
 /** Facts shown on the closed card, as on an approval card. */
 const CLOSED_ROWS = 3
 
-type Receipt = 'acked' | 'snoozed' | 'skipped' | 'started' | 'tomorrow' | 'dismissed'
+type Receipt = 'acked' | 'snoozed' | 'skipped' | 'started' | 'tomorrow' | 'dismissed' | 'parked'
 
 const RECEIPT_KEY: Record<Receipt, StringKey> = {
   acked: 'brief_receipt_acked',
@@ -32,6 +33,7 @@ const RECEIPT_KEY: Record<Receipt, StringKey> = {
   started: 'brief_receipt_started',
   tomorrow: 'brief_receipt_tomorrow',
   dismissed: 'brief_receipt_dismissed',
+  parked: 'brief_receipt_parked',
 }
 
 const SLOT_KEY: Record<Brief['slot'], StringKey> = {
@@ -58,6 +60,8 @@ export interface BriefCardProps {
   /** Start every offered task, or one tapped row. */
   onStart: (ids: string[]) => void
   onChoose: (task: string, choice: SuggestionChoice) => void
+  /** Run the action a row offers (`park_stale`). */
+  onRowAct: (act: string) => void
 }
 
 /** One brief: the facts line and one big button closed; every section with its own taps open. */
@@ -87,6 +91,13 @@ export function BriefCard(p: BriefCardProps) {
                 {g.rows.map((r) => (
                   <li key={r.key} className="hq-brief-row text-xs">
                     <span>{r.text}</span>
+                    {r.act === 'park_stale' && (
+                      <span className="hq-brief-row-actions">
+                        <button type="button" className="a-btn compact" disabled={p.busy} onClick={() => p.onRowAct('park_stale')} data-testid="brief-park-all">
+                          {t('brief_park_all')}
+                        </button>
+                      </span>
+                    )}
                     {r.start && (
                       <span className="hq-brief-row-actions">
                         <button type="button" className="a-btn compact" disabled={p.busy} onClick={() => p.onStart([r.start as string])}>
@@ -261,6 +272,9 @@ export function BriefStrip({
           }
         })()
       }
+      onRowAct={(a) => {
+        if (a === 'park_stale') void run('parked', brief.id, () => parkStale(brief.id).then(() => undefined), null)
+      }}
       onChoose={(task, choice) =>
         void run(choice === 'defer' ? 'tomorrow' : 'dismissed', brief.id, () => chooseForSuggestion(brief.id, task, choice), null)
       }

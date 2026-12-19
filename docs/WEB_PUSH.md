@@ -178,6 +178,7 @@ One rule, so a busy HQ stays quiet. The owner hears from HQ, not from helpers.
 | A helper's finished turn, exit or progress; HQ's turns that only steer a helper | No, chat history only |
 | A helper request its own chat, parent or policy answers (the Inbox's "From helpers") | No, until it is escalated |
 | `notify_owner` called by a helper session | No: it lands with the helpers' own traffic |
+| The morning brief's notice (`brief_notice`): one line of counts, such as "Morning: 2 decisions, 1 failed overnight", raised only when the morning brief holds a decision or a failure | Yes, once a day, held through quiet hours. The brief card itself and its task titles never leave the device |
 | Tips, digests, upkeep notes, dismiss-only notices | No, they wait in the Inbox |
 
 This is the same set that counts toward Needs you (`docs/plans/quiet-fleet.md`, "Counting"):

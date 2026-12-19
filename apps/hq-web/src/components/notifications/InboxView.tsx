@@ -18,6 +18,7 @@ import { digestOf, splitHelpers } from '~/lib/inboxView'
 import type { Pile } from '~/lib/catchUp'
 import { NotificationCard } from './NotificationCard'
 import { NotificationDetail } from './NotificationDetail'
+import { BatchApproveDesk } from './BatchApproveDesk'
 import { HandoffDesk } from './HandoffDesk'
 import { NotifyCard } from './NotifyCard'
 import { UpdateRow, clockTime } from './UpdateRow'
@@ -267,6 +268,7 @@ export function InboxView(p: InboxViewProps) {
           <div className="hq-inbox-list">
             <NotifyCard />
             <HandoffDesk items={mine} onDone={p.onRefresh} />
+            <BatchApproveDesk items={mine} onDone={p.onRefresh} />
             {secretReceipts.map((res) => (
               <section
                 key={res.request_id}

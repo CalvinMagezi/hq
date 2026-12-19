@@ -7,9 +7,10 @@
 
 use anyhow::Result;
 use chrono::{DateTime, Duration, NaiveDate, TimeZone, Utc};
+use hq_core::brief_words::{LaneRoom, RoomPace, RoomWindow};
 use hq_core::briefs::{
-    self, BRIEF_SOURCE, CiRef, Context, DueRef, HelperCounts, HelperRef, LaneLine, LaneWhat, Plan,
-    Pre, Rule, Signals, Slot, TaskRef, TopicRef,
+    self, BRIEF_SOURCE, CiRef, Context, DueRef, HelperCounts, HelperRef, LaneLine, LaneWhat,
+    NOTICE_SOURCE, Plan, Pre, Rule, STALE_PARK_DAYS, Signals, Slot, StaleWork, TaskRef, TopicRef,
 };
 use hq_core::config::HqConfig;
 use hq_core::types::{ValueItem, ValueKind};
@@ -40,6 +41,11 @@ const READY_READ: usize = 12;
 const HELD_FROM_HOURS_BEFORE_MIDNIGHT: i64 = 6;
 /// The assignee the queue is asked for: HQ's own work, plus tasks nobody holds.
 const QUEUE_ASSIGNEE: &str = "hq";
+/// A lease with no heartbeat for this long has ended (the daily stale pass uses the same).
+const LEASE_TTL_SECS: i64 = 900;
+/// How long a morning notice stays in the inbox: it says what the day's brief says, and the brief
+/// itself expires with its day.
+const NOTICE_LIFE_HOURS: i64 = 24;
 
 /// What one pass did, for the log and the tests.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -127,6 +133,7 @@ pub fn run_pass(db: &Database, config: &HqConfig, now: DateTime<Utc>) -> Result<
             unanswered_streak: streak,
             days_since_shown: days_since,
             last_shown: hq_db::briefs::last_shown(db, &day, now_ts)?,
+            unopened_keys: hq_db::briefs::unopened_keys(db)?,
             say_nothing: pref_bool(db, hq_db::owner_prefs::BRIEFS_SAY_NOTHING, false),
             suggest_work: pref_bool(db, hq_db::owner_prefs::BRIEFS_SUGGEST_WORK, true),
         };
@@ -167,12 +174,32 @@ pub fn run_pass(db: &Database, config: &HqConfig, now: DateTime<Utc>) -> Result<
                         }
                         record(db, Outcome::Shown, "", now_ts);
                         out.built.push(slot);
+                        raise_notice(db, &brief, now);
                     }
                 }
             }
         }
     }
     Ok(out)
+}
+
+/// The one item that makes a device buzz for a morning brief with a decision or a failure. It
+/// says counts and nothing else; the brief and its task titles stay on the owner's devices.
+fn raise_notice(db: &Database, brief: &hq_core::briefs::Brief, now: DateTime<Utc>) {
+    let Some(line) = brief.notice_line.as_deref().filter(|_| brief.notice) else {
+        return;
+    };
+    let mut item = ValueItem::new(
+        NOTICE_SOURCE,
+        ValueKind::Fyi,
+        format!("Morning: {line}"),
+        String::new(),
+    )
+    .with_dedup_key(format!("brief-notice-{}", brief.day));
+    item.expires_at = Some(now + Duration::hours(NOTICE_LIFE_HOURS));
+    if let Err(e) = hq_db::value_items::emit(db, &item) {
+        tracing::warn!(error = %e, "briefs: the morning notice could not be written");
+    }
 }
 
 fn record(db: &Database, outcome: Outcome, rule: &str, now: i64) {
@@ -300,6 +327,12 @@ pub fn gather(db: &Database, config: &HqConfig, now: DateTime<Utc>, today: Naive
         Ok(())
     });
     ok_or_log("allowance", || allowance(db, config, now, &mut s));
+    ok_or_log("stale", || {
+        let (count, oldest_days) =
+            db.with_conn(|c| hq_db::tasks::parkable(c, STALE_PARK_DAYS * 24, LEASE_TTL_SECS))?;
+        s.stale_work = StaleWork { count, oldest_days };
+        Ok(())
+    });
     s.night = Some(crate::night::readiness(db, config, now));
     ok_or_log("gates", || {
         // Since yesterday evening: what waited on the owner while they were away.
@@ -558,18 +591,27 @@ pub(crate) fn allowance(
     let samples = db.with_conn(hq_db::lane_quota_samples::latest_per_lane)?;
     let mut any_reading = false;
     let mut any_headroom = false;
+    let mut rooms: Vec<LaneRoom> = Vec::new();
     for sample in samples {
         let q = &sample.quota;
         if now - q.observed_at > Duration::hours(QUOTA_FRESH_HOURS) {
             continue;
         }
-        let worst = q
+        let worst_window = q
             .windows
             .iter()
-            .filter_map(|w| w.used_percent)
-            .fold(None::<f64>, |a, p| Some(a.map_or(p, |a| a.max(p))));
-        let Some(worst) = worst else { continue };
+            .filter(|w| w.used_percent.is_some())
+            .max_by(|a, b| {
+                a.used_percent
+                    .partial_cmp(&b.used_percent)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+        let Some(worst_window) = worst_window else {
+            continue;
+        };
+        let worst = worst_window.used_percent.unwrap_or(0.0);
         any_reading = true;
+        rooms.push(lane_room(db, config, q, worst_window, worst));
         if worst >= warn {
             s.low_lanes
                 .push((q.lane.clone(), worst.round().clamp(0.0, 100.0) as u8));
@@ -580,7 +622,71 @@ pub(crate) fn allowance(
     s.low_lanes.sort();
     s.low_lanes.dedup_by(|a, b| a.0 == b.0);
     s.allowance_ok = any_reading.then_some(any_headroom);
+    // One reading per lane, the busiest when two computers report the same lane.
+    rooms.sort_by(|a, b| {
+        a.lane
+            .cmp(&b.lane)
+            .then(b.used_percent.cmp(&a.used_percent))
+    });
+    rooms.dedup_by(|a, b| a.lane == b.lane);
+    s.lane_room = rooms;
     Ok(())
+}
+
+/// What one lane has left in its busiest window, with the pace and, for a lane that needs the
+/// news, the weekday it resets in the owner's zone. Read from the stored reading only.
+fn lane_room(
+    db: &Database,
+    config: &HqConfig,
+    q: &hq_core::quota::LaneQuota,
+    w: &hq_core::quota::QuotaWindow,
+    used: f64,
+) -> LaneRoom {
+    use hq_core::quota::WindowKind;
+    let pace = crate::lane_pace::pace(
+        w,
+        q.observed_at,
+        config.quota.warn_percent,
+        config.quota.block_percent,
+    );
+    let ahead = pace.is_some_and(|p| p.status != crate::lane_pace::PaceStatus::OnPace);
+    let pressed = ahead || used >= config.quota.warn_percent;
+    LaneRoom {
+        lane: q.lane.clone(),
+        used_percent: used.round().clamp(0.0, 100.0) as u8,
+        window: match w.kind {
+            WindowKind::FiveHour => RoomWindow::FiveHour,
+            WindowKind::Weekly => RoomWindow::Week,
+            WindowKind::Monthly | WindowKind::Credits | WindowKind::Dollars => RoomWindow::Month,
+        },
+        pace: match pace {
+            None => RoomPace::Unknown,
+            Some(_) if ahead => RoomPace::Ahead,
+            Some(_) => RoomPace::OnPace,
+        },
+        resets: w.resets_at.filter(|_| pressed).map(|at| weekday_in(db, at)),
+    }
+}
+
+/// `Mon`, `Tue` and so on, in the owner's time zone.
+fn weekday_in(db: &Database, at: DateTime<Utc>) -> String {
+    match hq_db::owner_prefs::timezone(db) {
+        Some(tz) => at.with_timezone(&tz).format("%a").to_string(),
+        None => at.with_timezone(&chrono::Local).format("%a").to_string(),
+    }
+}
+
+/// How many tasks a "park all" would move now, for a card that was built earlier. A read that
+/// fails counts as enough, so the row is not hidden by a hiccup.
+pub fn parkable_count(db: &Database) -> usize {
+    db.with_conn(|c| hq_db::tasks::parkable(c, STALE_PARK_DAYS * 24, LEASE_TTL_SECS))
+        .map_or(usize::MAX, |(n, _)| n)
+}
+
+/// The owner's "park all" tap on the stale row: puts the in-progress tasks nobody holds back to
+/// `to_do`. Returns how many moved.
+pub fn park_stale(db: &Database) -> Result<hq_db::tasks::ParkOutcome> {
+    db.with_conn(|c| hq_db::tasks::park_idle_in_progress(c, STALE_PARK_DAYS * 24, LEASE_TTL_SECS))
 }
 
 #[cfg(test)]

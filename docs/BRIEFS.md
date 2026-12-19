@@ -38,6 +38,43 @@ A brief is held, and nothing is shown, when:
 
 Every hit except those last three writes a `withheld` row to the nudge ledger with the rule name.
 
+## What buzzes and what does not
+
+The cards never buzz. The one exception is the morning brief: when it holds a decision (a request, a
+task waiting on you or in review, a helper ready to check) or a failure (a helper that failed, a
+computer that stopped answering), HQ raises one more inbox item, `brief_notice`, whose whole title is
+the counts: "Morning: 2 decisions, 1 failed overnight". That item is pushed once a day, held through
+quiet hours, and the owner can silence it with the Tips topic. It names no task and carries no text
+from the brief. Midday and evening never buzz, whatever they hold. A morning that only has something due,
+an offer to start, or news, stays a card.
+
+## Midday only for something that needs you
+
+Midday builds only when something new since the last brief today is a decision for you or a failure
+(a new request, a task waiting, a helper ready to check or failed, a computer that stopped, a check
+that failed or timed out). A finished task or a check that passed is news for the evening card, so on
+its own it holds with `nothing_new`.
+
+## Still waiting
+
+The baseline for what is new is the last brief you opened or answered, not the last one built. When
+earlier briefs were never opened, a request, a waiting task, a due task or a stuck line that is still
+true comes back with "Still waiting:" in front, so an unread card is carried, not repeated as new. News
+(finished tasks, settled checks, helpers that finished) is never marked: an event does not wait.
+
+## Allowance and cleanup rows
+
+- **Allowance row** (morning and evening, never the reason for a brief): each lane's busiest window from
+  the stored readings, busiest first, up to three: "Codex 97% of week, ahead of pace, resets Mon; Claude
+  42% of week, on pace". The reset day is in your time zone and is named only for a lane that is ahead
+  of pace or past the warn line. A lane HQ cannot read is left out, never shown as empty.
+- **Cleanup row** (morning, "Stuck"): "9 tasks sat in progress with nobody on them, the oldest 82 days",
+  with a **Park all** button, when three or more in-progress tasks have had no lease, write, comment or
+  heartbeat for 14 days and have no open sub-task. Park all puts them back to `to_do` (a checkpoint
+  stays on the task, so a helper that resumes it starts from there), recorded as `hq-brief-park`. The row
+  names no task and goes away once the tasks are moved. `POST /api/briefs/{id}/row-act` with
+  `{"act":"park_stale"}` does it; the brief must carry that row.
+
 ## The card
 
 Closed, the card shows the facts, one primary button (Start N tasks, or Got it when nothing is offered),
@@ -61,7 +98,7 @@ slot a broken backup needs and a tip never takes a brief's.
 
 Owner session only, never an MCP tool (a source-scan test in `crates/hq-web/src/briefs_api/tests.rs`
 fails if a tool, the agent or the gateway names them): `GET /api/briefs/current`, and
-`POST /api/briefs/{id}/` `ack`, `skip`, `snooze`, `undo`, `kickoff` and `suggestion`. Answering the
+`POST /api/briefs/{id}/` `ack`, `skip`, `snooze`, `undo`, `kickoff`, `suggestion` and `row-act`. Answering the
 inbox item that points at a brief counts as handling it. `kickoff` starts nothing: it checks again
 that each task is still ready, a computer can run helpers, fewer than three helpers run and an
 allowance is left, then returns one fixed sentence naming task ids. The app sends that sentence as

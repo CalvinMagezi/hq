@@ -35,7 +35,7 @@ const evening: Brief = {
 
 const noop = () => {}
 const draw = (brief: Brief, open = false) => {
-  const props: BriefCardProps = { brief, open, busy: false, error: null, onToggle: noop, onGotIt: noop, onSnooze: noop, onSkip: noop, onStart: noop, onChoose: noop }
+  const props: BriefCardProps = { brief, open, busy: false, error: null, onToggle: noop, onGotIt: noop, onSnooze: noop, onSkip: noop, onStart: noop, onChoose: noop, onRowAct: noop }
   return renderToStaticMarkup(createElement(BriefCard, props))
 }
 
@@ -71,6 +71,36 @@ describe('BriefCard', () => {
     expect(out).toContain(t('brief_skip'))
     expect(out.split(t('brief_skip')).length - 1).toBe(1)
     expect(out).toContain(t('brief_got_it'))
+  })
+})
+
+const cleanup: Brief = {
+  ...morning,
+  groups: [
+    ...morning.groups,
+    {
+      section: 'stuck',
+      rows: [{ key: 'stale:9:11', text: '9 tasks sat in progress with nobody on them, the oldest 82 days', open: 'tasks', start: null, act: 'park_stale' }],
+      more: 0,
+    },
+  ],
+}
+
+describe('the park all row', () => {
+  test('an open card draws Park all beside the cleanup row and nowhere else', () => {
+    const open = draw(cleanup, true)
+    expect(open).toContain(t('brief_park_all'))
+    expect(open.split(t('brief_park_all')).length - 1).toBe(1)
+    expect(draw(morning, true)).not.toContain(t('brief_park_all'))
+  })
+
+  test('the closed card keeps its one button, so a tap on the facts never parks anything', () => {
+    expect(draw(cleanup)).not.toContain(t('brief_park_all'))
+  })
+
+  test('the action name survives reading the server body', () => {
+    const b = toBrief({ brief: { id: 'brf_2', slot: 'morning', brief: { headline: 'h', suggestions: 0, groups: cleanup.groups } } })
+    expect(b?.groups[2]?.rows[0]?.act).toBe('park_stale')
   })
 })
 

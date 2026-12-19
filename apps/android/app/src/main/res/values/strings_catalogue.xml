@@ -1601,6 +1601,20 @@
     </plurals>
     <string name="handoff_desk_partial">Filed %1$s. %2$s could not be filed and are still waiting.</string>
     <string name="handoff_desk_failed">Could not file them. Try again.</string>
+    <string name="batch_approve_title">Low-risk requests</string>
+    <plurals name="batch_approve_waiting">
+        <item quantity="one">%1$s low-risk request is waiting</item>
+        <item quantity="other">%1$s low-risk requests are waiting</item>
+    </plurals>
+    <string name="batch_approve_body">Looking at your calendar, saving a commit and the like. Anything that loses something, comes after outside text or needs a read keeps its own card.</string>
+    <string name="batch_approve_all">Approve all %1$s (low risk)</string>
+    <string name="batch_approve_show">What they are</string>
+    <plurals name="batch_approve_done">
+        <item quantity="one">Approved %1$s request.</item>
+        <item quantity="other">Approved %1$s requests.</item>
+    </plurals>
+    <string name="batch_approve_partial">Approved %1$s. %2$s still need their own look.</string>
+    <string name="batch_approve_failed">Could not approve them. Try again.</string>
     <string name="inbox_search">Search the Inbox</string>
     <string name="inbox_open_title">Open %1$s</string>
     <string name="push_not_subscribed">This browser does not have notifications on.</string>
@@ -6063,6 +6077,8 @@
     <string name="brief_receipt_started">Sent to the chat. Allow the job card there and the helpers begin.</string>
     <string name="brief_receipt_tomorrow">It leads tomorrow morning\'s brief.</string>
     <string name="brief_receipt_dismissed">Kept off the list for three days.</string>
+    <string name="brief_receipt_parked">Put them back on your to do list.</string>
+    <string name="brief_park_all">Park all</string>
     <string name="brief_failed">That did not go through. Try again.</string>
     <string name="brief_section_needs_you">Needs you</string>
     <string name="brief_section_due">Due</string>

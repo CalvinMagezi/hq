@@ -271,6 +271,18 @@ card offers "Always allow pushing <repository>:<branch>". The rule covers exactl
 shape and destination, is made only by the owner's answer, and is listed, expiring and revocable.
 Nothing else is offered one. `docs/security/APPROVAL_RULES.md`.
 
+## Approve all (low risk)
+
+When two or more plain approvals wait and each is tier R0 or R1, the Inbox offers "Approve all N
+(low risk)" with the list a tap away. The server decides what may be batched: the `batch` flag
+in `notice_words` is true only for an approval of a tool in the R0 or R1 lists that does not lose
+anything, has nothing to read first and came before any outside text. `POST
+/api/notifications/approve-low-risk` takes up to 25 ids, reads every one again, skips any that is
+not a waiting approval or no longer qualifies (it stays waiting), and answers each of the others
+through the ordinary approve action, so the exact call a card quotes, the signature and the
+counted approval toward a rule are the single card's own. R2 and R3 never batch. Code:
+`crates/hq-web/src/batch_approve.rs`.
+
 ## How an approval is bound
 
 - The request is a value item whose dedup key is `owner-approval:<chat>:<tool>:<digest>`. The chat

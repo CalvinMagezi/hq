@@ -542,7 +542,7 @@ fn enrich_items(
 }
 
 /// The value-bus rows as stored: no per-card lookups.
-fn scan_value_rows(
+pub(crate) fn scan_value_rows(
     db: &hq_db::Database,
     state_filter: Option<&str>,
 ) -> Result<Vec<NotificationItem>, anyhow::Error> {
