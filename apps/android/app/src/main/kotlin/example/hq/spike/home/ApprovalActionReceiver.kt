@@ -3,11 +3,16 @@ package example.hq.spike.home
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import example.hq.spike.AlertPoster
+import example.hq.spike.HubService
+import example.hq.spike.R
+import example.hq.spike.data.AskLine
 import example.hq.spike.data.HqServices
 import example.hq.spike.data.answerAsk
 import example.hq.spike.data.answerDialog
 import example.hq.spike.data.answerNotification
 import example.hq.spike.data.notifications
+import example.hq.spike.ui.helpers.AnswerWords
 import example.hq.spike.ui.inbox.AskDrafts
 import kotlinx.coroutines.runBlocking
 
@@ -81,10 +86,17 @@ class ApprovalActionReceiver : BroadcastReceiver() {
         val quick = ask?.quick?.takeIf { q -> q.options.any { it.id == optionId } && (ask.risk == "R0" || ask.risk == "R1") }
         var ok = false
         if (ask != null && quick != null) {
-            ok = try {
-                runBlocking { client.answerAsk(ask.askId, AskDrafts.quickAnswers(quick.questionId, optionId)) }; true
+            val line = try {
+                runBlocking { client.answerAsk(ask.askId, AskDrafts.quickAnswers(quick.questionId, optionId)) }
             } catch (e: Exception) {
-                false
+                null
+            }
+            ok = line != null
+            if (line != null) {
+                // The answer is in. A sentence it carries goes to the chat now, once, with no card open to send it; the words of a refusal
+                // have no row on the launcher, so they come as a notice.
+                val sent = try { runBlocking { AskLine.deliver(c, ask.askId, line) } } catch (e: Exception) { AskLine.Sent.NotSent }
+                if (sent == AskLine.Sent.Refused || sent == AskLine.Sent.NotSent) tellAskOutcome(c, id, sent, line.refused)
             }
         }
         val fresh = runCatching { runBlocking { client.notifications("pending", 50) } }.getOrNull()
@@ -96,6 +108,17 @@ class ApprovalActionReceiver : BroadcastReceiver() {
             HqStateFeed.applyFailure(c)
         }
         HqStateFeed.refreshNow(c)
+    }
+
+    /** Says on a notice what the launcher has no row for: the server's reason it would not do what was chosen, or that the sentence for the chat went nowhere. */
+    private fun tellAskOutcome(c: Context, id: String, sent: AskLine.Sent, refused: String?) {
+        val say = AnswerWords.askSaid(
+            sent, refused, c.getString(R.string.ask_notice_sent_title), c.getString(R.string.ask_notice_sent_body), c.getString(R.string.ask_notice_line_not_sent_body),
+        )
+        val note = android.app.Notification.Builder(c, AlertPoster.NEEDS).setSmallIcon(HubService.statIcon(c)).setContentTitle(say.title).setContentText(say.body)
+            .setAutoCancel(true).setContentIntent(AlertPoster.open(c)).setVisibility(android.app.Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(AlertPoster.publicVersion(c, AlertPoster.NEEDS)).build()
+        c.getSystemService(android.app.NotificationManager::class.java).notify(AlertPoster.notificationId(id), note)
     }
 
     companion object {

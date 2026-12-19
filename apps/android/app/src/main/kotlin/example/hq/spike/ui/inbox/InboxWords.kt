@@ -120,6 +120,16 @@ const val SITE_ASKS_BEFORE_OFFER = 2
 
 /** Turns what the server stores into the plain titles, bodies and buttons of the Inbox board. */
 object InboxWords {
+    /**
+     * The line shown once a question is answered: the server's own words when it would not do what was chosen, the plain "could not
+     * send" line when the sentence for the chat went nowhere, and otherwise the receipt of the answer.
+     */
+    fun askAnswered(sent: example.hq.spike.data.AskLine.Sent, refused: String?, receipt: String, notSent: String): String = when {
+        sent == example.hq.spike.data.AskLine.Sent.Refused && refused != null -> refused
+        sent == example.hq.spike.data.AskLine.Sent.NotSent -> notSent
+        else -> receipt
+    }
+
     /** The answer that approves this call and makes the rule the card offered; the same word the web card sends. */
     const val ALLOW_RULE_ACTION = "approve_rule"
 

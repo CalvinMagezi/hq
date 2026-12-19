@@ -5658,6 +5658,8 @@
     <string name="ask_notice_last">Last reminder</string>
     <string name="ask_notice_sent_title">Answer sent</string>
     <string name="ask_notice_sent_body">HQ is carrying on.</string>
+    <string name="ask_answered_not_sent">Answered, but your message did not go to HQ</string>
+    <string name="ask_notice_line_not_sent_body">Answered. Open HQ to send your message.</string>
     <string name="ask_notice_not_sent_body">Open HQ to answer it.</string>
     <string name="chat_approval_approved">Approved</string>
     <string name="chat_approval_denied">Denied</string>
