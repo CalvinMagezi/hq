@@ -43,6 +43,7 @@ pub mod pulse;
 pub mod quick_replies;
 pub mod quota;
 pub mod redact;
+pub mod rule_words;
 pub mod self_management;
 pub mod sensitive;
 pub mod server_proof;

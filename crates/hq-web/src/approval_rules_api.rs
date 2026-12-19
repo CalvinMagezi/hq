@@ -28,12 +28,26 @@ pub(crate) fn rule_to_make(db: &hq_db::Database, val_id: &str) -> Result<RuleKey
     Ok(candidate.key)
 }
 
+/// The `rule` object of an approval card that offers "always allow this here": the words for the
+/// button, built from the candidate's own columns (`hq_core::rule_words`).
+pub(crate) fn offer_json(shape: &str, project: &str, destination: &str) -> serde_json::Value {
+    json!({
+        "project": project,
+        "destination": destination,
+        "shape": shape,
+        "what": hq_core::rule_words::what(shape, project, destination),
+        "label": hq_core::rule_words::offer_label(shape, project, destination),
+        "review_days": hq_core::rule_words::REVIEW_DAYS,
+    })
+}
+
 /// What the owner's yes to request `val_id` means for rules. Called once per first answer, from
 /// the answer route only.
 ///
 /// - A yes counts one approval, when the card was countable (checked by the computer, in a chat
 ///   that had read no outside text, on a turn the owner typed).
 /// - "Always allow this here" (`make_rule`) counts the yes and then makes the rule.
+/// - A yes to a week-one review card keeps the rule it asks about for good.
 ///
 /// Every failure is an error the route logs; nothing is made on a failure, so the call asks again.
 pub(crate) fn note_answer(
@@ -41,6 +55,13 @@ pub(crate) fn note_answer(
     val_id: &str,
     make_rule: bool,
 ) -> anyhow::Result<()> {
+    if let Some(rule) = approval_rules::rule_of_item(db, val_id)? {
+        let now = chrono::Utc::now().timestamp();
+        if !approval_rules::keep_rule(db, rule, now)? {
+            anyhow::bail!("that rule had already ended; three approvals earn it again");
+        }
+        return Ok(());
+    }
     let Some(candidate) = approval_rules::candidate(db, val_id)? else {
         return Ok(());
     };
@@ -293,5 +314,83 @@ mod tests {
         });
         hq_db::owner_approvals::record(db, &id, "host_run", &call).unwrap();
         id
+    }
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::*;
+    use hq_db::Database;
+    use hq_db::approval_rules::{APPROVALS_FOR_OFFER, REVIEW_SECS};
+
+    fn kind_key() -> RuleKey {
+        RuleKey::new("laptop:/work/app", "host_run", "workspace", "git commit")
+    }
+
+    /// A rule made from a streak, the week up, and the review card raised for it.
+    fn reviewed(db: &Database) -> (String, i64) {
+        let now = chrono::Utc::now().timestamp();
+        for _ in 0..APPROVALS_FOR_OFFER {
+            approval_rules::record_approval(db, &kind_key(), now).unwrap();
+        }
+        approval_rules::create(db, &kind_key(), now).unwrap();
+        let id = approval_rules::list(db, now).unwrap()[0].id;
+        let pass = approval_rules::run_pass(db, now + REVIEW_SECS).unwrap();
+        assert_eq!(pass.asked, 1);
+        let item = db
+            .with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT id FROM value_items WHERE source_task = ?1",
+                    [approval_rules::ITEM_SOURCE],
+                    |r| r.get::<_, String>(0),
+                )?)
+            })
+            .unwrap();
+        (item, id)
+    }
+
+    #[test]
+    fn the_card_button_names_the_kind_the_folder_and_the_computer() {
+        let offer = offer_json("workspace", "laptop:/work/app", "git commit");
+        assert_eq!(
+            offer["label"],
+            "Always allow git commit in /work/app on laptop"
+        );
+        assert_eq!(offer["review_days"], 7);
+        let push = offer_json("git push", "acme/widgets", "acme/widgets:feat-a");
+        assert_eq!(push["label"], "Always allow pushing acme/widgets:feat-a");
+    }
+
+    #[test]
+    fn a_yes_to_the_review_keeps_the_rule_and_the_week_ends() {
+        let db = Database::open_memory().unwrap();
+        let (item, _) = reviewed(&db);
+        let week = chrono::Utc::now().timestamp() + REVIEW_SECS;
+        note_answer(&db, &item, false).unwrap();
+        let far = week + 365 * 24 * 60 * 60;
+        assert!(approval_rules::covers(&db, &kind_key(), far).unwrap());
+        // Counted as no approval toward a rule: a review is not a streak.
+        assert_eq!(
+            approval_rules::approvals(&db, &kind_key()).unwrap(),
+            APPROVALS_FOR_OFFER
+        );
+    }
+
+    #[test]
+    fn a_no_to_the_review_resets_the_rule_and_the_streak() {
+        let db = Database::open_memory().unwrap();
+        let (item, _) = reviewed(&db);
+        note_decline(&db, &item).unwrap();
+        let week = chrono::Utc::now().timestamp() + REVIEW_SECS;
+        assert!(!approval_rules::covers(&db, &kind_key(), week).unwrap());
+        assert_eq!(approval_rules::approvals(&db, &kind_key()).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_yes_after_the_rule_already_ended_says_so_and_keeps_nothing() {
+        let db = Database::open_memory().unwrap();
+        let (item, id) = reviewed(&db);
+        approval_rules::reset_rule(&db, id, chrono::Utc::now().timestamp(), "revoked").unwrap();
+        assert!(note_answer(&db, &item, false).is_err());
     }
 }

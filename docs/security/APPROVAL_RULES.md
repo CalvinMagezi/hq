@@ -2,9 +2,18 @@
 
 "Always allow this here" (plan: `docs/plans/unattended-work.md`, W4a). After the owner has approved
 the same push to the same branch of the same repository three times, the approval card offers a
-rule. The owner's choice makes it. From then on that push runs with no card, until the owner
-removes the rule, says No to the same thing once, presses Stop everything, or a month passes with
-nobody using it.
+rule. The owner's choice makes it. From then on that call runs with no card, until the owner
+removes the rule, says No to the same thing once, presses Stop everything, or the week-one review
+below ends it.
+
+**The week-one review.** A rule made from a streak is not permanent. A week after it is made HQ
+asks, with one inbox item, whether to keep it for good (Approve) or reset it (Reject). Reset removes
+the rule and the approvals that earned it, so it is earned again by three more. A question nobody
+answers does not make the rule permanent: three days after it was due the rule stops covering and
+is reset (`removed_why = 'review_lapsed'`). A kept rule has no end date, is still listed, and is
+still removed by the owner, by one No or by Stop everything. Rules made before reviews existed keep
+the old month-idle lapse. Code: `hq-db/src/approval_rules/review.rs`, the hourly `rule-review`
+daemon task; the cards' words come from `hq_core::rule_words`.
 
 This is the local half. Copying rules between the owner's devices (W4b) is not built. The shape of
 the data leaves room for it: a rule is keyed by repository, not by a folder path, and removing one
@@ -12,7 +21,22 @@ keeps its row marked removed, so a later sync can let a removal win over an olde
 
 ## What can offer a rule
 
-An allow-list of one shape, `host_run` with the words exactly `git push origin <branch>`
+An allow-list of two families, both `host_run`.
+
+**Four local kinds in one folder.** `git add`, `git commit`, `git fetch` and `git switch`, each only
+in the shapes `class::workspace_kind` already accepts (`rule::kind_candidate`, `KIND_LABELS`), on a
+named computer in a plain folder. The rule names the computer and the folder as its project, the
+kind as its destination, and covers exactly that: another folder, another computer or another kind
+asks. Nothing that runs the project's own code (`cargo`, `npm`, `bun`, `go`, `make`, `pytest`),
+nothing cloud, no push of any kind, no pull, merge, clone, cherry-pick, stash, `mkdir` or `touch`,
+and none of the wrapped forms. It covers through `OwnerApproval::command_cover`, next to the chat's
+own eight-hour "allow this kind here", with the same bounds: a turn with nobody to ask never runs
+it, and like the chat's allow it holds after the chat read outside text, because what bounds it is
+the kind. An approval counts only in a chat that read no outside text, on a turn the owner typed.
+Tests: `host_run::rule::tests::every_other_kind_never_offers_a_rule` and the `a_kind_*` tests in
+`governance/approval_rules_tests.rs`.
+
+**One push shape.** `host_run` with the words exactly `git push origin <branch>`
 (`crates/hq-tools/src/host_run/rule.rs`, `candidate`). The branch is a plain name that is not
 protected and not under `hq/` (those already run with no card after the outbound check). Nothing is
 on a denylist: a command offers a rule only by being this shape, so each of these is refused by
@@ -56,7 +80,9 @@ Project, tool, shape and destination, all four, matched exactly (`hq_db::approva
 4. A later push covered by a rule is read again on the computer, and the rule is read from the store once more right before the push (`rule::vouch` and `rule::confirm`), so a revoke or Stop everything landing in between stops it. It runs only when the check is
    clean and `origin` names the rule's project, and then pushes the checked commit to the validated
    address. The tool re-checks (`execute`), so a commit or setting changed in between is caught.
-5. Each use moves the end of the rule forward a month. A rule unused for a month lapses.
+5. Each use moves the end of the rule forward, never past the review: until the owner keeps it, a
+   rule ends three days after its week-one review was due. A kept rule lapses only if the owner
+   removes it.
 
 ## Requirements, and where each is held
 
@@ -127,5 +153,5 @@ has no list yet.
 
 ## Left out
 
-`docs/techdebt/approval-rules-push-only.md`: only the push shape, no list in the web app, no sync
-between devices, project and destination share a repository.
+`docs/techdebt/approval-rules-push-only.md`: only two families (a push and four local git kinds), no
+list in the web app, no sync between devices, project and destination share a repository for a push.

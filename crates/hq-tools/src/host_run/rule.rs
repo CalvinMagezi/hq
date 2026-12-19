@@ -71,6 +71,63 @@ fn plain_branch(w: &str) -> bool {
         && DestinationBinding::new("a/b", "a/b", w).is_some()
 }
 
+/// The shape a rule for one kind of command in one folder stores.
+pub const KIND_SHAPE: &str = hq_core::rule_words::SHAPE_KIND;
+
+/// The workspace kinds that may earn a rule, by label. An allow-list of four local, reversible
+/// shapes: nothing that runs the project's own code (`cargo`, `npm`, `make`, `pytest`, `go`),
+/// nothing that reaches a cloud account, no push of any kind, no clone, no merge or pull that
+/// changes the tree from outside, no `mkdir` or `touch`. A kind is offered only by being listed.
+const KIND_LABELS: &[&str] = &["git add", "git commit", "git fetch", "git switch"];
+
+/// A call that may earn a rule for its kind: the computer, the folder and the kind's label, each
+/// trimmed the way the chat's own command allow reads them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KindCandidate {
+    pub host: String,
+    pub cwd: String,
+    pub label: String,
+}
+
+impl KindCandidate {
+    /// What a rule stores as its project: the computer and the folder, because for a kind the
+    /// folder is the thing the owner trusts.
+    pub fn project(&self) -> String {
+        format!("{}:{}", self.host, self.cwd)
+    }
+}
+
+/// `Some` when `args` is a listed workspace kind, on a named computer, in a plain folder, and
+/// not a background job.
+pub fn kind_candidate(args: &Value) -> Option<KindCandidate> {
+    if jobs::background(args) {
+        return None;
+    }
+    let text = |k: &str| {
+        args.get(k)
+            .and_then(Value::as_str)
+            .map(|v| v.trim().to_string())
+    };
+    let (host, cwd) = (text("host")?, text("cwd")?);
+    // The project is `<computer>:<folder>`, so the computer's name holds no colon.
+    if host.is_empty()
+        || host.chars().count() > 60
+        || host.chars().any(|c| c.is_control() || c == ':')
+        || cwd.chars().any(char::is_control)
+    {
+        return None;
+    }
+    let kind = super::class::workspace_kind(args)?;
+    if kind.runs_project_code || kind.cloud || !KIND_LABELS.contains(&kind.label.as_str()) {
+        return None;
+    }
+    Some(KindCandidate {
+        host,
+        cwd,
+        label: kind.label,
+    })
+}
+
 /// What a rule stores as the destination: the repository and the branch.
 pub fn destination(project: &str, branch: &str) -> String {
     format!("{project}:{branch}")
@@ -300,5 +357,81 @@ mod tests {
         bare[RULE_ARG] = json!("acme/widgets");
         assert_eq!(bound_project(&bare), None);
         assert_eq!(bound_project(&args), None);
+    }
+
+    fn kind_of(argv: &[&str]) -> Option<String> {
+        kind_candidate(&call(argv)).map(|k| k.label)
+    }
+
+    #[test]
+    fn four_local_git_kinds_may_earn_a_rule_in_their_folder() {
+        let k = kind_candidate(&call(&["git", "commit", "-m", "Fix typo"])).unwrap();
+        assert_eq!(k.label, "git commit");
+        assert_eq!(k.project(), "mac:/work/app");
+        assert_eq!(kind_of(&["git", "add", "-A"]).as_deref(), Some("git add"));
+        assert_eq!(
+            kind_of(&["git", "fetch", "origin"]).as_deref(),
+            Some("git fetch")
+        );
+        assert_eq!(
+            kind_of(&["git", "switch", "feature-x"]).as_deref(),
+            Some("git switch")
+        );
+    }
+
+    #[test]
+    fn every_other_kind_never_offers_a_rule() {
+        let none: &[&[&str]] = &[
+            // Runs the project's own code.
+            &["cargo", "test"],
+            &["cargo", "build"],
+            &["npm", "test"],
+            &["bun", "run", "build"],
+            &["go", "test", "./..."],
+            &["make", "test"],
+            &["pytest"],
+            // Goes out, merges from outside, or changes the tree from elsewhere.
+            &["git", "push", "origin", "hq/feat-a"],
+            &["git", "push", "origin", "feat-a"],
+            &["git", "pull", "--ff-only"],
+            &["git", "merge", "feature-x"],
+            &["git", "cherry-pick", "abc123"],
+            &["git", "clone", "https://github.com/acme/widgets"],
+            &["git", "stash"],
+            &["git", "restore", "--staged", "a.txt"],
+            // Not a listed shape at all: a flag that runs another program, a path out of the folder.
+            &["git", "-c", "core.sshCommand=x", "fetch", "origin"],
+            &["git", "commit", "--amend", "-m", "x"],
+            &["git", "fetch", "https://example.com/a.git"],
+            &["git", "add", "../secrets"],
+            &["mkdir", "out"],
+            &["touch", "a.txt"],
+            &["sh", "-c", "git commit -m x"],
+            &["env", "git", "commit", "-m", "x"],
+            &["sudo", "git", "add", "-A"],
+            &["rm", "-rf", "build"],
+            &["gh", "pr", "create"],
+            &["gcloud", "compute", "instances", "list"],
+        ];
+        for argv in none {
+            assert_eq!(kind_of(argv), None, "{argv:?}");
+        }
+    }
+
+    #[test]
+    fn a_kind_needs_a_named_computer_a_plain_folder_and_no_background_job() {
+        let ok = json!({ "host": "mac", "cwd": "/work/app", "argv": ["git", "add", "-A"] });
+        assert!(kind_candidate(&ok).is_some());
+        for bad in [
+            json!({ "cwd": "/work/app", "argv": ["git", "add", "-A"] }),
+            json!({ "host": "", "cwd": "/work/app", "argv": ["git", "add", "-A"] }),
+            json!({ "host": "a:b", "cwd": "/work/app", "argv": ["git", "add", "-A"] }),
+            json!({ "host": "mac", "cwd": "work/app", "argv": ["git", "add", "-A"] }),
+            json!({ "host": "mac", "cwd": "/etc", "argv": ["git", "add", "-A"] }),
+            json!({ "host": "mac", "cwd": "/work/../etc/x", "argv": ["git", "add", "-A"] }),
+            json!({ "host": "mac", "cwd": "/work/app", "argv": ["git", "add", "-A"], "background": true }),
+        ] {
+            assert!(kind_candidate(&bad).is_none(), "{bad}");
+        }
     }
 }
