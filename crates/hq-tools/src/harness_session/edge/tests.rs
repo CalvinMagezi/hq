@@ -491,7 +491,7 @@ async fn stop_cancels_a_running_coder_and_hands_the_task_back() {
     assert_eq!(report["status"], "stopped");
     assert!(!is_driving(&id));
     let row = edge(&db, &id);
-    assert_eq!(row.phase, "blocked");
+    assert_eq!(row.phase, "stopped");
     assert_eq!(
         row.blocked_reason.as_deref(),
         Some("stopped on request during editing")
@@ -1239,4 +1239,71 @@ async fn terminal_states_set_edge_terminal_wake_on_watched_sessions() {
         Some(registry::WAKE_EDGE_TERMINAL),
         "blocked must set WAKE_EDGE_TERMINAL"
     );
+}
+
+fn machine_with_gate(db: &Arc<Database>, gate: Arc<progress::NetworkGate>) -> Machine {
+    db.with_conn(|c| {
+        hq_db::edge_sessions::insert(
+            c,
+            "hs-edge-gate",
+            "example/app",
+            "hq/gate",
+            None,
+            "cloning",
+            3,
+        )
+    })
+    .unwrap();
+    Machine {
+        db: db.clone(),
+        steps: Arc::new(Script::default()),
+        limits: limits(),
+        session_id: "hs-edge-gate".into(),
+        escalator: None,
+        network: gate,
+    }
+}
+
+#[tokio::test]
+async fn a_failure_after_the_network_drops_waits_and_retries_the_operation() {
+    let db = db();
+    let gate = Arc::new(progress::NetworkGate::default());
+    let m = Arc::new(machine_with_gate(&db, gate.clone()));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let (m2, g2, c2) = (m.clone(), gate.clone(), calls.clone());
+    let run = tokio::spawn(async move {
+        m2.online_retry(Phase::Cloning, || {
+            let (g, c) = (g2.clone(), c2.clone());
+            async move {
+                if c.fetch_add(1, Ordering::SeqCst) == 0 {
+                    g.set_online(false);
+                    bail!("connection reset by peer");
+                }
+                Ok(7)
+            }
+        })
+        .await
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "paused, not retried yet");
+    assert!(!run.is_finished());
+    gate.set_online(true);
+    let out = run.await.unwrap();
+    assert_eq!(out.ok().unwrap().unwrap(), 7);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn a_failure_while_online_is_reported_not_retried() {
+    let db = db();
+    let m = machine_with_gate(&db, Arc::new(progress::NetworkGate::default()));
+    let calls = AtomicUsize::new(0);
+    let out = m
+        .online_retry(Phase::Publishing, || async {
+            calls.fetch_add(1, Ordering::SeqCst);
+            bail!("422 unprocessable") as Result<()>
+        })
+        .await;
+    assert!(out.ok().unwrap().is_err());
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
 }

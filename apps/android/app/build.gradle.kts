@@ -171,6 +171,8 @@ android {
         unitTests.all { test ->
             // `-Phq.recordScreenshots=true` writes the golden screenshots after an intended change.
             test.systemProperty("hq.recordScreenshots", project.findProperty("hq.recordScreenshots") ?: "false")
+            // Robolectric's SDK 36 image reaches into this JDK package.
+            test.jvmArgs("--add-exports=java.base/jdk.internal.access=ALL-UNNAMED")
         }
     }
 

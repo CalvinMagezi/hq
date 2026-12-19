@@ -230,7 +230,7 @@ class NoticePostingTest {
 
     @Test fun theChannelsAreMadeOnceWithTheBoardsImportance() {
         val ch = AlertPoster.channels(c).associateBy { it.id }
-        assertEquals(listOf("needs", "updates", "app_updates", "app_updates_back", "downloads", "hub_min"), AlertPoster.channels(c).map { it.id })
+        assertEquals(listOf("needs", "updates", "app_updates", "app_updates_back", "downloads", "edge_progress", "hub_min"), AlertPoster.channels(c).map { it.id })
         assertEquals(NotificationManager.IMPORTANCE_HIGH, ch.getValue("needs").importance)
         assertEquals(NotificationManager.IMPORTANCE_DEFAULT, ch.getValue("updates").importance)
         assertEquals(null, ch.getValue("updates").sound)

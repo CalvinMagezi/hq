@@ -13,6 +13,8 @@ pub enum Phase {
     ReadyForReview,
     Blocked,
     HandedOver,
+    /// The owner asked it to stop.
+    Stopped,
 }
 
 impl Phase {
@@ -27,6 +29,7 @@ impl Phase {
             Phase::ReadyForReview => "ready_for_review",
             Phase::Blocked => "blocked",
             Phase::HandedOver => "handed_over",
+            Phase::Stopped => "stopped",
         }
     }
 
@@ -41,6 +44,7 @@ impl Phase {
             Phase::ReadyForReview,
             Phase::Blocked,
             Phase::HandedOver,
+            Phase::Stopped,
         ]
         .into_iter()
         .find(|p| p.as_str() == word)
@@ -50,7 +54,7 @@ impl Phase {
     pub fn is_terminal(self) -> bool {
         matches!(
             self,
-            Phase::ReadyForReview | Phase::Blocked | Phase::HandedOver
+            Phase::ReadyForReview | Phase::Blocked | Phase::HandedOver | Phase::Stopped
         )
     }
 

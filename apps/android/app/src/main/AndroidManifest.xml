@@ -7,6 +7,8 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+  <!-- Android 16 shows the coding worker's progress as a Live Update only with this. -->
+  <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS"/>
   <!-- HQ saves an event straight into the calendar the owner picked in Settings. It never opens the Calendar app's own form. -->
   <uses-permission android:name="android.permission.READ_CALENDAR"/>
   <uses-permission android:name="android.permission.WRITE_CALENDAR"/>
@@ -164,6 +166,7 @@
     </service>
     <receiver android:name=".AnswerReceiver" android:exported="false"/>
     <receiver android:name=".control.ControlStopReceiver" android:exported="false"/>
+    <receiver android:name=".edge.EdgeActionReceiver" android:exported="false"/>
     <receiver android:name=".ReminderWakeReceiver" android:exported="false"/>
     <!-- The phone's assistant slot. Only the system can bind the first two (BIND_VOICE_INTERACTION). -->
     <service android:name=".voice.AssistantService" android:exported="true" android:permission="android.permission.BIND_VOICE_INTERACTION">

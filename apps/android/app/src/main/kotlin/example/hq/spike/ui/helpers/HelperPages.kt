@@ -130,7 +130,17 @@ private fun HelperPageView(card: HelperCard, open: HelperOpen, ui: HelpersUi, ac
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             card.unsandboxed?.let { Text(HelperWords.unsandboxedBadge(example.hq.spike.ui.shell.rememberWords(), it), style = HqType.BodySmBold, color = Mts.DangerText) }
             if (card.state == HelperState.NeedsOk && card.ask != null) AskBanner(card, actions.onSeeAsk)
-            RightNow(card, open, ui)
+            if (!open.diffFirst) RightNow(card, open, ui)
+            open.edgeDiff?.let { diff ->
+                EdgeDiffCard(
+                    summary = diff,
+                    prUrl = open.edgePrUrl,
+                    branch = open.edgeBranch,
+                    onApproveMerge = actions.onApproveMerge,
+                    onFollowUp = actions.onFollow,
+                )
+            }
+            if (open.diffFirst) RightNow(card, open, ui)
             if (running && card.state != HelperState.Offline) {
                 QuickReplies(open.sending, actions.onQuick)
                 MessageRow(open, actions)

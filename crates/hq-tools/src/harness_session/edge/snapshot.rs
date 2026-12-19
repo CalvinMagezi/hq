@@ -91,8 +91,10 @@ pub fn diff(dir: &Path, base: &Baseline) -> Vec<FilePatch> {
             continue;
         };
         size += content.len();
+        // Skip, do not stop: a file left unvisited would be recorded below as deleted.
         if size > MAX_PATCH_BYTES {
-            break;
+            size -= content.len();
+            continue;
         }
         patches.push(FilePatch::Write { path: rel, content });
     }

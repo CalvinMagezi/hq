@@ -394,7 +394,12 @@ async fn no_answer_in_time_blocks_the_session_with_nothing_pushed() {
 /// Nothing pushed, the session blocked, the escalation closed and no longer answerable.
 fn assert_closed_and_blocked(db: &Arc<Database>, rig: &Arc<Rig>, id: &str, why: &str) {
     let row = edge(db, id);
-    assert_eq!(row.phase, "blocked");
+    let want = if why == "stopped on request" {
+        "stopped"
+    } else {
+        "blocked"
+    };
+    assert_eq!(row.phase, want);
     assert_eq!(rig.pushes(), 0);
     let reason = row.blocked_reason.clone().unwrap_or_default();
     assert!(reason.contains(why), "{reason}");

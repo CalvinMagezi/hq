@@ -10,6 +10,7 @@ import example.hq.spike.data.HqClient.HelperHost
 import example.hq.spike.data.HqClient.HelperRow
 import example.hq.spike.data.HqServices
 import example.hq.spike.data.pollWhileShown
+import example.hq.spike.data.queueEdgeMerge
 import example.hq.spike.data.HqUnavailable
 import org.json.JSONObject
 import java.time.LocalDateTime
@@ -36,6 +37,8 @@ import example.hq.spike.data.followHelper
 import example.hq.spike.data.renameHelper
 import example.hq.spike.data.startHelper
 import example.hq.spike.data.LaneReport
+import example.hq.spike.data.EdgeDiffSummary
+import example.hq.spike.data.edgeDiff
 import example.hq.spike.data.helperHosts
 import example.hq.spike.data.laneQuotas
 import example.hq.spike.data.SandboxGrant
@@ -109,6 +112,11 @@ data class HelperOpen(
     val grantsSummary: SandboxSummaryResponse? = null,
     val grantsError: String? = null,
     val revokingGrantId: String? = null,
+    val edgeDiff: EdgeDiffSummary? = null,
+    /** Opened from "Review Diff": the diff card goes above everything else. */
+    val diffFirst: Boolean = false,
+    val edgePrUrl: String? = null,
+    val edgeBranch: String? = null,
 )
 
 data class HelperLine(val text: String)
@@ -220,6 +228,7 @@ class HelpersActions(
     val onGrantRevoke: (String) -> Unit = {},
     val onStopEverythingAsk: (Boolean) -> Unit = {},
     val onStopEverything: () -> Unit = {},
+    val onApproveMerge: () -> Unit = {},
 )
 
 class HelpersViewModel(app: Application) : AndroidViewModel(app) {
@@ -263,6 +272,7 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
         onRename = { r -> editOpen { it.copy(rename = r?.let(HelperWords::typedLabel), menu = false) } },
         onSaveRename = ::saveRename,
         onFollow = ::follow,
+        onApproveMerge = ::approveMerge,
         onFollowedHandled = { _state.update { it.copy(followed = null) } },
         onStartOpen = ::openStart,
         onStartClose = { _state.update { it.copy(start = null) } },
@@ -404,6 +414,14 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         viewModelScope.launch { pollWhileShown(POLL_MS) { if (!frozen) refresh() } }
+        // An open diff card follows the live stream.
+        viewModelScope.launch {
+            HqServices.get(getApplication()).edgeProgress.sessions.collect { live ->
+                val ev = live[_state.value.open?.id] ?: return@collect
+                val diff = ev.diffSummary ?: return@collect
+                if (!frozen) editOpen { if (it.id == ev.sessionId) it.copy(edgeDiff = diff, edgePrUrl = ev.prUrl ?: it.edgePrUrl) else it }
+            }
+        }
     }
 
     fun freeze(fixed: HelpersUi) {
@@ -456,19 +474,71 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(line = HelperLine(text)) }
     }
 
-    private fun open(id: String) {
+    private fun open(id: String, diffFirst: Boolean = false) {
         val card = _state.value.cards.firstOrNull { it.id == id } ?: return
-        val page = if (card.state == HelperState.NeedsOk && card.ask != null) HelperPage.Ask else HelperPage.Detail
-        _state.update { it.copy(open = HelperOpen(id, page)) }
+        val page = if (!diffFirst && card.state == HelperState.NeedsOk && card.ask != null) HelperPage.Ask else HelperPage.Detail
+        val liveEdge = HqServices.get(getApplication()).edgeProgress.sessions.value[id]
+        _state.update {
+            it.copy(
+                open = HelperOpen(
+                    id = id,
+                    page = page,
+                    diffFirst = diffFirst,
+                    edgeDiff = liveEdge?.diffSummary,
+                    edgePrUrl = liveEdge?.prUrl,
+                    edgeBranch = liveEdge?.branch,
+                ),
+            )
+        }
         watchScreen(id)
+        loadEdgeDiffIfNeeded(id)
+    }
+
+    private fun loadEdgeDiffIfNeeded(id: String) {
+        val row = _state.value.rows.firstOrNull { it.id == id } ?: return
+        if (row.harness != "hq-edge") return
+        viewModelScope.launch {
+            val diff = try { client.edgeDiff(id) } catch (_: HqUnavailable) { null } ?: return@launch
+            editFor(id) {
+                it.copy(
+                    edgeDiff = diff.summary,
+                    edgePrUrl = diff.prUrl ?: it.edgePrUrl,
+                    edgeBranch = diff.branch.ifBlank { it.edgeBranch },
+                )
+            }
+        }
+    }
+
+    /** Routes the owner from the diff card into HQ's `pr_merge` approval flow in chat (never silent merge). */
+    private fun approveMerge() {
+        val o = _state.value.open ?: return
+        val pr = o.edgePrUrl?.takeIf { it.isNotBlank() } ?: return
+        viewModelScope.launch {
+            val thread = try { client.followHelper(o.id) } catch (e: HqUnavailable) {
+                say(HelperWords.followFailed(w(), e.status))
+                return@launch
+            }
+            if (thread.isBlank()) {
+                say(HelperWords.followFailed(w(), null))
+                return@launch
+            }
+            val prompt = w().s(R.string.edge_diff_merge_prompt, pr)
+            val services = HqServices.get(getApplication())
+            if (!services.chatOutbox.queueEdgeMerge(thread, prompt, System.currentTimeMillis())) {
+                say(HelperWords.followFailed(w(), null))
+                return@launch
+            }
+            services.chatSender.pump()
+            if (_state.value.open?.id == o.id) _state.update { it.copy(followed = thread) }
+        }
     }
 
     /** Opens a helper from outside the list (an Inbox card): its own page, loading the list first when it does not have it yet. */
-    fun openSession(id: String) {
-        if (_state.value.cards.any { it.id == id }) { open(id); return }
+    fun openSession(id: String, diffFirst: Boolean = false) {
+        if (_state.value.cards.any { it.id == id }) { open(id, diffFirst); return }
         viewModelScope.launch {
             refresh()
-            if (_state.value.cards.any { it.id == id }) open(id) else say(w().s(R.string.helpers_not_in_list))
+            if (_state.value.cards.any { it.id == id }) open(id, diffFirst) else say(w().s(R.string.helpers_not_in_list))
         }
     }
 

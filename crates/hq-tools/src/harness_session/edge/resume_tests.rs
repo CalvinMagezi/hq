@@ -78,6 +78,7 @@ impl Steps for Rig {
         }
         // Written before the gate: a crash while waiting leaves a half-done edit on disk.
         std::fs::write(&file, format!("attempt {}", run.attempt))?;
+        std::fs::write(run.checkout.join("README.md"), "# app\nedited\n")?;
         if let Some(gate) = &self.code_gate {
             gate.notified().await;
         }

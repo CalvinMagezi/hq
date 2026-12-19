@@ -293,7 +293,7 @@ pub fn interrupted(conn: &Connection) -> Result<Vec<String>> {
          JOIN edge_checkpoints k ON k.session_id = e.session_id
          JOIN harness_sessions h ON h.id = e.session_id
          WHERE h.status = 'running' AND e.stop_requested = 0
-           AND e.phase NOT IN ('ready_for_review', 'blocked', 'handed_over')
+           AND e.phase NOT IN ('ready_for_review', 'blocked', 'handed_over', 'stopped')
          ORDER BY e.updated_at, e.session_id",
     )?;
     Ok(stmt
