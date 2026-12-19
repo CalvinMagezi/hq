@@ -40,6 +40,7 @@ fn work(weight: Weight) -> Work {
     Work {
         weight,
         why: "a test".into(),
+        pacing: None,
     }
 }
 

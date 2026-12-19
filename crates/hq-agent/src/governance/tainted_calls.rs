@@ -160,6 +160,9 @@ pub(super) fn tainted_reason_for(
         hq_tools::job_card::TOOL if hq_tools::job_card::changes_hq(args) => {
             Some("would make a job card".into())
         }
+        hq_tools::charter::TOOL if hq_tools::charter::changes_hq(args) => {
+            Some("would make a charter".into())
+        }
         hq_tools::topic_manage::TOOL if hq_tools::topic_manage::needs_clean_chat(args) => {
             Some("would file or hide the owner's messages in topics".into())
         }
@@ -232,15 +235,24 @@ pub(super) fn job_card_refusal(
     taint: &TaintTracker,
     can_ask: bool,
 ) -> Option<String> {
-    if tool != hq_tools::job_card::TOOL || !hq_tools::job_card::changes_hq(args) {
-        return None;
-    }
+    let (tainted, not_typed) =
+        if tool == hq_tools::job_card::TOOL && hq_tools::job_card::changes_hq(args) {
+            (
+                hq_core::job_card::TAINTED_REFUSAL,
+                hq_core::job_card::NOT_TYPED_REFUSAL,
+            )
+        } else if tool == hq_tools::charter::TOOL && hq_tools::charter::changes_hq(args) {
+            (
+                hq_core::charter::TAINTED_REFUSAL,
+                hq_core::charter::NOT_TYPED_REFUSAL,
+            )
+        } else {
+            return None;
+        };
     if taint.is_tainted() && !can_ask {
-        return Some(hq_core::job_card::TAINTED_REFUSAL.to_string());
+        return Some(tainted.to_string());
     }
-    taint
-        .is_unattended()
-        .then(|| hq_core::job_card::NOT_TYPED_REFUSAL.to_string())
+    taint.is_unattended().then(|| not_typed.to_string())
 }
 
 /// Why folding messages into a topic, suggesting a fold or settling a topic is refused, or `None`.

@@ -38,11 +38,39 @@ pub fn gap_secs(tries: i64) -> i64 {
 /// Remembers that the initiative's work waits for a lane. True the first time, so the chat is told
 /// once; a later call (from another refill that also failed) keeps `since` and the schedule.
 pub fn note(db: &Database, card: &str, initiative: &str, thread: &str, now: i64) -> Result<bool> {
+    note_by(db, card, initiative, thread, now, None)
+}
+
+/// The next try for a wait that knows when a lane opens again: the earlier of the usual gap and
+/// the opening (plus a few seconds), never sooner than a minute from now so a reading that is
+/// already past cannot make the pass spin.
+pub fn next_try(now: i64, gap: i64, opening: Option<i64>) -> i64 {
+    let by_gap = now + gap;
+    match opening {
+        Some(at) => (at + OPENING_SLACK_SECS)
+            .min(by_gap)
+            .max(now + MIN_GAP_SECS),
+        None => by_gap,
+    }
+}
+
+const OPENING_SLACK_SECS: i64 = 30;
+const MIN_GAP_SECS: i64 = 60;
+
+/// [`note`], with the time a lane is known to open again when there is one (`next_try`).
+pub fn note_by(
+    db: &Database,
+    card: &str,
+    initiative: &str,
+    thread: &str,
+    now: i64,
+    opening: Option<i64>,
+) -> Result<bool> {
     db.with_conn(|c| {
         let added = c.execute(
             "INSERT OR IGNORE INTO refill_waits (card_id, initiative, thread, since, next_at, tries)
              VALUES (?1, ?2, ?3, ?4, ?5, 0)",
-            params![card, initiative, thread, now, now + gap_secs(0)],
+            params![card, initiative, thread, now, next_try(now, gap_secs(0), opening)],
         )?;
         Ok(added > 0)
     })
@@ -71,11 +99,20 @@ pub fn due(db: &Database, now: i64) -> Result<Vec<Wait>> {
 
 /// A try found the lanes still unusable: schedule the next one further out.
 pub fn tried_again_later(db: &Database, w: &Wait, now: i64) -> Result<()> {
+    tried_again_by(db, w, now, None)
+}
+
+/// [`tried_again_later`], waking at the time a lane opens again when that comes before the gap.
+pub fn tried_again_by(db: &Database, w: &Wait, now: i64, opening: Option<i64>) -> Result<()> {
     db.with_conn(|c| {
         c.execute(
             "UPDATE refill_waits SET tries = tries + 1, next_at = ?3
              WHERE card_id = ?1 AND initiative = ?2",
-            params![w.card_id, w.initiative, now + gap_secs(w.tries + 1)],
+            params![
+                w.card_id,
+                w.initiative,
+                next_try(now, gap_secs(w.tries + 1), opening)
+            ],
         )?;
         Ok(())
     })
@@ -115,5 +152,19 @@ mod tests {
     fn the_gap_grows_and_stops_at_half_an_hour() {
         let gaps: Vec<i64> = (0..6).map(gap_secs).collect();
         assert_eq!(gaps, [120, 300, 600, 1200, 1800, 1800]);
+    }
+    #[test]
+    fn a_known_opening_sets_the_next_try_but_never_spins_and_never_waits_past_the_gap() {
+        let now = 1_000_000;
+        // No opening known: the usual gap.
+        assert_eq!(next_try(now, 1800, None), now + 1800);
+        // A lane opens in 10 minutes: try just after it, not at the 30 minute gap.
+        assert_eq!(next_try(now, 1800, Some(now + 600)), now + 630);
+        // A lane opens in three hours: the gap still bounds the wait, so a rest that ends sooner
+        // for another reason is found.
+        assert_eq!(next_try(now, 1800, Some(now + 10_800)), now + 1800);
+        // A reading already past, or seconds away: never sooner than a minute from now.
+        assert_eq!(next_try(now, 1800, Some(now - 500)), now + 60);
+        assert_eq!(next_try(now, 1800, Some(now + 5)), now + 60);
     }
 }

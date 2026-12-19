@@ -251,6 +251,14 @@ pub(super) async fn publish_replacing(
         (&wt.host, &plan.repo, &wt.branch),
         chrono::Utc::now().timestamp(),
     );
+    // The chat's charter names this repository and an hq/ branch of it (never a default branch).
+    let carded = carded
+        || super::charter_publish::allows_publish(
+            db,
+            session_id,
+            (&wt.host, &plan.repo, &wt.branch),
+            chrono::Utc::now().timestamp(),
+        );
     if cfg.ask_first && !cfg.lists(&plan.repo) && !carded {
         let (db, repo) = (db.clone(), plan.repo.clone());
         match agent_host::blocking(move || gate(&db, &repo)).await?? {
@@ -971,6 +979,73 @@ mod tests {
             assert_eq!(said["status"], "pending_owner_approval", "{repo} {branch}");
             assert!(!f.calls().contains("\"check_only\":false"), "{}", f.calls());
         }
+    }
+
+    /// The chat's charter for `repo`, with the helper driven by the chat and its branch `branch`.
+    fn chartered(f: &Fixture, repo: &str, branch: &str) {
+        use hq_core::charter::{Charter, Fields, Scope};
+        f.db.with_conn(|c| {
+            registry::watch_from_chat(c, SESSION, "t1", true)?;
+            session_checkouts::record(
+                c,
+                &session_checkouts::NewCheckout {
+                    session_id: SESSION,
+                    folder: "/t",
+                    worktree: Some("/h/HQ/worktrees/t/hs-pub"),
+                    repo: Some("/t"),
+                    branch: Some(branch),
+                    detached: None,
+                    owns: &[],
+                    head: Some("abc"),
+                },
+            )
+        })
+        .unwrap();
+        let charter = Charter::from_fields(Fields {
+            goal: "Ship the widgets change",
+            scope: Scope {
+                hosts: vec!["local".into()],
+                folders: vec!["/work/t".into()],
+                repos: vec![repo.into()],
+                tasks: vec![],
+            },
+            ..Fields::default()
+        })
+        .unwrap();
+        hq_db::charters::create(&f.db, "web:t1", &charter, chrono::Utc::now().timestamp()).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_charter_pre_approves_an_hq_branch_of_its_repository_and_nothing_else() {
+        let f = fixture(DONE);
+        chartered(&f, "acme/widgets", "hq/widgets");
+        let said = f.publish(&asking()).await.unwrap();
+        assert_eq!(said["status"], "published");
+        assert!(f.requests().is_empty(), "no card for the owner");
+        // Another repository, a branch that is not an hq/ branch, and a default branch all ask.
+        for (repo, branch) in [
+            ("acme/other", "hq/widgets"),
+            ("acme/widgets", "feat/x"),
+            ("acme/widgets", "main"),
+        ] {
+            let f = fixture(DONE);
+            chartered(&f, repo, branch);
+            let said = f.publish(&asking()).await.unwrap();
+            assert_eq!(said["status"], "pending_owner_approval", "{repo} {branch}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_charter_covers_a_helper_its_chat_drives_and_no_other() {
+        let f = fixture(DONE);
+        chartered(&f, "acme/widgets", "hq/widgets");
+        f.db.with_conn(|c| registry::watch_from_chat(c, SESSION, "t2", true))
+            .unwrap();
+        let said = f.publish(&asking()).await.unwrap();
+        assert_eq!(
+            said["status"], "pending_owner_approval",
+            "driven by another chat"
+        );
     }
 
     #[tokio::test]

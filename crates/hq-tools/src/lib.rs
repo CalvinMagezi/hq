@@ -27,6 +27,7 @@ pub mod browser;
 pub mod budget_status;
 pub mod calendar;
 pub mod capabilities;
+pub mod charter;
 pub mod chat_scrub;
 pub mod collection_tip;
 pub mod config_edit;

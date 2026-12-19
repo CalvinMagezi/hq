@@ -11,6 +11,7 @@ pub mod background_turns;
 pub mod bridge;
 pub mod bridge_setup;
 pub mod briefs;
+pub mod charters;
 pub mod chat;
 pub mod chat_search;
 pub mod chat_shelf;

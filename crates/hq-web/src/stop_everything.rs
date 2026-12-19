@@ -64,6 +64,8 @@ pub struct Report {
     pub unsandboxed: usize,
     /// Job cards that were in force, now over: no helper under one keeps a pre-approved push.
     pub job_cards: usize,
+    /// Charters that were in force, now over: nothing they covered runs without a card.
+    pub charters: usize,
     /// Rules learned from the owner's approvals (push this branch of this repository), now removed.
     /// They are made again by approving the same thing three times.
     pub approval_rules: usize,
@@ -88,6 +90,7 @@ impl Report {
         self.permissions() == 0
             && self.unsandboxed == 0
             && self.job_cards == 0
+            && self.charters == 0
             && self.approval_rules == 0
             && self.declined == 0
             && self.approvals_voided == 0
@@ -130,6 +133,9 @@ impl Report {
         }
         if self.job_cards > 0 {
             done.push(format!("ended {}", count(self.job_cards, "job card")));
+        }
+        if self.charters > 0 {
+            done.push(format!("ended {}", count(self.charters, "charter")));
         }
         if self.approval_rules > 0 {
             done.push(format!(
@@ -232,6 +238,11 @@ pub fn run(db: &Database) -> Report {
     });
     step(&mut report, "the job cards", |r| {
         r.job_cards = hq_db::job_cards::end_all(db, "stopped everything", now)?.len();
+        Ok(())
+    });
+    // A charter is a standing yes for a piece of work: it ends before any helper is stopped.
+    step(&mut report, "the charters", |r| {
+        r.charters = hq_db::charters::end_all(db, now)?;
         Ok(())
     });
     // Before the declines, so a request declined below never starts a turn that reports it.

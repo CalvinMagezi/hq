@@ -32,6 +32,7 @@ pub mod approval_census;
 mod approval_rules;
 #[cfg(test)]
 mod bypass_corpus_tests;
+mod charter_cover;
 mod egress;
 mod fleet_s1;
 pub mod folder_scope;
@@ -435,6 +436,9 @@ impl ToolGuardian {
 
 #[cfg(test)]
 mod approval_rules_tests;
+
+#[cfg(test)]
+mod charter_gate_tests;
 
 #[cfg(test)]
 mod tests;

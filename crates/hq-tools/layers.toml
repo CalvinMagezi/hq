@@ -91,6 +91,7 @@ host_update = 15
 phone_adb = 15
 desktop_mod = 15
 job_card = 15
+charter = 15
 e2e = 15
 browser = 15
 pr_merge = 15

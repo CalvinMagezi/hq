@@ -1,5 +1,7 @@
 # Job cards
 
+A charter (`docs/security/CHARTERS.md`) generalises this: scope over several folders and repositories, per-class cover, an allowance policy and a floor that never moves. Job cards stay for the pipeline's single-branch jobs.
+
 One yes up front for a long job (plan: `docs/plans/unattended-work.md`, W3). The owner asks for "build
 me X and tell me when it is done"; HQ asks once, then helpers do the work without asking at each step.
 
