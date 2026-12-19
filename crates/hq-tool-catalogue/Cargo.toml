@@ -1,0 +1,28 @@
+[package]
+name = "hq-tool-catalogue"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The one list of HQ's tools: which tools exist, which surface (MCP server, native chat) carries each, and what it takes to build them."
+
+[features]
+default = []
+# The Gmail, Drive and Calendar tool, over the `gws` CLI.
+gws = ["hq-tools/gws"]
+# The HQ Suite's office tools.
+suite = ["dep:hq-tools-office"]
+
+[dependencies]
+hq-core = { workspace = true }
+hq-db = { workspace = true }
+hq-vault = { workspace = true }
+hq-tool-api = { workspace = true }
+hq-tools = { workspace = true }
+hq-tools-coding = { workspace = true }
+hq-tools-web = { workspace = true }
+hq-tools-office = { workspace = true, optional = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
