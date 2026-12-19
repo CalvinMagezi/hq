@@ -91,6 +91,25 @@ Details and Skip today, on the phone and the web. Skip today is always there, so
 to act on is one tap, and the line that follows carries Undo. Details adds Later today and, when work is
 offered, Got it.
 
+## Two questions a brief asks by itself
+
+A morning brief that carries the Park all row, and an evening brief that offers starts, each raise
+one ordinary question card (`owner-ask`, once per kind per day, no chat behind it), so the answer is
+one tap on the lock screen or in Needs you. The words are fixed and carry counts only
+(`hq_tools::briefs::asks`).
+
+- **Put N idle tasks away?** "Put all N away" runs the same call as the row (back to to do, nothing
+  deleted). "Not now" does nothing.
+- **Start N tasks for tonight?** "Start until 07:00" checks the tasks are still ready, then the
+  answer carries `send`: the one sentence the app sends in the owner's own chat, which asks for a
+  charter that runs until 07:00. It starts nothing by itself: the charter card that follows is
+  still the owner's to confirm, and a reason comes back in `refused` when a task is no longer ready
+  or the night is under two hours away.
+
+What an answer does is chosen by the card's key (`brief-ask:<kind>:<day>`), in
+`hq-web/src/brief_asks.rs`. An app that does not send `send` leaves the night ask answered and
+nothing started.
+
 ## Settings
 
 Owner preferences (`hq_db::owner_prefs`): `briefs.morning`, `briefs.midday`, `briefs.evening` (`HH:MM` or

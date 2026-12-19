@@ -90,7 +90,7 @@ async fn the_answer_is_checked_stored_and_signs_the_card() {
         json!({"next": {"options": ["a", "b"]}}),
         json!("a"),
     ] {
-        let err = answer(&state, &id, &bad).unwrap_err();
+        let err = answer(&state, &id, &bad).await.unwrap_err();
         assert_eq!(err.status(), axum::http::StatusCode::BAD_REQUEST, "{bad}");
     }
     assert!(
@@ -101,14 +101,18 @@ async fn the_answer_is_checked_stored_and_signs_the_card() {
             .is_none(),
         "a refused answer stores nothing"
     );
-    answer(&state, &id, &json!({"next": {"options": ["b"]}})).unwrap();
+    answer(&state, &id, &json!({"next": {"options": ["b"]}}))
+        .await
+        .unwrap();
     let n = listed(&state, &id);
     assert!(n.actions.is_empty());
     let card = n.metadata.ask.unwrap();
     assert_eq!(card["status"], "answered");
     assert_eq!(card["answers"]["next"]["options"][0], "b");
     // A second answer is a conflict and does not change the first.
-    let err = answer(&state, &id, &json!({"next": {"options": ["a"]}})).unwrap_err();
+    let err = answer(&state, &id, &json!({"next": {"options": ["a"]}}))
+        .await
+        .unwrap_err();
     assert_eq!(err.status(), axum::http::StatusCode::CONFLICT);
     let again = listed(&state, &id).metadata.ask.unwrap();
     assert_eq!(again["answers"]["next"]["options"][0], "b");
@@ -123,6 +127,7 @@ async fn typed_words_are_kept_as_typed() {
         &id,
         &json!({"next": {"options": [], "other": "Start 025 instead"}}),
     )
+    .await
     .unwrap();
     let card = listed(&state, &id).metadata.ask.unwrap();
     assert_eq!(card["answers"]["next"]["other"], "Start 025 instead");
@@ -133,11 +138,13 @@ async fn a_dismissed_or_unknown_ask_is_a_conflict_or_not_found() {
     let state = new_state();
     let id = ask(&state, "t1", &args()).await;
     value_items::answer_by_id(&state.db, &item_of(&state, &id), "dismissed").unwrap();
-    let err = answer(&state, &id, &json!({"next": {"options": ["a"]}})).unwrap_err();
+    let err = answer(&state, &id, &json!({"next": {"options": ["a"]}}))
+        .await
+        .unwrap_err();
     assert_eq!(err.status(), axum::http::StatusCode::CONFLICT);
     let card = listed(&state, &id).metadata.ask.unwrap();
     assert_eq!(card["status"], "declined");
-    let err = answer(&state, "nope", &json!({})).unwrap_err();
+    let err = answer(&state, "nope", &json!({})).await.unwrap_err();
     assert_eq!(err.status(), axum::http::StatusCode::NOT_FOUND);
 }
 
@@ -158,7 +165,9 @@ async fn snoozing_sets_it_aside_and_keeps_it_open() {
     let until = card["snoozed_until"].as_i64().unwrap();
     assert!((now + 29 * 60..=now + 31 * 60).contains(&until), "{until}");
     // Still answerable; answering clears the snooze.
-    answer(&state, &id, &json!({"next": {"options": ["a"]}})).unwrap();
+    answer(&state, &id, &json!({"next": {"options": ["a"]}}))
+        .await
+        .unwrap();
     assert_eq!(
         listed(&state, &id).metadata.ask.unwrap()["status"],
         "answered"
@@ -217,6 +226,7 @@ async fn the_resume_text_names_the_answers_and_marks_typed_words_as_the_owners()
         &id,
         &json!({"next": {"options": [], "other": "do 025"}}),
     )
+    .await
     .unwrap();
     let text = resume_text(&state.db, &key, true).unwrap();
     assert!(text.contains("was answered"), "{text}");

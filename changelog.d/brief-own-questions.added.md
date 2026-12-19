@@ -1,0 +1,1 @@
+The morning and evening briefs can now ask one question each, so the answer is one tap on a phone: put the idle tasks away, or start the night's tasks until 07:00 (HQ then asks for a charter in your chat, and you still confirm it).

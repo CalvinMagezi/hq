@@ -691,6 +691,7 @@ mod tests {
             &ask,
             &json!({"next": {"options": [], "other": "do 025"}}),
         )
+        .await
         .unwrap();
         pass(&state, DriverStart::Started, &seen).await;
         let seen = seen.lock().unwrap();
