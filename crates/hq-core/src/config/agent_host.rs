@@ -247,6 +247,13 @@ pub struct AgentHostConfig {
     #[serde(default)]
     pub spawn_limits: SpawnLimitsConfig,
 
+    /// Helpers running at once across every way HQ starts one (terminal sessions, delegated
+    /// workers, reviews, stack jobs, the edge coder and in-process sub-agents). One shared
+    /// ceiling: a start past it waits for one to finish instead of starting. Default 20,
+    /// clamped to 1..=500. The caps in `spawn_limits` and `teams` still apply below it.
+    #[serde(default = "default_max_live_helpers")]
+    pub max_live_helpers: u32,
+
     /// Minutes a host with running sessions may go without answering before HQ raises one
     /// "not answering" alert (a laptop that slept, a machine off the network). A notice
     /// follows when it answers again. 0 turns the alert off. Clamped to 1..=1440.
@@ -495,6 +502,7 @@ pub const CEILING_TEAM_DEPTH: u32 = 8;
 pub const CEILING_TEAM_LIVE_PER_TREE: u32 = 400;
 pub const CEILING_TEAM_SPAWNS_PER_HOUR: u32 = 2400;
 pub const CEILING_SPAWN_LIVE_SESSIONS: u32 = 500;
+pub const CEILING_LIVE_HELPERS: u32 = 500;
 pub const CEILING_SPAWN_PER_HOUR: u32 = 6000;
 pub const CEILING_DRIVEN_SESSIONS: u32 = 500;
 pub const CEILING_MCP_STARTED_SESSIONS: u32 = 500;
@@ -993,6 +1001,10 @@ fn default_driver_idle_release_minutes() -> u64 {
     DEFAULT_DRIVER_IDLE_RELEASE_MINUTES
 }
 
+fn default_max_live_helpers() -> u32 {
+    20
+}
+
 fn default_max_driven_sessions() -> u32 {
     DEFAULT_MAX_DRIVEN_SESSIONS
 }
@@ -1015,6 +1027,11 @@ impl AgentHostConfig {
             self.max_mcp_started_sessions
                 .clamp(1, CEILING_MCP_STARTED_SESSIONS),
         )
+    }
+
+    /// The shared ceiling of helpers running at once, clamped.
+    pub fn live_helper_ceiling(&self) -> i64 {
+        i64::from(self.max_live_helpers.clamp(1, CEILING_LIVE_HELPERS))
     }
 
     pub fn full_ask_cap(&self) -> i64 {
@@ -1116,6 +1133,7 @@ impl Default for AgentHostConfig {
             teams: TeamsConfig::default(),
             routing: Default::default(),
             spawn_limits: SpawnLimitsConfig::default(),
+            max_live_helpers: default_max_live_helpers(),
             unreachable_alert_minutes: default_unreachable_alert_minutes(),
             keep_awake: KeepAwake::Off,
             hold_for_jobs: true,
@@ -1316,6 +1334,17 @@ mod tests {
         assert_eq!(
             (l.live_sessions(), l.spawns_per_hour()),
             (1, CEILING_SPAWN_PER_HOUR as i64)
+        );
+    }
+
+    #[test]
+    fn live_helper_ceiling_defaults_to_twenty_and_clamps() {
+        assert_eq!(AgentHostConfig::default().live_helper_ceiling(), 20);
+        let low: AgentHostConfig = serde_yaml::from_str("max_live_helpers: 0").unwrap();
+        let high: AgentHostConfig = serde_yaml::from_str("max_live_helpers: 99999").unwrap();
+        assert_eq!(
+            (low.live_helper_ceiling(), high.live_helper_ceiling()),
+            (1, i64::from(CEILING_LIVE_HELPERS))
         );
     }
 

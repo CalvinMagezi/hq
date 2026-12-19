@@ -221,3 +221,57 @@ fn every_start_path_has_a_case_in_the_brain_guard_tests() {
         );
     }
 }
+
+/// The shared ceiling of helpers running at once (`harness_session/admit.rs`) is claimed in the
+/// one function every terminal start passes, in the native coder's start and in the in-process
+/// runner. A new way to start a helper that goes around these has no slot and breaks the ceiling.
+#[test]
+fn every_kind_of_start_claims_a_helper_slot() {
+    let sources = production_sources();
+    let text = |path: &str| {
+        sources
+            .iter()
+            .find(|(p, _)| p == path)
+            .unwrap_or_else(|| panic!("{path} is gone; update this test"))
+            .1
+            .clone()
+    };
+    for (file, what, needle) in [
+        (
+            "hq-tools/src/harness_session/launch.rs",
+            "launch_session (every terminal start, resume, review, handoff, handover and stack job)",
+            "admit::claim(",
+        ),
+        (
+            "hq-tools/src/harness_session/tools/spawn.rs",
+            "the native hq-edge coder's start",
+            "admit::claim(",
+        ),
+        (
+            "hq-agent/src/agents/service.rs",
+            "the in-process sub-agent runner",
+            "start_when_room(",
+        ),
+        (
+            "hq-agent/src/agents/ledger.rs",
+            "the in-process runner's slot",
+            "admit::start_in_process(",
+        ),
+        (
+            "hq-tools/src/a2a.rs",
+            "a delegation's quota plan and lane caps",
+            "admit::delegation_lane(",
+        ),
+    ] {
+        assert!(
+            text(file).contains(needle),
+            "{what} must go through `{needle}` ({file})"
+        );
+    }
+    // Only these files may count helpers by hand against the ceiling.
+    assert_eq!(
+        files_with("live_helpers("),
+        set(&["hq-tools/src/harness_session/admit.rs"]),
+        "count live helpers through `admit`, not on your own"
+    );
+}

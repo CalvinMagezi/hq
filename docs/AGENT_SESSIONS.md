@@ -786,6 +786,29 @@ and a no is kept for as long as the card lives. Retrying while the card waits fi
 With four cards already waiting, a refusal falls back to one inbox FYI per limit and period (per
 hour for the caps, per budget period for a budget), so a loop retrying cannot flood the inbox.
 
+#### One ceiling for every helper
+
+`agent_host.max_live_helpers` (default 20, clamped to 1..=500) is the most helpers of every kind
+that run at once: terminal sessions (a spawn, a delegation, a handoff, a handover, a review, a stack
+job, a resume), the native `hq-edge` coder and in-process sub-agents. The count is the running
+sessions that are not idle or done, plus the in-process runs that have started and not settled, plus
+starts still in flight. The check lives in `harness_session/admit.rs` and is made in
+`launch_session`, so a new way to start a terminal helper cannot skip it
+(`tests/spawn_choke_point.rs`). A start past it fails with "no helper slot is free" and nothing is
+started; the pipeline's refill queue retries such a start, and an in-process sub-agent waits in line
+(up to 15 minutes, then it reports itself blocked). The `spawn_limits` and `teams` caps still apply
+below it.
+
+A delegation (`agent_delegate`, or a spawn made from inside a session) now goes through the same
+quota plan and per-lane caps as a plain start: a lane at its block line, or full, is passed over for
+the next lane of its fallback list that the delegator may use, and the reply says so (`fell_back`).
+When every lane the team may use is full, the delegation waits.
+
+Each team has a row in `teams` (goal, lead, folder, status), made when its root first delegates or
+a client adds a session to it. Sessions carry its id as `team_id`, and so do in-process runs working
+a task the team owns. `team_roster` shows the row, its live counts and the in-process runs beside
+the sessions.
+
 ### Refusing working directories
 
 Every `cwd` must be an absolute path with no `..` component and none of `~`, `$`, a backtick

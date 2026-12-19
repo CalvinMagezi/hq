@@ -759,7 +759,7 @@ const NO_LANE_NOW: &str = "no agent can take";
 /// Whether a failed start only says that no lane can take the work right now, so trying again
 /// later is worth it. A misconfiguration ("no agent is allowed") or any other error is not.
 pub fn is_lane_wait(message: &str) -> bool {
-    message.contains(NO_LANE_NOW)
+    message.contains(NO_LANE_NOW) || message.contains(super::admit::WAIT_WORDS)
 }
 
 /// When the first agent of `purpose`'s routing order is known to be usable again on `host`, and

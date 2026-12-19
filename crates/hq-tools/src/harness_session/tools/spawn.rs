@@ -642,6 +642,12 @@ impl HarnessSessionSpawnTool {
         let note = folder.into_inner().unwrap_or_else(|e| e.into_inner()).1;
         drop(slot);
         let mut report = report?;
+        // A session added to a team (`team: <root>`) carries the team's id.
+        if let (Some((root, _)), Some(id)) = (&team, report["session_id"].as_str())
+            && let Some(team_id) = crate::harness_session::admit::join_team(&self.db, root, id)
+        {
+            report["team_id"] = json!(team_id);
+        }
         if let Some(fell_back) = fell_back {
             report["fell_back"] = fell_back;
         }
@@ -775,6 +781,12 @@ impl HarnessSessionSpawnTool {
             crate::harness_session::edge::HARNESS,
             chrono::Utc::now().timestamp(),
         )?;
+        // The native coder is a helper too: it counts toward the shared ceiling (`admit`).
+        let helper_slot = crate::harness_session::admit::claim(
+            &self.db,
+            cfg.agent_host.live_helper_ceiling(),
+            None,
+        )?;
         let watch = self.chat.as_ref().map(|c| c.new_watch());
         let report = match env_override {
             Some(env) => {
@@ -783,6 +795,7 @@ impl HarnessSessionSpawnTool {
             None => crate::harness_session::edge::spawn_watched(&self.db, args, watch).await,
         };
         drop(slot);
+        drop(helper_slot);
         let mut report = report?;
         crate::harness_session::tag_origin(&self.db, &report, origin);
         mark_native_spawn(&self.db, &report, args);

@@ -341,11 +341,15 @@ pub(super) async fn launch_session(
     // The one stop for a helper on the subscription HQ's own brain runs on. Every start, resume,
     // failover, handoff, handover, delegation and review passes this function.
     super::brain_guard::refuse(&super::brain_guard::current_config(), &harness.name)?;
+    // And the one stop for the shared ceiling of helpers running at once (`admit`). A resume's own
+    // row is already marked running, so it is left out of the count.
+    let slot = super::admit::claim(db, super::admit::ceiling(), Some(l.session_id))?;
     let (db, harness, owned) = (db.clone(), harness.clone(), OwnedLaunch::new(&l));
     let in_flight = InFlight::claim(&db, owned.host.name(), &owned.session_id)?;
     tokio::spawn(super::unsandboxed::carry(super::narrow::carry(
         super::tainted_launch::carry(async move {
             let _in_flight = in_flight;
+            let _slot = slot;
             let result = run_launch(&db, &harness, owned.borrow()).await;
             // On this task, so a launch whose caller gave up still settles its job card slot.
             super::job_card::settle(&db, &owned.session_id, result.is_ok());
@@ -1238,6 +1242,9 @@ pub(crate) async fn spawn_on_as(
     // Early, so a refused agent costs no worktree or slot; `launch_session` stops it again for
     // every start that does not come through here (a resume, a stack job).
     super::brain_guard::refuse(&super::brain_guard::current_config(), &harness.name)?;
+    // Early too, so a start the ceiling would refuse makes no worktree; `launch_session` claims the
+    // slot.
+    super::admit::check(db, None)?;
     let purpose = purpose_for(&harness, req.purpose)?;
     check_observe(req.observe.len(), req.mission_id.is_some())?;
     // Before anything is launched, so a wrong id never costs a workspace.

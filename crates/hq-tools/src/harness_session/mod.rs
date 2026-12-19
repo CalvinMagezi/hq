@@ -9,6 +9,7 @@
 //! hand are visible through `host_agents`/`host_read` and steerable only
 //! through `host_send`.
 
+pub mod admit;
 pub mod answer;
 mod autonomy;
 pub mod brain_guard;
