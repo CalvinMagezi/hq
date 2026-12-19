@@ -27,6 +27,8 @@ const CRITERION: &str = "The change is correct, safe and complete, and does what
 /// The lane that takes a sensitive change alone.
 const SENSITIVE_LANE: &str = "claude-total";
 const SENSITIVE_FAMILIES_NEEDED: usize = 2;
+/// A lane whose model is not known: it never counts as a second family.
+pub const UNKNOWN_FAMILY: &str = "unknown";
 /// Longest one helper review of a branch may run.
 const HELPER_TIMEOUT: Duration = Duration::from_secs(600);
 /// Lanes tried for one review before it is called unavailable.
@@ -157,10 +159,13 @@ pub(super) fn classify(plan: &PublishOutcome, cfg: &PrePrReviewConfig) -> Tier {
         .iter()
         .filter(|p| !hq_core::publish_check::is_doc_path(p))
         .any(|p| names_sensitive_area(p) || under_tier2_path(p, &cfg.tier2_paths));
+    // A diff the host did not send whole (binary, mode or oversized changes) is not a small
+    // change, whatever its counted lines say.
+    let readable = plan.diff.is_some();
     match (
         sensitive,
         plan.docs_or_comments_only,
-        plan.lines <= cfg.tier0_max_lines,
+        plan.lines <= cfg.tier0_max_lines && readable,
     ) {
         (true, _, _) => Tier::Sensitive,
         (false, true, _) | (false, false, true) => Tier::Small,
@@ -511,18 +516,18 @@ pub(super) fn pick_lanes(
     {
         return Ok(vec![vec![total.clone()]]);
     }
-    let first = ranked[0].clone();
-    let others: Vec<Candidate> = ranked
+    let known = |c: &&Candidate| c.family != UNKNOWN_FAMILY;
+    let first = ranked.iter().find(known).cloned();
+    let others: Vec<Candidate> = first
         .iter()
-        .filter(|c| c.family != first.family)
+        .flat_map(|f| ranked.iter().filter(known).filter(|c| c.family != f.family))
         .cloned()
         .collect();
-    if others.is_empty() {
+    let Some(first) = first.filter(|_| !others.is_empty()) else {
         return Err(format!(
-            "a change to sensitive paths needs {SENSITIVE_LANE} or {SENSITIVE_FAMILIES_NEEDED} model families, and only one is available ({}); declare a lane's family in tasks.verification.reviewer_lane_families or set up another lane",
-            first.family
+            "a change to sensitive paths needs {SENSITIVE_LANE} or {SENSITIVE_FAMILIES_NEEDED} lanes of known, different model families; declare a lane's family in tasks.verification.reviewer_lane_families, set the Copilot model, or set up another lane"
         ));
-    }
+    };
     Ok(vec![vec![first], others])
 }
 
@@ -606,6 +611,10 @@ fn clip(text: &str) -> String {
 /// The advisor's reply as an opinion; `None` when it did not answer in a form to act on.
 pub(super) fn opinion_from_advice(v: &Value) -> Option<Opinion> {
     if v["status"] != "ok" || v["parsed"] != true {
+        return None;
+    }
+    // An advisor that read a cut-down briefing did not read this change.
+    if v["input_truncated"] == true {
         return None;
     }
     let approve = match v["verdict"].as_str()? {

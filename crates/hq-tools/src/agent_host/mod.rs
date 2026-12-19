@@ -366,6 +366,10 @@ pub struct PublishAsk {
     /// refuses the request, which is the safe way to fail.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub replace: Option<String>,
+    /// The commit a pre-PR review approved: the host refuses to push any other. An older host
+    /// does not know the field and refuses the request, which is the safe way to fail.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expect_head: Option<String>,
 }
 
 /// What the host's checks found, and the pull request once it is open.

@@ -313,6 +313,7 @@ pub(super) async fn publish_reviewed(
         max_files: cfg.files(),
         max_bytes: cfg.bytes(),
         replace: replace.map(str::to_string),
+        expect_head: None,
     };
     let plan = call(db, &host, &ask).await?;
     // A job card the owner approved names this repository and this branch: nothing else is allowed
@@ -362,6 +363,7 @@ pub(super) async fn publish_reviewed(
             pre_pr_review::Gate::Proceed(review) => review,
         };
     ask.check_only = false;
+    ask.expect_head = Some(plan.head.clone()).filter(|h| !h.is_empty());
     ask.repo_slug = Some(plan.repo.clone());
     credit_body(cfg, &plan.repo, &mut ask.body);
     let done = call(db, &host, &ask).await?;
@@ -750,6 +752,7 @@ mod tests {
             max_files: 1,
             max_bytes: 1,
             replace: None,
+            expect_head: None,
         })
         .unwrap();
         assert!(
@@ -873,6 +876,7 @@ mod tests {
         assert_eq!(entries.len(), 2, "{calls}");
         assert!(entries[0].contains("check_only\":true") && !entries[0].contains(TRAILER));
         assert!(entries[1].contains("check_only\":false") && entries[1].contains(TRAILER));
+        assert!(!entries[0].contains("expect_head"), "{calls}");
     }
 
     #[tokio::test]

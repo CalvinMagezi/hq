@@ -75,6 +75,9 @@ pub(super) struct WorktreePublishParams {
     /// A rebased branch HQ pushed before: the commit the remote branch must still be at.
     #[serde(default)]
     pub(super) replace: Option<String>,
+    /// The commit the caller approved; the push is refused if the branch is elsewhere.
+    #[serde(default)]
+    pub(super) expect_head: Option<String>,
 }
 
 #[derive(Deserialize)]

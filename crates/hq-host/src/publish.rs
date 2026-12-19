@@ -39,6 +39,8 @@ pub struct Request<'a> {
     /// Replace a branch HQ pushed before with its rebased self: the commit the remote branch must
     /// still be at. Only an `hq/*` branch, only after a rebase onto the current base.
     pub replace: Option<&'a str>,
+    /// The commit the caller reviewed and approved: the push is refused if the branch is anywhere else.
+    pub expect_head: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -119,6 +121,13 @@ pub fn publish_with(
     let bytes = check_changes(&path, &changes, req)?;
     check_history(&path, &base, req)?;
     let head = git(&path, &["rev-parse", "HEAD"])?;
+    if let Some(want) = req.expect_head
+        && !head.eq_ignore_ascii_case(want)
+    {
+        return refuse(format!(
+            "the branch is at {head}, not the reviewed commit {want}; publish again so the new commit is reviewed"
+        ));
+    }
     let mut report = Report {
         repo: slug.clone(),
         branch: req.branch.into(),
@@ -194,7 +203,20 @@ fn facts_of(path: &Path, changes: &[Change], base: &str) -> Result<Report, Workt
     let all_docs = changes
         .iter()
         .all(|c| hq_core::publish_check::is_doc_path(&c.path));
-    let small = diff.len() <= MAX_REVIEW_DIFF_BYTES;
+    // `-U0` shows nothing for a binary file or a bare mode change, so a diff that names fewer
+    // files than changed, or says a file is binary, is not the whole change.
+    let named = diff
+        .lines()
+        .filter(|l| l.starts_with("diff --git "))
+        .count();
+    let whole = named == changes.len()
+        && !diff
+            .lines()
+            .any(|l| l.starts_with("Binary files ") || l.starts_with("GIT binary patch"))
+        && !diff
+            .lines()
+            .any(|l| l.starts_with("old mode ") || l.starts_with("new mode "));
+    let small = whole && diff.len() <= MAX_REVIEW_DIFF_BYTES;
     Ok(Report {
         repo: String::new(),
         branch: String::new(),
@@ -206,7 +228,7 @@ fn facts_of(path: &Path, changes: &[Change], base: &str) -> Result<Report, Workt
         existing: false,
         head: String::new(),
         lines,
-        docs_or_comments_only: all_docs || code_lines == 0,
+        docs_or_comments_only: all_docs || (whole && code_lines == 0),
         paths: Vec::new(),
         diff: small.then_some(diff),
     })
@@ -688,6 +710,7 @@ mod tests {
                 max_files: MAX_FILES,
                 max_bytes: MAX_BYTES,
                 replace: None,
+                expect_head: None,
             }
         }
 
@@ -1050,6 +1073,41 @@ mod tests {
         f.commit("src/b.rs", "#[derive(Debug)]\nstruct S;\n");
         let r = f.publish(&req).unwrap();
         assert!(!r.docs_or_comments_only, "an attribute is code");
+    }
+
+    #[test]
+    fn a_push_refuses_a_branch_that_moved_off_the_reviewed_commit() {
+        let f = fixture();
+        f.commit("a.txt", "one\n");
+        let mut req = f.req("feat/x");
+        req.check_only = true;
+        req.repo_slug = None;
+        let reviewed = f.publish(&req).unwrap().head;
+        f.commit("b.txt", "two\n");
+        let mut push = f.req("feat/x");
+        push.expect_head = Some(&reviewed);
+        let err = f.publish(&push).unwrap_err();
+        assert!(err.message().contains("not the reviewed commit"), "{err:?}");
+        assert!(!f.remote_has("feat/x"));
+        let now = f.publish(&req).unwrap().head;
+        push.expect_head = Some(&now);
+        f.publish(&push).unwrap();
+        assert!(f.remote_has("feat/x"));
+    }
+
+    #[test]
+    fn a_binary_or_mode_change_is_not_reported_as_a_small_or_prose_diff() {
+        let f = fixture();
+        f.commit("a.txt", "one\n");
+        fs::write(f.worktree.join("blob.bin"), [0u8, 159, 146, 150]).unwrap();
+        run(&f.worktree, &["add", "-A"]);
+        run(&f.worktree, &["commit", "-q", "-m", "bin"]);
+        let mut req = f.req("feat/x");
+        req.check_only = true;
+        req.repo_slug = None;
+        let r = f.publish(&req).unwrap();
+        assert!(r.diff.is_none(), "a binary change has no whole diff");
+        assert!(!r.docs_or_comments_only);
     }
 
     #[test]

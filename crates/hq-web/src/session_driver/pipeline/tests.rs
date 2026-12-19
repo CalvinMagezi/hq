@@ -1696,6 +1696,27 @@ async fn a_refusal_of_the_work_parks_at_once_but_a_login_or_a_pause_waits_for_th
     ));
 }
 
+#[test]
+fn a_review_that_wants_changes_parks_the_task_and_is_not_retried() {
+    for status in ["review_changes_needed", "review_escalated"] {
+        let v = json!({ "status": status, "findings": ["fix src/a.rs"], "message": "Fix these." });
+        let publish::Fault::Park(why) = publish::fault_of(&v) else {
+            panic!("{status} must park");
+        };
+        assert!(why.contains("fix src/a.rs"), "{why}");
+    }
+    let pending = json!({ "status": "review_pending", "message": "A reviewer is still reading this commit." });
+    assert!(matches!(
+        publish::fault_of(&pending),
+        publish::Fault::Transient(_)
+    ));
+    let owner = json!({ "status": "pending_owner_approval", "message": "asked" });
+    assert!(matches!(
+        publish::fault_of(&owner),
+        publish::Fault::Owner(_)
+    ));
+}
+
 #[tokio::test]
 async fn a_wait_that_loses_its_scope_for_a_while_is_not_dropped() {
     let (db, ops, task, reviewer) = approved(vec![pending()]).await;

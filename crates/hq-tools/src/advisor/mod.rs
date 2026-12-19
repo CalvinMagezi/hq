@@ -55,7 +55,14 @@ impl crate::harness_session::pre_pr_review::Outside for PublishOutside {
     }
 
     fn lane_family(&self, lane: &str, cfg: &HqConfig) -> String {
-        crate::tasks::verify::helper_reviewer::lane_family_in(lane, cfg)
+        use crate::tasks::verify::helper_reviewer::{COPILOT_FAMILY, lane_family_in};
+        // A Copilot lane with no model set runs whatever Copilot picks: no family to count on.
+        match lane_family_in(lane, cfg) {
+            f if f == COPILOT_FAMILY => {
+                crate::harness_session::pre_pr_review::UNKNOWN_FAMILY.into()
+            }
+            f => f,
+        }
     }
 }
 

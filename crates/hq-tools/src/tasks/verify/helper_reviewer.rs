@@ -46,7 +46,7 @@ pub fn lane_family(lane: &str, declared: &BTreeMap<String, String>) -> String {
 const COPILOT_LANES: [&str; 4] = ["github-copilot", "copilot", "copilot-lean", "copilot-cli"];
 /// The family of a Copilot lane when no model is configured anywhere: its own, so it is never
 /// mistaken for "unknown" and never counted as the author's family by accident.
-const COPILOT_FAMILY: &str = "github-copilot";
+pub const COPILOT_FAMILY: &str = "github-copilot";
 
 /// [`lane_family`] with the configuration behind it: a profile's model and the model of the
 /// Copilot backend decide the family of a lane the built-in table cannot.

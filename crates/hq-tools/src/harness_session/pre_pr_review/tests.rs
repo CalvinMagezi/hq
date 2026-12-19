@@ -610,3 +610,38 @@ async fn a_slow_review_answers_pending_then_settles_without_a_second_reviewer() 
         "the finished review was taken, not re-run"
     );
 }
+
+#[test]
+fn a_family_nobody_knows_is_never_a_second_opinion() {
+    let two_unknown = vec![
+        cand("copilot", UNKNOWN_FAMILY),
+        cand("cursor", UNKNOWN_FAMILY),
+    ];
+    assert!(pick_lanes(Tier::Sensitive, &two_unknown, "x", "y").is_err());
+    let one_known = vec![cand("copilot", UNKNOWN_FAMILY), cand("codex", "openai")];
+    assert!(pick_lanes(Tier::Sensitive, &one_known, "x", "y").is_err());
+    let two_known = vec![
+        cand("copilot", UNKNOWN_FAMILY),
+        cand("codex", "openai"),
+        cand("agy", "google"),
+    ];
+    let g = pick_lanes(Tier::Sensitive, &two_known, "x", "y").unwrap();
+    assert!(g.iter().flatten().all(|c| c.family != UNKNOWN_FAMILY));
+}
+
+#[test]
+fn an_advisor_that_read_a_cut_briefing_gives_no_opinion() {
+    let ok = json!({ "status": "ok", "parsed": true, "verdict": "looks_solid" });
+    assert!(opinion_from_advice(&ok).is_some());
+    let cut = json!({ "status": "ok", "parsed": true, "verdict": "looks_solid", "input_truncated": true });
+    assert!(opinion_from_advice(&cut).is_none());
+}
+
+#[test]
+fn a_change_the_host_could_not_show_whole_is_never_small() {
+    let cfg = PrePrReviewConfig::default();
+    let mut p = plan(1, &["src/a.rs"], false);
+    assert_eq!(classify(&p, &cfg), Tier::Small);
+    p.diff = None;
+    assert_eq!(classify(&p, &cfg), Tier::Code);
+}
