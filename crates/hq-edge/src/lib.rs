@@ -13,6 +13,7 @@ mod identity;
 #[cfg(feature = "invite")]
 mod invite;
 mod limits;
+mod link;
 mod pipe;
 mod registry;
 mod relay;
