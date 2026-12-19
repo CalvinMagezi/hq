@@ -64,7 +64,7 @@ pub use email_ingest::run_email_poll;
 pub use embeddings::{run_embeddings, run_fts_sync, run_inbox_triage};
 pub use finance_nudge::run_finance_nudge;
 pub use harness_usage::run_harness_usage;
-pub use health::{run_heartbeat, run_memory_consolidation};
+pub use health::{mark_daemon_started, run_heartbeat, run_memory_consolidation};
 pub use helper_setup_offer::run_helper_setup_offer;
 pub use host_builds::run_host_builds;
 pub use host_jobs::run_host_jobs;

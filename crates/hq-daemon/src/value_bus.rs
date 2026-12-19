@@ -6,7 +6,6 @@
 use anyhow::Result;
 use std::path::Path;
 
-use hq_core::types::ValueState;
 use hq_db::Database;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -22,9 +21,7 @@ pub async fn run_value_bus_delivery(_vault_path: &Path, db: &Database) -> Result
     if let Err(e) = hq_db::approval_followup::run(db, chrono::Utc::now()) {
         tracing::warn!(error = %e, "approval follow-up failed");
     }
-    for item in hq_db::value_items::list_by_state(db, ValueState::Pending)? {
-        hq_db::value_items::set_delivered(db, &item.id)?;
-    }
+    hq_db::value_items::set_all_pending_delivered(db)?;
     Ok(())
 }
 
@@ -56,7 +53,7 @@ pub fn record_engagement(vault_path: &Path, token: &str, action: ValueAction) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hq_core::types::{ValueItem, ValueKind};
+    use hq_core::types::{ValueItem, ValueKind, ValueState};
 
     /// Open the canonical vault db so that handles obtained via path (emit_at,
     /// record_engagement) and via this handle point at the SAME file.

@@ -1,6 +1,6 @@
 //! A point-in-time report of the watcher and its pipeline, for the health surfaces.
 //!
-//! The daemon writes it into `_system/.daemon-metrics.json` once a minute; `hq doctor` and the
+//! The daemon writes it into `_data/daemon-metrics.json` once a minute; `hq doctor` and the
 //! MCP health tools read it from there, since they run in other processes.
 
 use std::path::Path;
@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use super::pipeline::PipelineStats;
 use super::watcher::{WatchBackend, WatchStats};
 
-/// Key under which the report sits in `.daemon-metrics.json`.
+/// Key under which the report sits in `daemon-metrics.json`.
 pub const METRICS_KEY: &str = "vault_watch";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,7 +134,7 @@ impl PipelineStats {
 
 /// The report the daemon last wrote, if any.
 pub fn read(vault_path: &Path) -> Option<VaultWatchStatus> {
-    let raw = std::fs::read_to_string(vault_path.join("_system/.daemon-metrics.json")).ok()?;
+    let raw = std::fs::read_to_string(crate::run_files::metrics(vault_path)).ok()?;
     let metrics: serde_json::Value = serde_json::from_str(&raw).ok()?;
     serde_json::from_value(metrics.get(METRICS_KEY)?.clone()).ok()
 }
@@ -214,24 +214,16 @@ mod tests {
     #[test]
     fn the_report_survives_the_metrics_file() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(dir.path().join("_system")).unwrap();
+        std::fs::create_dir_all(dir.path().join("_data")).unwrap();
         assert_eq!(read(dir.path()), None);
 
         let status = running(WatchBackend::Native).snapshot();
         let metrics = serde_json::json!({ "tasks": {}, METRICS_KEY: status });
-        std::fs::write(
-            dir.path().join("_system/.daemon-metrics.json"),
-            metrics.to_string(),
-        )
-        .unwrap();
+        std::fs::write(crate::run_files::metrics(dir.path()), metrics.to_string()).unwrap();
         assert_eq!(read(dir.path()), Some(status));
 
         // A metrics file from a daemon that has no watcher yet simply has no report.
-        std::fs::write(
-            dir.path().join("_system/.daemon-metrics.json"),
-            "{\"tasks\":{}}",
-        )
-        .unwrap();
+        std::fs::write(crate::run_files::metrics(dir.path()), "{\"tasks\":{}}").unwrap();
         assert_eq!(read(dir.path()), None);
     }
 }

@@ -465,9 +465,9 @@ A watch firing or a detached turn can make a file (an `office_export` spreadshee
 
 ## Daemon
 
-The daemon ticks every 5 seconds and runs a few dozen interval tasks in three tiers: fast (approvals, harness-session supervision, heartbeat, value-bus delivery, email poll), memory (consolidation, embeddings, note tagging, forgetting), and maintenance (vault health, thread rotation, clean-up, disk watchdog, SQLite vacuum). Two loops run beside the scheduler: the agent worker, which triages inbound events and email, and the machine profile, which records the host's CLIs in `MACHINE.md`.
+The daemon ticks every 5 seconds and runs a few dozen interval tasks in three tiers: fast (harness-session supervision, heartbeat, value-bus delivery, email poll), memory (consolidation, embeddings, note tagging, forgetting), and maintenance (vault health, thread rotation, clean-up, disk watchdog, SQLite vacuum). Two loops run beside the scheduler: the agent worker, which triages inbound events and email, and the machine profile, which records the host's CLIs in `MACHINE.md`.
 
-Status is written to `.vault/DAEMON-STATUS.md` (and `_system/.daemon-metrics.json`) at start and then once a minute.
+Status is written to `.vault/_data/daemon-status.md` and `_data/daemon-metrics.json` at start and then once a minute, and only when something in them changed. The daemon touches its lock file once a minute.
 
 ```bash
 hq start daemon      # start the background daemon
@@ -581,7 +581,7 @@ The vault (`.vault/`) is the single source of truth. All agents read from it and
 | `CRON-SCHEDULE.md` | Full cron schedule |
 | `HEARTBEAT.md` | Daemon status and pending items |
 
-`DAEMON-STATUS.md`, the last run status of every daemon task, is written at the vault root rather than in `_system/`.
+The last run status of every daemon task is machine state, not a note, so it is written to `_data/daemon-status.md` beside the database, not into the vault's notes.
 
 ### Directory Structure
 

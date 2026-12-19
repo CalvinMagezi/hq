@@ -271,6 +271,18 @@ pub fn set_delivered(db: &Database, id: &str) -> Result<()> {
     })
 }
 
+/// Mark every pending item delivered, in one statement. Returns how many changed.
+pub fn set_all_pending_delivered(db: &Database) -> Result<usize> {
+    db.with_conn(|c| {
+        let now = ts(&Utc::now());
+        Ok(c.execute(
+            "UPDATE value_items SET state='delivered', routed_at=COALESCE(routed_at, ?1), delivered_at=?1
+             WHERE state='pending'",
+            params![now],
+        )?)
+    })
+}
+
 /// Runs `f` as one unit with the state change it follows: an error undoes everything since the
 /// savepoint, so a decline never stands while a rule it should have removed survives.
 fn atomically<T>(c: &rusqlite::Connection, f: impl FnOnce() -> Result<T>) -> Result<T> {

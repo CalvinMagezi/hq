@@ -7,7 +7,6 @@
 
 pub mod helpers;
 mod note_repair;
-pub mod tasks_fast;
 pub mod tasks_periodic;
 pub mod tasks_slow;
 #[cfg(target_os = "linux")]
@@ -115,6 +114,11 @@ const STATE_SAVE_INTERVAL_SECS: u64 = 60;
 /// minute-old report is as useful as a 5 second old one.
 const STATUS_WRITE_INTERVAL_SECS: u64 = 60;
 
+/// How often the daemon touches its lock file to show it is alive (seconds). The lock goes stale
+/// after five minutes (`instance_lock`), so a minute leaves four missed touches of room. It used
+/// to be every 5 second tick, a metadata write to flash all day for nothing.
+const LOCK_TOUCH_INTERVAL_SECS: u64 = 60;
+
 pub async fn run_daemon(
     config: &HqConfig,
     vault: Arc<hq_vault::VaultClient>,
@@ -182,9 +186,12 @@ pub async fn run_daemon(
     let (mut task_state, missed) = load_task_state(&vault_path, &tasks);
     let mut save_ticker = TickCounter::every_secs(STATE_SAVE_INTERVAL_SECS);
     let mut status_ticker = TickCounter::every_secs_first_now(STATUS_WRITE_INTERVAL_SECS);
+    let mut lock_ticker = TickCounter::every_secs(LOCK_TOUCH_INTERVAL_SECS);
+    let mut status_files = StatusFiles::default();
 
     write_cron_schedule(&vault_path, &tasks);
-    write_daemon_status(&vault_path, &tasks, &started_at);
+    hq_daemon::run_files::remove_legacy(&vault_path);
+    tasks_periodic::mark_daemon_started();
     info!(
         tasks = tasks.len(),
         missed,
@@ -198,7 +205,9 @@ pub async fn run_daemon(
     loop {
         tokio::select! {
             _ = interval.tick() => {
-                if let Err(e) = lock.heartbeat() {
+                if lock_ticker.fire()
+                    && let Err(e) = lock.heartbeat()
+                {
                     warn!("daemon: lock heartbeat failed: {e}");
                 }
                 run_due_tasks(&mut tasks, &mut task_state, &vault_path, &db, &config).await;
@@ -209,8 +218,7 @@ pub async fn run_daemon(
                 }
                 reloader.poll(&mut config);
                 if status_ticker.fire() {
-                    write_daemon_status(&vault_path, &tasks, &started_at);
-                    write_daemon_metrics(
+                    status_files.write(
                         &vault_path,
                         &tasks,
                         &started_at,
@@ -275,7 +283,6 @@ const LITE_DAEMON_TASKS: &[&str] = &[
     // Keeps the keyword index in step with notes edited outside the web app; under Lite the
     // task stops there and embeds nothing.
     "embeddings",
-    "expire-approvals",
     "vault-health",
     "vault-cleanup",
     "db-vacuum",
@@ -470,7 +477,6 @@ fn run_startup_hooks(config: &HqConfig, vault_path: &Path, db: &Database) {
 fn default_tasks() -> Vec<DaemonTask> {
     vec![
         // Every 1 minute (fast tier — 30s timeout)
-        DaemonTask::with_default_timeout("expire-approvals", Duration::from_secs(60)),
         DaemonTask::with_default_timeout("session-supervisor", Duration::from_secs(60)),
         DaemonTask::with_default_timeout("stack-dispatch", Duration::from_secs(60)),
         // Detaches its pass, so the one-minute timeout only covers starting it.
@@ -689,7 +695,6 @@ async fn dispatch_task(
 ) -> Result<()> {
     match task_name {
         // Fast cycle (1 min)
-        "expire-approvals" => tasks_fast::run_expire_approvals(vault_path).await,
         "value-bus-deliver" => hq_daemon::run_value_bus_delivery(vault_path, db).await,
 
         // Periodic (5 min — 1 hour)
@@ -824,18 +829,20 @@ pub fn write_cron_schedule(vault_path: &Path, tasks: &[DaemonTask]) {
     let _ = std::fs::write(sys_dir.join("CRON-SCHEDULE.md"), md);
 }
 
-pub fn write_daemon_status(vault_path: &Path, tasks: &[DaemonTask], started_at: &str) {
-    let now = chrono::Utc::now().to_rfc3339();
+/// The status page as text. It carries no clock: the daemon's liveness is the lock file's time
+/// and the heartbeat note, so the page changes only when a task runs, fails or times out, and
+/// [`StatusFiles`] can leave an unchanged page alone.
+fn render_daemon_status(tasks: &[DaemonTask], started_at: &str) -> String {
     let total_runs: u64 = tasks.iter().map(|t| t.run_count).sum();
     let total_errors: u64 = tasks.iter().map(|t| t.error_count).sum();
     let total_timeouts: u64 = tasks.iter().map(|t| t.timeout_count).sum();
     let total_skipped: u64 = tasks.iter().map(|t| t.skipped_count).sum();
     let mut md = format!(
-        "---\nstatus: running\nstarted_at: {started_at}\nlast_tick: {now}\n\
+        "---\nstatus: running\nstarted_at: {started_at}\n\
          runtime: rust\ntask_count: {}\ntotal_runs: {total_runs}\n\
          total_errors: {total_errors}\ntotal_timeouts: {total_timeouts}\ntotal_skipped: {total_skipped}\n---\n\n\
          # Daemon Status\n\nStarted: {started_at}  \n\
-         Last tick: {now}  \nTasks: {} | Runs: {total_runs} | Errors: {total_errors} | Timeouts: {total_timeouts} | Skipped: {total_skipped}\n\n\
+         Tasks: {} | Runs: {total_runs} | Errors: {total_errors} | Timeouts: {total_timeouts} | Skipped: {total_skipped}\n\n\
          | Task | Interval | Timeout | Runs | Errors | Timeouts | Skipped | Last Error |\n\
          |------|----------|---------|------|--------|----------|---------|------------|\n",
         tasks.len(),
@@ -856,17 +863,38 @@ pub fn write_daemon_status(vault_path: &Path, tasks: &[DaemonTask], started_at: 
             err_display
         ));
     }
-    let _ = std::fs::write(vault_path.join("DAEMON-STATUS.md"), md);
+    md
 }
 
-/// Write structured JSON metrics for programmatic consumption (by MCP health tools).
-fn write_daemon_metrics(
-    vault_path: &Path,
+/// Write the status page (`_data/daemon-status.md`). The daemon itself goes through
+/// [`StatusFiles`]; tests call this directly.
+#[cfg(test)]
+fn write_daemon_status(vault_path: &Path, tasks: &[DaemonTask], started_at: &str) {
+    write_plain(
+        &hq_daemon::run_files::status_page(vault_path),
+        &render_daemon_status(tasks, started_at),
+    );
+}
+
+/// Write a status file, making its folder first. A status file is for display, so a failure to
+/// write one is not worth stopping the daemon for.
+fn write_plain(path: &Path, text: &str) {
+    if let Some(dir) = path.parent() {
+        ensure_dir(dir);
+    }
+    let tmp = path.with_extension("tmp");
+    if std::fs::write(&tmp, text).is_ok() {
+        let _ = std::fs::rename(&tmp, path);
+    }
+}
+
+/// The structured report for programmatic readers (`hq doctor`, the MCP health tools).
+fn build_daemon_metrics(
     tasks: &[DaemonTask],
     started_at: &str,
     vault_watch: Option<&hq_daemon::vault_watch::PipelineStats>,
     embedding: Option<&hq_daemon::embedding_worker::EmbedStats>,
-) {
+) -> serde_json::Value {
     use serde_json::{Map, Value, json};
 
     let total_runs: u64 = tasks.iter().map(|t| t.run_count).sum();
@@ -891,7 +919,6 @@ fn write_daemon_metrics(
 
     let mut metrics = json!({
         "started_at": started_at,
-        "last_tick": chrono::Utc::now().to_rfc3339(),
         "total_runs": total_runs,
         "total_errors": total_errors,
         "total_timeouts": total_timeouts,
@@ -911,13 +938,69 @@ fn write_daemon_metrics(
     {
         map.insert(hq_daemon::embedding_worker::METRICS_KEY.to_string(), status);
     }
+    metrics
+}
 
-    let sys_dir = vault_path.join("_system");
-    let tmp = sys_dir.join(".daemon-metrics.json.tmp");
-    let target = sys_dir.join(".daemon-metrics.json");
+/// The metrics with each report's own clock removed, so two reports of the same state compare
+/// equal. Each snapshot is stamped `updated_at` when it is taken.
+fn without_clocks(metrics: &serde_json::Value) -> String {
+    let mut copy = metrics.clone();
+    if let Some(map) = copy.as_object_mut() {
+        for report in map.values_mut() {
+            if let Some(inner) = report.as_object_mut() {
+                inner.remove("updated_at");
+            }
+        }
+    }
+    copy.to_string()
+}
+
+/// Write structured JSON metrics (`_data/daemon-metrics.json`), unconditionally. Tests only.
+#[cfg(test)]
+fn write_daemon_metrics(
+    vault_path: &Path,
+    tasks: &[DaemonTask],
+    started_at: &str,
+    vault_watch: Option<&hq_daemon::vault_watch::PipelineStats>,
+    embedding: Option<&hq_daemon::embedding_worker::EmbedStats>,
+) {
+    let metrics = build_daemon_metrics(tasks, started_at, vault_watch, embedding);
     if let Ok(json_str) = serde_json::to_string_pretty(&metrics) {
-        let _ = std::fs::write(&tmp, json_str);
-        let _ = std::fs::rename(&tmp, &target);
+        write_plain(&hq_daemon::run_files::metrics(vault_path), &json_str);
+    }
+}
+
+/// Writes the status page and the metrics, and only when they differ from what was last
+/// written. On an idle daemon nothing changes from one minute to the next, so nothing is
+/// written: no flash wear and no wake for anything watching the folder.
+#[derive(Default)]
+struct StatusFiles {
+    page: Option<String>,
+    metrics: Option<String>,
+}
+
+impl StatusFiles {
+    fn write(
+        &mut self,
+        vault_path: &Path,
+        tasks: &[DaemonTask],
+        started_at: &str,
+        vault_watch: Option<&hq_daemon::vault_watch::PipelineStats>,
+        embedding: Option<&hq_daemon::embedding_worker::EmbedStats>,
+    ) {
+        let page = render_daemon_status(tasks, started_at);
+        if self.page.as_deref() != Some(page.as_str()) {
+            write_plain(&hq_daemon::run_files::status_page(vault_path), &page);
+            self.page = Some(page);
+        }
+        let metrics = build_daemon_metrics(tasks, started_at, vault_watch, embedding);
+        let stable = without_clocks(&metrics);
+        if self.metrics.as_deref() != Some(stable.as_str())
+            && let Ok(json_str) = serde_json::to_string_pretty(&metrics)
+        {
+            write_plain(&hq_daemon::run_files::metrics(vault_path), &json_str);
+            self.metrics = Some(stable);
+        }
     }
 }
 
@@ -936,7 +1019,7 @@ fn write_daemon_status_stopped(vault_path: &Path, tasks: &[DaemonTask], started_
         tasks.len(),
         tasks.len()
     );
-    let _ = std::fs::write(vault_path.join("DAEMON-STATUS.md"), md);
+    write_plain(&hq_daemon::run_files::status_page(vault_path), &md);
 }
 
 #[cfg(test)]
@@ -1007,7 +1090,6 @@ mod lite_tests {
         }
         for kept in [
             "embeddings",
-            "expire-approvals",
             "db-vacuum",
             "email-poll",
             "session-supervisor",
@@ -1276,7 +1358,7 @@ mod status_tests {
 
         write_daemon_status(dir.path(), &[task], "now");
 
-        let md = std::fs::read_to_string(dir.path().join("DAEMON-STATUS.md")).unwrap();
+        let md = std::fs::read_to_string(hq_daemon::run_files::status_page(dir.path())).unwrap();
         let row = md.lines().find(|l| l.starts_with("| `t`")).unwrap();
         assert!(row.contains(&format!("{} —", "e".repeat(58))), "{row}");
         assert!(!row.contains("and more"), "{row}");
@@ -1290,7 +1372,7 @@ mod metrics_tests {
     #[test]
     fn the_watcher_report_travels_through_the_metrics_file_to_doctor() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(dir.path().join("_system")).unwrap();
+        std::fs::create_dir_all(dir.path().join("_data")).unwrap();
         let stats = hq_daemon::vault_watch::PipelineStats::default();
         stats
             .events_in
@@ -1309,7 +1391,7 @@ mod metrics_tests {
     #[test]
     fn the_embedding_worker_report_travels_the_same_way() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(dir.path().join("_system")).unwrap();
+        std::fs::create_dir_all(dir.path().join("_data")).unwrap();
         let stats = hq_daemon::embedding_worker::EmbedStats::default();
         stats
             .embedded
@@ -1322,13 +1404,49 @@ mod metrics_tests {
         assert_eq!(hq_daemon::vault_watch::status::read(dir.path()), None);
     }
 
+    /// An idle daemon writes the two status files once, not once a minute. The test deletes each
+    /// file after the first write: a second write would bring it back.
+    #[test]
+    fn unchanged_status_is_not_written_again_and_a_change_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let page = hq_daemon::run_files::status_page(dir.path());
+        let metrics = hq_daemon::run_files::metrics(dir.path());
+        let stats = hq_daemon::vault_watch::PipelineStats::default();
+        let mut task = DaemonTask::new("t", Duration::from_secs(60), Duration::from_secs(5));
+        let mut files = StatusFiles::default();
+
+        files.write(dir.path(), &[], "start", Some(&stats), None);
+        assert!(page.exists() && metrics.exists());
+        std::fs::remove_file(&page).unwrap();
+        std::fs::remove_file(&metrics).unwrap();
+
+        // A minute later: the report's own `updated_at` has moved, the state has not.
+        files.write(dir.path(), &[], "start", Some(&stats), None);
+        assert!(
+            !page.exists() && !metrics.exists(),
+            "nothing changed, nothing written"
+        );
+
+        task.run_count = 1;
+        files.write(dir.path(), &[task], "start", Some(&stats), None);
+        assert!(
+            page.exists() && metrics.exists(),
+            "a task ran, so both are written"
+        );
+        let text = std::fs::read_to_string(&page).unwrap();
+        assert!(
+            !text.contains("last_tick") && !text.contains("Last tick"),
+            "{text}"
+        );
+    }
+
     #[test]
     fn a_daemon_without_a_watcher_writes_metrics_with_no_report() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("_system")).unwrap();
         write_daemon_metrics(dir.path(), &[], "2026-10-15T00:00:00Z", None, None);
 
-        assert!(dir.path().join("_system/.daemon-metrics.json").exists());
+        assert!(hq_daemon::run_files::metrics(dir.path()).exists());
         assert_eq!(hq_daemon::vault_watch::status::read(dir.path()), None);
     }
 }
