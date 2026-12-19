@@ -112,6 +112,11 @@ pub(super) fn assess(
         }
     }
     let ended = reason == "exited" || is_edge_terminal;
+    // Inside a charter that covers driver limits the depth cap is lifted: its no-progress rule
+    // (`charter::no_progress_ends`) is what stops a chain that is going nowhere.
+    let uncapped =
+        super::charter::covering(&state.db, thread, hq_core::charter::Class::DriverLimits)
+            .is_some();
     // A stopped or lost session is the owner's or a failure's decision, never a close that
     // finished. The exception is HQ's own close of a helper that finished its work: the driver's
     // `harness_session_stop` or the settle auto-close, which the `stopped` event says.
@@ -144,7 +149,7 @@ pub(super) fn assess(
             return Ok(Close::Ignore);
         }
         let depth = chain_depth(c, thread);
-        if depth >= MAX_CHAIN_DEPTH {
+        if depth >= MAX_CHAIN_DEPTH && !uncapped {
             return Ok(Close::Capped);
         }
         let report = registry::settle::done_report(c, &row.id)?;
@@ -192,8 +197,13 @@ pub(super) fn assess(
 /// merge or a sandbox widening still stops at its approval card.
 pub(super) fn section(f: &Facts) -> String {
     let mut text = format!(
-        "Wake on close (HQ's own records, not typed by the user): this is chained turn {} of at most {MAX_CHAIN_DEPTH} since the owner last wrote in this chat.\n",
-        f.depth
+        "Wake on close (HQ's own records, not typed by the user): this is chained turn {} since the owner last wrote in this chat{}.\n",
+        f.depth,
+        if f.depth > MAX_CHAIN_DEPTH {
+            " (past the usual cap, because a charter is in force)".to_string()
+        } else {
+            format!(", of at most {MAX_CHAIN_DEPTH}")
+        }
     );
     if let (Some(id), Some(status)) = (&f.task_display_id, &f.task_status) {
         text.push_str(&format!("- Task {id} is {status}.\n"));

@@ -341,6 +341,27 @@ pub fn due_close(conn: &Connection, limits: &SettleLimits) -> Result<Vec<Harness
     Ok(rows)
 }
 
+/// Driven helpers that said `report_done` and went idle or done, and that nobody marked to keep:
+/// the ones a charter lets the driver close itself (`session_driver::charter`), without HQ being
+/// pinged or a grace period running. The caller checks the report, the task and the charter.
+pub fn reported_idle(conn: &Connection, limit: usize) -> Result<Vec<HarnessSessionRow>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {COLS} FROM harness_sessions
+         WHERE done_reported_at IS NOT NULL AND keep_open = 0 AND drive = 1
+           AND status = 'running' AND origin <> 'desktop' AND owner_thread IS NOT NULL
+           AND last_agent_status IN ('idle', 'done')
+         ORDER BY done_reported_at LIMIT ?1"
+    ))?;
+    let rows = stmt
+        .query_map(
+            params![i64::try_from(limit).unwrap_or(i64::MAX)],
+            row_to_session,
+        )?
+        .filter_map(|r| r.ok())
+        .collect();
+    Ok(rows)
+}
+
 /// How long a helper the settle closed on its own is still offered in the "Now" strip.
 pub const CLOSED_WINDOW_DAYS: i64 = 2;
 

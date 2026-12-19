@@ -446,6 +446,19 @@ fn is_urgent(item: &ValueItem) -> bool {
         || item.source_task == hq_core::briefs::NOTICE_SOURCE
 }
 
+/// Whether the owner's quiet hours are in force at `now`: their own answer on the Notifications
+/// card when there is one, else the config file's window (`configured`). The same window the push
+/// gate holds pushes by, for a reader that has no gate (the phone's list of what to post).
+pub(crate) fn in_quiet_hours(
+    db: &hq_db::Database,
+    configured: Option<&str>,
+    now: chrono::DateTime<Utc>,
+) -> bool {
+    let gate = gate::Gate::new(configured, 0);
+    gate.refresh(db, now);
+    gate.is_quiet(now)
+}
+
 /// A reminder rings at the time the owner chose, quiet hours or not: the follow-ups of a nudge are
 /// already planned outside them (`reminders.quiet_hours`), and a time someone set is the point.
 fn rings_always(item: &ValueItem) -> bool {

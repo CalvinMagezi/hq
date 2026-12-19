@@ -254,3 +254,41 @@ async fn only_an_urgent_sensitive_question_may_buzz_in_quiet_hours() {
     let other = ValueItem::new("tip", ValueKind::ActionNeeded, "t", "b");
     assert!(!crate::web_push::rings_in_sleep(&state.db, &other));
 }
+
+fn held_at(state: &Arc<WsState>, ask_id: &str, window: Option<&str>, hour: u32) -> bool {
+    use chrono::TimeZone;
+    let mut n = listed(state, ask_id);
+    let now = chrono::Utc
+        .with_ymd_and_hms(2030, 1, 1, hour, 0, 0)
+        .unwrap();
+    crate::quiet_hold::mark(&state.db, window, now, std::slice::from_mut(&mut n));
+    n.held
+}
+
+#[tokio::test]
+async fn an_ask_is_held_back_from_the_phone_only_in_quiet_hours() {
+    let state = new_state();
+    let mut quick = args();
+    quick["wait_seconds"] = json!(1);
+    let id = ask(&state, "t1", &quick).await;
+    assert!(held_at(&state, &id, Some("21:00-07:00"), 23), "asleep");
+    assert!(!held_at(&state, &id, Some("21:00-07:00"), 12), "awake");
+    assert!(!held_at(&state, &id, None, 23), "no quiet hours");
+}
+
+#[tokio::test]
+async fn an_urgent_ask_with_a_serious_risk_still_gets_through_at_night() {
+    let state = new_state();
+    let mut urgent = args();
+    urgent["urgency"] = json!("now");
+    urgent["wait_seconds"] = json!(1);
+    urgent["questions"][0]["options"][0]["label"] = json!("Delete the old branch");
+    let id = ask(&state, "t1", &urgent).await;
+    assert!(!held_at(&state, &id, Some("21:00-07:00"), 23));
+    // Urgent but harmless waits for the morning like the rest.
+    let mut mild = args();
+    mild["urgency"] = json!("now");
+    mild["wait_seconds"] = json!(1);
+    let id = ask(&state, "t2", &mild).await;
+    assert!(held_at(&state, &id, Some("21:00-07:00"), 23));
+}

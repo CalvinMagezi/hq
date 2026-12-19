@@ -44,7 +44,7 @@ internal fun askItemsFromInbox(items: List<HqClient.InboxItem>): List<HqState.As
     items.filter { !it.silenced }.mapNotNull(::askItem).take(ASK_ITEMS_CAP)
 
 internal fun askItem(item: HqClient.InboxItem): HqState.AskItem? {
-    val ask = item.ask?.takeIf { it.open } ?: return null
+    val ask = item.ask?.takeIf { it.open && it.status != "snoozed" } ?: return null
     val title = truncate(Plain.oneLine(ask.title.ifBlank { item.title }).replace(WHITESPACE, " ").trim(), ASK_TITLE_MAX)
     if (title.isBlank()) return null
     val quick = ask.quick?.takeIf { ask.risk == "R0" || ask.risk == "R1" }

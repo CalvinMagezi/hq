@@ -1954,3 +1954,6 @@ fn row_of_id(state: &WsState, id: &str) -> HarnessSessionRow {
         .unwrap()
         .unwrap()
 }
+
+#[path = "charter_tests.rs"]
+mod charter_tests;

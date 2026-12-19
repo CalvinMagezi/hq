@@ -1,0 +1,84 @@
+//! The phone's buzz and the owner's quiet hours.
+//!
+//! Web push holds everything in quiet hours (`web_push::gate`). The phone does not get web push:
+//! it asks its own HQ for the list and posts a notice for each new item. So the list says which
+//! items to hold back (`held`), and the phone posts them when the hours end. Nothing is lost: a
+//! held item is in Needs you the whole time and counts as it did.
+//!
+//! Two things still reach the owner at night: a reminder they set for a time, and an urgent ask
+//! (`urgency: now` with a risk HQ itself rated R2 or R3: money, security, data loss, access), once.
+
+use chrono::{DateTime, Utc};
+
+use crate::notifications_api::NotificationItem;
+
+/// The quiet window the config file names (UTC), which the owner's own answer overrides.
+pub(crate) fn configured(state: &crate::WsState) -> Option<String> {
+    let config = state.hq_config.as_ref()?;
+    config.web_push.quiet_hours_utc.clone()
+}
+
+/// `res` with its items marked for now.
+pub(crate) fn held(
+    mut res: crate::notifications_api::NotificationsResponse,
+    db: &hq_db::Database,
+    configured: Option<&str>,
+) -> crate::notifications_api::NotificationsResponse {
+    mark(db, configured, Utc::now(), &mut res.notifications);
+    res
+}
+
+/// Marks the items of `list` the phone must not buzz for right now.
+pub(crate) fn mark(
+    db: &hq_db::Database,
+    configured: Option<&str>,
+    now: DateTime<Utc>,
+    list: &mut [NotificationItem],
+) {
+    if !crate::web_push::in_quiet_hours(db, configured, now) {
+        return;
+    }
+    for item in list.iter_mut().filter(|n| n.alert) {
+        item.held = !gets_through(item);
+    }
+}
+
+/// What may buzz inside quiet hours.
+fn gets_through(item: &NotificationItem) -> bool {
+    let source = item
+        .metadata
+        .extra
+        .get("source_task")
+        .map_or("", String::as_str);
+    if matches!(
+        source,
+        hq_core::types::DUE_REMINDER_SOURCE | hq_core::types::REMINDER_SOURCE
+    ) {
+        return true;
+    }
+    urgent_ask(item.metadata.ask.as_ref())
+}
+
+/// An ask HQ marked `now` whose own risk reading is R2 or R3.
+fn urgent_ask(ask: Option<&serde_json::Value>) -> bool {
+    let Some(ask) = ask else { return false };
+    let text = |key: &str| ask.get(key).and_then(|v| v.as_str()).unwrap_or("");
+    text("urgency") == "now" && matches!(text("risk"), "R2" | "R3")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_a_now_ask_with_a_serious_risk_gets_through() {
+        assert!(urgent_ask(Some(&json!({"urgency": "now", "risk": "R2"}))));
+        assert!(urgent_ask(Some(&json!({"urgency": "now", "risk": "R3"}))));
+        assert!(!urgent_ask(Some(&json!({"urgency": "now", "risk": "R1"}))));
+        assert!(!urgent_ask(Some(
+            &json!({"urgency": "today", "risk": "R3"})
+        )));
+        assert!(!urgent_ask(None));
+    }
+}

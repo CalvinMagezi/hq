@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import example.hq.spike.data.notifications
 import example.hq.spike.data.answerNotification
+import example.hq.spike.data.approveLowRisk
 import example.hq.spike.data.clearDone
 import example.hq.spike.data.markAllRead
 import example.hq.spike.data.markRead
@@ -102,6 +103,9 @@ data class InboxUi(
     /** Requests for secret values waiting on the owner, and the receipts of those just answered. */
     val secrets: List<PendingSecret> = emptyList(),
     val secretReceipts: List<SecretReceipt> = emptyList(),
+    /** Approve all (low risk): a tap is on its way, and what the last one did in words. */
+    val batchBusy: Boolean = false,
+    val batchNote: String? = null,
 ) {
     /** The updates not yet read: what Activity counts. */
     val unreadUpdates: List<InboxCard> get() = ActivityWords.unread(shownUpdates)
@@ -121,9 +125,12 @@ data class InboxUi(
 data class Allowed(val card: InboxCard, val at: String, val sent: Boolean = false)
 
 /** A request answered a moment ago; its chat shows the answer where the card was, for [RESOLVED_SHOW_MS]. */
-data class Resolved(val card: InboxCard, val allowed: Boolean)
+data class Resolved(val card: InboxCard, val allowed: Boolean, /** For a question HQ asked: the owner's choice in words, shown in place of Allowed or Not now. */ val said: String? = null)
 
 const val RESOLVED_SHOW_MS = 4_000L
+
+/** How long what Approve all did stays said on its offer. */
+const val BATCH_NOTE_MS = 8_000L
 
 class InboxActions(
     val onRefresh: () -> Unit = {},
@@ -159,6 +166,8 @@ class InboxActions(
     val onAskAnswer: (InboxCard, org.json.JSONObject, String) -> Unit = { _, _, _ -> },
     /** Not now on a question: it stays open and HQ asks again later. */
     val onAskNotNow: (InboxCard) -> Unit = {},
+    /** Approve all (low risk): the cards HQ marked batchable, approved together. */
+    val onApproveLowRisk: (List<InboxCard>) -> Unit = {},
     /** Marks every update read ("Mark all as read"). */
     val onReadAll: () -> Unit = {},
     /** Marks one update read: the person opened it. */
@@ -195,7 +204,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         onAskSignOut = { c -> _state.update { it.copy(askSignOut = c, signOutError = null) } }, onSignOutConfirm = ::signOut,
         onClearHelpers = { clear(NeedsLayout.oldHelpers(_state.value.shownNeeds)) }, onShowOwner = { _state.update { it.copy(catchUpDismissed = true) } }, onRestore = ::restoreDone, onBringBack = ::bringBack, onOpenFile = ::openFile,
         onReminderDone = { answerReminder(it, "done", null) }, onReminderSnooze = { c, until -> answerReminder(c, "snooze", until) },
-        onAskAnswer = ::answerAsk, onAskNotNow = ::putOffAsk,
+        onAskAnswer = ::answerAsk, onAskNotNow = ::putOffAsk, onApproveLowRisk = ::approveLowRisk,
         onSecretFulfill = { id, values -> client.fulfillSecret(id, values) }, onSecretCancel = { id -> client.cancelSecret(id) }, onSecretResolved = ::secretResolved,
         onReadAll = ::readAll, onRead = ::markRead, onForgetSite = ::forgetSite, onClearDone = ::clearDone, onRestoreAll = ::restoreAllGone,
     )
@@ -378,7 +387,9 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: HqUnavailable) {
                 when {
                     e.status == HqClient.HTTP_CONFLICT || e.message?.contains("HTTP 409") == true -> {
-                        _state.update { it.copy(answering = it.answering - card.id, details = null, line = InboxLine("Already answered.")) }
+                        // A question says which it was (answered, dismissed or lapsed) in the server's own plain words.
+                        val said = e.serverMessage?.takeIf { card.kind == CardKind.Ask && it.isNotBlank() } ?: "Already answered."
+                        _state.update { it.copy(answering = it.answering - card.id, details = null, line = InboxLine(said)) }
                         refresh()
                     }
                     e.status == HqClient.HTTP_BAD_REQUEST && !e.serverMessage.isNullOrBlank() -> {
@@ -424,6 +435,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
                 needs = it.needs.filter { n -> n.id !in card.ids },
             )
         }
+        showResolved(card, allowed = true, said = words)
         refresh()
     }
 
@@ -435,9 +447,29 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         refresh()
     }
 
+    /** Approve all (low risk). HQ checks each card again; what it leaves waiting keeps its own card, and the count is said on the offer. */
+    private fun approveLowRisk(cards: List<InboxCard>) {
+        if (_state.value.batchBusy || cards.size < 2) return
+        _state.update { it.copy(batchBusy = true, batchNote = null) }
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val note = try {
+                val r = client.approveLowRisk(cards.map { it.id })
+                if (r.left > 0) app.getString(R.string.batch_approve_partial, r.approved.toString(), r.left.toString())
+                else app.resources.getQuantityString(R.plurals.batch_approve_done, r.approved, r.approved.toString())
+            } catch (e: HqUnavailable) {
+                app.getString(R.string.batch_approve_failed)
+            }
+            _state.update { it.copy(batchBusy = false, batchNote = note) }
+            refresh()
+            kotlinx.coroutines.delay(BATCH_NOTE_MS)
+            _state.update { if (it.batchNote == note) it.copy(batchNote = null) else it }
+        }
+    }
+
     /** Shows the answer where the card was for a moment, so answering from a chat is seen to have worked. */
-    private fun showResolved(card: InboxCard, allowed: Boolean) {
-        val entry = Resolved(card, allowed)
+    private fun showResolved(card: InboxCard, allowed: Boolean, said: String? = null) {
+        val entry = Resolved(card, allowed, said)
         _state.update { it.copy(resolved = it.resolved.filter { r -> r.card.id != card.id } + entry) }
         viewModelScope.launch {
             kotlinx.coroutines.delay(RESOLVED_SHOW_MS)

@@ -40,6 +40,10 @@ data class AskFacts(
     val snoozedUntil: Long?,
     val questions: List<AskQuestion>,
     val quick: AskQuick?,
+    /** HQ's reminder count while the question waits unanswered: 2 or 3 (the first notice is the question itself); null before that and once it is settled or put off. */
+    val nudgeTry: Int? = null,
+    /** True on the third and last reminder. */
+    val nudgeLast: Boolean = false,
 ) {
     /** Still waiting on the owner: a put-off ask is open too, it only came back later. */
     val open: Boolean get() = status != "answered" && status != "declined" && status != "expired"
@@ -66,6 +70,8 @@ data class AskFacts(
                 snoozedUntil = if (a.has("snoozed_until") && !a.isNull("snoozed_until")) a.optLong("snoozed_until") else null,
                 questions = questions,
                 quick = quick(a.optJSONObject("quick")),
+                nudgeTry = a.optJSONObject("nudge")?.optInt("try", 0)?.takeIf { it >= 2 },
+                nudgeLast = a.optJSONObject("nudge")?.optBoolean("last", false) ?: false,
             )
         }
 

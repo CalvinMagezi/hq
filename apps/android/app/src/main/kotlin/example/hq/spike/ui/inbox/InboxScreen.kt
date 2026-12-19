@@ -144,6 +144,8 @@ private fun NeedsFeed(ui: InboxUi, actions: InboxActions, onTakeLook: (InboxCard
     example.hq.spike.ui.shell.ReselectEffect(example.hq.spike.ui.shell.Place.Inbox, list)
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         ui.banner?.let { b -> item(key = "notif-banner") { NotifBanner(b, actions) } }
+        val batch = BatchApprove.pick(cards)
+        if (BatchApprove.offered(batch) || ui.batchNote != null) item(key = "batch-approve") { BatchApproveCard(batch, ui.batchBusy, ui.offline, ui.batchNote) { actions.onApproveLowRisk(batch) } }
         if (!ui.loaded && cards.isEmpty() && !ui.offline) item(key = "skeleton") { example.hq.spike.ui.shell.SkeletonCards() }
         items(ui.secretReceipts, key = { "secret-receipt-${it.resolution.requestId}" }) { SecretReceiptCard(it.resolution) }
         items(ui.secrets, key = { "secret-${it.requestId}" }) { req -> SecretRequestCard(req, actions.onSecretFulfill, actions.onSecretCancel, actions.onSecretResolved) }
@@ -347,14 +349,14 @@ fun ReviewedSafeButton(
 @Composable
 private fun ResolvedStub(r: Resolved) {
     val shape = RoundedCornerShape(12.dp)
-    val outcome = stringResource(if (r.allowed) R.string.chat_approval_approved else R.string.chat_approval_denied)
+    val outcome = r.said?.takeIf { it.isNotBlank() } ?: stringResource(if (r.allowed) R.string.chat_approval_approved else R.string.chat_approval_denied)
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape).border(1.dp, Mts.Hairline, shape).padding(horizontal = 16.dp, vertical = 8.dp)
             .semantics { liveRegion = LiveRegionMode.Polite },
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(r.card.title, style = HqType.BodySm, color = Mts.InkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        Text(outcome, style = HqType.BodySmBold, color = Mts.Ink)
+        Text(outcome, style = HqType.BodySmBold, color = Mts.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
     }
 }
 
