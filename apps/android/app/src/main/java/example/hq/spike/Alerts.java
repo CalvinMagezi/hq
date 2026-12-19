@@ -166,13 +166,22 @@ final class Alerts {
         List<String> held = heldIds(items);
         List<String> postable = new ArrayList<>(items.keySet());
         postable.removeAll(held);
-        List<String> before = seen;
-        boolean forgot = false;
-        if (!putOff.isEmpty()) {
-            seen = new ArrayList<>(seen);
-            forgot = seen.removeAll(putOff);
-        }
+        List<String> before = new ArrayList<>(seen);
+        List<String> stale = new ArrayList<>(seen);
+        before.removeIf(s -> s.contains(NUDGE_MARK));
+        // HQ's reminder on a question nobody answered: each new try posts the notice again, with sound.
+        Map<String, JSONObject> postableItems = new LinkedHashMap<>();
+        for (String id : postable) postableItems.put(id, items.get(id));
+        List<String> nudges = nudgeTokens(postableItems);
+        List<String> kept = new ArrayList<>(seen);
+        kept.removeAll(putOff);
+        kept.removeIf(s -> s.contains(NUDGE_MARK) && !nudges.contains(s));
+        seen = kept;
         List<String> fresh = HubConfig.unseen(postable, seen);
+        for (String token : HubConfig.unseen(nudges, seen)) {
+            String id = token.substring(0, token.indexOf(NUDGE_MARK));
+            if (!fresh.contains(id)) fresh.add(id);
+        }
         if (stored != null) AlertPoster.cancelGone(c, before, items.keySet());
         synchronized (SHOWN) {
             for (String id : seen) if (!items.containsKey(id)) SHOWN.remove(id);
@@ -196,7 +205,8 @@ final class Alerts {
             for (String id : AlertPoster.post(c, items, replay, MAX_PER_POLL, true)) back.put(id, items.get(id));
             track(back);
         }
-        // Forgetting a put-off question is saved even when nothing is new: its next time must count as new.
+        // Forgetting a put-off question or a reminder that ended is saved even when nothing is new: its next time must count as new.
+        boolean forgot = seen.size() != stale.size();
         if (fresh.isEmpty() && quietNew.isEmpty() && stored != null && !forgot) return;
         if (stored != null && on && !fresh.isEmpty()) {
             List<String> shown = AlertPoster.post(c, items, fresh, MAX_PER_POLL);
@@ -206,6 +216,7 @@ final class Alerts {
         }
         List<String> learned = new ArrayList<>(fresh);
         learned.addAll(quietNew);
+        learned.addAll(nudges);
         String joined = String.join(SEP, HubConfig.remember(seen, learned, HubConfig.SEEN_CAP));
         prefs.edit().putString(seenKey, joined).apply();
     }
@@ -234,6 +245,22 @@ final class Alerts {
             JSONObject meta = e.getValue().optJSONObject("metadata");
             JSONObject ask = meta == null ? null : meta.optJSONObject("ask");
             if (ask != null && "snoozed".equals(ask.optString("status", ""))) out.add(e.getKey());
+        }
+        return out;
+    }
+
+    /** What a seen-list entry for a reminder carries after the item's id: `id#nudge2`, `id#nudge3`. */
+    static final String NUDGE_MARK = "#nudge";
+
+    /** One entry per waiting question HQ has reminded (`metadata.ask.nudge.try` of 2 or 3), so each new try is told apart from the last. */
+    static List<String> nudgeTokens(Map<String, JSONObject> items) {
+        List<String> out = new ArrayList<>();
+        for (Map.Entry<String, JSONObject> e : items.entrySet()) {
+            JSONObject meta = e.getValue().optJSONObject("metadata");
+            JSONObject ask = meta == null ? null : meta.optJSONObject("ask");
+            JSONObject nudge = ask == null ? null : ask.optJSONObject("nudge");
+            int attempt = nudge == null ? 0 : nudge.optInt("try", 0);
+            if (attempt >= 2 && !"snoozed".equals(ask.optString("status", ""))) out.add(e.getKey() + NUDGE_MARK + attempt);
         }
         return out;
     }

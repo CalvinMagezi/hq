@@ -5653,6 +5653,8 @@
     <string name="ask_back_later">Put off until later</string>
     <string name="ask_notice_title">HQ has a question</string>
     <string name="ask_notice_other">Other</string>
+    <string name="ask_notice_again">Still waiting for your answer</string>
+    <string name="ask_notice_last">Last reminder</string>
     <string name="ask_notice_sent_title">Answer sent</string>
     <string name="ask_notice_sent_body">HQ is carrying on.</string>
     <string name="ask_notice_not_sent_body">Open HQ to answer it.</string>
