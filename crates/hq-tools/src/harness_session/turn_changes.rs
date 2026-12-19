@@ -58,6 +58,57 @@ pub fn outside_owns<'a>(paths: impl Iterator<Item = &'a str>, owns: &[String]) -
         .collect()
 }
 
+/// Paths a worker started by this session owns in the folder they share. The session may not
+/// write inside them while the worker runs (docs/plans/agent-teams.md, `owns`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Held {
+    pub worker: String,
+    pub owns: Vec<String>,
+}
+
+impl From<hq_db::session_checkouts::Held> for Held {
+    fn from(h: hq_db::session_checkouts::Held) -> Self {
+        Self {
+            worker: h.session_id,
+            owns: h.owns,
+        }
+    }
+}
+
+/// The files the session itself edited (its edit tools said so) that lie inside a path a worker
+/// owns, each with the worker. Git cannot say who changed a file in a folder two sessions share,
+/// so a changed file no edit report named is never charged to the session: that would blame it for
+/// the worker's own work.
+pub fn inside_held(changes: &TurnChanges, held: &[Held]) -> Vec<(String, String)> {
+    changes
+        .files
+        .iter()
+        .filter(|f| !changes.unreported.contains(&f.path))
+        .filter_map(|f| {
+            let worker = held.iter().find(|h| owned(&f.path, &h.owns))?;
+            Some((f.path.clone(), worker.worker.clone()))
+        })
+        .collect()
+}
+
+/// One sentence for a session that edited inside a worker's paths, or None.
+pub fn held_sentence(changes: &TurnChanges, held: &[Held]) -> Option<String> {
+    let inside = inside_held(changes, held);
+    if inside.is_empty() {
+        return None;
+    }
+    let paths: Vec<String> = inside.iter().map(|(p, _)| p.clone()).collect();
+    let mut workers: Vec<&str> = inside.iter().map(|(_, w)| w.as_str()).collect();
+    workers.dedup();
+    Some(format!(
+        "It edited inside paths its worker{} {} own{}: {}. It handed those paths over; only the worker writes there.",
+        if workers.len() == 1 { "" } else { "s" },
+        workers.join(", "),
+        if workers.len() == 1 { "s" } else { "" },
+        list(&paths, NAMED_OTHER)
+    ))
+}
+
 /// The sentence for a turn's task comment, or None when git saw nothing and the helper claimed
 /// nothing. Says "git" so a reader knows it is not the helper's word.
 pub fn sentence(changes: &TurnChanges, owns: &[String]) -> Option<String> {
@@ -150,6 +201,29 @@ pub fn flag_owns(view: &mut Value, owns: &[String]) {
     let outside = outside_owns(paths.iter().map(String::as_str), owns);
     if !outside.is_empty() {
         changed["outside_owns"] = json!(outside);
+    }
+}
+
+/// Adds `inside_workers_owns` to a status view that already carries `turn.changed`: the files the
+/// session edited itself inside paths one of its workers owns.
+pub fn flag_held(view: &mut Value, held: &[Held]) {
+    if held.is_empty() {
+        return;
+    }
+    let Some(changed) = view.pointer_mut("/turn/changed") else {
+        return;
+    };
+    let Ok(changes) = serde_json::from_value::<TurnChanges>(changed.clone()) else {
+        return;
+    };
+    let inside = inside_held(&changes, held);
+    if !inside.is_empty() {
+        changed["inside_workers_owns"] = json!(
+            inside
+                .iter()
+                .map(|(path, worker)| json!({ "path": clean(path), "worker": worker }))
+                .collect::<Vec<_>>()
+        );
     }
 }
 

@@ -86,6 +86,7 @@ pub(super) fn check_writers(
     parent: Option<&str>,
     owns: &[String],
 ) -> Result<()> {
+    check_not_parents(db, parent, owns)?;
     let (h, f) = (host.name().to_string(), folder.to_string());
     let writers = db.with_conn(move |c| checkouts::writers_in(c, &h, &f))?;
     let mut listed: Option<std::result::Result<Vec<AgentInfo>, _>> = None;
@@ -119,6 +120,43 @@ pub(super) fn check_writers(
         );
     }
     Ok(())
+}
+
+/// A worker's paths are its own while it runs, so they cannot be paths its delegator owns: the
+/// delegator would be writing inside a worker's `owns`. The delegator's own paths are the ones it
+/// was started with. A delegator that holds the whole folder (no `owns`) is not refused: it hands
+/// the worker's paths over by this very start, and is told so (`flag_held`).
+fn check_not_parents(db: &Arc<Database>, parent: Option<&str>, owns: &[String]) -> Result<()> {
+    let Some(parent) = parent else {
+        return Ok(());
+    };
+    if owns.is_empty() {
+        return Ok(());
+    }
+    let id = parent.to_string();
+    let theirs = db
+        .with_conn(move |c| checkouts::get(c, &id))
+        .ok()
+        .flatten()
+        .filter(|c| c.worktree.is_none())
+        .map(|c| c.owns)
+        .unwrap_or_default();
+    if theirs.is_empty() || !overlap(&theirs, owns) {
+        return Ok(());
+    }
+    bail!(
+        "you own {} in this folder, and the worker's owns ({}) meet it. A worker's paths are its own while it runs and you may not write inside them. Give the worker paths you do not own, or start it in a worktree of its own.",
+        theirs.join(", "),
+        owns.join(", "),
+    );
+}
+
+/// The paths the running workers `parent` started hold in the folder they share with it.
+pub fn held_by_workers(db: &Arc<Database>, parent: &str) -> Vec<super::turn_changes::Held> {
+    let id = parent.to_string();
+    db.with_conn(move |c| checkouts::held_by_children(c, &id))
+        .map(|held| held.into_iter().map(Into::into).collect())
+        .unwrap_or_default()
 }
 
 /// What a caller is told about a session's worktree.
@@ -180,6 +218,7 @@ pub(super) fn record(
 /// Removes a stopped or exited session's worktree when it has nothing uncommitted. The branch
 /// keeps every commit. Returns what to tell the caller, if it had a worktree.
 pub fn release(db: &Arc<Database>, host: &Host, session_id: &str) -> Option<Value> {
+    super::owns_claim::withdraw(db, session_id);
     let id = session_id.to_string();
     let checkout = db
         .with_conn(move |c| checkouts::get(c, &id))
