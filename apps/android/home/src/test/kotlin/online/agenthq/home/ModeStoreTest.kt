@@ -39,13 +39,13 @@ class ModeStoreTest {
         val focus = Mode.Focus.visibility()
         val meeting = Mode.Meeting.visibility()
         assertTrue(normal.showIconGrid)
-        assertEquals(5, normal.pagerPages(layoutPages = 3, editing = true))
+        assertEquals(5, normal.pagerPages(layoutPages = 3, editing = true, style = HomeStyle.Classic))
         assertFalse(normal.needsYouFirst)
         assertFalse(focus.showIconGrid)
-        assertEquals(4, focus.pagerPages(layoutPages = 3, editing = true))
+        assertEquals(4, focus.pagerPages(layoutPages = 3, editing = true, style = HomeStyle.Classic))
         assertFalse(focus.needsYouFirst)
         assertTrue(meeting.showIconGrid)
-        assertEquals(2, meeting.pagerPages(layoutPages = 3, editing = true))
+        assertEquals(2, meeting.pagerPages(layoutPages = 3, editing = true, style = HomeStyle.Classic))
         assertTrue(meeting.needsYouFirst)
     }
 
@@ -53,5 +53,17 @@ class ModeStoreTest {
         assertEquals(0, FIRST_HOME_PAGE.toHomePage())
         assertEquals(FIRST_HOME_PAGE, 0.toPagerPage())
         assertEquals(4, 4.toPagerPage().toHomePage())
+    }
+
+    @Test fun minimalStartsOnTodayAndEndsWithAllAppsInEveryMode() {
+        assertEquals(TODAY_PAGE, HomeStyle.Minimal.startPage)
+        assertEquals(FIRST_HOME_PAGE, HomeStyle.Classic.startPage)
+        for (mode in Mode.entries) {
+            val visibility = mode.visibility()
+            assertEquals(0, visibility.visibleHomePages(3, HomeStyle.Minimal))
+            for (editing in listOf(false, true)) {
+                assertEquals(ALL_APPS_PAGE, visibility.pagerPages(3, editing, HomeStyle.Minimal) - 1)
+            }
+        }
     }
 }

@@ -1,0 +1,1 @@
+**Minimal Android Home.** New installs open on HQ Today and keep the alphabetical app list one swipe away. Existing layouts keep their pages, dock, and widgets. Open Edit home to switch between Minimal and Classic.

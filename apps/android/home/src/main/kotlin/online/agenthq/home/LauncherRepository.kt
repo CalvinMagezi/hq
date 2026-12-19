@@ -38,11 +38,15 @@ internal class LauncherRepository(private val context: Context) {
     private val user = Process.myUserHandle()
     private val store = LayoutStore(File(context.filesDir, "home-layout.json"))
     private val iconStyleStore = IconStyleStore(context.filesDir)
+    private val homeStyleStore = HomeStyleStore(context.filesDir)
     var iconStyle by mutableStateOf(iconStyleStore.load())
         private set
 
     private var layout = store.read()
     private var persisted = layout
+    var homeStyle by mutableStateOf(homeStyleStore.load(hasSavedLayout = layout != null))
+        private set
+
     private val handler = Handler(Looper.getMainLooper())
 
     var snapshot by mutableStateOf<LauncherSnapshot?>(null)
@@ -93,7 +97,7 @@ internal class LauncherRepository(private val context: Context) {
         val ids = apps.map(LaunchableApp::id)
         val updated = layout?.reconcile(ids, validWidget) ?: HomeLayout.firstRun(ids, dockCandidates(apps))
         layout = updated
-        if (updated != persisted && store.write(updated)) persisted = updated
+        persistLayout(updated)
         snapshot = LauncherSnapshot(apps, updated)
     }
 
@@ -105,6 +109,12 @@ internal class LauncherRepository(private val context: Context) {
         return true
     }
 
+    fun setHomeStyle(style: HomeStyle): Boolean {
+        if (!homeStyleStore.save(style)) return false
+        homeStyle = style
+        return true
+    }
+
     fun launch(app: LaunchableApp): Boolean = runCatching {
         launcher.startMainActivity(app.info.componentName, user, null, null)
     }.isSuccess
@@ -112,10 +122,18 @@ internal class LauncherRepository(private val context: Context) {
     fun updateLayout(change: (LauncherSnapshot) -> HomeLayout): Boolean {
         val current = snapshot ?: return false
         val updated = change(current)
-        if (updated != persisted && !store.write(updated)) return false
-        persisted = updated
+        if (!persistLayout(updated)) return false
         layout = updated
         snapshot = current.copy(layout = updated)
+        return true
+    }
+
+    private fun persistLayout(updated: HomeLayout): Boolean {
+        if (updated == persisted) return true
+        // Record the fresh-install default before creating a file the next start would treat as Classic.
+        if (persisted == null && homeStyle == HomeStyle.Minimal && !homeStyleStore.save(homeStyle)) return false
+        if (!store.write(updated)) return false
+        persisted = updated
         return true
     }
 

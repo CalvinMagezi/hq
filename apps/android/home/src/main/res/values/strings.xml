@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+  <string name="home_style">Layout: %1$s</string>
+  <string name="layout_minimal">Minimal</string>
+  <string name="layout_classic">Classic</string>
   <string name="app_name">HQ Home</string>
   <string name="all_apps">All apps</string>
   <string name="open_all_apps">Open all apps</string>

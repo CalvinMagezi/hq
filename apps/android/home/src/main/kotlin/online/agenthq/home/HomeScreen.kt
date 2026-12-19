@@ -14,6 +14,7 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -41,33 +42,50 @@ internal fun HomeScreen(
     val arrangement = rememberSaveable(saver = HomeArrangementSaver) { HomeArrangement() }
     val layoutPages = snapshot?.layout?.pageCount ?: 1
     val visibility = hq.mode.visibility()
-    val pager = rememberPagerState(initialPage = FIRST_HOME_PAGE) {
-        visibility.pagerPages(layoutPages, arrangement.editing)
+    val style = repository.homeStyle
+    val minimal = style == HomeStyle.Minimal
+    val pager = key(style) {
+        rememberPagerState(initialPage = style.startPage) {
+            visibility.pagerPages(layoutPages, arrangement.editing, style)
+        }
     }
     val actions = rememberHomeActions(repository, arrangement, pager)
     val drawerOpen = drawerOpening != null
     val closeDrawer = { setDrawerOpening(null) }
     val openDrawer = { setDrawerOpening(DrawerOpening.BROWSE) }
     val openSearch = { setDrawerOpening(DrawerOpening.SEARCH) }
-    BackHandler(drawerOpen || arrangement.editing) {
-        if (drawerOpen) closeDrawer() else actions.finishEditing()
+    BackHandler(drawerOpen || arrangement.editing || (minimal && pager.currentPage == ALL_APPS_PAGE)) {
+        when {
+            drawerOpen -> closeDrawer()
+            arrangement.editing -> actions.finishEditing()
+            else -> pager.requestScrollToPage(TODAY_PAGE)
+        }
     }
 
     Box(
         Modifier.fillMaxSize().then(if (drawerOpen) Modifier.background(Tokens.Ground) else Modifier).semantics { testTagsAsResourceId = true }.homeGestures(
             arrangement,
-            begin = { at -> beginHomePress(at, arrangement, snapshot, pager.currentPage.toHomePage(), drawerOpen) },
+            begin = { at ->
+                if (!minimal || (!drawerOpen && pager.currentPage == TODAY_PAGE)) {
+                    beginHomePress(at, arrangement, snapshot, pager.currentPage.toHomePage(), drawerOpen)
+                }
+            },
             closeDrawer = closeDrawer,
             drop = actions::drop,
             dropWidget = actions::dropWidget,
         ),
     ) {
-        val swipe = if (drawerOpen || arrangement.holdingIcon || pager.currentPage == TODAY_PAGE) Modifier else Modifier.openOnSwipe(openDrawer)
+        val swipeEnabled = !drawerOpen && !arrangement.holdingIcon &&
+            if (minimal) pager.currentPage == TODAY_PAGE else pager.currentPage != TODAY_PAGE
+        val swipe = if (swipeEnabled) Modifier.openOnSwipe(openDrawer) else Modifier
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(horizontal = Tokens.Inset).then(swipe)) {
-            ActingChipSlot(hq.acting, hq.onStop)
+            if (!minimal || hq.acting) ActingChipSlot(hq.acting, hq.onStop)
             if (drawerOpening != null) {
-                AppDrawer(snapshot?.apps.orEmpty(), arrangement, state, locked, drawerOpening, closeDrawer, actions::launch)
+                AppDrawer(
+                    snapshot?.apps.orEmpty(), arrangement, state, locked, drawerOpening, style,
+                    snapshot?.layout?.reduceMotion == true, closeDrawer, actions::launch,
+                )
             } else {
                 HomePages(snapshot, state, locked, pager, arrangement, actions, openDrawer, openSearch, widgets, hq, wallpaper)
             }
@@ -76,11 +94,19 @@ internal fun HomeScreen(
         DraggedHomeWidget(arrangement)
         arrangement.menu?.let { HomeAppMenu(it, arrangement, actions, snapshot?.layout?.reduceMotion == true) }
     }
-    FlipPageAtEdge(arrangement, pager, visibility.visibleHomePages(layoutPages))
+    if (!minimal) {
+        val visiblePages = visibility.visibleHomePages(layoutPages, style)
+        FlipPageAtEdge(arrangement, pager, visiblePages)
+        ShowAddedWidgetPage(widgets, pager, visiblePages)
+    }
+}
+
+@Composable
+private fun ShowAddedWidgetPage(widgets: HomeWidgetHost, pager: PagerState, visiblePages: Int) {
     val addedPage = widgets.addedPage
-    LaunchedEffect(addedPage, visibility, layoutPages) {
+    LaunchedEffect(addedPage, visiblePages) {
         if (addedPage != null) {
-            val last = visibility.visibleHomePages(layoutPages).toPagerPage() - 1
+            val last = visiblePages.toPagerPage() - 1
             pager.scrollToPage(addedPage.toPagerPage().coerceAtMost(last))
             widgets.consumeAddedPage()
         }

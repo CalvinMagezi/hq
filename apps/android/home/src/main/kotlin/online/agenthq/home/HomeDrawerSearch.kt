@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,8 +14,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.input.TextFieldState
@@ -57,6 +60,8 @@ internal fun AppDrawer(
     state: HqState?,
     locked: Boolean,
     opening: DrawerOpening,
+    style: HomeStyle,
+    reduceMotion: Boolean,
     close: () -> Unit,
     launch: (LaunchableApp) -> Unit,
 ) {
@@ -79,14 +84,28 @@ internal fun AppDrawer(
             HomeButton(stringResource(R.string.close_all_apps), dismiss)
         }
         if (query.isBlank()) {
-            AppDrawerGrid(apps, arrangement, dismiss, launch)
+            if (style == HomeStyle.Minimal) AlphabeticalApps(apps, reduceMotion, launchMatch)
+            else AppDrawerGrid(apps, arrangement, dismiss, launch)
         } else {
             val hqRows = remember(state, locked, query) { hqSearchRows(state, locked, query) }
             val ask = query.takeIf { apps.any { app -> app.packageName == HQ_PACKAGE } }
-            DrawerSearchResults(query, matches, hqRows, ask, launchMatch) { destination ->
+            DrawerSearchResults(query, matches, hqRows, ask, reduceMotion, launchMatch) { destination ->
                 if (context.openHq(destination)) dismiss()
             }
         }
+    }
+}
+
+@Composable
+internal fun AlphabeticalApps(apps: List<LaunchableApp>, reduceMotion: Boolean, launch: (LaunchableApp) -> Unit) {
+    val title = stringResource(R.string.all_apps)
+    LazyColumn(
+        Modifier.fillMaxSize().semantics { paneTitle = title },
+        overscrollEffect = if (reduceMotion) null else rememberOverscrollEffect(),
+        flingBehavior = if (reduceMotion) NoScrollFling else ScrollableDefaults.flingBehavior(),
+    ) {
+        item { SearchHeading(title) }
+        appRows(apps, launch)
     }
 }
 
@@ -96,15 +115,21 @@ private fun DrawerSearchResults(
     apps: List<LaunchableApp>,
     hqRows: List<HqSearchRow>,
     ask: String?,
+    reduceMotion: Boolean,
     launch: (LaunchableApp) -> Unit,
     openHq: (HqDestination) -> Unit,
 ) {
     val list = remember { LazyListState() }
     LaunchedEffect(query) { list.scrollToItem(0) }
-    LazyColumn(Modifier.fillMaxSize(), state = list) {
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        state = list,
+        overscrollEffect = if (reduceMotion) null else rememberOverscrollEffect(),
+        flingBehavior = if (reduceMotion) NoScrollFling else ScrollableDefaults.flingBehavior(),
+    ) {
         if (apps.isNotEmpty()) {
             item { SearchHeading(stringResource(R.string.search_apps)) }
-            items(apps, key = LaunchableApp::id) { app -> SearchRow(app.label) { launch(app) } }
+            appRows(apps, launch)
         }
         if (hqRows.isNotEmpty()) {
             item { SearchHeading(stringResource(R.string.search_hq)) }
@@ -121,6 +146,10 @@ private fun DrawerSearchResults(
             SearchRow(stringResource(R.string.search_ask_hq, ask)) { openHq(HqDestination.CHAT) }
         }
     }
+}
+
+private fun LazyListScope.appRows(apps: List<LaunchableApp>, launch: (LaunchableApp) -> Unit) {
+    items(apps, key = LaunchableApp::id) { app -> SearchRow(app.label) { launch(app) } }
 }
 
 @Composable
