@@ -2,6 +2,7 @@
 // at a time once the socket is back (docs/plans/ux-run/web/wave-0/02-shared-parts.md rules 11 to 15).
 // HQ drops a repeated client id, so a message whose answer was lost is never sent twice.
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { t } from '~/strings'
 import { useWS } from '~/context/WebSocketContext'
 import { type ConnectionState, useSharedConnection } from '~/lib/connection'
 import { count } from '~/lib/noticed'
@@ -25,6 +26,26 @@ export interface ChatPayload {
 export function lineState(state: ConnectionState): OutboxLineState {
   if (state === 'starting' || state === 'unreachable' || state === 'offline') return state
   return 'next'
+}
+
+/**
+ * Holds a message for the one chat from outside the chat page (an answered ask's sentence). A client id already
+ * waiting is kept once; the chat page's drain sends it when the socket is back.
+ */
+export async function queueChatLine(threadId: string, content: string, clientId: string): Promise<string | null> {
+  const id = currentHqId()
+  if (!id) return t('deskbar_send_failed')
+  if ((await outbox.list(id)).some((e) => e.client_id === clientId)) return null
+  const added = await outbox.add({
+    client_id: clientId,
+    kind: 'message',
+    hq_id: id,
+    thread_id: threadId,
+    payload: { content } satisfies ChatPayload,
+    created_at: Date.now(),
+    attempts: 0,
+  })
+  return added.ok ? null : added.message
 }
 
 export function useChatOutbox(threadId: string | null) {

@@ -125,12 +125,21 @@ Inbox, and its questions and answers live in `owner_asks` (`sql/230_owner_asks.s
   choice: at least one), stores the answers once and signs the card. `POST /api/asks/{ask_id}/snooze`
   sets it aside (default 4 hours, at most 24) and keeps it open. A plain `approve` of an ask card
   is refused; `dismiss` is allowed. The Inbox item carries `metadata.ask` and no `metadata.approval`.
+- **A sentence for the chat.** The reply to an answer may add `send` (one plain sentence, written from the
+  owner's side) and `refused` (why nothing was done; then `send` is ignored). Every app sends `send` itself,
+  once, as the owner's own message in the one chat under client id `local-ask-<ask_id>` (HQ drops a repeat), whether
+  the answer came from the card, a notice button, the Today widget or the watch. The server returns `send` only
+  from the call that records the answer, never on the 409. The sentence arrives in the chat as the owner's own
+  words, so the server builds it from fixed words and the owner's choice, never from the ask's own text (a
+  model wrote that), and no model call can reach the route that returns it.
 - **Typed text is the owner's words,** quoted to the model as theirs, never as HQ's instruction.
 - **Risk is worked out by HQ.** Any sensitive word in the ask (`quick_replies::is_sensitive`: money,
   delete, publish, access, credentials) makes it R2 whatever the model says; the model may only say
   R0 or R1. An R2 ask is shown in full but has no lock-screen button. `default_after` (HQ takes the
-  recommended option after three unanswered tries) is accepted only on a single-choice, R0 ask; it is
-  stored for the pulse, and nothing here acts on it yet.
+  recommended option after three unanswered tries) is accepted only on a single-choice, R0 ask; the
+  pulse (`hq_web::pulse::asks`) takes it half an hour after the third try, by answering through the same
+  answer path the owner uses, with a ledger row first so the resume turn is told "HQ chose, not the
+  owner" and the return card counts it.
 - **An answer approves nothing else.** No gate reads an `ask_owner` key, `needs_owner` is false for
   the tool, and a test checks that an answer leaves every other call's gate at Ask. A sensitive
   option still raises its own approval card when the model acts on it.

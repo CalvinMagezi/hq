@@ -427,11 +427,14 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
     /** The owner's answers to a question HQ asked. The card leaves at once; a 409 (answered or lapsed first) is said by [submitAnswer]. */
     private fun answerAsk(card: InboxCard, answers: org.json.JSONObject, words: String) = submitAnswer(card) {
         val ask = card.ask ?: return@submitAnswer
-        client.answerAsk(ask.askId, answers)
+        val line = client.answerAsk(ask.askId, answers)
+        // An answer that sets work going says so in the chat, as the owner's own message; a refusal is the server's own words.
+        val app = getApplication<Application>()
+        val sent = example.hq.spike.data.AskLine.deliver(app, ask.askId, line)
         _state.update {
             it.copy(
                 answering = it.answering - card.id, details = null,
-                line = InboxLine(getApplication<Application>().getString(R.string.ask_answered, words)),
+                line = InboxLine(InboxWords.askAnswered(sent, line.refused, app.getString(R.string.ask_answered, words), app.getString(R.string.ask_answered_not_sent))),
                 needs = it.needs.filter { n -> n.id !in card.ids },
             )
         }

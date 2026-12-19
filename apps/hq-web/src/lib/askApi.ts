@@ -156,8 +156,20 @@ export function answerWords(ask: Pick<AskMeta, 'questions'>, answers: AskAnswers
   return parts.join(', ')
 }
 
+/**
+ * What the server says back to an answer. `send` is a sentence the owner's own chat message must carry (an answer
+ * that starts work, like the night ask, does it by saying so in the chat); `refused` is the server's plain words when
+ * the answer was kept but the thing it asked for was not done.
+ */
+export interface AnswerResult {
+  ok: boolean
+  status?: AskStatus
+  send?: string | null
+  refused?: string | null
+}
+
 /** Sends the answer. 409 means it was answered or lapsed elsewhere first. */
-export function answerAsk(askId: string, answers: AskAnswers): Promise<{ ok: boolean; status?: AskStatus }> {
+export function answerAsk(askId: string, answers: AskAnswers): Promise<AnswerResult> {
   return hqJson(`/api/asks/${encodeURIComponent(askId)}/answer`, 'POST', { answers })
 }
 

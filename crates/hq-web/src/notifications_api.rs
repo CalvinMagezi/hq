@@ -112,12 +112,11 @@ fn approval_from_row(row: &rusqlite::Row) -> rusqlite::Result<Option<serde_json:
         row.get::<_, Option<String>>(25)?,
         row.get::<_, Option<String>>(26)?,
         row.get::<_, Option<bool>>(27)?,
+        row.get::<_, Option<String>>(28)?,
     ) {
-        (Some(project), Some(destination), Some(true)) => Some(serde_json::json!({
-            "project": project,
-            "destination": destination,
-            "shape": hq_tools::host_run::rule::SHAPE,
-        })),
+        (Some(project), Some(destination), Some(true), Some(shape)) => Some(
+            crate::approval_rules_api::offer_json(&shape, &project, &destination),
+        ),
         _ => None,
     };
     Ok(Some(serde_json::json!({
@@ -300,7 +299,7 @@ pub(crate) struct NotificationActionResponse {
 const VALUE_ITEM_COLUMNS: &str = "SELECT v.id, v.source_task, v.kind, v.title, v.body, v.artifact_path, v.score, v.state, v.created_at, v.link, \
      d.session_id, d.pending_seq, d.kind, d.question, d.command, d.options, d.approve_option, d.answered_at IS NOT NULL, \
      v.dedup_key, o.tool, o.args, v.read_at IS NOT NULL, v.owner_only, v.expired_reason, o.tainted, \
-     c.project, c.destination, c.offered AND c.countable \
+     c.project, c.destination, c.offered AND c.countable, c.shape \
      FROM value_items v LEFT JOIN dialog_alerts d ON d.item_id = v.id \
      LEFT JOIN owner_approvals o ON o.item_id = v.id \
      LEFT JOIN approval_rule_candidates c ON c.item_id = v.id";
@@ -1017,6 +1016,8 @@ pub(crate) async fn notification_action_handler(
         return ApiError::bad_request(format!("unknown action '{}' for value item", body.action))
             .into_response();
     };
+    // An answer from a phone or browser is the owner being here, whatever card it was for.
+    crate::owner_seen::note(&state, "answer", hq_db::owner_presence::KIND_ANSWER);
     if let Err(e) = refuse_unanswered_dialog(&state.db, val_id, &body.action) {
         return e.into_response();
     }

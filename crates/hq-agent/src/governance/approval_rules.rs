@@ -71,6 +71,7 @@ pub(super) async fn consult(
         return Consulted::Asks;
     }
     let Some(candidate) = rule::candidate(args) else {
+        consult_kind(approval, taint, args, card_key);
         return Consulted::Asks;
     };
     // The project and the verdict come from the computer. If it cannot say, the call asks.
@@ -123,6 +124,59 @@ pub(super) async fn consult(
         },
     );
     Consulted::Asks
+}
+
+/// A standing rule for one listed local kind of command in one folder on one computer, found
+/// covering a call. Only this module reads the store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KindRule(RuleKey);
+
+/// The rule that covers this `host_run` call as a listed kind in its folder, if there is one. A
+/// call that is not a listed kind, and a store that cannot be read, have none.
+pub fn kind_rule_covering(db: &hq_db::Database, args: &Value) -> Option<KindRule> {
+    let kind = rule::kind_candidate(args)?;
+    let key = RuleKey::new(&kind.project(), rule::TOOL, rule::KIND_SHAPE, &kind.label);
+    approval_rules::covers(db, &key, chrono::Utc::now().timestamp())
+        .unwrap_or_else(|e| {
+            tracing::warn!(%e, "owner approval: reading the rules failed");
+            false
+        })
+        .then_some(KindRule(key))
+}
+
+/// A call ran under `rule`: count the use and move its end forward (until the owner kept it).
+pub fn note_kind_rule_use(db: &hq_db::Database, rule: &KindRule) {
+    if let Err(e) = approval_rules::use_rule(db, &rule.0, chrono::Utc::now().timestamp()) {
+        tracing::warn!(%e, "owner approval: counting a rule use failed");
+    }
+}
+
+/// A listed local kind of command (`git commit` and three more) in one folder on one computer: the
+/// card remembers what it is about so the owner's answer can count it. Nothing is covered here:
+/// a rule that covers the kind is read by `OwnerApproval::command_cover`, next to the chat's own
+/// command allow, with the same bounds. Only a turn the owner typed, in a chat that read no
+/// outside text, counts.
+fn consult_kind(approval: &OwnerApproval, taint: &TaintTracker, args: &Value, card_key: String) {
+    let Some(kind) = rule::kind_candidate(args) else {
+        return;
+    };
+    let key = RuleKey::new(&kind.project(), rule::TOOL, rule::KIND_SHAPE, &kind.label);
+    let countable = !taint.is_hard_tainted() && !taint.is_not_typed();
+    let offered = countable
+        && approval_rules::approvals(&approval.db, &key)
+            .map(|n| n >= APPROVALS_FOR_OFFER)
+            .unwrap_or_else(|e| {
+                tracing::warn!(%e, "owner approval: reading the rule counts failed; no offer");
+                false
+            });
+    approval.hold_pending(
+        card_key,
+        Pending {
+            key,
+            countable,
+            offered,
+        },
+    );
 }
 
 impl OwnerApproval {

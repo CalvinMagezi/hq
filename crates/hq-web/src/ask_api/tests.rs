@@ -235,6 +235,36 @@ async fn the_resume_text_names_the_answers_and_marks_typed_words_as_the_owners()
     let _ = ValueState::Pending;
 }
 
+#[tokio::test]
+async fn only_an_urgent_sensitive_question_may_buzz_in_quiet_hours() {
+    use hq_core::types::{ValueItem, ValueKind};
+    let state = new_state();
+    let card = |id: &str| {
+        let mut item = ValueItem::new("owner-ask", ValueKind::ActionNeeded, "t", "b");
+        item.id = item_of(&state, id);
+        item
+    };
+    let rings = |id: &str| crate::web_push::rings_in_sleep(&state.db, &card(id));
+
+    let mut sensitive = args();
+    sensitive["questions"][0]["options"][0]["label"] = json!("Delete the old branch");
+    sensitive["wait_seconds"] = json!(0);
+    sensitive["urgency"] = json!("now");
+    let urgent = ask(&state, "t1", &sensitive).await;
+    assert!(rings(&urgent));
+
+    // Urgent but harmless, sensitive but not urgent: both wait for the morning.
+    let mut harmless = args();
+    harmless["wait_seconds"] = json!(0);
+    harmless["urgency"] = json!("now");
+    assert!(!rings(&ask(&state, "t1", &harmless).await));
+    sensitive["urgency"] = json!("today");
+    assert!(!rings(&ask(&state, "t1", &sensitive).await));
+    // A card that is not an ask never rings in sleep.
+    let other = ValueItem::new("tip", ValueKind::ActionNeeded, "t", "b");
+    assert!(!crate::web_push::rings_in_sleep(&state.db, &other));
+}
+
 fn held_at(state: &Arc<WsState>, ask_id: &str, window: Option<&str>, hour: u32) -> bool {
     use chrono::TimeZone;
     let mut n = listed(state, ask_id);

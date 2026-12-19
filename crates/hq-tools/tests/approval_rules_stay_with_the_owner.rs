@@ -15,6 +15,10 @@ const WRITERS: &[&str] = &[
     "revoke(",
     "revoke_every",
     "decline_for_item_on",
+    // The week-one review: keeping a rule for good, resetting one, and the pass that asks.
+    "keep_rule",
+    "reset_rule",
+    "approval_rules::run_pass",
 ];
 
 fn crate_src(name: &str) -> PathBuf {
@@ -141,6 +145,8 @@ fn the_writers_have_exactly_the_owners_callers() {
         "hq-web/src/stop_everything.rs",
         "hq-cli/src/commands/rules.rs",
         "hq-db/src/value_items.rs",
+        // The hourly week-one review: asks the owner, and resets a rule nobody answered in time.
+        "hq-cli/src/commands/start/daemon/tasks_periodic/rule_review.rs",
     ];
     let mut strangers = Vec::new();
     for krate in ["hq-db", "hq-web", "hq-cli", "hq-daemon", "hq-relay"] {
