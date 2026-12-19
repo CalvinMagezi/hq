@@ -156,11 +156,33 @@ final class Alerts {
         List<String> seen = stored == null || stored.isEmpty() ? new ArrayList<String>() : Arrays.asList(stored.split(SEP));
         // A silenced item gets no notice, but it is remembered as seen: turning its topic back on must not post what arrived meanwhile.
         List<String> quiet = silencedIds(all);
+        // A question the owner put off is taken down and forgotten, so it is new again, with a notice, when its time comes.
+        List<String> putOff = putOffIds(all);
         Map<String, JSONObject> items = new LinkedHashMap<>(all);
         items.keySet().removeAll(quiet);
+        items.keySet().removeAll(putOff);
         List<String> quietNew = HubConfig.unseen(quiet, seen);
-        List<String> fresh = HubConfig.unseen(new ArrayList<>(items.keySet()), seen);
-        if (stored != null) AlertPoster.cancelGone(c, seen, items.keySet());
+        // Inside quiet hours HQ marks what must not buzz: it stays unseen, so it is posted when the hours end.
+        List<String> held = heldIds(items);
+        List<String> postable = new ArrayList<>(items.keySet());
+        postable.removeAll(held);
+        List<String> before = new ArrayList<>(seen);
+        List<String> stale = new ArrayList<>(seen);
+        before.removeIf(s -> s.contains(NUDGE_MARK));
+        // HQ's reminder on a question nobody answered: each new try posts the notice again, with sound.
+        Map<String, JSONObject> postableItems = new LinkedHashMap<>();
+        for (String id : postable) postableItems.put(id, items.get(id));
+        List<String> nudges = nudgeTokens(postableItems);
+        List<String> kept = new ArrayList<>(seen);
+        kept.removeAll(putOff);
+        kept.removeIf(s -> s.contains(NUDGE_MARK) && !nudges.contains(s));
+        seen = kept;
+        List<String> fresh = HubConfig.unseen(postable, seen);
+        for (String token : HubConfig.unseen(nudges, seen)) {
+            String id = token.substring(0, token.indexOf(NUDGE_MARK));
+            if (!fresh.contains(id)) fresh.add(id);
+        }
+        if (stored != null) AlertPoster.cancelGone(c, before, items.keySet());
         synchronized (SHOWN) {
             for (String id : seen) if (!items.containsKey(id)) SHOWN.remove(id);
         }
@@ -183,7 +205,9 @@ final class Alerts {
             for (String id : AlertPoster.post(c, items, replay, MAX_PER_POLL, true)) back.put(id, items.get(id));
             track(back);
         }
-        if (fresh.isEmpty() && quietNew.isEmpty() && stored != null) return;
+        // Forgetting a put-off question or a reminder that ended is saved even when nothing is new: its next time must count as new.
+        boolean forgot = seen.size() != stale.size();
+        if (fresh.isEmpty() && quietNew.isEmpty() && stored != null && !forgot) return;
         if (stored != null && on && !fresh.isEmpty()) {
             List<String> shown = AlertPoster.post(c, items, fresh, MAX_PER_POLL);
             Map<String, JSONObject> mine = new LinkedHashMap<>();
@@ -192,6 +216,7 @@ final class Alerts {
         }
         List<String> learned = new ArrayList<>(fresh);
         learned.addAll(quietNew);
+        learned.addAll(nudges);
         String joined = String.join(SEP, HubConfig.remember(seen, learned, HubConfig.SEEN_CAP));
         prefs.edit().putString(seenKey, joined).apply();
     }
@@ -210,6 +235,40 @@ final class Alerts {
     static List<String> silencedIds(Map<String, JSONObject> items) {
         List<String> out = new ArrayList<>();
         for (Map.Entry<String, JSONObject> e : items.entrySet()) if (e.getValue().optBoolean(SILENCED, false) || !mayAlert(e.getValue())) out.add(e.getKey());
+        return out;
+    }
+
+    /** The ids of open questions the owner put off until later (HQ's `metadata.ask.status` is `snoozed`). */
+    static List<String> putOffIds(Map<String, JSONObject> items) {
+        List<String> out = new ArrayList<>();
+        for (Map.Entry<String, JSONObject> e : items.entrySet()) {
+            JSONObject meta = e.getValue().optJSONObject("metadata");
+            JSONObject ask = meta == null ? null : meta.optJSONObject("ask");
+            if (ask != null && "snoozed".equals(ask.optString("status", ""))) out.add(e.getKey());
+        }
+        return out;
+    }
+
+    /** What a seen-list entry for a reminder carries after the item's id: `id#nudge2`, `id#nudge3`. */
+    static final String NUDGE_MARK = "#nudge";
+
+    /** One entry per waiting question HQ has reminded (`metadata.ask.nudge.try` of 2 or 3), so each new try is told apart from the last. */
+    static List<String> nudgeTokens(Map<String, JSONObject> items) {
+        List<String> out = new ArrayList<>();
+        for (Map.Entry<String, JSONObject> e : items.entrySet()) {
+            JSONObject meta = e.getValue().optJSONObject("metadata");
+            JSONObject ask = meta == null ? null : meta.optJSONObject("ask");
+            JSONObject nudge = ask == null ? null : ask.optJSONObject("nudge");
+            int attempt = nudge == null ? 0 : nudge.optInt("try", 0);
+            if (attempt >= 2 && !"snoozed".equals(ask.optString("status", ""))) out.add(e.getKey() + NUDGE_MARK + attempt);
+        }
+        return out;
+    }
+
+    /** The ids HQ says not to buzz for now (`held`: the owner's quiet hours are in force). An older HQ never sends it. */
+    static List<String> heldIds(Map<String, JSONObject> items) {
+        List<String> out = new ArrayList<>();
+        for (Map.Entry<String, JSONObject> e : items.entrySet()) if (e.getValue().optBoolean("held", false)) out.add(e.getKey());
         return out;
     }
 

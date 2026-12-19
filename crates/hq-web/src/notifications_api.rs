@@ -232,6 +232,9 @@ pub(crate) struct NotificationItem {
     /// Whether it may buzz a device at all (`web_push::alerts_owner`): the phone posts a notice
     /// only for these. An item that does not stays in the Inbox, and counts where it counted before.
     pub(crate) alert: bool,
+    /// Quiet hours are in force: the phone posts it when they end (`quiet_hold`). Absent when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) held: bool,
     /// The web chat this notification belongs to, or `null` when it does not belong to one chat.
     pub(crate) chat: Option<String>,
     /// Why it left Needs you by itself (`auto_tidy:<rule>`), for the Done list's "No longer
@@ -525,6 +528,7 @@ fn notification_from_row(
             dedup_key.as_deref(),
             false,
         ),
+        held: false,
         chat,
         expired_reason: row.get(23)?,
         notice_words,
@@ -978,6 +982,7 @@ pub(crate) async fn list_notifications_handler(
     // Reads and enriches every open item, and the client polls: keep it off the async runtime.
     let db = state.db.clone();
     let include_agent = params.include_agent.as_deref() == Some("1");
+    let quiet = crate::quiet_hold::configured(&state);
     let aggregated = tokio::task::spawn_blocking(move || {
         aggregate_notifications(
             &db,
@@ -986,47 +991,17 @@ pub(crate) async fn list_notifications_handler(
             limit,
             include_agent,
         )
+        .map(|res| crate::quiet_hold::held(res, &db, quiet.as_deref()))
     })
     .await
     .unwrap_or_else(|e| Err(anyhow::anyhow!("notifications task failed: {e}")));
     match aggregated {
-        Ok(res) => with_etag(&res, &headers),
+        Ok(res) => crate::list_etag::with_etag(&res, &headers),
         Err(e) => {
             warn!(error = %e, "list_notifications_handler failed");
             ApiError::internal(e).into_response()
         }
     }
-}
-
-/// The list as JSON with an ETag over its bytes. A client that sends back the ETag it holds gets
-/// 304 and no body while nothing changed, so a phone that polls a server HQ over mobile data
-/// pays a few hundred bytes a poll instead of the whole list.
-fn with_etag(res: &NotificationsResponse, headers: &axum::http::HeaderMap) -> Response {
-    use axum::http::{StatusCode, header};
-    use sha2::{Digest, Sha256};
-    let body = match serde_json::to_vec(res) {
-        Ok(body) => body,
-        Err(e) => return ApiError::internal(e).into_response(),
-    };
-    let digest = Sha256::digest(&body);
-    let hex: String = digest[..16].iter().map(|b| format!("{b:02x}")).collect();
-    let etag = format!("\"{hex}\"");
-    let held = headers
-        .get(header::IF_NONE_MATCH)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.split(',').any(|t| t.trim() == etag));
-    if held {
-        return (StatusCode::NOT_MODIFIED, [(header::ETAG, etag)]).into_response();
-    }
-    (
-        StatusCode::OK,
-        [
-            (header::CONTENT_TYPE, "application/json".to_string()),
-            (header::ETAG, etag),
-        ],
-        body,
-    )
-        .into_response()
 }
 
 pub(crate) async fn notification_action_handler(

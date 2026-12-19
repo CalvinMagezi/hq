@@ -69,4 +69,16 @@ class AskFactsTest {
         assertTrue(open("parked"))
         assertNotNull(AskFacts.parse(JSONObject(full)))
     }
+
+    @Test fun aRaisingTryNumberIsReadFromTheNudgeField() {
+        val a = AskFacts.parse(JSONObject(full.replace("\"status\":\"pending\"", "\"status\":\"pending\",\"nudge\":{\"try\":3,\"last\":true}")))!!
+        assertEquals(3, a.nudgeTry)
+        assertTrue(a.nudgeLast)
+    }
+
+    @Test fun noNudgeFieldMeansTheFirstTry() {
+        val a = AskFacts.parse(JSONObject(full))!!
+        assertNull(a.nudgeTry)
+        assertFalse(a.nudgeLast)
+    }
 }

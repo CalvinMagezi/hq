@@ -1,0 +1,1 @@
+**Answering a question that already lapsed says so.** On the phone a late answer now reads "This question has lapsed" or "was dismissed" instead of "Already answered", and a question answered from the chat leaves a line with your choice where its card was.

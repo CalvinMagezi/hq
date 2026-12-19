@@ -405,6 +405,8 @@ object AlertPoster {
             .setVisibility(if (showText || wrist) Notification.VISIBILITY_PUBLIC else Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(publicVersion(c, NEEDS))
             .also { b -> askActions(c, card, showText, wrist).forEach { b.addAction(it) } }
+            // A reminder says so, in fixed words: HQ is still waiting, and the last one says it is the last.
+            .also { b -> card.ask?.nudgeTry?.let { b.setSubText(c.getString(if (card.ask.nudgeLast) R.string.ask_notice_last else R.string.ask_notice_again)) } }
             .build()
     }
 
