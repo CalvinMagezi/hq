@@ -56,20 +56,30 @@ fn ran(result: &Result<CallToolResult, String>) -> bool {
     matches!(result, Ok(r) if r.is_error != Some(true))
 }
 
-/// What a bare `hq_discover` lists for `allowed`, as tool names.
+/// What `hq_discover` lists for `allowed`, as tool names: the categories a bare call names,
+/// then each category's tools.
 async fn listed(s: &Setup, allowed: Option<&[&str]>) -> Vec<String> {
-    let result = dispatch(&s.registry, "hq_discover", None, &s.db, allowed)
-        .await
-        .unwrap();
-    let value = serde_json::to_value(&result).unwrap();
-    let body: Value = serde_json::from_str(value["content"][0]["text"].as_str().unwrap()).unwrap();
-    body["categories"]
-        .as_object()
-        .unwrap()
-        .values()
-        .flat_map(|c| c.as_array().cloned().unwrap_or_default())
-        .map(|t| t["name"].as_str().unwrap().to_string())
-        .collect()
+    let discover = |args: Option<serde_json::Map<String, Value>>| async move {
+        let result = dispatch(&s.registry, "hq_discover", args.as_ref(), &s.db, allowed)
+            .await
+            .unwrap();
+        let value = serde_json::to_value(&result).unwrap();
+        serde_json::from_str::<Value>(value["content"][0]["text"].as_str().unwrap()).unwrap()
+    };
+    let index = discover(None).await;
+    let mut names = Vec::new();
+    for category in index["categories"].as_object().unwrap().keys() {
+        let args = json!({ "category": category, "limit": 50 });
+        let body = discover(args.as_object().cloned()).await;
+        names.extend(
+            body["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| t["name"].as_str().unwrap().to_string()),
+        );
+    }
+    names
 }
 
 /// A tool a scoped key must not see is answered as if HQ had no such tool.

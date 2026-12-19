@@ -167,29 +167,24 @@ mod tests {
             .instructions
             .unwrap_or_default();
         assert!(
-            open.contains("tool_number_000"),
-            "the unscoped server keeps the catalog"
+            open.contains("Categories: "),
+            "the unscoped server names the categories"
         );
     }
 
-    /// Instructions ship on every MCP handshake. Swapping the full
-    /// description for a derived hint is the whole point of the change.
+    /// Instructions ship on every MCP handshake, and a client cuts a long block: the old catalog
+    /// ran to 24 KB and was cut after a few categories. Mutation: the catalog comes back.
     #[test]
-    fn instructions_are_smaller_than_a_full_description_catalog() {
+    fn instructions_stay_short_and_name_the_categories() {
         let server = server_with_stub_registry();
         let instructions = gateway::server_instructions(&server.registry);
-        let description_catalog: usize = server
-            .registry
-            .list()
-            .iter()
-            .map(|t| t.name.len() + t.description.len() + 8)
-            .sum();
         assert!(
-            instructions.len() < description_catalog,
-            "instructions {} bytes vs description catalog {} bytes — the hint swap saved nothing",
-            instructions.len(),
-            description_catalog
+            instructions.len() < 2048,
+            "instructions are {} bytes",
+            instructions.len()
         );
+        assert!(!instructions.contains("tool_number_000"), "no tool lines");
+        assert!(instructions.contains("Categories: "));
     }
 
     #[test]
@@ -220,30 +215,18 @@ mod tests {
         ] {
             assert!(with.contains(needed), "the protocol must mention {needed}");
         }
-        assert_eq!(
-            with.matches("**task_claim**").count(),
-            1,
-            "the catalog still lists the tool once"
-        );
         assert!(
-            with.len() < 4000,
-            "the protocol is short: {} bytes",
+            with.len() < 2048,
+            "the protocol and the rest fit under 2 KB: {} bytes",
             with.len()
         );
     }
 
     #[test]
-    fn instructions_list_every_tool_once() {
+    fn instructions_name_both_gateway_tools() {
         let server = server_with_stub_registry();
         let instructions = gateway::server_instructions(&server.registry);
-        for i in [0usize, 99, 207] {
-            let name = format!("tool_number_{i:03}");
-            assert_eq!(
-                instructions.matches(&format!("**{name}**")).count(),
-                1,
-                "{name} not listed exactly once"
-            );
-        }
+        assert!(instructions.contains("hq_discover("));
         assert!(instructions.contains("hq_call(tool, args)"));
     }
 }

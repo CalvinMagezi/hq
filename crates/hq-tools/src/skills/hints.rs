@@ -101,15 +101,42 @@ impl SkillHintIndex {
 
         // The catalog line is the frontmatter description; SUMMARY.md only feeds autoLoad injection.
         for entry in &self.entries {
-            out.push_str(&format!("- **{}**: {}", entry.name, entry.description));
-            if !entry.hints.is_empty() {
-                out.push_str(&format!(" [hints: {}]", entry.hints.join(", ")));
-            }
-            out.push('\n');
+            push_catalog_line(&mut out, entry);
         }
 
         out
     }
+
+    /// The catalog lines of the skills this index has and `base` lacks, or None when there are
+    /// none. A skill that needs a computer is in the index only while one is connected, so
+    /// putting its line in the system prompt changed the cached prefix whenever a computer came
+    /// or went; callers build the prompt from the host-free index and send these lines in the
+    /// per-turn note instead.
+    pub fn catalog_lines_beyond(&self, base: &SkillHintIndex) -> Option<String> {
+        let extra: Vec<&SkillHintEntry> = self
+            .entries
+            .iter()
+            .filter(|e| !base.entries.iter().any(|b| b.name == e.name))
+            .collect();
+        if extra.is_empty() {
+            return None;
+        }
+        let mut out = String::from(
+            "More skills, because a computer is connected now (`load_skill` with the name):\n",
+        );
+        for entry in extra {
+            push_catalog_line(&mut out, entry);
+        }
+        Some(out)
+    }
+}
+
+fn push_catalog_line(out: &mut String, entry: &SkillHintEntry) {
+    out.push_str(&format!("- **{}**: {}", entry.name, entry.description));
+    if !entry.hints.is_empty() {
+        out.push_str(&format!(" [hints: {}]", entry.hints.join(", ")));
+    }
+    out.push('\n');
 }
 
 /// Enrich a base system prompt with the skill catalog and optional tool catalog.

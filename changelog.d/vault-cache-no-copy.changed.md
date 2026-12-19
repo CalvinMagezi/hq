@@ -1,0 +1,1 @@
+**`vault.db` stops keeping a second copy of every note.** The cache table stored each note's full text and a token count that nothing read. They are no longer written, and a one-time migration clears the old values; the daily vacuum gives the space back to the file.

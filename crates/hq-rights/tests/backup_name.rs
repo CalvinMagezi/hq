@@ -59,7 +59,7 @@ fn the_magic_is_what_a_real_backup_starts_with() {
     std::fs::create_dir_all(vault.join("_data")).unwrap();
     std::fs::write(vault.join("note.md"), "x").unwrap();
     let db = vault.join("_data/vault.db");
-    drop(hq_db::Database::open(&db).unwrap());
+    drop(hq_db::Database::open_unshared(&db).unwrap());
     let out = dir.path().join("out.hqbak");
     let secret = hq_backup::Secret::passphrase("correct horse battery staple").unwrap();
     hq_backup::create(&hq_backup::BackupOptions {

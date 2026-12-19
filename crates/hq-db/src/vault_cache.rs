@@ -8,9 +8,11 @@ use rusqlite::{Connection, OptionalExtension};
 
 /// Write a note into vault_cache after a filesystem write succeeds.
 ///
-/// Stores the full content, mtime (seconds since Unix epoch), a content hash,
-/// title, JSON frontmatter, and pre-computed token count. The mtime is the time of the write;
-/// use `write_note_cached_at` to record the file's own modification time instead.
+/// Stores the mtime (seconds since Unix epoch), a content hash, title, JSON frontmatter and a
+/// 512-byte preview. The note's full text and a token count used to be stored here too, and
+/// nothing read either, so every note was in `vault.db` twice: they are no longer written
+/// (`token_count` is kept in the signature for callers and ignored). The mtime is the time of
+/// the write; use `write_note_cached_at` to record the file's own modification time instead.
 pub fn write_note_cached(
     conn: &Connection,
     rel_path: &str,
@@ -40,7 +42,7 @@ pub fn write_note_cached_at(
     content: &str,
     title: &str,
     metadata_json: Option<&str>,
-    token_count: Option<i64>,
+    _token_count: Option<i64>,
     mtime: Option<i64>,
 ) -> Result<()> {
     // Truncate the preview on a UTF-8 char boundary — slicing by raw byte index
@@ -56,17 +58,19 @@ pub fn write_note_cached_at(
     });
     let hash = crate::search::content_hash(content);
 
+    // `content` and `token_count` are written as NULL on purpose, and an update clears what an
+    // older build stored (migration 233 clears the rest in one go).
     conn.execute(
-        "INSERT INTO vault_cache (path, mtime, hash, title, metadata, content_preview, content, token_count, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, datetime('now'))
+        "INSERT INTO vault_cache (path, mtime, hash, title, metadata, content_preview, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, datetime('now'))
          ON CONFLICT(path) DO UPDATE SET
            mtime = excluded.mtime,
            hash = excluded.hash,
            title = excluded.title,
            metadata = excluded.metadata,
            content_preview = excluded.content_preview,
-           content = excluded.content,
-           token_count = excluded.token_count,
+           content = NULL,
+           token_count = NULL,
            updated_at = datetime('now')",
         rusqlite::params![
             rel_path,
@@ -75,8 +79,6 @@ pub fn write_note_cached_at(
             title,
             metadata_json,
             preview_512(content),
-            content,
-            token_count,
         ],
     )?;
     Ok(())
@@ -120,5 +122,36 @@ mod tests {
         let conn = setup_test_db();
         write_note_cached(&conn, "Notebooks/foo.md", "content", "Foo", None, None).unwrap();
         assert!(get_mtime(&conn, "Notebooks/foo.md").unwrap().is_some());
+    }
+
+    /// Mutation: the insert goes back to storing the note's text. Every note would then sit in
+    /// `vault.db` a second time, and a rewrite would not clear what an older build stored.
+    #[test]
+    fn a_write_stores_no_note_text_and_clears_what_was_stored() {
+        let conn = setup_test_db();
+        conn.execute(
+            "INSERT INTO vault_cache (path, mtime, hash, title, content, token_count) \
+             VALUES ('Notebooks/foo.md', 1, 'h', 'Foo', 'old full text', 3)",
+            [],
+        )
+        .unwrap();
+        write_note_cached(&conn, "Notebooks/foo.md", "new text", "Foo", None, Some(2)).unwrap();
+        write_note_cached(&conn, "Notebooks/bar.md", "bar text", "Bar", None, Some(2)).unwrap();
+        let stored: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM vault_cache WHERE content IS NOT NULL OR token_count IS NOT NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored, 0);
+        let preview: String = conn
+            .query_row(
+                "SELECT content_preview FROM vault_cache WHERE path = 'Notebooks/bar.md'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(preview, "bar text", "the preview stays");
     }
 }

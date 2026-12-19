@@ -45,6 +45,15 @@ fn add_missing_memory_columns(conn: &Connection) -> Result<()> {
 }
 
 fn apply(conn: &Connection, migrations: &[(&str, &str)]) -> Result<()> {
+    // Fast path: read what is recorded once, with no write lock. When every migration this build
+    // knows is already there (every open after the first), nothing below runs, so opening a
+    // database no longer takes one IMMEDIATE transaction per migration (232 of them).
+    if let Some(recorded) = recorded_versions(conn)?
+        && migrations.iter().all(|(v, _)| recorded.contains(*v))
+    {
+        return Ok(());
+    }
+
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS schema_version (
             version TEXT PRIMARY KEY,
@@ -56,6 +65,22 @@ fn apply(conn: &Connection, migrations: &[(&str, &str)]) -> Result<()> {
         apply_one(conn, version, sql)?;
     }
     Ok(())
+}
+
+/// The versions recorded in `schema_version`, read without taking a write lock; `None` when the
+/// table does not exist yet (a new database).
+fn recorded_versions(conn: &Connection) -> Result<Option<std::collections::HashSet<String>>> {
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_version')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !exists {
+        return Ok(None);
+    }
+    let mut stmt = conn.prepare("SELECT version FROM schema_version")?;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+    Ok(Some(rows.collect::<Result<_, _>>()?))
 }
 
 /// Migrations that were renumbered after some databases had already run them under the old
@@ -1412,6 +1437,46 @@ mod tests {
         super::run(&conn).expect("a second run is a no-op");
         drop(conn);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Mutation: `apply` goes back to opening an IMMEDIATE transaction per migration. A
+    /// database that is up to date must not need the write lock at all, so a run beside a writer
+    /// that holds it still succeeds at once.
+    #[test]
+    fn a_database_that_is_up_to_date_is_checked_without_the_write_lock() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("vault.db");
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        super::run(&conn).unwrap();
+
+        let writer = rusqlite::Connection::open(&path).unwrap();
+        writer.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        let reader = rusqlite::Connection::open(&path).unwrap();
+        reader.busy_timeout(std::time::Duration::ZERO).unwrap();
+        super::run(&reader).expect("an up to date database needs no write lock");
+        writer.execute_batch("ROLLBACK;").unwrap();
+    }
+
+    #[test]
+    fn a_new_migration_still_runs_after_the_fast_path_was_taken() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        super::apply(&conn, &[("001_a", "CREATE TABLE a (x);")]).unwrap();
+        super::apply(
+            &conn,
+            &[
+                ("001_a", "CREATE TABLE a (x);"),
+                ("002_b", "CREATE TABLE b (x);"),
+            ],
+        )
+        .unwrap();
+        let b: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name = 'b'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(b, 1);
     }
 
     #[test]

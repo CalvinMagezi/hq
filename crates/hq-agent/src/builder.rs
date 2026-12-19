@@ -116,7 +116,8 @@ impl AgentTool for HqToolAdapter {
         let pictures = hq_tool_api::pictures::take(self.inner.name(), &mut value);
         let text = match &value {
             serde_json::Value::String(s) => s.clone(),
-            other => serde_json::to_string_pretty(other).unwrap_or_default(),
+            // Compact: the model reads this, and pretty printing adds about a quarter more tokens.
+            other => serde_json::to_string(other).unwrap_or_default(),
         };
         let mut content = vec![hq_core::types::ToolResultContent {
             r#type: "text".into(),

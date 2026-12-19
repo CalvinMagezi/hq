@@ -742,23 +742,36 @@ mod tests {
                "params": {"name": "hq_discover", "arguments": {}}})
     }
 
-    fn names(listing: &Value) -> Vec<String> {
-        let text = listing["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap_or("[]");
-        let body: Value = serde_json::from_str(text).unwrap();
-        // A bare hq_discover answers with the index, tools grouped by category.
-        let tools: Vec<Value> = match body.get("categories").and_then(Value::as_object) {
-            Some(categories) => categories
-                .values()
-                .flat_map(|c| c.as_array().cloned().unwrap_or_default())
-                .collect(),
-            None => body.as_array().cloned().unwrap_or_default(),
+    /// The tools `hq_discover` lists for `key`: a bare call names the categories, then each
+    /// category is asked for its tools.
+    async fn discover_names(app: &axum::Router, key: Option<&str>) -> Vec<String> {
+        let tool_text = |reply: &Value| {
+            reply["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap_or("{}")
+                .to_string()
         };
-        tools
-            .iter()
-            .map(|t| t["name"].as_str().unwrap().to_string())
-            .collect()
+        let index: Value =
+            serde_json::from_str(&tool_text(&rpc(app, key, discover()).await)).unwrap();
+        let mut names = Vec::new();
+        for category in index["categories"]
+            .as_object()
+            .map(|c| c.keys().cloned().collect::<Vec<_>>())
+            .unwrap_or_default()
+        {
+            let ask = json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                "params": {"name": "hq_discover", "arguments": {"category": category}}});
+            let body: Value = serde_json::from_str(&tool_text(&rpc(app, key, ask).await)).unwrap();
+            names.extend(
+                body["tools"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|t| t["name"].as_str().unwrap().to_string()),
+            );
+        }
+        names
     }
 
     #[tokio::test]
@@ -915,22 +928,22 @@ mod tests {
     #[tokio::test]
     async fn discovery_is_filtered_to_the_key_scope() {
         let app = app();
-        let full = names(&rpc(&app, Some(FULL), discover()).await);
+        let full = discover_names(&app, Some(FULL)).await;
         assert_eq!(full.len(), 7, "{full:?}");
-        let spark = names(&rpc(&app, Some(SPARK), discover()).await);
+        let spark = discover_names(&app, Some(SPARK)).await;
         assert_eq!(spark, ["harness_session_logs", "vault_search"]);
-        let handoff = names(&rpc(&app, Some(HANDOFF), discover()).await);
+        let handoff = discover_names(&app, Some(HANDOFF)).await;
         assert_eq!(
             handoff,
             ["harness_session_spawn", "task_create", "vault_search"]
         );
-        let tasks = names(&rpc(&app, Some(TASKS), discover()).await);
+        let tasks = discover_names(&app, Some(TASKS)).await;
         assert_eq!(
             tasks,
             ["task_create"],
             "no vault and no session tools on the tasks key"
         );
-        let notes = names(&rpc(&app, Some(NOTES), discover()).await);
+        let notes = discover_names(&app, Some(NOTES)).await;
         assert_eq!(
             notes,
             [
