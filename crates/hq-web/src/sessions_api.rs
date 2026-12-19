@@ -24,9 +24,14 @@ fn session_json(conn: &Connection, row: &HarnessSessionRow) -> anyhow::Result<Va
         Some(id) => hq_db::tasks::get_task(conn, id)?,
         None => None,
     };
+    let (branch, folder) = checkout_view(conn, row);
     Ok(json!({
         "id": row.id,
         "harness": row.harness,
+        "initials": initials(&row.harness),
+        "quota": quota_ring(conn, row),
+        "branch": branch,
+        "folder": folder,
         "label": row.label,
         "host": row.host,
         "agent_name": row.agent_name,
@@ -57,6 +62,55 @@ fn session_json(conn: &Connection, row: &HarnessSessionRow) -> anyhow::Result<Va
     }))
 }
 
+/// Up to two capital letters that stand for a helper's agent on its circle: the first letters of
+/// the first two words of its name (`claude-code` is CC), or the first two letters of a single word.
+pub(crate) fn initials(harness: &str) -> String {
+    let words: Vec<&str> = harness
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let letters: Vec<char> = match words.as_slice() {
+        [] => Vec::new(),
+        [one] => one.chars().take(2).collect(),
+        [first, second, ..] => first
+            .chars()
+            .take(1)
+            .chain(second.chars().take(1))
+            .collect(),
+    };
+    letters.iter().flat_map(|c| c.to_uppercase()).collect()
+}
+
+/// The branch the helper writes to and the folder it works in (its own worktree when it has one,
+/// else the folder it was started in). Both `null` when HQ has no record of its checkout.
+fn checkout_view(conn: &Connection, row: &HarnessSessionRow) -> (Option<String>, String) {
+    match hq_db::session_checkouts::get(conn, &row.id).ok().flatten() {
+        Some(co) => (co.branch, co.worktree.unwrap_or(co.folder)),
+        None => (None, row.cwd.clone()),
+    }
+}
+
+/// The quota ring of the helper's lane: allowance left in its limiting window, from the newest
+/// reading HQ has. `null` when the lane has no reading (HQ then shows no ring).
+fn quota_ring(conn: &Connection, row: &HarnessSessionRow) -> Value {
+    let Ok(cfg) = hq_core::config::HqConfig::load() else {
+        return Value::Null;
+    };
+    let Some(lane) = hq_tools::lane_gate::lane_for(&cfg.agent_host, &row.harness) else {
+        return Value::Null;
+    };
+    let stored = hq_db::lane_quota_samples::latest_per_lane(conn).unwrap_or_default();
+    match hq_tools::lane_gate::ring(&cfg.quota, &stored, &row.host, &lane, chrono::Utc::now()) {
+        Some(r) => json!({
+            "remaining_percent": r.remaining_pct,
+            "window": r.window,
+            "resets_at": r.resets_at,
+            "fresh": r.fresh,
+        }),
+        None => Value::Null,
+    }
+}
+
 pub(crate) async fn list_thread_sessions_handler(
     State(state): State<Arc<WsState>>,
     AxumPath(thread_id): AxumPath<String>,
@@ -73,50 +127,13 @@ pub(crate) async fn list_thread_sessions_handler(
 }
 
 #[derive(Deserialize)]
-pub(crate) struct DriveBody {
-    drive: bool,
-}
-
-pub(crate) async fn set_drive_handler(
-    State(state): State<Arc<WsState>>,
-    AxumPath(id): AxumPath<String>,
-    Json(body): Json<DriveBody>,
-) -> Result<Json<Value>, ApiError> {
-    let result = state.db_blocking(move |c| {
-        match registry::request_drive(c, &id, body.drive, registry::ACTOR_USER)? {
-            registry::DriveChange::NotWatched => {
-                return Err(
-                    ApiError::NotFound(format!("no watched harness session '{id}'")).into(),
-                );
-            }
-            registry::DriveChange::Refused(gaps) => {
-                return Err(ApiError::Conflict(format!(
-                    "Drive stays off, HQ only observes: {}",
-                    gaps.join("; ")
-                ))
-                .into());
-            }
-            registry::DriveChange::Changed(_) => {}
-        }
-        let row = registry::get(c, &id)?
-            .ok_or_else(|| ApiError::NotFound(format!("no harness session '{id}'")))?;
-        Ok((session_json(c, &row)?, row.owner_thread))
-    });
-    let (session, owner) = result.await?;
-    if let Some(thread) = owner {
-        broadcast_sync(&state, &thread);
-    }
-    Ok(Json(json!({ "session": session })))
-}
-
-#[derive(Deserialize)]
 pub(crate) struct GoalBody {
     goal: Option<String>,
     done_criteria: Option<String>,
 }
 
-/// Record a session's goal and definition of done. A change that no longer
-/// passes the drive gate switches a driven session to observing.
+/// Record a session's goal and definition of done. Text too thin to judge completion by is filled
+/// in by HQ, and Drive stays on.
 pub(crate) async fn set_goal_handler(
     State(state): State<Arc<WsState>>,
     AxumPath(id): AxumPath<String>,
@@ -133,18 +150,14 @@ pub(crate) async fn set_goal_handler(
         .ok_or_else(|| ApiError::NotFound(format!("no harness session '{id}'")))?;
         let row = registry::get(c, &id)?
             .ok_or_else(|| ApiError::NotFound(format!("no harness session '{id}'")))?;
-        Ok((
-            session_json(c, &row)?,
-            row.owner_thread,
-            update.drive_stopped,
-        ))
+        Ok((session_json(c, &row)?, row.owner_thread, update.repaired))
     });
-    let (session, owner, drive_stopped) = result.await?;
+    let (session, owner, goal_filled_in) = result.await?;
     if let Some(thread) = owner {
         broadcast_sync(&state, &thread);
     }
     Ok(Json(
-        json!({ "session": session, "drive_stopped": drive_stopped }),
+        json!({ "session": session, "goal_filled_in": goal_filled_in }),
     ))
 }
 
@@ -788,8 +801,7 @@ pub(crate) struct AdoptBody {
     thread_id: Option<String>,
 }
 
-/// Put a session under a chat's watch. It follows the default for a new watch: HQ drives it when
-/// its goal and definition of done pass the gate, and only observes otherwise. Without
+/// Put a session under a chat's watch. HQ drives it. Without
 /// `thread_id` the main chat watches it. Repeating the call, or
 /// adopting into the chat that already watches it, changes nothing; a session
 /// another chat watches is refused (409) until that chat unwatches it.
@@ -848,18 +860,15 @@ fn adopt(conn: &Connection, id: &str, wanted: Option<&str>) -> anyhow::Result<Ad
         (None, None) => (hq_db::chat::main_thread(&tx)?.thread_id, false, false),
     };
     if !already_watched {
-        // The owner asked for this session to be watched, so it follows the default: driven when
-        // its goal and definition of done pass the gate, observe-only otherwise.
-        let drive = hq_core::config::HqConfig::load()
-            .map(|c| c.agent_host.drive_new_watches)
-            .unwrap_or(true);
+        // HQ drives what it starts. A session the owner started by hand is theirs to type into, so
+        // HQ takes it over only once it has a goal of its own to steer by (`harness_session_goal`
+        // starts Drive then).
         harness::start_watch(
             &tx,
             id,
             NewWatch {
                 thread: &thread_id,
-                drive,
-                opted_out: false,
+                drive: registry::goal_gaps(&row).is_empty(),
             },
         )?;
         let detail = format!("adopted into chat {thread_id}");
@@ -957,6 +966,15 @@ mod tests {
                 Ok(())
             })
             .unwrap();
+    }
+
+    #[test]
+    fn initials_are_two_capitals() {
+        assert_eq!(initials("claude-code"), "CC");
+        assert_eq!(initials("codex"), "CO");
+        assert_eq!(initials("pi"), "PI");
+        assert_eq!(initials("hq-edge"), "HE");
+        assert_eq!(initials(""), "");
     }
 
     #[tokio::test]
@@ -1640,7 +1658,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_chat_lists_drives_and_unwatches_its_sessions() {
+    async fn a_chat_lists_and_unwatches_its_sessions() {
         let state = test_state();
         seed(&state, "hs-mine", Some("th-1"));
         seed(&state, "hs-other", Some("th-2"));
@@ -1654,20 +1672,13 @@ mod tests {
         assert_eq!(sessions[0]["id"], "hs-mine");
         assert_eq!(sessions[0]["drive"], false);
         assert!(sessions[0]["task"].is_null());
-
-        let refused = set_drive_handler(
-            State(state.clone()),
-            AxumPath("hs-mine".into()),
-            Json(DriveBody { drive: true }),
-        )
-        .await
-        .into_response();
-        assert_eq!(refused.status(), StatusCode::CONFLICT, "no goal, no drive");
+        // What the phone's helper circle reads.
+        assert_eq!(sessions[0]["initials"], "CC");
+        assert_eq!(sessions[0]["folder"], "/repo");
+        assert!(sessions[0]["branch"].is_null(), "no checkout recorded");
         assert!(
-            body(refused).await["error"]
-                .as_str()
-                .unwrap()
-                .contains("goal is missing")
+            sessions[0]["quota"].is_null(),
+            "no quota reading for the lane"
         );
 
         let goal = GoalBody {
@@ -1677,28 +1688,6 @@ mod tests {
         let set =
             set_goal_handler(State(state.clone()), AxumPath("hs-mine".into()), Json(goal)).await;
         assert_eq!(set.into_response().status(), StatusCode::OK);
-
-        let driven = set_drive_handler(
-            State(state.clone()),
-            AxumPath("hs-mine".into()),
-            Json(DriveBody { drive: true }),
-        )
-        .await
-        .into_response();
-        assert_eq!(driven.status(), StatusCode::OK);
-        assert_eq!(body(driven).await["session"]["drive"], true);
-
-        let refused = set_drive_handler(
-            State(state.clone()),
-            AxumPath("hs-loose".into()),
-            Json(DriveBody { drive: true }),
-        )
-        .await;
-        assert_eq!(
-            refused.into_response().status(),
-            StatusCode::NOT_FOUND,
-            "only a watched session can be driven"
-        );
 
         let unwatched = unwatch_handler(State(state.clone()), AxumPath("hs-mine".into())).await;
         assert_eq!(unwatched.into_response().status(), StatusCode::OK);

@@ -139,7 +139,6 @@ async fn start_driven(db: &Arc<Database>, env: Env, extra: Value) -> String {
     let watch = crate::harness_session::NewWatch {
         thread: &thread,
         drive: true,
-        opted_out: false,
     };
     let report = spawn_with_watch(db, &args(extra), env, Some(watch))
         .await

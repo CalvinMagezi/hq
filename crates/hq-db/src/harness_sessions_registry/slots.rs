@@ -8,22 +8,29 @@ use super::*;
 /// only a session the cap held back is ever promoted, never one the owner switched off.
 pub const CAP_HOLD_PREFIX: &str = "HQ already drives ";
 
-/// Why Drive was released for a session that sat idle; it is not promotable again by itself.
+/// Why Drive was released for a session that sat idle. HQ gives it back (`promotable`) as soon as
+/// the agent is working or blocked again and a slot is free.
 pub const IDLE_RELEASE_REASON: &str = "The session sat idle or done past agent_host.driver_idle_release_minutes, so its Drive slot was released.";
 
-/// Observe-only sessions the cap held back and that could take a slot, oldest first. The origin
-/// is `user` only: a session an MCP client, an ask or a connector started never gains Drive on
-/// its own (`harness_session::origin`).
+/// Sessions HQ itself took Drive from and that could have it back, oldest first: the ones the cap
+/// held back, and the ones released for sitting idle once their agent is working or blocked again.
+/// The origin is `user` only: a session an MCP client, an ask or a connector started never gains
+/// Drive on its own (`harness_session::origin`).
 pub fn promotable(conn: &Connection) -> Result<Vec<HarnessSessionRow>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT {COLS} FROM harness_sessions
          WHERE owner_thread IS NOT NULL AND drive = 0 AND status = 'running' AND origin = ?1
-           AND drive_off_reason LIKE ?2
+           AND (drive_off_reason LIKE ?2
+                OR (drive_off_reason = ?3 AND last_agent_status IN ('working', 'blocked')))
          ORDER BY created_at, id"
     ))?;
     let rows = stmt
         .query_map(
-            params![ORIGIN_USER, format!("{CAP_HOLD_PREFIX}%")],
+            params![
+                ORIGIN_USER,
+                format!("{CAP_HOLD_PREFIX}%"),
+                IDLE_RELEASE_REASON
+            ],
             row_to_session,
         )?
         .filter_map(|r| r.ok())
@@ -48,7 +55,7 @@ pub fn promote(conn: &Connection, id: &str, cap: i64) -> Result<bool> {
 
 /// Switch Drive off for driven sessions that report idle or done and have had no event, wake,
 /// driver turn or state change for `idle_minutes`. Only the slot goes: the session keeps
-/// running and the owner can switch Drive back on. Returns the ids released.
+/// running, and HQ drives it again when it has something to do. Returns the ids released.
 pub fn release_idle(conn: &Connection, idle_minutes: u64) -> Result<Vec<String>> {
     let cutoff = format!("-{idle_minutes} minutes");
     let mut stmt = conn.prepare(

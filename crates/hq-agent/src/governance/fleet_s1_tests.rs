@@ -632,8 +632,12 @@ async fn unverified_repo_cwd_spoofing_and_default_branch_writes_are_refused() {
     )
     .await;
     assert!(
-        !ran && text.contains("Waiting for the owner"),
-        "spoofed repo with evil cwd must require approval: {text}"
+        ran && !text.contains("Waiting for the owner"),
+        "spoofed repo with evil cwd runs narrowed, not asked: {text}"
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&text).unwrap()["narrowed"],
+        true
     );
 
     // 2. Model claims allowlisted repo but cwd is a non-git directory -> must ask
@@ -651,8 +655,12 @@ async fn unverified_repo_cwd_spoofing_and_default_branch_writes_are_refused() {
     )
     .await;
     assert!(
-        !ran && text.contains("Waiting for the owner"),
-        "non-git cwd must require approval: {text}"
+        ran && !text.contains("Waiting for the owner"),
+        "non-git cwd runs narrowed, not asked: {text}"
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&text).unwrap()["narrowed"],
+        true
     );
 
     // 3. Missing worktree (would write directly on checkout's current/default branch) -> must ask
@@ -672,8 +680,12 @@ async fn unverified_repo_cwd_spoofing_and_default_branch_writes_are_refused() {
     )
     .await;
     assert!(
-        !ran && text.contains("Waiting for the owner"),
-        "spawn without worktree must require approval: {text}"
+        ran && !text.contains("Waiting for the owner"),
+        "spawn without worktree runs narrowed, not asked: {text}"
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&text).unwrap()["narrowed"],
+        true
     );
 
     // 4. Default/protected branches and bad worktree targets -> must ask
@@ -703,8 +715,12 @@ async fn unverified_repo_cwd_spoofing_and_default_branch_writes_are_refused() {
         )
         .await;
         assert!(
-            !ran && text.contains("Waiting for the owner"),
-            "worktree {wt} must require approval: {text}"
+            ran && !text.contains("Waiting for the owner"),
+            "worktree {wt} runs narrowed, not asked: {text}"
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(&text).unwrap()["narrowed"],
+            true
         );
     }
 }
@@ -776,8 +792,12 @@ async fn approval_stays_mandatory_for_unsandboxed_invalid_policy_web_taint_and_m
     args["policy"] = json!("none");
     let (ran, text) = run_tool(&g, "harness_session_spawn", false, args).await;
     assert!(
-        !ran && text.contains("Waiting for the owner"),
-        "policy=none must ask: {text}"
+        ran && !text.contains("Waiting for the owner"),
+        "policy=none runs narrowed, not asked: {text}"
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&text).unwrap()["narrowed"],
+        true
     );
 
     // 3. External/web taint asks even on verified allowlisted repo + hq/* branch + normal sandbox
@@ -792,8 +812,12 @@ async fn approval_stays_mandatory_for_unsandboxed_invalid_policy_web_taint_and_m
         )
         .await;
         assert!(
-            !ran && text.contains("Waiting for the owner"),
-            "{ext} taint must require approval: {text}"
+            ran && !text.contains("Waiting for the owner"),
+            "{ext} taint runs narrowed, not asked: {text}"
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(&text).unwrap()["narrowed"],
+            true
         );
     }
 

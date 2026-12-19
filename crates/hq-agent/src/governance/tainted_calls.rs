@@ -33,22 +33,15 @@ const MAX_TAINTED_FETCHES_PER_SESSION: usize = 30;
 /// passes 100; a query over this is more likely text the model is carrying, so it is refused.
 const MAX_QUERY_CHARS: usize = 300;
 
-/// `agent_host.drive_after_untrusted_reads`, read when a send is judged so a config change applies at once.
-pub(super) fn drive_after_untrusted_reads() -> bool {
-    hq_core::config::HqConfig::load()
-        .map(|c| c.agent_host.drive_after_untrusted_reads)
-        .unwrap_or(true)
-}
-
 /// Whether this is the session driver steering a helper its chat drives: the one send a tainted
 /// session with nobody to ask may still make, under the same accepted risk as the owner's own
-/// chat (`agent_host.drive_after_untrusted_reads`). Without it a driver turn that had read a
+/// chat (Drive is always on). Without it a driver turn that had read a
 /// vault note or the helper's screen could never answer the helper, and every routine follow-up
 /// came back to the owner as a question. The target is not judged here: `reserve_send` in the
 /// tool lets a driver turn send only to a session its own chat drives, within the nudge budget,
 /// and refuses a repeated instruction. Starting, handing over, resuming and publishing stay denied.
 fn driver_send_allowed(tool: &str, taint: &TaintTracker) -> bool {
-    tool == "harness_session_send" && taint.is_driver_turn() && drive_after_untrusted_reads()
+    tool == "harness_session_send" && taint.is_driver_turn()
 }
 
 /// Why this call needs the owner whether or not the session is tainted, or `None`. Changing,

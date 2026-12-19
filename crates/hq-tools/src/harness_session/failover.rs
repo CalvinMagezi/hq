@@ -1080,7 +1080,6 @@ async fn try_attempt(
     let watch = thread.as_deref().map(|t| NewWatch {
         thread: t,
         drive: was_driving,
-        opted_out: false,
     });
     let parent = row
         .parent_session_id

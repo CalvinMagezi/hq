@@ -220,8 +220,6 @@ pub(crate) struct SpawnBody {
     note: Option<String>,
     /// A GitHub repository (`owner/name`) to work in, named in its first message.
     repo: Option<String>,
-    /// `false` starts it without HQ driving it. Left out, it follows `agent_host.drive_new_watches`.
-    drive: Option<bool>,
 }
 
 /// Reads a note to hand to a helper, refusing anything but an ordinary path in the vault.
@@ -447,10 +445,6 @@ async fn spawn(state: &Arc<WsState>, body: SpawnBody) -> Result<Value, ApiError>
         .db
         .with_conn(|c| Ok(hq_db::chat::main_thread(c)?.thread_id))
         .map_err(ApiError::internal)?;
-    let opted_out = body.drive == Some(false);
-    let drive_new = hq_core::config::HqConfig::load()
-        .map(|c| c.agent_host.drive_new_watches)
-        .unwrap_or(true);
     let db = Arc::new(state.db.clone());
     let report = harness::spawn_with(
         &db,
@@ -464,8 +458,7 @@ async fn spawn(state: &Arc<WsState>, body: SpawnBody) -> Result<Value, ApiError>
             mission_id: task.as_deref(),
             watch: Some(NewWatch {
                 thread: &main_chat,
-                drive: drive_new && !opted_out,
-                opted_out,
+                drive: true,
             }),
             parent: None,
             goal: GoalText {
@@ -761,7 +754,6 @@ mod tests {
                 task_id: Some("NOPE-999".into()),
                 note: None,
                 repo: None,
-                drive: None,
             }),
         )
         .await;
@@ -833,7 +825,6 @@ mod tests {
             task_id: None,
             note: None,
             repo: None,
-            drive: None,
         };
         for bad in [
             body("  ", None, None),

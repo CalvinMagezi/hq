@@ -269,6 +269,9 @@ async fn handle_due(
     }
     if row.drive {
         if let Some(stop) = driver_guard(state, &row, task.as_ref(), &reason, cfg) {
+            if is_stuck_stop(&stop) && hand_stuck_helper_over(state, &row).await {
+                return;
+            }
             switch_off(state, &row, task.as_ref(), &reason, &stop);
             return;
         }
@@ -706,6 +709,37 @@ fn track_progress(state: &WsState, row: &HarnessSessionRow) -> i64 {
     streak
 }
 
+const NUDGE_STOP: &str = "The nudge budget is used";
+const KEY_STOP: &str = "The key allowance is used";
+
+/// A stop that says this helper is stuck, not finished or over: HQ's own limits ran out on it.
+/// HQ answers one by handing the work to a fresh helper (a new budget on another lane) instead of
+/// leaving it with nobody to steer it.
+fn is_stuck_stop(stop: &str) -> bool {
+    stop.starts_with(NUDGE_STOP)
+        || stop.starts_with(KEY_STOP)
+        || (stop.starts_with("The last ") && stop.contains("showed no new tool activity"))
+}
+
+/// Hands a stuck helper's work to the next lane through the same handover a stalled helper gets.
+/// True when the work moved; any other answer (the task blocked, a person needed, no lane free)
+/// leaves the caller to say so.
+async fn hand_stuck_helper_over(state: &WsState, row: &HarnessSessionRow) -> bool {
+    use hq_tools::harness_session::handover::{decide::Cause, live::supervisor_command};
+    let db = Arc::new(state.db.clone());
+    let cause = Cause::LaneFailure {
+        kind: "stalled".into(),
+        sig: None,
+    };
+    match supervisor_command(&db, &row.id, cause).await {
+        Ok(report) => report["handover"] == "moved",
+        Err(e) => {
+            tracing::info!(session = %row.id, error = %e, "session-driver: a stuck helper could not be handed over");
+            false
+        }
+    }
+}
+
 /// Why Drive must stop for this session now, from limits the model does not control.
 fn driver_guard(
     state: &WsState,
@@ -733,14 +767,14 @@ fn driver_guard(
     let budget = cfg.nudge_budget();
     if row.nudges_sent >= budget {
         return Some(format!(
-            "The nudge budget is used: HQ sent this session {} of {budget} instructions.",
+            "{NUDGE_STOP}: HQ sent this session {} of {budget} instructions.",
             row.nudges_sent
         ));
     }
     let keys = cfg.key_allowance();
     if row.keys_sent >= keys {
         return Some(format!(
-            "The key allowance is used: HQ pressed {} of {keys} keys in this session.",
+            "{KEY_STOP}: HQ pressed {} of {keys} keys in this session.",
             row.keys_sent
         ));
     }
@@ -771,7 +805,7 @@ fn switch_off(
     let stopped = state.db.with_conn(|c| {
         let was_driving = registry::stop_drive(c, &row.id, registry::ACTOR_GUARD, stop)?;
         if let (true, Some(t)) = (was_driving, task) {
-            let body = format!("HQ switched Drive off for session `{}`: {stop} Read it with `harness_session_logs`; the user can switch Drive back on.", row.id);
+            let body = format!("HQ stopped driving session `{}`: {stop} Read it with `harness_session_logs`. HQ drives it again when it can.", row.id);
             hq_db::tasks::add_comment(c, &t.id, "harness-session", &body, None)?;
         }
         Ok(was_driving)
@@ -798,7 +832,7 @@ fn switch_off(
         .as_deref()
         .map_or(String::new(), |s| format!(" Its agent status was {s}."));
     let note = format!(
-        "**Drive switched off for session {}.** {stop} The session last reported {reported}.{status}{} Review it before HQ steers it again; switch Drive back on in the Watching panel to continue.",
+        "**HQ stopped driving session {}.** {stop} The session last reported {reported}.{status}{} It stays running. Write to it, here or in Helpers, and HQ drives it again with a fresh budget.",
         session_name(row),
         task_sentence(task)
     );
@@ -939,7 +973,7 @@ pub(crate) fn update_text(row: &HarnessSessionRow, task: Option<&Task>, reason: 
             .filter(|r| !r.trim().is_empty())
             .map_or(String::new(), |r| format!(" ({})", r.trim_end_matches('.')));
         text.push_str(&format!(
-            "\n\nNothing was sent: Drive is off for this session{why}. Switch it on in the Watching panel and HQ carries on with it."
+            "\n\nNothing was sent: HQ is not driving this session right now{why}. Write to it, and HQ drives it again."
         ));
     }
     text

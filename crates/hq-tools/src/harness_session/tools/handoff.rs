@@ -46,7 +46,6 @@ impl HqTool for HarnessSessionHandoffTool {
                 "prompt": { "type": "string", "description": "First prompt typed into the session. Default: the task title, description and acceptance criteria." },
                 "space_id": { "type": "string", "description": "Space slug to file a new task in (default personal)" },
                 "initiative": { "type": "string", "description": "Initiative name to file a new task under (default Inbox)" },
-                "drive": { "type": "boolean", "description": "false starts the thread watching without HQ driving the session. Omit to follow agent_host.drive_new_watches." }
             },
             "required": ["harness"]
         })
@@ -116,12 +115,7 @@ impl HqTool for HarnessSessionHandoffTool {
                 initiative: owned("initiative"),
                 // A handoff from an hq_ask reply or over the handoff key never starts out driving,
                 // so a handoff-key holder cannot fill the driven-session cap and starve the owner.
-                drive_new: handoff_drives_new(
-                    cfg.agent_host.drive_new_watches,
-                    &args,
-                    self.chat.as_ref(),
-                ),
-                drive_opted_out: args.get("drive").and_then(Value::as_bool) == Some(false),
+                drive_new: handoff_drives_new(&args, self.chat.as_ref()),
                 model: owned("model"),
                 purpose: crate::harness_session::Purpose::parse_opt(
                     args.get("purpose").and_then(Value::as_str),
@@ -168,16 +162,14 @@ impl HqTool for HarnessSessionHandoffTool {
     }
 }
 
-/// Whether a handoff may start its session driven: not from the handoff key (so its holder cannot
-/// fill the driven-session cap), not from a claude.ai connector for the same reason, and not from
-/// an `hq_ask` reply.
+/// Whether a handoff starts its session driven: always when HQ starts it, and never from the
+/// handoff key, a claude.ai connector or an `hq_ask` reply, so their holders cannot fill the
+/// driven-session cap and starve the owner.
 pub(in crate::harness_session) fn handoff_drives_new(
-    default_on: bool,
     args: &Value,
     chat: Option<&WatchingChat>,
 ) -> bool {
-    default_on
-        && !crate::harness_session::is_handoff_scope(args)
+    !crate::harness_session::is_handoff_scope(args)
         && crate::harness_session::connector_label(args).is_none()
         && !chat.is_some_and(|c| c.from_ask)
 }

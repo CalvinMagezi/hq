@@ -70,17 +70,6 @@ export function useThreadSessions(threadId: string | null, active: boolean, poll
   const replaceSessions = (tid: string, update: (list: WatchedSession[]) => WatchedSession[]) =>
     setLoaded((prev) => (prev && prev.threadId === tid ? { threadId: tid, sessions: update(prev.sessions) } : prev))
 
-  const setDrive = (id: string, drive: boolean) =>
-    withBusy(
-      id,
-      async () => {
-        const tid = currentThread.current
-        const updated = await sessionsApi.setDrive(id, drive)
-        if (tid) replaceSessions(tid, (list) => list.map((s) => (s.id === id ? updated : s)))
-      },
-      drive ? t('chat_say_yes_failed_on') : t('chat_say_yes_failed_off'),
-    )
-
   const unwatch = (id: string) =>
     withBusy(
       id,
@@ -92,5 +81,5 @@ export function useThreadSessions(threadId: string | null, active: boolean, poll
       t('chat_unwatch_failed'),
     )
 
-  return { sessions, busy, setDrive, unwatch }
+  return { sessions, busy, unwatch }
 }

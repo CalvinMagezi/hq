@@ -277,7 +277,6 @@ impl HqTool for HarnessSessionLinkTool {
             "properties": {
                 "session_id": { "type": "string" },
                 "task_id": { "type": "string", "description": "HQ task id or display id such as FR-053. Must exist and not be complete." },
-                "drive": { "type": "boolean", "description": "Web chat only. Omit to follow the default (a session no chat watched starts with Drive on); false starts the watch with Drive off, or stops driving a session this chat already drives." },
                 "continue": { "type": "boolean", "description": "When the session moves from another task, send it \"Continue with <task id>: <title>. Its acceptance is on the task.\" (never the task's description)" }
             },
             "required": ["session_id", "task_id"]
@@ -301,7 +300,7 @@ impl HqTool for HarnessSessionLinkTool {
                 &db,
                 &id,
                 &task,
-                chat.as_ref().map(|c| c.new_watch(&args)),
+                chat.as_ref().map(|c| c.new_watch()),
                 tell,
                 chat.as_ref(),
             )
@@ -321,14 +320,13 @@ impl HqTool for HarnessSessionWatchTool {
         "harness_session_watch"
     }
     fn description(&self) -> &str {
-        "Have this web chat watch a harness session: its finished turns, blocks and exit post into this chat instead of Telegram, and it shows in the chat's Watching panel. A session no chat watched starts with Drive on (HQ answering it and approving its prompts toward its task) unless you pass drive=false; one this chat already watches keeps its Drive switch, and one taken from another chat starts with Drive off. Only the user turns Drive back on, with the switch in that panel; drive=false stops driving. Only available in a web chat."
+        "Have this web chat watch a harness session: its finished turns, blocks and exit post into this chat instead of Telegram, and it shows in the chat's Watching panel. HQ drives what it watches (answering it and approving its prompts toward its task); Drive is HQ's own and has no switch. Only available in a web chat."
     }
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
                 "session_id": { "type": "string" },
-        "drive": { "type": "boolean", "description": "Web chat only. Omit to follow the default (a session no chat watched starts with Drive on); false starts the watch with Drive off, or stops driving a session this chat already drives." }
             },
             "required": ["session_id"]
         })
@@ -342,17 +340,10 @@ impl HqTool for HarnessSessionWatchTool {
                 "harness_session_watch only works from a web chat; this session has no chat thread"
             );
         };
-        // An explicit true could re-enable Drive the user switched off, so only
-        // the default or the user's switch turns it on.
-        if args.get("drive").and_then(Value::as_bool) == Some(true) {
-            anyhow::bail!(
-                "drive=true is not accepted: omit drive to watch with the default (Drive on for a session no chat watched), and the user turns Drive on for any other with the switch in this chat's Watching panel. The session is not watched yet"
-            );
-        }
         let db = self.db.clone();
         let id = arg_str(&args, "session_id");
         tokio::task::spawn_blocking(move || {
-            crate::harness_session::watch(&db, &id, chat.new_watch(&args))
+            crate::harness_session::watch(&db, &id, chat.new_watch())
         })
         .await?
     }
@@ -369,7 +360,7 @@ impl HqTool for HarnessSessionGoalTool {
         "harness_session_goal"
     }
     fn description(&self) -> &str {
-        "Record what a harness session is for (`goal`) and what would be observable when it is met (`done_criteria`), for a session launched without them or whose aim changed. HQ drives a session only while both are specific enough to judge completion (not empty, not a placeholder, not just the goal repeated); editing them so they no longer are switches HQ to observing. A session exiting or going idle is never evidence the goal was met, and a person reviews the work. Every change is audited."
+        "Record what a harness session is for (`goal`) and what would be observable when it is met (`done_criteria`), for a session launched without them or whose aim changed. HQ drives the session by these, so make both specific (not empty, not a placeholder, not just the goal repeated); text too thin to judge completion by is filled in by HQ, and Drive stays on. A session exiting or going idle is never evidence the goal was met, and a person reviews the work. Every change is audited."
     }
     fn parameters(&self) -> Value {
         json!({
@@ -419,64 +410,6 @@ impl HqTool for HarnessSessionGoalTool {
     }
 }
 
-pub struct HarnessSessionModeTool {
-    pub(super) db: Arc<Database>,
-    pub(super) chat: Option<WatchingChat>,
-}
-
-#[async_trait]
-impl HqTool for HarnessSessionModeTool {
-    fn name(&self) -> &str {
-        "harness_session_mode"
-    }
-    fn description(&self) -> &str {
-        "Switch HQ between `drive` (answering the session and approving its prompts toward its goal) and `observe` (watching and reporting only) for a session this chat watches. `observe` always works and takes effect at once. `drive` needs a live session and a goal and definition of done that pass the drive gate (see harness_session_goal); otherwise HQ stays observing and the result says what is missing. Only HQ's steering changes: the agent is never paused or stopped by this, use harness_session_stop for that. Only available in a web chat."
-    }
-    fn parameters(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "session_id": { "type": "string" },
-                "mode": { "type": "string", "enum": ["drive", "observe"] }
-            },
-            "required": ["session_id", "mode"]
-        })
-    }
-    fn category(&self) -> &str {
-        "harness"
-    }
-    async fn execute(&self, args: Value) -> Result<Value> {
-        let Some(chat) = self.chat.clone() else {
-            anyhow::bail!(
-                "harness_session_mode only works from a web chat; this session has no chat thread"
-            );
-        };
-        let drive = match arg_str(&args, "mode").as_str() {
-            "drive" => true,
-            "observe" => false,
-            other => anyhow::bail!("mode must be `drive` or `observe`, not '{other}'"),
-        };
-        if drive && (chat.driver_turn || chat.from_ask) {
-            anyhow::bail!(
-                "this turn cannot turn Drive on; only the user can, with the switch in the Watching panel"
-            );
-        }
-        let untrusted = chat.untrusted_blocks_drive(&args);
-        let db = self.db.clone();
-        let id = arg_str(&args, "session_id");
-        tokio::task::spawn_blocking(move || {
-            let req = crate::harness_session::ModeRequest {
-                thread: &chat.thread,
-                drive,
-                untrusted,
-                actor: registry::ACTOR_HQ,
-            };
-            crate::harness_session::set_mode(&db, &id, req)
-        })
-        .await?
-    }
-}
-
 pub struct HarnessSessionAttachTool {
     pub(super) db: Arc<Database>,
     pub(super) chat: Option<WatchingChat>,
@@ -488,7 +421,7 @@ impl HqTool for HarnessSessionAttachTool {
         "harness_session_attach"
     }
     fn description(&self) -> &str {
-        "Attach this web chat to a coding agent the host already runs that HQ did not launch here, such as one the user started by hand (find it with host_agents). It becomes a tracked session this chat watches, observation-only: give it a goal and definition of done with harness_session_goal, then harness_session_mode to drive. A host that is unreachable or an agent that is gone is reported as such, never pretended attached. Only available in a web chat."
+        "Attach this web chat to a coding agent the host already runs that HQ did not launch here, such as one the user started by hand (find it with host_agents). It becomes a tracked session this chat watches, observation-only until it has a goal: give it a goal and definition of done with harness_session_goal and HQ starts driving it. A host that is unreachable or an agent that is gone is reported as such, never pretended attached. Only available in a web chat."
     }
     fn parameters(&self) -> Value {
         json!({

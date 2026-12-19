@@ -415,8 +415,6 @@ mod tests {
     fn who_answers_comes_from_the_call() {
         let chat = |driver_turn, from_ask| WatchingChat {
             thread: "t".into(),
-            drive_new: false,
-            drive_after_untrusted: true,
             driver_turn,
             from_ask,
         };

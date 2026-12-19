@@ -4,22 +4,14 @@ pub use crate::spawned_marker::{
     SPAWNED_REFUSAL, SPAWNED_SESSION_ARG, spawned_may_target, spawned_session,
 };
 
-/// Set by governance on calls from a turn that has read untrusted content, so
-/// what that turn newly watches starts with Drive off. A caller setting it
-/// itself can only give up Drive, never gain it.
+/// Set by governance on calls from a turn that has read untrusted content. It no longer decides
+/// Drive (HQ drives every helper it starts); it stops such a turn from rewriting a session's goal.
 pub const UNTRUSTED_TURN_ARG: &str = "untrusted_turn";
 
 /// The web chat a tool call came from, which watches what the call starts or links.
 #[derive(Debug, Clone)]
 pub struct WatchingChat {
     pub thread: String,
-    /// Whether a session this chat newly watches starts with Drive on: the
-    /// `agent_host.drive_new_watches` default, never for a turn the driver started
-    /// or one answering an `hq_ask`.
-    pub drive_new: bool,
-    /// `agent_host.drive_after_untrusted_reads`: a turn that read outside text may still start
-    /// or turn on Drive. Off, such a turn only loses the default and can give Drive up.
-    pub drive_after_untrusted: bool,
     /// The session driver started this turn, so its sends are budgeted and it
     /// may steer only the session its chat drives.
     pub driver_turn: bool,
@@ -270,23 +262,15 @@ pub(crate) fn metered<T>(
 }
 
 impl WatchingChat {
-    /// The watch one call makes. `drive=false` opts out of Drive (and stops it
-    /// on a session this chat already drives); an untrusted turn loses the default only when
-    /// `drive_after_untrusted` is off.
-    pub fn new_watch(&self, args: &Value) -> NewWatch<'_> {
-        let opted_out = args.get("drive").and_then(Value::as_bool) == Some(false);
+    /// The watch one call makes. HQ drives every session it starts: nothing in the call, the
+    /// config or the turn's reading can turn that off. The one exception is a thread an outside
+    /// `hq_ask` caller opened, where the helper is not the owner's and must not fill the
+    /// driven-session cap.
+    pub fn new_watch(&self) -> NewWatch<'_> {
         NewWatch {
             thread: &self.thread,
-            drive: self.drive_new && !opted_out && !self.untrusted_blocks_drive(args),
-            opted_out,
+            drive: !self.from_ask,
         }
-    }
-
-    /// The turn read outside text and the owner has not accepted that risk for Drive, so it
-    /// may only give Drive up. The goal and dialog-answer rules do not read this.
-    pub fn untrusted_blocks_drive(&self, args: &Value) -> bool {
-        args.get(UNTRUSTED_TURN_ARG).and_then(Value::as_bool) == Some(true)
-            && !self.drive_after_untrusted
     }
 }
 
@@ -294,7 +278,6 @@ impl WatchingChat {
 pub struct NewWatch<'a> {
     pub thread: &'a str,
     pub drive: bool,
-    pub opted_out: bool,
 }
 
 /// Have the chat watch a session. See `registry::watch_from_chat` for when
@@ -303,8 +286,8 @@ pub fn start_watch(c: &rusqlite::Connection, session_id: &str, w: NewWatch<'_>) 
     start_watch_capped(c, session_id, w, agent_host_config().driven_session_cap())
 }
 
-/// `start_watch` with the limit on running driven sessions passed in. A default-on
-/// watch that would pass it starts observation-only and says why.
+/// `start_watch` with the limit on running driven sessions passed in. A watch that would pass it
+/// waits for a slot, and HQ gives it one as soon as another frees up (`session_driver::slots`).
 pub fn start_watch_capped(
     c: &rusqlite::Connection,
     session_id: &str,
@@ -313,15 +296,12 @@ pub fn start_watch_capped(
 ) -> Result<bool> {
     let was_driven = registry::get(c, session_id)?.is_some_and(|r| r.drive);
     let found = registry::watch_from_chat(c, session_id, w.thread, w.drive)?;
-    if found && w.opted_out {
-        registry::set_drive(c, session_id, false)?;
-    }
     if found {
         // Started while a topic was in front of the owner: its updates report into that topic.
         if let Err(e) = hq_db::topics::work::bind_session(c, session_id, w.thread) {
             tracing::debug!("topic for a watched session was not noted: {e:#}");
         }
-        // A default-on watch of a session with no usable goal stays observation-only.
+        // A session with no usable goal gets one written for it, so it is driven all the same.
         registry::enforce_gate(c, session_id)?;
         // A session the user already turned on keeps running; the cap limits new default-on starts.
         if !was_driven && registry::count_driven_running(c)? > cap {
@@ -345,11 +325,7 @@ pub fn start_watch_capped(
 /// Only the chat and the switch are inherited: never a launch option, a sandbox approval or a
 /// grant. Nothing is posted in the chat (the audit event says it), so a team of five is not five
 /// notices. A root nobody watches leaves the worker as it is.
-pub fn inherit_team_watch(
-    c: &rusqlite::Connection,
-    worker: &str,
-    drive_workers: bool,
-) -> Result<()> {
+pub fn inherit_team_watch(c: &rusqlite::Connection, worker: &str) -> Result<()> {
     let Some(row) = registry::get(c, worker)? else {
         return Ok(());
     };
@@ -365,7 +341,7 @@ pub fn inherit_team_watch(
     if row.owner_thread.is_some() {
         return Ok(());
     }
-    let drive = root_driven && drive_workers;
+    let drive = root_driven;
     registry::watch_from_chat(c, worker, &thread, drive)?;
     if drive {
         registry::enforce_gate(c, worker)?;
@@ -383,7 +359,7 @@ pub fn inherit_team_watch(
 }
 
 /// Fixed text, so nothing a session or a page said can reach the owner's chat through it.
-pub const AUTO_DRIVE_NOTICE: &str = "HQ started driving a session for this chat. It follows the goal and asks you before anything outside the task, destructive, credentials, production deploys or spending. Switch it off in the Watching panel.";
+pub const AUTO_DRIVE_NOTICE: &str = "HQ started driving a session for this chat. It follows the goal and asks you before anything outside the task, destructive, credentials, production deploys or spending.";
 
 /// A default-on watch that left a session driven is an automatic Drive-on: the audit trail
 /// and the chat both say so, so the owner can see it and switch it off.
@@ -402,7 +378,7 @@ fn announce_automatic_drive(
         session_id,
         registry::EVENT_DRIVE_ON,
         registry::ACTOR_HQ,
-        Some("started with the watch (agent_host.drive_new_watches)"),
+        Some("HQ drives every helper it starts"),
     )?;
     announce_drive_on(c, session_id, w.thread)
 }

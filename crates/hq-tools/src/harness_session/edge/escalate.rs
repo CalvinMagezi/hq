@@ -419,7 +419,6 @@ impl Escalator for LiveEscalator {
                 grace_secs: crate::harness_session::handover::decide::DEFAULT_GRACE_SECS,
                 now: chrono::Utc::now().timestamp(),
                 target_folder: None,
-                untrusted_turn: false,
             },
         )
         .await

@@ -12,7 +12,7 @@ const settings = {
   safety: { bash_sandbox: 'best_effort', bash_network: true, skills_write_approval: false, web_allowed_origins: [] },
   limits: { chat_turn_timeout_secs: 600, turn_ack_timeout_secs: 270, background_turn_max_days: 5, background_progress_secs: null },
   integrations: { remote_mcp: [], searxng_host: null, web_search_native: true, disk_watchdog_enabled: true },
-  agent_host: { default_host: 'local', hosts: [], sandbox_mode: 'process', sandbox_profile: 'open', sandbox_hide_credentials: true, sandbox_extra_domains: 2, idle_reap_hours: 4, drive_new_watches: true, driver_checkin_minutes: 5, driver_nudge_budget: 6, driver_no_progress_limit: 3 },
+  agent_host: { default_host: 'local', hosts: [], sandbox_mode: 'process', sandbox_profile: 'open', sandbox_hide_credentials: true, sandbox_extra_domains: 2, idle_reap_hours: 4, driver_checkin_minutes: 5, driver_nudge_budget: 6, driver_no_progress_limit: 3 },
 } as unknown as HqSettings
 
 test('the safe box reads On · open and passwords hidden Yes, with no config words', () => {

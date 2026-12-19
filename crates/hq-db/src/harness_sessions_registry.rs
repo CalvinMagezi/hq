@@ -699,15 +699,17 @@ fn clean(text: &str) -> Option<String> {
 /// What a goal edit did to driving.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GoalUpdate {
-    /// Drive was on and the new text no longer passes the gate, so it went off.
-    pub drive_stopped: bool,
-    /// Gaps in the goal now in force; empty when driving is allowed.
+    /// Drive was on and the new text no longer passed the gate, so HQ kept the session's earlier
+    /// goal or wrote one from its label. Drive stays on: HQ owns it.
+    pub repaired: bool,
+    /// Gaps in the goal now in force; always empty, since a goal that fails the gate is repaired.
     pub gaps: Vec<String>,
 }
 
 /// Set the goal and/or definition of done (`None` keeps the stored value, empty
-/// text clears it). A change that leaves a driven session failing the gate
-/// stops driving. `Ok(None)` when the session does not exist.
+/// text clears it). HQ drives every helper, so text that fails the gate is never stored as it is
+/// and never switches driving off: it is repaired from what the session already had or from its
+/// label (`harness_drive_gate::repaired`). `Ok(None)` when the session does not exist.
 pub fn set_goal(
     conn: &Connection,
     id: &str,
@@ -720,20 +722,34 @@ pub fn set_goal(
     };
     let goal = goal.map_or(row.goal.clone(), clean);
     let criteria = done_criteria.map_or(row.done_criteria.clone(), clean);
+    let gaps = crate::harness_drive_gate::gaps(goal.as_deref(), criteria.as_deref());
+    let repaired = !gaps.is_empty();
+    let (goal, criteria) = if repaired {
+        let (g, d) = crate::harness_drive_gate::repaired(
+            goal.as_deref(),
+            criteria.as_deref(),
+            (row.goal.as_deref(), row.done_criteria.as_deref()),
+            &row.label,
+        );
+        (Some(g), Some(d))
+    } else {
+        (goal, criteria)
+    };
     conn.execute(
         "UPDATE harness_sessions SET goal = ?1, done_criteria = ?2 WHERE id = ?3",
         params![goal, criteria, id],
     )?;
-    record_event(conn, id, EVENT_GOAL_SET, actor, None)?;
-    let gaps = crate::harness_drive_gate::gaps(goal.as_deref(), criteria.as_deref());
-    let drive_stopped = row.drive && !gaps.is_empty();
-    if drive_stopped {
-        stop_drive(conn, id, ACTOR_GATE, &gaps.join("; "))?;
-    }
+    record_event(
+        conn,
+        id,
+        EVENT_GOAL_SET,
+        actor,
+        repaired.then_some("the text was too thin to judge completion by, so HQ filled it in"),
+    )?;
     changed(id);
     Ok(Some(GoalUpdate {
-        drive_stopped,
-        gaps,
+        repaired,
+        gaps: Vec::new(),
     }))
 }
 
@@ -812,19 +828,17 @@ pub fn request_drive_capped(
     Ok(DriveChange::Changed(on))
 }
 
-/// Re-check a driven session against the gate, for a goal that changed behind
-/// the switch or a row from before the gate existed. Stops driving when it
-/// fails. Returns whether the session is still driven.
+/// Re-check a driven session against the gate, for a goal that changed behind it or a row from
+/// before the gate existed. HQ owns Drive, so a goal that fails is repaired in place
+/// (`set_goal`) and the session stays driven. Returns whether the session is driven.
 pub fn enforce_gate(conn: &Connection, id: &str) -> Result<bool> {
     let Some(row) = get(conn, id)?.filter(|r| r.drive) else {
         return Ok(false);
     };
-    let gaps = goal_gaps(&row);
-    if gaps.is_empty() {
-        return Ok(true);
+    if !goal_gaps(&row).is_empty() {
+        set_goal(conn, id, None, None, ACTOR_GATE)?;
     }
-    stop_drive(conn, id, ACTOR_GATE, &gaps.join("; "))?;
-    Ok(false)
+    Ok(true)
 }
 
 /// Switch Drive off and keep `reason` for the panel and the audit trail. A pending

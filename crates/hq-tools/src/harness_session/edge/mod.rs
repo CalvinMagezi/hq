@@ -394,7 +394,7 @@ async fn spawn_inner(
             label,
             cwd,
         );
-        let watch_owned = watch.map(|w| (w.thread.to_string(), w.drive, w.opted_out));
+        let watch_owned = watch.map(|w| (w.thread.to_string(), w.drive));
         let fixes = i64::from(env.limits.max_fixes);
         db.with_conn(move |c| {
             registry::insert(
@@ -434,14 +434,13 @@ async fn spawn_inner(
                 "hq",
                 Some(&json!({ "repo": repo, "branch": branch }).to_string()),
             )?;
-            if let Some((thread, drive, opted_out)) = &watch_owned {
+            if let Some((thread, drive)) = &watch_owned {
                 crate::harness_session::start_watch(
                     c,
                     &id,
                     crate::harness_session::NewWatch {
                         thread,
                         drive: *drive,
-                        opted_out: *opted_out,
                     },
                 )?;
             }

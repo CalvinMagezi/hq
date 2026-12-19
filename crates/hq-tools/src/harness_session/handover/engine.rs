@@ -98,8 +98,6 @@ pub struct Request {
     /// Where `hq-edge` work goes back to: the owner's computer (a host name) and the repository
     /// folder on it. Both are needed for `EdgeToLaptop`; nothing is guessed.
     pub target_folder: Option<String>,
-    /// The calling turn read outside text: the chat it watches from is not handed Drive.
-    pub untrusted_turn: bool,
 }
 
 fn canon(name: &str) -> String {
@@ -546,7 +544,6 @@ async fn go(db: &Arc<Database>, world: &dyn World, req: &Request, g: &Go) -> Res
         })?;
     }
     let thread = row.owner_thread.clone();
-    let was_driving = row.drive;
     match world.stop(row).await {
         Ok(()) => {}
         // Its computer is gone: nothing can be closed there, and the work is on the remote.
@@ -630,15 +627,7 @@ async fn go(db: &Arc<Database>, world: &dyn World, req: &Request, g: &Go) -> Res
             );
         }
     };
-    rebind(
-        db,
-        row,
-        &new_id,
-        thread.as_deref(),
-        was_driving && !req.untrusted_turn,
-        &packet,
-        to,
-    )?;
+    rebind(db, row, &new_id, thread.as_deref(), true, &packet, to)?;
     audit(
         db,
         &task.id,

@@ -36,8 +36,6 @@ const ZONE_B_TOOLS: &[&str] = &[
     "git_commit",
     "git_pr",
     "github_write",
-    // Pushes the branch, stops one helper and starts the next: work leaves HQ.
-    "harness_session_handover",
     "task_delete",
     "host_send",
     "host_run",

@@ -815,10 +815,6 @@ fn session_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             post(sessions_api::adopt_handler),
         )
         .route(
-            "/api/harness-sessions/{id}/drive",
-            post(sessions_api::set_drive_handler),
-        )
-        .route(
             "/api/harness-sessions/{id}/goal",
             post(sessions_api::set_goal_handler),
         )

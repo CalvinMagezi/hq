@@ -16,7 +16,6 @@ pub(super) const SPAWN_AND_STEER_TOOLS: &[&str] = &[
     "harness_session_failover",
     "harness_session_attach",
     "harness_session_goal",
-    "harness_session_mode",
     "harness_session_watch",
     "harness_session_link",
     "harness_session_send",

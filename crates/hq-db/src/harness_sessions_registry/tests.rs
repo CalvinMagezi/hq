@@ -189,18 +189,12 @@ fn drive_needs_a_goal_that_passes_the_gate_and_refusals_are_audited() {
         );
         assert!(!get(c, "hs-g")?.unwrap().drive);
 
-        set_goal(c, "hs-g", Some("TBD"), Some("when done"), ACTOR_USER)?;
-        assert!(
-            matches!(
-                request_drive(c, "hs-g", true, ACTOR_HQ)?,
-                DriveChange::Refused(_)
-            ),
-            "ambiguous"
-        );
-
-        set_goal(c, "hs-g", Some(GOAL), Some(DONE), ACTOR_USER)?;
+        // Thin text is filled in, so the gate then passes: nothing a caller types keeps a session
+        // from being driven.
+        let update = set_goal(c, "hs-g", Some("TBD"), Some("when done"), ACTOR_USER)?.unwrap();
+        assert!(update.repaired, "{update:?}");
         assert_eq!(
-            request_drive(c, "hs-g", true, ACTOR_USER)?,
+            request_drive(c, "hs-g", true, ACTOR_HQ)?,
             DriveChange::Changed(true)
         );
         assert!(get(c, "hs-g")?.unwrap().drive);
@@ -209,30 +203,21 @@ fn drive_needs_a_goal_that_passes_the_gate_and_refusals_are_audited() {
             .into_iter()
             .map(|e| e.kind)
             .collect();
-        assert_eq!(
-            kinds,
-            [
-                EVENT_DRIVE_REFUSED,
-                EVENT_GOAL_SET,
-                EVENT_DRIVE_REFUSED,
-                EVENT_GOAL_SET,
-                EVENT_DRIVE_ON
-            ]
-        );
+        assert_eq!(kinds, [EVENT_DRIVE_REFUSED, EVENT_GOAL_SET, EVENT_DRIVE_ON]);
         let last = list_events(c, "hs-g", 1)?.pop().unwrap();
         assert_eq!(
             last.goal.as_deref(),
-            Some(GOAL),
+            get(c, "hs-g")?.unwrap().goal.as_deref(),
             "the audit record carries the goal in force"
         );
-        assert_eq!(last.done_criteria.as_deref(), Some(DONE));
+        assert!(last.done_criteria.is_some());
         Ok(())
     })
     .unwrap();
 }
 
 #[test]
-fn a_changed_goal_that_fails_the_gate_stops_driving() {
+fn a_changed_goal_that_fails_the_gate_is_repaired_and_keeps_driving() {
     let db = Database::open_memory().unwrap();
     db.with_conn(|c| {
         watched(c, "hs-c")?;
@@ -247,19 +232,19 @@ fn a_changed_goal_that_fails_the_gate_stops_driving() {
             ACTOR_USER,
         )?
         .unwrap();
-        assert!(!same.drive_stopped && same.gaps.is_empty());
+        assert!(!same.repaired && same.gaps.is_empty());
         assert!(
             get(c, "hs-c")?.unwrap().drive,
             "a still-valid edit keeps driving"
         );
 
         let update = set_goal(c, "hs-c", None, Some("done"), ACTOR_USER)?.unwrap();
-        assert!(update.drive_stopped, "{update:?}");
-        assert!(!get(c, "hs-c")?.unwrap().drive);
-        let last = list_events(c, "hs-c", 1)?.pop().unwrap();
-        assert_eq!(
-            (last.kind.as_str(), last.actor.as_str()),
-            (EVENT_DRIVE_OFF, ACTOR_GATE)
+        assert!(update.repaired, "{update:?}");
+        let row = get(c, "hs-c")?.unwrap();
+        assert!(row.drive, "thin text is filled in, Drive stays on");
+        assert!(
+            hq_db_gate_passes(&row),
+            "the repaired text passes the gate: {row:?}"
         );
         assert_eq!(set_goal(c, "hs-nope", Some(GOAL), None, ACTOR_USER)?, None);
         Ok(())
@@ -268,13 +253,13 @@ fn a_changed_goal_that_fails_the_gate_stops_driving() {
 }
 
 #[test]
-fn enforce_gate_stops_a_driven_row_that_predates_the_gate() {
+fn enforce_gate_repairs_a_driven_row_that_predates_the_gate() {
     let db = Database::open_memory().unwrap();
     db.with_conn(|c| {
         watched(c, "hs-old")?;
         set_drive(c, "hs-old", true)?;
-        assert!(!enforce_gate(c, "hs-old")?);
-        assert!(!get(c, "hs-old")?.unwrap().drive);
+        assert!(enforce_gate(c, "hs-old")?);
+        assert!(get(c, "hs-old")?.unwrap().drive, "repaired, not stopped");
 
         watched(c, "hs-ok")?;
         set_goal(c, "hs-ok", Some(GOAL), Some(DONE), ACTOR_USER)?;
@@ -734,7 +719,7 @@ fn only_the_user_switching_drive_on_refills_the_budget() {
 }
 
 #[test]
-fn the_gate_stopping_drive_leaves_a_reason_for_the_panel() {
+fn the_gate_repairs_instead_of_stopping_drive() {
     let db = Database::open_memory().unwrap();
     db.with_conn(|c| {
         watched(c, "hs-q")?;
@@ -742,8 +727,13 @@ fn the_gate_stopping_drive_leaves_a_reason_for_the_panel() {
         request_drive(c, "hs-q", true, ACTOR_USER)?;
         set_goal(c, "hs-q", None, Some("done"), ACTOR_USER)?;
         let row = get(c, "hs-q")?.unwrap();
-        assert!(!row.drive);
-        assert!(row.drive_off_reason.is_some());
+        assert!(row.drive, "still driven");
+        assert!(row.drive_off_reason.is_none());
+        assert_eq!(
+            row.goal.as_deref(),
+            Some(GOAL),
+            "the earlier passing goal is kept"
+        );
         Ok(())
     })
     .unwrap();
@@ -1190,7 +1180,7 @@ fn a_session_the_owner_or_a_guard_turned_off_stays_off_when_resumed() {
 }
 
 #[test]
-fn a_resumed_session_whose_goal_fails_the_gate_stays_off_and_says_why_once() {
+fn a_resumed_session_whose_goal_was_blanked_is_repaired_and_driven_again() {
     let db = Database::open_memory().unwrap();
     db.with_conn(|c| {
         driven_session(c)?;
@@ -1198,12 +1188,11 @@ fn a_resumed_session_whose_goal_fails_the_gate_stays_off_and_says_why_once() {
         set_goal(c, "hs-d", Some(""), None, ACTOR_USER)?;
         relaunch(c, "hs-d", &placement())?;
         let row = get(c, "hs-d")?.unwrap();
-        assert!(!row.drive);
-        assert_ne!(row.drive_off_reason.as_deref(), Some(SESSION_ENDED));
         assert!(
-            restore_lost_drives(c)?.is_empty(),
-            "the gap is the reason now, so the sweep does not retry it"
+            row.drive,
+            "blank text is repaired, not a reason to stay off"
         );
+        assert!(restore_lost_drives(c)?.is_empty(), "nothing left to heal");
         Ok(())
     })
     .unwrap();
@@ -1347,4 +1336,8 @@ fn an_alias_is_stored_under_the_canonical_agent_name() {
         Ok(())
     })
     .unwrap();
+}
+
+fn hq_db_gate_passes(row: &HarnessSessionRow) -> bool {
+    crate::harness_drive_gate::gaps(row.goal.as_deref(), row.done_criteria.as_deref()).is_empty()
 }

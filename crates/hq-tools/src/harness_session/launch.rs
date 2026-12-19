@@ -259,7 +259,7 @@ pub(super) struct OwnedLaunch {
     resume_token: Option<String>,
     resuming: bool,
     mission_id: Option<String>,
-    watch: Option<(String, bool, bool)>,
+    watch: Option<(String, bool)>,
     parent: Option<(String, i64)>,
     goal: (Option<String>, Option<String>),
     purpose: Purpose,
@@ -281,9 +281,7 @@ impl OwnedLaunch {
             resume_token: own(l.resume_token),
             resuming: l.resuming,
             mission_id: own(l.mission_id),
-            watch: l
-                .watch
-                .map(|w| (w.thread.to_string(), w.drive, w.opted_out)),
+            watch: l.watch.map(|w| (w.thread.to_string(), w.drive)),
             parent: l.parent.map(|(id, depth)| (id.to_string(), depth)),
             goal: (own(l.goal.goal), own(l.goal.done_criteria)),
             purpose: l.purpose,
@@ -304,14 +302,10 @@ impl OwnedLaunch {
             resume_token: self.resume_token.as_deref(),
             resuming: self.resuming,
             mission_id: self.mission_id.as_deref(),
-            watch: self
-                .watch
-                .as_ref()
-                .map(|(thread, drive, opted_out)| NewWatch {
-                    thread,
-                    drive: *drive,
-                    opted_out: *opted_out,
-                }),
+            watch: self.watch.as_ref().map(|(thread, drive)| NewWatch {
+                thread,
+                drive: *drive,
+            }),
             parent: self
                 .parent
                 .as_ref()
@@ -909,9 +903,7 @@ pub(super) fn record_placement(
     let model = harness.model.clone();
     let (harness, label, cwd) = (harness.name.clone(), l.label.to_string(), l.cwd.to_string());
     let (resuming, mission) = (l.resuming, l.mission_id.map(str::to_string));
-    let watch = l
-        .watch
-        .map(|w| (w.thread.to_string(), w.drive, w.opted_out));
+    let watch = l.watch.map(|w| (w.thread.to_string(), w.drive));
     let goal = (
         l.goal.goal.map(str::to_string),
         l.goal.done_criteria.map(str::to_string),
@@ -963,14 +955,13 @@ pub(super) fn record_placement(
                 registry::ACTOR_HQ,
             )?;
         }
-        if let Some((thread, drive, opted_out)) = &watch {
+        if let Some((thread, drive)) = &watch {
             start_watch(
                 c,
                 name,
                 NewWatch {
                     thread,
                     drive: *drive,
-                    opted_out: *opted_out,
                 },
             )?;
         }

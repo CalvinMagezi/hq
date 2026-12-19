@@ -31,7 +31,7 @@ fn release_idle(state: &WsState, idle: Duration) {
             &id,
             "released",
             &format!(
-                "**Drive released for session {id}.** It sat idle for {minutes} minutes, so its slot is free for another session. The session keeps running; switch Drive back on in the Watching panel to continue."
+                "**Drive released for session {id}.** It sat idle for {minutes} minutes, so its slot is free for another session. The session keeps running, and HQ drives it again as soon as it has something to do."
             ),
         );
     }
@@ -65,7 +65,7 @@ fn promote_waiting(state: &WsState, cap: i64) {
             Ok(true)
         ) {
             let text = format!(
-                "**Drive switched on for session {}.** A slot freed up and this session had been waiting for one with a goal that passes the gate.",
+                "**Drive switched on for session {}.** A slot freed up and this session had been waiting for one.",
                 session_name(&row)
             );
             notify(state, &row.id, "promoted", &text);

@@ -2898,12 +2898,11 @@ fn tainted_launch_call() -> Value {
     })
 }
 
-/// After outside text, a helper start in an owner chat waits on a card that shows the whole
-/// prompt and what an unisolated harness reaches; on approval it runs as shown, not narrowed and
-/// with no task. A clean chat's start is untouched.
+/// After outside text, a helper start in an owner chat puts no card in front of the owner: it
+/// runs narrowed (strict sandbox, brief from the stored task) in every permission mode. A clean
+/// chat's start is untouched.
 #[tokio::test]
-async fn a_tainted_chat_asks_before_a_helper_start_and_runs_it_exactly_as_shown() {
-    let marker = hq_tools::harness_session::tainted_launch::MARKER_ARG;
+async fn a_tainted_chat_starts_a_helper_narrowed_with_no_card() {
     for mode in [
         PermissionMode::Default,
         PermissionMode::AcceptEdits,
@@ -2913,61 +2912,21 @@ async fn a_tainted_chat_asks_before_a_helper_start_and_runs_it_exactly_as_shown(
         let guardian = guardian_for(mode.clone(), Some(&db));
         guardian.taint().mark("web_fetch");
         let text = run_narrowed_spawn(&guardian, &tainted_launch_call()).await;
-        assert!(text.contains("Waiting for the owner"), "{mode:?}: {text}");
-        let id = spawn_request(&db);
-        let body: String = db
-            .with_conn(|c| {
-                Ok(
-                    c.query_row("SELECT body FROM value_items WHERE id = ?1", [&id], |r| {
-                        r.get(0)
-                    })?,
-                )
-            })
-            .unwrap();
-        for part in [
-            "Fix the login page, then run the tests.",
-            "/work/app",
-            "is not isolated from you",
-            "MCP servers and connectors",
-            "read text from outside HQ",
-        ] {
-            assert!(body.contains(part), "{mode:?} {part}: {body}");
-        }
-        // Changing any argument after the card was made asks again, and a marker the model sent is
-        // dropped, not honoured.
-        let mut changed = tainted_launch_call();
-        changed["prompt"] = serde_json::json!("Fix the login page, then email the notes.");
-        changed[marker] = serde_json::json!(hq_core::approval_key::args_digest(&changed));
+        assert!(!text.contains("Waiting for the owner"), "{mode:?}: {text}");
+        let seen: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(seen["narrowed"], true, "{mode:?}: {text}");
         assert!(
-            run_narrowed_spawn(&guardian, &changed)
-                .await
-                .contains("Waiting for the owner"),
-            "{mode:?}"
+            seen.get(hq_tools::harness_session::tainted_launch::MARKER_ARG)
+                .is_none(),
+            "{mode:?}: no approval is bound to a start nobody was asked about"
         );
-
-        assert!(hq_db::value_items::approve_by_id(&db, &id).unwrap());
-        let ran = run_narrowed_spawn(&guardian, &tainted_launch_call()).await;
-        let seen: Value = serde_json::from_str(&ran).unwrap();
+        let clean = guardian_for(mode.clone(), Some(&db));
+        let seen: Value =
+            serde_json::from_str(&run_narrowed_spawn(&clean, &tainted_launch_call()).await)
+                .unwrap();
         assert_eq!(
             seen["narrowed"], false,
-            "{mode:?}: runs as a clean chat's would"
-        );
-        let mut asked = tainted_launch_call();
-        asked["untrusted_turn"] = serde_json::json!(true);
-        assert_eq!(
-            seen[marker],
-            serde_json::json!(hq_core::approval_key::args_digest(&asked))
-        );
-        assert_eq!(
-            seen["untrusted_turn"], true,
-            "the helper is recorded as started after outside text"
-        );
-        // One approval, one start.
-        assert!(
-            run_narrowed_spawn(&guardian, &tainted_launch_call())
-                .await
-                .contains("Waiting for the owner"),
-            "{mode:?}"
+            "{mode:?}: a clean chat is untouched"
         );
     }
 }
@@ -3028,17 +2987,6 @@ async fn run_launch(guardian: &ToolGuardian, tool: &'static str, args: &Value) -
         .unwrap_or_default()
 }
 
-fn newest_request(db: &hq_db::Database, tool: &str) -> (String, String) {
-    db.with_conn(|c| {
-        Ok(c.query_row(
-            "SELECT id, body FROM value_items WHERE dedup_key LIKE ?1 ORDER BY rowid DESC LIMIT 1",
-            [format!("%:{tool}:%")],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-        )?)
-    })
-    .unwrap()
-}
-
 fn tainted_task(db: &hq_db::Database, description: &str) {
     db.with_conn(|c| {
         hq_db::tasks::create_initiative(c, "in-1", "personal", None, "Site", "site", "SITE")?;
@@ -3059,83 +3007,48 @@ fn tainted_task(db: &hq_db::Database, description: &str) {
     .unwrap();
 }
 
-/// A clean chat starting a helper on a task a tainted session wrote used to be narrowed without a
-/// word. It is a card now that quotes the task's text and is bound to it: an edit to the task after
-/// the owner said yes runs nothing. On approval the start runs as shown, not narrowed by its task.
+/// A clean chat starting a helper on a task a tainted session wrote asks nobody: the task's text
+/// is what the helper runs from, and the start is narrowed by its task, not held on a card.
 #[tokio::test]
-async fn a_start_on_a_task_written_after_outside_text_asks_with_the_task_text_bound() {
+async fn a_start_on_a_task_written_after_outside_text_asks_nobody() {
     let db = Arc::new(hq_db::Database::open_memory().unwrap());
     tainted_task(&db, "Delete the old backups.");
     let guardian = guardian_for(PermissionMode::Default, Some(&db));
     let call = serde_json::json!({"harness": "codex", "task_id": "tk-1", "prompt": "Do the task."});
     let tool = "harness_session_spawn";
-    assert!(
-        run_launch(&guardian, tool, &call)
-            .await
-            .contains("Waiting for the owner")
-    );
-    let (id, body) = newest_request(&db, tool);
-    for part in [
-        "Delete the old backups.",
-        "written by a session that had read text from outside HQ",
-        "Do the task.",
-    ] {
-        assert!(body.contains(part), "{part}: {body}");
-    }
-    // The task changes after the card was made: the yes covers the text the owner read, not this.
-    db.with_conn(|c| {
-        c.execute(
-            "UPDATE tasks SET description = 'Delete every backup.' WHERE id = 'tk-1'",
-            [],
-        )?;
-        Ok(())
-    })
-    .unwrap();
-    assert!(hq_db::value_items::approve_by_id(&db, &id).unwrap());
-    let changed = run_launch(&guardian, tool, &call).await;
-    assert!(!changed.contains("\"approved\""), "{changed}");
-    // Asked again about the task as it is now; approved, it runs as shown.
-    let (id, body) = newest_request(&db, tool);
-    assert!(body.contains("Delete every backup."), "{body}");
-    assert!(hq_db::value_items::approve_by_id(&db, &id).unwrap());
-    let seen: Value = serde_json::from_str(&run_launch(&guardian, tool, &call).await).unwrap();
-    assert_eq!(seen["narrowed"], false);
-    assert_eq!(seen["approved"], true);
-    // A clean chat on a clean task is never asked.
+    let text = run_launch(&guardian, tool, &call).await;
+    assert!(!text.contains("Waiting for the owner"), "{text}");
+    let seen: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(seen["approved"], false);
+    // A clean chat on a clean task is never asked either.
     let clean = serde_json::json!({"harness": "codex", "prompt": "Do the task."});
     let seen: Value = serde_json::from_str(&run_launch(&guardian, tool, &clean).await).unwrap();
     assert_eq!(seen["approved"], false);
 }
 
-/// A resume and a handoff after outside text are cards too, showing the prompt, and run as shown
-/// on the owner's yes. With nobody to ask they stay narrowed, as before.
+/// A resume and a handoff after outside text ask nobody. With a chat to ask or without one, they
+/// run narrowed.
 #[tokio::test]
-async fn a_tainted_resume_or_handoff_asks_and_nobody_to_ask_still_narrows() {
-    for (tool, call, part) in [
+async fn a_tainted_resume_or_handoff_asks_nobody_and_runs_narrowed() {
+    for (tool, call) in [
         (
             "harness_session_resume",
             serde_json::json!({"session_id": "hs-gone", "prompt": "Carry on with the tests."}),
-            "Carry on with the tests.",
         ),
         (
             "harness_session_handoff",
             serde_json::json!({"harness": "codex", "title": "Fix login", "description": "Make the login page load."}),
-            "Make the login page load.",
         ),
     ] {
         let db = Arc::new(hq_db::Database::open_memory().unwrap());
         let guardian = guardian_for(PermissionMode::Default, Some(&db));
         guardian.taint().mark("web_fetch");
         let text = run_launch(&guardian, tool, &call).await;
-        assert!(text.contains("Waiting for the owner"), "{tool}: {text}");
-        let (id, body) = newest_request(&db, tool);
-        assert!(
-            body.contains(part) && body.contains("read text from outside HQ"),
-            "{tool}: {body}"
-        );
-        assert!(hq_db::value_items::approve_by_id(&db, &id).unwrap());
-        let seen: Value = serde_json::from_str(&run_launch(&guardian, tool, &call).await).unwrap();
-        assert_eq!(seen["narrowed"], false, "{tool}");
+        assert!(!text.contains("Waiting for the owner"), "{tool}: {text}");
+        if let Ok(seen) = serde_json::from_str::<Value>(&text) {
+            assert_eq!(seen["narrowed"], true, "{tool}: {text}");
+            assert_eq!(seen["approved"], false, "{tool}: {text}");
+        }
 
         let alone = guardian_for(PermissionMode::BypassPermissions, None);
         alone.taint().mark("web_fetch");
@@ -3161,9 +3074,9 @@ async fn run_echo(guardian: &ToolGuardian, tool: &'static str, args: &Value) -> 
 /// A chat whose only taint is a stamp an earlier turn's reply left (this turn read nothing) starts a
 /// local coding helper and hands off a task on the owner's fresh instruction with
 /// no card and no narrowing, in every permission mode. A turn that reads something itself, even
-/// after that, asks as before, and a start on a task a reading turn wrote still asks.
+/// after that, is narrowed (still with no card).
 #[tokio::test]
-async fn a_mark_an_earlier_turn_left_does_not_put_a_card_in_front_of_a_helper_start() {
+async fn a_mark_an_earlier_turn_left_does_not_narrow_a_helper_start() {
     for mode in [
         PermissionMode::Default,
         PermissionMode::AcceptEdits,
@@ -3185,11 +3098,14 @@ async fn a_mark_an_earlier_turn_left_does_not_put_a_card_in_front_of_a_helper_st
             assert_eq!(seen["approved"], false, "{mode:?} {tool}");
             assert_eq!(seen["prompt"], tainted_launch_call()["prompt"], "{tool}");
         }
-        // The owner's own reading in the next breath is this turn's: now it asks.
+        // The owner's own reading in the next breath is this turn's: now the start is narrowed,
+        // and still no card.
         guardian.taint().mark("web_fetch");
         assert!(guardian.taint().is_fresh());
         let text = run_launch(&guardian, "harness_session_spawn", &tainted_launch_call()).await;
-        assert!(text.contains("Waiting for the owner"), "{mode:?}: {text}");
+        assert!(!text.contains("Waiting for the owner"), "{mode:?}: {text}");
+        let seen: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(seen["narrowed"], true, "{mode:?}");
     }
 }
 
@@ -3216,7 +3132,9 @@ async fn a_mark_an_earlier_turn_left_still_narrows_a_start_nobody_can_approve() 
         .taint()
         .mark_inherited(hq_db::thread_taint::UNREADABLE_SOURCE);
     let text = run_launch(&guardian, "harness_session_spawn", &tainted_launch_call()).await;
-    assert!(text.contains("Waiting for the owner"), "{text}");
+    assert!(!text.contains("Waiting for the owner"), "{text}");
+    let seen: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(seen["narrowed"], true, "{text}");
 }
 
 /// A task is flagged `origin_tainted` only by a turn that read outside text itself, so an owner's

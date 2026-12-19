@@ -49,10 +49,9 @@ pub struct HandoffRequest {
     pub prompt: String,
     pub space_id: String,
     pub initiative: String,
-    /// Whether a session this handoff starts is driven by HQ when its goal
-    /// allows it (`agent_host.drive_new_watches`, unless the caller opts out).
+    /// Whether a session this handoff starts is driven by HQ. Always, except for a start over the
+    /// handoff key or from a claude.ai connection (`handoff_drives_new`).
     pub drive_new: bool,
-    pub drive_opted_out: bool,
     /// What the session is for; `None` is the harness's default.
     pub purpose: Option<super::Purpose>,
     /// The model to start the harness on; blank is the harness's own default.
@@ -315,8 +314,7 @@ async fn run_handoff(db: &Arc<Database>, host: Host, req: HandoffRequest) -> Res
             mission_id: Some(&task.id),
             watch: Some(NewWatch {
                 thread: &thread,
-                drive: req.drive_new && !req.drive_opted_out,
-                opted_out: req.drive_opted_out,
+                drive: req.drive_new,
             }),
             parent: req
                 .team

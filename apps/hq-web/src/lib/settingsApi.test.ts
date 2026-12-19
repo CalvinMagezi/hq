@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { normalizeSettings } from './settingsApi'
 
-const HOST = { default_host: 'local', hosts: [], sandbox_mode: 'process', sandbox_extra_domains: 0, idle_reap_hours: 0, drive_new_watches: false, driver_checkin_minutes: 5, driver_nudge_budget: 3, driver_no_progress_limit: 2 }
+const HOST = { default_host: 'local', hosts: [], sandbox_mode: 'process', sandbox_extra_domains: 0, idle_reap_hours: 0, driver_checkin_minutes: 5, driver_nudge_budget: 3, driver_no_progress_limit: 2 }
 // Only the fields the normalizer touches matter here.
 const base = {} as Parameters<typeof normalizeSettings>[0]
 

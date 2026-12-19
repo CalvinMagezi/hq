@@ -117,17 +117,16 @@ describe('the words a person reads', () => {
   })
 
   test('the Watching panel names a blocked Claude Code in words', () => {
-    const html = textOf(renderToStaticMarkup(createElement(SessionsPanel, { sessions: [watched()], busy: new Set<string>(), onDrive: () => {}, onUnwatch: () => {} })))
+    const html = textOf(renderToStaticMarkup(createElement(SessionsPanel, { sessions: [watched()], busy: new Set<string>(), onUnwatch: () => {} })))
     expect(html).toContain('Needs your OK')
     expect(html).toContain('Claude Code')
-    expect(html).toContain('Let HQ say yes to its requests')
     expect(html).not.toMatch(/blocked|claude-code|native|Drive/)
   })
 
   test('every rendered place is plain: no long sentence, semicolon or retired word', () => {
     const fixtures = [
       textOf(renderToStaticMarkup(createElement(SessionInspector, { session: harness() }))),
-      textOf(renderToStaticMarkup(createElement(SessionsPanel, { sessions: [watched(), watched({ id: 'hs-2', agent_status: 'working' })], busy: new Set<string>(), onDrive: () => {}, onUnwatch: () => {} }))),
+      textOf(renderToStaticMarkup(createElement(SessionsPanel, { sessions: [watched(), watched({ id: 'hs-2', agent_status: 'working' })], busy: new Set<string>(), onUnwatch: () => {} }))),
     ]
     for (const text of fixtures) expect(wordProblems(text)).toEqual([])
   })

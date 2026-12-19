@@ -697,8 +697,7 @@ in one call. `harness_session_handoff` takes `title`, `description`, `acceptance
    acceptance.
 3. Makes the one main chat the session's owner (`owner_thread`), so ready-for-review,
    blocked and exited notices post where the owner already looks (there is no chat list to find a
-   new chat in) and Drive follows the usual gate and
-   `agent_host.drive_new_watches` (pass `drive: false` to opt out).
+   new chat in) and HQ drives it from the start.
 
 The result carries the task id and display id, session id, thread id and
 `links.chat` (`/chat?thread=<id>`) and `links.task` (`/tasks?task=<id>`), and `handoff` says
@@ -881,35 +880,32 @@ passes the gate. The supervisor sweep heals any running session left in that sta
 (`registry::restore_lost_drives`). A relaunch also re-arms the one-wake-per-nudge rule, because the
 restart is an instruction to the helper and its finished turn must reach the chat.
 
-A session no chat watched starts with Drive on (`agent_host.drive_new_watches`, default true)
-when it passes the goal gate below. A session on a task takes the task as its goal and its
-`Acceptance criteria:` block, or a standard definition of done (`origin::DEFAULT_DONE`), when none was
-stated, and a session with no task takes its first message as the goal, so the gate passes without a
-form; a goal or definition of done that was typed and is vague still fails it, and the session starts
-observation-only. A helper the owner starts on the Helpers page is watched by the main chat (pass
-`drive: false` to `POST /api/harness-sessions` to opt out), and `POST .../adopt` with no chat named
-uses the main chat and follows the same default. Spawn, link and watch take `drive=false` to start with updates only, and on a session the
-chat already drives it stops driving. Every other case starts or stays off, so a tool can
-never turn Drive back on once the user switched it off:
+**Drive is always on.** HQ drives every helper it starts, and nobody switches it: there is no
+setting, tool argument, REST route or panel switch for it (`harness_session_mode`,
+`POST .../drive`, `drive: false`, `agent_host.drive_new_watches`, `drive_after_untrusted_reads` and
+`drive_team_workers` are gone; an old config file that still names them loads fine and is
+ignored). What HQ keeps are its own limits, which pause Drive and bring it back by themselves:
 
-- A chat watching a session again keeps its switch where the user left it.
-- A session taken over from another chat starts with Drive off.
-- A turn the owner typed that has read untrusted content (pane text, the web, mail, vault
-  notes) still starts its new watches with Drive on when the gate passes. This is an accepted
-  prompt-injection risk, by the owner's decision: HQ is meant to drive a session to its goal
-  and ask the owner only for key decisions. `agent_host.drive_after_untrusted_reads: false`
-  restores the old rule, where governance marks those calls (`untrusted_turn`) and such a turn
-  starts its watches with Drive off and can only give Drive up. The goal, the 48-turns-a-day
-  cap, the nudge and loop limits and the driver's ask-in-chat rules do not change, and Drive
-  never marks a task complete. Changing a session's goal from such a turn stays refused.
-- Every Drive-on HQ chooses (a watch that starts driving, or `harness_session_mode`) records a
-  `drive_on` event with actor `hq` and posts one fixed-text notice in the chat, so the owner can
-  see it and switch it off in the Watching panel.
+- A goal or definition of done too thin to judge completion by is filled in, never a reason to
+  stop (`harness_drive_gate::repaired`): the earlier passing text is kept, else a goal is made
+  from the helper's label or task and a standard definition of done. `harness_session_goal`
+  reports `goal_filled_in` when that happened.
+- The driven-session cap (`agent_host.max_driven_sessions`) queues the rest, and the slot
+  rebalancer (`session_driver/slots.rs`) gives a slot to the next helper as one frees. A helper
+  that gave its slot up for idling is promoted again as soon as it is working or blocked.
+- A task that is complete or a session that ended ends its Drive. Budget, key-allowance and
+  no-progress stops first try to hand the work to another lane (`hand_stuck_helper_over`) and only
+  then pause with a notice that says HQ drives it again as soon as it can.
+- A helper started over the handoff key, a claude.ai connector or an `hq_ask` reply is not
+  driven, so an outside caller cannot fill the cap and starve the owner. A hand-started agent
+  attached with `harness_session_attach` is observed until it has a goal, then driven.
+- An owner turn that has read outside text still starts watches with Drive on. This is an accepted
+  prompt-injection risk, by the owner's decision: the goal gate, the 48-turns-a-day cap, the
+  nudge and loop limits and the driver's ask-in-chat rules do not change, and Drive never marks a
+  task complete. Changing a goal or answering a dialog from such a turn stays refused.
+- Every Drive-on HQ chooses records a `drive_on` event with actor `hq` and posts one fixed-text
+  notice in the chat.
 - A turn the session driver started never starts a new watch driving.
-- A turn in a chat that `hq_ask` opened never starts a new watch driving, and neither does a
-  handoff made from one.
-- `drive=true` on spawn, link and watch is refused. The one way for HQ to turn Drive on is
-  `harness_session_mode` (below), which the gate and an untrusted turn both override.
 
 Sessions already watched when this default shipped keep their stored switch; nothing is
 backfilled.
@@ -985,8 +981,8 @@ row (`drive_off_reason`, in the sessions payload and shown under the Drive switc
 | The driver's next instruction is the one it already sent this session (same words, ignoring case and punctuation) and the last finished turn showed no new tool activity. The send is refused with a message telling the driver to say `Needs you:` instead; nothing is counted. Only a fingerprint is kept, never the text | on | none |
 | The linked task is complete, or is not in progress at a check-in while the agent is not working (a working agent means someone is typing in the pane). A finished turn itself moves the task to ready for review, so that is not a stop | none | none |
 | The session exited or was stopped (Drive goes off in the registry write, and the exit is reported as an update) | none | none |
-| Running sessions HQ drives at once. A default-on watch past it starts observing and says so, and `harness_session_mode` from HQ cannot go past it (the user can); a session the user already switched on is never switched off by it. Eight by default: each driven session costs a full agent turn on the chat model per wake (at most 48 a day, and the instruction budget above ends a session's Drive after 8 instructions), so eight sessions cap near 64 steering turns between your top-ups | 8 (1 to 500) | `agent_host.max_driven_sessions` |
-| Minutes a driven session may report idle or done, with no event, wake or driver turn, before it gives up its slot (the session keeps running; switch Drive back on to continue). 0 turns it off | 180 (0 to 10080) | `agent_host.driver_idle_release_minutes` |
+| Running sessions HQ drives at once. A watch past it waits for a slot and says so; HQ promotes it as one frees. Eight by default: each driven session costs a full agent turn on the chat model per wake (at most 48 a day, and the instruction budget above ends a session's Drive after 8 instructions), so eight sessions cap near 64 steering turns between your top-ups | 8 (1 to 500) | `agent_host.max_driven_sessions` |
+| Minutes a driven session may report idle or done, with no event, wake or driver turn, before it gives up its slot (the session keeps running; HQ drives it again as soon as it is working or blocked). 0 turns it off | 180 (0 to 10080) | `agent_host.driver_idle_release_minutes` |
 | Times HQ is asked to decide on a helper that is done and idle (the finished turn's own wake is the first; a helper that says `report_done` counts the same). 0 or 1 sends only that first ask | 3 (0 to 10) | `agent_host.settle_pings` |
 | Seconds between those asks | 30 (10 to 600) | `agent_host.settle_ping_secs` |
 | Minutes after the finished turn at which a helper HQ did not decide on is closed. 0 never closes one | 10 (0 to 1440) | `agent_host.settle_close_minutes` |
@@ -1038,27 +1034,24 @@ A second finished turn with no instruction sent since the driver last answered o
 a plain update, not driven. Anything other than the driver sending the session something (the
 user typing in the chat, the Sessions page) re-arms that. Notices never create a wake.
 
-Only the user switching Drive on (the panel switch or `POST .../drive`) refills the budgets and
-clears the stall streak. A driver turn or an `hq_ask` reply cannot turn Drive on with
-`harness_session_mode`, and an HQ-initiated switch does not refill anything: if HQ switches Drive
-back on after a budget stop, the next wake switches it off again.
+A guard stop that is about the helper being stuck (instruction budget, key allowance, no
+progress) first asks for a handover to another lane. When that cannot move the work, Drive
+pauses and the budgets stay as they were: they refill only when the owner sends the helper a
+message by hand.
 
 Driver turns (the session driver, not sub-agent follow-ups) may not start, hand off, attach or
 link sessions, and cannot type into a pane except through the metered tools. Attach and link are
 also refused in `hq_ask` replies. Sessions started over the handoff key never start driven. After a guard stops Drive, the
 session keeps running untouched and later events arrive as ordinary updates.
 
-`agent_host.drive_new_watches` stays `true`: a handoff or spawn whose goal and definition of done pass
-the gate starts driven, bounded by the limits above. Set it to `false` for every new watch to
-start observing.
+A handoff or spawn is driven from the start, bounded by the limits above.
 
 ### A driven lead and its workers
 
 A worker a driven lead brings in (`agent_delegate`, or a spawn from inside a session) joins its
-root's chat and takes the root's Drive switch (`origin::inherit_team_watch`, with an audit event
+root's chat and is driven with it (`origin::inherit_team_watch`, with an audit event
 `drive_on` by `hq` saying it was inherited; no chat notice, so a team of five is not five notices).
 Only the chat and the switch carry over, never a launch option, a sandbox approval or a grant.
-`agent_host.drive_team_workers: false` leaves workers to their lead alone.
 
 Who answers what, so a worker is never steered twice:
 
@@ -1192,17 +1185,10 @@ the goal and criteria in force at the time (`registry::list_events`).
   `harness_session_attach(agent, host)` starts tracking one and makes the chat watch it,
   observation-only. An agent already tracked is reused, and another chat can take it over
   (Drive off). An unreachable host or a missing agent is an error and records nothing.
-- `harness_session_mode(session_id, mode)` switches HQ between `drive` and `observe` for a
-  session the chat watches. `observe` always works and takes effect at once: the driver reads
-  the row before every turn, so at most the step already in flight finishes. `drive` needs a
-  live agent (an ended session or an unreachable host is refused, since HQ cannot confirm
-  what it would steer), a passing gate, and, only when `agent_host.drive_after_untrusted_reads`
-  is false, a turn that has not read untrusted content (by default an owner turn that did read
-  some may turn Drive on, an accepted risk). The
-  Drive switch in the panel is the same mode change.
-- Switching mode never touches the agent: it is not paused or stopped. `harness_session_stop`
-  is the only tool that ends it, and it is never called as a side effect of a mode change.
-  After a resume the row keeps its goal, so Drive can be turned on again.
+- There is no tool that changes Drive. HQ drives every watched session by itself
+  (`harness_session_goal` fills in thin text and starts Drive for a watched, running session).
+- `harness_session_stop` is the only tool that ends an agent. After a resume the row keeps its
+  goal and HQ drives it again.
 
 
 ### Wake on a clean close

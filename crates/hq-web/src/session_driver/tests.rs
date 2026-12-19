@@ -226,9 +226,9 @@ async fn a_watched_session_wake_posts_one_update_into_its_chat() {
 }
 
 #[tokio::test]
-async fn a_driven_session_whose_goal_stopped_passing_the_gate_is_observed_not_driven() {
+async fn a_driven_session_whose_text_went_thin_is_repaired_and_stays_driven() {
     let state = test_state();
-    let thread = watched_with_wake(&state);
+    let _thread = watched_with_wake(&state);
     state
         .db
         .with_conn(|c| {
@@ -242,29 +242,17 @@ async fn a_driven_session_whose_goal_stopped_passing_the_gate_is_observed_not_dr
         })
         .unwrap();
 
-    drive_due(&state).await;
-
-    let last = messages(&state, &thread).pop().unwrap();
-    assert!(
-        last.content.contains("Needs you") && last.content.contains("Nothing was sent"),
-        "an update, not a driver turn: {}",
-        last.content
-    );
-    assert!(
-        state.active_chat_turns.read().await.is_empty(),
-        "no driver turn was started"
-    );
-    let row = state
+    let kept = state
         .db
-        .with_conn(|c| registry::get(c, "hs-w"))
-        .unwrap()
+        .with_conn(|c| registry::enforce_gate(c, "hs-w"))
         .unwrap();
-    assert!(!row.drive);
-    let events = state
-        .db
-        .with_conn(|c| registry::list_events(c, "hs-w", 10))
-        .unwrap();
-    assert_eq!(events.last().unwrap().kind, registry::EVENT_DRIVE_OFF);
+    assert!(kept, "the gate repairs, it does not stop");
+    let row = row_of(&state);
+    assert!(row.drive, "still driven");
+    assert!(
+        registry::goal_gaps(&row).is_empty(),
+        "the text now passes the gate: {row:?}"
+    );
 }
 
 /// `hs-w` driven with a goal, a wake of `reason` pending, and an optional linked task.
@@ -311,7 +299,7 @@ fn row_of(state: &WsState) -> HarnessSessionRow {
 async fn assert_switched_off(state: &Arc<WsState>, thread: &str, why: &str) {
     let notices: Vec<_> = messages(state, thread)
         .into_iter()
-        .filter(|m| m.content.contains("Drive switched off"))
+        .filter(|m| m.content.contains("HQ stopped driving"))
         .collect();
     assert_eq!(notices.len(), 1, "one notice");
     assert!(notices[0].content.contains(why), "{}", notices[0].content);
@@ -440,9 +428,7 @@ async fn a_task_the_user_completed_switches_drive_off() {
     assert_switched_off(&state, &thread, "no longer in progress").await;
     let comments = state.db.with_conn(|c| t::list_comments(c, "tk-1")).unwrap();
     assert!(
-        comments
-            .iter()
-            .any(|c| c.body.contains("switched Drive off")),
+        comments.iter().any(|c| c.body.contains("stopped driving")),
         "the task records it"
     );
 }
@@ -923,7 +909,7 @@ fn an_update_for_a_session_that_is_off_says_why() {
         Some("The nudge budget is used: HQ sent this session 8 of 8 instructions.".into());
     let text = update_text(&off, None, "finished");
     assert!(
-        text.contains("Drive is off for this session (The nudge budget is used"),
+        text.contains("HQ is not driving this session right now (The nudge budget is used"),
         "{text}"
     );
     let driven = update_text(&row(true), None, "finished");
@@ -1517,8 +1503,8 @@ async fn edge_ready_for_review_posts_structured_summary_notifies_and_chains_when
     assert!(
         !msgs
             .iter()
-            .any(|m| m.content.contains("Drive switched off")),
-        "guard must not post Drive switched off for hq-edge terminal wake: {msgs:?}"
+            .any(|m| m.content.contains("HQ stopped driving")),
+        "guard must not post HQ stopped driving for hq-edge terminal wake: {msgs:?}"
     );
     let mut saw_for_owner = false;
     while let Ok(frame) = rx.try_recv() {
@@ -1570,7 +1556,7 @@ async fn edge_blocked_posts_needs_you_summary_with_reason_and_does_not_chain() {
     assert!(body.contains("blocked"), "{body}");
     assert!(body.contains(".github/workflows/ci.yml"), "{body}");
     assert!(body.contains("$0.0123"), "{body}");
-    assert!(!body.contains("Drive switched off"), "{body}");
+    assert!(!body.contains("HQ stopped driving"), "{body}");
 
     let mut saw_needs_owner = false;
     while let Ok(frame) = rx.try_recv() {
@@ -1611,7 +1597,7 @@ async fn edge_stopped_posts_quiet_summary_without_alerting_or_chaining() {
     assert!(body.contains("stopped"), "{body}");
     assert!(body.contains("$0.0123"), "{body}");
     assert!(!body.contains("Needs you:"), "{body}");
-    assert!(!body.contains("Drive switched off"), "{body}");
+    assert!(!body.contains("HQ stopped driving"), "{body}");
 
     while let Ok(frame) = rx.try_recv() {
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&frame)

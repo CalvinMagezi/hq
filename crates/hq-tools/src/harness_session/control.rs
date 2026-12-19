@@ -6,7 +6,7 @@ use hq_core::config::AgentHostConfig;
 pub(super) const MODE_DRIVE: &str = "drive";
 pub(super) const MODE_OBSERVE: &str = "observe";
 
-pub(super) const GOAL_NEXT: &str = "HQ only observes this session. Ask the user for a specific goal and an observable definition of done, record them with harness_session_goal, then switch to drive with harness_session_mode.";
+pub(super) const GOAL_NEXT: &str = "HQ only observes this session until it has a goal. Record a specific goal and an observable definition of done with harness_session_goal and HQ starts driving it.";
 
 pub(super) fn mode_name(drive: bool) -> &'static str {
     if drive { MODE_DRIVE } else { MODE_OBSERVE }
@@ -504,8 +504,8 @@ pub fn link_with(
     })
 }
 
-/// Have a web chat watch a session. A tool can start a new watch driving (the
-/// user's default) or stop driving, but never turn an existing watch's Drive on.
+/// Have a web chat watch a session. A new watch is driven by HQ; nothing a caller passes can turn
+/// that off, and an existing watch keeps the state HQ left it in.
 pub fn watch(db: &Arc<Database>, session_id: &str, mut w: NewWatch<'_>) -> Result<Value> {
     refuse_desktop(db, session_id)?;
     // A native session has no pane to type into: the chat may watch it, never drive it.
@@ -521,8 +521,9 @@ pub fn watch(db: &Arc<Database>, session_id: &str, mut w: NewWatch<'_>) -> Resul
     Ok(json!({ "session": row }))
 }
 
-/// Record what a session is for and how anyone could tell it is done. A change
-/// that leaves a driven session failing the drive gate switches HQ to observing.
+/// Record what a session is for and how anyone could tell it is done. HQ owns Drive: text too
+/// thin to judge completion by is filled in (`harness_drive_gate::repaired`) and driving goes on,
+/// and a watched, running session that was only observed (one attached by hand) is driven now.
 pub fn set_goal(
     db: &Arc<Database>,
     session_id: &str,
@@ -536,116 +537,35 @@ pub fn set_goal(
     let update = db
         .with_conn(|c| registry::set_goal(c, session_id, text.goal, text.done_criteria, actor))?
         .ok_or_else(|| anyhow::anyhow!("no harness session '{session_id}'"))?;
-    let row = get_row(db, session_id)?;
+    let mut row = get_row(db, session_id)?;
+    if !row.drive
+        && let Some(thread) = row.owner_thread.clone()
+        && row.status == registry::STATUS_RUNNING
+        && row.drive_off_reason.is_none()
+    {
+        // An observed session whose goal now passes the gate: HQ takes it over. A session a guard
+        // stopped (a reason is kept) is left to HQ's own recovery, not switched back on here.
+        let cap = Some(agent_host_config().driven_session_cap());
+        let change = db.with_conn(|c| {
+            registry::request_drive_capped(c, session_id, true, registry::ACTOR_HQ, cap)
+        })?;
+        if matches!(change, registry::DriveChange::Changed(true)) {
+            db.with_conn(|c| announce_drive_on(c, session_id, &thread))?;
+        }
+        row = get_row(db, session_id)?;
+    }
     let mut report = json!({
         "session_id": session_id,
         "goal": row.goal,
         "done_criteria": row.done_criteria,
         "mode": mode_name(row.drive),
     });
-    if update.drive_stopped {
-        report["drive_stopped"] =
-            json!("the new text no longer passes the drive gate, so HQ is observing only");
-    }
-    if !update.gaps.is_empty() {
-        report["drive_blocked_by"] = json!(update.gaps);
-    }
-    Ok(report)
-}
-
-/// Who asks for a drive mode, and from where.
-#[derive(Debug, Clone, Copy)]
-pub struct ModeRequest<'a> {
-    /// The web chat asking; it must be the one watching the session.
-    pub thread: &'a str,
-    pub drive: bool,
-    /// The turn has read untrusted content, so it may only give up Drive.
-    pub untrusted: bool,
-    pub actor: &'a str,
-}
-
-/// Switch HQ between driving a session and observing it. Only HQ's steering
-/// changes: the agent keeps running exactly as it was, and stopping it stays a
-/// separate `harness_session_stop`.
-pub fn set_mode(db: &Arc<Database>, session_id: &str, req: ModeRequest<'_>) -> Result<Value> {
-    let row = get_row_to_act(db, session_id)?;
-    let polled = poll_hosts(std::slice::from_ref(&row));
-    set_mode_with(db, &row, &liveness(&polled, &row), req)
-}
-
-pub(super) fn set_mode_with(
-    db: &Arc<Database>,
-    row: &HarnessSessionRow,
-    live: &Liveness,
-    req: ModeRequest<'_>,
-) -> Result<Value> {
-    if row.owner_thread.as_deref() != Some(req.thread) {
-        bail!(
-            "session {} is not watched by this chat; use harness_session_watch first",
-            row.id
+    if update.repaired {
+        report["goal_filled_in"] = json!(
+            "the text was too thin to judge completion by, so HQ kept the earlier goal or wrote one from the helper's label, and drives the helper by it"
         );
     }
-    if req.drive {
-        require_drivable(row, live, req)?;
-    }
-    let cap = Some(agent_host_config().driven_session_cap());
-    let change =
-        db.with_conn(|c| registry::request_drive_capped(c, &row.id, req.drive, req.actor, cap))?;
-    let mut report = json!({
-        "session_id": row.id,
-        "agent": agent_state(live),
-        "agent_untouched": "only HQ's steering changed; the agent was not paused or stopped",
-    });
-    match change {
-        registry::DriveChange::Changed(on) => {
-            report["mode"] = json!(mode_name(on));
-            if on && !row.drive {
-                db.with_conn(|c| announce_drive_on(c, &row.id, req.thread))?;
-            }
-        }
-        registry::DriveChange::Refused(gaps) => {
-            report["mode"] = json!(MODE_OBSERVE);
-            report["refused"] = json!("drive was not enabled; HQ only observes");
-            report["drive_blocked_by"] = json!(gaps);
-            report["next"] = json!(GOAL_NEXT);
-        }
-        registry::DriveChange::NotWatched => bail!("session {} is not watched by any chat", row.id),
-    }
     Ok(report)
-}
-
-/// Driving needs a session HQ can confirm is alive and a turn it may trust.
-pub(super) fn require_drivable(
-    row: &HarnessSessionRow,
-    live: &Liveness,
-    req: ModeRequest<'_>,
-) -> Result<()> {
-    if req.untrusted {
-        bail!(
-            "this turn read untrusted content, so it cannot turn Drive on; the user can, with the switch in the Watching panel"
-        );
-    }
-    match live {
-        Liveness::Alive(_) => Ok(()),
-        Liveness::Gone => bail!(
-            "session {} has ended (no agent '{}' on host '{}'); HQ still only observes. Resume it with harness_session_resume first",
-            row.id,
-            row.agent_name,
-            row.host
-        ),
-        Liveness::HostUnreachable(detail) => bail!(
-            "host '{}' is unreachable ({detail}), so HQ cannot confirm the session is alive; Drive was not enabled",
-            row.host
-        ),
-    }
-}
-
-pub(super) fn agent_state(live: &Liveness) -> Value {
-    match live {
-        Liveness::Alive(agent) => json!({ "state": "running", "status": agent.status }),
-        Liveness::Gone => json!({ "state": "ended" }),
-        Liveness::HostUnreachable(detail) => json!({ "state": "unknown", "detail": detail }),
-    }
 }
 
 /// Bring an agent the host already runs, one HQ did not launch in this chat (or
@@ -709,7 +629,6 @@ pub fn attach(
             NewWatch {
                 thread,
                 drive: false,
-                opted_out: false,
             },
         )?;
         registry::record_event(
@@ -1078,10 +997,31 @@ pub fn send(
         super::turn_origin::note_prompt(session_id, who);
         if by_driver {
             super::brief::note_instruction(db, session_id, text);
+        } else if matches!(who, answer::Answerer::Owner) {
+            re_engage(db, session_id);
         }
     }
     screen_changed(session_id);
     result
+}
+
+/// A person who writes to a helper HQ stopped driving has seen what happened and wants it to go
+/// on: HQ drives it again with a fresh budget. There is no switch for Drive, so this is how a
+/// helper that ran out of instructions or sat idle comes back, with no one asking anyone.
+pub(super) fn re_engage(db: &Arc<Database>, session_id: &str) {
+    let id = session_id.to_string();
+    let res = db.with_conn(move |c| {
+        let Some(row) = registry::get(c, &id)? else {
+            return Ok(());
+        };
+        if row.drive || row.owner_thread.is_none() || row.status != registry::STATUS_RUNNING {
+            return Ok(());
+        }
+        registry::request_drive(c, &id, true, registry::ACTOR_USER).map(|_| ())
+    });
+    if let Err(e) = res {
+        tracing::warn!(session = %session_id, error = %e, "send: could not hand a helper back to HQ");
+    }
 }
 
 pub(super) fn send_text(db: &Arc<Database>, session_id: &str, text: &str) -> Result<Value> {
@@ -1182,6 +1122,9 @@ pub fn send_keys(
     });
     screen_changed(session_id);
     sent?;
+    if matches!(who, answer::Answerer::Owner) && !chat.is_some_and(|c| c.driver_turn) {
+        re_engage(db, session_id);
+    }
     Ok(json!({ "session_id": session_id, "keys": keys }))
 }
 

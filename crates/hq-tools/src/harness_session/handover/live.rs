@@ -435,8 +435,39 @@ pub async fn supervisor_command(
             grace_secs: decide::DEFAULT_GRACE_SECS,
             now: chrono::Utc::now().timestamp(),
             target_folder: None,
-            untrusted_turn: false,
         },
     )
     .await
+}
+
+/// A helper that ran out of quota or lost its sign-in after real work: hand its work to the next
+/// lane (the move failover leaves alone, since that one only moves a helper that changed nothing).
+/// The same capped, same-error-checked handover as every other automatic one. Once it has moved,
+/// the failed lane rests, so routing does not send the next start straight back to it. The result
+/// is the engine's report; `handover` is `moved` only when the work now runs on another lane.
+pub async fn hand_over_failed_lane(
+    db: &Arc<Database>,
+    row: &HarnessSessionRow,
+    failure: &crate::harness_session::failover::Failure,
+) -> Result<Value> {
+    let sig = hq_core::approval_key::args_digest(&json!(failure.line.to_lowercase()));
+    let report = supervisor_command(
+        db,
+        &row.id,
+        decide::Cause::LaneFailure {
+            kind: failure.kind.as_str().into(),
+            sig: Some(sig),
+        },
+    )
+    .await?;
+    if report.get("handover").and_then(Value::as_str) == Some("moved") {
+        crate::harness_session::fallback::cool_down_for(
+            db,
+            &row.host,
+            &row.harness,
+            failure.kind,
+            failure.words(),
+        );
+    }
+    Ok(report)
 }
