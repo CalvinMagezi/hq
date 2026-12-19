@@ -695,6 +695,7 @@ fn every_change_in_the_self_management_table_asks_the_owner() {
             "e2e",
             json!({"action": "start", "target": "http://localhost:3000", "title": "t"}),
         ),
+        ("phone_adb", json!({"action": "start"})),
         ("helper_setup", json!({"action": "install"})),
         ("my_tool", json!({"action": "remove", "name": "tally"})),
         (

@@ -1,8 +1,13 @@
 package example.hq.spike
 
 import android.app.Application
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
+import androidx.core.content.ContextCompat
+import example.hq.spike.control.PhoneControl
 import example.hq.spike.data.HqServices
 import example.hq.spike.safe.CrashMarker
 import java.io.File
@@ -21,6 +26,13 @@ class HqApplication : Application() {
         super.onCreate()
         if (!isMainProcess() || CrashMarker.tripped(filesDir)) return
         val app = this
+        PhoneControl.attach(app)
+        // A mode HQ set is put back when the owner presses Stop or turns the switch off.
+        example.hq.spike.modes.ModeRunner.attach()
+        // Rungs 3 and 4 do not outlive the screen. Registered here because Android does not deliver SCREEN_OFF to a manifest receiver.
+        ContextCompat.registerReceiver(this, object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) = PhoneControl.screenOff(context)
+        }, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
         Thread({
             // The files the first screen reads on the main thread: each one read from disk the first time, which is slow on a phone with slow storage.
             for (name in EARLY_PREFS) runCatching { app.getSharedPreferences(name, Context.MODE_PRIVATE).all }

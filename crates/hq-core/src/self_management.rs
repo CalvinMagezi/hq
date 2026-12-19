@@ -171,6 +171,13 @@ pub const TOOLS: &[Entry] = &[
         instead: "ask in the main chat to start a job card",
     },
     Entry {
+        tool: "phone_adb",
+        class: Class::Change,
+        withheld_on: NOT_TYPED,
+        in_chat: true,
+        instead: "ask in the main chat to change your phone through USB debugging",
+    },
+    Entry {
         tool: "e2e",
         class: Class::Change,
         withheld_on: NOT_TYPED,

@@ -46,7 +46,9 @@ The `"key"` in `manifest.json` is an RSA-2048 SubjectPublicKeyInfo public key ge
 | `manifest.json` | MV3 manifest with pinned public `"key"` and minimal permissions (`nativeMessaging`, `debugger`, `tabs`, `alarms`, `storage`) |
 | `background.js` | Service worker: `hello`, keep-alive, reconnect backoff, the `cmd` handlers and the pause switch (`cdp_probe` is kept from Slice 0) |
 | `content.js` | Runs in every frame; builds the `look` and `changes` outline |
-| `popup.html`, `popup.js` | Connection status and the Pause / Resume switch |
+| `cue.js` | Shows a small "Agent HQ is reading this page" cue (top frame only, closed shadow root, ignores the pointer, gone after about two seconds) while HQ reads the page |
+| `popup.html`, `popup.js` | Connection status, profile, last command (name, time and outcome only, never what it read) and the Pause / Resume switch |
+| `icons/` | Toolbar icons, `connected-`, `paused-` and `disconnected-` at 16, 32, 48 and 128 px, painted by `background.js` from the connection and pause state. Generated from the HQ app icon by `tools/make-icons.py`; embedded in `hq-host::chrome_install` |
 | `online.agenthq.browser.json` | macOS Native Messaging host manifest template pinned to `chrome-extension://jddbookhelkaogbnogonmockhfhafpbn/` |
 | `hq-chrome-bridge.sh` | Wrapper for an installed `hq` (`$HQ_BIN`, default `~/bin/hq`); the runbook below generates its own for a fresh build |
 

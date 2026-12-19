@@ -13,6 +13,7 @@ function boot() {
   const listeners = {};
   const queries = { count: 0 };
   const reloads = { count: 0 };
+  const icons = [];
   const area = {
     async get(keys) {
       const list = Array.isArray(keys) ? keys : [keys];
@@ -39,7 +40,7 @@ function boot() {
         const port = {
           disconnected: false,
           onMessage: { addListener: (fn) => (port.deliver = fn) },
-          onDisconnect: { addListener() {} },
+          onDisconnect: { addListener: (fn) => (port.fireDisconnect = fn) },
           postMessage: (m) => sent.push(m),
           disconnect: () => (port.disconnected = true),
         };
@@ -50,23 +51,25 @@ function boot() {
       onInstalled: event("installed"),
       onStartup: event("startup"),
     },
+    action: { setIcon: async ({ path }) => { icons.push(path[16]); } },
     debugger: { onDetach: event("detach") },
     tabs: { query: async () => { queries.count += 1; return []; }, onCreated: event("created") },
   };
   vm.runInNewContext(source, { chrome, console, setTimeout, clearTimeout, crypto, TextEncoder });
   const popup = (msg) =>
     new Promise((resolve) => listeners.popup(msg, { id: "ext" }, resolve));
-  return { ports, sent, popup, queries, reloads };
+  return { ports, sent, popup, queries, reloads, icons };
 }
 
 const settle = () => new Promise((r) => setTimeout(r, 20));
 const results = (sent) => sent.filter((m) => m.type === "cmd_result");
 
 test("pausing refuses host commands until resumed", async () => {
-  const { ports, sent, popup, queries } = boot();
+  const { ports, sent, popup, queries, icons } = boot();
   await settle();
   assert.equal(ports.length, 1);
   const first = ports[0];
+  assert.equal(icons.at(-1), "icons/connected-16.png");
 
   first.deliver({ type: "cmd", id: "a", op: "tabs" });
   await settle();
@@ -75,6 +78,7 @@ test("pausing refuses host commands until resumed", async () => {
   const state = await popup({ hq_popup: "toggle" });
   assert.equal(state.paused, true);
   assert.equal(first.disconnected, true);
+  assert.equal(icons.at(-1), "icons/paused-16.png");
 
   // A command that still arrives on the old port is not run and nothing is answered (the port is
   // gone, so the host sees the profile drop out rather than a result).
@@ -88,9 +92,28 @@ test("pausing refuses host commands until resumed", async () => {
   assert.equal(resumed.paused, false);
   await settle();
   assert.equal(ports.length, 2);
+  assert.equal(icons.at(-1), "icons/connected-16.png");
   ports[1].deliver({ type: "cmd", id: "c", op: "tabs" });
   await settle();
   assert.equal(results(sent).at(-1).ok, true);
+});
+
+test("the popup reports the last command by name and outcome only", async () => {
+  const { ports, popup } = boot();
+  await settle();
+  assert.equal((await popup({ hq_popup: "status" })).last_command, null);
+  ports[0].deliver({ type: "cmd", id: "a", op: "tabs" });
+  await settle();
+  let state = await popup({ hq_popup: "status" });
+  assert.equal(state.last_command.op, "tabs");
+  assert.equal(state.last_command.ok, true);
+  assert.deepEqual(Object.keys(state.last_command).sort(), ["at", "code", "ok", "op"]);
+  ports[0].deliver({ type: "cmd", id: "b", op: "nope" });
+  await settle();
+  state = await popup({ hq_popup: "status" });
+  assert.equal(state.last_command.ok, false);
+  assert.equal(state.last_command.code, "unknown_op");
+  assert.equal(state.version, "0.3.0");
 });
 
 test("a host expecting another version reloads the extension once", async () => {
@@ -105,4 +128,13 @@ test("a host expecting another version reloads the extension once", async () => 
   ports[0].deliver({ type: "hello_ack", ok: true, expected_version: "0.4.0" });
   await settle();
   assert.equal(reloads.count, 1);
+});
+
+test("the icon shows not connected when the host drops the port", async () => {
+  const { ports, icons } = boot();
+  await settle();
+  assert.equal(icons.at(-1), "icons/connected-16.png");
+  ports[0].fireDisconnect();
+  await settle();
+  assert.equal(icons.at(-1), "icons/disconnected-16.png");
 });

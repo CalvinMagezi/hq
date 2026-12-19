@@ -175,6 +175,11 @@ pub(super) fn tainted_reason_for(
         hq_tools::my_tool::TOOL if hq_tools::my_tool::run_touches_folders(args) => {
             Some("would run a tool that can read or write folders on a computer".into())
         }
+        // Inside a phone session each step is free in a clean chat; after outside text the owner is
+        // asked for every one, since the text may have chosen it.
+        hq_tools::phone_adb::TOOL if hq_tools::phone_adb::tainted_asks(args) => {
+            Some("would change something on the owner's phone".into())
+        }
         // `web_fetch` and `web_search` never ask: `web_refusal` decides them mechanically.
         _ => hq_tools::device_actions::tainted_reason(tool, args),
     }

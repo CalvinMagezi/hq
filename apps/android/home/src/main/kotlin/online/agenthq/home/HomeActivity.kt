@@ -1,28 +1,206 @@
 package online.agenthq.home
 
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.Color
 import android.os.Bundle
+import android.view.Gravity
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.text.BasicText
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.stringResource
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.toDrawable
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
-private val GROUND = Color(0xFF000000)
-private val INK = Color(0xFFFFFFFF)
+/** Installs process-level crash recording before Android creates the home activity. */
+class HomeApplication : android.app.Application() {
+    internal lateinit var guard: CrashGuard
+        private set
 
+    override fun onCreate() {
+        guard = HomeCrashHandler.install(this).guard
+        super.onCreate()
+    }
+}
+
+/** Displays the current user's home screen and crash recovery entry point. */
 class HomeActivity : ComponentActivity() {
+    private var home: HomeSession? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent {
-            Box(Modifier.fillMaxSize().background(GROUND), contentAlignment = Alignment.Center) {
-                BasicText(stringResource(R.string.home_placeholder), style = TextStyle(color = INK))
+        if ((application as HomeApplication).guard.needsRecovery()) {
+            showRecovery()
+            return
+        }
+        home = HomeSession(this, savedInstanceState, ::onActingStop).also { it.show() }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        home?.start()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        home?.updateLocked()
+    }
+
+    override fun onStop() {
+        home?.stop()
+        super.onStop()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        home?.widgets?.save(outState)
+    }
+
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        home?.widgets?.result(requestCode, resultCode)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        home?.closeDrawer()
+    }
+
+    private fun onActingStop() = Unit
+
+    private fun showRecovery() {
+        val frame = FrameLayout(this)
+        val button = Button(this).apply {
+            setText(R.string.use_usual_home)
+            isAllCaps = false
+            setOnClickListener {
+                if (!openUsualHome()) showMessage(R.string.home_launch_failed)
+            }
+        }
+        frame.addView(button, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.CENTER,
+        ))
+        ViewCompat.setOnApplyWindowInsetsListener(frame) { view, insets ->
+            val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            insets
+        }
+        setContentView(frame)
+    }
+}
+
+private class HomeSession(
+    private val activity: HomeActivity,
+    savedState: Bundle?,
+    private val onStopActing: () -> Unit,
+    private val modeSource: ModeSource = ModeStore(activity.filesDir),
+    private val digestSource: DigestSource = NoDigestSource,
+    private val actingSource: ActingSource = NotActing,
+) {
+    private val repository = LauncherRepository(activity.applicationContext)
+    private val wallpaper = ViewModelProvider(activity)[HomeWallpaper::class.java]
+    val widgets = HomeWidgetHost(activity, repository, savedState).also { repository.validWidget = it::isValid }
+    private var hqJob: Job? = null
+    private var hqState by mutableStateOf<HqState?>(null)
+    private var mode by mutableStateOf(modeSource.mode.value)
+    private var digest by mutableStateOf<DigestState>(DigestState.Unavailable)
+    private var acting by mutableStateOf(false)
+    private var locked by mutableStateOf(true)
+    private var drawerOpening by mutableStateOf<DrawerOpening?>(null)
+    private var observingLock = false
+    private val lockReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = updateLocked()
+    }
+
+    fun show() {
+        // Let Android composite the wallpaper behind Home.
+        activity.window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+        activity.window.setBackgroundDrawable(Color.TRANSPARENT.toDrawable())
+        // A transparent scrim lets the wallpaper run behind the bars instead of a black band.
+        val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        activity.enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+        activity.setContent {
+            HomeIcons(repository.iconStyle, repository.snapshot?.apps) {
+                HomeScreen(
+                    repository, widgets, hqState, locked, drawerOpening, { drawerOpening = it },
+                    HomeHqControls(mode, ::persistMode, digest, acting, onStopActing),
+                    wallpaper,
+                )
             }
         }
     }
+
+    fun start() {
+        widgets.start()
+        repository.start()
+        observeLock()
+        hqJob = activity.lifecycleScope.launch {
+            launch { modeSource.mode.collect { mode = it } }
+            launch { digestSource.rows.collect { digest = it } }
+            launch { actingSource.acting.collect { acting = it } }
+            HqStateSource(activity.applicationContext).states.collect { hqState = it }
+        }
+    }
+
+    fun stop() {
+        hqJob?.cancel()
+        hqJob = null
+        hqState = null
+        digest = DigestState.Unavailable
+        acting = false
+        locked = true
+        if (observingLock) {
+            activity.unregisterReceiver(lockReceiver)
+            observingLock = false
+        }
+        repository.stop()
+        widgets.stop()
+    }
+
+    private fun persistMode(mode: Mode) {
+        if (!modeSource.save(mode)) activity.showMessage(R.string.mode_save_failed)
+    }
+
+    fun closeDrawer() {
+        drawerOpening = null
+    }
+
+    fun updateLocked() {
+        locked = activity.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked ?: true
+    }
+
+    private fun observeLock() {
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        ContextCompat.registerReceiver(activity, lockReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        observingLock = true
+        updateLocked()
+    }
+}
+
+internal fun Context.showMessage(message: Int) {
+    Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
 }

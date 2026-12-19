@@ -133,11 +133,45 @@ async function setPaused(paused) {
     await setReconnectAttempt(0);
     await connectNative();
   }
+  await paintIcon();
+}
+
+// The toolbar icon says what the bridge is doing: full colour when connected, an amber pause badge
+// when the owner paused it, a red slashed badge when the host is not reachable. Icons are plain
+// files, so a failed paint (no action API, a missing file) never affects a command.
+const ICON_SIZES = [16, 32, 48, 128];
+
+async function paintIcon() {
+  const state = (await isPaused()) ? "paused" : nativePort !== null ? "connected" : "disconnected";
+  const path = Object.fromEntries(ICON_SIZES.map((n) => [n, `icons/${state}-${n}.png`]));
+  try {
+    await chrome.action?.setIcon({ path });
+  } catch (err) {
+    console.warn("[hq-bridge] icon not painted:", err);
+  }
+}
+
+// What the popup shows as "last command": the op name, when, and whether it worked. Never the
+// page, the address or any text, so the popup cannot leak what HQ read.
+async function noteLastCommand(op, ok, code) {
+  const last_command = { op: String(op ?? "").slice(0, 24), at: Date.now(), ok, code: code ?? null };
+  try {
+    await chrome.storage.session.set({ last_command });
+  } catch (err) {
+    console.warn("[hq-bridge] last command not kept:", err);
+  }
 }
 
 async function popupState() {
   const { profile_label } = await getProfileIdentity();
-  return { paused: await isPaused(), connected: nativePort !== null, profile_label };
+  const { last_command = null } = await chrome.storage.session.get("last_command");
+  return {
+    paused: await isPaused(),
+    connected: nativePort !== null,
+    profile_label,
+    last_command,
+    version: chrome.runtime.getManifest().version,
+  };
 }
 
 async function getReconnectAttempt() {
@@ -1011,10 +1045,11 @@ async function handleCommand(msg) {
       throw new CmdError("paused", "The owner paused the Agent HQ extension.");
     }
     await replyCmd(id, true, { result });
+    await noteLastCommand(msg.op, true, null);
   } catch (err) {
-    await replyCmd(id, false, {
-      error: { code: err.code ?? "command_failed", message: String(err?.message ?? err) },
-    });
+    const code = err.code ?? "command_failed";
+    await replyCmd(id, false, { error: { code, message: String(err?.message ?? err) } });
+    await noteLastCommand(msg.op, false, code);
   }
 }
 
@@ -1123,6 +1158,7 @@ async function doConnectNative() {
   }
 
   nativePort = port;
+  void paintIcon();
 
   port.onMessage.addListener((msg) => {
     void handleNativeMessage(msg);
@@ -1134,6 +1170,7 @@ async function doConnectNative() {
     if (nativePort === port) {
       nativePort = null;
     }
+    void paintIcon();
     void scheduleReconnect();
   });
 
@@ -1212,4 +1249,5 @@ chrome.runtime.onStartup.addListener(() => {
 void (async () => {
   await ensureKeepAliveAlarm();
   await connectNative();
+  await paintIcon();
 })();

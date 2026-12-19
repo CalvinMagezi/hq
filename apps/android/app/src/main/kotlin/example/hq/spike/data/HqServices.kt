@@ -55,6 +55,7 @@ class HqServices private constructor(private val app: Context) {
     private val deviceActions = example.hq.spike.deviceactions.DeviceActionHandler(
         example.hq.spike.deviceactions.HqDeviceActionLink(client),
         example.hq.spike.deviceactions.DeviceActionRegistry(deviceActionModules),
+        gate = example.hq.spike.control.PhoneControl.also { it.attach(app) },
     )
 
     private val _status = MutableStateFlow<Connection>(Connection.Starting(0, 0, null))

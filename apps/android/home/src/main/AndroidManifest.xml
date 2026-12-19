@@ -1,7 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-  <!-- No permissions on purpose. The home screen sees every app the owner opens, so it cannot reach the network (checked at build time). -->
+  <uses-permission android:name="online.agenthq.app.permission.READ_STATE"/>
+  <uses-permission android:name="android.permission.SET_WALLPAPER"/>
+  <queries>
+    <provider android:authorities="online.agenthq.app.state"/>
+    <intent>
+      <action android:name="android.intent.action.MAIN"/>
+      <category android:name="android.intent.category.LAUNCHER"/>
+    </intent>
+    <intent>
+      <action android:name="android.intent.action.MAIN"/>
+      <category android:name="android.intent.category.HOME"/>
+    </intent>
+    <intent><action android:name="android.intent.action.DIAL"/></intent>
+    <intent>
+      <action android:name="android.intent.action.SENDTO"/>
+      <data android:scheme="smsto"/>
+    </intent>
+    <intent><action android:name="android.media.action.STILL_IMAGE_CAMERA"/></intent>
+    <intent>
+      <action android:name="android.intent.action.VIEW"/>
+      <data android:scheme="https"/>
+    </intent>
+  </queries>
   <application
+      android:name=".HomeApplication"
       android:label="@string/app_name"
       android:allowBackup="false"
       android:supportsRtl="true"
@@ -10,10 +33,9 @@
         android:name=".HomeActivity"
         android:exported="true"
         android:launchMode="singleTask"
-        android:stateNotNeeded="true"
         android:excludeFromRecents="true"
         android:resumeWhilePausing="true"
-        android:windowSoftInputMode="adjustPan">
+        android:windowSoftInputMode="adjustResize">
       <intent-filter>
         <action android:name="android.intent.action.MAIN"/>
         <category android:name="android.intent.category.HOME"/>

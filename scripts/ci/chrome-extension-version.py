@@ -10,7 +10,8 @@ import subprocess
 import sys
 
 DIR = "packages/chrome-extension"
-CODE = ("background.js", "content.js", "popup.html", "popup.js")
+CODE = ("background.js", "content.js", "cue.js", "popup.html", "popup.js")
+SHIPPED_DIRS = ("icons/",)  # files the extension loads from a subfolder ship too
 
 
 def git(*args):
@@ -27,7 +28,11 @@ def version_at(ref):
 def main():
     base = sys.argv[1] if len(sys.argv) > 1 else "origin/main"
     changed = git("diff", "--name-only", f"{base}...HEAD", "--", DIR).split()
-    touched = [f for f in changed if f.rsplit("/", 1)[-1] in CODE]
+    touched = [
+        f
+        for f in changed
+        if f.rsplit("/", 1)[-1] in CODE or f.startswith(tuple(f"{DIR}/{d}" for d in SHIPPED_DIRS))
+    ]
     if touched and version_at(base) == version_at("HEAD"):
         print(f"{DIR} changed ({', '.join(touched)}) but manifest.json still says {version_at('HEAD')}.")
         print("Bump its version so installed extensions reload.")
