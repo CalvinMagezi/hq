@@ -5635,8 +5635,8 @@
     <string name="ask_dismiss">Not answering</string>
     <string name="ask_confidence">HQ is %1$s per cent sure of its pick</string>
     <string name="ask_answered">You answered: %1$s</string>
-    <string name="ask_back_at">Put off. HQ asks again at %1$s.</string>
-    <string name="ask_back_later">Put off. HQ asks again later.</string>
+    <string name="ask_back_at">Put off until %1$s</string>
+    <string name="ask_back_later">Put off until later</string>
     <string name="ask_notice_title">HQ has a question</string>
     <string name="ask_notice_other">Other</string>
     <string name="ask_notice_sent_title">Answer sent</string>
