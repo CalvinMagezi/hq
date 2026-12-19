@@ -1,3 +1,4 @@
+use super::team_settle::rollup_path;
 use super::*;
 use crate::session_policy::check_session_access;
 use hq_db::harness_sessions_registry::{NewSession, Placement};
@@ -1446,4 +1447,224 @@ fn the_roster_shows_the_team_row_and_its_in_process_helpers() {
 
 fn db_roster(w: &World, session: &str) -> Value {
     w.db.with_conn(|c| roster(c, session)).unwrap()
+}
+
+// A team that asked to hear once, when it has settled.
+
+fn quiet_team(w: &World, kids: &[&str]) -> String {
+    let mut team = String::new();
+    for kid in kids {
+        child_of(&w.db, "hs-a", kid, "tk-2", 1);
+        team = crate::harness_session::admit::join_team(&w.db, "hs-a", kid).unwrap();
+    }
+    w.db.with_conn(|c| hq_db::teams::set_report_mode(c, &team, hq_db::teams::REPORT_WHEN_SETTLED))
+        .unwrap();
+    team
+}
+
+fn settle_kid(w: &World, kid: &str, summary: &str, artifact: &str) {
+    w.db.with_conn(|c| {
+        c.execute(
+            "UPDATE harness_sessions SET last_agent_status = 'idle' WHERE id = ?1",
+            [kid],
+        )?;
+        registry::settle::store_done_report(
+            c,
+            kid,
+            &registry::settle::DoneReport {
+                summary: summary.into(),
+                artifacts: vec![artifact.into()],
+                ..Default::default()
+            },
+        )
+    })
+    .unwrap();
+}
+
+fn row(w: &World, id: &str) -> HarnessSessionRow {
+    w.db.with_conn(|c| registry::get(c, id)).unwrap().unwrap()
+}
+
+fn messages(w: &World) -> Vec<String> {
+    w.db.with_conn(|c| t::list_comments(c, "tk-2"))
+        .unwrap()
+        .into_iter()
+        .map(|m| m.body)
+        .collect()
+}
+
+#[test]
+fn a_three_member_team_ends_with_exactly_one_message_to_the_lead() {
+    let w = world();
+    let team = quiet_team(&w, &["hs-k1", "hs-k2", "hs-k3"]);
+    for (kid, said) in [("hs-k1", "Wrote part one"), ("hs-k2", "Wrote part two")] {
+        settle_kid(&w, kid, said, &format!("Notebooks/Teams/{team}/{kid}.md"));
+        let told = report_to_parent(&w.db, &row(&w, kid), "finished", "screen tail").unwrap();
+        assert_eq!(told, Some(HELD), "{kid}'s finished turn is held");
+    }
+    assert!(
+        messages(&w).is_empty(),
+        "nothing yet: a worker is still working"
+    );
+    settle_kid(&w, "hs-k3", "Wrote part three", "branch hq/tk-3");
+    let told = report_to_parent(&w.db, &row(&w, "hs-k3"), "finished", "screen tail").unwrap();
+    assert_eq!(told, Some(HELD));
+    let all = messages(&w);
+    assert_eq!(all.len(), 1, "{all:?}");
+    let body = &all[0];
+    for want in [
+        "has settled",
+        "3 finished",
+        "hs-k1",
+        "Wrote part two",
+        "branch hq/tk-3",
+        &rollup_path(&team),
+    ] {
+        assert!(body.contains(want), "{want} in {body}");
+    }
+    assert!(!body.contains("screen tail"), "no screen tails: {body}");
+    let row =
+        w.db.with_conn(|c| hq_db::teams::get(c, &team))
+            .unwrap()
+            .unwrap();
+    assert_eq!(row.status, hq_db::teams::STATUS_SETTLED);
+    // A second sweep of the same team says nothing more.
+    assert!(!team_settle::settle_now(&w.db, &team, None).unwrap());
+    assert_eq!(messages(&w).len(), 1);
+}
+
+#[test]
+fn a_blocked_or_exited_worker_still_tells_its_lead_at_once() {
+    let w = world();
+    quiet_team(&w, &["hs-k1", "hs-k2"]);
+    let told = report_to_parent(
+        &w.db,
+        &row(&w, "hs-k1"),
+        "reported it is blocked",
+        "needs a key",
+    )
+    .unwrap();
+    assert!(told.is_some_and(|id| id != HELD));
+    let told = report_to_parent(&w.db, &row(&w, "hs-k2"), "exited", "").unwrap();
+    assert!(told.is_some_and(|id| id != HELD));
+    assert_eq!(messages(&w).len(), 2);
+}
+
+#[test]
+fn a_team_that_did_not_ask_or_a_lead_that_is_gone_is_relayed_as_before() {
+    let w = world();
+    child_of(&w.db, "hs-a", "hs-k1", "tk-2", 1);
+    crate::harness_session::admit::join_team(&w.db, "hs-a", "hs-k1").unwrap();
+    let told = report_to_parent(&w.db, &row(&w, "hs-k1"), "finished", "done").unwrap();
+    assert!(
+        told.is_some_and(|id| id != HELD),
+        "no opt-in: a message per turn"
+    );
+
+    let w = world();
+    quiet_team(&w, &["hs-k1"]);
+    w.db.with_conn(|c| {
+        Ok(c.execute(
+            "UPDATE harness_sessions SET status = 'stopped' WHERE id = 'hs-a'",
+            [],
+        )?)
+    })
+    .unwrap();
+    let told = report_to_parent(&w.db, &row(&w, "hs-k1"), "finished", "done").unwrap();
+    assert!(told.is_some_and(|id| id != HELD), "the lead is not running");
+}
+
+#[test]
+fn a_worker_that_works_again_settles_the_team_again() {
+    let w = world();
+    let team = quiet_team(&w, &["hs-k1"]);
+    settle_kid(&w, "hs-k1", "First pass", "a.md");
+    report_to_parent(&w.db, &row(&w, "hs-k1"), "finished", "x").unwrap();
+    assert_eq!(messages(&w).len(), 1);
+    // The lead sends more work; the worker finishes a second turn before the sweep reopened it.
+    report_to_parent(&w.db, &row(&w, "hs-k1"), "finished", "y").unwrap();
+    assert_eq!(messages(&w).len(), 2, "settled again, announced again");
+    let row =
+        w.db.with_conn(|c| hq_db::teams::get(c, &team))
+            .unwrap()
+            .unwrap();
+    assert_eq!(row.status, hq_db::teams::STATUS_SETTLED);
+}
+
+#[tokio::test]
+async fn the_sweep_settles_a_team_whose_last_worker_was_stopped_and_stages_one_card() {
+    let w = world();
+    let team = quiet_team(&w, &["hs-k1", "hs-k2"]);
+    settle_kid(
+        &w,
+        "hs-k1",
+        "Wrote `part` one\n## Not a heading",
+        "Notebooks/Teams/x/k1.md",
+    );
+    report_to_parent(&w.db, &row(&w, "hs-k1"), "finished", "x").unwrap();
+    assert!(messages(&w).is_empty());
+    // k2 never finished a turn: it is stopped from outside.
+    w.db.with_conn(|c| {
+        Ok(c.execute(
+            "UPDATE harness_sessions SET status = 'stopped' WHERE id = 'hs-k2'",
+            [],
+        )?)
+    })
+    .unwrap();
+    let vault = tempfile::tempdir().unwrap();
+    crate::team_rollup::pass(&w.db, vault.path(), 0).await;
+    let all = messages(&w);
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert!(
+        all[0].contains("1 finished, 1 ended without a report"),
+        "{}",
+        all[0]
+    );
+    let note = std::fs::read_to_string(vault.path().join(rollup_path(&team))).unwrap();
+    assert!(note.contains("not checked by HQ"), "{note}");
+    assert!(
+        note.contains("Wrote 'part' one ## Not a heading"),
+        "flattened to one line: {note}"
+    );
+    assert!(!note.contains("\n## Not a heading"), "{note}");
+    assert!(
+        note.contains("## Needs a look") && note.contains("hs-k2"),
+        "{note}"
+    );
+    let row =
+        w.db.with_conn(|c| hq_db::teams::get(c, &team))
+            .unwrap()
+            .unwrap();
+    assert_eq!(
+        row.rollup_note.as_deref(),
+        Some(rollup_path(&team).as_str())
+    );
+    let handoff = row.rollup_handoff.clone().expect("one card for the owner");
+    // Again: the note and the card are not made twice.
+    crate::team_rollup::pass(&w.db, vault.path(), 0).await;
+    let staged: i64 =
+        w.db.with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT COUNT(*) FROM handoffs WHERE state = 'staged'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(staged, 1);
+    let again =
+        w.db.with_conn(|c| hq_db::teams::get(c, &team))
+            .unwrap()
+            .unwrap();
+    assert_eq!(again.rollup_handoff.as_deref(), Some(handoff.as_str()));
+}
+
+#[test]
+fn the_report_argument_takes_two_words_and_refuses_the_rest() {
+    let on = json!({"title": "t", "description": "d\nAcceptance:\n- ok", "report": "when_settled"});
+    assert!(Delegation::from_args(&on).unwrap().report_when_settled);
+    let off = json!({"title": "t", "description": "d\nAcceptance:\n- ok"});
+    assert!(!Delegation::from_args(&off).unwrap().report_when_settled);
+    let bad = json!({"title": "t", "description": "d\nAcceptance:\n- ok", "report": "never"});
+    assert!(Delegation::from_args(&bad).is_err());
 }

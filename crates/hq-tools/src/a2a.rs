@@ -24,7 +24,10 @@ use crate::session_policy::{DELEGATION_LOCK, RATE_WINDOW_MINUTES, check_tree_lim
 mod contract;
 mod repo;
 mod space;
+pub mod team_settle;
 mod tree;
+
+pub use team_settle::HELD;
 
 pub use contract::Contract;
 
@@ -147,6 +150,15 @@ pub fn report_to_parent(
     let Some(task) = child.mission_id.clone() else {
         return Ok(None);
     };
+    // A team that asked to hear once, when it has settled, does not get a message per finished
+    // turn; the held report is told in the settle message (`team_settle`).
+    match team_settle::hold_finished_turn(db, child, event) {
+        Ok(true) => return Ok(Some(HELD)),
+        Ok(false) => {}
+        Err(e) => {
+            tracing::warn!(session = %child.id, error = %e, "a2a: the team settle check failed")
+        }
+    }
     // A parent that answers each report with a new instruction would otherwise wake its child
     // for ever; past the cap the owner hears once and the chain stops here.
     if relay_capped(db, child, event)? {
@@ -607,7 +619,8 @@ impl HqTool for AgentDelegateTool {
                 "done_criteria": { "type": "array", "items": { "type": "string" }, "description": "Checkable lines: the work is done when each holds. Required (or an Acceptance: section in the description)." },
                 "objective": { "type": "string", "description": "One sentence: what the worker is for." },
                 "inputs": { "type": "array", "items": { "type": "string" }, "description": "Vault notes or folders to read first. They are opened to the worker only if you can read them yourself." },
-                "deliverable": { "type": "string", "description": "Where the result must land: a vault note path (default: a note in your team's folder), a branch, or both." }
+                "deliverable": { "type": "string", "description": "Where the result must land: a vault note path (default: a note in your team's folder), a branch, or both." },
+                "report": { "type": "string", "enum": ["each_turn", "when_settled"], "description": "How you hear about your team. Default each_turn: a message each time a worker finishes a turn. \"when_settled\": one message when no worker is working, with each worker's own report and the paths it named; HQ then writes the team's roll-up note and puts it in the owner's Inbox. Blocked, exited and stopped workers still tell you at once." }
             },
             "required": ["title", "description", "done_criteria"]
         })
@@ -826,6 +839,9 @@ pub struct Delegation {
     pub policy: Option<String>,
     /// What it is to achieve, how that is checked, what to read first, where the result lands.
     pub contract: Contract,
+    /// The delegator asked to hear once, when its whole team has settled, instead of once per
+    /// finished turn of each worker (`report: "when_settled"`).
+    pub report_when_settled: bool,
 }
 
 /// Where a delegated session writes.
@@ -877,6 +893,7 @@ impl Delegation {
             owns: crate::harness_session::checkout::parse_owns(args)?,
             policy: crate::harness_session::policy::parse(args),
             contract: Contract::from_args(args),
+            report_when_settled: report_when_settled(args)?,
         };
         if request.title.trim().is_empty() || request.description.trim().is_empty() {
             bail!("a delegation needs a title and a description");
@@ -885,6 +902,16 @@ impl Delegation {
             bail!(contract::REFUSAL);
         }
         Ok(request)
+    }
+}
+
+/// `report: "when_settled"` opts the team into one message at the end; `"each_turn"` or nothing
+/// keeps a message per finished turn.
+fn report_when_settled(args: &Value) -> Result<bool> {
+    match arg_str(args, "report").trim() {
+        "" | "each_turn" => Ok(false),
+        "when_settled" => Ok(true),
+        other => bail!("report must be \"when_settled\" or \"each_turn\", not \"{other}\""),
     }
 }
 
@@ -935,15 +962,19 @@ pub async fn run_delegation(
     };
     // The team exists before its first worker does, so the worker's task can be opened to the
     // team's folder before it starts (a failed start leaves an empty team row, nothing more).
-    let team_folder = {
-        let root = root.clone();
+    let team_row = {
+        let (root, when_settled) = (root.clone(), request.report_when_settled);
         db.with_conn(move |c| {
-            hq_db::teams::ensure_for_root(c, &root, chrono::Utc::now().timestamp())
+            let team = hq_db::teams::ensure_for_root(c, &root, chrono::Utc::now().timestamp())?;
+            if when_settled {
+                hq_db::teams::set_report_mode(c, &team, hq_db::teams::REPORT_WHEN_SETTLED)?;
+            }
+            Ok(team)
         })
-        .map(|team| hq_db::teams::vault_folder(&team))
         .map_err(|e| tracing::warn!(error = %e, "a2a: no team folder for a new worker"))
         .ok()
     };
+    let team_folder = team_row.as_deref().map(hq_db::teams::vault_folder);
     let description = request.contract.describe(&request.description);
     let sub = file_subtask(&db, &slot, &caller, title, &description)?;
     // The worker inherits what its delegator may read, plus the team's folder and its inputs.
