@@ -22,6 +22,12 @@ class UpdateLogicTest {
         assertEquals(ChannelManifest("0.9.1-main.7", 7, url, sha, 26), m)
     }
 
+    @Test fun ignoresTheHomeScreenEntryAnOlderAppDoesNotKnow() {
+        val home = ""","home":{"versionCode":7,"url":"https://example.com/h.apk","sha256":"$sha","minSdk":26,"size":1}}"""
+        val withHome = json().removeSuffix("}") + home
+        assertEquals(UpdateLogic.parse(json()), UpdateLogic.parse(withHome))
+    }
+
     @Test fun lowercasesTheHash() {
         assertEquals(sha, UpdateLogic.parse(json(sha = sha.uppercase()))?.sha256)
     }

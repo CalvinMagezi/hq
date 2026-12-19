@@ -109,6 +109,12 @@ jobs:
           gh release download "$TAG" --dir promote-android --pattern agent-hq-android.apk --pattern agent-hq-android.apk.sha256
           (cd promote-android && sha256sum -c agent-hq-android.apk.sha256)
           [ "$(sha256sum promote-android/agent-hq-android.apk | cut -d' ' -f1)" = "$(jq -r .sha256 promote-android/android-channel.json)" ] || { echo "the APK does not match its signed manifest" >&2; exit 1; }
+          # The home screen APK, when the manifest names one, is held to the same check before its hash is re-signed.
+          if [ "$(jq -r '.home // empty | .sha256' promote-android/android-channel.json)" != "" ]; then
+            gh release download "$TAG" --dir promote-android --pattern agent-hq-home-android.apk --pattern agent-hq-home-android.apk.sha256
+            (cd promote-android && sha256sum -c agent-hq-home-android.apk.sha256)
+            [ "$(sha256sum promote-android/agent-hq-home-android.apk | cut -d' ' -f1)" = "$(jq -r .home.sha256 promote-android/android-channel.json)" ] || { echo "the home APK does not match its signed manifest" >&2; exit 1; }
+          fi
           # A new file from the verified one, signed again: promote sets its own rollout and a higher
           # seq, so a phone can tell it from the release's and never takes an older one back.
           [[ "$ROLLOUT" =~ ^[0-9]+$ ]] && [ "$ROLLOUT" -le 100 ] || { echo "rollout is 0 to 100" >&2; exit 1; }
