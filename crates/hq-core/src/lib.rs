@@ -1,6 +1,7 @@
 //! Core types and configuration for Agent-HQ.
 
 pub mod approval_key;
+pub mod brief_words;
 pub mod briefs;
 pub mod build_info;
 pub mod charter;
@@ -37,6 +38,7 @@ pub mod presence;
 pub mod privacy;
 pub mod prose_quality;
 pub mod publish_check;
+pub mod pulse;
 pub mod quick_replies;
 pub mod quota;
 pub mod redact;

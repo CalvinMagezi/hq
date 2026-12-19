@@ -202,7 +202,11 @@ pub(crate) fn notice_for(approval: Option<&Value>, dialog: Option<&Value>) -> Op
         } else {
             plain_host(&args).map(|h| format!("on {h}"))
         };
-        return Some(view(tool_label(tool), tier, fact, !read_first));
+        let mut notice = view(tool_label(tool), tier, fact, !read_first);
+        // Only a plain R0 or R1 approval may sit in "Approve all": anything that loses something,
+        // must be read first, came after outside text or is not classified is R2 or above.
+        notice["batch"] = json!(matches!(tier, Tier::R0 | Tier::R1));
+        return Some(notice);
     }
     let d = dialog?;
     if d.get("answered").and_then(Value::as_bool).unwrap_or(false) {
@@ -261,6 +265,32 @@ mod tests {
             assert_eq!(n["tier"], "R2", "{extra}");
             assert_eq!(n["wrist"]["approve"], false);
         }
+    }
+
+    #[test]
+    fn only_a_plain_low_risk_approval_may_be_batched() {
+        let batch = |tool: &str, extra: Value| {
+            notice_for(Some(&approval(tool, extra)), None).unwrap()["batch"].clone()
+        };
+        assert_eq!(batch("calendar_list_events", json!({})), true);
+        assert_eq!(batch("git_commit", json!({})), true);
+        assert_eq!(batch("git_commit", json!({"loses": true})), false);
+        assert_eq!(batch("git_commit", json!({"tainted": true})), false);
+        assert_eq!(
+            batch("git_commit", json!({"read_first": "long_request"})),
+            false
+        );
+        assert_eq!(batch("pr_merge", json!({})), false);
+        assert_eq!(batch("config_edit", json!({})), false);
+        assert_eq!(batch("brand_new_tool", json!({})), false);
+        // A helper's question is answered through its own route, so it is never in a batch.
+        let dialog = json!({"kind": "command", "answered": false, "approve": {"id": 1}});
+        assert!(
+            notice_for(None, Some(&dialog))
+                .unwrap()
+                .get("batch")
+                .is_none()
+        );
     }
 
     #[test]

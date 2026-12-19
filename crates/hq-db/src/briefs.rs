@@ -161,6 +161,33 @@ pub fn last_shown(db: &Database, today: &str, now: i64) -> Result<Option<LastSho
     }))
 }
 
+/// Row keys of every brief shown since the last one the owner opened or answered, newest first
+/// until that one. A brief from today counts: a midday card should carry what the morning card
+/// asked and nobody read. Empty when the newest brief was handled.
+pub fn unopened_keys(db: &Database) -> Result<BTreeSet<String>> {
+    db.with_conn(|c| {
+        let mut stmt = c.prepare(
+            "SELECT payload, acted_at FROM briefs WHERE state <> 'held' \
+             ORDER BY built_at DESC LIMIT 12",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut keys = BTreeSet::new();
+        for (payload, acted) in rows {
+            if acted.is_some() {
+                break;
+            }
+            if let Ok(brief) = serde_json::from_str::<Brief>(&payload) {
+                keys.extend(brief.keys());
+            }
+        }
+        Ok(keys)
+    })
+}
+
 /// Shown briefs from earlier days, newest first, that were never opened or answered, counted until
 /// the first one that was. A brief from today is still in play and is not counted. Also the days
 /// since the newest shown brief.
@@ -432,12 +459,14 @@ mod tests {
                     text: "t".into(),
                     open: None,
                     start: None,
+                    act: None,
                 }],
                 more: 0,
             }],
             actionable: true,
             suggestions: 0,
             notice: true,
+            notice_line: None,
             signature: String::new(),
         };
         b.signature = hq_core::briefs::signature(&b.keys());
@@ -456,6 +485,36 @@ mod tests {
         assert!(insert_held(&db, "2030-01-02", Slot::Midday, Rule::NothingNew, 103).unwrap());
         // A held slot is handled but is not a shown brief.
         assert_eq!(shown_and_notices(&db, "2030-01-02").unwrap(), (1, 1));
+    }
+
+    #[test]
+    fn unopened_keys_run_back_to_the_last_brief_the_owner_handled() {
+        let db = Database::open_memory().unwrap();
+        assert!(unopened_keys(&db).unwrap().is_empty());
+        let old = insert_built(&db, &brief("2030-01-01", Slot::Morning, "old"), None, 100)
+            .unwrap()
+            .unwrap();
+        insert_built(&db, &brief("2030-01-01", Slot::Evening, "mid"), None, 200).unwrap();
+        insert_built(&db, &brief("2030-01-02", Slot::Morning, "new"), None, 300).unwrap();
+        // A held slot says nothing.
+        insert_held(&db, "2030-01-02", Slot::Midday, Rule::NothingNew, 310).unwrap();
+        // Nothing was ever opened: all three count.
+        let all = unopened_keys(&db).unwrap();
+        assert_eq!(
+            all.iter().cloned().collect::<Vec<_>>(),
+            vec!["mid".to_string(), "new".to_string(), "old".to_string()]
+        );
+        // Handling the oldest still leaves the two after it unopened, and cuts the count there.
+        assert!(act(&db, &old, ACKED, None, 400).unwrap());
+        let some = unopened_keys(&db).unwrap();
+        assert_eq!(
+            some.iter().cloned().collect::<Vec<_>>(),
+            vec!["mid".to_string(), "new".to_string()]
+        );
+        // Handling the newest leaves nothing carried.
+        let newest = current(&db, "2030-01-02", 500).unwrap().unwrap();
+        assert!(act(&db, &newest.id, ACKED, None, 501).unwrap());
+        assert!(unopened_keys(&db).unwrap().is_empty());
     }
 
     #[test]

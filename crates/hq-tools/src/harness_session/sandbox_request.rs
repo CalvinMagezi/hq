@@ -863,9 +863,67 @@ async fn restart(db: &Arc<Database>, session: &str, note: &str) {
         }
         return;
     }
-    if let Err(e) = super::control::resume(db, session, Some(note)).await {
-        tracing::warn!(session, error = %e, "sandbox grant restart: resume failed");
+    // A restart that brings the helper back without HQ's tools leaves it unable to report or to
+    // ask again, so it is tried once more (a link that blinked comes back) and, if the gap
+    // stays, said plainly to the helper's lead and the owner instead of reported as applied.
+    for attempt in 0..GAP_ATTEMPTS {
+        let report = match super::control::resume(db, session, Some(note)).await {
+            Ok(report) => report,
+            Err(e) => {
+                tracing::warn!(session, error = %e, "sandbox grant restart: resume failed");
+                return;
+            }
+        };
+        let Some(gap) = tools_gap(&report) else {
+            return;
+        };
+        tracing::warn!(
+            session,
+            attempt,
+            gap,
+            "sandbox grant restart: came back without HQ's tools"
+        );
+        if attempt + 1 == GAP_ATTEMPTS {
+            report_gap(db, session, gap);
+            return;
+        }
+        tokio::time::sleep(GAP_RETRY_WAIT).await;
+        let (d, id) = (db.clone(), session.to_string());
+        if let Ok(Err(e)) = tokio::task::spawn_blocking(move || super::control::stop(&d, &id)).await
+        {
+            tracing::warn!(session, error = %e, "sandbox grant restart: stop before retry failed");
+            return;
+        }
     }
+}
+
+/// How many times a restart is tried when the helper comes back without HQ's tools.
+const GAP_ATTEMPTS: usize = 2;
+const GAP_RETRY_WAIT: Duration = Duration::from_secs(5);
+
+/// Why a resumed helper has no HQ tools, from the launch report: `None` when it has them.
+fn tools_gap(report: &Value) -> Option<&str> {
+    if report["hq_tools_connected"] != json!(false) {
+        return None;
+    }
+    Some(
+        report["hq_tools_gap"]
+            .as_str()
+            .unwrap_or("its connection to HQ was not made"),
+    )
+}
+
+/// Tells whoever answers for the helper that a restarted helper has no HQ tools and why (its
+/// lead, the chat that watches it, or the owner's inbox), so the next step is HQ's or the owner's
+/// and not a helper that silently cannot report.
+fn report_gap(db: &Arc<Database>, session: &str, gap: &str) {
+    let Ok(Some(row)) = db.with_conn(|c| hq_db::harness_sessions_registry::get(c, session)) else {
+        return;
+    };
+    let note = format!(
+        "It was restarted to apply sandbox access and came back without HQ's tools: {gap}. It can run, but it cannot call report_done or ask for access. Fix the cause, then restart it; until then its last message is its report."
+    );
+    super::report_blocked::tell_whoever_answers(db, &row, &note);
 }
 
 pub struct SandboxRequestTool {
@@ -1633,6 +1691,20 @@ mod tests {
     fn sweep(f: &Fixture, status: AgentStatus) -> Option<FollowUp> {
         settle_pending(&f.db, SESSION, 200).unwrap();
         follow_up(&f.db, SESSION, status).unwrap()
+    }
+
+    #[test]
+    fn a_restart_that_lost_hq_tools_is_told_apart_from_one_that_kept_them() {
+        assert_eq!(
+            tools_gap(&json!({"session_id": "s", "resumed": true})),
+            None
+        );
+        assert_eq!(tools_gap(&json!({"hq_tools_connected": true})), None);
+        assert_eq!(
+            tools_gap(&json!({"hq_tools_connected": false, "hq_tools_gap": "host too old"})),
+            Some("host too old")
+        );
+        assert!(tools_gap(&json!({"hq_tools_connected": false})).is_some());
     }
 
     #[test]

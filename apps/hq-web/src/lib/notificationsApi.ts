@@ -98,6 +98,18 @@ export interface NotificationItem {
   chat?: string | null
   /** Why it left Needs you by itself: `auto_tidy:<rule>`, or `hq_cleared:<rule>: <HQ's note>` when HQ cleared it. */
   expired_reason?: string
+  /** The kind of ask in plain words, its risk tier and whether it may sit in "Approve all". Absent from an older HQ. */
+  notice_words?: { label?: string; tier?: string; batch?: boolean }
+}
+
+/** A waiting approval the server marks as low risk with nothing to read first: R0 or R1, and nothing else. */
+export function isBatchable(n: NotificationItem): boolean {
+  return n.state === 'pending' && !!n.metadata.approval && !n.metadata.dialog && n.actions.includes('approve') && n.notice_words?.batch === true
+}
+
+/** Approves these low-risk cards in one tap. The server checks each one again and leaves any that need their own look. */
+export function approveLowRisk(ids: string[]): Promise<{ approved: string[]; skipped: { id: string; reason: string }[] }> {
+  return hqJson('/api/notifications/approve-low-risk', 'POST', { ids })
 }
 
 /** HQ's own words for why it cleared an item, or null for an item the tidy or the owner moved. */

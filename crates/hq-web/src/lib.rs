@@ -18,6 +18,7 @@ mod capabilities_api;
 mod chat_apps;
 pub use chat_apps::set_discord_built;
 mod approval_rules_api;
+mod batch_approve;
 mod briefs_api;
 mod chat_folders_api;
 mod chat_reviewed_api;
@@ -59,11 +60,13 @@ mod offers_api;
 mod openrouter_usage_api;
 mod origin;
 mod owner_resume;
+mod owner_seen;
 mod pairing_pending;
 mod pr_watch_wake;
 mod prefs_api;
 mod profile_gate;
 mod provider_keys;
+mod pulse;
 mod reminder_actions;
 mod reminders_api;
 mod reply_notice;
@@ -167,6 +170,8 @@ pub struct WsState {
     pub(crate) web_push: Option<Arc<web_push::WebPush>>,
     /// Which devices show the chat, and the replies waiting to become one notice.
     pub(crate) reply_notices: reply_notice::ReplyNotices,
+    /// Throttle in front of `hq_db::owner_presence`, the record of when the owner was last seen.
+    pub(crate) owner_seen: owner_seen::OwnerSeen,
     /// The one-time code a signed-in device hands to a new one.
     pub(crate) device_codes: device_auth::DeviceCodes,
     /// Bumped on every sign-out, which closes the chat sockets opened before it.
@@ -228,6 +233,7 @@ impl WsState {
             device_action_rate: Default::default(),
             web_push: None,
             reply_notices: Default::default(),
+            owner_seen: Default::default(),
             device_codes: device_auth::DeviceCodes::default(),
             auth_epoch: tokio::sync::watch::channel(0).0,
             auth_lock: tokio::sync::Mutex::new(()),

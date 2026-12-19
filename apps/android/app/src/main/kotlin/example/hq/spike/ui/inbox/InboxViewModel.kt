@@ -27,6 +27,8 @@ import example.hq.spike.data.clearDone
 import example.hq.spike.data.markAllRead
 import example.hq.spike.data.markRead
 import example.hq.spike.data.answerDialog
+import example.hq.spike.data.answerAsk
+import example.hq.spike.data.snoozeAsk
 import example.hq.spike.data.markThreadReviewed
 import example.hq.spike.data.sendSessionKeys
 import example.hq.spike.data.download
@@ -153,6 +155,10 @@ class InboxActions(
     val onReminderDone: (InboxCard) -> Unit = {},
     /** A reminder's Snooze: it rings again at this time, in epoch seconds. */
     val onReminderSnooze: (InboxCard, Long) -> Unit = { _, _ -> },
+    /** A question HQ asked, answered: `{question id: {options, other}}`, and the owner's choice in words for the line that confirms it. */
+    val onAskAnswer: (InboxCard, org.json.JSONObject, String) -> Unit = { _, _, _ -> },
+    /** Not now on a question: it stays open and HQ asks again later. */
+    val onAskNotNow: (InboxCard) -> Unit = {},
     /** Marks every update read ("Mark all as read"). */
     val onReadAll: () -> Unit = {},
     /** Marks one update read: the person opened it. */
@@ -189,6 +195,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         onAskSignOut = { c -> _state.update { it.copy(askSignOut = c, signOutError = null) } }, onSignOutConfirm = ::signOut,
         onClearHelpers = { clear(NeedsLayout.oldHelpers(_state.value.shownNeeds)) }, onShowOwner = { _state.update { it.copy(catchUpDismissed = true) } }, onRestore = ::restoreDone, onBringBack = ::bringBack, onOpenFile = ::openFile,
         onReminderDone = { answerReminder(it, "done", null) }, onReminderSnooze = { c, until -> answerReminder(c, "snooze", until) },
+        onAskAnswer = ::answerAsk, onAskNotNow = ::putOffAsk,
         onSecretFulfill = { id, values -> client.fulfillSecret(id, values) }, onSecretCancel = { id -> client.cancelSecret(id) }, onSecretResolved = ::secretResolved,
         onReadAll = ::readAll, onRead = ::markRead, onForgetSite = ::forgetSite, onClearDone = ::clearDone, onRestoreAll = ::restoreAllGone,
     )
@@ -406,6 +413,28 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         refresh()
     }
 
+    /** The owner's answers to a question HQ asked. The card leaves at once; a 409 (answered or lapsed first) is said by [submitAnswer]. */
+    private fun answerAsk(card: InboxCard, answers: org.json.JSONObject, words: String) = submitAnswer(card) {
+        val ask = card.ask ?: return@submitAnswer
+        client.answerAsk(ask.askId, answers)
+        _state.update {
+            it.copy(
+                answering = it.answering - card.id, details = null,
+                line = InboxLine(getApplication<Application>().getString(R.string.ask_answered, words)),
+                needs = it.needs.filter { n -> n.id !in card.ids },
+            )
+        }
+        refresh()
+    }
+
+    /** Not now on a question: it stays on the list and HQ asks again after the wait. */
+    private fun putOffAsk(card: InboxCard) = submitAnswer(card) {
+        val ask = card.ask ?: return@submitAnswer
+        client.snoozeAsk(ask.askId)
+        _state.update { it.copy(answering = it.answering - card.id, details = null, line = InboxLine(getApplication<Application>().getString(R.string.ask_back_later))) }
+        refresh()
+    }
+
     /** Shows the answer where the card was for a moment, so answering from a chat is seen to have worked. */
     private fun showResolved(card: InboxCard, allowed: Boolean) {
         val entry = Resolved(card, allowed)
@@ -581,7 +610,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
 
 class InboxLists(val needs: List<InboxCard>, val updates: List<InboxCard>, val done: List<DoneEntry>)
 
-internal val NEEDS_ORDER = listOf(CardKind.SignIn, CardKind.Reminder, CardKind.HelperAsks, CardKind.SandboxGrant, CardKind.TaskReview, CardKind.Approval, CardKind.HelperStuck)
+internal val NEEDS_ORDER = listOf(CardKind.SignIn, CardKind.Reminder, CardKind.Ask, CardKind.HelperAsks, CardKind.SandboxGrant, CardKind.TaskReview, CardKind.Approval, CardKind.HelperStuck)
 
 /** What the three tabs show for what the server holds: things that need the owner, updates, and what the owner already decided. */
 fun inboxLists(pending: List<example.hq.spike.data.HqClient.InboxItem>, history: List<example.hq.spike.data.HqClient.InboxItem>): InboxLists {

@@ -452,6 +452,10 @@ fn notification_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             axum::routing::post(notifications_api::mark_all_read_handler),
         )
         .route(
+            "/api/notifications/approve-low-risk",
+            post(batch_approve::approve_low_risk_handler),
+        )
+        .route(
             "/api/notifications/archive-all",
             post(notifications_api::archive_all_handler),
         )
@@ -736,6 +740,10 @@ fn session_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
         .route("/api/briefs/{id}/skip", post(briefs_api::skip_handler))
         .route("/api/briefs/{id}/snooze", post(briefs_api::snooze_handler))
         .route("/api/briefs/{id}/undo", post(briefs_api::undo_handler))
+        .route(
+            "/api/briefs/{id}/row-act",
+            post(briefs_api::row_act_handler),
+        )
         .route(
             "/api/briefs/{id}/kickoff",
             post(briefs_api::kickoff_handler),

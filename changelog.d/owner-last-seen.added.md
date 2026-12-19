@@ -1,0 +1,1 @@
+**HQ remembers when you were last here.** A message, an answer to a card, or a screen showing the chat now records a time per device (at most one write a minute), kept only on the device. `hq_presence` returns it as `owner_last_seen`. It is the base for HQ telling that you have left; nothing reads it yet.

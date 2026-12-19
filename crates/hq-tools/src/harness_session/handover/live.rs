@@ -259,7 +259,13 @@ impl World for Live {
         let (db, host, row) = (self.db.clone(), self.host.clone(), row.clone());
         agent_host::blocking(move || {
             let agent = host.agent(&row.agent_name).ok().flatten();
-            crate::harness_session::control::stop_on(&db, &host, &row, agent)
+            crate::harness_session::control::stop_on(
+                &db,
+                &host,
+                &row,
+                agent,
+                hq_db::harness_sessions_registry::STOP_HANDOVER,
+            )
         })
         .await??;
         Ok(())

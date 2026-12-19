@@ -28,11 +28,15 @@ const LONGEST_SNOOZE_HOURS: i64 = 24;
 
 /// The card as the apps draw it: a row the owner already moved to tomorrow or crossed off is gone
 /// at once, and a card left with nothing is no card.
-fn shown(mut s: Stored, hidden: &BTreeSet<String>) -> Option<Stored> {
+fn shown(mut s: Stored, hidden: &BTreeSet<String>, parkable_now: usize) -> Option<Stored> {
     let brief = s.brief.as_mut()?;
     for g in &mut brief.groups {
-        g.rows
-            .retain(|r| r.start.as_ref().is_none_or(|t| !hidden.contains(t)));
+        g.rows.retain(|r| {
+            r.start.as_ref().is_none_or(|t| !hidden.contains(t))
+                // A cleanup row is gone once its tasks are, however the owner got them out of the way.
+                && !(r.act.as_deref() == Some(briefs::ACT_PARK_STALE)
+                    && parkable_now < briefs::STALE_PARK_MIN)
+        });
     }
     brief.groups.retain(|g| !g.rows.is_empty());
     brief.suggestions = brief
@@ -66,7 +70,22 @@ pub(crate) async fn current_handler(State(state): State<Arc<WsState>>) -> Respon
         let found = store::current(&db, &today.format("%Y-%m-%d").to_string(), now.timestamp())?;
         let mut hidden = store::dismissed(&db, now.timestamp())?;
         hidden.extend(store::carried(&db)?);
-        Ok(found.and_then(|s| shown(s, &hidden)))
+        // Read only when the card carries the park row, so a card without one costs no query.
+        let has_park = found
+            .as_ref()
+            .and_then(|s| s.brief.as_ref())
+            .is_some_and(|b| {
+                b.groups
+                    .iter()
+                    .flat_map(|g| &g.rows)
+                    .any(|r| r.act.as_deref() == Some(briefs::ACT_PARK_STALE))
+            });
+        let parkable_now = if has_park {
+            hq_tools::briefs::parkable_count(&db)
+        } else {
+            usize::MAX
+        };
+        Ok(found.and_then(|s| shown(s, &hidden, parkable_now)))
     })
     .await
     .map_err(|e| anyhow::anyhow!("{e}"))
@@ -285,6 +304,48 @@ pub(crate) async fn kickoff_handler(
             Json(json!({ "ok": true, "prompt": prompt, "ids": ids })).into_response()
         }
         Ok(Err(why)) => Json(json!({ "ok": false, "refused": why })).into_response(),
+        Err(e) => ApiError::internal(e).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RowActBody {
+    /// The row's own action name, one of [`briefs::ACTIONS`].
+    act: String,
+}
+
+/// `POST /api/briefs/{id}/row-act`: the one tap a row offers besides opening it. Today only
+/// `park_stale`, which puts the in-progress tasks nobody holds back to `to_do`. The brief must
+/// carry a row with that action, so a stale card or a made-up name does nothing.
+pub(crate) async fn row_act_handler(
+    State(state): State<Arc<WsState>>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<RowActBody>,
+) -> Response {
+    let s = match open(&state, &id).await {
+        Ok(s) => s,
+        Err(e) => return e.into_response(),
+    };
+    let on_card = briefs::ACTIONS.contains(&body.act.as_str())
+        && s.brief.as_ref().is_some_and(|b| {
+            b.groups
+                .iter()
+                .flat_map(|g| &g.rows)
+                .any(|r| r.act.as_deref() == Some(body.act.as_str()))
+        });
+    if !on_card {
+        return ApiError::bad_request("That action is not on this brief.").into_response();
+    }
+    let db = state.db.clone();
+    match tokio::task::spawn_blocking(move || hq_tools::briefs::park_stale(&db)).await {
+        Ok(Ok(out)) => {
+            state.announce_change("briefs");
+            state.announce_change("tasks");
+            Json(json!({ "ok": true, "parked": out.parked.len(), "failed": out.failed.len() }))
+                .into_response()
+        }
+        Ok(Err(e)) => ApiError::from(e).into_response(),
         Err(e) => ApiError::internal(e).into_response(),
     }
 }

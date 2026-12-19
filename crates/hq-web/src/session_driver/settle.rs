@@ -106,8 +106,10 @@ async fn close(state: &Arc<WsState>, limits: &SettleLimits) {
         .unwrap_or_default();
     for row in rows {
         let (db, id) = (Arc::new(state.db.clone()), row.id.clone());
-        let stopped =
-            tokio::task::spawn_blocking(move || hq_tools::harness_session::stop(&db, &id)).await;
+        let stopped = tokio::task::spawn_blocking(move || {
+            hq_tools::harness_session::stop_with_reason(&db, &id, registry::STOP_SETTLE_AUTO_CLOSE)
+        })
+        .await;
         match stopped {
             Ok(Ok(_)) => {
                 let _ = state.db.with_conn(|c| {

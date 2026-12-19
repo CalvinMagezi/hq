@@ -263,6 +263,8 @@ async fn dispatch(state: &Arc<WsState>, text: &str) {
             let files = chat_uploads::resolve(&state.vault_path, attachments).await;
             let trimmed = text.trim();
             if !trimmed.is_empty() || !files.is_empty() {
+                // A message says the owner is here; the screen that sent it is not told apart.
+                crate::owner_seen::note(state, "chat", hq_db::owner_presence::KIND_MESSAGE);
                 handle_chat(
                     state,
                     ChatRequest {
@@ -302,6 +304,9 @@ async fn dispatch(state: &Arc<WsState>, text: &str) {
             state
                 .reply_notices
                 .presence(&client, looking, std::time::Instant::now());
+            if looking {
+                crate::owner_seen::note(state, &client, hq_db::owner_presence::KIND_LOOKING);
+            }
             crate::topic_idle::note_presence(state, looking).await;
         }
         ClientMsg::Other => info!(msg = %text, "ws client message"),
@@ -786,7 +791,11 @@ pub(crate) fn post_assistant_message(
             "thread_id": thread_id,
             "message_id": saved.message_id,
             "for_owner": for_owner,
-            "needs_owner": crate::reply_notice::asks_owner(content),
+            "needs_owner": crate::reply_notice::proposes_to_owner(content)
+                || meta
+                    .get("quick_replies")
+                    .and_then(|q| q.as_array())
+                    .is_some_and(|q| !q.is_empty()),
         })
         .to_string(),
     );
@@ -1231,7 +1240,7 @@ impl ChatTurn {
             }
             let followup_on = hq_core::config::HqConfig::load()
                 .map(|c| c.collaboration.supervision_followup)
-                .unwrap_or(false);
+                .unwrap_or(true);
             let Some(thread) = tid.as_deref().filter(|_| !followup_on) else {
                 return;
             };
@@ -1298,6 +1307,16 @@ impl ChatTurn {
         task_id: tokio::task::Id,
         failure: Option<&str>,
     ) {
+        // A pulse turn that found nothing for the owner says `NO_REPLY`: nothing is saved or shown.
+        let silent = failure.is_none() && {
+            let mut record = self.record.lock().unwrap_or_else(|e| e.into_inner());
+            let silent = record.is_pulse_wrap() && content.trim() == crate::pulse::NO_REPLY;
+            if silent {
+                record.silence();
+            }
+            silent
+        };
+        let content = if silent { "" } else { content };
         let saved = self
             .tid
             .as_deref()
@@ -1330,7 +1349,7 @@ impl ChatTurn {
             "needs_owner": !for_owner
                 && failure.is_none()
                 && self.ask.is_none()
-                && crate::reply_notice::asks_owner(content),
+                && crate::reply_notice::proposes_to_owner(content),
         }));
         let Some(t) = &self.tid else { return };
         let mut guard = self.turns.write().await;
@@ -1770,6 +1789,53 @@ mod tests {
         }
     }
 
+    /// A pulse wrap turn that says `NO_REPLY` leaves nothing in the chat and no alert; any other
+    /// reply from the same turn is saved like one from a driver.
+    #[tokio::test]
+    async fn a_wrap_turn_that_says_no_reply_saves_nothing() {
+        for (text, saved) in [("NO_REPLY", false), ("Two helpers finished.", true)] {
+            let state = test_state();
+            let tid = state
+                .db
+                .with_conn(|c| hq_db::chat::create_thread(c, "t", "user", "user"))
+                .unwrap()
+                .thread_id;
+            let mut record = TurnRecord::with_driver(
+                json!({"mode": hq_db::pulse::WRAP_MODE, "waking_since": 1}),
+            );
+            record.observe(&hq_core::types::SessionEvent::TextDelta(text.to_string()));
+            let turn = ChatTurn {
+                db: state.db.clone(),
+                tx: state.tx.clone(),
+                turns: state.active_chat_turns.clone(),
+                tid: Some(tid.clone()),
+                record: Arc::new(std::sync::Mutex::new(record)),
+                ask: None,
+                spoken: None,
+                offer: None,
+                device: None,
+                secret_requests: state.secret_requests.clone(),
+            };
+            let mut rx = state.tx.subscribe();
+            let id = tokio::spawn(async {}).id();
+            turn.finish(text, true, id, None).await;
+            let end = loop {
+                let ev = next_event(&mut rx);
+                if ev["type"] == "turn_end" {
+                    break ev;
+                }
+            };
+            let messages = state
+                .db
+                .with_conn(|c| hq_db::chat::get_messages(c, &tid, 10))
+                .unwrap();
+            let assistant = messages.iter().filter(|m| m.role == "assistant").count();
+            assert_eq!(assistant == 1, saved, "{text}");
+            assert_eq!(end["message_id"].is_null(), !saved, "{text}");
+            assert_eq!(end["needs_owner"], false);
+        }
+    }
+
     /// A routine's run, finished: its answer notifies like a reply and its closing line is kept.
     #[tokio::test]
     async fn a_routines_answer_notifies_once_and_its_closing_line_is_kept_on_the_rule() {
@@ -1858,6 +1924,18 @@ mod tests {
         let stuck = finished_turn_end(false, "Needs you: which repo should it use?").await;
         assert_eq!(stuck["for_owner"], false);
         assert_eq!(stuck["needs_owner"], true);
+        // A proposal HQ makes on its own, with options as buttons, is a need too, so a chain
+        // wake that says what is next reaches the owner instead of sitting in the history.
+        let proposed = finished_turn_end(
+            false,
+            "2 tasks are free.\nQuick replies: Start 023 and 024 | Review 019 first",
+        )
+        .await;
+        assert_eq!(proposed["for_owner"], false);
+        assert_eq!(proposed["needs_owner"], true);
+        // A plain question that only the app's yes/no guess would turn into buttons is not.
+        let plain = finished_turn_end(false, "Should I restart the host?").await;
+        assert_eq!(plain["needs_owner"], false);
         // The listener that turns these into one notice reads exactly these frames.
         assert!(crate::reply_notice::reply_in(&typed.to_string()).is_some());
         assert!(crate::reply_notice::reply_in(&steered.to_string()).is_none());

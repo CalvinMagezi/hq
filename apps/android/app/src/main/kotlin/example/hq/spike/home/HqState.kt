@@ -21,8 +21,13 @@ data class HqState(
     val recentNotes: List<RecentNote> = emptyList(),
     /** The next three events today and tomorrow, read on this phone only. */
     val calendarEvents: List<CalendarEvent> = emptyList(),
+    /** Up to three open questions HQ asked (`ask_owner`), newest first; a one-tap answer is offered only where the server allowed it. */
+    val askItems: List<AskItem> = emptyList(),
 ) {
     data class ApprovalItem(val id: String, val helper: String, val summary: String)
+    /** [questionId] and [options] are set only for a low-risk one-question ask, so the launcher shows buttons only where one tap is safe. */
+    data class AskItem(val id: String, val title: String, val questionId: String? = null, val options: List<AskChoice> = emptyList())
+    data class AskChoice(val id: String, val label: String)
     data class RecentNote(val path: String, val title: String, val folder: String, val modifiedAtMs: Long = 0L)
     data class CalendarEvent(val startMs: Long, val endMs: Long, val allDay: Boolean, val title: String)
     enum class Bridge { Unpaired, Offline, Linked }
@@ -71,6 +76,10 @@ data class HqState(
         put("calendarEvents", JSONArray(calendarEvents.map { e ->
             JSONObject().put("startMs", e.startMs).put("endMs", e.endMs).put("allDay", e.allDay).put("title", e.title)
         }))
+        put("askItems", JSONArray(askItems.map { a ->
+            JSONObject().put("id", a.id).put("title", a.title).put("questionId", a.questionId ?: JSONObject.NULL)
+                .put("options", JSONArray(a.options.map { o -> JSONObject().put("id", o.id).put("label", o.label) }))
+        }))
         put("tasks", JSONObject().put("running", tasksRunning).put("activeTitle", activeTitle ?: JSONObject.NULL))
         put("scene", scene().name.lowercase())
         put("updatedAt", updatedAtMs)
@@ -117,6 +126,16 @@ data class HqState(
                 },
                 calendarEvents = listOfObjects(o.optJSONArray("calendarEvents")).mapNotNull {
                     CalendarEvent(it.optLong("startMs"), it.optLong("endMs"), it.optBoolean("allDay"), it.optString("title"))
+                },
+                askItems = listOfObjects(o.optJSONArray("askItems")).mapNotNull {
+                    AskItem(
+                        it.optString("id").ifBlank { return@mapNotNull null },
+                        it.optString("title"),
+                        it.optStringOrNull("questionId"),
+                        listOfObjects(it.optJSONArray("options")).mapNotNull { c ->
+                            AskChoice(c.optString("id").ifBlank { return@mapNotNull null }, c.optString("label"))
+                        },
+                    )
                 },
             )
         } catch (e: org.json.JSONException) {

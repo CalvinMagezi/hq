@@ -85,7 +85,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     val actions = ChatActions(
         onDraft = ::setDraft, onDictate = dictation::start, onStopDictating = dictation::stop, onSend = ::send, onRetrySend = ::retrySend, onRemoveQueued = ::removeQueued, onQuickReply = ::quickReply, onQuickOther = ::replyTo, onNowPick = ::pickNow, onNowAnswer = ::answerNow,
-        brief = BriefActions(onToggle = ::toggleBrief, onGotIt = { actOnBrief("ack", BriefReceipt.Acked) }, onSnooze = { actOnBrief("snooze", BriefReceipt.Snoozed) }, onSkip = { actOnBrief("skip", BriefReceipt.Skipped) }, onStart = ::startFromBrief, onChoose = ::chooseOnBrief, onUndo = ::undoBrief),
+        brief = BriefActions(onToggle = ::toggleBrief, onGotIt = { actOnBrief("ack", BriefReceipt.Acked) }, onSnooze = { actOnBrief("snooze", BriefReceipt.Snoozed) }, onSkip = { actOnBrief("skip", BriefReceipt.Skipped) }, onStart = ::startFromBrief, onChoose = ::chooseOnBrief, onUndo = ::undoBrief, onRowAct = ::rowActOnBrief),
         onStop = ::stop, onSendNow = ::sendNow, onRetry = ::retry,
         onBackToMain = ::backToMain, onOpenChat = ::openThread,
         onUndo = ::noticeAction, onDismissNotice = { _state.update { it.copy(notice = null) } },
@@ -501,6 +501,18 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 client.postJson("/api/briefs/${brief.id}/suggestion", org.json.JSONObject().put("task", task).put("action", choice))
                 showBriefReceipt(if (choice == "defer") BriefReceipt.Tomorrow else BriefReceipt.Dismissed, brief.id)
+            } catch (e: Exception) { briefTapFailed(e) }
+        }
+    }
+
+    private fun rowActOnBrief(act: String) {
+        val brief = _state.value.brief ?: return
+        if (_state.value.briefBusy) return
+        _state.update { it.copy(briefBusy = true, briefFailed = false, briefRefused = null) }
+        viewModelScope.launch {
+            try {
+                client.postJson("/api/briefs/${brief.id}/row-act", org.json.JSONObject().put("act", act))
+                showBriefReceipt(BriefReceipt.Parked, brief.id)
             } catch (e: Exception) { briefTapFailed(e) }
         }
     }

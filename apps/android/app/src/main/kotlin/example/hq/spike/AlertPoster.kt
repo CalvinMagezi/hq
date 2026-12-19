@@ -41,6 +41,8 @@ object AlertPoster {
     private const val ID_BASE = 100
     private const val ID_SPAN = 100_000
     private const val SDK_AUTH_ACTION = 31
+    private const val ASK_QUICK_BUTTONS = 2
+    private const val ASK_MAX_BUTTONS = 3
     private const val PREFS = "alerts"
     private const val SHOW_DETAILS = "show_details"
     private const val SHOW_REMINDER_TEXT = "show_reminder_text"
@@ -226,6 +228,7 @@ object AlertPoster {
             hasChat = o.has("chat"),
             notice = example.hq.spike.data.NoticeFacts.parse(o.optJSONObject("notice_words")),
             silenced = o.optBoolean("silenced", false),
+            ask = example.hq.spike.data.AskFacts.parse(meta),
         )
     }
 
@@ -363,6 +366,8 @@ object AlertPoster {
             .setCategory(Notification.CATEGORY_MESSAGE).setVisibility(Notification.VISIBILITY_PUBLIC).build()
 
     internal fun build(c: Context, card: InboxCard, details: Boolean, quiet: Boolean): Notification {
+        // HQ's own question has its own words and buttons: the owner's pick or typed reply goes straight to the ask.
+        if (card.kind == CardKind.Ask) return buildAsk(c, card, quiet)
         val needs = card.kind != CardKind.Update
         // Details when the owner allowed them and the phone is open; else the watch's line when they turned that on; else the general words.
         val wristWords = if (!details && needs && wristMode(c)) NoticeWords.wrist(c, card) else null
@@ -385,6 +390,51 @@ object AlertPoster {
         if (needs) (if (wristWords != null) wristActions(c, card) else actions(c, card, details)).forEach { b.addAction(it) }
         return b.build()
     }
+
+    /**
+     * A question HQ asked. Its title and context show like a reply's words, under the same switch (HQ's own words, public on the lock
+     * screen); with that off, general words. The watch's switch gives the plain one-line form. Buttons: see [askActions].
+     */
+    private fun buildAsk(c: Context, card: InboxCard, quiet: Boolean): Notification {
+        val showText = showReplyText(c)
+        val wrist = wristMode(c)
+        val words = NoticeWords.ask(c, card, showText, wrist)
+        return Notification.Builder(c, NEEDS).setSmallIcon(HubService.statIcon(c)).setContentTitle(words.title).setContentText(words.body)
+            .setStyle(Notification.BigTextStyle().bigText(words.body)).setContentIntent(tapFor(c, card)).setAutoCancel(true).setOnlyAlertOnce(quiet)
+            .setCategory(Notification.CATEGORY_MESSAGE)
+            .setVisibility(if (showText || wrist) Notification.VISIBILITY_PUBLIC else Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicVersion(c, NEEDS))
+            .also { b -> askActions(c, card, showText, wrist).forEach { b.addAction(it) } }
+            .build()
+    }
+
+    /**
+     * At most three buttons (the shade shows no more): HQ's top two options when HQ sent a quick answer (one question, one pick, low
+     * risk), then Other as an inline reply for a one-question ask. A bigger ask, or one whose words are hidden, offers Open alone. On
+     * a watch, Other would only open the phone, so Open stands in its place.
+     */
+    internal fun askActions(c: Context, card: InboxCard, showText: Boolean, wrist: Boolean): List<Notification.Action> {
+        val ask = card.ask ?: return listOf(openAction(c, card))
+        val out = mutableListOf<Notification.Action>()
+        val icon = Icon.createWithResource(c, HubService.statIcon(c))
+        val quick = ask.quick
+        if (quick != null && (ask.risk == "R0" || ask.risk == "R1") && (showText || wrist)) {
+            quick.options.take(ASK_QUICK_BUTTONS).forEach { o ->
+                out += Notification.Action.Builder(icon, NoticeWords.buttonLabel(o.label), AnswerReceiver.askIntent(c, card, quick.questionId, o.id)).build()
+            }
+        }
+        val one = ask.questions.singleOrNull()
+        if (one != null && showText && !wrist) {
+            val input = android.app.RemoteInput.Builder(AnswerReceiver.KEY_ASK_OTHER).setLabel(c.getString(R.string.ask_other_placeholder)).build()
+            out += Notification.Action.Builder(icon, c.getString(R.string.ask_notice_other), AnswerReceiver.askOtherIntent(c, card, one.id)).addRemoteInput(input).build()
+        } else if (out.size < ASK_MAX_BUTTONS) {
+            out += openAction(c, card)
+        }
+        return out.take(ASK_MAX_BUTTONS)
+    }
+
+    private fun openAction(c: Context, card: InboxCard): Notification.Action =
+        Notification.Action.Builder(Icon.createWithResource(c, HubService.statIcon(c)), c.getString(R.string.notice_action_open), tapFor(c, card)).build()
 
     /** Which buttons a notice gets: Decline, Allow once, Open in that order only under rule 5 on Android 12+ and never for a losing request; else Open alone. */
     private fun actions(c: Context, card: InboxCard, details: Boolean): List<Notification.Action> {

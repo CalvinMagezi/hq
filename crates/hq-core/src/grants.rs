@@ -223,7 +223,7 @@ pub const STARTER_PROFILES: &[&str] = &[
 /// Kept narrow on purpose. A directory the owner's own tools run code from later (cargo's
 /// `registry/src`, npm's `_npx`, a pnpm store hard-linked into every project, gradle's `init.d`, the
 /// pub `bin`) is never listed, since writing there would plant code that runs outside the sandbox;
-/// a helper builds with a cache inside its worktree (`CARGO_HOME`, `npm_config_cache`) instead.
+/// a helper builds with a cache inside its worktree instead (Gradle already does: `GRADLE_USER_HOME`, see `autonomy::gradle_env`).
 /// Broad hosts that serve anyone's files (`storage.googleapis.com`, `github.com`) and the adb
 /// server's port are left out: a helper asks for those one at a time.
 pub fn starter_profile(name: &str) -> Option<GrantProfile> {

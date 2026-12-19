@@ -4,9 +4,11 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import example.hq.spike.data.HqServices
+import example.hq.spike.data.answerAsk
 import example.hq.spike.data.answerDialog
 import example.hq.spike.data.answerNotification
 import example.hq.spike.data.notifications
+import example.hq.spike.ui.inbox.AskDrafts
 import kotlinx.coroutines.runBlocking
 
 /**
@@ -19,12 +21,13 @@ class ApprovalActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val id = intent.getStringExtra(EXTRA_ID)?.trim()?.takeIf { it.isNotEmpty() } ?: return
         val verdict = intent.getStringExtra(EXTRA_VERDICT)
-        if (verdict != VERDICT_APPROVE && verdict != VERDICT_DENY) return
+        val option = intent.getStringExtra(EXTRA_ASK_OPTION)?.trim()?.takeIf { it.isNotEmpty() }
+        if (option == null && verdict != VERDICT_APPROVE && verdict != VERDICT_DENY) return
         val app = context.applicationContext
         val pending = goAsync()
         Thread {
             try {
-                answer(app, id, verdict == VERDICT_APPROVE)
+                if (option != null) answerAskOption(app, id, option) else answer(app, id, verdict == VERDICT_APPROVE)
             } catch (e: Exception) {
                 HqStateFeed.applyFailure(app)
             } finally {
@@ -67,7 +70,36 @@ class ApprovalActionReceiver : BroadcastReceiver() {
         HqStateFeed.refreshNow(c)
     }
 
+    /**
+     * One tap on an ask's button. Only the option the server marked quick for that ask is taken, so a stale or forged id cannot
+     * answer a question with a choice HQ never offered for one tap.
+     */
+    private fun answerAskOption(c: Context, id: String, optionId: String) {
+        val client = HqServices.get(c).background
+        val before = runCatching { runBlocking { client.notifications("pending", 50) } }.getOrNull()
+        val ask = before?.items?.firstOrNull { it.id == id }?.ask?.takeIf { it.open }
+        val quick = ask?.quick?.takeIf { q -> q.options.any { it.id == optionId } && (ask.risk == "R0" || ask.risk == "R1") }
+        var ok = false
+        if (ask != null && quick != null) {
+            ok = try {
+                runBlocking { client.answerAsk(ask.askId, AskDrafts.quickAnswers(quick.questionId, optionId)) }; true
+            } catch (e: Exception) {
+                false
+            }
+        }
+        val fresh = runCatching { runBlocking { client.notifications("pending", 50) } }.getOrNull()
+        if (fresh != null) {
+            HqStateFeed.applyInbox(c, fresh.items, failed = !ok && ask != null)
+        } else if (ok && before != null) {
+            HqStateFeed.applyInbox(c, before.items.filterNot { it.id == id }, failed = false)
+        } else {
+            HqStateFeed.applyFailure(c)
+        }
+        HqStateFeed.refreshNow(c)
+    }
+
     companion object {
+        const val EXTRA_ASK_OPTION = "ask_option"
         const val EXTRA_ID = "approval_id"
         const val EXTRA_VERDICT = "verdict"
         const val VERDICT_APPROVE = "approve"

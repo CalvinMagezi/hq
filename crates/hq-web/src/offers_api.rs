@@ -216,6 +216,7 @@ pub(crate) async fn answer_handler(
 ) -> Result<impl IntoResponse, ApiError> {
     let now = chrono::Utc::now().timestamp();
     let due = schedule_time(&body.answer, body.at, now)?;
+    crate::owner_seen::note(&state, "answer", hq_db::owner_presence::KIND_ANSWER);
     let answer = match Answer::parse(&body.answer) {
         Some(answer) => answer,
         None if due.is_some() => Answer::Yes,

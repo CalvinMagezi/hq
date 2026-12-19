@@ -1,0 +1,1 @@
+**The midday brief only appears when something needs you.** It now builds only for something new that is a decision for you or a failure, and a finished task or a settled check waits for the evening card. When an earlier brief was never opened, the asks on it that are still true come back marked "Still waiting" instead of looking new.

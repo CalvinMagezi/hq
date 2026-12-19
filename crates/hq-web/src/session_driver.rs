@@ -121,6 +121,7 @@ async fn drive_due(state: &Arc<WsState>) {
     let cfg = agent_host_config(state);
     slots::rebalance(state, &cfg);
     settle::pass(state, &cfg).await;
+    chain::sweep_closed(state, &cfg).await;
     pipeline::sweep(state, &cfg).await;
     pipeline::sweep_merged(state, &cfg).await;
     slots::retry_waiting(state, &cfg).await;
@@ -139,6 +140,8 @@ async fn drive_due(state: &Arc<WsState>) {
         handle_due(state, row, every, &cfg).await;
     }
     pipeline::flush_digest(state);
+    // Last, so a wake the loop just handled (a chain turn, a settle) is seen as live work.
+    crate::pulse::pass(state).await;
 }
 
 async fn handle_due(

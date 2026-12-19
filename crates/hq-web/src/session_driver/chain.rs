@@ -112,14 +112,18 @@ pub(super) fn assess(
         }
     }
     let ended = reason == "exited" || is_edge_terminal;
-    // A stopped or lost session is the owner's or HQ's decision, never a close that finished.
+    // A stopped or lost session is the owner's or a failure's decision, never a close that
+    // finished. The exception is HQ's own close of a helper that finished its work: the driver's
+    // `harness_session_stop` or the settle auto-close, which the `stopped` event says.
     let status_ok = match row.status.as_str() {
         registry::STATUS_RUNNING => !ended,
         registry::STATUS_EXITED => true,
         _ => false,
     };
     let result = state.db.with_conn(|c| {
-        if !status_ok || !driven_until_close(c, row) {
+        let closed_by_hq = row.status == registry::STATUS_STOPPED
+            && registry::is_hq_close(registry::stop_reason(c, &row.id)?.as_deref());
+        if !(status_ok || closed_by_hq) || !driven_until_close(c, row) {
             return Ok(Close::Ignore);
         }
         let edge_row = if is_edge_terminal {
@@ -226,7 +230,58 @@ pub(super) fn section(f: &Facts) -> String {
         ));
     }
     text.push_str(
-        "Read the work first (`harness_session_logs`, `task_get`). If a freed task is within the goal and ready, start its helper with `harness_session_spawn` and its `task_id`; otherwise say what is next. A push, a merge or a sandbox widening still waits for the owner's approval card: ask for it as usual and do not work around it. Do not mark a task complete yourself.\n\n",
+        "Read the work first (`harness_session_logs`, `task_get`). If a freed task is within the goal and ready, start its helper with `harness_session_spawn` and its `task_id`; otherwise say what is next and end the reply with one line `Quick replies: <option> | <option>` (two or three choices, the one you recommend first) so the owner is alerted and can tap. A push, a merge or a sandbox widening still waits for the owner's approval card: ask for it as usual and do not work around it. Do not mark a task complete yourself.\n\n",
     );
     text
+}
+
+/// Most helpers HQ closed that one pass looks at.
+const CLOSED_PER_PASS: usize = 4;
+/// How long after HQ closed a finished helper the chain may still follow it.
+const CLOSED_WINDOW_MINUTES: u64 = 60;
+
+/// Helpers HQ closed itself after they finished. The wake that would have asked "what next" is
+/// gone by then (the row is stopped, not exited), so this looks at each recent close once the chat
+/// is idle and gives it the same wake a clean exit gets. A close that is not clean (the task is
+/// not at review or complete, the owner stopped it) assesses to `Ignore` and is looked at again
+/// until the window ends, which costs a few reads. The chain's own guards still apply: one wake
+/// per session, the depth cap, a driven session, a purpose that does the task's work.
+pub(super) async fn sweep_closed(state: &Arc<WsState>, cfg: &hq_core::config::AgentHostConfig) {
+    let rows = state
+        .db
+        .with_conn(|c| registry::closed_by_hq(c, CLOSED_WINDOW_MINUTES, CLOSED_PER_PASS))
+        .unwrap_or_default();
+    for row in rows {
+        let Some(thread) = row.owner_thread.clone() else {
+            continue;
+        };
+        if !chat_is_open(state, &thread)
+            || state.active_chat_turns.read().await.contains_key(&thread)
+        {
+            continue;
+        }
+        let task = linked_task(state, &row);
+        let reason = registry::settle::WAKE_REPORTED_DONE;
+        match assess(state, &row, task.as_ref(), reason) {
+            Close::Ignore => {}
+            Close::Capped => {
+                // Say it once: the event keeps this session out of the next pass.
+                let _ = state.db.with_conn(|c| {
+                    registry::record_event(
+                        c,
+                        &row.id,
+                        EVENT_CHAIN_WAKE,
+                        registry::ACTOR_HQ,
+                        Some("capped"),
+                    )
+                });
+                chain_capped(state, &row, task.as_ref(), &thread);
+            }
+            Close::Wake(facts) => {
+                chain_wake(state, &row, task.as_ref(), &thread, reason, &facts, cfg).await;
+                // One wake per pass: the chat is busy with it now.
+                return;
+            }
+        }
+    }
 }

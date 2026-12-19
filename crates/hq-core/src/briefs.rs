@@ -17,6 +17,11 @@ use sha2::{Digest, Sha256};
 /// shared nudge budget: the briefs have their own cap, [`max_per_day`].
 pub const BRIEF_SOURCE: &str = "brief";
 
+/// Source of the one item a morning brief with a decision or a failure raises so a device buzzes
+/// once. Not device-only: its title is counts and nothing else (`brief_words::notice_line`), which
+/// is why it can be pushed while the brief itself, with its task titles, never is.
+pub const NOTICE_SOURCE: &str = "brief_notice";
+
 /// Minutes after its time during which a slot may still be built.
 pub const WINDOW_MINUTES: u32 = 180;
 /// Rows listed in one section before "and N more".
@@ -177,7 +182,16 @@ pub struct Row {
     pub open: Option<String>,
     /// A task the row offers to start. Only rows that passed every check in the design carry one.
     pub start: Option<String>,
+    /// A one-tap action the row offers besides opening it (`park_stale`). The server runs it
+    /// only for the names in [`ACTIONS`], and the apps draw a button for a name they know.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub act: Option<String>,
 }
+
+/// The row actions a brief may carry and `POST /api/briefs/{id}/row-act` will run.
+pub const ACTIONS: &[&str] = &[ACT_PARK_STALE];
+/// Moves the in-progress tasks nobody holds back to `to_do`.
+pub const ACT_PARK_STALE: &str = "park_stale";
 
 /// A titled run of rows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -203,6 +217,10 @@ pub struct Brief {
     pub suggestions: usize,
     /// Whether a notice may be raised for this brief (actionable, and under the day's notice cap).
     pub notice: bool,
+    /// The counts a notice says (`2 decisions, 1 failed overnight`): only numbers, never a task
+    /// title or a name. Set only on a morning brief that holds a decision or a failure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice_line: Option<String>,
     pub signature: String,
 }
 
@@ -413,7 +431,23 @@ pub struct Signals {
     pub night: Option<crate::night::Readiness>,
     /// Gates that held work for the owner since last evening, for the morning brief.
     pub held: Vec<crate::night::GateHold>,
+    /// What each lane with a fresh reading has left, worst first (`brief_words::room_text`).
+    pub lane_room: Vec<crate::brief_words::LaneRoom>,
+    /// In-progress tasks nobody holds that have been quiet for weeks, for the park row.
+    pub stale_work: StaleWork,
 }
+
+/// In-progress tasks nobody holds and nothing has touched for [`STALE_PARK_DAYS`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StaleWork {
+    pub count: usize,
+    pub oldest_days: i64,
+}
+
+/// Days of silence after which an unheld in-progress task counts for the park row.
+pub const STALE_PARK_DAYS: i64 = 14;
+/// Fewest such tasks that make a row. One or two is for the owner's own task list.
+pub const STALE_PARK_MIN: usize = 3;
 
 /// The state of the day around a slot.
 #[derive(Debug, Clone)]
@@ -440,6 +474,10 @@ pub struct Context {
     pub last_shown: Option<LastShown>,
     pub say_nothing: bool,
     pub suggest_work: bool,
+    /// Row keys of every brief shown since the last one the owner opened or answered (none when
+    /// the newest was). A fact that is still true and is in here has been on a card nobody read,
+    /// so it is carried forward and marked "Still waiting" instead of passing as new.
+    pub unopened_keys: BTreeSet<String>,
 }
 
 /// The newest brief that was shown.
@@ -502,11 +540,13 @@ pub enum Plan {
 /// Makes the brief for `ctx.slot` from `signals`, or says why not. Run after [`pre_check`] said
 /// `Go`.
 pub fn plan(ctx: &Context, signals: &Signals) -> Plan {
+    let last_today = ctx.last_shown.as_ref().filter(|l| l.same_day);
     let mut groups = match ctx.slot {
         Slot::Morning => morning(signals),
-        Slot::Midday => midday(signals, ctx.last_shown.as_ref().filter(|l| l.same_day)),
+        Slot::Midday => midday(signals, last_today, &ctx.unopened_keys),
         Slot::Evening => evening(ctx, signals),
     };
+    mark_still_waiting(&mut groups, &ctx.unopened_keys);
     cap_rows(&mut groups);
     let suggestions = groups
         .iter()
@@ -517,7 +557,7 @@ pub fn plan(ctx: &Context, signals: &Signals) -> Plan {
         // Content that was all shown before is "nothing new", not "nothing".
         if ctx.slot == Slot::Midday
             && ctx.last_shown.as_ref().is_some_and(|l| l.same_day)
-            && !midday(signals, None).is_empty()
+            && !midday(signals, None, &BTreeSet::new()).is_empty()
         {
             return Plan::Hold(Rule::NothingNew);
         }
@@ -568,6 +608,7 @@ fn finish(
                 text: "Nothing needs you today.".into(),
                 open: None,
                 start: None,
+                act: None,
             }],
             more: 0,
         });
@@ -585,6 +626,12 @@ fn finish(
     } else {
         headline(ctx.slot, s, suggestions)
     };
+    // Only the morning brief buzzes, and only for a decision or a failure it shows: a card with
+    // news the owner can read on opening the app is a card, not a notice (decision 6).
+    let notice_line = (ctx.slot == Slot::Morning && !nothing_line)
+        .then(|| crate::brief_words::notice_line(&notice_counts(s)))
+        .flatten()
+        .filter(|_| ctx.notices_today < MAX_NOTICES_PER_DAY);
     let mut brief = Brief {
         slot: ctx.slot,
         day: ctx.day.clone(),
@@ -592,7 +639,8 @@ fn finish(
         groups,
         actionable,
         suggestions,
-        notice: actionable && ctx.notices_today < MAX_NOTICES_PER_DAY,
+        notice: notice_line.is_some(),
+        notice_line,
         signature: String::new(),
     };
     brief.signature = signature(&brief.keys());
@@ -650,14 +698,22 @@ fn morning(s: &Signals) -> Vec<Group> {
     push(&mut g, helpers(s));
     push(&mut g, stuck(s));
     add_row(&mut g, Section::Stuck, held_row(s));
+    add_row(&mut g, Section::Stuck, stale_row(s));
     push(&mut g, lanes(s));
     push(&mut g, carry(s));
     push(&mut g, topic(s));
+    // Like the night row, the headroom is never the reason a brief is made.
+    if !g.is_empty() {
+        add_row(&mut g, Section::Allowance, room_row(s));
+    }
     g
 }
 
-/// Only what is new since the last brief shown today. With none, everything counts as new.
-fn midday(s: &Signals, last: Option<&LastShown>) -> Vec<Group> {
+/// Only what is new since the last brief shown today, and only when something in it is a decision
+/// or a failure: a settled check or a finished task is on the evening card and the chat already.
+/// With no brief shown yet, everything counts as new. A decision or a stuck row from a brief
+/// nobody opened (`unopened`) is carried along, marked later by [`mark_still_waiting`].
+fn midday(s: &Signals, last: Option<&LastShown>, unopened: &BTreeSet<String>) -> Vec<Group> {
     let mut all = Vec::new();
     push(&mut all, needs_you(s));
     push(&mut all, helpers(s));
@@ -665,17 +721,65 @@ fn midday(s: &Signals, last: Option<&LastShown>) -> Vec<Group> {
     push(&mut all, stuck(s));
     push(&mut all, ci(s));
     push(&mut all, allowance(s));
+    let is_new = |r: &Row| last.is_none_or(|l| !l.keys.contains(&r.key));
+    let event = all.iter().any(|g| {
+        g.rows
+            .iter()
+            .any(|r| is_new(r) && is_event(g.section, &r.key))
+    });
+    if !event {
+        return Vec::new();
+    }
     let Some(last) = last else { return all };
     all.into_iter()
         .filter_map(|mut g| {
             let before = g.rows.len();
-            g.rows.retain(|r| !last.keys.contains(&r.key));
+            let carried = matches!(g.section, Section::NeedsYou | Section::Stuck);
+            g.rows
+                .retain(|r| !last.keys.contains(&r.key) || (carried && unopened.contains(&r.key)));
             (!g.rows.is_empty()).then(|| {
                 g.more = g.more.min(before.saturating_sub(g.rows.len()));
                 g
             })
         })
         .collect()
+}
+
+/// Whether a row is a decision for the owner or a failure, the two things that make a midday
+/// brief. Read from the row's own key, which names its kind.
+fn is_event(section: Section, key: &str) -> bool {
+    match section {
+        Section::NeedsYou => true,
+        Section::Helpers => {
+            // `helpers:finished:ready:stopped:failed`
+            key.starts_with("await:")
+                || key
+                    .strip_prefix("helpers:")
+                    .and_then(|k| k.rsplit(':').next())
+                    .and_then(|n| n.parse::<usize>().ok())
+                    .is_some_and(|failed| failed > 0)
+        }
+        Section::Stuck => !key.starts_with("stale:"),
+        Section::Ci => key.ends_with(":failed") || key.ends_with(":timed out"),
+        _ => false,
+    }
+}
+
+/// Marks the facts that were on a brief nobody opened and are still true: "Still waiting: ...".
+/// Only the sections that ask something of the owner carry the mark; a finished task or a settled
+/// check is an event, and an event does not wait.
+fn mark_still_waiting(groups: &mut [Group], unopened: &BTreeSet<String>) {
+    if unopened.is_empty() {
+        return;
+    }
+    for g in groups.iter_mut() {
+        if !matches!(g.section, Section::NeedsYou | Section::Due | Section::Stuck) {
+            continue;
+        }
+        for r in g.rows.iter_mut().filter(|r| unopened.contains(&r.key)) {
+            r.text = clip(&format!("Still waiting: {}", r.text));
+        }
+    }
 }
 
 fn evening(ctx: &Context, s: &Signals) -> Vec<Group> {
@@ -690,6 +794,9 @@ fn evening(ctx: &Context, s: &Signals) -> Vec<Group> {
         if !g.is_empty() {
             add_row(&mut g, Section::Open, night_row(s));
         }
+    }
+    if !g.is_empty() {
+        add_row(&mut g, Section::Allowance, room_row(s));
     }
     g
 }
@@ -717,6 +824,45 @@ fn night_row(s: &Signals) -> Option<Row> {
 fn held_row(s: &Signals) -> Option<Row> {
     let text = crate::night::dwell_line(&s.held)?;
     Some(row(crate::night::dwell_key(&s.held), text, Some("inbox")))
+}
+
+/// The one-time cleanup row: in-progress tasks nobody holds, with the button that puts them back.
+/// Names no task, so a title from outside text can never reach it.
+fn stale_row(s: &Signals) -> Option<Row> {
+    let w = s.stale_work;
+    if w.count < STALE_PARK_MIN {
+        return None;
+    }
+    let mut r = row(
+        format!("stale:{}:{}", w.count, w.oldest_days / 7),
+        format!(
+            "{} sat in progress with nobody on them, the oldest {} days",
+            plural(w.count, "task", "tasks"),
+            w.oldest_days
+        ),
+        Some("tasks"),
+    );
+    r.act = Some(ACT_PARK_STALE.to_string());
+    Some(r)
+}
+
+/// What each helper lane has left, from readings already stored.
+fn room_row(s: &Signals) -> Option<Row> {
+    let text = crate::brief_words::room_text(&s.lane_room)?;
+    Some(row(crate::brief_words::room_key(&s.lane_room), text, None))
+}
+
+/// The numbers a morning notice may say, limited to what the brief shows.
+fn notice_counts(s: &Signals) -> crate::brief_words::NoticeCounts {
+    let waiting = s.waiting.len();
+    let others = usize::try_from(s.in_review.max(0))
+        .unwrap_or(0)
+        .saturating_sub(waiting);
+    crate::brief_words::NoticeCounts {
+        decisions: s.requests + waiting + others + s.awaiting.len(),
+        failed: s.helpers.failed,
+        silent_computers: s.silent_hosts.len(),
+    }
 }
 
 fn push(into: &mut Vec<Group>, g: Option<Group>) {
@@ -757,6 +903,7 @@ fn row(key: impl Into<String>, text: impl Into<String>, open: Option<&str>) -> R
         text: clip(&text.into()),
         open: open.map(str::to_string),
         start: None,
+        act: None,
     }
 }
 
@@ -1190,6 +1337,7 @@ mod tests {
             last_shown: None,
             say_nothing: false,
             suggest_work: true,
+            unopened_keys: BTreeSet::new(),
         }
     }
 
@@ -1372,15 +1520,61 @@ mod tests {
             keys: built(plan(&ctx(Slot::Morning), &base)).keys(),
             ..last.clone()
         });
+        // A check that passed is news for the evening card, not a reason to build at midday.
+        assert_eq!(plan(&c, &s), Plan::Hold(Rule::NothingNew));
+        // A check that failed is.
+        s.ci[0].outcome = "failed".into();
         let b = built(plan(&c, &s));
-        assert_eq!(b.headline, "A few things to look at");
         assert_eq!(b.groups.len(), 1);
         assert_eq!(b.groups[0].section, Section::Ci);
+        assert!(!b.notice, "only the morning brief buzzes");
+    }
+
+    #[test]
+    fn midday_builds_for_a_new_decision_and_carries_the_unopened_ones_marked() {
+        let base = busy();
+        let morning_brief = built(plan(&ctx(Slot::Morning), &base));
+        let mut c = ctx(Slot::Midday);
+        c.last_shown = Some(LastShown {
+            signature: morning_brief.signature.clone(),
+            keys: morning_brief.keys(),
+            age_hours: 5,
+            same_day: true,
+            answered: false,
+        });
+        c.unopened_keys = morning_brief.keys();
+        let mut s = base.clone();
+        s.waiting.push(task("INB-5", "Sign the lease"));
+        let b = built(plan(&c, &s));
+        let texts: Vec<&str> = b
+            .groups
+            .iter()
+            .flat_map(|g| g.rows.iter().map(|r| r.text.as_str()))
+            .collect();
+        assert!(texts.contains(&"INB-5 Sign the lease"), "{texts:?}");
         assert!(
-            !b.actionable,
-            "a settled check alone is a card, not a notice"
+            texts
+                .iter()
+                .any(|t| t.starts_with("Still waiting: 3 requests")),
+            "{texts:?}"
+        );
+        assert!(
+            texts.contains(&"INB-2 Ship the fix"),
+            "a finished task is news, and never marked as waiting: {texts:?}"
         );
         assert!(!b.notice);
+    }
+
+    #[test]
+    fn a_stuck_computer_or_a_failed_helper_is_a_midday_event_but_a_stale_row_is_not() {
+        assert!(is_event(Section::Stuck, "stuck:host:Mac"));
+        assert!(!is_event(Section::Stuck, "stale:9:3"));
+        assert!(is_event(Section::Helpers, "helpers:7:5:1:1"));
+        assert!(!is_event(Section::Helpers, "helpers:7:5:1:0"));
+        assert!(is_event(Section::Helpers, "await:s1"));
+        assert!(is_event(Section::Ci, "ci:o/r#5:timed out"));
+        assert!(!is_event(Section::Ci, "ci:o/r#5:passed"));
+        assert!(!is_event(Section::Done, "done:INB-2"));
     }
 
     #[test]
@@ -1518,6 +1712,165 @@ mod tests {
         };
         let b = built(plan(&ctx(Slot::Evening), &info));
         assert!(!b.actionable && !b.notice);
+    }
+
+    #[test]
+    fn only_a_morning_brief_with_a_decision_or_a_failure_raises_a_notice() {
+        let b = built(plan(&ctx(Slot::Morning), &busy()));
+        assert!(b.notice);
+        // 3 requests, the waiting task, 3 more in review and the helper to check; 1 failed; 1 computer.
+        assert_eq!(
+            b.notice_line.as_deref(),
+            Some("8 decisions, 1 failed overnight, 1 computer not answering")
+        );
+        // Due today and an offer to start are cards, not notices.
+        let due_only = Signals {
+            due: vec![DueRef {
+                task: task("INB-9", "Pay the invoice"),
+                days: 0,
+            }],
+            ..Signals::default()
+        };
+        let b = built(plan(&ctx(Slot::Morning), &due_only));
+        assert!(b.actionable && !b.notice && b.notice_line.is_none());
+        // The same facts at midday or in the evening never buzz.
+        for slot in [Slot::Midday, Slot::Evening] {
+            assert!(!built(plan(&ctx(slot), &busy())).notice, "{slot:?}");
+        }
+        // A pushed line carries counts and nothing else.
+        let line = built(plan(&ctx(Slot::Morning), &busy()))
+            .notice_line
+            .unwrap();
+        assert!(!line.contains("INB") && !line.contains("Mac"));
+    }
+
+    #[test]
+    fn a_failure_alone_is_a_notice_and_the_daily_cap_still_holds() {
+        let failed = Signals {
+            helpers: HelperCounts {
+                failed: 2,
+                ..HelperCounts::default()
+            },
+            ..Signals::default()
+        };
+        let b = built(plan(&ctx(Slot::Morning), &failed));
+        assert_eq!(b.notice_line.as_deref(), Some("2 failed overnight"));
+        let mut c = ctx(Slot::Morning);
+        c.notices_today = MAX_NOTICES_PER_DAY;
+        assert!(!built(plan(&c, &failed)).notice);
+    }
+
+    #[test]
+    fn rows_from_a_brief_nobody_opened_come_back_marked_and_new_ones_do_not() {
+        let first = built(plan(&ctx(Slot::Morning), &busy()));
+        let mut c = ctx(Slot::Morning);
+        c.unopened_keys = first.keys();
+        let mut s = busy();
+        s.waiting.push(task("INB-5", "Sign the lease"));
+        let b = built(plan(&c, &s));
+        let needs: Vec<&str> = b.groups[0].rows.iter().map(|r| r.text.as_str()).collect();
+        assert_eq!(needs[0], "Still waiting: 3 requests, the oldest 2 days");
+        assert_eq!(needs[1], "Still waiting: INB-4 Reply to the supplier");
+        assert_eq!(needs[2], "INB-5 Sign the lease");
+        // The mark is text only: the facts, and so the signature, are the same as without it.
+        let plain = built(plan(&ctx(Slot::Morning), &s));
+        assert_eq!(b.signature, plain.signature);
+        // A row that the owner asks nothing of is never marked.
+        c.unopened_keys = ["helpers:7:5:1:1".to_string()].into();
+        let b = built(plan(&c, &busy()));
+        assert!(
+            b.groups
+                .iter()
+                .flat_map(|g| &g.rows)
+                .all(|r| !r.text.starts_with("Still waiting"))
+        );
+    }
+
+    #[test]
+    fn the_morning_and_evening_say_what_each_lane_has_left_but_never_alone() {
+        let mut s = busy();
+        s.lane_room = vec![
+            crate::brief_words::LaneRoom {
+                lane: "claude".into(),
+                used_percent: 42,
+                window: crate::brief_words::RoomWindow::Week,
+                pace: crate::brief_words::RoomPace::OnPace,
+                resets: None,
+            },
+            crate::brief_words::LaneRoom {
+                lane: "codex".into(),
+                used_percent: 97,
+                window: crate::brief_words::RoomWindow::Week,
+                pace: crate::brief_words::RoomPace::Ahead,
+                resets: Some("Mon".into()),
+            },
+        ];
+        for slot in [Slot::Morning, Slot::Evening] {
+            let b = built(plan(&ctx(slot), &s));
+            let g = b
+                .groups
+                .iter()
+                .find(|g| g.section == Section::Allowance)
+                .unwrap_or_else(|| panic!("{slot:?}: no allowance row"));
+            assert!(g.rows[0].text.starts_with("Codex 97% of week"), "{slot:?}");
+            assert!(g.rows[0].text.chars().count() <= MAX_ROW_CHARS);
+        }
+        // With nothing else to say there is no brief just to say this.
+        let only = Signals {
+            lane_room: s.lane_room.clone(),
+            ..Signals::default()
+        };
+        assert_eq!(plan(&ctx(Slot::Morning), &only), Plan::Hold(Rule::Empty));
+        assert_eq!(plan(&ctx(Slot::Evening), &only), Plan::Hold(Rule::Empty));
+    }
+
+    #[test]
+    fn stale_in_progress_work_is_one_morning_row_with_a_park_button_and_names_no_task() {
+        let mut s = Signals {
+            requests: 1,
+            stale_work: StaleWork {
+                count: 9,
+                oldest_days: 82,
+            },
+            ..Signals::default()
+        };
+        let b = built(plan(&ctx(Slot::Morning), &s));
+        let row = b
+            .groups
+            .iter()
+            .flat_map(|g| &g.rows)
+            .find(|r| r.act.is_some())
+            .expect("a park row");
+        assert_eq!(row.act.as_deref(), Some(ACT_PARK_STALE));
+        assert_eq!(
+            row.text,
+            "9 tasks sat in progress with nobody on them, the oldest 82 days"
+        );
+        assert!(ACTIONS.contains(&ACT_PARK_STALE));
+        // Two stray tasks are the owner's own list, not a cleanup.
+        s.stale_work.count = STALE_PARK_MIN - 1;
+        let b = built(plan(&ctx(Slot::Morning), &s));
+        assert!(
+            b.groups
+                .iter()
+                .flat_map(|g| &g.rows)
+                .all(|r| r.act.is_none())
+        );
+        // Only the morning asks.
+        s.stale_work.count = 9;
+        let b = built(plan(
+            &ctx(Slot::Evening),
+            &Signals {
+                done: vec![task("T-1", "x")],
+                ..s
+            },
+        ));
+        assert!(
+            b.groups
+                .iter()
+                .flat_map(|g| &g.rows)
+                .all(|r| r.act.is_none())
+        );
     }
 
     #[test]

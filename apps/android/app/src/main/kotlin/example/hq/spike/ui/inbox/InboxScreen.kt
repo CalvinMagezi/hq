@@ -616,6 +616,11 @@ private fun AnswerRow(card: InboxCard, answer: Answer?, offline: Boolean, action
         ReminderAnswerRow(card, sending, offline, actions, modifier)
         return
     }
+    // HQ's own question: its options and Other, never Allow. On the details page it sits in the scrolling body instead.
+    if (card.kind == CardKind.Ask) {
+        if (!onDetailsPage) AskAnswerRow(card, sending, offline, actions, modifier)
+        return
+    }
     val wholeSite = card.site?.takeIf { (card.canAllow || onDetailsPage) && card.offersWholeSite }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
     wholeSite?.let { site -> example.hq.spike.ui.helpers.OutlineButton(stringResource(R.string.approval_allow_site, site), Modifier.fillMaxWidth(), enabled = !sending && !offline) { actions.onAllowSite(card) } }
@@ -903,6 +908,7 @@ fun InboxDetails(card: InboxCard, answer: Answer?, offline: Boolean, actions: In
             }
             if (card.summary.isNotEmpty()) card.tool?.let { RawRequest(it, card.toolArgs, open = false) }
             card.fileName?.let { name -> FileButton(name, card, actions) }
+            if (card.kind == CardKind.Ask) AskAnswerRow(card, answer == Answer.Sending, offline, actions)
             if (card.canAllow || card.kind == CardKind.Approval) {
                 Outcome(HqIcons.Check, Mts.BrandBlue, "If you allow it", "HQ records your yes. What asked then goes ahead.")
                 Outcome(HqIcons.Pause, Mts.InkMuted, "If you say not now", "Nothing is done.")

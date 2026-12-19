@@ -1,0 +1,1 @@
+**A finished sub-agent run is followed up by default.** `collaboration.supervision_followup` is now on unless you set it to `false`: a settled background run starts one follow-up turn in its chat so HQ checks the result, within the existing daily cap, instead of leaving a passive "ask me to review it" notice.

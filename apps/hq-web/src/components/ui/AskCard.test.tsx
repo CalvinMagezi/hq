@@ -80,7 +80,7 @@ describe('ask card', () => {
 
   test('a put-off ask says when it returns, and a passed time says nothing', () => {
     const later = Math.floor(Date.now() / 1000) + 3600
-    expect(snoozedLine({ status: 'snoozed', snoozed_until: later })).toContain('HQ asks again at')
+    expect(snoozedLine({ status: 'snoozed', snoozed_until: later })).toContain('Put off until')
     expect(snoozedLine({ status: 'snoozed', snoozed_until: 1 })).toBeNull()
     expect(snoozedLine({ status: 'pending', snoozed_until: later })).toBeNull()
   })

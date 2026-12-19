@@ -171,12 +171,14 @@ One rule, so a busy HQ stays quiet. The owner hears from HQ, not from helpers.
 |------|---------|
 | A reply to what you typed or said in the main chat | Yes, once, when no device of yours is showing the chat |
 | HQ ends a turn with "Needs you:" (a helper stuck that HQ cannot answer, a question) | Yes, as a need |
+| HQ proposes a next step on its own and ends the reply with a `Quick replies:` line (the wake after a helper finished) | Yes, as a need. Only the explicit line counts; the app's yes/no guess for a plain question does not |
 | A decision only you can make (a sign-in, a connector, an approval from a chat turn, a helper block the policy escalated or that nobody else answers) | Yes |
 | A task or HQ's own approval that is not a dismiss-only notice | Yes |
 | `notify_owner` from your own agents, a due reminder, a reminder you set | Yes |
 | A helper's finished turn, exit or progress; HQ's turns that only steer a helper | No, chat history only |
 | A helper request its own chat, parent or policy answers (the Inbox's "From helpers") | No, until it is escalated |
 | `notify_owner` called by a helper session | No: it lands with the helpers' own traffic |
+| The morning brief's notice (`brief_notice`): one line of counts, such as "Morning: 2 decisions, 1 failed overnight", raised only when the morning brief holds a decision or a failure | Yes, once a day, held through quiet hours. The brief card itself and its task titles never leave the device |
 | Tips, digests, upkeep notes, dismiss-only notices | No, they wait in the Inbox |
 
 This is the same set that counts toward Needs you (`docs/plans/quiet-fleet.md`, "Counting"):
@@ -205,6 +207,29 @@ each item's `alert` field, so the phone posts a notice only for those.
 
 No setting was added. The Updates switch on a browser (and the phone's Updates channel) controls the
 reply notice, and Needs you controls the "needs you" one.
+
+### The pulse: what HQ does while you are away
+
+`hq_core::pulse` (pure planner), `hq_db::pulse` (tables `pulse_episodes` and `pulse_ledger`, facts)
+and `hq_web::pulse` (the runner, the last step of each driver pass) are HQ's one answer to "the
+helpers finished at night and nobody looked".
+
+- You are away when no device is looking and 20 minutes have passed since your last message, answer or
+  look (`owner_presence`). Every pass does nothing before that, and does nothing at all while you are
+  here or while the pulse is dormant.
+- When you are away, no work is live, some work is open (review, blocked, idle in progress, a helper
+  finished and unseen) and the picture changed since the last wrap, HQ runs one short turn in the main
+  chat (a "wrap", at most 3 per away stretch, only when the model lane has room). The turn writes the
+  next step and ends with `Quick replies:` if it asks you something, or with exactly `NO_REPLY`, which
+  saves nothing and sends nothing.
+- A reply that asks you something rides the reply notice above. If it goes unseen HQ repeats it twice
+  more, 30 minutes and then 2 hours later, and never inside quiet hours (those tries move to the end of
+  them). After the third try it goes dormant: no pushes and no model turns until you come back.
+- When you come back after a dormant stretch you get one "While you were away" card with counts only.
+- Every wake, every notice and every stretch of silence is a row in `pulse_ledger` (one row per change
+  of reason, kept 30 days). `_system/HEARTBEAT.md` shows the state and the last five rows under
+  `## Pulse`.
+- The return card has its own cap, outside the daily nudge budget, like the briefs.
 
 ## Who a push is for
 

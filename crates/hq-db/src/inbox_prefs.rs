@@ -68,6 +68,7 @@ impl Topic {
             "adoption_digest"
             | "daily_brief"
             | "brief"
+            | "brief_notice"
             | "collection_tip"
             | "scheduled_offer"
             | "tool_failure_digest"

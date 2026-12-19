@@ -84,6 +84,77 @@ pub fn release_idle_in_progress(
     Ok(out)
 }
 
+/// The actor recorded on a status move the owner's "park all" tap makes.
+pub const PARK_ACTOR: &str = "hq-brief-park";
+
+/// Most tasks one park reads and moves.
+const MAX_PARK: usize = 200;
+
+/// What the brief's cleanup row counts: in-progress tasks nobody holds and nothing touched for
+/// `stale_after_hours`, and the whole days the oldest has been quiet. A task with open sub-tasks
+/// is left out, as it is when parking, so the number on the row is the number a tap moves.
+pub fn parkable(conn: &Connection, stale_after_hours: i64, ttl_secs: i64) -> Result<(usize, i64)> {
+    let mut count = 0;
+    let mut oldest_hours = 0;
+    for task in stale_tasks(conn, stale_after_hours, ttl_secs, MAX_PARK)? {
+        if has_open_children(conn, &task.task_id)? {
+            continue;
+        }
+        count += 1;
+        oldest_hours = oldest_hours.max(task.idle_hours);
+    }
+    Ok((count, oldest_hours / 24))
+}
+
+fn has_open_children(conn: &Connection, task_id: &str) -> Result<bool> {
+    let open: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM tasks WHERE parent_task_id = ?1 AND archived_at IS NULL \
+         AND status <> 'complete'",
+        params![task_id],
+        |r| r.get(0),
+    )?;
+    Ok(open > 0)
+}
+
+/// What a park did.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, Default)]
+pub struct ParkOutcome {
+    /// Moved back to `to_do`. Each keeps its checkpoint, so a helper that resumes it starts from it.
+    pub parked: Vec<String>,
+    /// A move that failed or lost a race with a writer (the task changed meanwhile).
+    pub failed: Vec<String>,
+}
+
+/// The owner's "park all": every task [`parkable`] counts goes back to `to_do`. Unlike the daily
+/// pass, a task with a checkpoint is moved too, because the owner chose to, and the checkpoint stays
+/// on it. Each move is conditional on the task still being in progress, so one a helper picked up
+/// meanwhile is left alone.
+pub fn park_idle_in_progress(
+    conn: &Connection,
+    stale_after_hours: i64,
+    ttl_secs: i64,
+) -> Result<ParkOutcome> {
+    let mut out = ParkOutcome::default();
+    for task in stale_tasks(conn, stale_after_hours, ttl_secs, MAX_PARK)? {
+        if has_open_children(conn, &task.task_id)? {
+            continue;
+        }
+        let patch = TaskPatch {
+            status: Some(STATUS_TO_DO.to_string()),
+            ..Default::default()
+        };
+        let ctx = WriteCtx {
+            actor: Some(PARK_ACTOR),
+            ..Default::default()
+        };
+        match update_task_as(conn, &task.task_id, &patch, Some(STATUS_IN_PROGRESS), &ctx) {
+            Ok(_) => out.parked.push(task.display_id),
+            Err(_) => out.failed.push(task.display_id),
+        }
+    }
+    Ok(out)
+}
+
 /// Old work in one list that the pass would park, and what it keeps.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct InitiativeBacklog {
@@ -282,6 +353,64 @@ mod tests {
         assert_eq!(out.kept_open_subtasks.len(), 1);
         assert_eq!(out.kept_checkpoint.len(), 1);
         assert_eq!(status(&db, "fresh"), STATUS_IN_PROGRESS);
+    }
+
+    #[test]
+    fn park_all_counts_what_it_moves_and_moves_a_checkpointed_task_the_daily_pass_keeps() {
+        let (db, init) = setup();
+        for id in ["old", "older", "resumable", "fresh", "parent"] {
+            make(&db, id, &init, None).unwrap();
+            start(&db, id);
+        }
+        make(&db, "child", &init, Some("parent")).unwrap();
+        db.with_conn(|c| {
+            c.execute(
+                "INSERT INTO task_checkpoints (task_id, actor, summary, next_step) VALUES ('resumable', 'a', 's', 'n')",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        age(&db, "old", 20);
+        age(&db, "older", 82);
+        age(&db, "resumable", 30);
+        age(&db, "parent", 40);
+        db.with_conn(|c| {
+            c.execute(
+                "UPDATE tasks SET updated_at = datetime('now', '-40 days') WHERE id = 'child'",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        // 14 days: the three quiet ones; "fresh" is recent and "parent" has an open sub-task.
+        let (count, oldest) = db.with_conn(|c| parkable(c, 14 * 24, 900)).unwrap();
+        assert_eq!((count, oldest), (3, 82));
+
+        let out = db
+            .with_conn(|c| park_idle_in_progress(c, 14 * 24, 900))
+            .unwrap();
+        assert_eq!(out.parked.len(), 3, "{out:?}");
+        assert!(out.failed.is_empty());
+        for id in ["old", "older", "resumable"] {
+            assert_eq!(status(&db, id), STATUS_TO_DO, "{id}");
+        }
+        assert_eq!(status(&db, "fresh"), STATUS_IN_PROGRESS);
+        assert_eq!(status(&db, "parent"), STATUS_IN_PROGRESS);
+        // The checkpoint stays, so a helper that resumes the task starts from it.
+        let kept: i64 = db
+            .with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT COUNT(*) FROM task_checkpoints WHERE task_id = 'resumable'",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(kept, 1);
+        // Nothing is left to count, so a second tap moves nothing.
+        assert_eq!(db.with_conn(|c| parkable(c, 14 * 24, 900)).unwrap().0, 0);
     }
 
     #[test]
