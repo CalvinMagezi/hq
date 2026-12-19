@@ -48,14 +48,14 @@ internal fun HomeWidgetPicker(
         Column(
             Modifier.background(Tokens.Panel, RoundedCornerShape(Tokens.LargeRadius)).padding(Tokens.Inset),
         ) {
-            BasicText(stringResource(R.string.add_widget), style = TextStyle(color = Tokens.Ink, fontSize = 20.sp))
+            BasicText(stringResource(R.string.add_widget), style = TextStyle(fontFamily = Tokens.Font, color = Tokens.Ink, fontSize = 20.sp))
             LazyColumn(Modifier.weight(1f, fill = false).fillMaxWidth()) {
                 if (groups.isEmpty()) item {
-                    BasicText(stringResource(R.string.no_widgets), style = TextStyle(color = Tokens.Muted))
+                    BasicText(stringResource(R.string.no_widgets), style = TextStyle(fontFamily = Tokens.Font, color = Tokens.Muted))
                 }
                 groups.forEach { group ->
                     item {
-                        BasicText(group.appLabel, Modifier.padding(top = Tokens.Gap), TextStyle(color = Tokens.Muted))
+                        BasicText(group.appLabel, Modifier.padding(top = Tokens.Gap), TextStyle(fontFamily = Tokens.Font, color = Tokens.Muted))
                     }
                     items(group.choices, key = { it.info.provider.flattenToString() }) { choice ->
                         WidgetPickerRow(choice) { choose(choice.info) }
@@ -83,7 +83,7 @@ private fun WidgetPickerRow(choice: WidgetChoice, choose: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(Tokens.Gap),
     ) {
         if (image != null) Image(image, null, Modifier.size(Tokens.TouchTarget))
-        BasicText(choice.label, style = TextStyle(color = Tokens.Ink, fontSize = 16.sp))
+        BasicText(choice.label, style = TextStyle(fontFamily = Tokens.Font, color = Tokens.Ink, fontSize = 16.sp))
     }
 }
 

@@ -118,7 +118,7 @@ private fun DigestPanel(rows: DigestPanelRows) {
                 PanelDetail(stringResource(R.string.digest_app_count, it.appName, it.count))
             }
             is DigestPanelRows.Groups -> rows.groups.forEach { group ->
-                BasicText(group.appName, style = TextStyle(color = Tokens.Ink, fontSize = PanelDetailSize))
+                BasicText(group.appName, style = TextStyle(fontFamily = Tokens.Font, color = Tokens.Ink, fontSize = PanelDetailSize))
                 group.titles.forEach { PanelDetail(it) }
             }
         }
@@ -136,12 +136,12 @@ private fun Panel(title: Int, onClick: (() -> Unit)? = null, content: @Composabl
         verticalArrangement = Arrangement.spacedBy(Tokens.Gap),
     ) {
         BasicText(stringResource(title), Modifier.semantics { heading() },
-            TextStyle(color = Tokens.Ink, fontSize = PanelHeadingSize))
+            TextStyle(fontFamily = Tokens.Font, color = Tokens.Ink, fontSize = PanelHeadingSize))
         content()
     }
 }
 
 @Composable
 internal fun PanelDetail(text: String, modifier: Modifier = Modifier) {
-    BasicText(text, modifier, TextStyle(color = Tokens.Muted, fontSize = PanelDetailSize))
+    BasicText(text, modifier, TextStyle(fontFamily = Tokens.Font, color = Tokens.Muted, fontSize = PanelDetailSize))
 }
