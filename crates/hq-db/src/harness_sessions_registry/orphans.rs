@@ -54,3 +54,52 @@ pub fn closed_builders(
         .collect();
     Ok(rows)
 }
+
+/// Helpers HQ itself closed (`driver_close_clean` or `settle_auto_close`) in the last
+/// `window_minutes` that no chain wake has covered. A helper HQ stops after it finishes never
+/// reaches the wake that would ask "what next", because a stopped row is not a clean close to the
+/// chain; this finds them so the chain can follow the close. Builders on an `hq/*` branch with a
+/// commit are left to the pipeline's own sweep (`closed_builders`), and a session with a pending
+/// wake is still on its way through the driver.
+pub fn closed_by_hq(
+    conn: &Connection,
+    window_minutes: u64,
+    limit: usize,
+) -> Result<Vec<HarnessSessionRow>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {cols} FROM harness_sessions
+         WHERE id IN (
+           SELECT s.id FROM harness_sessions s
+           WHERE s.status = ?1
+             AND s.owner_thread IS NOT NULL AND s.pm_wake IS NULL
+             AND s.parent_session_id IS NULL AND s.origin <> 'desktop'
+             AND s.purpose NOT IN ('review', 'monitor', 'research')
+             AND s.updated_at >= datetime('now', ?2)
+             AND EXISTS (
+               SELECT 1 FROM harness_session_events e
+               WHERE e.session_id = s.id AND e.kind = 'stopped' AND e.detail IN (?3, ?4))
+             AND NOT EXISTS (
+               SELECT 1 FROM harness_session_events w
+               WHERE w.session_id = s.id AND w.kind = 'chain_wake')
+             AND NOT EXISTS (
+               SELECT 1 FROM session_checkouts c
+               WHERE c.session_id = s.id AND c.branch LIKE 'hq/%' AND COALESCE(c.last_head, '') <> '')
+         )
+         ORDER BY updated_at LIMIT ?5",
+        cols = super::COLS
+    ))?;
+    let rows = stmt
+        .query_map(
+            params![
+                STATUS_STOPPED,
+                format!("-{window_minutes} minutes"),
+                super::STOP_DRIVER_CLOSE,
+                super::STOP_SETTLE_AUTO_CLOSE,
+                limit as i64
+            ],
+            row_to_session,
+        )?
+        .filter_map(|r| r.ok())
+        .collect();
+    Ok(rows)
+}

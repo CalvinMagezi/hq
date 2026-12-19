@@ -121,6 +121,7 @@ async fn drive_due(state: &Arc<WsState>) {
     let cfg = agent_host_config(state);
     slots::rebalance(state, &cfg);
     settle::pass(state, &cfg).await;
+    chain::sweep_closed(state, &cfg).await;
     pipeline::sweep(state, &cfg).await;
     pipeline::sweep_merged(state, &cfg).await;
     slots::retry_waiting(state, &cfg).await;

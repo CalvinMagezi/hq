@@ -79,6 +79,14 @@ pub(crate) fn asks_owner(text: &str) -> bool {
         .starts_with("Needs you:")
 }
 
+/// Whether a reply HQ wrote on its own proposes choices: it starts with `Needs you:`, or it
+/// ends with a `Quick replies:` line (a next step offered as buttons). A proposal nobody sees is
+/// the quiet after helpers finish, so it alerts like any other ask. Only the explicit line counts;
+/// the yes/no guess `quick_replies::for_reply` makes for a plain question does not.
+pub(crate) fn proposes_to_owner(text: &str) -> bool {
+    asks_owner(text) || !hq_core::quick_replies::split_trailer(text).1.is_empty()
+}
+
 #[derive(Default)]
 struct Pending {
     count: usize,
@@ -256,6 +264,17 @@ mod tests {
         assert!(asks_owner("  \n**Needs you:** question"));
         assert!(!asks_owner("Sent to s1: the next step. Continuing."));
         assert!(!asks_owner("It says it needs you: not at the start"));
+    }
+
+    #[test]
+    fn a_reply_with_a_quick_replies_line_is_a_proposal() {
+        assert!(proposes_to_owner(
+            "Both PRs are green.\nQuick replies: Start 023 | Review 019 first"
+        ));
+        assert!(proposes_to_owner("Needs you: pick one"));
+        assert!(!proposes_to_owner("Closed s1: done."));
+        // A plain question gets the yes/no guess in the app, but that guess is not a need.
+        assert!(!proposes_to_owner("Should I restart the host?"));
     }
 
     #[test]

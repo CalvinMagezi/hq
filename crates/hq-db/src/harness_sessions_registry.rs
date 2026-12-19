@@ -136,13 +136,15 @@ pub mod settle;
 pub mod shift;
 mod slots;
 pub use desktop::*;
-pub use orphans::closed_builders;
+pub use orphans::{closed_builders, closed_by_hq};
+mod stop;
 pub use resume::{
     TASK_STOPPED_LIKE, restore_drive_after_task_resumed, restore_drive_lost_to_exit,
     restore_drives_after_task_resumed, restore_lost_drives,
 };
 pub use shift::{DESK_SHIFT_LIMIT, DeskItem, DeskRecord, DeskShift, desks_for_shift, desks_since};
 pub use slots::*;
+pub use stop::*;
 
 type ChangeHook = Box<dyn Fn(&str) + Send + Sync>;
 

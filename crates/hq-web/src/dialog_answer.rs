@@ -74,6 +74,7 @@ pub(crate) async fn answer_handler(
 }
 
 async fn answer(state: &Arc<WsState>, id: &str, choice: Choice) -> Response {
+    crate::owner_seen::note(state, "answer", hq_db::owner_presence::KIND_ANSWER);
     let Some(item_id) = id.strip_prefix("val_").map(str::to_string) else {
         return ApiError::bad_request(format!("unrecognized notification ID format '{id}'"))
             .into_response();

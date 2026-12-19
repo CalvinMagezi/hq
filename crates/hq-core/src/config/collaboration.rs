@@ -13,8 +13,9 @@ pub struct CollaborationConfig {
 
     /// When a background sub-agent settles, start a follow-up turn in the
     /// originating chat so HQ verifies the result without a user message.
-    /// Off by default; run records and the event outbox are kept either way.
-    #[serde(default)]
+    /// On by default (a quiet settled run leaves the owner nothing to act on);
+    /// run records and the event outbox are kept either way.
+    #[serde(default = "default_supervision_followup")]
     pub supervision_followup: bool,
 
     /// Most automatic follow-up turns per chat per day (default 48).
@@ -28,6 +29,9 @@ fn default_max_subagent_depth() -> u32 {
 fn default_subagent_timeout_secs() -> u64 {
     300
 }
+fn default_supervision_followup() -> bool {
+    true
+}
 fn default_followups_per_day() -> u32 {
     48
 }
@@ -37,7 +41,7 @@ impl Default for CollaborationConfig {
         Self {
             max_subagent_depth: default_max_subagent_depth(),
             subagent_timeout_secs: default_subagent_timeout_secs(),
-            supervision_followup: false,
+            supervision_followup: default_supervision_followup(),
             followups_per_chat_per_day: default_followups_per_day(),
         }
     }

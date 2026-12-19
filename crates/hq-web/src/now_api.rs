@@ -221,6 +221,7 @@ pub(crate) async fn answer_handler(
     let Some(answer) = NowAnswer::parse(&body.answer) else {
         return Err(ApiError::bad_request("answer is tapped, dismissed or done"));
     };
+    crate::owner_seen::note(&state, "answer", hq_db::owner_presence::KIND_ANSWER);
     if answer == NowAnswer::Done && body.kind != now::KIND_MATTER {
         return Err(ApiError::bad_request("only an open matter can be done"));
     }

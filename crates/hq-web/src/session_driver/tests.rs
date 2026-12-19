@@ -1301,6 +1301,121 @@ fn observe_mode_failed_and_user_stopped_sessions_never_chain() {
 }
 
 #[test]
+fn a_helper_hq_closed_after_it_finished_chains_but_no_other_stop_does() {
+    for (reason, chains) in [
+        (registry::STOP_DRIVER_CLOSE, true),
+        (registry::STOP_SETTLE_AUTO_CLOSE, true),
+        (registry::STOP_OWNER, false),
+        (registry::STOP_FAILURE, false),
+        (registry::STOP_HANDOVER, false),
+    ] {
+        let state = test_state();
+        closed_clean(&state, t::STATUS_READY_FOR_REVIEW);
+        state
+            .db
+            .with_conn(|c| {
+                registry::set_status(c, "hs-w", registry::STATUS_STOPPED)?;
+                registry::record_event(c, "hs-w", "stopped", registry::ACTOR_HQ, Some(reason))
+            })
+            .unwrap();
+        let close = assess_now(&state, registry::settle::WAKE_REPORTED_DONE);
+        assert_eq!(matches!(close, chain::Close::Wake(_)), chains, "{reason}");
+    }
+    // HQ's close counts only when the task is at review or complete.
+    let state = test_state();
+    closed_clean(&state, t::STATUS_IN_PROGRESS);
+    state
+        .db
+        .with_conn(|c| {
+            registry::set_status(c, "hs-w", registry::STATUS_STOPPED)?;
+            registry::record_event(
+                c,
+                "hs-w",
+                "stopped",
+                registry::ACTOR_HQ,
+                Some(registry::STOP_DRIVER_CLOSE),
+            )
+        })
+        .unwrap();
+    assert!(matches!(
+        assess_now(&state, registry::settle::WAKE_REPORTED_DONE),
+        chain::Close::Ignore
+    ));
+}
+
+#[test]
+fn the_sweep_lists_helpers_hq_closed_and_leaves_builders_to_the_pipeline() {
+    let state = test_state();
+    let (_thread, _task) = driven(
+        &state,
+        registry::settle::WAKE_REPORTED_DONE,
+        Some(t::STATUS_READY_FOR_REVIEW),
+    );
+    let listed = |state: &WsState| {
+        state
+            .db
+            .with_conn(|c| registry::closed_by_hq(c, 60, 10))
+            .unwrap()
+            .len()
+    };
+    state
+        .db
+        .with_conn(|c| {
+            registry::claim_wake(c, "hs-w", registry::settle::WAKE_REPORTED_DONE)?;
+            registry::set_status(c, "hs-w", registry::STATUS_STOPPED)?;
+            registry::record_event(
+                c,
+                "hs-w",
+                "stopped",
+                registry::ACTOR_HQ,
+                Some(registry::STOP_OWNER),
+            )
+        })
+        .unwrap();
+    assert_eq!(listed(&state), 0, "the owner's stop is not HQ's close");
+    state
+        .db
+        .with_conn(|c| {
+            registry::record_event(
+                c,
+                "hs-w",
+                "stopped",
+                registry::ACTOR_HQ,
+                Some(registry::STOP_DRIVER_CLOSE),
+            )
+        })
+        .unwrap();
+    assert_eq!(listed(&state), 1);
+    // Once a chain wake covered it, it is not listed again.
+    state
+        .db
+        .with_conn(|c| {
+            registry::record_event(c, "hs-w", chain::EVENT_CHAIN_WAKE, registry::ACTOR_HQ, None)
+        })
+        .unwrap();
+    assert_eq!(listed(&state), 0);
+
+    // A builder with a commit on an `hq/` branch belongs to the pipeline's own sweep.
+    let state = test_state();
+    closed_clean(&state, t::STATUS_READY_FOR_REVIEW);
+    state
+        .db
+        .with_conn(|c| {
+            registry::claim_wake(c, "hs-w", registry::settle::WAKE_REPORTED_DONE)?;
+            registry::set_status(c, "hs-w", registry::STATUS_STOPPED)?;
+            registry::record_event(
+                c,
+                "hs-w",
+                "stopped",
+                registry::ACTOR_HQ,
+                Some(registry::STOP_DRIVER_CLOSE),
+            )
+        })
+        .unwrap();
+    assert_eq!(listed(&state), 0);
+}
+
+#[test]
 fn a_finished_turn_or_a_check_in_is_not_a_close() {
     let state = test_state();
     closed_clean(&state, t::STATUS_READY_FOR_REVIEW);

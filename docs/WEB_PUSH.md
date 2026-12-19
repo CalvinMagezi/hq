@@ -171,6 +171,7 @@ One rule, so a busy HQ stays quiet. The owner hears from HQ, not from helpers.
 |------|---------|
 | A reply to what you typed or said in the main chat | Yes, once, when no device of yours is showing the chat |
 | HQ ends a turn with "Needs you:" (a helper stuck that HQ cannot answer, a question) | Yes, as a need |
+| HQ proposes a next step on its own and ends the reply with a `Quick replies:` line (the wake after a helper finished) | Yes, as a need. Only the explicit line counts; the app's yes/no guess for a plain question does not |
 | A decision only you can make (a sign-in, a connector, an approval from a chat turn, a helper block the policy escalated or that nobody else answers) | Yes |
 | A task or HQ's own approval that is not a dismiss-only notice | Yes |
 | `notify_owner` from your own agents, a due reminder, a reminder you set | Yes |
