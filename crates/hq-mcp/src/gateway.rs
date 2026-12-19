@@ -223,6 +223,12 @@ pub const SESSION_ALLOWLIST: &[&str] = &[
     "task_list",
     "task_comment_list",
     "task_comment_add",
+    // A member's own lease and the state of its work: `task_heartbeat` saves a checkpoint (the
+    // canonical state, which a lead reads with `task_history`), `task_release` hands the task back.
+    // Both act only on the lease HQ opened for the proven session, never on a token a model names.
+    "task_heartbeat",
+    "task_release",
+    "task_history",
     "harness_session_status",
     "harness_session_logs",
     "harness_session_events",
@@ -2608,7 +2614,10 @@ mod tests {
             "task_comment_add",
             "task_comment_list",
             "task_get",
+            "task_heartbeat",
+            "task_history",
             "task_list",
+            "task_release",
             "team_roster",
         ];
         want.sort_unstable();
@@ -2673,6 +2682,8 @@ mod tests {
         for tool in [
             "task_comment_add",
             "task_get",
+            "task_heartbeat",
+            "task_history",
             "context_orient",
             "context_search",
             "context_read",
@@ -2693,7 +2704,7 @@ mod tests {
             );
         }
         // ... and the ones it is told to leave alone are not.
-        for tool in ["task_update", "task_release", "task_claim", "vault_read"] {
+        for tool in ["task_update", "task_claim", "vault_read"] {
             assert!(text.contains(tool), "{tool}");
             assert!(!SESSION_ALLOWLIST.contains(&tool), "{tool}");
         }

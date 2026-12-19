@@ -7,6 +7,7 @@ mod resolver;
 mod retrieval;
 mod scope;
 mod tools;
+mod wikilinks;
 mod write;
 
 use chrono::{DateTime, Utc};

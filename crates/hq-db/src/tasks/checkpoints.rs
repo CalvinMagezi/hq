@@ -215,7 +215,6 @@ pub fn latest_checkpoint_not_by(
 }
 
 /// A task's checkpoints, newest first.
-#[cfg(test)]
 pub fn list_checkpoints(
     conn: &Connection,
     task_ref: &str,

@@ -167,6 +167,49 @@ pub fn ensure_for_root(conn: &Connection, root_session_id: &str, now: i64) -> Re
     Ok(team)
 }
 
+/// The vault folder a team shares: every member's task is opened to read here and to add notes
+/// (`context_note_write`), so a delegated worker with no paths in its description still has a
+/// place to read the team's notes and to put its deliverable. Named for the team id, so it needs
+/// no column and survives a renamed goal.
+pub fn vault_folder(team_id: &str) -> String {
+    format!("Notebooks/Teams/{team_id}")
+}
+
+/// One session of a team, with the task it works on, for a lead's view of the others.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Member {
+    pub session_id: String,
+    pub label: String,
+    pub status: String,
+    pub agent_status: Option<String>,
+    pub purpose: String,
+    pub parent_session_id: Option<String>,
+    pub task_id: Option<String>,
+}
+
+/// The harness sessions of a team, oldest first. Bounded: a team's live cap is far below it.
+pub fn members(conn: &Connection, team_id: &str) -> Result<Vec<Member>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, label, status, last_agent_status, purpose, parent_session_id, mission_id \
+         FROM harness_sessions WHERE team_id = ?1 AND origin <> 'desktop' \
+         ORDER BY created_at, id LIMIT 100",
+    )?;
+    let rows = stmt
+        .query_map(params![team_id], |r| {
+            Ok(Member {
+                session_id: r.get(0)?,
+                label: r.get(1)?,
+                status: r.get(2)?,
+                agent_status: r.get(3)?,
+                purpose: r.get(4)?,
+                parent_session_id: r.get(5)?,
+                task_id: r.get(6)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
 /// The team that owns a task: the one whose root task it is, else the one a running or past member
 /// session works the task for. Lets an in-process run on a team's task count as a member.
 pub fn for_task(conn: &Connection, task_id: &str) -> Result<Option<String>> {

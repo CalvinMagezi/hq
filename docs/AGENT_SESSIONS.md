@@ -1394,8 +1394,19 @@ A helper's token opens a short list of tools (`SESSION_ALLOWLIST` in `crates/hq-
 the catalog, and HQ moves its task itself: ready for review when its turn ends, blocked if it exits or
 stops at an error. So a helper is told, on connect (the MCP instructions of a session token) and in the
 brief of a narrowed start (`HELPER_GUIDE`), to read notes with `context_read` (a page at a time: every result says whether it is COMPLETE or PARTIAL and where `next_offset` points, and a helper reads until it is null before judging a note, or says in its task comment which parts it did not read), to comment with
-`task_comment_add`, never to call `task_update`, `task_release` or `vault_read`, to ask for access with
-`sandbox_request`, and to say it is stuck with `report_blocked`.
+`task_comment_add`, to save where its work stands with `task_heartbeat` (a `checkpoint` of summary, next step and open
+questions; it needs no lease token, HQ finds the session's own lease), never to call `task_update` or `vault_read`, to ask
+for access with `sandbox_request`, and to say it is stuck with `report_blocked`. `task_release` is open too, on the
+session's own lease only; it ends the lease and with it the `context_*` reads, so a helper finishes with `report_done`.
+
+**Team context.** A worker a helper delegates to inherits its delegator's read scope, plus the team's vault folder
+(`Notebooks/Teams/<team id>`, opened to the lead's task too) and the `inputs` the delegator named, and only inputs the
+delegator could read itself. `context_orient` then returns a `team` block (goal, done criteria, the task above, each
+teammate's latest checkpoint); `task_history` shows one task's latest checkpoint, earlier ones, who holds it and its
+handovers, so a lead reads a member's next step while it works. A delegation without `done_criteria` is refused; its
+contract (objective, `Acceptance:` lines, inputs, deliverable) is written into the sub-task description.
+`context_related` and `context_expand` follow `[[wikilinks]]` in both directions from the note index
+(`note_links`, kept by the reconcile pass).
 
 `report_blocked(kind, reason)` marks the caller's own task blocked, waiting on the owner, and leaves HQ's
 words for the kind (`files`, `network`, `credentials`, `command`, `decision`, `other`) beside the helper's

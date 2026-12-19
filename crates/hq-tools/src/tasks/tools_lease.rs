@@ -636,16 +636,17 @@ impl HqTool for TaskHeartbeatTool {
         "Tell HQ you are still working on a claimed task, and save a checkpoint. Any call that carries \
          your lease (task_update, task_comment_add) also keeps it alive. A lease quiet for longer than \
          its ttl ends at your last sign of life, so a crashed session costs no phantom time; if nobody \
-         took the task meanwhile your next call resumes it, otherwise claim the task again."
+         took the task meanwhile your next call resumes it, otherwise claim the task again. A launched \
+         session heartbeats its own lease with no token; the checkpoint it saves (summary, next_step, open \
+         questions) is what the lead and the other members read as the state of your work."
     }
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "lease": { "type": "string", "description": "The lease token task_claim returned" },
+                "lease": { "type": "string", "description": "The lease token task_claim returned. A launched session leaves it out: HQ opened its lease and knows which one is yours." },
                 "checkpoint": { "type": "object", "description": CHECKPOINT_SCHEMA_DESC }
-            },
-            "required": ["lease"]
+            }
         })
     }
     fn category(&self) -> &str {
@@ -653,7 +654,10 @@ impl HqTool for TaskHeartbeatTool {
     }
     async fn execute(&self, args: Value) -> Result<Value> {
         let token = arg_str(&args, "lease");
-        if token.is_empty() {
+        // A launched session is known by the id HQ proved, never by a token: its lease was opened
+        // for it and it can heartbeat only that one, whatever token it names.
+        let session = crate::harness_session::caller_session(&args).map(str::to_string);
+        if token.is_empty() && session.is_none() {
             bail!("lease is required");
         }
         let settings = self.settings.clone();
@@ -664,8 +668,13 @@ impl HqTool for TaskHeartbeatTool {
             // transaction below must not roll the expiry back.
             t::expire_stale_leases(c, ttl)?;
             t::in_write_tx(c, |c| {
-                check_scope_owns_lease(c, &args, &token)?;
-                let lease = t::heartbeat(c, &token, ttl)?;
+                let lease = match &session {
+                    Some(session) => t::heartbeat_session(c, session)?,
+                    None => {
+                        check_scope_owns_lease(c, &args, &token)?;
+                        t::heartbeat(c, &token, ttl)?
+                    }
+                };
                 let saved = match &checkpoint {
                     Some(cp) => Some(t::add_checkpoint(
                         c,
@@ -704,18 +713,18 @@ impl HqTool for TaskReleaseTool {
         "Stop working on a claimed task and say where it stands. Give a status (ready_for_review when \
          the work is done and needs checking, blocked when you cannot go on, to_do to hand it back) \
          and a short summary of what you did and what is next. Do not use complete unless the work \
-         is verified. Ends your lease and your time on the task."
+         is verified. Ends your lease and your time on the task. A launched session releases its own \
+         lease with no token, and does it last: with no lease it holds no task, so its context_* reads stop."
     }
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "lease": { "type": "string", "description": "The lease token task_claim returned" },
+                "lease": { "type": "string", "description": "The lease token task_claim returned. A launched session leaves it out: HQ knows which lease is yours." },
                 "status": { "type": "string", "enum": ["to_do", "in_progress", "blocked", "ready_for_review", "complete"], "description": "Where the task stands now. Omit to leave it unchanged." },
                 "summary": { "type": "string", "description": "What you did and what is next, left on the task thread. When blocked, this is the reason." },
                 "checkpoint": { "type": "object", "description": CHECKPOINT_SCHEMA_DESC }
-            },
-            "required": ["lease"]
+            }
         })
     }
     fn category(&self) -> &str {
@@ -723,7 +732,8 @@ impl HqTool for TaskReleaseTool {
     }
     async fn execute(&self, args: Value) -> Result<Value> {
         let token = arg_str(&args, "lease");
-        if token.is_empty() {
+        let session = crate::harness_session::caller_session(&args).map(str::to_string);
+        if token.is_empty() && session.is_none() {
             bail!("lease is required");
         }
         let status = opt_str(&args, "status");
@@ -749,9 +759,13 @@ impl HqTool for TaskReleaseTool {
             Some(t::STATUS_READY_FOR_REVIEW | t::STATUS_COMPLETE)
         ) {
             let held = {
-                let token = token.clone();
+                let (token, session) = (token.clone(), session.clone());
                 self.db.with_conn(move |c| {
-                    Ok(match t::lease_for_token(c, &token)? {
+                    let lease = match &session {
+                        Some(session) => t::lease_for_session(c, session)?,
+                        None => t::lease_for_token(c, &token)?,
+                    };
+                    Ok(match lease {
                         Some(lease) => t::get_task(c, &lease.task_id)?,
                         None => None,
                     })
@@ -780,12 +794,23 @@ impl HqTool for TaskReleaseTool {
         }
         let (done, previous_status) = self.db.with_conn(move |c| {
             t::in_write_tx(c, |c| {
-                check_scope_owns_lease(c, &args, &token)?;
-                let previous_status = match t::lease_for_token(c, &token)? {
+                let lease = match &session {
+                    Some(session) => t::lease_for_session(c, session)?,
+                    None => {
+                        check_scope_owns_lease(c, &args, &token)?;
+                        t::lease_for_token(c, &token)?
+                    }
+                };
+                let previous_status = match lease {
                     Some(lease) => t::get_task(c, &lease.task_id)?.map(|task| task.status),
                     None => None,
                 };
-                let done = t::release(c, &token, status.as_deref(), &summary, ttl)?;
+                let done = match &session {
+                    Some(session) => {
+                        t::release_session(c, session, status.as_deref(), &summary, ttl)?
+                    }
+                    None => t::release(c, &token, status.as_deref(), &summary, ttl)?,
+                };
                 // A late release from a lease that no longer holds the task must not replace the
                 // resume point a newer session left.
                 if let (Some(cp), true) = (&checkpoint, done.current) {

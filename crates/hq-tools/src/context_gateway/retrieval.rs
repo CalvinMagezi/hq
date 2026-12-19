@@ -242,12 +242,22 @@ impl<'a> Retriever<'a> {
             return;
         }
         let hops = depth.min(grant.scope.max_graph_depth) as usize;
+        // Wikilinks first: they work for any note in the index, a team's included, where the
+        // concept graph only knows pages HQ itself wrote. Scope is checked in `Sink::add`.
+        let paths: Vec<String> = seeds.iter().map(|id| id.as_str().to_string()).collect();
+        let linked: Vec<Candidate> = super::wikilinks::neighbours(self.db, &paths, hops)
+            .into_iter()
+            .map(|n| candidate(&n.path, "wikilink", &n.why))
+            .collect();
+        let linked_any = !linked.is_empty();
+        sink.add(grant, scope, linked);
         let query = GraphQuery {
             seeds: seeds.iter().map(stem).collect(),
             max_hops: hops.min(graph_paths::HARD_MAX_HOPS),
             ..GraphQuery::default()
         };
         match graph_paths::discover(self.db, self.vault, &query) {
+            GraphOutcome::Unavailable { .. } if linked_any => {}
             GraphOutcome::Unavailable { .. } => sink.gaps.push(gap(
                 GapKind::GraphUnavailable,
                 "graph discovery is unavailable",
@@ -255,7 +265,7 @@ impl<'a> Retriever<'a> {
             GraphOutcome::Paths(result) => {
                 let (found, denied) = scoped_chains(grant, scope, &result.paths);
                 sink.denied += denied;
-                if found.is_empty() {
+                if found.is_empty() && !linked_any {
                     sink.gaps
                         .push(gap(GapKind::NoMatch, "no chain inside this scope"));
                 }

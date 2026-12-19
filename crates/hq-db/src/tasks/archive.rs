@@ -203,7 +203,6 @@ pub fn purge_task(conn: &Connection, id: &str, actor: &str) -> Result<Vec<String
 }
 
 /// The most recent removals and restores, newest first, for one task or for all.
-#[cfg(test)]
 pub fn list_task_audit(
     conn: &Connection,
     task_ref: Option<&str>,
