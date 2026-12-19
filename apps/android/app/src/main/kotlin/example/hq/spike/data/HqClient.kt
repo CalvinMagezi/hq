@@ -597,11 +597,16 @@ internal fun approvalFacts(meta: JSONObject?): HqClient.ApprovalFacts? {
 }
 
 /**
- * The destination of the rule an approval card offers ("always allow this here"), or null when it offers none. HQ decides the offer
- * from the computer's own reading; the app only shows it when the destination is a real, non-blank word.
+ * What the rule an approval card offers ("always allow this here") lets run, in HQ's words, or null when it offers none. HQ decides
+ * the offer from the computer's own reading; the app only shows it when those words are real and non-blank.
  */
 internal fun ruleOffer(approval: JSONObject): String? =
-    approval.optJSONObject("rule")?.let { r -> if (r.isNull("destination")) null else r.optString("destination", "").trim().ifBlank { null } }
+    approval.optJSONObject("rule")?.let { r ->
+        // What the rule lets run, in HQ's words; an older HQ sent only the destination of a push.
+        val what = if (r.isNull("what")) "" else r.optString("what", "").trim()
+        val destination = if (r.isNull("destination")) "" else r.optString("destination", "").trim()
+        what.ifBlank { destination.ifBlank { null }?.let { "pushing $it" } }
+    }
 
 /** The rows of an approval's summary; a row with no label or no value is left out, and an older HQ sends none. */
 internal fun summaryRows(rows: JSONArray?): List<HqClient.SummaryRow> = rows.objects().mapNotNull { r ->

@@ -65,6 +65,13 @@ class ApprovalRulesTest {
         assertEquals("acme/widgets:feat-a", InboxWords.ruleDestination(card("acme/widgets:feat-a", canAllow = false), onDetailsPage = true))
     }
 
+    @Test fun theOfferIsWordedByHqAndAnOlderHqStillMeansAPush() {
+        assertEquals("git commit in /work/app on laptop", ruleOffer(JSONObject("""{"rule":{"what":"git commit in /work/app on laptop","destination":"git commit"}}""")))
+        assertEquals("pushing acme/widgets:feat-a", ruleOffer(JSONObject("""{"rule":{"destination":"acme/widgets:feat-a"}}""")))
+        assertNull(ruleOffer(JSONObject("""{"rule":{"what":" ","destination":" "}}""")))
+        assertNull(ruleOffer(JSONObject("""{}""")))
+    }
+
     @Test fun theChoiceIsTheWordTheWebSends() = assertEquals("approve_rule", InboxWords.ALLOW_RULE_ACTION)
 
     @Test fun aPlainApproveAndDeclineAreUnchanged() {

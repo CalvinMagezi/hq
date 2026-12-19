@@ -25,6 +25,11 @@ use crate::Database;
 pub const APPROVALS_FOR_OFFER: i64 = 3;
 /// A rule nobody uses for this long lapses. Every use moves the end forward.
 pub const IDLE_SECS: i64 = 30 * 24 * 60 * 60;
+/// A rule made from a streak is reviewed this long after it was made.
+pub const REVIEW_SECS: i64 = hq_core::rule_words::REVIEW_DAYS * 24 * 60 * 60;
+/// A rule whose review nobody answered stops covering this long after the question was due, and
+/// resets: silence never makes a rule permanent.
+pub const REVIEW_GRACE_SECS: i64 = 3 * 24 * 60 * 60;
 /// Candidates older than this are dropped when a new one is written; their cards expired long ago.
 const CANDIDATE_KEEP_SECS: i64 = 30 * 24 * 60 * 60;
 
@@ -60,6 +65,10 @@ pub struct Rule {
     pub last_used_at: Option<i64>,
     pub expires_at: i64,
     pub uses: i64,
+    /// When the owner is asked whether to keep it; none for a rule made before reviews existed.
+    pub review_at: Option<i64>,
+    /// When the owner kept it: from then on it has no end date.
+    pub kept_at: Option<i64>,
 }
 
 /// What the governance layer saw when it raised one card.
@@ -179,22 +188,31 @@ pub fn create(db: &Database, key: &RuleKey, now: i64) -> Result<()> {
         c.execute(
             "UPDATE approval_rules SET removed_at = ?5, removed_why = 'lapsed'
              WHERE project = ?1 AND tool = ?2 AND shape = ?3 AND destination = ?4
-               AND removed_at IS NULL AND expires_at <= ?5",
+               AND removed_at IS NULL AND kept_at IS NULL AND expires_at <= ?5",
             params![key.project, key.tool, key.shape, key.destination, now],
         )?;
+        // A new rule is reviewed a week on and stops working a few days after that if nobody
+        // answers. Renewing a live rule moves its end forward but never its review, and never
+        // touches a rule the owner kept.
         c.execute(
             "INSERT INTO approval_rules
-               (project, tool, shape, destination, created_at, expires_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+               (project, tool, shape, destination, created_at, expires_at, review_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT(project, tool, shape, destination) WHERE removed_at IS NULL
-             DO UPDATE SET expires_at = excluded.expires_at",
+             DO UPDATE SET
+               expires_at = CASE WHEN kept_at IS NULL
+                 THEN MIN(excluded.expires_at, COALESCE(review_at + ?8, excluded.expires_at))
+                 ELSE expires_at END,
+               review_at = COALESCE(review_at, excluded.review_at)",
             params![
                 key.project,
                 key.tool,
                 key.shape,
                 key.destination,
                 now,
-                now + IDLE_SECS
+                now + REVIEW_SECS + REVIEW_GRACE_SECS,
+                now + REVIEW_SECS,
+                REVIEW_GRACE_SECS
             ],
         )?;
         Ok(())
@@ -208,7 +226,7 @@ pub fn covers(db: &Database, key: &RuleKey, now: i64) -> Result<bool> {
         Ok(c.query_row(
             "SELECT EXISTS(SELECT 1 FROM approval_rules
              WHERE project = ?1 AND tool = ?2 AND shape = ?3 AND destination = ?4
-               AND removed_at IS NULL AND expires_at > ?5)",
+               AND removed_at IS NULL AND (expires_at > ?5 OR kept_at IS NOT NULL))",
             params![key.project, key.tool, key.shape, key.destination, now],
             |r| r.get(0),
         )?)
@@ -220,16 +238,19 @@ pub fn covers(db: &Database, key: &RuleKey, now: i64) -> Result<bool> {
 pub fn use_rule(db: &Database, key: &RuleKey, now: i64) -> Result<bool> {
     db.with_conn(|c| {
         let n = c.execute(
-            "UPDATE approval_rules SET uses = uses + 1, last_used_at = ?5, expires_at = ?6
+            "UPDATE approval_rules SET uses = uses + 1, last_used_at = ?5,
+               expires_at = CASE WHEN kept_at IS NOT NULL THEN expires_at
+                 ELSE MIN(?6, COALESCE(review_at + ?7, ?6)) END
              WHERE project = ?1 AND tool = ?2 AND shape = ?3 AND destination = ?4
-               AND removed_at IS NULL AND expires_at > ?5",
+               AND removed_at IS NULL AND (expires_at > ?5 OR kept_at IS NOT NULL)",
             params![
                 key.project,
                 key.tool,
                 key.shape,
                 key.destination,
                 now,
-                now + IDLE_SECS
+                now + IDLE_SECS,
+                REVIEW_GRACE_SECS
             ],
         )?;
         Ok(n > 0)
@@ -285,6 +306,11 @@ pub(crate) fn decline_for_item_on(c: &rusqlite::Connection, item_id: &str, now: 
 }
 
 fn decline_precisely(c: &rusqlite::Connection, item_id: &str, now: i64) -> Result<()> {
+    // The week-one review's "Reject" (or a dismiss) resets the rule it asks about.
+    if let Some(rule) = review::rule_of_item_on_conn(c, item_id)? {
+        review::reset_rule_on(c, rule, now, "review_reset")?;
+        return Ok(());
+    }
     let key = c
         .query_row(
             "SELECT project, tool, shape, destination
@@ -399,8 +425,9 @@ fn retire_all_on(c: &rusqlite::Connection, now: i64, why: &str) -> Result<()> {
 pub fn list(db: &Database, now: i64) -> Result<Vec<Rule>> {
     db.with_conn(|c| {
         let mut stmt = c.prepare(
-            "SELECT id, project, tool, shape, destination, created_at, last_used_at, expires_at, uses
-             FROM approval_rules WHERE removed_at IS NULL AND expires_at > ?1
+            "SELECT id, project, tool, shape, destination, created_at, last_used_at, expires_at, uses,
+                    review_at, kept_at
+             FROM approval_rules WHERE removed_at IS NULL AND (expires_at > ?1 OR kept_at IS NOT NULL)
              ORDER BY project, shape, destination",
         )?;
         let rows = stmt.query_map(params![now], |r| {
@@ -414,6 +441,8 @@ pub fn list(db: &Database, now: i64) -> Result<Vec<Rule>> {
                 last_used_at: r.get(6)?,
                 expires_at: r.get(7)?,
                 uses: r.get(8)?,
+                review_at: r.get(9)?,
+                kept_at: r.get(10)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -444,6 +473,9 @@ pub fn revoke_every(db: &Database, now: i64) -> Result<usize> {
         )?)
     })
 }
+
+mod review;
+pub use review::*;
 
 #[cfg(test)]
 mod tests {
@@ -516,6 +548,15 @@ mod tests {
         let k = key("acme/widgets", "acme/widgets:feat-a");
         earned(&db, &k);
         create(&db, &k, NOW).unwrap();
+        // A rule made before reviews existed has no review and only the idle lapse.
+        db.with_conn(|c| {
+            c.execute(
+                "UPDATE approval_rules SET review_at = NULL, expires_at = ?1",
+                params![NOW + IDLE_SECS],
+            )?;
+            Ok(())
+        })
+        .unwrap();
         let almost = NOW + IDLE_SECS - 1;
         assert!(covers(&db, &k, almost).unwrap());
         assert!(use_rule(&db, &k, almost).unwrap());

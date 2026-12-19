@@ -534,6 +534,9 @@ fn default_tasks() -> Vec<DaemonTask> {
         // The morning, midday and evening briefs: a clock read every five minutes, work only at a
         // slot's time; `daemon.daily_brief` is the master switch. No model.
         DaemonTask::with_default_timeout("briefs", Duration::from_secs(300)),
+        // The week-one review of rules made from a streak of approvals: one question to the owner
+        // per rule (keep it for good, or reset it), and a reset for one nobody answered.
+        DaemonTask::with_default_timeout("rule-review", Duration::from_secs(3600)),
         // Recurring tool failures from local telemetry, once a week; `daemon.tool_failure_digest`.
         DaemonTask::with_default_timeout("tool-failure-digest", Duration::from_secs(604800)),
         // Offers to set up the free coding helpers on a connected computer that has none;
@@ -759,6 +762,7 @@ async fn dispatch_task(
         "vault-cap-enforcer" => tasks_slow::run_vault_cap_enforcer(vault_path, db).await,
         "turn-reconcile" => tasks_periodic::run_turn_reconcile(vault_path, db, config).await,
         "briefs" => tasks_periodic::run_briefs(db, config).await,
+        "rule-review" => tasks_periodic::run_rule_review(db).await,
         "tool-failure-digest" => tasks_periodic::run_tool_failure_digest(db, config).await,
         "adoption-digest" => tasks_periodic::run_adoption_digest(db, config).await,
         "scorecard" => tasks_periodic::run_scorecard(db, config).await,

@@ -578,3 +578,181 @@ async fn a_later_card_inherits_no_offer_from_an_offered_one() {
     assert_eq!(card.key.project, "acme/other");
     assert!(!card.offered, "acme/other has earned nothing");
 }
+
+// ---- Rules for one kind of command in one folder (git add, commit, fetch, switch) ----
+
+fn git_call(cwd: &str, argv: Value) -> Value {
+    serde_json::json!({ "host": "macbook", "cwd": cwd, "argv": argv })
+}
+
+fn commit_in(cwd: &str) -> Value {
+    git_call(cwd, serde_json::json!(["git", "commit", "-m", "Fix typo"]))
+}
+
+fn kind_key(cwd: &str, label: &str) -> RuleKey {
+    RuleKey::new(
+        &format!("macbook:{cwd}"),
+        rule::TOOL,
+        rule::KIND_SHAPE,
+        label,
+    )
+}
+
+fn owner_made_a_kind_rule(db: &hq_db::Database, cwd: &str, label: &str, made_at: i64) {
+    let k = kind_key(cwd, label);
+    for _ in 0..APPROVALS_FOR_OFFER {
+        approval_rules::record_approval(db, &k, NOW).unwrap();
+    }
+    approval_rules::create(db, &k, made_at).unwrap();
+}
+
+const FOLDER: &str = "/Users/alice/project";
+
+#[tokio::test]
+async fn a_kind_rule_covers_exactly_its_kind_folder_and_computer() {
+    let db = new_db();
+    let call = commit_in(FOLDER);
+    let guardian = turn(&db, "web:t1");
+    assert!(waits(&run(&guardian, &call).await), "no rule yet");
+
+    owner_made_a_kind_rule(&db, FOLDER, "git commit", chrono::Utc::now().timestamp());
+    let ran = run(&turn(&db, "web:t1"), &call).await;
+    let seen: Value = serde_json::from_str(&ran).unwrap_or_else(|_| panic!("{ran}"));
+    assert_eq!(
+        seen[hq_tools::host_run::MARKER_ARG],
+        serde_json::json!(hq_core::approval_key::args_digest(&call))
+    );
+    assert!(seen.get(rule::RULE_ARG).is_none(), "a kind is not a push");
+    assert_eq!(
+        approval_rules::list(&db, chrono::Utc::now().timestamp())
+            .unwrap()
+            .iter()
+            .map(|r| r.uses)
+            .sum::<i64>(),
+        1
+    );
+
+    // Another folder, another computer, another kind and another chat's call without the rule.
+    let others = [
+        commit_in("/Users/alice/other"),
+        serde_json::json!({ "host": "desktop", "cwd": FOLDER, "argv": ["git", "commit", "-m", "x"] }),
+        git_call(FOLDER, serde_json::json!(["git", "add", "-A"])),
+        git_call(
+            FOLDER,
+            serde_json::json!(["git", "commit", "--amend", "-m", "x"]),
+        ),
+        git_call(
+            FOLDER,
+            serde_json::json!(["git", "push", "origin", "feat-a"]),
+        ),
+        git_call(FOLDER, serde_json::json!(["cargo", "test"])),
+        git_call(FOLDER, serde_json::json!(["sh", "-c", "git commit -m x"])),
+    ];
+    for call in others {
+        // A new chat each time: five requests waiting is the cap on asking.
+        let text = run(&turn(&db, &format!("web:other-{call}")), &call).await;
+        assert!(waits(&text), "{call}: {text}");
+    }
+}
+
+#[tokio::test]
+async fn a_kind_rule_holds_after_outside_text_like_the_chats_own_allow_but_never_unattended() {
+    let db = new_db();
+    owner_made_a_kind_rule(&db, FOLDER, "git commit", chrono::Utc::now().timestamp());
+    let tainted = turn(&db, "web:t1");
+    tainted.taint().mark("web_fetch");
+    assert!(tainted.taint().is_hard_tainted());
+    assert!(
+        run(&tainted, &commit_in(FOLDER))
+            .await
+            .contains(hq_tools::host_run::MARKER_ARG)
+    );
+    let unattended = turn(&db, "web:t2");
+    unattended.taint().set_unattended();
+    assert!(
+        !run(&unattended, &commit_in(FOLDER))
+            .await
+            .contains(hq_tools::host_run::MARKER_ARG)
+    );
+}
+
+#[tokio::test]
+async fn a_kind_rule_nobody_reviewed_stops_covering_after_its_grace() {
+    let db = new_db();
+    let now = chrono::Utc::now().timestamp();
+    let day = 24 * 60 * 60;
+    // Made 11 days ago: the review was due 4 days ago and the grace ended a day ago.
+    owner_made_a_kind_rule(&db, FOLDER, "git commit", now - 11 * day);
+    let text = run(&turn(&db, "web:t1"), &commit_in(FOLDER)).await;
+    assert!(waits(&text), "{text}");
+    // Made 9 days ago it is still inside its grace.
+    let db = new_db();
+    owner_made_a_kind_rule(&db, FOLDER, "git commit", now - 9 * day);
+    assert!(
+        run(&turn(&db, "web:t1"), &commit_in(FOLDER))
+            .await
+            .contains(hq_tools::host_run::MARKER_ARG)
+    );
+    // Kept, it never ends.
+    let db = new_db();
+    owner_made_a_kind_rule(&db, FOLDER, "git commit", now - 11 * day - 400 * day);
+    let id = approval_rules::list(&db, now - 11 * day - 400 * day).unwrap()[0].id;
+    // The owner kept it a week after making it.
+    assert!(approval_rules::keep_rule(&db, id, now - 411 * day + 7 * day).unwrap());
+    assert!(
+        run(&turn(&db, "web:t1"), &commit_in(FOLDER))
+            .await
+            .contains(hq_tools::host_run::MARKER_ARG)
+    );
+}
+
+#[tokio::test]
+async fn a_kind_card_remembers_what_it_is_about_and_offers_after_three_clean_approvals() {
+    let db = new_db();
+    let k = kind_key(FOLDER, "git commit");
+    let offered = |db: &hq_db::Database| {
+        approval_rules::candidate(db, &newest_item(db))
+            .unwrap()
+            .unwrap()
+    };
+    for n in 0..APPROVALS_FOR_OFFER {
+        let guardian = turn(&db, "web:t1");
+        assert!(waits(&run(&guardian, &commit_in(FOLDER)).await));
+        let card = offered(&db);
+        assert_eq!(card.key, k);
+        assert!(card.countable && !card.offered, "approval {n}");
+        approve_and_spend(&db, &guardian, &commit_in(FOLDER)).await;
+        approval_rules::record_approval(&db, &k, NOW).unwrap();
+    }
+    let guardian = turn(&db, "web:t1");
+    assert!(waits(&run(&guardian, &commit_in(FOLDER)).await));
+    assert!(offered(&db).offered, "the fourth card offers the rule");
+
+    // After outside text the same card counts nothing and offers nothing.
+    let tainted = turn(&db, "web:t1");
+    tainted.taint().mark("web_fetch");
+    let other_words = git_call(
+        FOLDER,
+        serde_json::json!(["git", "commit", "-m", "Second change"]),
+    );
+    assert!(waits(&run(&tainted, &other_words).await));
+    let card = offered(&db);
+    assert!(!card.countable && !card.offered);
+}
+
+#[tokio::test]
+async fn kinds_outside_the_four_leave_no_candidate() {
+    for argv in [
+        serde_json::json!(["cargo", "test"]),
+        serde_json::json!(["npm", "run", "build"]),
+        serde_json::json!(["git", "pull", "--ff-only"]),
+        serde_json::json!(["git", "merge", "feature-x"]),
+        serde_json::json!(["mkdir", "out"]),
+        serde_json::json!(["git", "push", "origin", "hq/feat-a"]),
+    ] {
+        let fresh = new_db();
+        let text = run(&turn(&fresh, "web:t1"), &git_call(FOLDER, argv.clone())).await;
+        assert!(waits(&text), "{argv}: {text}");
+        assert_eq!(candidates(&fresh), 0, "{argv}");
+    }
+}
