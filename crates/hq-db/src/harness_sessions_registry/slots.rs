@@ -143,3 +143,31 @@ pub fn count_active_unparented_by_harness(
         .collect::<rusqlite::Result<_>>()?;
     Ok(counts)
 }
+
+/// `ACTIVE_UNPARENTED_WHERE` without the parent clause: every running session HQ supervises that is
+/// not idle or done, team members included. What the shared helper ceiling counts.
+const ACTIVE_WHERE: &str = "status = 'running' AND origin <> 'desktop' \
+    AND (last_agent_status IS NULL OR last_agent_status NOT IN ('idle', 'done'))";
+
+/// Running, not idle or done, parented or not, leaving out `except` (a session that is itself
+/// being started or resumed, which is already marked running).
+pub fn count_active(conn: &Connection, except: Option<&str>) -> Result<i64> {
+    Ok(conn.query_row(
+        &format!("SELECT COUNT(*) FROM harness_sessions WHERE {ACTIVE_WHERE} AND id <> ?1"),
+        params![except.unwrap_or("")],
+        |r| r.get(0),
+    )?)
+}
+
+/// `count_active` grouped by harness name: how full each lane is, team members included.
+pub fn count_active_by_harness(
+    conn: &Connection,
+) -> Result<std::collections::BTreeMap<String, i64>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT harness, COUNT(*) FROM harness_sessions WHERE {ACTIVE_WHERE} GROUP BY harness"
+    ))?;
+    let counts = stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(counts)
+}

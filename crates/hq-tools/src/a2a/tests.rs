@@ -1385,3 +1385,34 @@ fn the_owners_queued_note_is_typed_once_in_the_owners_frame_not_as_another_agent
         "delivered once"
     );
 }
+
+#[test]
+fn the_roster_shows_the_team_row_and_its_in_process_helpers() {
+    let w = world();
+    // No delegation yet: the tree has no team row, and the roster says so.
+    let before = db_roster(&w, "hs-a");
+    assert!(before["team"].is_null() && before["in_process"].as_array().unwrap().is_empty());
+
+    w.db.with_conn(|c| {
+        let team = hq_db::teams::ensure_for_root(c, "hs-a", 10)?;
+        hq_db::teams::assign_session(c, "hs-b", &team)?;
+        c.execute(
+            "INSERT INTO subagent_runs (run_id, child_id, role, goal, exec_status, started_at, last_activity_at, team_id)
+             VALUES ('r1', 'scan', 'explorer', 'read the notes folder', 'running', 1, 1, ?1)",
+            [&team],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let after = db_roster(&w, "hs-a");
+    assert_eq!(after["team"]["live"]["in_process"], 1);
+    assert_eq!(after["team"]["lead"], "hs-a");
+    let runs = after["in_process"].as_array().unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0]["role"], "explorer");
+    assert_eq!(runs[0]["kind"], "in_process");
+}
+
+fn db_roster(w: &World, session: &str) -> Value {
+    w.db.with_conn(|c| roster(c, session)).unwrap()
+}

@@ -22,7 +22,7 @@ use crate::governance::ToolGuardian;
 use crate::session::{AgentSession, SessionConfig};
 
 use super::child_context;
-use super::ledger::{Ledger, REPORTING_PROTOCOL};
+use super::ledger::{self, Ledger, REPORTING_PROTOCOL};
 use super::model_select::{ModelPlan, resolve_child_model};
 use super::types::{
     ChildExecContext, ChildMode, ChildOutcome, ChildPlan, ChildRequest, ChildStatus, EnvelopeSink,
@@ -437,10 +437,36 @@ impl AgentService {
             .run_id(&req.id)
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         let label = format!("{} [{}]", req.id, req.role());
-        self.emit_child_started(&run_ctx, &child_run_id, &label);
 
+        // One ceiling of helpers running at once, shared with terminal sessions and the edge coder:
+        // a child past it waits here, before it is announced as started.
         let timeout = resolve_timeout(&req, self.default_timeout);
-        run_ctx.ledger.started(&req.id, timeout.as_secs());
+        let ceiling = hq_tools::harness_session::admit::ceiling();
+        match run_ctx
+            .ledger
+            .start_when_room(&req.id, timeout.as_secs(), ceiling, ledger::SLOT_WAIT)
+            .await
+        {
+            Ok(()) => {}
+            Err(ledger::SlotWait::Cancelled) => {
+                let mut outcome = ChildOutcome::blocked(&req.id, "cancelled before it started");
+                outcome.status = ChildStatus::Cancelled;
+                run_ctx.ledger.settle(&mut outcome);
+                return outcome;
+            }
+            Err(ledger::SlotWait::NoRoom(waited)) => {
+                let mut outcome = ChildOutcome::blocked(
+                    &req.id,
+                    format!(
+                        "no helper slot was free for {} minutes (the most HQ runs at once is {ceiling}, agent_host.max_live_helpers); try again when some helpers have finished",
+                        waited.as_secs() / 60
+                    ),
+                );
+                run_ctx.ledger.settle(&mut outcome);
+                return outcome;
+            }
+        }
+        self.emit_child_started(&run_ctx, &child_run_id, &label);
         let start = Instant::now();
 
         // 2. Build the child session for the resolved executor.
