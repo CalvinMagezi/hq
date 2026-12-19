@@ -41,6 +41,11 @@ const COLS: &str = "id, scope, dedup_key, item_id, title, context, urgency, risk
      initiative_id, confidence, questions_json, default_after_json, answers_json, snoozed_until, \
      created_at, answered_at, expires_at";
 
+/// [`COLS`] qualified for the join in [`view_by_item`].
+const COLS_A: &str = "a.id, a.scope, a.dedup_key, a.item_id, a.title, a.context, a.urgency, \
+     a.risk, a.task_id, a.initiative_id, a.confidence, a.questions_json, a.default_after_json, \
+     a.answers_json, a.snoozed_until, a.created_at, a.answered_at, a.expires_at";
+
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Ask> {
     Ok(Ask {
         id: r.get(0)?,
@@ -216,14 +221,9 @@ pub fn state_of(
 
 /// The ask behind a card, and whether its call is parked, for the Inbox list's own connection.
 pub fn view_by_item(c: &rusqlite::Connection, item_id: &str) -> Result<Option<(Ask, bool)>> {
-    let cols = COLS
-        .split(", ")
-        .map(|c| format!("a.{}", c.trim()))
-        .collect::<Vec<_>>()
-        .join(", ");
     Ok(c.query_row(
         &format!(
-            "SELECT {cols}, EXISTS(SELECT 1 FROM parked_calls p WHERE p.dedup_key = a.dedup_key \
+            "SELECT {COLS_A}, EXISTS(SELECT 1 FROM parked_calls p WHERE p.dedup_key = a.dedup_key \
              AND p.status IN ('parked','resuming')) FROM owner_asks a WHERE a.item_id = ?1"
         ),
         [item_id],
