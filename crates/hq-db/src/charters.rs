@@ -1,4 +1,4 @@
-//! Charters, their grants and their log (`sql/230_charters.sql`). A charter's own rules live in
+//! Charters, their grants and their log (`sql/231_charters.sql`). A charter's own rules live in
 //! `hq_core::charter`; this module stores and reads rows. Only the `charter` tool, after the owner
 //! approved the call, creates one, and a grant is added only from the owner's answer.
 
