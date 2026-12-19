@@ -470,4 +470,6 @@ pub fn after_wrap(
 }
 
 #[cfg(test)]
+mod eval;
+#[cfg(test)]
 mod tests;
