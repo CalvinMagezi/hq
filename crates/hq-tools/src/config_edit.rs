@@ -29,7 +29,7 @@ use async_trait::async_trait;
 use hq_core::config::HqConfig;
 use serde_json::{Value, json};
 
-use crate::owner_attestation::{self, REFUSED};
+use crate::owner_attestation;
 use crate::task_lifecycle_settings::{edit_config_text, indent_of, is_blank_or_comment, locate};
 use hq_tool_api::registry::HqTool;
 
@@ -450,9 +450,7 @@ fn run_config(path: &Path, args: &Value) -> Result<Value> {
             Ok(json!({"settings": settings}))
         }
         Some("set") => {
-            if !owner_attestation::granted(args) {
-                bail!(REFUSED);
-            }
+            owner_attestation::require(args)?;
             let (key, value) = requested(args)?;
             let (before, now, done) = write_key(path, key, &value)?;
             Ok(json!({
@@ -893,9 +891,7 @@ impl HqTool for RemoteMcpAddTool {
 }
 
 fn run_add(path: &Path, args: &Value) -> Result<Value> {
-    if !owner_attestation::granted(args) {
-        bail!(REFUSED);
-    }
+    owner_attestation::require(args)?;
     let (name, url) = server_args(args)?;
     let text = add_server_text(&read_text(path)?, &name, url.as_str())?;
     let done = commit(path, &text)?;
@@ -943,9 +939,7 @@ impl HqTool for RemoteMcpRemoveTool {
 }
 
 fn run_remove(path: &Path, args: &Value) -> Result<Value> {
-    if !owner_attestation::granted(args) {
-        bail!(REFUSED);
-    }
+    owner_attestation::require(args)?;
     let name = args.get("name").and_then(Value::as_str).unwrap_or_default();
     let text = remove_server_text(&read_text(path)?, name)?;
     let done = commit(path, &text)?;

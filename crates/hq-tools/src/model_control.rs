@@ -394,9 +394,7 @@ impl HqTool for ModelSwitchTool {
 
     async fn execute(&self, args: Value) -> Result<Value> {
         if let Some(wanted) = background_arg(&args) {
-            if !crate::owner_attestation::granted(&args) {
-                bail!(crate::owner_attestation::REFUSED);
-            }
+            crate::owner_attestation::require(&args)?;
             return apply_background(wanted, &args).await;
         }
         let config = HqConfig::load().unwrap_or_default();
@@ -418,9 +416,7 @@ impl HqTool for ModelSwitchTool {
             );
         };
         // Only after the owner approved this exact call (the approval layer sets the secret).
-        if !crate::owner_attestation::granted(&args) {
-            bail!(crate::owner_attestation::REFUSED);
-        }
+        crate::owner_attestation::require(&args)?;
         let out = switch_primary(name, None).await?;
         if !out.changed {
             return Ok(

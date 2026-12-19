@@ -19,7 +19,7 @@ gets a shell on the phone and never supplies a word of an `adb` command.
 |-------|-------|
 | The one list of what is allowed, and the checks | `crates/hq-host/src/phone_allow.rs` (portable, used by both sides) |
 | The host's half: session, auto-off, lock check, `adb` runner | `crates/hq-host/src/phone_adb/` (`phone.status`, `phone.start`, `phone.stop`, `phone.run` in the gate's `ALLOWED` list) |
-| The chat tool, the card text, the owner's yes | `crates/hq-tools/src/phone_adb.rs`, `phone_adb` in `owner_attestation::ATTESTED_TOOLS` and `hq_core::self_management::TOOLS` |
+| The chat tool, the card text, the owner's yes | `crates/hq-tools/src/phone_adb.rs`, `phone_adb` in `owner_attestation::attested_tools()` and `hq_core::self_management::TOOLS` |
 | Stop everything | `hq_tools::phone_adb::end_phone_sessions`, one step in `crates/hq-web/src/stop_everything.rs` |
 
 ## The list
