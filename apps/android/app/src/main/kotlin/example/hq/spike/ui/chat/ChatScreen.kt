@@ -110,7 +110,7 @@ fun ChatScreen(
             // One long chat: no chat name row and no switcher. The bar shows only while an earlier chat is open, from a search result or a link.
             if (state.earlier) EarlierBar(actions.onBackToMain, Modifier.fillMaxWidth())
             // One circle per helper that runs now; nothing is drawn while none does.
-            HelperStoryRow(state.sessions, actions.onOpenSessions)
+            HelperStoryRow(state.sessions, actions.onOpenSessions, onOpenTeam = actions.onOpenTeam)
             away()
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 val topicPage = state.topics.page
@@ -201,6 +201,7 @@ fun ChatOverlays(state: ChatUiState, actions: ChatActions, onOpenInNotes: (Strin
         }
         state.export?.let { ExportOverlay(it, ExportActions(actions.onExportFormat, actions.onExportClose, actions.onExportAgain, actions.onNotice)) }
         if (state.sessions.open) HelperDetailSheet(state.sessions, actions)
+        if (state.sessions.openedTeam != null) TeamSheet(state.sessions, actions)
         if (state.addOpen) AddSheet(actions, pickers)
         state.picker?.let { PickerSheet(it, actions) }
         state.pressed?.let { id -> state.findMessage(id)?.let { MessageActionsSheet(state, it, blocks, actions) } }

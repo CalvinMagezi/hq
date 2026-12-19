@@ -562,6 +562,14 @@ textarea.a-input{min-height:96px;resize:vertical}
 @container app (max-width:359px){.hq-tiles{grid-template-columns:1fr}}
 
 /* Helpers: allowance and load per coding agent (LanesStrip) */
+.teams{display:flex;flex-direction:column;padding-bottom:4px}
+.teams-list{display:flex;flex-direction:column;gap:8px;margin:0 16px;padding:0;list-style:none}
+.teams-card[data-needs]{box-shadow:inset 3px 0 0 var(--brand-blue,var(--brand-green))}
+.teams-members{display:flex;flex-direction:column;gap:8px;margin:4px 0 0;padding:0;list-style:none}
+.teams-member{display:flex;gap:8px;align-items:flex-start;min-width:0}
+.teams-ini{flex:none;width:28px;height:28px;border-radius:50%;background:var(--surface-200);display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:600}
+.teams-member[data-working] .teams-ini{outline:2px solid var(--brand-green);outline-offset:-2px}
+.teams-who{display:flex;flex-direction:column;min-width:0;overflow-wrap:anywhere}
 .lanes{display:flex;flex-direction:column;padding-bottom:4px}
 .lanes-list{display:flex;flex-direction:column;margin:0 16px;border:1px solid var(--hairline);border-radius:var(--radius-md);background:var(--surface-100);overflow:hidden}
 .lanes-row{width:100%;text-align:left;color:inherit;background:none;border:0;cursor:pointer;display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 12px;padding:10px 12px;min-height:48px}

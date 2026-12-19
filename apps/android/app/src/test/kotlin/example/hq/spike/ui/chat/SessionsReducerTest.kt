@@ -1,5 +1,6 @@
 package example.hq.spike.ui.chat
 
+import example.hq.spike.data.TeamInfo
 import example.hq.spike.data.WatchedSession
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -72,5 +73,36 @@ class SessionsReducerTest {
         assertEquals("Build", SessionsReducer.name(session("a", label = "Build"), "Agent"))
         assertEquals("claude-code", SessionsReducer.name(session("a"), "Agent"))
         assertEquals("Agent", SessionsReducer.name(session("a").copy(harness = ""), "Agent"))
+    }
+    private fun team(id: String, state: String = "working", live: Int = 2) =
+        TeamInfo(id, "Audit the vault", state, live, 0, live, emptyList(), false)
+
+    @Test fun onlyTeamsWithAHelperAtWorkGetACircle() {
+        val ui = SessionsUi(teams = listOf(team("a"), team("b", state = "settled", live = 0), team("c", state = "quiet", live = 0)))
+        assertEquals(listOf("a"), ui.workingTeams.map { it.id })
+    }
+
+    @Test fun aTeamSheetOpensOnlyForATeamThatIsThere() {
+        val ui = SessionsUi(teams = listOf(team("a")))
+        assertEquals("a", SessionsReducer.teamOpened(ui, "a").openedTeam?.id)
+        assertEquals(null, SessionsReducer.teamOpened(ui, "missing").openTeamId)
+        assertEquals(null, SessionsReducer.teamClosed(SessionsReducer.teamOpened(ui, "a")).openTeamId)
+    }
+
+    @Test fun aRefreshThatNoLongerHasTheTeamClosesItsSheetAndDropsItsStopMark() {
+        val ui = SessionsReducer.teamStopRequested(SessionsReducer.teamOpened(SessionsUi(teams = listOf(team("a"), team("b"))), "a"), "a")
+        assertEquals(setOf("a"), ui.stoppingTeams)
+        val out = SessionsReducer.teamsLoaded(ui, listOf(team("b")))
+        assertEquals(null, out.openTeamId)
+        assertTrue(out.stoppingTeams.isEmpty())
+        assertEquals(listOf("b"), out.teams.map { it.id })
+    }
+
+    @Test fun aSecondStopWhileOneRunsIsIgnoredAndTheMarkClearsWhenItEnds() {
+        val ui = SessionsUi(teams = listOf(team("a")))
+        val once = SessionsReducer.teamStopRequested(ui, "a")
+        assertEquals(once, SessionsReducer.teamStopRequested(once, "a"))
+        assertTrue(SessionsReducer.teamStopDone(once, "a").stoppingTeams.isEmpty())
+        assertEquals(ui, SessionsReducer.teamStopRequested(ui, "missing"))
     }
 }

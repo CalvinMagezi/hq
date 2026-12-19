@@ -65,11 +65,14 @@ private val ItemWidth = 72.dp
  * It draws nothing while no helper runs, so it comes and goes with the helpers. It scrolls when there are more than fit.
  */
 @Composable
-fun HelperStoryRow(sessions: SessionsUi, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
+fun HelperStoryRow(sessions: SessionsUi, onOpen: (String) -> Unit, modifier: Modifier = Modifier, onOpenTeam: (String) -> Unit = {}) {
     val w = rememberWords()
     val stories = HelperStories.stories(sessions, stringResource(R.string.sessions_unnamed))
-    if (stories.isEmpty()) return
+    val teams = sessions.workingTeams
+    if (stories.isEmpty() && teams.isEmpty()) return
     LazyRow(modifier.fillMaxWidth().testTag("helper-stories"), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        // Teams come first: one circle stands for many helpers, and the helpers that belong to it keep their own circles after.
+        items(teams, key = { "team-${it.id}" }) { t -> TeamCircle(t, TeamWords.describe(w, t), onOpenTeam) }
         items(stories, key = { it.id }) { s -> StoryCircle(s, describe(w, s), onOpen) }
     }
 }

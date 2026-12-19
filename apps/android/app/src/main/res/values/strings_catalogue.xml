@@ -3379,6 +3379,43 @@
     <string name="helpers_finish_said">It said: %1$s</string>
     <string name="helpers_finish_unsure">Unsure about: %1$s</string>
     <string name="lanes_aria">Allowance and load per coding agent</string>
+    <string name="teams_title">Teams</string>
+    <string name="teams_aria">Teams of helpers working together</string>
+    <string name="teams_no_goal">A team of helpers</string>
+    <plurals name="teams_working">
+        <item quantity="one">%1$s working</item>
+        <item quantity="other">%1$s working</item>
+    </plurals>
+    <plurals name="teams_waiting">
+        <item quantity="one">%1$s waiting on you</item>
+        <item quantity="other">%1$s waiting on you</item>
+    </plurals>
+    <string name="teams_settled">All finished</string>
+    <string name="teams_quiet">Nothing running</string>
+    <string name="teams_lead">Lead</string>
+    <string name="teams_member_working">Working</string>
+    <string name="teams_member_waiting">Waiting on you</string>
+    <string name="teams_member_done">Done</string>
+    <string name="teams_member_ended">Stopped</string>
+    <string name="teams_member_said">Last said: %1$s</string>
+    <string name="teams_member_next">Next: %1$s</string>
+    <string name="teams_rollup_ready">The roll-up note is ready</string>
+    <plurals name="teams_more">
+        <item quantity="one">%1$s more helper not shown</item>
+        <item quantity="other">%1$s more helpers not shown</item>
+    </plurals>
+    <string name="teams_stop">Stop team</string>
+    <string name="teams_stop_named">Stop the team: %1$s</string>
+    <string name="teams_stop_title">Stop this team\?</string>
+    <plurals name="teams_stop_body">
+        <item quantity="one">This stops the %1$s helper still working on it. What it already wrote stays.</item>
+        <item quantity="other">This stops all %1$s helpers still working on it. What they already wrote stays.</item>
+    </plurals>
+    <string name="teams_stop_keep">Keep going</string>
+    <string name="teams_stop_done">The team is stopped.</string>
+    <string name="teams_stop_partial">The team is stopped, but %1$s could not be reached.</string>
+    <string name="teams_stop_failed">Couldn\'t stop the team: %1$s</string>
+    <string name="teams_failed">Couldn\'t read the teams: %1$s</string>
     <string name="helpers_filters_aria">Filter the helpers</string>
     <string name="helpers_list_aria">Coding tools</string>
     <string name="helpers_group_lost">Lost contact</string>

@@ -22,6 +22,7 @@ import { ErrorText } from '~/components/sessions/ErrorText'
 import { GithubConnect } from '~/components/sessions/GithubConnect'
 import { HelperSetup } from '~/components/sessions/HelperSetup'
 import { LanesStrip } from '~/components/sessions/LanesStrip'
+import { TeamsStrip } from '~/components/sessions/TeamsStrip'
 import { useSharedConnection } from '~/lib/connection'
 import { helpersAway, readSavedHelpers, saveHelpers, type HelpersAway } from '~/lib/helpersSaved'
 import { savedLine } from '~/components/SavedStrip'
@@ -318,6 +319,7 @@ function AgentList({ away, offWhy, list, hosts, selectedId, showArchived, onShow
         <LockdownBanner hosts={hosts} />
         <HelperSetup />
         <GithubConnect />
+        {!away && <TeamsStrip />}
         {!away && <LanesStrip sessions={everyone} picked={lane} onPick={setLane} onShowNeeds={() => { setLane(null); setChip('needs') }} />}
         {lane && (
           <div className="a-card mx-4 my-3" role="status">

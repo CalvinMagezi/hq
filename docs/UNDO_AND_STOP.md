@@ -52,3 +52,7 @@ machine), what the claude.ai connector was granted, and the sites HQ may read wi
 on the Access page).
 
 The exact order of steps and the code are in [Owner approval](security/OWNER_APPROVAL.md#stop-everything).
+
+## Stop one team
+
+A team of helpers working on one goal has its own **Stop team** button: on the Helpers page (Teams section) and on the team's sheet over the phone chat. It asks once, then ends every helper of that team that is still working (the lead too, when the lead is a coding-agent session) and cancels the team's in-process runs. It takes back no permission and touches no other helper; for that, use Stop everything. The route is `POST /api/teams/{id}/stop`, owner-only, not served by Lite.

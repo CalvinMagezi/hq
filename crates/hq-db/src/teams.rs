@@ -416,6 +416,25 @@ pub fn quiet_teams(conn: &Connection) -> Result<Vec<Row>> {
     Ok(rows)
 }
 
+/// Teams the owner's screens may show: not closed, with a worker besides the lead, and either one
+/// working now or made (or settled) at or after `since`. Running ones first, then the newest.
+pub fn list_shown(conn: &Connection, since: i64, limit: i64) -> Result<Vec<Row>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {COLS} FROM teams t WHERE closed_at IS NULL \
+           AND (EXISTS (SELECT 1 FROM harness_sessions h WHERE h.team_id = t.id \
+                          AND h.origin <> 'desktop' AND h.id <> COALESCE(t.root_session_id, '')) \
+                OR EXISTS (SELECT 1 FROM subagent_runs r WHERE r.team_id = t.id)) \
+           AND (created_at >= ?1 OR COALESCE(settled_at, 0) >= ?1 \
+                OR EXISTS (SELECT 1 FROM harness_sessions h WHERE h.team_id = t.id AND h.status = 'running') \
+                OR EXISTS (SELECT 1 FROM subagent_runs r WHERE r.team_id = t.id AND r.settled_at IS NULL)) \
+         ORDER BY (status = ?2) DESC, created_at DESC LIMIT ?3"
+    ))?;
+    let rows = stmt
+        .query_map(params![since, STATUS_RUNNING, limit], read)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
 /// Keeps where the roll-up note is, and the handoff that carries it to the owner when there is one.
 pub fn set_rollup(
     conn: &Connection,

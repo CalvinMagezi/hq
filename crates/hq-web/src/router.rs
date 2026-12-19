@@ -721,6 +721,9 @@ fn session_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             "/api/harness-sessions",
             get(sessions_api::list_all_handler).post(workbench_api::spawn_handler),
         )
+        // Owner-only: teams of helpers, and one stop for a whole team. Lite does not serve them.
+        .route("/api/teams", get(teams_api::list_handler))
+        .route("/api/teams/{id}/stop", post(teams_api::stop_handler))
         // Owner-only: spend per desk and the owner's cap for one desk. Lite does not serve them.
         .route(
             "/api/harness-sessions/spend",

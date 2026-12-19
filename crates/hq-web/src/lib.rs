@@ -96,6 +96,7 @@ mod suite_api;
 mod suite_pages;
 mod tasks_api;
 mod tasks_watch;
+mod teams_api;
 mod thread_search_api;
 mod threads_api;
 pub mod tls;

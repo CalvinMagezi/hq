@@ -166,6 +166,8 @@ mod tests {
             (Method::POST, "/api/workbench/hosts/h/dirs"),
             (Method::POST, "/api/workbench/lockdown"),
             (Method::POST, "/api/desks/ask"),
+            (Method::GET, "/api/teams"),
+            (Method::POST, "/api/teams/x/stop"),
             (Method::GET, "/api/setup/status"),
             (Method::GET, "/api/capabilities"),
             (Method::GET, "/api/adoption"),
