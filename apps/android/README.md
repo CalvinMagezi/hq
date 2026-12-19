@@ -265,3 +265,5 @@ token (no MCP key reaches them). `HQ_PHONE_URL` points the script elsewhere than
 `online.agenthq.home` (module `:home`) and `online.agenthq.keys` (module `:keys`) are separate apps built without network permissions and signed with the hub's release key. Each release includes `agent-hq-home-android.apk` and `agent-hq-keys-android.apk` with their SHA-256 files. Verify the signed `android-channel.json` and use its `home` and `keys` entries to check the APKs before installing them. Promotion verifies both APKs when present. The manifest's top-level withdrawal and rollout policies apply to each package.
 
 Settings > Update offers upgrades for installed secondary packages. Tap the package's update button to start the download, then confirm the installation in Android. The hub verifies the downloaded APK's size, hash, package ID and version code before handing it to Android.
+
+HQ Keys capitalises the first letter in a text field and after sentence breaks by default. It follows the field's capitalisation settings and skips automatic capitalisation in password, email and URL fields. Tap the down chevron at the bottom right to hide the keyboard.

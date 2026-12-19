@@ -1,6 +1,6 @@
 package online.agenthq.keys
 
-internal enum class KeyAction { TEXT, SHIFT, SWITCH_PAGE, BACKSPACE, ENTER }
+internal enum class KeyAction { TEXT, SHIFT, SWITCH_PAGE, BACKSPACE, ENTER, HIDE }
 
 internal data class Key(
     val label: String,
@@ -24,6 +24,7 @@ internal data class KeyboardLayout(val symbols: Boolean = false, val shifted: Bo
             Key(" ", weight = SpaceKey),
             Key("."),
             Key("↵", KeyAction.ENTER, WideKey),
+            Key("⌄", KeyAction.HIDE, WideKey),
         )
         return characters.dropLast(1) + listOf(editingRow, bottom)
     }
@@ -31,13 +32,12 @@ internal data class KeyboardLayout(val symbols: Boolean = false, val shifted: Bo
     fun after(key: Key): KeyboardLayout = when (key.action) {
         KeyAction.SHIFT -> if (symbols) this else copy(shifted = !shifted)
         KeyAction.SWITCH_PAGE -> KeyboardLayout(symbols = !symbols)
-        KeyAction.TEXT -> if (shifted && key.label.singleOrNull()?.isLetter() == true) copy(shifted = false) else this
-        KeyAction.BACKSPACE, KeyAction.ENTER -> this
+        KeyAction.TEXT, KeyAction.BACKSPACE, KeyAction.ENTER, KeyAction.HIDE -> this
     }
 
     private companion object {
         const val WideKey = 1.5f
-        const val SpaceKey = 4f
+        const val SpaceKey = 3f
         val letterRows = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
         val symbolRows = listOf("1234567890", "@#%&*()-+", "!?\"':;/")
     }
