@@ -93,11 +93,10 @@ const val ASK_SNOOZE_MINUTES = 240
 
 /**
  * Sends the owner's answers to a question HQ asked: [answers] is `{question id: {options: [ids], other: text or null}}`. The server
- * records them and wakes HQ. 409 means it was answered, dismissed or lapsed first; 400 carries the server's plain words.
+ * records them and wakes HQ, and its reply may carry a sentence for the chat ([AskLine]). 409 means it was answered, dismissed or lapsed first; 400 carries the server's plain words.
  */
-suspend fun HqClient.answerAsk(askId: String, answers: JSONObject) {
-    send(authed("/api/asks/${java.net.URLEncoder.encode(askId, "UTF-8")}/answer").post(json(JSONObject().put("answers", answers))).build()) { }
-}
+suspend fun HqClient.answerAsk(askId: String, answers: JSONObject): AskLine.Line =
+    send(authed("/api/asks/${java.net.URLEncoder.encode(askId, "UTF-8")}/answer").post(json(JSONObject().put("answers", answers))).build(), parse = AskLine::parse)
 
 /** Not now on a question: it stays open and HQ asks again after [minutes]. */
 suspend fun HqClient.snoozeAsk(askId: String, minutes: Int = ASK_SNOOZE_MINUTES) {

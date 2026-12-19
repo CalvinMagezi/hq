@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
+import example.hq.spike.data.AskLine
 import example.hq.spike.ui.inbox.AskDrafts
 import example.hq.spike.ui.inbox.CardKind
 import example.hq.spike.ui.helpers.AnswerCheck
@@ -19,6 +20,7 @@ import example.hq.spike.ui.inbox.InboxCard
 import java.net.URL
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -168,8 +170,20 @@ class AnswerReceiver : BroadcastReceiver() {
                     nm.notify(nid, say(context, AnswerWords.Say("Not sent", "This phone is no longer signed in to your server HQ."), null))
                     return@Thread
                 }
-                when (postStatus("/api/asks/" + java.net.URLEncoder.encode(askId, "UTF-8") + "/answer", JSONObject().put("answers", answers), target, deadline)) {
-                    in 200..299 -> nm.notify(nid, say(context, AnswerWords.Say(context.getString(R.string.ask_notice_sent_title), context.getString(R.string.ask_notice_sent_body)), null))
+                val (status, reply) = postStatusBody("/api/asks/" + java.net.URLEncoder.encode(askId, "UTF-8") + "/answer", JSONObject().put("answers", answers), target, deadline)
+                when (status) {
+                    in 200..299 -> {
+                        // An answer that sets work going carries a sentence for the chat. It goes once, from here, because no card is open to send it.
+                        // A server HQ has its own chat that this phone is not connected to, so its sentence is not sent from here.
+                        val line = AskLine.parse(reply)
+                        val sent = if (ServerHq.isServer(id)) {
+                            if (line.refused != null) AskLine.Sent.Refused else if (line.toSend != null) AskLine.Sent.NotSent else AskLine.Sent.Nothing
+                        } else {
+                            runBlocking { AskLine.deliver(context, askId, line) }
+                        }
+                        val said = AnswerWords.askSaid(sent, line.refused, context.getString(R.string.ask_notice_sent_title), context.getString(R.string.ask_notice_sent_body), context.getString(R.string.ask_notice_line_not_sent_body))
+                        nm.notify(nid, say(context, said, null))
+                    }
                     409 -> nm.notify(nid, say(context, AnswerWords.alreadyAnswered(w), null))
                     else -> throw java.io.IOException("ask answer refused")
                 }
@@ -248,6 +262,28 @@ class AnswerReceiver : BroadcastReceiver() {
         }
     }
 
+    /** A POST whose status and reply are both wanted: an answer to a question may carry a sentence for the chat. */
+    private fun postStatusBody(path: String, body: JSONObject, target: Hq, deadline: Long): Pair<Int, String> {
+        requireProven(target)
+        val h = Loopback.open(URL(target.base + path))
+        try {
+            h.requestMethod = "POST"
+            h.connectTimeout = minOf(CONNECT_MS, left(deadline))
+            h.readTimeout = left(deadline)
+            h.instanceFollowRedirects = false
+            h.doOutput = true
+            h.setRequestProperty("Authorization", "Bearer " + target.token)
+            h.setRequestProperty("X-HQ-Client", "android")
+            h.setRequestProperty("Content-Type", "application/json")
+            h.outputStream.use { it.write(body.toString().toByteArray()) }
+            val code = h.responseCode
+            val reply = if (code in 200..299) h.inputStream.bufferedReader().use { it.readText().take(REPLY_MAX) } else ""
+            return code to reply
+        } finally {
+            h.disconnect()
+        }
+    }
+
     /** A POST whose status is the answer: 409 means the dialog was answered elsewhere or moved on, not a failure. */
     private fun postStatus(path: String, body: JSONObject, target: Hq, deadline: Long): Int {
         requireProven(target)
@@ -306,6 +342,7 @@ class AnswerReceiver : BroadcastReceiver() {
         const val KEY_ASK_OTHER = "ask_other_text"
         private const val CHECK_LINES = 81
         private const val HISTORY_LIMIT = 100
+        private const val REPLY_MAX = 8_192
         private const val DEADLINE_MS = 10_000L
         /** What a reminder's Snooze button means: an hour. */
         private const val SNOOZE_MINUTES = 60L
