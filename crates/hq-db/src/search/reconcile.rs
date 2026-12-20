@@ -530,10 +530,13 @@ fn sync_tree(conn: &Connection, notebooks_dir: &Path, subtree: Option<&str>) -> 
     report.unlisted_dirs = walk.unlisted.len();
 
     let mut seen: HashSet<&str> = HashSet::with_capacity(walk.files.len());
+    // One time only: a note index from before wikilinks were kept has notes whose links were
+    // never parsed, so a full pass reads every note until it has (`note_index::links`).
+    let links_pending = subtree.is_none() && !crate::note_index::links::filled(conn);
     for (abs, rel) in &walk.files {
         seen.insert(rel);
         let known_note = known.get(rel);
-        if known_note.is_some_and(|k| unchanged_by_stat(abs, k)) {
+        if !links_pending && known_note.is_some_and(|k| unchanged_by_stat(abs, k)) {
             report.unchanged += 1;
             continue;
         }

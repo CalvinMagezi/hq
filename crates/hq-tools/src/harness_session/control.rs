@@ -335,6 +335,7 @@ fn flag_owns(db: &Arc<Database>, row: &HarnessSessionRow, view: &mut Value) {
         .map(|c| c.owns)
         .unwrap_or_default();
     super::turn_changes::flag_owns(view, &owns);
+    super::turn_changes::flag_held(view, &super::checkout::held_by_workers(db, &row.id));
 }
 
 /// After a turn that failed because the lane is unavailable (a login or a quota), names the lane its

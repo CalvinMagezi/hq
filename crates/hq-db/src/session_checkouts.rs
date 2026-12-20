@@ -251,6 +251,39 @@ pub fn writers_in(c: &Connection, host: &str, folder: &str) -> Result<Vec<Writer
     Ok(rows)
 }
 
+/// What a running session started for a parent holds in the parent's own folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Held {
+    pub session_id: String,
+    pub label: String,
+    pub owns: Vec<String>,
+}
+
+/// The running sessions started for `parent` that write in a shared folder (no worktree of their
+/// own) to paths they own. A worker with a worktree of its own, or with no `owns`, holds nothing
+/// a parent could step on by path.
+pub fn held_by_children(c: &Connection, parent: &str) -> Result<Vec<Held>> {
+    let mut stmt = c.prepare(
+        "SELECT s.id, s.label, k.owns FROM harness_sessions s \
+         JOIN session_checkouts k ON k.session_id = s.id \
+         WHERE s.parent_session_id = ?1 AND s.status = 'running' AND k.worktree IS NULL \
+         ORDER BY s.created_at",
+    )?;
+    let rows = stmt
+        .query_map(params![parent], |r| {
+            let owns: Option<String> = r.get(2)?;
+            Ok(Held {
+                session_id: r.get(0)?,
+                label: r.get(1)?,
+                owns: owns
+                    .and_then(|o| serde_json::from_str(&o).ok())
+                    .unwrap_or_default(),
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows.into_iter().filter(|h| !h.owns.is_empty()).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -315,6 +348,47 @@ mod tests {
             registry::set_status(c, "hs-a", registry::STATUS_STOPPED)?;
             assert_eq!(writers_in(c, "native", "/w/app")?.len(), 1);
             assert!(writers_in(c, "other-host", "/w/app")?.is_empty());
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn what_a_parent_s_workers_hold_is_only_their_owned_paths_in_its_own_folder() {
+        let db = Database::open_memory().unwrap();
+        db.with_conn(|c| {
+            session(c, "hs-lead", "/w/app", "code", None);
+            for (id, worktree, owns) in [
+                ("hs-api", None, vec!["src/api".to_string()]),
+                ("hs-all", None, vec![]),
+                (
+                    "hs-tree",
+                    Some("/h/HQ/worktrees/app/hs-tree"),
+                    vec!["src/ui".to_string()],
+                ),
+                ("hs-done", None, vec!["docs".to_string()]),
+            ] {
+                session(c, id, "/w/app", "code", Some("hs-lead"));
+                record(
+                    c,
+                    &NewCheckout {
+                        session_id: id,
+                        folder: "/w/app",
+                        worktree,
+                        repo: None,
+                        branch: None,
+                        detached: None,
+                        owns: &owns,
+                        head: None,
+                    },
+                )?;
+            }
+            registry::set_status(c, "hs-done", registry::STATUS_STOPPED)?;
+            let held = held_by_children(c, "hs-lead")?;
+            assert_eq!(held.len(), 1, "{held:?}");
+            assert_eq!(held[0].session_id, "hs-api");
+            assert_eq!(held[0].owns, ["src/api"]);
+            assert!(held_by_children(c, "hs-api")?.is_empty());
             Ok(())
         })
         .unwrap();

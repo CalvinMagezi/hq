@@ -1,0 +1,425 @@
+//! The catalogue is the only place tools are wired. These tests hold that line.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use hq_core::config::{HqConfig, RemoteMcpServer, SelfUpdateConfig};
+use hq_core::identity::RequestIdentity;
+use hq_core::self_management::Provenance;
+use hq_db::Database;
+use hq_tool_catalogue::{ChatTurn, FileState, ToolServices, build_tools, catalogue};
+use hq_tools_coding::file_edit::{FileHistory, FileStateCache};
+use hq_vault::VaultClient;
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap()
+}
+
+/// A configuration with every optional group switched on.
+fn rich_config(vault: &Path) -> HqConfig {
+    HqConfig {
+        vault_path: vault.to_path_buf(),
+        self_update: SelfUpdateConfig {
+            enabled: true,
+            ..SelfUpdateConfig::default()
+        },
+        topics: hq_core::config::TopicsConfig {
+            enabled: true,
+            ..Default::default()
+        },
+        remote_mcp: vec![RemoteMcpServer {
+            name: "example".into(),
+            url: "https://mcp.example.com/mcp".into(),
+            api_key: None,
+            live_user_turn_only: true,
+        }],
+        ..HqConfig::default()
+    }
+}
+
+fn mcp_services<'a>(vault: &Path, config: &'a HqConfig) -> ToolServices<'a> {
+    ToolServices::mcp(
+        Arc::new(VaultClient::new(vault.to_path_buf()).unwrap()),
+        Arc::new(Database::open_memory().unwrap()),
+        vault.join("skills"),
+        vault.join("Agents"),
+        Some(config),
+    )
+}
+
+fn chat_services<'a>(
+    vault: &Path,
+    config: &'a HqConfig,
+    identity: Option<RequestIdentity>,
+    provenance: Provenance,
+) -> ToolServices<'a> {
+    ToolServices::chat(
+        vault,
+        Some(Arc::new(Database::open_memory().unwrap())),
+        config,
+        ChatTurn {
+            identity,
+            provenance,
+        },
+        "session-1",
+        FileState {
+            cache: FileStateCache::default(),
+            history: FileHistory::default(),
+        },
+    )
+}
+
+fn names(services: &ToolServices) -> Vec<String> {
+    build_tools(services)
+        .iter()
+        .map(|t| t.name().to_string())
+        .collect()
+}
+
+#[test]
+fn no_surface_builds_one_tool_twice() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = rich_config(dir.path());
+    for (label, services) in [
+        ("mcp", mcp_services(dir.path(), &config)),
+        (
+            "chat",
+            chat_services(
+                dir.path(),
+                &config,
+                Some(RequestIdentity::from_web_thread("th-1", false, false)),
+                Provenance::OwnerTyped,
+            ),
+        ),
+    ] {
+        let mut seen = BTreeSet::new();
+        for name in names(&services) {
+            assert!(seen.insert(name.clone()), "{label} builds {name} twice");
+        }
+    }
+}
+
+#[test]
+fn every_group_has_a_unique_id() {
+    let mut seen = BTreeSet::new();
+    for spec in catalogue() {
+        assert!(seen.insert(spec.id), "two groups are named {}", spec.id);
+    }
+}
+
+#[test]
+fn the_surfaces_differ_only_where_a_group_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = rich_config(dir.path());
+    let mcp: BTreeSet<String> = names(&mcp_services(dir.path(), &config))
+        .into_iter()
+        .collect();
+    let chat: BTreeSet<String> = names(&chat_services(
+        dir.path(),
+        &config,
+        None,
+        Provenance::OwnerTyped,
+    ))
+    .into_iter()
+    .collect();
+    // Both surfaces carry the common core.
+    for core in [
+        "vault_search",
+        "task_create",
+        "notify_owner",
+        "git_status",
+        "load_skill",
+    ] {
+        assert!(mcp.contains(core) && chat.contains(core), "{core} missing");
+    }
+    // What one surface has and the other does not is deliberate: it is a group's `surfaces`.
+    for only_mcp in [
+        "hq_presence",
+        "agent_delegate",
+        "list_skills",
+        "web_search",
+        "list_dir",
+    ] {
+        assert!(
+            mcp.contains(only_mcp),
+            "{only_mcp} should be in the MCP server"
+        );
+        assert!(
+            !chat.contains(only_mcp),
+            "{only_mcp} should not be in the chat"
+        );
+    }
+    for only_chat in [
+        "look_at_image",
+        "settings_show",
+        "remote_mcp_add",
+        "browser",
+    ] {
+        assert!(
+            chat.contains(only_chat),
+            "{only_chat} should be in the chat"
+        );
+        assert!(!mcp.contains(only_chat), "{only_chat} should not be in MCP");
+    }
+}
+
+#[test]
+fn a_turn_nobody_typed_does_not_list_the_tools_that_change_hq() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = rich_config(dir.path());
+    let typed = names(&chat_services(
+        dir.path(),
+        &config,
+        None,
+        Provenance::OwnerTyped,
+    ));
+    let automated = names(&chat_services(
+        dir.path(),
+        &config,
+        None,
+        Provenance::Automated,
+    ));
+    // The groups marked `gated` leave a withheld tool out; the others are held back by governance.
+    for tool in [
+        "task_lifecycle_set",
+        "model_switch",
+        "settings_show",
+        "config_edit",
+        "routine",
+    ] {
+        assert!(
+            typed.iter().any(|n| n == tool),
+            "{tool} missing on a typed turn"
+        );
+        assert!(
+            !automated.iter().any(|n| n == tool),
+            "{tool} listed on an automated turn"
+        );
+    }
+}
+
+/// The two registries hold no tool wiring of their own: no factory call, no constructor of a
+/// tool. A tool is added to a group in `hq-tool-catalogue`.
+#[test]
+fn the_registries_name_no_tool_factory() {
+    let root = repo_root();
+    for file in [
+        "crates/hq-mcp/src/registry.rs",
+        "crates/hq-agent/src/builder/tools.rs",
+    ] {
+        let text = std::fs::read_to_string(root.join(file)).unwrap();
+        // Production code only: the tests at the end of a file may build what they like.
+        let production = text.split("#[cfg(test)]").next().unwrap();
+        for (n, line) in production.lines().enumerate() {
+            let code = line.split("//").next().unwrap();
+            assert!(
+                !code.contains("::create_") && !code.contains("hq_tools::"),
+                "{file}:{} wires a tool by hand: {line}. Put it in a group of hq-tool-catalogue.",
+                n + 1
+            );
+        }
+    }
+}
+
+/// Every tool type the sources define is built by some group, on some surface, or is on the short
+/// list below with its reason. A tool nobody builds is dead code or a tool wired by hand.
+#[test]
+fn every_tool_type_in_the_source_is_in_the_catalogue() {
+    let root = repo_root();
+    let dir = tempfile::tempdir().unwrap();
+    let config = rich_config(dir.path());
+    let mut built: BTreeSet<String> = BTreeSet::new();
+    let services = [
+        mcp_services(dir.path(), &config),
+        chat_services(
+            dir.path(),
+            &config,
+            Some(RequestIdentity::from_web_thread("th-1", false, false)),
+            Provenance::OwnerTyped,
+        ),
+    ];
+    for services in &services {
+        for tool in build_tools(services) {
+            built.insert(base_name(tool.type_label()));
+        }
+    }
+    let defined = tool_types_in_source(&root);
+    let not_in_catalogue: BTreeMap<&str, &str> = NOT_IN_CATALOGUE.iter().copied().collect();
+    let mut missing = Vec::new();
+    for (ty, file) in &defined {
+        if built.contains(ty) || not_in_catalogue.contains_key(ty.as_str()) {
+            continue;
+        }
+        // Types behind a cargo feature this test run did not turn on.
+        if (file.contains("hq-tools-office") && !cfg!(feature = "suite"))
+            || (ty == "GoogleWorkspaceTool" && !cfg!(feature = "gws"))
+        {
+            continue;
+        }
+        missing.push(format!("{ty} ({file})"));
+    }
+    assert!(
+        missing.is_empty(),
+        "tool types no group of hq-tool-catalogue builds: {missing:?}. Add them to a group, or to \
+         NOT_IN_CATALOGUE with the reason."
+    );
+    for ty in not_in_catalogue.keys() {
+        assert!(
+            defined.contains_key(*ty),
+            "NOT_IN_CATALOGUE names {ty}, which no source defines any more: remove the line"
+        );
+        assert!(
+            !built.contains(*ty),
+            "{ty} is in the catalogue now: remove it from NOT_IN_CATALOGUE"
+        );
+    }
+}
+
+/// Tool types the catalogue does not build, each with the reason. A new line needs a reason a
+/// reviewer accepts.
+const NOT_IN_CATALOGUE: &[(&str, &str)] = &[
+    (
+        "LaneQuotasTool",
+        "the `lanes` view inside the `allowance` tool",
+    ),
+    (
+        "CopilotCreditsTool",
+        "the `copilot` view inside the `allowance` tool",
+    ),
+    (
+        "BudgetStatusTool",
+        "the hidden `spend` view inside the `allowance` tool",
+    ),
+];
+
+fn base_name(type_label: &str) -> String {
+    let no_generics = type_label.split('<').next().unwrap_or(type_label);
+    no_generics
+        .rsplit("::")
+        .next()
+        .unwrap_or(no_generics)
+        .to_string()
+}
+
+/// Every `impl HqTool for X` outside test code: type name to file.
+fn tool_types_in_source(root: &Path) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let mut stack = vec![root.join("crates")];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            if path.is_dir() {
+                if name != "tests" && name != "target" && name != "benches" {
+                    stack.push(path);
+                }
+                continue;
+            }
+            if !name.ends_with(".rs") || name == "tests.rs" || name.ends_with("_tests.rs") {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let production = cut_at_test_module(&text);
+            for ty in impl_hq_tool_for(production) {
+                out.insert(
+                    ty,
+                    path.strip_prefix(root)
+                        .unwrap()
+                        .to_string_lossy()
+                        .to_string(),
+                );
+            }
+        }
+    }
+    out
+}
+
+fn cut_at_test_module(text: &str) -> &str {
+    let mut at = text.len();
+    let mut from = 0;
+    while let Some(i) = text[from..].find("#[cfg(test)]") {
+        let pos = from + i;
+        let rest = text[pos + "#[cfg(test)]".len()..].trim_start();
+        if rest.starts_with("mod ")
+            || rest.starts_with("pub mod ")
+            || rest.starts_with("pub(crate) mod ")
+        {
+            at = pos;
+            break;
+        }
+        from = pos + 1;
+    }
+    &text[..at]
+}
+
+fn impl_hq_tool_for(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let line = line.trim_start();
+        if !line.starts_with("impl") || !line.contains("HqTool for ") {
+            continue;
+        }
+        let after = line.split("HqTool for ").nth(1).unwrap_or("");
+        let ty: String = after
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect();
+        if !ty.is_empty() {
+            out.push(ty);
+        }
+    }
+    out
+}
+
+#[tokio::test]
+async fn explain_tool_visibility_says_where_a_tool_is_built_and_who_reaches_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = rich_config(dir.path());
+    let services = mcp_services(dir.path(), &config);
+    let tools = build_tools(&services);
+    let explain = tools
+        .iter()
+        .find(|t| t.name() == "explain_tool_visibility")
+        .expect("the MCP surface carries the explain call");
+    let out = explain
+        .execute(serde_json::json!({"tool": "vault_search"}))
+        .await
+        .unwrap();
+    assert_eq!(out["built_for_mcp_by"], "vault");
+    assert_eq!(out["built_for_chat_by"], "vault");
+    assert_eq!(out["result_taints_a_session"], true);
+    assert!(
+        out["scoped_keys_that_reach_it"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|k| k == "notes")
+    );
+    assert_eq!(out["phone_schema"], "eager: its schema goes out every turn");
+
+    // An old name resolves to the new tool, and a chat-only tool is not an MCP one.
+    let old = explain
+        .execute(serde_json::json!({"tool": "context_ask_hq"}))
+        .await
+        .unwrap();
+    assert_eq!(old["tool"], "context_find");
+    let chat_only = explain
+        .execute(serde_json::json!({"tool": "settings_show"}))
+        .await
+        .unwrap();
+    assert!(chat_only["built_for_mcp_by"].is_null());
+    assert_eq!(chat_only["built_for_chat_by"], "settings_show");
+    assert_eq!(chat_only["owner_approval"], "none");
+    let git = explain
+        .execute(serde_json::json!({"tool": "git_commit"}))
+        .await
+        .unwrap();
+    assert_eq!(git["owner_approval"], "zone B: the owner's tap");
+    assert_eq!(git["dropped_on_a_phone_install"], true);
+}

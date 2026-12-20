@@ -203,7 +203,6 @@ pub fn purge_task(conn: &Connection, id: &str, actor: &str) -> Result<Vec<String
 }
 
 /// The most recent removals and restores, newest first, for one task or for all.
-#[cfg(test)]
 pub fn list_task_audit(
     conn: &Connection,
     task_ref: Option<&str>,
@@ -217,12 +216,12 @@ pub fn list_task_audit(
         ),
         None => None,
     };
-    let mut stmt = conn.prepare(&format!(
+    let mut stmt = conn.prepare(
         "SELECT id, task_id, display_id, title, action, actor, detail, at FROM task_audit \
-         WHERE (?1 IS NULL OR task_id = ?1) ORDER BY id DESC LIMIT {limit}"
-    ))?;
+         WHERE (?1 IS NULL OR task_id = ?1) ORDER BY id DESC LIMIT ?2",
+    )?;
     let rows = stmt
-        .query_map(params![task_id], |r| {
+        .query_map(params![task_id, limit as i64], |r| {
             Ok(AuditEntry {
                 id: r.get(0)?,
                 task_id: r.get(1)?,

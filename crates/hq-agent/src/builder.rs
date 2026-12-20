@@ -56,19 +56,6 @@ impl SessionProfile {
     }
 }
 
-/// Tools that survive the `SessionProfile` filter regardless of their
-/// `tool_policy()`.
-///
-/// The Weak tier is a token optimization, not a lobotomy. A relay turn
-/// classified as vault-shaped (the trigger is the bare word "note",
-/// "notebook", "remember", or "vault") was losing shell and file access
-/// entirely, so "remember to check the deploy" produced a session that could
-/// not read a file. Deliberately enforced here at the profile filter rather
-/// than in `tool_policy::filter`: profile tiering is a coarse token
-/// heuristic, but a named agent's explicit `deny_tools` is an operator
-/// decision and must still be able to remove `bash`.
-const CAPABILITY_FLOOR: &[&str] = &["bash", "read_file", "write_file", "edit_file", "web_search"];
-
 // --- HqTool -> AgentTool adapter ------------------------------------------
 
 /// Wraps an `hq_tools::HqTool` to implement `AgentTool`, bridging the
@@ -657,7 +644,10 @@ impl SessionBuilder {
             session_config.background_review = false;
         }
         let allowed_paths = self.allowed_paths(&vault_path);
-        let mut tools = self.native_tools(&vault_path, shared_db.clone());
+        // Minted before the tools so `load_skill` logs under the id the post-session skill review
+        // later reads back.
+        let session_id = uuid::Uuid::new_v4().to_string();
+        let mut tools = self.native_tools(&vault_path, shared_db.clone(), &session_id);
         // One taint flag for this session and every sub-agent it spawns.
         let taint = start_taint(
             self.on_taint.clone(),
@@ -694,10 +684,6 @@ impl SessionBuilder {
             shared_db.clone(),
             &taint,
         ));
-        // Minted here rather than in `AgentSession::new` so `load_skill` logs
-        // under the id the post-session skill review later reads back.
-        let session_id = uuid::Uuid::new_v4().to_string();
-        tools.extend(self.skill_tools(&vault_path, shared_db.clone(), &session_id));
         tools.extend(std::mem::take(&mut self.extra_tools));
         let (governed_registry, preset) = self.govern_tools(
             tools,

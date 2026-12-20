@@ -4100,6 +4100,77 @@ async fn a_second_writer_in_a_folder_is_refused_unless_their_paths_do_not_meet()
         .expect("a reviewer is not a writer");
 }
 
+#[tokio::test]
+async fn a_worker_may_not_be_given_paths_its_delegator_owns() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let start = |req: SpawnRequest<'static>| {
+        let db = db.clone();
+        async move {
+            let (_dir, host) = startable_host();
+            spawn_on(&db, Arc::new(host), req).await
+        }
+    };
+    let leak = |v: &[&str]| -> &'static Vec<String> {
+        Box::leak(Box::new(v.iter().map(|s| s.to_string()).collect()))
+    };
+    let lead = start(writer(leak(&["src"]))).await.unwrap();
+    let lead_id: &'static str = Box::leak(
+        lead["session_id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+            .into_boxed_str(),
+    );
+    let child = |owns: &'static Vec<String>| SpawnRequest {
+        parent: Some((lead_id, 0)),
+        ..writer(owns)
+    };
+
+    // Inside what the delegator owns: refused, with the way out.
+    let err = start(child(leak(&["src/api"])))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("you own src") && err.contains("may not write inside them"),
+        "{err}"
+    );
+    assert!(err.contains("worktree"), "{err}");
+    // Paths the delegator does not own are the worker's, and the worker's paths are then held.
+    let worker = start(child(leak(&["web"]))).await.unwrap();
+    let held = checkout::held_by_workers(&db, lead_id);
+    assert_eq!(held.len(), 1, "{held:?}");
+    assert_eq!(held[0].worker, worker["session_id"].as_str().unwrap());
+    assert_eq!(held[0].owns, ["web"]);
+}
+
+#[tokio::test]
+async fn a_delegator_that_holds_the_whole_folder_hands_the_workers_paths_over() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let (_dir, host) = startable_host();
+    let lead = spawn_on(&db, Arc::new(host), writer(&[])).await.unwrap();
+    let lead_id: &'static str = Box::leak(
+        lead["session_id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+            .into_boxed_str(),
+    );
+    let owns: &'static Vec<String> = Box::leak(Box::new(vec!["src/auth".to_string()]));
+    let (_dir, host) = startable_host();
+    let req = SpawnRequest {
+        parent: Some((lead_id, 0)),
+        ..writer(owns)
+    };
+    spawn_on(&db, Arc::new(host), req)
+        .await
+        .expect("the parent is not a writer the worker collides with");
+    assert_eq!(
+        checkout::held_by_workers(&db, lead_id)[0].owns,
+        ["src/auth"]
+    );
+}
+
 const WORKTREE: &str = r#"{"id":"x","result":{"path":"/h/HQ/worktrees/t/hs-1","repo":"/t","branch":"feature","head":"abc123","created":true}}"#;
 
 #[tokio::test]

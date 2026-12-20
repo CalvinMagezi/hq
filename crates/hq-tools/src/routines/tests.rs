@@ -1,5 +1,5 @@
 use super::*;
-use crate::owner_attestation::{APPROVED_ARG, attestation};
+use crate::owner_attestation::{APPROVED_ARG, REFUSED, attestation};
 
 fn tool() -> (RoutineTool, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();

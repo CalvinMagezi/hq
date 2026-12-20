@@ -35,7 +35,7 @@ use serde_json::{Value, json};
 
 use crate::agent_host::{Host, MergeAsk, MergeOutcome, blocking};
 use crate::harness_session::merge::{host_refusal, shown_title};
-use crate::owner_attestation::{self, REFUSED};
+use crate::owner_attestation;
 use hq_tool_api::registry::HqTool;
 use hq_tool_api::util::arg_str;
 
@@ -568,9 +568,7 @@ impl HqTool for PrMergeTool {
         if action == "check" {
             return check_with(&self.db, &cfg, &reqs, host_arg.as_deref(), &mut hosts).await;
         }
-        if !owner_attestation::granted(&args) {
-            bail!(REFUSED);
-        }
+        owner_attestation::require(&args)?;
         for r in &reqs {
             if cfg.never_merges(&r.repo) {
                 bail!("HQ never merges in {}: {NEVER_MERGE_REASON}", r.repo);

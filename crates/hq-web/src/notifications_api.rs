@@ -591,14 +591,14 @@ fn with_folder_nudge(conn: &rusqlite::Connection, mut item: NotificationItem) ->
     ) else {
         return item;
     };
-    if !hq_agent::governance::STREAK_TOOLS.contains(&tool.as_str()) {
+    if !hq_tool_api::traits::has(tool.as_str(), hq_tool_api::traits::Trait::Streak) {
         return item;
     }
     let prefix = hq_agent::governance::owner_approval_prefix(&scope);
     if let Ok(n) = hq_db::owner_folder_grants::recent_requests_in(
         conn,
         &prefix,
-        hq_agent::governance::STREAK_TOOLS,
+        hq_tool_api::traits::names(hq_tool_api::traits::Trait::Streak),
         hq_agent::governance::STREAK_WINDOW_SECS,
     ) {
         approval["recent_requests"] = n.into();

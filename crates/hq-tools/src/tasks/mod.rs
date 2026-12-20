@@ -20,6 +20,7 @@ use crate::task_placement as placement;
 mod completed;
 mod tools_bulk;
 mod tools_graph;
+mod tools_history;
 mod tools_lease;
 mod tools_links;
 mod tools_ops;
@@ -180,6 +181,7 @@ pub(crate) fn build_task_tools(
             db: db.clone(),
         }),
         Box::new(TaskCommentListTool { db: db.clone() }),
+        Box::new(tools_history::TaskHistoryTool { db: db.clone() }),
         Box::new(TaskClaimTool {
             settings: settings.clone(),
             db: db.clone(),
@@ -231,5 +233,7 @@ pub(crate) fn build_task_tools(
     ]
 }
 
+#[cfg(test)]
+mod team_tests;
 #[cfg(test)]
 mod tests;

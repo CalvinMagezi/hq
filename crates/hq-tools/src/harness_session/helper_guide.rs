@@ -1,7 +1,7 @@
 //! What a helper HQ launched is told about HQ itself. A helper holds a session token, which
-//! reaches a short list of tools (`SESSION_ALLOWLIST`), not the whole catalog, and HQ moves its
+//! reaches a short list of tools (`session_allowlist()`), not the whole catalog, and HQ moves its
 //! task for it. Without being told, a helper reaches for the tools an unrestricted client has
-//! (`vault_read`, `task_update`, `task_release`), is refused, and sits there. This text goes in
+//! (`vault_read`, `task_update`, `task_claim`), is refused, and sits there. This text goes in
 //! two places: the MCP instructions its connection receives, and the brief of a helper started
 //! from a chat that read outside text.
 
@@ -27,8 +27,9 @@ pub const HELPER_GUIDE: &str = concat!(
     "\
 ## Working as an HQ helper\n\
 You were started by HQ on a task. HQ records your work and moves the task itself: it goes to review when your turn ends. \
-Never call `task_update`, `task_release` or `task_claim`; they are not open to you and are not needed.\n\
+Never call `task_update` or `task_claim`; they are not open to you and are not needed.\n\
 - Report progress with `task_comment_add` on your task. Read your task with `task_get`.\n\
+- Keep the state of your work where your team can read it: at each stopping point call `task_heartbeat` with a `checkpoint` (`summary` of what is done, `next_step`, `open_questions`). The latest checkpoint is the state of your work; your lead and teammates read it with `task_history`. Pass no `lease`: HQ knows yours. `task_release` is rarely needed (finishing is `report_done`); it ends your hold on the task and with it your `context_*` reads, so call it last if at all.\n\
 - Read notes with `context_orient`, `context_search` and `context_read`, which reach the notes your task names (a note it names is also copied into your brief). `vault_read` is not open to you. `context_read` returns a page of a note, never silently the whole of it: every result carries `window` (`total_chars`, `from`, `to`, `next_offset`, the note's `headings`) and a `notice` that says COMPLETE or PARTIAL. A note is long until a result says COMPLETE, or you have followed `next_offset` until it is null; read the whole note, or at least every section that matters (pass `section` with a heading from `headings`), before you critique, summarise or rely on it. An excerpt from `context_search` or `context_find` with `partial: true` is a snippet, not the note, and the part of a note that your brief copies stops at its CUT HERE line. If you could not read all of a note (the rate limit, a refused page), say so by name in your task comment with the characters you did read, and write the same limit at the top of anything you produce from it; never present a partial read as a full one. If a note your task needs is not readable, do the parts that do not need it and say which note, by name, in `report_blocked` kind `files`; do not stop before the rest is done.\n\
 - Put what you produce in the vault with `context_note_write`: `create` a new note beside the notes your task names (or inside a folder it names), for a critique, a summary or a result, and `append` a dated section only to a note your task names. It never overwrites or deletes, so an existing note is changed only by an appended section. `vault_write_note` is not open to you, and your own file writes cannot reach the vault. If it refuses a path it says where you may write; do not retry other paths, put the text in your task comment and say where it belongs.\n\
 - Publish branches and check or merge pull requests through HQ, never with `git push` or `gh`: commit in your worktree and call `harness_session_publish` (HQ pushes and opens the PR with its own login), check CI status on your PR with `harness_session_pr_checks`, and ask for a merge with `harness_session_request_merge`. Do not ask the owner for `~/.config/gh` or push access.\n\

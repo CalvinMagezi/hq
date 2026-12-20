@@ -362,9 +362,7 @@ impl HqTool for CharterTool {
         match arg_str(&args, "action").as_str() {
             "start" => {
                 // The owner's yes is the call's: no other path has the secret.
-                if !owner_attestation::granted(&args) {
-                    bail!(owner_attestation::REFUSED);
-                }
+                owner_attestation::require(&args)?;
                 let charter = charter_with(&args, &defaults()).map_err(anyhow::Error::msg)?;
                 let row = hq_db::charters::create(&self.db, &scope, &charter, now)?;
                 Ok(json!({

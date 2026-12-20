@@ -229,7 +229,7 @@ fn skill_hint_tool_names() -> Vec<String> {
 
 /// Tools the capabilities list or a skill names that a native chat session does not carry, each
 /// with the reason. A new entry here needs a reason a reviewer accepts; the usual fix is to
-/// register the tool in `hq_tool_catalog`.
+/// add the tool to a group of `hq-tool-catalogue`.
 const NOT_IN_NATIVE_CATALOGUE: &[(&str, &str)] = &[
     (
         "finance_import_messages",
@@ -285,7 +285,7 @@ async fn every_advertised_tool_is_in_the_native_catalogue() {
     assert!(
         missing.is_empty(),
         "advertised but not in the native session catalogue: {missing:?}. Register them in \
-         hq_tool_catalog, or add them to NOT_IN_NATIVE_CATALOGUE with a reason. Have: {names:?}"
+         a group of hq-tool-catalogue, or add them to NOT_IN_NATIVE_CATALOGUE with a reason. Have: {names:?}"
     );
 }
 
@@ -373,6 +373,123 @@ fn every_self_management_tool_in_chat_has_a_row() {
         assert!(
             hq_core::self_management::entry(tool).is_some(),
             "{tool} has no row in hq_core::self_management::TOOLS"
+        );
+    }
+}
+
+/// Tool names a row may name though no surface of this build lists them: the phone app answers the
+/// device actions, an in-process child agent has its own two, and the office and Google tools exist
+/// only in a build with their cargo feature.
+fn named_elsewhere(name: &str) -> Option<&'static str> {
+    match name {
+        "calendar_create_event"
+        | "calendar_list_events"
+        | "calendar_update_event"
+        | "contacts_search" => Some("device action: the phone app answers it"),
+        "document_outline" | "read_symbol" => Some("only an in-process child agent has it"),
+        n if n.starts_with("office_") && !cfg!(feature = "suite") => {
+            Some("needs the suite feature")
+        }
+        "google_workspace" => Some("only the MCP server has it, and only with the gws feature"),
+        _ => None,
+    }
+}
+
+/// Every tool name either surface lists: the MCP server and the owner's typed chat, and the
+/// chat on a phone.
+async fn every_listed_tool_name() -> std::collections::BTreeSet<String> {
+    use hq_core::self_management::Provenance;
+    use hq_tool_catalogue::{ChatTurn, FileState, ToolServices, build_tools};
+    use hq_tools_coding::file_edit::{FileHistory, FileStateCache};
+    let dir = tempfile::TempDir::new().unwrap();
+    let config = HqConfig {
+        vault_path: dir.path().to_path_buf(),
+        self_update: hq_core::config::SelfUpdateConfig {
+            enabled: true,
+            ..Default::default()
+        },
+        topics: hq_core::config::TopicsConfig {
+            enabled: true,
+            ..Default::default()
+        },
+        ..HqConfig::default()
+    };
+    let mcp = ToolServices::mcp(
+        std::sync::Arc::new(hq_vault::VaultClient::new(dir.path().to_path_buf()).unwrap()),
+        std::sync::Arc::new(hq_db::Database::open_memory().unwrap()),
+        dir.path().join("skills"),
+        dir.path().join("Agents"),
+        Some(&config),
+    );
+    let chat = ToolServices::chat(
+        dir.path(),
+        Some(std::sync::Arc::new(hq_db::Database::open_memory().unwrap())),
+        &config,
+        ChatTurn {
+            identity: None,
+            provenance: Provenance::OwnerTyped,
+        },
+        "session",
+        FileState {
+            cache: FileStateCache::default(),
+            history: FileHistory::default(),
+        },
+    );
+    let mut names: std::collections::BTreeSet<String> =
+        web_chat_tool_names().await.into_iter().collect();
+    for tools in [build_tools(&mcp), build_tools(&chat)] {
+        names.extend(tools.iter().map(|t| t.name().to_string()));
+    }
+    names
+}
+
+/// A tool nobody gave a row has never been asked what it is: which keys reach it, whether its
+/// result taints a session, whether the owner must approve it. Declare it in
+/// `crates/hq-tool-api/src/traits/table.rs`, with `&[]` when it is none of those.
+#[tokio::test]
+async fn every_tool_a_surface_lists_has_declared_traits() {
+    let undeclared: Vec<String> = every_listed_tool_name()
+        .await
+        .into_iter()
+        .filter(|n| !hq_tool_api::traits::declared(n))
+        .collect();
+    assert!(
+        undeclared.is_empty(),
+        "tools with no row in hq_tool_api::traits::table: {undeclared:?}"
+    );
+}
+
+/// A row for a tool that no longer exists is a policy for nothing, and a name a later tool could
+/// pick up by accident.
+#[tokio::test]
+async fn every_row_of_the_traits_table_names_a_tool() {
+    let listed = every_listed_tool_name().await;
+    let stale: Vec<&str> = hq_tool_api::traits::table()
+        .iter()
+        .map(|(name, _)| *name)
+        .filter(|n| !listed.contains(*n) && named_elsewhere(n).is_none())
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "rows in hq_tool_api::traits::table for tools no surface lists: {stale:?}"
+    );
+}
+
+/// The scopes nest: the notes key is the read key plus tasks and note writes, so a tool in either of
+/// those is in it, and the handoff key reads what the read key reads about sessions.
+#[test]
+fn the_notes_key_holds_everything_the_read_and_tasks_keys_hold() {
+    use hq_tool_api::traits::{Trait, has, names};
+    for t in names(Trait::KeyRead).iter().chain(names(Trait::KeyTasks)) {
+        assert!(
+            has(t, Trait::KeyNotes),
+            "{t} is in a narrower key but not in notes"
+        );
+    }
+    for t in names(Trait::KeyPresence) {
+        assert!(
+            has(t, Trait::KeyRead),
+            "{t}: the read key lost the presence read"
         );
     }
 }

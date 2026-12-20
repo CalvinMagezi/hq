@@ -4,6 +4,7 @@
 use hq_core::microcompact::{MICROCOMPACT_THRESHOLD, MicrocompactStrategy, microcompact};
 use hq_core::tokens::count_tokens_fast;
 use hq_tool_api::registry::ToolRegistry;
+use hq_tool_api::traits::{self, Trait};
 use rmcp::ErrorData;
 use rmcp::model::{CallToolResult, ContentBlock, Tool};
 use serde::Deserialize;
@@ -40,34 +41,18 @@ struct CallArgs {
 /// No writes, deletes, publish, dispatch, or agent-to-agent messaging tools
 /// are included. See
 /// the Spark integration design notes.
-pub const SPARK_READONLY_ALLOWLIST: &[&str] = &[
-    "vault_search",
-    "vault_find",
-    "vault_read",
-    "vault_read_section",
-    "vault_outline",
-    "vault_list",
-    "vault_backlinks",
-    "vault_links",
-    "vault_tags",
-    "vault_find_similar",
-    "vault_context",
-    "memory_entity_graph",
-    "session_search",
-    "history_restore",
-    "harness_session_list",
-    "harness_session_logs",
-    "harness_session_events",
-    "harness_session_status",
-    PRESENCE_TOOL,
-];
+pub fn spark_readonly_allowlist() -> &'static [&'static str] {
+    traits::names(Trait::KeyRead)
+}
 
 /// Polled every few seconds by a screen: its calls are not recorded, and its reply stays
 /// compact JSON, since a cut reply cannot be parsed.
 const PRESENCE_TOOL: &str = "hq_presence";
 
 /// Everything the presence key (`AGENTHQ_PRESENCE_API_KEY`) opens.
-pub const PRESENCE_ALLOWLIST: &[&str] = &[PRESENCE_TOOL];
+pub fn presence_allowlist() -> &'static [&'static str] {
+    traits::names(Trait::KeyPresence)
+}
 
 /// Tool names reachable by a handoff-scoped connection (`AGENTHQ_HANDOFF_API_KEY`):
 /// the read tools plus filing and updating tasks and starting coding-agent
@@ -81,38 +66,11 @@ pub const PRESENCE_ALLOWLIST: &[&str] = &[PRESENCE_TOOL];
 /// services. It can ask HQ's chat agent a question (`hq_ask`) but only in
 /// read-only mode, read back only the asks it made, and continue only threads those asks
 /// started. The reply it gets is built without the session-log, the host and file-reading tools (see
-/// `hq_tools::ask::HANDOFF_ASK_DENIED_PREFIXES`). An exact list, so a tool added to the registry later is denied
-/// until someone adds it here.
-pub const HANDOFF_ALLOWLIST: &[&str] = &[
-    "vault_search",
-    "vault_find",
-    "vault_read",
-    "vault_read_section",
-    "vault_outline",
-    "vault_list",
-    "vault_backlinks",
-    "vault_links",
-    "vault_tags",
-    "vault_find_similar",
-    "vault_context",
-    "memory_entity_graph",
-    "session_search",
-    "history_restore",
-    "harness_session_list",
-    "harness_session_status",
-    PRESENCE_TOOL,
-    "harness_session_wait",
-    "task_list",
-    "task_get",
-    "task_comment_list",
-    "task_create",
-    "task_update",
-    "task_comment_add",
-    "harness_session_spawn",
-    "work_intake",
-    "hq_ask",
-    "hq_ask_result",
-];
+/// `hq_tools::ask::HANDOFF_ASK_DENIED_PREFIXES`). An exact opt-in: a tool added to the registry later is denied until its row in
+/// `hq_tool_api::traits` carries the key's trait.
+pub fn handoff_allowlist() -> &'static [&'static str] {
+    traits::names(Trait::KeyHandoff)
+}
 
 /// Tool names reachable by a tasks-scoped connection (`AGENTHQ_TASKS_API_KEY`, or
 /// `hq mcp-serve --scope tasks`): reading, filing, updating and commenting on tasks, working
@@ -122,35 +80,15 @@ pub const HANDOFF_ALLOWLIST: &[&str] = &[
 /// start, read or message a session, ask HQ's chat agent, delete anything or reach another
 /// service, so unlike the handoff scope it is not code execution on any host. The task tools
 /// also know the call came in on this scope (see `mark_scope`) and then set no routing tags,
-/// write to no agent's mailbox, and attribute writes to `mcp:tasks`. An exact list, so a tool
-/// added to the registry later is denied until someone adds it here.
-pub const TASKS_ALLOWLIST: &[&str] = &[
-    "task_list",
-    "task_get",
-    "task_overview",
-    "task_related",
-    "task_comment_list",
-    "task_create",
-    "task_update",
-    "task_comment_add",
-    "task_claim",
-    "task_next",
-    "task_heartbeat",
-    "task_release",
-    "task_create_many",
-    "task_update_many",
-    "task_link_list",
-    "task_time_report",
-    "folder_list",
-    "folder_create",
-    "initiative_list",
-    "initiative_create",
-    "space_list",
-];
+/// write to no agent's mailbox, and attribute writes to `mcp:tasks`. An exact opt-in: a tool
+/// added to the registry later is denied until its row in `hq_tool_api::traits` says so.
+pub fn tasks_allowlist() -> &'static [&'static str] {
+    traits::names(Trait::KeyTasks)
+}
 
 /// Tool names reachable by a notes-scoped connection (`AGENTHQ_NOTES_API_KEY`, or a connector
-/// grant of scope `notes`): everything the read profile reaches ([`SPARK_READONLY_ALLOWLIST`]),
-/// plus creating and editing notes and working tasks (everything in [`TASKS_ALLOWLIST`]). This
+/// grant of scope `notes`): everything the read profile reaches ([`spark_readonly_allowlist()`]),
+/// plus creating and editing notes and working tasks (everything in [`tasks_allowlist()`]). This
 /// is the profile for a cloud session that reads the vault, writes down what it found and keeps
 /// its tasks, and nothing else.
 ///
@@ -163,102 +101,24 @@ pub const TASKS_ALLOWLIST: &[&str] = &[
 /// folder HQ loads as instructions or keeps private (see [`touches_system_folder`]) on this key: on
 /// a connector grant the same write waits for the owner's approval instead. An exact list, so a
 /// tool added to the registry later is denied until someone adds it here.
-pub const NOTES_ALLOWLIST: &[&str] = &[
-    // Read: the same as the read profile.
-    "vault_search",
-    "vault_find",
-    "vault_read",
-    "vault_read_section",
-    "vault_outline",
-    "vault_list",
-    "vault_backlinks",
-    "vault_links",
-    "vault_tags",
-    "vault_find_similar",
-    "vault_context",
-    "memory_entity_graph",
-    "session_search",
-    "history_restore",
-    "harness_session_list",
-    "harness_session_logs",
-    "harness_session_events",
-    "harness_session_status",
-    PRESENCE_TOOL,
-    // Note writes: a new note, an added section, a replaced section, front matter.
-    "vault_note",
-    "vault_write_note",
-    "vault_append_note",
-    "vault_patch_section",
-    "vault_frontmatter_update",
-    // Tasks: the same as the tasks scope.
-    "task_list",
-    "task_get",
-    "task_overview",
-    "task_related",
-    "task_comment_list",
-    "task_create",
-    "task_update",
-    "task_comment_add",
-    "task_claim",
-    "task_next",
-    "task_heartbeat",
-    "task_release",
-    "task_create_many",
-    "task_update_many",
-    "task_link_list",
-    "task_time_report",
-    "folder_list",
-    "folder_create",
-    "initiative_list",
-    "initiative_create",
-    "space_list",
-];
+pub fn notes_allowlist() -> &'static [&'static str] {
+    traits::names(Trait::KeyNotes)
+}
 
 /// What a launched agent may call with its own session token: its team's task
 /// threads, roster and sessions, and nothing that reads the wider vault or changes
 /// settings.
-/// An exact list, so a tool added later is denied until someone adds it here.
-pub const SESSION_ALLOWLIST: &[&str] = &[
-    "task_get",
-    "task_list",
-    "task_comment_list",
-    "task_comment_add",
-    "harness_session_status",
-    "harness_session_logs",
-    "harness_session_events",
-    "harness_session_wait",
-    "harness_session_subscribe",
-    "harness_session_unsubscribe",
-    "session_message_send",
-    "agent_delegate",
-    "team_roster",
-    "harness_session_publish",
-    "harness_session_pr_checks",
-    "harness_session_request_merge",
-    "sandbox_request",
-    "sandbox_denials",
-    "report_blocked",
-    "command_request",
-    "report_done",
-    "report_review",
-    // Scoped reads: each resolves the proven session to its task's folders and nothing wider.
-    "context_orient",
-    "context_search",
-    "context_read",
-    "context_expand",
-    "context_related",
-    "context_find",
-    // The one write into the vault: a new note beside what the task names, or an appended section
-    // to a note it names. Never an overwrite or a delete, and nothing outside the task's notes.
-    "context_note_write",
-    // Fill one part of a document HQ opened for fan-out: only the part the helper holds a lease on.
-    "office_part",
-];
+/// An exact opt-in: a tool added later is denied until its row in `hq_tool_api::traits` says so.
+pub fn session_allowlist() -> &'static [&'static str] {
+    traits::names(Trait::KeySession)
+}
 
 /// What an agent the owner runs by hand in a desktop pane may call with the session secret HQ gave
 /// its pane: look at the roster and at its space. Nothing that starts, messages, writes or
 /// reads the vault: that agent is the owner's own shell, not a helper HQ launched and bounded.
-pub const DESKTOP_SESSION_ALLOWLIST: &[&str] = &["team_roster", "space_status"];
+pub fn desktop_session_allowlist() -> &'static [&'static str] {
+    traits::names(Trait::KeyDesktopSession)
+}
 
 /// Build the two MCP `Tool` definitions for the gateway.
 ///
@@ -694,7 +554,7 @@ async fn handle_call_as(
     if let Some(alias) = alias {
         hq_tool_api::aliases::apply_preset(alias, &mut call_args);
     }
-    if MARKED_DENIED_TOOLS.contains(&args.tool.as_str())
+    if traits::has(&args.tool, Trait::MarkedDenied)
         && hq_tools::harness_session::spawned_session(&call_args).is_some()
     {
         return Err(ErrorData::invalid_params(
@@ -709,7 +569,7 @@ async fn handle_call_as(
     // A connector grant reaches here only after the owner approved a write into a system folder.
     // A notes key has no owner to ask, so the folders HQ loads as instructions or keeps private
     // are closed to it.
-    if allowed == Some(NOTES_ALLOWLIST)
+    if allowed == Some(notes_allowlist())
         && caller.connector.is_none()
         && touches_system_folder(&args.tool, &call_args)
     {
@@ -800,9 +660,6 @@ pub async fn call_tool_whole(
         .map_err(|e| format!("tool error: {e}"))
 }
 
-/// Tools a caller inside an HQ-spawned session may not use: they rewrite HQ's own settings.
-const MARKED_DENIED_TOOLS: &[&str] = &["config_edit"];
-
 /// Tools a claude.ai connector may run only once the owner approves that exact call: they act
 /// on the owner's outside accounts, reach the owner's chat or an agent that acts on what it is
 /// sent, persist instructions or settings, pair a machine, delete tasks, or write and publish on
@@ -810,35 +667,9 @@ const MARKED_DENIED_TOOLS: &[&str] = &["config_edit"];
 /// Coding-agent session tools are deliberately absent (`docs/plans/claude-connector.md`), and so
 /// are everyday vault and task writes: a vault call waits only when it touches a system folder
 /// (`hq_vault::rel_path::system_folders`), and a task call never does.
-pub const CONNECTOR_CONFIRM_TOOLS: &[&str] = &[
-    "google_workspace",
-    "host_add",
-    "self_update_install",
-    "self_update_rollback",
-    "skill_manage",
-    "slash_command_manage",
-    "task_delete",
-    "note_review",
-    "file_edit_batch",
-    // They read the HQ host's disk outside the vault: any folder's listing, and the git
-    // repository HQ runs in.
-    "list_dir",
-    "git_diff",
-    "git_status",
-    "git_log",
-    "git_commit",
-    "git_pr",
-    "github_clone",
-    "github_write",
-    "host_send",
-    "host_read",
-    // One call stops every agent on every host, the owner's included, until someone at each
-    // machine unlocks it.
-    "host_lockdown",
-    "convert_to_markdown",
-    "convert_from_markdown",
-    "ocr_extract_text",
-];
+pub fn connector_confirm_tools() -> &'static [&'static str] {
+    traits::names(Trait::ConnectorConfirm)
+}
 
 /// Vault folders a connector may not change without the owner's approval. Notes in the first
 /// four become instructions (skills, slash commands and agent definitions); the rest hold HQ's
@@ -850,17 +681,7 @@ pub const CONNECTOR_CONFIRM_TOOLS: &[&str] = &[
 /// trash freely: a delete there is a move into `_trash/`, kept for 30 days.
 /// Vault tools that create, change, move or trash a note at `path` (or move one from `from` to
 /// `to`). They wait for approval only when one of those paths is in a system folder.
-const VAULT_WRITE_TOOLS: &[&str] = &[
-    "vault_write_note",
-    "vault_append_note",
-    "vault_patch_section",
-    "vault_frontmatter_update",
-    "vault_pin",
-    "vault_move",
-    "vault_delete",
-    "vault_import",
-];
-/// The arguments of [`VAULT_WRITE_TOOLS`] that name a note path, a folder, or (as a list)
+/// The arguments of tools with the `VaultWrite` trait that name a note path, a folder, or (as a list)
 /// several files. `vault_import` reads the named files and writes notes beside them or under
 /// `destination`, so a system folder at any of these waits like a direct write there.
 const VAULT_PATH_ARGS: &[&str] = &[
@@ -876,7 +697,7 @@ const VAULT_PATH_ARGS: &[&str] = &[
 /// Whether `tool` is a vault write and `args` name a note or folder inside a system folder.
 /// A connector's call waits for the owner's approval then; a notes key's call is refused.
 fn touches_system_folder(tool: &str, args: &Value) -> bool {
-    VAULT_WRITE_TOOLS.contains(&tool)
+    traits::has(tool, Trait::VaultWrite)
         && VAULT_PATH_ARGS
             .iter()
             .filter_map(|k| args.get(*k))
@@ -918,10 +739,10 @@ pub fn needs_owner_confirmation(registry: &ToolRegistry, tool: &str, args: &Valu
             .unwrap_or_default();
         return hq_tool_api::office::moves_original(action);
     }
-    if VAULT_WRITE_TOOLS.contains(&tool) {
+    if traits::has(tool, Trait::VaultWrite) {
         return touches_system_folder(tool, args);
     }
-    if CONNECTOR_CONFIRM_TOOLS.contains(&tool) {
+    if connector_confirm_tools().contains(&tool) {
         return true;
     }
     let is_remote = registry
@@ -1022,7 +843,7 @@ fn mark_scope(args: &mut Value, allowed: Option<&[&str]>, connector: Option<&str
             json!(label),
         );
     }
-    if allowed == Some(HANDOFF_ALLOWLIST) {
+    if allowed == Some(handoff_allowlist()) {
         obj.insert(
             hq_tools::harness_session::HANDOFF_SCOPE_ARG.into(),
             json!(true),
@@ -1030,7 +851,7 @@ fn mark_scope(args: &mut Value, allowed: Option<&[&str]>, connector: Option<&str
     }
     // The notes profile files tasks the way the tasks profile does: no routing tags, no agent
     // mailbox writes, attributed to the scope.
-    if allowed == Some(TASKS_ALLOWLIST) || allowed == Some(NOTES_ALLOWLIST) {
+    if allowed == Some(tasks_allowlist()) || allowed == Some(notes_allowlist()) {
         obj.insert(
             hq_tools::harness_session::TASKS_SCOPE_ARG.into(),
             json!(true),
@@ -1159,13 +980,13 @@ mod tests {
 
     #[test]
     fn handoff_scope_extends_spark_and_stays_clear_of_destructive_tools() {
-        for name in SPARK_READONLY_ALLOWLIST {
+        for name in spark_readonly_allowlist() {
             // Both read sessions the handoff key never started.
             if matches!(*name, "harness_session_logs" | "harness_session_events") {
                 continue;
             }
             assert!(
-                HANDOFF_ALLOWLIST.contains(name),
+                handoff_allowlist().contains(name),
                 "handoff lost spark's {name}"
             );
         }
@@ -1177,7 +998,7 @@ mod tests {
             "work_intake",
         ] {
             assert!(
-                HANDOFF_ALLOWLIST.contains(&name),
+                handoff_allowlist().contains(&name),
                 "handoff should reach {name}"
             );
         }
@@ -1196,7 +1017,7 @@ mod tests {
             "bash",
         ] {
             assert!(
-                !HANDOFF_ALLOWLIST.contains(&name),
+                !handoff_allowlist().contains(&name),
                 "handoff must not reach {name}"
             );
         }
@@ -1206,11 +1027,11 @@ mod tests {
     /// every task tool of the tasks scope and five note writes, and `notes` is inside `full`.
     #[test]
     fn the_notes_profile_is_read_plus_note_writes_plus_task_work() {
-        for name in SPARK_READONLY_ALLOWLIST {
-            assert!(NOTES_ALLOWLIST.contains(name), "notes lost read's {name}");
+        for name in spark_readonly_allowlist() {
+            assert!(notes_allowlist().contains(name), "notes lost read's {name}");
         }
-        for name in TASKS_ALLOWLIST {
-            assert!(NOTES_ALLOWLIST.contains(name), "notes lost tasks' {name}");
+        for name in tasks_allowlist() {
+            assert!(notes_allowlist().contains(name), "notes lost tasks' {name}");
         }
         for name in [
             "vault_note",
@@ -1219,13 +1040,16 @@ mod tests {
             "vault_patch_section",
             "vault_frontmatter_update",
         ] {
-            assert!(NOTES_ALLOWLIST.contains(&name), "notes should reach {name}");
+            assert!(
+                notes_allowlist().contains(&name),
+                "notes should reach {name}"
+            );
         }
         // Every entry beyond the two lists it is built from is one of those note writes.
-        for name in NOTES_ALLOWLIST {
+        for name in notes_allowlist() {
             assert!(
-                SPARK_READONLY_ALLOWLIST.contains(name)
-                    || TASKS_ALLOWLIST.contains(name)
+                spark_readonly_allowlist().contains(name)
+                    || tasks_allowlist().contains(name)
                     || [
                         "vault_note",
                         "vault_write_note",
@@ -1278,16 +1102,16 @@ mod tests {
             "file_deliver",
         ] {
             assert!(
-                !NOTES_ALLOWLIST.contains(&name),
+                !notes_allowlist().contains(&name),
                 "the notes profile must not reach {name}"
             );
         }
-        assert_ne!(NOTES_ALLOWLIST, SPARK_READONLY_ALLOWLIST);
-        assert_ne!(NOTES_ALLOWLIST, TASKS_ALLOWLIST);
-        assert_ne!(NOTES_ALLOWLIST, HANDOFF_ALLOWLIST);
+        assert_ne!(notes_allowlist(), spark_readonly_allowlist());
+        assert_ne!(notes_allowlist(), tasks_allowlist());
+        assert_ne!(notes_allowlist(), handoff_allowlist());
         // A notes call files tasks like the tasks scope does.
         let mut args = json!({"title": "t"});
-        mark_scope(&mut args, Some(NOTES_ALLOWLIST), None);
+        mark_scope(&mut args, Some(notes_allowlist()), None);
         assert_eq!(
             args[hq_tools::harness_session::TASKS_SCOPE_ARG],
             json!(true)
@@ -1321,7 +1145,7 @@ mod tests {
                 &registry,
                 Some(map),
                 &db,
-                Some(NOTES_ALLOWLIST),
+                Some(notes_allowlist()),
                 Caller::default(),
             )
             .await;
@@ -1335,7 +1159,7 @@ mod tests {
                 &registry,
                 Some(map),
                 &db,
-                Some(NOTES_ALLOWLIST),
+                Some(notes_allowlist()),
                 Caller {
                     connector: Some("Claude"),
                     ..Caller::default()
@@ -1352,7 +1176,7 @@ mod tests {
             &registry,
             ordinary.as_object(),
             &db,
-            Some(NOTES_ALLOWLIST),
+            Some(notes_allowlist()),
             Caller::default(),
         )
         .await;
@@ -1397,7 +1221,7 @@ mod tests {
             &registry,
             forged.as_object(),
             &db,
-            Some(NOTES_ALLOWLIST),
+            Some(notes_allowlist()),
             principal,
         )
         .await
@@ -1418,7 +1242,7 @@ mod tests {
             &registry,
             system.as_object(),
             &db,
-            Some(NOTES_ALLOWLIST),
+            Some(notes_allowlist()),
             principal,
         )
         .await
@@ -1444,7 +1268,7 @@ mod tests {
             "task_comment_add",
             "task_comment_list",
         ] {
-            assert!(TASKS_ALLOWLIST.contains(&name), "tasks must reach {name}");
+            assert!(tasks_allowlist().contains(&name), "tasks must reach {name}");
         }
         for name in [
             "harness_session_spawn",
@@ -1472,11 +1296,11 @@ mod tests {
             "agent_delegate",
         ] {
             assert!(
-                !TASKS_ALLOWLIST.contains(&name),
+                !tasks_allowlist().contains(&name),
                 "tasks must not reach {name}"
             );
         }
-        for name in TASKS_ALLOWLIST {
+        for name in tasks_allowlist() {
             assert!(
                 ["task_", "folder_", "initiative_", "space_"]
                     .iter()
@@ -1493,7 +1317,7 @@ mod tests {
             "task_link_remove",
         ] {
             assert!(
-                !TASKS_ALLOWLIST.contains(&name),
+                !tasks_allowlist().contains(&name),
                 "tasks must not reach {name}"
             );
         }
@@ -1512,7 +1336,7 @@ mod tests {
         for name in named {
             count += 1;
             assert!(
-                TASKS_ALLOWLIST.contains(&name),
+                tasks_allowlist().contains(&name),
                 "the scope protocol names {name}"
             );
         }
@@ -1534,27 +1358,29 @@ mod tests {
         let call = |name: &str| serde_json::json!({"tool": name, "args": {}});
         let ok = call("task_create");
         assert!(
-            handle_call(&registry, ok.as_object(), &db, Some(TASKS_ALLOWLIST))
+            handle_call(&registry, ok.as_object(), &db, Some(tasks_allowlist()))
                 .await
                 .is_ok()
         );
         for name in ["task_delete", "harness_session_spawn", "hq_ask"] {
             let denied = call(name);
             assert!(
-                handle_call(&registry, denied.as_object(), &db, Some(TASKS_ALLOWLIST))
+                handle_call(&registry, denied.as_object(), &db, Some(tasks_allowlist()))
                     .await
                     .is_err(),
                 "tasks must not call {name}"
             );
         }
-        let text = discover_everything(&registry, Some(TASKS_ALLOWLIST));
+        let text = discover_everything(&registry, Some(tasks_allowlist()));
         assert!(text.contains("task_create"));
         assert!(!text.contains("harness_session_spawn") && !text.contains("task_delete"));
     }
 
     #[test]
     fn a_desktop_pane_reaches_the_roster_and_its_space_and_nothing_that_acts() {
-        assert_eq!(DESKTOP_SESSION_ALLOWLIST, ["team_roster", "space_status"]);
+        let mut reach = desktop_session_allowlist().to_vec();
+        reach.sort_unstable();
+        assert_eq!(reach, ["space_status", "team_roster"]);
         for name in [
             "session_message_send",
             "agent_delegate",
@@ -1563,7 +1389,7 @@ mod tests {
             "command_request",
             "context_note_write",
         ] {
-            assert!(!DESKTOP_SESSION_ALLOWLIST.contains(&name), "{name}");
+            assert!(!desktop_session_allowlist().contains(&name), "{name}");
         }
     }
 
@@ -1572,11 +1398,11 @@ mod tests {
     #[test]
     fn the_scope_allowlists_are_all_different() {
         let lists: [(&str, &[&str]); 5] = [
-            ("desktop", DESKTOP_SESSION_ALLOWLIST),
-            ("spark", SPARK_READONLY_ALLOWLIST),
-            ("handoff", HANDOFF_ALLOWLIST),
-            ("tasks", TASKS_ALLOWLIST),
-            ("session", SESSION_ALLOWLIST),
+            ("desktop", desktop_session_allowlist()),
+            ("spark", spark_readonly_allowlist()),
+            ("handoff", handoff_allowlist()),
+            ("tasks", tasks_allowlist()),
+            ("session", session_allowlist()),
         ];
         for (i, (a, la)) in lists.iter().enumerate() {
             for (b, lb) in lists.iter().skip(i + 1) {
@@ -1602,9 +1428,9 @@ mod tests {
     #[test]
     fn review_decisions_are_closed_to_every_scoped_key_and_need_the_owner_through_a_connector() {
         for (name, list) in [
-            ("spark", SPARK_READONLY_ALLOWLIST),
-            ("handoff", HANDOFF_ALLOWLIST),
-            ("tasks", TASKS_ALLOWLIST),
+            ("spark", spark_readonly_allowlist()),
+            ("handoff", handoff_allowlist()),
+            ("tasks", tasks_allowlist()),
         ] {
             assert!(
                 !list.contains(&"note_review"),
@@ -1621,9 +1447,9 @@ mod tests {
     #[test]
     fn the_activity_view_is_not_served_to_a_scoped_key() {
         for (name, list) in [
-            ("spark", SPARK_READONLY_ALLOWLIST),
-            ("handoff", HANDOFF_ALLOWLIST),
-            ("tasks", TASKS_ALLOWLIST),
+            ("spark", spark_readonly_allowlist()),
+            ("handoff", handoff_allowlist()),
+            ("tasks", tasks_allowlist()),
         ] {
             assert!(
                 !list.contains(&"task_activity"),
@@ -1906,11 +1732,11 @@ mod tests {
         );
 
         let mut args = forged();
-        mark_scope(&mut args, Some(SPARK_READONLY_ALLOWLIST), None);
+        mark_scope(&mut args, Some(spark_readonly_allowlist()), None);
         assert!(args.get(handoff).is_none() && args.get(tasks).is_none());
 
         let mut args = forged();
-        mark_scope(&mut args, Some(TASKS_ALLOWLIST), None);
+        mark_scope(&mut args, Some(tasks_allowlist()), None);
         assert_eq!(args[tasks], true);
         assert!(
             args.get(handoff).is_none(),
@@ -1918,7 +1744,7 @@ mod tests {
         );
 
         let mut args = forged();
-        mark_scope(&mut args, Some(HANDOFF_ALLOWLIST), None);
+        mark_scope(&mut args, Some(handoff_allowlist()), None);
         assert_eq!(args[handoff], true);
         assert!(
             args.get(tasks).is_none(),
@@ -1929,10 +1755,11 @@ mod tests {
     #[tokio::test]
     async fn asking_hq_is_open_to_the_handoff_key_and_closed_to_the_spark_key() {
         assert!(
-            HANDOFF_ALLOWLIST.contains(&"hq_ask") && HANDOFF_ALLOWLIST.contains(&"hq_ask_result")
+            handoff_allowlist().contains(&"hq_ask")
+                && handoff_allowlist().contains(&"hq_ask_result")
         );
-        assert!(!SPARK_READONLY_ALLOWLIST.contains(&"hq_ask"));
-        assert!(!SPARK_READONLY_ALLOWLIST.contains(&"hq_ask_result"));
+        assert!(!spark_readonly_allowlist().contains(&"hq_ask"));
+        assert!(!spark_readonly_allowlist().contains(&"hq_ask_result"));
 
         let mut registry = ToolRegistry::new();
         for name in ["hq_ask", "hq_ask_result"] {
@@ -1943,9 +1770,9 @@ mod tests {
             let call = serde_json::json!({"tool": name, "args": {}});
             let map = call.as_object().unwrap().clone();
             let spark =
-                handle_call(&registry, Some(&map), &db, Some(SPARK_READONLY_ALLOWLIST)).await;
+                handle_call(&registry, Some(&map), &db, Some(spark_readonly_allowlist())).await;
             assert!(spark.is_err(), "spark must not reach {name}");
-            let handoff = handle_call(&registry, Some(&map), &db, Some(HANDOFF_ALLOWLIST)).await;
+            let handoff = handle_call(&registry, Some(&map), &db, Some(handoff_allowlist())).await;
             assert!(handoff.is_ok(), "handoff reaches {name}");
         }
     }
@@ -1957,10 +1784,10 @@ mod tests {
         mark_scope(&mut args, None, None);
         assert!(args.get(key).is_none(), "owner calls carry no marker");
         let mut args = serde_json::json!({ key: true });
-        mark_scope(&mut args, Some(SPARK_READONLY_ALLOWLIST), None);
+        mark_scope(&mut args, Some(spark_readonly_allowlist()), None);
         assert!(args.get(key).is_none(), "a forged marker is stripped");
         let mut args = serde_json::json!({});
-        mark_scope(&mut args, Some(HANDOFF_ALLOWLIST), None);
+        mark_scope(&mut args, Some(handoff_allowlist()), None);
         assert_eq!(args[key], true);
     }
 
@@ -2021,19 +1848,19 @@ mod tests {
         let denied = serde_json::json!({"tool": "task_delete", "args": {}});
         let map = denied.as_object().unwrap().clone();
         assert!(
-            handle_call(&registry, Some(&map), &db, Some(HANDOFF_ALLOWLIST))
+            handle_call(&registry, Some(&map), &db, Some(handoff_allowlist()))
                 .await
                 .is_err()
         );
         let allowed = serde_json::json!({"tool": "task_create", "args": {}});
         let map = allowed.as_object().unwrap().clone();
         assert!(
-            handle_call(&registry, Some(&map), &db, Some(HANDOFF_ALLOWLIST))
+            handle_call(&registry, Some(&map), &db, Some(handoff_allowlist()))
                 .await
                 .is_ok()
         );
 
-        let text = discover_everything(&registry, Some(HANDOFF_ALLOWLIST));
+        let text = discover_everything(&registry, Some(handoff_allowlist()));
         assert!(text.contains("task_create") && !text.contains("task_delete"));
     }
 
@@ -2268,7 +2095,7 @@ mod tests {
             let call = serde_json::json!({"tool": tool, "args": {}});
             call.as_object().unwrap().clone()
         };
-        let allowed = Some(PRESENCE_ALLOWLIST);
+        let allowed = Some(presence_allowlist());
 
         let refused = handle_call(&registry, Some(&call("vault_read")), &db, allowed).await;
         assert!(refused.is_err());
@@ -2572,11 +2399,11 @@ mod tests {
     }
 
     /// Everything a launched helper's own token can call, spelled out. Adding a tool to
-    /// `SESSION_ALLOWLIST` widens what every helper holds, a strict one included, so it fails here
+    /// `session_allowlist()` widens what every helper holds, a strict one included, so it fails here
     /// until whoever adds it has read this list and changed it on purpose.
     #[test]
     fn the_whole_of_what_a_helper_can_call_is_pinned() {
-        let mut have: Vec<&str> = SESSION_ALLOWLIST.to_vec();
+        let mut have: Vec<&str> = session_allowlist().to_vec();
         have.sort_unstable();
         let mut want = vec![
             "agent_delegate",
@@ -2608,8 +2435,13 @@ mod tests {
             "task_comment_add",
             "task_comment_list",
             "task_get",
+            "task_heartbeat",
+            "task_history",
             "task_list",
+            "task_release",
             "team_roster",
+            // Reviewed: reads the role catalogue and scores a plan; starts and writes nothing.
+            "team_template",
         ];
         want.sort_unstable();
         assert_eq!(
@@ -2630,7 +2462,7 @@ mod tests {
             "google",
         ] {
             assert!(
-                SESSION_ALLOWLIST
+                session_allowlist()
                     .iter()
                     .all(|t| !t.starts_with(family) || *t == "harness_session_publish"),
                 "{family}"
@@ -2647,21 +2479,21 @@ mod tests {
             "harness_session_spawn",
             "hq_ask",
         ] {
-            assert!(!SESSION_ALLOWLIST.contains(&denied), "{denied}");
+            assert!(!session_allowlist().contains(&denied), "{denied}");
         }
         assert!(
-            SESSION_ALLOWLIST.contains(&"report_blocked"),
+            session_allowlist().contains(&"report_blocked"),
             "a helper must be able to say it is stuck"
         );
-        assert!(SESSION_ALLOWLIST.contains(&"task_comment_add"));
-        assert!(SESSION_ALLOWLIST.contains(&"context_read"));
+        assert!(session_allowlist().contains(&"task_comment_add"));
+        assert!(session_allowlist().contains(&"context_read"));
         assert!(
-            SESSION_ALLOWLIST.contains(&"context_note_write"),
+            session_allowlist().contains(&"context_note_write"),
             "a helper must be able to put its result in a note beside the ones its task names"
         );
-        assert!(SESSION_ALLOWLIST.contains(&"harness_session_request_merge"));
+        assert!(session_allowlist().contains(&"harness_session_request_merge"));
         assert!(
-            SESSION_ALLOWLIST.contains(&"sandbox_request"),
+            session_allowlist().contains(&"sandbox_request"),
             "a helper must be able to ask for the access its sandbox denies"
         );
     }
@@ -2673,6 +2505,8 @@ mod tests {
         for tool in [
             "task_comment_add",
             "task_get",
+            "task_heartbeat",
+            "task_history",
             "context_orient",
             "context_search",
             "context_read",
@@ -2688,14 +2522,14 @@ mod tests {
         ] {
             assert!(text.contains(tool), "{tool}");
             assert!(
-                SESSION_ALLOWLIST.contains(&tool),
+                session_allowlist().contains(&tool),
                 "{tool} is not open to a helper"
             );
         }
         // ... and the ones it is told to leave alone are not.
-        for tool in ["task_update", "task_release", "task_claim", "vault_read"] {
+        for tool in ["task_update", "task_claim", "vault_read"] {
             assert!(text.contains(tool), "{tool}");
-            assert!(!SESSION_ALLOWLIST.contains(&tool), "{tool}");
+            assert!(!session_allowlist().contains(&tool), "{tool}");
         }
     }
 
@@ -2703,18 +2537,15 @@ mod tests {
     /// may call, and none of the ones that push work out.
     #[test]
     fn the_tools_answered_without_a_dialog_are_on_the_session_list() {
-        for tool in hq_tools::harness_session::policy::OWN_TOOLS_WITHOUT_ASKING {
-            assert!(SESSION_ALLOWLIST.contains(tool), "{tool}");
+        for tool in hq_tool_api::traits::names(Trait::OwnToolNoAsk) {
+            assert!(session_allowlist().contains(tool), "{tool}");
         }
         for tool in [
             "harness_session_publish",
             "harness_session_request_merge",
             "agent_delegate",
         ] {
-            assert!(
-                !hq_tools::harness_session::policy::OWN_TOOLS_WITHOUT_ASKING.contains(&tool),
-                "{tool} still asks"
-            );
+            assert!(!traits::has(tool, Trait::OwnToolNoAsk), "{tool} still asks");
         }
     }
 }

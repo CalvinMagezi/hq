@@ -576,12 +576,61 @@ pub fn release(
     summary: &str,
     ttl_secs: i64,
 ) -> Result<Released> {
-    if let Some(status) = status {
-        validate_status(status)?;
-    }
     in_write_tx(conn, |conn| {
         let lease =
             lease_for_token(conn, token)?.ok_or_else(|| anyhow::anyhow!("unknown lease token"))?;
+        release_lease(conn, lease, status, summary, ttl_secs)
+    })
+}
+
+/// Marks a spawned session's own open lease alive. A launched session never holds a token (HQ
+/// opened its lease, `open_for_session`), so it is found by the session id HQ proved, and only
+/// ever its own. Errors when the session holds no open lease.
+pub fn heartbeat_session(conn: &Connection, harness_session_id: &str) -> Result<WorkSession> {
+    in_write_tx(conn, |conn| {
+        let lease = lease_for_session(conn, harness_session_id)?.ok_or_else(|| {
+            anyhow::anyhow!("this session holds no work lease (it may have released it already)")
+        })?;
+        conn.execute(
+            "UPDATE task_work_sessions SET last_heartbeat_at = datetime('now') WHERE id = ?1",
+            params![lease.id],
+        )?;
+        conn.query_row(
+            &format!("SELECT {LEASE_COLS} FROM task_work_sessions WHERE id = ?1"),
+            params![lease.id],
+            row_to_lease,
+        )
+        .map_err(Into::into)
+    })
+}
+
+/// [`release`] for a spawned session's own open lease, found by the session id HQ proved.
+pub fn release_session(
+    conn: &Connection,
+    harness_session_id: &str,
+    status: Option<&str>,
+    summary: &str,
+    ttl_secs: i64,
+) -> Result<Released> {
+    in_write_tx(conn, |conn| {
+        let lease = lease_for_session(conn, harness_session_id)?.ok_or_else(|| {
+            anyhow::anyhow!("this session holds no work lease (it may have released it already)")
+        })?;
+        release_lease(conn, lease, status, summary, ttl_secs)
+    })
+}
+
+fn release_lease(
+    conn: &Connection,
+    lease: WorkSession,
+    status: Option<&str>,
+    summary: &str,
+    ttl_secs: i64,
+) -> Result<Released> {
+    if let Some(status) = status {
+        validate_status(status)?;
+    }
+    {
         let may_change_status = match (&lease.ended_at, lease.end_reason.as_deref()) {
             (None, _) => {
                 let silent: bool = conn.query_row(
@@ -674,7 +723,7 @@ pub fn release(
             current: may_change_status,
             verification_queued,
         })
-    })
+    }
 }
 
 /// The first non-empty line of a summary, for the short reason a task is blocked.

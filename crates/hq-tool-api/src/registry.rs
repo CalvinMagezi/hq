@@ -57,6 +57,21 @@ pub trait HqTool: Send + Sync {
     /// Only called when `validate` returns `ValidationResult::Ok`.
     async fn execute(&self, args: Value) -> Result<Value>;
 
+    /// The Rust type behind this tool, as `std::any::type_name` spells it. A test reads it to
+    /// prove that every tool type in the source is built by the one catalogue
+    /// (`hq-tool-catalogue/tests/wiring.rs`). Leave it as is.
+    fn type_label(&self) -> &'static str {
+        std::any::type_name::<Self>()
+    }
+
+    /// What this tool is to the policy code (which keys reach it, whether its result taints a
+    /// session, whether the owner must approve it). `None` is a tool with no row in
+    /// [`crate::traits`], which a test refuses. A tool whose name is not fixed (a remote MCP
+    /// server's) overrides this.
+    fn traits(&self) -> Option<crate::traits::TraitSet> {
+        crate::traits::traits_of(self.name())
+    }
+
     /// Optional category tag used for filtering in `discover`.
     fn category(&self) -> &str {
         "general"

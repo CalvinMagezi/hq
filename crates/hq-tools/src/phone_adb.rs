@@ -341,9 +341,7 @@ impl HqTool for PhoneAdbTool {
         };
         // Governance marks every call from the owner's own chat. A caller that never passed it (the
         // MCP gateway) may look and stop, and nothing else.
-        if !matches!(action.as_str(), "status" | "stop") && !owner_attestation::granted(&args) {
-            bail!(owner_attestation::REFUSED);
-        }
+        owner_attestation::require_when(!matches!(action.as_str(), "status" | "stop"), &args)?;
         let named = word(&args, "host");
         let host = if named.is_empty() {
             blocking(crate::helper_setup::only_reachable_host).await??

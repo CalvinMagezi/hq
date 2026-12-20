@@ -64,7 +64,7 @@ impl AskTurn {
     /// not rewrite HQ's settings, switch its model or update it.
     ///
     /// A read-only connector ask loses the handoff list and every tool a connector may call only
-    /// once the owner approves it (`CONNECTOR_CONFIRM_TOOLS`): owner approval is off in ask
+    /// once the owner approves it (`connector_confirm_tools()`): owner approval is off in ask
     /// turns, so otherwise a question would read terminal panes or host files the connector
     /// cannot read directly. A full-mode connector ask already waited for the owner's approval
     /// at the gateway, so it keeps what a web chat turn has.
@@ -78,7 +78,7 @@ impl AskTurn {
             (AskScope::Handoff, _) => handoff().collect(),
             (AskScope::Connector, AskMode::ReadOnly) => handoff()
                 .chain(
-                    hq_mcp::gateway::CONNECTOR_CONFIRM_TOOLS
+                    hq_mcp::gateway::connector_confirm_tools()
                         .iter()
                         .map(|t| t.to_string()),
                 )

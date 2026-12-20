@@ -1,25 +1,18 @@
-//! MCP tool registry setup: instantiates all built-in tools.
+//! MCP tool registry setup: asks the one tool catalogue for the MCP surface.
 
 use hq_core::config::HqConfig;
 use hq_db::Database;
-use hq_tool_api::registry::{HqTool, ToolRegistry};
-use hq_tools::{
-    a2a, agents, ask, background_turns, brand, convert, github, harness_session, inbox_clear,
-    notify, prose_lint, self_update, session_search, shortcuts, skill_manage_tool, skills,
-    slash_commands, subagent_runs, system_info, task_lifecycle_settings, tasks,
-};
-use hq_tools_coding::coding;
-use hq_tools_web::{imagegen, remote_mcp, web};
-
-#[cfg(feature = "gws")]
-use hq_tools::gws;
+use hq_tool_api::registry::ToolRegistry;
+use hq_tool_catalogue::ToolServices;
 use hq_vault::VaultClient;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 /// Create the default tool registry with all built-in tools.
 ///
-/// `skills_dir` is `hq_core::skills_dir` of the vault and `agents_dir` is its `Agents/`.
+/// `skills_dir` is `hq_core::skills_dir` of the vault and `agents_dir` is its `Agents/`. Which
+/// tools exist, and which of them this surface carries, is `hq_tool_catalogue`'s list: nothing is
+/// wired here.
 pub fn create_default_registry(
     vault_client: Arc<VaultClient>,
     db: Arc<Database>,
@@ -27,154 +20,8 @@ pub fn create_default_registry(
     agents_dir: PathBuf,
     config: Option<&HqConfig>,
 ) -> ToolRegistry {
-    let vault_path = vault_client.vault_path().to_path_buf();
-    let mut tools: Vec<Box<dyn HqTool>> = Vec::new();
-
-    tools.extend(hq_tools::vault_reorg::create_vault_tools_with_reorg(
-        vault_path.clone(),
-        Some(db.clone()),
-    ));
-    tools.extend(hq_tools::context_gateway::create_context_tools(
-        vault_client.clone(),
-        db.clone(),
-    ));
-    if let Some(cfg) = config.filter(|c| c.self_update.enabled) {
-        tools.extend(self_update::create_self_update_tools(cfg, db.clone()));
-    }
-    tools.extend(harness_session::tools::create_harness_session_tools(
-        db.clone(),
-        None,
-    ));
-    tools.extend(hq_tools::host_overview::create_host_tools_with_extras(
-        db.clone(),
-    ));
-    // MCP callers hold an owner's key, so they look across every chat.
-    tools.extend(background_turns::create_background_turn_tools(
-        db.clone(),
-        None,
-    ));
-    tools.extend(subagent_runs::create_subagent_run_tools(db.clone(), None));
-    tools.push(Box::new(hq_tools::presence::PresenceTool::new(db.clone())));
-    tools.extend(tasks::create_task_tools(
-        vault_path.clone(),
-        vault_client.clone(),
-        db.clone(),
-    ));
-
-    let skills_write_approval = config.is_some_and(|c| c.governance.skills_write_approval);
-    tools.push(Box::new(skills::ListSkillsTool::new(skills_dir.clone())));
-    // The MCP server is process-wide rather than per-session, so load_skill
-    // telemetry gets one id for its lifetime, like tool_usage's "mcp-external".
-    tools.push(Box::new(skills::LoadSkillTool::with_telemetry(
-        skills_dir.clone(),
-        db.clone(),
-        format!("mcp-{}", uuid::Uuid::new_v4()),
-    )));
-    tools.push(Box::new(
-        skill_manage_tool::SkillManageTool::new(skills_dir, skills_write_approval)
-            .with_ask(db.clone()),
-    ));
-    tools.push(Box::new(task_lifecycle_settings::TaskLifecycleSetTool));
-    tools.push(Box::new(slash_commands::SlashCommandManageTool::new(
-        vault_path.clone(),
-    )));
-    tools.push(Box::new(session_search::SessionSearchTool::new(db.clone())));
-    tools.push(Box::new(session_search::HistoryRestoreTool::new(
-        db.clone(),
-    )));
-    tools.push(Box::new(agents::ListAgentsTool::new(agents_dir.clone())));
-    tools.push(Box::new(agents::LoadAgentTool::new(agents_dir)));
-    #[cfg(feature = "gws")]
-    tools.push(Box::new(gws::GoogleWorkspaceTool::new()));
-
-    let openrouter_key = config.and_then(|c| c.openrouter_api_key.clone());
-    tools.push(Box::new(imagegen::ImageGenTool::new(
-        vault_path.clone(),
-        openrouter_key,
-    )));
-    tools.extend(a2a::create_a2a_tools(db.clone()));
-    tools.extend(ask::create_ask_tools(db.clone()));
-
-    // web_search: SearxNG when configured, then the built-in keyless engines, then Brave.
-    let (searxng_url, brave_api_key, native) = config
-        .map(|c| {
-            (
-                c.searxng_url.clone(),
-                c.brave_api_key.clone(),
-                c.web_search_native,
-            )
-        })
-        .unwrap_or((None, None, true));
-    let remotes = config.map(hq_db::bridge_setup::resolve_remote_mcp);
-    web::set_search_peer(
-        config
-            .zip(remotes.as_deref())
-            .and_then(|(c, r)| c.web_search_peer_in(r))
-            .cloned(),
-    );
-    tools.push(Box::new(web::WebSearchHqTool::new(
-        searxng_url,
-        brave_api_key,
-        native,
-    )));
-    tools.push(Box::new(web::WebFetchHqTool));
-
-    tools.extend(coding::create_coding_tools());
-    // Settings: `get` is free; `set` runs only on a call the owner approved (connector card).
-    tools.push(Box::new(hq_tools::config_edit::ConfigEditTool));
-    let write_repos = config
-        .map(|c| c.github_write.repos.clone())
-        .unwrap_or_default();
-    tools.extend(github::create_github_tools(&write_repos));
-    tools.extend(system_info::create_system_info_tools(vault_path.clone()));
-    tools.extend(notify::create_notify_tools(
-        db.clone(),
-        vault_path.clone(),
-        config,
-    ));
-    tools.extend(hq_tools::wake::create_wake_tools(db.clone()));
-    tools.extend(hq_tools::handoff::create_handoff_tools(
-        db.clone(),
-        vault_path.clone(),
-    ));
-    tools.extend(inbox_clear::create_inbox_clear_tools(db.clone(), config));
-    tools.extend(hq_tools::epic_plan::create_epic_plan_tools(db.clone()));
-    tools.extend(hq_tools::identity_note::create_identity_note_tools(
-        vault_path.clone(),
-        db.clone(),
-    ));
-    // MCP callers hold an owner's key and have no chat, so a reminder from here has no thread.
-    tools.extend(hq_tools::reminders::tools::create_remind_tools(
-        db.clone(),
-        vault_path.clone(),
-        None,
-        &config.map(|c| c.reminders.clone()).unwrap_or_default(),
-    ));
-    tools.extend(convert::create_convert_tools(vault_path.clone()));
-    tools.extend(prose_lint::create_prose_lint_tools());
-    #[cfg(feature = "suite")]
-    {
-        // A helper's `office_part picture` reads the file through the host that runs it.
-        hq_tool_api::office::set_picture_source(Some(
-            hq_tools::harness_session::pictures::picture_source(db.clone()),
-        ));
-    }
-    #[cfg(feature = "suite")]
-    tools.extend(hq_tools_office::create_office_tools(
-        vault_path.clone(),
-        hq_tools::provenance::office_seam(Some(&db), &vault_path),
-    ));
-    tools.extend(brand::create_brand_tools(vault_path.clone()));
-    tools.extend(shortcuts::create_shortcut_tools(
-        vault_path.clone(),
-        db.clone(),
-    ));
-    if let Some(remotes) = &remotes {
-        let ask = config
-            .map(|c| c.governance.remote_mcp_ask)
-            .unwrap_or_default();
-        tools.extend(remote_mcp::create_remote_mcp_tools(remotes, ask));
-    }
+    let services = ToolServices::mcp(vault_client, db, skills_dir, agents_dir, config);
+    let tools = hq_tool_catalogue::build_tools(&services);
 
     let mut registry = ToolRegistry::new();
     for tool in tools {
@@ -281,7 +128,7 @@ mod tests {
         ];
         let vault = tempfile::TempDir::new().unwrap();
         let registry = real_registry(&vault);
-        let missing: Vec<_> = crate::gateway::CONNECTOR_CONFIRM_TOOLS
+        let missing: Vec<_> = crate::gateway::connector_confirm_tools()
             .iter()
             .filter(|name| registry.get(name).is_none() && !OPTIONAL.contains(name))
             .collect();
@@ -415,11 +262,11 @@ mod tests {
         let registry = real_registry(&vault);
 
         for (scope, list) in [
-            ("spark", crate::gateway::SPARK_READONLY_ALLOWLIST),
-            ("handoff", crate::gateway::HANDOFF_ALLOWLIST),
-            ("tasks", crate::gateway::TASKS_ALLOWLIST),
-            ("notes", crate::gateway::NOTES_ALLOWLIST),
-            ("presence", crate::gateway::PRESENCE_ALLOWLIST),
+            ("spark", crate::gateway::spark_readonly_allowlist()),
+            ("handoff", crate::gateway::handoff_allowlist()),
+            ("tasks", crate::gateway::tasks_allowlist()),
+            ("notes", crate::gateway::notes_allowlist()),
+            ("presence", crate::gateway::presence_allowlist()),
         ] {
             for name in list {
                 assert!(
@@ -437,7 +284,7 @@ mod tests {
         std::fs::write(vault.path().join("secret.md"), "private note").unwrap();
         let registry = real_registry(&vault);
         let db = Database::open_memory().unwrap();
-        let tasks = Some(crate::gateway::TASKS_ALLOWLIST);
+        let tasks = Some(crate::gateway::tasks_allowlist());
 
         let call = |tool: &str, args: serde_json::Value| {
             serde_json::json!({"tool": tool, "args": args})

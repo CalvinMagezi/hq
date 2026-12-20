@@ -447,7 +447,7 @@ agent_host:
   inline code, rewrites history (`git rebase`, `git checkout .`) or writes to GitHub. It denies `git push`, `git stash`, `git reset --hard`, `git clean`, `git checkout --`,
   `git restore`, `rm -r`, `env` and `printenv`; `reviewer` extends it and may also
   `git checkout --detach` and `git push`, never with `--force`, `-f`, `--force-with-lease`,
-  `--mirror` or `--delete`. `cloud-plan` extends `builder` for infrastructure work: it also allows
+  `--mirror` or `--delete`. `reader` extends `builder` for helpers that read and check: it drops the git verbs that record or move work (`add`, `commit`, `branch`, `switch`, `merge`, `cherry-pick`, `pull`) and refuses every file edit. It is no wider than `builder`, so a lead on the default policy may start one; `reviewer` is wider (it may push) and a builder lead may not. The read-only roles (explorer, planner, reviewer, verifier) use it. `cloud-plan` extends `builder` for infrastructure work: it also allows
   `terraform` fmt, validate, init, plan, version, providers and `state list`; `az` account, group and
   resource reads; `gh pr`, `run` and `issue` reads; and `kubectl` reads of pods, deployments, services,
   nodes, namespaces and events, plus `logs`. It denies `terraform apply`, `destroy`, `import`, state
@@ -458,7 +458,7 @@ agent_host:
   listed. Ask for it with `policy: cloud-plan`. An entry of the same name in your config replaces a built-in.
   HQ's own session tools are answered under every policy, `none` included: `hq_discover`, and `hq_call` of
   `report_done`, `report_blocked`, `report_review`, the task, message, roster and scoped context tools
-  (`policy::OWN_TOOLS_WITHOUT_ASKING`, a subset of the session server's own list). `harness_session_publish`,
+  (`policy::Trait::OwnToolNoAsk`, a subset of the session server's own list). `harness_session_publish`,
   `harness_session_request_merge` and `agent_delegate` still ask, and so does a gateway call whose inner tool
   the agent does not show, or one named for another server.
   A session started by another session may run only under a policy no wider than its
@@ -808,6 +808,20 @@ Each team has a row in `teams` (goal, lead, folder, status), made when its root 
 a client adds a session to it. Sessions carry its id as `team_id`, and so do in-process runs working
 a task the team owns. `team_roster` shows the row, its live counts and the in-process runs beside
 the sessions.
+
+#### Roles and team templates
+
+A role says what a helper is for: its purpose, command policy, whether it writes, which agents to
+prefer (in order) and the model on each, and a short brief. Seven ship in code (`explorer`,
+`planner`, `writer`, `builder`, `reviewer`, `verifier`, `fixer`); a file `Agents/<role>.md` in the
+vault replaces one or adds one (front matter in `crates/hq-tools/src/roles/mod.rs`). Old names map
+onto roles (`SubagentType`, `Purpose`, the `builder`/`reviewer`/`verifier` policies, the agent
+verticals). `agent_delegate { role }` fills in whatever the caller left out; what the caller names
+wins, and a role that only reads takes no `owns`. `team_template` lists the roles and three team
+shapes (research squad, build pair, feature team, editable as `Agents/templates/<name>.md`), returns
+a `plan.md` skeleton, and runs the formation gate on the parts a lead lists: fewer than two parts, a
+chain, writers whose paths meet, or low value all answer "one helper". Nothing starts a team from a
+template by itself. What is left: `docs/techdebt/team-roles-slice-one.md`.
 
 ### Refusing working directories
 
@@ -1390,12 +1404,23 @@ Not covered: a helper that goes silent while still showing `working` is the stal
 
 ## When a helper is stuck (`report_blocked`)
 
-A helper's token opens a short list of tools (`SESSION_ALLOWLIST` in `crates/hq-mcp/src/gateway.rs`), not
+A helper's token opens a short list of tools (`session_allowlist()` in `crates/hq-mcp/src/gateway.rs`), not
 the catalog, and HQ moves its task itself: ready for review when its turn ends, blocked if it exits or
 stops at an error. So a helper is told, on connect (the MCP instructions of a session token) and in the
 brief of a narrowed start (`HELPER_GUIDE`), to read notes with `context_read` (a page at a time: every result says whether it is COMPLETE or PARTIAL and where `next_offset` points, and a helper reads until it is null before judging a note, or says in its task comment which parts it did not read), to comment with
-`task_comment_add`, never to call `task_update`, `task_release` or `vault_read`, to ask for access with
-`sandbox_request`, and to say it is stuck with `report_blocked`.
+`task_comment_add`, to save where its work stands with `task_heartbeat` (a `checkpoint` of summary, next step and open
+questions; it needs no lease token, HQ finds the session's own lease), never to call `task_update` or `vault_read`, to ask
+for access with `sandbox_request`, and to say it is stuck with `report_blocked`. `task_release` is open too, on the
+session's own lease only; it ends the lease and with it the `context_*` reads, so a helper finishes with `report_done`.
+
+**Team context.** A worker a helper delegates to inherits its delegator's read scope, plus the team's vault folder
+(`Notebooks/Teams/<team id>`, opened to the lead's task too) and the `inputs` the delegator named, and only inputs the
+delegator could read itself. `context_orient` then returns a `team` block (goal, done criteria, the task above, each
+teammate's latest checkpoint); `task_history` shows one task's latest checkpoint, earlier ones, who holds it and its
+handovers, so a lead reads a member's next step while it works. A delegation without `done_criteria` is refused; its
+contract (objective, `Acceptance:` lines, inputs, deliverable) is written into the sub-task description.
+`context_related` and `context_expand` follow `[[wikilinks]]` in both directions from the note index
+(`note_links`, kept by the reconcile pass).
 
 `report_blocked(kind, reason)` marks the caller's own task blocked, waiting on the owner, and leaves HQ's
 words for the kind (`files`, `network`, `credentials`, `command`, `decision`, `other`) beside the helper's

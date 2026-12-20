@@ -2,6 +2,7 @@
 //! files are never readable, and once the session is tainted, project
 //! secrets and outbound network from bash are denied too.
 
+use hq_tool_api::traits::{self, Trait};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -12,29 +13,6 @@ use super::taint::TaintTracker;
 
 const BASH_TOOL: &str = "bash";
 
-/// Tools that change what HQ runs on; a session that read outside text must not change them.
-const TAINT_DENIED_TOOLS: &[&str] = &["model_switch"];
-
-/// Tools that can start a web chat watching a harness session.
-const WATCH_STARTING_TOOLS: &[&str] = &[
-    "harness_session_spawn",
-    // Moves the watching chat (and its Drive switch) to the helper it starts.
-    "helper_handover",
-    // Moves the watching chat to the helper on the next lane.
-    "harness_session_failover",
-    "harness_session_link",
-    "harness_session_watch",
-    "harness_session_attach",
-    "harness_session_goal",
-];
-
-/// Tools whose record a tainted turn may write only as an inference, never as something the owner said.
-const INFERRED_ONLY_TOOLS: &[&str] = &["vault_person_record_fact"];
-
-/// Answer a harness session's dialog, by option or by keys; a tainted turn may not pick an
-/// option that widens what the agent may do from now on, nor press keys at a dialog.
-const DIALOG_ANSWER_TOOLS: &[&str] = &["harness_session_answer", "harness_session_send"];
-
 /// A tainted turn's call is marked `untrusted_turn`: it may not rewrite a session's goal, and its
 /// answers to a dialog are one-time answers only. Drive itself is HQ's and is not affected.
 pub(super) fn without_default_drive(
@@ -43,9 +21,9 @@ pub(super) fn without_default_drive(
     taint: &TaintTracker,
 ) -> Value {
     if taint.is_tainted()
-        && (WATCH_STARTING_TOOLS.contains(&tool_name)
-            || DIALOG_ANSWER_TOOLS.contains(&tool_name)
-            || INFERRED_ONLY_TOOLS.contains(&tool_name))
+        && (traits::has(tool_name, Trait::WatchStarting)
+            || traits::has(tool_name, Trait::DialogAnswer)
+            || traits::has(tool_name, Trait::InferredOnly))
         && let Some(obj) = args.as_object_mut()
     {
         obj.insert(
@@ -104,7 +82,7 @@ pub(super) fn injection_verdict(
         }
         _ => {}
     }
-    if TAINT_DENIED_TOOLS.contains(&tool_name)
+    if traits::has(tool_name, Trait::TaintDenied)
         && let Some(source) = tainted_by.as_deref()
     {
         return Some(Verdict {

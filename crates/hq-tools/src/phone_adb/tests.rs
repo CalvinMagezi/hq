@@ -282,7 +282,7 @@ fn the_approval_layer_knows_the_card_and_its_title() {
     assert!(crate::approval_note::for_call(TOOL, &start()).is_some());
     assert!(crate::approval_note::for_call(TOOL, &grant()).is_none());
     assert_eq!(crate::approval_note::card_limit(TOOL), 3000);
-    assert!(owner_attestation::ATTESTED_TOOLS.contains(&TOOL));
+    assert!(owner_attestation::attested_tools().contains(&TOOL));
 }
 
 #[test]
