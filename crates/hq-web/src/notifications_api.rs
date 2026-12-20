@@ -422,13 +422,19 @@ fn notification_from_row(
         (true, false) if source_task == hq_core::types::REMINDER_SOURCE => {
             crate::reminder_actions::PENDING_ACTIONS
         }
+        // Approve and reject come with them: a client that only knows the generic approval card
+        // (the phone) answers a desk at its cap or a paused helper with them (`desk_cap_api::plain_answer`).
         (true, true) if source_task == hq_tools::desk_cap::DESK_CAP_SOURCE => &[
             hq_tools::desk_cap::RAISE_ACTION,
             hq_tools::desk_cap::STOP_ACTION,
+            "approve",
+            "reject",
         ],
         (true, true) if source_task == hq_tools::harness_session::envelope::SOURCE => &[
             crate::envelope_api::RESUME_ACTION,
             crate::envelope_api::STOP_ACTION,
+            "approve",
+            "reject",
         ],
         (true, false) if source_task == crate::pairing_pending::PAIRING_SOURCE => &["dismiss"],
         (true, true) if notice => &["dismiss"],
@@ -1006,12 +1012,13 @@ pub(crate) async fn list_notifications_handler(
 pub(crate) async fn notification_action_handler(
     State(state): State<Arc<WsState>>,
     AxumPath(id): AxumPath<String>,
-    Json(body): Json<NotificationActionRequest>,
+    Json(mut body): Json<NotificationActionRequest>,
 ) -> Response {
     let Some(val_id) = id.strip_prefix("val_") else {
         return ApiError::bad_request(format!("unrecognized notification ID format '{id}'"))
             .into_response();
     };
+    body.action = crate::desk_cap_api::plain_answer(&state.db, val_id, &body.action);
     let Some(engagement) = action_outcome(&body.action) else {
         return ApiError::bad_request(format!("unknown action '{}' for value item", body.action))
             .into_response();

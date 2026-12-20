@@ -22,8 +22,10 @@ reads outside text its calls run as they would with `governance.ask_owner: false
 turns in the "No" rows are limited before they start instead. Once such a session has read outside
 text (it is tainted, `PROMPT_INJECTION.md`) it never starts, briefs or types into a coding agent,
 and an unattended one (`/watch` firings, Drive and follow-up turns, marked
-`NativeHqHooks::unattended`) refuses every call that would ask in a chat, leaving an item in the
-owner's inbox saying what it left for them. A watch can only be set by the owner: Telegram and Discord answer
+`NativeHqHooks::unattended`) refuses every call that would ask in a chat. In a web chat it does not
+stop there: the call goes on a card in the owner's inbox and is parked (`park_raiser.rs`, at most three
+cards per turn, one per exact call), and the owner's yes resumes the chat. In any other chat it leaves
+an item in the owner's inbox saying what it left for them. A watch can only be set by the owner: Telegram and Discord answer
 nobody else, and `watch_create` asks the owner in a chat. Before every firing and every sub-agent follow-up
 turn the relay checks again that the chat is the owner's, and stops a watch (or hands the
 follow-up to the owner's inbox) when it is not.
@@ -387,9 +389,9 @@ too: they read `TaintTracker::is_not_typed` (unattended, or resumed by an answer
 
 | | Owner typed | Unattended (watch, follow-up, driver) | Resumed by an answer |
 |---|---|---|---|
-| Asks the owner, parks when unanswered | yes | no: refuses every asking call, runs no `host_run` | yes |
+| Asks the owner, parks when unanswered | yes | no wait: the call goes on a parked card (web chats, `park_raiser`); runs no `host_run` | yes |
 | Command rules (folder and command allows, unasked reads, taint) | per the chat | no allows, no unasked `host_run` | per the chat, nothing added |
-| Tools that change HQ itself (`Provenance`) | listed | withheld (`Automated`) | withheld (`Automated`) |
+| Tools that change HQ itself (`Provenance`) | listed | withheld (`Automated`) | withheld (`Automated`), except the tools of the calls the owner approved (`resume_allows`) |
 | HQ's identity note, filing into topics (`identity_refusal`, `topic_refusal`) | clean chat only | refused | refused |
 | Starting or retrying a coding job, writing its brief, its budget (`coder_unattended_start`, `not_typed_refusal`) | allowed | refused | refused |
 | Prompt counts as the owner's words | yes | no | no |

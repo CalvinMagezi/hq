@@ -44,12 +44,30 @@ pub fn reserve(
     harness: &str,
     now: i64,
 ) -> Result<Reservation> {
+    reserve_for(db, limits, budgets, harness, now, None)
+}
+
+/// [`reserve`] for a start a chat asked for (`call`: the spawn call's arguments). When the owner
+/// can be reached through that chat the refused call is parked with the card, so the owner's yes
+/// resumes the chat and the start is made again, with no message typed by the owner.
+pub fn reserve_for(
+    db: &Arc<Database>,
+    limits: &SpawnLimitsConfig,
+    budgets: &BudgetsConfig,
+    harness: &str,
+    now: i64,
+    call: Option<&serde_json::Value>,
+) -> Result<Reservation> {
     let refused = match claim(db, limits, budgets, harness, now)? {
         Ok(slot) => return Ok(slot),
         Err(refusal) => refusal,
     };
-    match ask(db, &refused)? {
+    match ask(db, &refused, call)? {
         Answer::Allowed => Ok(claim_unchecked(harness)),
+        Answer::Waiting if parked_scope(call).is_some() => bail!(
+            "{} The owner has been asked on a card in their inbox whether to allow this one start. The start is parked: when they answer, HQ continues this chat and you will be asked to make the same harness_session_spawn call again. Carry on with whatever does not depend on it.",
+            refused.message
+        ),
         Answer::Waiting => bail!(
             "{} The owner has been asked on a card in their inbox whether to allow this one start; call harness_session_spawn again with the same arguments after they answer.",
             refused.message
@@ -121,7 +139,7 @@ enum Answer {
 
 /// Spends the owner's yes for this rule, or files one card and says to wait. One yes allows one
 /// start; the card stays until answered or expired, so a retry never files a second one.
-fn ask(db: &Database, r: &Refusal) -> Result<Answer> {
+fn ask(db: &Database, r: &Refusal, call: Option<&serde_json::Value>) -> Result<Answer> {
     use hq_db::value_items::{self, ApprovalGate, RequestState};
     let key = format!("{APPROVAL_PREFIX}{}", r.kind);
     match value_items::approval_gate(db, &key)? {
@@ -143,12 +161,53 @@ fn ask(db: &Database, r: &Refusal) -> Result<Answer> {
                     r.message
                 ),
             )
-            .with_dedup_key(key)
+            .with_dedup_key(key.clone())
             .owner_only(true);
             item.expires_at = Some(chrono::Utc::now() + chrono::Duration::hours(REQUEST_TTL_HOURS));
             value_items::insert(db, &item)?;
+            park_the_call(db, &key, &item, call);
             Ok(Answer::Waiting)
         }
+    }
+}
+
+/// The chat a spawn call belongs to when it can be resumed (`web:<thread>`, set by governance and
+/// never by the model).
+fn parked_scope(call: Option<&serde_json::Value>) -> Option<&str> {
+    let scope = call?
+        .get(crate::harness_session::job_card::SCOPE_ARG)?
+        .as_str()?;
+    (scope.starts_with("web:") && scope != "web:new").then_some(scope)
+}
+
+/// Parks the refused start under the card's own key, so the owner's answer resumes the chat the
+/// same way an approval of any other call does (`hq-web` `owner_resume`). The call is parked
+/// without the runtime's keys. A failure only costs the automatic resume: the card still works.
+fn park_the_call(db: &Database, key: &str, item: &ValueItem, call: Option<&serde_json::Value>) {
+    let (Some(scope), Some(call)) = (parked_scope(call), call) else {
+        return;
+    };
+    let mut held = call.clone();
+    if let Some(map) = held.as_object_mut() {
+        map.retain(|k, _| !k.starts_with("_hq_"));
+    }
+    let Ok(args_json) = serde_json::to_string(&held) else {
+        return;
+    };
+    let expires = item.expires_at.map_or(
+        chrono::Utc::now().timestamp() + REQUEST_TTL_HOURS * SECS_PER_HOUR,
+        |at| at.timestamp(),
+    );
+    if let Err(e) = hq_db::parked_calls::park(
+        db,
+        scope,
+        key,
+        "harness_session_spawn",
+        &args_json,
+        false,
+        expires,
+    ) {
+        warn!(%e, "spawn limit: parking the refused start failed");
     }
 }
 
@@ -708,6 +767,36 @@ mod tests {
         let held = reserve(&db, &l, &b, TEST_HARNESS, NOW_HOUR_SECS).unwrap();
         assert!(reserve(&db, &l, &b, TEST_HARNESS, NOW_HOUR_SECS).is_err());
         drop(held);
+    }
+
+    /// A start a chat asked for is parked with its card, so the owner's yes resumes that chat and the
+    /// start is made again; a start with no chat behind it only files the card.
+    #[test]
+    fn a_refused_start_from_a_chat_is_parked_with_its_card() {
+        let call = |scope: &str| {
+            serde_json::json!({
+                "harness": "claude-code",
+                "prompt": "fix it",
+                crate::harness_session::job_card::SCOPE_ARG: scope,
+            })
+        };
+        for (scope, parked) in [("web:t1", 1), ("web:new", 0), ("relay:telegram:42", 0)] {
+            let db = Arc::new(Database::open_memory().unwrap());
+            add_session(&db, "busy");
+            let (l, b) = (limits(1, 100), BudgetsConfig::default());
+            let err = reserve_for(&db, &l, &b, TEST_HARNESS, NOW_HOUR_SECS, Some(&call(scope)))
+                .unwrap_err()
+                .to_string();
+            let rows = hq_db::parked_calls::list_parked(&db).unwrap();
+            assert_eq!(rows.len(), parked, "{scope}");
+            assert_eq!(err.contains("The start is parked"), parked == 1, "{err}");
+            if let Some(row) = rows.first() {
+                assert_eq!(row.tool, "harness_session_spawn");
+                assert_eq!(row.dedup_key, format!("{APPROVAL_PREFIX}live"));
+                assert!(!row.args_json.contains("_hq_"), "{}", row.args_json);
+                assert!(row.args_json.contains("fix it"));
+            }
+        }
     }
 
     #[test]

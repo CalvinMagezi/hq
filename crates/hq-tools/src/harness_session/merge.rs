@@ -124,14 +124,25 @@ async fn call(host: &Host, ask: MergeAsk) -> Result<MergeOutcome> {
         .map_err(|e| anyhow::anyhow!("{}", with_owner_route(&e.to_string())))
 }
 
-/// A helper's request is for the default branch only. When that is what stopped it, the helper
-/// is told the owner's chat can still merge it, on one card that names the branches.
+/// A helper's request is for the default branch only, and for a pull request that passes every
+/// rule. When the base or a long-lived head, or a failed check, no checks or a merge commit
+/// stopped it, the helper is told the owner's chat can still merge it, on one card that names
+/// the branches or says plainly which exception the owner accepts.
 pub(crate) fn with_owner_route(reason: &str) -> String {
-    use hq_core::merge_check::{Block, classify};
+    use hq_core::merge_check::{Block, Waiver, classify, waiver_for};
     match classify(reason) {
         Block::WrongBase | Block::Protected => format!(
             "{reason} Do not retry. Tell the owner they can ask HQ's main chat to merge it: it asks them once, on a card that names both branches."
         ),
+        _ if matches!(
+            waiver_for(reason),
+            Some(Waiver::NoChecks | Waiver::FailedChecks | Waiver::MergeCommit)
+        ) =>
+        {
+            format!(
+                "{reason} Do not retry. If the owner wants it merged anyway, they can ask HQ's main chat: it asks them once, on a card that says which exception they are approving."
+            )
+        }
         _ => reason.to_string(),
     }
 }
@@ -159,8 +170,7 @@ fn refuse_early(cfg: &PublishConfig, pr: &str) -> Result<(String, u64)> {
         bail!(
             "merging for helpers is turned off. Do not retry. Tell the owner they can ask HQ's main \
              chat to merge {pr} (it reads the pull request and asks them once, no setting needed), \
-             or set agent_host.publish.merge.enabled: true and list the repository in \
-             agent_host.publish.merge.repos (or publish.repos) in the HQ config, then ask you again"
+             and that works from their phone"
         );
     }
     let Some((repo, number)) = parse_pr_ref(pr) else {
@@ -195,6 +205,7 @@ pub(super) async fn request_merge_for(
         credit: None,
         any_branch: false,
         approved_base: None,
+        waive: Vec::new(),
     };
     let ready = call(&host, read).await?;
     if !ready.repo.eq_ignore_ascii_case(&repo) || ready.number != number {
@@ -214,6 +225,7 @@ pub(super) async fn request_merge_for(
                 credit: cfg.contributor.credit_for(&repo),
                 any_branch: false,
                 approved_base: None,
+                waive: Vec::new(),
                 repo,
                 number,
                 approved_sha: Some(ready.head_sha.clone()),

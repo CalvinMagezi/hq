@@ -22,10 +22,13 @@ fn set(path: &Path, key: &str, value: Value) -> Result<Value> {
 
 #[test]
 fn the_list_holds_nothing_that_widens_what_hq_may_do_or_reveals_a_secret() {
-    for k in KEYS {
+    // The one repository list of `github_write` is the single exception (owner-asked, 2026-12-20):
+    // a refusal "that repository is not allowed" has to have a way through from the phone, and the
+    // owner's card names the repository. Nothing else of `github_write` may be listed.
+    for k in KEYS.iter().filter(|k| k.path != "github_write.repos") {
         for banned in [
-            "governance",
             "github_write",
+            "governance",
             "skills",
             "token",
             "key",
@@ -88,7 +91,7 @@ fn a_key_that_is_not_listed_is_refused_and_nothing_changes() {
     for key in [
         "governance.ask_owner",
         "web_token",
-        "github_write.repos",
+        "github_write.token",
         "web_allowed_origins",
         "skills.builtin.off",
     ] {
@@ -317,6 +320,7 @@ fn the_only_host_settings_the_chat_may_change_are_the_sandbox_ones_and_merge_on_
             "agent_host.sandbox.strict_paths",
             "agent_host.sandbox.allow_domains",
             "agent_host.publish.merge.on_green",
+            "agent_host.publish.repos",
         ]
     );
 }
@@ -367,6 +371,34 @@ fn merge_on_green_is_a_list_of_repositories_and_its_card_says_what_it_allows() {
         !off.contains("NO CARD"),
         "turning it off is not a warning: {off}"
     );
+}
+
+/// A refusal that says "that repository is not allowed" has a way through from the phone: the owner
+/// allows one named repository on a card that says what it lets HQ do. Nothing else about publishing
+/// or writing can be set this way.
+#[test]
+fn a_repository_can_be_allowed_for_writing_and_publishing_on_a_card() {
+    let (_dir, path) = file_with("theme: dark\n");
+    for key in ["github_write.repos", "agent_host.publish.repos"] {
+        assert!(set(&path, key, json!(["not a repo"])).is_err(), "{key}");
+        set(&path, key, json!(["Acme/App"])).unwrap();
+        let card =
+            describe_config(&json!({"action": "set", "key": key, "value": ["acme/app"]})).unwrap();
+        assert!(card.contains("lets HQ"), "{key}: {card}");
+    }
+    let config = HqConfig::load_from_path(&path).unwrap();
+    assert_eq!(config.github_write.repos, ["Acme/App"]);
+    assert_eq!(config.agent_host.publish.repos, ["Acme/App"]);
+    // Nothing that turns publishing or merging on or off, or lifts a size or day limit.
+    for key in [
+        "agent_host.publish.enabled",
+        "agent_host.publish.merge.enabled",
+        "agent_host.publish.max_files",
+        "agent_host.publish.ask_first",
+        "agent_host.publish.never_merge",
+    ] {
+        assert!(set(&path, key, json!(true)).is_err(), "{key}");
+    }
 }
 
 #[test]

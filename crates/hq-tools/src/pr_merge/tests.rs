@@ -66,6 +66,19 @@ impl Fixture {
         .unwrap();
     }
 
+    /// A plan whose read set aside one rule the owner may accept.
+    fn set_with_exception(&self, n: u64, sha: &str, rule: &str, detail: &str) {
+        let plan = plan(self.repo, n, sha)
+            .replace(r#""checks":["ci","lint"]"#, r#""checks":["ci"]"#)
+            .replace(
+                r#""merged":false"#,
+                &format!(
+                    r#""merged":false,"exceptions":[{{"rule":"{rule}","detail":"{detail}"}}]"#
+                ),
+            );
+        std::fs::write(self.dir.path().join(format!("plan_{n}.json")), plan).unwrap();
+    }
+
     fn fail_read(&self, n: u64, message: &str) {
         std::fs::write(
             self.dir.path().join(format!("error_{n}.json")),
@@ -103,6 +116,7 @@ impl Fixture {
                 repo: self.repo.into(),
                 number: *n,
                 sha: None,
+                waive: Vec::new(),
             })
             .collect();
         let host = self.host();
@@ -117,12 +131,17 @@ impl Fixture {
     }
 
     async fn merge(&self, ns: &[(u64, &str)]) -> Value {
+        self.merge_waiving(ns, &[]).await
+    }
+
+    async fn merge_waiving(&self, ns: &[(u64, &str)], waive: &[Waiver]) -> Value {
         let reqs: Vec<Req> = ns
             .iter()
             .map(|(n, sha)| Req {
                 repo: self.repo.into(),
                 number: *n,
                 sha: Some(sha.to_string()),
+                waive: waive.to_vec(),
             })
             .collect();
         let host = self.host();
@@ -280,6 +299,7 @@ fn the_card_shows_what_was_read_and_not_what_the_model_says() {
         checks: vec!["ci".into(), "lint".into()],
         merged: false,
         files: None,
+        exceptions: Vec::new(),
     };
     let args = merge_args(repo, &[(3, SHA)]);
     // Never checked: the owner is not asked.
@@ -300,6 +320,16 @@ fn the_card_shows_what_was_read_and_not_what_the_model_says() {
         assert!(text.contains(want), "{want} in {text}");
     }
     assert_eq!(card_text(&args).unwrap().unwrap(), text, "stable text");
+
+    // Checking the same commit again while the card waits must not change the card: the time of
+    // the read is part of what the approval binds.
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    remember(&o(SHA), Some("laptop"));
+    assert_eq!(
+        card_text(&args).unwrap().unwrap(),
+        text,
+        "same commit, same card"
+    );
 
     // The model names a commit that was not read: refused, not asked.
     let other = card_text(&merge_args(repo, &[(3, NEW_SHA)])).unwrap_err();
@@ -523,7 +553,95 @@ fn a_helper_stopped_by_the_base_branch_is_pointed_at_the_owners_card() {
         "staging is a protected branch and is never merged from; ask the owner to merge it by hand",
     );
     assert!(head.contains("ask HQ's main chat"), "{head}");
-    // Other refusals are left as they are.
+    // A red check can be accepted by the owner on the card; a running check is only waited for.
     let red = with_owner_route("checks failed: lint");
-    assert_eq!(red, "checks failed: lint");
+    assert!(
+        red.starts_with("checks failed: lint") && red.contains("approving"),
+        "{red}"
+    );
+    let running = with_owner_route("checks still running: ci");
+    assert_eq!(running, "checks still running: ci");
+    let draft = with_owner_route("the pull request is a draft; mark it ready for review first");
+    assert!(!draft.contains("main chat"), "{draft}");
+}
+
+#[tokio::test]
+async fn a_red_check_the_owner_accepts_is_checked_carded_and_merged_with_the_exception_named() {
+    // The dead end this fixes: a pull request with a failed check (or no CI at all) was refused
+    // and the owner told to merge it on GitHub. Now the refusal says the owner can accept it, and
+    // the card names exactly what they accept.
+    let f = fixture("acme/red-check");
+    f.fail_read(90, "checks failed: lint");
+    let said = f.check(&PublishConfig::default(), &[90]).await;
+    assert_eq!(said["refused"][0]["owner_can_accept"], "failed_checks");
+    assert!(
+        said["next"]
+            .as_str()
+            .unwrap()
+            .contains("accepts that exception")
+    );
+
+    // A read made with the waiver passes and remembers the exception.
+    std::fs::remove_file(f.dir.path().join("error_90.json")).unwrap();
+    f.set_with_exception(90, SHA, "failed_checks", "checks failed: lint");
+    let reqs = vec![Req {
+        repo: f.repo.into(),
+        number: 90,
+        sha: None,
+        waive: vec![Waiver::FailedChecks],
+    }];
+    let host = f.host();
+    let open = move |_: Option<&str>| Ok(host.clone());
+    let mut hosts = Hosts {
+        open: &open,
+        made: HashMap::new(),
+    };
+    let said = check_with(&f.db, &PublishConfig::default(), &reqs, None, &mut hosts)
+        .await
+        .unwrap();
+    assert_eq!(
+        said["ready"][0]["exceptions"][0]["rule"], "failed_checks",
+        "{said}"
+    );
+    assert!(f.calls().contains("\"waive\":[\"failed_checks\"]"));
+
+    // A merge call that does not name the rule is not carded: the owner is never asked about
+    // an exception the call did not spell out.
+    let err = card_text(&merge_args(f.repo, &[(90, SHA)])).unwrap_err();
+    assert!(err.downcast_ref::<Refusal>().is_some(), "{err}");
+    assert!(err.to_string().contains("waive"), "{err}");
+
+    let args = json!({"action": "merge", "prs": [{"pr": f.pr(90), "sha": SHA, "waive": ["failed_checks"]}]});
+    let text = card_text(&args).unwrap().unwrap();
+    assert!(
+        text.contains("You are approving an exception: a check has failed"),
+        "{text}"
+    );
+    assert!(text.contains("lint"), "{text}");
+    assert!(text.contains("checks passed: ci"), "{text}");
+
+    // The merge hands the host exactly the rule the read found and the call named.
+    let done = f
+        .merge_waiving(&[(90, SHA)], &[Waiver::FailedChecks, Waiver::NoChecks])
+        .await;
+    assert_eq!(done["merged"].as_array().unwrap().len(), 1, "{done}");
+    let calls = f.calls();
+    let last = calls.lines().last().unwrap();
+    assert!(last.contains("\"waive\":[\"failed_checks\"]"), "{last}");
+    assert!(!last.contains("no_checks"), "{last}");
+}
+
+#[test]
+fn an_unknown_waiver_word_is_an_error_and_a_draft_has_no_waiver() {
+    let args = json!({"action": "check", "prs": [{"pr": "acme/w#1", "waive": ["failed_check"]}]});
+    assert!(
+        requests(&args)
+            .unwrap_err()
+            .to_string()
+            .contains("not a rule the owner can set aside")
+    );
+    let args = json!({"action": "check", "prs": [{"pr": "acme/w#1", "waive": ["draft"]}]});
+    assert!(requests(&args).is_err());
+    let args = json!({"action": "check", "prs": [{"pr": "acme/w#1", "waive": "failed_checks"}]});
+    assert!(requests(&args).is_err());
 }

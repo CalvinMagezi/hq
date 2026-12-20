@@ -533,6 +533,17 @@ impl OwnerApproval {
     /// or already declined is left alone and reported, so asking twice never makes two cards.
     /// Only a chat that can be resumed (`web:<thread>`) takes one.
     pub fn raise_parked(&self, tool: &str, args: &Value) -> Result<Raised, String> {
+        self.raise_parked_as(tool, args, false)
+    }
+
+    /// [`Self::raise_parked`] for a turn that had read outside text (`tainted`): the parked call
+    /// then says so, so the owner's yes is not voided because the chat it resumes in is tainted too.
+    pub fn raise_parked_as(
+        &self,
+        tool: &str,
+        args: &Value,
+        tainted: bool,
+    ) -> Result<Raised, String> {
         if !self.scope.starts_with(WEB_SCOPE_PREFIX) || self.scope == "web:new" {
             return Err(
                 "this chat cannot be resumed, so a card made for it would never run".into(),
@@ -557,12 +568,12 @@ impl OwnerApproval {
             why: hq_db::owner_approvals::Why::Policy,
             ..AskedBecause::default()
         };
-        super::parked::reserve(self, tool, args, &key, false)?;
+        super::parked::reserve(self, tool, args, &key, tainted)?;
         if let Err(refused) = self.ask(tool, args, &key, stored.as_deref(), because, None) {
             super::parked::unreserve(self, &key);
             return Err(refused);
         }
-        if super::parked::park(self, tool, args, &key, false).is_none() {
+        if super::parked::park(self, tool, args, &key, tainted).is_none() {
             super::parked::unreserve(self, &key);
             return Err(
                 "this chat cannot be resumed, so a card made for it would never run".into(),

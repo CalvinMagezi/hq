@@ -109,6 +109,9 @@ pub(super) struct PrMergeParams {
     /// The base branch on that card; a pull request retargeted since is not merged.
     #[serde(default)]
     pub(super) approved_base: Option<String>,
+    /// Rules the owner set aside on the card (`hq_core::merge_check::Waiver` words).
+    #[serde(default)]
+    pub(super) waive: Vec<String>,
 }
 
 #[derive(Deserialize)]

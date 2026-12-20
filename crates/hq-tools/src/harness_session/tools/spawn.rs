@@ -467,12 +467,13 @@ impl HarnessSessionSpawnTool {
         // A start that joins no team claims a slot here, after any folder approval, and keeps
         // it only until the session row is written, so a waiting approval never blocks others.
         let slot = match &team {
-            None => Some(crate::harness_session::spawn_limits::reserve(
+            None => Some(crate::harness_session::spawn_limits::reserve_for(
                 &self.db,
                 &cfg.agent_host.spawn_limits,
                 &cfg.budgets,
                 &harness,
                 chrono::Utc::now().timestamp(),
+                Some(&args),
             )?),
             Some(_) => None,
         };
@@ -774,12 +775,13 @@ impl HarnessSessionSpawnTool {
                 crate::harness_session::edge::HOST
             );
         }
-        let slot = crate::harness_session::spawn_limits::reserve(
+        let slot = crate::harness_session::spawn_limits::reserve_for(
             &self.db,
             &cfg.agent_host.spawn_limits,
             &cfg.budgets,
             crate::harness_session::edge::HARNESS,
             chrono::Utc::now().timestamp(),
+            Some(args),
         )?;
         // The native coder is a helper too: it counts toward the shared ceiling (`admit`).
         let helper_slot = crate::harness_session::admit::claim(

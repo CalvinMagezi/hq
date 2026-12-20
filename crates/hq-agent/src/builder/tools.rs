@@ -56,6 +56,11 @@ impl SessionBuilder {
             ChatTurn {
                 identity: self.identity.clone(),
                 provenance: self.provenance(),
+                allowed: if self.resumed_by_answer {
+                    self.resume_allows.clone()
+                } else {
+                    Vec::new()
+                },
             },
             session_id,
             file_state,
@@ -226,6 +231,7 @@ impl SessionBuilder {
         guardian.set_denial_notifier(inbox_denial_notifier(vault_path.to_path_buf()));
         guardian.protect_vault(vault_path);
         guardian.set_owner_approval(self.owner_approval.clone());
+        guardian.set_park_raiser(self.park_approval.clone());
         guardian.set_note_provenance(note_provenance);
         guardian.set_allowed_repos(Some(self.config.github_write.repos.clone()));
         if let Some(thread) = self.identity.as_ref().and_then(|i| i.web_thread()) {
@@ -262,7 +268,10 @@ impl SessionBuilder {
         let provenance = self.provenance();
         let tools = tools
             .into_iter()
-            .filter(|t| !hq_core::self_management::is_withheld(t.name(), provenance))
+            .filter(|t| {
+                !hq_core::self_management::is_withheld(t.name(), provenance)
+                    || (self.resumed_by_answer && self.resume_allows.iter().any(|a| a == t.name()))
+            })
             .collect::<Vec<_>>();
         let slim = self.config.sends_slim_prompt();
         if tools.is_empty() {

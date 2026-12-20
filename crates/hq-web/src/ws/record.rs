@@ -279,6 +279,25 @@ impl TurnRecord {
         })
     }
 
+    /// The tools of the calls the owner approved, when their answer started this reply. The runtime
+    /// wrote them into the turn's meta (`owner_resume`), never the model. Empty on any other turn.
+    pub(super) fn resume_allowed_tools(&self) -> Vec<String> {
+        if !self.is_owner_resume_turn() {
+            return Vec::new();
+        }
+        self.driver
+            .as_ref()
+            .and_then(|d| d.get("allow_tools"))
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// The routine run this reply is, as (routine id, planned time), when a routine started it.
     pub(super) fn routine_run(&self) -> Option<(String, i64)> {
         let d = self.driver.as_ref()?;
@@ -744,6 +763,20 @@ mod tests {
             tool_call_id: id.into(),
             result: result.into(),
         }
+    }
+
+    #[test]
+    fn only_an_answer_turn_carries_the_tools_the_owner_approved() {
+        let resume = TurnRecord::with_driver(json!({
+            "mode": hq_agent::governance::parked::RESUME_MODE,
+            "allow_tools": ["config_edit", "my_tool"],
+        }));
+        assert_eq!(resume.resume_allowed_tools(), ["config_edit", "my_tool"]);
+        // The same field on any other kind of automated turn is ignored.
+        let other =
+            TurnRecord::with_driver(json!({"mode": "drive", "allow_tools": ["config_edit"]}));
+        assert!(other.resume_allowed_tools().is_empty());
+        assert!(TurnRecord::default().resume_allowed_tools().is_empty());
     }
 
     #[test]

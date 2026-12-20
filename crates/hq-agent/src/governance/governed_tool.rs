@@ -32,6 +32,8 @@ pub(super) struct GovernedTool {
     pub(super) repeat_call_tracker: RepeatCallTracker,
     pub(super) denial_notifier: Option<DenialNotifier>,
     pub(super) owner_approval: Option<Arc<super::OwnerApproval>>,
+    /// Raises a card for a call an automated turn cannot make unasked (`park_raiser.rs`).
+    pub(super) park_raiser: Option<Arc<super::park_raiser::ParkRaiser>>,
     pub(super) notified_denials: Arc<Mutex<HashSet<String>>>,
     /// Shared set of file paths read during this session. Used to warn
     /// when a write targets a file that hasn't been read first.
@@ -633,6 +635,14 @@ impl GovernedTool {
         )))
     }
 
+    /// Whether this call is of a tool that acts only on the owner's attestation and the session has
+    /// someone to ask, in any mode that does not already ask (DontAsk puts changes on a card).
+    fn attested_asks(&self) -> bool {
+        self.can_ask()
+            && !matches!(self.permission_mode, PermissionMode::DontAsk)
+            && hq_tools::owner_attestation::attested_tools().contains(&self.inner.name())
+    }
+
     fn needs_owner(&self, args: &Value) -> bool {
         !self.inner.is_read_only()
             && super::needs_owner(self.inner.name(), self.inner.category(), args)
@@ -652,6 +662,18 @@ impl GovernedTool {
             &self.taint,
             self.needs_owner(args),
         )?;
+        // Nobody is in this chat, but the owner can still be asked on their phone: the call goes on
+        // a card and the owner's yes resumes the chat, so the refusal is not the end of it.
+        if self.taint.is_unattended()
+            && let Some(raiser) = &self.park_raiser
+            && let Some(waiting) = raiser.raise(tool_name, args, self.taint.is_tainted())
+        {
+            info!(
+                tool = tool_name,
+                "unattended turn: raised a card for the owner"
+            );
+            return Some(waiting);
+        }
         self.record_denial("denial threshold exceeded under the injection policy");
         warn!(tool = tool_name, denial = %denial, "tainted session with nobody to ask");
         self.notify_denial(&denial);
@@ -795,8 +817,12 @@ impl GovernedTool {
             }
             return denial;
         };
-        let default_ask =
-            matches!(self.permission_mode, PermissionMode::Default) && self.needs_owner(args);
+        // A tool that changes HQ itself acts only on the owner's approval (`owner_attestation`),
+        // whatever the chat's permission mode: a mode that skips the ask would leave the tool
+        // refusing "only after the owner approves it" with no card to approve.
+        let default_ask = (matches!(self.permission_mode, PermissionMode::Default)
+            || self.attested_asks())
+            && self.needs_owner(args);
         let always_ask = always_ask_reason(tool_name, args).is_some()
             || host_probe_asks(tool_name, args, &self.taint);
         let tainted_ask = tainted_reason_for(tool_name, self.inner.category(), args, &self.taint)
@@ -1038,7 +1064,9 @@ impl GovernedTool {
         }
         self.set_job_scope(&mut args);
 
-        if matches!(self.permission_mode, PermissionMode::BypassPermissions) {
+        if matches!(self.permission_mode, PermissionMode::BypassPermissions)
+            && !self.attested_asks()
+        {
             return self.execute_bypassed(id, args).await;
         }
 
