@@ -48,6 +48,7 @@ pub mod failover_attempts;
 pub mod handoffs;
 pub mod helper_pauses;
 pub mod host_outages;
+pub mod hub_term;
 pub mod inbox_clear;
 pub mod inbox_prefs;
 pub mod inbox_tidy;

@@ -15,6 +15,7 @@
 mod backend;
 pub mod bridge_hosts;
 pub mod busy;
+mod hub_term;
 #[cfg(unix)]
 mod native;
 #[cfg(unix)]

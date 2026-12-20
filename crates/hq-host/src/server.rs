@@ -136,6 +136,8 @@ pub struct Server {
     restart: Arc<AtomicBool>,
     /// A new build waiting to be confirmed: `serve` starts the clock on it.
     probation: bool,
+    /// The highest hub term seen on an order (see `term_fence`).
+    fence: Arc<hq_lease::TermFence>,
     /// Held for the life of the server: one host per directory.
     _lock: File,
 }
@@ -222,6 +224,9 @@ impl Server {
             awake: None,
             restart: Arc::new(AtomicBool::new(false)),
             probation: false,
+            fence: Arc::new(hq_lease::TermFence::open(
+                dir.join(crate::term_fence::TERM_FILE),
+            )?),
             _lock: lock,
         })
     }
@@ -340,6 +345,7 @@ impl Server {
             updates: self.updates.clone(),
             updates_off: self.updates_off.clone(),
             awake: self.awake.clone(),
+            fence: self.fence.clone(),
             stop_after_reply: Cell::new(false),
         };
         let slot = Slot(open.clone());
@@ -424,6 +430,7 @@ struct Conn {
     updates: Option<Arc<crate::update::State>>,
     updates_off: Option<Arc<crate::update::Off>>,
     awake: Option<Arc<crate::AwakeBook>>,
+    fence: Arc<hq_lease::TermFence>,
     stop_after_reply: Cell<bool>,
 }
 
@@ -539,6 +546,11 @@ impl Conn {
         let mut params = req.params;
         if let Scope::Pane(name) = scope
             && let Err(e) = confine_to_pane(name, &req.method, &mut params)
+        {
+            return Response::err(id, &e.code, e.message);
+        }
+        if matches!(scope, Scope::Operator)
+            && let Err(e) = crate::term_fence::check(&self.fence, &req.method, &mut params)
         {
             return Response::err(id, &e.code, e.message);
         }
