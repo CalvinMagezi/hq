@@ -67,8 +67,45 @@ impl PrFacts {
     }
 }
 
-/// The first rule a pull request breaks, worded for the helper that asked.
+/// The first rule a pull request breaks, worded for the helper that asked. A pull request that
+/// does not aim at the default branch is refused here: a helper's request is for the default
+/// branch only. The owner's own chat uses [`judge_with`] with `any_branch`.
 pub fn judge(f: &PrFacts) -> Result<(), String> {
+    judge_with(f, false)
+}
+
+/// Branch names that stay for good in most repositories, on top of the protected ones: a merge
+/// from one of them must never delete it (GitHub's `--delete-branch` would).
+const LONG_LIVED: [&str; 10] = [
+    "staging",
+    "stage",
+    "dev",
+    "development",
+    "production",
+    "prod",
+    "trunk",
+    "next",
+    "qa",
+    "preview",
+];
+
+/// Whether `name` is a long-lived branch: protected (the default branch, `develop`, `release/...`)
+/// or one of the usual promotion branches such as `staging`.
+pub fn branch_is_long_lived(name: &str, default_branch: &str) -> bool {
+    is_protected_branch(name, Some(default_branch))
+        || LONG_LIVED.iter().any(|l| l.eq_ignore_ascii_case(name))
+}
+
+/// Whether the pull request comes from a long-lived branch, which a merge must never delete.
+pub fn head_is_long_lived(f: &PrFacts) -> bool {
+    branch_is_long_lived(&f.head_ref, &f.default_branch)
+}
+
+/// [`judge`], with `any_branch` for a merge the owner approves on a card that names both
+/// branches. Then the base may be any branch, and the head may be a long-lived one (a release
+/// from `staging` into `main`), whose merge commits are the branch's own history. What is not
+/// relaxed: open, not a draft, not from a fork, mergeable, every check passed.
+pub fn judge_with(f: &PrFacts, any_branch: bool) -> Result<(), String> {
     if f.state != "OPEN" {
         return Err(format!(
             "the pull request is {}, not open",
@@ -84,13 +121,13 @@ pub fn judge(f: &PrFacts) -> Result<(), String> {
                 .into(),
         );
     }
-    if f.base != f.default_branch {
+    if !any_branch && f.base != f.default_branch {
         return Err(format!(
             "the pull request targets {}, not the default branch {}",
             f.base, f.default_branch
         ));
     }
-    if is_protected_branch(&f.head_ref, Some(&f.default_branch)) {
+    if !any_branch && head_is_long_lived(f) {
         return Err(format!(
             "{} is a protected branch and is never merged from; ask the owner to merge it by hand",
             f.head_ref
@@ -102,7 +139,7 @@ pub fn judge(f: &PrFacts) -> Result<(), String> {
             f.mergeable.to_lowercase()
         ));
     }
-    if f.merge_commits > 0 {
+    if f.merge_commits > 0 && !(any_branch && head_is_long_lived(f)) {
         return Err("the branch holds a merge commit; rebase it onto the base first".into());
     }
     judge_checks(&f.checks)
@@ -369,6 +406,7 @@ mod tests {
             (Box::new(|f| f.base = "develop".into()), "default branch"),
             (Box::new(|f| f.head_ref = "main".into()), "protected"),
             (Box::new(|f| f.head_ref = "release/1".into()), "protected"),
+            (Box::new(|f| f.head_ref = "staging".into()), "protected"),
             (
                 Box::new(|f| f.mergeable = "CONFLICTING".into()),
                 "not mergeable",
@@ -398,6 +436,55 @@ mod tests {
             let mut f = green();
             mutate(&mut f);
             let why = judge(&f).unwrap_err();
+            assert!(why.contains(want), "{want}: {why}");
+        }
+    }
+
+    #[test]
+    fn the_owners_card_lifts_the_branch_rules_and_nothing_else() {
+        let on = |f: &PrFacts| judge_with(f, true);
+        // Another base branch.
+        let mut f = green();
+        f.base = "staging".into();
+        assert!(judge(&f).is_err());
+        assert!(on(&f).is_ok());
+        // A release: a long-lived head, whose history holds merge commits.
+        let mut f = green();
+        f.head_ref = "staging".into();
+        f.merge_commits = 4;
+        assert!(judge(&f).is_err());
+        assert!(on(&f).is_ok());
+        assert!(head_is_long_lived(&f));
+        // An ordinary branch with a merge commit still needs a rebase.
+        let mut f = green();
+        f.merge_commits = 1;
+        assert!(on(&f).unwrap_err().contains("merge commit"));
+        // Everything else holds.
+        type Case = (Box<dyn Fn(&mut PrFacts)>, &'static str);
+        let cases: Vec<Case> = vec![
+            (Box::new(|f| f.state = "MERGED".into()), "not open"),
+            (Box::new(|f| f.is_draft = true), "draft"),
+            (Box::new(|f| f.cross_repository = true), "fork"),
+            (
+                Box::new(|f| f.mergeable = "CONFLICTING".into()),
+                "not mergeable",
+            ),
+            (Box::new(|f| f.checks.clear()), "no checks"),
+            (
+                Box::new(|f| {
+                    f.checks.push(Check {
+                        name: "lint".into(),
+                        state: CheckState::Failed,
+                    })
+                }),
+                "checks failed",
+            ),
+        ];
+        for (mutate, want) in cases {
+            let mut f = green();
+            f.base = "staging".into();
+            mutate(&mut f);
+            let why = on(&f).unwrap_err();
             assert!(why.contains(want), "{want}: {why}");
         }
     }

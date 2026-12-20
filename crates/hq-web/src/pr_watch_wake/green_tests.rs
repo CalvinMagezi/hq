@@ -40,6 +40,7 @@ fn outcome(sha: &str) -> MergeOutcome {
         url: "https://example.com/acme/app/pull/42".into(),
         head_sha: sha.into(),
         base: "main".into(),
+        default_branch: "main".into(),
         head_ref: "hq/add-things".into(),
         checks: vec!["clippy".into(), "tests".into()],
         merged: false,
@@ -254,7 +255,7 @@ async fn each_refusing_rule_gets_one_plain_notice_and_no_card() {
         (Block::Conflict, "merge conflict"),
         (Block::Fork, "fork"),
         (Block::WrongBase, "default branch"),
-        (Block::Protected, "protected"),
+        (Block::Protected, "long-lived"),
         (Block::MergeCommit, "merge commit"),
         (Block::Other, "ask me"),
     ] {

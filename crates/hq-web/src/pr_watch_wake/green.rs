@@ -299,8 +299,12 @@ pub(crate) async fn decide(
 fn refusal_words(block: Block) -> &'static str {
     match block {
         Block::Fork => "it comes from a fork, and HQ merges only branches of the repository itself",
-        Block::WrongBase => "it does not target the default branch",
-        Block::Protected => "its branch is protected and is never merged from",
+        Block::WrongBase => {
+            "it does not target the default branch, which only a computer whose HQ host is out of date still refuses: update the host (host_update) and ask me to merge it"
+        }
+        Block::Protected => {
+            "its branch is a long-lived one, which only a computer whose HQ host is out of date still refuses: update the host (host_update) and ask me to merge it"
+        }
         Block::MergeCommit => "its branch holds a merge commit and needs a rebase first",
         _ => "ask me and I will read which rule",
     }
