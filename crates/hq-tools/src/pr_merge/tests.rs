@@ -260,6 +260,7 @@ fn the_card_shows_what_was_read_and_not_what_the_model_says() {
         head_ref: "feat/x".into(),
         checks: vec!["ci".into(), "lint".into()],
         merged: false,
+        files: None,
     };
     let args = merge_args(repo, &[(3, SHA)]);
     // Never checked: the owner is not asked.

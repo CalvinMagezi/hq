@@ -44,6 +44,24 @@ pub fn append(
     })
 }
 
+/// How many rows `card` has at or after `since` (unix seconds) with this `kind` and `verdict`.
+pub fn count_since(
+    db: &Database,
+    card: &str,
+    (kind, verdict): (&str, &str),
+    since: i64,
+) -> Result<u32> {
+    db.with_conn(|c| {
+        let n: i64 = c.query_row(
+            "SELECT COUNT(*) FROM envelope_audit
+             WHERE card_id = ?1 AND kind = ?2 AND verdict = ?3 AND at >= ?4",
+            params![card, kind, verdict, since],
+            |r| r.get(0),
+        )?;
+        Ok(u32::try_from(n).unwrap_or(u32::MAX))
+    })
+}
+
 /// A row never grows without bound: a long subject or reason is cut.
 fn clip(s: &str) -> String {
     s.chars().take(300).collect()
@@ -141,6 +159,36 @@ mod tests {
         let counts = counts(&db, "c1").unwrap();
         assert!(counts.contains(&("spawn_helper".into(), "covered".into(), 2)));
         assert!(counts.contains(&("push_branch".into(), "outside".into(), 1)));
+    }
+
+    #[test]
+    fn rows_of_one_kind_are_counted_from_a_time() {
+        let db = Database::open_memory().unwrap();
+        let t = now();
+        for (k, at) in [
+            ("merge", t - 100_000),
+            ("merge", t - 10),
+            ("merge", t - 5),
+            ("open_pr", t),
+        ] {
+            append(&db, "standing", None, (k, "a/b#1", "covered", ""), at).unwrap();
+        }
+        append(
+            &db,
+            "standing",
+            None,
+            ("merge", "a/b#3", "outside", "refused"),
+            t,
+        )
+        .unwrap();
+        append(&db, "other", None, ("merge", "a/b#2", "covered", ""), t).unwrap();
+        let merged = ("merge", "covered");
+        assert_eq!(count_since(&db, "standing", merged, t - 86_400).unwrap(), 2);
+        assert_eq!(
+            count_since(&db, "standing", merged, t - 200_000).unwrap(),
+            3
+        );
+        assert_eq!(count_since(&db, "none", merged, 0).unwrap(), 0);
     }
 
     #[test]

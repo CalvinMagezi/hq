@@ -38,6 +38,10 @@ pub struct Report {
     /// Names of the checks that passed.
     pub checks: Vec<String>,
     pub merged: bool,
+    /// Names of the files the pull request changes, in a check-only read. `None` when they could
+    /// not be listed or there are too many to be worth listing (`hq_core::merge_on_green`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub files: Option<Vec<String>>,
 }
 
 fn refuse<T>(why: impl Into<String>) -> Result<T, WorktreeError> {
@@ -94,6 +98,7 @@ pub fn merge_with(root: &Path, req: &Request, gh: Option<&Path>) -> Result<Repor
     judge(&facts).map_err(WorktreeError::Refused)?;
     let mut report = report_of(&facts);
     let Some(approved) = req.approved_sha else {
+        report.files = changed_files(&run, req);
         return Ok(report);
     };
     if !approved.eq_ignore_ascii_case(&facts.head_sha) {
@@ -150,7 +155,30 @@ fn report_of(f: &PrFacts) -> Report {
         head_ref: f.head_ref.clone(),
         checks: f.passing(),
         merged: false,
+        files: None,
     }
+}
+
+/// The names of the files the pull request changes, for the rule that keeps some paths with the
+/// owner. `None` when GitHub would not say or there are more than the rule reads: the caller then
+/// treats the change as unknown, never as empty.
+fn changed_files(run: &Gh, req: &Request) -> Option<Vec<String>> {
+    let listed = run
+        .output(&[
+            "api",
+            &format!("repos/{}/pulls/{}/files", req.repo, req.number),
+            "--paginate",
+            "--jq",
+            ".[].filename",
+        ])
+        .ok()?;
+    let names: Vec<String> = listed
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect();
+    (names.len() <= hq_core::merge_on_green::MAX_FILES).then_some(names)
 }
 
 fn read_facts(run: &Gh, req: &Request) -> Result<PrFacts, WorktreeError> {
@@ -295,6 +323,7 @@ mod tests {
         fs::write(d.join("default"), "main\n").unwrap();
         fs::write(d.join("view"), view).unwrap();
         fs::write(d.join("parents"), "1\n1\n").unwrap();
+        fs::write(d.join("files"), "src/lib.rs\ndocs/NOTES.md\n").unwrap();
         fs::write(d.join("body"), "Why this change.\n").unwrap();
         let gh = d.join("gh");
         let script = format!(
@@ -303,7 +332,7 @@ mod tests {
              'auth status') [ -e \"$d/noauth\" ] && exit 1; exit 0;;\n\
              'repo view') cat \"$d/default\";;\n\
              'pr view') case \"$*\" in *--jq*) cat \"$d/body\";; *) cat \"$d/view\";; esac;;\n\
-             'api repos/'*) cat \"$d/parents\";;\n\
+             'api repos/'*) case \"$*\" in */files*) cat \"$d/files\";; *) cat \"$d/parents\";; esac;;\n\
              'pr merge') [ -e \"$d/mergefail\" ] && {{ echo 'head commit changed' >&2; exit 1; }}; exit 0;;\n\
              esac\n",
             d = d.display()
@@ -356,6 +385,29 @@ mod tests {
 
     fn why(r: Result<Report, WorktreeError>) -> String {
         r.unwrap_err().message().to_string()
+    }
+
+    #[test]
+    fn a_check_only_read_lists_the_changed_files_and_a_merge_does_not_ask() {
+        let f = fixture(&view(SHA, ""));
+        let report = f.run(None).unwrap();
+        assert_eq!(
+            report.files.as_deref(),
+            Some(&["src/lib.rs".to_string(), "docs/NOTES.md".to_string()][..])
+        );
+        let _ = fs::remove_file(f.dir.path().join("calls.log"));
+        assert!(f.run(Some(SHA)).unwrap().files.is_none());
+        assert!(!f.calls().contains("/files"), "{}", f.calls());
+    }
+
+    #[test]
+    fn too_many_changed_files_are_reported_as_unknown() {
+        let f = fixture(&view(SHA, ""));
+        let many: String = (0..=hq_core::merge_on_green::MAX_FILES)
+            .map(|i| format!("f{i}.rs\n"))
+            .collect();
+        f.set("files", &many);
+        assert!(f.run(None).unwrap().files.is_none());
     }
 
     #[test]

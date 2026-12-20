@@ -377,13 +377,40 @@ pub struct PublishConfig {
 /// `agent_host.publish.merge`: `harness_session_request_merge`. HQ never merges on its own: it
 /// asks the owner about one pull request at one commit and merges only on a yes. Off by default,
 /// so a stranger's install never merges.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MergeConfig {
     #[serde(default)]
     pub enabled: bool,
     /// `<owner>/<repo>` names HQ may merge in. Empty means `publish.repos`.
     #[serde(default)]
     pub repos: Vec<String>,
+    /// `<owner>/<repo>` names where HQ merges a green pull request of its own pipeline with no
+    /// card: an `hq/*` branch whose latest independent review approved, every check green, no
+    /// protected path touched (`hq_core::merge_on_green`). Empty, the default, means every merge
+    /// waits for the owner's card. Never read from a model's words: only the owner's card or the
+    /// config file sets it. `never_merge` still wins.
+    #[serde(default)]
+    pub on_green: Vec<String>,
+    /// Most merges on green in any 24 hours. Clamped to 1..=[`CEILING_ON_GREEN_PER_DAY`]; 5 when unset.
+    #[serde(default = "default_on_green_per_day")]
+    pub on_green_per_day: u32,
+}
+
+pub const CEILING_ON_GREEN_PER_DAY: u32 = 20;
+
+fn default_on_green_per_day() -> u32 {
+    5
+}
+
+impl Default for MergeConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            repos: Vec::new(),
+            on_green: Vec::new(),
+            on_green_per_day: default_on_green_per_day(),
+        }
+    }
 }
 
 pub const CEILING_PUBLISH_FILES: u32 = 500;
@@ -439,6 +466,21 @@ impl PublishConfig {
         self.never_merge
             .iter()
             .any(|r| r.eq_ignore_ascii_case(repo))
+    }
+    /// Whether the owner turned on merge on green for `repo`, and nothing forbids it.
+    pub fn merges_on_green(&self, repo: &str) -> bool {
+        !self.never_merges(repo)
+            && self
+                .merge
+                .on_green
+                .iter()
+                .any(|r| r.eq_ignore_ascii_case(repo))
+    }
+    /// Most merges on green in any 24 hours.
+    pub fn on_green_per_day(&self) -> u32 {
+        self.merge
+            .on_green_per_day
+            .clamp(1, CEILING_ON_GREEN_PER_DAY)
     }
     /// Whether HQ may ask to merge in `repo`: `merge.repos`, or `repos` when that is empty.
     pub fn merge_lists(&self, repo: &str) -> bool {

@@ -417,6 +417,11 @@ pub struct MergeOutcome {
     pub head_ref: String,
     pub checks: Vec<String>,
     pub merged: bool,
+    /// The files the pull request changes, as a check-only read lists them. `None` from an older
+    /// host, or when the list was too long or could not be read: the rule then treats it as
+    /// unknown (`hq_core::merge_on_green`).
+    #[serde(default)]
+    pub files: Option<Vec<String>>,
 }
 
 /// One command the owner approved, for a host to run with its own logins (`host_run`).

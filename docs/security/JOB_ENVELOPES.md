@@ -33,6 +33,10 @@ Always the owner's, whatever the card says (`owner_floor`, a table that only gro
 pushing to a default or release branch, raising what a job may spend, a message under the owner's
 name, a delete outside a helper's worktree, a change to HQ's own rules, logins or paired computers.
 
+A job card never covers a merge. The one way a merge happens with no card is merge on green, a
+standing rule of the owner's own for repositories they list, with its own tests and limits
+(`docs/security/PUBLISH.md`); it is not part of any envelope.
+
 Reading a secret file is not a question for the owner mid-run: it halts the helper.
 
 ## Sandbox grants

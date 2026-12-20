@@ -366,6 +366,7 @@ mod tests {
             merge: MergeConfig {
                 enabled: true,
                 repos: Vec::new(),
+                ..Default::default()
             },
             ..Default::default()
         }
@@ -439,6 +440,7 @@ mod tests {
             merge: MergeConfig {
                 enabled: true,
                 repos: vec!["acme/other".into()],
+                ..Default::default()
             },
             ..enabled()
         };
