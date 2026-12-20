@@ -166,6 +166,10 @@ pub enum BridgeAction {
         #[command(flatten)]
         net: NetArgs,
     },
+    /// Walk the chain that makes this computer a working helper host (paired, set up, gate, host,
+    /// service, hub reachable) and stop at the first layer that fails, with the command that fixes
+    /// it. Exits 1 when a layer fails
+    Doctor,
     /// List the paired machines
     Peers {
         /// Include revoked ones
@@ -516,6 +520,12 @@ pub async fn run(config: &HqConfig, action: BridgeAction) -> Result<()> {
         BridgeAction::Serve { net } => serve(&net, db).await,
         BridgeAction::Run { net } => run_control(&net, db).await,
         BridgeAction::Ping { peer, count, net } => ping(&net, db, &peer, count).await,
+        BridgeAction::Doctor => {
+            if !super::bridge_doctor::run(&db, config).await? {
+                std::process::exit(1);
+            }
+            Ok(())
+        }
         BridgeAction::Peers { all, json } => list(&db, all, json),
         BridgeAction::Revoke { id } => revoke(&db, &id),
     }

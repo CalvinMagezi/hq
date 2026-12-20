@@ -50,6 +50,7 @@ device only if they match, and only if you answer within two minutes. Then:
 hq bridge serve                  # on either machine: stay reachable (an echo service)
 hq bridge peers                  # who is paired
 hq bridge ping <peer id>         # connect by key alone and time a few round trips
+hq bridge doctor                 # walk paired, setup, gate, host, service and hub in order; first failure and its fix
 hq bridge revoke <peer id>       # take a peer off the list
 hq bridge run                    # the phone app's helper: JSON lines on stdin and stdout, see docs/HQ_MOBILE.md
 ```
