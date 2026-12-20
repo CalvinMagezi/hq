@@ -46,6 +46,10 @@ const DEFAULT_MINUTES: i64 = 180;
 const MAX_MINUTES: i64 = 24 * 60;
 /// Reads that fail for this long end the watch, with a line saying so.
 const UNREADABLE_AFTER_SECS: i64 = 30 * 60;
+/// A pipeline watch (one HQ opened for its own pull request) that cannot be read is not given up
+/// on: it is asked again this often until its own time limit, so a computer that slept through a
+/// night still has its pull request noticed when it wakes.
+const PIPELINE_RETRY_SECS: i64 = 10 * 60;
 /// Ended watches are kept this long for `list`, then deleted.
 const KEEP_ENDED_SECS: i64 = 7 * 24 * 60 * 60;
 /// Most names in a title before it says "and N more".
@@ -194,6 +198,8 @@ pub enum Event {
     EarlyRed,
     Expired,
     Unreadable,
+    /// A pipeline watch that cannot be read for a long time but keeps trying.
+    Unreachable,
 }
 
 impl Event {
@@ -204,6 +210,7 @@ impl Event {
             Event::EarlyRed => "early-red",
             Event::Expired => "expired",
             Event::Unreadable => "unreadable",
+            Event::Unreachable => "unreachable",
         }
     }
 }
@@ -264,15 +271,21 @@ pub fn build_ping(
                 names(running.iter().copied())
             ),
         ),
+        Event::Unreachable => (
+            format!("Cannot read CI for {all} yet"),
+            format!(
+                "I cannot read CI for {all}: {} has not answered for {}. I keep trying every {} until it does.",
+                host_name(watch),
+                took(UNREADABLE_AFTER_SECS),
+                took(PIPELINE_RETRY_SECS)
+            ),
+        ),
         Event::Unreadable => (
             format!("Cannot read CI for {all}"),
             format!(
                 "I could not read CI for {all} for {} and stopped watching. Ask me to watch again once {} answers.",
                 took(UNREADABLE_AFTER_SECS),
-                watch
-                    .host
-                    .as_deref()
-                    .map_or("your computer".to_string(), |h| h.to_string())
+                host_name(watch)
             ),
         ),
     };
@@ -283,9 +296,17 @@ pub fn build_ping(
     }
 }
 
+/// The host a watch reads through, in words.
+fn host_name(watch: &PrWatch) -> String {
+    watch
+        .host
+        .as_deref()
+        .map_or("your computer".to_string(), |h| h.to_string())
+}
+
 /// Says it once: one inbox item (pushed) and one line in the main chat. Both are keyed by the
 /// watch and the event, so saying it again after a crash adds nothing.
-fn announce(db: &Database, watch: &PrWatch, event: Event, ping: &Ping) -> Result<()> {
+fn announce(db: &Database, watch: &PrWatch, event: Event, ping: &Ping) -> Result<bool> {
     let key = format!("pr-watch-{}-{}", watch.id, event.key());
     let item = ValueItem::new(
         PR_WATCH_SOURCE,
@@ -298,11 +319,11 @@ fn announce(db: &Database, watch: &PrWatch, event: Event, ping: &Ping) -> Result
     db.with_conn(|c| {
         let main = hq_db::chat::main_thread(c)?;
         if hq_db::chat::notice_exists(c, &main.thread_id, NOTICE_KIND, &key)? {
-            return Ok(());
+            return Ok(false);
         }
         let notice = json!({ "kind": NOTICE_KIND, "subject": key, "watch": watch.short_ref() });
         hq_db::chat::add_notice(c, &main.thread_id, &ping.chat_line, &notice)?;
-        Ok(())
+        Ok(true)
     })
 }
 
@@ -473,10 +494,29 @@ fn queue_wakes(db: &Database, w: &PrWatch, read: &Read, now: i64) {
 /// A read that failed: try again soon, and give up after [`UNREADABLE_AFTER_SECS`] or at the time
 /// limit, saying so.
 fn fail(db: &Database, w: &PrWatch, now: i64, error: &str, swept: &mut Swept) -> Result<()> {
-    pr_watches::record_failure(db, &w.id, now, now + POLL_SECS, error)?;
     let since = w.unreadable_since.unwrap_or(now);
     let unreadable = now - since >= UNREADABLE_AFTER_SECS;
+    // A pipeline watch is the only thing that notices its pull request (a failed check to fix, a
+    // green one to put on the owner's merge card). It says once that it cannot read, then keeps
+    // asking at a slower pace until its own time limit, instead of giving up on a computer that
+    // is only asleep.
+    let keeps_trying = unreadable && w.branch.is_some() && now < w.expires_at;
+    let next = if keeps_trying {
+        now + PIPELINE_RETRY_SECS
+    } else {
+        now + POLL_SECS
+    };
+    pr_watches::record_failure(db, &w.id, now, next, error)?;
+    if keeps_trying {
+        let read = Read {
+            prs: w.prs.clone(),
+            checks: vec![None; w.prs.len()],
+        };
+        return say(db, w, Event::Unreachable, &read, now, swept);
+    }
     if unreadable || now >= w.expires_at {
+        // A pipeline watch that kept trying ends at its time limit as expired, not as unreadable.
+        let unreadable = unreadable && w.branch.is_none();
         let event = if unreadable {
             Event::Unreadable
         } else {
@@ -506,8 +546,9 @@ fn say(
     swept: &mut Swept,
 ) -> Result<()> {
     let ping = build_ping(event, w, &read.prs, &read.checks, now);
-    announce(db, w, event, &ping)?;
-    swept.pinged += 1;
+    if announce(db, w, event, &ping)? {
+        swept.pinged += 1;
+    }
     Ok(())
 }
 
