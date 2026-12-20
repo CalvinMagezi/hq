@@ -326,7 +326,7 @@ impl HarnessSessionSpawnTool {
         // fits nowhere waits). Never for a delegation, which stays on its lead's computer.
         let (args, placed) = match crate::harness_session::delegating_session(&args) {
             Some(_) => (args, None),
-            None => crate::harness_session::placement_apply::apply(&self.db, args).await?,
+            None => crate::harness_session::placement_apply::place_start(&self.db, args).await?,
         };
         if let Some(from) = crate::harness_session::delegating_session(&args) {
             // Only an agent inside a session delegates; a chat starting sessions keeps its own

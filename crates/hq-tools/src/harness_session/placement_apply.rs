@@ -154,7 +154,7 @@ pub fn decide(
 
 /// The start's arguments with `host` filled in when it named none, and what was decided (for the
 /// reply). Fails with words `choose::is_lane_wait` recognises when no computer fits.
-pub async fn apply(db: &Arc<Database>, mut args: Value) -> Result<(Value, Option<Value>)> {
+pub async fn place_start(db: &Arc<Database>, mut args: Value) -> Result<(Value, Option<Value>)> {
     let named = |k: &str| {
         args.get(k)
             .and_then(Value::as_str)
