@@ -182,6 +182,14 @@ mod tests {
     }
 
     #[test]
+    fn the_hubs_term_rides_in_the_params_through_the_gate() {
+        let (m, p) =
+            parse_request(&request("agent.spawn", r#"{"name":"a","_hq_term":3}"#)).unwrap();
+        assert_eq!(m, "agent.spawn");
+        assert_eq!(p["_hq_term"], 3);
+    }
+
+    #[test]
     fn an_allowed_method_with_object_params_is_accepted() {
         let (m, p) = parse_request(&request("agent.get", r#"{"name":"a"}"#)).unwrap();
         assert_eq!(m, "agent.get");

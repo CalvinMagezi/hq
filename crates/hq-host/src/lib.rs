@@ -136,6 +136,8 @@ mod session_mcp;
 #[cfg(unix)]
 mod state;
 #[cfg(unix)]
+mod term_fence;
+#[cfg(unix)]
 mod token;
 #[cfg(unix)]
 mod trust;

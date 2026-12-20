@@ -319,6 +319,7 @@ impl NativeBackend {
         } else {
             (method, params)
         };
+        let params = super::hub_term::stamp(method, params)?;
         let reply = match &self.link {
             Link::Local(dir) => {
                 let mut client = Client::connect(dir).map_err(|e| self.error(e))?;

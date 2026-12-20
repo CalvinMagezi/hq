@@ -270,16 +270,17 @@ a document.
 | `hq-convert` | Document conversion both ways, OCR, brand kits |
 | `hq-export` | Native note export (PDF, PNG, SVG through embedded Typst; DOCX; HTML, spreadsheets, JSON, XML, LaTeX, notebooks, Jira markup) with no external tools |
 | `hq-update` | Signed pull-based updater (library behind `hq update`) |
-| `hq-backup` | Encrypted backup and restore of a vault and its database: ChaCha20-Poly1305 chunks, Argon2id or a key file, hostile-archive checks. Pure Rust, no network |
+| `hq-backup` | Encrypted backup and restore of a vault and its database: ChaCha20-Poly1305, Argon2id, hostile-archive checks. Pure Rust, no network |
 | `hq-books` | Local-only ledger (customers, instalments, corrections) under `_data/books/`; no model or network dependency (`tests/boundary.rs`) |
 | `hq-host` | Built-in coding-agent host: pty panes, emulated screen, control socket, state detection |
 | `hq-gate` | Signed TCP transport for the host gate over a private tunnel (Ed25519 challenge, unix only); used by `hq host serve` and the `tcp` host transport |
-| `hq-net` | `hq net`: the WireGuard private plane (keys, subnet, peer store, device configs, QR) and `hq-net-apply`, the Linux-only root applier. Root-only code is `cfg(target_os = "linux")`, never `cfg(unix)` |
-| `hq-pack`, `hq-rights` | Parked: not in the workspace (nothing calls them), kept in git with their tests. `docs/techdebt/parked-rights-and-pack.md` |
+| `hq-lease` | Hub term, lease and fence (`hq/hub-lease/1`) |
+| `hq-net` | `hq net`: the WireGuard private plane (keys, subnet, peer store, device configs, QR) and `hq-net-apply`, the Linux-only root applier. Root-only code is `cfg(target_os = "linux")`, not `cfg(unix)` |
+| `hq-pack`, `hq-rights` | Parked: not in the workspace (nothing calls them), kept in git with tests. `docs/techdebt/parked-rights-and-pack.md` |
 | `hq-mods` | Desktop mods (theme, actions, panels): format, checker, plain-words summary and the mods folder; data only. See `docs/DESKTOP_MODS.md` |
-| `hq-bridge` | Native Bridge pairing over iroh: one-time `hqpair://` ticket and QR, six digits typed on the host, paired list in `hq-db`, reconnect by key, revocation. Library only; details in its `CLAUDE.md` |
-| `hq-desktop` | The desktop app's logic with no GUI dependency: host lifecycle, pairing on `hq-bridge`, Connect Claude, and the loopback proxy. The Tauri shell in `apps/desktop` is a thin layer over it, not a workspace member; see its `CLAUDE.md` |
-| `hq-tunnel` | A userspace WireGuard peer for a phone (boringtun and smoltcp, no `VpnService`): serve and reach maps, join-text parser, status file. Library only |
+| `hq-bridge` | Native Bridge pairing over iroh: one-time `hqpair://` ticket and QR, six digits typed on the host, paired list in `hq-db`, reconnect by key, revocation. Library; see its `CLAUDE.md` |
+| `hq-desktop` | The desktop app's logic with no GUI dependency: host lifecycle, pairing on `hq-bridge`, Connect Claude, and the loopback proxy. The Tauri shell in `apps/desktop` is a thin layer, not a workspace member; see its `CLAUDE.md` |
+| `hq-tunnel` | A userspace WireGuard peer for a phone (boringtun, smoltcp, no `VpnService`): serve and reach maps, join text, status file. Library |
 | `hq-edge` | `hq edge`: the blind public forwarder (SNI routing to a registered device over iroh, per-device caps, the `Registry` seam, a co-hosted `iroh-relay`). Unix only; not linked into the Android or Windows builds |
 | `hq-sandbox` | Process sandbox policy for one coding agent (`sandbox-exec` or `bwrap`) |
 | `hq-suite-*` | The HQ Suite, in `crates/suite/`: `md` (hqmd), `ingest`, `shrink`, `adapter`. Free of HQ except the adapter; see `crates/suite/CLAUDE.md` |
