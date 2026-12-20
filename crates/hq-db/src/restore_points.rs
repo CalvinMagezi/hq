@@ -121,7 +121,7 @@ mod tests {
         New {
             id,
             host: "mac",
-            cwd: "/Users/a/app",
+            cwd: "/srv/work/app",
             command: "rm",
             changed: 2,
             head_moved: false,

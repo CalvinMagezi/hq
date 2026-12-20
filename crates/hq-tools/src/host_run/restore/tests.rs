@@ -46,7 +46,7 @@ impl Link for Fake {
 }
 
 fn call(argv: &[&str]) -> Value {
-    json!({ "host": "mac", "cwd": "/Users/a/app", "argv": argv })
+    json!({ "host": "mac", "cwd": "/srv/work/app", "argv": argv })
 }
 
 fn words(a: &Value) -> Vec<String> {
@@ -102,7 +102,7 @@ fn a_covered_delete_takes_a_point_runs_and_reports_how_to_undo_it() {
     let asked = link.asked.borrow();
     assert_eq!(asked[0].0, "host.restore_begin");
     assert_eq!(asked[0].1["paths"], json!(["build", "out"]));
-    assert_eq!(asked[0].1["cwd"], "/Users/a/app");
+    assert_eq!(asked[0].1["cwd"], "/srv/work/app");
     assert_eq!(asked[1].0, "host.restore_seal");
     assert_eq!(asked[1].1["command"], "rm");
     let row = hq_db::restore_points::get(&db, "r1abc").unwrap().unwrap();

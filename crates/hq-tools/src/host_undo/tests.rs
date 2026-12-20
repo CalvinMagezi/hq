@@ -34,7 +34,7 @@ fn db_with_point() -> Database {
         &hq_db::restore_points::New {
             id: "r1abc",
             host: "mac",
-            cwd: "/Users/a/app",
+            cwd: "/srv/work/app",
             command: "rm",
             changed: 3,
             head_moved: false,
@@ -106,7 +106,7 @@ fn an_approved_undo_asks_the_host_for_the_folder_hq_recorded_and_marks_the_point
     let out = undo(&link, &db, &approved(ask()), 2_000).unwrap();
     let asked = link.asked.borrow();
     assert_eq!(asked[0].0, "host.restore_undo");
-    assert_eq!(asked[0].1, json!({ "cwd": "/Users/a/app", "id": "r1abc" }));
+    assert_eq!(asked[0].1, json!({ "cwd": "/srv/work/app", "id": "r1abc" }));
     assert_eq!(out["ok"], true);
     assert!(
         out["tell_the_owner"]
@@ -194,7 +194,7 @@ fn the_end_summary_lists_walk_away_steps_that_can_be_put_back_by_folder_name_onl
         &hq_db::restore_points::New {
             id: "r2carded",
             host: "mac",
-            cwd: "/Users/a/other",
+            cwd: "/srv/work/other",
             command: "mv",
             changed: 1,
             head_moved: false,
