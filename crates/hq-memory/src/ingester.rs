@@ -44,6 +44,9 @@ pub const INGEST_MODEL_ALIAS: &str = "bulk";
 const MIN_TEXT_CHARS: usize = 30;
 /// How much a "remember that ..." request weighs: the owner asked for it.
 const EXPLICIT_IMPORTANCE: f64 = 0.9;
+/// The importance at which the model's extraction counts as worth keeping, for the tiny shadow
+/// head's comparison (the prompt's scale puts routine completions at 0.5).
+const KEEP_IMPORTANCE: f64 = 0.5;
 /// How much of the text the extraction call sees.
 const PROMPT_TEXT_CHARS: usize = 2000;
 
@@ -163,6 +166,15 @@ impl MemoryIngester {
                 }
             }
         };
+        if extractor == "model" {
+            // Shadow only: a tiny head scores the same turn beside the model's own verdict.
+            let verdict = if extracted.importance >= KEEP_IMPORTANCE {
+                "keep"
+            } else {
+                "skip"
+            };
+            crate::tiny::label(&self.db, &crate::tiny::site::MEMORY_TURN, &owner, verdict);
+        }
         if extracted.summary.is_empty() {
             warn!("memory extraction returned an empty summary, skipping");
             return Ok(None);

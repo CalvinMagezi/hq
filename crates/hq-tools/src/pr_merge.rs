@@ -400,6 +400,8 @@ async fn read_one(
 }
 
 /// What a read of one pull request found, for a caller that acts on it without a model.
+// One value per read, never held in bulk, so the size gap between variants costs nothing.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug)]
 pub enum Readiness {
     /// Ready to merge as read; the read is remembered, so the approval card can quote it.
@@ -491,6 +493,8 @@ pub async fn merge_on_green(
         number,
         approved_sha: Some(sha.to_string()),
         credit: hq_core::contributor::configured_credit(repo),
+        any_branch: false,
+        approved_base: None,
     };
     match ask_host(&host, ask).await {
         Ok(done) if done.merged => {

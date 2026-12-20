@@ -139,6 +139,18 @@ where
 {
     let reply = ask(prompt(question, answer)).await.ok()?;
     let title = clean_title(&reply)?;
+    // Shadow only: the question's own first words, scored against the model's title.
+    hq_memory::tiny::text(
+        db,
+        &hq_memory::tiny::site::CHAT_TITLE,
+        question,
+        &question
+            .split_whitespace()
+            .take(6)
+            .collect::<Vec<_>>()
+            .join(" "),
+        &title,
+    );
     // The chat may have been renamed while the model thought; only replace the title that was there.
     db.with_conn(|c| hq_db::chat::set_thread_title(c, thread_id, &title))
         .ok()?;

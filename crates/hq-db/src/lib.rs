@@ -114,6 +114,7 @@ pub mod teams;
 pub mod thread_folds;
 pub mod thread_seen_urls;
 pub mod thread_taint;
+pub mod tiny_shadow;
 pub mod tool_failures;
 pub mod tool_routing;
 pub mod tool_usage;
