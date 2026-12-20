@@ -1,6 +1,6 @@
 # Approval dead ends: the map
 
-The rule (Calvin, 2026-12-20): HQ never hits a dead end. Whenever HQ needs permission there is a way
+The rule (the owner, 2026-12-20): HQ never hits a dead end. Whenever HQ needs permission there is a way
 to ask on the phone, and once the owner says yes the action runs. The approval card is the last mile.
 Nothing is allowed to end in "do it on GitHub", "edit the config file" or "ask me again from your
 chat" when the owner is away from the laptop.
