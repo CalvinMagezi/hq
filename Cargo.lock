@@ -4907,6 +4907,7 @@ dependencies = [
  "figment",
  "hex",
  "hq-bridge",
+ "hq-lease",
  "iroh",
  "iroh-relay",
  "libc",

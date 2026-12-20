@@ -27,6 +27,7 @@ use crate::{
     EDGE_ALPN, LABEL_BYTES,
     config::{EdgeConfig, LimitsConfig},
     hello::{MAX_HELLO_BYTES, read_client_hello},
+    hub::{self, Follow, Hub},
     limits::{PendingGuard, PendingLimiter, TokenBucket},
     link::{Change, Link, plain},
     pipe::{PipeEnd, PipeLimits, pipe},
@@ -62,6 +63,7 @@ pub struct Stats {
     ended_idle: AtomicU64,
     ended_cancelled: AtomicU64,
     revoked_closed: AtomicU64,
+    alias_no_leader: AtomicU64,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -88,6 +90,8 @@ pub struct StatsSnapshot {
     pub ended_cancelled: u64,
     /// Connections to devices that left the registry, closed by the edge.
     pub revoked_closed: u64,
+    /// Closed because the hub alias had no leader with a live lease to go to.
+    pub alias_no_leader: u64,
 }
 
 fn inc(counter: &AtomicU64) {
@@ -111,6 +115,7 @@ impl Stats {
             ended_idle: get(&self.ended_idle),
             ended_cancelled: get(&self.ended_cancelled),
             revoked_closed: get(&self.revoked_closed),
+            alias_no_leader: get(&self.alias_no_leader),
         }
     }
 }
@@ -246,12 +251,16 @@ struct Shared {
     dial_relay: Option<RelayUrl>,
     devices: Mutex<HashMap<EndpointId, Arc<DeviceState>>>,
     relay: Option<RelayRoute>,
+    /// The hub lease voter and the alias that reaches its leader, when `edge.hub` is on.
+    hub: Option<Arc<Hub>>,
     stats: Stats,
     shutdown: watch::Receiver<bool>,
 }
 
 enum Route {
     Device(Registered),
+    /// The hub alias: whichever registered device holds the lease.
+    Alias,
     Relay,
     Unknown,
 }
@@ -316,23 +325,37 @@ impl Edge {
                 RelayMode::Default
             }
         };
-        // The edge only ever opens streams. A device that opens streams or sends datagrams toward
-        // it would otherwise be buffered, up to a window per stream, on a connection the edge keeps.
+        // The edge only ever opens streams, unless it is a voter of the hub lease: then a device
+        // may open the two a request and its reply need, on that protocol only (the endpoint offers
+        // no other ALPN, so any other handshake fails). A device that opens streams or sends
+        // datagrams toward the edge would otherwise be buffered, up to a window per stream, on a
+        // connection the edge keeps.
+        let hub = if config.hub.enabled {
+            Some(Hub::open(
+                &config.lease_path(),
+                config.hub.alias.trim(),
+                &domain,
+            )?)
+        } else {
+            None
+        };
+        let peer_streams = if hub.is_some() { hub::PEER_STREAMS } else { 0 };
         let transport = QuicTransportConfig::builder()
-            .max_concurrent_bidi_streams(0u32.into())
+            .max_concurrent_bidi_streams(peer_streams.into())
             .max_concurrent_uni_streams(0u32.into())
             .datagram_receive_buffer_size(None)
             .build();
-        let endpoint = Endpoint::builder(presets::Minimal)
+        let mut builder = Endpoint::builder(presets::Minimal)
             .secret_key(key)
             .relay_mode(relay_mode)
             .transport_config(transport)
             .clear_ip_transports()
             .bind_addr(config.iroh_bind)
-            .context("edge.iroh_bind")?
-            .bind()
-            .await
-            .context("starting the iroh endpoint")?;
+            .context("edge.iroh_bind")?;
+        if hub.is_some() {
+            builder = builder.alpns(vec![hq_lease::LEASE_ALPN.to_vec()]);
+        }
+        let endpoint = builder.bind().await.context("starting the iroh endpoint")?;
 
         let listener = TcpListener::bind(config.listen)
             .await
@@ -356,14 +379,23 @@ impl Edge {
                     limits.max_pending_per_source,
                 ),
             }),
+            hub: hub.clone(),
             limits,
             stats: Stats::default(),
             shutdown,
         });
         let task = tokio::spawn(accept_loop(shared.clone(), listener));
-        // Nothing dials the edge yet (pairing will, on its own protocol); refusing at the first
-        // packet keeps unsolicited QUIC handshakes from queueing inside the endpoint.
-        let refuse = tokio::spawn(refuse_incoming(shared.endpoint.clone()));
+        // Nothing dials the edge except the hub lease voters, when that is on; refusing at the
+        // first packet keeps unsolicited QUIC handshakes from queueing inside the endpoint.
+        let refuse = match &hub {
+            Some(hub) => tokio::spawn(hub::serve(
+                shared.endpoint.clone(),
+                hub.clone(),
+                shared.registry.clone(),
+                shared.shutdown.clone(),
+            )),
+            None => tokio::spawn(refuse_incoming(shared.endpoint.clone())),
+        };
         let janitor = tokio::spawn(sweep_revoked(shared.clone()));
         Ok(Self {
             addr,
@@ -387,6 +419,11 @@ impl Edge {
 
     pub fn stats(&self) -> StatsSnapshot {
         self.shared.stats.snapshot()
+    }
+
+    /// Who holds a live hub lease at this edge, when the hub is on.
+    pub fn leader(&self) -> Option<crate::Leader> {
+        self.shared.hub.as_ref()?.current()
     }
 
     /// The co-hosted relay, when there is one.
@@ -503,7 +540,8 @@ impl Shared {
         };
         match self.route(&hello.name) {
             Route::Relay => self.forward_to_relay(tcp, peer, hello.bytes).await,
-            Route::Device(device) => self.forward_to_device(tcp, hello.bytes, device).await,
+            Route::Device(device) => self.forward_to_device(tcp, hello.bytes, device, None).await,
+            Route::Alias => self.forward_to_leader(tcp, hello.bytes).await,
             Route::Unknown => inc(&self.stats.unknown_name),
         }
     }
@@ -537,6 +575,9 @@ impl Shared {
         if self.relay.as_ref().is_some_and(|r| r.hostname == name) {
             return Route::Relay;
         }
+        if self.hub.as_ref().is_some_and(|hub| hub.is_alias(name)) {
+            return Route::Alias;
+        }
         let Some(label) = name.strip_suffix(&self.domain_suffix) else {
             return Route::Unknown;
         };
@@ -566,7 +607,32 @@ impl Shared {
             .clone()
     }
 
-    async fn forward_to_device(&self, mut tcp: TcpStream, hello: Vec<u8>, device: Registered) {
+    /// The hub alias: the registered device that holds a live lease, and only while it does. The
+    /// connection is cut when the seat moves or the lease runs out, so an old leader keeps nothing.
+    async fn forward_to_leader(&self, tcp: TcpStream, hello: Vec<u8>) {
+        let Some(hub) = &self.hub else { return };
+        let (leader, follow) = hub.follow();
+        let device = leader.and_then(|l| {
+            self.registry
+                .lookup(&device_label(&l.id))
+                .filter(|d| d.id == l.id)
+        });
+        match device {
+            Some(device) => {
+                self.forward_to_device(tcp, hello, device, Some(follow))
+                    .await
+            }
+            None => inc(&self.stats.alias_no_leader),
+        }
+    }
+
+    async fn forward_to_device(
+        &self,
+        mut tcp: TcpStream,
+        hello: Vec<u8>,
+        device: Registered,
+        mut follow: Option<Follow>,
+    ) {
         let state = self.device_state(&device.id);
         let Ok(_slot) = state.slots.clone().try_acquire_owned() else {
             inc(&self.stats.device_busy);
@@ -598,7 +664,17 @@ impl Shared {
                 idle: self.limits.idle_timeout(),
                 bucket: Some(state.bucket.clone()),
             },
-            self.stopped(),
+            async {
+                match follow.as_mut() {
+                    Some(follow) => {
+                        tokio::select! {
+                            () = self.stopped() => {}
+                            () = follow.moved() => {}
+                        }
+                    }
+                    None => self.stopped().await,
+                }
+            },
         )
         .await;
         self.note_end(end);
