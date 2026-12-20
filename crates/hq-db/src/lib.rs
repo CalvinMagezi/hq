@@ -40,6 +40,7 @@ pub mod helper_scorecard;
 pub mod helper_status;
 pub mod host_behind;
 pub mod host_builds;
+pub mod host_disk;
 pub mod host_jobs;
 pub mod lane_health;
 pub mod machines;

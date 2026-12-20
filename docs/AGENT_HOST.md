@@ -909,6 +909,51 @@ is the one the channel offers.
 On the computer itself, `hq host update` looks and `hq host update rollback` restores the previous
 build; both read the same checks.
 
+### Giving disk back from chat
+
+A machine HQ builds on fills up: every finished helper leaves a Rust `target` folder behind, and the
+tools keep download caches. HQ keeps the build Mac at 15 GB free (`hq_core::machine_facts::DEFAULT_MIN_FREE_GIB`),
+and "clean up the disk on my MacBook" works from the phone. The tool is `host_clean`
+(`crates/hq-tools/src/host_clean/`); the host side is `crates/hq-host/src/clean/`; the shape both
+share is `crates/hq-core/src/machine_clean.rs`.
+
+**A look (`host.clean_look`) removes nothing and needs no card.** It walks a fixed list of places and
+says, for each, what it would give back and what getting it back costs: **compute** (a build folder is
+made again by compiling) or **download** (a cache is fetched again, which uses data, paid for by the
+megabyte). `suggested_ids` is the plan to get back to the target: compute first, biggest first, and a
+download only when compute alone falls short. What the host keeps is listed with the reason.
+
+| Id | What it is | Left alone when |
+|----|------------|-----------------|
+| `target:<repo>/<session>` | the `target` folder (cargo's own `CACHEDIR.TAG` must be inside) of a checkout HQ made | a pane has the checkout open, or it was built in during the last 20 minutes |
+| `worktree:<repo>/<session>` | a whole finished checkout HQ made | a pane has it open, it was used in the last 3 days, it has changes nobody saved, or its commit is on no branch or tag |
+| `cache:<name>` | a tool's cache under the home folder: `cargo-registry`, `npm`, `bun`, `gradle`, `xcode-derived-data`, `homebrew`, `pip` | a helper is working (a build may be reading it), or the cache is a link to somewhere else |
+
+**A clean (`host.clean_apply`) is `apply` and always asks.** It is in the always-ask class: in the
+owner's chat it waits for a card that names the computer and lists every id in plain words with what
+it costs to get back, bound to the exact arguments (`_hq_native_host_clean` carries their digest and
+the tool refuses without it). A charter and walk-away do not lift the card, which matches the floor
+(permanent deletes outside a worktree). A helper, a team, a connector and a turn with nobody to ask
+cannot ask at all. The host then works the list out again and removes only an id that is still on it:
+a checkout a helper opened after the look, a folder that became a link, an id it never listed, are
+left and reported. Nothing a caller sends becomes a path: ids are names, the host resolves them,
+refuses a link at any step, and refuses anything that resolves outside the HQ folder or the home
+folder. A stale hub is refused by the term fence (`host.clean_apply` is a fenced method), and a
+locked-down host refuses it.
+
+**When a machine runs low.** After each machine's facts are read (every 10 minutes, every 2 while a
+target is missed), one under 15 GB is asked for a look (at most every 30 minutes) and one line reaches
+Needs you (`host_disk`, `crates/hq-tools/src/machines/disk.rs`): how low it is, how much could be
+given back, whether the plan needs a download, and the words to ask HQ. It leaves when the machine is
+back above target. Nothing is removed until the owner says so and approves the card.
+
+**Limits, said plainly.** Docker images and Android SDK caches are not on the list yet
+(`docs/techdebt/host-clean-docker-and-sdk.md`). Nothing stops helpers from starting on a full disk
+yet (the placement score, `docs/techdebt/host-clean-placement-not-built.md`). Sizes count blocks and
+stop after a time budget, so a very large folder shows "at least". The first release with
+`host.clean_*` must be installed on the computer once (`host_update`): an older host answers
+`unknown_method` and the tool says so.
+
 ### Running a command from chat
 
 `host_run` lets the owner's chat run one command on a connected computer, for example `gh pr view 12` or `git status` on the laptop while HQ runs on the phone. The chat's own `bash` runs wherever HQ runs, inside HQ's sandbox and without the owner's logins; the host's other calls do fixed things (start a helper, publish a branch, merge a pull request). This is the general one, and it is deliberately narrow in how it is asked.

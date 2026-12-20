@@ -684,6 +684,10 @@ fn every_change_in_the_self_management_table_asks_the_owner() {
     // Tools whose card depends on the arguments, with a call that changes something.
     let by_arguments = [
         ("host_update", json!({"action": "apply", "host": "mac"})),
+        (
+            "host_clean",
+            json!({"action": "apply", "host": "mac", "ids": ["cache:npm"]}),
+        ),
         ("desktop_mod", json!({"action": "put", "text": "{}"})),
         ("job_card", json!({"action": "start"})),
         ("charter", json!({"action": "start"})),
