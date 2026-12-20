@@ -38,6 +38,18 @@ want_app=$( (sha256sum "$app" 2> /dev/null || shasum -a 256 "$app") | cut -d' ' 
 is "$(jq -r .app.sha256 "$t/out.json")" "$want_app" "app hash is the file's"
 is "$(jq -r .app.url "$t/out.json")" "https://github.com/acme/hq/releases/download/$tag/hq-desktop-$version-darwin-aarch64.tar.gz" "app url"
 
+intel_app="$t/hq-desktop-$version-darwin-x86_64.tar.gz"
+cp "$app" "$intel_app"
+no run --arch x86_64
+no run --arch arm64
+no run --arch x86_64 --app-tar "$intel_app"
+manifest "$version" "$sha" "hq-$version-darwin-x86_64.tar.gz"
+ok run --arch x86_64 --app-tar "$intel_app"
+is "$(jq -r .schema "$t/out.json")" 1 "Intel schema"
+is "$(jq -r .hq.url "$t/out.json")" "https://github.com/acme/hq/releases/download/$tag/hq-$version-darwin-x86_64.tar.gz" "Intel hq url"
+is "$(jq -r .app.url "$t/out.json")" "https://github.com/acme/hq/releases/download/$tag/$(basename "$intel_app")" "Intel app url"
+no run --app-tar "$intel_app"
+
 manifest 0.9.1-main.41
 no run
 manifest "$version" "$(printf 'c%.0s' $(seq 40))"
