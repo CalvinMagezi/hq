@@ -68,6 +68,7 @@ usage_forecast = 1
 
 # 2 to 18: the tangle, foundation first
 agent_host = 2
+machines = 3
 wake = 3
 harness_session = 3
 provenance = 4
