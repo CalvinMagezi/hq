@@ -62,7 +62,29 @@ pub struct EdgeConfig {
     /// Addresses to put in the invitation when the machine's own are not the ones a device can
     /// reach (a cloud machine behind NAT: its public `ip:port`, with `invite_bind` fixed).
     pub invite_advertise: Vec<SocketAddr>,
+    /// The edge's part in the hub lease: a voter, and one stable name for whichever device leads.
+    pub hub: HubConfig,
     pub limits: LimitsConfig,
+}
+
+/// The hub lease on the edge (`docs/HUB_LEASE.md`). Off by default.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct HubConfig {
+    pub enabled: bool,
+    /// The one name label that reaches the leader, so `hq` is `hq.<domain>`. Every device that
+    /// may lead must be on the device list and serve a certificate for this name; the connector
+    /// URL on claude.ai then survives every move of the hub.
+    pub alias: String,
+}
+
+impl Default for HubConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            alias: "hq".into(),
+        }
+    }
 }
 
 /// The co-hosted `iroh-relay`. Off by default.
@@ -127,6 +149,7 @@ impl Default for EdgeConfig {
             device_relays: Vec::new(),
             invite_bind: SocketAddr::from(([0, 0, 0, 0], 0)),
             invite_advertise: Vec::new(),
+            hub: HubConfig::default(),
             limits: LimitsConfig::default(),
         }
     }
@@ -206,6 +229,11 @@ impl EdgeConfig {
         self.dir.join("devices.txt")
     }
 
+    /// The edge's record of the newest hub term it promised.
+    pub fn lease_path(&self) -> PathBuf {
+        self.dir.join("hub-lease.json")
+    }
+
     pub fn acme_cache_dir(&self) -> PathBuf {
         self.dir.join("relay-acme")
     }
@@ -266,6 +294,28 @@ impl EdgeConfig {
         if let Some(url) = &self.relay_url {
             url.parse::<iroh::RelayUrl>()
                 .with_context(|| "edge.relay_url is not a relay URL")?;
+        }
+        if self.hub.enabled {
+            let alias = self.hub.alias.trim();
+            let label_ok = !alias.is_empty()
+                && alias.len() <= LABEL_MAX
+                && !alias.starts_with('-')
+                && !alias.ends_with('-')
+                && alias
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+            if !label_ok {
+                bail!("edge.hub.alias must be one lowercase name label, such as hq");
+            }
+            if looks_like_device_name(&format!("{alias}.{domain}"), &domain) {
+                bail!("edge.hub.alias would look like a device name; choose a word such as hq");
+            }
+            if self.relay.enabled
+                && normalize_hostname(&self.relay.hostname).ok().as_deref()
+                    == Some(&format!("{alias}.{domain}"))
+            {
+                bail!("edge.hub.alias is the relay's name; choose another");
+            }
         }
         if self.relay.enabled {
             let host = normalize_hostname(&self.relay.hostname)
@@ -382,6 +432,40 @@ mod tests {
             config.domain = bad.into();
             assert!(config.validate().is_err(), "{bad:?} should be refused");
         }
+    }
+
+    #[test]
+    fn the_hub_is_off_by_default_and_its_alias_must_be_a_plain_label() {
+        assert!(!on().hub.enabled);
+        on().validate().unwrap();
+        let hub = |alias: &str| {
+            let mut config = on();
+            config.hub.enabled = true;
+            config.hub.alias = alias.into();
+            config
+        };
+        hub("hq").validate().unwrap();
+        hub("my-hq-2").validate().unwrap();
+        for bad in [
+            "",
+            "HQ",
+            "a.b",
+            "-hq",
+            "hq-",
+            "h q",
+            "0123456789abcdef",
+            &"a".repeat(64),
+        ] {
+            assert!(hub(bad).validate().is_err(), "{bad:?} should be refused");
+        }
+        let mut shadow = hub("relay");
+        shadow.relay.enabled = true;
+        shadow.relay.acme_email = "owner@example.com".into();
+        shadow.relay.hostname = "relay.edge.example.com".into();
+        assert!(
+            shadow.validate().is_err(),
+            "the alias may not be the relay's name"
+        );
     }
 
     #[test]
