@@ -1690,7 +1690,7 @@ fn a_role_fills_in_what_the_caller_left_open() {
     let d = Delegation::from_args_with(&delegation_args(json!({"role": "reviewer"})), Some(&cat))
         .unwrap();
     assert_eq!(d.purpose, Some(Purpose::Review));
-    assert_eq!(d.policy.as_deref(), Some("reviewer"));
+    assert_eq!(d.policy.as_deref(), Some("reader"));
     assert!(
         d.description.contains("## Your role: reviewer"),
         "{}",
