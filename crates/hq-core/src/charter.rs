@@ -28,8 +28,8 @@ pub const DEFAULT_HOURS: i64 = 8;
 /// The longest a charter may last. More is a second charter the owner approves again.
 pub const MAX_HOURS: i64 = 72;
 /// Helpers at once, as a guide for the machine's memory, disk and battery.
-pub const DEFAULT_HELPERS: i64 = 3;
-pub const MAX_HELPERS: i64 = 10;
+pub const DEFAULT_HELPERS: i64 = 20;
+pub const MAX_HELPERS: i64 = 20;
 /// Turns in a row with an unchanged progress hash before HQ stops continuing.
 pub const DEFAULT_NO_PROGRESS_TURNS: i64 = 3;
 pub const MAX_NO_PROGRESS_TURNS: i64 = 10;

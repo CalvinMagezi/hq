@@ -512,11 +512,11 @@ pub struct TeamsConfig {
     /// leaf). Default 3, clamped to 1..=8.
     #[serde(default = "default_team_max_depth")]
     pub max_depth: u32,
-    /// Running sessions in one team, the root included. Default 8, clamped to 2..=400.
+    /// Running sessions in one team, the root included. Default 20 (the helper ceiling), clamped to 2..=400.
     #[serde(default = "default_team_max_live")]
     pub max_live_per_tree: u32,
     /// Running children of one session, so one node cannot take the whole
-    /// team. Default 5, clamped to 1..=40.
+    /// team. Default 20 (the helper ceiling), clamped to 1..=40.
     #[serde(default = "default_team_max_children")]
     pub max_live_children: u32,
     /// Sessions a team may start per hour, running or ended. Default 30,
@@ -554,10 +554,10 @@ fn default_team_max_depth() -> u32 {
     3
 }
 fn default_team_max_live() -> u32 {
-    8
+    DEFAULT_MAX_LIVE_HELPERS
 }
 fn default_team_max_children() -> u32 {
-    5
+    DEFAULT_MAX_LIVE_HELPERS
 }
 fn default_team_spawns_per_hour() -> u32 {
     30
@@ -1025,18 +1025,22 @@ fn default_host_run_unasked_in_work_folders() -> bool {
 
 pub const DEFAULT_DRIVER_NUDGE_BUDGET: u32 = 8;
 pub const DEFAULT_DRIVER_NO_PROGRESS_LIMIT: u32 = 3;
-/// Eight, up from three. Each driven session is a full agent turn on the chat model per wake,
-/// at most `MAX_DRIVE_TURNS_PER_DAY` (48) a day, and the nudge budget (default 8) ends a
-/// session's Drive long before that, so eight sessions cost at most 64 instructions between
-/// owner top-ups. Three was below what one chat steering a small team of agents needs.
-pub const DEFAULT_MAX_DRIVEN_SESSIONS: u32 = 8;
+/// Twenty, the same as the helper ceiling (`DEFAULT_MAX_LIVE_HELPERS`), so every helper a team
+/// runs can be driven and the 21st queues. Each driven session is a full agent turn on the chat
+/// model per wake; the nudge budget (default 8 per Drive) and the no-progress stop end a
+/// session's Drive long before a day's runaway backstop, and a helper whose lane is out of
+/// allowance is held (`session_driver::pace`).
+pub const DEFAULT_MAX_DRIVEN_SESSIONS: u32 = 20;
 /// A driven session that sat idle or done for three hours has stopped being steered in any
 /// useful way; longer than a lunch or a review, shorter than a night.
 pub const DEFAULT_DRIVER_IDLE_RELEASE_MINUTES: u64 = 180;
 const MAX_DRIVER_IDLE_RELEASE_MINUTES: u64 = 7 * 24 * 60;
-pub const DEFAULT_MAX_ASK_SPAWNED_SESSIONS: u32 = 2;
+/// Follows the helper ceiling: an ask-started session is one the owner's own chat started.
+pub const DEFAULT_MAX_ASK_SPAWNED_SESSIONS: u32 = 20;
 pub const DEFAULT_DRIVER_KEY_ALLOWANCE: u32 = 40;
-pub const DEFAULT_MAX_MCP_STARTED_SESSIONS: u32 = 3;
+/// Half the helper ceiling, not all of it: these are the sessions an outside client (a cloud
+/// session, a routine) starts, and the ones that read hostile content.
+pub const DEFAULT_MAX_MCP_STARTED_SESSIONS: u32 = 10;
 pub const DEFAULT_MAX_FULL_ASKS: u32 = 2;
 
 fn default_driver_key_allowance() -> u32 {
@@ -1313,7 +1317,7 @@ mod tests {
                 t.live_children(),
                 t.spawns_per_hour()
             ),
-            (3, 8, 5, 30)
+            (3, 20, 20, 30)
         );
         assert!(
             t.harnesses.is_empty(),
@@ -1359,7 +1363,7 @@ mod tests {
                 cfg.driven_session_cap(),
                 cfg.ask_spawned_session_cap()
             ),
-            (8, 3, DEFAULT_MAX_DRIVEN_SESSIONS as i64, 2)
+            (8, 3, 20, 20)
         );
         let wild: AgentHostConfig = serde_yaml::from_str(
             "driver_nudge_budget: 0\ndriver_no_progress_limit: 1\nmax_driven_sessions: 0\nmax_ask_spawned_sessions: 999",
@@ -1380,7 +1384,7 @@ mod tests {
                 cfg.mcp_started_session_cap(),
                 cfg.full_ask_cap()
             ),
-            (40, 3, 2)
+            (40, 10, 2)
         );
         let wild2: AgentHostConfig = serde_yaml::from_str(
             "driver_key_allowance: 0\nmax_mcp_started_sessions: 0\nmax_full_asks: 99",

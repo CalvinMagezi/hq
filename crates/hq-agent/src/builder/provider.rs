@@ -373,7 +373,8 @@ pub(super) fn build_provider_from_config(
 pub(super) fn session_config_from_hq_config(config: &HqConfig) -> SessionConfig {
     SessionConfig {
         model: hq_core::config::resolve_session_model(config),
-        max_budget_usd: Some(config.budget.session_cap_usd),
+        max_budget_usd: config.budget.session_cap_usd,
+        max_total_tokens: config.budget.runaway_token_guard(),
         background_review: config.reviews_skills_in_background(),
         context_meter: config.agent.context_meter,
         ..SessionConfig::default()
