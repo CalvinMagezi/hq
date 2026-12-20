@@ -1,0 +1,1 @@
+**The app shares its battery and charger with the phone it is paired as a follower with.** While paired devices are on, the app writes the battery percent, charger and time to a small file the bridge serves to the phones in `bridge.followers`; nothing else about the phone is written.
