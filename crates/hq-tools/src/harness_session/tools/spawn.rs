@@ -322,6 +322,12 @@ impl HqTool for HarnessSessionSpawnTool {
 impl HarnessSessionSpawnTool {
     /// Everything a start does once it is allowed to run.
     async fn start(&self, args: Value) -> Result<Value> {
+        // Several computers paired and none named: the placement score picks one (and a start that
+        // fits nowhere waits). Never for a delegation, which stays on its lead's computer.
+        let (args, placed) = match crate::harness_session::delegating_session(&args) {
+            Some(_) => (args, None),
+            None => crate::harness_session::placement_apply::apply(&self.db, args).await?,
+        };
         if let Some(from) = crate::harness_session::delegating_session(&args) {
             // Only an agent inside a session delegates; a chat starting sessions keeps its own
             // checks and caps below.
@@ -654,6 +660,9 @@ impl HarnessSessionSpawnTool {
         }
         if let Some(warning) = plan.warning(&started_lane) {
             report["quota_warning"] = warning;
+        }
+        if let Some(placed) = placed {
+            report["placed"] = placed;
         }
         if let Some(chosen) = &chosen {
             report["chosen"] = chosen.to_json();

@@ -27,6 +27,7 @@ mod llm;
 mod mcp_connector;
 mod memory;
 pub mod model_switch;
+mod placement;
 mod profile;
 pub mod protected;
 mod quota;
@@ -98,6 +99,7 @@ pub use mcp_connector::{
     DoorListen, DoorTarget, McpConnectorConfig,
 };
 pub use memory::*;
+pub use placement::PlacementConfig;
 pub use profile::{
     EgressItem, EnvLookup, LiteConfig, MOBILE_REMOVED_TOOL_CATEGORIES, MobileConfig, Profile,
     egress_report, enforce_lite, lite_violations, process_env,

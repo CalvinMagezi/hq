@@ -629,6 +629,26 @@ fn why_not(
     cooling_down(db, host.name(), &harness.name)
 }
 
+/// Why the agent `name` cannot start on `host` for `purpose` now, or `None` when it can: the same
+/// check the routing list is walked with, for a start that names its agent.
+pub fn lane_gap(
+    db: &Arc<Database>,
+    cfg: &HqConfig,
+    host: &dyn HostBackend,
+    name: &str,
+    purpose: Purpose,
+) -> Option<String> {
+    let harness = match super::spec::resolve_in(&cfg.agent_host, name) {
+        Ok(h) => h,
+        Err(_) => return Some("not a known agent".to_string()),
+    };
+    let running = running_by_agent(db)
+        .get(super::spec::canonical_name(name))
+        .copied()
+        .unwrap_or(0);
+    why_not(db, cfg, host, &harness, purpose, running)
+}
+
 /// What the last helper check says is wrong with `harness` on another computer, whose binaries HQ
 /// cannot look at itself. A computer never checked, or a check that could not tell, says nothing:
 /// the lane stays usable.
@@ -805,7 +825,9 @@ const NO_LANE_NOW: &str = "no agent can take";
 /// Whether a failed start only says that no lane can take the work right now, so trying again
 /// later is worth it. A misconfiguration ("no agent is allowed") or any other error is not.
 pub fn is_lane_wait(message: &str) -> bool {
-    message.contains(NO_LANE_NOW) || message.contains(super::admit::WAIT_WORDS)
+    message.contains(NO_LANE_NOW)
+        || message.contains(super::admit::WAIT_WORDS)
+        || message.contains(super::placement::WAIT_WORDS)
 }
 
 /// When the first agent of `purpose`'s routing order is known to be usable again on `host`, and
