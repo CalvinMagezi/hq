@@ -454,6 +454,8 @@ class NoticePostingTest {
     }
 
     @Test fun withTheWatchOffNothingCountsAgainstTheWristHour() {
+        // A locked burst is one "N waiting" notice by default; this case is about each ask having its own notice.
+        AlertPoster.setLockAnswers(c, false)
         keyguard(secure = true, locked = true)
         val ids = (1..5).map { "g$it" }
         AlertPoster.post(c, ids.associateWith { askItem(it) }, ids, 5)

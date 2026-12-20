@@ -366,10 +366,11 @@ object AlertPoster {
 
     /**
      * The ids among [shown] that make one "N waiting" notice: the asks that need the owner (an approval or a helper's question, not an update, a
-     * reminder or a question HQ asked, which have their own wording), when there are [LOCK_BATCH_AT] or more and the switch is on. Otherwise none.
+     * reminder or a question HQ asked, which have their own wording), when there are [LOCK_BATCH_AT] or more, the switch is on and the watch switch is off. Otherwise none.
      */
     internal fun lockBatch(c: Context, items: Map<String, JSONObject>, shown: List<String>): List<String> {
-        if (!lockAnswers(c) || unlockedNow(c)) return emptyList()
+        // The watch switch has its own fold (three own notices, then one line), so a burst for a watch is left to it.
+        if (!lockAnswers(c) || unlockedNow(c) || wristMode(c)) return emptyList()
         val waiting = shown.filter {
             val kind = InboxWords.card(itemOf(items.getValue(it))).kind
             kind == CardKind.Approval || kind == CardKind.HelperAsks || kind == CardKind.SandboxGrant

@@ -131,6 +131,13 @@ class LockScreenAnswersTest {
         assertEquals(3, shadowOf(nm).allNotifications.size)
     }
 
+    @Test fun aBurstForAWatchKeepsItsOwnFoldInsteadOfTheSummary() {
+        AlertPoster.setWristMode(c, true)
+        val items = (1..3).associate { "v$it" to raw("v$it") }
+        AlertPoster.post(c, items, items.keys.toList(), 5)
+        assertTrue(shadowOf(nm).allNotifications.none { text(it).startsWith("3 waiting for you") })
+    }
+
     @Test fun withTheSwitchOffABurstIsStillOneNoticeEach() {
         AlertPoster.setLockAnswers(c, false)
         val items = (1..3).associate { "v$it" to raw("v$it") }
