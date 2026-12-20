@@ -35,6 +35,7 @@ pub mod querier;
 pub mod recall;
 pub mod remember;
 pub mod rules;
+pub mod tiny;
 pub mod turn_gate;
 pub mod types;
 

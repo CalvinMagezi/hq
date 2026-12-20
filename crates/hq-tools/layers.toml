@@ -33,6 +33,7 @@ task_placement = 1
 agents = 1
 background_turns = 1
 brand = 1
+approvals_census = 1
 budget_status = 1
 convert = 1
 look_at_image = 1
@@ -68,6 +69,7 @@ usage_forecast = 1
 
 # 2 to 18: the tangle, foundation first
 agent_host = 2
+machines = 3
 wake = 3
 harness_session = 3
 provenance = 4

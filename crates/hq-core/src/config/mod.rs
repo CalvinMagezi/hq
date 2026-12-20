@@ -40,6 +40,7 @@ mod skills;
 mod stack;
 mod suite;
 mod tasks;
+mod tiny_models;
 mod topics;
 mod unsandboxed;
 mod usage_ledger;
@@ -117,6 +118,7 @@ pub use tasks::{
     MAX_AUTO_ARCHIVE_DAYS, MIN_AUTO_ARCHIVE_DAYS, MIN_LEASE_TTL_SECS, ReleaseCheck, StalePassMode,
     TasksConfig, VerificationConfig, VerificationMode,
 };
+pub use tiny_models::TinyModelsConfig;
 pub use topics::{TopicRoute, TopicsConfig};
 pub use unsandboxed::UnsandboxedConfig;
 pub use usage_ledger::UsageLedgerConfig;
@@ -333,6 +335,10 @@ pub struct HqConfig {
     /// The safety reserve beside the database, freed when the disk runs low
     #[serde(default)]
     pub disk_reserve: DiskReserveConfig,
+
+    /// Tiny shadow heads that measure replacing a cloud call (`hq tiny report`).
+    #[serde(default)]
+    pub tiny_models: TinyModelsConfig,
 
     /// Charters: one yes for a piece of work, with limits that follow lane allowances
     #[serde(default)]
@@ -612,6 +618,7 @@ impl Default for HqConfig {
             self_update: SelfUpdateConfig::default(),
             disk_watchdog: DiskWatchdogConfig::default(),
             disk_reserve: DiskReserveConfig::default(),
+            tiny_models: TinyModelsConfig::default(),
             charters: ChartersConfig::default(),
             reminders: RemindersConfig::default(),
             topics: TopicsConfig::default(),

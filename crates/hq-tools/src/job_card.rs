@@ -166,7 +166,7 @@ impl HqTool for JobCardTool {
                 "repo": { "type": "string", "description": "start: the one repository the job may publish to, <owner>/<repo>." },
                 "branch": { "type": "string", "description": "start: the one branch it may push, a plain name such as hq/my-job. Never a pattern or the default branch." },
                 "time_limit_minutes": { "type": "integer", "description": "start: how long the job may run (default 480, at most 4320, which is 72 hours)." },
-                "max_helpers": { "type": "integer", "description": "start: how many helpers it may start (default 3, at most 10)." },
+                "max_helpers": { "type": "integer", "description": "start: how many helpers it may start (default 3, at most 20)." },
                 "spend_cap_usd": { "type": "number", "description": "start: optional, the most the job's helpers may spend in US dollars (at most 1000). Its helpers are paused when they reach it." }
             }
         })

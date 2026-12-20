@@ -37,7 +37,7 @@ fn a_charter_names_a_goal_and_what_it_reaches() {
     assert!(no_scope.is_err(), "a charter with no scope is refused");
     let c = charter();
     assert_eq!(c.time_limit_secs(), 8 * 3600);
-    assert_eq!(c.helpers_at_once(), 3);
+    assert_eq!(c.helpers_at_once(), 20);
     assert_eq!(c.no_progress_turns(), 3);
     assert_eq!(c.classes().len(), 10);
     assert_eq!(c.allowance().reserve_percent(), 15.0);

@@ -1,6 +1,7 @@
 //! Core types and configuration for Agent-HQ.
 
 pub mod approval_key;
+pub mod approval_load;
 pub mod ask;
 pub mod brief_words;
 pub mod briefs;
@@ -27,6 +28,7 @@ pub mod identity;
 pub mod job_card;
 pub mod losing;
 pub mod machine;
+pub mod machine_facts;
 pub mod mailbox;
 pub mod merge_check;
 pub mod merge_on_green;

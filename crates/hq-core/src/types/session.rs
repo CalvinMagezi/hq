@@ -172,7 +172,8 @@ pub enum SessionResult {
     Complete(String),
     /// Cumulative cost exceeded `max_budget_usd`.
     BudgetExhausted(String),
-    /// Wall-clock duration exceeded `max_duration_secs`.
+    /// Wall-clock duration exceeded `max_duration_secs`, or the runaway token guard
+    /// (`max_total_tokens`) was reached.
     TimeLimitReached(String),
     /// Caller set the cancel flag; session stopped cleanly after current tool.
     Cancelled(String),

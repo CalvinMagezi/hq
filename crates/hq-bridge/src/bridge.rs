@@ -12,7 +12,7 @@ use crate::seen::{SEEN_EVERY, note_seen, note_up};
 use crate::services::{SVC_ALPN, ServiceProtocol, Services};
 use crate::setup::{
     Role, SETUP_ALPN, SetupConfig, SetupOutcome, SetupProtocol, SetupState, machine_setup,
-    peers_without_setup, prune_gate_lines, remove_machine_gate_key, spawn_forwards,
+    peers_needing_setup, prune_gate_lines, remove_machine_gate_key, spawn_forwards,
 };
 use crate::share::{SHARE_ALPN, ShareProtocol};
 use crate::ticket::{Purpose, Ticket};
@@ -1028,12 +1028,14 @@ impl Bridge {
         machine_setup(&self.dialer(), state, peer).await
     }
 
-    /// Runs setup with every paired peer that has none yet, one after another, and returns what
-    /// each came to. A peer that is not a hub, or not serving, gives an error and is tried again
-    /// at the next start.
+    /// Runs setup with every paired peer that has none yet, and with every hub whose setup was
+    /// made while this machine offered no gate, now that it does, one after another, and returns
+    /// what each came to. A peer that is not a hub, or not serving, gives an error and is tried
+    /// again at the next start.
     pub async fn set_up_all(&self) -> Result<Vec<(String, Result<SetupOutcome>)>> {
         let db = self.db.clone();
-        let pending = tokio::task::spawn_blocking(move || peers_without_setup(&db)).await??;
+        let gate = self.setup_state()?.cfg.gate;
+        let pending = tokio::task::spawn_blocking(move || peers_needing_setup(&db, gate)).await??;
         let mut out = Vec::new();
         for peer in pending {
             let result = self.set_up(&peer).await;

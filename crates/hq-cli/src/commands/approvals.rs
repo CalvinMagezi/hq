@@ -11,6 +11,7 @@ use hq_agent::governance::approval_census::{ApprovalClass, Census, census};
 use hq_core::config::HqConfig;
 use hq_db::Database;
 use hq_db::approval_decisions::{StatsReport, top_shapes};
+use hq_db::approvals_census::SourceCensus;
 
 /// The week the plan asks for.
 const DEFAULT_DAYS: i64 = 7;
@@ -47,11 +48,17 @@ pub fn run(config: &HqConfig, action: ApprovalsAction) -> Result<()> {
     let mut out = std::io::stdout();
     match action {
         ApprovalsAction::Census { days, json } => {
-            let c = census(&db, days.unwrap_or(DEFAULT_DAYS))?;
+            let days = days.unwrap_or(DEFAULT_DAYS);
+            let c = census(&db, days)?;
+            let by_source = hq_db::approvals_census::census(&db, days, chrono::Utc::now())?;
             if json {
-                writeln!(out, "{}", serde_json::to_string_pretty(&c)?)?;
+                // The class view keeps its keys; the source view and the load sit beside it.
+                let mut value = serde_json::to_value(&c)?;
+                value["by_source"] = serde_json::to_value(&by_source)?;
+                writeln!(out, "{}", serde_json::to_string_pretty(&value)?)?;
             } else {
                 render(&c, &mut out)?;
+                render_sources(&by_source, &mut out)?;
             }
             Ok(())
         }
@@ -158,6 +165,49 @@ fn render(c: &Census, out: &mut dyn Write) -> Result<()> {
     Ok(())
 }
 
+/// The same window by what asked, and the two load figures the briefs quote.
+fn render_sources(c: &SourceCensus, out: &mut dyn Write) -> Result<()> {
+    writeln!(out, "\nBy source ({} asks):", c.total_asks)?;
+    if c.sources.is_empty() {
+        writeln!(out, "  Nothing asked in this window.")?;
+    }
+    for s in &c.sources {
+        writeln!(
+            out,
+            "  {:>5}  {:<14} {:<28} answered {:>3}, waiting {:>3}, wait {}",
+            s.asked,
+            s.source,
+            s.detail,
+            s.answered,
+            s.waiting,
+            format_wait(s.wait_secs)
+        )?;
+    }
+    if !c.host_run_shapes.is_empty() {
+        writeln!(out, "\nCommands behind host_run asks:")?;
+        for s in &c.host_run_shapes {
+            writeln!(
+                out,
+                "  {:>5}  {:<28} {:<14} yes {}, no {}, expired {}",
+                s.asked, s.shape, s.folder_class, s.approved, s.declined, s.expired
+            )?;
+        }
+    }
+    if !c.escalations.is_empty() {
+        let list: Vec<String> = c
+            .escalations
+            .iter()
+            .map(|(k, n)| format!("{n} {k}"))
+            .collect();
+        writeln!(out, "\nHelper policy escalations: {}", list.join(", "))?;
+    }
+    match c.load.counts.line() {
+        Some(line) => writeln!(out, "\n{line}")?,
+        None => writeln!(out, "\nNo asks or pings to measure.")?,
+    }
+    Ok(())
+}
+
 fn format_wait(secs: i64) -> String {
     let secs = secs.max(0);
     let hours = secs / 3600;
@@ -248,6 +298,34 @@ mod tests {
         assert!(text.contains("6m 5s"));
         assert!(text.contains("write_file"));
         assert!(text.contains("1m 0s"));
+    }
+
+    #[test]
+    fn source_render_lists_sources_commands_and_the_load_line() {
+        let db = Database::open_memory().unwrap();
+        db.with_conn(|c| {
+            c.execute(
+                "INSERT INTO approval_decisions (item_id, tool, shape, folder_class, verdict, seconds_waited, asked_at, decided_at)
+                 VALUES ('i', 'host_run', 'cargo build', 'work_folder', 'approved', 75, datetime('now'), datetime('now'))",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let census = hq_db::approvals_census::census(&db, 7, chrono::Utc::now()).unwrap();
+        let mut buf = Vec::new();
+        render_sources(&census, &mut buf).unwrap();
+        let text = String::from_utf8(buf).unwrap();
+        assert!(text.contains("By source (1 asks):"), "{text}");
+        assert!(
+            text.contains("host_run") && text.contains("1m 15s"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Commands behind host_run asks:") && text.contains("cargo build"),
+            "{text}"
+        );
+        assert!(text.contains("Past 168 h: 1 ask"), "{text}");
     }
 
     #[test]

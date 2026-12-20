@@ -105,6 +105,10 @@ pub struct Inputs {
 /// overall bound: call it from a blocking thread.
 pub fn overview(hosts: Vec<Host>, inputs: &Inputs) -> Value {
     let started = Instant::now();
+    if inputs.refresh {
+        // Asking now also asks each machine for its typed facts (disk, power, heat), side by side.
+        crate::machines::refresh(&inputs.db, hosts.clone());
+    }
     let managed = managed_names(&inputs.db).unwrap_or_default();
     let pending: Vec<_> = hosts
         .into_iter()
@@ -135,6 +139,9 @@ pub fn overview(hosts: Vec<Host>, inputs: &Inputs) -> Value {
         "generated_at": Utc::now(),
         "mode": if inputs.refresh { "refresh" } else { "cached" },
         "hosts": rows,
+        // The registry: what each machine is for and what it last said about itself, with how old
+        // that is. A machine that did not answer its last look is marked unreachable and stale.
+        "machines": crate::machines::views(&inputs.db, Utc::now().timestamp()),
     })
 }
 
@@ -454,7 +461,7 @@ impl HqTool for HostOverviewTool {
         "host_overview"
     }
     fn description(&self) -> &str {
-        "One read-only snapshot of every configured host: whether it answers right now (reachable, unreachable, or unknown when it did not answer in time, never assumed from config), when that was checked, its version, the coding agents it runs, what the desktop app on that computer shows in the owner's own terminals (`desk`: spaces, folders, the agent in each pane and its state, never terminal titles; `app` is running, stale or not_running; where the app is, `terminals_host` names the host to read and type into those terminals with: host_agents, host_read and host_send take it), which agent programs it can start where it can tell (otherwise unknown), and each lane's allowance with status (available, not_exposed, check_failed, stale), metric, units, source and observed_at. Reachable means the host answered; it does not mean an agent is signed in or can start a session. A configured limit is not a remaining balance, and an old reading is stale, never live. One host failing keeps the others. It asks the hosts only: it does not scan any filesystem and reads no credentials. `mode` is cached (default: readings within the sampling interval, with their age) or refresh (ask now); both obey the time limits. To read only how much allowance is left, call allowance."
+        "One read-only snapshot of every configured host: whether it answers right now (reachable, unreachable, or unknown when it did not answer in time, never assumed from config), when that was checked, its version, the coding agents it runs, what the desktop app on that computer shows in the owner's own terminals (`desk`: spaces, folders, the agent in each pane and its state, never terminal titles; `app` is running, stale or not_running; where the app is, `terminals_host` names the host to read and type into those terminals with: host_agents, host_read and host_send take it), which agent programs it can start where it can tell (otherwise unknown), and each lane's allowance with status (available, not_exposed, check_failed, stale), metric, units, source and observed_at. Reachable means the host answered; it does not mean an agent is signed in or can start a session. A configured limit is not a remaining balance, and an old reading is stale, never live. One host failing keeps the others. `machines`: machine facts. It asks the hosts only: it does not scan any filesystem and reads no credentials. `mode` is cached (default: readings within the sampling interval, with their age) or refresh (ask now); both obey the time limits. To read only how much allowance is left, call allowance."
     }
     fn parameters(&self) -> Value {
         json!({

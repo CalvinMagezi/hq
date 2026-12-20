@@ -423,7 +423,7 @@ impl HqTool for CharterTool {
                 "classes": { "type": "array", "items": { "type": "string", "enum": Class::ORDINARY.map(Class::as_str) }, "description": "start: what it may do without asking. Leave out for all of them." },
                 "expected": { "type": "array", "items": { "type": "string" }, "description": "start: the gated calls you expect to make, one line each, shown to the owner so one yes covers them." },
                 "time_limit_minutes": { "type": "integer", "description": "start: how long it lasts (default from the owner's settings, usually 480; at most 4320)." },
-                "helpers_at_once": { "type": "integer", "description": "start: a guide for how many helpers run together, for the machine's sake (default 3, at most 10)." },
+                "helpers_at_once": { "type": "integer", "description": "start: a guide for how many helpers run together, for the machine's sake (default 20, at most 20)." },
                 "no_progress_turns": { "type": "integer", "description": "start: turns in a row with no new commit, task change or helper result before it stops (default 3)." },
                 "owner_reserve_percent": { "type": "number", "description": "start: the share of each weekly or monthly allowance kept for the owner (default 15, at most 50)." },
                 "metered_soft_usd": { "type": "number", "description": "start: optional. Work moves back to plan lanes once paid-by-the-call use passes this." }

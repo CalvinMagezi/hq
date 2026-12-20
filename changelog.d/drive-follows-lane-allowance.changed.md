@@ -1,0 +1,1 @@
+**Driving a helper is no longer capped at 48 turns a day.** HQ holds a driver turn only while the helper's lane is out of allowance (it carries on when the window resets, or hands the work over), and a backstop of 480 turns a day stops a loop. The instruction budget and the no-progress stop are unchanged.

@@ -445,8 +445,10 @@ pub(crate) async fn dispatch(command: Commands, config: &HqConfig) -> Result<()>
         Commands::Scorecard { print } => commands::scorecard::run(config, print),
         Commands::Adoption { json } => commands::adoption::run_adoption(config, json),
         Commands::Approvals(action) => commands::approvals::run(config, action),
+        Commands::Machines(action) => commands::machines::run(config, action),
         Commands::Lock(action) => commands::lock::run(config, action),
         Commands::Offers(action) => commands::adoption::run_offers(config, action),
+        Commands::Tiny(action) => commands::tiny::run(config, action),
         Commands::Decisions { days, site } => {
             commands::decisions::run(config, days, site.as_deref())
         }

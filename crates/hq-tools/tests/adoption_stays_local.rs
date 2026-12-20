@@ -142,6 +142,12 @@ fn adoption_code_has_no_way_off_the_device() {
 
 #[test]
 fn no_tool_or_mcp_reads_or_writes_approval_decisions() {
+    // The one exception, made by the owner's 2026-12-20 walk-away brief (workstream WA0): the
+    // read-only `approvals_census` tool answers MCP clients with counts, wait seconds and
+    // stripped command heads from this log, so the load can be measured before and after a
+    // change. It is not in the phone chat's tool list. Listed by file name, never by folder.
+    const CENSUS_TOOL: &str = "approvals_census.rs";
+
     fn walk(dir: &std::path::Path, hits: &mut Vec<String>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
             return;
@@ -150,6 +156,8 @@ fn no_tool_or_mcp_reads_or_writes_approval_decisions() {
             let path = entry.path();
             if path.is_dir() {
                 walk(&path, hits);
+            } else if path.file_name().and_then(|n| n.to_str()) == Some(CENSUS_TOOL) {
+                continue;
             } else if path.extension().and_then(|e| e.to_str()) == Some("rs")
                 && let Ok(src) = std::fs::read_to_string(&path)
                 && src.contains("approval_decisions")
