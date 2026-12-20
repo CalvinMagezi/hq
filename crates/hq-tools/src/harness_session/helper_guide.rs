@@ -1,5 +1,5 @@
 //! What a helper HQ launched is told about HQ itself. A helper holds a session token, which
-//! reaches a short list of tools (`SESSION_ALLOWLIST`), not the whole catalog, and HQ moves its
+//! reaches a short list of tools (`session_allowlist()`), not the whole catalog, and HQ moves its
 //! task for it. Without being told, a helper reaches for the tools an unrestricted client has
 //! (`vault_read`, `task_update`, `task_claim`), is refused, and sits there. This text goes in
 //! two places: the MCP instructions its connection receives, and the brief of a helper started

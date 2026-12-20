@@ -280,9 +280,7 @@ impl HqTool for DesktopModTool {
             "" => "list".to_string(),
             other => other.to_string(),
         };
-        if action == "put" && !owner_attestation::granted(&args) {
-            bail!(owner_attestation::REFUSED);
-        }
+        owner_attestation::require_when(action == "put", &args)?;
         let named = word(&args, "host");
         let host = if named.is_empty() {
             blocking(crate::helper_setup::only_reachable_host).await??

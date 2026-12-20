@@ -539,6 +539,9 @@ async fn builder_done(
         .await;
     };
     adopt(ctx, &reviewer, false);
+    // The review counts in the builder's team (roster, limits, stop of the whole team), without
+    // being its child: the pipeline reads the verdict, and a parent link would wake the builder.
+    hq_tools::harness_session::admit::join_team(&Arc::new(ctx.db.clone()), &row.id, &reviewer);
     let _ = ctx.db.with_conn(|c| {
         registry::record_event(
             c,

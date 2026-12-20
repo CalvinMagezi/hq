@@ -56,19 +56,6 @@ impl SessionProfile {
     }
 }
 
-/// Tools that survive the `SessionProfile` filter regardless of their
-/// `tool_policy()`.
-///
-/// The Weak tier is a token optimization, not a lobotomy. A relay turn
-/// classified as vault-shaped (the trigger is the bare word "note",
-/// "notebook", "remember", or "vault") was losing shell and file access
-/// entirely, so "remember to check the deploy" produced a session that could
-/// not read a file. Deliberately enforced here at the profile filter rather
-/// than in `tool_policy::filter`: profile tiering is a coarse token
-/// heuristic, but a named agent's explicit `deny_tools` is an operator
-/// decision and must still be able to remove `bash`.
-const CAPABILITY_FLOOR: &[&str] = &["bash", "read_file", "write_file", "edit_file", "web_search"];
-
 // --- HqTool -> AgentTool adapter ------------------------------------------
 
 /// Wraps an `hq_tools::HqTool` to implement `AgentTool`, bridging the

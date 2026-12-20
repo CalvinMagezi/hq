@@ -8,6 +8,7 @@ use super::answer::{self, Answerer, Choice};
 use super::*;
 use crate::agent_host::PendingDialog;
 use hq_core::command_policy::{self as cp, Decision, Policy};
+use hq_tool_api::traits::{self, Trait};
 
 /// Who answers when the policy does, as far as `answer` is concerned: never the owner, so a
 /// "remember" option stays out of reach.
@@ -25,7 +26,7 @@ pub fn parse(args: &Value) -> Option<String> {
 /// The policy a new session starts with: the one `asked` for, or its purpose's (`builder` for
 /// code, `reviewer` for review, none for the rest). A session started by another may not run
 /// under a wider policy than its starter's.
-pub(super) fn choose(
+pub(crate) fn choose(
     db: &Arc<Database>,
     asked: Option<&str>,
     purpose: Purpose,
@@ -271,45 +272,6 @@ pub fn act(
 /// The gateway tools of the `hq-session` MCP server: how an agent reaches HQ's own session tools.
 const OWN_GATEWAY: [&str; 2] = ["hq_discover", "hq_call"];
 
-/// The session tools an agent may call through `hq_call` without a dialog. All of them are on the
-/// server's own allowlist (`hq_mcp::gateway::SESSION_ALLOWLIST`, which a test keeps this a subset
-/// of), which the agent's own token already limits to its team and task. Left out, so they still
-/// ask: `harness_session_publish`, `harness_session_request_merge` and `agent_delegate`, which push
-/// work out or start more of it. `command_request` and `sandbox_request` are in because each
-/// raises its own card for the owner; a dialog on top would ask twice.
-pub const OWN_TOOLS_WITHOUT_ASKING: &[&str] = &[
-    "task_get",
-    "task_list",
-    "task_comment_list",
-    "task_comment_add",
-    "task_heartbeat",
-    "task_release",
-    "task_history",
-    "harness_session_status",
-    "harness_session_logs",
-    "harness_session_events",
-    "harness_session_wait",
-    "harness_session_subscribe",
-    "harness_session_unsubscribe",
-    "session_message_send",
-    "team_roster",
-    "harness_session_pr_checks",
-    "sandbox_request",
-    "sandbox_denials",
-    "report_blocked",
-    "command_request",
-    "report_done",
-    "report_review",
-    "context_orient",
-    "context_search",
-    "context_read",
-    "context_expand",
-    "context_related",
-    "context_find",
-    "context_note_write",
-    "office_part",
-];
-
 /// The gateway tool `title` names when it is HQ's own session server's, or `None`. A title that
 /// names another server (`agent-hq`, a third-party one) is not.
 fn own_gateway(title: &str) -> Option<&'static str> {
@@ -329,7 +291,7 @@ fn own_gateway(title: &str) -> Option<&'static str> {
 }
 
 /// What a dialog asks to call, when it is a call to HQ's own session tools that needs no question:
-/// `hq_discover` (the catalog), or `hq_call` of a tool in [`OWN_TOOLS_WITHOUT_ASKING`]. A call
+/// `hq_discover` (the catalog), or `hq_call` of a tool in [`traits::names(Trait::OwnToolNoAsk)`]. A call
 /// whose inner tool the agent does not show is not matched, so it still goes to the owner.
 pub fn own_tool_call(dialog: &PendingDialog) -> Option<String> {
     if dialog.kind != "other" || dialog.truncated {
@@ -340,7 +302,7 @@ pub fn own_tool_call(dialog: &PendingDialog) -> Option<String> {
         return Some(gateway.to_string());
     }
     let inner = dialog.command.as_deref()?.strip_prefix("tool ")?.trim();
-    OWN_TOOLS_WITHOUT_ASKING
+    traits::names(Trait::OwnToolNoAsk)
         .contains(&inner)
         .then(|| format!("{gateway} {inner}"))
 }

@@ -267,20 +267,22 @@ async fn handle_mcp(
     let allowed: Option<&[&str]> = match (identity, &grant) {
         (Some(crate::auth::ApiIdentity::Full), _) => None,
         (Some(crate::auth::ApiIdentity::Spark), _) => {
-            Some(hq_mcp::gateway::SPARK_READONLY_ALLOWLIST)
+            Some(hq_mcp::gateway::spark_readonly_allowlist())
         }
-        (Some(crate::auth::ApiIdentity::Tasks), _) => Some(hq_mcp::gateway::TASKS_ALLOWLIST),
-        (Some(crate::auth::ApiIdentity::Notes), _) => Some(hq_mcp::gateway::NOTES_ALLOWLIST),
-        (Some(crate::auth::ApiIdentity::Handoff), _) => Some(hq_mcp::gateway::HANDOFF_ALLOWLIST),
-        (Some(crate::auth::ApiIdentity::Presence), _) => Some(hq_mcp::gateway::PRESENCE_ALLOWLIST),
+        (Some(crate::auth::ApiIdentity::Tasks), _) => Some(hq_mcp::gateway::tasks_allowlist()),
+        (Some(crate::auth::ApiIdentity::Notes), _) => Some(hq_mcp::gateway::notes_allowlist()),
+        (Some(crate::auth::ApiIdentity::Handoff), _) => Some(hq_mcp::gateway::handoff_allowlist()),
+        (Some(crate::auth::ApiIdentity::Presence), _) => {
+            Some(hq_mcp::gateway::presence_allowlist())
+        }
         (None, Some(g)) => grant_allowlist(g.grant_scope),
         _ if principal.is_some() => {
             principal_allowlist(principal.as_ref().map_or("", |p| &p.profile))
         }
         (None, None) if session_is_desktop(state, session.as_deref()) => {
-            Some(hq_mcp::gateway::DESKTOP_SESSION_ALLOWLIST)
+            Some(hq_mcp::gateway::desktop_session_allowlist())
         }
-        (None, None) => Some(hq_mcp::gateway::SESSION_ALLOWLIST),
+        (None, None) => Some(hq_mcp::gateway::session_allowlist()),
     };
 
     let method = body.get("method").and_then(|v| v.as_str()).unwrap_or("");
@@ -387,8 +389,8 @@ fn principal_for_secret(state: &WsState, secret: &str) -> hq_db::principals::Sta
 /// A principal's profile as a gateway allowlist. An unknown profile gets the narrowest list.
 fn principal_allowlist(profile: &str) -> Option<&'static [&'static str]> {
     match profile {
-        "notes" => Some(hq_mcp::gateway::NOTES_ALLOWLIST),
-        _ => Some(hq_mcp::gateway::SPARK_READONLY_ALLOWLIST),
+        "notes" => Some(hq_mcp::gateway::notes_allowlist()),
+        _ => Some(hq_mcp::gateway::spark_readonly_allowlist()),
     }
 }
 
@@ -411,9 +413,9 @@ fn grant_allowlist(scope: hq_db::mcp_connector::GrantScope) -> Option<&'static [
     use hq_db::mcp_connector::GrantScope;
     match scope {
         GrantScope::Full => None,
-        GrantScope::ReadOnly => Some(hq_mcp::gateway::SPARK_READONLY_ALLOWLIST),
-        GrantScope::Tasks => Some(hq_mcp::gateway::TASKS_ALLOWLIST),
-        GrantScope::Notes => Some(hq_mcp::gateway::NOTES_ALLOWLIST),
+        GrantScope::ReadOnly => Some(hq_mcp::gateway::spark_readonly_allowlist()),
+        GrantScope::Tasks => Some(hq_mcp::gateway::tasks_allowlist()),
+        GrantScope::Notes => Some(hq_mcp::gateway::notes_allowlist()),
     }
 }
 
@@ -499,13 +501,13 @@ fn initialize_result(
         (Some(registry), None) => {
             result["instructions"] = hq_mcp::gateway::server_instructions(registry).into();
         }
-        (Some(_), Some(allowed)) if allowed == hq_mcp::gateway::TASKS_ALLOWLIST => {
+        (Some(_), Some(allowed)) if allowed == hq_mcp::gateway::tasks_allowlist() => {
             result["instructions"] = hq_mcp::gateway::tasks_scope_instructions().into();
         }
-        (Some(_), Some(allowed)) if allowed == hq_mcp::gateway::NOTES_ALLOWLIST => {
+        (Some(_), Some(allowed)) if allowed == hq_mcp::gateway::notes_allowlist() => {
             result["instructions"] = hq_mcp::gateway::notes_scope_instructions().into();
         }
-        (Some(_), Some(allowed)) if allowed == hq_mcp::gateway::SESSION_ALLOWLIST => {
+        (Some(_), Some(allowed)) if allowed == hq_mcp::gateway::session_allowlist() => {
             result["instructions"] = hq_mcp::gateway::session_scope_instructions().into();
         }
         _ => {}
@@ -1009,7 +1011,7 @@ mod tests {
         use hq_db::mcp_connector::GrantScope;
         assert_eq!(
             grant_allowlist(GrantScope::Notes),
-            Some(hq_mcp::gateway::NOTES_ALLOWLIST)
+            Some(hq_mcp::gateway::notes_allowlist())
         );
         assert_eq!(GrantScope::parse("notes"), Some(GrantScope::Notes));
         assert_eq!(GrantScope::Notes.as_str(), "notes");

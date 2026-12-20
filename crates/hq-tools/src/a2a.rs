@@ -13,18 +13,25 @@ use hq_db::tasks as t;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-use crate::agent_host::{AgentStatus, WorktreeBase};
-use crate::harness_session::{HarnessCategory, Purpose, caller_session, team_branch};
+use crate::agent_host::AgentStatus;
+use crate::harness_session::{HarnessCategory, caller_session, team_branch};
 use hq_core::config::TeamsConfig;
 use hq_tool_api::registry::HqTool;
 use hq_tool_api::util::arg_str;
 
 use crate::session_policy::{DELEGATION_LOCK, RATE_WINDOW_MINUTES, check_tree_limits};
+use delegation::{DelegatedTree, Delegation};
 
 mod contract;
+mod delegation;
 mod repo;
+mod role;
 mod space;
+pub mod team_settle;
+mod team_template;
 mod tree;
+
+pub use team_settle::HELD;
 
 pub use contract::Contract;
 
@@ -61,6 +68,7 @@ pub fn create_a2a_tools(db: Arc<Database>) -> Vec<Box<dyn HqTool>> {
         Box::new(AgentMessageSendTool { db: db.clone() }),
         Box::new(AgentDelegateTool { db: db.clone() }),
         Box::new(TeamRosterTool { db: db.clone() }),
+        Box::new(team_template::TeamTemplateTool),
         Box::new(space::SpaceStatusTool { db }),
     ]
 }
@@ -147,6 +155,15 @@ pub fn report_to_parent(
     let Some(task) = child.mission_id.clone() else {
         return Ok(None);
     };
+    // A team that asked to hear once, when it has settled, does not get a message per finished
+    // turn; the held report is told in the settle message (`team_settle`).
+    match team_settle::hold_finished_turn(db, child, event) {
+        Ok(true) => return Ok(Some(HELD)),
+        Ok(false) => {}
+        Err(e) => {
+            tracing::warn!(session = %child.id, error = %e, "a2a: the team settle check failed")
+        }
+    }
     // A parent that answers each report with a new instruction would otherwise wake its child
     // for ever; past the cap the owner hears once and the chain stops here.
     if relay_capped(db, child, event)? {
@@ -601,6 +618,7 @@ impl HqTool for AgentDelegateTool {
                 "harness": { "type": "string", "description": "Optional agent for the worker: your own kind by default, or one the owner listed in agent_host.teams.harnesses. \"auto\" lets HQ pick among those by purpose, availability and load (the reply's `chosen` says why)." },
                 "model": { "type": "string", "description": "Optional model for the worker, passed with its CLI's --model flag" },
                 "purpose": { "type": "string", "enum": ["code", "review", "research", "monitor", "general"], "description": "What the worker is for. Default: code for a coding agent. A reviewer or monitor never moves its task's status." },
+                "role": { "type": "string", "description": "What the worker is, from the role catalogue (team_template lists it): explorer, planner, writer, builder, reviewer, verifier, fixer, or one the owner added. It fills in what you leave out: purpose, command policy, preferred agent and model, and a brief for the worker. A role that only reads takes no owns." },
                 "worktree": { "description": "Give the worker a git worktree of your folder's repository: true for a branch named for its sub-task (hq/<task id>), or {\"branch\": \"<name>\"} or {\"detached\": \"<commit>\"} (a reviewer). Without one it works in your folder, and a second coding worker there is refused unless their owns paths do not overlap." },
                 "owns": { "type": "array", "items": { "type": "string" }, "description": "Paths, relative to your folder, the worker writes to. Workers in one folder must own paths that do not overlap." },
                 "integrate": { "type": "boolean", "description": "Give the team one branch: the worker gets a worktree started from the team's integration branch, its finished work is folded into it when it calls report_done, and you publish the one pull request with harness_session_publish {team: true}. Use it for parts of one feature in one repository." },
@@ -608,7 +626,8 @@ impl HqTool for AgentDelegateTool {
                 "done_criteria": { "type": "array", "items": { "type": "string" }, "description": "Checkable lines: the work is done when each holds. Required (or an Acceptance: section in the description)." },
                 "objective": { "type": "string", "description": "One sentence: what the worker is for." },
                 "inputs": { "type": "array", "items": { "type": "string" }, "description": "Vault notes or folders to read first. They are opened to the worker only if you can read them yourself." },
-                "deliverable": { "type": "string", "description": "Where the result must land: a vault note path (default: a note in your team's folder), a branch, or both." }
+                "deliverable": { "type": "string", "description": "Where the result must land: a vault note path (default: a note in your team's folder), a branch, or both." },
+                "report": { "type": "string", "enum": ["each_turn", "when_settled"], "description": "How you hear about your team. Default each_turn: a message each time a worker finishes a turn. \"when_settled\": one message when no worker is working, with each worker's own report and the paths it named; HQ then writes the team's roll-up note and puts it in the owner's Inbox. Blocked, exited and stopped workers still tell you at once." }
             },
             "required": ["title", "description", "done_criteria"]
         })
@@ -810,106 +829,24 @@ fn team_view(c: &rusqlite::Connection, root: &str) -> Result<(Value, Vec<Value>)
     ))
 }
 
-/// What a delegator asks for: the work, and which agent, model and role should do it.
-#[derive(Debug, Clone, Default)]
-pub struct Delegation {
-    pub title: String,
-    pub description: String,
-    /// Empty means the delegator's own agent.
-    pub harness: String,
-    pub model: Option<String>,
-    pub purpose: Option<Purpose>,
-    /// A worktree of its own: `true` is a branch named for its sub-task.
-    pub worktree: DelegatedTree,
-    /// Paths it writes to in the delegator's folder.
-    pub owns: Vec<String>,
-    /// The command policy it runs under: no wider than the delegator's.
-    pub policy: Option<String>,
-    /// What it is to achieve, how that is checked, what to read first, where the result lands.
-    pub contract: Contract,
-    /// Fold its finished work into the team's one integration branch (`team_branch`).
-    pub integrate: bool,
-}
-
-/// Where a delegated session writes.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub enum DelegatedTree {
-    /// In the delegator's folder.
-    #[default]
-    Shared,
-    /// A worktree on a branch named for its sub-task (`hq/<task id>`).
-    ForTask,
-    /// A worktree on the branch or commit the delegator named.
-    Base(crate::agent_host::WorktreeBase),
-}
-
-impl DelegatedTree {
-    fn from_args(args: &Value) -> Result<Self> {
-        match args.get("worktree") {
-            None | Some(Value::Null) | Some(Value::Bool(false)) => Ok(Self::Shared),
-            Some(Value::Bool(true)) => Ok(Self::ForTask),
-            Some(_) => Ok(crate::harness_session::checkout::parse_worktree(args)?
-                .map_or(Self::Shared, Self::Base)),
-        }
-    }
-
-    fn is_detached(&self) -> bool {
-        matches!(self, Self::Base(WorktreeBase::Detached(_)))
-    }
-
-    fn base(&self, task_display_id: &str) -> Option<crate::agent_host::WorktreeBase> {
-        match self {
-            Self::Shared => None,
-            Self::ForTask => Some(crate::agent_host::WorktreeBase::Branch {
-                name: format!("hq/{}", task_display_id.to_lowercase()),
-                from: None,
-            }),
-            Self::Base(b) => Some(b.clone()),
-        }
-    }
-}
-
-impl Delegation {
-    pub fn from_args(args: &Value) -> Result<Self> {
-        let request = Self {
-            title: sanitize(&arg_str(args, "title"))
-                .chars()
-                .take(SPAWN_TITLE_CHARS)
-                .collect(),
-            description: sanitize(&arg_str(args, "description")),
-            harness: arg_str(args, "harness").trim().to_string(),
-            model: Some(arg_str(args, "model").trim().to_string()).filter(|m| !m.is_empty()),
-            purpose: Purpose::parse_opt(args.get("purpose").and_then(Value::as_str))?,
-            worktree: DelegatedTree::from_args(args)?,
-            owns: crate::harness_session::checkout::parse_owns(args)?,
-            policy: crate::harness_session::policy::parse(args),
-            contract: Contract::from_args(args),
-            integrate: args.get("integrate").and_then(Value::as_bool) == Some(true),
-        };
-        if request.integrate && request.worktree.is_detached() {
-            bail!("integrate needs the worker on a branch, not a detached checkout");
-        }
-        if request.title.trim().is_empty() || request.description.trim().is_empty() {
-            bail!("a delegation needs a title and a description");
-        }
-        if !request.contract.is_checkable(&request.description) {
-            bail!(contract::REFUSAL);
-        }
-        Ok(request)
-    }
-}
-
 /// Checks the limits, files the sub-task, starts the worker and records who it
 /// belongs to. Delegations are taken one at a time, so two calls cannot both
 /// pass the limits before either child exists.
 pub async fn run_delegation(
     db: Arc<Database>,
     caller: String,
-    request: Delegation,
+    mut request: Delegation,
 ) -> Result<Value> {
     let _one_at_a_time = DELEGATION_LOCK.lock().await;
     let teams = crate::harness_session::agent_host_config().teams;
     let slot = authorize_delegate(&db, &caller, &teams)?;
+    role::fit_policy(&db, &mut request, &slot.parent.id);
+    if request.harness.is_empty()
+        && let Some(lane) =
+            role::preferred_lane(&mut request, &slot.parent.harness, &teams.harnesses)
+    {
+        request.harness = lane;
+    }
     let (harness, chosen) = if crate::harness_session::choose::is_auto(&request.harness)
         && !request.harness.trim().is_empty()
     {
@@ -937,6 +874,7 @@ pub async fn run_delegation(
         )?
     };
     let harness = lane.harness.clone();
+    role::model_for_lane(&mut request, &harness);
     // Before the sub-task exists, so a refused agent or model leaves nothing behind.
     crate::harness_session::resolve(&harness)?.with_model(request.model.as_deref())?;
     let title = &request.title;
@@ -946,19 +884,23 @@ pub async fn run_delegation(
     };
     // The team exists before its first worker does, so the worker's task can be opened to the
     // team's folder before it starts (a failed start leaves an empty team row, nothing more).
-    let team_id = {
-        let root = root.clone();
+    let team_row = {
+        let (root, when_settled) = (root.clone(), request.report_when_settled);
         db.with_conn(move |c| {
-            hq_db::teams::ensure_for_root(c, &root, chrono::Utc::now().timestamp())
+            let team = hq_db::teams::ensure_for_root(c, &root, chrono::Utc::now().timestamp())?;
+            if when_settled {
+                hq_db::teams::set_report_mode(c, &team, hq_db::teams::REPORT_WHEN_SETTLED)?;
+            }
+            Ok(team)
         })
         .map_err(|e| tracing::warn!(error = %e, "a2a: no team folder for a new worker"))
         .ok()
     };
-    let team_folder = team_id.as_deref().map(hq_db::teams::vault_folder);
+    let team_folder = team_row.as_deref().map(hq_db::teams::vault_folder);
     // The team's one branch, made before the sub-task exists so a refusal leaves nothing behind.
     let integration = if request.integrate {
         let (host, cwd) = (&slot.parent.host, &slot.parent.cwd);
-        Some(team_branch::prepare_on(&db, host, cwd, team_id.as_deref()).await?)
+        Some(team_branch::prepare_on(&db, host, cwd, team_row.as_deref()).await?)
     } else {
         None
     };
@@ -1075,6 +1017,9 @@ pub async fn run_delegation(
     }
     if let Some(team) = team {
         report["team_id"] = json!(team);
+    }
+    if let Some(used) = &request.role {
+        report["role"] = used.to_json();
     }
     report["deliverable"] = json!(deliverable);
     if shares_folder {

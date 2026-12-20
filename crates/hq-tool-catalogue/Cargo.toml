@@ -21,8 +21,12 @@ hq-tools = { workspace = true }
 hq-tools-coding = { workspace = true }
 hq-tools-web = { workspace = true }
 hq-tools-office = { workspace = true, optional = true }
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+serde_json = { workspace = true }
 tracing = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+tokio = { workspace = true }

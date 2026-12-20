@@ -27,7 +27,7 @@ Notes for working under `crates/hq-agent/`, moved out of the root `CLAUDE.md` so
   mailbox tools `agent_send_message` and `agent_read_inbox` were retired (their names answer with
   where to go instead).
 - **Explorers only look.** A sub-agent with `role: explorer` is built without `write_file`, `edit_file`,
-  `file_edit_batch`, `rollback_file`, `todo_write` and `spawn_subagents` (`READ_ONLY_DENIED_TOOLS` in
+  `file_edit_batch`, `rollback_file`, `todo_write` and `spawn_subagents` (`Trait::ReadOnlyDenied` in
   `agents/service.rs`), whether or not it is confined with `allowed_paths`; the prompt's "you cannot write"
   was the only barrier before. With `allowed_paths` it also has no shell, so on a phone it holds four tools
   (`read_file`, `find_files`, `grep`, `list_dir`). The parent sees only a 200-character preview of each child,
@@ -48,7 +48,7 @@ Notes for working under `crates/hq-agent/`, moved out of the root `CLAUDE.md` so
   user turn for chat completions and Responses (the Anthropic wire puts them inside `tool_result`), or
   swaps them for a line of words when `model_reads_tool_pictures` says no. That list is separate from
   `model_supports_vision`, which still gates the owner's own photos. Only the native chat registers the
-  tool, never the MCP registry. It is in `UNTRUSTED_SOURCE_TOOLS`: a picture can carry words.
+  tool, never the MCP registry. It is in `Trait::UntrustedSource`: a picture can carry words.
 - **The front of a chat request stays put.** A provider's cache reads tool schemas, then the
   system message, then the history, so the first byte that differs from the last request costs the
   whole history behind it. Keep what depends on who is behind the turn (typed, helper-driven,
@@ -59,6 +59,6 @@ Notes for working under `crates/hq-agent/`, moved out of the root `CLAUDE.md` so
 - **Reading a file by its declarations.** `document_outline` and `read_symbol`
   (`crates/hq-agent/src/coding/ast.rs`) sit on `crates/hq-syntax` (tree-sitter: Dart, TypeScript,
   JavaScript, Rust, Python, Kotlin, JSON, YAML, TOML). They are in the sub-agent toolset
-  (`build_inprocess_tools`, `CONFINED_CHILD_TOOLS`), path-bound like `read_file` in
+  (`build_inprocess_tools`, `Trait::ConfinedChild`), path-bound like `read_file` in
   `governance/paths.rs`, and an explorer keeps them. `read_symbol` counts as a read for `edit_file`.
   Other languages answer "use read_file".

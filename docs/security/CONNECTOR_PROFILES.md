@@ -10,8 +10,8 @@ out what else HQ has by trying names.
 | `notes` | `AGENTHQ_NOTES_API_KEY` | Notes and tasks | `read`, plus adding and editing notes, plus the task tools. |
 | `full` | `AGENTHQ_API_KEY` | Everything | Every tool, with the connector's approval rules. |
 
-The lists live in `crates/hq-mcp/src/gateway.rs`: `SPARK_READONLY_ALLOWLIST` (read),
-`NOTES_ALLOWLIST` (notes) and no list for full. `crates/hq-mcp/tests/scope_profiles.rs` runs each
+The lists live in `crates/hq-mcp/src/gateway.rs`: `spark_readonly_allowlist()` (read),
+`notes_allowlist()` (notes) and no list for full. `crates/hq-mcp/tests/scope_profiles.rs` runs each
 profile against the real tools.
 
 Two older keys sit beside these and are not profiles: `AGENTHQ_TASKS_API_KEY` (task tools only, no

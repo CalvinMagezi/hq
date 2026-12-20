@@ -14,9 +14,12 @@
 //! A surface difference is written once, in the group's own factory (the chat gets its origin and
 //! its thread, the MCP server gets none), instead of as two call sites that must be kept alike.
 
+mod chat;
+mod explain;
 mod groups;
 mod services;
 
+pub use chat::run_origin;
 pub use services::{ChatTurn, FileState, Surface, ToolServices};
 
 use hq_tool_api::registry::HqTool;
@@ -81,20 +84,22 @@ pub fn build_tools(services: &ToolServices) -> Vec<Box<dyn HqTool>> {
     out
 }
 
-/// The group that builds `tool`, found by building every group for `surface`. For tests and the
-/// `explain` call; it constructs the tools, so it is not for a hot path.
-pub fn group_of(services: &ToolServices, tool: &str) -> Option<&'static str> {
+/// Which group builds `tool` for the surface in `services`, and the tool's category. It builds
+/// every group to find out, so it is for tests and the `explain_tool_visibility` call, not a hot
+/// path.
+pub fn find_tool(services: &ToolServices, tool: &str) -> Option<(&'static str, String)> {
+    apply_process_settings(services);
     catalogue()
         .iter()
         .filter(|s| s.surfaces.includes(services.surface))
         .filter(|s| !s.needs_db || services.db.is_some())
-        .find(|s| (s.build)(services).iter().any(|t| t.name() == tool))
-        .map(|s| s.id)
+        .find_map(|s| {
+            (s.build)(services)
+                .iter()
+                .find(|t| t.name() == tool)
+                .map(|t| (s.id, t.category().to_string()))
+        })
 }
-
-mod chat;
-
-pub use chat::run_origin;
 
 /// The few settings a tool reads from a process-wide cell rather than from its own fields. They
 /// are set here, once per build and for either surface, instead of in each registry. The cells are

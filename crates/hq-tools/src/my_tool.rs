@@ -36,7 +36,7 @@ use hq_db::Database;
 use serde_json::{Value, json};
 
 use crate::agent_host::{AgentHostError, Host, ToolRunAsk, blocking};
-use crate::owner_attestation::{self, REFUSED};
+use crate::owner_attestation;
 use hq_tool_api::registry::HqTool;
 use hq_tool_api::util::arg_str;
 
@@ -332,9 +332,7 @@ impl MyTool {
     }
 
     fn enable(&self, args: &Value) -> Result<Value> {
-        if !owner_attestation::granted(args) {
-            bail!(REFUSED);
-        }
+        owner_attestation::require(args)?;
         let t = self.find(&arg_str(args, "name"))?;
         if !t.enabled {
             bail!(
@@ -356,9 +354,7 @@ impl MyTool {
     }
 
     async fn remove(&self, args: &Value) -> Result<Value> {
-        if !owner_attestation::granted(args) {
-            bail!(REFUSED);
-        }
+        owner_attestation::require(args)?;
         let t = self.find(&arg_str(args, "name"))?;
         let path = self.path();
         let text = crate::config_edit::remove_entry_text(

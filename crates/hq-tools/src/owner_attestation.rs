@@ -24,24 +24,34 @@ pub fn granted(args: &Value) -> bool {
     args.get(APPROVED_ARG).and_then(Value::as_str) == Some(attestation())
 }
 
+/// The one gate a tool puts in front of a change: `Ok` when `args` carry the secret, else the
+/// refusal. Every owner-approved tool calls this (or [`require_when`]) and nothing else, so the
+/// refusal wording and the check live here once.
+pub fn require(args: &Value) -> anyhow::Result<()> {
+    if granted(args) {
+        Ok(())
+    } else {
+        anyhow::bail!(REFUSED)
+    }
+}
+
+/// [`require`], but only when `needs_approval` is true: for a tool whose read actions run without
+/// the owner (`status`, `stop`) and whose changing actions do not.
+pub fn require_when(needs_approval: bool, args: &Value) -> anyhow::Result<()> {
+    if needs_approval {
+        require(args)
+    } else {
+        Ok(())
+    }
+}
+
 /// What a tool says when a change is attempted without the owner's approval.
 pub const REFUSED: &str =
     "this change is made only after the owner approves it in chat; nothing was changed";
 
-/// The tools that run a change only with the secret. The approval layer sets it for exactly these,
-/// after the owner approves the call. Reading through them never needs it.
-pub const ATTESTED_TOOLS: &[&str] = &[
-    "task_lifecycle_set",
-    "model_switch",
-    "config_edit",
-    "remote_mcp_add",
-    "remote_mcp_remove",
-    "pr_merge",
-    "my_tool",
-    "routine",
-    "desktop_mod",
-    "job_card",
-    "charter",
-    "e2e",
-    "phone_adb",
-];
+/// The tools that run a change only with the secret: those with the `OwnerAttested` trait in
+/// `hq_tool_api::traits`. The approval layer sets the secret for exactly these, after the owner
+/// approves the call. Reading through them never needs it.
+pub fn attested_tools() -> &'static [&'static str] {
+    hq_tool_api::traits::names(hq_tool_api::traits::Trait::OwnerAttested)
+}

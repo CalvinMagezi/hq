@@ -277,9 +277,7 @@ impl MyTool {
     }
 
     pub(super) async fn register(&self, args: &Value) -> Result<Value> {
-        if !owner_attestation::granted(args) {
-            bail!(REFUSED);
-        }
+        owner_attestation::require(args)?;
         let (name, digest) = (arg_str(args, "name"), arg_str(args, "digest"));
         let Some(src) = hq_db::self_tools::get_source(&self.db, name.trim(), digest.trim())? else {
             bail!(
