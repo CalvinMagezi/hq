@@ -1,8 +1,15 @@
+---
+audience: server
+order: 31
+summary: "Which of the owner's devices leads HQ, and how a replaced leader is kept from acting."
+updated: 2026-12-20
+---
+
 # Which device leads HQ: the hub term and lease
 
-Calvin's devices can each run HQ. Exactly one leads at a time. This page is how that is decided and
+The owner's devices can each run HQ. Exactly one leads at a time. This page is how that is decided and
 how everything else finds out. The code is the `hq-lease` crate; the design and the cases it was
-drawn for are in the walk-away brief, section 9.2.
+drawn for are in the walk-away brief of 2026-12-20, section 9.2.
 
 **Status:** the protocol, the fence and the table are built and tested with simulated devices. Nothing
 starts the lease loop yet, so a hub behaves exactly as before (`Stance::Unclustered`). The edge
