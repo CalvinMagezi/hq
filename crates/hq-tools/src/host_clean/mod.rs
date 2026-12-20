@@ -344,7 +344,7 @@ impl HqTool for HostCleanTool {
         TOOL
     }
     fn description(&self) -> &str {
-        "Give back disk on a computer when it runs low. `look` (no approval) asks the host what it could remove: finished helper checkouts, their build folders and tools' download caches, each with its size and what getting it back costs (compiling costs time, a download costs data), what it keeps and why, and `suggested_ids` that bring it back to the 15 GB it keeps free, cheapest first. `apply` removes ids from a look; the owner approves it once on a card that lists them in plain words. The host checks again and leaves anything a helper has opened since or that has unsaved changes. Look first, say what goes and what it costs, then apply."
+        "Give back disk when a computer runs low. `look` (no approval) asks the host what it could remove: finished build folders, old checkouts and download caches, each with its size and what getting it back costs (compiling costs time, a download costs data), what it keeps and why, and `suggested_ids` that bring it back to the 15 GB it keeps free, cheapest first. `apply` removes ids from a look; the owner approves it once on a card that lists them in plain words. The host checks again and leaves anything opened since or with unsaved changes. Look first, say what goes and what it costs, then apply."
     }
     fn parameters(&self) -> Value {
         json!({
