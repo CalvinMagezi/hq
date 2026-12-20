@@ -853,7 +853,7 @@ impl HarnessSessionSpawnTool {
         // The chat's charter paces the allowance for this start (reserve, burst windows free).
         let charter = super::super::charter_pacing::for_call(&self.db, args);
         let pacing = charter.as_ref().map(|(p, _)| *p);
-        let charter_id = charter.map(|(_, id)| id);
+        let charter_id = charter.and_then(|(_, id)| id);
         let (host_name, queue_cfg) = (host.name().to_string(), cfg.clone());
         let queue_purpose = purpose.unwrap_or(crate::harness_session::Purpose::Code);
         let args = args.clone();
