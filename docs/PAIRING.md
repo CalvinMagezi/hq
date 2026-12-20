@@ -50,16 +50,19 @@ device only if they match, and only if you answer within two minutes. Then:
 hq bridge serve                  # on either machine: stay reachable (an echo service)
 hq bridge peers                  # who is paired
 hq bridge ping <peer id>         # connect by key alone and time a few round trips
+hq bridge doctor                 # walk paired, setup, gate, host, service and hub in order; first failure and its fix
 hq bridge revoke <peer id>       # take a peer off the list
 hq bridge run                    # the phone app's helper: JSON lines on stdin and stdout, see docs/HQ_MOBILE.md
 ```
 
-`--relay none` (the default) uses direct paths only, which is what two machines on one network
-need. `--relay default` adds n0's public relays, which are for development and testing, not for
+With no `--relay`, a device uses `auto`: the relay of the edge it registered with, else the relay
+its paired devices were paired through (the one most of them list), else none. A computer that
+paired through a relay therefore still finds a hub that came back on a new address. `--relay none`
+uses direct paths only, which is what two machines on one network need. `--relay default` adds n0's public relays, which are for development and testing, not for
 production. `--relay <url>` uses a relay you run. `--no-addrs` keeps this machine's IP addresses
 out of the ticket (smaller QR code; the other side then needs a relay to find the direct path).
 `--bind <ip:port>` chooses where it listens; the default is every address and any port. A peer
-stores the address it was paired at, so with `--relay none` (no relay to find the new one) give
+stores the address it was paired at, so with no relay to find the new one (`--relay none`, or no peer lists one) give
 `pair`, `serve` and `ping` the same fixed `--bind` port, or a restart makes the stored address stale.
 
 A ticket works for 10 minutes (`--ttl` 10 to 3600 seconds) and once. Run `hq bridge pair` again for another device.
@@ -223,7 +226,7 @@ hq bridge join            # paste or scan the phone's link, then type the digits
 hq bridge serve           # keeps the forward and the gate service up
 ```
 
-`hq bridge pair --setup` (or `join --setup`) on a machine also takes the owner's steps below: it
+`hq bridge pair` or `join` on a machine (setup is the default for one; `--no-setup` pairs only, `--as hub` never sets up) also takes the owner's steps below: it
 turns the gate on at `127.0.0.1:7747` when `agent_host.gate_listen` is unset, installs the host and,
 after the pairing, `hq bridge serve` as login services, and names the machine after itself. See "One
 command, for the phone app" in [JOIN_A_MACHINE.md](JOIN_A_MACHINE.md).

@@ -2025,12 +2025,14 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "hq-core",
+ "hq-lease",
  "r2d2",
  "rusqlite",
  "serde",
  "serde_json",
  "serde_yaml",
  "sha2 0.10.9",
+ "tokio",
  "tracing",
  "uuid",
 ]
@@ -2104,6 +2106,8 @@ dependencies = [
  "glob",
  "hq-acp",
  "hq-core",
+ "hq-gate",
+ "hq-lease",
  "hq-mods",
  "hq-sandbox",
  "nix",
@@ -2123,27 +2127,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "hq-lease"
+version = "0.9.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "hq-mods"
 version = "0.9.1"
 dependencies = [
  "hex",
- "hq-pack",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "hq-pack"
-version = "0.9.1"
-dependencies = [
- "libc",
- "serde",
- "serde_json",
- "serde_yaml",
- "thiserror 2.0.21",
- "unsafe-libyaml",
 ]
 
 [[package]]
