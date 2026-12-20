@@ -461,7 +461,7 @@ pub async fn merge_on_green(
         Ok(_) => Err("the computer did not merge it".to_string()),
         Err(_) => {
             forget(repo, number);
-            Err("the computer refused the merge (the pull request may have moved)".to_string())
+            Err("the computer refused the merge (the pull request may have moved); the merge card is raised instead".to_string())
         }
     }
 }
