@@ -43,8 +43,10 @@ pub const TOOL: &str = "pr_merge";
 /// Most pull requests one call may name, so a card stays readable.
 const MAX_PRS: usize = 10;
 /// How long what `check` read may be shown on a card and merged on. The host re-reads the pull
-/// request at merge time, so this only stops a very old read from being offered again.
-const FACTS_TTL: Duration = Duration::from_secs(3 * 60 * 60);
+/// request at merge time, so this only stops a very old read from being offered again. It is as
+/// long as an approval lives (24 hours): the owner often answers from a phone hours later, and an
+/// approval whose read had been forgotten could not be spent, so the owner would be asked twice.
+const FACTS_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 /// Remembered reads, oldest dropped first.
 const MAX_FACTS: usize = 50;
 
@@ -87,12 +89,20 @@ pub fn remember(outcome: &MergeOutcome, host: Option<&str>) {
         };
         map.remove(&oldest);
     }
+    // The time of the read is on the card, so it is part of what the owner's approval binds. A
+    // second check of the same commit keeps the first time, or checking again while the card waits
+    // would change the card and void the answer.
+    let key = fact_key(&outcome.repo, outcome.number);
+    let read_at = map
+        .get(&key)
+        .filter(|f| f.outcome.head_sha.eq_ignore_ascii_case(&outcome.head_sha))
+        .map_or_else(chrono::Utc::now, |f| f.read_at);
     map.insert(
-        fact_key(&outcome.repo, outcome.number),
+        key,
         Facts {
             outcome: outcome.clone(),
             host: host.map(str::to_string),
-            read_at: chrono::Utc::now(),
+            read_at,
             kept: Instant::now(),
         },
     );

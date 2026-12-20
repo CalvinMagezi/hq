@@ -282,7 +282,7 @@ pub fn refusal(args: &Value) -> Option<String> {
     }
     if argv.iter().any(|w| looks_like_credential(w)) {
         return Some(
-            "A word of the command looks like a password or token. Do not put secrets on a command line: the computer's own logins are used.".into(),
+            "A word of the command looks like a password or token. Do not put secrets on a command line: the computer's own logins are used. When a secret has to reach the computer, ask for it with secret_request: the owner types it on their phone and you never see it.".into(),
         );
     }
     if merges_a_pull_request(&argv) {

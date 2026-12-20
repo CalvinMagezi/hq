@@ -202,6 +202,9 @@ pub struct SessionBuilder {
     permission_mode: PermissionMode,
     /// Where `PermissionMode::Default` asks the owner; set only for a chat the owner drives.
     owner_approval: Option<std::sync::Arc<crate::governance::OwnerApproval>>,
+    /// For an automated turn nobody is in: where what needs the owner goes on a card instead of
+    /// being refused (`governance::park_raiser`). Never set on a turn that has `owner_approval`.
+    park_approval: Option<std::sync::Arc<crate::governance::OwnerApproval>>,
     /// Zero-knowledge pending secret request store, when the surface supports secret intake.
     secret_requests: Option<std::sync::Arc<hq_tools::secret_intake::SecretRequestStore>>,
     /// Optional notification hook when a secret request is created.
@@ -225,6 +228,9 @@ pub struct SessionBuilder {
     unattended: bool,
     /// The owner's answer to a parked request started this turn: it can ask, but nobody typed it.
     resumed_by_answer: bool,
+    /// Tools of the calls the owner approved that a turn their answer started may list although
+    /// the table withholds them (`resume_allows`).
+    resume_allows: Vec<String>,
     /// Text the owner wrote themselves; see [`Self::owner_words`].
     owner_words: Vec<String>,
     /// A declared backend (or its model) the session's own turns run on, instead of the chain.
@@ -267,6 +273,7 @@ impl SessionBuilder {
             security_profile: SecurityProfile::Guarded,
             permission_mode: PermissionMode::Default,
             owner_approval: None,
+            park_approval: None,
             secret_requests: None,
             on_secret_request: None,
             subagent_depth: 0,
@@ -279,6 +286,7 @@ impl SessionBuilder {
             on_taint: None,
             unattended: false,
             resumed_by_answer: false,
+            resume_allows: Vec::new(),
             owner_words: Vec::new(),
             pinned_model: None,
             pinned: false,
@@ -416,6 +424,16 @@ impl SessionBuilder {
         self
     }
 
+    /// Lets an automated turn put a call that needs the owner on a card (a chat the owner can
+    /// resume), where without it the call would only be refused. Set by the runtime only.
+    pub fn park_approval(
+        mut self,
+        approval: Option<std::sync::Arc<crate::governance::OwnerApproval>>,
+    ) -> Self {
+        self.park_approval = approval;
+        self
+    }
+
     /// Attach the zero-knowledge secret request store for `secret_request`.
     pub fn secret_requests(
         mut self,
@@ -526,6 +544,17 @@ impl SessionBuilder {
     /// from a turn nobody typed applies (`TaintTracker::is_not_typed`, `Provenance::Automated`).
     pub fn resumed_by_answer(mut self, resumed: bool) -> Self {
         self.resumed_by_answer = resumed;
+        self
+    }
+
+    /// The tools of the calls the owner approved, on a turn their answer started. Those tools are
+    /// listed although `hq_core::self_management` withholds them from a turn nobody typed: the
+    /// approved call is made again by this turn, and without the tool in its list the approval could
+    /// never be spent. Set by the runtime from the parked rows, never from the model, and read only
+    /// when [`Self::resumed_by_answer`] is set. Every call still goes through the gate, which runs
+    /// only the arguments that were approved.
+    pub fn resume_allows(mut self, tools: Vec<String>) -> Self {
+        self.resume_allows = tools;
         self
     }
 

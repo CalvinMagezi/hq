@@ -64,6 +64,7 @@ fn chat_services<'a>(
         ChatTurn {
             identity,
             provenance,
+            allowed: Vec::new(),
         },
         "session-1",
         FileState {

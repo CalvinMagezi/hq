@@ -224,6 +224,7 @@ fn test_empty_paths_denies_everything() {
         repeat_call_tracker: RepeatCallTracker::new(),
         denial_notifier: None,
         owner_approval: None,
+        park_raiser: None,
         notified_denials: Arc::new(Mutex::new(HashSet::new())),
         files_read: Arc::new(Mutex::new(HashSet::new())),
         taint: TaintTracker::new(),
@@ -248,6 +249,7 @@ async fn test_bypass_permissions_skips_path_check() {
         repeat_call_tracker: RepeatCallTracker::new(),
         denial_notifier: None,
         owner_approval: None,
+        park_raiser: None,
         notified_denials: Arc::new(Mutex::new(HashSet::new())),
         files_read: Arc::new(Mutex::new(HashSet::new())),
         taint: TaintTracker::new(),
@@ -277,6 +279,7 @@ async fn test_dont_ask_denies_non_readonly_tool() {
         repeat_call_tracker: RepeatCallTracker::new(),
         denial_notifier: None,
         owner_approval: None,
+        park_raiser: None,
         notified_denials: Arc::new(Mutex::new(HashSet::new())),
         files_read: Arc::new(Mutex::new(HashSet::new())),
         taint: TaintTracker::new(),
@@ -341,6 +344,7 @@ fn test_symlinked_allowed_path_resolves_existing_files() {
         repeat_call_tracker: RepeatCallTracker::new(),
         denial_notifier: None,
         owner_approval: None,
+        park_raiser: None,
         notified_denials: Arc::new(Mutex::new(HashSet::new())),
         files_read: Arc::new(Mutex::new(HashSet::new())),
         taint: TaintTracker::new(),
@@ -381,6 +385,7 @@ fn test_denied_path_wins_over_broader_allowed_root() {
         repeat_call_tracker: RepeatCallTracker::new(),
         denial_notifier: None,
         owner_approval: None,
+        park_raiser: None,
         notified_denials: Arc::new(Mutex::new(HashSet::new())),
         files_read: Arc::new(Mutex::new(HashSet::new())),
         taint: TaintTracker::new(),
@@ -417,6 +422,7 @@ async fn test_denial_notifier_fires_once_per_distinct_reason() {
         repeat_call_tracker: RepeatCallTracker::new(),
         denial_notifier: Some(notifier),
         owner_approval: None,
+        park_raiser: None,
         notified_denials: Arc::new(Mutex::new(HashSet::new())),
         files_read: Arc::new(Mutex::new(HashSet::new())),
         taint: TaintTracker::new(),
@@ -507,6 +513,7 @@ fn governed_slow_tool(sleep_ms: u64, declared_timeout_ms: Option<u64>) -> Govern
         repeat_call_tracker: RepeatCallTracker::new(),
         denial_notifier: None,
         owner_approval: None,
+        park_raiser: None,
         notified_denials: Arc::new(Mutex::new(HashSet::new())),
         files_read: Arc::new(Mutex::new(HashSet::new())),
         taint: TaintTracker::new(),
@@ -682,6 +689,36 @@ async fn default_mode_waits_for_the_owner_only_where_a_chat_can_ask() {
     assert_eq!(run_bash(PermissionMode::AcceptEdits, true).await, "ran");
 }
 
+/// A tool that changes HQ itself acts only on the owner's attestation, which a card earns. A chat
+/// pinned to another mode (Telegram's `/permission workspace-write`, or bypass) used to skip the card
+/// and the tool then refused "only after the owner approves it in chat": a dead end. It asks in
+/// every mode where someone can be asked.
+#[tokio::test]
+async fn a_tool_that_changes_hq_asks_in_every_mode_so_its_attestation_can_be_earned() {
+    let args = serde_json::json!({"model": "some-model"});
+    for mode in [
+        PermissionMode::Default,
+        PermissionMode::AcceptEdits,
+        PermissionMode::BypassPermissions,
+    ] {
+        let mut guardian = ToolGuardian::new(
+            vec![std::env::temp_dir()],
+            SecurityProfile::Guarded,
+            mode.clone(),
+        );
+        let db = Arc::new(hq_db::Database::open_memory().unwrap());
+        guardian.set_owner_approval(Some(OwnerApproval::new(db, "web:t1")));
+        let governed = guardian.govern(Box::new(NamedTool("model_switch")));
+        let out = governed.execute("1", args.clone()).await.unwrap();
+        let text = out
+            .content
+            .first()
+            .map(|c| c.text.clone())
+            .unwrap_or_default();
+        assert!(text.contains("Waiting for the owner"), "{mode:?}: {text}");
+    }
+}
+
 /// Changing or deleting a calendar event asks the owner every time, in a clean chat too, in every
 /// mode but bypass, and does not run where nobody can be asked.
 #[tokio::test]
@@ -732,6 +769,61 @@ async fn a_calendar_change_always_asks_the_owner_and_never_runs_unasked() {
             );
         }
     }
+}
+
+/// A watch, routine or driver turn has nobody to wait for an answer, but the owner is on their phone:
+/// what needs them goes on a card and is parked, once per exact call and a few per turn. A chat that
+/// cannot be resumed keeps the old refusal.
+#[tokio::test]
+async fn an_unattended_turn_puts_what_needs_the_owner_on_a_card() {
+    let call = |n: u32| {
+        serde_json::json!({"open_link": format!("hq://calendar/event/{n}?begin=1&end=2"),
+            "title": "Dentist", "start_local": "2026-02-10T15:00"})
+    };
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    let mut guardian = ToolGuardian::new(
+        vec![std::env::temp_dir()],
+        SecurityProfile::Guarded,
+        PermissionMode::Default,
+    );
+    guardian.taint().set_unattended();
+    guardian.set_park_raiser(Some(OwnerApproval::new(db.clone(), "web:t1")));
+    let governed = guardian.govern(Box::new(NamedTool("calendar_delete_event")));
+    let say = |out: ToolResult| {
+        out.content
+            .first()
+            .map(|c| c.text.clone())
+            .unwrap_or_default()
+    };
+    let first = say(governed.execute("1", call(1)).await.unwrap());
+    assert!(first.contains("put exactly this call on a card"), "{first}");
+    assert!(
+        !hq_db::parked_calls::list_parked(&db).unwrap().is_empty(),
+        "the call is parked for the owner's answer"
+    );
+    // The same call is not asked twice.
+    let again = say(governed.execute("2", call(1)).await.unwrap());
+    assert!(again.contains("put exactly this call on a card"), "{again}");
+    assert_eq!(hq_db::parked_calls::list_parked(&db).unwrap().len(), 1);
+    // A few cards per turn, then the old refusal.
+    for n in 2..=3 {
+        let out = say(governed.execute("3", call(n)).await.unwrap());
+        assert!(out.contains("put exactly this call on a card"), "{out}");
+    }
+    let capped = say(governed.execute("4", call(9)).await.unwrap());
+    assert!(capped.contains("nobody is here to approve"), "{capped}");
+
+    // A relay chat cannot be resumed: no card that would never run.
+    let mut relay = ToolGuardian::new(
+        vec![std::env::temp_dir()],
+        SecurityProfile::Guarded,
+        PermissionMode::Default,
+    );
+    relay.taint().set_unattended();
+    relay.set_park_raiser(Some(OwnerApproval::new(db, "relay:telegram:42")));
+    let governed = relay.govern(Box::new(NamedTool("calendar_delete_event")));
+    let out = say(governed.execute("5", call(1)).await.unwrap());
+    assert!(out.contains("nobody is here to approve"), "{out}");
 }
 
 /// Reports the arguments it was run with, under the spawn tool's name.
@@ -1627,6 +1719,7 @@ fn governed_named(name: &'static str, allowed: PathBuf, mode: PermissionMode) ->
         repeat_call_tracker: RepeatCallTracker::new(),
         denial_notifier: None,
         owner_approval: None,
+        park_raiser: None,
         notified_denials: Arc::new(Mutex::new(HashSet::new())),
         files_read: Arc::new(Mutex::new(HashSet::new())),
         taint: TaintTracker::new(),

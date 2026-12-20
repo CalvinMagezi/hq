@@ -347,10 +347,19 @@ pub fn card_limit(tool: &str) -> usize {
         crate::my_tool::CARD_CHARS
     } else if tool == crate::desktop_mod::TOOL {
         crate::desktop_mod::CARD_CHARS
+    } else if FILE_WRITE_TOOLS.contains(&tool) {
+        FILE_WRITE_CARD_CHARS
     } else {
         3000
     }
 }
+
+/// The tools that write file contents. A page of text is an ordinary thing to write, and a call
+/// that fit no card was refused with "split it", which left the owner no way to say yes to a file
+/// of any size outside a folder already allowed.
+const FILE_WRITE_TOOLS: [&str; 3] = ["write_file", "edit_file", "file_edit_batch"];
+/// What one such card may carry: about six pages.
+pub const FILE_WRITE_CARD_CHARS: usize = 12_000;
 
 /// How the owner reads the stored text in an approval request.
 pub fn stored_note(stored: &str) -> String {
@@ -611,6 +620,15 @@ mod tests {
             addr: "100.64.0.9".into(),
             os: os.into(),
         })
+    }
+
+    #[test]
+    fn a_page_of_text_fits_a_file_write_card_and_other_tools_stay_short() {
+        for tool in ["write_file", "edit_file", "file_edit_batch"] {
+            assert_eq!(card_limit(tool), FILE_WRITE_CARD_CHARS, "{tool}");
+        }
+        assert_eq!(card_limit("host_run"), 3000);
+        assert_eq!(card_limit("config_edit"), 3000);
     }
 
     #[test]

@@ -281,6 +281,16 @@ fn the_card_shows_what_was_read_and_not_what_the_model_says() {
     }
     assert_eq!(card_text(&args).unwrap().unwrap(), text, "stable text");
 
+    // Checking the same commit again while the card waits must not change the card: the time of
+    // the read is part of what the approval binds.
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    remember(&o(SHA), Some("laptop"));
+    assert_eq!(
+        card_text(&args).unwrap().unwrap(),
+        text,
+        "same commit, same card"
+    );
+
     // The model names a commit that was not read: refused, not asked.
     let other = card_text(&merge_args(repo, &[(3, NEW_SHA)])).unwrap_err();
     assert!(other.to_string().contains("check again"), "{other}");
