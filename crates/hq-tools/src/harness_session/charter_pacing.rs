@@ -85,10 +85,7 @@ fn metered_line_passed(db: &Database, row: &charters::Row) -> bool {
 /// (`admit::WAIT_WORDS`), so a start that must wait is queued and woken, never refused outright.
 pub(super) fn helpers_full(db: &Database, charter: &str) -> Option<anyhow::Error> {
     let row = charters::get(db, charter).ok().flatten()?;
-    let live = db
-        .with_conn(|c| hq_db::teams::live_helpers(c, None))
-        .ok()?
-        .total();
+    let live = super::admit::running_now(db)?;
     (live >= row.helpers_at_once).then(|| {
         anyhow::anyhow!(
             "{}: {live} helpers are running and the charter allows {} at once (helpers_at_once). Nothing was started; it can start as soon as one finishes.",
