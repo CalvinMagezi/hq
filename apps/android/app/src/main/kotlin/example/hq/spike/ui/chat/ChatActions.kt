@@ -81,6 +81,10 @@ class ChatActions(
     /** Reads the watched agents once, without opening the details: the Helpers pane in Needs you asks for it when it shows. */
     val onRefreshSessions: () -> Unit = {},
     val onStopWatching: (String) -> Unit = {},
+    /** Opens or closes a team's sheet, and stops the team, by its id. */
+    val onOpenTeam: (String) -> Unit = {},
+    val onCloseTeam: () -> Unit = {},
+    val onStopTeam: (String) -> Unit = {},
     val onLocalOfferAnswer: (LocalOfferKind, Boolean) -> Unit = { _, _ -> },
     /** Swipe or Reply on a message: the next send answers it. */
     val onReply: (String) -> Unit = {},

@@ -321,7 +321,10 @@ fn step(report: &mut Report, what: &str, f: impl FnOnce(&mut Report) -> anyhow::
 
 /// Stops every session in `rows`, a few at a time. Returns how many stopped and a line for each
 /// that did not.
-fn stop_all(db: &Arc<Database>, rows: Vec<registry::HarnessSessionRow>) -> (usize, Vec<String>) {
+pub(crate) fn stop_all(
+    db: &Arc<Database>,
+    rows: Vec<registry::HarnessSessionRow>,
+) -> (usize, Vec<String>) {
     let mut stopped = 0;
     let mut failed = Vec::new();
     for chunk in rows.chunks(STOP_THREADS) {

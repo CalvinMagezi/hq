@@ -19,7 +19,7 @@ use crate::WsState;
 use crate::error::ApiError;
 use crate::session_driver::broadcast_sync;
 
-fn session_json(conn: &Connection, row: &HarnessSessionRow) -> anyhow::Result<Value> {
+pub(crate) fn session_json(conn: &Connection, row: &HarnessSessionRow) -> anyhow::Result<Value> {
     let task = match row.mission_id.as_deref() {
         Some(id) => hq_db::tasks::get_task(conn, id)?,
         None => None,
