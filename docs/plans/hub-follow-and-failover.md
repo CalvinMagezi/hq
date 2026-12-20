@@ -44,10 +44,13 @@ forward to the hub's `web` door on `127.0.0.1:47480`
   scheduler, so two HQs can never act at once.
 - `WebHost` takes its origin from the follow file: the local port, or the forward's port. The
   page's sign-in is the hub's, handed over when the owner approved the follow.
-- The hub offers its `web` door to a **follower** the way it offers it to a machine, with one new
-  role in `hq/setup/1` (`follower`). The owner approves it on the hub once: one card, "Let Note 10+
-  show this HQ?". A follower can be revoked from the hub's paired list like any peer, and revoking
-  ends the door.
+- The hub already offers `web` to paired devices; the one thing a follower lacks is the sign-in.
+  The hub hands over its web token as a small service, `hub-follow`
+  (`crates/hq-bridge/src/follow.rs`), offered to the peers the owner named and to nobody else, the
+  same way `hub-lease` is. This replaced an earlier idea of a new role in `hq/setup/1`: a new role
+  would have been read as a machine by every `!is_hub()` check in setup. The owner names the peer
+  once (a card writes `bridge.followers`, slice 3b). Removing a follower stops new asks; the token
+  it already holds is ended by turning the token over, as for any lost device.
 
 Hub-only first: while the hub is up, the follower needs no copy of anything. That is already the
 whole of goal 1.
@@ -135,8 +138,9 @@ and wait for the owner's card.
 
 1. **This design.**
 2. **Failover rules**: `hq_lease::failover::decide` and its table of tests. No wiring.
-3. **Follower role in `hq/setup/1`** and the hub's approval card; the hub hands a follower its web
-   sign-in and offers the `web` door. Rust, loopback tested.
+3. **The `hub-follow` service**: the hub hands a named follower its web sign-in. Rust, loopback
+   tested with real endpoints. Then 3b: `bridge.followers` in config, the owner card that names a
+   peer, and `hq bridge run` offering the service.
 4. **Android follow file**: `WebHost` origin, the standby child, a "Show the A32's HQ" row in paired
    devices. CI-compiled only.
 5. **Phone reports its facts** (battery, charger, network) to the hub on change; a route that
