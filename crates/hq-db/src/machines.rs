@@ -1,4 +1,4 @@
-//! The machine registry (`sql/237_machines.sql`): every computer or phone HQ knows, what it is
+//! The machine registry (`sql/239_machines.sql`): every computer or phone HQ knows, what it is
 //! for, and the last typed facts it reported. A look at a machine writes its facts and when it was
 //! seen; the owner's roles, priority and kind are never touched by a look. Never leaves the device.
 
