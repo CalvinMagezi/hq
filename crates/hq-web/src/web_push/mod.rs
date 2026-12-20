@@ -306,6 +306,12 @@ impl WebPush {
                 hq_db::value_items::claim_push(db, &item.id)?;
                 continue;
             }
+            // Walking away: what waits for the owner waits in the inbox and in the end summary.
+            if walk_away_holds(db, &item) {
+                hq_db::value_items::claim_push(db, &item.id)?;
+                tracing::debug!(id = %item.id, "web push: walking away, left in the inbox");
+                continue;
+            }
             let decision = if rings_always(&item) || rings_in_sleep(db, &item) {
                 gate::Decision::Send
             } else {
@@ -437,6 +443,25 @@ impl WebPush {
         }
         Ok(sent)
     }
+}
+
+/// Whether the owner is walking away and this is something HQ asks of them (an approval, a
+/// question). Those do not ping: they queue in the inbox for the end summary
+/// (`hq_core::walk_away`). A `notify_owner` message, a reminder, a CI watch and a sign-in still
+/// ring, since only HQ's own judgement that something truly needs them sends those.
+pub(crate) fn walk_away_holds(db: &hq_db::Database, item: &ValueItem) -> bool {
+    PushKind::of(item) == PushKind::Needs
+        && !walk_away_rings(item.source_task.as_str())
+        && hq_db::charters::walking_away(db, Utc::now().timestamp())
+}
+
+/// The sources that ring while walking away.
+pub(crate) fn walk_away_rings(source: &str) -> bool {
+    source == hq_tools::notify::NOTIFY_SOURCE
+        || source == crate::device_auth::DEVICE_SIGN_IN_SOURCE
+        || source == hq_core::types::DUE_REMINDER_SOURCE
+        || source == hq_core::types::REMINDER_SOURCE
+        || source == hq_core::types::PR_WATCH_SOURCE
 }
 
 /// Approvals, `notify_owner` messages and due reminders: never held by the budget or the hourly fold.

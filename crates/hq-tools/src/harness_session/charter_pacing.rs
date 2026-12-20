@@ -12,6 +12,9 @@ use hq_db::charters;
 pub struct Paced {
     pub reserve_percent: u8,
     pub to_block: bool,
+    /// The charter's metered soft line has passed: lanes paid by the call take no more of its
+    /// work, which moves back to the plan lanes (or waits for one).
+    pub metered_stop: bool,
 }
 
 impl Paced {
@@ -42,6 +45,7 @@ pub(super) fn for_call(db: &Database, args: &Value) -> Option<(Paced, Option<Str
             Paced {
                 reserve_percent: row.reserve_percent.round().clamp(0.0, 50.0) as u8,
                 to_block: row.pace_to == "block",
+                metered_stop: metered_line_passed(db, &row),
             },
             Some(row.id),
         ));
@@ -53,9 +57,45 @@ pub(super) fn for_call(db: &Database, args: &Value) -> Option<(Paced, Option<Str
         Paced {
             reserve_percent: hq_core::charter::DEFAULT_OWNER_RESERVE_PERCENT as u8,
             to_block: false,
+            metered_stop: false,
         },
         None,
     ))
+}
+
+/// Whether the charter's metered soft line (`metered_soft_usd`) has been passed by what the lanes
+/// paid by the call have spent since the charter began. No line set, or a ledger that cannot be
+/// read, means no stop: the line only ever moves work off a paid lane, never onto one.
+fn metered_line_passed(db: &Database, row: &charters::Row) -> bool {
+    let Some(line) = row.metered_soft_cents else {
+        return false;
+    };
+    let cfg = super::brain_guard::current_config().agent_host;
+    let metered: Vec<String> = cfg
+        .harness_profiles
+        .keys()
+        .filter(|name| super::metered::is_metered(&cfg, name))
+        .cloned()
+        .collect();
+    charters::lane_spend_cents(db, row.created_at, &metered).is_ok_and(|spent| spent >= line)
+}
+
+/// Why the charter has no room for one more helper, when it has none: the live helpers (of every
+/// kind) already number what the charter said may run at once (`helpers_at_once`). Said as a wait
+/// (`admit::WAIT_WORDS`), so a start that must wait is queued and woken, never refused outright.
+pub(super) fn helpers_full(db: &Database, charter: &str) -> Option<anyhow::Error> {
+    let row = charters::get(db, charter).ok().flatten()?;
+    let live = db
+        .with_conn(|c| hq_db::teams::live_helpers(c, None))
+        .ok()?
+        .total();
+    (live >= row.helpers_at_once).then(|| {
+        anyhow::anyhow!(
+            "{}: {live} helpers are running and the charter allows {} at once (helpers_at_once). Nothing was started; it can start as soon as one finishes.",
+            super::admit::WAIT_WORDS,
+            row.helpers_at_once
+        )
+    })
 }
 
 /// How long from now `at` is, in words the owner reads.

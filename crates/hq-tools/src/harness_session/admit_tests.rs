@@ -377,3 +377,78 @@ mod at_the_launch {
         );
     }
 }
+
+/// A charter says how many helpers run together (`helpers_at_once`): past it a start waits, said in
+/// the words the pipeline's refill queue already reads as "try again later".
+#[test]
+fn a_charter_holds_the_helpers_running_together_to_its_number() {
+    use hq_core::charter::{Charter, Fields, Scope};
+    let db = Database::open_memory().unwrap();
+    let c = Charter::from_fields(Fields {
+        goal: "Ship it",
+        scope: Scope {
+            folders: vec!["/work/app".into()],
+            ..Scope::default()
+        },
+        helpers_at_once: Some(2),
+        ..Fields::default()
+    })
+    .unwrap();
+    let id = hq_db::charters::create(&db, "web:t1", &c, chrono::Utc::now().timestamp())
+        .unwrap()
+        .id;
+    let full = super::super::charter_pacing::helpers_full;
+    many(&db, 1);
+    assert!(full(&db, &id).is_none(), "one of two is running");
+    session(&db, "s-two", "codex", None);
+    let said = format!("{:#}", full(&db, &id).expect("two of two is full"));
+    assert!(
+        said.contains(WAIT_WORDS) && said.contains("helpers_at_once"),
+        "{said}"
+    );
+    assert!(super::super::choose::is_lane_wait(&said));
+    // A helper that has finished frees its place.
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE harness_sessions SET status = 'exited' WHERE id = 's-two'",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    assert!(full(&db, &id).is_none());
+}
+
+/// What the charter's metered soft line reads: only the lanes named, only since the charter began.
+#[test]
+fn lane_spend_adds_up_the_named_lanes_since_the_start() {
+    let db = Database::open_memory().unwrap();
+    session(&db, "paid", "gateway", None);
+    session(&db, "plan", "claude-code", None);
+    let outcome = |session: &str, usd: f64, at: i64| {
+        db.with_conn(|c| {
+            c.execute(
+                "INSERT INTO task_outcomes (session_id, turn_idx, model, provider, task_hint,
+                    latency_ms, cost_usd, success, recorded_at, origin)
+                 VALUES (?1, 0, 'm', 'p', 'code', 1, ?2, 1, ?3, 'harness')",
+                rusqlite::params![session, usd, at],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    };
+    outcome("paid", 1.25, 100);
+    outcome("paid", 0.50, 200);
+    outcome("paid", 9.00, 10);
+    outcome("plan", 4.00, 150);
+    let spent = |since, names: &[&str]| {
+        hq_db::charters::lane_spend_cents(&db, since, &lanes(names)).unwrap()
+    };
+    assert_eq!(
+        spent(50, &["gateway"]),
+        175,
+        "before the start is not counted"
+    );
+    assert_eq!(spent(50, &["gateway", "claude-code"]), 575);
+    assert_eq!(spent(50, &[]), 0);
+}

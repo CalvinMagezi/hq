@@ -73,10 +73,14 @@ pub enum Class {
     NextTask,
     /// 10. Re-running a failing CI fix, rebasing `hq/` branches, moving a helper to another lane.
     CiAndLane,
+    /// Walk-away mode only (the eleventh row): HQ's own reversible settings (the model, skills,
+    /// slash commands, routines, job cards). Never part of an ordinary charter (`Class::ORDINARY`).
+    OwnSettings,
 }
 
 impl Class {
-    pub const ALL: [Class; 10] = [
+    /// The ten rows of 6.1 an ordinary charter may include. The eleventh belongs to walk-away mode.
+    pub const ORDINARY: [Class; 10] = [
         Class::WorktreeWork,
         Class::Publish,
         Class::HostBuild,
@@ -87,6 +91,20 @@ impl Class {
         Class::HelperMessages,
         Class::NextTask,
         Class::CiAndLane,
+    ];
+
+    pub const ALL: [Class; 11] = [
+        Class::WorktreeWork,
+        Class::Publish,
+        Class::HostBuild,
+        Class::Grants,
+        Class::DriverLimits,
+        Class::FollowUp,
+        Class::TasksAndWatches,
+        Class::HelperMessages,
+        Class::NextTask,
+        Class::CiAndLane,
+        Class::OwnSettings,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -101,6 +119,7 @@ impl Class {
             Class::HelperMessages => "helper_messages",
             Class::NextTask => "next_task",
             Class::CiAndLane => "ci_and_lane",
+            Class::OwnSettings => "own_settings",
         }
     }
 
@@ -127,6 +146,9 @@ impl Class {
             Class::HelperMessages => "message the helpers it started",
             Class::NextTask => "start the next freed task of the same initiative",
             Class::CiAndLane => "re-run a failing CI fix, rebase hq/ branches, move a helper lane",
+            Class::OwnSettings => {
+                "change HQ's own reversible settings: the model, skills, routines and job cards"
+            }
         }
     }
 }
@@ -299,6 +321,19 @@ impl EndWhy {
         }
     }
 
+    pub fn parse(s: &str) -> Option<EndWhy> {
+        [
+            EndWhy::Done,
+            EndWhy::TimeUp,
+            EndWhy::NoProgress,
+            EndWhy::Stopped,
+            EndWhy::StopEverything,
+            EndWhy::Replaced,
+        ]
+        .into_iter()
+        .find(|w| w.as_str() == s)
+    }
+
     pub fn words(self) -> &'static str {
         match self {
             EndWhy::Done => "the work was done",
@@ -402,6 +437,9 @@ pub struct Charter {
     no_progress_turns: i64,
     time_limit_secs: i64,
     expected: Vec<String>,
+    /// Walk-away mode (`crate::walk_away`): owner-wide, time-boxed, reaches any task and any
+    /// project folder the owner works in, and may push any branch that is not a default or release one.
+    walk_away: bool,
 }
 
 /// Fields of a charter as the owner approved them, before they are checked.
@@ -418,6 +456,8 @@ pub struct Fields<'a> {
     pub time_limit_secs: Option<i64>,
     /// The gated calls HQ expects to make, listed for the card (the pre-flight batch).
     pub expected: Vec<String>,
+    /// Set only for the one owner-wide walk-away charter (`crate::walk_away::SCOPE`).
+    pub walk_away: bool,
 }
 
 impl Charter {
@@ -460,13 +500,18 @@ impl Charter {
             }
         }
         scope.folders.dedup();
-        if scope.folders.is_empty() && scope.repos.is_empty() && scope.tasks.is_empty() {
+        if !f.walk_away
+            && scope.folders.is_empty()
+            && scope.repos.is_empty()
+            && scope.tasks.is_empty()
+        {
             return Err(
                 "name what the work reaches: at least one folder, repository or task".into(),
             );
         }
         let classes = match f.classes {
-            None => Class::ALL.to_vec(),
+            None if f.walk_away => Class::ALL.to_vec(),
+            None => Class::ORDINARY.to_vec(),
             Some(mut c) => {
                 c.sort();
                 c.dedup();
@@ -476,16 +521,25 @@ impl Charter {
                 c
             }
         };
+        let (max_hours, max_helpers, default_helpers) = if f.walk_away {
+            (
+                crate::walk_away::MAX_HOURS,
+                crate::walk_away::HELPERS.max(MAX_HELPERS),
+                crate::walk_away::HELPERS,
+            )
+        } else {
+            (MAX_HOURS, MAX_HELPERS, DEFAULT_HELPERS)
+        };
         let time = f.time_limit_secs.unwrap_or(DEFAULT_HOURS * 3600);
-        if !(60..=MAX_HOURS * 3600).contains(&time) {
+        if !(60..=max_hours * 3600).contains(&time) {
             return Err(format!(
-                "time_limit_minutes is between 1 and {} ({MAX_HOURS} hours)",
-                MAX_HOURS * 60
+                "time_limit_minutes is between 1 and {} ({max_hours} hours)",
+                max_hours * 60
             ));
         }
-        let helpers = f.helpers_at_once.unwrap_or(DEFAULT_HELPERS);
-        if !(1..=MAX_HELPERS).contains(&helpers) {
-            return Err(format!("helpers_at_once is between 1 and {MAX_HELPERS}"));
+        let helpers = f.helpers_at_once.unwrap_or(default_helpers);
+        if !(1..=max_helpers).contains(&helpers) {
+            return Err(format!("helpers_at_once is between 1 and {max_helpers}"));
         }
         let no_progress = f.no_progress_turns.unwrap_or(DEFAULT_NO_PROGRESS_TURNS);
         if !(1..=MAX_NO_PROGRESS_TURNS).contains(&no_progress) {
@@ -503,7 +557,13 @@ impl Charter {
             no_progress_turns: no_progress,
             time_limit_secs: time,
             expected,
+            walk_away: f.walk_away,
         })
+    }
+
+    /// Whether this is the owner-wide walk-away charter (`crate::walk_away`).
+    pub fn is_walk_away(&self) -> bool {
+        self.walk_away
     }
 
     pub fn goal(&self) -> &str {
@@ -544,11 +604,18 @@ impl Charter {
     pub fn covers_folder(&self, cwd: &str) -> bool {
         let cwd = Path::new(cwd.trim());
         !has_dot_dot(cwd)
-            && self
+            && (self
                 .scope
                 .folders
                 .iter()
                 .any(|f| cwd.starts_with(Path::new(f)))
+                // Walk-away reaches every project folder the owner works in, the same test a build
+                // in a work folder uses (`crate::work_folder`); its listed folders are extra roots.
+                || (self.walk_away
+                    && crate::work_folder::is_work_folder(
+                        &cwd.to_string_lossy(),
+                        &self.scope.folders,
+                    )))
     }
 
     pub fn covers_host(&self, host: &str) -> bool {
@@ -563,7 +630,7 @@ impl Charter {
     }
 
     pub fn covers_task(&self, task: &str) -> bool {
-        self.scope.tasks.iter().any(|t| t == task.trim())
+        self.walk_away || self.scope.tasks.iter().any(|t| t == task.trim())
     }
 
     /// Why the charter is over, or `None` while it is live. Stop and Stop everything arrive as
@@ -575,7 +642,9 @@ impl Charter {
         if state.age_secs >= self.time_limit_secs {
             return Some(EndWhy::TimeUp);
         }
-        if state.no_progress >= self.no_progress_turns {
+        // Walk-away ends at its time or on Stop, never because a few turns changed nothing: a
+        // quiet hour must not hand the work back to per-step questions while the owner is away.
+        if !self.walk_away && state.no_progress >= self.no_progress_turns {
             return Some(EndWhy::NoProgress);
         }
         None
@@ -590,6 +659,22 @@ impl Charter {
         host: Result<(), Cover>,
     ) -> Result<(), Cover> {
         let outside = Cover::Outside;
+        // Walk-away pushes any branch of its repositories that is not a default or release branch
+        // (a feature branch is the owner's own work: it may be rebased and force-pushed).
+        if self.walk_away
+            && let Some(repo) = t.repo.filter(|r| self.covers_repo(r))
+            && let Some(branch) = t.branch
+        {
+            host?;
+            return if is_protected_branch(branch, None) {
+                Err(Cover::Owner(Floor::Merge.why()))
+            } else if check_branch(branch).is_ok() {
+                let _ = repo;
+                Ok(())
+            } else {
+                Err(outside(format!("{branch} is not a branch name HQ pushes")))
+            };
+        }
         let Some(repo) = t.repo.filter(|r| self.covers_repo(r)) else {
             return Err(outside(format!(
                 "the charter publishes to {} only",
@@ -703,7 +788,10 @@ impl Charter {
                 Some(task) if self.covers_task(task) => {}
                 _ => return outside("that task is not in the charter's initiative".into()),
             },
-            Class::DriverLimits | Class::FollowUp => {}
+            Class::OwnSettings if !self.walk_away => {
+                return outside("only walk-away mode changes HQ's settings unasked".into());
+            }
+            Class::DriverLimits | Class::FollowUp | Class::OwnSettings => {}
         }
         Cover::Covered
     }

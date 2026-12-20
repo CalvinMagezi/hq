@@ -6250,4 +6250,19 @@
         <item quantity="other">%1$s files</item>
     </plurals>
     <string name="edge_diff_merge_prompt">Please run pr_merge to review and merge %1$s.</string>
+    <string name="walk_away_open">Walk away</string>
+    <string name="walk_away_on_label">Walking away, %1$s left</string>
+    <string name="walk_away_strip">HQ is carrying on without asking. Ends %1$s.</string>
+    <string name="walk_away_plus">+1 h</string>
+    <string name="walk_away_stop">Stop</string>
+    <string name="walk_away_sheet_title">Walk away for how long\?</string>
+    <string name="walk_away_sheet_body">HQ keeps going on your open tasks and asks you nothing until then.</string>
+    <string name="walk_away_1h">1 hour</string>
+    <string name="walk_away_3h">3 hours</string>
+    <string name="walk_away_until_morning">Until 7 AM</string>
+    <string name="walk_away_note_hint">What matters most\? (optional)</string>
+    <string name="walk_away_floor_title">Still asks you first</string>
+    <string name="walk_away_failed">Couldn\'t reach HQ, so nothing changed.</string>
+    <string name="walk_away_left_hm">%1$s h %2$s min</string>
+    <string name="walk_away_left_m">%1$s min</string>
 </resources>

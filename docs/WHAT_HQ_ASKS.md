@@ -23,7 +23,7 @@ Sometimes HQ is not asking permission but asking what you want: the goal is uncl
 
 In plain words, HQ asks before it:
 
-- runs a command or changes a file on a computer (`host_run` shows the computer, the folder and every word of the command; a plain look at files or git history in a project folder, such as `ls`, `git status` or `git log`, runs without a card);
+- runs a command or changes a file on a computer (`host_run` shows the computer, the folder and every word of the command; a plain look at files or git history in a project folder, such as `ls`, `git status` or `git log`, runs without a card; under a charter or walk-away, a workspace build or test in its folder runs without one, and every other command still asks);
 - starts a coding helper, or sends something to another machine or agent;
 - changes HQ's own settings, or installs an update;
 - commits to git, opens a pull request or merges one (`pr_merge` shows what GitHub reports about each pull request first);

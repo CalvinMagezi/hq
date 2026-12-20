@@ -68,12 +68,14 @@ fn charter_with(args: &Value, d: &ChartersConfig) -> Result<Charter, String> {
             names
                 .iter()
                 .map(|n| {
-                    Class::parse(n).ok_or_else(|| {
-                        format!(
-                            "unknown class {n:?}: use {}",
-                            Class::ALL.map(Class::as_str).join(", ")
-                        )
-                    })
+                    Class::parse(n)
+                        .filter(|c| Class::ORDINARY.contains(c))
+                        .ok_or_else(|| {
+                            format!(
+                                "unknown class {n:?}: use {}",
+                                Class::ORDINARY.map(Class::as_str).join(", ")
+                            )
+                        })
                 })
                 .collect::<Result<Vec<_>, _>>()?,
         ),
@@ -107,6 +109,7 @@ fn charter_with(args: &Value, d: &ChartersConfig) -> Result<Charter, String> {
         no_progress_turns: Some(int("no_progress_turns").unwrap_or(d.no_progress_turns)),
         time_limit_secs: Some(minutes.saturating_mul(60)),
         expected: strings(args, "expected"),
+        walk_away: false,
     })
 }
 
@@ -269,15 +272,102 @@ pub fn brief_text(db: &Database, row: &hq_db::charters::Row, now: i64) -> String
     lines.join("\n")
 }
 
+/// The end summary of a walk-away: how long, what HQ did without asking, and what waits for the
+/// owner (the calls the floor or the scope left to them), one line each. Counts and names only,
+/// never arguments (`charter_log` keeps none).
+pub fn walk_away_summary(db: &Database, row: &hq_db::charters::Row, now: i64) -> String {
+    const MAX_WAITING: usize = 10;
+    let ended = hq_db::charters::ended(db, &row.id).ok().flatten();
+    let end = ended.as_ref().map_or(now, |(at, _)| *at);
+    let spent = ((end.min(row.ends_at) - row.created_at).max(0) + 30) / 60;
+    let length = if spent >= 120 {
+        format!("{} h {} min", spent / 60, spent % 60)
+    } else {
+        format!("{spent} min")
+    };
+    let mut lines = vec![match &ended {
+        Some((_, why)) => format!(
+            "You walked away for {length}. It ended: {}.",
+            hq_core::charter::EndWhy::parse(why).map_or(why.as_str(), |w| w.words())
+        ),
+        None => format!("You are walking away: {length} so far."),
+    }];
+    if !row.goal.is_empty() && row.goal != "Walking away" {
+        lines.push(format!("Note: {}", row.goal));
+    }
+    let log = hq_db::charters::log(db, &row.id, 1000).unwrap_or_default();
+    let covered: Vec<_> = log.iter().filter(|e| e.verdict == "covered").collect();
+    lines.push(format!(
+        "HQ carried on without asking {} time{}.",
+        covered.len(),
+        if covered.len() == 1 { "" } else { "s" }
+    ));
+    let mut by_class: Vec<(&str, usize)> = Vec::new();
+    for e in &covered {
+        match by_class.iter_mut().find(|(c, _)| *c == e.class) {
+            Some((_, n)) => *n += 1,
+            None => by_class.push((e.class.as_str(), 1)),
+        }
+    }
+    for (class, n) in by_class {
+        lines.push(format!("  - {class}: {n}"));
+    }
+    // What waits: each distinct call the floor or the scope left to the owner, with how often.
+    let mut waiting: Vec<(String, usize)> = Vec::new();
+    for e in log
+        .iter()
+        .filter(|e| e.verdict == "owner" || e.verdict == "outside")
+    {
+        let name = if e.subject.is_empty() {
+            format!("{} ({})", e.tool, e.class.trim_start_matches("floor:"))
+        } else {
+            format!("{} on {}", e.tool, e.subject)
+        };
+        match waiting.iter_mut().find(|(n, _)| *n == name) {
+            Some((_, n)) => *n += 1,
+            None => waiting.push((name, 1)),
+        }
+    }
+    if waiting.is_empty() {
+        lines.push("Nothing is waiting for you.".to_string());
+    } else {
+        lines.push(format!(
+            "{} thing{} waited for you, each on a card in your inbox:",
+            waiting.len(),
+            if waiting.len() == 1 { "" } else { "s" }
+        ));
+        for (name, n) in waiting.iter().take(MAX_WAITING) {
+            lines.push(if *n > 1 {
+                format!("  - {name} ({n} times)")
+            } else {
+                format!("  - {name}")
+            });
+        }
+        if waiting.len() > MAX_WAITING {
+            lines.push(format!("  - and {} more", waiting.len() - MAX_WAITING));
+        }
+    }
+    lines.join("\n")
+}
+
 /// Raises the owner's return brief for a charter that is over. One item per charter: a second call
 /// updates the first, so the sweep can run it every pass.
 pub fn tell_owner(db: &Database, row: &hq_db::charters::Row, now: i64) {
     use hq_core::types::{ValueItem, ValueKind};
+    let walk_away = row.scope == hq_core::walk_away::SCOPE;
     let item = ValueItem::new(
         "charter-brief",
         ValueKind::Fyi,
-        "A charter is over".to_string(),
-        brief_text(db, row, now),
+        if walk_away {
+            "Walk-away is over".to_string()
+        } else {
+            "A charter is over".to_string()
+        },
+        if walk_away {
+            walk_away_summary(db, row, now)
+        } else {
+            brief_text(db, row, now)
+        },
     )
     .with_dedup_key(format!("charter-brief:{}", row.id))
     .owner_only(true);
@@ -298,9 +388,16 @@ impl CharterTool {
     /// The chat the runtime named for this call. It lasts across turns, and no argument the model
     /// sends can name another: governance replaces the scope argument on every call.
     fn scope(args: &Value) -> Result<String> {
-        scope_of(args).ok_or_else(|| {
+        let scope = scope_of(args).ok_or_else(|| {
             anyhow::anyhow!("a charter belongs to the owner's own chat, and this call has none")
-        })
+        })?;
+        // Walk-away is the owner's own switch (`docs/security/WALK_AWAY.md`); no chat is named so.
+        if scope == hq_core::walk_away::SCOPE {
+            anyhow::bail!(
+                "walk-away is started by the owner from the header, not by a charter call"
+            );
+        }
+        Ok(scope)
     }
 }
 
@@ -323,7 +420,7 @@ impl HqTool for CharterTool {
                 "repos": { "type": "array", "items": { "type": "string" }, "description": "start: the repositories it may open pull requests and push hq/ branches to, <owner>/<repo>." },
                 "tasks": { "type": "array", "items": { "type": "string" }, "description": "start: task ids and the initiative id the work belongs to." },
                 "hosts": { "type": "array", "items": { "type": "string" }, "description": "start: the computers, as host_overview names them. Empty means any paired computer." },
-                "classes": { "type": "array", "items": { "type": "string", "enum": Class::ALL.map(Class::as_str) }, "description": "start: what it may do without asking. Leave out for all of them." },
+                "classes": { "type": "array", "items": { "type": "string", "enum": Class::ORDINARY.map(Class::as_str) }, "description": "start: what it may do without asking. Leave out for all of them." },
                 "expected": { "type": "array", "items": { "type": "string" }, "description": "start: the gated calls you expect to make, one line each, shown to the owner so one yes covers them." },
                 "time_limit_minutes": { "type": "integer", "description": "start: how long it lasts (default from the owner's settings, usually 480; at most 4320)." },
                 "helpers_at_once": { "type": "integer", "description": "start: a guide for how many helpers run together, for the machine's sake (default 3, at most 10)." },
@@ -425,6 +522,9 @@ pub struct Call {
     pub until_secs: Option<i64>,
     /// The session or mailbox a message is for: the gate says whether the chat drives it.
     pub recipient: Option<String>,
+    /// A command only walk-away mode covers (a script, an install, a feature-branch push): not a
+    /// build of the workspace kinds, so it is not covered once the chat has read outside text.
+    pub beyond: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -487,7 +587,22 @@ fn git_folder(args: &Value, cwd: Option<&str>) -> Option<String> {
 /// (it asks as it always did). `cwd` is the working folder of the session making the call, used by
 /// the git tools, which have no folder argument of their own.
 pub fn classify(tool: &str, args: &Value, cwd: Option<&str>) -> Option<Classified> {
+    classify_in(tool, args, cwd, false)
+}
+
+/// [`classify`] for a charter that is walk-away mode (`hq_core::walk_away`): HQ's reversible
+/// settings are work, a host command of `host_run::walk_away` is a build or a push, and git on a
+/// default or release branch is the floor's merge.
+pub fn classify_in(
+    tool: &str,
+    args: &Value,
+    cwd: Option<&str>,
+    walk_away: bool,
+) -> Option<Classified> {
     use Classified::{Floor as F, Work};
+    if walk_away && hq_core::walk_away::reversible_self_tool(tool) {
+        return Some(Work(Class::OwnSettings, Call::default()));
+    }
     if let Some(floor) = floor_of_tool(tool) {
         // A change through a floor tool; reading through it asks nobody and is never classified.
         return Some(F(floor));
@@ -532,16 +647,56 @@ pub fn classify(tool: &str, args: &Value, cwd: Option<&str>) -> Option<Classifie
             ))
         }
         "host_run" => {
+            let (host, folder) = (text(args, "host"), text(args, "cwd"));
+            // On a default or release branch, git that writes it is the floor's merge.
+            if walk_away
+                && crate::host_run::walk_away::writes_current_branch(args)
+                && folder
+                    .as_deref()
+                    .and_then(|d| git_facts(Path::new(d)))
+                    .is_none_or(|f| hq_core::publish_check::is_protected_branch(&f.branch, None))
+            {
+                return Some(F(Floor::Merge));
+            }
             // A cloud command trips the push tripwire; it is never a charter's.
-            crate::host_run::workspace_kind(args)?;
-            Some(Work(
-                Class::HostBuild,
-                Call {
-                    host: text(args, "host"),
-                    folder: text(args, "cwd"),
-                    ..Call::default()
-                },
-            ))
+            if crate::host_run::workspace_kind(args).is_some() {
+                return Some(Work(
+                    Class::HostBuild,
+                    Call {
+                        host,
+                        folder,
+                        ..Call::default()
+                    },
+                ));
+            }
+            if !walk_away {
+                return None;
+            }
+            match crate::host_run::walk_away::kind(args)? {
+                crate::host_run::walk_away::Kind::Command => Some(Work(
+                    Class::HostBuild,
+                    Call {
+                        host,
+                        folder,
+                        beyond: true,
+                        ..Call::default()
+                    },
+                )),
+                crate::host_run::walk_away::Kind::Push { branch, .. } => {
+                    let facts = folder.as_deref().and_then(|d| git_facts(Path::new(d)))?;
+                    Some(Work(
+                        Class::Publish,
+                        Call {
+                            host,
+                            folder,
+                            repo: Some(facts.repo),
+                            branch: Some(branch),
+                            beyond: true,
+                            ..Call::default()
+                        },
+                    ))
+                }
+            }
         }
         "task_delete" => Some(Work(
             Class::TasksAndWatches,

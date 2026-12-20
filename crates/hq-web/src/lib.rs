@@ -111,6 +111,7 @@ mod usage_providers_api;
 mod vault_api;
 mod vault_health_api;
 mod verification_api;
+mod walk_away_api;
 mod web_push;
 mod workbench_api;
 mod ws;
