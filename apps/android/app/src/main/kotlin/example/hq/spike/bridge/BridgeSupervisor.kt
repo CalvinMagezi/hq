@@ -269,8 +269,10 @@ object BridgeSupervisor {
             Log.i(TAG, if (watchNetwork) "network changed, telling the bridge" else "network changed, not telling the bridge (measurement)")
             if (watchNetwork) networkChanged()
         }
+        val power = PowerWatcher(context)
         try {
             net.start()
+            power.start()
             BufferedReader(InputStreamReader(child.inputStream, Charsets.UTF_8)).use { reader ->
                 while (gen == generation.get()) {
                     val line = reader.readLine() ?: break
@@ -280,6 +282,7 @@ object BridgeSupervisor {
             }
         } finally {
             net.stop()
+            power.stop()
             if (process === child) process = null
             // A run that was stopped on purpose must not mark a newer run as stopped.
             if (gen == generation.get()) flow.update(BridgeReducer::stopped)
