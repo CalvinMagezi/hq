@@ -2025,6 +2025,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "hq-core",
+ "hq-lease",
  "r2d2",
  "rusqlite",
  "serde",
@@ -2106,6 +2107,7 @@ dependencies = [
  "hq-acp",
  "hq-core",
  "hq-gate",
+ "hq-lease",
  "hq-mods",
  "hq-sandbox",
  "nix",
@@ -2122,6 +2124,17 @@ dependencies = [
  "vt100",
  "which",
  "zeroize",
+]
+
+[[package]]
+name = "hq-lease"
+version = "0.9.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
