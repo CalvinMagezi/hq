@@ -491,6 +491,9 @@ pub async fn merge_on_green(
         number,
         approved_sha: Some(sha.to_string()),
         credit: hq_core::contributor::configured_credit(repo),
+        // Merge on green is default branch only: no card was shown, so no other base is allowed.
+        any_branch: false,
+        approved_base: None,
     };
     match ask_host(&host, ask).await {
         Ok(done) if done.merged => {
