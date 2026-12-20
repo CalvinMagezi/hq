@@ -1,3 +1,10 @@
+---
+audience: build
+order: 120
+summary: "Small on-device heads that watch six of HQ's model calls and measure how often they would agree, without acting."
+updated: 2026-12-20
+---
+
 # Tiny models, shadow only
 
 A tiny head runs on this machine beside a call HQ already makes. The two answers are stored side
