@@ -226,12 +226,16 @@ pub struct Writer {
     pub owns: Vec<String>,
 }
 
-/// The running `code` sessions on `host` whose working folder is `folder`.
+/// The running `code` sessions on `host` whose working folder is `folder`. A session that has
+/// reported done and is idle (`done_reported_at` set; working again clears it) no longer writes,
+/// so it does not hold the folder or its paths while it waits to be closed: the next stage of a
+/// chain may start in it.
 pub fn writers_in(c: &Connection, host: &str, folder: &str) -> Result<Vec<Writer>> {
     let mut stmt = c.prepare(
         "SELECT s.id, s.label, s.parent_session_id, k.owns, s.agent_name FROM harness_sessions s \
          LEFT JOIN session_checkouts k ON k.session_id = s.id \
          WHERE s.status = 'running' AND s.host = ?1 AND s.cwd = ?2 AND s.purpose = 'code' \
+         AND s.done_reported_at IS NULL \
          ORDER BY s.created_at",
     )?;
     let rows = stmt
@@ -267,6 +271,7 @@ pub fn held_by_children(c: &Connection, parent: &str) -> Result<Vec<Held>> {
         "SELECT s.id, s.label, k.owns FROM harness_sessions s \
          JOIN session_checkouts k ON k.session_id = s.id \
          WHERE s.parent_session_id = ?1 AND s.status = 'running' AND k.worktree IS NULL \
+           AND s.done_reported_at IS NULL \
          ORDER BY s.created_at",
     )?;
     let rows = stmt
@@ -348,6 +353,55 @@ mod tests {
             registry::set_status(c, "hs-a", registry::STATUS_STOPPED)?;
             assert_eq!(writers_in(c, "native", "/w/app")?.len(), 1);
             assert!(writers_in(c, "other-host", "/w/app")?.is_empty());
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_worker_that_reported_done_no_longer_holds_the_folder() {
+        use crate::harness_sessions_registry::settle::{DoneReport, clear, store_done_report};
+        let db = Database::open_memory().unwrap();
+        db.with_conn(|c| {
+            session(c, "hs-lead", "/w/app", "code", None);
+            // One worker with no owns (the whole folder), one with a path.
+            for (id, owns) in [
+                ("hs-first", vec![]),
+                ("hs-api", vec!["src/api".to_string()]),
+            ] {
+                session(c, id, "/w/app", "code", Some("hs-lead"));
+                record(
+                    c,
+                    &NewCheckout {
+                        session_id: id,
+                        folder: "/w/app",
+                        worktree: None,
+                        repo: None,
+                        branch: None,
+                        detached: None,
+                        owns: &owns,
+                        head: None,
+                    },
+                )?;
+            }
+            let ids = |c: &Connection| -> Result<Vec<String>> {
+                Ok(writers_in(c, "native", "/w/app")?
+                    .into_iter()
+                    .map(|w| w.session_id)
+                    .collect())
+            };
+            assert_eq!(ids(c)?, ["hs-lead", "hs-first", "hs-api"]);
+            let report = DoneReport {
+                summary: "done".into(),
+                ..Default::default()
+            };
+            store_done_report(c, "hs-first", &report)?;
+            store_done_report(c, "hs-api", &report)?;
+            assert_eq!(ids(c)?, ["hs-lead"], "finished and idle: nothing held");
+            assert!(held_by_children(c, "hs-lead")?.is_empty());
+            // Working again takes the claim back.
+            clear(c, "hs-first")?;
+            assert_eq!(ids(c)?, ["hs-lead", "hs-first"]);
             Ok(())
         })
         .unwrap();
