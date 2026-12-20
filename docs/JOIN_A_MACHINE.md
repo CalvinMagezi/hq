@@ -91,6 +91,29 @@ The phone now lists the machine as a host, its agents call back to the phone's H
 the machine reaches the phone's tasks. Revoking the machine on the phone, or the phone on the
 machine (`hq bridge revoke <id>`), undoes it.
 
+## A second phone
+
+A second phone is not a machine: it runs HQ itself, so it pairs with the first phone as a **peer**
+(two hubs, which "set nothing up", [PAIRING.md](PAIRING.md), "What pairing sets up"). What exists
+today, read from the code and not yet run on two real phones:
+
+1. Install the phone app from the same release as the first phone (`agent-hq-android.apk`), so both
+   speak the same bridge protocol.
+2. First run on the second phone. It has no "join" step: it is a first run like any other. Connect
+   an AI sign-in (one tap for GitHub Copilot), or take model access from the first phone with
+   `hq provision` ([FIRST_RUN.md](FIRST_RUN.md), "Set up by someone you trust"), or choose Restore
+   with a backup of the first phone to start with its notes ([BACKUP.md](BACKUP.md); a backup never
+   carries sign-ins).
+3. On the first phone, Paired devices, **Show a code**. On the second, Paired devices, **Scan a
+   code** (or **Paste a link**, which the scan screen offers under the camera). Type the six digits
+   the second phone shows.
+4. Each phone now lists the other under "Paired with this phone".
+
+What a peer phone does not do yet: it keeps its own notes (no replication, HUB-2), it does not take
+over when the first phone is gone (`docs/HUB_LEASE.md`: the loop is not started), and it does not
+report its battery and storage to the first phone's machine registry
+(`docs/techdebt/machine-facts-phone-side-not-built.md`).
+
 ## Older setup: Tailscale and a join code
 
 For an HQ that is not on a phone, or a machine without pairing, the machine and the HQ can be on the
