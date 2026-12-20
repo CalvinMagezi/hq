@@ -338,6 +338,10 @@ impl Updater {
     }
 
     async fn check_inner(&self, bundle: &Path) -> Result<Option<String>, String> {
+        let root = self.opts.desktop_dir.join("update");
+        let previous =
+            files::staged(bundle).filter(|r| files::check_staged(bundle, r, self.arch).is_ok());
+        files::prune_update_dirs(&root, previous.as_ref().and_then(|r| r.hq.parent()));
         let max = channel::MAX_DESCRIPTION_BYTES as u64;
         let name = self.arch.channel();
         let body = self.fetch.bytes(&self.channel_url(name), max).await?;
@@ -351,18 +355,15 @@ impl Updater {
         if !channel::is_newer(&d, &self.opts.build) {
             return Ok(None);
         }
-        let previous = files::staged(bundle);
-        if previous.as_ref().is_some_and(|r| {
-            r.version == d.version
-                && r.seq == d.seq
-                && files::check_staged(bundle, r, self.arch).is_ok()
-        }) {
+        if previous
+            .as_ref()
+            .is_some_and(|r| r.version == d.version && r.seq == d.seq)
+        {
             return Ok(Some(d.version));
         }
         self.set_phase(Phase::Downloading {
             version: d.version.clone(),
         });
-        let root = self.opts.desktop_dir.join("update");
         let number = d
             .number()
             .ok_or("the update is missing its release number")?;

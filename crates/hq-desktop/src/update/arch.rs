@@ -3,6 +3,7 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 
 const MH_MAGIC_64: u32 = 0xfeed_facf;
+const MH_EXECUTE: u32 = 2;
 const FAT_MAGIC: u32 = 0xcafe_babe;
 const FAT_MAGIC_64: u32 = 0xcafe_babf;
 const CPU_TYPE_ARM64: u32 = 0x0100_000c;
@@ -56,7 +57,7 @@ impl Arch {
         let check = || {
             let mut file = File::open(path)?;
             let len = file.metadata()?.len();
-            has_cpu(&mut file, len, self.cpu_type())
+            has_executable(&mut file, len, self.cpu_type())
         };
         let expected = self.name();
         match check() {
@@ -101,10 +102,10 @@ fn read_bytes<const N: usize>(file: &mut File) -> io::Result<[u8; N]> {
     Ok(bytes)
 }
 
-fn has_cpu(file: &mut File, len: u64, cpu: u32) -> io::Result<bool> {
+fn has_executable(file: &mut File, len: u64, cpu: u32) -> io::Result<bool> {
     let magic = read_bytes(file)?;
     if u32::from_le_bytes(magic) == MH_MAGIC_64 {
-        return Ok(len >= MACH_HEADER_64_SIZE && u32::from_le_bytes(read_bytes(file)?) == cpu);
+        return Ok(len >= MACH_HEADER_64_SIZE && executable_header(file, magic, cpu)?);
     }
     let big_endian = matches!(u32::from_be_bytes(magic), FAT_MAGIC | FAT_MAGIC_64);
     let word = if big_endian {
@@ -151,13 +152,20 @@ fn has_cpu(file: &mut File, len: u64, cpu: u32) -> io::Result<bool> {
             continue;
         }
         file.seek(SeekFrom::Start(offset))?;
-        if u32::from_le_bytes(read_bytes(file)?) == MH_MAGIC_64
-            && u32::from_le_bytes(read_bytes(file)?) == cpu
-        {
+        let slice_magic = read_bytes(file)?;
+        if executable_header(file, slice_magic, cpu)? {
             return Ok(true);
         }
     }
     Ok(false)
+}
+
+fn executable_header(file: &mut File, magic: [u8; 4], cpu: u32) -> io::Result<bool> {
+    if u32::from_le_bytes(magic) != MH_MAGIC_64 || u32::from_le_bytes(read_bytes(file)?) != cpu {
+        return Ok(false);
+    }
+    let _subtype = read_bytes::<4>(file)?;
+    Ok(u32::from_le_bytes(read_bytes(file)?) == MH_EXECUTE)
 }
 
 #[cfg(test)]
@@ -165,8 +173,15 @@ pub(super) const TEST_ARCH: Arch = Arch::X86_64;
 
 #[cfg(test)]
 pub(super) fn thin_header(arch: Arch) -> Vec<u8> {
+    thin_header_with_filetype(arch, MH_EXECUTE)
+}
+
+#[cfg(test)]
+fn thin_header_with_filetype(arch: Arch, filetype: u32) -> Vec<u8> {
     let mut header = Vec::from(MH_MAGIC_64.to_le_bytes());
     header.extend(arch.cpu_type().to_le_bytes());
+    header.extend(0u32.to_le_bytes());
+    header.extend(filetype.to_le_bytes());
     header.resize(MACH_HEADER_64_SIZE as usize, 0);
     header
 }
@@ -174,6 +189,8 @@ pub(super) fn thin_header(arch: Arch) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const MH_DYLIB: u32 = 6;
 
     #[test]
     fn rosetta_selects_the_native_channel() {
@@ -205,7 +222,20 @@ mod tests {
     }
 
     #[test]
-    fn a_fat_header_has_to_point_at_a_matching_thin_slice() {
+    fn a_thin_library_is_not_an_executable() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("hq");
+        std::fs::write(&file, thin_header_with_filetype(TEST_ARCH, MH_DYLIB)).unwrap();
+        assert!(
+            TEST_ARCH
+                .check(&file)
+                .unwrap_err()
+                .contains("Mach-O executable")
+        );
+    }
+
+    #[test]
+    fn a_fat_header_has_to_point_at_a_matching_executable_slice() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("app");
         let slice_offset = 4096u32;
@@ -223,6 +253,14 @@ mod tests {
         fat.resize(slice_offset as usize, 0);
         std::fs::write(&file, [&fat[..], &thin_header(Arch::Aarch64)].concat()).unwrap();
         assert!(Arch::X86_64.check(&file).is_err());
+        let library = thin_header_with_filetype(Arch::X86_64, MH_DYLIB);
+        std::fs::write(&file, [&fat[..], &library].concat()).unwrap();
+        assert!(
+            Arch::X86_64
+                .check(&file)
+                .unwrap_err()
+                .contains("Mach-O executable")
+        );
         std::fs::write(&file, [&fat[..], &thin_header(Arch::X86_64)].concat()).unwrap();
         assert!(Arch::X86_64.check(&file).is_ok());
         assert!(Arch::Aarch64.check(&file).is_err());

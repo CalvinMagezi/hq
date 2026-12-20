@@ -360,6 +360,51 @@ async fn a_rejected_app_does_not_change_the_hq_for_an_older_stage() {
 }
 
 #[tokio::test]
+async fn a_check_prunes_interrupted_downloads_but_keeps_the_current_stage() {
+    let w = world();
+    let s = Signer::new(3);
+    let (files, version) = release(&w, &s, 1003, 77);
+    let u = updater(&w, &s, Build::new(None, None), net(files), version);
+    assert!(u.check().await.unwrap());
+
+    let root = w.desktop.join("update");
+    let stale = root.join("1004-78");
+    let unrelated = w.desktop.join("unrelated");
+    std::fs::create_dir(&stale).unwrap();
+    std::fs::write(stale.join("partial"), b"download").unwrap();
+    std::fs::create_dir(&unrelated).unwrap();
+    let note = root.join("note");
+    std::fs::write(&note, b"keep").unwrap();
+    let receipt = files::staged(&w.bundle).unwrap();
+    let kept = [
+        beside(&w.bundle, ".new.json"),
+        beside(&w.bundle, ".new").join(APP_EXE),
+        receipt.hq,
+        note,
+        w.home.join("bin/hq"),
+        w.bundle.join(APP_EXE),
+    ]
+    .map(|path| {
+        let bytes = std::fs::read(&path).unwrap();
+        (path, bytes)
+    });
+
+    let offline = updater(
+        &w,
+        &s,
+        Build::new(None, None),
+        net(HashMap::new()),
+        String::new(),
+    );
+    assert!(offline.check().await.unwrap_err().contains("HTTP 404"));
+    assert!(!stale.exists());
+    assert!(unrelated.is_dir());
+    for (path, bytes) in kept {
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+    }
+}
+
+#[tokio::test]
 async fn a_wrong_cpu_in_a_preexisting_stage_cannot_replace_either_binary() {
     let w = world();
     let s = Signer::new(3);

@@ -101,6 +101,21 @@ pub(super) fn check_staged(bundle: &Path, receipt: &Receipt, arch: Arch) -> Resu
     arch.check(&beside(bundle, ".new").join(APP_EXE))
 }
 
+pub(super) fn prune_update_dirs(root: &Path, keep: Option<&Path>) {
+    if !std::fs::symlink_metadata(root).is_ok_and(|m| m.is_dir()) {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if Some(path.as_path()) != keep && entry.file_type().is_ok_and(|ty| ty.is_dir()) {
+            let _ = std::fs::remove_dir_all(path);
+        }
+    }
+}
+
 pub fn sha256_file(path: &Path) -> Result<String, String> {
     use sha2::{Digest, Sha256};
     use std::io::Read;
