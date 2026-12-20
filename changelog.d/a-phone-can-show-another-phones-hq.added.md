@@ -1,0 +1,1 @@
+**A phone can show another paired phone's HQ.** In Pair a device, each paired phone has "Show its HQ here" (opens that phone's notes and chat on this one, signed in through the bridge) and "Let it show this HQ" (lets that phone ask for this phone's sign-in; HQ restarts once). "Show this phone's own HQ" goes back.
