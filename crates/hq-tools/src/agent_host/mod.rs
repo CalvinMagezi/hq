@@ -412,6 +412,10 @@ pub struct MergeAsk {
     /// not merged (a retarget adds no commit, so the commit alone would not catch it).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub approved_base: Option<String>,
+    /// Rules the owner set aside on the card (`hq_core::merge_check::Waiver` words). Left off
+    /// the wire when empty, so a host that predates it still answers every other merge.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub waive: Vec<String>,
 }
 
 /// What the host found on the pull request, and whether it merged it.
@@ -434,6 +438,10 @@ pub struct MergeOutcome {
     /// unknown (`hq_core::merge_on_green`).
     #[serde(default)]
     pub files: Option<Vec<String>>,
+    /// Rules the host set aside because the call said the owner accepted them. Empty from a host
+    /// that predates it, and when nothing was broken.
+    #[serde(default)]
+    pub exceptions: Vec<hq_core::merge_check::Waived>,
 }
 
 /// One command the owner approved, for a host to run with its own logins (`host_run`).

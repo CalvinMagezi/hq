@@ -63,7 +63,11 @@ pub struct PrFacts {
 impl PrFacts {
     /// Names of the checks that passed, for the owner's approval text.
     pub fn passing(&self) -> Vec<String> {
-        self.checks.iter().map(|c| c.name.clone()).collect()
+        self.checks
+            .iter()
+            .filter(|c| c.state == CheckState::Passed)
+            .map(|c| c.name.clone())
+            .collect()
     }
 }
 
@@ -101,11 +105,115 @@ pub fn head_is_long_lived(f: &PrFacts) -> bool {
     branch_is_long_lived(&f.head_ref, &f.default_branch)
 }
 
+/// A rule the owner may set aside for one pull request, on a card that says so in plain words.
+/// Everything else stays a hard stop: not open, a draft, a fork, a conflict, `never_merge`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Waiver {
+    /// No check has reported (a repository with no CI).
+    NoChecks,
+    /// A check is still running.
+    RunningChecks,
+    /// A check failed.
+    FailedChecks,
+    /// The branch holds a merge commit.
+    MergeCommit,
+}
+
+impl Waiver {
+    pub const ALL: [Waiver; 4] = [
+        Waiver::NoChecks,
+        Waiver::RunningChecks,
+        Waiver::FailedChecks,
+        Waiver::MergeCommit,
+    ];
+
+    /// The word on the wire, in a call's `waive` list.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::NoChecks => "no_checks",
+            Self::RunningChecks => "running_checks",
+            Self::FailedChecks => "failed_checks",
+            Self::MergeCommit => "merge_commit",
+        }
+    }
+
+    pub fn parse(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|w| w.key() == key.trim())
+    }
+
+    /// What the owner is told they are accepting, in fixed words (never the pull request's own).
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::NoChecks => {
+                "no check has reported on this pull request, so HQ cannot tell it is green"
+            }
+            Self::RunningChecks => "a check is still running and may fail after the merge",
+            Self::FailedChecks => "a check has failed",
+            Self::MergeCommit => "the branch holds a merge commit",
+        }
+    }
+}
+
+/// The wire words of a `waive` list as rules, sorted and without repeats. An unknown word is an
+/// error, so a typo never reads as "nothing waived".
+pub fn parse_waivers<S: AsRef<str>>(keys: &[S]) -> Result<Vec<Waiver>, String> {
+    let mut out = Vec::new();
+    for k in keys {
+        let Some(w) = Waiver::parse(k.as_ref()) else {
+            let known: Vec<&str> = Waiver::ALL.iter().map(|w| w.key()).collect();
+            return Err(format!(
+                "`{}` is not a rule the owner can set aside; the choices are {}",
+                k.as_ref().chars().take(40).collect::<String>(),
+                known.join(", ")
+            ));
+        };
+        out.push(w);
+    }
+    out.sort();
+    out.dedup();
+    Ok(out)
+}
+
+/// A rule that was set aside: which one, and what the host saw (its wording, which may carry check
+/// names from the pull request: show it only through a sanitising helper).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Waived {
+    pub rule: String,
+    pub detail: String,
+}
+
+/// The rule that a refusal from [`judge`] names, when the owner may set it aside on a card.
+pub fn waiver_for(reason: &str) -> Option<Waiver> {
+    let r = reason.to_ascii_lowercase();
+    if r.contains("no checks reported") {
+        Some(Waiver::NoChecks)
+    } else if r.contains("checks still running") {
+        Some(Waiver::RunningChecks)
+    } else if r.contains("checks failed") {
+        Some(Waiver::FailedChecks)
+    } else if r.contains("merge commit") {
+        Some(Waiver::MergeCommit)
+    } else {
+        None
+    }
+}
+
 /// [`judge`], with `any_branch` for a merge the owner approves on a card that names both
 /// branches. Then the base may be any branch, and the head may be a long-lived one (a release
 /// from `staging` into `main`), whose merge commits are the branch's own history. What is not
 /// relaxed: open, not a draft, not from a fork, mergeable, every check passed.
 pub fn judge_with(f: &PrFacts, any_branch: bool) -> Result<(), String> {
+    judge_waiving(f, any_branch, &[]).map(|_| ())
+}
+
+/// [`judge_with`], setting aside the rules in `waive` that the owner accepted on the card. The
+/// rules that were actually set aside come back, so the card and the host's report say what was
+/// accepted. A rule in `waive` that was not broken is not reported.
+pub fn judge_waiving(
+    f: &PrFacts,
+    any_branch: bool,
+    waive: &[Waiver],
+) -> Result<Vec<Waived>, String> {
     if f.state != "OPEN" {
         return Err(format!(
             "the pull request is {}, not open",
@@ -139,10 +247,23 @@ pub fn judge_with(f: &PrFacts, any_branch: bool) -> Result<(), String> {
             f.mergeable.to_lowercase()
         ));
     }
+    let mut set_aside = Vec::new();
     if f.merge_commits > 0 && !(any_branch && head_is_long_lived(f)) {
-        return Err("the branch holds a merge commit; rebase it onto the base first".into());
+        let why = "the branch holds a merge commit; rebase it onto the base first";
+        if !waive.contains(&Waiver::MergeCommit) {
+            return Err(why.into());
+        }
+        set_aside.push(waived(Waiver::MergeCommit, why));
     }
-    judge_checks(&f.checks)
+    judge_checks(&f.checks, waive, &mut set_aside)?;
+    Ok(set_aside)
+}
+
+fn waived(w: Waiver, detail: &str) -> Waived {
+    Waived {
+        rule: w.key().to_string(),
+        detail: detail.to_string(),
+    }
 }
 
 /// Which rule [`judge`] broke, for a caller that must act on the kind and not on the wording. It
@@ -195,9 +316,24 @@ pub fn classify(reason: &str) -> Block {
     }
 }
 
-fn judge_checks(checks: &[Check]) -> Result<(), String> {
+fn judge_checks(
+    checks: &[Check],
+    waive: &[Waiver],
+    set_aside: &mut Vec<Waived>,
+) -> Result<(), String> {
+    let mut rule = |w: Waiver, why: String| -> Result<(), String> {
+        if waive.contains(&w) {
+            set_aside.push(waived(w, &why));
+            Ok(())
+        } else {
+            Err(why)
+        }
+    };
     if checks.is_empty() {
-        return Err("no checks reported, so HQ cannot tell the pull request is green".into());
+        return rule(
+            Waiver::NoChecks,
+            "no checks reported, so HQ cannot tell the pull request is green".into(),
+        );
     }
     let named = |state| {
         checks
@@ -209,11 +345,14 @@ fn judge_checks(checks: &[Check]) -> Result<(), String> {
     };
     let failed = named(CheckState::Failed);
     if !failed.is_empty() {
-        return Err(format!("checks failed: {failed}"));
+        rule(Waiver::FailedChecks, format!("checks failed: {failed}"))?;
     }
     let pending = named(CheckState::Pending);
     if !pending.is_empty() {
-        return Err(format!("checks still running: {pending}"));
+        rule(
+            Waiver::RunningChecks,
+            format!("checks still running: {pending}"),
+        )?;
     }
     Ok(())
 }
@@ -389,6 +528,86 @@ mod tests {
             }],
             merge_commits: 0,
         }
+    }
+
+    #[test]
+    fn the_owner_can_set_aside_exactly_the_rules_a_card_names() {
+        let mut f = green();
+        f.checks.clear();
+        assert!(judge_with(&f, true).unwrap_err().contains("no checks"));
+        let done = judge_waiving(&f, true, &[Waiver::NoChecks]).unwrap();
+        assert_eq!(done.len(), 1);
+        assert_eq!(done[0].rule, "no_checks");
+        // A different waiver does not cover it.
+        assert!(judge_waiving(&f, true, &[Waiver::FailedChecks]).is_err());
+
+        f.checks = vec![
+            Check {
+                name: "lint".into(),
+                state: CheckState::Failed,
+            },
+            Check {
+                name: "test".into(),
+                state: CheckState::Pending,
+            },
+            Check {
+                name: "fmt".into(),
+                state: CheckState::Passed,
+            },
+        ];
+        assert!(judge_waiving(&f, true, &[Waiver::FailedChecks]).is_err());
+        let done = judge_waiving(&f, true, &[Waiver::FailedChecks, Waiver::RunningChecks]).unwrap();
+        assert_eq!(done.len(), 2);
+        assert!(done[0].detail.contains("lint"));
+        assert_eq!(f.passing(), vec!["fmt".to_string()]);
+
+        let mut f = green();
+        f.merge_commits = 2;
+        assert!(judge_with(&f, true).is_err());
+        assert_eq!(
+            judge_waiving(&f, true, &[Waiver::MergeCommit]).unwrap()[0].rule,
+            "merge_commit"
+        );
+    }
+
+    #[test]
+    fn a_waiver_never_sets_aside_a_draft_a_fork_a_conflict_or_a_closed_pull_request() {
+        let all = Waiver::ALL;
+        let mut f = green();
+        f.is_draft = true;
+        assert!(judge_waiving(&f, true, &all).is_err());
+        let mut f = green();
+        f.cross_repository = true;
+        assert!(judge_waiving(&f, true, &all).is_err());
+        let mut f = green();
+        f.mergeable = "CONFLICTING".into();
+        assert!(judge_waiving(&f, true, &all).is_err());
+        let mut f = green();
+        f.state = "MERGED".into();
+        assert!(judge_waiving(&f, true, &all).is_err());
+        // Nothing broken: nothing is reported as set aside.
+        assert!(judge_waiving(&green(), true, &all).unwrap().is_empty());
+    }
+
+    #[test]
+    fn waiver_words_round_trip_and_a_typo_is_an_error() {
+        for w in Waiver::ALL {
+            assert_eq!(Waiver::parse(w.key()), Some(w));
+        }
+        assert_eq!(
+            parse_waivers(&["failed_checks", "no_checks", "failed_checks"]).unwrap(),
+            vec![Waiver::NoChecks, Waiver::FailedChecks]
+        );
+        assert!(parse_waivers(&["failed_check"]).is_err());
+        assert_eq!(
+            waiver_for("checks failed: lint"),
+            Some(Waiver::FailedChecks)
+        );
+        assert_eq!(
+            waiver_for("no checks reported, so HQ cannot tell"),
+            Some(Waiver::NoChecks)
+        );
+        assert_eq!(waiver_for("the pull request is a draft"), None);
     }
 
     #[test]

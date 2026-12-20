@@ -2132,6 +2132,7 @@ async fn the_other_settings_tools_get_the_secret_only_after_the_owner_approves_t
             checks: vec!["ci".into()],
             merged: false,
             files: None,
+            exceptions: Vec::new(),
         },
         None,
     );

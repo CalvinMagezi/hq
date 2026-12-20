@@ -505,9 +505,10 @@ impl crate::pr_watch_wake::green::Reader for Ready {
             checks: vec!["clippy".into()],
             merged: false,
             files: None,
+            exceptions: Vec::new(),
         };
         hq_tools::pr_merge::remember(&outcome, None);
-        hq_tools::pr_merge::Readiness::Ready(outcome)
+        hq_tools::pr_merge::Readiness::Ready(Box::new(outcome))
     }
 }
 

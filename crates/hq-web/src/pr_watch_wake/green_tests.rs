@@ -45,6 +45,7 @@ fn outcome(sha: &str) -> MergeOutcome {
         checks: vec!["clippy".into(), "tests".into()],
         merged: false,
         files: None,
+        exceptions: Vec::new(),
     }
 }
 
@@ -74,7 +75,7 @@ fn ready(sha: &'static str) -> Fake {
     fake(move || {
         let o = outcome(sha);
         pr_merge::remember(&o, None);
-        Readiness::Ready(o)
+        Readiness::Ready(Box::new(o))
     })
 }
 
@@ -503,7 +504,7 @@ fn with_files(sha: &'static str, files: Option<&'static [&'static str]>) -> Fake
             ..outcome(sha)
         };
         pr_merge::remember(&o, None);
-        Readiness::Ready(o)
+        Readiness::Ready(Box::new(o))
     });
     f.on_green = Some(5);
     f

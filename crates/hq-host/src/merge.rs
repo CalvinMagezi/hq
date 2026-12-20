@@ -6,7 +6,7 @@
 
 use crate::worktree::WorktreeError;
 use hq_core::merge_check::{
-    PrChecks, PrFacts, checks_from_view, facts_from_view, head_is_long_lived, judge_with,
+    PrChecks, PrFacts, checks_from_view, facts_from_view, head_is_long_lived, judge_waiving,
 };
 use hq_core::publish_check::repo_slug_of_url;
 use serde::Serialize;
@@ -27,12 +27,15 @@ pub struct Request<'a> {
     /// request's title and description with the trailer last; without it GitHub's default stands.
     pub credit: Option<&'a str>,
     /// The owner is asked on a card that names both branches: the base may be any branch, and
-    /// the head a long-lived one (see [`judge_with`]). A long-lived head is merged with a merge
+    /// the head a long-lived one (see `hq_core::merge_check::judge_with`). A long-lived head is merged with a merge
     /// commit and kept; every other pull request is squashed and its branch deleted.
     pub any_branch: bool,
     /// The base branch the owner saw on the card. A pull request retargeted since is not merged:
     /// a retarget adds no commit, so the commit pin alone would not catch it.
     pub approved_base: Option<&'a str>,
+    /// Rules the owner set aside on the card for this one pull request (`hq_core::merge_check::
+    /// Waiver`): no checks, running or failed checks, a merge commit. Everything else still stops.
+    pub waive: &'a [hq_core::merge_check::Waiver],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -53,6 +56,10 @@ pub struct Report {
     /// not be listed or there are too many to be worth listing (`hq_core::merge_on_green`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub files: Option<Vec<String>>,
+    /// The rules the owner's waiver set aside, as the host saw them. Empty when nothing was
+    /// broken, and left off the wire then, so an older HQ reads every other answer as before.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub exceptions: Vec<hq_core::merge_check::Waived>,
 }
 
 fn refuse<T>(why: impl Into<String>) -> Result<T, WorktreeError> {
@@ -106,8 +113,10 @@ pub fn merge_with(root: &Path, req: &Request, gh: Option<&Path>) -> Result<Repor
     let run = Gh { gh, root };
     run.require_login()?;
     let facts = read_facts(&run, req)?;
-    judge_with(&facts, req.any_branch).map_err(WorktreeError::Refused)?;
+    let exceptions =
+        judge_waiving(&facts, req.any_branch, req.waive).map_err(WorktreeError::Refused)?;
     let mut report = report_of(&facts);
+    report.exceptions = exceptions;
     let Some(approved) = req.approved_sha else {
         report.files = changed_files(&run, req);
         return Ok(report);
@@ -180,6 +189,7 @@ fn report_of(f: &PrFacts) -> Report {
         checks: f.passing(),
         merged: false,
         files: None,
+        exceptions: Vec::new(),
     }
 }
 
@@ -407,6 +417,7 @@ mod tests {
                 credit: None,
                 any_branch: false,
                 approved_base: None,
+                waive: &[],
             };
             merge_with(self.dir.path(), &req, Some(&self.gh))
         }
@@ -484,6 +495,7 @@ mod tests {
             credit,
             any_branch: false,
             approved_base: None,
+            waive: &[],
         };
         merge_with(f.dir.path(), &req, Some(&f.gh))
     }
@@ -577,6 +589,7 @@ mod tests {
             credit: None,
             any_branch: true,
             approved_base: base,
+            waive: &[],
         };
         merge_with(f.dir.path(), &req, Some(&f.gh))
     }
@@ -621,6 +634,42 @@ mod tests {
     }
 
     #[test]
+    fn a_rule_the_owner_set_aside_on_the_card_is_merged_and_reported_and_only_that_rule() {
+        use hq_core::merge_check::Waiver;
+        let red = r#",{"name":"lint","status":"COMPLETED","conclusion":"FAILURE"}"#;
+        let go = |f: &Fixture, waive: &[Waiver]| {
+            let req = Request {
+                repo: "acme/widgets",
+                number: 7,
+                approved_sha: Some(SHA),
+                credit: None,
+                any_branch: true,
+                approved_base: None,
+                waive,
+            };
+            merge_with(f.dir.path(), &req, Some(&f.gh))
+        };
+        // The wrong waiver does not cover a red check.
+        let f = fixture(&view(SHA, red));
+        assert!(why(go(&f, &[Waiver::NoChecks])).contains("checks failed: lint"));
+        assert!(!f.calls().contains("pr merge"));
+        // The right one merges, and the report names what was set aside.
+        let f = fixture(&view(SHA, red));
+        let report = go(&f, &[Waiver::FailedChecks]).unwrap();
+        assert!(report.merged);
+        assert_eq!(report.exceptions.len(), 1);
+        assert_eq!(report.exceptions[0].rule, "failed_checks");
+        assert!(report.exceptions[0].detail.contains("lint"));
+        assert!(!report.checks.contains(&"lint".to_string()));
+        assert!(f.calls().contains(&format!("--match-head-commit {SHA}")));
+        // A check that now fails differently still stops it: only the named rule is set aside.
+        let pending = r#",{"name":"build","status":"IN_PROGRESS","conclusion":""}"#;
+        let f = fixture(&view(SHA, &format!("{red}{pending}")));
+        assert!(why(go(&f, &[Waiver::FailedChecks])).contains("still running"));
+        assert!(!f.calls().contains("pr merge"));
+    }
+
+    #[test]
     fn a_release_from_a_long_lived_branch_is_merged_with_a_merge_commit_and_the_branch_is_kept() {
         let release =
             view(SHA, "").replace("\"headRefName\":\"feat/x\"", "\"headRefName\":\"staging\"");
@@ -650,6 +699,7 @@ mod tests {
             credit: None,
             any_branch: false,
             approved_base: None,
+            waive: &[],
         };
         let missing = merge_with(f.dir.path(), &req, None).unwrap_err();
         assert_eq!(missing.code(), "gh_missing");
@@ -671,6 +721,7 @@ mod tests {
                 credit: None,
                 any_branch: false,
                 approved_base: None,
+                waive: &[],
             };
             assert!(merge_with(f.dir.path(), &req, Some(&f.gh)).is_err());
         }

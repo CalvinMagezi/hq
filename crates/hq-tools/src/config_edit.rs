@@ -78,7 +78,9 @@ pub struct Key {
 /// a test keeps every other `agent_host` key (`readable`, `agent_readable`, ...) out. The other
 /// exception is `agent_host.publish.merge.on_green`, merge on green for the repositories listed
 /// (`hq_core::merge_on_green`): the owner's card is the opt-in, and it says in words what it
-/// allows.
+/// allows. The last two are the repository lists `github_write.repos` and
+/// `agent_host.publish.repos` (2026-12-20): a refusal "that repository is not allowed" must have a
+/// way through from a phone, and the card names the one repository and what it lets HQ do.
 pub const KEYS: &[Key] = &[
     Key {
         path: "daemon.memory_recall",
@@ -194,6 +196,16 @@ pub const KEYS: &[Key] = &[
         path: "agent_host.publish.merge.on_green",
         ty: Ty::List(ListKind::Repo),
         what: "repositories where HQ merges a green pull request of its own pipeline with no card (an hq/ branch whose latest independent review approved, every check passed, no CI, security, migration or app release file changed; at most a few a day). Empty: every merge waits for your card",
+    },
+    Key {
+        path: "github_write.repos",
+        ty: Ty::List(ListKind::Repo),
+        what: "repositories HQ may push commits and open pull requests to with its own GitHub login (github_write). A repository not listed is refused",
+    },
+    Key {
+        path: "agent_host.publish.repos",
+        ty: Ty::List(ListKind::Repo),
+        what: "repositories whose branches HQ's helpers may publish as pull requests without a card each time. A repository not listed asks you first (when asking is on) or is refused",
     },
 ];
 
@@ -541,6 +553,16 @@ fn sandbox_warning(key: &Key, rendered: &str) -> Option<&'static str> {
              security, migration or app release file, HQ merges it by itself, at most a few in 24 \
              hours, and logs each one. Your card is no longer asked for those. Everything else \
              still waits for you. Remove the repository to turn it off.",
+        ),
+        ("github_write.repos", list) if list != "[]" => Some(
+            "This lets HQ push commits and open pull requests to each repository listed, with your \
+             GitHub login on the computer. Every push still asks your card; only the repository \
+             being refused ends. Remove a repository to take that away.",
+        ),
+        ("agent_host.publish.repos", list) if list != "[]" => Some(
+            "This lets HQ's helpers publish their branches as pull requests in each repository \
+             listed. It never merges, never touches the default branch and never publishes CI \
+             files. Remove a repository to take that away.",
         ),
         ("agent_host.sandbox.allow_domains", _) => Some(
             "Strict-sandboxed helpers will be able to reach exactly the hosts listed, besides the \

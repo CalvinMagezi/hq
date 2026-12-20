@@ -27,41 +27,53 @@ reasonably be approved from a phone (physical, external, or the owner's own deli
 | 5 | `governed_tool.rs` | **Chats in another mode could not approve.** In a chat pinned to workspace-write or bypass, HQ's own settings tools (`config_edit`, `model_switch`, `pr_merge`, `routine`...) made no card and then refused "only after the owner approves it in chat". | Those tools ask in every mode where someone can be asked. |
 | 6 | `approval_note.rs` | A `write_file`, `edit_file` or `file_edit_batch` over about 3,000 characters outside an allowed folder was "too large to approve. Split it". | One card carries about six pages (12,000 characters). |
 | 7 | `host_run.rs` | A command with a secret-shaped word was refused without saying how to get a secret to the computer. | The refusal names `secret_request`, which asks the owner on the phone. |
+| 8 | `harness_session/spawn_limits.rs`, `tools/spawn.rs` | **"Allow one more start?" was approved, then nothing started.** The model had to call `harness_session_spawn` again. | In a web chat the start itself is parked with its card (`spawn-limit-ok:<kind>`), so the owner's yes resumes the chat and the start runs. Outside a web chat the old wording stays. |
+| 9 | `config_edit.rs`, `github/write.rs`, `harness_session/edge/*`, `merge.rs` | **"Add the repository to `github_write.repos` / `agent_host.publish.repos` in the config"** sent the owner to a file. | Both lists are `config_edit` keys: a card lists the new value with a loosening warning (security decision, see below). The refusals say "ask HQ and approve the card". |
+| 10 | `hq_core::merge_check`, `hq-host/merge.rs`, `pr_merge.rs` | **A pull request with no checks, a failed or running check, or a merge commit was refused**, and nothing could override it. | The owner can accept exactly those on the card: `waive: [no_checks, running_checks, failed_checks, merge_commit]` per pull request. See the next section. |
+| 11 | `pr_merge.rs` | `origin/main` did not compile (merge-on-green #1474 and any-branch #1476 both added `MergeAsk` fields). | Fixed in the same change, so the checks on this branch are meaningful. |
 
-## Merge refusals (a sibling thread owns the non-default-branch case)
+The security decision in row 9: `github_write.repos` and `agent_host.publish.repos` widen what HQ
+may push and open pull requests against, which the guard test used to keep off the phone. They are
+now settable on a card because the alternative was a dead end with a config file at the end of it,
+and the card names the repository and says it widens what HQ may write. Every other `github_write*`
+key, the token, and `publish.merge.*` stay off `config_edit`. The test
+`the_config_holds_nothing_that_widens...` exempts exactly `github_write.repos`.
 
-All come from `hq_core::merge_check::judge`, run by the host on every read and merge. `host_run` refuses
-`gh pr merge` and sends the model to `pr_merge`, so a refusal here has no second route.
+## Merge refusals
 
-| Rule | Today | Fix, one mechanism for all |
-|---|---|---|
-| Base is not the default branch (the client case, base `staging`) | B | Sibling thread. |
-| Head is `main`, `master`, `develop` or `release/*` | B ("ask the owner to merge it by hand") | A per-call waiver on the card. |
-| Draft | C (two cards: `gh pr ready`, then merge) | Waiver "mark ready, then merge". |
-| Fork head, or a merge commit in the branch | B | Waiver, printed loudly for forks. |
-| No checks reported, or a check failed | B | Waivers `no_checks` and `failed_checks` (names listed on the card). GitHub's own branch protection still applies. |
-| Conflict | C, legitimate | A helper rebase exists. |
-| Repo is in `never_merge` | D | The owner's own rule. Keep. |
-| No computer connected, or `gh` not signed in there | D | M to L: merge with HQ's GitHub App token behind the same card. Meanwhile say exactly what waits ("PR 78 at <sha>, Mac offline"). |
+All come from `hq_core::merge_check::judge_waiving`, run by the host on every read and merge.
+`host_run` refuses `gh pr merge` and sends the model to `pr_merge`, so a refusal here must have a route.
 
-The shared fix is a `waive` list on the merge ask. The card prints "You are approving an exception:
-..." and the waiver is bound into the approval. The host applies only the listed waivers. `never_merge`
-and conflicts stay hard.
+| Rule | Now |
+|---|---|
+| Base is not the default branch (the client case, base `staging`) | **Done** (#1476): the card names both branches. |
+| Head is a long-lived branch (`main`, `develop`, `release/*`, `staging`...) | **Done** (#1476): merged with a merge commit, branch kept. |
+| No checks reported, a check failed, a check is still running, a merge commit in the branch | **Done here**: the owner can accept it. `check` says `owner_can_accept: <word>`; the model asks the owner, calls `check` again and then `merge` with `waive: [<word>]` on that pull request. The card prints "You are approving an exception: ..." with fixed words and the host's detail (check names). The host sets aside only the rules the read found broken and the call names; a different check that goes red later still stops it. GitHub's own branch protection still applies. |
+| Draft | Left, **C**: `gh pr ready` is a second change on the pull request. Alternative: a helper marks it ready, then one merge card. |
+| Fork head | Left, **D**: the head branch is not HQ's to delete or trust. |
+| Conflict | Legitimate: a helper can rebase it. |
+| Repo is in `never_merge` | **D**: the owner's own rule. Keep. |
+| No computer connected, or `gh` not signed in there | **D** for now. M to L: merge with HQ's GitHub App token behind the same card. Meanwhile say exactly what waits ("PR 78 at <sha>, Mac offline"). |
 
-## Open, with the smallest fix (not done here)
+The waiver is bound into the approval: the card text (fixed words per rule, built from what the host
+read, not from the model) is part of the signed digest, and `merge` is refused as a `Refusal` when the
+read found a rule broken that the call did not name, so the owner is never asked about an exception the
+call did not spell out and never merges one they did not see. A host built before this change rejects
+the unknown field and the model is told to update the host (`host_update`, one card).
+
+## Still open, with the smallest fix
 
 | # | Where | What happens | Route | Fix and size |
 |---|---|---|---|---|
-| 1 | `parked.rs`, `native_run.rs` | Telegram, Discord and `web:new` chats never park, so an approval resumes nothing; the model asks the owner to type "go". A card older than 10 minutes is retired at the 5-card cap and a late tap says "cleared". | B | S now: post "approved, say go" into that chat on approval, and tell the model when a card was retired. L later: park and resume relay scopes. |
-| 2 | `spawn_limits.rs` | "Allow one more start?" is approved, then nothing starts; the model must re-call. | A, no continue | M: park the spawn so the resume turn re-runs it. |
-| 3 | `budget_gate.rs`, `settings_cards/spending.rs` | A hard LLM budget stops calls ("raising a limit is done on the Spending page"); an unpriced model needs `allow_unpriced_models` in config. The 100% alert is an FYI. | B/C | M: make the alert an approvable "raise one step for this period" and "allow this model". |
-| 4 | `session/loop.rs` (`session_cap_usd`, `background_run_usd`) | A background run stops at its cap: "[incomplete: stopped at the session budget cap]". | B | M: raise a parked "continue with $X more?" card. |
+| 1 | `parked.rs`, `native_run.rs` | Telegram, Discord and `web:new` chats never park, so an approval resumes nothing; the model asks the owner to type "go". A card older than 10 minutes is retired at the 5-card cap and a late tap says "cleared". | friction | **Deliberately not built** (L). The owner works in the one main chat, which parks and resumes; a typed "go" in a relay chat still works. Revisit only if relay chats become a working surface. |
+| 3 | `budget_gate.rs`, `settings_cards/spending.rs` | A hard LLM budget stops calls ("raising a limit is done on the Spending page"); an unpriced model needs `allow_unpriced_models` in config. The 100% alert is an FYI. | B/C | M: make the alert an approvable "raise one step for this period" and "allow this model". Not built: no spend budget is set today, so the hard stop cannot fire, and the Spending page is the same chat's settings card. |
+| 4 | `session/loop.rs` (`session_cap_usd`, `background_run_usd`) | A background run stops at its cap: "[incomplete: stopped at the session budget cap]". | B | M: raise a parked "continue with $X more?" card. Not built: typing "continue" in the chat starts the next run. |
 | 5 | `fleet_s1.rs`, `pr_watch/wake.rs`, `edge/machine.rs` | After the automatic fix rounds or CI re-runs, HQ "stops and tells the owner", with no way to grant more. | B | M: a parked "N more rounds" card. |
 | 6 | host offline after the tap | The approval is spent, then the call finds the computer offline; a new card is needed. | D, wastes the yes | S to M: probe reachability before the card, or leave the approval unspent on `Unreachable`. |
 | 7 | `hq-host/lockdown.rs` | A lockdown (also tripped by a start-rate breaker) stops `host_run`, `e2e`, `browser`, `my_tool` runs until `hq host unlock` is typed on that machine. | B/D | L: an owner-only "Unlock" card whose answer is signed by an owner key, never an agent key. |
 | 8 | `brain_guard.rs`, `isolation.rs` | Naming a helper on HQ's own brain subscription, or a harness that cannot be isolated after outside text, is refused with no card. | B | M: one-start card, same shape as the spawn-limit card. |
 | 9 | `tainted_calls.rs` (30 fetches), `my_tool` propose after outside text | Flat refusals even when the owner could be asked. | B/C | S to M: route through `ask_instead_note`. |
-| 10 | about ten refusals ("turn on `publish.enabled`", `publish.merge.*`, `github_write.repos`, `agent_host.unsandboxed.enabled`, `spawn_cwd_deny`, `governance.bash.sandbox`, `self_update.enabled`, "declare a Copilot backend") | The words send the owner to a config file, which a phone cannot edit. `config_edit` has no key for any of them on purpose. | C | S to M each: a per-call "allow this repo / folder / start" card (the pattern of `publish.rs` `pending(repo)`), or `config_edit` rows with a loosening warning. |
+| 10 | the rest of the "edit config" refusals ("turn on `publish.enabled`", `publish.merge.*`, `agent_host.unsandboxed.enabled`, `spawn_cwd_deny`, `governance.bash.sandbox`, `self_update.enabled`, "declare a Copilot backend") | The words send the owner to a config file, which a phone cannot edit. `config_edit` has no key for them on purpose: each switches off a safety layer. (`github_write.repos` and `publish.repos` are done, fixed row 9.) | C | Each needs its own decision from the owner: a per-call "allow this folder / start" card (the pattern of `publish.rs` `pending(repo)`), not a standing switch. |
 | 11 | `config_edit.rs` (`remote_mcp_add`) | A server that needs a key cannot be added from the phone (no key goes through chat). | C | M: a `secret_request` target that writes `api_key` into that entry. |
 | 12 | `github/write.rs`, `github/app.rs` (`NeedsConfirmation`) | "may expose secrets, confirm it in Connect GitHub first": the phone route exists but no card points to it. | C | S to M: an inbox item whose Approve calls `confirm_repository`. |
 | 13 | `publish_check.rs`, `hq-host/publish.rs` | A helper's PR that touches `.github/workflows`, hook files or exceeds size limits is parked with no card. A typed-chat `git push` does ask. | B | M to L: `allow_paths` on the publish ask, bound to repo, branch, sha and the file list. |

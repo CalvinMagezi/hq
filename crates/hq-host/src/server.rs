@@ -819,6 +819,8 @@ impl Conn {
             "pr.merge" => {
                 let p: PrMergeParams = parse(&params)?;
                 let root = self.workspace_root()?;
+                let waive = hq_core::merge_check::parse_waivers(&p.waive)
+                    .map_err(|e| body("refused", e))?;
                 let req = crate::merge::Request {
                     repo: &p.repo,
                     number: p.number,
@@ -826,6 +828,7 @@ impl Conn {
                     credit: p.credit.as_deref(),
                     any_branch: p.any_branch,
                     approved_base: p.approved_base.as_deref(),
+                    waive: &waive,
                 };
                 let report =
                     crate::merge::merge(&root, &req).map_err(|e| body(e.code(), e.message()))?;

@@ -815,6 +815,7 @@ fn read_pull_request(repo: &str, title: &str) -> hq_tools::agent_host::MergeOutc
         checks: vec!["ci".into(), "lint".into()],
         merged: false,
         files: None,
+        exceptions: Vec::new(),
     }
 }
 
