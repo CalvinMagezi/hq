@@ -32,11 +32,13 @@ It installs `hq` from a signed release (without the web UI: the phone holds HQ) 
    is on.
 
 The computer is named after itself (the Mac's name, else its host name) and uses the phone app's
-relay (the one set on the phone's pairing page, else the one the phone was paired through, else none) unless you pass `--relay`. The coding agent must be
+relay (n0's public relays, which are for development and testing) unless you pass `--relay`; the login service keeps the relay it was set up with. Without `--setup`, a later `hq bridge serve` defaults to `--relay auto`, which follows the relay the paired phone listed. The coding agent must be
 installed and signed in on the computer; the command says so when it finds neither Claude Code nor
 Codex. Where a service cannot be installed (no systemd user session), it says which command to keep
 running instead. `hq bridge join --setup` does the same from the other direction, with a link the
-phone shows.
+phone shows. Since a computer that pairs without setup is paired but does nothing (no gate, no
+login service, and the phone is told it offers no gate), `hq bridge pair` and `join` run the same
+setup by default for a computer; `--no-setup` pairs only, and `--as hub` never sets up.
 
 The phone app shows this line, with Copy and "Send to my computer", when Helpers has no computer.
 

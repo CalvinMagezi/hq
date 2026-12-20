@@ -108,9 +108,13 @@ pub enum BridgeAction {
         ttl: u64,
         /// Set this computer up to run helpers for the phone, all in one go: turn on the host's
         /// gate on loopback, run the host and then `hq bridge serve` as login services, name this
-        /// computer after itself and use the phone app's relay unless --relay names another
+        /// computer after itself and use the phone app's relay unless --relay names another.
+        /// This is the default for a computer (not for `--as hub`); `--no-setup` turns it off
         #[arg(long)]
         setup: bool,
+        /// Only pair: leave the host, its gate and the login services as they are
+        #[arg(long, conflicts_with = "setup")]
+        no_setup: bool,
     },
     /// Pair with the machine that shows a link (from its QR code or copied text)
     Join {
@@ -119,9 +123,13 @@ pub enum BridgeAction {
         link: Option<String>,
         #[command(flatten)]
         net: NetArgs,
-        /// Set this computer up to run helpers, as `hq bridge pair --setup` does
+        /// Set this computer up to run helpers, as `hq bridge pair --setup` does. This is the
+        /// default for a computer (not for `--as hub`); `--no-setup` turns it off
         #[arg(long)]
         setup: bool,
+        /// Only pair: leave the host, its gate and the login services as they are
+        #[arg(long, conflicts_with = "setup")]
+        no_setup: bool,
     },
     /// Register this device with an `hq edge`: scan or paste the link its `hq edge invite` shows.
     /// The person at the edge types the six digits this machine shows. Afterwards the edge can
@@ -469,9 +477,14 @@ async fn start(net: &NetArgs, db: Database, serve: bool, setup: Option<Role>) ->
 pub async fn run(config: &HqConfig, action: BridgeAction) -> Result<()> {
     let db = Database::open(&config.db_path())?;
     match action {
-        BridgeAction::Pair { net, ttl, setup } => {
+        BridgeAction::Pair {
+            net,
+            ttl,
+            setup,
+            no_setup,
+        } => {
             let ttl = Duration::from_secs(ttl);
-            if !setup {
+            if !wants_setup(&net, setup, no_setup) {
                 return pair(&net, db, ttl).await.map(|_| ());
             }
             let net = setup_net(&net)?;
@@ -480,9 +493,14 @@ pub async fn run(config: &HqConfig, action: BridgeAction) -> Result<()> {
             }
             Ok(())
         }
-        BridgeAction::Join { link, net, setup } => {
+        BridgeAction::Join {
+            link,
+            net,
+            setup,
+            no_setup,
+        } => {
             let link = read_link(link)?;
-            if !setup {
+            if !wants_setup(&net, setup, no_setup) {
                 return join(&net, db, &link).await;
             }
             let net = setup_net(&net)?;
@@ -519,6 +537,14 @@ pub(crate) async fn typed_digits_match(expected: &str) -> bool {
     })
     .await
     .unwrap_or(false)
+}
+
+/// Whether pairing also sets this computer up as a helper host. A computer that pairs without
+/// that is paired but inert (no gate, no login service, and the hub is told it offers no gate),
+/// which is never what the person meant, so setup is the default for a machine; `--as hub` and
+/// `--no-setup` pair only.
+fn wants_setup(net: &NetArgs, setup: bool, no_setup: bool) -> bool {
+    setup || (!no_setup && net.role != Some(RoleArg::Hub))
 }
 
 /// `--setup`: a machine only. Prepares this computer, and names the relay and the computer so the
@@ -1168,6 +1194,16 @@ mod tests {
             "https://relay.edge.example.com/"
         );
         assert_eq!(resolve_relay("none", &db).unwrap(), "none");
+    }
+
+    #[test]
+    fn a_computer_that_pairs_is_set_up_unless_told_not_to() {
+        let mut net = net("none", None);
+        assert!(wants_setup(&net, false, false), "a machine is the default");
+        assert!(wants_setup(&net, true, false));
+        assert!(!wants_setup(&net, false, true), "--no-setup pairs only");
+        net.role = Some(RoleArg::Hub);
+        assert!(!wants_setup(&net, false, false), "a hub is never set up");
     }
 
     fn targets(config: &HqConfig, role: Role) -> BTreeMap<String, hq_bridge::DoorTarget> {

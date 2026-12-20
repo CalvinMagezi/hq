@@ -225,7 +225,7 @@ hq bridge join            # paste or scan the phone's link, then type the digits
 hq bridge serve           # keeps the forward and the gate service up
 ```
 
-`hq bridge pair --setup` (or `join --setup`) on a machine also takes the owner's steps below: it
+`hq bridge pair` or `join` on a machine (setup is the default for one; `--no-setup` pairs only, `--as hub` never sets up) also takes the owner's steps below: it
 turns the gate on at `127.0.0.1:7747` when `agent_host.gate_listen` is unset, installs the host and,
 after the pairing, `hq bridge serve` as login services, and names the machine after itself. See "One
 command, for the phone app" in [JOIN_A_MACHINE.md](JOIN_A_MACHINE.md).
