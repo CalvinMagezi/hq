@@ -37,8 +37,16 @@ pub(super) fn changed_list(current: &[String], id: &str, allow: bool) -> Result<
     Ok(out)
 }
 
-/// Writes `bridge.followers` to the config at `path`, changing nothing else.
-pub(super) fn write_followers(path: &Path, ids: &[String]) -> Result<()> {
+/// The address the paired-devices web door gets when letting a phone show this HQ finds none set.
+pub(super) const DEFAULT_WEB_LISTEN: &str = "127.0.0.1:5690";
+
+/// Writes `bridge.followers` to the config at `path`, changing nothing else, and also sets `bridge.web_listen` to `listen` when one is given, since
+/// a phone cannot show this HQ until the web server opens its paired-devices door.
+pub(super) fn write_followers_with(
+    path: &Path,
+    ids: &[String],
+    listen: Option<&str>,
+) -> Result<()> {
     let rendered = format!(
         "[{}]",
         ids.iter()
@@ -52,7 +60,13 @@ pub(super) fn write_followers(path: &Path, ids: &[String]) -> Result<()> {
             .collect(),
     );
     let content = std::fs::read_to_string(path).unwrap_or_default();
-    let text = edit_config_text(&content, &[(&["bridge", "followers"], rendered, value)])?;
+    let listen_value = listen.map(|l| serde_yaml::Value::String(l.to_string()));
+    let mut edits: Vec<(&[&str], String, serde_yaml::Value)> =
+        vec![(&["bridge", "followers"], rendered, value)];
+    if let (Some(l), Some(v)) = (listen, listen_value) {
+        edits.push((&["bridge", "web_listen"], l.to_string(), v));
+    }
+    let text = edit_config_text(&content, &edits)?;
     commit(path, &text).map(drop)
 }
 
@@ -69,7 +83,10 @@ impl Control {
             }
             let config = HqConfig::load().unwrap_or_default();
             let next = changed_list(&config.bridge.followers, &peer.to_string(), allow)?;
-            write_followers(&HqConfig::config_file_path(), &next)?;
+            // Letting a phone show this HQ also opens the door it shows it through, once.
+            let listen =
+                (allow && config.bridge.web_listen.is_none()).then_some(DEFAULT_WEB_LISTEN);
+            write_followers_with(&HqConfig::config_file_path(), &next, listen)?;
             Ok(peer.to_string())
         })();
         match result {
@@ -167,14 +184,14 @@ mod tests {
         )
         .unwrap();
         let a = id(1);
-        write_followers(&path, std::slice::from_ref(&a)).unwrap();
+        write_followers_with(&path, std::slice::from_ref(&a), None).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         let v: serde_yaml::Value = serde_yaml::from_str(&text).unwrap();
         assert_eq!(v["bridge"]["followers"][0].as_str(), Some(a.as_str()));
         assert_eq!(v["bridge"]["web_listen"].as_str(), Some("127.0.0.1:5690"));
         assert_eq!(v["model"].as_str(), Some("x"));
         // Removing the last one leaves an empty list the config still reads.
-        write_followers(&path, &[]).unwrap();
+        write_followers_with(&path, &[], None).unwrap();
         let again: serde_yaml::Value =
             serde_yaml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert!(
@@ -186,10 +203,27 @@ mod tests {
     }
 
     #[test]
+    fn allowing_a_phone_can_open_the_web_door_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yaml");
+        std::fs::write(&path, "model: x\n").unwrap();
+        write_followers_with(&path, &[id(1)], Some(DEFAULT_WEB_LISTEN)).unwrap();
+        let v: serde_yaml::Value =
+            serde_yaml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(v["bridge"]["web_listen"].as_str(), Some(DEFAULT_WEB_LISTEN));
+        assert_eq!(v["bridge"]["followers"][0].as_str(), Some(id(1).as_str()));
+        assert_eq!(v["model"].as_str(), Some("x"));
+        // The door is an address the config check accepts.
+        let cfg: hq_core::config::BridgeServicesConfig =
+            serde_yaml::from_value(v["bridge"].clone()).unwrap();
+        assert!(cfg.web_listen().unwrap().is_some());
+    }
+
+    #[test]
     fn a_file_with_no_bridge_section_gets_one() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.yaml");
-        write_followers(&path, &[id(3)]).unwrap();
+        write_followers_with(&path, &[id(3)], None).unwrap();
         let v: serde_yaml::Value =
             serde_yaml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(v["bridge"]["followers"][0].as_str(), Some(id(3).as_str()));

@@ -1,0 +1,1 @@
+Letting a paired phone show this HQ (`follow_allow`) now also sets `bridge.web_listen` to `127.0.0.1:5690` when it is unset, so the phone has a web door to show. An address you set yourself is left alone.
