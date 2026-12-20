@@ -19,6 +19,8 @@ use hq_db::harness_sessions_registry::{self as registry, HarnessSessionRow};
 use hq_db::tasks as t;
 use hq_db::teams::{self, Run};
 
+use super::refused::{self, NotRun};
+
 /// What `report_to_parent` returns for a report held for the settle message: not a message id.
 pub const HELD: i64 = 0;
 
@@ -191,6 +193,7 @@ pub fn lead_message(
     team: &teams::Row,
     results: &[MemberResult],
     runs: &[Run],
+    not_run: &[NotRun],
     close_mins: Option<i64>,
 ) -> String {
     let mut lines = vec![format!(
@@ -212,6 +215,13 @@ pub fn lead_message(
             plain(&run.exec_status),
             run.run_id
         ));
+    }
+    if !not_run.is_empty() {
+        lines.push(format!(
+            "{} part(s) you asked for did not run, so the team is not finished:",
+            not_run.len()
+        ));
+        lines.extend(refused::lines(not_run).iter().map(|l| format!("- {l}")));
     }
     let look = needs_a_look(results);
     if !look.is_empty() {
@@ -305,7 +315,8 @@ pub fn settle_now(db: &Database, team_id: &str, finishing: Option<&str>) -> Resu
             return Ok(true);
         };
         let close_mins = (close_secs > 0).then_some((close_secs + 59) / 60);
-        let body = lead_message(&team, &workers, &runs, close_mins);
+        let not_run = refused::not_run(c, &team, &workers)?;
+        let body = lead_message(&team, &workers, &runs, &not_run, close_mins);
         let depth = registry::relay_depth(c, &from.id)? + 1;
         t::add_relay_message(c, &task, &from.id, &lead, &body, depth)?;
         Ok(true)
