@@ -16,6 +16,7 @@ pub mod holder;
 pub mod host;
 pub mod join;
 pub mod key;
+pub mod lease;
 pub mod limits;
 pub mod open_files;
 pub mod provision;
