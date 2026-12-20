@@ -481,6 +481,8 @@ async fn read_one(
 
 /// What a read of one pull request found, for a caller that acts on it without a model.
 #[derive(Debug)]
+// One short-lived value per read: boxing the read would only move every caller (hq-web matches it).
+#[allow(clippy::large_enum_variant)]
 pub enum Readiness {
     /// Ready to merge as read; the read is remembered, so the approval card can quote it.
     Ready(Box<MergeOutcome>),
@@ -572,7 +574,7 @@ pub async fn merge_on_green(
         number,
         approved_sha: Some(sha.to_string()),
         credit: hq_core::contributor::configured_credit(repo),
-        // Merge on green is for the default branch only: the host judges it with the strict rules.
+        // Merge on green is default branch only: no card was shown, so no other base is allowed.
         any_branch: false,
         approved_base: None,
         waive: Vec::new(),
