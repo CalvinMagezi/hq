@@ -455,10 +455,13 @@ async fn start(net: &NetArgs, db: Database, serve: bool, setup: Option<Role>) ->
     } else {
         None
     };
-    let follow = if serve && setup == Some(Role::Hub) {
-        offer_follow(config.as_ref(), &mut services).await?
+    let (follow, state) = if serve && setup == Some(Role::Hub) {
+        (
+            offer_follow(config.as_ref(), &mut services).await?,
+            offer_state(config.as_ref(), &mut services).await?,
+        )
     } else {
-        None
+        (None, None)
     };
     let setup = setup.map(|role| setup_config(config.as_ref(), role));
     let bridge = Bridge::start_with_setup(
@@ -481,6 +484,9 @@ async fn start(net: &NetArgs, db: Database, serve: bool, setup: Option<Role>) ->
         cleanup_learned_revoke(&db, peer)
     }));
     if let Some(listener) = follow {
+        bridge.hold(listener);
+    }
+    if let Some(listener) = state {
         bridge.hold(listener);
     }
     Ok(bridge)
@@ -518,6 +524,49 @@ async fn offer_follow(
     let source: hq_bridge::follow::TokenSource =
         Arc::new(|| HqConfig::load().ok().and_then(|c| c.web_auth_token));
     let listener = hq_bridge::follow::FollowListener::serve(source).await?;
+    let services =
+        services.get_or_insert_with(|| hq_bridge::Services::new(std::collections::BTreeMap::new()));
+    listener.offer(services, peers);
+    Ok(Some(listener))
+}
+
+/// The file the app writes this phone's battery and charger readings to, beside `config.yaml`.
+pub(crate) fn device_power_file() -> std::path::PathBuf {
+    HqConfig::config_file_path().with_file_name("device-power.json")
+}
+
+/// This phone's own state from that file, read at every ask. A missing file is all unknown.
+fn own_state() -> hq_bridge::state::State {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    match std::fs::read(device_power_file()) {
+        Ok(body) => hq_bridge::state::State::from_report(&body, now),
+        Err(_) => hq_bridge::state::State::unknown(),
+    }
+}
+
+/// Offers this phone's battery, charger and goodbye to the phones in `bridge.followers`, as the
+/// service `hub-state`, so the other phone can decide whether a move of HQ is safe. Nothing is
+/// offered while the list is empty.
+async fn offer_state(
+    config: Option<&HqConfig>,
+    services: &mut Option<hq_bridge::Services>,
+) -> Result<Option<hq_bridge::state::StateListener>> {
+    let Some(config) = config else {
+        return Ok(None);
+    };
+    let ids = config.bridge.followers().map_err(|e| anyhow!(e))?;
+    if ids.is_empty() {
+        return Ok(None);
+    }
+    let peers = ids
+        .iter()
+        .map(|id| id.parse::<EndpointId>())
+        .collect::<Result<std::collections::BTreeSet<_>, _>>()
+        .map_err(|_| anyhow!("bridge.followers: not a machine id"))?;
+    let listener = hq_bridge::state::StateListener::serve(Arc::new(own_state)).await?;
     let services =
         services.get_or_insert_with(|| hq_bridge::Services::new(std::collections::BTreeMap::new()));
     listener.offer(services, peers);
@@ -1178,6 +1227,31 @@ mod tests {
         // A bad id is an error, not a silent skip.
         config.bridge.followers = vec!["nope".into()];
         assert!(offer_follow(Some(&config), &mut None).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn followers_are_offered_the_phone_state_with_a_list_alone() {
+        let phone = iroh::SecretKey::generate().public().to_string();
+        let mut config = HqConfig::default();
+        let mut services = None;
+        assert!(
+            offer_state(Some(&config), &mut services)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(services.is_none());
+        // No web token is needed to say how the phone is.
+        config.bridge.followers = vec![phone.clone()];
+        let listener = offer_state(Some(&config), &mut services).await.unwrap();
+        assert!(listener.is_some());
+        let named = services
+            .expect("services were made for the offer")
+            .peers
+            .get(hq_bridge::state::SERVICE)
+            .cloned()
+            .unwrap();
+        assert!(named.iter().any(|id| id.to_string() == phone));
     }
 
     #[test]

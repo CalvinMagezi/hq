@@ -26,6 +26,7 @@ mod seen;
 pub mod services;
 pub mod setup;
 pub mod share;
+pub mod state;
 pub mod ticket;
 pub mod wire;
 
