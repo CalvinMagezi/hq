@@ -1868,18 +1868,19 @@ fn a_lead_on_the_default_builder_policy_may_start_every_read_only_role() {
     }
     assert_eq!(tried, 4, "explorer, planner, reviewer, verifier");
     // The writing roles still use the policies a builder lead may start.
-    for name in ["builder", "fixer"] {
+    // The writer has a general purpose, not code, and must not fall back to "no policy".
+    for name in ["builder", "fixer", "writer"] {
         let d = Delegation::from_args_with(&delegation_args(json!({"role": name})), Some(&cat))
             .unwrap();
         let chosen = crate::harness_session::policy::choose(
             &w.db,
             d.policy.as_deref(),
-            Purpose::Code,
+            d.purpose.unwrap_or(Purpose::General),
             Some("lead"),
         )
-        .unwrap()
-        .unwrap();
-        assert_eq!(chosen.name, "builder");
+        .unwrap_or_else(|e| panic!("role {name}: {e}"))
+        .unwrap_or_else(|| panic!("role {name} runs under a policy"));
+        assert_eq!(chosen.name, "builder", "{name}");
     }
 }
 
