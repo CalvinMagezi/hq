@@ -22,7 +22,18 @@ class KeyboardLayoutTest {
         assertEquals(KeyAction.SHIFT, rows[3].first().action)
         assertEquals(KeyAction.BACKSPACE, rows[3].last().action)
         assertEquals(KeyAction.SWITCH_PAGE, rows[4].first().action)
-        assertEquals(listOf(KeyAction.ENTER, KeyAction.HIDE), rows[4].takeLast(2).map { it.action })
+        assertEquals(KeyAction.ENTER, rows[4].last().action)
+    }
+
+    @Test
+    fun noHideKeyAndTheSpacebarTakesTheRoomItFreed() {
+        for (layout in listOf(KeyboardLayout(), KeyboardLayout(shifted = true), KeyboardLayout(symbols = true))) {
+            val bottom = layout.rows().last()
+            val space = bottom.single { it.label == " " }
+            // The spacebar is at least 40% of the bottom row (it was 31% beside the old hide key) and is still the widest key.
+            assertTrue(space.weight / bottom.sumOf { it.weight.toDouble() } >= 0.4)
+            assertTrue(bottom.all { it.weight <= space.weight })
+        }
     }
 
     @Test
@@ -47,7 +58,7 @@ class KeyboardLayoutTest {
         assertTrue(rows.flatten().any { it.label == "?" })
         assertFalse(rows.flatten().any { it.action == KeyAction.SHIFT })
         assertEquals(KeyAction.BACKSPACE, rows[3].last().action)
-        assertEquals(listOf(KeyAction.ENTER, KeyAction.HIDE), rows[4].takeLast(2).map { it.action })
+        assertEquals(KeyAction.ENTER, rows[4].last().action)
         assertEquals(KeyboardLayout(), symbols.after(rows[4].first()))
     }
 }

@@ -56,11 +56,10 @@ private fun KeyboardKey(key: Key, layout: KeyboardLayout, modifier: Modifier, on
         KeyAction.SWITCH_PAGE -> stringResource(if (layout.symbols) R.string.show_letters else R.string.show_symbols)
         KeyAction.BACKSPACE -> stringResource(R.string.backspace)
         KeyAction.ENTER -> stringResource(R.string.enter)
-        KeyAction.HIDE -> stringResource(R.string.hide_keyboard)
         KeyAction.TEXT -> if (key.label == " ") stringResource(R.string.space) else key.label
     }
     Box(
-        modifier = modifier.heightIn(min = Tokens.TouchTarget)
+        modifier = modifier.heightIn(min = Tokens.KeyHeight)
             .clip(RoundedCornerShape(Tokens.SmallRadius))
             .background(if (highlighted) Tokens.BrandBlue else Tokens.Panel)
             .clickable(role = Role.Button, onClick = onClick)
@@ -70,7 +69,7 @@ private fun KeyboardKey(key: Key, layout: KeyboardLayout, modifier: Modifier, on
             },
         contentAlignment = Alignment.Center,
     ) {
-        BasicText(key.label, style = TextStyle(color = if (highlighted) Tokens.Ground else Tokens.Ink, fontSize = 18.sp))
+        BasicText(key.label, style = TextStyle(color = if (highlighted) Tokens.Ground else Tokens.Ink, fontSize = 20.sp))
     }
 }
 
