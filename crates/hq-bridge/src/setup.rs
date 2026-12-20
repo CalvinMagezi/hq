@@ -712,13 +712,22 @@ async fn bind_forward(state: &SetupState, port: u16) -> Result<TcpListener> {
         .with_context(|| format!("could not listen on {addr}"))
 }
 
-/// Every paired peer that has no setup here yet, for a machine to try at start.
-pub(crate) fn peers_without_setup(db: &Database) -> Result<Vec<String>> {
-    let set: HashSet<String> = rows::list(db)?.into_iter().map(|s| s.peer_id).collect();
+/// Every paired peer a machine should run setup with at start: the ones with no setup row yet,
+/// and, when this machine now offers its gate (`gate`), the hubs whose row was made while it did
+/// not (`offered` false). Without the second kind, turning the gate on later changed nothing:
+/// the hub kept being told "this machine offers no gate".
+pub(crate) fn peers_needing_setup(db: &Database, gate: bool) -> Result<Vec<String>> {
+    let have = rows::list(db)?;
+    let stale: HashSet<String> = have
+        .iter()
+        .filter(|s| gate && s.is_hub() && !s.offered)
+        .map(|s| s.peer_id.clone())
+        .collect();
+    let set: HashSet<String> = have.into_iter().map(|s| s.peer_id).collect();
     Ok(peers::list(db, false)?
         .into_iter()
         .map(|p| p.id)
-        .filter(|id| !set.contains(id))
+        .filter(|id| !set.contains(id) || stale.contains(id))
         .collect())
 }
 

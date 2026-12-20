@@ -12,6 +12,7 @@ invite = ["dep:hq-bridge", "dep:serde_json"]
 
 [dependencies]
 hq-bridge = { workspace = true, optional = true }
+hq-lease = { workspace = true }
 serde_json = { workspace = true, optional = true }
 # Pinned: the wire behavior of iroh and its relay is what the device side is tested against.
 iroh = "=1.4.1"
