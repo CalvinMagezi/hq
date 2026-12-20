@@ -421,6 +421,51 @@ async fn read_with(
     }
 }
 
+/// Merges one pull request with no card, for the green-CI pass of a repository the owner listed
+/// under `agent_host.publish.merge.on_green`. The caller has already asked
+/// `hq_core::merge_on_green::judge`; this is the one place that merges without the owner's secret,
+/// and it re-checks the two things that need no judgement: the repository is still listed and not
+/// on `never_merge`. The host then re-reads the pull request with its own login, refuses on any
+/// rule `hq_core::merge_check` has, and squash-merges only if the head is still `sha`
+/// (`--match-head-commit`). The error is a plain reason with no text from the pull request.
+pub async fn merge_on_green(
+    repo: &str,
+    number: u64,
+    sha: &str,
+    host: Option<&str>,
+) -> std::result::Result<MergeOutcome, String> {
+    let cfg = HqConfig::load_cached()
+        .map_err(|_| "HQ's settings could not be read".to_string())?
+        .agent_host
+        .publish;
+    if !cfg.merges_on_green(repo) {
+        return Err(format!("merge on green is not turned on for {repo}"));
+    }
+    if !is_sha(sha) {
+        return Err("the commit to merge is not a full commit id".to_string());
+    }
+    let host = crate::agent_host::host(host)
+        .map_err(|_| "no computer could be reached to merge it".to_string())?;
+    let ask = MergeAsk {
+        repo: repo.to_string(),
+        number,
+        approved_sha: Some(sha.to_string()),
+        credit: hq_core::contributor::configured_credit(repo),
+    };
+    match ask_host(&host, ask).await {
+        Ok(done) if done.merged => {
+            forget(repo, number);
+            tracing::info!(pr = %format!("{repo}#{number}"), sha = %done.head_sha, "pr_merge: merged on green");
+            Ok(done)
+        }
+        Ok(_) => Err("the computer did not merge it".to_string()),
+        Err(_) => {
+            forget(repo, number);
+            Err("the computer refused the merge (the pull request may have moved)".to_string())
+        }
+    }
+}
+
 /// The arguments of the `merge` call for one pull request read at `sha`: what the card binds.
 pub fn merge_call(repo: &str, number: u64, sha: &str) -> Value {
     json!({ "action": "merge", "prs": [{ "pr": format!("{repo}#{number}"), "sha": sha }] })

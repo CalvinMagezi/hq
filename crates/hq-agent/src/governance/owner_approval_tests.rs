@@ -813,6 +813,7 @@ fn read_pull_request(repo: &str, title: &str) -> hq_tools::agent_host::MergeOutc
         head_ref: "feat/x".into(),
         checks: vec!["ci".into(), "lint".into()],
         merged: false,
+        files: None,
     }
 }
 

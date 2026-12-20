@@ -82,7 +82,7 @@ one line, "Charter until 07:00: <the goal you approved>", and up to two lines "H
 itself", for the tasks in the charter's scope that are ready and that the charter lets HQ start. Each row
 opens its task. A task whose title came from outside text is never named. These rows never make a brief on
 their own. When pull requests are green and wait for your Merge, the Allowance group says so in one row
-("2 pull requests are green and wait for your Merge") that opens the inbox. HQ never merges: that tap is yours.
+("2 pull requests are green and wait for your Merge") that opens the inbox. HQ does not merge these: that tap is yours, unless you listed the repository for merge on green (`docs/security/PUBLISH.md`), which covers only its own reviewed pull requests.
 
 ## The card
 

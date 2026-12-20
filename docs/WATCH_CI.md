@@ -35,8 +35,11 @@ while it waits.
 A watch that ends green for a pull request in the chat that made it does one more thing, with no
 model asked: HQ reads the pull request the way "merge it" would (open, not a draft, mergeable, no
 merge commits, every check passed) and puts **the merge card** in Needs you within about 15
-seconds, for exactly the commit it read, with one line in the chat saying so. HQ never merges on
-its own: the card is yours to allow or dismiss, and allowing it is what merges.
+seconds, for exactly the commit it read, with one line in the chat saying so. HQ does not merge
+on its own: the card is yours to allow or dismiss, and allowing it is what merges. The one
+exception is a repository you listed for merge on green (`docs/security/PUBLISH.md`): there, a
+pull request HQ's own pipeline made, approved by its independent review and touching no protected
+path, is merged with no card, and the chat line says so.
 
 If it cannot make a card you get one plain line saying why (a draft, a merge conflict, a branch
 HQ may not merge from, a repository you told HQ never to merge in, or no computer to read it

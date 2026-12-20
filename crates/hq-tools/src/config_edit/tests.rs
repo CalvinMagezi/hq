@@ -302,7 +302,7 @@ fn the_owner_can_switch_on_the_stable_prompt_from_the_chat() {
 /// `readable` and `agent_readable` can lift credential hiding, `writable` and `loopback_ports`
 /// widen a strict helper: none of them, nor any other host setting, may join the list.
 #[test]
-fn the_only_host_settings_the_chat_may_change_are_the_five_sandbox_ones() {
+fn the_only_host_settings_the_chat_may_change_are_the_sandbox_ones_and_merge_on_green() {
     let host: Vec<&str> = KEYS
         .iter()
         .map(|k| k.path)
@@ -316,7 +316,56 @@ fn the_only_host_settings_the_chat_may_change_are_the_five_sandbox_ones() {
             "agent_host.sandbox.hide_credentials",
             "agent_host.sandbox.strict_paths",
             "agent_host.sandbox.allow_domains",
+            "agent_host.publish.merge.on_green",
         ]
+    );
+}
+
+#[test]
+fn merge_on_green_is_a_list_of_repositories_and_its_card_says_what_it_allows() {
+    let (_dir, path) = file_with("theme: dark\n");
+    // Not a repository name: refused, nothing written.
+    for bad in [
+        json!("acme/app"),
+        json!(["acme"]),
+        json!(["https://x.example/a/b/c"]),
+        json!([" "]),
+    ] {
+        assert!(set(&path, "agent_host.publish.merge.on_green", bad).is_err());
+    }
+    let out = set(
+        &path,
+        "agent_host.publish.merge.on_green",
+        json!(["Acme/App"]),
+    )
+    .unwrap();
+    assert_eq!(out["now"], json!(["Acme/App"]));
+    let config = HqConfig::load_from_path(&path).unwrap();
+    assert!(config.agent_host.publish.merges_on_green("acme/app"));
+    assert!(!config.agent_host.publish.merges_on_green("acme/other"));
+    // Default off: the shipped config merges nothing on its own.
+    assert!(
+        !HqConfig::default()
+            .agent_host
+            .publish
+            .merges_on_green("acme/app")
+    );
+    let card = describe_config(&json!({
+        "action": "set",
+        "key": "agent_host.publish.merge.on_green",
+        "value": ["acme/app"],
+    }))
+    .unwrap();
+    assert!(card.contains("NO CARD"), "{card}");
+    let off = describe_config(&json!({
+        "action": "set",
+        "key": "agent_host.publish.merge.on_green",
+        "value": [],
+    }))
+    .unwrap();
+    assert!(
+        !off.contains("NO CARD"),
+        "turning it off is not a warning: {off}"
     );
 }
 

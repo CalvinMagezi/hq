@@ -29,6 +29,7 @@ pub mod losing;
 pub mod machine;
 pub mod mailbox;
 pub mod merge_check;
+pub mod merge_on_green;
 pub mod microcompact;
 pub mod middleware;
 pub mod model_server;
