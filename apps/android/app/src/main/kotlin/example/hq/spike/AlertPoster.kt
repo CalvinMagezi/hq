@@ -60,7 +60,21 @@ object AlertPoster {
     private const val UPDATES_FOLD_ID = ID_BASE - 2
     private const val UPD_START = "updates_window_start"
     private const val UPD_COUNT = "updates_window_count"
+    /** Asks that carry the watch's line may have their own notice this many times an hour, and this many from one poll; the rest fold into one line. */
+    internal const val WRIST_PER_HOUR = 6
+    internal const val WRIST_BURST = 3
+    private const val WRIST_START = "wrist_window_start"
+    private const val WRIST_COUNT = "wrist_window_count"
+    private const val REPOSTED = "reposted_ids"
+    private const val REPOSTED_CAP = 50
     private val answeredAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** Asks whose first notice said only the general words; the first one that can say more is posted again under a new id. */
+    private val arrivedGeneral = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** Asks already posted again under a new id, kept in the settings so a restart still finds that notice. */
+    private val reposted: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    @Volatile private var repostedLoaded = false
     @Volatile private var appContext: Context? = null
 
     /** The channels, made once at the hub's start; names come from the string catalogue. */
@@ -120,7 +134,30 @@ object AlertPoster {
 
     /** The Android notification number for an inbox id, the same each time so an answer can replace the question. */
     @JvmStatic
-    fun notificationId(id: String): Int = ID_BASE + Math.abs(id.hashCode() % ID_SPAN)
+    fun notificationId(id: String): Int {
+        loadReposted(appContext)
+        return ID_BASE + Math.abs((if (id in reposted) "$id#2" else id).hashCode() % ID_SPAN)
+    }
+
+    private fun loadReposted(c: Context?) {
+        if (repostedLoaded || c == null) return
+        synchronized(reposted) {
+            if (repostedLoaded) return
+            c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(REPOSTED, "")?.split("\n")?.filter { it.isNotBlank() }?.let { reposted.addAll(it) }
+            repostedLoaded = true
+        }
+    }
+
+    private fun saveReposted(c: Context) {
+        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(REPOSTED, reposted.toList().takeLast(REPOSTED_CAP).joinToString("\n")).apply()
+    }
+
+    /** For tests: forgets what was posted again and which asks arrived in general words. */
+    internal fun forgetPostingState() {
+        reposted.clear()
+        arrivedGeneral.clear()
+        repostedLoaded = true
+    }
 
     /** The owner's choice to see details in notifications. Off unless they turned it on: the old "answers" switch is not carried over. */
     @JvmStatic
@@ -244,6 +281,11 @@ object AlertPoster {
         var postedUpdates = 0
         val own = mutableListOf<String>()
         var updatesLeft = updatesLeft(c)
+        // A burst of asks carrying the watch's line makes a few notices and one folded line, not a buzz for each.
+        var wristRoom = minOf(wristLeft(c), WRIST_BURST)
+        var wristPosted = 0
+        var wristFolded = 0
+        appContext = c.applicationContext
         for (id in shown.reversed()) {
             val card = InboxWords.card(itemOf(items.getValue(id)))
             if (card.kind == CardKind.Update) {
@@ -251,6 +293,14 @@ object AlertPoster {
                 updatesLeft--
                 postedUpdates++
             }
+            val wording = if (card.kind == CardKind.Ask) null else wordingFor(c, card, details)
+            if (wording == Wording.WRIST) {
+                if (wristRoom == 0) { wristFolded++; continue }
+                wristRoom--
+                wristPosted++
+            }
+            // Remember a first notice that said little, so the notice can be posted again when it can say more.
+            if (wording == Wording.GENERAL && card.kind != CardKind.Update) arrivedGeneral += id else arrivedGeneral -= id
             own += id
             nm.notify(notificationId(id), build(c, card, details, quiet = false))
             Counters.get(c).apply { bump(Counter.NoticePosted); if (ServerHq.isServer(card.id)) bump(Counter.NoticeServerTapped, 1) }
@@ -259,8 +309,9 @@ object AlertPoster {
             nm.notify(UPDATES_FOLD_ID, simple(c, UPDATES, c.getString(R.string.updates_folded, folded.toString()), c.getString(R.string.updates_folded_body), open(c)))
         }
         recordUpdates(c, postedUpdates)
-        if (fresh.size > shown.size) {
-            val more = fresh.size - shown.size
+        recordWrist(c, wristPosted)
+        if (fresh.size > shown.size || wristFolded > 0) {
+            val more = fresh.size - shown.size + wristFolded
             nm.notify(ID_BASE - 1, simple(c, NEEDS, c.getString(R.string.needs_folded, more.toString()), c.getString(R.string.needs_folded_body), open(c)))
         }
         return own
@@ -271,6 +322,20 @@ object AlertPoster {
         val p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (now - p.getLong(UPD_START, 0L) >= HOUR_MS) return UPDATES_PER_HOUR
         return (UPDATES_PER_HOUR - p.getInt(UPD_COUNT, 0)).coerceAtLeast(0)
+    }
+
+    /** Asks with the watch's line still allowed their own notice in this hour. */
+    internal fun wristLeft(c: Context, now: Long = System.currentTimeMillis()): Int {
+        val p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (now - p.getLong(WRIST_START, 0L) >= HOUR_MS) return WRIST_PER_HOUR
+        return (WRIST_PER_HOUR - p.getInt(WRIST_COUNT, 0)).coerceAtLeast(0)
+    }
+
+    private fun recordWrist(c: Context, posted: Int, now: Long = System.currentTimeMillis()) {
+        if (posted <= 0) return
+        val p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val fresh = now - p.getLong(WRIST_START, 0L) >= HOUR_MS
+        p.edit().putLong(WRIST_START, if (fresh) now else p.getLong(WRIST_START, now)).putInt(WRIST_COUNT, (if (fresh) 0 else p.getInt(WRIST_COUNT, 0)) + posted).apply()
     }
 
     private fun recordUpdates(c: Context, posted: Int, now: Long = System.currentTimeMillis()) {
@@ -291,10 +356,24 @@ object AlertPoster {
         val active = nm.activeNotifications.map { it.id }.toSet()
         val now = SystemClock.elapsedRealtime()
         val details = !forceGeneral && detailsNow(c)
+        appContext = c.applicationContext
         for ((id, item) in items) {
             val nid = notificationId(id)
             if (nid !in active || now - (answeredAt[id] ?: Long.MIN_VALUE / 2) <= RESULT_KEEP_MS) continue
-            nm.notify(nid, build(c, InboxWords.card(itemOf(item)), details, quiet = true))
+            val card = InboxWords.card(itemOf(item))
+            // A watch may keep the first notice and ignore a quiet update of the same id. A young ask that arrived in general words,
+            // and can say more now, is therefore posted again under a new id with one alert, once; every later change is quiet.
+            if (!forceGeneral && id in arrivedGeneral && card.kind != CardKind.Ask && card.kind != CardKind.Update &&
+                wordingFor(c, card, details) != Wording.GENERAL && wristFresh(card.createdAt, java.time.Instant.now())
+            ) {
+                arrivedGeneral -= id
+                nm.cancel(nid)
+                reposted += id
+                saveReposted(c)
+                nm.notify(notificationId(id), build(c, card, details, quiet = false))
+                continue
+            }
+            nm.notify(nid, build(c, card, details, quiet = true))
         }
     }
 
@@ -304,7 +383,11 @@ object AlertPoster {
         val nm = c.getSystemService(NotificationManager::class.java)
         val now = SystemClock.elapsedRealtime()
         // An item answered from its notification is no longer pending, but the card that says what happened must stay its few seconds.
-        seen.filter { it !in current && now - (answeredAt[it] ?: Long.MIN_VALUE / 2) > RESULT_KEEP_MS }.forEach { nm.cancel(notificationId(it)) }
+        seen.filter { it !in current && now - (answeredAt[it] ?: Long.MIN_VALUE / 2) > RESULT_KEEP_MS }.forEach {
+            nm.cancel(notificationId(it))
+            arrivedGeneral -= it
+            if (reposted.remove(it)) saveReposted(c)
+        }
     }
 
     /** Records that [id] was just answered from its notification, so the sweep leaves the card that replaced the question alone. */
@@ -364,6 +447,16 @@ object AlertPoster {
         Notification.Builder(c, channel).setSmallIcon(HubService.statIcon(c)).setContentTitle(title).setContentText(body)
             .setStyle(Notification.BigTextStyle().bigText(expanded)).setContentIntent(tap).setAutoCancel(true)
             .setCategory(Notification.CATEGORY_MESSAGE).setVisibility(Notification.VISIBILITY_PUBLIC).build()
+
+    /** How much a notice says: the general words, the watch's one line, or the request's own details. */
+    internal enum class Wording { GENERAL, WRIST, DETAIL }
+
+    /** What [build] says for [card] now: details when allowed and the phone is open; else the watch's line when the owner turned that on; else general. */
+    internal fun wordingFor(c: Context, card: InboxCard, details: Boolean): Wording = when {
+        details -> Wording.DETAIL
+        card.kind != CardKind.Update && wristMode(c) && NoticeWords.wrist(c, card) != null -> Wording.WRIST
+        else -> Wording.GENERAL
+    }
 
     internal fun build(c: Context, card: InboxCard, details: Boolean, quiet: Boolean): Notification {
         // HQ's own question has its own words and buttons: the owner's pick or typed reply goes straight to the ask.
