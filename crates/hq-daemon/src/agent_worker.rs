@@ -101,17 +101,80 @@ async fn process_event(
             .map(|(a, b, c)| (a.as_str(), b.as_str(), c.as_str()));
         let prompt = crate::email_triage::build_prompt(msg, identity_ref);
         let drafted = complete(router, "fast", prompt).await.unwrap_or_default();
+        shadow_email(vault_path, msg, &drafted);
         write_event_note(vault_path, msg, &drafted)?;
         crate::email_triage::handle(vault_path, msg, &drafted).await?;
         return Ok(true);
     }
 
-    let summary = reason_about(router, &msg.content)
-        .await
-        .unwrap_or_else(|| body_after_header(&msg.content).to_string());
+    let reasoned = reason_about(router, &msg.content).await;
+    if let Some(summary) = &reasoned {
+        shadow_event(vault_path, msg, summary);
+    }
+    let summary = reasoned.unwrap_or_else(|| body_after_header(&msg.content).to_string());
 
     write_event_note(vault_path, msg, &summary)?;
     Ok(true)
+}
+
+/// The event's own first lines: what a rule with no model would say, which the tiny shadow head
+/// is scored against the model's summary with.
+fn first_lines(content: &str) -> String {
+    body_after_header(content)
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .take(2)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The database the tiny shadow heads write to, when this vault has one.
+fn shadow_db(vault_path: &Path) -> Option<hq_db::Database> {
+    let path = vault_path.join("_data").join("vault.db");
+    path.is_file()
+        .then(|| hq_db::Database::open(&path).ok())
+        .flatten()
+}
+
+/// Shadow only: scores a tiny head on the model's CLASSIFICATION of this email.
+fn shadow_email(vault_path: &Path, msg: &MailboxMessage, model_output: &str) {
+    if model_output.trim().is_empty() {
+        return;
+    }
+    let Some(db) = shadow_db(vault_path) else {
+        return;
+    };
+    let meta = |k: &str| msg.meta.get(k).map(String::as_str).unwrap_or("");
+    let text = format!(
+        "{}\n{}",
+        meta("subject"),
+        if meta("snippet").is_empty() {
+            meta("body")
+        } else {
+            meta("snippet")
+        }
+    );
+    let label = if crate::email_triage::parse_triage(model_output).needs_reply {
+        "needs-reply"
+    } else {
+        "fyi"
+    };
+    hq_memory::tiny::label(&db, &hq_memory::tiny::site::EMAIL_TRIAGE, &text, label);
+}
+
+/// Shadow only: scores the event's own first lines against the model's summary.
+fn shadow_event(vault_path: &Path, msg: &MailboxMessage, summary: &str) {
+    let Some(db) = shadow_db(vault_path) else {
+        return;
+    };
+    hq_memory::tiny::text(
+        &db,
+        &hq_memory::tiny::site::EVENT_TRIAGE,
+        &msg.content,
+        &first_lines(&msg.content),
+        summary,
+    );
 }
 
 async fn reason_about(router: &LlmRouter, content: &str) -> Option<String> {

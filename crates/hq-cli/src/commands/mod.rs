@@ -132,6 +132,7 @@ pub mod stop_everything;
 pub mod suite;
 pub mod task;
 pub mod tasks;
+pub mod tiny;
 pub mod tools;
 pub mod trust;
 pub mod update;

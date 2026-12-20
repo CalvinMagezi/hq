@@ -784,6 +784,10 @@ pub(crate) enum Commands {
         site: Option<String>,
     },
 
+    /// How the tiny on-device shadow heads compare with the calls they watch (nothing acts on them)
+    #[command(subcommand)]
+    Tiny(commands::tiny::TinyAction),
+
     /// Questions with a recommended default and a deadline: create, list, answer
     #[command(subcommand)]
     Decide(commands::decide::DecideAction),

@@ -350,6 +350,13 @@ impl HqTool for TaskCreateFromNoteTool {
                         .or_else(|| {
                             heuristic_placement(&note.title, &tags, &note_path, &candidates)
                         });
+                    // Shadow only: a tiny head scores the same note beside where it was filed.
+                    hq_memory::tiny::label(
+                        &self.db,
+                        &hq_memory::tiny::site::TASK_PLACEMENT,
+                        &format!("{}\n{}", note.title, excerpt),
+                        chosen.map_or("new_list", |c| c.initiative.id.as_str()),
+                    );
                     match chosen {
                         Some(c) => (
                             c.initiative.space_id.clone(),
