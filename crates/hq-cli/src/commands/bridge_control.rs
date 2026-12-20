@@ -17,6 +17,8 @@ pub use copilot::CopilotSetup;
 mod connector;
 #[path = "bridge_edge.rs"]
 mod edge;
+#[path = "bridge_follow.rs"]
+mod follow;
 #[path = "bridge_provision.rs"]
 mod provision;
 pub use provision::ProvisionSetup;
@@ -137,6 +139,16 @@ enum Command {
     },
     /// Disconnect every client and close the window.
     ConnectorOff,
+    /// Let a paired phone show this HQ, or stop (`bridge_follow.rs`). Takes effect when HQ restarts.
+    FollowAllow {
+        id: String,
+        allow: bool,
+    },
+    /// Show a paired hub's HQ here: its sign-in and a loopback port to its web app.
+    FollowRequest {
+        id: String,
+    },
+    FollowStop,
     Quit,
 }
 
@@ -158,6 +170,8 @@ struct Slots {
     provision: Option<JoinHandle<()>>,
     copilot: Option<JoinHandle<()>>,
     edge: Option<JoinHandle<()>>,
+    /// The loopback port that reaches a hub's web app while this phone shows its HQ.
+    follow: Option<JoinHandle<()>>,
     /// Pings run on their own until they answer or give up; shutdown ends the ones still going.
     pings: tokio::task::JoinSet<()>,
 }
@@ -353,6 +367,9 @@ impl Control {
             Command::ConnectorDisarm => self.connector_disarm().await,
             Command::ConnectorRevoke { id } => self.connector_revoke(id).await,
             Command::ConnectorOff => self.connector_off().await,
+            Command::FollowAllow { id, allow } => self.follow_allow(id, allow).await,
+            Command::FollowRequest { id } => self.follow_request(id).await,
+            Command::FollowStop => self.follow_stop().await,
             Command::Quit => return false,
         }
         true
@@ -369,6 +386,7 @@ impl Control {
             slots.provision.take(),
             slots.copilot.take(),
             slots.edge.take(),
+            slots.follow.take(),
         ];
         for task in tasks.into_iter().flatten() {
             task.abort();
@@ -1615,5 +1633,28 @@ mod tests {
 
         phone.send(json!({"cmd": "edge_forget"})).await;
         assert_eq!(phone.until("edge_forgotten").await["changed"], true);
+    }
+    // ---- showing another phone's HQ
+
+    #[tokio::test]
+    async fn following_refuses_what_is_not_a_paired_device_and_stop_is_harmless() {
+        let mut phone = Side::new("phone").await;
+        let stranger = iroh::SecretKey::generate().public().to_string();
+        for cmd in [
+            json!({"cmd": "follow_request", "id": "nope"}),
+            json!({"cmd": "follow_request", "id": stranger}),
+            json!({"cmd": "follow_allow", "id": "nope", "allow": true}),
+            json!({"cmd": "follow_allow", "id": stranger, "allow": true}),
+        ] {
+            phone.send(cmd).await;
+            let event = phone.until("error").await;
+            assert!(
+                event["cmd"].as_str().unwrap().starts_with("follow_"),
+                "{event}"
+            );
+            assert!(event["message"].as_str().unwrap().contains("device"));
+        }
+        phone.send(json!({"cmd": "follow_stop"})).await;
+        assert_eq!(phone.until("follow_stopped").await["was_open"], false);
     }
 }
