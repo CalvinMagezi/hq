@@ -48,6 +48,23 @@ object PairingWords {
     const val FINISH_BAD = "That is not a Claude connection address. It should start with http://127.0.0.1 and contain /oauth/authorize."
     const val FINISH_GO = "Continue"
     const val RETURN_TITLE = "Approved"
+    const val FOLLOW_TITLE = "Its HQ"
+    const val FOLLOW_START = "Show its HQ here"
+    const val FOLLOW_OPEN = "Open its HQ"
+    const val FOLLOW_STOP = "Show this phone's own HQ"
+    const val FOLLOW_ALLOW = "Let it show this HQ"
+    const val FOLLOW_ALLOWED_STOP = "Stop letting it"
+    const val FOLLOW_ALLOWED_LINE = "This phone gives its HQ sign-in to that phone and no other. HQ restarts once when you change this."
+    const val FOLLOW_NOT_SENT = "Could not change that. Pairing is off. Switch it on and try again."
+    const val FOLLOW_ASKING = "Asking that phone for its HQ. It has to be on, paired, and have said it may show its HQ here."
+    const val FOLLOW_IDLE = "This phone shows its own HQ."
+
+    /** What the follow page says while the other phone's HQ is not on screen yet. */
+    fun followLine(f: example.hq.spike.bridge.FollowState): String = when (f) {
+        is example.hq.spike.bridge.FollowState.Failed -> f.why
+        is example.hq.spike.bridge.FollowState.Asking, is example.hq.spike.bridge.FollowState.Showing -> FOLLOW_ASKING
+        example.hq.spike.bridge.FollowState.Idle -> FOLLOW_IDLE
+    }
     const val RETURN_BODY = "Open this address in the browser where you pressed Connect in Claude to finish. It works once."
     const val RETURN_COPY = "Copy the address"
     const val RETURN_SHARE = "Send it to another device"

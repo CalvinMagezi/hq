@@ -81,6 +81,7 @@ import example.hq.spike.bridge.BridgePeer
 import example.hq.spike.bridge.BridgeSupervisor
 import example.hq.spike.bridge.BridgeState
 import example.hq.spike.bridge.EdgeState
+import example.hq.spike.bridge.FollowState
 import example.hq.spike.bridge.JoinState
 import example.hq.spike.ui.chat.blocks.IconAction
 import example.hq.spike.ui.shell.HqIcons
@@ -119,6 +120,7 @@ fun PairingHost(vm: PairingViewModel, onClose: () -> Unit) {
                     page = example.hq.spike.ui.webhost.WebPage.Connect, onClose = vm::home, entry = ui.entry, onExternal = vm::connectionApproved,
                 )
                 PairingScreen.Return -> Return(ui)
+                PairingScreen.Follow -> Follow(vm, bridge)
             }
         }
         ui.askRemove?.let { peer -> ConfirmDialog(ConfirmCopy.removeDevice(androidx.compose.ui.platform.LocalContext.current, peer.name.ifBlank { "Unnamed device" }), { vm.askRemove(null) }, vm::confirmRemove, error = ui.removeError) }
@@ -158,6 +160,7 @@ private fun title(s: PairingScreen) = when (s) {
     PairingScreen.Finish -> PairingWords.FINISH_TITLE
     PairingScreen.Approve -> PairingWords.FINISH_TITLE
     PairingScreen.Return -> PairingWords.RETURN_TITLE
+    PairingScreen.Follow -> PairingWords.FOLLOW_TITLE
 }
 
 @Composable
@@ -245,7 +248,7 @@ private fun Home(vm: PairingViewModel, ui: PairingUi, bridge: BridgeState) {
                 Body(stringResource(R.string.moved_none_paired_body))
             }
             peers.isEmpty() -> Body("No device is paired.")
-            else -> peers.forEach { PeerRow(it) { vm.askRemove(it) } }
+            else -> peers.forEach { PeerRow(it, bridge, vm) { vm.askRemove(it) } }
         }
     }
 }
@@ -358,14 +361,44 @@ private fun BatteryNotice(bridge: BridgeState) {
 }
 
 @Composable
-private fun PeerRow(peer: BridgePeer, onRemove: () -> Unit) {
+private fun PeerRow(peer: BridgePeer, bridge: BridgeState, vm: PairingViewModel, onRemove: () -> Unit) {
     val now = System.currentTimeMillis() / MS_PER_SEC
-    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).testTag("peer-${peer.id.take(8)}"), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-            Text(peer.name.ifBlank { "Unnamed device" }, style = HqType.BodyBold, color = Mts.Ink)
-            Text(PairingWords.peerLine(peer, now), style = HqType.BodySm, color = Mts.InkMuted)
+    val tag = peer.id.take(8)
+    val shown = (bridge.follow as? FollowState.Showing)?.id == peer.id || (bridge.follow as? FollowState.Asking)?.id == peer.id
+    val allowed = peer.id.lowercase() in bridge.followers
+    Column(Modifier.fillMaxWidth().testTag("peer-$tag")) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                Text(peer.name.ifBlank { "Unnamed device" }, style = HqType.BodyBold, color = Mts.Ink)
+                Text(PairingWords.peerLine(peer, now), style = HqType.BodySm, color = Mts.InkMuted)
+            }
+            TextButton(onClick = onRemove) { Text(stringResource(R.string.outbox_remove), color = Mts.Ink, style = HqType.BodySmBold) }
         }
-        TextButton(onClick = onRemove) { Text(stringResource(R.string.outbox_remove), color = Mts.Ink, style = HqType.BodySmBold) }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (shown) {
+                TextButton(onClick = vm::openItsHq, modifier = Modifier.testTag("follow-open-$tag")) { Text(PairingWords.FOLLOW_OPEN, color = Mts.Ink, style = HqType.BodySmBold) }
+                TextButton(onClick = vm::showOwnHq, modifier = Modifier.testTag("follow-stop-$tag")) { Text(PairingWords.FOLLOW_STOP, color = Mts.Ink, style = HqType.BodySmBold) }
+            } else {
+                TextButton(onClick = { vm.showItsHq(peer) }, modifier = Modifier.testTag("follow-start-$tag")) { Text(PairingWords.FOLLOW_START, color = Mts.Ink, style = HqType.BodySmBold) }
+            }
+            TextButton(onClick = { vm.letItShow(peer, !allowed) }, modifier = Modifier.testTag("follow-allow-$tag")) {
+                Text(if (allowed) PairingWords.FOLLOW_ALLOWED_STOP else PairingWords.FOLLOW_ALLOW, color = Mts.Ink, style = HqType.BodySmBold)
+            }
+        }
+        if (allowed) Body(PairingWords.FOLLOW_ALLOWED_LINE, Modifier.testTag("follow-allowed-line-$tag"))
+    }
+}
+
+/** Another paired phone's HQ shown on this phone: the page once it has answered, the reason and a way out until then. */
+@Composable
+private fun Follow(vm: PairingViewModel, bridge: BridgeState) {
+    when (val f = bridge.follow) {
+        is FollowState.Showing -> example.hq.spike.ui.webhost.WebHostScreen(page = example.hq.spike.ui.webhost.WebPage.Hub, onClose = vm::home)
+        else -> Page {
+            Body(PairingWords.followLine(f), Modifier.testTag("follow-line"))
+            Spacer(Modifier.height(20.dp))
+            PillButton(PairingWords.FOLLOW_STOP, primary = false, tag = "follow-stop") { vm.showOwnHq() }
+        }
     }
 }
 

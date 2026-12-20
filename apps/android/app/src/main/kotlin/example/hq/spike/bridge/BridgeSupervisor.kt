@@ -37,6 +37,9 @@ object BridgeSupervisor {
     private const val QUIT_WAIT_MS = 3_000L
     private const val MAX_LOG_BYTES = 1L shl 20
     private const val NAME_MAX_CHARS = 40
+    /** The paired phone whose HQ this phone shows: one device id on one line, absent while it shows its own. */
+    private const val FOLLOW_FILE = "follow"
+    private const val FOLLOW_ID_CHARS = 64
 
     private val flow = MutableStateFlow(BridgeState())
     val state: StateFlow<BridgeState> = flow.asStateFlow()
@@ -162,6 +165,39 @@ object BridgeSupervisor {
     fun networkChanged(): Boolean = send(BridgeWire.networkChange())
     fun forgetJoin() = flow.update(BridgeReducer::resetJoin)
 
+    /** On the phone that holds HQ: let the paired phone [id] show it, or stop letting it. The bridge and HQ start again when it is done. */
+    fun allowFollower(id: String, allow: Boolean): Boolean = isDeviceId(id) && send(BridgeWire.followAllow(id, allow))
+
+    /**
+     * On the phone that shows another's HQ: remember [id] as the phone to show and ask it for its sign-in. The bridge is turned on
+     * if it is off (the owner asked for this), and the ask is sent the moment it is ready. Returns false for something that is not a device id.
+     */
+    fun startFollowing(context: Context, id: String): Boolean {
+        val device = id.trim().lowercase()
+        if (!isDeviceId(device)) return false
+        if (runCatching { File(context.filesDir, FOLLOW_FILE).writeText(device) }.isFailure) return false
+        flow.update { it.copy(follow = FollowState.Asking(device)) }
+        setEnabled(context, true)
+        if (state.value.running) send(BridgeWire.followRequest(device))
+        return true
+    }
+
+    /** Back to this phone's own HQ. */
+    fun stopFollowing(context: Context) {
+        runCatching { File(context.filesDir, FOLLOW_FILE).delete() }
+        FollowSession.clear()
+        flow.update { it.copy(follow = FollowState.Idle) }
+        send(BridgeWire.followStop())
+    }
+
+    /** The phone this phone shows, or null while it shows its own HQ. A damaged file counts as none. */
+    fun followTarget(context: Context): String? = runCatching {
+        File(context.filesDir, FOLLOW_FILE).takeIf { it.isFile && it.length() <= FOLLOW_ID_CHARS + 2 }?.readText()?.trim()?.lowercase()
+    }.getOrNull()?.takeIf(::isDeviceId)
+
+    /** A device id as `hq bridge peers` lists it: 64 hex digits, so it can never become anything else on a command line. */
+    internal fun isDeviceId(text: String): Boolean = text.length == FOLLOW_ID_CHARS && text.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+
     /** Receives model access from someone the person trusts. The key that comes back is sealed in [handle]. */
     fun receiveGift(link: String): Boolean {
         flow.update { it.copy(gift = GiftState.Connecting) }
@@ -274,7 +310,18 @@ object BridgeSupervisor {
         if (event is BridgeEvent.EdgeForgotten && event.changed) setRelay(context, null)
         // HQ reads the connector settings when it starts.
         if (event is BridgeEvent.ConnectorEnabled || event is BridgeEvent.ConnectorDisabled) HubService.restartHq()
+        if (event is BridgeEvent.FollowGiven) FollowSession.set(event.port, event.token)
+        if (event is BridgeEvent.FollowStopped) FollowSession.clear()
+        // HQ reads the list of phones that may show it, and the bridge offers it, only when they start.
+        if (event is BridgeEvent.FollowAllowed && event.restart) {
+            HubService.restartHq()
+            process?.destroy()
+        }
         if (event is BridgeEvent.Ready) {
+            followTarget(context)?.let { id ->
+                flow.update { it.copy(follow = FollowState.Asking(id)) }
+                send(BridgeWire.followRequest(id))
+            }
             refreshPeers()
             refreshEdge()
             refreshConnector()
@@ -329,6 +376,8 @@ object BridgeSupervisor {
             put("HQ_PROFILE", "mobile")
             put("HQ_VAULT_PATH", File(home, ".vault").path)
             put("HQ_CONFIG_PATH", File(home, "config.yaml").path)
+            // The sign-in this phone gives a phone the owner let show its HQ (`bridge.followers`); nothing is offered without it.
+            runCatching { HubService.token(context) }.getOrNull()?.takeIf { it.isNotBlank() }?.let { put("HQ_WEB_AUTH_TOKEN", it) }
             // What a bionic executable looks for at start.
             System.getenv("ANDROID_ROOT")?.let { put("ANDROID_ROOT", it) }
             System.getenv("ANDROID_DATA")?.let { put("ANDROID_DATA", it) }

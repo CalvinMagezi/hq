@@ -1,0 +1,83 @@
+package example.hq.spike.bridge
+
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Showing another paired phone's HQ. Each line is one `hq bridge run` prints (crates/hq-cli/src/commands/bridge_follow.rs). */
+class FollowWireTest {
+    private val now = 1_000_000L
+    private val hub = "ab".repeat(32)
+    private fun fold(vararg events: BridgeEvent, from: BridgeState = BridgeState(running = true)) =
+        events.fold(from) { s, e -> BridgeReducer.reduce(s, e, now) }
+
+    @Test fun theCommandsAreTheOnesHqReads() {
+        val allow = JSONObject(BridgeWire.followAllow(hub, true))
+        assertEquals("follow_allow", allow.getString("cmd"))
+        assertEquals(hub, allow.getString("id"))
+        assertTrue(allow.getBoolean("allow"))
+        assertFalse(JSONObject(BridgeWire.followAllow(hub, false)).getBoolean("allow"))
+        val ask = JSONObject(BridgeWire.followRequest(hub))
+        assertEquals("follow_request", ask.getString("cmd"))
+        assertEquals(hub, ask.getString("id"))
+        assertEquals("follow_stop", JSONObject(BridgeWire.followStop()).getString("cmd"))
+    }
+
+    @Test fun theSignInIsReadButNeverPrinted() {
+        val e = BridgeWire.parse("""{"event":"follow_given","port":47123,"token":"web-secret"}""") as BridgeEvent.FollowGiven
+        assertEquals(47123, e.port)
+        assertEquals("web-secret", e.token)
+        assertFalse(e.toString().contains("web-secret"))
+    }
+
+    @Test fun asking_then_given_shows_the_port_and_keeps_the_token_out_of_state() {
+        val asking = fold(from = BridgeState(running = true, follow = FollowState.Asking(hub)))
+        val showing = fold(BridgeEvent.FollowGiven(47123, "web-secret"), from = asking)
+        assertEquals(FollowState.Showing(hub, 47123), showing.follow)
+        assertFalse(showing.toString().contains("web-secret"))
+    }
+
+    @Test fun anAnswerThatFailsEndsTheAsking() {
+        val s = fold(
+            BridgeEvent.Failed("follow_request", "that device has not agreed to show its HQ here yet"),
+            from = BridgeState(running = true, follow = FollowState.Asking(hub)),
+        )
+        assertEquals(FollowState.Failed("that device has not agreed to show its HQ here yet"), s.follow)
+    }
+
+    @Test fun stopAndAllowedUpdateTheState() {
+        val showing = BridgeState(running = true, follow = FollowState.Showing(hub, 1))
+        assertEquals(FollowState.Idle, fold(BridgeEvent.FollowStopped(true), from = showing).follow)
+        val allowed = fold(BridgeEvent.FollowAllowed(hub, true, true))
+        assertEquals(setOf(hub), allowed.followers)
+        assertTrue(fold(BridgeEvent.FollowAllowed(hub, false, true), from = allowed).followers.isEmpty())
+    }
+
+    @Test fun whenTheChildEndsAShownPortIsAskedForAgain() {
+        val s = BridgeReducer.stopped(BridgeState(running = true, follow = FollowState.Showing(hub, 47123)))
+        assertEquals(FollowState.Asking(hub), s.follow)
+        assertEquals(FollowState.Idle, BridgeReducer.stopped(BridgeState(follow = FollowState.Idle)).follow)
+    }
+
+    @Test fun theSessionHoldsNothingUntilGiven() {
+        FollowSession.clear()
+        assertNull(FollowSession.origin())
+        assertNull(FollowSession.token())
+        FollowSession.set(47123, "web-secret")
+        assertEquals("http://127.0.0.1:47123", FollowSession.origin())
+        assertEquals("web-secret", FollowSession.token())
+        FollowSession.clear()
+        assertNull(FollowSession.origin())
+    }
+
+    @Test fun onlySixtyFourHexDigitsAreADeviceId() {
+        assertTrue(BridgeSupervisor.isDeviceId(hub))
+        assertTrue(BridgeSupervisor.isDeviceId(hub.uppercase()))
+        assertFalse(BridgeSupervisor.isDeviceId(hub.dropLast(1)))
+        assertFalse(BridgeSupervisor.isDeviceId("$hub; rm"))
+        assertFalse(BridgeSupervisor.isDeviceId("g".repeat(64)))
+    }
+}

@@ -8,12 +8,14 @@ import java.net.URI
 import java.net.URISyntaxException
 
 /** The web app's pages the app shows inside its own screen: the only ones the host will load. */
-enum class WebPage(val slug: String, @StringRes val title: Int, @StringRes val subtitle: Int, val path: String) {
+enum class WebPage(val slug: String, @StringRes val title: Int, @StringRes val subtitle: Int, val path: String, val embed: Boolean = true) {
     Usage("usage", R.string.place_usage, R.string.web_line_usage, "/settings/spending"),
     Board("board", R.string.web_board, R.string.web_line_board, "/tasks?view=board"),
     Timeline("timeline", R.string.web_timeline, R.string.web_line_timeline, "/tasks?view=timeline"),
     /** Only opened from the Public address screen, with the pending request as its entry. */
-    Connect("connect", R.string.web_connect, R.string.web_line_connect, "/connect");
+    Connect("connect", R.string.web_connect, R.string.web_line_connect, "/connect"),
+    /** Another paired phone's whole web app, shown through the bridge while this phone shows that HQ. It keeps its own header. */
+    Hub("hub", R.string.web_hub, R.string.web_line_hub, "/", embed = false);
 
     companion object {
         fun fromSlug(slug: String?): WebPage? = entries.firstOrNull { it.slug == slug?.lowercase() }
@@ -30,7 +32,8 @@ object WebHost {
     private const val EMBED = "embed=1"
 
     /** The address to load: the page, with the flag that hides the web app's own header, bars and overlays. */
-    fun url(page: WebPage): String = ORIGIN + page.path + (if ('?' in page.path) "&" else "?") + EMBED
+    fun url(page: WebPage, origin: String = ORIGIN): String =
+        if (!page.embed) origin + page.path else origin + page.path + (if ('?' in page.path) "&" else "?") + EMBED
 
     private const val AUTHORIZE_PATH = "/oauth/authorize"
 
@@ -45,18 +48,21 @@ object WebHost {
     }
 
     /** Only the local hq loads in the host; anything else opens in the browser. */
-    fun allows(url: String?): Boolean {
+    fun allows(url: String?, origin: String = ORIGIN): Boolean {
         val u = try { URI(url ?: return false) } catch (e: URISyntaxException) { return false }
-        return u.scheme == "http" && u.host == "127.0.0.1" && u.port == HubService.PORT && !isHome(u.path)
+        return u.scheme == "http" && u.host == "127.0.0.1" && u.port == portOf(origin) && !isHome(u.path)
     }
+
+    /** The port of a loopback origin such as `http://127.0.0.1:5678`; -1 when it has none. */
+    private fun portOf(origin: String): Int = try { URI(origin).port } catch (e: URISyntaxException) { -1 }
 
     /** The retired web Home: a link to it inside a page does not load, and the shell opens Notes instead. */
     fun isHome(path: String?): Boolean = path == "/vault" || path?.startsWith("/vault/") == true
 
     /** True for a local address the host refuses only because it is the retired Home. */
-    fun opensNotes(url: String?): Boolean {
+    fun opensNotes(url: String?, origin: String = ORIGIN): Boolean {
         val u = try { URI(url ?: return false) } catch (e: URISyntaxException) { return false }
-        return u.scheme == "http" && u.host == "127.0.0.1" && u.port == HubService.PORT && isHome(u.path)
+        return u.scheme == "http" && u.host == "127.0.0.1" && u.port == portOf(origin) && isHome(u.path)
     }
 
     /** Only a web link goes to the browser; a link for another app (an intent: address, a file) is dropped. */

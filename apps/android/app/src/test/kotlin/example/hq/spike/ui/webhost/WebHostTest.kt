@@ -66,5 +66,18 @@ class WebHostTest {
         assertNull(WebHost.connectEntry("http://127.0.0.1:5678/settings?$q"))
         assertNull(WebHost.connectEntry("not a url"))
     }
-}
 
+    @Test fun anotherPhonesHqIsShownWholeOnItsOwnPortAndNothingElseLoads() {
+        val hub = "http://127.0.0.1:40123"
+        assertEquals("$hub/", WebHost.url(WebPage.Hub, hub))
+        assertEquals("$hub/tasks?view=board&embed=1", WebHost.url(WebPage.Board, hub))
+        assertTrue(WebHost.allows("$hub/notes", hub))
+        // The port that reaches that phone is not this phone's own, and the other way round.
+        assertFalse(WebHost.allows("http://127.0.0.1:5678/usage", hub))
+        assertFalse(WebHost.allows("$hub/usage"))
+        assertFalse(WebHost.allows("http://127.0.0.1:40124/usage", hub))
+        assertFalse(WebHost.allows("$hub/vault/x", hub))
+        assertTrue(WebHost.opensNotes("$hub/vault", hub))
+        assertFalse(WebHost.opensNotes("$hub/notes", hub))
+    }
+}
