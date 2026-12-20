@@ -50,9 +50,10 @@ pub enum RoleArg {
 
 #[derive(Args, Clone)]
 pub struct NetArgs {
-    /// How the two machines find each other besides a direct path: none (the default), default
-    /// (n0's public relays, meant for development and testing only), auto (the relay of the edge
-    /// this device registered with, else none) or a relay URL
+    /// How the two machines find each other besides a direct path: auto (the default: the relay
+    /// of the edge this device registered with, else the relay the paired devices were paired
+    /// through, else none), none, default (n0's public relays, meant for development and testing
+    /// only) or a relay URL
     #[arg(long)]
     relay: Option<String>,
     /// Where the registered edge's streams are piped when this machine serves: a unix socket path
@@ -197,15 +198,44 @@ fn set_private(dir: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
-/// `auto` becomes the registered edge's relay, or `none` when there is no edge or it has none.
-/// Everything else is as given.
+/// What the relay flag means when it is not given: `auto`.
+const DEFAULT_RELAY: &str = "auto";
+
+/// `auto` becomes the registered edge's relay; else the relay the paired peers were paired
+/// through (the one most of them list, the most recently paired winning a tie); else `none`.
+/// Everything else is as given, so `--relay none` still means no relay.
+///
+/// A machine that is started with no flag used to run with no relay at all, so a hub that came
+/// back on a new port (an update, a changed network) could not be found again although the peer
+/// row already listed the relay it had been paired through.
 fn resolve_relay(text: &str, db: &Database) -> Result<String> {
     if text != "auto" {
         return Ok(text.to_string());
     }
-    Ok(peers::edge_get(db)?
-        .and_then(|edge| edge.relay)
-        .unwrap_or_else(|| "none".to_string()))
+    if let Some(relay) = peers::edge_get(db)?.and_then(|edge| edge.relay) {
+        return Ok(relay);
+    }
+    Ok(peer_relay(&peers::list(db, false)?).unwrap_or_else(|| "none".to_string()))
+}
+
+/// The relay URL the most active peers list. A peer's relay list is the home relay it was
+/// reachable through when it paired, so it is a relay that peer chose, not one picked here.
+fn peer_relay(peers: &[peers::Peer]) -> Option<String> {
+    let mut seen: Vec<(&str, usize, i64)> = Vec::new();
+    for peer in peers.iter().filter(|p| p.is_active()) {
+        for url in peer.relays.iter().filter(|u| u.starts_with("http")) {
+            match seen.iter_mut().find(|(u, ..)| u == url) {
+                Some(entry) => {
+                    entry.1 += 1;
+                    entry.2 = entry.2.max(peer.paired_at);
+                }
+                None => seen.push((url, 1, peer.paired_at)),
+            }
+        }
+    }
+    seen.into_iter()
+        .max_by_key(|(_, count, paired)| (*count, *paired))
+        .map(|(url, ..)| url.to_string())
 }
 
 pub(crate) fn relay_mode(text: &str) -> Result<RelayMode> {
@@ -405,7 +435,7 @@ async fn start(net: &NetArgs, db: Database, serve: bool, setup: Option<Role>) ->
     } else {
         net.bind.clone()
     };
-    let relay = relay_mode(&resolve_relay(net.relay_or("none"), &db)?)?;
+    let relay = relay_mode(&resolve_relay(net.relay_or(DEFAULT_RELAY), &db)?)?;
     let door = if serve { edge_door(net)? } else { None };
     let config = HqConfig::load().ok();
     let services = if serve {
@@ -898,7 +928,7 @@ async fn share_offer(share: &hq_core::config::ShareModel) -> Result<hq_bridge::s
 }
 
 async fn run_control(net: &NetArgs, db: Database) -> Result<()> {
-    let relay = resolve_relay(net.relay_or("none"), &db)?;
+    let relay = resolve_relay(net.relay_or(DEFAULT_RELAY), &db)?;
     // The phone app's helper: a hub unless told otherwise.
     let role = net.role_or(Role::Hub);
     let bridge = start(net, db, true, Some(role)).await?;
@@ -1105,6 +1135,39 @@ mod tests {
         for as_given in ["none", "default", "https://other.example.org"] {
             assert_eq!(resolve_relay(as_given, &db).unwrap(), as_given);
         }
+    }
+
+    #[test]
+    fn with_no_flag_a_machine_uses_the_relay_its_peers_were_paired_through() {
+        let db = Database::open_memory().unwrap();
+        let hub = "https://relay.hub.example.com/".to_string();
+        let other = "https://relay.other.example.org/".to_string();
+        assert_eq!(resolve_relay(DEFAULT_RELAY, &db).unwrap(), "none");
+        // A peer that listed no relay, or a direct address only, changes nothing.
+        peers::add_peer(&db, "aa01", "phone", &[], &["10.0.0.2:4000".into()]).unwrap();
+        assert_eq!(resolve_relay(DEFAULT_RELAY, &db).unwrap(), "none");
+        peers::add_peer(&db, "aa02", "pro", std::slice::from_ref(&other), &[]).unwrap();
+        peers::add_peer(&db, "aa03", "hub", std::slice::from_ref(&hub), &[]).unwrap();
+        peers::add_peer(&db, "aa04", "tab", std::slice::from_ref(&hub), &[]).unwrap();
+        assert_eq!(resolve_relay(DEFAULT_RELAY, &db).unwrap(), hub);
+        // A revoked peer's relay is not used.
+        peers::revoke(&db, "aa03").unwrap();
+        peers::revoke(&db, "aa04").unwrap();
+        assert_eq!(resolve_relay(DEFAULT_RELAY, &db).unwrap(), other);
+        // The registered edge wins, and an explicit choice is kept as given.
+        peers::edge_set(
+            &db,
+            "ed01",
+            "edge.example.com",
+            "aa.edge.example.com",
+            Some("https://relay.edge.example.com/"),
+        )
+        .unwrap();
+        assert_eq!(
+            resolve_relay(DEFAULT_RELAY, &db).unwrap(),
+            "https://relay.edge.example.com/"
+        );
+        assert_eq!(resolve_relay("none", &db).unwrap(), "none");
     }
 
     fn targets(config: &HqConfig, role: Role) -> BTreeMap<String, hq_bridge::DoorTarget> {
