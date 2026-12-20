@@ -306,6 +306,33 @@ async fn running_setup_again_keeps_the_ports_and_mints_no_second_key() {
     assert_eq!(hub.row(&machine).unwrap(), hub_first);
 }
 
+/// The fault from the Intel Air: paired with the gate off, then the gate turned on and the bridge
+/// restarted. `hq bridge serve` runs `set_up_all`, which used to skip any peer that already had a
+/// row, so the hub kept being told "this machine offers no gate".
+#[tokio::test]
+async fn turning_the_gate_on_later_runs_setup_again_at_the_next_start() {
+    let hub = Node::hub().await;
+    let mut quiet = Node::start(Role::Machine, "laptop", false, None).await;
+    quiet.knows(&hub);
+    hub.knows(&quiet);
+    let first = with_timeout(quiet.bridge.set_up_all()).await.unwrap();
+    assert!(first[0].1.as_ref().unwrap().sent);
+    assert!(!hub.row(&quiet).unwrap().peer_offers);
+    let again = with_timeout(quiet.bridge.set_up_all()).await.unwrap();
+    assert!(
+        again.is_empty(),
+        "no gate offered, nothing new to tell the hub"
+    );
+
+    quiet = quiet.restart_offering().await;
+    let after = with_timeout(quiet.bridge.set_up_all()).await.unwrap();
+    assert_eq!(after.len(), 1, "the hub is told about the gate now");
+    assert!(after[0].1.as_ref().unwrap().sent);
+    assert!(hub.row(&quiet).unwrap().peer_offers);
+    let third = with_timeout(quiet.bridge.set_up_all()).await.unwrap();
+    assert!(third.is_empty(), "and it is told once, not at every start");
+}
+
 /// The machine revoked the hub and paired again while the hub kept its row: the new pairing
 /// starts setup over, so the machine gets a fresh key and the old one stops working.
 #[tokio::test]
