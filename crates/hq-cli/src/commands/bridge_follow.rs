@@ -140,7 +140,7 @@ mod tests {
     fn a_list_changes_one_id_at_a_time() {
         let a = id(1);
         let b = id(2);
-        let two = changed_list(&[a.clone()], &b.to_uppercase(), true).unwrap();
+        let two = changed_list(std::slice::from_ref(&a), &b.to_uppercase(), true).unwrap();
         assert_eq!(two, vec![a.clone(), b.clone()]);
         assert_eq!(
             changed_list(&two, &a, true).unwrap(),
@@ -167,7 +167,7 @@ mod tests {
         )
         .unwrap();
         let a = id(1);
-        write_followers(&path, &[a.clone()]).unwrap();
+        write_followers(&path, std::slice::from_ref(&a)).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         let v: serde_yaml::Value = serde_yaml::from_str(&text).unwrap();
         assert_eq!(v["bridge"]["followers"][0].as_str(), Some(a.as_str()));
