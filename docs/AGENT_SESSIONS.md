@@ -762,7 +762,7 @@ A `harness_session_spawn` that names no team used to skip every limit. It now ch
 two simultaneous starts cannot both pass the cap. Sessions inside a team keep the
 `agent_host.teams` limits.
 
-- `max_live_sessions` (default 12, clamped to 1..=500): running sessions that have no parent and
+- `max_live_sessions` (default 20, the same as `max_live_helpers`, clamped to 1..=500): running sessions that have no parent and
   whose agent is active (working, blocked, or not yet seen by a sweep). Sessions sitting idle or
   done do not count, so a host that keeps many idle sessions open is not locked out.
 - `max_spawns_per_hour` (default 60, clamped to 1..=6000): sessions with no parent started in the
