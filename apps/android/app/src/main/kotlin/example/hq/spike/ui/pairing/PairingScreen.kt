@@ -459,6 +459,9 @@ private fun Scan(vm: PairingViewModel, ui: PairingUi) {
             Body(PairingWords.SCAN_HELP)
             Spacer(Modifier.height(16.dp))
             QrScanner(Modifier.fillMaxWidth().height(360.dp).clip(RoundedCornerShape(12.dp)).testTag("scanner")) { vm.joinText(it) }
+            // A code on a screen the camera cannot read (glare, a cracked lens, a link sent in a message) still pairs.
+            Spacer(Modifier.height(16.dp))
+            PillButton("Paste a link instead", primary = false, tag = "paste-instead") { vm.go(PairingScreen.Paste) }
         } else {
             Body(if (asked) PairingWords.CAMERA_NEEDED else "Asking for the camera…")
             Spacer(Modifier.height(16.dp))
