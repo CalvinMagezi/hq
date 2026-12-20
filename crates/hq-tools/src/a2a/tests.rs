@@ -1690,7 +1690,7 @@ fn a_role_fills_in_what_the_caller_left_open() {
     let d = Delegation::from_args_with(&delegation_args(json!({"role": "reviewer"})), Some(&cat))
         .unwrap();
     assert_eq!(d.purpose, Some(Purpose::Review));
-    assert_eq!(d.policy.as_deref(), Some("reviewer"));
+    assert_eq!(d.policy.as_deref(), Some("reader"));
     assert!(
         d.description.contains("## Your role: reviewer"),
         "{}",
@@ -1807,4 +1807,86 @@ fn the_team_template_tool_lists_then_gates() {
         gated.get("roles").is_none(),
         "an answer to a question is not the whole catalogue"
     );
+}
+
+fn record_policy(db: &Arc<Database>, session: &str, name: &str) {
+    let p = hq_core::command_policy::resolve(name, &Default::default())
+        .unwrap()
+        .unwrap();
+    db.with_conn(|c| hq_db::session_policies::record(c, session, &p))
+        .unwrap();
+}
+
+#[test]
+fn a_lead_on_the_default_builder_policy_may_start_every_read_only_role() {
+    let w = world();
+    record_policy(&w.db, "lead", "builder");
+    let cat = crate::roles::Catalogue::builtin();
+    let mut tried = 0;
+    for role in cat.roles().iter().filter(|r| !r.writer) {
+        let mut d =
+            Delegation::from_args_with(&delegation_args(json!({"role": role.name})), Some(&cat))
+                .unwrap();
+        role::fit_policy(&w.db, &mut d, "lead");
+        let chosen = crate::harness_session::policy::choose(
+            &w.db,
+            d.policy.as_deref(),
+            d.purpose.unwrap_or(Purpose::General),
+            Some("lead"),
+        )
+        .unwrap_or_else(|e| panic!("role {}: {e}", role.name))
+        .expect("a read-only role runs under a policy");
+        assert_eq!(chosen.name, "reader", "{}", role.name);
+        assert!(
+            d.role.unwrap().notes.is_empty(),
+            "no fallback was needed for {}",
+            role.name
+        );
+        tried += 1;
+    }
+    assert_eq!(tried, 4, "explorer, planner, reviewer, verifier");
+    // The writing roles still use the policies a builder lead may start.
+    for name in ["builder", "fixer"] {
+        let d = Delegation::from_args_with(&delegation_args(json!({"role": name})), Some(&cat))
+            .unwrap();
+        let chosen = crate::harness_session::policy::choose(
+            &w.db,
+            d.policy.as_deref(),
+            Purpose::Code,
+            Some("lead"),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(chosen.name, "builder");
+    }
+}
+
+#[test]
+fn a_read_only_role_falls_back_to_verifier_under_a_lead_it_does_not_fit() {
+    let w = world();
+    // `cloud-plan` denies commands `reader` does not name, so `reader` is not within it.
+    record_policy(&w.db, "lead", "cloud-plan");
+    let cat = crate::roles::Catalogue::builtin();
+    let mut d =
+        Delegation::from_args_with(&delegation_args(json!({"role": "explorer"})), Some(&cat))
+            .unwrap();
+    role::fit_policy(&w.db, &mut d, "lead");
+    assert_eq!(d.policy.as_deref(), Some("verifier"));
+    assert!(d.role.as_ref().unwrap().notes[0].contains("allows no command"));
+    crate::harness_session::policy::choose(
+        &w.db,
+        d.policy.as_deref(),
+        Purpose::Research,
+        Some("lead"),
+    )
+    .unwrap();
+
+    // A policy the caller named is left alone, so its own error says what is wrong.
+    let mut named = Delegation::from_args_with(
+        &delegation_args(json!({"role": "explorer", "policy": "reviewer"})),
+        Some(&cat),
+    )
+    .unwrap();
+    role::fit_policy(&w.db, &mut named, "lead");
+    assert_eq!(named.policy.as_deref(), Some("reviewer"));
 }

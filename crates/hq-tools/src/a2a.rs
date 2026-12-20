@@ -839,6 +839,7 @@ pub async fn run_delegation(
     let _one_at_a_time = DELEGATION_LOCK.lock().await;
     let teams = crate::harness_session::agent_host_config().teams;
     let slot = authorize_delegate(&db, &caller, &teams)?;
+    role::fit_policy(&db, &mut request, &slot.parent.id);
     if request.harness.is_empty()
         && let Some(lane) =
             role::preferred_lane(&mut request, &slot.parent.harness, &teams.harnesses)

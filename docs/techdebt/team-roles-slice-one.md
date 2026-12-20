@@ -9,7 +9,8 @@
 - `AgentDefinition.preferred_harness`, `preferred_model` and `fallback_chain` are still read by nothing. A role's `lanes` and `models` replace them; the old files under `Agents/<vertical>/` are not turned into roles.
 - A role's lanes only pick the first agent the team may start. The quota plan still decides when that lane is full, and `harness: "auto"` ignores the role's lanes.
 - No tool profile: a role does not limit which HQ tools its helper may call, because the session allowlist is the same for every helper. A read-only role is enforced by refusing `owns` and a `code` purpose and by its command policy, not by taking tools away.
-- The role's policy may not be wider than the delegator's. A role built on `builder` delegated by a session on a narrower policy is refused with the policy error, which does not name the role.
+- The role's policy may not be wider than the delegator's. A read-only role that does not fit falls back to `verifier` (no commands) and says so; a role that writes under a narrower lead is refused with the policy error, which does not name the role.
+- The `reviewer` role runs under `reader`, not the `reviewer` policy, so it cannot `git checkout --detach` or push; a builder lead could not start the wider policy. HQ provides its worktree.
 - `Agents/` is outside `Notebooks/`, so role and template files do not show in the notes list or search on the phone. They are read from disk; the owner edits them in a file editor or asks HQ to write one. `team_template` returns the built-in text, but nothing writes it out as a file to edit.
 - The formation gate is rules over the parts a lead lists. It does not read the task, so a lead that lists one lump as three parts passes it. T12 has to show whether a template beats one helper before any is the default.
 - Job cards are not yet a charter preset (finding 46). Both tables and tools remain.

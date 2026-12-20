@@ -26,7 +26,7 @@ pub fn parse(args: &Value) -> Option<String> {
 /// The policy a new session starts with: the one `asked` for, or its purpose's (`builder` for
 /// code, `reviewer` for review, none for the rest). A session started by another may not run
 /// under a wider policy than its starter's.
-pub(super) fn choose(
+pub(crate) fn choose(
     db: &Arc<Database>,
     asked: Option<&str>,
     purpose: Purpose,
