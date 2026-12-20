@@ -171,7 +171,7 @@ static CLASSIFY_RETRY_AT: std::sync::Mutex<Option<std::time::Instant>> =
 /// Sorts loose chat into topics unless the owner has switched `topics.classify` off. A failure
 /// waits an hour; the batch is read again then, since nothing was marked as read.
 async fn classify(state: &Arc<WsState>, thread_id: &str, summarizer: Option<&dyn Summarizer>) {
-    let config = hq_core::config::HqConfig::load()
+    let config = hq_core::config::HqConfig::load_cached()
         .ok()
         .or_else(|| state.hq_config.as_deref().cloned());
     if !config.as_ref().is_some_and(|c| c.topics.classify) {
@@ -224,7 +224,7 @@ async fn classify(state: &Arc<WsState>, thread_id: &str, summarizer: Option<&dyn
 /// Writes the summaries that are due (`topics.summaries`, on by default). A failure is logged and
 /// the next pass tries again.
 async fn summarize(state: &Arc<WsState>, thread_id: &str, summarizer: Option<&dyn Summarizer>) {
-    let config = hq_core::config::HqConfig::load()
+    let config = hq_core::config::HqConfig::load_cached()
         .ok()
         .or_else(|| state.hq_config.as_deref().cloned());
     if config.as_ref().is_some_and(|c| !c.topics.summaries) {

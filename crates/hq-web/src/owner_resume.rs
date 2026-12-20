@@ -29,7 +29,8 @@ use serde_json::json;
 use crate::WsState;
 use crate::ws::{DriverStart, StillWanted};
 
-const PASS_EVERY: Duration = Duration::from_secs(5);
+/// The longest a pass waits with no change: a parked call lapses after 24 hours.
+const PASS_EVERY: Duration = Duration::from_secs(300);
 const WEB_SCOPE_PREFIX: &str = "web:";
 /// The engagement the inbox writes when the owner approves.
 const APPROVED: &str = "approved";
@@ -46,11 +47,10 @@ pub(crate) fn look_now() {
 
 pub(crate) fn spawn_owner_resume(state: Arc<WsState>) {
     tokio::spawn(async move {
-        let mut pass = tokio::time::interval(PASS_EVERY);
-        pass.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut changes = state.db.changes();
         loop {
             tokio::select! {
-                _ = pass.tick() => {}
+                _ = changes.wait(PASS_EVERY) => {}
                 () = ANSWERED.notified() => {}
             }
             run_pass(&state, chrono::Utc::now().timestamp()).await;

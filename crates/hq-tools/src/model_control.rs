@@ -107,7 +107,7 @@ impl HqTool for CopilotModelsTool {
                  (COPILOT_GITHUB_TOKEN, GH_TOKEN or GITHUB_TOKEN, or an authenticated gh) on the machine HQ runs on."
             ),
         };
-        let config = HqConfig::load().unwrap_or_default();
+        let config = HqConfig::load_cached().unwrap_or_default();
         let primary = config.backends.primary.clone();
         let total = summaries.len();
         let models: Vec<Value> = summaries
@@ -173,7 +173,7 @@ impl HqTool for CopilotCreditsTool {
 
     async fn execute(&self, args: Value) -> Result<Value> {
         let refresh = args.get("refresh").and_then(Value::as_bool).unwrap_or(true);
-        let config = HqConfig::load().unwrap_or_default();
+        let config = HqConfig::load_cached().unwrap_or_default();
         if !copilot_active(&config) {
             return Ok(
                 json!({ "active": false, "note": "No Copilot backend is enabled in the backend chain." }),
@@ -397,7 +397,7 @@ impl HqTool for ModelSwitchTool {
             crate::owner_attestation::require(&args)?;
             return apply_background(wanted, &args).await;
         }
-        let config = HqConfig::load().unwrap_or_default();
+        let config = HqConfig::load_cached().unwrap_or_default();
         let before = resolve_session_model(&config);
         let chain: Vec<Value> = config
             .backends
@@ -448,7 +448,7 @@ pub fn background_arg(args: &Value) -> Option<&str> {
 
 async fn apply_background(wanted: &str, args: &Value) -> Result<Value> {
     let flag = |key: &str| args.get(key).and_then(Value::as_bool);
-    let current = HqConfig::load()
+    let current = HqConfig::load_cached()
         .unwrap_or_default()
         .backends
         .background_scope;
@@ -491,7 +491,7 @@ pub fn describe_switch(args: &Value) -> Option<String> {
     if name.is_empty() {
         return None;
     }
-    let config = HqConfig::load().unwrap_or_default();
+    let config = HqConfig::load_cached().unwrap_or_default();
     let before = resolve_session_model(&config);
     Some(format!(
         "If approved, it makes `{name}` HQ's primary model for every chat from the next message \
@@ -527,7 +527,7 @@ pub async fn switch_primary(
     catalog: Option<&[CopilotModelInfo]>,
 ) -> Result<SwitchOutcome> {
     let _one_at_a_time = SWITCH_LOCK.lock().await;
-    let config = HqConfig::load().unwrap_or_default();
+    let config = HqConfig::load_cached().unwrap_or_default();
     let lent = picker::Lent::of(&config);
     // What turns run on now: a model a paired computer lends leads the chain while it is on.
     let before = match &lent.front {
@@ -598,7 +598,7 @@ pub async fn switch_primary(
     if leaving_lent {
         set_lent_off(&HqConfig::bridge_dir(), true)?;
     }
-    let after_config = HqConfig::load().unwrap_or_default();
+    let after_config = HqConfig::load_cached().unwrap_or_default();
     let after = resolve_session_model(&after_config);
     // Let go of the local model that was in use, so a computer does not hold it for nobody.
     release_previous(&config, &lent, &after_config).await;
@@ -631,7 +631,7 @@ pub async fn set_background(
     catalog: Option<&[CopilotModelInfo]>,
 ) -> Result<BackgroundOutcome> {
     let _one_at_a_time = SWITCH_LOCK.lock().await;
-    let config = HqConfig::load().unwrap_or_default();
+    let config = HqConfig::load_cached().unwrap_or_default();
     let scope = scope.unwrap_or_else(|| config.backends.background_scope.clone());
     let mut declared = None;
     let backend = match name.map(str::trim) {
@@ -648,7 +648,7 @@ pub async fn set_background(
         },
     };
     hq_core::config::model_switch::set_background_backend(&backend, &scope)?;
-    let after = HqConfig::load().unwrap_or_default();
+    let after = HqConfig::load_cached().unwrap_or_default();
     let model = after
         .backends
         .background_entry()
@@ -878,7 +878,7 @@ mod tests {
             .unwrap();
         assert!(first.changed && first.declared.is_some());
         assert_eq!(first.backend, "claude-sonnet-5-1m");
-        let saved = HqConfig::load().unwrap();
+        let saved = HqConfig::load_cached().unwrap();
         assert_eq!(saved.backends.primary, "claude-sonnet-5-1m");
         assert_eq!(saved.backends.fallbacks, ["copilot", "luna"]);
         assert_eq!(resolve_session_model(&saved), "claude-sonnet-5-1m");
@@ -888,20 +888,20 @@ mod tests {
             .unwrap();
         assert!(!again.changed, "picking what is in use changes nothing");
         assert_eq!(
-            HqConfig::load().unwrap().backends.backends.len(),
+            HqConfig::load_cached().unwrap().backends.backends.len(),
             3,
             "a repeat pick does not declare it again"
         );
 
         let back = switch_primary("copilot", Some(&catalog)).await.unwrap();
         assert!(back.changed && back.declared.is_none());
-        assert_eq!(HqConfig::load().unwrap().backends.primary, "copilot");
+        assert_eq!(HqConfig::load_cached().unwrap().backends.primary, "copilot");
 
         let err = switch_primary("not-a-model", Some(&catalog))
             .await
             .unwrap_err();
         assert!(err.to_string().contains("neither a declared backend"));
-        assert_eq!(HqConfig::load().unwrap().backends.primary, "copilot");
+        assert_eq!(HqConfig::load_cached().unwrap().backends.primary, "copilot");
 
         // A model a paired computer lends leads the chain until the owner picks another one.
         let bridge = HqConfig::bridge_dir();
@@ -917,7 +917,7 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
-        let lent = || picker::Lent::of(&HqConfig::load().unwrap());
+        let lent = || picker::Lent::of(&HqConfig::load_cached().unwrap());
         assert_eq!(lent().front.unwrap().name, "laptop");
 
         // Picking the configured primary while the lent model leads turns the lent model off,
@@ -933,7 +933,7 @@ mod tests {
         );
         assert_eq!(off.active_model, "claude-sonnet-5");
         assert!(lent().front.is_none() && lent().all.len() == 1);
-        assert_eq!(HqConfig::load().unwrap().backends.primary, "copilot");
+        assert_eq!(HqConfig::load_cached().unwrap().backends.primary, "copilot");
         let same = switch_primary("copilot", Some(&catalog)).await.unwrap();
         assert!(!same.changed);
 
@@ -948,7 +948,7 @@ mod tests {
         // Picking another configured model while it leads moves the primary and turns it off.
         let moved = switch_primary("luna", Some(&catalog)).await.unwrap();
         assert!(moved.changed);
-        assert_eq!(HqConfig::load().unwrap().backends.primary, "luna");
+        assert_eq!(HqConfig::load_cached().unwrap().backends.primary, "luna");
         assert!(lent().front.is_none());
     }
 
@@ -986,7 +986,7 @@ mod tests {
         )];
 
         // Appears in GET /api/models (picker::build_list) and is active.
-        let cfg = HqConfig::load().unwrap();
+        let cfg = HqConfig::load_cached().unwrap();
         let list = picker::build_list(
             &cfg,
             &picker::Catalog {
@@ -1011,7 +1011,7 @@ mod tests {
         assert!(to_copilot.changed);
         assert_eq!(to_copilot.backend, "claude-sonnet-5-1m");
         assert_eq!(
-            HqConfig::load().unwrap().backends.primary,
+            HqConfig::load_cached().unwrap().backends.primary,
             "claude-sonnet-5-1m"
         );
 
@@ -1019,7 +1019,10 @@ mod tests {
         let back = switch_primary("opencode-go", Some(&catalog)).await.unwrap();
         assert!(back.changed);
         assert_eq!(back.backend, "opencode-go");
-        assert_eq!(HqConfig::load().unwrap().backends.primary, "opencode-go");
+        assert_eq!(
+            HqConfig::load_cached().unwrap().backends.primary,
+            "opencode-go"
+        );
         assert_eq!(back.active_model, "deepseek-v4.1-flash");
     }
 

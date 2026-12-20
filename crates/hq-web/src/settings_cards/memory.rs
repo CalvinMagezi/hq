@@ -16,7 +16,7 @@ use crate::WsState;
 const RECALL: &str = "daemon.memory_recall";
 
 pub(super) fn view(state: &WsState) -> CardView {
-    let config_default = HqConfig::load()
+    let config_default = HqConfig::load_cached()
         .map(|c| c.daemon.memory_consolidation)
         .unwrap_or(false);
     let mut list = vec![

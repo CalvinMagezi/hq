@@ -198,7 +198,7 @@ struct GithubBackend {
 
 impl Backend for GithubBackend {
     fn env(&self) -> Result<Env> {
-        let cfg = hq_core::config::HqConfig::load()?;
+        let cfg = hq_core::config::HqConfig::load_cached()?;
         let app = super::app::AppClient::standard()?;
         Ok(Env {
             steps: Arc::new(Live::new(

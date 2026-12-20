@@ -9,16 +9,12 @@
 //! history as a live reply.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use hq_agent::followup::{self, Followup};
 use hq_db::Database;
 
 use crate::native_run::ChatKey;
 use crate::watch_scheduler::{WatchSurface, claim_chat};
-
-/// Short enough that a settled child is picked up well inside a minute.
-const PASS_EVERY: Duration = Duration::from_secs(10);
 
 const INSTRUCTIONS_TAIL: &str = "\n\n## Sub-agent follow-up turn\nThis turn was started by HQ itself because delegated work reported back. The user is not watching live. Anything you return is delivered to the chat when the turn finishes.";
 
@@ -32,13 +28,32 @@ pub(crate) async fn run_subagent_followups<K: ChatKey>(
         std::process::id(),
         uuid::Uuid::new_v4()
     );
-    let mut pass = tokio::time::interval(PASS_EVERY);
+    let mut changes = db.changes();
     loop {
-        pass.tick().await;
-        let cfg = crate::native_run::load_config("subagent followup").collaboration;
-        for f in followup::claim_followups(&db, &cfg, surface.platform, &claimant) {
-            deliver(&surface, &db, f).await;
+        // Most passes find nothing: look first, and skip reading the configuration then.
+        if followup::any_due(&db, surface.platform) {
+            let cfg = crate::native_run::load_config("subagent followup").collaboration;
+            for f in followup::claim_followups(&db, &cfg, surface.platform, &claimant) {
+                deliver(&surface, &db, f).await;
+            }
         }
+        // A settled child writes an event and wakes this at once. Otherwise sleep until the
+        // soonest retry or stale claim, and never past ten minutes. It used to look every 10 s.
+        let next = db
+            .with_conn(|c| {
+                hq_db::subagent_runs::next_due_in(
+                    c,
+                    surface.platform,
+                    chrono::Utc::now().timestamp(),
+                )
+            })
+            .unwrap_or(Some(60));
+        changes
+            .wait(hq_db::changes::sleep_until(
+                next,
+                hq_db::changes::IDLE_FALLBACK,
+            ))
+            .await;
     }
 }
 

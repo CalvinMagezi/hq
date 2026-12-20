@@ -565,7 +565,7 @@ pub(crate) fn load_system_prompt_with_env(vault: &VaultClient) -> String {
     // primary model (e.g. Copilot's `gemini-3.8-flash`) never reached this
     // string: the agent asserted its stale `default_model` identity even
     // while actually streaming from the chain's real primary.
-    let config = hq_core::config::HqConfig::load().unwrap_or_default();
+    let config = hq_core::config::HqConfig::load_cached().unwrap_or_default();
     let identity = hq_core::config::runtime_identity_block(&config);
 
     let vault_path_str = vault_path.display().to_string();

@@ -40,7 +40,7 @@ impl<'a> S1Context<'a> {
         if let Some(repos) = self.allowed_repos {
             return repos.to_vec();
         }
-        hq_core::config::HqConfig::load()
+        hq_core::config::HqConfig::load_cached()
             .map(|c| c.github_write.repos)
             .unwrap_or_default()
     }
@@ -644,7 +644,7 @@ fn normal_sandbox(tool: &str, args: &Value, db: Option<&Database>, now: i64) -> 
 }
 
 fn valid_command_policy(tool: &str, args: &Value, db: Option<&Database>) -> bool {
-    let configured = hq_core::config::HqConfig::load()
+    let configured = hq_core::config::HqConfig::load_cached()
         .map(|c| c.agent_host.command_policies)
         .unwrap_or_default();
     if let Some(raw) = args

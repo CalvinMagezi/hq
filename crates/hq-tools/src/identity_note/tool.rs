@@ -117,7 +117,7 @@ impl HqTool for IdentityNoteTool {
             "refresh" => {
                 let db = self.db.clone();
                 let changed = tokio::task::spawn_blocking(move || {
-                    let config = hq_core::config::HqConfig::load().unwrap_or_default();
+                    let config = hq_core::config::HqConfig::load_cached().unwrap_or_default();
                     refresh(&vault, &can_do_lines(&config), &doing_lines(&db), now)
                 })
                 .await??;

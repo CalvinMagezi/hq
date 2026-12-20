@@ -17,27 +17,31 @@ use tracing::{info, warn};
 
 const WORKER_MAILBOX: &str = "agent-worker";
 const REASON_TIMEOUT_SECS: u64 = 60;
-/// How often the dedicated worker loop drains the mailbox. Short enough for
-/// near-real-time event handling, long enough to be negligible when idle.
-const WORKER_LOOP_INTERVAL_SECS: u64 = 20;
+/// The longest the dedicated worker loop goes without draining the mailbox. A message delivered
+/// by this process wakes it at once (`hq_core::mailbox::arrivals`); this is the net for one
+/// another process wrote. It used to look every 20 s.
+const WORKER_LOOP_INTERVAL_SECS: u64 = 300;
 
 /// Dedicated background loop for event reasoning. Spawned once at daemon start
 /// so it runs independently of the sequential task scheduler, and slow tasks
 /// (memory consolidation, embeddings) can never delay inbound events.
 pub async fn run_agent_worker_loop(vault_path: PathBuf) {
-    let mut interval =
-        tokio::time::interval(std::time::Duration::from_secs(WORKER_LOOP_INTERVAL_SECS));
     info!(
         interval_secs = WORKER_LOOP_INTERVAL_SECS,
         "agent-worker: dedicated reasoning loop started"
     );
     loop {
-        interval.tick().await;
+        // Armed before the drain, so a message that arrives during it wakes the next wait.
+        let arrived = hq_core::mailbox::arrivals().notified();
+        tokio::pin!(arrived);
+        arrived.as_mut().enable();
         match run_agent_worker_cycle(&vault_path).await {
             Ok(n) if n > 0 => info!(processed = n, "agent-worker: reasoned events"),
             Ok(_) => {}
             Err(e) => warn!(error = %e, "agent-worker: cycle failed"),
         }
+        let net = std::time::Duration::from_secs(WORKER_LOOP_INTERVAL_SECS);
+        let _ = tokio::time::timeout(net, arrived).await;
     }
 }
 
@@ -57,7 +61,7 @@ pub async fn run_agent_worker_cycle(vault_path: &Path) -> anyhow::Result<usize> 
             Err(e) => {
                 // receive_messages already deleted the file; re-enqueue so a
                 // transient failure (disk, relay) retries instead of losing the event.
-                let _ = mailbox::send_message(vault_path, &msg);
+                let _ = mailbox::send_message_quietly(vault_path, &msg);
                 warn!(error = %e, from = %msg.from, "agent-worker: processing failed, requeued");
             }
         }
@@ -81,15 +85,17 @@ async fn process_event(
         // The ingest layer only forwards raw email fields; the structured
         // CLASSIFICATION/SUMMARY/DRAFT prompt is built here and must reach the
         // model verbatim, or parse_triage finds no sections.
-        let identity = hq_core::config::HqConfig::load().ok().and_then(|cfg| {
-            let company_id = msg.meta.get("company_id").map(String::as_str).unwrap_or("");
-            let co = if company_id.is_empty() {
-                cfg.default_company_config().cloned()
-            } else {
-                cfg.company_by_id(company_id).cloned()
-            }?;
-            Some((co.identity.contact_name, co.identity.role, co.name))
-        });
+        let identity = hq_core::config::HqConfig::load_cached()
+            .ok()
+            .and_then(|cfg| {
+                let company_id = msg.meta.get("company_id").map(String::as_str).unwrap_or("");
+                let co = if company_id.is_empty() {
+                    cfg.default_company_config().cloned()
+                } else {
+                    cfg.company_by_id(company_id).cloned()
+                }?;
+                Some((co.identity.contact_name, co.identity.role, co.name))
+            });
         let identity_ref = identity
             .as_ref()
             .map(|(a, b, c)| (a.as_str(), b.as_str(), c.as_str()));

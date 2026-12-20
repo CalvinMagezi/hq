@@ -318,7 +318,7 @@ pub fn check_host(name: &str) -> serde_json::Value {
 
 /// What to check when a host does not answer, for the transport the host is configured with.
 fn unreachable_hint(name: &str) -> &'static str {
-    let tcp = hq_core::config::HqConfig::load()
+    let tcp = hq_core::config::HqConfig::load_cached()
         .ok()
         .and_then(|c| c.agent_host.hosts.get(name).map(|h| h.transport))
         == Some(hq_core::config::HostTransport::Tcp);

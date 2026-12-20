@@ -449,7 +449,7 @@ fn sleep_window(state: &WsState, now: DateTime<Utc>) -> Option<pulse::Sleep> {
 
 /// When the lanes HQ's own brain spends are usable again, if any is at its block line.
 fn brain_free_at(state: &WsState, now: i64) -> Option<i64> {
-    let cfg = hq_core::config::HqConfig::load().ok()?;
+    let cfg = hq_core::config::HqConfig::load_cached().ok()?;
     let lanes: Vec<&str> = hq_tools::harness_session::brain_guard::brain_meters(&cfg)
         .iter()
         .map(|m| match m {

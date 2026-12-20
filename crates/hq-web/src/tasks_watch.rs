@@ -2,15 +2,12 @@
 //!
 //! `tasks_api.rs` broadcasts its own writes, but a task written by an agent tool
 //! (a relay session or `/mcp`) has no REST request to broadcast from. Those run
-//! in this process, so `hq_db::tasks::on_change` wakes the watcher at once. A
-//! slow poll remains for writers in other processes, such as the stdio `hq mcp`.
+//! in this process, and the database's change hub (`hq_db::changes`) wakes the watcher at once.
+//! Writers in other processes, such as the stdio `hq mcp`, are found within seconds while a
+//! client is connected.
 
 use crate::WsState;
 use std::sync::Arc;
-use std::time::Duration;
-use tokio::sync::Notify;
-
-const OTHER_PROCESS_POLL: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct TasksSnapshot {
@@ -57,13 +54,13 @@ fn take_tasks_snapshot(db: &hq_db::Database) -> TasksSnapshot {
 }
 
 pub(crate) fn spawn_tasks_watcher(state: Arc<WsState>) {
-    let wake = Arc::new(Notify::new());
-    let hook_wake = wake.clone();
-    hq_db::tasks::on_change(move || hook_wake.notify_one());
     tokio::spawn(async move {
         let mut last = take_tasks_snapshot(&state.db);
+        // Any write in this process, and another process's within seconds, wakes it; it looks
+        // anyway every ten minutes. It used to look every 30 s.
+        let mut changes = state.db.changes();
         loop {
-            let _ = tokio::time::timeout(OTHER_PROCESS_POLL, wake.notified()).await;
+            changes.wait(hq_db::changes::IDLE_FALLBACK).await;
             let current = take_tasks_snapshot(&state.db);
             if current == last {
                 continue;
@@ -83,6 +80,7 @@ pub(crate) fn spawn_tasks_watcher(state: Arc<WsState>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     #[tokio::test]
     async fn an_in_process_write_is_broadcast_without_waiting_for_the_poll() {

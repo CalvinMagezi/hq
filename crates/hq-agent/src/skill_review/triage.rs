@@ -57,8 +57,8 @@ pub(super) fn run_throttled(vault_path: &Path) {
         *last = Some(Instant::now());
     }
     // An unreadable config holds everything, as the review does.
-    let write_approval =
-        hq_core::config::HqConfig::load().map_or(true, |c| c.governance.skills_write_approval);
+    let write_approval = hq_core::config::HqConfig::load_cached()
+        .map_or(true, |c| c.governance.skills_write_approval);
     match triage(vault_path, write_approval, false) {
         Ok(t) if t != Triage::default() => tracing::info!(?t, "skill triage"),
         Ok(_) => {}

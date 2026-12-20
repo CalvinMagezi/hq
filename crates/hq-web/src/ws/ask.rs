@@ -160,7 +160,7 @@ async fn start_ask_turn(state: &Arc<WsState>, req: &AskStart<'_>) -> Result<Stri
     if turns.contains_key(req.thread_id) {
         bail!(BUSY);
     }
-    let config = hq_core::config::HqConfig::load()
+    let config = hq_core::config::HqConfig::load_cached()
         .ok()
         .map(Arc::new)
         .or_else(|| state.hq_config.clone())

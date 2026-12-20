@@ -390,7 +390,7 @@ pub async fn read_for_card(
         open: &open,
         made: HashMap::new(),
     };
-    let cfg = match HqConfig::load() {
+    let cfg = match HqConfig::load_cached() {
         Ok(c) => c.agent_host.publish,
         Err(e) => return Readiness::NoHost(format!("HQ's settings could not be read: {e}")),
     };
@@ -559,7 +559,7 @@ impl HqTool for PrMergeTool {
         }
         let reqs = requests(&args)?;
         let host_arg = plain_host(&args)?;
-        let cfg = HqConfig::load()?.agent_host.publish;
+        let cfg = HqConfig::load_cached()?.agent_host.publish;
         let open = |name: Option<&str>| crate::agent_host::host(name);
         let mut hosts = Hosts {
             open: &open,

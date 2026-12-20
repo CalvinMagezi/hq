@@ -50,7 +50,7 @@ pub(crate) fn session_json(conn: &Connection, row: &HarnessSessionRow) -> anyhow
         "pending_wake": row.pm_wake,
         // Where a finished helper stands: done and waiting for HQ, closing by itself, or kept open.
         "settle": registry::settle::view(conn, row, &|| {
-            hq_core::config::HqConfig::load()
+            hq_core::config::HqConfig::load_cached()
                 .map(|c| c.agent_host.settle().2)
                 .unwrap_or(600)
         })?,
@@ -93,7 +93,7 @@ fn checkout_view(conn: &Connection, row: &HarnessSessionRow) -> (Option<String>,
 /// The quota ring of the helper's lane: allowance left in its limiting window, from the newest
 /// reading HQ has. `null` when the lane has no reading (HQ then shows no ring).
 fn quota_ring(conn: &Connection, row: &HarnessSessionRow) -> Value {
-    let Ok(cfg) = hq_core::config::HqConfig::load() else {
+    let Ok(cfg) = hq_core::config::HqConfig::load_cached() else {
         return Value::Null;
     };
     let Some(lane) = hq_tools::lane_gate::lane_for(&cfg.agent_host, &row.harness) else {

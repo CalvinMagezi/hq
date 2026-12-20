@@ -1,4 +1,4 @@
-//! Daemon scheduler — interval-based task execution with 5-second tick.
+//! Daemon scheduler — interval-based task execution that sleeps until the next deadline.
 //!
 //! Phase 1 hardening (inspired by Claude Code's Kairos daemon):
 //! - Instance lock: prevents double-fire from concurrent daemons
@@ -7,6 +7,7 @@
 
 pub mod helpers;
 mod note_repair;
+mod schedule;
 pub mod tasks_periodic;
 pub mod tasks_slow;
 #[cfg(target_os = "linux")]
@@ -24,9 +25,7 @@ use std::time::Duration;
 use tracing::{debug, info, warn};
 
 use helpers::ensure_dir;
-
-/// Tick interval for the main daemon loop.
-const TICK_INTERVAL: Duration = Duration::from_secs(5);
+use schedule::Every;
 
 // ─── DaemonTask definition ───────────────────────────────────
 
@@ -43,9 +42,22 @@ pub struct DaemonTask {
     /// which is for a run that actually failed. See `TaskUnconfigured`.
     pub skipped_count: u64,
     pub last_error: Option<String>,
+    /// A due time that replaces `last_run + interval` while it is set, for a task whose next
+    /// work is in the database (a reminder). Cleared when the task runs.
+    pub deadline: Option<tokio::time::Instant>,
 }
 
 impl DaemonTask {
+    /// When this task is next due.
+    pub fn due_at(&self) -> tokio::time::Instant {
+        self.deadline.unwrap_or(self.last_run + self.interval)
+    }
+
+    /// Whether it is due now, or close enough to share this wake.
+    pub fn is_due(&self, now: tokio::time::Instant) -> bool {
+        self.due_at() <= now + schedule::SLACK
+    }
+
     pub fn new(name: &'static str, interval: Duration, timeout: Duration) -> Self {
         Self {
             name,
@@ -58,6 +70,7 @@ impl DaemonTask {
             timeout_count: 0,
             skipped_count: 0,
             last_error: None,
+            deadline: None,
         }
     }
 
@@ -81,6 +94,7 @@ impl DaemonTask {
             timeout_count: 0,
             skipped_count: 0,
             last_error: None,
+            deadline: None,
         }
     }
 }
@@ -184,9 +198,9 @@ pub async fn run_daemon(
     }
     let mut tasks = scheduled_tasks(&config);
     let (mut task_state, missed) = load_task_state(&vault_path, &tasks);
-    let mut save_ticker = TickCounter::every_secs(STATE_SAVE_INTERVAL_SECS);
-    let mut status_ticker = TickCounter::every_secs_first_now(STATUS_WRITE_INTERVAL_SECS);
-    let mut lock_ticker = TickCounter::every_secs(LOCK_TOUCH_INTERVAL_SECS);
+    let mut save_ticker = Every::secs(STATE_SAVE_INTERVAL_SECS);
+    let mut status_ticker = Every::secs_first_now(STATUS_WRITE_INTERVAL_SECS);
+    let mut lock_ticker = Every::secs(LOCK_TOUCH_INTERVAL_SECS);
     let mut status_files = StatusFiles::default();
 
     write_cron_schedule(&vault_path, &tasks);
@@ -195,22 +209,34 @@ pub async fn run_daemon(
     info!(
         tasks = tasks.len(),
         missed,
-        "daemon: scheduler running ({} tasks, {}s tick, {} missed)",
+        "daemon: scheduler running ({} tasks, sleeping until the next is due, {} missed)",
         tasks.len(),
-        TICK_INTERVAL.as_secs(),
         missed,
     );
 
-    let mut interval = tokio::time::interval(TICK_INTERVAL);
+    // A write in this process may move a deadline (a reminder set from chat), so a change wakes
+    // the loop to look at them again; nothing else does between deadlines.
+    let mut changes = db.changes();
+    set_deadlines(&mut tasks, &db);
     loop {
+        let wake = schedule::earliest(
+            tasks.iter().map(DaemonTask::due_at).chain([
+                lock_ticker.next(),
+                save_ticker.next(),
+                status_ticker.next(),
+                reloader.next(),
+            ]),
+            tokio::time::Instant::now(),
+        );
         tokio::select! {
-            _ = interval.tick() => {
+            _ = tokio::time::sleep_until(wake) => {
                 if lock_ticker.fire()
                     && let Err(e) = lock.heartbeat()
                 {
                     warn!("daemon: lock heartbeat failed: {e}");
                 }
                 run_due_tasks(&mut tasks, &mut task_state, &vault_path, &db, &config).await;
+                set_deadlines(&mut tasks, &db);
                 if save_ticker.fire()
                     && let Err(e) = task_state.save(&vault_path)
                 {
@@ -227,6 +253,9 @@ pub async fn run_daemon(
                     );
                 }
             }
+            _ = changes.wait(Duration::from_secs(86400)) => {
+                set_deadlines(&mut tasks, &db);
+            }
             _ = shutdown.wait() => {
                 info!("daemon: shutdown signal received, cleaning up");
                 break;
@@ -240,37 +269,6 @@ pub async fn run_daemon(
     lock.release();
     info!("daemon: stopped cleanly");
     Ok(())
-}
-
-/// Counts ticks and fires once per `n` of them.
-struct TickCounter {
-    ticks: u64,
-    every: u64,
-}
-
-impl TickCounter {
-    fn every_secs(secs: u64) -> Self {
-        Self {
-            ticks: 0,
-            every: (secs / TICK_INTERVAL.as_secs()).max(1),
-        }
-    }
-
-    /// Like [`Self::every_secs`], but the first call fires, so a report exists right after start.
-    fn every_secs_first_now(secs: u64) -> Self {
-        let mut counter = Self::every_secs(secs);
-        counter.ticks = counter.every - 1;
-        counter
-    }
-
-    fn fire(&mut self) -> bool {
-        self.ticks += 1;
-        if self.ticks < self.every {
-            return false;
-        }
-        self.ticks = 0;
-        true
-    }
 }
 
 /// The scheduled tasks `profile: lite` keeps: housekeeping on the vault and its database, and the
@@ -317,6 +315,53 @@ const MOBILE_REMOVED_DAEMON_TASKS: &[&str] = &["disk-watchdog"];
 /// either, it reads GitHub for evidence and records verdicts.
 const MOBILE_DATA_SAVER_REMOVED_DAEMON_TASKS: &[&str] =
     &["memory-consolidation", "inbox-triage", "email-poll"];
+
+/// The tasks a phone runs only while a computer is paired: they supervise coding-agent sessions,
+/// ask hosts for usage and builds, dispatch stack work and verify pull requests on one. With
+/// none paired each is a wake that finds nothing. Checked when the task falls due, so pairing a
+/// computer starts them again within a minute, with no restart.
+const MOBILE_NEEDS_HOST_DAEMON_TASKS: &[&str] = &[
+    "session-supervisor",
+    "stack-dispatch",
+    "lane-quotas",
+    "harness-usage",
+    "verify-dispatch",
+    "verify-audit",
+    "verify-briefing",
+];
+
+/// Whether this hub has a computer paired beyond its own built-in host.
+fn any_host_paired() -> bool {
+    hq_tools::agent_host::native_host_names().len() > 1
+}
+
+/// Sets the due time of the tasks whose next work the database knows, so they run when it is
+/// due and not on a timer. Today that is the reminders: the soonest `due_at`, a retry in 30 s for
+/// one that failed to ring, and an hour when none is waiting (setting one wakes the daemon).
+fn set_deadlines(tasks: &mut [DaemonTask], db: &Database) {
+    let now = tokio::time::Instant::now();
+    let now_ts = chrono::Utc::now().timestamp();
+    for task in tasks.iter_mut().filter(|t| t.name == "reminders") {
+        // Not run yet: it is due at once, so a reminder that came due while HQ was down rings now.
+        if task.run_count == 0 && task.error_count == 0 && task.skipped_count == 0 {
+            continue;
+        }
+        let next = hq_db::reminders::next_due_at(db).unwrap_or(None);
+        task.deadline = Some(now + reminder_wait(next, now_ts));
+    }
+}
+
+/// How long until the reminders task should look, given the soonest active reminder's time.
+fn reminder_wait(next_due_at: Option<i64>, now_ts: i64) -> Duration {
+    const RETRY: Duration = Duration::from_secs(30);
+    const NONE_WAITING: Duration = Duration::from_secs(3600);
+    match next_due_at {
+        None => NONE_WAITING,
+        // Due already: it was tried (or is being) and is still active, so try again in a bit.
+        Some(at) if at <= now_ts => RETRY,
+        Some(at) => Duration::from_secs((at - now_ts) as u64).min(NONE_WAITING),
+    }
+}
 
 /// The tasks the scheduler runs for `config`.
 fn scheduled_tasks(config: &HqConfig) -> Vec<DaemonTask> {
@@ -385,7 +430,7 @@ fn apply_reload(
 struct ConfigReloader {
     path: std::path::PathBuf,
     mtime: Option<std::time::SystemTime>,
-    ticker: TickCounter,
+    ticker: Every,
 }
 
 impl ConfigReloader {
@@ -395,8 +440,13 @@ impl ConfigReloader {
         Self {
             path,
             mtime,
-            ticker: TickCounter::every_secs(CONFIG_RELOAD_INTERVAL_SECS),
+            ticker: Every::secs(CONFIG_RELOAD_INTERVAL_SECS),
         }
+    }
+
+    /// When it next looks at the file.
+    fn next(&self) -> tokio::time::Instant {
+        self.ticker.next()
     }
 
     fn poll(&mut self, config: &mut HqConfig) {
@@ -470,7 +520,10 @@ fn run_startup_hooks(config: &HqConfig, vault_path: &Path, db: &Database) {
 
     // Keeps _system/MACHINE.md current so every system prompt can state which
     // CLIs this host actually has, instead of the agent guessing.
-    hq_daemon::spawn_machine_profile_loop(vault_path.to_path_buf());
+    hq_daemon::spawn_machine_profile_loop(
+        vault_path.to_path_buf(),
+        hq_daemon::machine_profile::refresh_interval(config.profile.is_mobile()),
+    );
 }
 
 /// Every scheduled task; the timeout is derived from the interval tier.
@@ -516,7 +569,7 @@ fn default_tasks() -> Vec<DaemonTask> {
         // Keeps the safety reserve beside the database made while there is room, and says so, once
         // a day at most, when storage is too low to hold it. Every edition: it is the phone's
         // storage that runs out first.
-        DaemonTask::with_default_timeout("disk-reserve", Duration::from_secs(30)),
+        DaemonTask::with_default_timeout("disk-reserve", Duration::from_secs(120)),
         // HQ Suite storage: orphan pictures, aged-out originals, the budget (`suite.governor`).
         DaemonTask::with_default_timeout("suite-governor", Duration::from_secs(21600)),
         // Scheduled PDF and PNG snapshots of listed dashboard notes. Off unless
@@ -621,11 +674,22 @@ async fn run_due_tasks(
     config: &HqConfig,
 ) {
     let now = tokio::time::Instant::now();
+    // Asked at most once a pass, and only on a phone with a gated task due.
+    let mut hosts_paired: Option<bool> = None;
     for task in tasks.iter_mut() {
-        if now.duration_since(task.last_run) < task.interval {
+        if !task.is_due(now) {
             continue;
         }
         task.last_run = now;
+        task.deadline = None;
+        if config.profile.is_mobile()
+            && MOBILE_NEEDS_HOST_DAEMON_TASKS.contains(&task.name)
+            && !*hosts_paired.get_or_insert_with(any_host_paired)
+        {
+            debug!(task = task.name, "daemon: no computer paired, task not run");
+            task.skipped_count += 1;
+            continue;
+        }
         debug!(task = task.name, "daemon: running task");
         let start = std::time::Instant::now();
         let outcome = tokio::time::timeout(
@@ -1324,26 +1388,52 @@ mod lite_tests {
 mod status_tests {
     use super::*;
 
-    /// The status files are written on the first tick, then once a minute: 12 ticks of 5 seconds.
+    /// The status files are written at once, then once a minute.
     #[test]
     fn the_status_files_are_written_at_once_and_then_once_a_minute() {
-        let mut ticker = TickCounter::every_secs_first_now(STATUS_WRITE_INTERVAL_SECS);
-        let fired: Vec<bool> = (0..25).map(|_| ticker.fire()).collect();
-        let at: Vec<usize> = fired
-            .iter()
-            .enumerate()
-            .filter_map(|(i, f)| f.then_some(i))
-            .collect();
-        let gap = (STATUS_WRITE_INTERVAL_SECS / TICK_INTERVAL.as_secs()) as usize;
-        assert_eq!(at, vec![0, gap, 2 * gap]);
+        let mut timer = Every::secs_first_now(STATUS_WRITE_INTERVAL_SECS);
+        let t0 = tokio::time::Instant::now();
+        let at = |s| t0 + Duration::from_secs(s);
+        assert!(timer.fire_at(at(0)));
+        assert!(!timer.fire_at(at(30)));
+        assert!(timer.fire_at(at(61)));
+        assert!(!timer.fire_at(at(100)));
+        assert!(timer.fire_at(at(122)));
     }
 
     #[test]
-    fn a_plain_counter_still_waits_a_full_period_before_its_first_fire() {
-        let mut ticker = TickCounter::every_secs(STATE_SAVE_INTERVAL_SECS);
-        let gap = (STATE_SAVE_INTERVAL_SECS / TICK_INTERVAL.as_secs()) as usize;
-        assert!((0..gap - 1).all(|_| !ticker.fire()));
-        assert!(ticker.fire());
+    fn a_plain_timer_still_waits_a_full_period_before_its_first_fire() {
+        let t0 = tokio::time::Instant::now();
+        let mut timer = Every::secs_from(STATE_SAVE_INTERVAL_SECS, t0);
+        assert!(!timer.fire_at(t0 + Duration::from_secs(10)));
+        assert!(timer.fire_at(t0 + Duration::from_secs(STATE_SAVE_INTERVAL_SECS)));
+    }
+
+    /// Nothing waiting means an hour's sleep, since setting a reminder wakes the daemon; a due one
+    /// that is still active is retried in 30 s and not in a tight loop; a later one is waited for.
+    #[test]
+    fn the_reminders_task_wakes_when_the_next_reminder_is_due() {
+        assert_eq!(reminder_wait(None, 1000), Duration::from_secs(3600));
+        assert_eq!(reminder_wait(Some(900), 1000), Duration::from_secs(30));
+        assert_eq!(reminder_wait(Some(1000), 1000), Duration::from_secs(30));
+        assert_eq!(reminder_wait(Some(1090), 1000), Duration::from_secs(90));
+        assert_eq!(
+            reminder_wait(Some(1_000_000), 1000),
+            Duration::from_secs(3600)
+        );
+    }
+
+    /// A phone with no computer paired skips the host tasks; a paired one, and every other
+    /// edition, does not.
+    #[test]
+    fn host_tasks_are_the_ones_that_need_a_computer() {
+        for name in MOBILE_NEEDS_HOST_DAEMON_TASKS {
+            assert!(
+                default_tasks().iter().any(|t| t.name == *name),
+                "{name} is not a scheduled task"
+            );
+        }
+        assert!(!MOBILE_NEEDS_HOST_DAEMON_TASKS.contains(&"reminders"));
     }
 
     /// The status table quotes each task's last error, cut to 60 characters. Errors here carry

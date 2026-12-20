@@ -43,7 +43,7 @@ pub fn changes_hq(args: &Value) -> bool {
 /// The defaults a charter takes when the call names none: the owner's `charters:` config. Read
 /// by the card and by `start` the same way, so the card shows what will be made.
 fn defaults() -> ChartersConfig {
-    hq_core::config::HqConfig::load()
+    hq_core::config::HqConfig::load_cached()
         .map(|c| c.charters)
         .unwrap_or_default()
 }

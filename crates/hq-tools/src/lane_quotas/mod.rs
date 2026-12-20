@@ -445,7 +445,7 @@ impl HqTool for LaneQuotasTool {
             lane: named("lane"),
         };
         let db = self.db.clone();
-        let cfg = HqConfig::load()?;
+        let cfg = HqConfig::load_cached()?;
         let report = blocking(move || read_all(&db, &cfg, &opts)).await??;
         Ok(serde_json::to_value(report)?)
     }

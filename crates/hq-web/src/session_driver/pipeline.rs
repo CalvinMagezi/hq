@@ -977,7 +977,7 @@ pub(super) async fn retry_refill(
     now: i64,
 ) -> Vec<String> {
     let ops = HostOps(state);
-    let allowed_repos = hq_core::config::HqConfig::load()
+    let allowed_repos = hq_core::config::HqConfig::load_cached()
         .map(|c| c.github_write.repos)
         .unwrap_or_default();
     let ctx = Ctx {
@@ -1002,7 +1002,7 @@ pub(super) async fn dispatch(
     cfg: &hq_core::config::AgentHostConfig,
 ) -> bool {
     let ops = HostOps(state);
-    let allowed_repos = hq_core::config::HqConfig::load()
+    let allowed_repos = hq_core::config::HqConfig::load_cached()
         .map(|c| c.github_write.repos)
         .unwrap_or_default();
     let ctx = Ctx {

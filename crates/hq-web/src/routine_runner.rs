@@ -32,10 +32,20 @@ pub(crate) fn spawn_routine_runner(state: Arc<WsState>) {
                 "routines: runs that were unfinished when HQ stopped marked lost"
             );
         }
-        let mut pass = tokio::time::interval(PASS_EVERY);
+        let mut changes = state.db.changes();
         loop {
-            pass.tick().await;
             run_pass(&state, chrono::Utc::now().timestamp()).await;
+            // A routine fires at a clock time the database does not announce, so with one active
+            // it looks every 30 s. With none, it sleeps until one is made (a write wakes it).
+            let any = routines::list_active(&state.db)
+                .map(|r| !r.is_empty())
+                .unwrap_or(true);
+            let wait = if any {
+                PASS_EVERY
+            } else {
+                hq_db::changes::IDLE_FALLBACK
+            };
+            changes.wait(wait).await;
         }
     });
 }

@@ -35,6 +35,8 @@ import org.json.JSONObject;
  */
 final class Alerts {
     private static final long POLL_MS = 20_000;
+    /** The longest the loop waits when hq's live link is up and nothing needs the clock. A change on the link ends the wait at once ({@link #wake}). */
+    private static final long LINKED_POLL_MS = 120_000;
     private static final int TIMEOUT_MS = 5_000;
     private static final int MAX_PER_POLL = 5;
     private static final int MAX_RESPONSE_BYTES = 1 << 20;
@@ -54,6 +56,48 @@ final class Alerts {
     private static final Map<String, JSONObject> SHOWN = new LinkedHashMap<>();
 
     private Alerts() { }
+
+    /** Rung when hq says something changed; the loop looks now and not at the end of its wait. */
+    private static final Object WAKE = new Object();
+    private static boolean woken;
+
+    static void wake() {
+        synchronized (WAKE) {
+            woken = true;
+            WAKE.notifyAll();
+        }
+    }
+
+    /** Waits up to {@code ms}, or until {@link #wake} is rung (a ring that came before the wait, during the look, counts). */
+    private static void awaitWake(long ms) throws InterruptedException {
+        synchronized (WAKE) {
+            long end = android.os.SystemClock.elapsedRealtime() + ms;
+            while (!woken) {
+                long left = end - android.os.SystemClock.elapsedRealtime();
+                if (left <= 0) break;
+                WAKE.wait(left);
+            }
+            woken = false;
+        }
+    }
+
+    /**
+     * How long to wait before the next look. The usual 20 seconds, unless hq's chat socket is up (a change then arrives as a frame and
+     * rings {@link #wake}) and nothing is waiting on the clock: no server HQ to ask, no note or task waiting to be sent, no phone mode
+     * to start or end by the time of day. Then it is two minutes, which also keeps the reminder alarm renewed.
+     */
+    private static long nextLookMs(Context c) {
+        try {
+            boolean linked = example.hq.spike.data.HqServices.Companion.get(c).getConnection().getConnected().getValue();
+            if (!linked) return POLL_MS;
+            if (ServerHq.current(c) != null) return SERVER_POLL_MS;
+            if (!example.hq.spike.capture.Outbox.Companion.of(c).all().isEmpty()) return POLL_MS;
+            if (example.hq.spike.modes.ModeRunner.needsClock(c)) return POLL_MS;
+            return LINKED_POLL_MS;
+        } catch (RuntimeException e) {
+            return POLL_MS;
+        }
+    }
 
     static void watch(Context c, BooleanSupplier alive) {
         NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -93,7 +137,7 @@ final class Alerts {
                 Log.w(HubService.TAG, "outbox flush failed: " + e.getClass().getSimpleName());
             }
             try {
-                Thread.sleep(POLL_MS);
+                awaitWake(nextLookMs(c));
             } catch (InterruptedException e) {
                 return;
             }

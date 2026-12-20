@@ -188,7 +188,7 @@ pub struct ToolGuardian {
     /// clean (`owner_notes`). None: every note read taints.
     note_provenance: Option<Arc<hq_db::Database>>,
     /// Explicit allowlisted repositories (`owner/name`), when configured on this guardian.
-    /// `None` falls back to `HqConfig::load().github_write.repos`.
+    /// `None` falls back to `HqConfig::load_cached().github_write.repos`.
     allowed_repos: Option<Vec<String>>,
     /// Tracks automated fix helper rounds per task/PR (capped at [`MAX_AUTO_FIX_ROUNDS`]).
     auto_fix_rounds: AutoFixRoundTracker,
@@ -314,7 +314,7 @@ impl ToolGuardian {
     }
 
     /// Set the allowlisted repositories (`owner/name`) for internal taint provenance and
-    /// sandboxed launch checks. `None` falls back to `HqConfig::load().github_write.repos`.
+    /// sandboxed launch checks. `None` falls back to `HqConfig::load_cached().github_write.repos`.
     pub fn set_allowed_repos(&mut self, repos: Option<Vec<String>>) {
         self.allowed_repos = repos;
     }

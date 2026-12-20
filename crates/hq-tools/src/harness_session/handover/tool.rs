@@ -66,7 +66,7 @@ impl HqTool for HarnessSessionHandoverTool {
                 sig: sig.clone(),
             },
         };
-        let cfg = hq_core::config::HqConfig::load()?;
+        let cfg = hq_core::config::HqConfig::load_cached()?;
         let key = id.clone();
         let Some(row) = self
             .db

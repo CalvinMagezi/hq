@@ -437,29 +437,33 @@ impl HqTool for TaskClaimTool {
         }
         let settings = self.settings.clone();
         let ttl = ttl_secs(&settings);
-        let (claimed, resume) = self.db.with_conn(move |c| {
-            let who = t::LeaseIdentity {
-                actor: &actor,
-                harness: &harness,
-                external_session_ref: &session_ref,
-                host: &host,
-                cwd: &cwd,
-                branch: &branch,
-            };
-            // The holder's message offers takeover, which this connection cannot use.
-            let claimed = t::claim(c, &task_id, &who, ttl, takeover).map_err(|e| match scoped {
-                true => anyhow::anyhow!(
-                    "{}",
-                    e.to_string().replace(
-                        ", wait, or pass takeover=true if it is gone",
-                        ", or wait for its lease to expire"
-                    )
-                ),
-                false => e,
-            })?;
-            let resume = t::latest_checkpoint(c, &claimed.task.id)?;
-            Ok((claimed, resume))
-        })?;
+        let (claimed, resume) = self
+            .db
+            .call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
+                let who = t::LeaseIdentity {
+                    actor: &actor,
+                    harness: &harness,
+                    external_session_ref: &session_ref,
+                    host: &host,
+                    cwd: &cwd,
+                    branch: &branch,
+                };
+                // The holder's message offers takeover, which this connection cannot use.
+                let claimed =
+                    t::claim(c, &task_id, &who, ttl, takeover).map_err(|e| match scoped {
+                        true => anyhow::anyhow!(
+                            "{}",
+                            e.to_string().replace(
+                                ", wait, or pass takeover=true if it is gone",
+                                ", or wait for its lease to expire"
+                            )
+                        ),
+                        false => e,
+                    })?;
+                let resume = t::latest_checkpoint(c, &claimed.task.id)?;
+                Ok((claimed, resume))
+            })
+            .await?;
         Ok(claim_response(&claimed, resume.as_ref(), &settings, scoped))
     }
 }
@@ -584,33 +588,36 @@ impl HqTool for TaskNextTool {
         );
         let settings = self.settings.clone();
         let ttl = ttl_secs(&settings);
-        let picked = self.db.with_conn(move |c| {
-            let who = t::LeaseIdentity {
-                actor: &actor,
-                harness: &harness,
-                external_session_ref: &session_ref,
-                host: &host,
-                cwd: &cwd,
-                branch: &branch,
-            };
-            let query = t::NextTaskQuery {
-                assignee: &assignee,
-                include_unassigned,
-                initiative_id: initiative_id.as_deref(),
-                tag: tag.as_deref(),
-                no_code_work: false,
-                // Work an earlier session left in progress comes first, once it has been quiet
-                // for as long as a lease may be.
-                resume_after_secs: Some(ttl),
-            };
-            t::in_write_tx(c, |c| match t::claim_next(c, &query, &who, ttl)? {
-                Some(claimed) => {
-                    let resume = t::latest_checkpoint(c, &claimed.task.id)?;
-                    Ok(Some((claimed, resume)))
-                }
-                None => Ok(None),
+        let picked = self
+            .db
+            .call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
+                let who = t::LeaseIdentity {
+                    actor: &actor,
+                    harness: &harness,
+                    external_session_ref: &session_ref,
+                    host: &host,
+                    cwd: &cwd,
+                    branch: &branch,
+                };
+                let query = t::NextTaskQuery {
+                    assignee: &assignee,
+                    include_unassigned,
+                    initiative_id: initiative_id.as_deref(),
+                    tag: tag.as_deref(),
+                    no_code_work: false,
+                    // Work an earlier session left in progress comes first, once it has been quiet
+                    // for as long as a lease may be.
+                    resume_after_secs: Some(ttl),
+                };
+                t::in_write_tx(c, |c| match t::claim_next(c, &query, &who, ttl)? {
+                    Some(claimed) => {
+                        let resume = t::latest_checkpoint(c, &claimed.task.id)?;
+                        Ok(Some((claimed, resume)))
+                    }
+                    None => Ok(None),
+                })
             })
-        })?;
+            .await?;
         Ok(match picked {
             Some((claimed, resume)) => claim_response(&claimed, resume.as_ref(), &settings, scoped),
             None => json!({
@@ -663,31 +670,34 @@ impl HqTool for TaskHeartbeatTool {
         let settings = self.settings.clone();
         let ttl = ttl_secs(&settings);
         let checkpoint = checkpoint_arg(&args)?;
-        let (lease, saved) = self.db.with_conn(move |c| {
-            // Closed in its own commit, as t::heartbeat intends: a refused heartbeat inside the
-            // transaction below must not roll the expiry back.
-            t::expire_stale_leases(c, ttl)?;
-            t::in_write_tx(c, |c| {
-                let lease = match &session {
-                    Some(session) => t::heartbeat_session(c, session)?,
-                    None => {
-                        check_scope_owns_lease(c, &args, &token)?;
-                        t::heartbeat(c, &token, ttl)?
-                    }
-                };
-                let saved = match &checkpoint {
-                    Some(cp) => Some(t::add_checkpoint(
-                        c,
-                        &lease.task_id,
-                        Some(&lease.id),
-                        &lease.actor,
-                        cp,
-                    )?),
-                    None => None,
-                };
-                Ok((lease, saved))
+        let (lease, saved) = self
+            .db
+            .call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
+                // Closed in its own commit, as t::heartbeat intends: a refused heartbeat inside the
+                // transaction below must not roll the expiry back.
+                t::expire_stale_leases(c, ttl)?;
+                t::in_write_tx(c, |c| {
+                    let lease = match &session {
+                        Some(session) => t::heartbeat_session(c, session)?,
+                        None => {
+                            check_scope_owns_lease(c, &args, &token)?;
+                            t::heartbeat(c, &token, ttl)?
+                        }
+                    };
+                    let saved = match &checkpoint {
+                        Some(cp) => Some(t::add_checkpoint(
+                            c,
+                            &lease.task_id,
+                            Some(&lease.id),
+                            &lease.actor,
+                            cp,
+                        )?),
+                        None => None,
+                    };
+                    Ok((lease, saved))
+                })
             })
-        })?;
+            .await?;
         let mut out =
             json!({ "ok": true, "lease": lease_json(&lease), "ttl_secs": settings.lease_ttl() });
         if saved.is_some() {
@@ -760,16 +770,18 @@ impl HqTool for TaskReleaseTool {
         ) {
             let held = {
                 let (token, session) = (token.clone(), session.clone());
-                self.db.with_conn(move |c| {
-                    let lease = match &session {
-                        Some(session) => t::lease_for_session(c, session)?,
-                        None => t::lease_for_token(c, &token)?,
-                    };
-                    Ok(match lease {
-                        Some(lease) => t::get_task(c, &lease.task_id)?,
-                        None => None,
+                self.db
+                    .call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
+                        let lease = match &session {
+                            Some(session) => t::lease_for_session(c, session)?,
+                            None => t::lease_for_token(c, &token)?,
+                        };
+                        Ok(match lease {
+                            Some(lease) => t::get_task(c, &lease.task_id)?,
+                            None => None,
+                        })
                     })
-                })?
+                    .await?
             };
             if let Some(task) = held.filter(|task| {
                 !matches!(
@@ -792,48 +804,52 @@ impl HqTool for TaskReleaseTool {
                 }
             }
         }
-        let (done, previous_status) = self.db.with_conn(move |c| {
-            t::in_write_tx(c, |c| {
-                let lease = match &session {
-                    Some(session) => t::lease_for_session(c, session)?,
-                    None => {
-                        check_scope_owns_lease(c, &args, &token)?;
-                        t::lease_for_token(c, &token)?
+        let (done, previous_status) = self
+            .db
+            .call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
+                t::in_write_tx(c, |c| {
+                    let lease = match &session {
+                        Some(session) => t::lease_for_session(c, session)?,
+                        None => {
+                            check_scope_owns_lease(c, &args, &token)?;
+                            t::lease_for_token(c, &token)?
+                        }
+                    };
+                    let previous_status = match lease {
+                        Some(lease) => t::get_task(c, &lease.task_id)?.map(|task| task.status),
+                        None => None,
+                    };
+                    let done = match &session {
+                        Some(session) => {
+                            t::release_session(c, session, status.as_deref(), &summary, ttl)?
+                        }
+                        None => t::release(c, &token, status.as_deref(), &summary, ttl)?,
+                    };
+                    // A late release from a lease that no longer holds the task must not replace the
+                    // resume point a newer session left.
+                    if let (Some(cp), true) = (&checkpoint, done.current) {
+                        let mut cp = cp.clone();
+                        // A summary alone says where things ended up, not what comes next, so what the
+                        // last checkpoint said about the next step, the open questions and the files stands.
+                        if from_summary && let Some(last) = t::latest_checkpoint(c, &done.task.id)?
+                        {
+                            cp.next_step = last.next_step;
+                            cp.open_questions = last.open_questions;
+                            cp.files = last.files;
+                            cp.suggested_skills = last.suggested_skills;
+                        }
+                        t::add_checkpoint(
+                            c,
+                            &done.task.id,
+                            Some(&done.session.id),
+                            &done.session.actor,
+                            &cp,
+                        )?;
                     }
-                };
-                let previous_status = match lease {
-                    Some(lease) => t::get_task(c, &lease.task_id)?.map(|task| task.status),
-                    None => None,
-                };
-                let done = match &session {
-                    Some(session) => {
-                        t::release_session(c, session, status.as_deref(), &summary, ttl)?
-                    }
-                    None => t::release(c, &token, status.as_deref(), &summary, ttl)?,
-                };
-                // A late release from a lease that no longer holds the task must not replace the
-                // resume point a newer session left.
-                if let (Some(cp), true) = (&checkpoint, done.current) {
-                    let mut cp = cp.clone();
-                    // A summary alone says where things ended up, not what comes next, so what the
-                    // last checkpoint said about the next step, the open questions and the files stands.
-                    if from_summary && let Some(last) = t::latest_checkpoint(c, &done.task.id)? {
-                        cp.next_step = last.next_step;
-                        cp.open_questions = last.open_questions;
-                        cp.files = last.files;
-                        cp.suggested_skills = last.suggested_skills;
-                    }
-                    t::add_checkpoint(
-                        c,
-                        &done.task.id,
-                        Some(&done.session.id),
-                        &done.session.actor,
-                        &cp,
-                    )?;
-                }
-                Ok((done, previous_status))
+                    Ok((done, previous_status))
+                })
             })
-        })?;
+            .await?;
         // A release says where the work stands just as task_update does, so it tells the owner's
         // review queue. Not on the tasks scope, whose text must not reach the owner's approvals.
         if !scoped {

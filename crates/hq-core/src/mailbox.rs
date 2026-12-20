@@ -46,6 +46,14 @@ fn ensure_mailbox(vault_path: &Path, harness_id: &str) -> Result<PathBuf> {
 ///
 /// Uses atomic write (tmp file + rename) to prevent partial reads.
 pub fn send_message(vault_path: &Path, message: &MailboxMessage) -> Result<()> {
+    send_message_quietly(vault_path, message)?;
+    ARRIVALS.notify_waiters();
+    Ok(())
+}
+
+/// [`send_message`] without ringing [`arrivals`]: for a worker putting a message back after it
+/// failed, which must wait for the next timer and not wake itself into a loop.
+pub fn send_message_quietly(vault_path: &Path, message: &MailboxMessage) -> Result<()> {
     let mailbox_dir = ensure_mailbox(vault_path, &message.to)?;
 
     let filename = format!(
@@ -67,6 +75,16 @@ pub fn send_message(vault_path: &Path, message: &MailboxMessage) -> Result<()> {
     );
 
     Ok(())
+}
+
+static ARRIVALS: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// Rung whenever a message is delivered by this process, so a loop that drains a mailbox can
+/// sleep instead of looking on a timer. A message another process delivers is not announced:
+/// keep a slow look as well. Await [`tokio::sync::Notify::notified`] on it, created before the
+/// drain so a message that lands during the drain is not missed.
+pub fn arrivals() -> &'static tokio::sync::Notify {
+    &ARRIVALS
 }
 
 /// Read and consume all messages in a harness's mailbox (FIFO order).

@@ -62,7 +62,7 @@ pub fn refuse_if_spawned(args: &Value) -> Result<()> {
 }
 
 pub(super) fn agent_host_config() -> hq_core::config::AgentHostConfig {
-    hq_core::config::HqConfig::load()
+    hq_core::config::HqConfig::load_cached()
         .map(|c| c.agent_host)
         .unwrap_or_default()
 }

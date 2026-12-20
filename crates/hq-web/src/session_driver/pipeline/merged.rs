@@ -146,7 +146,7 @@ pub(crate) async fn sweep(state: &Arc<WsState>, cfg: &hq_core::config::AgentHost
         _ => return,
     };
     let ops = HostOps(state);
-    let allowed_repos = hq_core::config::HqConfig::load()
+    let allowed_repos = hq_core::config::HqConfig::load_cached()
         .map(|c| c.github_write.repos)
         .unwrap_or_default();
     let mut reads = 0;

@@ -39,7 +39,7 @@ pub fn wire_turn_recall(
     };
     // Finding a memory by meaning needs the on-device model, and only if it is already on the
     // machine: nothing is fetched here.
-    let meaning = hq_core::config::HqConfig::load().is_ok_and(|c| c.embeds_locally())
+    let meaning = hq_core::config::HqConfig::load_cached().is_ok_and(|c| c.embeds_locally())
         && hq_memory::local_embed::is_ready();
     if meaning && let Ok(runtime) = tokio::runtime::Handle::try_current() {
         // Load the model in the background so a question never waits for it.

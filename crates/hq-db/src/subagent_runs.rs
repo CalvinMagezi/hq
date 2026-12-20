@@ -733,6 +733,24 @@ pub fn any_due(conn: &Connection, platform: &str, now: i64) -> Result<bool> {
         ])?)
 }
 
+/// Seconds until the soonest event for `platform` that is not due yet becomes so (a retry time, or
+/// a claim that goes stale), 0 when one is due now, None when nothing is waiting. A loop that
+/// sleeps between changes uses it as its longest sleep.
+pub fn next_due_in(conn: &Connection, platform: &str, now: i64) -> Result<Option<i64>> {
+    let soonest: Option<i64> = conn.query_row(
+        &format!(
+            "SELECT MIN(CASE WHEN e.status = 'pending' THEN e.next_attempt_at
+                             ELSE e.claimed_at + ?2 END)
+             FROM subagent_events e JOIN subagent_runs r ON r.run_id = e.run_id
+             WHERE r.platform = ?3 AND r.platform IN {ROUTABLE_PLATFORMS}
+               AND e.created_at >= ?4 AND e.status IN ('pending', 'claimed')"
+        ),
+        params![now, CLAIM_TTL_SECS, platform, now - MAX_EVENT_AGE_SECS],
+        |r| r.get(0),
+    )?;
+    Ok(soonest.map(|at| (at - now).max(0)))
+}
+
 /// Claim up to `limit` due events for delivery. The UPDATE re-checks the
 /// predicate, so two claimants never both win the same event.
 pub fn claim_due(

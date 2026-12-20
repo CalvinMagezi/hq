@@ -86,6 +86,21 @@ pub fn any_due(db: &Database, now: i64) -> bool {
     .unwrap_or(false)
 }
 
+/// Seconds until an open wake is due: 0 when one is waiting now, the rest of a claim's time when
+/// one is held, None when nothing is open. The longest a loop that sleeps between changes waits.
+pub fn next_due_in(db: &Database, now: i64) -> Option<i64> {
+    db.with_conn(|c| {
+        let soonest: Option<i64> = c.query_row(
+            "SELECT MIN(CASE WHEN claimed_at IS NULL THEN 0 ELSE claimed_at + ?1 END) \
+             FROM pr_watch_wakes WHERE done_as IS NULL",
+            params![STALE_CLAIM_SECS],
+            |r| r.get(0),
+        )?;
+        Ok(soonest.map(|at| (at - now).max(0)))
+    })
+    .unwrap_or(Some(60))
+}
+
 /// Takes every due wake, each exactly once.
 pub fn claim(db: &Database, now: i64) -> Result<Vec<Wake>> {
     db.with_conn(|c| {

@@ -19,7 +19,7 @@ pub(crate) fn helper_ask_level(db: &hq_db::Database) -> String {
         .ok()
         .flatten()
         .unwrap_or_else(|| {
-            hq_core::config::HqConfig::load()
+            hq_core::config::HqConfig::load_cached()
                 .map(|c| c.inbox.fleet.helper_policy.as_str().to_string())
                 .unwrap_or_else(|_| "nothing".to_string())
         })

@@ -34,7 +34,7 @@ pub(crate) type Threads<K> = Arc<TokioMutex<HashMap<K, ChannelState>>>;
 
 /// The live config, or the defaults with a warning when it can't be read.
 pub(crate) fn load_config(site: &str) -> HqConfig {
-    HqConfig::load().unwrap_or_else(|e| {
+    HqConfig::load_cached().unwrap_or_else(|e| {
         tracing::warn!(%e, site, "failed to load config, using defaults");
         HqConfig::default()
     })

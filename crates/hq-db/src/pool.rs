@@ -7,12 +7,19 @@ use tracing::{info, warn};
 use crate::disk_guard::DiskGuard;
 use crate::migrations;
 
+/// What `busy_timeout` in [`PRAGMAS`] is, for putting a connection back after a shorter wait.
+const DEFAULT_BUSY_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Performance pragmas applied to every new connection in the pool.
 ///
 /// `busy_timeout` is deliberately generous: the vault DB is legitimately shared
 /// with long-lived peers (Hermes' `hq mcp-serve`, CLI invocations, the web app).
 /// A WAL checkpoint against a large WAL routinely exceeds 5s, and giving up that
 /// early was the direct cause of the launchd crash loop on 2026-07-29.
+/// How long a chat turn or tool call that a person is waiting on lets another writer hold the
+/// lock before it answers that the database is busy. Background work keeps the 30 seconds.
+pub const INTERACTIVE_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 const PRAGMAS: &str = "
     PRAGMA busy_timeout=30000;
     PRAGMA synchronous=NORMAL;
@@ -205,6 +212,8 @@ pub struct Database {
     pool: Pool<SqliteConnectionManager>,
     /// Frees the disk reserve beside a file database when space runs out. None for in-memory.
     guard: Option<std::sync::Arc<DiskGuard>>,
+    /// Tells watchers when this file changed, so they need not poll it.
+    hub: std::sync::Arc<crate::changes::ChangeHub>,
 }
 
 impl Database {
@@ -250,6 +259,7 @@ impl Database {
         make_private(db_path);
 
         let manager = SqliteConnectionManager::file(db_path);
+        let hub = crate::changes::ChangeHub::new(crate::changes::source_for_file(db_path));
         let pool = Pool::builder()
             .max_size(8) // 8 connections: ample for daemon + CLI + web
             // Keep one idle connection and open the rest on demand. Leaving `min_idle` unset does
@@ -282,6 +292,7 @@ impl Database {
         Ok(Self {
             pool,
             guard: Some(std::sync::Arc::new(DiskGuard::new(db_path))),
+            hub,
         })
     }
 
@@ -298,12 +309,16 @@ impl Database {
         Ok(Self {
             pool,
             guard: Some(std::sync::Arc::new(DiskGuard::new(db_path))),
+            hub: crate::changes::ChangeHub::new(crate::changes::source_for_file(db_path)),
         })
     }
 
     /// Open an in-memory database (for testing).
     pub fn open_memory() -> Result<Self> {
         let manager = SqliteConnectionManager::memory();
+        let hub = crate::changes::ChangeHub::new(crate::changes::Source {
+            connection_string: manager.connection_string.clone(),
+        });
         let pool = Pool::builder()
             .max_size(8) // Shared cache allows multiple pooled connections for in-memory DBs
             .build(manager)?;
@@ -311,12 +326,59 @@ impl Database {
         let conn = pool.get()?;
         migrations::run(&conn)?;
 
-        Ok(Self { pool, guard: None })
+        Ok(Self {
+            pool,
+            guard: None,
+            hub,
+        })
     }
 
     /// Execute a closure with a database connection from the pool.
     /// The connection is returned to the pool when the closure finishes.
     pub fn with_conn<F, T>(&self, f: F) -> Result<T>
+    where
+        F: FnOnce(&Connection) -> Result<T>,
+    {
+        self.run(None, f)
+    }
+
+    /// [`Self::with_conn`] for a path a person is waiting on: when another writer holds the
+    /// lock, give up after `wait` (and say so in the error) instead of the usual 30 seconds.
+    pub fn with_conn_waiting<F, T>(&self, wait: std::time::Duration, f: F) -> Result<T>
+    where
+        F: FnOnce(&Connection) -> Result<T>,
+    {
+        self.run(Some(wait), f)
+    }
+
+    /// [`Self::with_conn`] on a blocking thread, for code that runs on an async worker. The
+    /// closure may wait for the file's write lock (up to 30 seconds while the daemon writes);
+    /// on a worker that would park a thread a phone has few of.
+    pub async fn call<F, T>(&self, f: F) -> Result<T>
+    where
+        F: FnOnce(&Connection) -> Result<T> + Send + 'static,
+        T: Send + 'static,
+    {
+        let db = self.clone();
+        tokio::task::spawn_blocking(move || db.with_conn(f))
+            .await
+            .map_err(|e| anyhow::anyhow!("database task failed: {e}"))?
+    }
+
+    /// [`Self::call`] with the shorter lock wait of [`Self::with_conn_waiting`], for a chat
+    /// turn or a tool call that a person is waiting on.
+    pub async fn call_waiting<F, T>(&self, wait: std::time::Duration, f: F) -> Result<T>
+    where
+        F: FnOnce(&Connection) -> Result<T> + Send + 'static,
+        T: Send + 'static,
+    {
+        let db = self.clone();
+        tokio::task::spawn_blocking(move || db.with_conn_waiting(wait, f))
+            .await
+            .map_err(|e| anyhow::anyhow!("database task failed: {e}"))?
+    }
+
+    fn run<F, T>(&self, wait: Option<std::time::Duration>, f: F) -> Result<T>
     where
         F: FnOnce(&Connection) -> Result<T>,
     {
@@ -327,11 +389,35 @@ impl Database {
             .pool
             .get()
             .map_err(|e| anyhow::anyhow!("pool error: {}", e))?;
+        let before = conn.total_changes();
+        if let Some(wait) = wait {
+            let _ = conn.busy_timeout(wait);
+        }
         let out = f(&conn);
+        if wait.is_some() {
+            let _ = conn.busy_timeout(DEFAULT_BUSY_WAIT);
+        }
         if let (Err(e), Some(guard)) = (&out, &self.guard) {
             guard.after_error(e);
         }
+        // A row written, changed or deleted in this process: tell the watchers now, so none of
+        // them has to look on a timer.
+        if conn.total_changes() != before {
+            self.hub.announce();
+        }
         out
+    }
+
+    /// A watcher's view of this database: [`crate::changes::Changes::wait`] returns when it
+    /// changed, in this process at once and in another within seconds.
+    pub fn changes(&self) -> crate::changes::Changes {
+        self.hub.subscribe()
+    }
+
+    /// Looks for other processes' writes every couple of seconds (and not every half minute)
+    /// while the guard lives. Hold it for the length of a client connection.
+    pub fn hold_fast_checks(&self) -> crate::changes::FastGuard {
+        self.hub.hold_fast()
     }
 }
 

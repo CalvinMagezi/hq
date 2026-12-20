@@ -146,7 +146,7 @@ pub(super) async fn refill_from_queue(
 /// When a lane is known to open again for this card's work, from the stored allowance readings and
 /// the rests (`choose::next_opening`), and which agent it is.
 fn next_opening(ctx: &Ctx<'_>, card: &hq_db::job_cards::CardRow) -> Option<(i64, String)> {
-    let cfg = hq_core::config::HqConfig::load().ok()?;
+    let cfg = hq_core::config::HqConfig::load_cached().ok()?;
     hq_tools::harness_session::choose::next_opening(
         ctx.db,
         &cfg,

@@ -60,7 +60,7 @@ impl HqTool for HarnessSessionHandoffTool {
         }
         let origin = crate::harness_session::call_origin(self.chat.as_ref(), &args);
         crate::harness_session::check_origin_cap(&self.db, origin)?;
-        let cfg = hq_core::config::HqConfig::load()?;
+        let cfg = hq_core::config::HqConfig::load_cached()?;
         let host_name = arg_str(&args, "host");
         let host = crate::agent_host::host(Some(host_name.as_str()).filter(|h| !h.is_empty()))?;
         let requested = args

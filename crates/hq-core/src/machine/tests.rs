@@ -245,3 +245,38 @@ fn the_built_in_engines_count_as_a_usable_backend_when_enabled() {
     assert!(md.contains("built-in engines enabled"), "{md}");
     assert!(!md.contains("UNAVAILABLE"), "{md}");
 }
+
+/// An unchanged probe rewrites nothing and only renews the file's age, which a prompt build reads
+/// to call the profile stale; a changed one is written.
+#[test]
+fn an_unchanged_probe_renews_the_age_and_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let profile = probe_machine_fast(None);
+    cache::store(dir.path(), &profile).unwrap();
+    let md = dir.path().join("_system/MACHINE.md");
+    let json = dir.path().join("_system/machine.json");
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 3600);
+    for path in [&md, &json] {
+        let f = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        f.set_modified(old).unwrap();
+    }
+    let json_before = std::fs::read_to_string(&json).unwrap();
+    cache::store(dir.path(), &profile).unwrap();
+    let age = |p: &std::path::Path| {
+        std::fs::metadata(p)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .elapsed()
+            .unwrap()
+    };
+    assert!(
+        age(&md) < std::time::Duration::from_secs(600),
+        "the markdown's age was renewed"
+    );
+    assert!(
+        age(&json) > std::time::Duration::from_secs(3600),
+        "the json was not rewritten"
+    );
+    assert_eq!(std::fs::read_to_string(&json).unwrap(), json_before);
+}

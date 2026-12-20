@@ -46,7 +46,7 @@ pub fn from_rows(setups: &[rows::Setup]) -> Vec<SetupHost> {
 /// read, a missing file or a database without the setup table is no hosts, never an error: a
 /// configured host must keep working whatever the database says.
 pub fn load() -> Vec<SetupHost> {
-    let Ok(config) = HqConfig::load() else {
+    let Ok(config) = HqConfig::load_cached() else {
         return Vec::new();
     };
     let flags =

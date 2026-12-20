@@ -290,7 +290,7 @@ impl HqTool for HarnessSessionSpawnTool {
         }
         // The same refusals again, for a caller that did not pass through `validate`, and the
         // approval itself: nothing starts unsandboxed on a model's say-so.
-        let cfg = hq_core::config::HqConfig::load()?;
+        let cfg = hq_core::config::HqConfig::load_cached()?;
         if let Some(why) = unsandboxed::refusal(&args, &cfg.agent_host) {
             anyhow::bail!(why);
         }
@@ -396,7 +396,7 @@ impl HarnessSessionSpawnTool {
         let model = Some(model.trim()).filter(|m| !m.is_empty());
         // Before a start folder is chosen or made, so a refused model leaves nothing behind.
         crate::harness_session::spec::resolve(&harness)?.with_model(model)?;
-        let cfg = hq_core::config::HqConfig::load()?;
+        let cfg = hq_core::config::HqConfig::load_cached()?;
         // A helper cannot load HQ's skills, so the ones the chat names go into its first prompt.
         // Not for a connector: that would read the owner's skills through a helper.
         if !arg_str_list(&args, "skills").is_empty()
@@ -423,7 +423,7 @@ impl HarnessSessionSpawnTool {
             Some(chat)
                 if hq_db::owner_prefs::topics_on(
                     &self.db,
-                    hq_core::config::HqConfig::load()
+                    hq_core::config::HqConfig::load_cached()
                         .map(|c| c.topics.enabled)
                         .unwrap_or(false),
                 ) && matches!(
@@ -749,7 +749,7 @@ impl HarnessSessionSpawnTool {
     /// (origin cap, `CwdBound`, `job_card`, `spawn_limits`, connector notice, chat watch) and the
     /// readable approval card the spawn call already carries.
     async fn start_edge(&self, args: &Value) -> Result<Value> {
-        let cfg = hq_core::config::HqConfig::load()?;
+        let cfg = hq_core::config::HqConfig::load_cached()?;
         self.start_edge_with(&cfg, args, None).await
     }
 
@@ -830,7 +830,7 @@ impl HarnessSessionSpawnTool {
         crate::harness_session::choose::Choice,
         Option<crate::harness_session::review_profile::ReviewProfile>,
     )> {
-        let cfg = hq_core::config::HqConfig::load()?;
+        let cfg = hq_core::config::HqConfig::load_cached()?;
         let host = arg_str(args, "host");
         let host = crate::agent_host::host(Some(host.as_str()).filter(|h| !h.is_empty()))?;
         let purpose = crate::harness_session::Purpose::parse_opt(
@@ -1012,7 +1012,7 @@ impl HarnessSessionSpawnTool {
         .ok_or_else(|| anyhow::anyhow!("the delegating session is not running"))?;
         let origin = crate::harness_session::call_origin(None, args);
         crate::harness_session::check_origin_cap(&self.db, origin)?;
-        let cfg = hq_core::config::HqConfig::load()?;
+        let cfg = hq_core::config::HqConfig::load_cached()?;
         let host_handle = crate::agent_host::host(Some(delegator.host.as_str()))?;
         let start = choose_start_dir(
             &host_handle,

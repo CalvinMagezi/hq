@@ -134,6 +134,15 @@ object ModeRunner : ControlListener {
         publish(app)
     }
 
+    /** Whether [tick] has anything to do on the clock: the Switches rung is on, or a mode is active. The alert loop waits long when it has not. */
+    @JvmStatic
+    fun needsClock(c: Context): Boolean {
+        val app = c.applicationContext
+        PhoneControl.attach(app)
+        val switchOn = ControlCore.allows(PhoneControl.state(), Rung.Switches, System.currentTimeMillis())
+        return switchOn || ModeFilesOnDisk(app).state().mode != Mode.Normal
+    }
+
     override fun onStop(c: Context) {
         val app = c.applicationContext
         controller(app).release(live(app))

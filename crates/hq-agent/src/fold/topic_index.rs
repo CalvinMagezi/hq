@@ -59,7 +59,7 @@ pub fn take(messages: &mut Vec<ChatMessage>) -> Option<String> {
 
 /// Whether Topics is on: the owner's own switch, or the config key.
 pub fn enabled(db: &Database) -> bool {
-    let config_on = hq_core::config::HqConfig::load()
+    let config_on = hq_core::config::HqConfig::load_cached()
         .map(|c| c.topics.enabled)
         .unwrap_or(false);
     hq_db::owner_prefs::topics_on(db, config_on)

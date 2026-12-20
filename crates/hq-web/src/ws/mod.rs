@@ -144,6 +144,9 @@ pub async fn ws_handler(
 }
 
 async fn handle_ws(socket: WebSocket, state: Arc<WsState>) {
+    // While a client is connected, another process's writes (the `hq` command line) are looked for
+    // every couple of seconds, so its screen follows them. With none connected it is every 30 s.
+    let _live = state.db.hold_fast_checks();
     let mut rx = state.tx.subscribe();
     let mut signed_out = state.auth_epoch.subscribe();
     let (mut sender, mut receiver) = socket.split();
@@ -805,7 +808,7 @@ pub(crate) fn post_assistant_message(
 /// Reloads config from disk so edits apply without a restart. With none at all
 /// the turn ends at once with a message.
 fn load_config(state: &WsState, tid: &Option<String>) -> Option<Arc<hq_core::config::HqConfig>> {
-    if let Ok(c) = hq_core::config::HqConfig::load() {
+    if let Ok(c) = hq_core::config::HqConfig::load_cached() {
         return Some(Arc::new(c));
     }
     if let Some(c) = &state.hq_config {
@@ -1238,7 +1241,7 @@ impl ChatTurn {
             {
                 let _ = tx.send(msg);
             }
-            let followup_on = hq_core::config::HqConfig::load()
+            let followup_on = hq_core::config::HqConfig::load_cached()
                 .map(|c| c.collaboration.supervision_followup)
                 .unwrap_or(true);
             let Some(thread) = tid.as_deref().filter(|_| !followup_on) else {

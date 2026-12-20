@@ -277,7 +277,7 @@ pub(crate) async fn usage_providers_handler(
 ) -> Result<impl IntoResponse, ApiError> {
     let config = match state.hq_config.as_deref() {
         Some(c) => c.clone(),
-        None => HqConfig::load().unwrap_or_default(),
+        None => HqConfig::load_cached().unwrap_or_default(),
     };
     let creds = ConfigCredentials::from_config(&config);
     let now = Utc::now();

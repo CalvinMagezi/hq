@@ -12,6 +12,7 @@ pub mod bridge;
 pub mod bridge_setup;
 pub mod briefs;
 pub mod builder_outcomes;
+pub mod changes;
 pub mod charters;
 pub mod chat;
 pub mod chat_search;

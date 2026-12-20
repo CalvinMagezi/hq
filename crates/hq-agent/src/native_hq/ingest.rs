@@ -159,7 +159,7 @@ pub fn wire_post_turn_ingestion(
     let vault_path = vault_path.to_path_buf();
     let session_id = session.session_id.clone();
     // Built once per session; the router reads config from disk. `None` extracts without a model.
-    let local = hq_core::config::HqConfig::load()
+    let local = hq_core::config::HqConfig::load_cached()
         .is_ok_and(|c| c.daemon.memory_extraction == hq_core::config::MemoryExtraction::Local);
     let llm = (!local).then(|| {
         let router = Arc::new(hq_llm::router::LlmRouter::from_env())

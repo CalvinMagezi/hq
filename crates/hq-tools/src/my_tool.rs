@@ -59,7 +59,7 @@ pub fn changes_hq(args: &Value) -> bool {
 
 /// The owner's entry for the tool a call names, from the config on this machine.
 fn configured(args: &Value) -> Option<SelfToolConfig> {
-    entry_in(&HqConfig::load().ok()?, args)
+    entry_in(&HqConfig::load_cached().ok()?, args)
 }
 
 fn entry_in(cfg: &HqConfig, args: &Value) -> Option<SelfToolConfig> {
@@ -73,7 +73,7 @@ fn entry_in(cfg: &HqConfig, args: &Value) -> Option<SelfToolConfig> {
 /// Whether this is a run of a tool the owner allowed to touch folders. Such a run asks per call in
 /// a chat that read outside text, and is refused where nobody can be asked.
 pub fn run_touches_folders(args: &Value) -> bool {
-    configured_runs_folders(HqConfig::load().ok().as_ref(), args)
+    configured_runs_folders(HqConfig::load_cached().ok().as_ref(), args)
 }
 
 /// [`run_touches_folders`] against a given config. A tool the config does not know, or no config

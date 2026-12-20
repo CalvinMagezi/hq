@@ -22,6 +22,7 @@ mod harness;
 mod host_update;
 mod inbox;
 mod instance;
+mod live;
 mod llm;
 mod mcp_connector;
 mod memory;

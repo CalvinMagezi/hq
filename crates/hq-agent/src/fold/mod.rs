@@ -896,7 +896,7 @@ pub fn record_relations_in(
 /// Rewrites the open matters note after a fold of an owner's chat. A failure only leaves the note
 /// as it was.
 fn refresh_open_matters(db: &Database) {
-    let Ok(config) = hq_core::config::HqConfig::load() else {
+    let Ok(config) = hq_core::config::HqConfig::load_cached() else {
         return;
     };
     if let Err(e) = open_matters::write(db, &config.vault_path) {
@@ -911,7 +911,7 @@ fn record_relations(db: &Database, done: &[FoldOutcome]) {
     if !any {
         return;
     }
-    let Ok(config) = hq_core::config::HqConfig::load() else {
+    let Ok(config) = hq_core::config::HqConfig::load_cached() else {
         return;
     };
     if let Ok(vault) = hq_vault::VaultClient::new(config.vault_path.clone()) {
@@ -923,7 +923,7 @@ fn record_relations(db: &Database, done: &[FoldOutcome]) {
 /// so `session_search` can find them by meaning offline. A remote embedder is never used here:
 /// it would make every fold a second paid call. Failures only cost the meaning search.
 async fn embed_folds(db: &Database, done: &[FoldOutcome]) {
-    let local = hq_core::config::HqConfig::load().is_ok_and(|c| c.embeds_locally());
+    let local = hq_core::config::HqConfig::load_cached().is_ok_and(|c| c.embeds_locally());
     if !local {
         return;
     }

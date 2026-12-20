@@ -21,7 +21,7 @@ fn check_company(company_id: &str, config: &HqConfig) -> Result<()> {
 
 /// Send a reply on behalf of `company_id` through its `gws` connector.
 pub async fn send_via_company(company_id: &str, to: &str, subject: &str, body: &str) -> Result<()> {
-    let config = HqConfig::load().context("failed to load HqConfig")?;
+    let config = HqConfig::load_cached().context("failed to load HqConfig")?;
     check_company(company_id, &config)?;
     let output = Command::new(hq_core::paths::resolve_gws_binary())
         .args([

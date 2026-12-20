@@ -90,7 +90,7 @@ impl HqTool for BudgetStatusTool {
                 (n as usize).clamp(1, MAX_BREAKDOWN_ROWS)
             });
         tokio::task::spawn_blocking(move || {
-            let budgets = HqConfig::load().map(|c| c.budgets).unwrap_or_default();
+            let budgets = HqConfig::load_cached().map(|c| c.budgets).unwrap_or_default();
             let now = chrono::Utc::now().timestamp();
             let statuses = budgets
                 .enforceable()

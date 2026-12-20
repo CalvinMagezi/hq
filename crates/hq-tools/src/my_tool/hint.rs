@@ -76,7 +76,7 @@ pub fn candidates(db: &Database) -> Vec<Candidate> {
     if states.iter().all(|s| s.is_off()) {
         return Vec::new();
     }
-    let Ok(cfg) = HqConfig::load() else {
+    let Ok(cfg) = HqConfig::load_cached() else {
         return Vec::new();
     };
     cfg.self_tools

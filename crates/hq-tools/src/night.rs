@@ -203,7 +203,7 @@ impl HqTool for NightReadyTool {
     async fn execute(&self, _args: Value) -> Result<Value> {
         let db = self.db.clone();
         tokio::task::spawn_blocking(move || {
-            let config = HqConfig::load().unwrap_or_default();
+            let config = HqConfig::load_cached().unwrap_or_default();
             report(&readiness(&db, &config, Utc::now()))
         })
         .await

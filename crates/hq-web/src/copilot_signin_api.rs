@@ -97,7 +97,7 @@ async fn run(ep: Endpoints, floor: Duration) {
         })
         .await?;
         let preference = tokio::task::spawn_blocking(|| {
-            HqConfig::load()
+            HqConfig::load_cached()
                 .map(|c| c.github_copilot.model_preference)
                 .unwrap_or_else(|_| hq_core::config::default_copilot_model_preference())
         })
@@ -195,7 +195,7 @@ pub(crate) async fn start_handler(
 ) -> Result<impl IntoResponse, ApiError> {
     require_token(&state)?;
     let host = body.host;
-    let config = HqConfig::load().ok();
+    let config = HqConfig::load_cached().ok();
     if let Some(c) = &config
         && c.profile.is_lite()
         && !c.lite.allow_unofficial_copilot

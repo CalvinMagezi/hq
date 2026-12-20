@@ -209,7 +209,7 @@ impl WsState {
         let (tx, _) = broadcast::channel(BROADCAST_CAPACITY);
         let db = hq_db::Database::open(&vault_path.join("_data").join("vault.db"))
             .expect("failed to open vault database");
-        let hq_config = hq_core::config::HqConfig::load().ok().map(Arc::new);
+        let hq_config = hq_core::config::HqConfig::load_cached().ok().map(Arc::new);
         let allowed_origins = hq_config
             .as_ref()
             .map(|c| c.web_allowed_origins.clone())
