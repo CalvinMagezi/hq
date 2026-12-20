@@ -6,6 +6,7 @@
 use super::{AgentStatus, HostBackend, all_hosts, blocking, host};
 use anyhow::{Result, bail};
 use async_trait::async_trait;
+use hq_core::config::HqConfig;
 use hq_db::Database;
 use hq_tool_api::registry::HqTool;
 use hq_tool_api::util::{arg_str, arg_str_list};
@@ -25,7 +26,7 @@ impl HqTool for HostListTool {
         "host_list"
     }
     fn description(&self) -> &str {
-        "List the machines HQ can run coding agents on through the host (this machine plus any configured remote such as a laptop) and whether each is reachable right now."
+        "List the machines HQ can run coding agents on through the host (this machine plus any configured remote such as a laptop, and every computer paired with `hq bridge pair`) and whether each is reachable right now. Each row says how it is reached (`transport`: native, bridge, tcp or ssh) and how to take it off the list (`remove`)."
     }
     fn parameters(&self) -> Value {
         json!({ "type": "object", "properties": {} })
@@ -39,14 +40,79 @@ impl HqTool for HostListTool {
     async fn execute(&self, _args: Value) -> Result<Value> {
         let hosts = all_hosts()?;
         let rows = blocking(move || {
+            let how = HowReached::load();
             hosts
                 .iter()
-                .map(|h| host_status(h.as_ref()))
+                .map(|h| {
+                    let mut row = host_status(h.as_ref());
+                    how.annotate(h.name(), &mut row);
+                    row
+                })
                 .collect::<Vec<_>>()
         })
         .await?;
         Ok(json!({ "hosts": rows }))
     }
+}
+
+/// Where each host in the list comes from, so a row says how it is reached and how to remove it.
+struct HowReached {
+    configured: std::collections::HashMap<String, (hq_core::config::HostTransport, bool)>,
+    setup: Vec<String>,
+}
+
+impl HowReached {
+    fn load() -> Self {
+        let configured = HqConfig::load_cached()
+            .map(|c| {
+                c.agent_host
+                    .hosts
+                    .iter()
+                    .map(|(name, h)| (name.clone(), (h.transport, loopback(h.addr.as_deref()))))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let setup = super::bridge_hosts::load()
+            .into_iter()
+            .map(|h| h.name)
+            .collect();
+        Self { configured, setup }
+    }
+
+    /// Adds `transport` and `remove` to a host row. A host written under `agent_host.hosts` wins
+    /// over a bridge one of the same name, so it is looked up first.
+    fn annotate(&self, name: &str, row: &mut Value) {
+        let (transport, remove) = if name == hq_core::config::NATIVE_HOST {
+            ("native", "built in; it cannot be removed".to_string())
+        } else if let Some((transport, bridge)) = self.configured.get(name) {
+            let how = match (transport, bridge) {
+                (hq_core::config::HostTransport::Tcp, true) => "bridge",
+                (hq_core::config::HostTransport::Tcp, false) => "tcp",
+                (hq_core::config::HostTransport::Ssh, _) => "ssh",
+            };
+            (
+                how,
+                format!("delete agent_host.hosts.{name} from the config (config_edit)"),
+            )
+        } else if self.setup.iter().any(|n| n == name) {
+            (
+                "bridge",
+                "`hq bridge revoke <peer id>` takes the paired computer off, and with it this host"
+                    .to_string(),
+            )
+        } else {
+            ("unknown", String::new())
+        };
+        row["transport"] = json!(transport);
+        if !remove.is_empty() {
+            row["remove"] = json!(remove);
+        }
+    }
+}
+
+fn loopback(addr: Option<&str>) -> bool {
+    addr.and_then(|a| a.parse::<std::net::SocketAddr>().ok())
+        .is_some_and(|a| a.ip().is_loopback())
 }
 
 /// Marks a host row whose running code is older than the installed `hq`.
@@ -400,14 +466,14 @@ impl HqTool for HostAddTool {
         "host_add"
     }
     fn description(&self) -> &str {
-        "Add a machine as a host for coding agents. Give the join code that `hq host join` printed on that machine. This creates a key for it, records it in the config, and returns the one command (`hq host authorize ...`) to run on that machine so it accepts this HQ. Then call host_check."
+        "Add a machine as a host for coding agents over the older ssh route (it needs a tailnet). To add a new computer, run `hq bridge pair` on it instead: that needs no tailnet and sets it up in one go. Give the join code that `hq host join` printed on that machine. This creates a key for it, records it in the config, and returns the one command (`hq host authorize ...`) to run on that machine so it accepts this HQ. Then call host_check."
     }
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
                 "join": { "type": "string", "description": "The join code, starting with hqjoin1." },
-                "gateway_addr": { "type": "string", "description": "This HQ's tailnet address as the machine will see it. Found automatically when tailscale runs here." },
+                "gateway_addr": { "type": "string", "description": "This HQ's tailnet address as the machine will see it (ssh route only). Found automatically when tailscale runs here." },
                 "replace": { "type": "boolean", "description": "Replace a host of the same name that points elsewhere. Without it that is refused." }
             },
             "required": ["join"]
@@ -486,6 +552,37 @@ pub fn create_host_tools(db: Arc<Database>) -> Vec<Box<dyn HqTool>> {
         Box::new(HostReadTool),
         Box::new(HostSendTool),
     ]
+}
+
+#[cfg(test)]
+mod how_reached_tests {
+    use super::*;
+    use hq_core::config::HostTransport;
+
+    #[test]
+    fn a_row_says_how_it_is_reached_and_how_to_remove_it() {
+        let how = HowReached {
+            configured: [
+                ("old-ssh".to_string(), (HostTransport::Ssh, false)),
+                ("by-hand".to_string(), (HostTransport::Tcp, true)),
+            ]
+            .into(),
+            setup: vec!["air".into()],
+        };
+        let row = |name: &str| {
+            let mut row = json!({ "host": name });
+            how.annotate(name, &mut row);
+            row
+        };
+        assert_eq!(row("native")["transport"], "native");
+        assert_eq!(row("old-ssh")["transport"], "ssh");
+        assert_eq!(row("by-hand")["transport"], "bridge");
+        let air = row("air");
+        assert_eq!(air["transport"], "bridge");
+        assert!(air["remove"].as_str().unwrap().contains("hq bridge revoke"));
+        assert_eq!(row("ghost")["transport"], "unknown");
+        assert!(row("ghost").get("remove").is_none());
+    }
 }
 
 #[cfg(all(test, unix))]
