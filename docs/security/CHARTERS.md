@@ -18,7 +18,7 @@ else.** The floor below never moves.
   repository or task is refused,
 - the **classes** of step it covers (all ten of 6.1 unless the owner leaves some out),
 - the **expected calls** the model lists up front, so one yes covers them,
-- the **allowance policy** (below), a soft guide for helpers at once (default 3, at most 10), a
+- the **allowance policy** (below), a soft guide for helpers at once (default 20, at most 20), a
   no-progress rule (default 3 turns) and an **end time** (default 8 hours, at most 72).
 
 Defaults come from `charters:` in the config (`default_hours`, `helpers_at_once`, `no_progress_turns`,

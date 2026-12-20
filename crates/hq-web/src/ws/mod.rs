@@ -1185,7 +1185,8 @@ impl ChatTurn {
         if let Some(ask) = &self.ask {
             session.is_live_user_turn = ask.is_live_user_turn();
             // An ask is not the owner typing: a tool's question or a coding job keeps a limit.
-            session.max_budget_usd = Some(config.budget.session_cap_usd);
+            session.max_budget_usd = config.budget.session_cap_usd;
+            session.max_total_tokens = config.budget.runaway_token_guard();
             // The asker is not the owner typing, so the exchange must not feed skill self-edits.
             session.background_review = false;
         }
