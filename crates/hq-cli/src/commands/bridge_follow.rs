@@ -10,10 +10,10 @@
 
 use super::Control;
 use anyhow::{Result, anyhow, bail};
+use hq_bridge::EndpointId;
 use hq_core::config::{HqConfig, MAX_FOLLOWERS};
 use hq_db::bridge as peers;
 use hq_tools::{config_edit::commit, task_lifecycle_settings::edit_config_text};
-use iroh::EndpointId;
 use serde_json::json;
 use std::path::Path;
 
