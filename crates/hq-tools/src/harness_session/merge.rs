@@ -119,7 +119,21 @@ pub(crate) fn host_refusal(e: AgentHostError) -> anyhow::Error {
 
 async fn call(host: &Host, ask: MergeAsk) -> Result<MergeOutcome> {
     let host = host.clone();
-    agent_host::blocking(move || host.pr_merge(&ask).map_err(host_refusal)).await?
+    agent_host::blocking(move || host.pr_merge(&ask).map_err(host_refusal))
+        .await?
+        .map_err(|e| anyhow::anyhow!("{}", with_owner_route(&e.to_string())))
+}
+
+/// A helper's request is for the default branch only. When that is what stopped it, the helper
+/// is told the owner's chat can still merge it, on one card that names the branches.
+pub(crate) fn with_owner_route(reason: &str) -> String {
+    use hq_core::merge_check::{Block, classify};
+    match classify(reason) {
+        Block::WrongBase | Block::Protected => format!(
+            "{reason} Do not retry. Tell the owner they can ask HQ's main chat to merge it: it asks them once, on a card that names both branches."
+        ),
+        _ => reason.to_string(),
+    }
 }
 
 struct Caller {
@@ -179,6 +193,8 @@ pub(super) async fn request_merge_for(
         number,
         approved_sha: None,
         credit: None,
+        any_branch: false,
+        approved_base: None,
     };
     let ready = call(&host, read).await?;
     if !ready.repo.eq_ignore_ascii_case(&repo) || ready.number != number {
@@ -196,6 +212,8 @@ pub(super) async fn request_merge_for(
         Gate::Merge => {
             let go = MergeAsk {
                 credit: cfg.contributor.credit_for(&repo),
+                any_branch: false,
+                approved_base: None,
                 repo,
                 number,
                 approved_sha: Some(ready.head_sha.clone()),
@@ -366,6 +384,7 @@ mod tests {
             merge: MergeConfig {
                 enabled: true,
                 repos: Vec::new(),
+                ..Default::default()
             },
             ..Default::default()
         }
@@ -439,6 +458,7 @@ mod tests {
             merge: MergeConfig {
                 enabled: true,
                 repos: vec!["acme/other".into()],
+                ..Default::default()
             },
             ..enabled()
         };

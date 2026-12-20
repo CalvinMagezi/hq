@@ -2127,9 +2127,11 @@ async fn the_other_settings_tools_get_the_secret_only_after_the_owner_approves_t
             url: "https://example.com/acme/secret-case/pull/3".into(),
             head_sha: "0123456789abcdef0123456789abcdef01234567".into(),
             base: "main".into(),
+            default_branch: "main".into(),
             head_ref: "feat/x".into(),
             checks: vec!["ci".into()],
             merged: false,
+            files: None,
         },
         None,
     );

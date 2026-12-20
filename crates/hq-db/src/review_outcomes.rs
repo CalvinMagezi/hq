@@ -18,7 +18,7 @@
 use std::collections::HashMap;
 
 use anyhow::Result;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 pub const CLEAN_APPROVAL: &str = "clean_approval";
 pub const MISSED_DEFECT: &str = "missed_defect";
@@ -85,6 +85,24 @@ pub fn note_pr(c: &Connection, builder_session: &str, repo: &str, pr: u64) -> Re
          WHERE builder_session = ?1 AND verdict = ?4 AND pr IS NULL",
         params![builder_session, repo, pr as i64, APPROVED],
     )?)
+}
+
+/// Whether the newest independent review of pull request `pr` of `repo` approved it. `false`
+/// when there is none on record, or the newest one asked for changes. The pipeline records a
+/// pull request here only when it published a builder's approved work (`note_pr`), so a pull
+/// request HQ did not make has no row.
+pub fn latest_review_approved(c: &Connection, repo: &str, pr: u64) -> Result<bool> {
+    let verdict: Option<String> = c
+        .query_row(
+            "SELECT verdict FROM review_runs
+             WHERE repo = ?1 COLLATE NOCASE AND pr = ?2
+             ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            params![repo, pr as i64],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
+    Ok(verdict.as_deref() == Some(APPROVED))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -309,6 +327,36 @@ mod tests {
             .get(&(harness.to_string(), tag.to_string()))
             .copied()
             .unwrap_or(0)
+    }
+
+    #[test]
+    fn only_an_approving_newest_review_of_the_pull_request_counts() {
+        let db = Database::open_memory().unwrap();
+        db.with_conn(|c| {
+            assert!(!latest_review_approved(c, "example/app", 7)?, "no review on record");
+            approved_review(c, 1, "claude", &["rust"], 7);
+            assert!(latest_review_approved(c, "Example/App", 7)?);
+            assert!(!latest_review_approved(c, "example/app", 8)?);
+            // A later review of the same pull request that asked for changes wins.
+            open(
+                c,
+                &NewRun {
+                    reviewer_session: "rev-9",
+                    builder_session: "bld-9",
+                    task_key: None,
+                    harness: "claude",
+                    stack_tags: &tags(&["rust"]),
+                    now: NOW + 5,
+                },
+            )?;
+            c.execute(
+                "UPDATE review_runs SET verdict = ?1, repo = 'example/app', pr = 7 WHERE reviewer_session = 'rev-9'",
+                params![CHANGES_NEEDED],
+            )?;
+            assert!(!latest_review_approved(c, "example/app", 7)?);
+            Ok(())
+        })
+        .unwrap();
     }
 
     #[test]

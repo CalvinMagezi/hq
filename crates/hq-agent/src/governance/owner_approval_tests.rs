@@ -810,9 +810,11 @@ fn read_pull_request(repo: &str, title: &str) -> hq_tools::agent_host::MergeOutc
         url: format!("https://example.com/{repo}/pull/3"),
         head_sha: "0123456789abcdef0123456789abcdef01234567".into(),
         base: "main".into(),
+        default_branch: "main".into(),
         head_ref: "feat/x".into(),
         checks: vec!["ci".into(), "lint".into()],
         merged: false,
+        files: None,
     }
 }
 

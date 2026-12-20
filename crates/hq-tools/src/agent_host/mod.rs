@@ -403,6 +403,15 @@ pub struct MergeAsk {
     /// message. Only on the call that merges, and only for a repository the owner listed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub credit: Option<String>,
+    /// The owner is shown both branches on a card, so the host allows any base branch and a
+    /// long-lived head. Left off the wire when false, so a host that predates it still answers
+    /// every other merge.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub any_branch: bool,
+    /// With `any_branch`, the base branch the owner saw: a pull request retargeted since is
+    /// not merged (a retarget adds no commit, so the commit alone would not catch it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approved_base: Option<String>,
 }
 
 /// What the host found on the pull request, and whether it merged it.
@@ -414,9 +423,17 @@ pub struct MergeOutcome {
     pub url: String,
     pub head_sha: String,
     pub base: String,
+    /// The repository's default branch, as the host read it. Empty from a host that predates it.
+    #[serde(default)]
+    pub default_branch: String,
     pub head_ref: String,
     pub checks: Vec<String>,
     pub merged: bool,
+    /// The files the pull request changes, as a check-only read lists them. `None` from an older
+    /// host, or when the list was too long or could not be read: the rule then treats it as
+    /// unknown (`hq_core::merge_on_green`).
+    #[serde(default)]
+    pub files: Option<Vec<String>>,
 }
 
 /// One command the owner approved, for a host to run with its own logins (`host_run`).

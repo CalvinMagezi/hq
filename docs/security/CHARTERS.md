@@ -76,6 +76,11 @@ owner already sees it (`docs/LANE_QUOTAS.md`). What a charter adds is how lanes 
   `block_percent` with `pace_to: block`) **minus the owner's reserve**, default 15 points. A lane
   projected past that line is pressed: it still takes work, after lanes that are not
   (`lane_gate::pressure_paced`, carried by `Work.pacing` into `choose::lanes_for_with`).
+- A night run under a **job card with no charter** is paced the same way with the default reserve
+  (15 points, burst windows free, paced to `warn`), so a night leaves the weekly and monthly
+  lanes room for the owner's morning. Only the order changes: a pressed lane still takes work after
+  lanes that are not, nothing waits, and a start with no lane is an error as before, not a charter
+  wait (`charter_pacing::for_call`).
 - A lane that cannot be read ranks after lanes with known room. Metered lanes (paid by the call:
   `harness_profiles.<n>.metered`, else a non-empty `*_API_KEY` in the profile `env`) come last
   (`harness_session/metered.rs`). The optional soft line (`metered_soft_usd`) is stored and shown;
