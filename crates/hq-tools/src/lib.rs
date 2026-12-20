@@ -63,6 +63,7 @@ pub mod inbox_clear;
 pub mod job_card;
 pub mod link_capture;
 pub mod look_at_image;
+pub mod machines;
 pub mod model_control;
 pub mod my_tool;
 pub mod night;

@@ -29,6 +29,7 @@ pub mod host_install;
 #[cfg(unix)]
 pub mod host_update;
 pub mod inbox;
+pub mod machines;
 pub mod model_probe;
 pub mod reminders;
 /// Off Unix there is no coding-agent host; the command exists so `hq host` can say so.

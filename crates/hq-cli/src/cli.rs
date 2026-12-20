@@ -830,6 +830,10 @@ pub(crate) enum Commands {
     #[command(subcommand)]
     Approvals(commands::approvals::ApprovalsAction),
 
+    /// The machine registry: `hq machines list`, `look`, `set <id> --roles ...`, `forget <id>`
+    #[command(subcommand)]
+    Machines(commands::machines::MachinesAction),
+
     /// The app lock PIN: `hq lock status`, or `hq lock clear` for a forgotten PIN
     #[command(subcommand)]
     Lock(commands::lock::LockAction),
