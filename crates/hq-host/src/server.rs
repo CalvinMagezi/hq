@@ -824,6 +824,8 @@ impl Conn {
                     number: p.number,
                     approved_sha: p.approved_sha.as_deref(),
                     credit: p.credit.as_deref(),
+                    any_branch: p.any_branch,
+                    approved_base: p.approved_base.as_deref(),
                 };
                 let report =
                     crate::merge::merge(&root, &req).map_err(|e| body(e.code(), e.message()))?;

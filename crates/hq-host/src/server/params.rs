@@ -103,6 +103,12 @@ pub(super) struct PrMergeParams {
     /// A `Co-authored-by` trailer for the squash message; checked again by the host.
     #[serde(default)]
     pub(super) credit: Option<String>,
+    /// The owner's card names both branches, so any base and a long-lived head are allowed.
+    #[serde(default)]
+    pub(super) any_branch: bool,
+    /// The base branch on that card; a pull request retargeted since is not merged.
+    #[serde(default)]
+    pub(super) approved_base: Option<String>,
 }
 
 #[derive(Deserialize)]

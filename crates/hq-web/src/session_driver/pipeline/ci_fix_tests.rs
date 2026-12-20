@@ -500,6 +500,7 @@ impl crate::pr_watch_wake::green::Reader for Ready {
             url: PR_URL.into(),
             head_sha: wake.sha.clone(),
             base: "main".into(),
+            default_branch: "main".into(),
             head_ref: BRANCH.into(),
             checks: vec!["clippy".into()],
             merged: false,

@@ -12,7 +12,11 @@
 //!
 //! The rules a pull request must pass are the ones a helper's request passes
 //! (`hq_core::merge_check`, run on the host): open, not a draft, a branch of the repository itself,
-//! aimed at the default branch, mergeable, no merge commits, every check passed. `never_merge`
+//! mergeable, every check passed. A helper's request must also aim at the default branch; the
+//! owner's card does not need that, because it names both branches (`any_branch`): a pull request
+//! into `staging` merges on one Allow, and a release from `staging` into `main` is merged with a
+//! merge commit and keeps its branch. There is no refusal here that the owner cannot answer by
+//! tapping Allow, except the ones that are about the pull request itself (conflict, red checks). `never_merge`
 //! repositories are refused outright. Squash only; never forced, never `--admin`, never
 //! auto-merge. The repository does not have to be on the helper lists
 //! (`agent_host.publish.merge`): the owner's card is the allowance, for exactly these pull
@@ -207,9 +211,10 @@ pub fn describe(args: &Value) -> Option<String> {
         "If approved, HQ squash-merges each pull request listed above, one at a time, at exactly \
          the commit shown, with the GitHub login on the computer that read it. Before each merge \
          that computer reads the pull request again: one that has a new commit, a failing or \
-         running check, a conflict or no longer targets the default branch is skipped, not \
-         merged. GitHub's squash merge deletes the merged branch. Nothing is forced, bypassed or \
-         set to merge later, and this approval covers only these pull requests."
+         running check, a conflict or no longer targets the branch shown is skipped, not \
+         merged. GitHub's squash merge deletes the merged branch, except that a release from a long-lived \
+         branch such as staging is merged with a merge commit and the branch is kept. Nothing is \
+         forced, bypassed or set to merge later, and this approval covers only these pull requests."
             .into(),
     )
 }
@@ -241,7 +246,8 @@ pub fn card_text(args: &Value) -> Result<Option<String>> {
             .into());
         }
         lines.push(format!(
-            "\u{2022} {repo}#{n}: {title}\n  branch {head} into {base}, commit {sha}\n  checks passed: {checks}\n  {url}\n  read from GitHub at {at} UTC",
+            "\u{2022} {repo}#{n}: {title}\n  branch {head} into {base}, commit {sha}{branch_note}\n  checks passed: {checks}\n  {url}\n  read from GitHub at {at} UTC",
+            branch_note = branch_note(o),
             repo = o.repo,
             n = o.number,
             title = shown_title(&o.title),
@@ -254,6 +260,26 @@ pub fn card_text(args: &Value) -> Result<Option<String>> {
         ));
     }
     Ok(Some(lines.join("\n")))
+}
+
+/// A plain line for the card when the merge is not an ordinary branch into the default branch,
+/// so the owner sees what is different before tapping Allow.
+fn branch_note(o: &MergeOutcome) -> String {
+    let mut notes = Vec::new();
+    let base = shown_title(&o.base);
+    let default = shown_title(&o.default_branch);
+    if !default.is_empty() && !o.base.eq_ignore_ascii_case(&o.default_branch) {
+        notes.push(format!(
+            "\n  This merges into {base}, not the repository's default branch ({default})."
+        ));
+    }
+    if hq_core::merge_check::branch_is_long_lived(&o.head_ref, &o.default_branch) {
+        notes.push(format!(
+            "\n  {} is a long-lived branch: it is merged with a merge commit and the branch is kept.",
+            shown_title(&o.head_ref)
+        ));
+    }
+    notes.concat()
 }
 
 // ----- the tool -----
@@ -301,7 +327,19 @@ impl Hosts<'_> {
 
 async fn ask_host(host: &Host, ask: MergeAsk) -> Result<MergeOutcome> {
     let host = host.clone();
-    blocking(move || host.pr_merge(&ask).map_err(host_refusal)).await?
+    blocking(move || host.pr_merge(&ask).map_err(host_refusal))
+        .await?
+        .map_err(|e| anyhow::anyhow!("{}", host_is_old(&e.to_string())))
+}
+
+/// A host built before `any_branch` rejects the whole request as an unknown field. Say what is
+/// wrong and what fixes it, so the owner is never left with a bare protocol error.
+fn host_is_old(reason: &str) -> String {
+    if reason.contains("any_branch") {
+        "this computer's HQ host is older than this merge: it needs to be updated first (host_update, which asks the owner once), then merge again".into()
+    } else {
+        reason.to_string()
+    }
 }
 
 /// Why a pull request could not be read as ready.
@@ -346,6 +384,8 @@ async fn read_one(
         number: r.number,
         approved_sha: None,
         credit: None,
+        any_branch: true,
+        approved_base: None,
     };
     match ask_host(&host, read).await {
         Ok(o) if o.repo.eq_ignore_ascii_case(&r.repo) && o.number == r.number => {
@@ -457,6 +497,7 @@ async fn check_with(
                 "title": shown_title(&o.title),
                 "branch": o.head_ref,
                 "base": o.base,
+                "default_branch": o.default_branch,
                 "sha": o.head_sha,
                 "checks_passed": o.checks,
                 "url": o.url,
@@ -467,7 +508,7 @@ async fn check_with(
         }
     }
     let next = if ready.is_empty() {
-        "Nothing is ready to merge. Tell the owner why for each pull request."
+        "Nothing is ready to merge. Tell the owner why for each pull request, and what HQ can do about it (checks running: pr_watch; a conflict: a helper can rebase it). Never send the owner to GitHub to merge by hand."
     } else {
         "To merge, call pr_merge with action merge and prs: [{pr, sha}] for the ready ones the owner \
          wants merged, using the sha shown here. HQ asks the owner once for the whole list on a card \
@@ -500,6 +541,8 @@ async fn merge_with(reqs: &[Req], hosts: &mut Hosts<'_>) -> Result<Value> {
             number: r.number,
             approved_sha: Some(sha.clone()),
             credit: hq_core::contributor::configured_credit(&r.repo),
+            any_branch: true,
+            approved_base: Some(facts.outcome.base.clone()),
         };
         match ask_host(&host, go).await {
             Ok(done) if done.merged => {

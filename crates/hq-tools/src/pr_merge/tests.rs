@@ -15,8 +15,18 @@ struct Fixture {
 }
 
 fn plan(repo: &str, n: u64, sha: &str) -> String {
+    plan_between(repo, n, sha, "feat/", "main")
+}
+
+/// A plan for a pull request from `head` into `base`, in a repository whose default is `main`.
+fn plan_between(repo: &str, n: u64, sha: &str, head: &str, base: &str) -> String {
+    let head = if head.ends_with('/') {
+        format!("{head}{n}")
+    } else {
+        head.to_string()
+    };
     format!(
-        r#"{{"repo":"{repo}","number":{n},"title":"Pull {n}","url":"https://example.com/{repo}/pull/{n}","head_sha":"{sha}","base":"main","head_ref":"feat/{n}","checks":["ci","lint"],"merged":false}}"#
+        r#"{{"repo":"{repo}","number":{n},"title":"Pull {n}","url":"https://example.com/{repo}/pull/{n}","head_sha":"{sha}","base":"{base}","default_branch":"main","head_ref":"{head}","checks":["ci","lint"],"merged":false}}"#
     )
 }
 
@@ -44,6 +54,14 @@ impl Fixture {
         std::fs::write(
             self.dir.path().join(format!("plan_{n}.json")),
             plan(self.repo, n, sha),
+        )
+        .unwrap();
+    }
+
+    fn set_between(&self, n: u64, sha: &str, head: &str, base: &str) {
+        std::fs::write(
+            self.dir.path().join(format!("plan_{n}.json")),
+            plan_between(self.repo, n, sha, head, base),
         )
         .unwrap();
     }
@@ -257,6 +275,7 @@ fn the_card_shows_what_was_read_and_not_what_the_model_says() {
         url: format!("https://example.com/{repo}/pull/3"),
         head_sha: sha.into(),
         base: "main".into(),
+        default_branch: "main".into(),
         head_ref: "feat/x".into(),
         checks: vec!["ci".into(), "lint".into()],
         merged: false,
@@ -419,4 +438,91 @@ fn the_repository_of_a_helpers_worktree_names_the_host_that_has_its_login() {
         Some("laptop")
     );
     assert_eq!(host_of_repo(&db, "owner/other"), None);
+}
+
+#[tokio::test]
+async fn a_pull_request_into_staging_is_read_carded_and_merged_with_no_refusal_on_the_way() {
+    // The dead end this fixes: raremark-platform#78 targets `staging`, and HQ told the owner to
+    // merge it by hand on GitHub. Now the read says it is ready, the card names the base plainly,
+    // and the owner's Allow merges it, pinned to the base they saw.
+    let f = fixture("acme/into-staging");
+    f.set_between(78, SHA, "feat/x", "staging");
+    // Not on any helper list, and the helper merge gate is off.
+    let said = f.check(&PublishConfig::default(), &[78]).await;
+    assert_eq!(said["ready"].as_array().unwrap().len(), 1, "{said}");
+    assert_eq!(said["ready"][0]["base"], "staging");
+    assert_eq!(said["ready"][0]["default_branch"], "main");
+    assert!(said["refused"].as_array().unwrap().is_empty());
+
+    let text = card_text(&merge_args(f.repo, &[(78, SHA)]))
+        .unwrap()
+        .unwrap();
+    assert!(text.contains("branch feat/x into staging"), "{text}");
+    assert!(
+        text.contains("merges into staging, not the repository's default branch (main)"),
+        "{text}"
+    );
+    assert!(!text.contains("long-lived"), "{text}");
+
+    let done = f.merge(&[(78, SHA)]).await;
+    assert_eq!(done["merged"].as_array().unwrap().len(), 1, "{done}");
+    let calls = f.calls();
+    // Both calls tell the host the owner's card names the branches; the merge pins the base.
+    assert_eq!(calls.matches("\"any_branch\":true").count(), 2, "{calls}");
+    assert!(calls.contains("\"approved_base\":\"staging\""), "{calls}");
+}
+
+#[tokio::test]
+async fn a_release_from_a_long_lived_branch_says_how_it_is_merged() {
+    let f = fixture("acme/release-pr");
+    f.set_between(80, SHA, "staging", "main");
+    let said = f.check(&PublishConfig::default(), &[80]).await;
+    assert_eq!(said["ready"].as_array().unwrap().len(), 1, "{said}");
+    let text = card_text(&merge_args(f.repo, &[(80, SHA)]))
+        .unwrap()
+        .unwrap();
+    assert!(text.contains("branch staging into main"), "{text}");
+    assert!(text.contains("long-lived branch"), "{text}");
+    assert!(
+        text.contains("merge commit and the branch is kept"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("not the repository's default branch"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn a_host_too_old_for_the_new_merge_is_named_not_left_as_a_protocol_error() {
+    let f = fixture("acme/old-host");
+    f.set_between(81, SHA, "feat/x", "staging");
+    f.fail_read(
+        81,
+        "invalid params: unknown field `any_branch`, expected one of `repo`",
+    );
+    let said = f.check(&PublishConfig::default(), &[81]).await;
+    let why = said["refused"][0]["why"].as_str().unwrap();
+    assert!(
+        why.contains("host is older") && why.contains("host_update"),
+        "{why}"
+    );
+    assert!(!why.contains("unknown field"), "{why}");
+}
+
+#[test]
+fn a_helper_stopped_by_the_base_branch_is_pointed_at_the_owners_card() {
+    use crate::harness_session::merge::with_owner_route;
+    let base = with_owner_route("the pull request targets staging, not the default branch main");
+    assert!(
+        base.contains("ask HQ's main chat") && base.contains("both branches"),
+        "{base}"
+    );
+    let head = with_owner_route(
+        "staging is a protected branch and is never merged from; ask the owner to merge it by hand",
+    );
+    assert!(head.contains("ask HQ's main chat"), "{head}");
+    // Other refusals are left as they are.
+    let red = with_owner_route("checks failed: lint");
+    assert_eq!(red, "checks failed: lint");
 }
