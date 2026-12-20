@@ -1912,3 +1912,136 @@ fn a_read_only_role_falls_back_to_verifier_under_a_lead_it_does_not_fit() {
     role::fit_policy(&w.db, &mut named, "lead");
     assert_eq!(named.policy.as_deref(), Some("reviewer"));
 }
+
+// A part that was refused is not a finished team (T12 finding 4).
+
+fn rename_kid(w: &World, kid: &str, label: &str) {
+    w.db.with_conn(|c| {
+        Ok(c.execute(
+            "UPDATE harness_sessions SET label = ?2 WHERE id = ?1",
+            [kid, label],
+        )?)
+    })
+    .unwrap();
+}
+
+fn refused_not_run(w: &World, team: &str) -> Vec<refused::NotRun> {
+    w.db.with_conn(|c| {
+        let team = hq_db::teams::get(c, team)?.unwrap();
+        let workers = team_settle::results(c, &team)?;
+        refused::not_run(c, &team, &workers)
+    })
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_refused_delegation_is_remembered_against_the_session_that_asked() {
+    let w = world();
+    let args = delegation_args(json!({"title": "Part two", "harness": "no-such-agent"}));
+    let request = Delegation::from_args(&args).unwrap();
+    let err = run_delegation(w.db.clone(), "hs-a".to_string(), request)
+        .await
+        .unwrap_err();
+    let events =
+        w.db.with_conn(|c| registry::list_events(c, "hs-a", 10))
+            .unwrap();
+    let refusal = events
+        .iter()
+        .find(|e| e.kind == refused::EVENT)
+        .unwrap_or_else(|| panic!("no refusal recorded for {err}: {events:?}"));
+    let detail = refusal.detail.as_deref().unwrap();
+    assert!(detail.starts_with("Part two\n"), "{detail}");
+}
+
+#[test]
+fn a_refused_part_no_worker_made_up_for_is_listed_as_not_run() {
+    let w = world();
+    let team = quiet_team(&w, &["hs-k1"]);
+    rename_kid(&w, "hs-k1", "delegate: Part one");
+    refused::record(
+        &w.db,
+        "hs-a",
+        "Part two",
+        "session hs-k1 already writes in /t",
+    );
+    refused::record(&w.db, "hs-a", "Part two", "the lane is full");
+    let not_run = refused_not_run(&w, &team);
+    assert_eq!(not_run.len(), 1, "one line per title: {not_run:?}");
+    assert_eq!(not_run[0].title, "Part two");
+    assert_eq!(not_run[0].reason, "the lane is full", "the newest reason");
+
+    // The lead tried again and a worker started under that title: nothing is missing.
+    child_of(&w.db, "hs-a", "hs-k2", "tk-2", 1);
+    crate::harness_session::admit::join_team(&w.db, "hs-a", "hs-k2").unwrap();
+    rename_kid(&w, "hs-k2", "delegate: Part two");
+    assert!(refused_not_run(&w, &team).is_empty());
+}
+
+#[tokio::test]
+async fn the_roll_up_and_the_lead_say_what_did_not_run_and_do_not_say_finished() {
+    let w = world();
+    let team = quiet_team(&w, &["hs-k1"]);
+    rename_kid(&w, "hs-k1", "delegate: Part one");
+    refused::record(
+        &w.db,
+        "hs-a",
+        "Part two",
+        "session hs-k1 already writes in /t",
+    );
+    settle_kid(&w, "hs-k1", "Wrote part one", "Notebooks/Teams/x/one.md");
+    report_to_parent(&w.db, &row(&w, "hs-k1"), "finished", "x").unwrap();
+    let vault = tempfile::tempdir().unwrap();
+    crate::team_rollup::pass(&w.db, vault.path(), 0).await;
+
+    let lead = messages(&w);
+    assert_eq!(lead.len(), 1, "{lead:?}");
+    assert!(
+        lead[0].contains("1 part(s) you asked for did not run")
+            && lead[0].contains("Part two was asked for and never started"),
+        "{}",
+        lead[0]
+    );
+    let note = std::fs::read_to_string(vault.path().join(rollup_path(&team))).unwrap();
+    assert!(
+        note.contains("## Did not run") && note.contains("Part two"),
+        "{note}"
+    );
+    assert!(note.contains("the team is not finished"), "{note}");
+    let (title, summary): (String, String) =
+        w.db.with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT title, summary FROM handoffs WHERE state = 'staged'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
+        .unwrap();
+    assert!(
+        title.starts_with("Team stopped short, 1 part(s) did not run"),
+        "{title}"
+    );
+    assert!(
+        summary.contains("1 part(s) did not run: Part two"),
+        "{summary}"
+    );
+
+    // A team with nothing refused still reads as finished.
+    let w = world();
+    let team = quiet_team(&w, &["hs-k1"]);
+    settle_kid(&w, "hs-k1", "Wrote part one", "one.md");
+    report_to_parent(&w.db, &row(&w, "hs-k1"), "finished", "x").unwrap();
+    let vault = tempfile::tempdir().unwrap();
+    crate::team_rollup::pass(&w.db, vault.path(), 0).await;
+    let note = std::fs::read_to_string(vault.path().join(rollup_path(&team))).unwrap();
+    assert!(!note.contains("Did not run"), "{note}");
+    let title: String =
+        w.db.with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT title FROM handoffs WHERE state = 'staged'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert!(title.starts_with("Team finished"), "{title}");
+}

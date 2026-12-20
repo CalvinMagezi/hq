@@ -23,6 +23,7 @@ use hq_tool_api::registry::HqTool;
 use hq_vault::VaultClient;
 use serde_json::json;
 
+use crate::a2a::refused::{self, NotRun};
 use crate::a2a::team_settle::{
     self, MemberResult, Outcome, counts, needs_a_look, results, rollup_path,
 };
@@ -32,6 +33,7 @@ pub fn rollup_markdown(
     team: &teams::Row,
     workers: &[MemberResult],
     runs: &[Run],
+    not_run: &[NotRun],
     settled_on: &str,
 ) -> String {
     let goal = team
@@ -44,11 +46,19 @@ pub fn rollup_markdown(
         goal.as_deref().unwrap_or(team.id.as_str())
     )];
     out.push(format!(
-        "Team `{}`, led by `{}`. Settled {settled_on}. {} ({} workers).",
+        "Team `{}`, led by `{}`. Settled {settled_on}. {} ({} workers).{}",
         team.id,
         team.lead,
         counts(workers, runs),
-        workers.len()
+        workers.len(),
+        if not_run.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " **{} part(s) did not run: the team is not finished.**",
+                not_run.len()
+            )
+        }
     ));
     out.push(
         "HQ wrote this from the workers' own reports. What a worker said is quoted as it worded it and was not checked by HQ; the paths are the ones it named, not confirmed to exist."
@@ -104,6 +114,16 @@ pub fn rollup_markdown(
         ));
     }
     out.push(body.join("\n\n"));
+    if !not_run.is_empty() {
+        let lines: Vec<String> = refused::lines(not_run)
+            .iter()
+            .map(|l| format!("- {}", team_settle_plain(l)))
+            .collect();
+        out.push(format!(
+            "## Did not run\n\nThe lead asked for these and HQ refused them. No worker did them, so what they would have produced is missing.\n\n{}",
+            lines.join("\n")
+        ));
+    }
     let look = needs_a_look(workers);
     if !look.is_empty() {
         let lines: Vec<String> = look.iter().map(|l| format!("- {l}")).collect();
@@ -191,13 +211,21 @@ fn write_note(
     vault: &Path,
     team: &teams::Row,
 ) -> Result<(String, String, String)> {
-    let (workers, runs) =
-        db.with_conn(|c| Ok((results(c, team)?, teams::runs_in_team(c, &team.id)?)))?;
+    let (workers, runs, not_run) = db.with_conn(|c| {
+        let workers = results(c, team)?;
+        let not_run = refused::not_run(c, team, &workers)?;
+        Ok((workers, teams::runs_in_team(c, &team.id)?, not_run))
+    })?;
     let day = Utc::now().format("%Y-%m-%d %H:%M UTC").to_string();
-    let content = rollup_markdown(team, &workers, &runs, &day);
+    let content = rollup_markdown(team, &workers, &runs, &not_run, &day);
     let path = rollup_path(&team.id);
     let title: String = format!(
-        "Team finished: {}",
+        "{}: {}",
+        if not_run.is_empty() {
+            "Team finished".to_string()
+        } else {
+            format!("Team stopped short, {} part(s) did not run", not_run.len())
+        },
         team.goal
             .as_deref()
             .map(team_settle_plain)
@@ -230,9 +258,22 @@ fn write_note(
         .record(&path, &crate::provenance::Writer::system("team_rollup"));
     let look = needs_a_look(&workers).len();
     let summary: String = format!(
-        "{} ({} workers).{} Read the note, then approve to mark it reviewed.",
+        "{} ({} workers).{}{} Read the note, then approve to mark it reviewed.",
         counts(&workers, &runs),
         workers.len(),
+        if not_run.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " {} part(s) did not run: {}.",
+                not_run.len(),
+                not_run
+                    .iter()
+                    .map(|n| n.title.as_str())
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            )
+        },
         if look == 0 {
             String::new()
         } else {
