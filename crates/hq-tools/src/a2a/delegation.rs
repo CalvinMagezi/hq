@@ -30,6 +30,8 @@ pub struct Delegation {
     pub report_when_settled: bool,
     /// The role it was asked to be, with the fields the role filled in (`role` argument).
     pub role: Option<super::role::RoleUse>,
+    /// Fold its finished work into the team's one integration branch (`team_branch`).
+    pub integrate: bool,
 }
 
 /// Where a delegated session writes.
@@ -52,6 +54,13 @@ impl DelegatedTree {
             Some(_) => Ok(crate::harness_session::checkout::parse_worktree(args)?
                 .map_or(Self::Shared, Self::Base)),
         }
+    }
+
+    fn is_detached(&self) -> bool {
+        matches!(
+            self,
+            Self::Base(crate::agent_host::WorktreeBase::Detached(_))
+        )
     }
 
     pub(super) fn base(&self, task_display_id: &str) -> Option<crate::agent_host::WorktreeBase> {
@@ -88,6 +97,7 @@ impl Delegation {
             contract: Contract::from_args(args),
             report_when_settled: report_when_settled(args)?,
             role: None,
+            integrate: args.get("integrate").and_then(Value::as_bool) == Some(true),
         };
         if request.title.trim().is_empty() || request.description.trim().is_empty() {
             bail!("a delegation needs a title and a description");
@@ -98,6 +108,9 @@ impl Delegation {
         let role = arg_str(args, "role");
         if !role.trim().is_empty() {
             super::role::apply(&mut request, role.trim(), roles)?;
+        }
+        if request.integrate && request.worktree.is_detached() {
+            bail!("integrate needs the worker on a branch, not a detached checkout");
         }
         Ok(request)
     }

@@ -724,6 +724,15 @@ impl Conn {
                 .map_err(|e| body(e.code(), e.message()))?;
                 Ok(json!(status))
             }
+            // A team's finished member branch, squashed onto its integration branch.
+            "worktree.integrate" => {
+                let p: WorktreeIntegrateParams = parse(&params)?;
+                let root = self.workspace_root()?;
+                let outcome =
+                    crate::integrate::integrate(&root, std::path::Path::new(&p.path), &p.from)
+                        .map_err(|e| body(e.code(), e.message()))?;
+                Ok(json!(outcome))
+            }
             "worktree.publish" => {
                 let p: WorktreePublishParams = parse(&params)?;
                 let root = self.workspace_root()?;

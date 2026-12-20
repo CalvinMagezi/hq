@@ -2,9 +2,10 @@ use super::transport::Transport;
 use super::{
     AgentHostError, AgentInfo, AgentStatus, AnswerOutcome, AwaitingAgent, ExecAsk, ExecOutcome,
     GitHead, Host, HostBackend, HostEvent, HostEvents, HostPicture, INVALID_KEYS_CODE,
-    LaunchRequest, Launched, LogsSince, MergeAsk, MergeOutcome, PendingRead, PrChecks, PrChecksAsk,
-    PromptOutcome, PublishAsk, PublishOutcome, QuotaAsk, UpdateOp, WorktreeBase, WorktreeInfo,
-    WorktreeRemoved, WorktreeStatus, bad_reply, parse_quotas, shell_line, validate_keys,
+    IntegrateOutcome, LaunchRequest, Launched, LogsSince, MergeAsk, MergeOutcome, PendingRead,
+    PrChecks, PrChecksAsk, PromptOutcome, PublishAsk, PublishOutcome, QuotaAsk, UpdateOp,
+    WorktreeBase, WorktreeInfo, WorktreeRemoved, WorktreeStatus, bad_reply, parse_quotas,
+    shell_line, validate_keys,
 };
 use hq_core::quota::LaneQuota;
 use hq_host::{Client, ClientError};
@@ -1300,6 +1301,15 @@ impl HostBackend for NativeBackend {
         }
         let v = self.call("worktree.status", params)?;
         serde_json::from_value(v).map_err(|e| bad_reply("worktree.status", e))
+    }
+
+    fn worktree_integrate(
+        &self,
+        path: &str,
+        from: &str,
+    ) -> Result<IntegrateOutcome, AgentHostError> {
+        let v = self.call("worktree.integrate", json!({ "path": path, "from": from }))?;
+        serde_json::from_value(v).map_err(|e| bad_reply("worktree.integrate", e))
     }
 
     fn worktree_publish(&self, ask: &PublishAsk) -> Result<PublishOutcome, AgentHostError> {

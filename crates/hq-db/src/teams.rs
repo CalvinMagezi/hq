@@ -180,6 +180,22 @@ pub fn ensure_for_root(conn: &Connection, root_session_id: &str, now: i64) -> Re
     Ok(team)
 }
 
+/// Names the branch a team's members are folded into. Set once: a team that already has one keeps
+/// it, and the name in force is returned.
+pub fn set_integration_branch(conn: &Connection, team_id: &str, branch: &str) -> Result<String> {
+    conn.execute(
+        "UPDATE teams SET integration_branch = ?2 WHERE id = ?1 AND integration_branch IS NULL",
+        params![team_id, branch],
+    )?;
+    Ok(conn
+        .query_row(
+            "SELECT integration_branch FROM teams WHERE id = ?1",
+            params![team_id],
+            |r| r.get::<_, Option<String>>(0),
+        )?
+        .unwrap_or_else(|| branch.to_string()))
+}
+
 /// The vault folder a team shares: every member's task is opened to read here and to add notes
 /// (`context_note_write`), so a delegated worker with no paths in its description still has a
 /// place to read the team's notes and to put its deliverable. Named for the team id, so it needs
@@ -508,6 +524,24 @@ mod tests {
             );
             let count: i64 = c.query_row("SELECT COUNT(*) FROM teams", [], |r| r.get(0))?;
             assert_eq!(count, 1);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn the_integration_branch_is_named_once() {
+        let db = Database::open_memory().unwrap();
+        db.with_conn(|c| {
+            add(c, "root", "claude-code", None);
+            let team = ensure_for_root(c, "root", 100)?;
+            assert_eq!(get(c, &team)?.unwrap().integration_branch, None);
+            assert_eq!(set_integration_branch(c, &team, "hq/team-a")?, "hq/team-a");
+            assert_eq!(set_integration_branch(c, &team, "hq/other")?, "hq/team-a");
+            assert_eq!(
+                get(c, &team)?.unwrap().integration_branch.as_deref(),
+                Some("hq/team-a")
+            );
             Ok(())
         })
         .unwrap();

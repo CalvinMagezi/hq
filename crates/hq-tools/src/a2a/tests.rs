@@ -1152,6 +1152,28 @@ fn a_delegation_without_done_criteria_is_refused_and_says_what_to_pass() {
 }
 
 #[test]
+fn integrating_needs_a_branch_for_the_worker_not_a_detached_checkout() {
+    let base = json!({
+        "title": "Audit CI",
+        "description": "Look at the slow CI jobs.",
+        "done_criteria": ["a note names the slowest job"],
+        "integrate": true,
+    });
+    let ok = Delegation::from_args(&base).unwrap();
+    assert!(ok.integrate, "integrate: true reaches the request");
+    let mut named = base.clone();
+    named["worktree"] = json!({ "branch": "hq/part-one" });
+    assert!(Delegation::from_args(&named).unwrap().integrate);
+    let mut detached = base.clone();
+    detached["worktree"] = json!({ "detached": "HEAD" });
+    let err = Delegation::from_args(&detached).unwrap_err().to_string();
+    assert!(err.contains("detached"), "{err}");
+    // Without the flag a reviewer may still be detached, and nothing folds.
+    detached["integrate"] = json!(false);
+    assert!(!Delegation::from_args(&detached).unwrap().integrate);
+}
+
+#[test]
 fn a_worker_runs_as_the_delegator_unless_the_owner_listed_another_agent() {
     let none: Vec<String> = Vec::new();
     assert_eq!(

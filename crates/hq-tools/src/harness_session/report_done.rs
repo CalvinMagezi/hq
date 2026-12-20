@@ -160,7 +160,19 @@ impl HqTool for ReportDoneTool {
                 }));
             }
             let row = super::control::get_row(&db, &session)?;
-            let note = done_note(&told.report);
+            // A member of a team that folds into one branch is not done until its commits are on
+            // it: a conflict or uncommitted work sends it back to work.
+            let mut note = done_note(&told.report);
+            let mut folded = None;
+            match super::team_branch::fold_member(&db, &row) {
+                super::team_branch::Fold::Held(answer) => return Ok(answer),
+                super::team_branch::Fold::Folded { line, detail } => {
+                    note.push('\n');
+                    note.push_str(&line);
+                    folded = Some(detail);
+                }
+                super::team_branch::Fold::NotApplicable => {}
+            }
             let link = db.with_conn(|c| {
                 let link = mission::record_with_note(c, &row, Event::ReportedDone, Some(&note))?;
                 store_done_report(c, &row.id, &told.report)?;
@@ -180,11 +192,15 @@ impl HqTool for ReportDoneTool {
                     ..Default::default()
                 },
             );
-            Ok(json!({
+            let mut answer = json!({
                 "recorded": "done",
                 "task": link.as_ref().map(|l| l.display_id.clone()),
                 "next": "HQ has your report and will close this session once it has read it. End your turn now with a one-line summary; do not start new work.",
-            }))
+            });
+            if let Some(detail) = folded {
+                answer["integration"] = detail["integration"].clone();
+            }
+            Ok(answer)
         })
         .await?
     }

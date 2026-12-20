@@ -189,8 +189,22 @@ pub(super) async fn publish_replacing(
     db: &Arc<Database>,
     cfg: &PublishConfig,
     session_id: &str,
+    text: (&str, &str),
+    replace: Option<&str>,
+    host: impl FnOnce(&str) -> Result<Host>,
+) -> Result<Value> {
+    publish_with(db, cfg, session_id, text, replace, false, host).await
+}
+
+/// [`publish_replacing`]; with `team` it publishes the integration branch of the team
+/// `session_id` leads (`team_branch`), never a branch of its own.
+pub(super) async fn publish_with(
+    db: &Arc<Database>,
+    cfg: &PublishConfig,
+    session_id: &str,
     (title, body): (&str, &str),
     replace: Option<&str>,
+    team: bool,
     host: impl FnOnce(&str) -> Result<Host>,
 ) -> Result<Value> {
     if !cfg.enabled {
@@ -198,19 +212,43 @@ pub(super) async fn publish_replacing(
     }
     check_text(title, body)?;
     super::envelope::refuse_if_paused(db, session_id)?;
-    // A builder HQ closed after it committed has no worktree left, and its branch still holds the
-    // work: the pipeline publishes it from a worktree made anew on that branch. Only HQ's own
-    // pipeline can call this for a closed session; a live helper always has its worktree.
+    if team && replace.is_some() {
+        bail!(
+            "a team's branch is published as it is and cannot replace an earlier push: call harness_session_publish with team true and no replace"
+        );
+    }
     let mut host = Some(host);
     let mut reopened: Option<Host> = None;
-    if let Some(name) = closed_builder_host(db, session_id)? {
-        let made = (host.take().expect("host is taken once"))(&name)?;
-        let (reopen_db, reopen_host, id) = (db.clone(), made.clone(), session_id.to_string());
-        agent_host::blocking(move || super::checkout::reopen(&reopen_db, &reopen_host, &id))
-            .await??;
+    let wt = if team {
+        let (lead, team_id, branch) = super::team_branch::lead_of(db, session_id)?;
+        let made = (host.take().expect("host is taken once"))(&lead.host)?;
+        let on = made.clone();
+        let target = agent_host::blocking(move || {
+            super::team_branch::target(&lead, &team_id, &branch, &*on)
+        })
+        .await??;
         reopened = Some(made);
-    }
-    let wt = worktree_of(db, session_id)?;
+        Worktree {
+            host: target.host,
+            path: target.path,
+            branch: target.branch,
+            task: target.task,
+        }
+    } else {
+        // One pull request per team that folds into a branch, not one per member.
+        super::team_branch::refuse_member_publish(db, session_id)?;
+        // A builder HQ closed after it committed has no worktree left, and its branch still holds
+        // the work: the pipeline publishes it from a worktree made anew on that branch. Only HQ's
+        // own pipeline can call this for a closed session; a live helper always has its worktree.
+        if let Some(name) = closed_builder_host(db, session_id)? {
+            let made = (host.take().expect("host is taken once"))(&name)?;
+            let (reopen_db, reopen_host, id) = (db.clone(), made.clone(), session_id.to_string());
+            agent_host::blocking(move || super::checkout::reopen(&reopen_db, &reopen_host, &id))
+                .await??;
+            reopened = Some(made);
+        }
+        worktree_of(db, session_id)?
+    };
     if published_today(db, session_id)? >= i64::from(cfg.per_day()) {
         bail!(
             "this session already published {} times today; the limit is agent_host.publish.max_per_session_per_day",
@@ -392,7 +430,8 @@ impl HqTool for HarnessSessionPublishTool {
             "type": "object",
             "properties": {
                 "title": { "type": "string", "description": "Pull request title" },
-                "body": { "type": "string", "description": "Pull request description" }
+                "body": { "type": "string", "description": "Pull request description" },
+                "team": { "type": "boolean", "description": "For the lead of a team that folds its work together (integrate: true): send the team's combined work as one pull request instead of your own." }
             },
             "required": ["title"]
         })
@@ -409,12 +448,14 @@ impl HqTool for HarnessSessionPublishTool {
         let cfg = super::agent_host_config().publish;
         let (title, body) = (arg_str(&args, "title"), arg_str(&args, "body"));
         let replace = Some(arg_str(&args, REPLACE_ARG)).filter(|s| !s.is_empty());
-        publish_replacing(
+        let team = args.get("team").and_then(Value::as_bool).unwrap_or(false);
+        publish_with(
             &self.db,
             &cfg,
             session,
             (&title, &body),
             replace.as_deref(),
+            team,
             |name| agent_host::host(Some(name)),
         )
         .await
