@@ -62,3 +62,12 @@ and when (this device's own clock, milliseconds). A voter writes it before it sa
 | The proposer and the loop that runs it | `crates/hq-lease/src/{proposer,driver}.rs` |
 | The fence on a host | `crates/hq-host/src/term_fence.rs` |
 | The term on orders from the hub | `crates/hq-tools/src/agent_host/hub_term.rs` |
+
+## How the devices talk (bridge)
+
+`crates/hq-bridge/src/lease.rs` carries the lease between the home devices. A device runs a
+loopback `LeaseListener` over its own voter record (`hub_term` in its vault database) and offers it
+to paired peers as the named service `hub-lease`, listed for exactly the devices that are hub
+candidates: any other paired device is told there is no such service. `PeerVoter` asks a paired
+device through that service, and `EdgeVoter` asks the registered edge on `hq/hub-lease/1`. Both are
+`VoterLink`s for `hq_lease::driver::spawn`, and a device that does not answer counts as no vote.

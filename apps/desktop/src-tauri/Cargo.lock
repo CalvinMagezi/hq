@@ -1976,6 +1976,7 @@ dependencies = [
  "hq-core",
  "hq-db",
  "hq-gate",
+ "hq-lease",
  "iroh",
  "libc",
  "qrcodegen",
