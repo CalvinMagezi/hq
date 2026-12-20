@@ -30,6 +30,7 @@ class NoticePostingTest {
 
     @Before fun fresh() {
         c.getSharedPreferences("alerts", Context.MODE_PRIVATE).edit().clear().commit()
+        AlertPoster.forgetPostingState()
         keyguard(secure = true, locked = false)
     }
 
@@ -404,5 +405,95 @@ class NoticePostingTest {
         // The general notice stays private whatever this says: approvals have their own switch.
         val general = AlertPoster.simpleNotice(c, AlertPoster.UPDATES, "HQ answered", "Tap to read.", AlertPoster.open(c))
         assertEquals(Notification.VISIBILITY_PRIVATE, general.visibility)
+    }
+    private fun askItem(id: String, created: String = stamp()) = JSONObject(
+        """{"id":"$id","kind":"action_needed","title":"Merge the weekly branch?","description":"HQ wants to merge.","state":"pending","created_at":"$created",
+        "actions":["approve","reject"],"notice_words":{"label":"Add a calendar event","tier":"R1","wrist":{"line":"Add a calendar event. Medium risk.","approve":true}}}""",
+    )
+
+    private fun shown() = shadowOf(nm).allNotifications
+
+    @Test fun aBurstOfWristAsksMakesThreeNoticesAndOneFoldedLine() {
+        AlertPoster.setWristMode(c, true)
+        keyguard(secure = true, locked = true)
+        val ids = (1..5).map { "a$it" }
+        AlertPoster.post(c, ids.associateWith { askItem(it) }, ids, 5)
+        val texts = shown().map { text(it) }
+        assertEquals(3, texts.count { it.contains("Add a calendar event. Medium risk.") })
+        assertEquals(1, texts.count { it.startsWith("2 more waiting for you") })
+    }
+
+    @Test fun theWristHourHoldsSixOwnNoticesAndTheRestFold() {
+        AlertPoster.setWristMode(c, true)
+        keyguard(secure = true, locked = true)
+        for (round in 0 until 2) {
+            val ids = (1..3).map { "r$round$it" }
+            AlertPoster.post(c, ids.associateWith { askItem(it) }, ids, 5)
+        }
+        assertEquals(0, AlertPoster.wristLeft(c))
+        AlertPoster.post(c, mapOf("late" to askItem("late")), listOf("late"), 5)
+        val texts = shown().map { text(it) }
+        assertEquals(6, texts.count { it.contains("Add a calendar event. Medium risk.") })
+        assertTrue(texts.any { it.startsWith("1 more waiting for you") })
+        // An hour later the room is back.
+        assertEquals(AlertPoster.WRIST_PER_HOUR, AlertPoster.wristLeft(c, System.currentTimeMillis() + 3_700_000L))
+    }
+
+    @Test fun withTheWatchOffNothingCountsAgainstTheWristHour() {
+        keyguard(secure = true, locked = true)
+        val ids = (1..5).map { "g$it" }
+        AlertPoster.post(c, ids.associateWith { askItem(it) }, ids, 5)
+        assertEquals(5, shown().size)
+        assertEquals(AlertPoster.WRIST_PER_HOUR, AlertPoster.wristLeft(c))
+    }
+
+    @Test fun anAskThatArrivedGeneralIsPostedAgainUnderANewIdOnceWhenDetailsCanShow() {
+        AlertPoster.setShowDetails(c, true)
+        keyguard(secure = true, locked = true)
+        val items = mapOf("v1" to askItem("v1"))
+        AlertPoster.post(c, items, listOf("v1"), 5)
+        val before = AlertPoster.notificationId("v1")
+        assertFalse(text(shown().single()).contains("HQ wants to merge"))
+        keyguard(secure = true, locked = false)
+        AlertPoster.repost(c, items, forceGeneral = false)
+        val upgraded = shown().single()
+        assertTrue(text(upgraded).contains("HQ wants to merge"))
+        assertEquals(0, upgraded.flags and Notification.FLAG_ONLY_ALERT_ONCE)
+        assertTrue(AlertPoster.notificationId("v1") != before)
+        // The next change is quiet and keeps the new id.
+        AlertPoster.repost(c, items, forceGeneral = true)
+        val quiet = shown().single()
+        assertTrue(quiet.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
+        // When the ask is gone, the notice under the new id goes too.
+        AlertPoster.cancelGone(c, listOf("v1"), emptySet())
+        assertEquals(0, shown().size)
+    }
+
+    @Test fun turningTheWatchOnPostsAGeneralAskAgainWithItsLine() {
+        keyguard(secure = true, locked = true)
+        val items = mapOf("v1" to askItem("v1"))
+        AlertPoster.post(c, items, listOf("v1"), 5)
+        AlertPoster.setWristMode(c, true)
+        AlertPoster.repost(c, items, forceGeneral = false)
+        val n = shown().single()
+        assertTrue(text(n).contains("Add a calendar event. Medium risk."))
+        assertEquals(0, n.flags and Notification.FLAG_ONLY_ALERT_ONCE)
+    }
+
+    @Test fun anOldGeneralAskOrOneThatArrivedDetailedGetsQuietUpdatesOnly() {
+        AlertPoster.setShowDetails(c, true)
+        keyguard(secure = true, locked = true)
+        val old = java.time.Instant.now().minusSeconds(3600).toString()
+        val items = mapOf("old" to askItem("old", old))
+        AlertPoster.post(c, items, listOf("old"), 5)
+        keyguard(secure = true, locked = false)
+        AlertPoster.repost(c, items, forceGeneral = false)
+        assertTrue(shown().single().flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
+        // Detailed at arrival, then locked and unlocked: the watch already had the words, so nothing buzzes again.
+        val fresh = mapOf("v2" to askItem("v2"))
+        AlertPoster.post(c, fresh, listOf("v2"), 5)
+        AlertPoster.repost(c, fresh, forceGeneral = true)
+        AlertPoster.repost(c, fresh, forceGeneral = false)
+        assertTrue(shadowOf(nm).getNotification(AlertPoster.notificationId("v2")).flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
     }
 }
