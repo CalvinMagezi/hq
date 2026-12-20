@@ -13,6 +13,7 @@ internal object Tokens {
 
     val SmallRadius = 12.dp
     val TouchTarget = 48.dp
+    val KeyHeight = 54.dp
     val Inset = 12.dp
     val Gap = 8.dp
 }
