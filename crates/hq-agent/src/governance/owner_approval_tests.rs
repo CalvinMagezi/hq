@@ -688,6 +688,10 @@ fn every_change_in_the_self_management_table_asks_the_owner() {
             "host_clean",
             json!({"action": "apply", "host": "mac", "ids": ["cache:npm"]}),
         ),
+        (
+            "host_undo",
+            json!({"action": "undo", "host": "mac", "id": "r1abc"}),
+        ),
         ("desktop_mod", json!({"action": "put", "text": "{}"})),
         ("job_card", json!({"action": "start"})),
         ("charter", json!({"action": "start"})),

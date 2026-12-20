@@ -21,6 +21,7 @@ pub fn for_call(tool: &str, args: &Value) -> Option<String> {
         crate::routines::TOOL => crate::routines::describe(args),
         crate::host_update::TOOL => crate::host_update::describe(args),
         crate::host_clean::TOOL => crate::host_clean::describe(args),
+        crate::host_undo::TOOL => crate::host_undo::describe(args),
         crate::desktop_mod::TOOL => crate::desktop_mod::describe(args),
         crate::job_card::TOOL => crate::job_card::describe(args),
         crate::charter::TOOL => crate::charter::describe(args),
@@ -232,6 +233,12 @@ pub fn title_for(tool: &str, args: &Value) -> Option<String> {
             return Some(match host() {
                 Some(h) => format!("HQ wants to give back disk space on {h}"),
                 None => "HQ wants to give back disk space on a computer".into(),
+            });
+        }
+        crate::host_undo::TOOL => {
+            return Some(match host() {
+                Some(h) => format!("HQ wants to put back files on {h}"),
+                None => "HQ wants to put back files on a computer".into(),
             });
         }
         "bash" => "run a command",

@@ -627,6 +627,20 @@ pub trait HostBackend: Send + Sync + std::fmt::Debug {
         })
     }
 
+    /// One of the four restore point methods (`host.restore_begin`, `_seal`, `_undo`, `_list`):
+    /// the way back from a command that changed files in a git repository on this machine. They
+    /// run no command line. Only the built-in host can, and only a build that knows them.
+    fn restore(
+        &self,
+        _method: &str,
+        _params: &serde_json::Value,
+    ) -> Result<serde_json::Value, AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!("host '{}' cannot keep restore points", self.name()),
+        })
+    }
+
     /// Each lane's remaining allowance as this host reads it from the logins on its own machine.
     /// Only the built-in host can.
     fn quota(&self, _ask: &QuotaAsk) -> Result<Vec<LaneQuota>, AgentHostError> {
@@ -884,6 +898,13 @@ impl<T: HostBackend + ?Sized> HostBackend for Arc<T> {
     }
     fn clean_apply(&self, ids: &[String]) -> Result<serde_json::Value, AgentHostError> {
         (**self).clean_apply(ids)
+    }
+    fn restore(
+        &self,
+        method: &str,
+        params: &serde_json::Value,
+    ) -> Result<serde_json::Value, AgentHostError> {
+        (**self).restore(method, params)
     }
     fn quota(&self, ask: &QuotaAsk) -> Result<Vec<LaneQuota>, AgentHostError> {
         (**self).quota(ask)

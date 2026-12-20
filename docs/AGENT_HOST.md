@@ -954,6 +954,47 @@ stop after a time budget, so a very large folder shows "at least". The first rel
 `host.clean_*` must be installed on the computer once (`host_update`): an older host answers
 `unknown_method` and the tool says so.
 
+### Restore points: the way back from a command
+
+A command that deletes, moves, copies or resets files used to ask the owner every time, because
+nothing could bring the files back. Now the host keeps a way back. `host_run` takes a **restore point**
+before such a command and closes it after, and `host_undo` puts back what that one command changed.
+The host side is `crates/hq-host/src/restore/`; the shape both sides share is
+`crates/hq-core/src/restore_point.rs`; the hub's half is `crates/hq-tools/src/host_run/restore.rs`
+and `crates/hq-tools/src/host_undo.rs`; the record of points is `restore_points` (`sql/240`).
+
+**What a point holds.** A picture of the repository's working tree before the command and another after
+it, each every file git does not ignore (tracked files with their unsaved changes, and new files git has
+not been told about), made with a private copy of the index so the repository's own index, branch and
+files are never touched. Both are kept under `refs/hq/restore/<id>` in the repository itself, so git
+keeps them, for 14 days or the newest 200. Nothing leaves the computer.
+
+**Undo changes only what the command changed, and only where nobody has changed it since.** For each
+file the two pictures differ in, the old file comes back only while the file still is what the command
+left; a file edited after the command is left and named. A file the command made is removed (and the
+folders it leaves empty). Nothing is written through a link or into `.git`. A branch the command moved
+(an amend, a rebase, `reset --hard <ref>`) is moved back only when nothing was committed on it since. A
+second undo does nothing.
+
+**What gets no point, and so does not run unasked.** A path git ignores (`target/`, `node_modules/`,
+`.env`), a nested repository, the repository itself or its `.git`, a file over 16 MB, more than 20,000
+files or 256 MB under the paths named, or more than 5,000 new files. Under a walk-away charter a delete,
+move, copy, `git reset --hard` and `git clean` (never `-x`, `-X` or a second `-f`) run only with a point
+(`host_run::restore::Mode::Required`): without one the call does not run and the step waits for the
+owner. A command the owner approves on a card runs either way and gets a point when the host can. Any
+other command a walk-away covers gets a point when it can (it never decides whether the command runs).
+
+**Four host methods**, all in the gate's `ALLOWED` list and none taking a command: `host.restore_begin`
+(checks the paths, takes the first picture), `host.restore_seal` (takes the second and keeps both; a
+command that changed nothing leaves no point), `host.restore_list` and `host.restore_undo`
+(a fenced method, refused on a locked-down host). An older host answers `unknown_method`: a command
+that needs a point then does not run, and the tool says to update it with `host_update`.
+
+**`host_undo`** (`list` asks nobody; `undo` always asks, names the point and the computer, and carries
+`_hq_native_host_undo`, the digest of the approved arguments). The computer and folder come from HQ's
+own record of the point, never from the call. The end summary of a walk-away lists the steps that can be
+put back, by folder name and id.
+
 ### Running a command from chat
 
 `host_run` lets the owner's chat run one command on a connected computer, for example `gh pr view 12` or `git status` on the laptop while HQ runs on the phone. The chat's own `bash` runs wherever HQ runs, inside HQ's sandbox and without the owner's logins; the host's other calls do fixed things (start a helper, publish a branch, merge a pull request). This is the general one, and it is deliberately narrow in how it is asked.

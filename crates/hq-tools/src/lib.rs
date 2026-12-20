@@ -58,6 +58,7 @@ pub mod host_builds;
 pub mod host_clean;
 pub mod host_overview;
 pub mod host_run;
+pub mod host_undo;
 pub mod host_update;
 pub mod identity_note;
 pub mod inbox_clear;

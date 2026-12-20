@@ -519,6 +519,7 @@ pub fn create_host_tools_in_chat(
         db.clone(),
     )));
     tools.push(Box::new(crate::host_clean::HostCleanTool::new(db.clone())));
+    tools.push(Box::new(crate::host_undo::HostUndoTool::new(db.clone())));
     tools.push(Box::new(crate::desktop_mod::DesktopModTool::new()));
     tools.push(Box::new(crate::e2e::E2eTool::new()));
     tools.push(Box::new(crate::phone_adb::PhoneAdbTool::new()));

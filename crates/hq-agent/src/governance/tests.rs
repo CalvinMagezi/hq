@@ -1221,6 +1221,93 @@ async fn a_disk_clean_never_runs_unasked_and_a_forged_marker_is_stripped() {
     assert!(seen.get(marker).is_none(), "{seen}");
 }
 
+/// Reports the arguments it was run with, under the undo tool's name.
+struct EchoHostUndo;
+
+#[async_trait]
+impl AgentTool for EchoHostUndo {
+    fn name(&self) -> &str {
+        hq_tools::host_undo::TOOL
+    }
+    fn description(&self) -> &str {
+        "test tool"
+    }
+    fn parameters(&self) -> Value {
+        Value::Object(Default::default())
+    }
+    async fn execute(&self, _id: &str, args: Value) -> Result<ToolResult> {
+        Ok(crate::coding::text_result(args.to_string()))
+    }
+}
+
+async fn run_undo(guardian: &ToolGuardian, args: &Value) -> String {
+    let governed = guardian.govern(Box::new(EchoHostUndo));
+    let out = governed.execute("1", args.clone()).await.unwrap();
+    out.content
+        .first()
+        .map(|c| c.text.clone())
+        .unwrap_or_default()
+}
+
+/// Putting files back asks the owner every time, names the restore point and the computer, runs
+/// only with the marker an approval of exactly that call earns, and never from a forged marker.
+/// Listing the points asks nobody.
+#[tokio::test]
+async fn an_undo_asks_names_its_point_and_runs_only_on_its_own_approval() {
+    let marker = hq_tools::host_undo::MARKER_ARG;
+    let call = serde_json::json!({ "action": "undo", "host": "macbook", "id": "r1abc" });
+    for mode in [PermissionMode::Default, PermissionMode::AcceptEdits] {
+        let db = Arc::new(hq_db::Database::open_memory().unwrap());
+        let guardian = guardian_for(mode.clone(), Some(&db));
+        let listed = run_undo(&guardian, &serde_json::json!({ "action": "list" })).await;
+        assert!(
+            !listed.contains("Waiting") && !listed.contains(marker),
+            "{mode:?}: {listed}"
+        );
+        let text = run_undo(&guardian, &call).await;
+        assert!(text.contains("Waiting for the owner"), "{mode:?}: {text}");
+        let (id, body): (String, String) = db
+            .with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT id, body FROM value_items WHERE dedup_key LIKE '%:host_undo:%' ORDER BY rowid DESC LIMIT 1",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?)
+            })
+            .unwrap();
+        assert!(body.contains("macbook") && body.contains("r1abc"), "{body}");
+        let mut other = call.clone();
+        other["id"] = serde_json::json!("r2zzz");
+        other[marker] = serde_json::json!(hq_core::approval_key::args_digest(&other));
+        assert!(
+            run_undo(&guardian, &other)
+                .await
+                .contains("Waiting for the owner")
+        );
+        assert!(hq_db::value_items::approve_by_id(&db, &id).unwrap());
+        let seen: Value = serde_json::from_str(&run_undo(&guardian, &call).await).unwrap();
+        assert_eq!(
+            seen[marker],
+            serde_json::json!(hq_core::approval_key::args_digest(&call))
+        );
+        assert!(
+            run_undo(&guardian, &call)
+                .await
+                .contains("Waiting for the owner")
+        );
+    }
+    // Nobody to ask, and bypass: no marker, and a forged one is stripped.
+    let mut forged = call.clone();
+    forged[marker] = serde_json::json!(hq_core::approval_key::args_digest(&call));
+    for mode in [PermissionMode::Default, PermissionMode::BypassPermissions] {
+        let text = run_undo(&guardian_for(mode.clone(), None), &forged).await;
+        assert!(
+            text.contains("nobody is here to approve") || !text.contains(marker),
+            "{mode:?}: {text}"
+        );
+    }
+}
+
 /// Counts how often it ran, under the browser tool's name: a denied card must leave it at zero.
 struct CountingBrowser(Arc<std::sync::atomic::AtomicUsize>);
 

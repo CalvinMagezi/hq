@@ -127,6 +127,8 @@ mod relay;
 #[cfg(unix)]
 mod report;
 #[cfg(unix)]
+mod restore;
+#[cfg(unix)]
 mod sandbox;
 #[cfg(unix)]
 mod sandbox_accounts;
