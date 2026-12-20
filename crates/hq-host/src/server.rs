@@ -598,6 +598,23 @@ impl Conn {
                     "awake": self.awake.as_ref().map(|a| a.report(unix_now())),
                 }))
             }
+            // Typed readings of this machine (disk, power, heat, memory, network, uptime), run with
+            // fixed argument lists and no caller text, so it needs no card.
+            "host.facts" => {
+                let agents = self.host.list();
+                let working = agents
+                    .iter()
+                    .filter(|a| a.state == Some(AgentState::Working))
+                    .count();
+                let hq = hq_core::machine_facts::HqHost {
+                    version: host_version().to_string(),
+                    build_sha: running_build().git_sha,
+                    agents: agents.len() as u32,
+                    agents_working: working as u32,
+                };
+                serde_json::to_value(crate::facts::read(Some(hq)))
+                    .map_err(|e| body("internal", format!("encoding facts: {e}")))
+            }
             // HQ asks the machine to stay awake while a job it knows about is live. A lease:
             // it ends with the reason (`until`) or a few minutes after the last ask.
             "host.hold_awake" => {

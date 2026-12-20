@@ -829,6 +829,10 @@ impl HostBackend for NativeBackend {
         self.call("desktop.look", json!({}))
     }
 
+    fn facts(&self) -> Result<Value, AgentHostError> {
+        self.call("host.facts", json!({}))
+    }
+
     fn desk_mod(&self, method: &str, params: &Value) -> Result<Value, AgentHostError> {
         // Only the mod methods: this is not a way to call any other host method by name.
         if !matches!(

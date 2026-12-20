@@ -594,6 +594,16 @@ pub trait HostBackend: Send + Sync + std::fmt::Debug {
         })
     }
 
+    /// The machine's typed facts (`host.facts`): disk, power, heat, memory, network, uptime. No
+    /// command line is run for the caller and no approval is involved. Only the built-in host
+    /// can, and only a build that knows the method.
+    fn facts(&self) -> Result<serde_json::Value, AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!("host '{}' cannot report machine facts", self.name()),
+        })
+    }
+
     /// Each lane's remaining allowance as this host reads it from the logins on its own machine.
     /// Only the built-in host can.
     fn quota(&self, _ask: &QuotaAsk) -> Result<Vec<LaneQuota>, AgentHostError> {
@@ -842,6 +852,9 @@ impl<T: HostBackend + ?Sized> HostBackend for Arc<T> {
     }
     fn image(&self, target: &str, path: &str) -> Result<HostPicture, AgentHostError> {
         (**self).image(target, path)
+    }
+    fn facts(&self) -> Result<serde_json::Value, AgentHostError> {
+        (**self).facts()
     }
     fn quota(&self, ask: &QuotaAsk) -> Result<Vec<LaneQuota>, AgentHostError> {
         (**self).quota(ask)

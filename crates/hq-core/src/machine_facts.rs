@@ -1,0 +1,384 @@
+//! What a machine says about itself: disk per volume, power, heat, memory, network, uptime, HQ's
+//! own host, the agent programs installed, and the busiest processes.
+//!
+//! One shape for every machine HQ knows (a laptop's host answers `host.facts`; a phone fills the
+//! same shape from its own read-only device state). The numbers are typed and bounded, produced
+//! with no shell line and no card, so reading them is never an approval. A reader that cannot tell
+//! leaves a field empty: nothing here is ever a guessed zero. Process names are the program name
+//! only, never a command line.
+//!
+//! The breach rules live here too, so the machine registry, the brief and the placement score all
+//! read the same limits.
+
+use serde::{Deserialize, Serialize};
+
+/// The shape's version, so an older reader can tell a newer one.
+pub const SCHEMA: u32 = 1;
+/// The free space the build machine keeps (decision D8, 15 GB).
+pub const DEFAULT_MIN_FREE_GIB: f64 = 15.0;
+/// A battery below this percent and not charging is a breach.
+pub const LOW_BATTERY_PERCENT: u8 = 20;
+/// A temperature at or above this many degrees Celsius is a breach.
+pub const HOT_CELSIUS: f32 = 90.0;
+/// Most volumes and processes one report carries.
+pub const MAX_DISKS: usize = 8;
+pub const MAX_PROCESSES: usize = 5;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Disk {
+    /// Where the volume is mounted.
+    pub mount: String,
+    pub total_bytes: u64,
+    /// What an ordinary user can still write.
+    pub free_bytes: u64,
+}
+
+impl Disk {
+    pub fn free_gib(&self) -> f64 {
+        self.free_bytes as f64 / (1024.0 * 1024.0 * 1024.0)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Power {
+    /// Battery charge, when the machine has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub battery_percent: Option<u8>,
+    /// Whether the machine is drawing from a charger or the mains. A desktop is always `true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_charger: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NetworkKind {
+    Wifi,
+    Ethernet,
+    Cellular,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Network {
+    pub kind: NetworkKind,
+    /// Whether the connection is paid by the megabyte. Only said for what is certain (cellular);
+    /// a Wi-Fi link can be a phone's hotspot and the machine cannot tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metered: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Thermal {
+    /// The hottest sensor, in degrees Celsius, when the machine shows one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub celsius: Option<f32>,
+    /// The machine is slowing itself down to stay cool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub throttled: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Memory {
+    /// Memory a program could still get, percent of all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub free_percent: Option<f64>,
+    /// macOS memory pressure: `normal`, `warn` or `critical`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pressure: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Process {
+    /// The program name, nothing else.
+    pub name: String,
+    pub cpu_percent: f32,
+}
+
+/// HQ's own host on the machine.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct HqHost {
+    pub version: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub build_sha: String,
+    pub agents: u32,
+    pub agents_working: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MachineFacts {
+    pub schema: u32,
+    /// `macos`, `linux` or `android`.
+    pub platform: String,
+    /// Unix seconds when the machine took these readings.
+    pub taken_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uptime_secs: Option<u64>,
+    #[serde(default)]
+    pub disks: Vec<Disk>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power: Option<Power>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thermal: Option<Thermal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<Memory>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub load_1m: Option<f64>,
+    #[serde(default)]
+    pub cpus: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<Network>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hq: Option<HqHost>,
+    /// Agent programs and tools found on the machine's search path.
+    #[serde(default)]
+    pub installed: Vec<String>,
+    #[serde(default)]
+    pub top_processes: Vec<Process>,
+}
+
+/// What the machine is held to. One list for every machine today; a per-machine spec is later work.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Targets {
+    pub min_free_gib: f64,
+}
+
+impl Default for Targets {
+    fn default() -> Self {
+        Self {
+            min_free_gib: DEFAULT_MIN_FREE_GIB,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BreachKind {
+    DiskLow,
+    BatteryLow,
+    Hot,
+    MemoryCritical,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Breach {
+    pub kind: BreachKind,
+    /// One plain sentence for the owner.
+    pub text: String,
+}
+
+impl MachineFacts {
+    /// The most free space on any volume that can hold work (the volume with the most room: on a
+    /// Mac the system volume and the data volume share one pool, so the largest figure is the
+    /// honest one).
+    pub fn best_free_gib(&self) -> Option<f64> {
+        self.disks.iter().map(Disk::free_gib).reduce(f64::max)
+    }
+
+    /// Where the machine is outside its targets, in the order worth reading.
+    pub fn breaches(&self, targets: &Targets) -> Vec<Breach> {
+        let mut out = Vec::new();
+        if let Some(free) = self.best_free_gib()
+            && free < targets.min_free_gib
+        {
+            out.push(Breach {
+                kind: BreachKind::DiskLow,
+                text: format!(
+                    "Only {free:.1} GB of disk left, below the {:.0} GB this machine keeps free.",
+                    targets.min_free_gib
+                ),
+            });
+        }
+        if let Some(p) = &self.power
+            && let (Some(pct), Some(false)) = (p.battery_percent, p.on_charger)
+            && pct < LOW_BATTERY_PERCENT
+        {
+            out.push(Breach {
+                kind: BreachKind::BatteryLow,
+                text: format!("Battery at {pct}% and not on a charger."),
+            });
+        }
+        if let Some(t) = &self.thermal
+            && (t.throttled == Some(true) || t.celsius.is_some_and(|c| c >= HOT_CELSIUS))
+        {
+            out.push(Breach {
+                kind: BreachKind::Hot,
+                text: match t.celsius {
+                    Some(c) => format!("Running hot ({c:.0} C), the machine is slowing down."),
+                    None => "Running hot, the machine is slowing itself down.".into(),
+                },
+            });
+        }
+        if self
+            .memory
+            .as_ref()
+            .and_then(|m| m.pressure.as_deref())
+            .is_some_and(|p| p == "critical")
+        {
+            out.push(Breach {
+                kind: BreachKind::MemoryCritical,
+                text: "Memory pressure is critical.".into(),
+            });
+        }
+        out
+    }
+}
+
+/// Whether the move from `before` to `now` is worth looking at again soon: a breach appeared or
+/// went away. Used to read a machine faster than the ten minute rhythm while something is wrong.
+pub fn breach_set_changed(before: &[Breach], now: &[Breach]) -> bool {
+    let kinds = |b: &[Breach]| {
+        let mut k: Vec<_> = b.iter().map(|x| x.kind as u8).collect();
+        k.sort_unstable();
+        k
+    };
+    kinds(before) != kinds(now)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GIB: u64 = 1024 * 1024 * 1024;
+
+    fn facts() -> MachineFacts {
+        MachineFacts {
+            schema: SCHEMA,
+            platform: "macos".into(),
+            taken_at: 100,
+            uptime_secs: Some(3600),
+            disks: vec![Disk {
+                mount: "/".into(),
+                total_bytes: 500 * GIB,
+                free_bytes: 80 * GIB,
+            }],
+            power: Some(Power {
+                battery_percent: Some(80),
+                on_charger: Some(true),
+            }),
+            thermal: None,
+            memory: Some(Memory {
+                free_percent: Some(40.0),
+                pressure: Some("normal".into()),
+            }),
+            load_1m: Some(1.0),
+            cpus: 8,
+            network: None,
+            hq: None,
+            installed: vec![],
+            top_processes: vec![],
+        }
+    }
+
+    #[test]
+    fn a_healthy_machine_has_no_breach() {
+        assert!(facts().breaches(&Targets::default()).is_empty());
+    }
+
+    #[test]
+    fn disk_below_the_target_is_a_breach_and_says_how_much_is_left() {
+        let mut f = facts();
+        f.disks[0].free_bytes = 9 * GIB;
+        let b = f.breaches(&Targets::default());
+        assert_eq!(b.len(), 1);
+        assert_eq!(b[0].kind, BreachKind::DiskLow);
+        assert!(b[0].text.contains("9.0 GB") && b[0].text.contains("15 GB"));
+    }
+
+    #[test]
+    fn the_roomiest_volume_decides_so_a_shared_apfs_pool_is_not_counted_twice() {
+        let mut f = facts();
+        f.disks = vec![
+            Disk {
+                mount: "/".into(),
+                total_bytes: 500 * GIB,
+                free_bytes: 20 * GIB,
+            },
+            Disk {
+                mount: "/System/Volumes/Data".into(),
+                total_bytes: 500 * GIB,
+                free_bytes: 30 * GIB,
+            },
+        ];
+        assert!(f.breaches(&Targets::default()).is_empty());
+        assert_eq!(f.best_free_gib().map(|g| g.round() as u64), Some(30));
+    }
+
+    #[test]
+    fn a_low_battery_only_counts_when_it_is_not_charging() {
+        let mut f = facts();
+        f.power = Some(Power {
+            battery_percent: Some(12),
+            on_charger: Some(true),
+        });
+        assert!(f.breaches(&Targets::default()).is_empty());
+        f.power = Some(Power {
+            battery_percent: Some(12),
+            on_charger: Some(false),
+        });
+        assert_eq!(
+            f.breaches(&Targets::default())[0].kind,
+            BreachKind::BatteryLow
+        );
+        // A machine that does not say whether it is charging is not accused.
+        f.power = Some(Power {
+            battery_percent: Some(12),
+            on_charger: None,
+        });
+        assert!(f.breaches(&Targets::default()).is_empty());
+    }
+
+    #[test]
+    fn heat_and_critical_memory_are_breaches() {
+        let mut f = facts();
+        f.thermal = Some(Thermal {
+            celsius: Some(95.0),
+            throttled: None,
+        });
+        f.memory = Some(Memory {
+            free_percent: Some(2.0),
+            pressure: Some("critical".into()),
+        });
+        let kinds: Vec<_> = f
+            .breaches(&Targets::default())
+            .iter()
+            .map(|b| b.kind)
+            .collect();
+        assert_eq!(kinds, [BreachKind::Hot, BreachKind::MemoryCritical]);
+    }
+
+    #[test]
+    fn a_machine_with_no_readings_has_no_breach_never_a_guessed_one() {
+        let f = MachineFacts {
+            disks: vec![],
+            power: None,
+            memory: None,
+            ..facts()
+        };
+        assert!(f.breaches(&Targets::default()).is_empty());
+        assert_eq!(f.best_free_gib(), None);
+    }
+
+    #[test]
+    fn the_breach_set_changes_when_one_appears_or_goes_and_not_when_only_the_words_move() {
+        let a = Breach {
+            kind: BreachKind::DiskLow,
+            text: "9 GB".into(),
+        };
+        let a2 = Breach {
+            kind: BreachKind::DiskLow,
+            text: "8 GB".into(),
+        };
+        assert!(breach_set_changed(&[], std::slice::from_ref(&a)));
+        assert!(breach_set_changed(std::slice::from_ref(&a), &[]));
+        assert!(!breach_set_changed(&[a], &[a2]));
+    }
+
+    #[test]
+    fn the_shape_round_trips_and_an_unknown_future_field_is_ignored() {
+        let f = facts();
+        let mut v = serde_json::to_value(&f).unwrap();
+        v["something_new"] = serde_json::json!(1);
+        let back: MachineFacts = serde_json::from_value(v).unwrap();
+        assert_eq!(back, f);
+    }
+}

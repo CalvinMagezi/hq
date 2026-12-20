@@ -28,6 +28,7 @@ pub const GATE_DENIED_EXIT: i32 = 64;
 /// (`phone_adb`); there is no method that takes a command.
 const ALLOWED: &[&str] = &[
     "host.status",
+    "host.facts",
     "host.update_check",
     "host.update_apply",
     "host.update_confirm",
@@ -166,6 +167,11 @@ mod tests {
     fn a_remote_caller_can_lock_a_host_but_never_unlock_it() {
         assert!(parse_request(&request("host.lockdown", r#"{"reason":"r"}"#)).is_ok());
         assert!(parse_request(&request("host.unlock", "{}")).is_err());
+    }
+
+    #[test]
+    fn a_remote_caller_can_read_machine_facts_which_take_no_arguments_and_no_card() {
+        assert!(parse_request(&request("host.facts", "{}")).is_ok());
     }
 
     #[test]
