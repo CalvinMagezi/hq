@@ -557,7 +557,7 @@ impl TeamsConfig {
 /// sessions without bound. Values are clamped on read; zero is not allowed.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SpawnLimitsConfig {
-    /// Running sessions started outside a team. Default 12, clamped to 1..=500.
+    /// Running sessions started outside a team. Default 20 (the same as `max_live_helpers`), clamped to 1..=500.
     #[serde(default = "default_spawn_max_live")]
     pub max_live_sessions: u32,
     /// Sessions started outside a team per hour, running or ended. Default 60,
@@ -605,8 +605,10 @@ fn default_brain_meter_cap() -> bool {
     true
 }
 
+/// The default live-session cap is the helper ceiling's own default, so the older cap never
+/// refuses a start the helper ceiling would admit (the team evaluation hit a card at 13).
 fn default_spawn_max_live() -> u32 {
-    12
+    DEFAULT_MAX_LIVE_HELPERS
 }
 fn default_spawn_per_hour() -> u32 {
     60
@@ -1031,8 +1033,11 @@ fn default_driver_idle_release_minutes() -> u64 {
     DEFAULT_DRIVER_IDLE_RELEASE_MINUTES
 }
 
+/// Default for `max_live_helpers`, and for `spawn_limits.max_live_sessions` so the two agree.
+pub const DEFAULT_MAX_LIVE_HELPERS: u32 = 20;
+
 fn default_max_live_helpers() -> u32 {
-    20
+    DEFAULT_MAX_LIVE_HELPERS
 }
 
 fn default_max_driven_sessions() -> u32 {
@@ -1354,7 +1359,7 @@ mod tests {
     #[test]
     fn spawn_limits_default_and_clamp() {
         let d = AgentHostConfig::default().spawn_limits;
-        assert_eq!((d.live_sessions(), d.spawns_per_hour()), (12, 60));
+        assert_eq!((d.live_sessions(), d.spawns_per_hour()), (20, 60));
         assert!(!d.count_harness_in_global);
         let wild: AgentHostConfig = serde_yaml::from_str(
             "spawn_limits:\n  max_live_sessions: 0\n  max_spawns_per_hour: 99999",
@@ -1365,6 +1370,19 @@ mod tests {
             (l.live_sessions(), l.spawns_per_hour()),
             (1, CEILING_SPAWN_PER_HOUR as i64)
         );
+    }
+
+    #[test]
+    fn the_live_session_cap_is_never_below_the_helper_ceiling_by_default() {
+        let d = AgentHostConfig::default();
+        assert_eq!(
+            d.spawn_limits.live_sessions() as i64,
+            d.live_helper_ceiling()
+        );
+        // A config that names only some keys keeps the aligned default.
+        let partial: AgentHostConfig =
+            serde_yaml::from_str("spawn_limits:\n  max_spawns_per_hour: 30").unwrap();
+        assert_eq!(partial.spawn_limits.live_sessions(), 20);
     }
 
     #[test]
