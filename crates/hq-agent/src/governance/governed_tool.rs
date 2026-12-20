@@ -1006,6 +1006,18 @@ impl GovernedTool {
                 Value::String(digest),
             );
         }
+        // The same for a disk clean: exactly these ids on exactly this computer.
+        if denial.is_none()
+            && tool_name == hq_tools::host_clean::TOOL
+            && hq_tools::host_clean::changes_computer(args)
+            && let Some(map) = args.as_object_mut()
+        {
+            let digest = hq_core::approval_key::args_digest(&Value::Object(map.clone()));
+            map.insert(
+                hq_tools::host_clean::MARKER_ARG.into(),
+                Value::String(digest),
+            );
+        }
         // The same for a browser grant, upload or sensitive step: the host verifies it.
         if denial.is_none()
             && tool_name == hq_tools::browser::TOOL
@@ -1067,6 +1079,7 @@ impl GovernedTool {
             map.remove(hq_tools::harness_session::unsandboxed::MARKER_ARG);
             map.remove(hq_tools::harness_session::tainted_launch::MARKER_ARG);
             map.remove(hq_tools::host_update::MARKER_ARG);
+            map.remove(hq_tools::host_clean::MARKER_ARG);
             map.remove(hq_tools::browser::MARKER_ARG);
             map.remove(hq_tools::browser::SESSION_ARG);
             map.remove(hq_tools::host_run::MARKER_ARG);

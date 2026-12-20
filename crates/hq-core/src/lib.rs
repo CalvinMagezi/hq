@@ -28,6 +28,7 @@ pub mod identity;
 pub mod job_card;
 pub mod losing;
 pub mod machine;
+pub mod machine_clean;
 pub mod machine_facts;
 pub mod mailbox;
 pub mod merge_check;
