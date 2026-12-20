@@ -94,6 +94,16 @@ and stay a second layer behind everything here.
 - **R11. The relay URL on a list line is dialed as given.** The edge connects to whatever relay a device's line names. A device can name one when it registers, so the edge records it only if the operator listed it in `edge.device_relays` (default: none); any other is ignored. A name or address filter was considered and dropped: a name can resolve anywhere, so only an allowlist is sound. An operator who lists a relay trusts it with the metadata of that device's connections.
 - **R12. The relay's server name is public.** Anyone who guesses `relay.<domain>` gets its TLS and landing page. It admits only registered devices, so it is a quiet door, not a locked-away one.
 
+- **R13. With the hub on, the edge speaks a second protocol and takes part in who leads.** The
+  endpoint then offers `hq/hub-lease/1` (and nothing else), lets a peer open two streams, and
+  answers only devices on the list, one request line each, at most ten a second per connection,
+  16 connections at once, with a handshake and an idle deadline. A listed device can ask for the
+  seat, which is what the owner's own devices do; a rogue listed device can therefore win a term the
+  voters grant it, and a leader's lease is only held while two of three voters agree. The edge is one
+  vote of three, so the edge alone cannot elect anyone and no one device can elect itself without a
+  second voter. The routing view is the edge's own record, never a value a client sends. Off by
+  default; with it off the endpoint refuses every connection, as before.
+
 ## 5. Operator rules
 
 - Run the edge as its own user, never as root; the unit grants only the capability to bind port 443.
