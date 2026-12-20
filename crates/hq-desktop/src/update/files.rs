@@ -8,7 +8,7 @@
 //! `AgentHQ.app.new.json` the receipt (outside the bundle, so its signature is untouched) and
 //! `AgentHQ.app.old.noindex` the copy the swap replaced, deleted at the next good start.
 
-use super::channel::Description;
+use super::channel::{Arch, Description};
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -96,6 +96,11 @@ pub fn staged(bundle: &Path) -> Option<Receipt> {
     ok.then_some(r)
 }
 
+pub(super) fn check_staged(bundle: &Path, receipt: &Receipt, arch: Arch) -> Result<(), String> {
+    arch.check(&receipt.hq)?;
+    arch.check(&beside(bundle, ".new").join(APP_EXE))
+}
+
 pub fn sha256_file(path: &Path) -> Result<String, String> {
     use sha2::{Digest, Sha256};
     use std::io::Read;
@@ -131,11 +136,13 @@ pub fn stage_hq(
     tarball: &Path,
     work: &Path,
     d: &Description,
+    arch: Arch,
 ) -> Result<PathBuf, String> {
     let hq = work.join("hq");
     let _ = std::fs::remove_file(&hq);
     hq_update::archive::extract_single_file(tarball, "hq", &hq, 512 * 1024 * 1024)
         .map_err(|e| e.to_string())?;
+    arch.check(&hq)?;
     let out = run.run(&hq, &os(&["--version"]))?;
     let short = d.git_sha.get(..7).unwrap_or(&d.git_sha);
     if !out.contains(&d.version) || !out.contains(short) {
@@ -155,6 +162,7 @@ pub fn stage_app(
     tarball: &Path,
     bundle: &Path,
     receipt: &Receipt,
+    arch: Arch,
 ) -> Result<(), String> {
     let work = beside(bundle, ".download");
     let staged_dir = beside(bundle, ".new");
@@ -171,6 +179,7 @@ pub fn stage_app(
         if !app.join(APP_EXE).is_file() {
             return Err(format!("the app download holds no {PACKED_APP}"));
         }
+        arch.check(&app.join(APP_EXE))?;
         // A copy fetched by this app carries no quarantine flag, but one moved in by hand may.
         if cfg!(target_os = "macos") {
             let mut x = os(&["-dr", "com.apple.quarantine"]);
@@ -393,6 +402,7 @@ pub fn relaunch(_: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::update::arch::{TEST_ARCH, thin_header};
     use std::sync::Mutex;
 
     #[derive(Default)]
@@ -461,7 +471,7 @@ mod tests {
         let app = src.join(PACKED_APP);
         std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
         if with_exe {
-            std::fs::write(app.join(APP_EXE), "new").unwrap();
+            std::fs::write(app.join(APP_EXE), thin_header(TEST_ARCH)).unwrap();
         }
         let tar = dir.join("app.tar.gz");
         System
@@ -492,7 +502,7 @@ mod tests {
             hq: hq.clone(),
         };
         let tar = app_tarball(dir.path(), true);
-        stage_app(&Fake::default(), &tar, &bundle, &receipt).unwrap();
+        stage_app(&Fake::default(), &tar, &bundle, &receipt, TEST_ARCH).unwrap();
         assert_eq!(staged(&bundle), Some(receipt));
         assert!(!beside(&bundle, ".download").exists());
         // Still the old app until the swap.
@@ -502,8 +512,8 @@ mod tests {
         );
         swap(&bundle).unwrap();
         assert_eq!(
-            std::fs::read_to_string(bundle.join(APP_EXE)).unwrap(),
-            "new"
+            std::fs::read(bundle.join(APP_EXE)).unwrap(),
+            thin_header(TEST_ARCH)
         );
         assert!(beside(&bundle, ".old").join(APP_EXE).is_file());
         assert!(staged(&bundle).is_none());
@@ -533,7 +543,7 @@ mod tests {
             git_sha: "a".into(),
             hq: dir.path().join("hq"),
         };
-        assert!(stage_app(&Fake::default(), &tar, &bundle, &receipt).is_err());
+        assert!(stage_app(&Fake::default(), &tar, &bundle, &receipt, TEST_ARCH).is_err());
         assert!(!beside(&bundle, ".new").exists());
         assert!(!beside(&bundle, ".download").exists());
         assert!(swap(&bundle).is_err());
