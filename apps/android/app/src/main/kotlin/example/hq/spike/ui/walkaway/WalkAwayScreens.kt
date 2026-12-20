@@ -32,6 +32,7 @@ import example.hq.spike.R
 import example.hq.spike.ui.chat.SheetFrame
 import example.hq.spike.ui.helpers.OutlineButton
 import example.hq.spike.ui.shell.HqIcons
+import example.hq.spike.ui.theme.HqKeyboard
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
 import java.util.Date
@@ -91,7 +92,7 @@ fun WalkAwaySheet(ui: WalkAwayUi, onChoose: (WalkAwayChoice) -> Unit, onNote: (S
             val shape = RoundedCornerShape(12.dp)
             Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape).background(Mts.Surface000).border(1.dp, Mts.Line, shape).padding(horizontal = 16.dp, vertical = 12.dp)) {
                 if (ui.note.isEmpty()) Text(stringResource(R.string.walk_away_note_hint), style = HqType.Body, color = Mts.InkMuted)
-                BasicTextField(ui.note, { onNote(it.take(NOTE_MAX)) }, Modifier.fillMaxWidth().testTag("walk-away-note"), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink))
+                BasicTextField(ui.note, { onNote(it.take(NOTE_MAX)) }, Modifier.fillMaxWidth().testTag("walk-away-note"), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink), keyboardOptions = HqKeyboard.Sentences)
             }
             if (ui.failed) Text(stringResource(R.string.walk_away_failed), style = HqType.BodySm, color = Mts.DangerText)
             if (ui.status.floor.isNotEmpty()) {
