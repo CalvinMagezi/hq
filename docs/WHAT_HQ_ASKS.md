@@ -2,7 +2,7 @@
 audience: start
 order: 85
 summary: "When HQ stops to ask you, what it is asking, and how to answer without worrying."
-updated: 2026-12-19
+updated: 2026-12-20
 ---
 
 # What HQ asks you, and why
@@ -23,8 +23,8 @@ Sometimes HQ is not asking permission but asking what you want: the goal is uncl
 
 In plain words, HQ asks before it:
 
-- runs a command or changes a file on a computer (`host_run` shows the computer, the folder and every word of the command; a plain look at files or git history in a project folder, such as `ls`, `git status` or `git log`, runs without a card);
-- starts a coding helper, or sends something to another machine or agent;
+- runs a command or changes a file on a computer (`host_run` shows the computer, the folder and every word of the command). Two kinds run without a card: a plain look at files or git history, such as `ls`, `git status` or `git log`, and a git, build or test command inside one of your work folders (`agent_host.host_run_unasked_in_work_folders`). Installs, scripts, `cargo run` and anything outside a work folder ask;
+- starts a coding helper in a chat that read outside text this turn, or with its sandbox lifted (a clean chat starts one with no card), or sends something to another machine or agent;
 - changes HQ's own settings, or installs an update;
 - commits to git, opens a pull request or merges one (`pr_merge` shows what GitHub reports about each pull request first);
 - uses your other accounts, such as Google, or a tool from a connected server;
@@ -36,8 +36,9 @@ The card shows the exact tool and the exact details, and your answer covers that
 ## One yes for a piece of work
 
 For a long piece of work you can say yes once, to a **charter**: the goal, the folders and
-repositories it may touch, and how long it lasts. Inside that, edits, commits, builds and `hq/`
-branches go ahead with no card. A charter never covers merging (you tap Merge on the pull request),
+repositories it may touch, and how long it lasts. Inside that, edits, commits and `hq/`
+branches go ahead with no card. A command on a computer that is not a plain look or a git, build or
+test command in a work folder still asks, even inside a charter (see `docs/WALK_AWAY.md`). A charter never covers merging (you tap Merge on the pull request),
 spending, sending as you, your keys, HQ's own settings or your phone, and Stop everything ends it.
 See `docs/security/CHARTERS.md`.
 
@@ -62,5 +63,7 @@ What counts as outside text is narrow. A note you wrote yourself, opened by name
 ## Quieting the questions you do not need
 
 You can silence a topic, such as helpers or tips, or pause them all. Silenced items still arrive in the Inbox, with no push, no notification and no badge. A question about something HQ itself wants to do can never be silenced, so a new kind of approval is never hidden by accident.
+
+To see how much HQ asks and from where, run `hq approvals census`; the morning brief carries the same load in one line. For what is planned to cut it, see [Walking away](WALK_AWAY.md).
 
 For the exact list of calls and the rules behind them, see [Owner approval](security/OWNER_APPROVAL.md).

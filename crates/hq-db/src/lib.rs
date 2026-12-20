@@ -5,6 +5,7 @@ pub mod app_lock;
 pub mod approval_decisions;
 pub mod approval_followup;
 pub mod approval_rules;
+pub mod approvals_census;
 pub mod ask_requests;
 pub mod auto_fix_rounds;
 pub mod background_turns;

@@ -37,13 +37,24 @@ log in `.vault/_data/vault.db`), with no model.
 | What the person said about a type of offer or pill (`offer_type_memory`: Not now, Never show, Fewer like this) and a Later offer waiting for its one resurfacing (`offer_later`); the Later inbox item is device-only and never web-pushed. `GET /api/offers/summary` shows the counts, `POST /api/offers/clear` forgets them (`docs/plans/offers-later.md`) | the owner's web and phone apps | no |
 | Standing rules suggested from what the owner typed (`standing_rules`: the sentence, how many days it came up, whether it was kept, and how many times it was said again after a Keep) and the weekly digest lines about them (`docs/STANDING_RULES.md`). The inbox item carries the sentence, so it is device-only and never web-pushed | the owner's web and phone apps | no |
 | What recall did for each message (`memory_recall_log`): note numbers, counts and timings, never a message or a note's words; deleted after 30 days. Not adoption data and never sent anywhere; it feeds `hq memory recall-report` only | the terminal of the machine HQ runs on | no |
-| Every settled owner approval decision (`approval_decisions`, migration 205): tool, stripped command shape (program and leading subcommand words only, never argument values, paths, flag values or message text), folder class, taint source if any, verdict, and seconds waited. Written only from owner answer paths and expiry; no model or tool reads or writes it; feeds `hq approvals stats` only | the terminal of the machine HQ runs on | no |
+| Every settled owner approval decision (`approval_decisions`, migration 205): tool, stripped command shape (program and leading subcommand words only, never argument values, paths, flag values or message text), folder class, taint source if any, verdict, and seconds waited. Written only from owner answer paths and expiry; no model or tool writes it. One read-only exception, `approvals_census` (below): feeds `hq approvals stats` and that tool only | the terminal of the machine HQ runs on, and the answer of the `approvals_census` MCP tool | counts, wait seconds and stripped command heads, to the MCP client that asked |
 | Screen time on the phone (Android's Usage access, `apps/android/app/src/main/kotlin/example/hq/spike/usage/`): the apps used most, per day or week, shown in the phone's Settings and as package ids and milliseconds to the HQ launcher on the same phone. Nothing is stored (Android holds the history), and `UsageBoundaryTest` fails the build if the code can reach HQ's client, the network, a log or a file | the owner's phone and the HQ launcher on it | no |
 | `hq adoption` and `hq offers replay`, the same numbers on the command line | the terminal of the machine HQ runs on | no |
 | `GET /api/adoption` and `GET /api/offers/replay`, the same numbers for `scripts/phone-hq.sh` | a computer the owner signed in as a device | counts only, to that computer |
 
 These routes sit behind the web token or a signed-in device token
 (`docs/security/WEB_AUTH.md`); MCP keys and claude.ai connector tokens cannot reach it.
+
+### The one MCP exception: `approvals_census`
+
+The owner chose (2026-12-20, `docs/WALK_AWAY.md`) to be able to read the approval load through MCP,
+so the number can be taken before and after a change meant to cut asks. `approvals_census`
+(`crates/hq-tools/src/approvals_census.rs`) is read-only and answers with counts per source, the
+seconds answered asks waited, dialog kinds, producer names, the stripped command shapes of `host_run`
+asks (program and leading subcommand words) and two rates. It never answers with an argument value,
+a path, a message or a title. It is built for the MCP surface only: it is not in the phone chat's tool
+list, so the on-device chat prompt does not change. The guard test
+`no_tool_or_mcp_reads_or_writes_approval_decisions` skips exactly that one file by name.
 
 ## Where it may not go
 

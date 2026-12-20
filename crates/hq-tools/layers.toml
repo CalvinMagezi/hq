@@ -33,6 +33,7 @@ task_placement = 1
 agents = 1
 background_turns = 1
 brand = 1
+approvals_census = 1
 budget_status = 1
 convert = 1
 look_at_image = 1
