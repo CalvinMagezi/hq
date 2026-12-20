@@ -513,7 +513,10 @@ async fn the_server_metadata_matches_what_claude_reads() {
     assert_eq!(m["token_endpoint"], "https://hq.example.com/oauth/token");
     assert_eq!(m["client_id_metadata_document_supported"], true);
     assert_eq!(m["code_challenge_methods_supported"], json!(["S256"]));
-    assert_eq!(m["token_endpoint_auth_methods_supported"], json!(["none"]));
+    assert_eq!(
+        m["token_endpoint_auth_methods_supported"],
+        json!(["none", "client_secret_post", "client_secret_basic"])
+    );
     assert!(m.get("registration_endpoint").is_none());
 }
 
@@ -877,3 +880,6 @@ async fn notes_are_free_to_write_and_trash_but_system_folders_ask_first() {
     assert!(text_of(&held).contains("Waiting for the owner"), "{held}");
     assert!(newest_request(&state.db).body.contains("_system/SOUL.md"));
 }
+
+#[cfg(test)]
+mod registry;

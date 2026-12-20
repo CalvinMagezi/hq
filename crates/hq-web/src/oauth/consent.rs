@@ -71,10 +71,11 @@ pub(crate) async fn status(State(state): State<Arc<WsState>>) -> Response {
             store::armed_until(c, now)?,
             store::list_grants(c, false, now)?,
             store::recent_calls(c, None, RECENT_CALLS)?,
+            store::clients::list_clients(c)?,
         ))
     });
     match read {
-        Ok((armed_until, grants, calls)) => Json(json!({
+        Ok((armed_until, grants, calls, clients)) => Json(json!({
             "enabled": true,
             "url": origins.resource(),
             "consent_origin": origins.consent,
@@ -82,6 +83,7 @@ pub(crate) async fn status(State(state): State<Arc<WsState>>) -> Response {
             "armed_until": armed_until,
             "grants": grants,
             "recent_calls": calls,
+            "clients": clients,
         }))
         .into_response(),
         Err(e) => db_error(e),
@@ -213,9 +215,17 @@ pub(crate) async fn approve(
             "scope must be full, notes, tasks or read_only",
         );
     };
-    let label = clean_label(body.label.as_deref());
     let now = super::now();
     let binder = binder(&headers);
+    let label = match clean_label(body.label.as_deref()) {
+        Some(l) => l,
+        None => state
+            .db
+            .with_conn(|c| store::get_request(c, &id, &binder, now))
+            .ok()
+            .flatten()
+            .map_or_else(|| "Claude".to_string(), |r| r.client_name),
+    };
     let decided = state
         .db
         .with_conn(|c| store::approve_request(c, &id, &binder, scope, &label, now));
@@ -252,7 +262,7 @@ pub(crate) async fn deny(
     }
 }
 
-fn clean_label(label: Option<&str>) -> String {
+fn clean_label(label: Option<&str>) -> Option<String> {
     let label: String = label
         .unwrap_or_default()
         .chars()
@@ -260,11 +270,7 @@ fn clean_label(label: Option<&str>) -> String {
         .take(MAX_LABEL_CHARS)
         .collect();
     let label = label.trim();
-    if label.is_empty() {
-        "Claude".to_string()
-    } else {
-        label.to_string()
-    }
+    (!label.is_empty()).then(|| label.to_string())
 }
 
 /// The client's redirect URI with `params` and the client's own `state`.
@@ -282,4 +288,65 @@ fn callback(req: &store::AuthRequest, params: &[(&str, &str)]) -> String {
         }
     }
     url.into()
+}
+
+#[derive(Deserialize)]
+pub(crate) struct NewClientBody {
+    name: String,
+    redirect_uris: Vec<String>,
+    #[serde(default)]
+    with_secret: bool,
+}
+
+/// The owner adds a client. The response is the one time its secret is shown.
+pub(crate) async fn add_client(
+    State(state): State<Arc<WsState>>,
+    Json(body): Json<NewClientBody>,
+) -> Response {
+    if state.connector.is_none() {
+        return connector_off();
+    }
+    let added = state.db.with_conn(|c| {
+        store::clients::add_client(
+            c,
+            &body.name,
+            &body.redirect_uris,
+            body.with_secret,
+            super::now(),
+        )
+    });
+    match added {
+        Ok(client) => {
+            tracing::info!(client = %client.client_id, "oauth: the owner added a client");
+            let mut res = Json(&client).into_response();
+            res.headers_mut().insert(
+                header::CACHE_CONTROL,
+                axum::http::HeaderValue::from_static("no-store"),
+            );
+            res
+        }
+        // The store's messages are about the owner's own input, safe to show.
+        Err(e) => refuse(StatusCode::BAD_REQUEST, &e.to_string()),
+    }
+}
+
+/// Removes a client and revokes everything it was granted.
+pub(crate) async fn remove_client(
+    State(state): State<Arc<WsState>>,
+    Path(id): Path<String>,
+) -> Response {
+    if state.connector.is_none() {
+        return connector_off();
+    }
+    match state
+        .db
+        .with_conn(|c| store::clients::remove_client(c, &id, super::now()))
+    {
+        Ok(true) => {
+            tracing::info!(client = %id, "oauth: the owner removed a client");
+            Json(json!({ "removed": true })).into_response()
+        }
+        Ok(false) => refuse(StatusCode::NOT_FOUND, "no client with that id"),
+        Err(e) => db_error(e),
+    }
 }

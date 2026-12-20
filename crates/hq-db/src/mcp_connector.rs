@@ -6,6 +6,8 @@ use anyhow::{Result, bail};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 
+pub mod clients;
+
 /// Prefixes that make a leaked secret easy to recognise and scan for.
 pub const ACCESS_PREFIX: &str = "hqo_";
 pub const REFRESH_PREFIX: &str = "hqr_";

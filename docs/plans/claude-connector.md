@@ -83,11 +83,12 @@ registered at all, so they 404 like any unknown path.
 | Route | Caller | What it does |
 |---|---|---|
 | `GET /.well-known/oauth-protected-resource` and `.../oauth-protected-resource/mcp` | Claude | `{resource: "<public_url>/mcp", authorization_servers: ["<issuer>"], scopes_supported: ["hq"], bearer_methods_supported: ["header"]}`. One scope only: Claude requests every advertised scope, so the grant's real scope is picked on the consent page. |
-| `GET /.well-known/oauth-authorization-server` | Claude | Issuer, endpoints, `response_types_supported: ["code"]`, `grant_types_supported: ["authorization_code", "refresh_token"]`, `code_challenge_methods_supported: ["S256"]`, `token_endpoint_auth_methods_supported: ["none"]`, `client_id_metadata_document_supported: true`, `scopes_supported` including `offline_access` |
+| `GET /.well-known/oauth-authorization-server` | Claude | Issuer, endpoints, `response_types_supported: ["code"]`, `grant_types_supported: ["authorization_code", "refresh_token"]`, `code_challenge_methods_supported: ["S256"]`, `token_endpoint_auth_methods_supported: ["none", "client_secret_post", "client_secret_basic"]` (the secret methods apply to registry clients only), `client_id_metadata_document_supported: true`, `scopes_supported` including `offline_access` |
 | `GET /oauth/authorize` | owner's browser | Validates the request, stores it for 5 minutes under a random id, redirects to the PWA `/connect?request=<id>`. Never issues a code itself. |
 | `GET /api/oauth/requests/{id}`, `POST .../approve`, `POST .../deny` | PWA | Behind the web token, the origin guard and `X-HQ-Client`. Approve returns the callback URL with `code` and `state`; the page navigates there with JS. |
 | `POST /oauth/token` | Claude | `application/x-www-form-urlencoded`. `authorization_code` and `refresh_token` grants. |
 | `POST /oauth/revoke` | Claude, owner | RFC 7009. |
+| `POST /api/oauth/clients`, `POST /api/oauth/clients/{id}/remove`; the list is `clients` in `GET /api/oauth/connector` | owner's apps | The client registry, below. Same protection as the request routes. |
 
 The consent page uses a `fetch` and a JS navigation rather than a form post that redirects:
 the CSP's `form-action 'self'` (`crates/hq-web/src/security_headers.rs`) would block a form
@@ -167,6 +168,38 @@ Lite should support connectors; the first cut leaves Lite out.
    (header `MCP-Protocol-Version: 2026-07-28`) and falls back to `initialize` on `-32601`, so
    that answer is load-bearing. Params may carry `_meta` (a `traceparent` on `tools/call`),
    which HQ ignores.
+
+## Other clients: the owner's registry
+
+Claude identifies itself with a metadata document (CIMD), and only `claude.ai` is a trusted CIMD
+host. ChatGPT, Gemini and similar assistants do not publish one, so the owner adds each by hand.
+Nothing registers itself: there is no `registration_endpoint`, and Dynamic Client Registration
+(RFC 7591) is deliberately not built, because it would let any caller on the internet create a
+client record on the owner's phone. A fixed list the owner approved needs no such door.
+
+- **Entry.** `{client_id, name, secret_hash?, redirect_uris, created_at}` in `mcp_oauth_clients`
+  (`vault.db`, beside grants; migration 238). HQ generates the id (`hqclient_...`, never a URL, so
+  it cannot be mistaken for a CIMD client) and, when asked, a secret (`hqs_...`). The secret is
+  returned once by the add call, kept only as a SHA-256, compared in constant time, and never
+  logged or listed (the list says `has_secret`).
+- **Redirect URIs.** Stored as given and matched by exact string at `/oauth/authorize`: no
+  wildcards, no prefix, no port games. https only, or http on `localhost` or `127.0.0.1`; no
+  fragment or credentials; at most 5 per client, 20 clients. Claude's own allowlist and its
+  loopback-any-port rule are unchanged and apply only to Claude's CIMD id.
+- **Authorize.** A client id that is a trusted CIMD URL goes the old way. Any other id is looked
+  up in the registry; an unknown id, or a redirect not on its list, is refused with a page, and
+  nothing is stored. The consent page shows the entry's display name and the redirect host. The
+  default grant label is the client's name.
+- **Token.** PKCE S256 stays mandatory for every client. A registry client with a secret must
+  present it, as `client_secret_post` or `client_secret_basic`, on the code exchange and on every
+  refresh; a wrong or missing secret is `401 invalid_client` and is checked before the code is
+  touched, so a thief without the secret cannot spend a stolen code. A registry client without a
+  secret is public, like Claude, and rests on PKCE and the one-time code.
+- **Grants.** Unchanged: scoped, listed, revocable one by one, and killed by the kill switch.
+  Removing a client revokes every grant it holds and drops its waiting requests and unexchanged
+  codes in one transaction, so its access and refresh tokens stop working at once.
+- **Not built.** A Settings screen for the list. The routes are what an owner app calls; until
+  the screen lands the owner adds a client with a signed-in `POST /api/oauth/clients`.
 
 ## Limiting the blast radius
 
