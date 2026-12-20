@@ -304,9 +304,8 @@ fn helper_hours_clip_to_the_window_and_a_stale_running_session_stops_at_its_last
 #[test]
 fn an_hour_the_owner_touched_nothing_is_away_and_pings_in_it_are_counted() {
     let db = Database::open_memory().unwrap();
-    // Noon-aligned so a clock hour boundary never splits the test.
-    let now =
-        DateTime::<Utc>::from_timestamp(1_800_000_000 - 1_800_000_000 % 3600 + 1800, 0).unwrap();
+    // Half past an hour, so a clock hour boundary never splits the test.
+    let now = DateTime::<Utc>::from_timestamp(1_800_001_800, 0).unwrap();
     user_message(&db, "m", now - Duration::hours(2));
     item(
         &db,
