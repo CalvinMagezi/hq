@@ -150,6 +150,31 @@ The ClientHello is also capped at 18 KiB. The limits are per process and per dev
 whoever reaches a device through the edge shares that device's budget, which is the point of an
 invite-only edge.
 
+## One stable name for whichever device leads (the hub alias)
+
+When more than one of the owner's devices can run HQ (`docs/HUB_LEASE.md`), the claude.ai connector
+must not have to be set up again each time the hub moves. Turn the hub on and the edge does two
+more things, both off by default:
+
+```yaml
+edge:
+  hub:
+    enabled: true
+    alias: hq          # reached at hq.<domain>
+```
+
+- It is a **voter**: a registered device may ask it for a term over the iroh protocol
+  `hq/hub-lease/1`, one request line and one reply line per stream. The edge keeps one small record
+  (`<edge dir>/hub-lease.json`, 0600) of the newest term it promised and who holds it. It holds no
+  key and learns nothing about your data. A record it cannot read stops the edge from starting.
+- It routes `hq.<domain>` to the registered device that holds a live lease, and to nobody when
+  none does (the name is then closed like any unknown name). A connection already open to a device
+  is cut when the seat moves or the lease runs out, within about a second.
+
+Register every device that may lead (`hq edge allow`) and give each a certificate for the alias
+name; they share the certificate through the vault. The alias is a plain word, never 16 hex
+characters, and never the relay's name.
+
 ## Logs and privacy
 
 The edge logs start-up, stop, and warnings. A forwarded connection logs at debug level with the first
