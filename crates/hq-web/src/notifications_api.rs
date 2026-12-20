@@ -286,6 +286,10 @@ pub(crate) struct NotificationActionRequest {
     /// For `snooze` on a reminder: the time to ring again, in epoch seconds. Wins over `minutes`.
     #[serde(default)]
     pub(crate) until: Option<i64>,
+    /// `lock` when the owner answered from a locked phone's notice: the server then allows only what
+    /// `lock_guard` lets a locked phone allow. Absent for every other answer.
+    #[serde(default)]
+    pub(crate) from: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -1026,6 +1030,10 @@ pub(crate) async fn notification_action_handler(
     // An answer from a phone or browser is the owner being here, whatever card it was for.
     crate::owner_seen::note(&state, "answer", hq_db::owner_presence::KIND_ANSWER);
     if let Err(e) = refuse_unanswered_dialog(&state.db, val_id, &body.action) {
+        return e.into_response();
+    }
+    if let Err(e) = crate::lock_guard::guard(&state.db, val_id, &body.action, body.from.as_deref())
+    {
         return e.into_response();
     }
     if let Err(e) = crate::desk_cap_api::guard(&state.db, val_id, &body.action) {

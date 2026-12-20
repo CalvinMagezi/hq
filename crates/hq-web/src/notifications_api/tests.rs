@@ -925,6 +925,7 @@ async fn action_approves_known_items_and_404s_unknown_ones() {
             starter: None,
             minutes: None,
             until: None,
+            from: None,
         };
         notification_action_handler(State(state.clone()), AxumPath(id.into()), Json(body))
     };
@@ -959,6 +960,7 @@ async fn approving_by_id_approves_exactly_that_item_and_signs_it() {
             starter: None,
             minutes: None,
             until: None,
+            from: None,
         };
         notification_action_handler(State(state.clone()), AxumPath(id.into()), Json(body))
     };
@@ -1041,6 +1043,7 @@ async fn an_open_dialog_is_not_approved_through_its_notice() {
             starter: None,
             minutes: None,
             until: None,
+            from: None,
         };
         notification_action_handler(State(state.clone()), AxumPath(id.clone()), Json(body))
     };
@@ -1351,6 +1354,7 @@ async fn a_reminders_ping_offers_done_and_snooze_and_moves_the_reminder() {
             starter: None,
             minutes,
             until: None,
+            from: None,
         };
         notification_action_handler(State(state.clone()), AxumPath(id), Json(body))
     };
@@ -1581,6 +1585,7 @@ async fn answer_handler_time_on_a_store_with_history() {
         starter: None,
         minutes: None,
         until: None,
+        from: None,
     };
     let res = notification_action_handler(
         State(state.clone()),

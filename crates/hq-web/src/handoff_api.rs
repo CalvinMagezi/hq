@@ -289,6 +289,7 @@ mod tests {
             starter: None,
             minutes: None,
             until: None,
+            from: None,
         };
         notification_action_handler(State(state.clone()), AxumPath(id.into()), Json(body))
             .await

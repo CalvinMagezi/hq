@@ -149,6 +149,7 @@ internal fun Notifications(ui: SettingsUi, actions: SettingsActions) {
         Text(stringResource(R.string.notif_test_line), style = SmallText, color = Mts.InkMuted, modifier = Modifier.padding(start = 20.dp, top = 12.dp, end = 20.dp))
         Box(Modifier.padding(start = 8.dp, top = 4.dp)) { DialogButton(stringResource(R.string.notif_test_button)) { AlertPoster.postTest(testContext) } }
         WristRow()
+        LockRow()
         Label(stringResource(R.string.notif_group_channels))
         Group {
             n.channels.forEachIndexed { i, c ->
@@ -380,6 +381,29 @@ private fun ServerField(label: String, value: String, hint: String, busy: Boolea
                 textStyle = HqType.Body.copy(color = Mts.Ink),
                 cursorBrush = androidx.compose.ui.graphics.SolidColor(Mts.Ink),
                 keyboardOptions = HqKeyboard.Plain.copy(keyboardType = keyboard),
+            )
+        }
+    }
+}
+
+/** The lock-screen switch: on, a small low-risk ask can be allowed or declined from a locked phone, and a burst of asks is one notice. On unless turned off. */
+@Composable
+private fun LockRow() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var on by remember { mutableStateOf(AlertPoster.lockAnswers(context)) }
+    Group {
+        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.notif_lock_title), style = HqType.BodyBold, color = Mts.Ink)
+                Text(stringResource(if (on) R.string.notif_lock_on_line else R.string.notif_lock_off_line), style = HqType.BodySm, color = Mts.InkMuted)
+            }
+            Switch(
+                checked = on,
+                onCheckedChange = { want -> on = want; AlertPoster.setLockAnswers(context, want) },
+                colors = SwitchDefaults.colors(
+                    checkedTrackColor = Mts.BrandGreen, checkedThumbColor = Mts.OnGreen, checkedBorderColor = Mts.BrandGreen,
+                    uncheckedTrackColor = Mts.Surface200, uncheckedThumbColor = Mts.Line, uncheckedBorderColor = Mts.Line,
+                ),
             )
         }
     }

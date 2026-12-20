@@ -33,6 +33,10 @@ pub(crate) const MAX_BATCH: usize = 25;
 #[derive(Debug, Deserialize)]
 pub(crate) struct BatchRequest {
     ids: Vec<String>,
+    /// `lock` for the "Allow low risk" button of a locked phone's notice: every card must then also
+    /// pass `lock_guard::may_allow` (young, an approval HQ called R0 or R1), or it is left waiting.
+    #[serde(default)]
+    from: Option<String>,
 }
 
 /// Whether a card may be answered in a batch: a waiting approval of the owner's, no helper dialog,
@@ -55,6 +59,13 @@ pub(crate) async fn approve_low_risk_handler(
     State(state): State<Arc<WsState>>,
     Json(body): Json<BatchRequest>,
 ) -> Response {
+    let from_lock = match body.from.as_deref() {
+        None => false,
+        Some(crate::lock_guard::FROM_LOCK) => true,
+        Some(other) => {
+            return ApiError::bad_request(format!("unknown source '{other}'")).into_response();
+        }
+    };
     let mut ids: Vec<String> = Vec::new();
     for id in body.ids {
         if !ids.contains(&id) {
@@ -79,6 +90,9 @@ pub(crate) async fn approve_low_risk_handler(
         let reason = match by_id.get(id.as_str()) {
             None => Some("not waiting any more"),
             Some(item) if !batchable(item) => Some("needs its own look"),
+            Some(item) if from_lock && !crate::lock_guard::may_allow(item, chrono::Utc::now()) => {
+                Some("needs a look at the phone")
+            }
             Some(_) => None,
         };
         if let Some(reason) = reason {
@@ -90,6 +104,7 @@ pub(crate) async fn approve_low_risk_handler(
             starter: None,
             minutes: None,
             until: None,
+            from: None,
         };
         let res =
             notification_action_handler(State(state.clone()), AxumPath(id.clone()), Json(one))
