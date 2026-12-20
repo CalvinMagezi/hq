@@ -507,7 +507,7 @@ impl crate::pr_watch_wake::green::Reader for Ready {
             files: None,
         };
         hq_tools::pr_merge::remember(&outcome, None);
-        hq_tools::pr_merge::Readiness::Ready(outcome)
+        hq_tools::pr_merge::Readiness::Ready(Box::new(outcome))
     }
 }
 

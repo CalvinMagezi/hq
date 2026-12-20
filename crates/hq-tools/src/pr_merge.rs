@@ -403,7 +403,7 @@ async fn read_one(
 #[derive(Debug)]
 pub enum Readiness {
     /// Ready to merge as read; the read is remembered, so the approval card can quote it.
-    Ready(MergeOutcome),
+    Ready(Box<MergeOutcome>),
     /// A rule is broken. `reason` is the host's own wording and may carry text from the pull
     /// request: show only `block`.
     Blocked {
@@ -451,7 +451,7 @@ async fn read_with(
         sha: None,
     };
     match read_one(db, cfg, &req, host, hosts).await {
-        Ok(o) => Readiness::Ready(o),
+        Ok(o) => Readiness::Ready(Box::new(o)),
         Err(NotReady::NeverMerge(_)) => Readiness::NeverMerge,
         Err(NotReady::NoHost(e)) => Readiness::NoHost(e.to_string()),
         Err(NotReady::Refused(reason)) => Readiness::Blocked {
@@ -491,6 +491,8 @@ pub async fn merge_on_green(
         number,
         approved_sha: Some(sha.to_string()),
         credit: hq_core::contributor::configured_credit(repo),
+        any_branch: false,
+        approved_base: None,
     };
     match ask_host(&host, ask).await {
         Ok(done) if done.merged => {

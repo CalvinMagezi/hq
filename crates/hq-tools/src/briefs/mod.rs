@@ -351,6 +351,14 @@ pub fn gather(db: &Database, config: &HqConfig, now: DateTime<Utc>, today: Naive
         s.held = hq_db::gate_dwell::since(db, from, now)?;
         Ok(())
     });
+    ok_or_log("load", || {
+        s.approval_load = Some(hq_db::approvals_census::load(
+            db,
+            hq_core::approval_load::BRIEF_WINDOW_HOURS,
+            now,
+        )?);
+        Ok(())
+    });
     ok_or_log("overnight", || {
         let today_s = today.format("%Y-%m-%d").to_string();
         let skip = hq_db::briefs::dismissed(db, now.timestamp())?;

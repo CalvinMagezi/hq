@@ -21,6 +21,7 @@ pub mod advisor;
 pub mod agent_host;
 pub mod allowance;
 pub mod approval_note;
+pub mod approvals_census;
 pub mod awake_hold;
 pub mod brand;
 pub mod browser;

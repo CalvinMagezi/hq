@@ -1,6 +1,6 @@
 # Delegated sandbox grants
 
-Status: design, not built. Builds on the linked-worktree git fix (#679).
+Status: built through P1 (backend), P4 (denial diagnostics) and P6 (standing access, below); P5 (brokered recipes, device access) is not built. Checked against main on 2026-12-20; the P2 and P3 screens were not re-checked. Builds on the linked-worktree git fix (#679).
 
 ## Problem
 
