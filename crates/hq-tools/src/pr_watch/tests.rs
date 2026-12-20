@@ -73,6 +73,17 @@ impl Fixture {
     }
 
     fn watch(&self, id: &str, ns: &[u64], now: i64, minutes: i64) -> PrWatch {
+        self.watch_on(id, ns, now, minutes, None)
+    }
+
+    fn watch_on(
+        &self,
+        id: &str,
+        ns: &[u64],
+        now: i64,
+        minutes: i64,
+        branch: Option<&str>,
+    ) -> PrWatch {
         let prs: Vec<WatchedPr> = ns
             .iter()
             .map(|n| WatchedPr {
@@ -89,7 +100,7 @@ impl Fixture {
             expires_at: now + minutes * 60,
             first_check_at: now + POLL_SECS,
             owner_thread: self.owner,
-            branch: None,
+            branch,
             task_id: None,
             last_signature: None,
         };
@@ -354,6 +365,49 @@ fn reads_that_keep_failing_end_the_watch_with_a_line() {
     assert_eq!(f.status(&w.id), "unreadable");
     assert!(t - base >= UNREADABLE_AFTER_SECS);
     assert!(f.items()[0].0.starts_with("Cannot read CI for widgets#1"));
+}
+
+#[test]
+fn a_pipeline_watch_outlives_a_computer_that_slept_and_says_so_once() {
+    let f = fixture();
+    f.set(1, "OPEN", RUN);
+    f.break_read(1);
+    let w = f.watch_on("gggg7777-1", &[1], 0, 24 * 60, Some("hq/slice-1"));
+    let mut t = POLL_SECS;
+    // Two hours of reads that fail: a chat watch would have ended after half an hour.
+    while t < 2 * 3_600 {
+        f.sweep(t);
+        t += POLL_SECS;
+    }
+    assert_eq!(f.status(&w.id), "watching");
+    assert_eq!(f.items().len(), 1, "one item, however long it lasts");
+    assert!(
+        f.items()[0]
+            .0
+            .starts_with("Cannot read CI for widgets#1 yet")
+    );
+    assert_eq!(f.chat_lines().len(), 1);
+    // It asked far less often than every two minutes once it had said so.
+    let after = pr_watches::get(&f.db, &w.id).unwrap().unwrap();
+    assert!(after.next_check_at - after.unreadable_since.unwrap() > UNREADABLE_AFTER_SECS);
+    // The computer wakes: the next read counts, the clock clears, the watch goes on to green.
+    f.set(1, "OPEN", PASS);
+    f.sweep(after.next_check_at);
+    assert_eq!(f.status(&w.id), "green");
+}
+
+#[test]
+fn a_pipeline_watch_still_ends_at_its_own_time_limit_when_unreadable() {
+    let f = fixture();
+    f.set(1, "OPEN", RUN);
+    f.break_read(1);
+    let w = f.watch_on("hhhh8888-1", &[1], 0, 60, Some("hq/slice-1"));
+    let mut t = POLL_SECS;
+    while f.status(&w.id) == "watching" && t < 4 * 3_600 {
+        f.sweep(t);
+        t += POLL_SECS;
+    }
+    assert_eq!(f.status(&w.id), "expired");
 }
 
 #[test]
