@@ -21,6 +21,8 @@ use serde_json::Value;
 
 use super::OwnerApproval;
 use super::folder_scope;
+use super::governed_tool::GovernedTool;
+use super::tainted_calls::{host_probe_asks, tainted_reason_for};
 
 /// A call a charter covers: what the gate must do before the call runs, and what to count.
 #[derive(Debug, Clone, PartialEq)]
@@ -45,7 +47,22 @@ impl OwnerApproval {
     /// be read covers nothing. Every covered call, and every call left to the owner, is logged.
     pub fn charter_cover(&self, tool: &str, args: &Value, tainted: bool) -> Option<CharterCover> {
         let now = chrono::Utc::now().timestamp();
-        let row = match hq_db::charters::active_for_scope(&self.db, &self.scope, now) {
+        // The chat's own charter first, then the owner's walk-away mode (`hq_core::walk_away`),
+        // which covers every chat. Either may cover the call; the floor is checked in both.
+        [self.scope.as_str(), hq_core::walk_away::SCOPE]
+            .into_iter()
+            .find_map(|scope| self.cover_in(scope, tool, args, tainted, now))
+    }
+
+    fn cover_in(
+        &self,
+        scope: &str,
+        tool: &str,
+        args: &Value,
+        tainted: bool,
+        now: i64,
+    ) -> Option<CharterCover> {
+        let row = match hq_db::charters::active_for_scope(&self.db, scope, now) {
             Ok(Some(row)) => row,
             Ok(None) => return None,
             Err(e) => {
@@ -70,8 +87,12 @@ impl OwnerApproval {
                 tracing::warn!(%e, "owner approval: logging a charter decision failed");
             }
         };
-        let Some(mut call) = hq_tools::charter::classify(tool, args, working_dir().as_deref())
-        else {
+        let Some(mut call) = hq_tools::charter::classify_in(
+            tool,
+            args,
+            working_dir().as_deref(),
+            charter.is_walk_away(),
+        ) else {
             // A tool no class names: only a grant the owner answered "for this charter".
             let granted =
                 hq_db::charters::grant_covers(&self.db, &row.id, tool, args, now).unwrap_or(false);
@@ -94,7 +115,14 @@ impl OwnerApproval {
             log(&class_name, &subject, verdict.verdict(), verdict.why());
             return None;
         };
-        if tainted && matches!(class, Class::WorktreeWork | Class::Publish) {
+        // Walk-away's own reach (settings, scripts, installs, feature-branch pushes) is steered by
+        // text from outside as easily as a file edit, so it stops with the chat's first read of it.
+        if tainted
+            && (matches!(
+                class,
+                Class::WorktreeWork | Class::Publish | Class::OwnSettings
+            ) || work.beyond)
+        {
             log(
                 &class_name,
                 &subject,
@@ -107,11 +135,17 @@ impl OwnerApproval {
         if class == Class::WorktreeWork && work.folder.is_none() {
             // The shell and the file tools name no folder: files are read from their paths, and a
             // shell command is covered by confining its sandbox to the charter's folders.
-            let roots: Vec<PathBuf> = charter
-                .scope()
-                .folders
+            let listed: Vec<PathBuf> = if charter.is_walk_away() {
+                // Walk-away reaches the project folders the owner works in, by their usual places.
+                dirs::home_dir()
+                    .map(|h| hq_core::work_folder::usual_roots(&h, &charter.scope().folders))
+                    .unwrap_or_default()
+            } else {
+                charter.scope().folders.iter().map(PathBuf::from).collect()
+            };
+            let roots: Vec<PathBuf> = listed
                 .iter()
-                .filter_map(|f| folder_scope::grantable(std::path::Path::new(f), None).ok())
+                .filter_map(|f| folder_scope::grantable(f, None).ok())
                 .collect();
             if roots.is_empty() || !folder_scope::is_coverable(tool) {
                 return None;
@@ -139,5 +173,38 @@ impl OwnerApproval {
             }),
             _ => None,
         }
+    }
+}
+
+impl GovernedTool {
+    /// A turn HQ started itself (a pulse, a driver or a follow-up) has nobody to ask, and a command
+    /// on a computer used to end there even when the owner had given the chat a charter for exactly
+    /// that work. It runs now when the chat's charter covers it, the same way it would in a chat the
+    /// owner is in: builds and tests inside the charter's folders, never a push to a default branch,
+    /// never what a rule of its own sends to the owner. Only `host_run` is lifted here: a call that
+    /// is refused because the turn read outside text still waits for the owner.
+    ///
+    /// Returns `true` when the call is covered (and marks it the way an approval would).
+    pub(super) fn unattended_charter_cover(&self, args: &mut Value) -> bool {
+        let tool = self.inner.name();
+        if tool != hq_tools::host_run::TOOL || !self.taint.is_unattended() {
+            return false;
+        }
+        let Some(raiser) = &self.park_raiser else {
+            return false;
+        };
+        if host_probe_asks(tool, args, &self.taint)
+            || tainted_reason_for(tool, self.inner.category(), args, &self.taint).is_some()
+        {
+            return false;
+        }
+        let Some(cover) = raiser.charter_cover(tool, args, self.taint.is_tainted()) else {
+            return false;
+        };
+        if cover.host_run {
+            Self::mark_host_run(args);
+            Self::mark_pushed_scanned(tool, args);
+        }
+        true
     }
 }

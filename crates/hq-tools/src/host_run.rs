@@ -49,6 +49,7 @@ pub mod jobs;
 pub mod outbound;
 mod probe;
 pub mod rule;
+pub mod walk_away;
 mod work_folder;
 pub use class::Kind as WorkspaceKind;
 pub use class::Setting as RunSetting;

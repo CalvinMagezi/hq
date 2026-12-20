@@ -136,6 +136,7 @@ class ShellActivity : ComponentActivity() {
     private val settings: SettingsViewModel by viewModels()
     private val usage: UsageViewModel by viewModels()
     private val search: SearchViewModel by viewModels()
+    private val walkAway: example.hq.spike.ui.walkaway.WalkAwayViewModel by viewModels()
 
     /** The lists a search matches, read when it opens; set from the composition that owns the states. */
     private var searchSources: () -> example.hq.spike.ui.search.SearchSources = { example.hq.spike.ui.search.SearchSources() }
@@ -561,6 +562,7 @@ class ShellActivity : ComponentActivity() {
             val helpersState by helpers.state.collectAsStateWithLifecycle()
             val settingsState by settings.state.collectAsStateWithLifecycle()
             val searchState by search.state.collectAsStateWithLifecycle()
+            val walkAwayUi by walkAway.ui.collectAsStateWithLifecycle()
             val balance by usage.chip.collectAsStateWithLifecycle()
             val activeModel by usage.model.collectAsStateWithLifecycle()
             val usageLine by usage.line.collectAsStateWithLifecycle()
@@ -674,6 +676,8 @@ class ShellActivity : ComponentActivity() {
                     strip = { place ->
                         val server = shown is Connection.ServerUnreachable || shown is Connection.ServerSignedOut
                         if (place != Place.Chat && (!server || place == Place.Inbox)) example.hq.spike.ui.connection.OfflineStrip(shown, savedAt, { connectionOpen = true }, ::tryStartAgain)
+                        // Walk-away mode is said on every place while it is on: when it ends, +1 h and Stop.
+                        example.hq.spike.ui.walkaway.WalkAwayStrip(walkAwayUi, onPlus = walkAway::extend, onStop = walkAway::stop)
                         // A new version is said on every place, not only inside Settings.
                         example.hq.spike.ui.settings.UpdateLine(
                             settingsState,
@@ -698,11 +702,12 @@ class ShellActivity : ComponentActivity() {
                         }
                     },
                     topActions = { place ->
+                        if (place == Place.Chat && shown is Connection.Connected) example.hq.spike.ui.walkaway.WalkAwayButton(walkAwayUi, walkAway::open)
                         if (place == Place.Tasks && tasksState.tab == TaskTab.All) IconButton({ tasks.actions.onFilter(true) }, Modifier.size(48.dp)) { Icon(HqIcons.Filter, "Filter", Modifier.size(24.dp), tint = if (tasksState.scope == TaskScope.Everything) Mts.Ink else Mts.BrandGreen) }
                     },
                     request = requested, onRequestHandled = { requested = null },
                     aboveBar = { place -> if (place != Place.Tasks) tasksState.line?.let { Snack(it, tasks.actions, Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp)) } },
-                    overlay = { ShellOverlays(chatState, notesState, inboxState, tasksState, helpersState); if (!locked) example.hq.spike.ui.shell.WhatsNewPopupHost(whatsNew); if (connectionOpen) ConnectionHost(shown, freeBytes); if (usageOpen && usageDetail != null) UsageSheet(usageDetail, onSpending = { openSpending() }, onService = { openAiService() }, onClose = { usageOpen = false }); if (upgraderOpen || postReplyNotifOpen) NotifUpgraderSheet(onAllow = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this); turnOnNotifications(NotifOrigin.Later) }, onClose = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this) }); CompositionLocalProvider(example.hq.spike.ui.shell.LocalCoversBar provides true) { SettingsHost(settingsState, settings.actions, onTopicsChanged = chat::reloadOpen); SearchHost(searchState, shown); if (tasksState.away.open) AwayHost(tasksState); web?.let { page -> WebHostScreen(page, onClose = { web = null }, onStartHq = ::tryStartAgain, onNotes = { web = null; requested = Place.Notes }) } } },
+                    overlay = { ShellOverlays(chatState, notesState, inboxState, tasksState, helpersState); if (walkAwayUi.sheetOpen) example.hq.spike.ui.walkaway.WalkAwaySheet(walkAwayUi, onChoose = walkAway::start, onNote = walkAway::note, onClose = walkAway::close); if (!locked) example.hq.spike.ui.shell.WhatsNewPopupHost(whatsNew); if (connectionOpen) ConnectionHost(shown, freeBytes); if (usageOpen && usageDetail != null) UsageSheet(usageDetail, onSpending = { openSpending() }, onService = { openAiService() }, onClose = { usageOpen = false }); if (upgraderOpen || postReplyNotifOpen) NotifUpgraderSheet(onAllow = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this); turnOnNotifications(NotifOrigin.Later) }, onClose = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this) }); CompositionLocalProvider(example.hq.spike.ui.shell.LocalCoversBar provides true) { SettingsHost(settingsState, settings.actions, onTopicsChanged = chat::reloadOpen); SearchHost(searchState, shown); if (tasksState.away.open) AwayHost(tasksState); web?.let { page -> WebHostScreen(page, onClose = { web = null }, onStartHq = ::tryStartAgain, onNotes = { web = null; requested = Place.Notes }) } } },
                 ) { place ->
                     // The Needs-you layer is drawn over the Chat, so it neither changes the place the shell is in nor whether the thread is on screen.
                     if (place != Place.Inbox) currentPlace = place

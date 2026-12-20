@@ -57,7 +57,8 @@ Read from the code on 2026-12-20, volumes not yet measured on the real hub:
    own (`always_ask`) before it asks the charter, and every `host_run` that is not a plain look
    asks for its own reason. So a charter that lists a build in a repository does not lift the card
    for `cargo run` in it. `docs/security/CHARTERS.md` said otherwise until this page was written.
-   Fixing it is the first step of walk-away mode.
+   Fixed with walk-away mode: the "changes the computer" ask is liftable, the hard asks are not
+   (`docs/security/WALK_AWAY.md`).
 3. **HQ's own turns have no approval store.** A pulse, driver or follow-up turn that calls
    `host_run` is refused rather than asked, so host work stops when you leave.
 4. **The phone shows buttons only when notification details are on**, and the phone is unlocked. A
@@ -67,6 +68,8 @@ Read from the code on 2026-12-20, volumes not yet measured on the real hub:
    never been run.
 
 ## What walk-away mode will be
+
+Built (server and phone header; unit tested only): `docs/security/WALK_AWAY.md` has what it covers and the floor. Restore points and Undo (below) are not built yet; until they are, a delete, move or copy still asks.
 
 One toggle in the chat header with a duration (1 hour, 3 hours, until 07:00, custom; never more
 than 24 hours, never indefinite). While on, HQ carries on without asking for everything under a

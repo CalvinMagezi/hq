@@ -1,0 +1,74 @@
+# Walk-away mode
+
+One decision, "go, for 3 hours", instead of a yes at every step. While it is on, HQ carries on without
+asking inside the work you already gave it, and it ends by itself. It is a charter
+(`docs/security/CHARTERS.md`) that belongs to you, not to one chat, with a short list of things that
+still ask. Design brief: vault note `HQ-Walk-Away-Hosts-Tiny-Models-Kibiina-2026-12-20`, section H.0.
+
+## Turning it on and off
+
+- Phone: the walking figure in the chat header opens "Walk away for how long?": 1 h, 3 h, until 7 AM,
+  or a time of your own. Nothing is open-ended: 5 minutes to 24 hours. An optional line says what the
+  work is. While it is on the header says how long is left and a strip under it has **+1 h** and
+  **Stop**.
+- Server: `GET/POST /api/walk-away`, `POST /api/walk-away/extend` (one more hour, never past a day from
+  now) and `POST /api/walk-away/stop`. All behind the owner's web token.
+- **Stop everything** ends it with every other charter. When the time is up it ends by itself, whether
+  or not anything was running, and a quiet spell never ends it early.
+- Only that route makes it. The `charter` tool makes a chat's own charter under the chat's scope and
+  cannot name this one; `crates/hq-tools/tests/walk_away_stays_with_the_owner.rs` fails if any other
+  code creates a charter under `hq_core::walk_away::SCOPE`.
+
+## What it covers
+
+Everything an ordinary charter covers, over your whole work instead of a list, and a little more:
+
+| What | Covered |
+|------|---------|
+| Builds, tests, installs from a project's lockfile, codegen, a project's own script | In any project folder you work in (the usual places and `agent_host.host_run_work_roots`), on any computer. `host_run/walk_away.rs` holds the shapes. |
+| Git on a feature branch | Commit, rebase, checkout, and `git push [--force-with-lease] origin <branch>` of a repository you allowed HQ to publish to (`github_write.repos`, `agent_host.publish.repos`) |
+| Tasks, watches, helper messages, follow-ups, CI and lane work | Any task, not a list |
+| HQ's own reversible settings | The model, skills, slash commands, routines and job cards |
+| Helpers | Up to 20 at once, still sandboxed. Walk-away never turns a sandbox off |
+
+Once the chat has read outside text (a web page, a mail, a file) the parts that go beyond a workspace
+build stop being covered, as a file edit does in any charter: scripts, installs, pushes and settings
+ask again.
+
+## The floor: what still asks
+
+Checked first, so nothing above can cover it (`charter::Floor`, unchanged):
+
+- spending money or raising a limit
+- messages, mails or posts to other people in your name
+- production deploys, store or package publishes, releases (`publish`, `deploy`, `release`, `login` and
+  `token` anywhere in a command)
+- merges, and any push or git write on a default or release branch, forced or not
+- HQ changing its own security: keys, logins, sandbox, approval rules, new tools or builds, the
+  `charter` tool, hosts, MCP servers, updates
+- permanent deletes outside a project folder, and bulk vault deletes. A delete, move or copy inside a
+  project asks too until a restore point exists (`docs/techdebt/walk-away-has-no-restore-point-or-undo.md`)
+- anything text from outside asked for beyond the work you gave, and all of phone control
+
+## What happens to what asks
+
+It does not ping. The approval card is raised as always, waits in your inbox, and neither the phone nor
+web push buzzes for it (`web_push::walk_away_holds`, `quiet_hold::mark`). A `notify_owner` message,
+a reminder, a CI watch and a sign-in still ring: only HQ's own judgement that something truly needs you
+sends those. When it ends there is one summary in the inbox: how long, what HQ did without asking, and
+each thing that waited for you.
+
+HQ's own turns (a pulse, a driver, a follow-up) act under it too: a build in a covered folder runs on
+them with no card (`GovernedTool::unattended_charter_cover`).
+
+## Limits kept from the charter
+
+- `helpers_at_once` is enforced when HQ starts a helper (`charter_pacing::helpers_full`): past it the
+  start waits for one to finish.
+- `metered_soft_usd`, when a charter sets it, takes paid lanes out of the routing once they have spent
+  that much since the charter began.
+
+## Not built yet
+
+See `docs/techdebt/walk-away-*.md`: approving what already waits when walk-away starts, a restore point
+and Undo, and the parts of phone control that could be covered.
