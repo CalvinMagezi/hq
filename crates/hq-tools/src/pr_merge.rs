@@ -401,6 +401,8 @@ async fn read_one(
 
 /// What a read of one pull request found, for a caller that acts on it without a model.
 #[derive(Debug)]
+// One short-lived value per read: boxing the read would only move every caller (hq-web matches it).
+#[allow(clippy::large_enum_variant)]
 pub enum Readiness {
     /// Ready to merge as read; the read is remembered, so the approval card can quote it.
     Ready(MergeOutcome),
