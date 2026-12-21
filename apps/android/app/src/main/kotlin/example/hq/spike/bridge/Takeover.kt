@@ -1,0 +1,65 @@
+package example.hq.spike.bridge
+
+import android.content.Context
+import android.net.Uri
+import example.hq.spike.HubService
+import example.hq.spike.ui.firstrun.BackupSecret
+import example.hq.spike.ui.firstrun.Restore
+import example.hq.spike.ui.firstrun.RestoreOutcome
+import java.io.File
+import java.io.IOException
+
+/** What a take-over came to. */
+sealed interface TakeoverOutcome {
+    data object Done : TakeoverOutcome
+    class Failed(val reason: String) : TakeoverOutcome
+}
+
+/**
+ * Makes this phone the one that runs HQ, from the copy it holds of the HQ it was showing: opens the newest copy with the backup
+ * words the owner just typed, puts it in place of this phone's own vault, stops showing the other phone and starts HQ in full.
+ * The words are used once and not kept (`docs/plans/hub-follow-and-failover.md`: keeping them in the Keystore needs a way to read a sealed
+ * value back, which the key vault deliberately has not got). A failed restore leaves this phone's vault and the follow as they were.
+ *
+ * Nothing here stops the other phone. Two phones running HQ at once both send reminders, so the screen says to use this only when the
+ * other one is off, or after turning its HQ down.
+ */
+object Takeover {
+    private const val WARM = "warm"
+    private const val BACKUP_SUFFIX = ".hqbak"
+
+    /** The newest held copy, or null when none has arrived. */
+    fun newestCopy(context: Context): File? =
+        File(File(context.filesDir, "hqhome"), WARM).listFiles { f -> f.isFile && f.name.endsWith(BACKUP_SUFFIX) }
+            ?.maxByOrNull { it.lastModified() }
+
+    /** Plain words for how old a copy is, from the time the hub wrote it. */
+    fun ageWordsFor(modifiedSec: Long, nowMs: Long): String = ageWords(modifiedSec, nowMs)
+
+    internal fun ageWords(modifiedSec: Long, nowMs: Long): String {
+        val minutes = ((nowMs / 1000 - modifiedSec).coerceAtLeast(0) / 60)
+        return when {
+            minutes < 1 -> "less than a minute old"
+            minutes == 1L -> "1 minute old"
+            minutes < 120 -> "$minutes minutes old"
+            minutes < 48 * 60 -> "${minutes / 60} hours old"
+            else -> "${minutes / (24 * 60)} days old"
+        }
+    }
+
+    suspend fun run(context: Context, words: String): TakeoverOutcome {
+        val copy = newestCopy(context) ?: return TakeoverOutcome.Failed("No copy of that HQ has arrived on this phone yet.")
+        return when (val r = Restore.run(context, Uri.fromFile(copy), BackupSecret.Words(words))) {
+            is RestoreOutcome.Failed -> TakeoverOutcome.Failed(r.reason)
+            RestoreOutcome.Done -> {
+                BridgeSupervisor.stopFollowing(context)
+                try {
+                    HubService.switchMode(context, true)
+                    TakeoverOutcome.Done
+                } catch (e: IOException) {
+                    TakeoverOutcome.Failed("The copy is in place, but HQ could not be started in full. Turn HQ on from Settings.")
+                }
+            }
+        }
+    }
+}

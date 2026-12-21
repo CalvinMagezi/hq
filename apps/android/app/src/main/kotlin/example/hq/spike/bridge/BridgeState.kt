@@ -91,6 +91,9 @@ sealed interface FollowState {
     data class Failed(val why: String) : FollowState
 }
 
+/** The copy of the shown HQ this phone holds: its file name, when the hub wrote it (seconds), and the last trouble getting a newer one. */
+data class WarmState(val name: String?, val modifiedSec: Long, val error: String?)
+
 /** Everything the pairing screens show about the bridge process. */
 data class BridgeState(
     val enabled: Boolean = false,
@@ -112,6 +115,7 @@ data class BridgeState(
     val follow: FollowState = FollowState.Idle,
     /** The paired phones the owner let show this HQ, as this phone last asked for. */
     val followers: Set<String> = emptySet(),
+    val warm: WarmState? = null,
     val line: String? = null,
     val lineIsError: Boolean = false,
 )
@@ -154,6 +158,7 @@ object BridgeReducer {
             // The token is sealed; only the model could not be written, so HQ keeps the one it had.
             "copilot_saved" -> s.copy(copilot = CopilotState.Done((s.copilot as? CopilotState.Saving)?.line.orEmpty(), ""))
             "follow_request" -> s.copy(follow = FollowState.Failed(e.message))
+            "warm_pull" -> s.copy(warm = (s.warm ?: WarmState(null, 0, null)).copy(error = e.message))
             else -> s.copy(line = e.message, lineIsError = true)
         }
         is BridgeEvent.ProvisionDigits -> s.copy(gift = GiftState.ShowDigits(e.value))
@@ -185,6 +190,7 @@ object BridgeReducer {
         is BridgeEvent.FollowAllowed -> s.copy(followers = if (e.allow) s.followers + e.id else s.followers - e.id)
         is BridgeEvent.FollowGiven -> s.copy(follow = FollowState.Showing((s.follow as? FollowState.Asking)?.id.orEmpty(), e.port))
         is BridgeEvent.FollowStopped -> s.copy(follow = FollowState.Idle)
+        is BridgeEvent.WarmCopy -> s.copy(warm = WarmState(e.name, e.modified, null))
         is BridgeEvent.Ping, is BridgeEvent.Keep -> s
         BridgeEvent.Bye -> s.copy(running = false, ticket = null, request = null)
     }

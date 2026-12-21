@@ -10,6 +10,8 @@ import example.hq.spike.bridge.BridgeSupervisor
 import example.hq.spike.bridge.EdgeState
 import example.hq.spike.bridge.JoinState
 import example.hq.spike.bridge.TicketEnd
+import example.hq.spike.bridge.Takeover
+import example.hq.spike.bridge.TakeoverOutcome
 import example.hq.spike.data.HqServices
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -46,6 +48,9 @@ data class PairingUi(
     val callback: String? = null,
     /** The link being joined is the one this screen tried last, which did not finish pairing. */
     val repeatLink: Boolean = false,
+    /** The phone whose HQ this one is about to take over, while the owner types the backup words. */
+    val takeOverAsk: BridgePeer? = null,
+    val takingOver: Boolean = false,
 )
 
 class PairingViewModel(app: Application) : AndroidViewModel(app) {
@@ -265,6 +270,23 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     fun showOwnHq() {
         BridgeSupervisor.stopFollowing(getApplication())
         home()
+    }
+
+    fun askTakeOver(peer: BridgePeer?) = mutableUi.update { if (it.takingOver) it else it.copy(takeOverAsk = peer) }
+
+    /** Makes this phone the one that runs HQ, from the copy it holds. The words are used once and dropped; the result is said on the screen. */
+    fun takeOver(words: String) {
+        if (mutableUi.value.takingOver) return
+        mutableUi.update { it.copy(takingOver = true) }
+        viewModelScope.launch {
+            val outcome = Takeover.run(getApplication(), words)
+            mutableUi.update {
+                when (outcome) {
+                    TakeoverOutcome.Done -> it.copy(takingOver = false, takeOverAsk = null, screen = PairingScreen.Home, line = PairingWords.TAKEOVER_DONE, lineIsError = false)
+                    is TakeoverOutcome.Failed -> it.copy(takingOver = false, takeOverAsk = null, line = outcome.reason, lineIsError = true)
+                }
+            }
+        }
     }
 
     /** Opens the page again for a phone already being shown. */
