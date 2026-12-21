@@ -10,7 +10,7 @@ pub enum EdgeAction {
     Run,
     /// Print the edge's endpoint id, which every device pins as the only peer allowed to open edge streams
     Id,
-    /// Allow a device by its endpoint id (64 hex characters); an optional relay URL names the device's home relay when it is not this edge's
+    /// Allow a device by its endpoint id (64 hex characters); an optional relay URL names the device's home relay when it is not this edge's; on a device already listed it replaces its relay
     Allow {
         id: String,
         #[arg(value_name = "RELAY_URL")]
@@ -46,7 +46,7 @@ mod supported {
     use hq_core::config::HqConfig;
     use hq_edge::{
         AllowlistFile, Edge, EdgeConfig, Registered, allow_device, device_label, list_devices,
-        revoke_device,
+        revoke_device, set_device_relay,
     };
     use std::sync::Arc;
 
@@ -68,8 +68,23 @@ mod supported {
                     .map(|url| url.parse())
                     .transpose()
                     .context("not a relay URL")?;
-                allow_device(&config.allowlist_path(), Registered { id, relay })?;
-                println!("allowed {}", device_name(&config, &id));
+                let path = config.allowlist_path();
+                match allow_device(
+                    &path,
+                    Registered {
+                        id,
+                        relay: relay.clone(),
+                    },
+                ) {
+                    Ok(()) => println!("allowed {}", device_name(&config, &id)),
+                    // A device already listed gets its relay changed, which is what the second
+                    // `allow` with a URL means; without a URL there is nothing to change.
+                    Err(hq_edge::ListError::Duplicate(_)) if relay.is_some() => {
+                        set_device_relay(&path, &id, relay.as_ref())?;
+                        println!("updated the relay of {}", device_name(&config, &id));
+                    }
+                    Err(e) => return Err(e.into()),
+                }
                 Ok(())
             }
             EdgeAction::Revoke { id } => {

@@ -20,6 +20,7 @@
 pub mod driver;
 pub mod failover;
 mod fence;
+pub mod home;
 mod proposer;
 mod proto;
 mod store;
