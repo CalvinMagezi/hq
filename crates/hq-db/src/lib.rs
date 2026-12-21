@@ -44,6 +44,7 @@ pub mod host_disk;
 pub mod host_jobs;
 pub mod lane_health;
 pub mod machines;
+pub mod restore_points;
 pub mod secret_scrub;
 
 pub mod envelope_audit;

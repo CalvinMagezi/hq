@@ -23,6 +23,7 @@ pub fn is_fenced_method(method: &str) -> bool {
             | "host.exec"
             | "host.tool_run"
             | "host.clean_apply"
+            | "host.restore_undo"
     ) || (method.starts_with("phone.") && method != "phone.status")
 }
 
@@ -154,6 +155,7 @@ mod tests {
             "phone.start",
             "phone.stop",
             "host.clean_apply",
+            "host.restore_undo",
         ] {
             assert!(is_fenced_method(m), "{m}");
         }
@@ -164,6 +166,9 @@ mod tests {
             "phone.status",
             "agent.kill",
             "host.clean_look",
+            "host.restore_begin",
+            "host.restore_seal",
+            "host.restore_list",
         ] {
             assert!(!is_fenced_method(m), "{m}");
         }

@@ -29,6 +29,7 @@ Everything an ordinary charter covers, over your whole work instead of a list, a
 | Git on a feature branch | Commit, rebase, checkout, and `git push [--force-with-lease] origin <branch>` of a repository you allowed HQ to publish to (`github_write.repos`, `agent_host.publish.repos`) |
 | Tasks, watches, helper messages, follow-ups, CI and lane work | Any task, not a list |
 | HQ's own reversible settings | The model, skills, slash commands, routines and job cards |
+| Delete, move, copy, `git reset --hard`, `git clean` inside a project | Only with a restore point (below). Without one the call does not run and the step waits for you |
 | Helpers | Up to 20 at once, still sandboxed. Walk-away never turns a sandbox off |
 
 Once the chat has read outside text (a web page, a mail, a file) the parts that go beyond a workspace
@@ -46,9 +47,22 @@ Checked first, so nothing above can cover it (`charter::Floor`, unchanged):
 - merges, and any push or git write on a default or release branch, forced or not
 - HQ changing its own security: keys, logins, sandbox, approval rules, new tools or builds, the
   `charter` tool, hosts, MCP servers, updates
-- permanent deletes outside a project folder, and bulk vault deletes. A delete, move or copy inside a
-  project asks too until a restore point exists (`docs/techdebt/walk-away-has-no-restore-point-or-undo.md`)
+- permanent deletes outside a project folder, and bulk vault deletes
 - anything text from outside asked for beyond the work you gave, and all of phone control
+
+## Restore points and Undo
+
+Before a covered delete, move, copy, `git reset --hard` or `git clean`, the computer keeps a picture of
+the repository (every file git does not ignore) and another after the command. `host_undo` puts back
+what that one command changed, and only where nobody has changed it since (`docs/AGENT_HOST.md`,
+"Restore points: the way back from a command"). The end summary lists the steps that can be put back.
+
+What a picture cannot hold stays with the card: a file git ignores (`target/`, `node_modules/`, `.env`),
+a nested repository, the repository itself, anything over the size limits, and any folder that is not a
+git repository. Those ask as before, and a covered call that cannot get a restore point does not run. A
+build or script a walk-away covers also gets a point when it can, so an install that rewrote a lockfile
+can be undone; there it never decides whether the command runs. Undo itself always asks on a card in
+chat, since it writes over what is on the disk now.
 
 ## What happens to what asks
 

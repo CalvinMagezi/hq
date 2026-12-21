@@ -926,6 +926,7 @@ impl GovernedTool {
             if cover.host_run {
                 Self::mark_host_run(args);
                 Self::mark_pushed_scanned(tool_name, args);
+                hq_tools::host_run::restore::mark_cover(args);
             }
             return None;
         }
@@ -1018,6 +1019,18 @@ impl GovernedTool {
                 Value::String(digest),
             );
         }
+        // The same for putting files back: exactly this restore point on exactly this computer.
+        if denial.is_none()
+            && tool_name == hq_tools::host_undo::TOOL
+            && hq_tools::host_undo::changes_computer(args)
+            && let Some(map) = args.as_object_mut()
+        {
+            let digest = hq_core::approval_key::args_digest(&Value::Object(map.clone()));
+            map.insert(
+                hq_tools::host_undo::MARKER_ARG.into(),
+                Value::String(digest),
+            );
+        }
         // The same for a browser grant, upload or sensitive step: the host verifies it.
         if denial.is_none()
             && tool_name == hq_tools::browser::TOOL
@@ -1080,9 +1093,11 @@ impl GovernedTool {
             map.remove(hq_tools::harness_session::tainted_launch::MARKER_ARG);
             map.remove(hq_tools::host_update::MARKER_ARG);
             map.remove(hq_tools::host_clean::MARKER_ARG);
+            map.remove(hq_tools::host_undo::MARKER_ARG);
             map.remove(hq_tools::browser::MARKER_ARG);
             map.remove(hq_tools::browser::SESSION_ARG);
             map.remove(hq_tools::host_run::MARKER_ARG);
+            map.remove(hq_tools::host_run::restore::RESTORE_ARG);
             map.remove(hq_tools::owner_attestation::APPROVED_ARG);
             // The chat a job card belongs to is the runtime's word, set below and never the model's.
             map.remove(hq_tools::harness_session::job_card::SCOPE_ARG);

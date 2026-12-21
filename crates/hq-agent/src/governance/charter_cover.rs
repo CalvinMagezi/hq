@@ -204,6 +204,7 @@ impl GovernedTool {
         if cover.host_run {
             Self::mark_host_run(args);
             Self::mark_pushed_scanned(tool, args);
+            hq_tools::host_run::restore::mark_cover(args);
         }
         true
     }

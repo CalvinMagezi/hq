@@ -630,6 +630,10 @@ impl Conn {
             // Giving disk back, by id from a fixed list of places (`crate::clean`). A look measures;
             // a clean removes what a look listed and the host still finds finished.
             m if m.starts_with("host.clean_") => crate::clean::call(&self.host, m, &params),
+            // The way back from a command that changed files (`crate::restore`).
+            m if m.starts_with("host.restore_") => crate::restore::call(m, &params, || {
+                self.host.lockdown_status().map(|l| l.reason.to_string())
+            }),
             // HQ asks the machine to stay awake while a job it knows about is live. A lease:
             // it ends with the reason (`until`) or a few minutes after the last ask.
             "host.hold_awake" => {
