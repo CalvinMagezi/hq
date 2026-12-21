@@ -11,9 +11,8 @@ use hq_tool_api::registry::HqTool;
 
 /// The most lines `vault_read` returns when the caller names no range.
 const DEFAULT_PAGE_LINES: usize = 400;
-/// The most characters it returns for that default page, so a note of a few very long lines does
-/// not slip through the line cap.
-const DEFAULT_PAGE_CHARS: usize = 40_000;
+/// The fewest bytes of note text a page may hold, however many fields the result carries.
+const MIN_PAGE_BYTES: usize = 1_500;
 
 /// Read a single note by relative path with line slicing options.
 pub struct VaultReadTool {
@@ -37,17 +36,18 @@ impl HqTool for VaultReadTool {
     }
 
     fn description(&self) -> &str {
-        "Read a vault note by relative path. With no range it returns the first page (about 400 lines) and `next_start_line` when there is more; pass start_line and end_line for any other part."
+        "Read a vault note by relative path. A long note comes back a page at a time: while `more` is true, call again with start_line = `next_start_line`."
     }
 
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "path": { "type": "string", "description": "Relative path inside the vault (e.g. Notebooks/Projects/foo.md)" },
+                "path": { "type": "string", "description": "Relative path (e.g. Notebooks/Projects/foo.md)" },
                 "start_line": { "type": "integer", "description": "Optional 1-indexed start line" },
-                "end_line": { "type": "integer", "description": "Optional 1-indexed end line. With neither line given the first page is returned" },
-                "include_frontmatter": { "type": "boolean", "description": "Include YAML frontmatter metadata (default true)", "default": true }
+                "end_line": { "type": "integer", "description": "Optional 1-indexed end line" },
+                "include_frontmatter": { "type": "boolean", "description": "Include properties (default true)", "default": true },
+                "start_col": { "type": "integer", "description": "For a line longer than a page: `next_start_col`" }
             },
             "required": ["path"]
         })
@@ -81,72 +81,151 @@ impl HqTool for VaultReadTool {
 
         let lines: Vec<&str> = note.content.lines().collect();
         let total_lines = lines.len();
+        let start_col = args
+            .get("start_col")
+            .and_then(|v| v.as_u64())
+            .map(|n| n as usize)
+            .unwrap_or(0);
 
-        let (sliced_content, eff_start, eff_end) = match (start_line, end_line) {
-            (Some(s), Some(e)) if s >= 1 && e >= s => {
-                let start_idx = s - 1;
-                let end_idx = e.min(total_lines);
-                if start_idx < total_lines {
-                    (lines[start_idx..end_idx].join("\n"), s, end_idx)
-                } else {
-                    (String::new(), s, total_lines)
-                }
-            }
-            (Some(s), None) if s >= 1 => {
-                let start_idx = s - 1;
-                if start_idx < total_lines {
-                    (lines[start_idx..].join("\n"), s, total_lines)
-                } else {
-                    (String::new(), s, total_lines)
-                }
-            }
-            (None, Some(e)) => {
-                let end_idx = e.min(total_lines);
-                (lines[..end_idx].join("\n"), 1, end_idx)
-            }
-            _ => first_page(&lines),
+        // Which lines were asked for. With no range, the first page of a long note.
+        let (from, upto, max_lines) = match (start_line, end_line) {
+            (Some(s), Some(e)) if s >= 1 && e >= s => (s - 1, e.min(total_lines), usize::MAX),
+            (Some(s), None) if s >= 1 => (s - 1, total_lines, usize::MAX),
+            (None, Some(e)) => (0, e.min(total_lines), usize::MAX),
+            _ => (0, total_lines, DEFAULT_PAGE_LINES),
         };
-        // With no range asked for, a note longer than a page comes back as its first page.
-        let paged = start_line.is_none() && end_line.is_none() && eff_end < total_lines;
 
         let mut out = json!({
             "path": note.path,
             "title": note.title,
-            "content": sliced_content,
+            "content": "",
             "tags": note.tags,
-            "start_line": eff_start,
-            "end_line": eff_end,
+            "start_line": from + 1,
+            "end_line": from,
             "total_lines": total_lines,
             "modified_at": note.modified_at.to_rfc3339(),
             // Of the whole file, whatever slice was asked for. Send it back as `if_hash` on a
             // write to refuse it if someone changed the note meanwhile.
             "content_hash": hq_db::search::content_hash(&raw),
         });
-        if paged {
-            out["more"] = json!(true);
-            out["next_start_line"] = json!(eff_end + 1);
-        }
         // The whole note is judged, whatever slice was asked for.
         super::attach_freshness(self.vault.vault_path(), &note, &mut out);
+        // The properties come with the first page, so a caller that reads, changes and writes sees
+        // what the note carries. They count against the page like everything else.
+        if from == 0
+            && start_col == 0
+            && args
+                .get("include_frontmatter")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true)
+            && !note.frontmatter.is_empty()
+        {
+            out["frontmatter"] = json!(note.frontmatter);
+        }
+
+        // What is left of the page after the result's own fields. The gateway cuts the middle out
+        // of a result over its limit, and a note read that way has lines missing with nothing to
+        // say so; a page that fits says where the next one starts instead.
+        let overhead = serde_json::to_string(&out).map(|j| j.len()).unwrap_or(0);
+        let budget = hq_core::microcompact::PAGE_BUDGET_BYTES
+            .saturating_sub(overhead)
+            .max(MIN_PAGE_BYTES);
+        let page = take_page(&lines, from, upto, start_col, max_lines, budget);
+
+        out["content"] = json!(page.text);
+        out["end_line"] = json!(page.end);
+        if let Some(next) = page.next_line {
+            out["more"] = json!(true);
+            out["next_start_line"] = json!(next);
+            if let Some(col) = page.next_col {
+                // A line longer than a page: where in it the next page starts.
+                out["next_start_col"] = json!(col);
+            }
+        }
         Ok(out)
     }
 }
 
-/// The first page of a note: up to [`DEFAULT_PAGE_LINES`] lines and [`DEFAULT_PAGE_CHARS`]
-/// characters, always at least one line when the note has any. Returns the text and the 1-indexed
-/// first and last line it covers.
-fn first_page(lines: &[&str]) -> (String, usize, usize) {
-    let mut chars = 0usize;
-    let mut take = 0usize;
-    for line in lines.iter().take(DEFAULT_PAGE_LINES) {
-        let next = chars + line.chars().count() + 1;
-        if take > 0 && next > DEFAULT_PAGE_CHARS {
+/// One page of a note's lines.
+struct Page {
+    text: String,
+    /// The last line the page touches, 1-indexed (`from` when it holds nothing).
+    end: usize,
+    /// Where the next page starts, when this one stopped before the end of what was asked for.
+    next_line: Option<usize>,
+    /// Set when the page stopped inside a line: the character to go on from.
+    next_col: Option<usize>,
+}
+
+/// The bytes `text` takes inside a JSON string.
+fn json_len(text: &str) -> usize {
+    serde_json::to_string(text)
+        .map(|j| j.len() - 2)
+        .unwrap_or(text.len())
+}
+
+/// Lines `from..upto` (0-indexed) joined with newlines, as many as fit in `budget` bytes of JSON
+/// and in `max_lines`, always at least one line when there is one. A first line too long for the
+/// budget is cut, and `next_col` says where its rest starts.
+fn take_page(
+    lines: &[&str],
+    from: usize,
+    upto: usize,
+    start_col: usize,
+    max_lines: usize,
+    budget: usize,
+) -> Page {
+    let mut text = String::new();
+    let mut used = 0usize;
+    let mut taken = 0usize;
+    let mut i = from;
+    while i < upto && taken < max_lines {
+        let whole = lines[i];
+        let line: std::borrow::Cow<str> = if taken == 0 && start_col > 0 {
+            whole.chars().skip(start_col).collect::<String>().into()
+        } else {
+            whole.into()
+        };
+        // The newline that joins it to the line before is two bytes in JSON.
+        let cost = json_len(&line) + if taken > 0 { 2 } else { 0 };
+        if taken > 0 && used + cost > budget {
             break;
         }
-        chars = next;
-        take += 1;
+        if taken == 0 && cost > budget {
+            // Longer than a page by itself: take what fits of it.
+            let mut part = String::new();
+            let mut part_len = 0usize;
+            let mut chars = 0usize;
+            for c in line.chars() {
+                let n = json_len(c.encode_utf8(&mut [0; 4]));
+                if part_len + n > budget {
+                    break;
+                }
+                part.push(c);
+                part_len += n;
+                chars += 1;
+            }
+            return Page {
+                text: part,
+                end: i + 1,
+                next_line: Some(i + 1),
+                next_col: Some(if taken == 0 { start_col } else { 0 } + chars),
+            };
+        }
+        if taken > 0 {
+            text.push('\n');
+        }
+        text.push_str(&line);
+        used += cost;
+        taken += 1;
+        i += 1;
     }
-    (lines[..take].join("\n"), 1, take)
+    Page {
+        text,
+        end: from + taken,
+        next_line: (i < upto).then_some(i + 1),
+        next_col: None,
+    }
 }
 
 // ─── VaultOutlineTool ───────────────────────────────────────────
