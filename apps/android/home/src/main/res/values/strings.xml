@@ -26,6 +26,9 @@
   <string name="app_launch_failed">Couldn\'t open this app</string>
   <string name="home_launch_failed">Couldn\'t open home settings</string>
   <string name="app_info">App info</string>
+  <string name="add_favourite">Add to favourites</string>
+  <string name="remove_favourite">Remove from favourites</string>
+  <string name="favourite_save_failed">Couldn\'t save your favourites</string>
   <string name="remove_from_home">Remove from home</string>
   <string name="edit_home">Edit home</string>
   <string name="edit_done">Done</string>
