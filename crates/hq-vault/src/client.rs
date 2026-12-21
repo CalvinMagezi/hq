@@ -35,7 +35,9 @@ impl VaultClient {
     }
 
     /// Write a note. The path must end in `.md`; returns an error for any
-    /// other extension to enforce the markdown-first vault invariant.
+    /// other extension to enforce the markdown-first vault invariant. A new note in a folder
+    /// whose slash was dropped (`Notebooks/ProjectsChamuka`) is refused with the folder it was
+    /// meant for; every note writer reaches the vault through here.
     pub fn write_note(&self, rel_path: &str, note: &Note) -> Result<()> {
         let path = std::path::Path::new(rel_path);
         if path.extension().map(|e| e != "md").unwrap_or(true) {
@@ -45,6 +47,7 @@ impl VaultClient {
                 rel_path
             );
         }
+        crate::filing::refuse_slipped_new_note(&self.vault_path, rel_path)?;
         notes::write_note(&self.vault_path, rel_path, note)
     }
 
@@ -186,5 +189,45 @@ impl VaultClient {
         let db_path = self.vault_path.join("_data").join("vault.db");
         let db_size = std::fs::metadata(&db_path).map(|m| m.len()).unwrap_or(0);
         Ok((all_notes.len(), db_size))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn note(path: &str) -> Note {
+        Note {
+            title: "T".into(),
+            content: "body".into(),
+            path: path.into(),
+            frontmatter: HashMap::new(),
+            note_type: None,
+            tags: vec![],
+            pinned: false,
+            source: None,
+            embedding_status: None,
+            created_at: None,
+            updated_at: None,
+            modified_at: chrono::Utc::now(),
+        }
+    }
+
+    #[test]
+    fn a_new_note_in_a_slash_dropped_folder_is_refused_and_nothing_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = VaultClient::new(dir.path().to_path_buf()).unwrap();
+        vault
+            .write_note("Notebooks/Projects/Chamuka/Plan.md", &note("p"))
+            .unwrap();
+
+        let rel = "Notebooks/ProjectsFoo/x.md";
+        let err = vault.write_note(rel, &note(rel)).unwrap_err().to_string();
+        assert!(err.contains("Notebooks/Projects/Foo"), "{err}");
+        assert!(!dir.path().join("Notebooks/ProjectsFoo").exists());
+
+        let rel = "NotebooksProjects/x.md";
+        assert!(vault.write_note(rel, &note(rel)).is_err());
+        assert!(!dir.path().join("NotebooksProjects").exists());
     }
 }
