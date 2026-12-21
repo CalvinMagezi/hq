@@ -11,7 +11,7 @@
 
 use std::{
     collections::HashMap,
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -23,10 +23,9 @@ use crate::registry::{Registry, device_label};
 
 /// The shortest time between two requests from one device, answered or not.
 const GAP: Duration = Duration::from_secs(10);
-/// How long a device has to open its stream and send the URL.
-const READ_TIMEOUT: Duration = Duration::from_secs(5);
-/// How long the edge waits for the reply to be taken before it closes the connection.
-const REPLY_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long the whole exchange may take (open, read, record, reply). Under [`GAP`], so one device
+/// never has two exchanges at once.
+const DEADLINE: Duration = Duration::from_secs(8);
 
 pub(crate) struct Home {
     own: Option<RelayUrl>,
@@ -51,6 +50,12 @@ impl Home {
 
     /// Whether `id` may ask now, and notes that it did. Only registered devices get a slot, so the
     /// table is as large as the list.
+    /// Admits `id` to ask: registered, and not inside its gap. Taken before anything is read, so
+    /// a device cannot hold more than one exchange: the whole of one ends inside [`GAP`].
+    pub(crate) fn admit(&self, registry: &dyn Registry, id: &EndpointId) -> bool {
+        registry.is_registered(id) && self.may_ask(id)
+    }
+
     fn may_ask(&self, id: &EndpointId) -> bool {
         let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
@@ -64,9 +69,10 @@ impl Home {
     }
 
     /// Records the relay `body` names for `id`, if all of it is allowed. True when the device's
-    /// line now holds that relay (it may already have).
+    /// line now holds that relay (it may already have). The caller has admitted `id`. Blocking
+    /// (it takes the list's lock and writes it): call it from `spawn_blocking`.
     pub(crate) fn record(&self, registry: &dyn Registry, id: &EndpointId, body: &[u8]) -> bool {
-        if !registry.is_registered(id) || !self.may_ask(id) {
+        if !registry.is_registered(id) {
             return false;
         }
         let Some(url) = std::str::from_utf8(body)
@@ -89,29 +95,39 @@ impl Home {
     }
 }
 
-/// Serves one connection that arrived on the home ALPN. The caller has checked the ALPN.
-pub(crate) async fn serve_connection(conn: Connection, home: &Home, registry: &dyn Registry) {
+/// Serves one connection that arrived on the home ALPN. The caller has checked the ALPN and that
+/// the device is registered.
+pub(crate) async fn serve_connection(
+    conn: Connection,
+    home: Arc<Home>,
+    registry: Arc<dyn Registry>,
+) {
     let id = conn.remote_id();
-    if !registry.is_registered(&id) {
-        conn.close(403u32.into(), b"not registered");
+    // Rate and one-in-flight come before a byte is read.
+    if !home.admit(&*registry, &id) {
+        conn.close(429u32.into(), b"too soon");
         return;
     }
-    let read = async {
-        let (send, mut recv) = conn.accept_bi().await.ok()?;
+    let exchange = async {
+        let (mut send, mut recv) = conn.accept_bi().await.ok()?;
         // One byte over the cap tells "too long" from "exactly the cap" without reading more.
         let body = recv.read_to_end(MAX_RELAY_URL + 1).await.ok()?;
-        Some((send, body))
+        let ok = body.len() <= MAX_RELAY_URL && {
+            let (home, registry) = (home.clone(), registry.clone());
+            tokio::task::spawn_blocking(move || home.record(&*registry, &id, &body))
+                .await
+                .unwrap_or(false)
+        };
+        let reply = if ok { REPLY_RECORDED } else { REPLY_REFUSED };
+        send.write_all(&[reply]).await.ok()?;
+        send.finish().ok()?;
+        let _ = send.stopped().await;
+        Some(())
     };
-    let Ok(Some((mut send, body))) = tokio::time::timeout(READ_TIMEOUT, read).await else {
-        conn.close(400u32.into(), b"bad request");
-        return;
-    };
-    let ok = body.len() <= MAX_RELAY_URL && home.record(registry, &id, &body);
-    let reply = if ok { REPLY_RECORDED } else { REPLY_REFUSED };
-    if send.write_all(&[reply]).await.is_ok() && send.finish().is_ok() {
-        let _ = tokio::time::timeout(REPLY_TIMEOUT, send.stopped()).await;
+    match tokio::time::timeout(DEADLINE, exchange).await {
+        Ok(Some(())) => conn.close(0u32.into(), b"done"),
+        _ => conn.close(400u32.into(), b"bad request"),
     }
-    conn.close(0u32.into(), b"done");
 }
 
 #[cfg(test)]
@@ -161,12 +177,11 @@ mod tests {
     #[test]
     fn a_listed_or_default_relay_is_recorded_and_the_edges_own_clears_the_line() {
         let f = fixture();
+        assert!(f.home.admit(&list(&f), &f.id));
         assert!(f.home.record(&list(&f), &f.id, LISTED.as_bytes()));
         assert!(line(&f).contains("relay.home.example.net"));
-        // A second note inside the gap is refused and changes nothing.
-        assert!(!f.home.record(&list(&f), &f.id, OWN.as_bytes()));
-        assert!(line(&f).contains("relay.home.example.net"));
-        f.home.last.lock().unwrap().clear();
+        // A second ask inside the gap is not admitted.
+        assert!(!f.home.admit(&list(&f), &f.id));
         assert!(f.home.record(&list(&f), &f.id, OWN.as_bytes()));
         assert!(!line(&f).contains("relay."));
         f.home.last.lock().unwrap().clear();
@@ -199,6 +214,7 @@ mod tests {
     fn a_device_that_is_not_on_the_list_is_refused() {
         let f = fixture();
         let stranger = SecretKey::generate().public();
+        assert!(!f.home.admit(&list(&f), &stranger));
         assert!(!f.home.record(&list(&f), &stranger, LISTED.as_bytes()));
         assert!(!line(&f).contains(&stranger.to_string()));
         assert!(f.home.last.lock().unwrap().is_empty());

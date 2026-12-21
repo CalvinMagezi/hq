@@ -18,17 +18,31 @@ const TIMEOUT: Duration = Duration::from_secs(15);
 /// How long to wait before looking again when nothing changed. The edge also limits how often it
 /// listens, so a failed note is not hurried.
 const RETRY: Duration = Duration::from_secs(60);
+/// The least time between two attempts, however often the address changes (an IP flap wakes the
+/// watcher), and so between two failed notes.
+const MIN_GAP: Duration = Duration::from_secs(30);
+/// How long a note is remembered as done. After this it is sent again, so an edge list that was
+/// restored or re-added with a stale line is repaired.
+const REFRESH: Duration = Duration::from_secs(10 * 60);
 
 /// Runs until the endpoint closes. Spawned once per bridge.
 pub(crate) async fn keep_edge_told(endpoint: Endpoint, db: Database) {
     let mut addr = endpoint.watch_addr();
-    // What the edge last accepted: the edge's id and the relay.
-    let mut told: Option<(String, String)> = None;
+    let closed = endpoint.closed();
+    tokio::pin!(closed);
+    // What the edge last accepted: the edge's id and the relay, and when.
+    let mut told: Option<((String, String), tokio::time::Instant)> = None;
     loop {
+        let started = tokio::time::Instant::now();
+        if told.as_ref().is_some_and(|(_, at)| at.elapsed() >= REFRESH) {
+            told = None;
+        }
         let relay = addr.get().relay_urls().next().map(ToString::to_string);
         if let Some(relay) = relay {
-            match note(&endpoint, &db, &relay, &told).await {
-                Ok(done) => told = done.or(told),
+            let current = told.as_ref().map(|(key, _)| key.clone());
+            match note(&endpoint, &db, &relay, &current).await {
+                Ok(Some(done)) => told = Some((done, tokio::time::Instant::now())),
+                Ok(None) => {}
                 Err(e) => tracing::debug!("the edge was not told this device's relay: {e:#}"),
             }
         }
@@ -37,9 +51,15 @@ pub(crate) async fn keep_edge_told(endpoint: Endpoint, db: Database) {
         let alive = tokio::select! {
             r = addr.updated() => r.is_ok(),
             () = tokio::time::sleep(RETRY) => true,
+            _ = &mut closed => false,
         };
         if !alive {
             return;
+        }
+        // A wake-up that came sooner than the gap waits out the rest of it.
+        tokio::select! {
+            () = tokio::time::sleep_until(started + MIN_GAP) => {}
+            _ = &mut closed => return,
         }
     }
 }

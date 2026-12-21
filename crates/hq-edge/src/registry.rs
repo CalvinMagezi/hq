@@ -303,6 +303,7 @@ impl WriteLock {
 /// Adds a device to the list at `path`, which `hq edge allow` calls. The existing list must be
 /// valid and the device new and without a name collision.
 pub fn allow_device(path: &Path, device: Registered) -> Result<(), ListError> {
+    refuse_fragment(device.relay.as_ref())?;
     let _lock = WriteLock::take(path)?;
     // SAFETY: geteuid has no preconditions and cannot fail.
     let owner = unsafe { libc::geteuid() };
@@ -379,6 +380,7 @@ pub fn set_device_relay(
     id: &EndpointId,
     relay: Option<&RelayUrl>,
 ) -> Result<bool, ListError> {
+    refuse_fragment(relay)?;
     let _lock = WriteLock::take(path)?;
     // SAFETY: geteuid has no preconditions and cannot fail.
     let owner = unsafe { libc::geteuid() };
@@ -416,13 +418,33 @@ pub fn set_device_relay(
         out.push('\n');
     }
     if found {
-        replace_file(path, out.as_bytes())?;
+        // An operator replaces the list atomically without taking the lock: if the file is not
+        // what was read, give up (the device asks again) rather than undo their change.
+        return replace_file_if(path, out.as_bytes(), Some(&text));
     }
     Ok(found)
 }
 
+/// A relay URL with a `#` is a comment on the line when it is read back, a different URL from the
+/// one written, so it is refused.
+fn refuse_fragment(relay: Option<&RelayUrl>) -> Result<(), ListError> {
+    match relay {
+        Some(r) if r.to_string().contains('#') => Err(ListError::BadLine {
+            line: 0,
+            why: "a relay URL cannot contain #".into(),
+        }),
+        _ => Ok(()),
+    }
+}
+
 /// A fresh file written whole and synced before it replaces the list.
 fn replace_file(path: &Path, bytes: &[u8]) -> Result<(), ListError> {
+    replace_file_if(path, bytes, None).map(|_| ())
+}
+
+/// As [`replace_file`], but with `expected` given, renames only if the list still holds exactly
+/// that text just before the rename. Returns whether it replaced the list.
+fn replace_file_if(path: &Path, bytes: &[u8], expected: Option<&str>) -> Result<bool, ListError> {
     let tmp = path.with_extension("tmp");
     let _ = std::fs::remove_file(&tmp);
     let mut file = std::fs::OpenOptions::new()
@@ -432,8 +454,14 @@ fn replace_file(path: &Path, bytes: &[u8]) -> Result<(), ListError> {
         .open(&tmp)?;
     file.write_all(bytes)?;
     file.sync_all()?;
+    if let Some(expected) = expected
+        && std::fs::read_to_string(path).ok().as_deref() != Some(expected)
+    {
+        let _ = std::fs::remove_file(&tmp);
+        return Ok(false);
+    }
     std::fs::rename(&tmp, path)?;
-    Ok(())
+    Ok(true)
 }
 
 /// Reads the list for display (`hq edge list`).
@@ -688,5 +716,42 @@ mod tests {
         std::thread::sleep(RELOAD_EVERY + Duration::from_millis(100));
         assert!(!live.is_registered(&a), "a revoked device must drop out");
         assert!(list_devices(&path).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_relay_with_a_fragment_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let path = dir.path().join("devices.txt");
+        let a = id();
+        allow_device(&path, Registered { id: a, relay: None }).unwrap();
+        let url: RelayUrl = "https://relay.example.com/#x".parse().unwrap();
+        assert!(set_device_relay(&path, &a, Some(&url)).is_err());
+        let again = Registered {
+            id: id(),
+            relay: Some(url),
+        };
+        assert!(allow_device(&path, again).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("{a}\n"));
+    }
+
+    #[test]
+    fn a_list_replaced_meanwhile_is_not_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let path = dir.path().join("devices.txt");
+        let a = id();
+        allow_device(&path, Registered { id: a, relay: None }).unwrap();
+        // The operator's replacement lands after the read: the stale rewrite must give up.
+        let stale = format!("{a}\n");
+        let new = id();
+        write(&path, &format!("{new}\n"), 0o600);
+        let done = replace_file_if(
+            &path,
+            format!("{a} https://r.example.com\n").as_bytes(),
+            Some(&stale),
+        );
+        assert!(!done.unwrap());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("{new}\n"));
     }
 }

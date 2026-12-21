@@ -18,6 +18,12 @@ use crate::{home::Home, registry::Registry};
 
 /// Lease connections served at once. The voters are three devices; this is for a reconnect storm.
 const MAX_CONNECTIONS: usize = 16;
+/// Home-relay notes served at once: a pool of their own, so notes can never crowd out a voter.
+const MAX_HOME: usize = 4;
+/// Handshakes in progress at once, whoever is at the other end. A stranger can hold all of these
+/// for [`HANDSHAKE_TIMEOUT`], but a protocol permit is taken only after the peer is known to be
+/// registered, so strangers cannot starve a voter or a home note once it is through.
+const MAX_HANDSHAKES: usize = 32;
 /// A peer that opened a connection but has not finished the handshake is dropped after this.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// A connection that opens no stream for this long is closed. A leader renews every 20 s.
@@ -137,7 +143,9 @@ pub(crate) async fn serve(
     registry: Arc<dyn Registry>,
     mut shutdown: watch::Receiver<bool>,
 ) {
-    let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    let handshakes = Arc::new(Semaphore::new(MAX_HANDSHAKES));
+    let lease_slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    let home_slots = Arc::new(Semaphore::new(MAX_HOME));
     let refresher = {
         let hub = hub.clone();
         async move {
@@ -155,23 +163,38 @@ pub(crate) async fn serve(
         tokio::select! {
             incoming = endpoint.accept() => {
                 let Some(incoming) = incoming else { return };
-                let Ok(slot) = slots.clone().try_acquire_owned() else {
+                let Ok(shake) = handshakes.clone().try_acquire_owned() else {
                     incoming.refuse();
                     continue;
                 };
                 let (hub, home, registry, peers) =
                     (hub.clone(), home.clone(), registry.clone(), peers.clone());
+                let (lease_slots, home_slots) = (lease_slots.clone(), home_slots.clone());
                 tokio::spawn(async move {
-                    let _slot = slot;
                     let Ok(accepting) = incoming.accept_with(peers) else {
                         return;
                     };
                     let Ok(Ok(conn)) = tokio::time::timeout(HANDSHAKE_TIMEOUT, accepting).await else {
                         return;
                     };
+                    // The handshake is over: its permit goes back, and the protocol's own is
+                    // taken only for a peer on the list.
+                    drop(shake);
+                    if !registry.is_registered(&conn.remote_id()) {
+                        conn.close(403u32.into(), b"not registered");
+                        return;
+                    }
                     if conn.alpn() == HOME_ALPN {
-                        crate::home::serve_connection(conn, &home, &*registry).await;
+                        let Ok(_slot) = home_slots.try_acquire_owned() else {
+                            conn.close(503u32.into(), b"busy");
+                            return;
+                        };
+                        crate::home::serve_connection(conn, home, registry).await;
                     } else if let Some(hub) = &hub {
+                        let Ok(_slot) = lease_slots.try_acquire_owned() else {
+                            conn.close(503u32.into(), b"busy");
+                            return;
+                        };
                         serve_connection(conn, hub, &*registry).await;
                     } else {
                         conn.close(403u32.into(), b"no such service");

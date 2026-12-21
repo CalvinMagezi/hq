@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use common::*;
 use hq_edge::list_devices;
-use hq_lease::home::{HOME_ALPN, MAX_RELAY_URL, REPLY_RECORDED, REPLY_REFUSED};
+use hq_lease::home::{HOME_ALPN, MAX_RELAY_URL, REPLY_RECORDED};
 use iroh::{EndpointAddr, SecretKey};
 
 const LISTED: &str = "https://listed.edge.test/";
@@ -67,9 +67,10 @@ async fn a_default_relay_is_recorded_and_the_edges_own_clears_it() {
     assert_eq!(relay_of(&rig, &device).as_deref(), Some(n0));
     // The next note is only heard after the gap, which is not worth waiting out here: the unit
     // tests cover the clearing. Check the gap instead.
-    assert_eq!(
+    // A note inside the gap is turned away before it is read: no reply, and nothing recorded.
+    assert_ne!(
         tell(&rig, &device, rig.relay_url.to_string().as_bytes()).await,
-        Some(REPLY_REFUSED)
+        Some(REPLY_RECORDED)
     );
     assert_eq!(relay_of(&rig, &device).as_deref(), Some(n0));
 }
