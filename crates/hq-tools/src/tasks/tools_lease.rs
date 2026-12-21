@@ -123,7 +123,7 @@ pub(super) fn check_lease_lock(
 /// The name a lease is taken under. On the tasks scope it is always `mcp:tasks/<name>`, so a
 /// client on a machine the owner may not control is visibly that wherever its work shows; any
 /// other caller may not take a name of that shape.
-fn lease_actor(args: &Value, actor: &str) -> Result<String> {
+pub(super) fn lease_actor(args: &Value, actor: &str) -> Result<String> {
     if let Some(label) = crate::harness_session::connector_label(args) {
         return Ok(crate::harness_session::connector_actor(label));
     }
@@ -561,7 +561,7 @@ impl HqTool for TaskClaimTool {
 
 /// What a claim answers: the lease, the task, how to keep going, and where the last session
 /// left off. Shared by `task_claim` and `task_next`.
-fn claim_response(
+pub(super) fn claim_response(
     claimed: &t::Claimed,
     resume: Option<&t::TaskCheckpoint>,
     settings: &TasksConfig,

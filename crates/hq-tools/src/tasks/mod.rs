@@ -18,6 +18,7 @@ mod json;
 pub mod next_step;
 use crate::task_placement as placement;
 mod completed;
+mod tools_board;
 mod tools_bulk;
 mod tools_graph;
 mod tools_history;
@@ -44,6 +45,7 @@ pub use placement::{
     Placement, create_task_in, derive_id_prefix, find_or_create_folder, find_or_create_initiative,
     resolve_space_id, slug,
 };
+use tools_board::{TaskPickupTool, WorkBoardTool};
 use tools_bulk::{TaskCreateManyTool, TaskUpdateManyTool};
 use tools_graph::TaskRelatedTool;
 use tools_lease::*;
@@ -186,6 +188,14 @@ pub(crate) fn build_task_tools(
             settings: settings.clone(),
             db: db.clone(),
         }),
+        Box::new(TaskPickupTool {
+            settings: settings.clone(),
+            db: db.clone(),
+        }),
+        Box::new(WorkBoardTool {
+            settings: settings.clone(),
+            db: db.clone(),
+        }),
         Box::new(TaskNextTool {
             settings: settings.clone(),
             db: db.clone(),
@@ -233,6 +243,8 @@ pub(crate) fn build_task_tools(
     ]
 }
 
+#[cfg(test)]
+mod board_tests;
 #[cfg(test)]
 mod team_tests;
 #[cfg(test)]

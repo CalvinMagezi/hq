@@ -207,6 +207,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("task_list", &[KeyHandoff, KeyTasks, KeyNotes, KeySession, OwnToolNoAsk, EagerPhone]),
     ("task_next", &[KeyTasks, KeyNotes, EagerPhone]),
     ("task_overview", &[KeyTasks, KeyNotes]),
+    ("task_pickup", &[KeyTasks, KeyNotes]),
     ("task_related", &[KeyTasks, KeyNotes]),
     ("task_release", &[KeyTasks, KeyNotes, KeySession, OwnToolNoAsk]),
     ("task_restore", &[]),
@@ -217,6 +218,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("task_unshelve", &[]),
     ("task_update", &[KeyHandoff, KeyTasks, KeyNotes, TaskWrite, EagerPhone]),
     ("task_update_many", &[KeyTasks, KeyNotes, TaskWrite]),
+    ("work_board", &[KeyTasks, KeyNotes]),
     // terminal
     ("slash_command_manage", &[ConnectorConfirm, ZoneC, NoticeR3]),
     // vault
