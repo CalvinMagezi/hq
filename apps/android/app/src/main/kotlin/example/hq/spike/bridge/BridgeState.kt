@@ -1,7 +1,7 @@
 package example.hq.spike.bridge
 
 /** A ticket this phone shows. [endsAt] is a wall-clock time in milliseconds, so the screen can count down. */
-data class OpenTicket(val link: String, val endsAt: Long)
+data class OpenTicket(val link: String, val endsAt: Long, val show: Boolean = false)
 
 data class WaitingRequest(val joiner: String, val name: String, val endsAt: Long)
 
@@ -9,8 +9,9 @@ sealed interface JoinState {
     data object Idle : JoinState
     data object Connecting : JoinState
     /** Connected: the person types these on the other device. */
-    data class ShowDigits(val value: String) : JoinState
-    data class Done(val id: String, val name: String) : JoinState
+    data class ShowDigits(val value: String, val show: Boolean = false) : JoinState
+    /** [show]: this phone is opening the other phone's HQ now. */
+    data class Done(val id: String, val name: String, val show: Boolean = false) : JoinState
     data class Failed(val why: String) : JoinState
 }
 
@@ -101,6 +102,8 @@ data class BridgeState(
     val request: WaitingRequest? = null,
     /** How the last ticket ended, until a new one opens. */
     val ticketEnd: TicketEnd? = null,
+    /** For a ticket made for adding a phone that paired: whether the phone may show this HQ, and why not. Null for any other ticket. */
+    val ticketShow: TicketShow? = null,
     val join: JoinState = JoinState.Idle,
     val peers: List<BridgePeer>? = null,
     val gift: GiftState = GiftState.Idle,
@@ -118,11 +121,17 @@ data class BridgeState(
 
 enum class TicketEnd { Paired, Declined, TooLate, Expired, Failed }
 
+/** Whether the phone that paired on an add-a-phone code may show this HQ. */
+sealed interface TicketShow {
+    data object Allowed : TicketShow
+    data class Refused(val why: String) : TicketShow
+}
+
 /** Folds what `hq bridge run` says into what the screens show. Pure, so each step is tested. */
 object BridgeReducer {
     fun reduce(s: BridgeState, e: BridgeEvent, now: Long): BridgeState = when (e) {
         is BridgeEvent.Ready -> s.copy(running = true, deviceId = e.id, relay = e.relay, line = null, lineIsError = false)
-        is BridgeEvent.Ticket -> s.copy(ticket = OpenTicket(e.link, now + e.expiresInSecs * MS_PER_SEC), request = null, ticketEnd = null, line = null, lineIsError = false)
+        is BridgeEvent.Ticket -> s.copy(ticket = OpenTicket(e.link, now + e.expiresInSecs * MS_PER_SEC, e.show), request = null, ticketEnd = null, ticketShow = null, line = null, lineIsError = false)
         is BridgeEvent.Request -> s.copy(request = WaitingRequest(e.joiner, e.name, now + e.windowSecs * MS_PER_SEC))
         is BridgeEvent.Decision -> s.copy(
             request = null,
@@ -136,9 +145,14 @@ object BridgeReducer {
             ticket = null, request = null,
             // The device can be on the list after "too late" was said; the end of the ticket has the last word.
             ticketEnd = if (e.paired) TicketEnd.Paired else s.ticketEnd ?: TicketEnd.Expired,
+            ticketShow = when {
+                !e.paired || e.show == null -> s.ticketShow
+                e.show -> TicketShow.Allowed
+                else -> TicketShow.Refused(e.showWhy ?: SHOW_REFUSED)
+            },
         )
-        is BridgeEvent.Digits -> s.copy(join = JoinState.ShowDigits(e.value))
-        is BridgeEvent.Joined -> s.copy(join = JoinState.Done(e.id, e.name), line = null, lineIsError = false)
+        is BridgeEvent.Digits -> s.copy(join = JoinState.ShowDigits(e.value, e.show))
+        is BridgeEvent.Joined -> s.copy(join = JoinState.Done(e.id, e.name, e.show), line = null, lineIsError = false)
         is BridgeEvent.JoinFailed -> s.copy(join = JoinState.Failed(e.why))
         is BridgeEvent.Peers -> s.copy(peers = e.peers)
         is BridgeEvent.Revoked -> s.copy(peers = s.peers?.filterNot { it.id == e.id }, line = if (e.changed) "${s.peers?.firstOrNull { it.id == e.id }?.name?.ifBlank { null } ?: "Device"} removed." else "That device was already removed.", lineIsError = false)
@@ -215,6 +229,7 @@ object BridgeReducer {
     fun resetGift(s: BridgeState): BridgeState = s.copy(gift = GiftState.Idle)
 
     const val BRIDGE_STOPPED = "Pairing stopped. Try again."
+    const val SHOW_REFUSED = "It could not be let show this HQ."
 
     /** A join left running when its screen closed is no longer something to show. */
     fun resetJoin(s: BridgeState): BridgeState = s.copy(join = JoinState.Idle)

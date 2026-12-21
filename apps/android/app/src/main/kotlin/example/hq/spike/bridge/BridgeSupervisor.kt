@@ -39,6 +39,8 @@ object BridgeSupervisor {
     private const val NAME_MAX_CHARS = 40
     /** The paired phone whose HQ this phone shows: one device id on one line, absent while it shows its own. */
     private const val FOLLOW_FILE = "follow"
+    /** How long a phone that was just added keeps asking: the hub lists it only when its HQ has started again. */
+    private const val FOLLOW_WAIT_SECS = 90
     private const val FOLLOW_ID_CHARS = 64
 
     private val flow = MutableStateFlow(BridgeState())
@@ -129,7 +131,8 @@ object BridgeSupervisor {
         return true
     }
 
-    fun openTicket(): Boolean = send(BridgeWire.open())
+    /** [show]: a code for adding a phone. The one that pairs on it is let show this HQ, on the same confirm. */
+    fun openTicket(show: Boolean = false): Boolean = send(BridgeWire.open(show = show))
     /** Ends the ticket on show and a join in progress. */
     fun cancelPairing(): Boolean = send(BridgeWire.cancel())
     fun submitDigits(typed: String): Boolean = send(BridgeWire.digits(typed))
@@ -172,13 +175,13 @@ object BridgeSupervisor {
      * On the phone that shows another's HQ: remember [id] as the phone to show and ask it for its sign-in. The bridge is turned on
      * if it is off (the owner asked for this), and the ask is sent the moment it is ready. Returns false for something that is not a device id.
      */
-    fun startFollowing(context: Context, id: String): Boolean {
+    fun startFollowing(context: Context, id: String, waitSecs: Int = 0): Boolean {
         val device = id.trim().lowercase()
         if (!isDeviceId(device)) return false
         if (runCatching { File(context.filesDir, FOLLOW_FILE).writeText(device) }.isFailure) return false
         flow.update { it.copy(follow = FollowState.Asking(device)) }
         setEnabled(context, true)
-        if (state.value.running) send(BridgeWire.followRequest(device))
+        if (state.value.running) send(BridgeWire.followRequest(device, waitSecs))
         return true
     }
 
@@ -236,7 +239,7 @@ object BridgeSupervisor {
     fun copilotFailed(message: String, next: String) = flow.update { it.copy(copilot = CopilotState.Failed("other", message, next)) }
     /** A gift that ended on this side, before or without the bridge: the screen shows it like one the bridge reported. */
     fun giftFailed(reason: GiftFailure) = flow.update { it.copy(gift = GiftState.Failed(reason, "")) }
-    fun forgetTicketEnd() = flow.update { it.copy(ticketEnd = null) }
+    fun forgetTicketEnd() = flow.update { it.copy(ticketEnd = null, ticketShow = null) }
     fun dismissLine() = flow.update { it.copy(line = null, lineIsError = false) }
 
     private fun supervise(context: Context, gen: Int) {
@@ -334,6 +337,8 @@ object BridgeSupervisor {
             rememberPairing(context)
             refreshPeers()
         }
+        // The other phone is adding this one: it lists this phone when its HQ starts again, so ask for a while.
+        if (event is BridgeEvent.Joined && event.show) startFollowing(context, event.id, FOLLOW_WAIT_SECS)
         // The host can see the device on its list a moment after it answered "too late"; the end of the ticket knows.
         if (event is BridgeEvent.TicketClosed && event.paired) rememberPairing(context)
         return event is BridgeEvent.Bye

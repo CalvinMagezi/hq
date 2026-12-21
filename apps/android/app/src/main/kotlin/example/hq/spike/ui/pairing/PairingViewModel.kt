@@ -52,6 +52,8 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     val ui: StateFlow<PairingUi> = mutableUi.asStateFlow()
 
     private var wantsTicket = false
+    /** The code on show is for adding a phone: the one that pairs on it also shows this HQ. */
+    private var wantsShow = false
     private var ticketAsked = false
     private var pendingJoin: String? = null
     private var pendingEdge: String? = null
@@ -71,7 +73,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         if (b.ticketEnd == TicketEnd.Failed) wantsTicket = false
         if (wantsTicket && !ticketAsked && b.ticket == null && b.ticketEnd == null) {
             ticketAsked = true
-            BridgeSupervisor.openTicket()
+            BridgeSupervisor.openTicket(show = wantsShow)
         }
         pendingEdge?.let {
             pendingEdge = null
@@ -110,8 +112,12 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         if (BridgeSupervisor.state.value.lineIsError) BridgeSupervisor.dismissLine()
     }
 
-    fun showCode() {
+    /** Add a phone: one code, and the digits typed here also let that phone show this HQ. */
+    fun addPhone() = showCode(show = true)
+
+    fun showCode(show: Boolean = false) {
         wantsTicket = true
+        wantsShow = show
         ticketAsked = false
         runForPairing()
         BridgeSupervisor.forgetTicketEnd()
@@ -213,6 +219,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     fun home() {
         if (wantsTicket || bridge.value.join.inFlight()) BridgeSupervisor.cancelPairing()
         wantsTicket = false
+        wantsShow = false
         ticketAsked = false
         pendingJoin = null
         pendingEdge = null
