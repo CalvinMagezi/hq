@@ -1,7 +1,7 @@
 //! The app's own updates: one Update control that installs the new app and the new `hq`, then
 //! brings the window back with everything still running (docs/DESKTOP.md, "Updates").
 //!
-//! A little after start and then every hour the app reads the signed `desktop-channel.json` from
+//! A little after start and then every hour the app reads its signed desktop channel from
 //! the project's `channel-main` release. When it names a newer build, both downloads are fetched,
 //! checked against the signed hashes, unpacked and staged in the background; only then does the
 //! window offer Update. The tap installs `hq` over the copies this Mac runs, restarts their launchd
@@ -12,12 +12,13 @@
 //! Nothing leaves the Mac but these GETs. A build from source is offered the release (that is how
 //! it gets onto this path); a build run from outside an Applications folder never updates itself.
 
+mod arch;
 pub mod channel;
 pub mod fetch;
 pub mod files;
 pub mod versions;
 
-use channel::{Build, Description};
+use channel::{Arch, Build, Description};
 use fetch::Fetch;
 use files::{Installed, Receipt, Runner, Updated};
 use serde::Serialize;
@@ -178,6 +179,7 @@ struct State {
 
 pub struct Updater {
     opts: Options,
+    arch: Arch,
     fetch: Arc<dyn Fetch>,
     run: Arc<dyn Runner>,
     state: Mutex<State>,
@@ -187,6 +189,10 @@ pub struct Updater {
 impl Updater {
     /// Reads the note a previous update left (and clears its leftovers).
     pub fn new(opts: Options, fetch: Arc<dyn Fetch>, run: Arc<dyn Runner>) -> Self {
+        Self::with_arch(opts, fetch, run, Arch::current())
+    }
+
+    fn with_arch(opts: Options, fetch: Arc<dyn Fetch>, run: Arc<dyn Runner>, arch: Arch) -> Self {
         let updated = files::after_start(&opts.desktop_dir, opts.bundle.as_deref());
         let phase = if opts.turned_off {
             Phase::Off {
@@ -196,13 +202,16 @@ impl Updater {
             Phase::Off {
                 reason: "this copy of the app is not in an Applications folder".into(),
             }
-        } else if let Some(r) = opts.bundle.as_deref().and_then(files::staged) {
+        } else if let Some(r) = opts.bundle.as_deref().and_then(|bundle| {
+            files::staged(bundle).filter(|r| files::check_staged(bundle, r, arch).is_ok())
+        }) {
             Phase::Ready { version: r.version }
         } else {
             Phase::Idle
         };
         Self {
             opts,
+            arch,
             fetch,
             run,
             state: Mutex::new(State {
@@ -252,10 +261,6 @@ impl Updater {
         self.state.lock().unwrap().phase = phase;
     }
 
-    fn phase(&self) -> Phase {
-        self.state.lock().unwrap().phase.clone()
-    }
-
     fn channel_url(&self, file: &str) -> String {
         format!(
             "{}/{}/releases/download/channel-main/{file}",
@@ -265,7 +270,10 @@ impl Updater {
     }
 
     fn seen_path(&self) -> PathBuf {
-        self.opts.desktop_dir.join("update-seen.json")
+        self.opts.desktop_dir.join(match self.arch {
+            Arch::Aarch64 => "update-seen.json",
+            Arch::X86_64 => "update-seen-x86_64.json",
+        })
     }
 
     fn seen_seq(&self) -> u64 {
@@ -289,14 +297,19 @@ impl Updater {
         let Some(bundle) = self.opts.bundle.clone() else {
             return Ok(false);
         };
-        if matches!(
-            self.phase(),
-            Phase::Off { .. } | Phase::Installing { .. } | Phase::Downloading { .. }
-        ) {
-            return Ok(false);
-        }
-        let before = self.phase();
-        self.set_phase(Phase::Checking);
+        let before = {
+            let mut s = self.state.lock().unwrap();
+            if matches!(
+                s.phase,
+                Phase::Off { .. }
+                    | Phase::Installing { .. }
+                    | Phase::Downloading { .. }
+                    | Phase::Checking
+            ) {
+                return Ok(false);
+            }
+            std::mem::replace(&mut s.phase, Phase::Checking)
+        };
         let result = self.check_inner(&bundle).await;
         let mut s = self.state.lock().unwrap();
         match &result {
@@ -325,41 +338,57 @@ impl Updater {
     }
 
     async fn check_inner(&self, bundle: &Path) -> Result<Option<String>, String> {
+        let root = self.opts.desktop_dir.join("update");
+        let previous =
+            files::staged(bundle).filter(|r| files::check_staged(bundle, r, self.arch).is_ok());
+        files::prune_update_dirs(&root, previous.as_ref().and_then(|r| r.hq.parent()));
         let max = channel::MAX_DESCRIPTION_BYTES as u64;
-        let body = self
-            .fetch
-            .bytes(&self.channel_url("desktop-channel.json"), max)
-            .await?;
+        let name = self.arch.channel();
+        let body = self.fetch.bytes(&self.channel_url(name), max).await?;
         let sig = self
             .fetch
-            .bytes(&self.channel_url("desktop-channel.json.minisig"), 4096)
+            .bytes(&self.channel_url(&format!("{name}.minisig")), 4096)
             .await?;
-        let d = channel::verify(&self.opts.key, &body, &sig, self.seen_seq())
+        let d = channel::verify(&self.opts.key, &body, &sig, self.seen_seq(), self.arch)
             .map_err(|e| e.to_string())?;
         self.remember_seq(d.seq);
         if !channel::is_newer(&d, &self.opts.build) {
             return Ok(None);
         }
-        if files::staged(bundle).is_some_and(|r| r.version == d.version && r.seq == d.seq) {
+        if previous
+            .as_ref()
+            .is_some_and(|r| r.version == d.version && r.seq == d.seq)
+        {
             return Ok(Some(d.version));
         }
         self.set_phase(Phase::Downloading {
             version: d.version.clone(),
         });
-        self.stage(bundle, &d).await?;
+        let number = d
+            .number()
+            .ok_or("the update is missing its release number")?;
+        let work = root.join(format!("{number}-{}", d.seq));
+        let result = self.stage(bundle, &d, &work).await;
+        if result.is_err() {
+            let _ = std::fs::remove_dir_all(&work);
+        } else if let Some(previous_dir) = previous.as_ref().and_then(|r| r.hq.parent())
+            && previous_dir != work
+            && previous_dir.parent() == Some(root.as_path())
+        {
+            let _ = std::fs::remove_dir_all(previous_dir);
+        }
+        result?;
         Ok(Some(d.version))
     }
 
-    async fn stage(&self, bundle: &Path, d: &Description) -> Result<(), String> {
-        let work = self.opts.desktop_dir.join("update");
-        let _ = std::fs::remove_dir_all(&work);
-        std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
+    async fn stage(&self, bundle: &Path, d: &Description, work: &Path) -> Result<(), String> {
+        std::fs::create_dir_all(work).map_err(|e| format!("{}: {e}", work.display()))?;
         let hq_tar = work.join(&d.hq.name);
         self.fetch
             .to_file(&d.hq.url, &hq_tar, d.hq.size.min(MAX_TARBALL))
             .await?;
         files::check_hash(&hq_tar, &d.hq.sha256, "hq")?;
-        let hq = files::stage_hq(self.run.as_ref(), &hq_tar, &work, d)?;
+        let hq = files::stage_hq(self.run.as_ref(), &hq_tar, work, d, self.arch)?;
         let _ = std::fs::remove_file(&hq_tar);
         let app_tar = work.join(&d.app.name);
         self.fetch
@@ -372,7 +401,7 @@ impl Updater {
             git_sha: d.git_sha.clone(),
             hq,
         };
-        files::stage_app(self.run.as_ref(), &app_tar, bundle, &receipt)?;
+        files::stage_app(self.run.as_ref(), &app_tar, bundle, &receipt, self.arch)?;
         let _ = std::fs::remove_file(&app_tar);
         Ok(())
     }
@@ -387,10 +416,7 @@ impl Updater {
             .bundle
             .clone()
             .ok_or("this app does not update itself")?;
-        let receipt = files::staged(&bundle).ok_or("no update is ready")?;
-        self.set_phase(Phase::Installing {
-            version: receipt.version.clone(),
-        });
+        let receipt = self.begin_apply(&bundle)?;
         let targets = files::hq_targets(&self.opts.home, configured);
         let (installed, failed) = files::install_hq(self.run.as_ref(), &receipt.hq, &targets);
         let restarted = files::restart_services(self.run.as_ref(), uid, &installed);
@@ -420,6 +446,26 @@ impl Updater {
             restarted,
             failed,
         })
+    }
+
+    fn begin_apply(&self, bundle: &Path) -> Result<Receipt, String> {
+        let mut s = self.state.lock().unwrap();
+        if matches!(
+            s.phase,
+            Phase::Checking | Phase::Downloading { .. } | Phase::Installing { .. }
+        ) {
+            return Err("an update operation is already in progress".into());
+        }
+        let receipt = files::staged(bundle).ok_or("no update is ready")?;
+        if let Err(e) = files::check_staged(bundle, &receipt, self.arch) {
+            s.phase = Phase::Idle;
+            s.error = Some(e.clone());
+            return Err(e);
+        }
+        s.phase = Phase::Installing {
+            version: receipt.version.clone(),
+        };
+        Ok(receipt)
     }
 
     /// The tap, as the window makes it: when helpers in the host at `helper_host` are working and
@@ -533,7 +579,7 @@ impl Updater {
 
     /// Checks a little after start, then every hour (sooner after a failure, or when asked).
     pub async fn run_forever(self: Arc<Self>) {
-        if matches!(self.phase(), Phase::Off { .. }) {
+        if matches!(self.state.lock().unwrap().phase, Phase::Off { .. }) {
             return;
         }
         // A host that was busy at the update moves onto the new build soon after its last terminal
