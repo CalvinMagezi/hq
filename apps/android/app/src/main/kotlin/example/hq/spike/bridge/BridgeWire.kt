@@ -82,6 +82,9 @@ sealed interface BridgeEvent {
     data class ConnectorOff(val revoked: Int) : BridgeEvent
     /** A paired phone was added to or removed from the phones that may show this HQ. HQ reads the list when it starts, so [restart] asks the app to start it again. */
     data class FollowAllowed(val id: String, val allow: Boolean, val restart: Boolean) : BridgeEvent
+
+    /** A paired device was let ask how this phone is (`bridge.facts_peers`), or stopped. The bridge offers it again when it starts. */
+    data class FactsAllowed(val id: String, val allow: Boolean, val restart: Boolean) : BridgeEvent
     /**
      * The hub gave its sign-in and a loopback [port] now reaches its web app. The only follow event that holds a secret: [BridgeSupervisor]
      * keeps [token] in memory in [FollowSession] and it is never kept in screen state or logged.
@@ -145,6 +148,7 @@ object BridgeWire {
             "connector_off" -> BridgeEvent.ConnectorOff(o.optInt("revoked"))
             "edge_forgotten" -> BridgeEvent.EdgeForgotten(o.optBoolean("changed"))
             "follow_allowed" -> BridgeEvent.FollowAllowed(o.optString("id"), o.optBoolean("allow"), o.optBoolean("restart"))
+            "facts_allowed" -> BridgeEvent.FactsAllowed(o.optString("id"), o.optBoolean("allow"), o.optBoolean("restart"))
             "follow_given" -> BridgeEvent.FollowGiven(o.optInt("port"), o.optString("token"))
             "follow_stopped" -> BridgeEvent.FollowStopped(o.optBoolean("was_open"))
             "hub_advice" -> BridgeEvent.HubAdvice(o.optString("move", "none"), o.optString("why"), o.optString("text"))
@@ -199,6 +203,9 @@ object BridgeWire {
     fun connectorOff() = line("connector_off")
     /** On the phone that holds HQ: let the paired phone [id] show it, or stop letting it. */
     fun followAllow(id: String, allow: Boolean) = line("follow_allow") { put("id", id); put("allow", allow) }
+
+    /** Lets a paired device ask how this phone is (battery, storage, memory, heat, network), or stops it. */
+    fun factsAllow(id: String, allow: Boolean) = line("facts_allow") { put("id", id); put("allow", allow) }
     /** On the phone that shows another's HQ: ask the paired hub [id] for its sign-in and a port to its web app. */
     fun followRequest(id: String, waitSecs: Int = 0) = line("follow_request") { put("id", id); if (waitSecs > 0) put("wait_secs", waitSecs) }
     fun followStop() = line("follow_stop")

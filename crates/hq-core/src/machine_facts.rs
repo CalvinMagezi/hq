@@ -179,7 +179,14 @@ pub struct MachineFacts {
     /// clocks, so one report can mix readings of different ages. Empty means all at `taken_at`.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub parts_at: std::collections::BTreeMap<String, i64>,
+    /// Who took the readings: `self` (the device's own app and hub), `host` (a terminal host asked
+    /// through the gate) or `bridge` (a paired device asked over the bridge). Said by the reader,
+    /// never trusted from the report.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measured_by: Option<String>,
 }
+/// The words `measured_by` may hold.
+pub const MEASURED_BY_WORDS: &[&str] = &["self", "host", "bridge"];
 
 /// What the machine is held to. One list for every machine today; a per-machine spec is later work.
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -94,6 +94,10 @@ pub fn sanitize(mut f: MachineFacts) -> MachineFacts {
             .filter(|w| machine_facts::CHARGE_TYPE_WORDS.contains(&w.as_str()));
     }
     f.parts_at.retain(|k, _| PART_KEYS.contains(&k.as_str()));
+    f.measured_by = f
+        .measured_by
+        .take()
+        .filter(|w| machine_facts::MEASURED_BY_WORDS.contains(&w.as_str()));
     if let Some(t) = &mut f.thermal
         && t.celsius.is_some_and(|c| !(-50.0..=250.0).contains(&c))
     {
@@ -220,7 +224,13 @@ pub fn record_device_facts(
 
 /// Asks one host for its facts.
 pub fn read(host: &Host) -> Reading {
-    outcome(host.facts())
+    match outcome(host.facts()) {
+        Reading::Facts(mut f) => {
+            f.measured_by = Some("host".into());
+            Reading::Facts(f)
+        }
+        other => other,
+    }
 }
 
 /// The machine id of the phone HQ itself runs on, when this hub is a phone. A computer hub's own
@@ -459,5 +469,6 @@ pub fn views(db: &Database, now: i64) -> Vec<Value> {
 
 pub mod disk;
 pub mod own_device;
+pub mod pulled;
 #[cfg(test)]
 mod tests;

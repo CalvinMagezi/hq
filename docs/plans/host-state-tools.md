@@ -337,6 +337,17 @@ techdebt file for anything left unseen on a device. Android parts are compiled i
 | S6 | `device_apps`: `recent` and `installed` on Android, `running` on computers, the deny list, `UntrustedSource`, a card every time for an outside agent, app side (`UsageStats` read, `QUERY_ALL_PACKAGES`), pulled over the bridge for another phone. | Name cleaning, deny list, taint set, `running` refused on Android with its reason, no app list lands in the store. Kotlin: aggregation and deny list. | A32 and Note 10+: lists match Settings, a denied app never appears. |
 | S4 | Richer computer facts: battery health and cycles, time to empty, swap. Version bump to schema 2 with older readers ignoring new fields. | Parsers over sample `ioreg` and `pmset` text; a schema 2 report read by a schema 1 reader keeps its fields. | A real Mac run (unit tested only until then). |
 
+**S3 as built (2026-12-21).** There is no new daemon task: the existing host-builds tick already
+polls every computer (10 minutes, 2 while a target is missed) and, on a phone hub, joins the phone's
+own report (`machines::own_device`). The new half is in the bridge process (`bridge_facts.rs`): every
+10 minutes, and at once when a chat asks (a request file beside the config, like the app's), it asks
+every paired device for its `device-facts` report and records it in the same machine list as
+`phone-<name>` with `measured_by: bridge`. A device offers the service only to the devices in
+`bridge.facts_peers`, which the owner sets with `facts_allow` ("Let it see how this phone is" on the
+paired-device row). A silent device keeps its last facts, read as old. `device_state` finds a machine
+by a spoken name ("note 10") when exactly one fits, and says which when two do. Every record says who
+measured it: `self`, `host` or `bridge`.
+
 Order (changed 2026-12-21 after the owner's answers): S0, S1, S2 deliver "what is the A32's
 battery?". S3 follows at once because the owner wants to ask about the Note 10+ and wants one
 always-current store. S5 and S6 are now in scope (outside agents by card, app lists) and come before
