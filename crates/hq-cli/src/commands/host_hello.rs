@@ -19,16 +19,36 @@ const ANSWER_TIMEOUT: Duration = Duration::from_secs(15);
 const HELLO_TRIES: u32 = 6;
 const HELLO_RETRY: Duration = Duration::from_secs(10);
 
+#[cfg(feature = "bridge")]
+fn hub_ports_from(
+    setups: &[hq_db::bridge_setup::Setup],
+    bridge: &hq_core::config::BridgeServicesConfig,
+) -> Vec<u16> {
+    setups
+        .iter()
+        .filter(|s| s.is_hub())
+        .filter_map(|s| hq_bridge::setup::effective_forward(s, bridge).port())
+        .collect()
+}
+
+#[cfg(not(feature = "bridge"))]
+fn hub_ports_from(
+    setups: &[hq_db::bridge_setup::Setup],
+    _bridge: &hq_core::config::BridgeServicesConfig,
+) -> Vec<u16> {
+    setups
+        .iter()
+        .filter(|s| s.is_hub())
+        .map(|s| s.local_port)
+        .collect()
+}
+
 /// Forward ports of the hubs this machine is paired with.
 fn hub_ports() -> Vec<u16> {
     let Ok(config) = hq_core::config::HqConfig::load() else {
         return Vec::new();
     };
-    hq_db::bridge_setup::setups_of(&config)
-        .into_iter()
-        .filter(|s| s.is_hub())
-        .map(|s| s.local_port)
-        .collect()
+    hub_ports_from(&hq_db::bridge_setup::setups_of(&config), &config.bridge)
 }
 
 /// One request through the forward. The forward listens even while the hub cannot be reached, so
@@ -123,5 +143,43 @@ mod tests {
             !hello_once(serve_once(b"")),
             "a forward that closes at once has no hub behind it"
         );
+    }
+
+    #[cfg(feature = "bridge")]
+    #[test]
+    fn hub_ports_uses_configured_forward_port() {
+        use hq_core::config::{BridgeForward, BridgeServicesConfig};
+        use hq_db::bridge_setup::{ROLE_HUB, Setup};
+
+        let setups = vec![Setup {
+            peer_id: "ab12".into(),
+            peer_role: ROLE_HUB.into(),
+            peer_name: "hub".into(),
+            local_port: 47_500,
+            peer_offers: true,
+            peer_port: None,
+            mcp_key: None,
+            offered: true,
+        }];
+
+        let mut cfg = BridgeServicesConfig::default();
+        cfg.forwards.push(BridgeForward {
+            peer: "ab12".into(),
+            service: hq_bridge::setup::SVC_WEB.into(),
+            listen: "127.0.0.1:47480".into(),
+            fail_fast_secs: None,
+            when: Default::default(),
+        });
+        assert_eq!(hub_ports_from(&setups, &cfg), vec![47_480]);
+
+        let mut clash = BridgeServicesConfig::default();
+        clash.forwards.push(BridgeForward {
+            peer: "other".into(),
+            service: hq_bridge::setup::SVC_WEB.into(),
+            listen: "127.0.0.1:47500".into(),
+            fail_fast_secs: None,
+            when: Default::default(),
+        });
+        assert!(hub_ports_from(&setups, &clash).is_empty());
     }
 }

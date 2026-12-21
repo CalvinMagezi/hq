@@ -381,18 +381,9 @@ fn setup_config(config: Option<&HqConfig>, role: Role) -> SetupConfig {
         .collect();
     cfg.configured_forwards = forwards
         .into_iter()
-        .map(|f| (canonical_id(&f.peer), f.service))
+        .map(|f| (hq_bridge::setup::canonical_id(&f.peer), f.service))
         .collect();
     cfg
-}
-
-/// A peer id as the database spells it, whatever spelling the config used.
-fn canonical_id(peer: &str) -> String {
-    let peer = peer.trim();
-    peer.parse::<EndpointId>()
-        .or_else(|_| peer.to_ascii_lowercase().parse())
-        .map(|id| id.to_string())
-        .unwrap_or_else(|_| peer.to_string())
 }
 
 /// One line on what a machine without a usable gate is missing, so the hub can reach it.
@@ -822,9 +813,10 @@ async fn after_pairing(bridge: &Bridge, peer: &str, role: Role) {
     }
     match bridge.set_up(peer).await {
         Ok(outcome) => {
-            report_setup(&outcome);
+            let config = HqConfig::load().ok();
+            report_setup(&outcome, config.as_ref().map(|c| &c.bridge));
             if !outcome.key_missing()
-                && let Ok(config) = HqConfig::load()
+                && let Some(config) = config
             {
                 super::claude::offer(&config, &outcome.setup.peer_name).await;
             }
@@ -835,13 +827,23 @@ async fn after_pairing(bridge: &Bridge, peer: &str, role: Role) {
     }
 }
 
-fn report_setup(outcome: &hq_bridge::SetupOutcome) {
+fn report_setup(
+    outcome: &hq_bridge::SetupOutcome,
+    bridge: Option<&hq_core::config::BridgeServicesConfig>,
+) {
     let s = &outcome.setup;
     let name = printable(&s.peer_name, SHOWN_CHARS);
-    println!(
-        "Set up with \"{name}\": its web app and /mcp are at http://127.0.0.1:{}/ while `hq bridge serve` runs here.",
-        s.local_port
-    );
+    let default_bridge = hq_core::config::BridgeServicesConfig::default();
+    let bridge = bridge.unwrap_or(&default_bridge);
+    match hq_bridge::setup::effective_forward(s, bridge).port() {
+        Some(port) => println!(
+            "Set up with \"{name}\": its web app and /mcp are at http://127.0.0.1:{port}/ while `hq bridge serve` runs here."
+        ),
+        None => println!(
+            "Set up with \"{name}\": no TCP forward is opened for it because `bridge.forwards` suppresses port {}.",
+            s.local_port
+        ),
+    }
     if !s.peer_offers {
         println!(
             "note: \"{name}\" does not offer its web app yet (bridge.web_listen is unset there)."
@@ -1040,7 +1042,7 @@ async fn start_set_up(bridge: &Bridge, role: Role) -> Result<()> {
     }
     for (peer, result) in bridge.set_up_all().await? {
         match result {
-            Ok(outcome) => report_setup(&outcome),
+            Ok(outcome) => report_setup(&outcome, config.as_ref().map(|c| &c.bridge)),
             Err(e) => tracing::info!(%peer, "bridge setup not done: {e:#}"),
         }
     }

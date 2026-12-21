@@ -689,16 +689,109 @@ async fn reconcile(state: &SetupState, dialer: &Dialer, open: &mut OpenForwards)
     }
 }
 
+/// A peer id as the database spells it, whatever spelling the config used.
+pub fn canonical_id(peer: &str) -> String {
+    let peer = peer.trim();
+    peer.parse::<EndpointId>()
+        .or_else(|_| peer.to_ascii_lowercase().parse())
+        .map(|id| id.to_string())
+        .unwrap_or_else(|_| peer.to_string())
+}
+
+/// Where a setup row's forward listens once `bridge.forwards` is applied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetupForward {
+    /// Setup itself opens `setup.local_port`.
+    Setup(u16),
+    /// A `bridge.forwards` entry for this peer and service opens this TCP port instead.
+    Configured(u16),
+    /// Config suppresses setup's forward and provides no TCP port (either a unix socket forward
+    /// covers this peer and service, or another forward took `setup.local_port`).
+    Suppressed,
+}
+
+impl SetupForward {
+    /// The TCP port that listens for this setup row, if any.
+    pub fn port(self) -> Option<u16> {
+        match self {
+            Self::Setup(p) | Self::Configured(p) => Some(p),
+            Self::Suppressed => None,
+        }
+    }
+
+    fn is_configured(self) -> bool {
+        !matches!(self, Self::Setup(_))
+    }
+}
+
+/// Single rule for whether `bridge.forwards` replaces or suppresses a setup row's forward.
+fn resolve_forward<'a>(
+    setup: &Setup,
+    reserved_ports: &[u16],
+    configured_forwards: impl IntoIterator<Item = (&'a str, &'a str, Option<u16>)>,
+) -> SetupForward {
+    let service = forward_service(setup);
+    let mut matched = false;
+    for (peer, svc, port) in configured_forwards {
+        if peer == setup.peer_id && svc == service {
+            matched = true;
+            if let Some(p) = port {
+                return SetupForward::Configured(p);
+            }
+        }
+    }
+    if matched || reserved_ports.contains(&setup.local_port) {
+        return SetupForward::Suppressed;
+    }
+    SetupForward::Setup(setup.local_port)
+}
+
+/// The forward that listens for `setup` once `bridge.forwards` is applied, using the same rule as
+/// setup's forward reconciler.
+pub fn effective_forward(
+    setup: &Setup,
+    config: &hq_core::config::BridgeServicesConfig,
+) -> SetupForward {
+    let forwards = config.forwards().unwrap_or_default();
+    let reserved: Vec<u16> = forwards
+        .iter()
+        .filter_map(|f| match f.listen {
+            hq_core::config::DoorTarget::Tcp(addr) => Some(addr.port()),
+            hq_core::config::DoorTarget::Unix(_) => None,
+        })
+        .collect();
+    let configured: Vec<(String, String, Option<u16>)> = forwards
+        .into_iter()
+        .map(|f| {
+            let port = match f.listen {
+                hq_core::config::DoorTarget::Tcp(addr) => Some(addr.port()),
+                hq_core::config::DoorTarget::Unix(_) => None,
+            };
+            (canonical_id(&f.peer), f.service, port)
+        })
+        .collect();
+    resolve_forward(
+        setup,
+        &reserved,
+        configured
+            .iter()
+            .map(|(peer, svc, port)| (peer.as_str(), svc.as_str(), *port)),
+    )
+}
+
 /// Config wins: a configured forward to the same peer and service, or on the same port, means
 /// setup opens none.
 fn configured(state: &SetupState, setup: &Setup) -> bool {
-    let service = forward_service(setup);
-    state.cfg.reserved_ports.contains(&setup.local_port)
-        || state
+    resolve_forward(
+        setup,
+        &state.cfg.reserved_ports,
+        state
             .cfg
             .configured_forwards
             .iter()
-            .any(|(peer, svc)| peer == &setup.peer_id && svc == service)
+            .map(|(peer, svc)| (peer.as_str(), svc.as_str(), None)),
+    )
+    .is_configured()
 }
 
 async fn bind_forward(state: &SetupState, port: u16) -> Result<TcpListener> {
@@ -843,5 +936,84 @@ mod tests {
         let mut extra = serde_json::to_value(reply()).unwrap();
         extra["listen"] = "0.0.0.0:80".into();
         assert!(parse_msg::<HubReply>(&serde_json::to_vec(&extra).unwrap()).is_err());
+    }
+
+    #[test]
+    fn effective_forward_matches_configured_rule() {
+        use hq_core::config::{BridgeForward, BridgeServicesConfig};
+
+        let id = crate::key::load_or_create_key(&tempfile::tempdir().unwrap().path().join("k"))
+            .unwrap()
+            .public()
+            .to_string();
+        let setup = Setup {
+            peer_id: id.clone(),
+            peer_role: ROLE_HUB.into(),
+            peer_name: "hub".into(),
+            local_port: 47_500,
+            peer_offers: true,
+            peer_port: None,
+            mcp_key: None,
+            offered: true,
+        };
+
+        let empty = BridgeServicesConfig::default();
+        assert_eq!(
+            effective_forward(&setup, &empty),
+            SetupForward::Setup(47_500)
+        );
+
+        // Same peer (uppercase hex) and service on a different TCP port: configured port wins.
+        let mut cfg = BridgeServicesConfig::default();
+        cfg.forwards.push(BridgeForward {
+            peer: id.to_uppercase(),
+            service: SVC_WEB.into(),
+            listen: "127.0.0.1:47480".into(),
+            fail_fast_secs: None,
+            when: Default::default(),
+        });
+        assert_eq!(
+            effective_forward(&setup, &cfg),
+            SetupForward::Configured(47_480)
+        );
+
+        // Same peer and service on a unix socket: setup is suppressed, no TCP port.
+        let mut unix_cfg = BridgeServicesConfig::default();
+        unix_cfg.forwards.push(BridgeForward {
+            peer: id.clone(),
+            service: SVC_WEB.into(),
+            listen: "/tmp/hub.sock".into(),
+            fail_fast_secs: None,
+            when: Default::default(),
+        });
+        assert_eq!(
+            effective_forward(&setup, &unix_cfg),
+            SetupForward::Suppressed
+        );
+
+        // Another peer took setup.local_port: setup is suppressed, no TCP port.
+        let mut clash = BridgeServicesConfig::default();
+        clash.forwards.push(BridgeForward {
+            peer: "other-peer".into(),
+            service: SVC_WEB.into(),
+            listen: "127.0.0.1:47500".into(),
+            fail_fast_secs: None,
+            when: Default::default(),
+        });
+        assert_eq!(effective_forward(&setup, &clash), SetupForward::Suppressed);
+
+        // Same peer, different service, different port: setup keeps its own port.
+        let mut other_svc = BridgeServicesConfig::default();
+        other_svc.forwards.push(BridgeForward {
+            peer: id.clone(),
+            service: SVC_GATE.into(),
+            listen: "127.0.0.1:47481".into(),
+            fail_fast_secs: None,
+            when: Default::default(),
+        });
+        assert_eq!(
+            effective_forward(&setup, &other_svc),
+            SetupForward::Setup(47_500)
+        );
     }
 }

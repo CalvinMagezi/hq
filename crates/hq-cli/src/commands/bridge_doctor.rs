@@ -26,6 +26,8 @@ pub(crate) enum McpProbe {
     Silent,
     /// The hub answered, and did not accept this computer's key.
     KeyRefused,
+    /// `bridge.forwards` suppresses the setup forward and provides no TCP port to probe.
+    NoTcpForward,
     Other(String),
     /// No key was ever received from this hub.
     NoKey,
@@ -167,6 +169,14 @@ pub(crate) fn diagnose(f: &Facts) -> Vec<Check> {
                 format!("`{}` answered and refused this computer's key", h.name),
                 "pair again: hq bridge pair   (the hub only resends a key it never gave out)",
             ),
+            McpProbe::NoTcpForward => fail(
+                layer,
+                format!(
+                    "no TCP forward is open to `{}`: bridge.forwards suppresses setup port {}",
+                    h.name, h.local_port
+                ),
+                "check `bridge.forwards` in config.yaml",
+            ),
             McpProbe::NoKey => fail(
                 layer,
                 format!("`{}` never gave this computer a key", h.name),
@@ -233,11 +243,15 @@ async fn collect(db: &Database, config: &HqConfig) -> Result<Facts> {
     let active = peers::list(db, false)?;
     let mut hubs = Vec::new();
     for s in rows::list(db)?.into_iter().filter(|s| s.is_hub()) {
-        let mcp = probe_mcp(s.local_port, s.mcp_key.as_deref()).await;
+        let (local_port, mcp) = match hq_bridge::setup::effective_forward(&s, &config.bridge).port()
+        {
+            Some(port) => (port, probe_mcp(port, s.mcp_key.as_deref()).await),
+            None => (s.local_port, McpProbe::NoTcpForward),
+        };
         hubs.push(HubFacts {
             name: s.peer_name,
             peer_id: s.peer_id,
-            local_port: s.local_port,
+            local_port,
             offered: s.offered,
             mcp,
         });
@@ -378,5 +392,67 @@ mod tests {
         let c = first_fail(&f).unwrap();
         assert_eq!(c.layer, "host");
         assert_eq!(diagnose(&f).last().unwrap().layer, "host");
+    }
+
+    #[tokio::test]
+    async fn collect_probes_the_configured_forward_port_instead_of_setup_local_port() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let configured_port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 512];
+            let _ = sock.read(&mut buf).await;
+            let _ = sock
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}")
+                .await;
+        });
+
+        let db = Database::open_memory().unwrap();
+        let peer_id = "ab12";
+        peers::add_peer(&db, peer_id, "hub", &[], &[]).unwrap();
+        assert!(
+            rows::record(
+                &db,
+                &rows::Setup {
+                    peer_id: peer_id.into(),
+                    peer_role: rows::ROLE_HUB.into(),
+                    peer_name: "hub".into(),
+                    local_port: 1, // closed port; must not be probed
+                    peer_offers: true,
+                    peer_port: None,
+                    mcp_key: Some(rows::new_device_key()),
+                    offered: true,
+                },
+                None,
+            )
+            .unwrap()
+        );
+
+        let mut config = HqConfig::default();
+        config.bridge.forwards.push(hq_core::config::BridgeForward {
+            peer: peer_id.into(),
+            service: hq_bridge::setup::SVC_WEB.into(),
+            listen: format!("127.0.0.1:{configured_port}"),
+            fail_fast_secs: None,
+            when: Default::default(),
+        });
+
+        let facts = collect(&db, &config).await.unwrap();
+        server.await.unwrap();
+        assert_eq!(facts.hubs.len(), 1);
+        assert_eq!(facts.hubs[0].local_port, configured_port);
+        assert_eq!(facts.hubs[0].mcp, McpProbe::Ok);
+    }
+
+    #[test]
+    fn a_suppressed_forward_points_at_bridge_forwards() {
+        let mut f = healthy();
+        f.hubs = vec![hub(McpProbe::NoTcpForward, true)];
+        let c = first_fail(&f).unwrap();
+        assert_eq!(c.layer, "hub");
+        assert!(c.detail.contains("bridge.forwards"));
+        assert!(c.fix.unwrap().contains("bridge.forwards"));
     }
 }

@@ -50,7 +50,7 @@ pub fn run(config: &HqConfig, action: ClaudeAction) -> Result<()> {
     let db = Database::open(&config.db_path())?;
     let (ClaudeAction::Add { hub } | ClaudeAction::Status { hub } | ClaudeAction::Remove { hub }) =
         &action;
-    let hub = claude::pick(&claude::hubs(&db)?, hub.as_deref())?;
+    let hub = claude::pick(&claude::hubs_with(&db, &config.bridge)?, hub.as_deref())?;
     let report = with_targets(|t| match &action {
         ClaudeAction::Add { .. } => claude::add(t, &hub),
         ClaudeAction::Status { .. } => claude::status(t, &hub),
@@ -85,7 +85,7 @@ pub async fn offer(config: &HqConfig, hub_name: &str) {
             return Ok(false);
         }
         let db = Database::open(&config.db_path())?;
-        let hub = claude::pick(&claude::hubs(&db)?, Some(&hub_name))?;
+        let hub = claude::pick(&claude::hubs_with(&db, &config.bridge)?, Some(&hub_name))?;
         with_targets(|t| print(&claude::add(t, &hub))).map(|_| true)
     })
     .await;
@@ -100,7 +100,8 @@ pub async fn offer(config: &HqConfig, hub_name: &str) {
 /// Before a revoke deletes the setup that names the hub: takes its entries out of Claude. It
 /// prints nothing: the caller says the report where it may (not on the phone app's channel).
 pub fn remove_for_revoke(db: &Database, peer: &str) -> Result<Option<Report>> {
-    with_targets(|t| claude::remove_for_peer(db, t, peer))
+    let bridge = HqConfig::load().map(|c| c.bridge).unwrap_or_default();
+    with_targets(|t| claude::remove_for_peer_with(db, t, peer, &bridge))
 }
 
 #[cfg(test)]

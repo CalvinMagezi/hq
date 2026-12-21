@@ -72,13 +72,20 @@ impl std::fmt::Debug for Hub {
 
 impl Hub {
     pub fn from_setup(setup: &rows::Setup) -> Option<Self> {
-        setup.is_hub().then(|| Self {
+        Self::from_setup_with(setup, &hq_core::config::BridgeServicesConfig::default())
+    }
+
+    pub fn from_setup_with(
+        setup: &rows::Setup,
+        bridge: &hq_core::config::BridgeServicesConfig,
+    ) -> Option<Self> {
+        if !setup.is_hub() {
+            return None;
+        }
+        let port = crate::setup::effective_forward(setup, bridge).port()?;
+        Some(Self {
             name: setup.peer_name.clone(),
-            url: format!(
-                "http://127.0.0.1:{}{}",
-                setup.local_port,
-                rows::HUB_MCP_PATH
-            ),
+            url: format!("http://127.0.0.1:{port}{}", rows::HUB_MCP_PATH),
             key: setup.mcp_key.clone(),
         })
     }
@@ -101,7 +108,18 @@ impl Hub {
 
 /// Every hub this machine is set up with, oldest first.
 pub fn hubs(db: &Database) -> Result<Vec<Hub>> {
-    Ok(rows::list(db)?.iter().filter_map(Hub::from_setup).collect())
+    hubs_with(db, &hq_core::config::BridgeServicesConfig::default())
+}
+
+/// Every hub this machine is set up with, using each hub's effective forward port from `bridge`.
+pub fn hubs_with(
+    db: &Database,
+    bridge: &hq_core::config::BridgeServicesConfig,
+) -> Result<Vec<Hub>> {
+    Ok(rows::list(db)?
+        .iter()
+        .filter_map(|s| Hub::from_setup_with(s, bridge))
+        .collect())
 }
 
 /// The hub asked for by name, or the only one.
@@ -377,11 +395,27 @@ pub fn remove(t: &Targets, hub: &Hub) -> Report {
 /// Takes the hub's entries out of Claude before a revoke deletes the setup that names them. `None`
 /// when `peer` is not a hub this machine was set up with.
 pub fn remove_for_peer(db: &Database, t: &Targets, peer: &str) -> Option<Report> {
+    remove_for_peer_with(
+        db,
+        t,
+        peer,
+        &hq_core::config::BridgeServicesConfig::default(),
+    )
+}
+
+/// [`remove_for_peer`] with `bridge.forwards` applied so entries written against a configured
+/// forward port are matched and removed.
+pub fn remove_for_peer_with(
+    db: &Database,
+    t: &Targets,
+    peer: &str,
+    bridge: &hq_core::config::BridgeServicesConfig,
+) -> Option<Report> {
     let hub = rows::get(db, peer)
         .ok()
         .flatten()
         .as_ref()
-        .and_then(Hub::from_setup)?;
+        .and_then(|s| Hub::from_setup_with(s, bridge))?;
     Some(remove(t, &hub))
 }
 
@@ -1323,5 +1357,33 @@ mod tests {
         assert!(pick(&[a.clone(), b.clone()], None).is_err());
         assert_eq!(pick(&[a, b], Some("vps")).unwrap().name, "vps");
         assert!(pick(&[phone()], Some("nope")).is_err());
+    }
+
+    #[test]
+    fn from_setup_with_uses_configured_forward_port() {
+        use hq_core::config::{BridgeForward, BridgeServicesConfig};
+
+        let row = setup_row(rows::ROLE_HUB, "phone", 47_410);
+        let mut cfg = BridgeServicesConfig::default();
+        cfg.forwards.push(BridgeForward {
+            peer: PEER.into(),
+            service: crate::setup::SVC_WEB.into(),
+            listen: "127.0.0.1:47480".into(),
+            fail_fast_secs: None,
+            when: Default::default(),
+        });
+        let hub = Hub::from_setup_with(&row, &cfg).unwrap();
+        assert_eq!(hub.url, "http://127.0.0.1:47480/mcp");
+
+        // Another forward reserving setup.local_port suppresses the hub's TCP forward.
+        let mut clash = BridgeServicesConfig::default();
+        clash.forwards.push(BridgeForward {
+            peer: "other".into(),
+            service: crate::setup::SVC_WEB.into(),
+            listen: "127.0.0.1:47410".into(),
+            fail_fast_secs: None,
+            when: Default::default(),
+        });
+        assert!(Hub::from_setup_with(&row, &clash).is_none());
     }
 }
