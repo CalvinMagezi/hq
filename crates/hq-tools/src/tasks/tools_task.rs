@@ -748,8 +748,8 @@ impl HqTool for TaskUpdateTool {
     }
     fn description(&self) -> &str {
         "Update a task. Only fields present in the call change (null clears priority, dates, \
-         estimate, parent). Set expected_status to make a status change claim-safe: if the task is no \
-         longer in that status (another agent claimed it) the update is rejected, not overwritten. \
+         estimate, parent). Set expected_status to make a status change claim-safe: if another agent \
+         moved the task, the update is rejected, not overwritten. \
          Dependencies are soft: open ones only warn, and a task whose last blocker completes is unblocked."
     }
     fn parameters(&self) -> Value {
@@ -767,9 +767,9 @@ impl HqTool for TaskUpdateTool {
                 "blocked_reason": { "type": ["string", "null"], "description": "Required when moving to blocked" },
                 "waiting_on": { "type": ["string", "null"], "description": "Person, task id or thing it waits on" },
                 "long_horizon": { "type": "boolean", "description": "See task_create" },
-                "parent_id": { "type": ["string", "null"], "description": "New parent, null promotes to top level" },
-                "add_depends_on": { "type": "array", "items": { "type": "string" }, "description": "Tasks to wait for" },
-                "remove_depends_on": { "type": "array", "items": { "type": "string" }, "description": "Dependencies to drop" },
+                "parent_id": { "type": ["string", "null"], "description": "New parent; null makes it top level" },
+                "add_depends_on": { "type": "array", "items": { "type": "string" } },
+                "remove_depends_on": { "type": "array", "items": { "type": "string" } },
                 "tags": { "type": "array", "items": { "type": "string" }, "description": "Replaces all tags" },
                 "assignees": { "type": "array", "items": { "type": "string" }, "description": "Replaces all assignees" },
                 "add_tags": { "type": "array", "items": { "type": "string" } },
@@ -777,9 +777,9 @@ impl HqTool for TaskUpdateTool {
                 "add_assignees": { "type": "array", "items": { "type": "string" } },
                 "remove_assignees": { "type": "array", "items": { "type": "string" } },
                 "if_version": { "type": "integer", "minimum": 0, "description": "`version` from task_get; refused if it changed since" },
-                "expected_status": { "type": "string", "description": "Apply only if the task is in this status now" },
+                "expected_status": { "type": "string", "description": "Apply only if still in this status" },
                 "lease": { "type": "string", "description": "Lease token from task_claim" },
-                "actor": { "type": "string", "description": "Your name, used only when you have no lease" }
+                "actor": { "type": "string", "description": "Your name when you have no lease" }
             },
             "required": ["id"]
         })
