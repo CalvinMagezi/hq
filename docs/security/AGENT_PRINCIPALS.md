@@ -67,6 +67,12 @@ environment, `owner@<device>` for a paired device, `pr_<name>` for an agent's ow
 sets it from what the request proved, logs it as `agent_name` in `tool_usage` (it used to be
 `mcp-external` for all of them) and passes it to tools as `_hq_actor`.
 
+A call's `_meta` adds what the client says about itself, recorded and never trusted for authority:
+`hq/agentSession` (a handle HQ issues in the reply's `_meta` when a call sends none; send it back to
+stay one session, since the 2026-07-28 spec has no protocol sessions), `io.modelcontextprotocol/clientInfo`
+(name and version) and a W3C `traceparent`. They reach tools as `_hq_agent_session`, `_hq_client` and
+`_hq_trace_id`, and `tool_usage.session_id` holds the handle.
+
 ## Two agents, one note
 
 `vault_read` returns `content_hash` for the whole note. `vault_write_note` and `vault_patch_section`

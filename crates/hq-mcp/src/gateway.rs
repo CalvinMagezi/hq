@@ -444,6 +444,7 @@ pub async fn dispatch_as(
         connector,
         principal,
         actor: None,
+        origin: None,
     };
     dispatch_for(registry, name, arguments, db, allowed, caller).await
 }
@@ -511,6 +512,8 @@ pub struct Caller<'a> {
     /// The caller as one `hq_db::actors` id, whichever way it came in. Logged on every call and
     /// passed to tools as `_hq_actor`. `None` for a transport that does not say (stdio).
     pub actor: Option<&'a str>,
+    /// What the call said about itself in `_meta`: agent session, client, trace id.
+    pub origin: Option<&'a hq_db::actors::Origin>,
 }
 
 /// What a call with no actor is logged as: the stdio server and old callers.
@@ -605,7 +608,7 @@ async fn handle_call_as(
         caller.connector.or(caller.principal),
     );
     attest_caller(&mut call_args, caller.session);
-    attest_actor(&mut call_args, caller.actor);
+    attest_actor(&mut call_args, caller.actor, caller.origin);
     let call_result = hq_tool_api::registry::validate_and_execute(tool, call_args).await;
 
     if args.tool == PRESENCE_TOOL {
@@ -622,7 +625,10 @@ async fn handle_call_as(
             conn,
             &args.tool,
             caller.actor.unwrap_or(UNKNOWN_ACTOR),
-            &session_id,
+            caller
+                .origin
+                .and_then(|o| o.agent_session.as_deref())
+                .unwrap_or(&session_id),
             error_msg.is_none(),
             error_msg.as_deref(),
         ) {
@@ -843,15 +849,25 @@ fn attest_caller(args: &mut Value, caller_session: Option<&str>) {
     }
 }
 
-/// The caller's actor id is whatever the transport proved: a value in the call arguments is
-/// dropped, and the id is set only when the transport named one.
-fn attest_actor(args: &mut Value, actor: Option<&str>) {
+/// The caller's actor id is whatever the transport proved (a caller's own copy was already dropped
+/// by `mark_scope`), and the session handle, client and trace id are what its `_meta` said.
+fn attest_actor(args: &mut Value, actor: Option<&str>, origin: Option<&hq_db::actors::Origin>) {
     let Some(obj) = args.as_object_mut() else {
         return;
     };
-    obj.remove(hq_db::actors::ACTOR_ARG);
     if let Some(id) = actor {
         obj.insert(hq_db::actors::ACTOR_ARG.into(), json!(id));
+    }
+    if let Some(origin) = origin {
+        for (key, value) in [
+            (hq_db::actors::SESSION_ARG, &origin.agent_session),
+            (hq_db::actors::CLIENT_ARG, &origin.client),
+            (hq_db::actors::TRACE_ARG, &origin.trace_id),
+        ] {
+            if let Some(value) = value {
+                obj.insert(key.into(), json!(value));
+            }
+        }
     }
 }
 
@@ -865,7 +881,14 @@ fn mark_scope(args: &mut Value, allowed: Option<&[&str]>, connector: Option<&str
     obj.remove(hq_tools::harness_session::HANDOFF_SCOPE_ARG);
     obj.remove(hq_tools::harness_session::TASKS_SCOPE_ARG);
     obj.remove(hq_tools::harness_session::CONNECTOR_ARG);
-    obj.remove(hq_db::actors::ACTOR_ARG);
+    for key in [
+        hq_db::actors::ACTOR_ARG,
+        hq_db::actors::SESSION_ARG,
+        hq_db::actors::CLIENT_ARG,
+        hq_db::actors::TRACE_ARG,
+    ] {
+        obj.remove(key);
+    }
     // Native agent sessions set these themselves; a caller here never may.
     obj.retain(|key, _| !key.starts_with(hq_tools::provenance::NATIVE_ARG_PREFIX));
     if let Some(label) = connector {
