@@ -73,6 +73,7 @@ pub mod moved;
 pub mod note_index;
 pub mod note_keep;
 pub mod note_marks;
+pub mod note_versions;
 pub mod notification_chat;
 pub mod now_suggestions;
 pub mod nudge_backoff;

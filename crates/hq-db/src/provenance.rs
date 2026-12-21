@@ -437,12 +437,15 @@ pub fn move_path(conn: &Connection, from: &str, to: &str) -> Result<usize> {
     )?;
     conn.execute("DELETE FROM note_seen WHERE path = ?1", [from])?;
     crate::note_keep::move_path(conn, from, to)?;
+    crate::note_versions::move_path(conn, from, to)?;
     Ok(moved)
 }
 
 /// A note was deleted: keep its records, marked, until `purge_deleted` removes them. Returns how
 /// many records were marked.
 pub fn mark_deleted(conn: &Connection, path: &str) -> Result<usize> {
+    // A deleted note's text is not kept for a diff: only who wrote it is, for the retention period.
+    crate::note_versions::forget_path(conn, path)?;
     Ok(conn.execute(
         "UPDATE note_provenance SET deleted_at = ?2 WHERE path = ?1 AND deleted_at IS NULL",
         params![path, now()],
@@ -480,6 +483,13 @@ pub fn purge_deleted(conn: &Connection, days: i64) -> Result<usize> {
 /// touching the note. The row stays so history and counts still add up; its actor, session and
 /// task are wiped and it no longer appears in lookups.
 pub fn redact(conn: &Connection, id: i64) -> Result<bool> {
+    let version: Option<(String, String)> = conn
+        .query_row(
+            "SELECT path, content_hash FROM note_provenance WHERE id = ?1 AND redacted = 0",
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
     let changed = conn.execute(
         "UPDATE note_provenance
             SET actor_id = ?2, source_kind = 'unknown', session_id = NULL, task_id = NULL,
@@ -492,6 +502,9 @@ pub fn redact(conn: &Connection, id: i64) -> Result<bool> {
             "DELETE FROM note_review_events WHERE provenance_id = ?1",
             [id],
         )?;
+        if let Some((path, hash)) = version {
+            crate::note_versions::redact(conn, &path, &hash)?;
+        }
     }
     Ok(changed > 0)
 }

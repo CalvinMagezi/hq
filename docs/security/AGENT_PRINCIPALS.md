@@ -95,7 +95,15 @@ value, each cut to 300 characters. `task_history` shows the latest 20 under `cha
 `trace(task="WRK-12", kind="field_changed")` shows all of them. Only `task_update` writes these so
 far: changes made at the board, by shelving, or by the bulk tools are not in it yet.
 
-Not in it yet: note versions, approvals, pruning by age and the export
+Notes keep their last versions. Every write of a note, by an agent or the owner, adds a row to
+`note_versions` with the text, who wrote it (the same attribution as `note_provenance`) and the
+trace id of the call; the text an agent is about to replace is kept first, so its change always has
+a "before". At most 20 versions a note, none older than 90 days beyond the newest, 64 KB a version
+and 50 MB in all. `note_history(path)` lists them with lines added and removed; `note_history(path,
+version=<id or hash start>, text=true)` gives one version's diff and text. A deleted note keeps no
+text. It is its own table, so it can never change what HQ trusts.
+
+Not in it yet: approvals, pruning of the ledger by age and the export
 (the rest of workstream LG1). A call the gateway never sees (a native chat turn) is not in it.
 A tool that does not declare itself read-only is recorded as a write.
 
