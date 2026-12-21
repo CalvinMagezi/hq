@@ -17,6 +17,7 @@ mod budgets_api;
 mod capabilities_api;
 mod chat_apps;
 pub use chat_apps::set_discord_built;
+mod approval_reach;
 mod approval_rules_api;
 mod ask_api;
 mod batch_approve;

@@ -16,14 +16,16 @@ data class ConnectorGrant(val id: String, val label: String, val client: String,
 sealed interface BridgeEvent {
     data class Ready(val id: String, val name: String, val relay: String) : BridgeEvent
     /** The pairing link of the open ticket. It holds the one-time code: show it, never log it. */
-    data class Ticket(val link: String, val expiresInSecs: Int) : BridgeEvent
+    data class Ticket(val link: String, val expiresInSecs: Int, val show: Boolean = false) : BridgeEvent
     /** Someone scanned the ticket and waits for the six digits their screen shows. */
     data class Request(val joiner: String, val name: String, val windowSecs: Int) : BridgeEvent
     data class Decision(val joiner: String, val result: String) : BridgeEvent
-    data class TicketClosed(val paired: Boolean) : BridgeEvent
+    /** [show] is set only when the ticket was made for adding a phone and something paired: whether that phone was let show this HQ, and why not. */
+    data class TicketClosed(val paired: Boolean, val show: Boolean? = null, val showWhy: String? = null) : BridgeEvent
     /** The six digits to show while this phone joins; the person types them on the other device. */
-    data class Digits(val value: String) : BridgeEvent
-    data class Joined(val id: String, val name: String) : BridgeEvent
+    data class Digits(val value: String, val show: Boolean = false) : BridgeEvent
+    /** [show]: the other phone offered to let this one show its HQ, so this phone opens it. */
+    data class Joined(val id: String, val name: String, val show: Boolean = false) : BridgeEvent
     data class JoinFailed(val why: String) : BridgeEvent
     data class Peers(val peers: List<BridgePeer>) : BridgeEvent
     data class Revoked(val id: String, val changed: Boolean) : BridgeEvent
@@ -108,12 +110,12 @@ object BridgeWire {
         val o = try { JSONObject(line) } catch (e: org.json.JSONException) { return null }
         return when (o.optString("event")) {
             "ready" -> BridgeEvent.Ready(o.optString("id"), o.optString("name"), o.optString("relay"))
-            "ticket" -> BridgeEvent.Ticket(o.optString("link"), o.optInt("expires_in_secs"))
+            "ticket" -> BridgeEvent.Ticket(o.optString("link"), o.optInt("expires_in_secs"), o.optBoolean("show"))
             "request" -> BridgeEvent.Request(o.optString("joiner"), o.optString("name"), o.optInt("window_secs"))
             "decision" -> BridgeEvent.Decision(o.optString("joiner"), o.optString("result"))
-            "ticket_closed" -> BridgeEvent.TicketClosed(o.optBoolean("paired"))
-            "digits" -> BridgeEvent.Digits(o.optString("value"))
-            "joined" -> BridgeEvent.Joined(o.optString("id"), o.optString("name"))
+            "ticket_closed" -> BridgeEvent.TicketClosed(o.optBoolean("paired"), if (o.has("show")) o.optBoolean("show") else null, o.stringOrNull("show_why"))
+            "digits" -> BridgeEvent.Digits(o.optString("value"), o.optBoolean("show"))
+            "joined" -> BridgeEvent.Joined(o.optString("id"), o.optString("name"), o.optBoolean("show"))
             "join_failed" -> BridgeEvent.JoinFailed(o.optString("why"))
             "peers" -> BridgeEvent.Peers(peers(o.optJSONArray("peers")))
             "revoked" -> BridgeEvent.Revoked(o.optString("id"), o.optBoolean("changed"))
@@ -167,7 +169,8 @@ object BridgeWire {
     private fun JSONObject.stringOrNull(name: String): String? = if (has(name) && !isNull(name)) optString(name) else null
     private fun JSONObject.longOrNull(name: String): Long? = if (has(name) && !isNull(name)) optLong(name) else null
 
-    fun open(ttlSecs: Int = DEFAULT_TICKET_SECS) = line("open") { put("ttl_secs", ttlSecs) }
+    /** [show]: add a phone. The one that pairs on this code is also let show this HQ, on the same confirm. */
+    fun open(ttlSecs: Int = DEFAULT_TICKET_SECS, show: Boolean = false) = line("open") { put("ttl_secs", ttlSecs); if (show) put("show", true) }
     fun cancel() = line("cancel")
     fun digits(value: String) = line("digits") { put("value", value) }
     fun join(link: String) = line("join") { put("link", link) }
@@ -197,7 +200,7 @@ object BridgeWire {
     /** On the phone that holds HQ: let the paired phone [id] show it, or stop letting it. */
     fun followAllow(id: String, allow: Boolean) = line("follow_allow") { put("id", id); put("allow", allow) }
     /** On the phone that shows another's HQ: ask the paired hub [id] for its sign-in and a port to its web app. */
-    fun followRequest(id: String) = line("follow_request") { put("id", id) }
+    fun followRequest(id: String, waitSecs: Int = 0) = line("follow_request") { put("id", id); if (waitSecs > 0) put("wait_secs", waitSecs) }
     fun followStop() = line("follow_stop")
     fun warmPull() = line("warm_pull")
     fun handoverRequest(id: String) = line("handover_request") { put("id", id) }

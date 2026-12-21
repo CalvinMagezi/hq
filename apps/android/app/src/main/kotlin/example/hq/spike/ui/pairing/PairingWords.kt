@@ -2,7 +2,9 @@ package example.hq.spike.ui.pairing
 
 import example.hq.spike.bridge.BridgePeer
 import example.hq.spike.bridge.BridgeState
+import example.hq.spike.bridge.FollowState
 import example.hq.spike.bridge.TicketEnd
+import example.hq.spike.bridge.TicketShow
 
 /** The words of the pairing screens. Pure, so each sentence is tested from the state that makes it. */
 object PairingWords {
@@ -10,6 +12,11 @@ object PairingWords {
     const val INTRO = "The bridge is built into HQ. There is nothing else to install and no account to make. A device you pair connects to this phone directly and encrypted. Only devices you pair here can."
     const val SHOW_TITLE = "Show a code"
     const val SHOW_HELP = "On the other device, scan this code, or paste the link."
+    const val ADD_PHONE = "Add a phone"
+    const val SHOW_HELP_PHONE = "On the new phone, scan this code, or paste the link. Then type here the six digits it shows. That one step also lets it show this HQ."
+    const val DIGITS_HELP_SHOW = "Type these six digits on the other phone. It pairs only if they match, and then this phone opens its HQ."
+    const val ADDED_LINE = "It will open this HQ in a moment. HQ restarts once for that."
+    const val OPENING_ITS_HQ = "Opening its HQ. It restarts once to let this phone in, which can take a minute."
     const val SCAN_TITLE = "Scan a code"
     const val SCAN_HELP = "Point the camera at the code on the other device."
     const val NOT_OURS = "That is not an HQ pairing code."
@@ -162,17 +169,30 @@ object PairingWords {
         return "%d:%02d".format(total / SECONDS_PER_MINUTE, total % SECONDS_PER_MINUTE)
     }
 
-    fun wants(name: String, joiner: String): String = "“${name.ifBlank { "A device" }}” (${PairLink.shortId(joiner)}) wants to pair. $TYPE_HELP"
+    fun wants(name: String, joiner: String, show: Boolean = false): String =
+        "“${name.ifBlank { "A device" }}” (${PairLink.shortId(joiner)}) wants to pair. $TYPE_HELP" +
+            if (show) " This also lets it show your HQ: your chat and notes." else ""
 
-    fun ended(e: TicketEnd): String = when (e) {
-        TicketEnd.Paired -> "Paired."
+    fun ended(e: TicketEnd, show: TicketShow? = null): String = when (e) {
+        TicketEnd.Paired -> when (show) {
+            null -> "Paired."
+            TicketShow.Allowed -> "Paired. $ADDED_LINE"
+            is TicketShow.Refused -> "Paired, but it was not let show this HQ: ${show.why}"
+        }
         TicketEnd.Declined -> "The digits did not match, so nothing was paired. Show a new code to try again."
         TicketEnd.TooLate -> "The other device gave up waiting. Show a new code to try again."
         TicketEnd.Expired -> "The code ran out. Show a new one."
         TicketEnd.Failed -> "Could not make a code. Try again."
     }
 
-    fun joined(name: String, id: String): String = "Paired with “${name.ifBlank { "a device" }}” (${PairLink.shortId(id)}). Check that this is the device you meant."
+    fun joined(name: String, id: String, show: Boolean = false, follow: FollowState = FollowState.Idle): String {
+        val who = "Paired with “${name.ifBlank { "a device" }}” (${PairLink.shortId(id)})."
+        if (!show) return "$who Check that this is the device you meant."
+        return when (follow) {
+            is FollowState.Failed -> "$who But its HQ did not open: ${follow.why} You can try again from its row under Pair a device."
+            else -> "$who $OPENING_ITS_HQ"
+        }
+    }
 
     fun peerLine(p: BridgePeer, nowSecs: Long): String {
         val seen = p.lastSeenAt?.let { "seen ${ago(nowSecs - it)}" } ?: "not seen yet"

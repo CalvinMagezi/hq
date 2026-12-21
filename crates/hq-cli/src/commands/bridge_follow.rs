@@ -15,8 +15,11 @@ use hq_core::config::{HqConfig, MAX_FOLLOWERS};
 use hq_db::bridge as peers;
 use hq_tools::{config_edit::commit, task_lifecycle_settings::edit_config_text};
 use serde_json::json;
-use std::path::Path;
-use std::sync::Arc;
+use std::{
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 /// The service on the hub that serves its web app to paired devices.
 const WEB: &str = "web";
@@ -71,6 +74,33 @@ pub(super) fn write_followers_with(
     commit(path, &text).map(drop)
 }
 
+/// Adds `peer` to `bridge.followers` in the config at `path`, and opens the web door too when none
+/// is set. Returns whether the file changed: a phone already listed needs no restart of HQ.
+pub(super) fn allow_in(path: &Path, peer: &str) -> Result<bool> {
+    let config = HqConfig::load_from_path(path).unwrap_or_default();
+    let listed = config
+        .bridge
+        .followers
+        .iter()
+        .any(|c| c.trim().eq_ignore_ascii_case(peer));
+    if listed && config.bridge.web_listen.is_some() {
+        return Ok(false);
+    }
+    let next = changed_list(&config.bridge.followers, peer, true)?;
+    let listen = config
+        .bridge
+        .web_listen
+        .is_none()
+        .then_some(DEFAULT_WEB_LISTEN);
+    write_followers_with(path, &next, listen)?;
+    Ok(true)
+}
+
+/// How long one ask for the hub's sign-in may be repeated at most.
+const MAX_WAIT: Duration = Duration::from_secs(120);
+/// Between two asks while the hub has not listed this phone yet.
+const ASK_PAUSE: Duration = Duration::from_secs(3);
+
 impl Control {
     /// Lets a paired phone show this HQ, or stops letting it. Takes effect when HQ restarts.
     pub(super) async fn follow_allow(&self, id: String, allow: bool) {
@@ -82,12 +112,13 @@ impl Control {
             if !peers::is_paired(self.bridge.db(), &peer.to_string())? {
                 bail!("that device is not paired with this phone");
             }
-            let config = HqConfig::load().unwrap_or_default();
+            let path = &self.provision.config;
+            let config = HqConfig::load_from_path(path).unwrap_or_default();
             let next = changed_list(&config.bridge.followers, &peer.to_string(), allow)?;
             // Letting a phone show this HQ also opens the door it shows it through, once.
             let listen =
                 (allow && config.bridge.web_listen.is_none()).then_some(DEFAULT_WEB_LISTEN);
-            write_followers_with(&HqConfig::config_file_path(), &next, listen)?;
+            write_followers_with(path, &next, listen)?;
             Ok(peer.to_string())
         })();
         match result {
@@ -101,25 +132,50 @@ impl Control {
         }
     }
 
+    /// The phone that just paired on a ticket made for adding a phone may show this HQ. `Ok(true)`
+    /// means the list changed, so HQ has to start again to offer the sign-in.
+    pub(super) fn let_it_show(&self, joiner: &str) -> Result<bool> {
+        let peer: EndpointId = joiner
+            .parse()
+            .map_err(|_| anyhow!("that is not a device id"))?;
+        allow_in(&self.provision.config, &peer.to_string())
+    }
+
     /// Asks the paired hub for its sign-in and opens the loopback port that reaches its web app.
-    pub(super) async fn follow_request(self: &Arc<Self>, id: String) {
-        match self.open_follow(id.trim()).await {
-            Ok((port, token)) => {
-                self.emit(json!({"event": "follow_given", "port": port, "token": token}))
-                    .await
+    /// With `wait_secs` it asks again every few seconds until the hub gives it, since a hub lists
+    /// a phone it has just paired only when HQ starts again.
+    pub(super) fn follow_request(self: &Arc<Self>, id: String, wait_secs: Option<u64>) {
+        let me = self.clone();
+        let wait = Duration::from_secs(wait_secs.unwrap_or(0)).min(MAX_WAIT);
+        let task = tokio::spawn(async move {
+            match me.ask_hub(id.trim(), wait).await {
+                Ok((port, token)) => {
+                    me.emit(json!({"event": "follow_given", "port": port, "token": token}))
+                        .await
+                }
+                Err(e) => me.fail("follow_request", format!("{e:#}")).await,
             }
-            Err(e) => self.fail("follow_request", format!("{e:#}")).await,
+        });
+        if let Some(old) = self.slots.lock().unwrap().follow_ask.replace(task) {
+            old.abort();
         }
     }
 
-    async fn open_follow(self: &Arc<Self>, id: &str) -> Result<(u16, String)> {
+    async fn ask_hub(self: &Arc<Self>, id: &str, wait: Duration) -> Result<(u16, String)> {
         let peer: EndpointId = id.parse().map_err(|_| anyhow!("that is not a device id"))?;
         let peer = peer.to_string();
         let peer_key = peer.clone();
         if !peers::is_paired(self.bridge.db(), &peer)? {
             bail!("that device is not paired with this phone");
         }
-        let grant = hq_bridge::follow::fetch_grant(&self.bridge, &peer).await?;
+        let until = Instant::now() + wait;
+        let grant = loop {
+            match hq_bridge::follow::fetch_grant(&self.bridge, &peer).await {
+                Ok(grant) => break grant,
+                Err(_) if Instant::now() + ASK_PAUSE < until => tokio::time::sleep(ASK_PAUSE).await,
+                Err(e) => return Err(e),
+            }
+        };
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
         let port = listener.local_addr()?.port();
         let task = tokio::spawn(hq_bridge::run_forward(
@@ -142,14 +198,17 @@ impl Control {
 
     /// Closes the port that reaches the hub's web app.
     pub(super) async fn follow_stop(&self) {
-        let task = {
+        let (task, ask) = {
             let mut slots = self.slots.lock().unwrap();
             slots.grant = None;
             if let Some(watch) = slots.watch.take() {
                 watch.abort();
             }
-            slots.follow.take()
+            (slots.follow.take(), slots.follow_ask.take())
         };
+        if let Some(ask) = ask {
+            ask.abort();
+        }
         let was_open = task.is_some();
         if let Some(task) = task {
             task.abort();
@@ -241,5 +300,49 @@ mod tests {
         let v: serde_yaml::Value =
             serde_yaml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(v["bridge"]["followers"][0].as_str(), Some(id(3).as_str()));
+    }
+
+    #[test]
+    fn adding_a_phone_lists_it_once_and_opens_the_door() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yaml");
+        std::fs::write(&path, "model: x\n").unwrap();
+        let (a, b) = (id(1), id(2));
+        assert!(
+            allow_in(&path, &a).unwrap(),
+            "the first add changes the file"
+        );
+        assert!(
+            !allow_in(&path, &a.to_uppercase()).unwrap(),
+            "a phone already listed changes nothing, so HQ is not restarted for it"
+        );
+        assert!(allow_in(&path, &b).unwrap());
+        let v: serde_yaml::Value =
+            serde_yaml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let listed: Vec<&str> = v["bridge"]["followers"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .filter_map(|i| i.as_str())
+            .collect();
+        assert_eq!(listed, vec![a.as_str(), b.as_str()]);
+        assert_eq!(v["bridge"]["web_listen"].as_str(), Some(DEFAULT_WEB_LISTEN));
+        assert_eq!(v["model"].as_str(), Some("x"));
+    }
+
+    #[test]
+    fn adding_a_phone_keeps_a_door_the_owner_set_and_obeys_the_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yaml");
+        std::fs::write(&path, "bridge:\n  web_listen: 127.0.0.1:6000\n").unwrap();
+        assert!(allow_in(&path, &id(1)).unwrap());
+        let v: serde_yaml::Value =
+            serde_yaml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(v["bridge"]["web_listen"].as_str(), Some("127.0.0.1:6000"));
+        for n in 2..=MAX_FOLLOWERS {
+            allow_in(&path, &id(n)).unwrap();
+        }
+        let full = allow_in(&path, &id(99)).unwrap_err().to_string();
+        assert!(full.contains("remove one first"), "{full}");
     }
 }

@@ -138,7 +138,10 @@ class AnswerReceiver : BroadcastReceiver() {
                     post("/api/harness-sessions/$session/send", JSONObject().put("keys", JSONArray().put(key)), target, deadline) { keySent = true }
                 }
                 // From the lock screen HQ checks again that this is still a small, young, plain approval (403 when not).
-                post("/api/notifications/$itemId/action", JSONObject().put("action", answer).also { if (lock) it.put("from", "lock") }, target, deadline)
+                // `from` names where the answer came from so HQ checks it against what that place was offered. The shade and the watch name
+                // themselves only for an approval HQ judged (older HQs do not know the word).
+                val place = if (lock) "lock" else intent.getStringExtra(FROM)
+                post("/api/notifications/$itemId/action", JSONObject().put("action", answer).also { if (place != null) it.put("from", place) }, target, deadline)
                 val at = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))
                 val helper = kind == CardKind.HelperAsks.name && session != null
                 nm.notify(nid, say(context, AnswerWords.answered(w, helper, answer == "approve", AnswerWords.asker(title), at), null))
@@ -146,7 +149,7 @@ class AnswerReceiver : BroadcastReceiver() {
                 // Once the key is in, a retry must not send it again: it would land on whatever the helper asks next.
                 if (keySent) nm.notify(nid, say(context, AnswerWords.sentNotRecorded(w), null))
                 // HQ said this one needs a look at the phone: that is not a failure to try again, it is Open.
-                else if (lock && answer == "approve" && e.message == "status 403") nm.notify(nid, say(context, AnswerWords.Say(context.getString(R.string.notice_lock_look_title), context.getString(R.string.notice_lock_look_body)), null))
+                else if ((lock || intent.getStringExtra(FROM) != null) && answer == "approve" && e.message == "status 403") nm.notify(nid, say(context, AnswerWords.Say(context.getString(R.string.notice_lock_look_title), context.getString(R.string.notice_lock_look_body)), null))
                 else nm.notify(nid, say(context, failure(context, e), intent))
             } finally {
                 AlertPoster.answeredNow(id)
@@ -387,6 +390,7 @@ class AnswerReceiver : BroadcastReceiver() {
         private const val DIALOG = "dialog"
         private const val WRIST = "wrist"
         private const val LOCK = "lock"
+        private const val FROM = "from"
         private const val BATCH = "batch"
         private const val IDS = "ids"
         private const val ASKED = "asked_at"
@@ -427,11 +431,16 @@ class AnswerReceiver : BroadcastReceiver() {
             return PendingIntent.getBroadcast(c, (BATCH + ids.joinToString(",")).hashCode(), i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         }
 
-        fun intent(c: Context, card: InboxCard, answer: String, wrist: Boolean = false, lock: Boolean = false): PendingIntent {
+        fun intent(c: Context, card: InboxCard, answer: String, wrist: Boolean = false, lock: Boolean = false, shade: Boolean = false): PendingIntent {
             val i = Intent(c, AnswerReceiver::class.java).putExtra(ID, card.id).putExtra(ANSWER, answer).putExtra(SESSION, card.sessionId)
                 .putExtra(KIND, card.kind.name).putExtra(TITLE, card.title).putExtra(EXCERPT, card.excerpt.joinToString("\n")).putExtra(DIALOG, card.dialog != null)
                 .putExtra(WRIST, wrist).putExtra(LOCK, lock).putExtra(ASKED, card.createdAt)
-            return PendingIntent.getBroadcast(c, (card.id + answer + wrist + lock).hashCode(), i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            // Only an approval HQ judged names its place (the lock screen always does, as before).
+            if (card.reach != null) when {
+                wrist -> i.putExtra(FROM, "wrist")
+                shade -> i.putExtra(FROM, "shade")
+            }
+            return PendingIntent.getBroadcast(c, (card.id + answer + wrist + lock + shade).hashCode(), i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         }
     }
 }

@@ -24,7 +24,8 @@ data class HqState(
     /** Up to three open questions HQ asked (`ask_owner`), newest first; a one-tap answer is offered only where the server allowed it. */
     val askItems: List<AskItem> = emptyList(),
 ) {
-    data class ApprovalItem(val id: String, val helper: String, val summary: String)
+    /** [reach] is HQ's word for the launcher card (`allow`, `decline` or `open`); null when HQ does not judge this request, which keeps Approve and Deny. */
+    data class ApprovalItem(val id: String, val helper: String, val summary: String, val reach: String? = null)
     /** [questionId] and [options] are set only for a low-risk one-question ask, so the launcher shows buttons only where one tap is safe. */
     data class AskItem(val id: String, val title: String, val questionId: String? = null, val options: List<AskChoice> = emptyList())
     data class AskChoice(val id: String, val label: String)
@@ -67,7 +68,7 @@ data class HqState(
         put("approvals", approvals)
         put("newestApproval", newestApproval ?: JSONObject.NULL)
         put("approvalItems", JSONArray(approvalItems.map { a ->
-            JSONObject().put("id", a.id).put("helper", a.helper).put("summary", a.summary)
+            JSONObject().put("id", a.id).put("helper", a.helper).put("summary", a.summary).apply { if (a.reach != null) put("reach", a.reach) }
         }))
         put("approvalErrorAt", approvalErrorAt)
         put("recentNotes", JSONArray(recentNotes.map { n ->
@@ -118,7 +119,7 @@ data class HqState(
                 updatedAtMs = o.optLong("updatedAt"),
                 control = controlFrom(o.optJSONObject("control")),
                 approvalItems = listOfObjects(o.optJSONArray("approvalItems")).mapNotNull {
-                    ApprovalItem(it.optString("id").ifBlank { return@mapNotNull null }, it.optString("helper"), it.optString("summary"))
+                    ApprovalItem(it.optString("id").ifBlank { return@mapNotNull null }, it.optString("helper"), it.optString("summary"), it.optString("reach").ifBlank { null })
                 },
                 approvalErrorAt = o.optLong("approvalErrorAt"),
                 recentNotes = listOfObjects(o.optJSONArray("recentNotes")).mapNotNull {

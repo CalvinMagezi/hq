@@ -226,7 +226,9 @@ private fun Home(vm: PairingViewModel, ui: PairingUi, bridge: BridgeState) {
         RelayRow()
         BatteryNotice(bridge)
         Spacer(Modifier.height(20.dp))
-        PillButton("Show a code", tag = "show-code") { vm.showCode() }
+        PillButton(PairingWords.ADD_PHONE, tag = "add-phone") { vm.addPhone() }
+        Spacer(Modifier.height(12.dp))
+        PillButton("Show a code", primary = false, tag = "show-code") { vm.showCode() }
         Spacer(Modifier.height(12.dp))
         PillButton("Scan a code", primary = false, tag = "scan-code") { vm.go(PairingScreen.Scan) }
         Spacer(Modifier.height(12.dp))
@@ -449,13 +451,13 @@ private fun Show(vm: PairingViewModel, ui: PairingUi, bridge: BridgeState) {
         val end = bridge.ticketEnd
         when {
             request != null -> {
-                Body(PairingWords.wants(request.name, request.joiner), Modifier.testTag("wants"))
+                Body(PairingWords.wants(request.name, request.joiner, ticket?.show == true), Modifier.testTag("wants"))
                 DigitsField(ui.typed, vm::typeDigits)
                 Spacer(Modifier.height(16.dp))
                 PillButton("Pair", enabled = ui.typed.length == PairingWords.DIGITS_LENGTH, tag = "pair-digits") { vm.submitDigits() }
             }
             ticket != null -> {
-                Body(PairingWords.SHOW_HELP)
+                Body(if (ticket.show) PairingWords.SHOW_HELP_PHONE else PairingWords.SHOW_HELP)
                 Spacer(Modifier.height(16.dp))
                 QrImage(ticket.link)
                 Text(PairingWords.countdown(ticket.endsAt - now), style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.fillMaxWidth().padding(top = 12.dp).testTag("countdown"), textAlign = TextAlign.Center)
@@ -465,7 +467,7 @@ private fun Show(vm: PairingViewModel, ui: PairingUi, bridge: BridgeState) {
                 PillButton("Stop pairing", primary = false, tag = "cancel-code") { vm.home() }
             }
             end != null -> {
-                Body(PairingWords.ended(end), Modifier.testTag("ended"))
+                Body(PairingWords.ended(end, bridge.ticketShow), Modifier.testTag("ended"))
                 Spacer(Modifier.height(16.dp))
                 PillButton("Show a new code", tag = "show-new") { vm.showCode() }
                 Spacer(Modifier.height(12.dp))
@@ -653,13 +655,16 @@ private fun Joining(vm: PairingViewModel, bridge: BridgeState, repeatLink: Boole
         when (val join = bridge.join) {
             JoinState.Idle, JoinState.Connecting -> Body(if (bridge.running) "Connecting to the other device…" else "Starting…")
             is JoinState.ShowDigits -> {
-                Body(PairingWords.DIGITS_HELP)
+                Body(if (join.show) PairingWords.DIGITS_HELP_SHOW else PairingWords.DIGITS_HELP)
                 Text(join.value, style = HqType.H2.copy(fontSize = codeSize(44), letterSpacing = 0.3.em, fontFamily = FontFamily.Monospace), color = Mts.Ink, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp).testTag("shown-digits"))
             }
             is JoinState.Done -> {
-                Body(PairingWords.joined(join.name, join.id), Modifier.testTag("joined"))
+                // Added as a phone for the other one's HQ: the page opens as soon as that phone has let this one in.
+                if (join.show) LaunchedEffect(bridge.follow) { if (bridge.follow is FollowState.Showing) vm.openItsHq() }
+                Body(PairingWords.joined(join.name, join.id, join.show, bridge.follow), Modifier.testTag("joined"))
                 Spacer(Modifier.height(16.dp))
-                PillButton("Done", tag = "joined-done") { vm.home() }
+                if (join.show && bridge.follow !is FollowState.Failed) PillButton(PairingWords.FOLLOW_STOP, primary = false, tag = "joined-own") { vm.showOwnHq() }
+                else PillButton("Done", tag = "joined-done") { vm.home() }
             }
             is JoinState.Failed -> {
                 Body(PairingWords.joinFailed(join.why, bridge.relay), Modifier.testTag("join-failed"))
