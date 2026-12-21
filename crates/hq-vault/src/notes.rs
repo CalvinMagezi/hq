@@ -127,7 +127,11 @@ pub(crate) fn write_note(vault_path: &Path, rel_path: &str, note: &Note) -> Resu
         std::fs::create_dir_all(parent)?;
     }
 
-    let raw = frontmatter::serialize(&note.frontmatter, &note.content)?;
+    // A note that exists keeps its key order, its comments and how its lists were written.
+    let raw = match std::fs::read_to_string(&full_path) {
+        Ok(original) => frontmatter::serialize_over(&original, &note.frontmatter, &note.content)?,
+        Err(_) => frontmatter::serialize(&note.frontmatter, &note.content)?,
+    };
     write_atomic(&full_path, raw.as_bytes())?;
     debug!(path = %rel_path, "wrote note");
     Ok(())

@@ -83,7 +83,9 @@ impl HqTool for VaultWriteNoteTool {
     }
 
     fn description(&self) -> &str {
-        "Write or overwrite a markdown note in the vault. Atomically updates FTS search index and token \
+        "Write or overwrite a markdown note in the vault. Replaces the text; properties already on the note \
+         that you do not pass (audience, status, review_by) are kept, so remove one with \
+         vault_frontmatter_update. Atomically updates FTS search index and token \
          cache. For knowledge/reference material, not actionable work: an item that needs a status and an \
          owner belongs in the native task system instead (task_create), or promote an existing note with \
          task_create_from_note."
@@ -171,6 +173,16 @@ impl HqTool for VaultWriteNoteTool {
                 &path,
                 &args,
                 || {
+                    let mut note = note;
+                    // Replacing a note replaces its text, not the properties it carries that the
+                    // caller did not mention (`audience`, `review_by`, `status`): those stay unless
+                    // `vault_frontmatter_update` removes them. Read under the note lock, so a
+                    // property another writer added a moment ago is not lost either.
+                    if let Ok(existing) = vault.read_note(&path) {
+                        for (key, value) in existing.frontmatter {
+                            note.frontmatter.entry(key).or_insert(value);
+                        }
+                    }
                     vault.write_note(&path, &note)?;
                     sync_note_index_and_cache(db.as_ref(), &path, &content, &title, &tags);
                     Ok(())
@@ -414,6 +426,28 @@ mod note_parts_tests {
             Some("draft")
         );
         assert!(note.content.starts_with("# Edge notes"), "{}", note.content);
+    }
+
+    #[tokio::test]
+    async fn replacing_a_note_keeps_the_properties_the_caller_did_not_mention() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Arc::new(VaultClient::new(dir.path().to_path_buf()).unwrap());
+        let rel = "Notebooks/Plan.md";
+        std::fs::create_dir_all(dir.path().join("Notebooks")).unwrap();
+        std::fs::write(
+            dir.path().join(rel),
+            "---\n# by hand\ntitle: Plan\naudience: private\nreview_by: 2027-01-31\n---\n\nold\n",
+        )
+        .unwrap();
+        VaultWriteNoteTool::new(vault.clone())
+            .execute(json!({"path": rel, "title": "Plan", "content": "new body"}))
+            .await
+            .unwrap();
+        let raw = std::fs::read_to_string(dir.path().join(rel)).unwrap();
+        assert!(raw.contains("audience: private"), "{raw}");
+        assert!(raw.contains("review_by: 2027-01-31"), "{raw}");
+        assert!(raw.contains("# by hand"), "{raw}");
+        assert!(raw.ends_with("new body"), "{raw}");
     }
 
     #[test]
