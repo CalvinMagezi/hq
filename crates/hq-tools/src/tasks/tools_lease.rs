@@ -75,6 +75,18 @@ pub(super) fn is_outside_agent(args: &Value) -> bool {
         })
 }
 
+/// For an outside agent HQ can name: its proved actor id and the short name tasks are assigned
+/// to it by (`pr_codex` is `codex`). `None` for the owner, helpers and any caller with no proved
+/// actor, which still name their own queue.
+fn own_queue_names(args: &Value) -> Option<(String, String)> {
+    if !is_outside_agent(args) {
+        return None;
+    }
+    let proved = proved_actor(args)?;
+    let short = proved.strip_prefix("pr_").unwrap_or(&proved).to_string();
+    Some((proved, short))
+}
+
 /// A lease is a lock for outside agents: while another agent holds a live lease on a task, a
 /// write to the task from one that does not hold it is refused, saying who holds it and since
 /// when. A lease that goes silent closes on its own after the lease time, so a crashed agent
@@ -644,6 +656,12 @@ impl HqTool for TaskNextTool {
     }
     async fn execute(&self, args: Value) -> Result<Value> {
         let mut actor = arg_str(&args, "actor");
+        // A key HQ can name takes work from its own queue only: it works under its proved name,
+        // and asking for another agent's queue is a read (`task_list`), not a claim.
+        let own_queue = own_queue_names(&args);
+        if let Some((proved, _)) = &own_queue {
+            actor = proved.clone();
+        }
         // Someone who names the queue they want has said who they are; a fresh agent often sends only that.
         if actor.trim().is_empty() {
             actor = opt_str(&args, "assignee").unwrap_or_default();
@@ -651,7 +669,18 @@ impl HqTool for TaskNextTool {
         if actor.trim().is_empty() {
             bail!("actor is required: name yourself, for example your agent name");
         }
-        let assignee = opt_str(&args, "assignee").unwrap_or_else(|| actor.clone());
+        let mut assignee = opt_str(&args, "assignee").unwrap_or_else(|| actor.clone());
+        if let Some((proved, short)) = &own_queue {
+            let asked = assignee.trim();
+            if asked.eq_ignore_ascii_case(proved) || asked.eq_ignore_ascii_case(short) {
+                // Both spellings are the caller's own; tasks are assigned by the short name.
+            } else if opt_str(&args, "assignee").is_some() {
+                bail!(
+                    "task_next takes work from your own queue ({short}); to see {asked}'s queue use task_list with assignee"
+                );
+            }
+            assignee = short.clone();
+        }
         let actor = lease_actor(&args, &actor)?;
         let scoped = crate::harness_session::is_tasks_scope(&args);
         let include_unassigned = args
