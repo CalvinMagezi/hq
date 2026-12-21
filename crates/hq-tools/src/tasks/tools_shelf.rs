@@ -47,6 +47,15 @@ fn check_ids(db: &Database, args: &Value, ids: &[String]) -> Result<()> {
     })
 }
 
+/// A helper or an outside caller (the connector) may tidy its view but never release work the
+/// owner or a rule set aside. The owner's chat, the web and the CLI carry neither marker.
+fn from_outside(args: &Value) -> bool {
+    crate::harness_session::caller_session(args).is_some()
+        || args
+            .get(crate::harness_session::CONNECTOR_ARG)
+            .is_some_and(|v| v.as_str().is_none_or(|s| !s.is_empty()))
+}
+
 fn refuse_launched_agent(args: &Value) -> Result<()> {
     if crate::harness_session::caller_session(args).is_some() {
         bail!("a launched agent may shelve its own tasks only; ask the owner to do this");
@@ -68,11 +77,12 @@ impl HqTool for TaskShelveTool {
         "task_shelve"
     }
     fn description(&self) -> &str {
-        "Tidy the owner's task views: hide tasks from the web lists without changing them. A \
-         shelved task keeps its status, dependencies, links and place in the queue, and task_get, \
-         task_claim and task_update work on it as before. Claiming or reopening a shelved task \
-         brings it back. task_list shows shelved tasks unless you pass shelf=exclude. Not a \
-         deletion; task_unshelve undoes it. A task someone is working on is skipped."
+        "Set tasks aside: hide them from the web lists and, when they are open, park them so the \
+         queue never offers them and nobody can claim them. A parked task keeps its status, \
+         dependencies and links, and task_get still shows it with hold=parked. Neither a claim on \
+         a neighbour nor a status change on its list brings it back; only the owner (or a rule that \
+         names itself) lifts it with task_unshelve. task_list shows shelved tasks unless you pass \
+         shelf=exclude. Not a deletion. A task someone is working on is skipped."
     }
     fn parameters(&self) -> Value {
         json!({
@@ -104,8 +114,10 @@ impl HqTool for TaskUnshelveTool {
         "task_unshelve"
     }
     fn description(&self) -> &str {
-        "Put shelved tasks back in the owner's task lists. Undoes task_shelve and \
-         task_shelve_completed; pass the ids they returned in `changed`."
+        "Put shelved tasks back in the owner's task lists, and lift the park that task_shelve set \
+         on open ones. Undoes task_shelve and task_shelve_completed; pass the ids they returned in \
+         `changed`. A helper or a connector may not lift a parked or proposed task: it is skipped \
+         and reported, and the owner decides."
     }
     fn parameters(&self) -> Value {
         json!({
@@ -122,7 +134,14 @@ impl HqTool for TaskUnshelveTool {
     async fn execute(&self, args: Value) -> Result<Value> {
         let ids = id_list(&args)?;
         check_ids(&self.db, &args, &ids)?;
-        let out = self.db.with_conn(|c| t::unshelve_tasks(c, &ids))?;
+        let lifter = if from_outside(&args) {
+            None
+        } else {
+            Some("owner")
+        };
+        let out = self
+            .db
+            .with_conn(|c| t::unshelve_tasks_as(c, &ids, lifter))?;
         Ok(outcome_json(&out))
     }
 }

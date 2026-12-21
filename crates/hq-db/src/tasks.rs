@@ -247,9 +247,14 @@ pub struct Task {
     #[serde(serialize_with = "crate::wire_time::utc_opt")]
     pub archived_at: Option<String>,
     /// UTC timestamp the owner shelved it. `None` = shown. Display only: a shelved task
-    /// stays in the queue and the graph and can be claimed, changed and linked as usual.
+    /// stays in the graph and can be changed and linked as usual. Whether the queue offers it
+    /// is `hold`'s business, not this column's.
     #[serde(serialize_with = "crate::wire_time::utc_opt")]
     pub shelved_at: Option<String>,
+    /// `parked` or `proposed`: kept out of the queue, the open counts and the stale pass, and
+    /// refused a claim, until the owner or a named rule lifts it. `None` = a normal task.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hold: Option<String>,
     /// Caller-supplied idempotency key, unique within the task's space.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub external_id: Option<String>,
@@ -447,6 +452,11 @@ mod checkpoints;
 mod crud;
 mod due;
 mod handover;
+mod hold;
+#[cfg(test)]
+mod hold_tests;
+#[cfg(test)]
+mod hygiene_tests;
 mod leases;
 mod links;
 mod messages;
@@ -488,6 +498,7 @@ pub use checkpoints::*;
 pub use crud::*;
 pub use due::*;
 pub use handover::*;
+pub use hold::*;
 pub use leases::*;
 pub use links::*;
 pub use messages::*;

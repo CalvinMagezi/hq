@@ -388,6 +388,10 @@ fn apply_update(
         );
     }
     validate_patch(conn, &current, patch)?;
+    // Work cannot start on a task the owner or a rule set aside; lift the hold first.
+    if current.hold.is_some() && patch.status.as_deref() == Some(STATUS_IN_PROGRESS) {
+        hold::refuse_if_held(&current)?;
+    }
     // The one edge into complete is guarded: when verification is enforced for the task's tier,
     // only a passing verdict or the owner may take it there.
     let completion =

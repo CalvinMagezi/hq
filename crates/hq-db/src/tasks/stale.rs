@@ -58,7 +58,8 @@ fn stale_rows(
              SELECT t.id, t.display_id, t.title, t.initiative_id, \
                     {activity} AS last_activity \
              FROM tasks t \
-             WHERE t.status = 'in_progress' AND t.archived_at IS NULL AND (?2 IS NULL OR t.id = ?2) \
+             WHERE t.status = 'in_progress' AND t.archived_at IS NULL AND t.hold IS NULL \
+               AND (?2 IS NULL OR t.id = ?2) \
                AND NOT EXISTS (SELECT 1 FROM task_work_sessions s WHERE s.task_id = t.id AND s.ended_at IS NULL) \
          ) WHERE last_activity < datetime('now', ?1) ORDER BY last_activity LIMIT {limit}"
     ))?;
