@@ -93,6 +93,25 @@ lighter lanes), not a ranking of what any vendor is good at: set your own. An ag
 delegating with `harness: "auto"` chooses the same way among its own agent and the ones in
 `agent_host.teams.harnesses`; with none listed that is its own agent.
 
+### Choosing the computer (`agent_host.placement`)
+
+With more than one computer paired, a start that names no `host` is scored
+(`harness_session/placement.rs`) against what each computer last said about itself
+(`host.facts`, the machine registry; `hq machines list`). First the hard stops, each said in the
+reply's `placed.passed_over`: the machine is not set up as a helper host (when the owner gave it
+roles that leave `helper_host` out), it did not answer its last look, the agent the start needs is
+not usable on it, it may not hold the folder, its free disk is under `placement.min_free_gib`
+(default 5 GB, doubled for heavy work), its memory is under critical pressure, or its battery is
+under 20% and off a charger. Then a score over the rest: the owner's `placement.repo_hosts` pick and
+the machine's `priority` (lower first), the default computer, headroom (disk, memory, load), power,
+a metered link, heat and the helpers already running there. Facts older than 30 minutes, or never
+taken, count for nothing: unknown is not a reason. A start that fits nowhere fails with words
+`choose::is_lane_wait` recognises ("no computer can take"), so the pipeline's refill queue retries
+it. Naming a `host` is always obeyed; a delegation stays on its lead's computer; with one computer,
+or no computer with a usable agent, nothing changes. A start in a folder is moved only to the
+default computer, a computer named in `repo_hosts`, or one that can be asked and holds the folder,
+so a move never makes a new folder-approval card. Off with `agent_host.placement.enabled: false`.
+
 ### A helper that sits still, and one lost with its computer
 
 - **Sitting still.** After `agent_host.stall_minutes` of an unchanged screen: a helper at a sign-in,
