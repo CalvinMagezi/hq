@@ -73,6 +73,8 @@ object PairingWords {
     const val FOLLOW_NOT_SENT = "Could not change that. Pairing is off. Switch it on and try again."
     const val FOLLOW_ASKING = "Asking that phone for its HQ. It has to be on, paired, and have said it may show its HQ here."
     const val FOLLOW_IDLE = "This phone shows its own HQ."
+    const val FOLLOW_FRONT_TITLE = "Your HQ"
+    const val FOLLOW_FRONT_OWN = "Use this phone's own HQ for now"
     const val MOVE_BUTTON = "Move HQ to this phone"
     const val MOVE_TITLE = "Move HQ to this phone?"
     const val MOVE_WARNING = "The other phone turns its HQ down and takes a last backup, then this phone replaces what it has with that backup and runs HQ. Nothing written before the move is lost. The other phone then shows this one. Type the seven backup words to open the backup. They are used once and not kept."

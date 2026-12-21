@@ -40,7 +40,7 @@ object BridgeSupervisor {
     /** The paired phone whose HQ this phone shows: one device id on one line, absent while it shows its own. */
     private const val FOLLOW_FILE = "follow"
     /** How long a phone that was just added keeps asking: the hub lists it only when its HQ has started again. */
-    private const val FOLLOW_WAIT_SECS = 90
+    const val FOLLOW_WAIT_SECS = 90
     private const val FOLLOW_ID_CHARS = 64
 
     private val flow = MutableStateFlow(BridgeState())
