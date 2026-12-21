@@ -5,9 +5,9 @@ import android.os.Build
 import android.util.Log
 import example.hq.spike.HubService
 import example.hq.spike.KeyVault
-import java.io.BufferedReader
 import java.io.File
-import java.io.InputStreamReader
+import java.io.IOException
+import java.io.InputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -273,12 +273,8 @@ object BridgeSupervisor {
         try {
             net.start()
             power.start()
-            BufferedReader(InputStreamReader(child.inputStream, Charsets.UTF_8)).use { reader ->
-                while (gen == generation.get()) {
-                    val line = reader.readLine() ?: break
-                    // A line read just as the run was stopped belongs to a run nobody is looking at.
-                    if (gen != generation.get() || handle(context, line)) break
-                }
+            readBridgeLines(child.inputStream, { gen == generation.get() }) { line ->
+                handle(context, line)
             }
         } finally {
             net.stop()
@@ -287,6 +283,21 @@ object BridgeSupervisor {
             // A run that was stopped on purpose must not mark a newer run as stopped.
             if (gen == generation.get()) flow.update(BridgeReducer::stopped)
             endChild(child)
+        }
+    }
+
+    internal fun readBridgeLines(input: InputStream, isCurrent: () -> Boolean, handleLine: (String) -> Boolean) {
+        try {
+            input.bufferedReader(Charsets.UTF_8).use { reader ->
+                while (isCurrent()) {
+                    val line = reader.readLine() ?: break
+                    // A line read just as the run was stopped belongs to a run nobody is looking at.
+                    if (!isCurrent() || handleLine(line)) break
+                }
+            }
+        } catch (e: IOException) {
+            // A restart can close the pipe mid-read, so let the supervisor clean up and retry.
+            Log.w(TAG, e.javaClass.simpleName)
         }
     }
 
