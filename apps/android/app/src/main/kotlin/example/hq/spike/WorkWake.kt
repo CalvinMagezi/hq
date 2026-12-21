@@ -41,12 +41,8 @@ object WorkWake {
         val app = context.applicationContext
         try {
             while (alive.asBoolean) {
-                val work = try {
-                    WorkWakeRules.Work(helpers = liveHelpers(app), edge = liveEdge(app))
-                } catch (e: RuntimeException) {
-                    // A look that failed says nothing about the work: keep what is held until the next look, the lease ends it anyway.
-                    Log.w(TAG, "could not look at the work: ${e.javaClass.simpleName}")
-                    null
+                val work = WorkWakeRules.look({ WorkWakeRules.Work(helpers = liveHelpers(app), edge = liveEdge(app)) }) {
+                    Log.w(TAG, "could not look at the work: ${it.javaClass.simpleName}")
                 }
                 if (work != null) apply(app, WorkWakeRules.step(state, work, System.currentTimeMillis()))
                 // A burst of frames while helpers work rings the loop over and over; one look per gap is enough.
@@ -153,6 +149,17 @@ object WorkWakeRules {
     enum class Action { None, Acquire, Renew, Release }
 
     data class Step(val hold: Hold, val action: Action)
+
+    /** Null when the work could not be asked for (hq is still starting, say): what is held stays, and the lease ends it anyway. */
+    fun look(ask: () -> Work, failed: (Exception) -> Unit): Work? = try {
+        ask()
+    } catch (e: InterruptedException) {
+        throw e
+    } catch (e: Exception) {
+        // Anything escaping the loop's thread ends the whole app, hq with it.
+        failed(e)
+        null
+    }
 
     fun step(prev: Hold, work: Work, now: Long): Step = when {
         !work.any -> Step(Hold.None, if (prev.since != null) Action.Release else Action.None)
