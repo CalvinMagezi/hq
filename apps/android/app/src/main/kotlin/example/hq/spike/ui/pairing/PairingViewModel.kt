@@ -44,6 +44,8 @@ data class PairingUi(
     /** The pending Claude request to approve (path and query on this phone), and where Claude goes once it is approved. */
     val entry: String? = null,
     val callback: String? = null,
+    /** The link being joined is the one this screen tried last, which did not finish pairing. */
+    val repeatLink: Boolean = false,
 )
 
 class PairingViewModel(app: Application) : AndroidViewModel(app) {
@@ -57,6 +59,10 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     private var ticketAsked = false
     private var pendingJoin: String? = null
     private var pendingEdge: String? = null
+    /** The link of the last join, and the last one that paired, so a link that cannot work twice is said so. */
+    private var lastLink: String? = null
+    private var pairedLink: String? = null
+    private var joinWasDone = false
 
     init {
         BridgeSupervisor.start(app)
@@ -65,6 +71,10 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Things the person asked for before the bridge was up happen as soon as it is. */
     private fun drive(b: BridgeState) {
+        // Only the moment a join finishes counts: the finished state stays in view while the next join starts.
+        val joinDone = b.join is JoinState.Done
+        if (joinDone && !joinWasDone) pairedLink = lastLink
+        joinWasDone = joinDone
         if (!b.running) {
             ticketAsked = false
             return
@@ -108,7 +118,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun go(screen: PairingScreen) {
-        mutableUi.update { it.copy(screen = screen, line = null, lineIsError = false, typed = "", link = "", entry = null, callback = null) }
+        mutableUi.update { it.copy(screen = screen, line = null, lineIsError = false, typed = "", link = "", entry = null, callback = null, repeatLink = false) }
         if (BridgeSupervisor.state.value.lineIsError) BridgeSupervisor.dismissLine()
     }
 
@@ -133,6 +143,9 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         if (typed.length == PairingWords.DIGITS_LENGTH) BridgeSupervisor.submitDigits(typed)
         mutableUi.update { it.copy(typed = "") }
     }
+
+    /** A plain notice from the screen itself, shown as an error line. */
+    fun say(text: String) = mutableUi.update { it.copy(line = text, lineIsError = true) }
 
     fun editLink(text: String) = mutableUi.update { it.copy(link = text.take(PairLink.MAX_CHARS), line = null, lineIsError = false) }
 
@@ -168,10 +181,17 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         // Only from where a code is taken: the scanner can read the same code twice before its screen is gone,
         // or once more after the person has left it.
         if (mutableUi.value.screen !in TAKES_A_CODE) return
+        // A code works once. Telling the person now beats a wait and a timeout.
+        if (link == pairedLink) {
+            mutableUi.update { it.copy(line = PairingWords.LINK_USED, lineIsError = true) }
+            return
+        }
+        val repeat = link == lastLink
+        lastLink = link
         runForPairing()
         BridgeSupervisor.forgetJoin()
         if (BridgeSupervisor.state.value.running) BridgeSupervisor.join(link) else pendingJoin = link
-        mutableUi.update { it.copy(screen = PairingScreen.Joining, link = "", line = null, lineIsError = false) }
+        mutableUi.update { it.copy(screen = PairingScreen.Joining, link = "", line = null, lineIsError = false, repeatLink = repeat) }
     }
 
     /** The link of `hq edge invite`, pasted. A pairing code for a person or a gift is not one, so it is refused here. */
