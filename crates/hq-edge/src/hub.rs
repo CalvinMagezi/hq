@@ -7,11 +7,14 @@
 use std::{path::Path, sync::Arc, time::Duration};
 
 use anyhow::{Context, Result};
-use hq_lease::{FileStore, LEASE_ALPN, SharedVoter, Term, wire};
-use iroh::{Endpoint, EndpointId, endpoint::Connection};
+use hq_lease::{FileStore, LEASE_ALPN, SharedVoter, Term, home::HOME_ALPN, wire};
+use iroh::{
+    Endpoint, EndpointId,
+    endpoint::{Connection, QuicTransportConfig, ServerConfig},
+};
 use tokio::sync::{Semaphore, watch};
 
-use crate::registry::Registry;
+use crate::{home::Home, registry::Registry};
 
 /// Lease connections served at once. The voters are three devices; this is for a reconnect storm.
 const MAX_CONNECTIONS: usize = 16;
@@ -27,8 +30,22 @@ const MAX_STREAMS: u32 = 4096;
 /// How often the routing view is brought up to date, so a lease that ran out stops routing within
 /// this long even when nobody asked the edge anything.
 const REFRESH: Duration = Duration::from_millis(500);
-/// Streams a peer may have open at once on the edge's endpoint (a request line and a reply).
-pub(crate) const PEER_STREAMS: u32 = 2;
+/// Streams a peer may have open at once on a connection it opened to the edge: a home-relay note
+/// needs one, a lease request and its reply two.
+const PEER_STREAMS: u32 = 2;
+const HOME_STREAMS: u32 = 1;
+
+/// How a connection a device opens to the edge is configured: only the streams its protocol
+/// needs, windows far above the largest request (a lease line is 1 KiB) and below anything worth
+/// buffering, no unidirectional streams and no datagrams.
+pub(crate) fn peer_transport(hub: bool) -> QuicTransportConfig {
+    QuicTransportConfig::builder()
+        .max_concurrent_bidi_streams(if hub { PEER_STREAMS } else { HOME_STREAMS }.into())
+        .max_concurrent_uni_streams(0u32.into())
+        .stream_receive_window(4096u32.into())
+        .datagram_receive_buffer_size(None)
+        .build()
+}
 
 /// The device that holds a live lease, and the term it holds it at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,11 +126,14 @@ impl Follow {
     }
 }
 
-/// Answers lease streams from registered devices until `shutdown`, and keeps the routing view
-/// fresh. Everything else that dials the edge's endpoint is refused.
+/// Answers lease streams (when the hub is on) and home-relay notes from registered devices until
+/// `shutdown`, and keeps the routing view fresh. Everything else that dials the edge's endpoint
+/// is refused: the endpoint offers no other protocol.
 pub(crate) async fn serve(
     endpoint: Endpoint,
-    hub: Arc<Hub>,
+    hub: Option<Arc<Hub>>,
+    home: Arc<Home>,
+    peers: Arc<ServerConfig>,
     registry: Arc<dyn Registry>,
     mut shutdown: watch::Receiver<bool>,
 ) {
@@ -121,6 +141,9 @@ pub(crate) async fn serve(
     let refresher = {
         let hub = hub.clone();
         async move {
+            let Some(hub) = hub else {
+                return std::future::pending::<()>().await;
+            };
             loop {
                 tokio::time::sleep(REFRESH).await;
                 hub.publish();
@@ -136,13 +159,23 @@ pub(crate) async fn serve(
                     incoming.refuse();
                     continue;
                 };
-                let (hub, registry) = (hub.clone(), registry.clone());
+                let (hub, home, registry, peers) =
+                    (hub.clone(), home.clone(), registry.clone(), peers.clone());
                 tokio::spawn(async move {
                     let _slot = slot;
-                    let Ok(Ok(conn)) = tokio::time::timeout(HANDSHAKE_TIMEOUT, incoming).await else {
+                    let Ok(accepting) = incoming.accept_with(peers) else {
                         return;
                     };
-                    serve_connection(conn, &hub, &*registry).await;
+                    let Ok(Ok(conn)) = tokio::time::timeout(HANDSHAKE_TIMEOUT, accepting).await else {
+                        return;
+                    };
+                    if conn.alpn() == HOME_ALPN {
+                        crate::home::serve_connection(conn, &home, &*registry).await;
+                    } else if let Some(hub) = &hub {
+                        serve_connection(conn, hub, &*registry).await;
+                    } else {
+                        conn.close(403u32.into(), b"no such service");
+                    }
                 });
             }
             () = &mut refresher => {}

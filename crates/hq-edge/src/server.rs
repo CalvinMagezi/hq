@@ -325,11 +325,6 @@ impl Edge {
                 RelayMode::Default
             }
         };
-        // The edge only ever opens streams, unless it is a voter of the hub lease: then a device
-        // may open the two a request and its reply need, on that protocol only (the endpoint offers
-        // no other ALPN, so any other handshake fails). A device that opens streams or sends
-        // datagrams toward the edge would otherwise be buffered, up to a window per stream, on a
-        // connection the edge keeps.
         let hub = if config.hub.enabled {
             Some(Hub::open(
                 &config.lease_path(),
@@ -339,9 +334,16 @@ impl Edge {
         } else {
             None
         };
-        let peer_streams = if hub.is_some() { hub::PEER_STREAMS } else { 0 };
+        let home = Arc::new(crate::home::Home::new(
+            dial_relay.clone(),
+            &config.device_relays,
+        )?);
+        // The edge only ever opens streams on the connections it dials: a device that opens
+        // streams or sends datagrams toward the edge would be buffered, up to a window per stream,
+        // on a connection the edge keeps. A connection a device opens to the edge (a home-relay
+        // note, the hub lease when that is on) gets the few small streams those need instead.
         let transport = QuicTransportConfig::builder()
-            .max_concurrent_bidi_streams(peer_streams.into())
+            .max_concurrent_bidi_streams(0u32.into())
             .max_concurrent_uni_streams(0u32.into())
             .datagram_receive_buffer_size(None)
             .build();
@@ -352,10 +354,16 @@ impl Edge {
             .clear_ip_transports()
             .bind_addr(config.iroh_bind)
             .context("edge.iroh_bind")?;
+        let mut alpns = vec![hq_lease::home::HOME_ALPN.to_vec()];
         if hub.is_some() {
-            builder = builder.alpns(vec![hq_lease::LEASE_ALPN.to_vec()]);
+            alpns.push(hq_lease::LEASE_ALPN.to_vec());
         }
+        builder = builder.alpns(alpns.clone());
         let endpoint = builder.bind().await.context("starting the iroh endpoint")?;
+        let peers = endpoint
+            .create_server_config_builder(alpns)
+            .set_transport_config(hub::peer_transport(hub.is_some()))
+            .build();
 
         let listener = TcpListener::bind(config.listen)
             .await
@@ -385,17 +393,17 @@ impl Edge {
             shutdown,
         });
         let task = tokio::spawn(accept_loop(shared.clone(), listener));
-        // Nothing dials the edge except the hub lease voters, when that is on; refusing at the
-        // first packet keeps unsolicited QUIC handshakes from queueing inside the endpoint.
-        let refuse = match &hub {
-            Some(hub) => tokio::spawn(hub::serve(
-                shared.endpoint.clone(),
-                hub.clone(),
-                shared.registry.clone(),
-                shared.shutdown.clone(),
-            )),
-            None => tokio::spawn(refuse_incoming(shared.endpoint.clone())),
-        };
+        // Nothing dials the edge except registered devices (a home-relay note, and the hub lease
+        // when that is on); the accept loop drops everything else after the handshake and caps
+        // how many it serves at once.
+        let refuse = tokio::spawn(hub::serve(
+            shared.endpoint.clone(),
+            hub.clone(),
+            home,
+            Arc::new(peers),
+            shared.registry.clone(),
+            shared.shutdown.clone(),
+        ));
         let janitor = tokio::spawn(sweep_revoked(shared.clone()));
         Ok(Self {
             addr,
@@ -468,12 +476,6 @@ async fn accept_loop(shared: Arc<Shared>, listener: TcpListener) {
             },
             _ = shutdown.changed() => return,
         }
-    }
-}
-
-async fn refuse_incoming(endpoint: Endpoint) {
-    while let Some(incoming) = endpoint.accept().await {
-        incoming.refuse();
     }
 }
 

@@ -16,6 +16,7 @@ pub mod follow;
 pub mod from_config;
 pub mod handover;
 pub mod holder;
+mod home;
 pub mod host;
 pub mod join;
 pub mod key;

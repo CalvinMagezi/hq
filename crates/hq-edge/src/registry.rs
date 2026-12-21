@@ -41,6 +41,12 @@ pub trait Registry: Send + Sync + 'static {
     fn is_readable(&self) -> bool {
         true
     }
+    /// Records the relay a registered device says it is reachable through (`None`: the edge's
+    /// own). Returns whether the device was on the list and the line was written. A registry that
+    /// cannot record leaves things as they are.
+    fn set_relay(&self, _id: &EndpointId, _relay: Option<&RelayUrl>) -> bool {
+        false
+    }
 }
 
 /// The DNS label a device is reached at: the first [`LABEL_BYTES`] bytes of its endpoint id as
@@ -150,6 +156,16 @@ impl Registry for AllowlistFile {
 
     fn is_readable(&self) -> bool {
         self.with_fresh(|_, readable| readable)
+    }
+
+    fn set_relay(&self, id: &EndpointId, relay: Option<&RelayUrl>) -> bool {
+        match set_device_relay(&self.path, id, relay) {
+            Ok(found) => found,
+            Err(e) => {
+                tracing::warn!("could not record a device's relay: {e}");
+                false
+            }
+        }
     }
 }
 

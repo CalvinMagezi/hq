@@ -819,6 +819,9 @@ impl Bridge {
             }
             builder.spawn()
         });
+        // Tells the edge this device registered with which relay it is reachable through, if
+        // there is one; it ends when the endpoint closes.
+        tokio::spawn(crate::home::keep_edge_told(endpoint.clone(), db.clone()));
         Ok(Self {
             endpoint,
             db,

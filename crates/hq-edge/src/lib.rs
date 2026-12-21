@@ -9,6 +9,7 @@
 
 mod config;
 mod hello;
+mod home;
 mod hub;
 mod identity;
 #[cfg(feature = "invite")]
