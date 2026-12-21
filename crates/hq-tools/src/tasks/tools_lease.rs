@@ -53,6 +53,61 @@ pub(super) fn proved_actor(args: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Whether the call comes from an outside agent: an agent key, a claude.ai grant, a connector
+/// or the tasks-scoped key. The owner's own ways in (the chat, the web, the CLI, a paired
+/// device, the full key) and HQ's own helpers are never one, and are never held back by a lease.
+pub(super) fn is_outside_agent(args: &Value) -> bool {
+    if crate::harness_session::caller_session(args).is_some() {
+        return false;
+    }
+    if crate::harness_session::connector_label(args).is_some()
+        || crate::harness_session::is_tasks_scope(args)
+    {
+        return true;
+    }
+    proved_actor(args)
+        .and_then(|id| hq_db::actors::kind_of(&id))
+        .is_some_and(|kind| {
+            matches!(
+                kind,
+                hq_db::actors::Kind::AgentKey | hq_db::actors::Kind::Grant
+            )
+        })
+}
+
+/// A lease is a lock for outside agents: while another agent holds a live lease on a task, a
+/// write to the task from one that does not hold it is refused, saying who holds it and since
+/// when. A lease that goes silent closes on its own after the lease time, so a crashed agent
+/// never blocks the task for long. The owner is never held back (`is_outside_agent`).
+pub(super) fn check_lease_lock(
+    conn: &rusqlite::Connection,
+    settings: &TasksConfig,
+    args: &Value,
+    task: &t::Task,
+    writer: &str,
+) -> Result<()> {
+    if !is_outside_agent(args) {
+        return Ok(());
+    }
+    let ttl = ttl_secs(settings);
+    t::expire_stale_leases(conn, ttl)?;
+    let Some(held) = t::live_lease(conn, &task.id, ttl)? else {
+        return Ok(());
+    };
+    if held.actor == writer || crate::harness_session::is_own_scope_actor(args, &held.actor) {
+        return Ok(());
+    }
+    bail!(
+        "{} is held by {} (started {}, last seen {}). A held task is theirs until they release it \
+         or go silent for {} minutes; add a comment to it instead, or ask the owner",
+        task.display_id,
+        held.actor,
+        held.started_at,
+        held.last_heartbeat_at,
+        ttl / 60
+    )
+}
+
 /// The name a lease is taken under. On the tasks scope it is always `mcp:tasks/<name>`, so a
 /// client on a machine the owner may not control is visibly that wherever its work shows; any
 /// other caller may not take a name of that shape.
@@ -450,6 +505,13 @@ impl HqTool for TaskClaimTool {
         if scoped && takeover {
             bail!(
                 "this connection cannot take over a lease; wait for it to expire or ask the owner"
+            );
+        }
+        // Taking a lease from a live holder is the owner's call; an outside agent waits for it
+        // to go silent, which closes it.
+        if takeover && is_outside_agent(&args) {
+            bail!(
+                "only the owner can take a task from a live holder; wait for its lease to go silent or ask the owner"
             );
         }
         let settings = self.settings.clone();
