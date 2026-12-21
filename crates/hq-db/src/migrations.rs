@@ -762,6 +762,62 @@ mod tests {
         super::run(&existing).unwrap();
     }
 
+    /// A connection made before connections stopped expiring keeps working: its grant and its
+    /// unspent refresh token lose their deadline. A grant the old limits had already ended, with
+    /// no refresh token left, is closed with a reason instead of showing as live.
+    #[test]
+    fn connections_made_under_the_old_time_limits_stop_expiring() {
+        let existing = rusqlite::Connection::open_in_memory().unwrap();
+        let idx = super::MIGRATIONS
+            .iter()
+            .position(|(v, _)| *v == "241_connections_never_lapse")
+            .unwrap();
+        super::apply(&existing, &super::MIGRATIONS[..idx]).unwrap();
+        for (id, expires) in [("g-live", 2_000_000_000_i64), ("g-lapsed", 1)] {
+            existing
+                .execute(
+                    "INSERT INTO mcp_oauth_grants (id, client_id, client_name, label, grant_scope, scope, resource, created_at, expires_at)
+                     VALUES (?1, 'c', 'Claude', 'Claude', 'full', 'hq', 'r', 1, ?2)",
+                    rusqlite::params![id, expires],
+                )
+                .unwrap();
+        }
+        existing
+            .execute(
+                "INSERT INTO mcp_oauth_tokens (token_hash, grant_id, kind, expires_at)
+                 VALUES ('t-live', 'g-live', 'refresh', 2000000000)",
+                [],
+            )
+            .unwrap();
+
+        super::run(&existing).unwrap();
+
+        let never = i64::MAX;
+        let grant = |id: &str| -> (i64, Option<String>) {
+            existing
+                .query_row(
+                    "SELECT expires_at, revoked_reason FROM mcp_oauth_grants WHERE id = ?1",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap()
+        };
+        assert_eq!(grant("g-live"), (never, None));
+        assert_eq!(
+            grant("g-lapsed").1.as_deref(),
+            Some("ended by the old time limit")
+        );
+        let token: i64 = existing
+            .query_row(
+                "SELECT expires_at FROM mcp_oauth_tokens WHERE token_hash = 't-live'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(token, never);
+        super::run(&existing).unwrap();
+    }
+
     #[test]
     fn edge_checkpoints_reach_a_fresh_and_an_existing_database() {
         let objects = |c: &rusqlite::Connection| -> i64 {

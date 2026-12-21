@@ -82,12 +82,6 @@ kind = "fragment"
 reason = "`keep` is `1 = 1` or the SUPERVISED constant, chosen by a bool. Status and limit are bound."
 
 [[allow]]
-file = "crates/hq-db/src/mcp_connector.rs"
-id = "19601f45e2b7"
-kind = "fragment"
-reason = "Chooses between two literal WHERE clauses by a bool; `now` is bound as ?1."
-
-[[allow]]
 file = "crates/hq-db/src/migrations.rs"
 id = "10f1c7fa75c9"
 kind = "identifier"

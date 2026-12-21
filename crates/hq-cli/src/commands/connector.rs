@@ -162,7 +162,7 @@ fn grants(db: &hq_db::Database, all: bool, now: i64, out: &mut dyn Write) -> Res
                 clock(*at),
                 reason.as_deref().unwrap_or("no reason")
             ),
-            (None, _) => format!("expires {}", clock(g.expires_at)),
+            (None, _) => "stays connected until you disconnect it".to_string(),
         };
         writeln!(
             out,
