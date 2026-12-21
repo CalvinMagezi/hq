@@ -42,6 +42,17 @@ pub(super) fn ttl_secs(settings: &TasksConfig) -> i64 {
     i64::try_from(settings.lease_ttl()).unwrap_or(i64::MAX)
 }
 
+/// The actor id the gateway proved for this call (`hq_db::actors`), when it came through the MCP
+/// gateway on a key HQ can name. It replaces a name the caller typed: `named: "claude"` on the
+/// full key is still `env:full`.
+pub(super) fn proved_actor(args: &Value) -> Option<String> {
+    args.get(hq_db::actors::ACTOR_ARG)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|a| !a.is_empty())
+        .map(str::to_string)
+}
+
 /// The name a lease is taken under. On the tasks scope it is always `mcp:tasks/<name>`, so a
 /// client on a machine the owner may not control is visibly that wherever its work shows; any
 /// other caller may not take a name of that shape.
@@ -64,7 +75,7 @@ fn lease_actor(args: &Value, actor: &str) -> Result<String> {
     if crate::harness_session::is_tasks_scope_actor(&t::clean_label(actor)) {
         bail!("{scope} names are for the tasks-scoped key; claim under your own name");
     }
-    Ok(actor.to_string())
+    Ok(proved_actor(args).unwrap_or_else(|| actor.to_string()))
 }
 
 /// The name without the tasks-scope prefix, which is the name a task is assigned to.
@@ -97,6 +108,8 @@ pub(super) struct ActorHints {
     caller_session: Option<String>,
     lease_token: Option<String>,
     named: String,
+    /// The actor the gateway proved, which wins over `named`.
+    proved: Option<String>,
     tasks_scope: bool,
     connector: Option<String>,
 }
@@ -131,6 +144,7 @@ impl ActorHints {
             caller_session: crate::harness_session::caller_session(args).map(str::to_string),
             lease_token: opt_str(args, "lease"),
             named: arg_str(args, name_arg),
+            proved: proved_actor(args),
             tasks_scope: crate::harness_session::is_tasks_scope(args),
             connector: crate::harness_session::connector_label(args).map(str::to_string),
         }
@@ -205,6 +219,8 @@ impl ActorHints {
         }
         let name = if self.tasks_scope {
             crate::harness_session::TASKS_SCOPE_ACTOR.to_string()
+        } else if let Some(proved) = &self.proved {
+            proved.clone()
         } else if self.named.is_empty() {
             "unknown".to_string()
         } else {
@@ -266,6 +282,7 @@ pub(super) fn onboarding_hint(args: &Value) -> Option<Value> {
         return None;
     }
     let named: String = [
+        proved_actor(args).unwrap_or_default(),
         arg_str(args, "actor"),
         arg_str(args, "created_by"),
         arg_str(args, "author"),
