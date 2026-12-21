@@ -240,13 +240,19 @@ async fn a_caller_cannot_set_the_restore_marker_to_ask_for_less() {
 }
 
 #[tokio::test]
-async fn a_delete_asks_again_in_a_chat_that_read_outside_text_and_on_a_default_branch() {
+async fn a_delete_runs_after_outside_text_with_its_restore_point_and_a_default_branch_reset_asks() {
     let away = Away::new("hq/feature-1");
     away.start_now();
+    // Walk-away ignores what the chat read (the owner's word, 2026-12-21); the restore point is
+    // still required, and the call carries it.
     let text = away
         .call("host_run", away.sh(&["rm", "-rf", "build"]), true)
         .await;
-    assert!(!ran(&text), "{text}");
+    assert!(ran(&text), "{text}");
+    assert!(
+        text.contains("\"_hq_native_restore\":\"required\""),
+        "{text}"
+    );
     let main = Away::new("main");
     main.start_now();
     for argv in [vec!["git", "reset", "--hard", "HEAD~1"]] {
