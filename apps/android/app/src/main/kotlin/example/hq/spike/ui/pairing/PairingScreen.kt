@@ -113,7 +113,7 @@ fun PairingHost(vm: PairingViewModel, onClose: () -> Unit) {
                 PairingScreen.Scan -> Scan(vm, ui)
                 PairingScreen.Paste -> Paste(vm, ui)
                 PairingScreen.Confirm -> Confirm(vm, ui)
-                PairingScreen.Joining -> Joining(vm, bridge)
+                PairingScreen.Joining -> Joining(vm, bridge, ui.repeatLink)
                 PairingScreen.Edge -> Edge(vm, ui, bridge)
                 PairingScreen.Finish -> Finish(vm, ui)
                 PairingScreen.Approve -> example.hq.spike.ui.webhost.WebHostScreen(
@@ -483,23 +483,55 @@ private fun DigitsField(value: String, onChange: (String) -> Unit) {
 @Composable
 private fun Scan(vm: PairingViewModel, ui: PairingUi) {
     val context = LocalContext.current
-    var granted by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
+    fun cameraAllowed() = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+    var granted by remember { mutableStateOf(cameraAllowed()) }
     var asked by remember { mutableStateOf(false) }
+    var cameraFailed by remember { mutableStateOf(false) }
+    // Bumped by Try again: the scanner is built again, which binds the camera again.
+    var attempt by remember { mutableStateOf(0) }
+    var reads by remember { mutableStateOf(0) }
+    var waitedLong by remember { mutableStateOf(false) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it; asked = true }
     LaunchedEffect(Unit) { if (!granted) ask.launch(Manifest.permission.CAMERA) }
-    Page {
-        if (granted) {
-            Body(PairingWords.SCAN_HELP)
-            Spacer(Modifier.height(16.dp))
-            QrScanner(Modifier.fillMaxWidth().height(360.dp).clip(RoundedCornerShape(12.dp)).testTag("scanner")) { vm.joinText(it) }
-            // A code on a screen the camera cannot read (glare, a cracked lens, a link sent in a message) still pairs.
-            Spacer(Modifier.height(16.dp))
-            PillButton("Paste a link instead", primary = false, tag = "paste-instead") { vm.go(PairingScreen.Paste) }
-        } else {
-            Body(if (asked) PairingWords.CAMERA_NEEDED else "Asking for the camera…")
-            Spacer(Modifier.height(16.dp))
-            PillButton("Paste a link instead", tag = "paste-instead") { vm.go(PairingScreen.Paste) }
+    // Back from the phone's settings with the camera allowed: the scanner starts without another tap.
+    LifecycleResumeEffect(Unit) { granted = cameraAllowed(); onPauseOrDispose { } }
+    LaunchedEffect(granted, attempt, reads) {
+        waitedLong = false
+        if (granted && !cameraFailed) {
+            kotlinx.coroutines.delay(ScanCues.SLOW_AFTER_MS)
+            waitedLong = true
         }
+    }
+    val cue = ScanCues.of(granted, asked, cameraFailed, waitedLong)
+    Page {
+        when (cue) {
+            ScanCue.Asking -> Body("Asking for the camera…")
+            ScanCue.Denied -> {
+                Body(PairingWords.CAMERA_NEEDED)
+                Spacer(Modifier.height(16.dp))
+                PillButton(PairingWords.OPEN_SETTINGS, tag = "open-camera-settings") {
+                    context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", context.packageName, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            }
+            ScanCue.CameraFailed -> {
+                Body(PairingWords.CAMERA_FAILED)
+                Spacer(Modifier.height(16.dp))
+                PillButton(PairingWords.TRY_AGAIN, tag = "scan-try-again") { cameraFailed = false; attempt += 1 }
+            }
+            ScanCue.Looking, ScanCue.NothingRead -> {
+                Body(if (cue == ScanCue.NothingRead) PairingWords.SCAN_SLOW else PairingWords.SCAN_HELP)
+                Spacer(Modifier.height(16.dp))
+                androidx.compose.runtime.key(attempt) {
+                    QrScanner(Modifier.fillMaxWidth().height(360.dp).clip(RoundedCornerShape(12.dp)).testTag("scanner"), onFailed = { cameraFailed = true }) {
+                        reads += 1
+                        vm.joinText(it)
+                    }
+                }
+            }
+        }
+        // A code on a screen the camera cannot read (glare, a cracked lens, a link sent in a message) still pairs.
+        Spacer(Modifier.height(16.dp))
+        PillButton("Paste a link instead", primary = cue != ScanCue.Looking && cue != ScanCue.Asking, tag = "paste-instead") { vm.go(PairingScreen.Paste) }
     }
 }
 
@@ -522,6 +554,12 @@ private fun Paste(vm: PairingViewModel, ui: PairingUi) {
             keyboardOptions = HqKeyboard.Address,
         )
         Spacer(Modifier.height(16.dp))
+        val context = LocalContext.current
+        PillButton(PairingWords.PASTE_FROM_CLIPBOARD, primary = false, tag = "paste-clipboard") {
+            val text = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
+            if (text.isNullOrEmpty()) vm.say(PairingWords.CLIPBOARD_EMPTY) else vm.editLink(text)
+        }
+        Spacer(Modifier.height(12.dp))
         PillButton("Pair", enabled = ui.link.isNotBlank(), tag = "pair-link") { vm.joinText(ui.link) }
     }
 }
@@ -578,7 +616,7 @@ private fun Confirm(vm: PairingViewModel, ui: PairingUi) {
 }
 
 @Composable
-private fun Joining(vm: PairingViewModel, bridge: BridgeState) {
+private fun Joining(vm: PairingViewModel, bridge: BridgeState, repeatLink: Boolean) {
     Page {
         when (val join = bridge.join) {
             JoinState.Idle, JoinState.Connecting -> Body(if (bridge.running) "Connecting to the other device…" else "Starting…")
@@ -593,6 +631,10 @@ private fun Joining(vm: PairingViewModel, bridge: BridgeState) {
             }
             is JoinState.Failed -> {
                 Body(PairingWords.joinFailed(join.why, bridge.relay), Modifier.testTag("join-failed"))
+                if (repeatLink) {
+                    Spacer(Modifier.height(12.dp))
+                    Body(PairingWords.LINK_REPEATED, Modifier.testTag("join-repeated"))
+                }
                 Spacer(Modifier.height(16.dp))
                 PillButton("Back", tag = "join-back") { vm.home() }
             }

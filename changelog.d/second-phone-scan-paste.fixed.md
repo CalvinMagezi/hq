@@ -1,0 +1,1 @@
+**Adding a second phone is less of a guess.** The scan screen now says when the camera was refused (with an Open settings button), when it did not start (with Try again), and when it has read nothing for 15 seconds. The paste screen has a Paste what I copied button, and a link that already paired a phone is refused at once instead of timing out.
