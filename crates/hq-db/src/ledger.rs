@@ -27,6 +27,9 @@ pub enum Kind {
     Open,
     /// A search ran: only a hash of the query and the number of answers.
     Search,
+    /// One field of a task moved: the one place a row holds values, clipped (`detail` has the
+    /// field and its before and after).
+    FieldChanged,
 }
 
 impl Kind {
@@ -35,11 +38,12 @@ impl Kind {
             Kind::Write => "write",
             Kind::Open => "open",
             Kind::Search => "search",
+            Kind::FieldChanged => "field_changed",
         }
     }
 
     fn parse(text: &str) -> Option<Self> {
-        [Kind::Write, Kind::Open, Kind::Search]
+        [Kind::Write, Kind::Open, Kind::Search, Kind::FieldChanged]
             .into_iter()
             .find(|k| k.as_str() == text)
     }
@@ -370,7 +374,85 @@ pub fn query(conn: &Connection, q: &Query, now: DateTime<Utc>) -> Result<Answer>
 
 /// Parse a kind a caller typed.
 pub fn parse_kind(text: &str) -> Result<Kind> {
-    Kind::parse(text.trim()).ok_or_else(|| anyhow::anyhow!("kind is write, open or search"))
+    Kind::parse(text.trim())
+        .ok_or_else(|| anyhow::anyhow!("kind is write, open, search or field_changed"))
+}
+
+/// Longest text kept for one side of a field change.
+const MAX_VALUE_CHARS: usize = 300;
+
+/// A value as the ledger keeps it: text cut short, a list cut to its first entries.
+fn clip_value(v: &Value) -> Value {
+    match v {
+        Value::String(s) => Value::String(clip(s, MAX_VALUE_CHARS)),
+        Value::Array(a) => Value::Array(a.iter().take(20).map(clip_value).collect()),
+        other => other.clone(),
+    }
+}
+
+/// Who made a change, and the run it belongs to, as the rows need them.
+pub struct Run<'a> {
+    pub actor: &'a str,
+    pub agent_session: Option<&'a str>,
+    pub client: Option<&'a str>,
+    /// The call's trace id; `None` starts a trace of its own.
+    pub trace_id: Option<&'a str>,
+    pub batch_id: Option<&'a str>,
+    pub tool: &'a str,
+}
+
+/// One `field_changed` row per field a write moved on a task, all in the run's trace. `task` is
+/// the task's display id.
+pub fn append_field_changes(
+    conn: &Connection,
+    run: &Run<'_>,
+    task: &str,
+    changes: &[crate::tasks::FieldChange],
+) -> Result<()> {
+    if changes.is_empty() {
+        return Ok(());
+    }
+    let fresh = new_trace_id();
+    let trace_id = run.trace_id.unwrap_or(&fresh);
+    for change in changes {
+        append(
+            conn,
+            &Entry {
+                kind: Kind::FieldChanged,
+                actor: run.actor,
+                agent_session: run.agent_session,
+                client: run.client,
+                trace_id,
+                span_id: &new_span_id(),
+                parent_span_id: None,
+                batch_id: run.batch_id,
+                tool: Some(run.tool),
+                subject: Some((SubjectKind::Task, task)),
+                ok: true,
+                detail: Some(json!({
+                    "field": change.field,
+                    "before": clip_value(&change.before),
+                    "after": clip_value(&change.after),
+                })),
+            },
+        )?;
+    }
+    Ok(())
+}
+
+/// The field changes of one task, newest first.
+pub fn task_changes(conn: &Connection, task: &str, limit: usize) -> Result<Vec<Row>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, at, kind, actor, agent_session, client, trace_id, span_id, parent_span_id,
+                batch_id, tool, subject_kind, subject_id, ok, detail
+           FROM hq_ledger
+          WHERE kind = 'field_changed' AND subject_kind = 'task' AND subject_id = ?1
+          ORDER BY id DESC LIMIT ?2",
+    )?;
+    let rows = stmt
+        .query_map(params![task, limit as i64], row_of)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
 }
 
 #[cfg(test)]

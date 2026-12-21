@@ -89,7 +89,13 @@ trace(trace_id="0af7...")               everything one run did
 trace(actor="pr_codex-laptop", kind="write", since="2h")
 ```
 
-Not in it yet: field-by-field task changes, note versions, approvals, pruning by age and the export
+`task_update` also adds one `field_changed` row per field it moved (title, description, status,
+priority, dates, estimate, blocked reason, waiting on, parent, tags, assignees) with the old and new
+value, each cut to 300 characters. `task_history` shows the latest 20 under `changes`;
+`trace(task="WRK-12", kind="field_changed")` shows all of them. Only `task_update` writes these so
+far: changes made at the board, by shelving, or by the bulk tools are not in it yet.
+
+Not in it yet: note versions, approvals, pruning by age and the export
 (the rest of workstream LG1). A call the gateway never sees (a native chat turn) is not in it.
 A tool that does not declare itself read-only is recorded as a write.
 
