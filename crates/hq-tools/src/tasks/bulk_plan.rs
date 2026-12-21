@@ -22,6 +22,20 @@ use hq_tool_api::util::arg_str;
 
 pub const TOOL: &str = "task_bulk";
 
+/// A card that cannot be made because the plan is gone or was already used. The approval layer
+/// shows the text to the model and asks the owner nothing (`approval_note::stored_text` turns it
+/// into the refusal the other cards use).
+#[derive(Debug)]
+pub struct NoPlan(pub String);
+
+impl std::fmt::Display for NoPlan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NoPlan {}
+
 /// Characters of an archive card: a plan holds up to 500 tasks, about 100 characters each.
 pub const CARD_CHARS: usize = 60_000;
 
@@ -44,8 +58,8 @@ pub fn asks_owner(args: &Value) -> bool {
 }
 
 /// The list the owner reads before an archive: every task of the stored plan, as it stands now.
-/// `None` for a call that asks nobody. An error is a [`crate::pr_merge::Refusal`] for the model:
-/// there is no plan to ask about.
+/// `None` for a call that asks nobody. An error is a [`NoPlan`] for the model: there is no plan
+/// to ask about.
 pub fn card_text(db: &Database, args: &Value) -> Result<Option<String>> {
     if !asks_owner(args) {
         return Ok(None);
@@ -53,14 +67,14 @@ pub fn card_text(db: &Database, args: &Value) -> Result<Option<String>> {
     let plan_id = arg_str(args, "plan_id");
     let plan = db.with_conn(|c| t::get_bulk_plan(c, plan_id.trim()))?;
     let Some(plan) = plan else {
-        return Err(crate::pr_merge::Refusal(format!(
+        return Err(NoPlan(format!(
             "there is no plan '{}'. Call task_bulk with step=preview first; it returns the plan id and hash",
             plan_id.trim()
         ))
         .into());
     };
     if plan.state != "previewed" {
-        return Err(crate::pr_merge::Refusal(format!(
+        return Err(NoPlan(format!(
             "plan {} was already {}; plans run once. Preview again",
             plan.id, plan.state
         ))

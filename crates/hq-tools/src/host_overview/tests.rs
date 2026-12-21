@@ -301,3 +301,78 @@ fn where_the_app_is_the_overview_names_the_host_that_shows_its_terminals() {
         );
     }
 }
+
+#[test]
+fn the_phone_hub_is_its_own_row_not_a_host_that_failed_to_answer() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let native: Host = Arc::new(ScriptedHost::new("/nonexistent/hq-host").named("native"));
+    let up = Fake::new();
+    let started = Instant::now();
+    let out = overview_on(
+        vec![native.clone(), up.host("laptop")],
+        &inputs(&db, true, HOST_TIMEOUT),
+        true,
+    );
+    assert!(started.elapsed() < Duration::from_secs(10));
+    let r = row(&out, "native");
+    assert_eq!(r["reachability"], "this_device");
+    let why = r["reason"].as_str().unwrap();
+    assert!(
+        why.contains("phone") && !why.contains("operator token"),
+        "{why}"
+    );
+    assert!(r["agents"].is_null() && r["reason_kind"].is_null());
+    // It was never asked, so the registry holds no false "silent" row for it.
+    assert!(
+        hq_db::machines::get(&db, "native").unwrap().is_none(),
+        "a phone hub's native host must not be recorded as a machine that went quiet"
+    );
+    // On a computer the same name is an ordinary host and is asked.
+    let out = overview_on(vec![native], &inputs(&db, false, HOST_TIMEOUT), false);
+    assert_eq!(row(&out, "native")["reachability"], "unreachable");
+}
+
+#[test]
+fn an_unreachable_host_names_its_reason_from_a_closed_list_and_a_host_too_old_says_so() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    // One that never answered: the host row names why, from the closed list.
+    let gone: Host = Arc::new(ScriptedHost::new("/nonexistent/hq-host").named("air"));
+    let out = overview_on(vec![gone], &inputs(&db, false, HOST_TIMEOUT), false);
+    assert!(row(&out, "air")["reason_kind"].is_string());
+    // A machine that has never answered a look is `not_reported`, with a way to remove it.
+    crate::machines::record(
+        &db,
+        "ghost",
+        "ghost",
+        &crate::machines::Reading::Silent,
+        1000,
+    );
+    let out = overview_on(vec![], &inputs(&db, false, HOST_TIMEOUT), false);
+    let m = &out["machines"][0];
+    assert_eq!(m["id"], "ghost");
+    assert_eq!(m["status"], "not_reported");
+    assert!(
+        m["next_step"]
+            .as_str()
+            .unwrap()
+            .contains("hq machines forget ghost")
+    );
+
+    // One that answers but cannot report facts (the Fake host has no `facts`): too old.
+    let old = Fake::new();
+    let out = overview_on(
+        vec![old.host("laptop")],
+        &inputs(&db, true, HOST_TIMEOUT),
+        false,
+    );
+    let m = out["machines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == "laptop")
+        .unwrap();
+    assert_eq!(m["status"], "unsupported");
+    let why = m["why"].as_str().unwrap();
+    assert!(why.contains("9.9.9"), "names the build it runs: {why}");
+    assert!(m["next_step"].as_str().unwrap().contains("host_update"));
+}

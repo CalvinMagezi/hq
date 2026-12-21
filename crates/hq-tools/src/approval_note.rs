@@ -304,7 +304,14 @@ pub fn stored_text(
         // names something HQ has not checked, so the owner is not asked.
         crate::pr_merge::TOOL => crate::pr_merge::card_text(args),
         // The tasks a batch archive would remove, as the stored plan lists them.
-        crate::tasks::bulk_plan::TOOL => crate::tasks::bulk_plan::card_text(db, args),
+        crate::tasks::bulk_plan::TOOL => {
+            crate::tasks::bulk_plan::card_text(db, args).map_err(|e| {
+                match e.downcast::<crate::tasks::bulk_plan::NoPlan>() {
+                    Ok(none) => crate::pr_merge::Refusal(none.0).into(),
+                    Err(other) => other,
+                }
+            })
+        }
         // The draft a `register` asks the owner to approve, whole.
         crate::my_tool::TOOL => crate::my_tool::card_text(db, args),
         // A start on a task written after outside text, and the session a resume brings back.
