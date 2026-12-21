@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use hq_core::config::HqConfig;
 use hq_db::Database;
-use hq_mcp::gateway::{dispatch, notes_allowlist, spark_readonly_allowlist};
+use hq_mcp::gateway::{agent_allowlist, dispatch, notes_allowlist, spark_readonly_allowlist};
 use hq_mcp::registry::create_default_registry;
 use hq_tool_api::registry::ToolRegistry;
 use hq_vault::VaultClient;
@@ -112,6 +112,46 @@ async fn the_read_profile_reads_and_nothing_else() {
     for tool in ["vault_note", "task_create"] {
         assert!(!names.contains(&tool.to_string()), "read lists {tool}");
     }
+}
+
+/// The agent profile reads the owner's people, money and family folders and cannot write them;
+/// a notes key (the older profile) keeps writing anywhere a note may go.
+#[tokio::test]
+async fn the_agent_profile_cannot_write_the_owners_people_money_and_family_folders() {
+    let s = setup();
+    let agent = Some(agent_allowlist());
+    let write = |path: &str| json!({"path": path, "content": "found while working"});
+
+    for path in [
+        "People/ann.md",
+        "Notebooks/Finances/2026.md",
+        "family/trip.md",
+    ] {
+        let refused = call(&s, agent, "vault_write_note", write(path)).await;
+        let message = refused
+            .as_ref()
+            .err()
+            .cloned()
+            .unwrap_or_else(|| text(refused.as_ref().unwrap()));
+        assert!(
+            refused.is_err() && message.contains("People, Finances and Family"),
+            "{path}: {refused:?}"
+        );
+    }
+    let ok = call(&s, agent, "vault_write_note", write("Inbox/found.md")).await;
+    assert!(ran(&ok), "{ok:?}");
+    // Reading is allowed: the folder is read-only, not hidden.
+    let read = call(&s, agent, "vault_list", json!({"directory": "People"})).await;
+    assert!(ran(&read), "{read:?}");
+    // The notes key is unchanged.
+    let notes = call(
+        &s,
+        Some(notes_allowlist()),
+        "vault_write_note",
+        write("People/ann.md"),
+    )
+    .await;
+    assert!(ran(&notes), "{notes:?}");
 }
 
 /// `docs/CLAUDE_CONNECTOR.md` promises that a read grant can read tasks. A look-only agent that

@@ -697,6 +697,19 @@ async fn handle_call_as(
             None,
         ));
     }
+    // The agent profile reads the owner's people, money and family folders and does not write them.
+    if allowed == Some(agent_allowlist())
+        && caller.connector.is_none()
+        && touches_owner_only_folder(&args.tool, &call_args)
+    {
+        return Err(ErrorData::invalid_params(
+            format!(
+                "{}: this key can read the owner's People, Finances and Family folders but not write them. Put what you found in a note elsewhere and say so on your task.",
+                args.tool
+            ),
+            None,
+        ));
+    }
     mark_scope(
         &mut call_args,
         allowed,
@@ -858,6 +871,26 @@ fn touches_system_folder(tool: &str, args: &Value) -> bool {
                 other => other.as_str().into_iter().collect::<Vec<_>>(),
             })
             .any(in_system_folder)
+}
+
+/// Whether `tool` is a vault write and `args` name a note or folder in one of the owner's
+/// people, money or family folders (`hq_vault::rel_path::OWNER_ONLY_FOLDERS`). A path that does
+/// not parse counts as inside, as for the system folders.
+fn touches_owner_only_folder(tool: &str, args: &Value) -> bool {
+    traits::has(tool, Trait::VaultWrite)
+        && VAULT_PATH_ARGS
+            .iter()
+            .filter_map(|k| args.get(*k))
+            .flat_map(|v| match v {
+                Value::Array(items) => items.iter().filter_map(Value::as_str).collect(),
+                other => other.as_str().into_iter().collect::<Vec<_>>(),
+            })
+            .any(|p| {
+                !matches!(
+                    hq_vault::rel_path::owner_only_folder(p.trim().trim_start_matches('/')),
+                    Ok(None)
+                )
+            })
 }
 
 /// Whether a connector's call to `tool` with `args` waits for the owner's approval. Remote MCP
