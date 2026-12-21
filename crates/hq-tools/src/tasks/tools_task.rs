@@ -722,6 +722,16 @@ fn hide_work_details_from_tasks_scope(task: &mut Value) {
     }
 }
 
+/// `if_version`: a whole number, or absent.
+fn version_arg(args: &Value) -> Result<Option<i64>> {
+    match args.get("if_version") {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v.as_i64().filter(|n| *n >= 0).map(Some).ok_or_else(|| {
+            anyhow::anyhow!("if_version must be the whole number `version` from task_get")
+        }),
+    }
+}
+
 // ─── task_update ────────────────────────────────────────────────────────
 
 pub(super) struct TaskUpdateTool {
@@ -763,6 +773,11 @@ impl HqTool for TaskUpdateTool {
                 "remove_depends_on": { "type": "array", "items": { "type": "string" }, "description": "Dependencies to drop" },
                 "tags": { "type": "array", "items": { "type": "string" }, "description": "Replaces the tag set" },
                 "assignees": { "type": "array", "items": { "type": "string" }, "description": "Replaces the assignee list" },
+                "add_tags": { "type": "array", "items": { "type": "string" }, "description": "Tags to add, leaving the others as they are" },
+                "remove_tags": { "type": "array", "items": { "type": "string" }, "description": "Tags to drop" },
+                "add_assignees": { "type": "array", "items": { "type": "string" }, "description": "Assignees to add, leaving the others as they are" },
+                "remove_assignees": { "type": "array", "items": { "type": "string" }, "description": "Assignees to drop" },
+                "if_version": { "type": "integer", "minimum": 0, "description": "The task's `version` from when you read it. The update is refused, with the task's current values, if anyone changed it since" },
                 "expected_status": { "type": "string", "description": "Apply only if the task is in this status now" },
                 "lease": { "type": "string", "description": "Your lease token from task_claim; required to start a task when the instance asks for leases" },
                 "actor": { "type": "string", "description": "Your name, used only when you have no lease" }
@@ -817,7 +832,38 @@ impl HqTool for TaskUpdateTool {
             blocked_reason: text_arg(&args, "blocked_reason")?,
             waiting_on: text_arg(&args, "waiting_on")?,
             long_horizon: bool_arg(&args, "long_horizon")?,
+            if_version: version_arg(&args)?,
+            add_tags: if scoped {
+                Vec::new()
+            } else {
+                tags_from_args(&args, "add_tags")
+            },
+            remove_tags: if scoped {
+                Vec::new()
+            } else {
+                tags_from_args(&args, "remove_tags")
+            },
+            add_assignees: if scoped {
+                Vec::new()
+            } else {
+                tags_from_args(&args, "add_assignees")
+            },
+            remove_assignees: if scoped {
+                Vec::new()
+            } else {
+                tags_from_args(&args, "remove_assignees")
+            },
         };
+        for (set, add, remove) in [
+            ("tags", "add_tags", "remove_tags"),
+            ("assignees", "add_assignees", "remove_assignees"),
+        ] {
+            if args.get(set).is_some() && (args.get(add).is_some() || args.get(remove).is_some()) {
+                bail!(
+                    "pass either {set} (replaces the set) or {add} and {remove} (change single entries), not both"
+                );
+            }
+        }
         let expected_status = args
             .get("expected_status")
             .and_then(|v| v.as_str())

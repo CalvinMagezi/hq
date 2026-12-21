@@ -5001,6 +5001,64 @@ async fn shelving_parks_an_open_task_and_only_the_owner_lifts_it() {
 }
 
 #[tokio::test]
+async fn task_update_refuses_a_stale_version_and_changes_single_tags() {
+    let tools = tools_with(hq_core::config::LeaseMode::Off);
+    let task = call_tool(
+        &tools,
+        "task_create",
+        json!({ "title": "Shared", "tags": ["a"] }),
+    )
+    .await
+    .unwrap();
+    let id = task["display_id"].as_str().unwrap().to_string();
+    let v0 = task["version"].as_i64().expect("a task shows its version");
+
+    let first = call_tool(
+        &tools,
+        "task_update",
+        json!({ "id": id, "title": "First", "add_tags": ["b"], "if_version": v0 }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(first["tags"], json!(["a", "b"]));
+    assert!(first["version"].as_i64().unwrap() > v0);
+
+    // Another agent still holding the old version is refused and told what changed.
+    let err = call_tool(
+        &tools,
+        "task_update",
+        json!({ "id": id, "title": "Second", "if_version": v0 }),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("changed since you read it"), "{err}");
+    let kept = call_tool(&tools, "task_get", json!({ "id": id }))
+        .await
+        .unwrap();
+    assert_eq!(kept["title"], "First");
+
+    let both = call_tool(
+        &tools,
+        "task_update",
+        json!({ "id": id, "tags": ["x"], "add_tags": ["y"] }),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(both.contains("either tags"), "{both}");
+    let bad = call_tool(
+        &tools,
+        "task_update",
+        json!({ "id": id, "if_version": "old" }),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(bad.contains("if_version"), "{bad}");
+}
+
+#[tokio::test]
 async fn the_sweep_defaults_to_a_dry_run_and_a_launched_agent_cannot_use_it() {
     let tools = tools_with(hq_core::config::LeaseMode::Off);
     let sweep = |extra: serde_json::Value| {

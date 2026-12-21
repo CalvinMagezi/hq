@@ -255,6 +255,9 @@ pub struct Task {
     /// refused a claim, until the owner or a named rule lifts it. `None` = a normal task.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hold: Option<String>,
+    /// Moves on every change to the row. Send it back as `if_version` to apply an update only
+    /// if nobody changed the task since you read it.
+    pub version: i64,
     /// Caller-supplied idempotency key, unique within the task's space.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub external_id: Option<String>,
@@ -441,6 +444,15 @@ pub struct TaskPatch {
     pub long_horizon: Option<bool>,
     /// Replaces the whole assignee list.
     pub assignees: Option<Vec<String>>,
+    /// Apply only when the task's `version` still equals this; otherwise the update is refused
+    /// and the current values are returned in the error.
+    pub if_version: Option<i64>,
+    /// Add or remove single tags and assignees without replacing the set, so two writers
+    /// changing different entries never undo each other.
+    pub add_tags: Vec<String>,
+    pub remove_tags: Vec<String>,
+    pub add_assignees: Vec<String>,
+    pub remove_assignees: Vec<String>,
 }
 
 mod archive;
@@ -488,6 +500,8 @@ mod time;
 mod verification;
 #[cfg(test)]
 mod verification_tests;
+#[cfg(test)]
+mod version_tests;
 mod veto;
 mod waits;
 
