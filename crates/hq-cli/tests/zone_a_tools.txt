@@ -92,6 +92,7 @@ task_heartbeat
 task_link_add
 task_link_remove
 task_next
+task_pickup
 task_release
 task_restore
 task_shelve

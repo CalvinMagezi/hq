@@ -41,6 +41,33 @@ pub(super) fn changed_list(current: &[String], id: &str, allow: bool) -> Result<
     Ok(out)
 }
 
+/// Writes `bridge.facts_peers` to the config at `path`, changing nothing else.
+pub(super) fn write_facts_peers(path: &Path, ids: &[String]) -> Result<()> {
+    let rendered = format!(
+        "[{}]",
+        ids.iter()
+            .map(|i| format!("\"{i}\""))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let value = serde_yaml::Value::Sequence(
+        ids.iter()
+            .map(|i| serde_yaml::Value::String(i.clone()))
+            .collect(),
+    );
+    let content = std::fs::read_to_string(path).unwrap_or_default();
+    let text = edit_config_text(&content, &[(&["bridge", "facts_peers"], rendered, value)])?;
+    commit(path, &text).map(drop)
+}
+
+/// Lets `peer` ask this device how it is (`allow`), or stops it, in the config at `path`.
+pub(super) fn facts_allow_in(path: &Path, peer: &str, allow: bool) -> Result<()> {
+    let config = HqConfig::load_from_path(path).unwrap_or_default();
+    let next = changed_list(&config.bridge.facts_peers, peer, allow)
+        .map_err(|e| anyhow!("{e}").context("at most a few devices may ask how this one is"))?;
+    write_facts_peers(path, &next)
+}
+
 /// The address the paired-devices web door gets when letting a phone show this HQ finds none set.
 pub(super) const DEFAULT_WEB_LISTEN: &str = "127.0.0.1:5690";
 
@@ -129,6 +156,31 @@ impl Control {
                 .await
             }
             Err(e) => self.fail("follow_allow", format!("{e:#}")).await,
+        }
+    }
+
+    /// Lets a paired device ask how this one is (battery, storage, memory, heat, network), or stops
+    /// it. Takes effect when the bridge restarts.
+    pub(super) async fn facts_allow(&self, id: String, allow: bool) {
+        let result = (|| -> Result<String> {
+            let peer: EndpointId = id
+                .trim()
+                .parse()
+                .map_err(|_| anyhow!("that is not a device id"))?;
+            if !peers::is_paired(self.bridge.db(), &peer.to_string())? {
+                bail!("that device is not paired with this phone");
+            }
+            facts_allow_in(&self.provision.config, &peer.to_string(), allow)?;
+            Ok(peer.to_string())
+        })();
+        match result {
+            Ok(id) => {
+                self.emit(json!({
+                    "event": "facts_allowed", "id": id, "allow": allow, "restart": true,
+                }))
+                .await
+            }
+            Err(e) => self.fail("facts_allow", format!("{e:#}")).await,
         }
     }
 
@@ -271,6 +323,31 @@ mod tests {
             again["bridge"]["followers"]
                 .as_sequence()
                 .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn letting_a_device_ask_how_this_one_is_touches_only_its_own_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yaml");
+        std::fs::write(
+            &path,
+            "model: x\nbridge:\n  followers: [\"{F}\"]\n".replace("{F}", &id(9)),
+        )
+        .unwrap();
+        let a = id(1);
+        facts_allow_in(&path, &a, true).unwrap();
+        facts_allow_in(&path, &a, true).unwrap();
+        let config = HqConfig::load_from_path(&path).unwrap();
+        assert_eq!(config.bridge.facts_peers, vec![a.clone()], "listed once");
+        assert_eq!(config.bridge.followers, vec![id(9)], "followers untouched");
+        facts_allow_in(&path, &a, false).unwrap();
+        assert!(
+            HqConfig::load_from_path(&path)
+                .unwrap()
+                .bridge
+                .facts_peers
                 .is_empty()
         );
     }

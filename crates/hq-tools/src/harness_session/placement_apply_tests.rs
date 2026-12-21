@@ -47,6 +47,7 @@ fn look(db: &Database, name: &str, free_gib: u64) {
         hq: None,
         installed: vec![],
         top_processes: vec![],
+        ..Default::default()
     };
     machines::note_facts(
         db,

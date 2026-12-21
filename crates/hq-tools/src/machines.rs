@@ -25,6 +25,8 @@ const ASK_BOUND: Duration = Duration::from_secs(8);
 pub const MAX_REPORT_BYTES: usize = 32 * 1024;
 const MAX_INSTALLED: usize = 32;
 const MAX_TEXT: usize = 64;
+/// The groups a report may time separately (`MachineFacts::parts_at`).
+pub const PART_KEYS: &[&str] = &["power", "thermal", "memory", "network", "disks"];
 /// Facts older than this are shown as old, not as the machine's state now.
 pub const STALE_SECS: i64 = 30 * 60;
 
@@ -77,11 +79,25 @@ pub fn sanitize(mut f: MachineFacts) -> MachineFacts {
     }
     f.installed.truncate(MAX_INSTALLED);
     f.installed = f.installed.iter().map(|s| text(s)).collect();
-    if let Some(p) = &mut f.power
-        && p.battery_percent.is_some_and(|b| b > 100)
-    {
-        p.battery_percent = None;
+    if let Some(p) = &mut f.power {
+        if p.battery_percent.is_some_and(|b| b > 100) {
+            p.battery_percent = None;
+        }
+        // Words, from a closed list: a device cannot put text of its own choosing in a reading.
+        p.health = p
+            .health
+            .take()
+            .filter(|w| machine_facts::BATTERY_HEALTH_WORDS.contains(&w.as_str()));
+        p.charge_type = p
+            .charge_type
+            .take()
+            .filter(|w| machine_facts::CHARGE_TYPE_WORDS.contains(&w.as_str()));
     }
+    f.parts_at.retain(|k, _| PART_KEYS.contains(&k.as_str()));
+    f.measured_by = f
+        .measured_by
+        .take()
+        .filter(|w| machine_facts::MEASURED_BY_WORDS.contains(&w.as_str()));
     if let Some(t) = &mut f.thermal
         && t.celsius.is_some_and(|c| !(-50.0..=250.0).contains(&c))
     {
@@ -208,8 +224,18 @@ pub fn record_device_facts(
 
 /// Asks one host for its facts.
 pub fn read(host: &Host) -> Reading {
-    outcome(host.facts())
+    match outcome(host.facts()) {
+        Reading::Facts(mut f) => {
+            f.measured_by = Some("host".into());
+            Reading::Facts(f)
+        }
+        other => other,
+    }
 }
+
+/// The machine id of the phone HQ itself runs on, when this hub is a phone. A computer hub's own
+/// machine is `native`.
+pub const THIS_DEVICE_ID: &str = "this-device";
 
 /// Whether `name` is the built-in host on a phone hub. A phone runs HQ but no terminal host, so
 /// asking `native` through the gate can only fail ("operator token: No such file"); the phone's own
@@ -232,6 +258,10 @@ pub fn refresh(db: &Database, hosts: Vec<Host>) -> bool {
 /// [`refresh`] with the answer to "is this a phone hub" given, so a test can say yes on a computer.
 pub fn refresh_on(db: &Database, hosts: Vec<Host>, phone_hub: bool) -> bool {
     let now = chrono::Utc::now().timestamp();
+    if phone_hub {
+        // The phone's own state: what its app reported, joined to what the hub reads itself.
+        own_device::look(db, now);
+    }
     let workers: Vec<_> = hosts
         .into_iter()
         .filter(|h| !is_phone_hub_native(h.name(), phone_hub))
@@ -438,5 +468,7 @@ pub fn views(db: &Database, now: i64) -> Vec<Value> {
 }
 
 pub mod disk;
+pub mod own_device;
+pub mod pulled;
 #[cfg(test)]
 mod tests;

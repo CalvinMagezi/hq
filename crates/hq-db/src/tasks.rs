@@ -456,6 +456,7 @@ pub struct TaskPatch {
 }
 
 mod archive;
+mod board;
 mod briefing;
 mod bulk;
 #[cfg(test)]
@@ -481,6 +482,7 @@ mod origin;
 mod overview;
 #[cfg(test)]
 mod overview_tests;
+mod pickup;
 mod queue;
 mod refs;
 mod related;
@@ -509,6 +511,7 @@ mod veto;
 mod waits;
 
 pub use archive::*;
+pub use board::*;
 pub use briefing::*;
 pub use bulk::*;
 pub use calibration::*;
@@ -524,6 +527,7 @@ pub use now::*;
 pub use org::*;
 pub use origin::{is_origin_tainted, mark_origin_tainted};
 pub use overview::overview;
+pub use pickup::*;
 pub use queue::*;
 pub use refs::*;
 pub use related::*;

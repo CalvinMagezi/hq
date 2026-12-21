@@ -171,6 +171,10 @@ impl HqGatewayTool {
             }
             "vault_log" => {
                 vault::VaultLogShortcut::new(self.vault_path.clone())
+                    .with_recorder(crate::provenance::Recorder::new(
+                        self.db.clone(),
+                        self.vault_path.clone(),
+                    ))
                     .execute(args)
                     .await
             }

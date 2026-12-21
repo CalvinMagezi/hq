@@ -99,7 +99,7 @@ impl HqTool for VaultWriteNoteTool {
                 "title": { "type": "string", "description": "Note title" },
                 "content": { "type": "string", "description": "Markdown content body" },
                 "tags": { "type": "array", "items": { "type": "string" }, "description": "Optional tags", "default": [] },
-                "if_hash": { "type": "string", "description": "The content_hash you got when you read this note (or `none` if it must not exist yet). The write is refused, and nothing changes, if the note has changed since." }
+                "if_hash": { "type": "string", "description": "content_hash from your read, or `none` to create only; refused if the note changed since" }
             },
             "required": ["path", "title", "content"]
         })
@@ -232,7 +232,8 @@ impl HqTool for VaultAppendNoteTool {
             "properties": {
                 "path": { "type": "string", "description": "Relative note path" },
                 "content": { "type": "string", "description": "Text content to append" },
-                "heading": { "type": "string", "description": "Optional section heading title under which to append" }
+                "heading": { "type": "string", "description": "Optional section heading title under which to append" },
+                "if_hash": { "type": "string", "description": "content_hash from your read; refused if the note changed since" }
             },
             "required": ["path", "content"]
         })
@@ -289,8 +290,9 @@ impl HqTool for VaultAppendNoteTool {
         .await??;
 
         let warnings = link_warnings(self.vault.clone(), path.clone(), content).await;
+        let content_hash = crate::provenance::note_hash(self.vault.vault_path(), &path);
         Ok(with_warnings(
-            json!({ "ok": true, "path": path, "target_heading": heading }),
+            json!({ "ok": true, "path": path, "target_heading": heading, "content_hash": content_hash }),
             warnings,
         ))
     }
@@ -327,7 +329,7 @@ impl HqTool for VaultPatchSectionTool {
                 "path": { "type": "string", "description": "Relative note path" },
                 "heading": { "type": "string", "description": "Section heading title to patch" },
                 "content": { "type": "string", "description": "New body content for this section" },
-                "if_hash": { "type": "string", "description": "The content_hash you got when you read this note (or `none` if it must not exist yet). The write is refused, and nothing changes, if the note has changed since." }
+                "if_hash": { "type": "string", "description": "content_hash from your read, or `none` to create only; refused if the note changed since" }
             },
             "required": ["path", "heading", "content"]
         })

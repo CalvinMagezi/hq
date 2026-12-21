@@ -226,7 +226,8 @@ impl HqTool for VaultFrontmatterUpdateTool {
             "properties": {
                 "path": { "type": "string", "description": "Relative note path" },
                 "set": { "type": "object", "description": "Keys to set (string, number, bool, or list values)", "default": {} },
-                "remove": { "type": "array", "items": { "type": "string" }, "description": "Keys to remove", "default": [] }
+                "remove": { "type": "array", "items": { "type": "string" }, "description": "Keys to remove", "default": [] },
+                "if_hash": { "type": "string", "description": "content_hash from your read; refused if the note changed since" }
             },
             "required": ["path"]
         })
@@ -257,7 +258,8 @@ impl HqTool for VaultFrontmatterUpdateTool {
             })
         })
         .await??;
-        Ok(json!({ "updated": path }))
+        let content_hash = crate::provenance::note_hash(self.vault.vault_path(), &path);
+        Ok(json!({ "updated": path, "content_hash": content_hash }))
     }
 }
 
@@ -517,6 +519,40 @@ pub fn create_vault_reorg_tools(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_frontmatter_change_names_the_version_it_read() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("Notebooks")).unwrap();
+        let before = "---\ntitle: A\nreview_by: 2027-01-31\n---\n\nbody\n";
+        std::fs::write(dir.path().join("Notebooks/a.md"), before).unwrap();
+        let vault = Arc::new(VaultClient::new(dir.path().to_path_buf()).unwrap());
+        let tool = VaultFrontmatterUpdateTool { vault, db: None };
+        let hash = crate::provenance::note_hash(dir.path(), "Notebooks/a.md");
+
+        let done = tool
+            .execute(
+                json!({"path": "Notebooks/a.md", "set": {"status": "current"}, "if_hash": hash}),
+            )
+            .await
+            .unwrap();
+        assert_ne!(done["content_hash"], json!(hash));
+        let raw = std::fs::read_to_string(dir.path().join("Notebooks/a.md")).unwrap();
+        assert!(raw.contains("status: current\n"), "{raw}");
+
+        // A second writer still holding the first hash is refused, and the note is untouched.
+        let stale = tool
+            .execute(json!({"path": "Notebooks/a.md", "remove": ["review_by"], "if_hash": hash}))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(stale.contains("changed since you read it"), "{stale}");
+        assert!(
+            std::fs::read_to_string(dir.path().join("Notebooks/a.md"))
+                .unwrap()
+                .contains("review_by")
+        );
+    }
 
     #[tokio::test]
     async fn an_agents_pin_is_a_suggestion_and_the_owners_pin_is_theirs() {

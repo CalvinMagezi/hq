@@ -21,8 +21,8 @@ fn tools() -> Vec<Box<dyn HqTool>> {
 }
 
 #[test]
-fn factory_returns_thirty_seven_tools() {
-    assert_eq!(tools().len(), 37);
+fn factory_returns_thirty_nine_tools() {
+    assert_eq!(tools().len(), 39);
 }
 
 /// The task tools ride in every phone request, so their descriptions are short. Short must not

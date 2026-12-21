@@ -17,6 +17,7 @@ fn facts(free_gib: u64, battery: Option<u8>, charging: bool) -> MachineFacts {
         power: Some(Power {
             battery_percent: battery,
             on_charger: Some(charging),
+            ..Default::default()
         }),
         thermal: None,
         memory: Some(Memory {
@@ -29,6 +30,7 @@ fn facts(free_gib: u64, battery: Option<u8>, charging: bool) -> MachineFacts {
         hq: None,
         installed: vec!["claude".into()],
         top_processes: vec![],
+        ..Default::default()
     }
 }
 
