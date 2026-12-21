@@ -3,6 +3,7 @@ package example.hq.spike
 import example.hq.spike.WorkWakeRules.Action
 import example.hq.spike.WorkWakeRules.Hold
 import example.hq.spike.WorkWakeRules.Work
+import example.hq.spike.data.HqUnavailable
 import example.hq.spike.data.helperRows
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -24,6 +25,17 @@ class WorkWakeTest {
         """{"id":"$id","harness":"claude-code","status":"$status","alive":$alive,"reachable":$reachable,"archived":$archived}"""
 
     private fun rows(vararg sessions: String) = helperRows("""{"sessions":[${sessions.joinToString(",")}]}""")
+
+    @Test fun aLookWhileHqIsStillStartingFailsQuietly() {
+        var failed: Exception? = null
+        val work = WorkWakeRules.look({ throw HqUnavailable("hq has not shown it is the phone's HQ yet") }) { failed = it }
+        assertEquals(null, work)
+        assertTrue(failed is HqUnavailable)
+    }
+
+    @Test(expected = InterruptedException::class) fun anInterruptedLookStillEndsTheLoop() {
+        WorkWakeRules.look({ throw InterruptedException() }) {}
+    }
 
     @Test fun nothingIsHeldWhileThereIsNoWork() {
         val s = WorkWakeRules.step(Hold.None, none, t0)
