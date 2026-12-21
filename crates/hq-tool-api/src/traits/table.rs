@@ -108,6 +108,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("helper_scorecard", &[]),
     ("helper_setup", &[NoticeR3]),
     ("host_add", &[ConnectorConfirm, ZoneC, NoticeR3]),
+    ("device_state", &[]),
     ("host_agents", &[]),
     ("host_clean", &[]),
     ("host_check", &[]),
