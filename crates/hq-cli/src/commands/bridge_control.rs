@@ -17,8 +17,19 @@ pub use copilot::CopilotSetup;
 mod connector;
 #[path = "bridge_edge.rs"]
 mod edge;
+#[path = "bridge_facts.rs"]
+mod facts_pull;
+#[path = "bridge_follow.rs"]
+mod follow;
+#[path = "bridge_handover.rs"]
+mod handover;
+#[path = "bridge_watch.rs"]
+mod hubwatch;
 #[path = "bridge_provision.rs"]
 mod provision;
+#[path = "bridge_warm.rs"]
+mod warm;
+pub(crate) use handover::{Hook as HandoverHook, responder as handover_responder};
 pub use provision::ProvisionSetup;
 
 use anyhow::{Result, anyhow};
@@ -76,6 +87,9 @@ enum Command {
     Status,
     Open {
         ttl_secs: Option<u64>,
+        /// Add a phone: the one who pairs also gets to show this HQ, on the same typed digits
+        /// (`bridge_follow.rs`).
+        show: Option<bool>,
     },
     Cancel,
     Digits {
@@ -137,6 +151,37 @@ enum Command {
     },
     /// Disconnect every client and close the window.
     ConnectorOff,
+    /// Let a paired phone show this HQ, or stop (`bridge_follow.rs`). Takes effect when HQ restarts.
+    FollowAllow {
+        id: String,
+        allow: bool,
+    },
+    /// Let a paired device ask how this one is (battery, storage, memory, heat, network), or stop
+    /// (`bridge_follow.rs`, service `device-facts`). Takes effect when the bridge restarts.
+    FactsAllow {
+        id: String,
+        allow: bool,
+    },
+    /// Show a paired hub's HQ here: its sign-in and a loopback port to its web app.
+    FollowRequest {
+        id: String,
+        /// Keep asking this many seconds while the hub has not listed this phone yet (it lists a
+        /// phone it just paired when HQ restarts). Absent: ask once.
+        wait_secs: Option<u64>,
+    },
+    FollowStop,
+    /// Fetches the shown hub's newest backup (the warm copy); the event is `warm_copy`.
+    WarmPull,
+    /// Ask a paired phone to let go of HQ (`bridge_handover.rs`); the event is `handover_result`.
+    HandoverRequest {
+        id: String,
+    },
+    /// The app's answer to `handover_asked`: HQ is turned down and a last backup is taken, or why not.
+    HandoverReady {
+        ok: bool,
+        #[serde(default)]
+        reason: String,
+    },
     Quit,
 }
 
@@ -145,6 +190,8 @@ struct TicketSlot {
     /// Tells the ticket's task and a waiting answer to stop; a plain permit would be used up by whichever of them looked first.
     id: u64,
     link: String,
+    /// Whether the phone that pairs on this ticket is let show this HQ.
+    show: bool,
     ends_at: Instant,
     stop: watch::Sender<bool>,
     digits: mpsc::Sender<String>,
@@ -158,6 +205,16 @@ struct Slots {
     provision: Option<JoinHandle<()>>,
     copilot: Option<JoinHandle<()>>,
     edge: Option<JoinHandle<()>>,
+    /// The loopback port that reaches a hub's web app while this phone shows its HQ.
+    follow: Option<JoinHandle<()>>,
+    /// The ask for the hub's sign-in, while it is still being made.
+    follow_ask: Option<JoinHandle<()>>,
+    /// The port and web sign-in of the hub being shown, in memory only, for the warm copy.
+    grant: Option<(u16, String)>,
+    /// The task that asks the shown hub how it is (`bridge_watch.rs`).
+    watch: Option<JoinHandle<()>>,
+    /// The answer a follower's ask is waiting for (`bridge_handover.rs`).
+    handover: Option<tokio::sync::oneshot::Sender<hq_bridge::handover::Reply>>,
     /// Pings run on their own until they answer or give up; shutdown ends the ones still going.
     pings: tokio::task::JoinSet<()>,
 }
@@ -246,6 +303,8 @@ where
         pending: Mutex::new(None),
         copilot_pending: Mutex::new(None),
     });
+    handover::register(&control);
+    let facts_task = tokio::spawn(facts_pull::run(Arc::downgrade(&control)));
     control
         .emit(json!({
             "event": "ready", "version": PROTOCOL_VERSION, "id": control.bridge.id().to_string(),
@@ -280,6 +339,8 @@ where
             break;
         }
     }
+    handover::unregister(&control);
+    facts_task.abort();
     control.stop_all();
     control.bridge.endpoint().close().await;
     control.emit(json!({"event": "bye"})).await;
@@ -324,7 +385,7 @@ impl Control {
         };
         match command {
             Command::Status => self.status().await,
-            Command::Open { ttl_secs } => self.open(ttl_secs).await,
+            Command::Open { ttl_secs, show } => self.open(ttl_secs, show.unwrap_or(false)).await,
             Command::Cancel => self.cancel(),
             Command::Digits { value } => self.digits(value).await,
             Command::Join { link } => self.join(link),
@@ -353,6 +414,13 @@ impl Control {
             Command::ConnectorDisarm => self.connector_disarm().await,
             Command::ConnectorRevoke { id } => self.connector_revoke(id).await,
             Command::ConnectorOff => self.connector_off().await,
+            Command::FollowAllow { id, allow } => self.follow_allow(id, allow).await,
+            Command::FactsAllow { id, allow } => self.facts_allow(id, allow).await,
+            Command::FollowRequest { id, wait_secs } => self.follow_request(id, wait_secs),
+            Command::FollowStop => self.follow_stop().await,
+            Command::WarmPull => self.warm_pull().await,
+            Command::HandoverRequest { id } => self.handover_request(id).await,
+            Command::HandoverReady { ok, reason } => self.handover_ready(ok, reason).await,
             Command::Quit => return false,
         }
         true
@@ -369,7 +437,11 @@ impl Control {
             slots.provision.take(),
             slots.copilot.take(),
             slots.edge.take(),
+            slots.follow.take(),
+            slots.watch.take(),
+            slots.follow_ask.take(),
         ];
+        slots.grant = None;
         for task in tasks.into_iter().flatten() {
             task.abort();
         }
@@ -393,7 +465,7 @@ impl Control {
 
     // ---- showing a ticket
 
-    async fn open(self: &Arc<Self>, ttl_secs: Option<u64>) {
+    async fn open(self: &Arc<Self>, ttl_secs: Option<u64>, show: bool) {
         if let Some(repeat) = self.open_ticket_event() {
             self.emit(repeat).await;
             return;
@@ -403,10 +475,11 @@ impl Control {
             tuning.ttl = Duration::from_secs(secs).clamp(MIN_TTL, MAX_TTL);
         }
         let ttl = tuning.ttl;
-        let open = match self.bridge.open_ticket(tuning).await {
+        let mut open = match self.bridge.open_ticket(tuning).await {
             Ok(open) => open,
             Err(e) => return self.fail("open", format!("{e:#}")).await,
         };
+        open.ticket.show = show;
         let link = open.ticket.link();
         let (digits, digits_in) = mpsc::channel(DIGITS_QUEUE);
         let (stop, stop_in) = watch::channel(false);
@@ -414,13 +487,16 @@ impl Control {
         self.slots.lock().unwrap().ticket = Some(TicketSlot {
             id,
             link: link.clone(),
+            show,
             ends_at: Instant::now() + ttl,
             stop,
             digits,
         });
-        self.emit(json!({"event": "ticket", "link": link, "expires_in_secs": ttl.as_secs()}))
-            .await;
-        tokio::spawn(self.clone().run_ticket(id, open, digits_in, stop_in));
+        self.emit(json!({
+            "event": "ticket", "link": link, "expires_in_secs": ttl.as_secs(), "show": show,
+        }))
+        .await;
+        tokio::spawn(self.clone().run_ticket(id, open, digits_in, stop_in, show));
     }
 
     fn open_ticket_event(&self) -> Option<Value> {
@@ -430,7 +506,10 @@ impl Control {
         if left.is_zero() {
             return None;
         }
-        Some(json!({"event": "ticket", "link": ticket.link, "expires_in_secs": left.as_secs()}))
+        Some(json!({
+            "event": "ticket", "link": ticket.link, "expires_in_secs": left.as_secs(),
+            "show": ticket.show,
+        }))
     }
 
     /// Ends the ticket and a pairing in progress. The ticket leaves the slot at once, so an `open` that
@@ -462,6 +541,7 @@ impl Control {
         mut open: hq_bridge::OpenTicket,
         mut digits: mpsc::Receiver<String>,
         mut stop: watch::Receiver<bool>,
+        show: bool,
     ) {
         // A device whose digits were accepted: whether it is on the list is looked at once the exchange
         // has ended (the host records it before it finishes), not by asking while it is being written.
@@ -494,14 +574,41 @@ impl Control {
         // Closing waits for the exchange to end, so the device is on the list by now if it is going to be.
         open.cancel().await;
         let mut paired = false;
+        // One confirm adds a phone: the digits that paired it also let it show this HQ. `None` when
+        // the ticket did not ask for that, or nothing paired.
+        let mut shown: Option<Result<bool>> = None;
+        let mut joined_id = String::new();
         if let Some(joiner) = accepted {
             paired = self.on_list(&joiner).await;
             let result = if paired { "paired" } else { "too_late" };
-            self.emit(json!({"event": "decision", "joiner": joiner, "result": result}))
-                .await;
+            if paired && show {
+                shown = Some(self.let_it_show(&joiner));
+            }
+            let mut decision = json!({"event": "decision", "joiner": joiner, "result": result});
+            if let Some(done) = &shown {
+                decision["show"] = json!(done.is_ok());
+            }
+            self.emit(decision).await;
+            joined_id = joiner;
         }
-        self.emit(json!({"event": "ticket_closed", "paired": paired}))
+        let mut closed = json!({"event": "ticket_closed", "paired": paired});
+        match &shown {
+            Some(Ok(_)) => closed["show"] = json!(true),
+            Some(Err(e)) => {
+                closed["show"] = json!(false);
+                closed["show_why"] = json!(printable(&format!("{e:#}"), SHOWN_ERROR_CHARS));
+            }
+            None => {}
+        }
+        self.emit(closed).await;
+        // HQ reads `bridge.followers` only when it starts, so the app starts it again, after the
+        // pairing's own events. A phone that was already listed needs no restart.
+        if let Some(Ok(true)) = shown {
+            self.emit(json!({
+                "event": "follow_allowed", "id": joined_id, "allow": true, "restart": true,
+            }))
             .await;
+        }
     }
 
     /// Waits for the person to type the digits, then pairs only if they match. Returns whether it paired.
@@ -590,7 +697,7 @@ impl Control {
                 // Queued with a wait, not dropped when the queue is full: without them the person has
                 // nothing to type and the pairing times out.
                 let events = self.events.clone();
-                let digits = json!({"event": "digits", "value": sas});
+                let digits = json!({"event": "digits", "value": sas, "show": ticket.show});
                 tokio::spawn(async move {
                     let _ = events.send(digits).await;
                 });
@@ -600,7 +707,7 @@ impl Control {
             Ok(JoinResult::Paired(joined)) => {
                 self.emit(json!({
                     "event": "joined", "id": joined.card.id,
-                    "name": printable(&joined.card.name, SHOWN_CHARS),
+                    "name": printable(&joined.card.name, SHOWN_CHARS), "show": ticket.show,
                 }))
                 .await
             }
@@ -870,6 +977,8 @@ mod tests {
         events: Lines<BufReader<DuplexStream>>,
         task: JoinHandle<Result<()>>,
         db: Database,
+        /// What the hub's listener would answer through, as `hq bridge run` makes it.
+        hook: Arc<HandoverHook>,
         _dir: tempfile::TempDir,
     }
 
@@ -903,6 +1012,8 @@ mod tests {
             )
             .await
             .unwrap();
+            let hook = Arc::new(HandoverHook::default());
+            bridge.share(hook.clone());
             let (commands, command_in) = tokio::io::duplex(64 * 1024);
             let (event_out, events) = tokio::io::duplex(64 * 1024);
             // Keys are "tested" without a network: one with "refused" in it fails.
@@ -933,6 +1044,7 @@ mod tests {
                 events: BufReader::new(events).lines(),
                 task,
                 db,
+                hook,
                 _dir: dir,
             };
             assert_eq!(side.next().await["event"], "ready");
@@ -1615,5 +1727,174 @@ mod tests {
 
         phone.send(json!({"cmd": "edge_forget"})).await;
         assert_eq!(phone.until("edge_forgotten").await["changed"], true);
+    }
+    // ---- showing another phone's HQ
+
+    #[tokio::test]
+    async fn following_refuses_what_is_not_a_paired_device_and_stop_is_harmless() {
+        let mut phone = Side::new("phone").await;
+        let stranger = iroh::SecretKey::generate().public().to_string();
+        for cmd in [
+            json!({"cmd": "follow_request", "id": "nope"}),
+            json!({"cmd": "follow_request", "id": stranger}),
+            json!({"cmd": "follow_allow", "id": "nope", "allow": true}),
+            json!({"cmd": "follow_allow", "id": stranger, "allow": true}),
+        ] {
+            phone.send(cmd).await;
+            let event = phone.until("error").await;
+            assert!(
+                event["cmd"].as_str().unwrap().starts_with("follow_"),
+                "{event}"
+            );
+            assert!(event["message"].as_str().unwrap().contains("device"));
+        }
+        phone.send(json!({"cmd": "follow_stop"})).await;
+        assert_eq!(phone.until("follow_stopped").await["was_open"], false);
+    }
+
+    // ---- the planned move of HQ
+
+    #[tokio::test]
+    async fn a_move_is_asked_only_of_a_paired_phone_and_nothing_waits_without_an_ask() {
+        let mut phone = Side::new("phone").await;
+        let stranger = iroh::SecretKey::generate().public().to_string();
+        for id in ["nope".to_string(), stranger] {
+            phone
+                .send(json!({"cmd": "handover_request", "id": id}))
+                .await;
+            let event = phone.until("error").await;
+            assert_eq!(event["cmd"], "handover_request", "{event}");
+            assert!(event["message"].as_str().unwrap().contains("device"));
+        }
+        phone
+            .send(json!({"cmd": "handover_ready", "ok": true}))
+            .await;
+        let event = phone.until("error").await;
+        assert_eq!(event["cmd"], "handover_ready", "{event}");
+    }
+
+    #[tokio::test]
+    async fn an_ask_reaches_the_app_and_its_answer_goes_back() {
+        let mut phone = Side::new("phone").await;
+        let responder = handover_responder(phone.hook.clone());
+        let asked = tokio::spawn(responder());
+        phone.until("handover_asked").await;
+        phone
+            .send(json!({"cmd": "handover_ready", "ok": false, "reason": "no backup key"}))
+            .await;
+        let reply = asked.await.unwrap();
+        assert!(!reply.ok);
+        assert_eq!(reply.reason, "no backup key");
+        let again = tokio::spawn(responder());
+        phone.until("handover_asked").await;
+        phone
+            .send(json!({"cmd": "handover_ready", "ok": true}))
+            .await;
+        assert!(again.await.unwrap().ok);
+    }
+
+    // ---- one confirm adds a phone
+
+    /// The followers the host's config lists, read from the file its control loop writes.
+    fn listed(side: &Side) -> Vec<String> {
+        let path = side._dir.path().join("config.yaml");
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return vec![];
+        };
+        let v: serde_yaml::Value = serde_yaml::from_str(&text).unwrap();
+        v["bridge"]["followers"]
+            .as_sequence()
+            .map(|s| {
+                s.iter()
+                    .filter_map(|i| i.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    #[tokio::test]
+    async fn the_one_confirm_on_an_add_a_phone_code_also_lets_that_phone_show_this_hq() {
+        let mut host = Side::new("desk").await;
+        let mut phone = Side::new("phone").await;
+        host.send(json!({"cmd": "open", "show": true})).await;
+        let ticket = host.until("ticket").await;
+        assert_eq!(ticket["show"], true);
+        let link = ticket["link"].as_str().unwrap().to_string();
+        phone.send(json!({"cmd": "join", "link": link})).await;
+        let digits = phone.until("digits").await;
+        assert_eq!(
+            digits["show"], true,
+            "the joiner is told what it is joining"
+        );
+        let phone_id = host.until("request").await["joiner"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        host.send(json!({"cmd": "digits", "value": digits["value"]}))
+            .await;
+        let decision = host.until("decision").await;
+        assert_eq!(decision["result"], "paired");
+        assert_eq!(decision["show"], true);
+        let closed = host.until("ticket_closed").await;
+        assert_eq!(
+            (closed["paired"].clone(), closed["show"].clone()),
+            (json!(true), json!(true))
+        );
+        // HQ reads the list when it starts: the app is asked to start it again, after the pairing.
+        let allowed = host.until("follow_allowed").await;
+        assert_eq!(allowed["id"], phone_id);
+        assert_eq!(
+            (allowed["allow"].clone(), allowed["restart"].clone()),
+            (json!(true), json!(true))
+        );
+        assert_eq!(listed(&host), vec![phone_id]);
+        let joined = phone.until("joined").await;
+        assert_eq!(joined["show"], true);
+    }
+
+    #[tokio::test]
+    async fn an_ordinary_code_pairs_without_listing_or_restarting() {
+        let mut host = Side::new("desk").await;
+        let mut phone = Side::new("phone").await;
+        host.send(json!({"cmd": "open"})).await;
+        let ticket = host.until("ticket").await;
+        assert_eq!(ticket["show"], false);
+        let link = ticket["link"].as_str().unwrap().to_string();
+        phone.send(json!({"cmd": "join", "link": link})).await;
+        let digits = phone.until("digits").await;
+        assert_eq!(digits["show"], false);
+        host.until("request").await;
+        host.send(json!({"cmd": "digits", "value": digits["value"]}))
+            .await;
+        let decision = host.until("decision").await;
+        assert!(decision.get("show").is_none(), "{decision}");
+        let closed = host.until("ticket_closed").await;
+        assert!(closed.get("show").is_none(), "{closed}");
+        // Nothing else follows the end of the ticket: the next event is the answer to this ask.
+        host.send(json!({"cmd": "status"})).await;
+        assert_eq!(host.next().await["event"], "status");
+        assert!(listed(&host).is_empty());
+        assert_eq!(phone.until("joined").await["show"], false);
+    }
+
+    #[tokio::test]
+    async fn a_waiting_ask_for_the_hub_stays_quiet_until_stopped_and_one_ask_fails_at_once() {
+        let mut host = Side::new("desk").await;
+        let mut phone = Side::new("phone").await;
+        let (host_id, _) = pair_up(&mut host, &mut phone).await;
+        // This host offers no sign-in, so one ask is answered with why.
+        phone
+            .send(json!({"cmd": "follow_request", "id": host_id}))
+            .await;
+        let refused = phone.until("error").await;
+        assert_eq!(refused["cmd"], "follow_request");
+        // With a wait it keeps asking and says nothing, until the person stops it.
+        phone
+            .send(json!({"cmd": "follow_request", "id": host_id, "wait_secs": 60}))
+            .await;
+        phone.send(json!({"cmd": "follow_stop"})).await;
+        assert_eq!(phone.until("follow_stopped").await["was_open"], false);
+        phone.send(json!({"cmd": "status"})).await;
+        assert_eq!(phone.next().await["event"], "status");
     }
 }

@@ -33,6 +33,10 @@ where they are.
   moves a note for them. The weekly Inbox note mentions them once there is a pair of folders or
   five or more such names. The same checks run as a note is written, so the writer is told
   where it fits better before the note is filed.
+  A slash left out of `Projects/<Name>` or `Notebooks/Projects` is the one filing slip that is
+  refused rather than advised: a new note in `ProjectsChamuka/` is not written, and the answer
+  names `Projects/Chamuka`. Editing a note already in such a folder is still allowed, so a
+  clean-up can finish.
 
 Links inside code blocks and code spans are code, not links. Links to the web, to a heading in
 the same note, and to pictures and files in your vault are not counted as broken.

@@ -24,6 +24,7 @@ use delegation::{DelegatedTree, Delegation};
 
 mod contract;
 mod delegation;
+pub mod refused;
 mod repo;
 mod role;
 mod space;
@@ -835,8 +836,18 @@ fn team_view(c: &rusqlite::Connection, root: &str) -> Result<(Value, Vec<Value>)
 pub async fn run_delegation(
     db: Arc<Database>,
     caller: String,
-    mut request: Delegation,
+    request: Delegation,
 ) -> Result<Value> {
+    let title = request.title.clone();
+    let result = delegate(db.clone(), caller.clone(), request).await;
+    // A refusal is a part that did not run: the team's roll-up lists it (`refused`).
+    if let Err(e) = &result {
+        refused::record(&db, &caller, &title, &e.to_string());
+    }
+    result
+}
+
+async fn delegate(db: Arc<Database>, caller: String, mut request: Delegation) -> Result<Value> {
     let _one_at_a_time = DELEGATION_LOCK.lock().await;
     let teams = crate::harness_session::agent_host_config().teams;
     let slot = authorize_delegate(&db, &caller, &teams)?;
@@ -966,7 +977,7 @@ pub async fn run_delegation(
             harness: &harness,
             prompt: Some(&prompt),
             cwd: std::path::Path::new(&slot.parent.cwd),
-            label: &format!("delegate: {title}"),
+            label: &refused::worker_label(title),
             mission_id: Some(&sub.id),
             watch: None,
             parent: Some((&slot.parent.id, slot.depth)),

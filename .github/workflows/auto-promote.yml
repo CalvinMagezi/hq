@@ -63,8 +63,23 @@ jobs:
             ok=1
             for wf in ci.yml release.yml; do
               # The newest run on that commit decides, so a re-run that passed clears an earlier failure.
-              c=$(gh run list --workflow "$wf" --commit "$sha" --limit 1 --json status,conclusion --jq 'if length == 0 then "none" elif .[0].status != "completed" then "running" else .[0].conclusion end')
+              run=$(gh run list --workflow "$wf" --commit "$sha" --limit 1 --json databaseId,status,conclusion --jq '.[0]')
+              c=$(jq -r 'if . == null then "none" elif .status != "completed" then "running" else .conclusion end' <<<"$run")
               echo "$tag $wf: $c"
+              if [ "$wf" = release.yml ] && [[ "$c" =~ ^(failure|cancelled)$ ]]; then
+                # An optional Intel app failure must not block stable CLI promotion.
+                id=$(jq -er .databaseId <<<"$run")
+                if gh api --paginate --slurp "repos/$GH_REPO/actions/runs/$id/jobs?filter=all&per_page=100" | jq -e '
+                  [.[].jobs[]] | group_by(.name) | map(max_by(.id)) |
+                  any(.[]; .name == "Sign and publish" and .conclusion == "success")
+                  and any(.[]; (.name == "Mac app (build Intel)" or .name == "Mac app (sign and publish Intel)")
+                    and (.conclusion == "failure" or .conclusion == "cancelled"))
+                  and all(.[] | select(.name != "Mac app (build Intel)" and .name != "Mac app (sign and publish Intel)");
+                    .conclusion == "success" or .conclusion == "skipped")
+                ' >/dev/null; then
+                  continue
+                fi
+              fi
               [ "$c" = success ] || ok=0
             done
             if [ "$ok" = 1 ]; then

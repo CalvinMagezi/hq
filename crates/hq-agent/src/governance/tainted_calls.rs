@@ -52,6 +52,16 @@ pub(super) fn always_ask_reason(tool: &str, args: &Value) -> Option<String> {
     if tool == hq_tools::host_update::TOOL && hq_tools::host_update::changes_computer(args) {
         return Some("would update the hq program a computer's host runs and restart it".into());
     }
+    // Removing files from a computer's disk is never silent, in a clean chat too, and a charter
+    // does not lift the card: what is removed is rebuilt, but what it costs to rebuild is a choice.
+    if tool == hq_tools::host_clean::TOOL && hq_tools::host_clean::changes_computer(args) {
+        return Some("would remove files from a computer's disk".into());
+    }
+    // Putting files back is never silent either: it overwrites what is on the disk now with what a
+    // command removed, and a charter does not lift the card.
+    if tool == hq_tools::host_undo::TOOL && hq_tools::host_undo::changes_computer(args) {
+        return Some("would put back files a command changed on a computer".into());
+    }
     // Starting a helper with its sandbox off is never silent, in a clean chat too.
     if tool == hq_tools::harness_session::unsandboxed::SPAWN_TOOL
         && hq_tools::harness_session::unsandboxed::requested(args)

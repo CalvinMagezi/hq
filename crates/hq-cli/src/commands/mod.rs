@@ -29,6 +29,7 @@ pub mod host_install;
 #[cfg(unix)]
 pub mod host_update;
 pub mod inbox;
+pub mod machines;
 pub mod model_probe;
 pub mod reminders;
 /// Off Unix there is no coding-agent host; the command exists so `hq host` can say so.
@@ -66,6 +67,8 @@ pub mod backup_pull;
 pub mod bridge;
 #[cfg(all(unix, feature = "bridge"))]
 pub mod bridge_control;
+#[cfg(all(unix, feature = "bridge"))]
+pub mod bridge_doctor;
 #[cfg(all(unix, feature = "bridge"))]
 pub mod bridge_setup;
 #[cfg(all(unix, feature = "bridge"))]
@@ -132,6 +135,7 @@ pub mod stop_everything;
 pub mod suite;
 pub mod task;
 pub mod tasks;
+pub mod tiny;
 pub mod tools;
 pub mod trust;
 pub mod update;

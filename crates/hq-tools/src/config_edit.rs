@@ -59,6 +59,8 @@ pub enum ListKind {
     Domain,
     /// An absolute path or one under home (`~/...`), globs allowed.
     Path,
+    /// A GitHub repository, `<owner>/<repo>` and nothing else.
+    Repo,
 }
 
 /// One setting the chat may change.
@@ -71,9 +73,14 @@ pub struct Key {
 
 /// Every key the chat may set. Add a row only for a setting that cannot widen what HQ may do,
 /// reveal a secret or send the owner's words to a new place. The `agent_host.sandbox` rows are
-/// the exception the owner asked for (changing a phone's helper sandbox without a cable): they can
+/// an exception the owner asked for (changing a phone's helper sandbox without a cable): they can
 /// loosen what helpers reach, so [`describe_config`] warns about each loosening on the card, and
-/// a test keeps every other `agent_host` key (`readable`, `agent_readable`, ...) out.
+/// a test keeps every other `agent_host` key (`readable`, `agent_readable`, ...) out. The other
+/// exception is `agent_host.publish.merge.on_green`, merge on green for the repositories listed
+/// (`hq_core::merge_on_green`): the owner's card is the opt-in, and it says in words what it
+/// allows. The last two are the repository lists `github_write.repos` and
+/// `agent_host.publish.repos` (2026-12-20): a refusal "that repository is not allowed" must have a
+/// way through from a phone, and the card names the one repository and what it lets HQ do.
 pub const KEYS: &[Key] = &[
     Key {
         path: "daemon.memory_recall",
@@ -185,6 +192,21 @@ pub const KEYS: &[Key] = &[
         ty: Ty::List(ListKind::Domain),
         what: "hosts a strict-sandboxed helper may reach besides the model API and HQ (name, *.name or name:port)",
     },
+    Key {
+        path: "agent_host.publish.merge.on_green",
+        ty: Ty::List(ListKind::Repo),
+        what: "repositories where HQ merges a green pull request of its own pipeline with no card (an hq/ branch whose latest independent review approved, every check passed, no CI, security, migration or app release file changed; at most a few a day). Empty: every merge waits for your card",
+    },
+    Key {
+        path: "github_write.repos",
+        ty: Ty::List(ListKind::Repo),
+        what: "repositories HQ may push commits and open pull requests to with its own GitHub login (github_write). A repository not listed is refused",
+    },
+    Key {
+        path: "agent_host.publish.repos",
+        ty: Ty::List(ListKind::Repo),
+        what: "repositories whose branches HQ's helpers may publish as pull requests without a card each time. A repository not listed asks you first (when asking is on) or is refused",
+    },
 ];
 
 /// The key named `path`, if the chat may set it.
@@ -263,6 +285,12 @@ fn check_item(kind: ListKind, s: &str) -> std::result::Result<(), &'static str> 
         }
         ListKind::Path if !(s.starts_with('/') || s.starts_with("~/")) => {
             Err("is not an absolute path or one under ~/")
+        }
+        ListKind::Repo
+            if !hq_core::publish_check::repo_slug_of_url(s)
+                .is_some_and(|slug| slug.eq_ignore_ascii_case(s)) =>
+        {
+            Err("is not an <owner>/<repo> name")
         }
         _ => Ok(()),
     }
@@ -443,6 +471,7 @@ fn run_config(path: &Path, args: &Value) -> Result<Value> {
                         Ty::Int(a, b) => json!(format!("whole number {a} to {b}")),
                         Ty::List(ListKind::Domain) => json!("list of host names (name, *.name or name:port)"),
                         Ty::List(ListKind::Path) => json!("list of absolute or ~/ paths, globs allowed"),
+                        Ty::List(ListKind::Repo) => json!("list of <owner>/<repo> names"),
                     };
                     json!({"key": k.path, "value": current(path, k.path), "accepts": ty, "what": k.what})
                 })
@@ -517,6 +546,23 @@ fn sandbox_warning(key: &Key, rendered: &str) -> Option<&'static str> {
         ("agent_host.sandbox.hide_credentials", "false") => Some(
             "This loosens every helper started from now on: under the open profile they can read \
              your ssh keys, cloud and gh logins, and anything they read they can send anywhere.",
+        ),
+        ("agent_host.publish.merge.on_green", list) if list != "[]" => Some(
+            "THIS ALLOWS MERGES WITH NO CARD. In the repositories listed, when HQ's own pipeline's \
+             pull request has an approving independent review, every check green and touches no CI, \
+             security, migration or app release file, HQ merges it by itself, at most a few in 24 \
+             hours, and logs each one. Your card is no longer asked for those. Everything else \
+             still waits for you. Remove the repository to turn it off.",
+        ),
+        ("github_write.repos", list) if list != "[]" => Some(
+            "This lets HQ push commits and open pull requests to each repository listed, with your \
+             GitHub login on the computer. Every push still asks your card; only the repository \
+             being refused ends. Remove a repository to take that away.",
+        ),
+        ("agent_host.publish.repos", list) if list != "[]" => Some(
+            "This lets HQ's helpers publish their branches as pull requests in each repository \
+             listed. It never merges, never touches the default branch and never publishes CI \
+             files. Remove a repository to take that away.",
         ),
         ("agent_host.sandbox.allow_domains", _) => Some(
             "Strict-sandboxed helpers will be able to reach exactly the hosts listed, besides the \

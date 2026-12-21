@@ -10,6 +10,11 @@ use serde_json::{Value, json};
 /// The longest wrist line, in characters. A watch cuts anything longer in its own place.
 pub(crate) const WRIST_LINE_MAX: usize = 90;
 
+/// How old an ask may be and still be allowed from a locked phone or a wrist, in seconds. An older
+/// one is decided with a look at the phone. The phone applies the same limit; the server enforces it
+/// again for an answer marked as coming from the lock screen (`lock_guard`).
+pub(crate) const LOCK_ALLOW_MAX_AGE_SECS: i64 = 10 * 60;
+
 /// How much an ask may do when allowed. The phone's poster decides which buttons each tier gets;
 /// the server only names the tier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +62,7 @@ fn tool_label(tool: &str) -> &'static str {
         "github_write" => "Push to GitHub",
         "pr_merge" => "Merge pull requests",
         "task_delete" => "Delete a task",
+        "task_bulk" => "Delete several tasks",
         "vault_delete" => "Delete a note",
         "web_fetch" => "Open a web page",
         "calendar_create_event" => "Add a calendar event",
@@ -137,7 +143,10 @@ pub(crate) fn wrist_clamp(text: &str) -> String {
     format!("{}...", cut.trim_end())
 }
 
-fn view(label: &str, tier: Tier, fact: Option<String>, approvable: bool) -> Value {
+/// `approvable`: the wrist may offer Approve. `lockable`: the same for a locked phone. A locked phone
+/// is stricter than a wrist: only a tool approval of the owner's qualifies, never a helper's
+/// question, whose command the notice does not show.
+fn view(label: &str, tier: Tier, fact: Option<String>, approvable: bool, lockable: bool) -> Value {
     let head = match fact {
         Some(f) => format!("{label} ({f})"),
         None => label.to_string(),
@@ -150,6 +159,10 @@ fn view(label: &str, tier: Tier, fact: Option<String>, approvable: bool) -> Valu
             // The phone offers Approve on the wrist only for these; everything else gets Deny and Open.
             "approve": approvable && matches!(tier, Tier::R0 | Tier::R1),
         },
+        // Whether Allow once may sit on a locked phone's notice. R2 and R3 never: HQ raises an ask to
+        // R2 when it loses something, must be read first, came after outside text or is unclassified,
+        // and those get no button until the phone is unlocked.
+        "lock": { "allow": lockable && matches!(tier, Tier::R0 | Tier::R1) },
     })
 }
 
@@ -172,7 +185,7 @@ pub(crate) fn notice_for(approval: Option<&Value>, dialog: Option<&Value>) -> Op
         } else {
             plain_host(&args).map(|h| format!("on {h}"))
         };
-        let mut notice = view(tool_label(tool), tier, fact, !read_first);
+        let mut notice = view(tool_label(tool), tier, fact, !read_first, !read_first);
         // Only a plain R0 or R1 approval may sit in "Approve all": anything that loses something,
         // must be read first, came after outside text or is not classified is R2 or above.
         notice["batch"] = json!(matches!(tier, Tier::R0 | Tier::R1));
@@ -191,7 +204,7 @@ pub(crate) fn notice_for(approval: Option<&Value>, dialog: Option<&Value>) -> Op
         _ => ("A helper has a question", Tier::R2),
     };
     let tier = if loses { Tier::R2 } else { base };
-    Some(view(label, tier, None, has_approve))
+    Some(view(label, tier, None, has_approve, false))
 }
 
 #[cfg(test)]
@@ -339,6 +352,31 @@ mod tests {
         assert_eq!(n["wrist"]["approve"], true);
         let d = json!({"kind": "command", "answered": true});
         assert!(notice_for(None, Some(&d)).is_none());
+    }
+
+    #[test]
+    fn a_locked_phone_may_allow_only_a_plain_low_risk_approval() {
+        let lock = |tool: &str, extra: Value| {
+            notice_for(Some(&approval(tool, extra)), None).unwrap()["lock"]["allow"].clone()
+        };
+        assert_eq!(lock("calendar_list_events", json!({})), true);
+        assert_eq!(lock("git_commit", json!({})), true);
+        // Losing something, reading first, outside text, an unclassified tool, a merge, security: never.
+        assert_eq!(lock("git_commit", json!({"loses": true})), false);
+        assert_eq!(lock("git_commit", json!({"tainted": true})), false);
+        assert_eq!(
+            lock("git_commit", json!({"read_first": "long_request"})),
+            false
+        );
+        assert_eq!(lock("brand_new_tool", json!({})), false);
+        assert_eq!(lock("pr_merge", json!({})), false);
+        assert_eq!(lock("config_edit", json!({})), false);
+        // A helper's question is answered through its own route and never from a locked phone.
+        let dialog = json!({"kind": "command", "answered": false, "approve": {"id": 1}});
+        assert_eq!(
+            notice_for(None, Some(&dialog)).unwrap()["lock"]["allow"],
+            false
+        );
     }
 
     #[test]

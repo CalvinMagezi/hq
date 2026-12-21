@@ -100,6 +100,18 @@ export interface NotificationItem {
   expired_reason?: string
   /** The kind of ask in plain words, its risk tier and whether it may sit in "Approve all". Absent from an older HQ. */
   notice_words?: { label?: string; tier?: string; batch?: boolean }
+  /** What each place may offer for this approval, decided once by HQ, and the one plain line of the whole request. Absent for anything that is not a plain approval and from an older HQ. */
+  reach?: ApprovalReach
+}
+
+/** A place an approval can be answered from. `app` is HQ's own card and banner; the rest name where an answer came from. */
+export type ReachPlace = 'app' | 'home' | 'shade' | 'bar' | 'desktop' | 'lock' | 'wrist'
+/** `allow`: Decline and Allow once. `decline`: Decline, and Open for the rest. `open`: Open only. */
+export type ReachWord = 'allow' | 'decline' | 'open'
+export interface ApprovalReach {
+  places: Partial<Record<ReachPlace, ReachWord>>
+  /** The whole request in one plain line; absent when it does not fit one. */
+  line?: string
 }
 
 /** A waiting approval the server marks as low risk with nothing to read first: R0 or R1, and nothing else. */
@@ -189,6 +201,8 @@ export interface NotificationActionOpts {
   minutes?: number
   /** Snooze until this time, in epoch seconds. Wins over `minutes`. */
   until?: number
+  /** Where the answer came from, when it is not HQ's own card: HQ checks the answer against what that place was offered. */
+  from?: Exclude<ReachPlace, 'app'>
 }
 
 export function executeNotificationAction(
@@ -196,7 +210,7 @@ export function executeNotificationAction(
   action: 'approve' | 'allow_task' | 'allow_repo' | 'allow_login_repo' | 'allow_starter' | 'reject' | 'dismiss' | 'done' | 'snooze' | string,
   opts?: NotificationActionOpts
 ): Promise<{ success: boolean; new_state: string; message: string }> {
-  const body = { action, ...(opts?.starter ? { starter: opts.starter } : {}), ...(opts?.minutes ? { minutes: opts.minutes } : {}), ...(opts?.until ? { until: opts.until } : {}) }
+  const body = { action, ...(opts?.starter ? { starter: opts.starter } : {}), ...(opts?.minutes ? { minutes: opts.minutes } : {}), ...(opts?.until ? { until: opts.until } : {}), ...(opts?.from ? { from: opts.from } : {}) }
   return hqJson(`/api/notifications/${encodeURIComponent(id)}/action`, 'POST', body)
 }
 

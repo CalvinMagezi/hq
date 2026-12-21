@@ -15,8 +15,18 @@ struct Fixture {
 }
 
 fn plan(repo: &str, n: u64, sha: &str) -> String {
+    plan_between(repo, n, sha, "feat/", "main")
+}
+
+/// A plan for a pull request from `head` into `base`, in a repository whose default is `main`.
+fn plan_between(repo: &str, n: u64, sha: &str, head: &str, base: &str) -> String {
+    let head = if head.ends_with('/') {
+        format!("{head}{n}")
+    } else {
+        head.to_string()
+    };
     format!(
-        r#"{{"repo":"{repo}","number":{n},"title":"Pull {n}","url":"https://example.com/{repo}/pull/{n}","head_sha":"{sha}","base":"main","head_ref":"feat/{n}","checks":["ci","lint"],"merged":false}}"#
+        r#"{{"repo":"{repo}","number":{n},"title":"Pull {n}","url":"https://example.com/{repo}/pull/{n}","head_sha":"{sha}","base":"{base}","default_branch":"main","head_ref":"{head}","checks":["ci","lint"],"merged":false}}"#
     )
 }
 
@@ -46,6 +56,27 @@ impl Fixture {
             plan(self.repo, n, sha),
         )
         .unwrap();
+    }
+
+    fn set_between(&self, n: u64, sha: &str, head: &str, base: &str) {
+        std::fs::write(
+            self.dir.path().join(format!("plan_{n}.json")),
+            plan_between(self.repo, n, sha, head, base),
+        )
+        .unwrap();
+    }
+
+    /// A plan whose read set aside one rule the owner may accept.
+    fn set_with_exception(&self, n: u64, sha: &str, rule: &str, detail: &str) {
+        let plan = plan(self.repo, n, sha)
+            .replace(r#""checks":["ci","lint"]"#, r#""checks":["ci"]"#)
+            .replace(
+                r#""merged":false"#,
+                &format!(
+                    r#""merged":false,"exceptions":[{{"rule":"{rule}","detail":"{detail}"}}]"#
+                ),
+            );
+        std::fs::write(self.dir.path().join(format!("plan_{n}.json")), plan).unwrap();
     }
 
     fn fail_read(&self, n: u64, message: &str) {
@@ -85,6 +116,7 @@ impl Fixture {
                 repo: self.repo.into(),
                 number: *n,
                 sha: None,
+                waive: Vec::new(),
             })
             .collect();
         let host = self.host();
@@ -99,12 +131,17 @@ impl Fixture {
     }
 
     async fn merge(&self, ns: &[(u64, &str)]) -> Value {
+        self.merge_waiving(ns, &[]).await
+    }
+
+    async fn merge_waiving(&self, ns: &[(u64, &str)], waive: &[Waiver]) -> Value {
         let reqs: Vec<Req> = ns
             .iter()
             .map(|(n, sha)| Req {
                 repo: self.repo.into(),
                 number: *n,
                 sha: Some(sha.to_string()),
+                waive: waive.to_vec(),
             })
             .collect();
         let host = self.host();
@@ -257,9 +294,12 @@ fn the_card_shows_what_was_read_and_not_what_the_model_says() {
         url: format!("https://example.com/{repo}/pull/3"),
         head_sha: sha.into(),
         base: "main".into(),
+        default_branch: "main".into(),
         head_ref: "feat/x".into(),
         checks: vec!["ci".into(), "lint".into()],
         merged: false,
+        files: None,
+        exceptions: Vec::new(),
     };
     let args = merge_args(repo, &[(3, SHA)]);
     // Never checked: the owner is not asked.
@@ -280,6 +320,16 @@ fn the_card_shows_what_was_read_and_not_what_the_model_says() {
         assert!(text.contains(want), "{want} in {text}");
     }
     assert_eq!(card_text(&args).unwrap().unwrap(), text, "stable text");
+
+    // Checking the same commit again while the card waits must not change the card: the time of
+    // the read is part of what the approval binds.
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    remember(&o(SHA), Some("laptop"));
+    assert_eq!(
+        card_text(&args).unwrap().unwrap(),
+        text,
+        "same commit, same card"
+    );
 
     // The model names a commit that was not read: refused, not asked.
     let other = card_text(&merge_args(repo, &[(3, NEW_SHA)])).unwrap_err();
@@ -419,4 +469,179 @@ fn the_repository_of_a_helpers_worktree_names_the_host_that_has_its_login() {
         Some("laptop")
     );
     assert_eq!(host_of_repo(&db, "owner/other"), None);
+}
+
+#[tokio::test]
+async fn a_pull_request_into_staging_is_read_carded_and_merged_with_no_refusal_on_the_way() {
+    // The dead end this fixes: raremark-platform#78 targets `staging`, and HQ told the owner to
+    // merge it by hand on GitHub. Now the read says it is ready, the card names the base plainly,
+    // and the owner's Allow merges it, pinned to the base they saw.
+    let f = fixture("acme/into-staging");
+    f.set_between(78, SHA, "feat/x", "staging");
+    // Not on any helper list, and the helper merge gate is off.
+    let said = f.check(&PublishConfig::default(), &[78]).await;
+    assert_eq!(said["ready"].as_array().unwrap().len(), 1, "{said}");
+    assert_eq!(said["ready"][0]["base"], "staging");
+    assert_eq!(said["ready"][0]["default_branch"], "main");
+    assert!(said["refused"].as_array().unwrap().is_empty());
+
+    let text = card_text(&merge_args(f.repo, &[(78, SHA)]))
+        .unwrap()
+        .unwrap();
+    assert!(text.contains("branch feat/x into staging"), "{text}");
+    assert!(
+        text.contains("merges into staging, not the repository's default branch (main)"),
+        "{text}"
+    );
+    assert!(!text.contains("long-lived"), "{text}");
+
+    let done = f.merge(&[(78, SHA)]).await;
+    assert_eq!(done["merged"].as_array().unwrap().len(), 1, "{done}");
+    let calls = f.calls();
+    // Both calls tell the host the owner's card names the branches; the merge pins the base.
+    assert_eq!(calls.matches("\"any_branch\":true").count(), 2, "{calls}");
+    assert!(calls.contains("\"approved_base\":\"staging\""), "{calls}");
+}
+
+#[tokio::test]
+async fn a_release_from_a_long_lived_branch_says_how_it_is_merged() {
+    let f = fixture("acme/release-pr");
+    f.set_between(80, SHA, "staging", "main");
+    let said = f.check(&PublishConfig::default(), &[80]).await;
+    assert_eq!(said["ready"].as_array().unwrap().len(), 1, "{said}");
+    let text = card_text(&merge_args(f.repo, &[(80, SHA)]))
+        .unwrap()
+        .unwrap();
+    assert!(text.contains("branch staging into main"), "{text}");
+    assert!(text.contains("long-lived branch"), "{text}");
+    assert!(
+        text.contains("merge commit and the branch is kept"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("not the repository's default branch"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn a_host_too_old_for_the_new_merge_is_named_not_left_as_a_protocol_error() {
+    let f = fixture("acme/old-host");
+    f.set_between(81, SHA, "feat/x", "staging");
+    f.fail_read(
+        81,
+        "invalid params: unknown field `any_branch`, expected one of `repo`",
+    );
+    let said = f.check(&PublishConfig::default(), &[81]).await;
+    let why = said["refused"][0]["why"].as_str().unwrap();
+    assert!(
+        why.contains("host is older") && why.contains("host_update"),
+        "{why}"
+    );
+    assert!(!why.contains("unknown field"), "{why}");
+}
+
+#[test]
+fn a_helper_stopped_by_the_base_branch_is_pointed_at_the_owners_card() {
+    use crate::harness_session::merge::with_owner_route;
+    let base = with_owner_route("the pull request targets staging, not the default branch main");
+    assert!(
+        base.contains("ask HQ's main chat") && base.contains("both branches"),
+        "{base}"
+    );
+    let head = with_owner_route(
+        "staging is a protected branch and is never merged from; ask the owner to merge it by hand",
+    );
+    assert!(head.contains("ask HQ's main chat"), "{head}");
+    // A red check can be accepted by the owner on the card; a running check is only waited for.
+    let red = with_owner_route("checks failed: lint");
+    assert!(
+        red.starts_with("checks failed: lint") && red.contains("approving"),
+        "{red}"
+    );
+    let running = with_owner_route("checks still running: ci");
+    assert_eq!(running, "checks still running: ci");
+    let draft = with_owner_route("the pull request is a draft; mark it ready for review first");
+    assert!(!draft.contains("main chat"), "{draft}");
+}
+
+#[tokio::test]
+async fn a_red_check_the_owner_accepts_is_checked_carded_and_merged_with_the_exception_named() {
+    // The dead end this fixes: a pull request with a failed check (or no CI at all) was refused
+    // and the owner told to merge it on GitHub. Now the refusal says the owner can accept it, and
+    // the card names exactly what they accept.
+    let f = fixture("acme/red-check");
+    f.fail_read(90, "checks failed: lint");
+    let said = f.check(&PublishConfig::default(), &[90]).await;
+    assert_eq!(said["refused"][0]["owner_can_accept"], "failed_checks");
+    assert!(
+        said["next"]
+            .as_str()
+            .unwrap()
+            .contains("accepts that exception")
+    );
+
+    // A read made with the waiver passes and remembers the exception.
+    std::fs::remove_file(f.dir.path().join("error_90.json")).unwrap();
+    f.set_with_exception(90, SHA, "failed_checks", "checks failed: lint");
+    let reqs = vec![Req {
+        repo: f.repo.into(),
+        number: 90,
+        sha: None,
+        waive: vec![Waiver::FailedChecks],
+    }];
+    let host = f.host();
+    let open = move |_: Option<&str>| Ok(host.clone());
+    let mut hosts = Hosts {
+        open: &open,
+        made: HashMap::new(),
+    };
+    let said = check_with(&f.db, &PublishConfig::default(), &reqs, None, &mut hosts)
+        .await
+        .unwrap();
+    assert_eq!(
+        said["ready"][0]["exceptions"][0]["rule"], "failed_checks",
+        "{said}"
+    );
+    assert!(f.calls().contains("\"waive\":[\"failed_checks\"]"));
+
+    // A merge call that does not name the rule is not carded: the owner is never asked about
+    // an exception the call did not spell out.
+    let err = card_text(&merge_args(f.repo, &[(90, SHA)])).unwrap_err();
+    assert!(err.downcast_ref::<Refusal>().is_some(), "{err}");
+    assert!(err.to_string().contains("waive"), "{err}");
+
+    let args = json!({"action": "merge", "prs": [{"pr": f.pr(90), "sha": SHA, "waive": ["failed_checks"]}]});
+    let text = card_text(&args).unwrap().unwrap();
+    assert!(
+        text.contains("You are approving an exception: a check has failed"),
+        "{text}"
+    );
+    assert!(text.contains("lint"), "{text}");
+    assert!(text.contains("checks passed: ci"), "{text}");
+
+    // The merge hands the host exactly the rule the read found and the call named.
+    let done = f
+        .merge_waiving(&[(90, SHA)], &[Waiver::FailedChecks, Waiver::NoChecks])
+        .await;
+    assert_eq!(done["merged"].as_array().unwrap().len(), 1, "{done}");
+    let calls = f.calls();
+    let last = calls.lines().last().unwrap();
+    assert!(last.contains("\"waive\":[\"failed_checks\"]"), "{last}");
+    assert!(!last.contains("no_checks"), "{last}");
+}
+
+#[test]
+fn an_unknown_waiver_word_is_an_error_and_a_draft_has_no_waiver() {
+    let args = json!({"action": "check", "prs": [{"pr": "acme/w#1", "waive": ["failed_check"]}]});
+    assert!(
+        requests(&args)
+            .unwrap_err()
+            .to_string()
+            .contains("not a rule the owner can set aside")
+    );
+    let args = json!({"action": "check", "prs": [{"pr": "acme/w#1", "waive": ["draft"]}]});
+    assert!(requests(&args).is_err());
+    let args = json!({"action": "check", "prs": [{"pr": "acme/w#1", "waive": "failed_checks"}]});
+    assert!(requests(&args).is_err());
 }

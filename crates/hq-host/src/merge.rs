@@ -5,7 +5,9 @@
 //! `gh` runs from the HQ folder with `--repo`, so no repository configuration is read.
 
 use crate::worktree::WorktreeError;
-use hq_core::merge_check::{PrChecks, PrFacts, checks_from_view, facts_from_view, judge};
+use hq_core::merge_check::{
+    PrChecks, PrFacts, checks_from_view, facts_from_view, head_is_long_lived, judge_waiving,
+};
 use hq_core::publish_check::repo_slug_of_url;
 use serde::Serialize;
 use std::path::Path;
@@ -24,6 +26,16 @@ pub struct Request<'a> {
     /// A `Co-authored-by` trailer the owner configured. With it the squash message is the pull
     /// request's title and description with the trailer last; without it GitHub's default stands.
     pub credit: Option<&'a str>,
+    /// The owner is asked on a card that names both branches: the base may be any branch, and
+    /// the head a long-lived one (see `hq_core::merge_check::judge_with`). A long-lived head is merged with a merge
+    /// commit and kept; every other pull request is squashed and its branch deleted.
+    pub any_branch: bool,
+    /// The base branch the owner saw on the card. A pull request retargeted since is not merged:
+    /// a retarget adds no commit, so the commit pin alone would not catch it.
+    pub approved_base: Option<&'a str>,
+    /// Rules the owner set aside on the card for this one pull request (`hq_core::merge_check::
+    /// Waiver`): no checks, running or failed checks, a merge commit. Everything else still stops.
+    pub waive: &'a [hq_core::merge_check::Waiver],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -34,10 +46,20 @@ pub struct Report {
     pub url: String,
     pub head_sha: String,
     pub base: String,
+    /// The repository's default branch, so the card can say plainly when the base is another.
+    pub default_branch: String,
     pub head_ref: String,
     /// Names of the checks that passed.
     pub checks: Vec<String>,
     pub merged: bool,
+    /// Names of the files the pull request changes, in a check-only read. `None` when they could
+    /// not be listed or there are too many to be worth listing (`hq_core::merge_on_green`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub files: Option<Vec<String>>,
+    /// The rules the owner's waiver set aside, as the host saw them. Empty when nothing was
+    /// broken, and left off the wire then, so an older HQ reads every other answer as before.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub exceptions: Vec<hq_core::merge_check::Waived>,
 }
 
 fn refuse<T>(why: impl Into<String>) -> Result<T, WorktreeError> {
@@ -91,9 +113,12 @@ pub fn merge_with(root: &Path, req: &Request, gh: Option<&Path>) -> Result<Repor
     let run = Gh { gh, root };
     run.require_login()?;
     let facts = read_facts(&run, req)?;
-    judge(&facts).map_err(WorktreeError::Refused)?;
+    let exceptions =
+        judge_waiving(&facts, req.any_branch, req.waive).map_err(WorktreeError::Refused)?;
     let mut report = report_of(&facts);
+    report.exceptions = exceptions;
     let Some(approved) = req.approved_sha else {
+        report.files = changed_files(&run, req);
         return Ok(report);
     };
     if !approved.eq_ignore_ascii_case(&facts.head_sha) {
@@ -103,7 +128,19 @@ pub fn merge_with(root: &Path, req: &Request, gh: Option<&Path>) -> Result<Repor
             short(approved)
         ));
     }
-    run.merge(req, &facts.head_sha, &report.title)?;
+    if req.approved_base.is_some_and(|b| b != facts.base) {
+        return refuse(format!(
+            "the pull request now targets {}, not {} as the owner approved; the owner is asked again",
+            facts.base,
+            req.approved_base.unwrap_or_default()
+        ));
+    }
+    run.merge(
+        req,
+        &facts.head_sha,
+        &report.title,
+        req.any_branch && head_is_long_lived(&facts),
+    )?;
     report.merged = true;
     Ok(report)
 }
@@ -147,10 +184,35 @@ fn report_of(f: &PrFacts) -> Report {
         url: f.url.clone(),
         head_sha: f.head_sha.clone(),
         base: f.base.clone(),
+        default_branch: f.default_branch.clone(),
         head_ref: f.head_ref.clone(),
         checks: f.passing(),
         merged: false,
+        files: None,
+        exceptions: Vec::new(),
     }
+}
+
+/// The names of the files the pull request changes, for the rule that keeps some paths with the
+/// owner. `None` when GitHub would not say or there are more than the rule reads: the caller then
+/// treats the change as unknown, never as empty.
+fn changed_files(run: &Gh, req: &Request) -> Option<Vec<String>> {
+    let listed = run
+        .output(&[
+            "api",
+            &format!("repos/{}/pulls/{}/files", req.repo, req.number),
+            "--paginate",
+            "--jq",
+            ".[].filename",
+        ])
+        .ok()?;
+    let names: Vec<String> = listed
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect();
+    (names.len() <= hq_core::merge_on_green::MAX_FILES).then_some(names)
 }
 
 fn read_facts(run: &Gh, req: &Request) -> Result<PrFacts, WorktreeError> {
@@ -230,8 +292,15 @@ impl Gh<'_> {
     }
 
     /// Squash, delete the branch, and only if the head is still the approved commit: GitHub
-    /// refuses the merge when a commit landed between the re-read and now.
-    fn merge(&self, req: &Request, sha: &str, title: &str) -> Result<(), WorktreeError> {
+    /// refuses the merge when a commit landed between the re-read and now. A long-lived head
+    /// (a release from `staging`) is merged with a merge commit and its branch is kept.
+    fn merge(
+        &self,
+        req: &Request,
+        sha: &str,
+        title: &str,
+        long_lived: bool,
+    ) -> Result<(), WorktreeError> {
         let number = req.number.to_string();
         let mut args = vec![
             "pr".to_string(),
@@ -239,11 +308,13 @@ impl Gh<'_> {
             number.clone(),
             "--repo".into(),
             req.repo.into(),
-            "--squash".into(),
-            "--delete-branch".into(),
-            "--match-head-commit".into(),
-            sha.into(),
         ];
+        if long_lived {
+            args.push("--merge".into());
+        } else {
+            args.extend(["--squash".into(), "--delete-branch".into()]);
+        }
+        args.extend(["--match-head-commit".into(), sha.into()]);
         if let Some(line) = req.credit {
             // The trailer must be in the message GitHub writes, and `gh` takes the whole message
             // or none of it: the title as GitHub would write it, and the description as it is
@@ -295,6 +366,7 @@ mod tests {
         fs::write(d.join("default"), "main\n").unwrap();
         fs::write(d.join("view"), view).unwrap();
         fs::write(d.join("parents"), "1\n1\n").unwrap();
+        fs::write(d.join("files"), "src/lib.rs\ndocs/NOTES.md\n").unwrap();
         fs::write(d.join("body"), "Why this change.\n").unwrap();
         let gh = d.join("gh");
         let script = format!(
@@ -303,7 +375,7 @@ mod tests {
              'auth status') [ -e \"$d/noauth\" ] && exit 1; exit 0;;\n\
              'repo view') cat \"$d/default\";;\n\
              'pr view') case \"$*\" in *--jq*) cat \"$d/body\";; *) cat \"$d/view\";; esac;;\n\
-             'api repos/'*) cat \"$d/parents\";;\n\
+             'api repos/'*) case \"$*\" in */files*) cat \"$d/files\";; *) cat \"$d/parents\";; esac;;\n\
              'pr merge') [ -e \"$d/mergefail\" ] && {{ echo 'head commit changed' >&2; exit 1; }}; exit 0;;\n\
              esac\n",
             d = d.display()
@@ -343,6 +415,9 @@ mod tests {
                 number: 7,
                 approved_sha: approved,
                 credit: None,
+                any_branch: false,
+                approved_base: None,
+                waive: &[],
             };
             merge_with(self.dir.path(), &req, Some(&self.gh))
         }
@@ -356,6 +431,29 @@ mod tests {
 
     fn why(r: Result<Report, WorktreeError>) -> String {
         r.unwrap_err().message().to_string()
+    }
+
+    #[test]
+    fn a_check_only_read_lists_the_changed_files_and_a_merge_does_not_ask() {
+        let f = fixture(&view(SHA, ""));
+        let report = f.run(None).unwrap();
+        assert_eq!(
+            report.files.as_deref(),
+            Some(&["src/lib.rs".to_string(), "docs/NOTES.md".to_string()][..])
+        );
+        let _ = fs::remove_file(f.dir.path().join("calls.log"));
+        assert!(f.run(Some(SHA)).unwrap().files.is_none());
+        assert!(!f.calls().contains("/files"), "{}", f.calls());
+    }
+
+    #[test]
+    fn too_many_changed_files_are_reported_as_unknown() {
+        let f = fixture(&view(SHA, ""));
+        let many: String = (0..=hq_core::merge_on_green::MAX_FILES)
+            .map(|i| format!("f{i}.rs\n"))
+            .collect();
+        f.set("files", &many);
+        assert!(f.run(None).unwrap().files.is_none());
     }
 
     #[test]
@@ -395,6 +493,9 @@ mod tests {
             number: 7,
             approved_sha: Some(SHA),
             credit,
+            any_branch: false,
+            approved_base: None,
+            waive: &[],
         };
         merge_with(f.dir.path(), &req, Some(&f.gh))
     }
@@ -480,6 +581,110 @@ mod tests {
         assert!(why(f.run(None)).contains("default branch trunk"));
     }
 
+    fn any_branch(f: &Fixture, sha: &str, base: Option<&str>) -> Result<Report, WorktreeError> {
+        let req = Request {
+            repo: "acme/widgets",
+            number: 7,
+            approved_sha: Some(sha),
+            credit: None,
+            any_branch: true,
+            approved_base: base,
+            waive: &[],
+        };
+        merge_with(f.dir.path(), &req, Some(&f.gh))
+    }
+
+    #[test]
+    fn a_pull_request_into_staging_merges_on_the_owners_card_and_not_otherwise() {
+        let staging =
+            view(SHA, "").replace("\"baseRefName\":\"main\"", "\"baseRefName\":\"staging\"");
+        let f = fixture(&staging);
+        assert!(why(f.run(Some(SHA))).contains("not the default branch main"));
+        assert!(!f.calls().contains("pr merge"));
+        let report = any_branch(&f, SHA, None).unwrap();
+        assert!(report.merged);
+        assert_eq!(
+            (report.base.as_str(), report.default_branch.as_str()),
+            ("staging", "main")
+        );
+        let calls = f.calls();
+        for want in [
+            "--squash",
+            "--delete-branch",
+            &format!("--match-head-commit {SHA}"),
+        ] {
+            assert!(calls.contains(want), "{want} in {calls}");
+        }
+        // A pull request retargeted after the approval is not merged.
+        let f2 = fixture(&staging);
+        let msg = why(any_branch(&f2, SHA, Some("release")));
+        assert!(
+            msg.contains("now targets staging") && msg.contains("asked again"),
+            "{msg}"
+        );
+        assert!(!f2.calls().contains("pr merge"));
+        assert!(any_branch(&f2, SHA, Some("staging")).unwrap().merged);
+        // The card does not lift the checks.
+        let red = r#",{"name":"lint","status":"COMPLETED","conclusion":"FAILURE"}"#;
+        let f = fixture(
+            &view(SHA, red).replace("\"baseRefName\":\"main\"", "\"baseRefName\":\"staging\""),
+        );
+        assert!(why(any_branch(&f, SHA, None)).contains("checks failed: lint"));
+        assert!(!f.calls().contains("pr merge"));
+    }
+
+    #[test]
+    fn a_rule_the_owner_set_aside_on_the_card_is_merged_and_reported_and_only_that_rule() {
+        use hq_core::merge_check::Waiver;
+        let red = r#",{"name":"lint","status":"COMPLETED","conclusion":"FAILURE"}"#;
+        let go = |f: &Fixture, waive: &[Waiver]| {
+            let req = Request {
+                repo: "acme/widgets",
+                number: 7,
+                approved_sha: Some(SHA),
+                credit: None,
+                any_branch: true,
+                approved_base: None,
+                waive,
+            };
+            merge_with(f.dir.path(), &req, Some(&f.gh))
+        };
+        // The wrong waiver does not cover a red check.
+        let f = fixture(&view(SHA, red));
+        assert!(why(go(&f, &[Waiver::NoChecks])).contains("checks failed: lint"));
+        assert!(!f.calls().contains("pr merge"));
+        // The right one merges, and the report names what was set aside.
+        let f = fixture(&view(SHA, red));
+        let report = go(&f, &[Waiver::FailedChecks]).unwrap();
+        assert!(report.merged);
+        assert_eq!(report.exceptions.len(), 1);
+        assert_eq!(report.exceptions[0].rule, "failed_checks");
+        assert!(report.exceptions[0].detail.contains("lint"));
+        assert!(!report.checks.contains(&"lint".to_string()));
+        assert!(f.calls().contains(&format!("--match-head-commit {SHA}")));
+        // A check that now fails differently still stops it: only the named rule is set aside.
+        let pending = r#",{"name":"build","status":"IN_PROGRESS","conclusion":""}"#;
+        let f = fixture(&view(SHA, &format!("{red}{pending}")));
+        assert!(why(go(&f, &[Waiver::FailedChecks])).contains("still running"));
+        assert!(!f.calls().contains("pr merge"));
+    }
+
+    #[test]
+    fn a_release_from_a_long_lived_branch_is_merged_with_a_merge_commit_and_the_branch_is_kept() {
+        let release =
+            view(SHA, "").replace("\"headRefName\":\"feat/x\"", "\"headRefName\":\"staging\"");
+        let f = fixture(&release);
+        f.set("parents", "1\n2\n2\n");
+        assert!(why(f.run(Some(SHA))).contains("protected branch"));
+        assert!(any_branch(&f, SHA, None).unwrap().merged);
+        let calls = f.calls();
+        assert!(calls.contains("--merge"), "{calls}");
+        assert!(
+            !calls.contains("--squash") && !calls.contains("--delete-branch"),
+            "{calls}"
+        );
+    }
+
     #[test]
     fn a_failed_merge_is_reported_and_a_missing_login_or_gh_is_named() {
         let f = fixture(&view(SHA, ""));
@@ -492,6 +697,9 @@ mod tests {
             number: 7,
             approved_sha: None,
             credit: None,
+            any_branch: false,
+            approved_base: None,
+            waive: &[],
         };
         let missing = merge_with(f.dir.path(), &req, None).unwrap_err();
         assert_eq!(missing.code(), "gh_missing");
@@ -511,6 +719,9 @@ mod tests {
                 number,
                 approved_sha: sha,
                 credit: None,
+                any_branch: false,
+                approved_base: None,
+                waive: &[],
             };
             assert!(merge_with(f.dir.path(), &req, Some(&f.gh)).is_err());
         }

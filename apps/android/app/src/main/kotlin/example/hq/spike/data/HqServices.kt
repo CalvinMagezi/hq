@@ -102,7 +102,12 @@ class HqServices private constructor(private val app: Context) {
             connection.connected.collect { up -> if (up) edgeProgress.reconcile(::edgePhase) }
         }
         // The chat socket is the one event line: a frame that says hq's state moved wakes the alert loop at once, so it can wait long between looks.
-        connection.onFrame = { frame -> if (ChangeFrames.wakesAlerts(frame)) HubService.wakeAlerts() }
+        connection.onFrame = { frame ->
+            if (ChangeFrames.wakesAlerts(frame)) HubService.wakeAlerts()
+            if (example.hq.spike.WorkWakeRules.helpersMoved(frame)) example.hq.spike.WorkWake.poke()
+        }
+        // Edge sessions arrive as frames the coordinator already reads; a change in its map is the work-wake loop's cue.
+        scope.launch { edgeProgress.sessions.collect { example.hq.spike.WorkWake.poke() } }
         scope.launch {
             connection.connected.collect { up -> if (up) HubService.wakeAlerts() }
         }
@@ -255,6 +260,8 @@ class HqServices private constructor(private val app: Context) {
 
         /** The hub service is what runs hq. Every screen that can be the first one opened starts it, or nothing answers. */
         fun ensureHubRunning(context: Context) {
+            // Already in the foreground: starting it again re-posts the running notice, which a paired watch shows as a buzz on every open.
+            if (HubService.hubUp()) return
             context.startForegroundService(Intent(context, HubService::class.java))
         }
     }

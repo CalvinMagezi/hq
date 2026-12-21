@@ -108,7 +108,6 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
                 pressEnter(connection)
                 refreshState()
             }
-            KeyAction.HIDE -> requestHideSelf(0)
             KeyAction.SWITCH_PAGE -> if (!layout.symbols) refreshState()
             KeyAction.SHIFT -> Unit
         }

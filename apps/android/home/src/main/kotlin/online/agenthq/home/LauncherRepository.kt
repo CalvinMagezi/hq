@@ -40,6 +40,7 @@ internal class LauncherRepository(private val context: Context) {
     private val iconStyleStore = IconStyleStore(context.filesDir)
     private val homeStyleStore = HomeStyleStore(context.filesDir)
     private val todayWidgetStore = TodayWidgetStore(context.filesDir)
+    private val favouritesStore = HomeFavouritesStore(context.filesDir)
     var iconStyle by mutableStateOf(iconStyleStore.load())
         private set
 
@@ -48,6 +49,8 @@ internal class LauncherRepository(private val context: Context) {
     var homeStyle by mutableStateOf(homeStyleStore.load(hasSavedLayout = layout != null))
         private set
     var todayWidgets by mutableStateOf(todayWidgetStore.load())
+        private set
+    var favourites by mutableStateOf(favouritesStore.load())
         private set
 
     private val handler = Handler(Looper.getMainLooper())
@@ -122,6 +125,13 @@ internal class LauncherRepository(private val context: Context) {
         val next = todayWidgets.toggle(widget)
         if (!todayWidgetStore.save(next)) return false
         todayWidgets = next
+        return true
+    }
+
+    fun toggleFavourite(app: LaunchableApp): Boolean {
+        val next = favourites.toggle(app.id)
+        if (!favouritesStore.save(next)) return false
+        favourites = next
         return true
     }
 

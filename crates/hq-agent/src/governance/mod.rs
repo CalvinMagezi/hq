@@ -41,6 +41,7 @@ mod governed_tool;
 mod injection;
 mod owner_approval;
 mod owner_ask;
+pub mod park_raiser;
 pub mod parked;
 mod paths;
 mod secret_request;
@@ -175,6 +176,9 @@ pub struct ToolGuardian {
     /// Where `PermissionMode::Default` asks the owner before a call that needs them
     /// (`needs_owner`). `None` for every session no owner drives from a chat.
     owner_approval: Option<Arc<OwnerApproval>>,
+    /// For a turn nobody is in: puts what needs the owner on a card instead of refusing it
+    /// (`park_raiser.rs`).
+    park_raiser: Option<Arc<park_raiser::ParkRaiser>>,
     /// Denial reasons already surfaced via `denial_notifier` this session,
     /// keyed by `"{tool_name}:{reason}"`. Keeps a wedged agent retrying the
     /// same denied call from paging the operator on every retry.
@@ -266,6 +270,7 @@ impl ToolGuardian {
             repeat_call_tracker: RepeatCallTracker::new(),
             denial_notifier: None,
             owner_approval: None,
+            park_raiser: None,
             notified_denials: Arc::new(Mutex::new(HashSet::new())),
             files_read: Arc::new(Mutex::new(HashSet::new())),
             taint: TaintTracker::new(),
@@ -311,6 +316,11 @@ impl ToolGuardian {
 
     pub fn set_owner_approval(&mut self, approval: Option<Arc<OwnerApproval>>) {
         self.owner_approval = approval;
+    }
+
+    /// Lets an automated turn raise a card for what it cannot do unasked (`park_raiser.rs`).
+    pub fn set_park_raiser(&mut self, approval: Option<Arc<OwnerApproval>>) {
+        self.park_raiser = approval.map(park_raiser::ParkRaiser::new);
     }
 
     /// Set the allowlisted repositories (`owner/name`) for internal taint provenance and
@@ -364,6 +374,7 @@ impl ToolGuardian {
             repeat_call_tracker: self.repeat_call_tracker.clone(),
             denial_notifier: self.denial_notifier.clone(),
             owner_approval: self.owner_approval.clone(),
+            park_raiser: self.park_raiser.clone(),
             notified_denials: self.notified_denials.clone(),
             files_read: self.files_read.clone(),
             taint: self.taint.clone(),
@@ -433,6 +444,12 @@ mod approval_rules_tests;
 
 #[cfg(test)]
 mod charter_gate_tests;
+
+#[cfg(test)]
+mod charter_host_run_tests;
+
+#[cfg(test)]
+mod walk_away_gate_tests;
 
 #[cfg(test)]
 mod tests;

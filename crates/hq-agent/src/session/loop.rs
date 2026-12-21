@@ -525,6 +525,17 @@ impl AgentSession {
             return Some(SessionResult::BudgetExhausted(last_text.to_string()));
         }
 
+        // Runaway token guard: a loop, not a budget (`budget.runaway_tokens`).
+        if let Some(max_tokens) = self.config.max_total_tokens {
+            let used = self.total_input_tokens + self.total_output_tokens;
+            if used >= max_tokens {
+                warn!(used, max_tokens, "runaway token guard reached");
+                return Some(SessionResult::TimeLimitReached(format!(
+                    "{last_text}\n\n[Session stopped: runaway guard reached after {used} tokens]"
+                )));
+            }
+        }
+
         // Wall-clock time limit.
         if let Some(max_secs) = self.config.max_duration_secs
             && self.start_time.elapsed().as_secs() >= max_secs

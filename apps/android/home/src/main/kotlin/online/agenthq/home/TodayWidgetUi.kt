@@ -41,6 +41,7 @@ import java.time.format.DateTimeFormatter
 private val WidgetHeadingSize = 16.sp
 private val WidgetBodySize = 14.sp
 private val WidgetDetailSize = 12.sp
+private const val APPROVAL_WHOLE_LINES = 6
 
 @Composable
 internal fun TodayWidgetGroup(
@@ -58,7 +59,7 @@ internal fun TodayWidgetGroup(
     if (!rows.hasContent) return
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Gap)) {
         if (rows.approvalCount > 0 || rows.approvals.isNotEmpty() || rows.approvalFailed) {
-            ApprovalsWidget(rows, pendingApprovalId, onApprovalVerdict)
+            ApprovalsWidget(rows, pendingApprovalId, onApprovalVerdict, onOpenAsks)
         }
         if (rows.asks.isNotEmpty()) AsksWidget(rows.asks, pendingApprovalId, onAskChoice, onOpenAsks)
         if (rows.helpers.isNotEmpty()) RunningHelpersWidget(rows.helpers, onOpenHelper)
@@ -73,6 +74,7 @@ private fun ApprovalsWidget(
     rows: TodayWidgetRows,
     pendingApprovalId: String?,
     onVerdict: (String, ApprovalVerdict) -> Unit,
+    onOpen: () -> Unit,
 ) {
     WidgetCard(stringResource(R.string.widget_approvals)) {
         if (rows.approvalCount > 0) {
@@ -81,7 +83,7 @@ private fun ApprovalsWidget(
         if (rows.approvals.isNotEmpty()) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Gap)) {
                 rows.approvals.forEach { row ->
-                    ApprovalRowView(row, pending = pendingApprovalId == row.id, onVerdict = onVerdict)
+                    ApprovalRowView(row, pending = pendingApprovalId == row.id, onVerdict = onVerdict, onOpen = onOpen)
                 }
             }
         }
@@ -90,7 +92,7 @@ private fun ApprovalsWidget(
 }
 
 @Composable
-private fun ApprovalRowView(row: ApprovalWidgetRow, pending: Boolean, onVerdict: (String, ApprovalVerdict) -> Unit) {
+private fun ApprovalRowView(row: ApprovalWidgetRow, pending: Boolean, onVerdict: (String, ApprovalVerdict) -> Unit, onOpen: () -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Gap)) {
         BasicText(
             row.helper,
@@ -101,7 +103,7 @@ private fun ApprovalRowView(row: ApprovalWidgetRow, pending: Boolean, onVerdict:
         BasicText(
             row.summary,
             style = TextStyle(fontFamily = Tokens.Font, color = Tokens.Muted, fontSize = WidgetDetailSize),
-            maxLines = 2,
+            maxLines = if (row.reach != null) APPROVAL_WHOLE_LINES else 2,
             overflow = TextOverflow.Ellipsis,
         )
         if (pending) {
@@ -112,8 +114,16 @@ private fun ApprovalRowView(row: ApprovalWidgetRow, pending: Boolean, onVerdict:
                 horizontalArrangement = Arrangement.spacedBy(Tokens.Gap),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                VerdictButton(stringResource(R.string.widget_approve), accept = true) { onVerdict(row.id, ApprovalVerdict.Approve) }
-                VerdictButton(stringResource(R.string.widget_deny), accept = false) { onVerdict(row.id, ApprovalVerdict.Deny) }
+                // HQ decides what this card may offer; a card it did not judge keeps Approve and Deny.
+                if (row.reach == null || row.reach == "allow") {
+                    VerdictButton(stringResource(R.string.widget_approve), accept = true) { onVerdict(row.id, ApprovalVerdict.Approve) }
+                }
+                if (row.reach != "open") {
+                    VerdictButton(stringResource(R.string.widget_deny), accept = false) { onVerdict(row.id, ApprovalVerdict.Deny) }
+                }
+                if (row.reach == "decline" || row.reach == "open") {
+                    VerdictButton(stringResource(R.string.widget_ask_open), accept = false, neutral = true) { onOpen() }
+                }
             }
         }
     }
@@ -151,9 +161,9 @@ private fun AsksWidget(asks: List<AskWidgetRow>, pendingId: String?, onChoice: (
 }
 
 @Composable
-private fun RowScope.VerdictButton(label: String, accept: Boolean, onClick: () -> Unit) {
+private fun RowScope.VerdictButton(label: String, accept: Boolean, neutral: Boolean = false, onClick: () -> Unit) {
     val shape = RoundedCornerShape(Tokens.SmallRadius)
-    val border = if (accept) Tokens.Green else Tokens.Waiting
+    val border = if (neutral) Tokens.Muted else if (accept) Tokens.Green else Tokens.Waiting
     Box(
         Modifier.weight(1f).heightIn(min = Tokens.TouchTarget).clip(shape)
             .background(Tokens.Panel.copy(alpha = Tokens.PanelOpacity))

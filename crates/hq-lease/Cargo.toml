@@ -1,0 +1,17 @@
+[package]
+name = "hq-lease"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Hub term and lease: which of the owner's devices leads HQ, voted 2 of 3, fenced by a term every order carries"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }

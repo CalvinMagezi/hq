@@ -166,21 +166,9 @@ private fun appIcon(app: LaunchableApp, dock: Boolean, description: String?): Bo
 }
 
 @Composable
-private fun rememberAppIcon(app: LaunchableApp): ImageBitmap? {
+internal fun rememberAppIcon(app: LaunchableApp): ImageBitmap? {
     val renderer = LocalHomeIcons.current
     return remember(app, renderer) { renderer.bitmapFor(app)?.asImageBitmap() }
-}
-
-@Composable
-internal fun MinimalHqDock(app: LaunchableApp, launch: () -> Unit) {
-    val bitmap = rememberAppIcon(app) ?: return
-    Box(
-        Modifier.size(Tokens.TouchTarget).clip(RoundedCornerShape(Tokens.SmallRadius))
-            .clickable(role = Role.Button, onClick = launch),
-        contentAlignment = Alignment.Center,
-    ) {
-        Image(bitmap, app.label, Modifier.size(Tokens.DockIcon))
-    }
 }
 
 @Composable

@@ -77,7 +77,10 @@ pub fn build_tools(services: &ToolServices) -> Vec<Box<dyn HqTool>> {
         }
         let mut tools = (spec.build)(services);
         if let (true, Some(chat)) = (spec.gated, &services.chat) {
-            tools.retain(|t| !hq_core::self_management::is_withheld(t.name(), chat.provenance));
+            tools.retain(|t| {
+                !hq_core::self_management::is_withheld(t.name(), chat.provenance)
+                    || chat.allowed.iter().any(|a| a == t.name())
+            });
         }
         out.extend(tools);
     }

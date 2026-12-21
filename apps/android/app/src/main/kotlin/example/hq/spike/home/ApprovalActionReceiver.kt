@@ -8,6 +8,7 @@ import example.hq.spike.HubService
 import example.hq.spike.R
 import example.hq.spike.data.AskLine
 import example.hq.spike.data.HqServices
+import example.hq.spike.data.ReachFacts
 import example.hq.spike.data.answerAsk
 import example.hq.spike.data.answerDialog
 import example.hq.spike.data.answerNotification
@@ -56,7 +57,13 @@ class ApprovalActionReceiver : BroadcastReceiver() {
                         runBlocking { client.answerNotification(id, if (approve) "approve" else "dismiss") }; true
                     }
                     ApprovalRoute.Approval -> {
-                        runBlocking { client.answerNotification(id, if (approve) "approve" else "reject") }; true
+                        // HQ's word for this card decides what the launcher may do; HQ checks the answer again and names where it came from.
+                        val reach = item.reach
+                        if (approve && reach != null && reach.at(ReachFacts.HOME) != ReachFacts.ALLOW) {
+                            false
+                        } else {
+                            runBlocking { client.answerNotification(id, if (approve) "approve" else "reject", from = if (reach != null) "home" else null) }; true
+                        }
                     }
                     null -> false
                 }

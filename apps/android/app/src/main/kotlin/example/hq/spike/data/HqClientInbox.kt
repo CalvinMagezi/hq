@@ -37,6 +37,7 @@ suspend fun HqClient.notifications(state: String?, limit: Int = 50): HqClient.In
                     chat = n.optStringOrNull("chat"),
                     hasChat = n.has("chat"),
                     ask = AskFacts.parse(meta),
+                    reach = ReachFacts.parse(n.optJSONObject("reach")),
                 )
             },
             o.optInt("unread_count", 0), o.optInt("pending_approvals_count", 0),
@@ -56,8 +57,10 @@ suspend fun HqClient.markRead(id: String) { postJson("/api/notifications/${java.
 suspend fun HqClient.clearDone() { postJson("/api/notifications/clear-done") }
 
 /** Records the owner's answer: approve, allow_task, allow_repo, allow_starter, reject or dismiss. */
-suspend fun HqClient.answerNotification(id: String, action: String, starter: String? = null, minutes: Long? = null, until: Long? = null) {
+suspend fun HqClient.answerNotification(id: String, action: String, starter: String? = null, minutes: Long? = null, until: Long? = null, from: String? = null) {
     val body = JSONObject().put("action", action)
+    // Where the answer came from, so HQ checks it against what that place was offered. Sent only for an item HQ judged.
+    if (!from.isNullOrBlank()) body.put("from", from)
     if (!starter.isNullOrBlank()) body.put("starter", starter)
     // A reminder's Snooze: when it rings again. `until` (epoch seconds) wins over `minutes`.
     if (minutes != null) body.put("minutes", minutes)

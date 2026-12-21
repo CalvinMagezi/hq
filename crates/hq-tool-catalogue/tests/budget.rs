@@ -92,6 +92,7 @@ fn every_tool() -> Vec<(String, usize, usize)> {
         ChatTurn {
             identity: None,
             provenance: Provenance::OwnerTyped,
+            allowed: Vec::new(),
         },
         "session-1",
         FileState {

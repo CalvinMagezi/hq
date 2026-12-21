@@ -2,7 +2,9 @@ package example.hq.spike.ui.pairing
 
 import example.hq.spike.bridge.BridgePeer
 import example.hq.spike.bridge.BridgeState
+import example.hq.spike.bridge.FollowState
 import example.hq.spike.bridge.TicketEnd
+import example.hq.spike.bridge.TicketShow
 
 /** The words of the pairing screens. Pure, so each sentence is tested from the state that makes it. */
 object PairingWords {
@@ -10,13 +12,26 @@ object PairingWords {
     const val INTRO = "The bridge is built into HQ. There is nothing else to install and no account to make. A device you pair connects to this phone directly and encrypted. Only devices you pair here can."
     const val SHOW_TITLE = "Show a code"
     const val SHOW_HELP = "On the other device, scan this code, or paste the link."
+    const val ADD_PHONE = "Add a phone"
+    const val SHOW_HELP_PHONE = "On the new phone, scan this code, or paste the link. Then type here the six digits it shows. That one step also lets it show this HQ."
+    const val DIGITS_HELP_SHOW = "Type these six digits on the other phone. It pairs only if they match, and then this phone opens its HQ."
+    const val ADDED_LINE = "It will open this HQ in a moment. HQ restarts once for that."
+    const val OPENING_ITS_HQ = "Opening its HQ. It restarts once to let this phone in, which can take a minute."
     const val SCAN_TITLE = "Scan a code"
     const val SCAN_HELP = "Point the camera at the code on the other device."
     const val NOT_OURS = "That is not an HQ pairing code."
     const val GIFT_CODE = "This code shares access to an AI service. HQ on this phone is already set up, so nothing was changed."
     const val FINISH_FIRST = "Finish or cancel the pairing you are in before opening another link."
     const val NOT_REMOVED = "Could not remove it. Pairing is off. Switch it on and try again."
-    const val CAMERA_NEEDED = "Scanning needs the camera. You can paste the link instead."
+    const val CAMERA_NEEDED = "Scanning needs the camera. Allow it in the phone's settings, or paste the link instead."
+    const val OPEN_SETTINGS = "Open settings"
+    const val CAMERA_FAILED = "The camera did not start. Close any app that is using it, then try again. Or paste the link instead."
+    const val TRY_AGAIN = "Try again"
+    const val SCAN_SLOW = "No code read yet. Hold the phone steady, a hand's width from the other screen, with the whole code in view. Or paste the link instead."
+    const val PASTE_FROM_CLIPBOARD = "Paste what I copied"
+    const val CLIPBOARD_EMPTY = "Nothing copied yet. On the other phone, press Copy under the code, then send it here."
+    const val LINK_USED = "This link was already used to pair. A code works once, and only while the other phone shows it. Ask that phone for a new code."
+    const val LINK_REPEATED = "This is the same link as your last try. If it fails again, ask the other phone for a new code."
     const val CONFIRM_TITLE = "Pair with another device?"
     const val CONFIRM_BODY = "A link asks this phone to pair with another device. Go on only if you just showed this code on a device of yours. Anyone can send you a link like this."
     const val PASTE_TITLE = "Paste a link"
@@ -48,6 +63,47 @@ object PairingWords {
     const val FINISH_BAD = "That is not a Claude connection address. It should start with http://127.0.0.1 and contain /oauth/authorize."
     const val FINISH_GO = "Continue"
     const val RETURN_TITLE = "Approved"
+    const val FOLLOW_TITLE = "Its HQ"
+    const val FOLLOW_START = "Show its HQ here"
+    const val FOLLOW_OPEN = "Open its HQ"
+    const val FOLLOW_STOP = "Show this phone's own HQ"
+    const val FOLLOW_ALLOW = "Let it show this HQ"
+    const val FOLLOW_ALLOWED_STOP = "Stop letting it"
+    const val FACTS_ALLOW = "Let it see how this phone is"
+    const val FACTS_ALLOWED_STOP = "Stop letting it see"
+    const val FACTS_ALLOWED_LINE = "That device can ask this phone's battery, storage, memory, heat and network. Nothing else, and no app list. The connection restarts once when you change this."
+    const val FOLLOW_ALLOWED_LINE = "This phone gives its HQ sign-in to that phone and no other. HQ restarts once when you change this."
+    const val FOLLOW_NOT_SENT = "Could not change that. Pairing is off. Switch it on and try again."
+    const val FOLLOW_ASKING = "Asking that phone for its HQ. It has to be on, paired, and have said it may show its HQ here."
+    const val FOLLOW_IDLE = "This phone shows its own HQ."
+    const val FOLLOW_FRONT_TITLE = "Your HQ"
+    const val FOLLOW_FRONT_OWN = "Use this phone's own HQ for now"
+    const val MOVE_BUTTON = "Move HQ to this phone"
+    const val MOVE_TITLE = "Move HQ to this phone?"
+    const val MOVE_WARNING = "The other phone turns its HQ down and takes a last backup, then this phone replaces what it has with that backup and runs HQ. Nothing written before the move is lost. The other phone then shows this one. Type the seven backup words to open the backup. They are used once and not kept."
+    const val MOVE_START = "Starting the move."
+    const val TAKEOVER_BUTTON = "Make this phone the HQ"
+    const val TAKEOVER_TITLE = "Make this phone the HQ?"
+    const val TAKEOVER_WARNING = "This replaces what is on this phone with the last copy it holds of that HQ, and then runs HQ here. Do it only if the other phone is off or has its HQ turned down: two phones running HQ at once both send reminders. Type the seven backup words to open the copy. They are used once and not kept."
+    const val TAKEOVER_HINT = "Seven backup words"
+    const val TAKEOVER_GO = "Make it the HQ"
+    const val TAKEOVER_WORKING = "Opening the copy. This can take a minute."
+    const val TAKEOVER_DONE = "This phone is the HQ now."
+    const val WARM_NONE = "No copy of that HQ is held here yet. One is fetched when this phone is on Wi-Fi or a charger."
+
+    /** How old the held copy is, or what is wrong with getting one, in plain words. */
+    fun warmLine(warm: example.hq.spike.bridge.WarmState?, nowMs: Long): String {
+        if (warm == null || warm.name == null) return warm?.error?.let { "$WARM_NONE ($it)" } ?: WARM_NONE
+        val age = example.hq.spike.bridge.Takeover.ageWordsFor(warm.modifiedSec, nowMs)
+        return "Copy of that HQ held here: $age." + (warm.error?.let { " The last try to get a newer one failed: $it" } ?: "")
+    }
+
+    /** What the follow page says while the other phone's HQ is not on screen yet. */
+    fun followLine(f: example.hq.spike.bridge.FollowState): String = when (f) {
+        is example.hq.spike.bridge.FollowState.Failed -> f.why
+        is example.hq.spike.bridge.FollowState.Asking, is example.hq.spike.bridge.FollowState.Showing -> FOLLOW_ASKING
+        example.hq.spike.bridge.FollowState.Idle -> FOLLOW_IDLE
+    }
     const val RETURN_BODY = "Open this address in the browser where you pressed Connect in Claude to finish. It works once."
     const val RETURN_COPY = "Copy the address"
     const val RETURN_SHARE = "Send it to another device"
@@ -118,17 +174,30 @@ object PairingWords {
         return "%d:%02d".format(total / SECONDS_PER_MINUTE, total % SECONDS_PER_MINUTE)
     }
 
-    fun wants(name: String, joiner: String): String = "“${name.ifBlank { "A device" }}” (${PairLink.shortId(joiner)}) wants to pair. $TYPE_HELP"
+    fun wants(name: String, joiner: String, show: Boolean = false): String =
+        "“${name.ifBlank { "A device" }}” (${PairLink.shortId(joiner)}) wants to pair. $TYPE_HELP" +
+            if (show) " This also lets it show your HQ: your chat and notes." else ""
 
-    fun ended(e: TicketEnd): String = when (e) {
-        TicketEnd.Paired -> "Paired."
+    fun ended(e: TicketEnd, show: TicketShow? = null): String = when (e) {
+        TicketEnd.Paired -> when (show) {
+            null -> "Paired."
+            TicketShow.Allowed -> "Paired. $ADDED_LINE"
+            is TicketShow.Refused -> "Paired, but it was not let show this HQ: ${show.why}"
+        }
         TicketEnd.Declined -> "The digits did not match, so nothing was paired. Show a new code to try again."
         TicketEnd.TooLate -> "The other device gave up waiting. Show a new code to try again."
         TicketEnd.Expired -> "The code ran out. Show a new one."
         TicketEnd.Failed -> "Could not make a code. Try again."
     }
 
-    fun joined(name: String, id: String): String = "Paired with “${name.ifBlank { "a device" }}” (${PairLink.shortId(id)}). Check that this is the device you meant."
+    fun joined(name: String, id: String, show: Boolean = false, follow: FollowState = FollowState.Idle): String {
+        val who = "Paired with “${name.ifBlank { "a device" }}” (${PairLink.shortId(id)})."
+        if (!show) return "$who Check that this is the device you meant."
+        return when (follow) {
+            is FollowState.Failed -> "$who But its HQ did not open: ${follow.why} You can try again from its row under Pair a device."
+            else -> "$who $OPENING_ITS_HQ"
+        }
+    }
 
     fun peerLine(p: BridgePeer, nowSecs: Long): String {
         val seen = p.lastSeenAt?.let { "seen ${ago(nowSecs - it)}" } ?: "not seen yet"

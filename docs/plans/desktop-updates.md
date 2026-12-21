@@ -1,6 +1,7 @@
-# Desktop app updates (design, not built)
+# Desktop app updates (original proposal)
 
-Status: proposal, waiting for the owner's yes. Nothing here is implemented.
+The shipped app uses the signed, architecture-specific schema 1 channels documented in
+[Desktop updates](../DESKTOP.md#updates). The proposal below records the earlier design.
 
 ## Goal
 
@@ -21,7 +22,7 @@ The same chain `hq update` checks, through `hq-update`'s library code:
    `hq-update`).
 2. Fetch `manifest.json` and its `.minisig`, verify, check its SHA-256 against the pointer
    (`Manifest::parse`).
-3. Look up the desktop artifact for this platform, `hq-desktop-<version>-darwin-aarch64.tar.gz`,
+3. Look up the desktop artifact for this platform, `hq-desktop-<version>-darwin-<arch>.tar.gz`,
    and download it with the size cap from the manifest, checking its SHA-256.
 4. Unpack with `hq_update::archive::extract_tree` (strict tar reader: no absolute paths, no `..`,
    no links that leave the tree, size and entry limits).
@@ -55,7 +56,7 @@ snapshots and health checks, none of which the app has.
 
 - The `build` matrix gains a desktop leg on `macos-15` that builds `HQ.app` unsigned, as
   `desktop-release.yml` does (PR #375). A sign job with the Apple secrets signs and notarizes it
-  (`scripts/desktop/sign-macos.sh`) and packs `hq-desktop-<version>-darwin-aarch64.tar.gz`.
+  (`scripts/desktop/sign-macos.sh`) and packs `hq-desktop-<version>-darwin-<arch>.tar.gz`.
 - The `package` and `sign` jobs list that file in the manifest beside the `hq` artifacts. Existing
   updaters ignore it: `Manifest::parse` accepts artifacts it does not know. `release.yml`'s check
   of the exact artifact set must list it, and `scripts/release/verify.sh` checks it like the rest.

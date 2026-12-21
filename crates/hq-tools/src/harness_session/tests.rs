@@ -2891,6 +2891,37 @@ fn a_default_on_watch_past_the_driven_session_cap_starts_observing_and_says_why(
 }
 
 #[test]
+fn twenty_helpers_are_all_driven_at_the_default_cap_and_the_twenty_first_observes() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let cap = hq_core::config::AgentHostConfig::default().driven_session_cap();
+    assert_eq!(cap, 20);
+    for n in 1..=21 {
+        let id = format!("hs-t{n}");
+        seed_watched(&db, &id, Some(goal_text()));
+        db.with_conn(|c| registry::set_owner(c, &id, None)).unwrap();
+        let watch = NewWatch {
+            thread: "th-1",
+            drive: true,
+        };
+        db.with_conn(|c| start_watch_capped(c, &id, watch, cap))
+            .unwrap();
+    }
+    for n in 1..=20 {
+        assert!(
+            get_row(&db, &format!("hs-t{n}")).unwrap().drive,
+            "helper {n}"
+        );
+    }
+    let last = get_row(&db, "hs-t21").unwrap();
+    assert!(!last.drive, "the 21st waits for a slot");
+    assert!(
+        last.drive_off_reason
+            .unwrap()
+            .contains("agent_host.max_driven_sessions")
+    );
+}
+
+#[test]
 fn there_is_no_tool_that_changes_drive() {
     let db = Arc::new(Database::open_memory().unwrap());
     let names: Vec<String> = tools::create_harness_session_tools(db, None)
@@ -4098,6 +4129,40 @@ async fn a_second_writer_in_a_folder_is_refused_unless_their_paths_do_not_meet()
     start(spawn_req("claude-code", Some(Purpose::Review), None, &[]))
         .await
         .expect("a reviewer is not a writer");
+}
+
+#[tokio::test]
+async fn a_writer_that_reported_done_frees_the_folder_for_the_next_stage() {
+    use hq_db::harness_sessions_registry::settle::{DoneReport, store_done_report};
+    let db = Arc::new(Database::open_memory().unwrap());
+    let start = |req: SpawnRequest<'static>| {
+        let db = db.clone();
+        async move {
+            let (_dir, host) = startable_host();
+            spawn_on(&db, Arc::new(host), req).await
+        }
+    };
+    // Stage one holds the whole folder (no owns); stage two is refused while it works.
+    let first = start(writer(&[])).await.unwrap();
+    let first_id = first["session_id"].as_str().unwrap().to_string();
+    let err = start(writer(&[])).await.unwrap_err().to_string();
+    assert!(err.contains("already writes in /t"), "{err}");
+
+    // It reports done and sits idle, not yet closed: the folder is free.
+    db.with_conn(|c| {
+        store_done_report(
+            c,
+            &first_id,
+            &DoneReport {
+                summary: "found it".into(),
+                ..Default::default()
+            },
+        )
+    })
+    .unwrap();
+    start(writer(&[]))
+        .await
+        .expect("a finished writer no longer holds the folder");
 }
 
 #[tokio::test]

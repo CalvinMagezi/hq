@@ -219,6 +219,13 @@ pub async fn classify(
         if *conf >= CONFIDENCE_FLOOR
             && let Some(m) = by_ref.get(r)
         {
+            // Shadow only: a tiny head scores the same message beside the topic the model chose.
+            hq_memory::tiny::label(
+                db,
+                &hq_memory::tiny::site::TOPIC_CLASSIFY,
+                &m.message.content,
+                tag,
+            );
             by_topic
                 .entry(tag.clone())
                 .or_default()

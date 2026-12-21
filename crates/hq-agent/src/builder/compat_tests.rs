@@ -331,6 +331,33 @@ async fn a_turn_an_answer_started_lists_no_tool_that_changes_hq() {
     }
 }
 
+/// The owner approved a `config_edit` that was parked, and the turn their answer started must be
+/// able to make that call: the tool of an approved row is listed, no other tool that changes HQ is,
+/// and the list means nothing on a turn the owner's answer did not start.
+#[tokio::test]
+async fn a_turn_an_answer_started_lists_the_tool_the_owner_approved() {
+    use hq_core::self_management::{Provenance, withheld_names};
+    let session = chat_session_with(PermissionMode::Default, |b| {
+        b.resumed_by_answer(true)
+            .resume_allows(vec!["config_edit".into()])
+    })
+    .await;
+    let names = session.tool_names().await;
+    assert!(names.iter().any(|n| n == "config_edit"), "{names:?}");
+    for tool in withheld_names(Provenance::Automated) {
+        if tool != "config_edit" {
+            assert!(!names.iter().any(|n| n == tool), "also lists {tool}");
+        }
+    }
+    // A watch or drive turn has no such list: the same names change nothing there.
+    let unattended = chat_session_with(PermissionMode::Default, |b| {
+        b.unattended(true).resume_allows(vec!["config_edit".into()])
+    })
+    .await;
+    let names = unattended.tool_names().await;
+    assert!(!names.iter().any(|n| n == "config_edit"), "{names:?}");
+}
+
 /// An automated turn and an outside question are not the owner typing: neither lists a tool that
 /// changes HQ, and the table is the one place that says which.
 #[tokio::test]
@@ -428,6 +455,7 @@ async fn every_listed_tool_name() -> std::collections::BTreeSet<String> {
         ChatTurn {
             identity: None,
             provenance: Provenance::OwnerTyped,
+            allowed: Vec::new(),
         },
         "session",
         FileState {

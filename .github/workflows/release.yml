@@ -872,6 +872,82 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  desktop-app-intel:
+    name: Mac app (build Intel)
+    if: github.ref == 'refs/heads/main'
+    needs: [version]
+    runs-on: macos-15
+    timeout-minutes: 60
+    permissions:
+      contents: read # checkout only
+    outputs:
+      app_sha256: ${{ steps.hash.outputs.app_sha256 }}
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup target add x86_64-apple-darwin --toolchain "$RUST_TOOLCHAIN"
+          rustup default "$RUST_TOOLCHAIN"
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: release-desktop-intel
+          workspaces: apps/desktop/src-tauri
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - run: bun install --frozen-lockfile
+
+      - name: Build the app
+        # The app reads these at build time to know which release it is (the Update control).
+        env:
+          HQ_GIT_SHA: ${{ github.sha }}
+          HQ_BUILD_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          export SOURCE_DATE_EPOCH
+          export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=/build"
+          export CFLAGS_x86_64_apple_darwin="-ffile-prefix-map=$HOME=/build"
+          export CXXFLAGS_x86_64_apple_darwin="$CFLAGS_x86_64_apple_darwin"
+          bun run build --target x86_64-apple-darwin --no-sign
+
+      - name: Sign ad hoc and pack
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          app=src-tauri/target/x86_64-apple-darwin/release/bundle/macos/AgentHQ.app
+          test -x "$app/Contents/MacOS/hq-desktop"
+          [ "$(lipo -archs "$app/Contents/MacOS/hq-desktop")" = x86_64 ]
+          codesign --force --deep --sign - "$app"
+          codesign --verify --strict "$app"
+          # A tarball keeps the bundle's symlinks and permissions through the artifact upload.
+          tar -C "$(dirname "$app")" -czf "$RUNNER_TEMP/hq-desktop-$VERSION-darwin-x86_64.tar.gz" AgentHQ.app
+
+      - name: Hash the tarball
+        id: hash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          sum=$(shasum -a 256 "$RUNNER_TEMP/hq-desktop-$VERSION-darwin-x86_64.tar.gz")
+          echo "app_sha256=${sum%% *}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hq-desktop-app-x86_64
+          path: ${{ runner.temp }}/hq-desktop-${{ needs.version.outputs.version }}-darwin-x86_64.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
   # Runs no build code: checks the app tarball against the hash its job published, takes the Mac `hq`
   # entry from the release's own signed manifest, describes both in desktop-channel.json, signs that
   # with the minisign key and attaches it to the release and the main channel.
@@ -885,11 +961,15 @@ jobs:
     permissions:
       contents: write # upload assets
     env:
+      DESKTOP_ARCH: aarch64
+      DESKTOP_ARTIFACT: hq-desktop-app
+      DESKTOP_CHANNEL: desktop-channel.json
+      APP_SHA256: ${{ needs.desktop-app.outputs.app_sha256 }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       VERSION: ${{ needs.version.outputs.version }}
       TAG: ${{ needs.version.outputs.tag }}
-    steps:
+    steps: &desktop-publish-steps
       - name: Refuse any ref but main
         env:
           REF: ${{ github.ref }}
@@ -911,15 +991,14 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: hq-desktop-app
+          name: ${{ env.DESKTOP_ARTIFACT }}
           path: desktop-out
 
       - name: Describe the app
         env:
-          APP_SHA256: ${{ needs.desktop-app.outputs.app_sha256 }}
           GIT_SHA: ${{ github.sha }}
         run: |
-          name="hq-desktop-$VERSION-darwin-aarch64.tar.gz"
+          name="hq-desktop-$VERSION-darwin-$DESKTOP_ARCH.tar.gz"
           [ "$(ls -A desktop-out)" = "$name" ] || { echo "desktop-out holds more than the app tarball" >&2; exit 1; }
           [[ "$APP_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "desktop-app did not publish the tarball hash" >&2; exit 1; }
           echo "$APP_SHA256  desktop-out/$name" | sha256sum --check --strict -
@@ -929,19 +1008,39 @@ jobs:
           # seq is the signing time in seconds, so a replayed older description is refused by the app.
           bash scripts/release/desktop-channel.sh --app-tar "desktop-out/$name" --manifest release-in/manifest.json \
             --version "$VERSION" --tag "$TAG" --repo "$GH_REPO" --git-sha "$GIT_SHA" --seq "$(date -u +%s)" \
-            --out desktop-out/desktop-channel.json
-          cat desktop-out/desktop-channel.json
+            --arch "$DESKTOP_ARCH" --out "desktop-out/$DESKTOP_CHANNEL"
+          cat "desktop-out/$DESKTOP_CHANNEL"
 
       - name: Sign the description
         env:
           MINISIGN_KEY: ${{ secrets.MINISIGN_KEY }}
           MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
         run: |
-          bash scripts/release/sign.sh desktop-out/desktop-channel.json
-          minisign -V -p release/minisign.pub -m desktop-out/desktop-channel.json -x desktop-out/desktop-channel.json.minisig
+          bash scripts/release/sign.sh "desktop-out/$DESKTOP_CHANNEL"
+          minisign -V -p release/minisign.pub -m "desktop-out/$DESKTOP_CHANNEL" -x "desktop-out/$DESKTOP_CHANNEL.minisig"
 
       - name: Attach to the release and the main channel
         run: |
-          gh release upload "$TAG" "desktop-out/hq-desktop-$VERSION-darwin-aarch64.tar.gz" \
-            desktop-out/desktop-channel.json desktop-out/desktop-channel.json.minisig
-          gh release upload channel-main desktop-out/desktop-channel.json desktop-out/desktop-channel.json.minisig --clobber
+          gh release upload "$TAG" "desktop-out/hq-desktop-$VERSION-darwin-$DESKTOP_ARCH.tar.gz" \
+            "desktop-out/$DESKTOP_CHANNEL" "desktop-out/$DESKTOP_CHANNEL.minisig"
+          gh release upload channel-main "desktop-out/$DESKTOP_CHANNEL" "desktop-out/$DESKTOP_CHANNEL.minisig" --clobber
+
+  desktop-publish-intel:
+    name: Mac app (sign and publish Intel)
+    needs: [version, sign, desktop-app-intel]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.version.result == 'success' && needs.sign.result == 'success' && needs.desktop-app-intel.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: write # upload assets
+    env:
+      DESKTOP_ARCH: x86_64
+      DESKTOP_ARTIFACT: hq-desktop-app-x86_64
+      DESKTOP_CHANNEL: desktop-channel-x86_64.json
+      APP_SHA256: ${{ needs.desktop-app-intel.outputs.app_sha256 }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.version.outputs.version }}
+      TAG: ${{ needs.version.outputs.tag }}
+    steps: *desktop-publish-steps

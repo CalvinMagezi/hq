@@ -594,6 +594,53 @@ pub trait HostBackend: Send + Sync + std::fmt::Debug {
         })
     }
 
+    /// The machine's typed facts (`host.facts`): disk, power, heat, memory, network, uptime. No
+    /// command line is run for the caller and no approval is involved. Only the built-in host
+    /// can, and only a build that knows the method.
+    fn facts(&self) -> Result<serde_json::Value, AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!("host '{}' cannot report machine facts", self.name()),
+        })
+    }
+
+    /// What this machine could give back and what getting it back costs (`host.clean_look`). It
+    /// measures and deletes nothing, runs no command line and needs no approval. Only the built-in
+    /// host can, and only a build that knows the method.
+    fn clean_look(&self) -> Result<serde_json::Value, AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!(
+                "host '{}' cannot say what disk it could give back",
+                self.name()
+            ),
+        })
+    }
+
+    /// Removes the listed ids from the list a look gave, those still finished (`host.clean_apply`).
+    /// The owner approves exactly these ids on a card first; the host works the list out again and
+    /// leaves anything that changed. Only the built-in host can.
+    fn clean_apply(&self, _ids: &[String]) -> Result<serde_json::Value, AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!("host '{}' cannot clean its disk", self.name()),
+        })
+    }
+
+    /// One of the four restore point methods (`host.restore_begin`, `_seal`, `_undo`, `_list`):
+    /// the way back from a command that changed files in a git repository on this machine. They
+    /// run no command line. Only the built-in host can, and only a build that knows them.
+    fn restore(
+        &self,
+        _method: &str,
+        _params: &serde_json::Value,
+    ) -> Result<serde_json::Value, AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!("host '{}' cannot keep restore points", self.name()),
+        })
+    }
+
     /// Each lane's remaining allowance as this host reads it from the logins on its own machine.
     /// Only the built-in host can.
     fn quota(&self, _ask: &QuotaAsk) -> Result<Vec<LaneQuota>, AgentHostError> {
@@ -842,6 +889,22 @@ impl<T: HostBackend + ?Sized> HostBackend for Arc<T> {
     }
     fn image(&self, target: &str, path: &str) -> Result<HostPicture, AgentHostError> {
         (**self).image(target, path)
+    }
+    fn facts(&self) -> Result<serde_json::Value, AgentHostError> {
+        (**self).facts()
+    }
+    fn clean_look(&self) -> Result<serde_json::Value, AgentHostError> {
+        (**self).clean_look()
+    }
+    fn clean_apply(&self, ids: &[String]) -> Result<serde_json::Value, AgentHostError> {
+        (**self).clean_apply(ids)
+    }
+    fn restore(
+        &self,
+        method: &str,
+        params: &serde_json::Value,
+    ) -> Result<serde_json::Value, AgentHostError> {
+        (**self).restore(method, params)
     }
     fn quota(&self, ask: &QuotaAsk) -> Result<Vec<LaneQuota>, AgentHostError> {
         (**self).quota(ask)

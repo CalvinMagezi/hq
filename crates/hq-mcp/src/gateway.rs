@@ -11,6 +11,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tracing::debug;
 
+use crate::ledger;
+
 /// Parameters for the `hq_discover` tool.
 #[derive(Debug, Default, Deserialize)]
 struct DiscoverArgs {
@@ -439,6 +441,26 @@ pub async fn dispatch_as(
     connector: Option<&str>,
     principal: Option<&str>,
 ) -> Result<CallToolResult, ErrorData> {
+    let caller = Caller {
+        session: caller_session,
+        connector,
+        principal,
+        actor: None,
+        origin: None,
+    };
+    dispatch_for(registry, name, arguments, db, allowed, caller).await
+}
+
+/// [`dispatch_as`] with everything the transport proved about the caller in one value, the actor
+/// id included (`hq_db::actors`).
+pub async fn dispatch_for(
+    registry: &ToolRegistry,
+    name: &str,
+    arguments: Option<&serde_json::Map<String, Value>>,
+    db: &hq_db::Database,
+    allowed: Option<&[&str]>,
+    caller: Caller<'_>,
+) -> Result<CallToolResult, ErrorData> {
     let result = match name {
         "hq_discover" => run_discover(registry, arguments, allowed).map(|(result, matched)| {
             if let Some(n) = matched {
@@ -454,14 +476,7 @@ pub async fn dispatch_as(
             }
             result
         }),
-        "hq_call" => {
-            let caller = Caller {
-                session: caller_session,
-                connector,
-                principal,
-            };
-            handle_call_as(registry, arguments, db, allowed, caller).await
-        }
+        "hq_call" => handle_call_as(registry, arguments, db, allowed, caller).await,
         other => Err(ErrorData::invalid_params(
             format!("unknown tool: {other}. Use hq_discover or hq_call."),
             None,
@@ -489,14 +504,22 @@ pub(crate) async fn handle_call(
 
 /// Who the transport proved is calling, beyond the key's allowlist.
 #[derive(Default, Clone, Copy)]
-struct Caller<'a> {
-    session: Option<&'a str>,
-    connector: Option<&'a str>,
+pub struct Caller<'a> {
+    pub session: Option<&'a str>,
+    pub connector: Option<&'a str>,
     /// An agent with a key of its own. Its calls are marked like a connector's, so the tools name
     /// it as the author, but it has no owner approval behind it, so it is held to the notes-key
     /// rules (no writes into HQ's own folders).
-    principal: Option<&'a str>,
+    pub principal: Option<&'a str>,
+    /// The caller as one `hq_db::actors` id, whichever way it came in. Logged on every call and
+    /// passed to tools as `_hq_actor`. `None` for a transport that does not say (stdio).
+    pub actor: Option<&'a str>,
+    /// What the call said about itself in `_meta`: agent session, client, trace id.
+    pub origin: Option<&'a hq_db::actors::Origin>,
 }
+
+/// What a call with no actor is logged as: the stdio server and old callers.
+const UNKNOWN_ACTOR: &str = "mcp-external";
 
 async fn handle_call_as(
     registry: &ToolRegistry,
@@ -587,6 +610,8 @@ async fn handle_call_as(
         caller.connector.or(caller.principal),
     );
     attest_caller(&mut call_args, caller.session);
+    attest_actor(&mut call_args, caller.actor, caller.origin);
+    let ledger_args = ledger::digest(&call_args);
     let call_result = hq_tool_api::registry::validate_and_execute(tool, call_args).await;
 
     if args.tool == PRESENCE_TOOL {
@@ -596,19 +621,39 @@ async fn handle_call_as(
         });
     }
 
-    // Telemetry is best-effort and must not fail the call. This layer never sees
-    // the caller identity the HTTP transport resolves, hence "mcp-external".
+    // Telemetry is best-effort and must not fail the call.
     let error_msg = call_result.as_ref().err().map(|e| e.to_string());
     let _ = db.with_conn(|conn| {
         if let Err(e) = hq_db::tool_usage::record_tool_call(
             conn,
             &args.tool,
-            "mcp-external",
-            &session_id,
+            caller.actor.unwrap_or(UNKNOWN_ACTOR),
+            caller
+                .origin
+                .and_then(|o| o.agent_session.as_deref())
+                .unwrap_or(&session_id),
             error_msg.is_none(),
             error_msg.as_deref(),
         ) {
             debug!(tool = args.tool, error = %e, "gateway: failed to record tool_usage row");
+        }
+        // The same connection and the same moment: one more row, never a second lock.
+        let who = ledger::Who {
+            actor: caller.actor.unwrap_or(UNKNOWN_ACTOR),
+            origin: caller.origin,
+        };
+        let outcome = call_result
+            .as_ref()
+            .map_err(|_| error_msg.as_deref().unwrap_or(""));
+        if let Err(e) = ledger::record(
+            conn,
+            &who,
+            &args.tool,
+            tool.is_read_only(),
+            &ledger_args,
+            outcome,
+        ) {
+            debug!(tool = args.tool, error = %e, "gateway: failed to record ledger row");
         }
         Ok(())
     });
@@ -731,6 +776,11 @@ pub fn needs_owner_confirmation(registry: &ToolRegistry, tool: &str, args: &Valu
     if tool == hq_tools::config_edit::CONFIG_TOOL {
         return hq_tools::config_edit::changes_config(args);
     }
+    // Archiving a batch of tasks waits for the owner, with the whole list on the card; parking,
+    // unparking, restoring, previewing and undoing do not.
+    if tool == hq_tools::tasks::bulk_plan::TOOL {
+        return hq_tools::tasks::bulk_plan::asks_owner(args);
+    }
     // Moving an original to the trash waits; reading, preparing a record and undoing do not.
     if tool == hq_tool_api::office::OFFICE_TOOL {
         let action = args
@@ -825,6 +875,28 @@ fn attest_caller(args: &mut Value, caller_session: Option<&str>) {
     }
 }
 
+/// The caller's actor id is whatever the transport proved (a caller's own copy was already dropped
+/// by `mark_scope`), and the session handle, client and trace id are what its `_meta` said.
+fn attest_actor(args: &mut Value, actor: Option<&str>, origin: Option<&hq_db::actors::Origin>) {
+    let Some(obj) = args.as_object_mut() else {
+        return;
+    };
+    if let Some(id) = actor {
+        obj.insert(hq_db::actors::ACTOR_ARG.into(), json!(id));
+    }
+    if let Some(origin) = origin {
+        for (key, value) in [
+            (hq_db::actors::SESSION_ARG, &origin.agent_session),
+            (hq_db::actors::CLIENT_ARG, &origin.client),
+            (hq_db::actors::TRACE_ARG, &origin.trace_id),
+        ] {
+            if let Some(value) = value {
+                obj.insert(key.into(), json!(value));
+            }
+        }
+    }
+}
+
 /// Tools learn which key a call came in on only from these arguments: any value
 /// the caller sent is dropped, and they are set here for the handoff and tasks scopes and for
 /// a connector grant.
@@ -835,6 +907,14 @@ fn mark_scope(args: &mut Value, allowed: Option<&[&str]>, connector: Option<&str
     obj.remove(hq_tools::harness_session::HANDOFF_SCOPE_ARG);
     obj.remove(hq_tools::harness_session::TASKS_SCOPE_ARG);
     obj.remove(hq_tools::harness_session::CONNECTOR_ARG);
+    for key in [
+        hq_db::actors::ACTOR_ARG,
+        hq_db::actors::SESSION_ARG,
+        hq_db::actors::CLIENT_ARG,
+        hq_db::actors::TRACE_ARG,
+    ] {
+        obj.remove(key);
+    }
     // Native agent sessions set these themselves; a caller here never may.
     obj.retain(|key, _| !key.starts_with(hq_tools::provenance::NATIVE_ARG_PREFIX));
     if let Some(label) = connector {
@@ -1302,9 +1382,10 @@ mod tests {
         }
         for name in tasks_allowlist() {
             assert!(
-                ["task_", "folder_", "initiative_", "space_"]
-                    .iter()
-                    .any(|p| name.starts_with(p)),
+                *name == "work_board"
+                    || ["task_", "folder_", "initiative_", "space_"]
+                        .iter()
+                        .any(|p| name.starts_with(p)),
                 "{name} is not a task, folder, initiative or space tool"
             );
         }
@@ -1704,6 +1785,20 @@ mod tests {
             assert!(!needs_owner_confirmation(&registry, tool, &args), "{tool}");
         }
         assert!(needs_owner_confirmation(&registry, "task_delete", &none));
+        // A batch waits only when it archives; the card lists the plan's tasks.
+        for (action, asks) in [("archive", true), ("park", false), ("restore", false)] {
+            let apply = json!({"step": "apply", "action": action, "plan_id": "bulk-1"});
+            assert_eq!(
+                needs_owner_confirmation(&registry, "task_bulk", &apply),
+                asks,
+                "{action}"
+            );
+        }
+        assert!(!needs_owner_confirmation(
+            &registry,
+            "task_bulk",
+            &json!({"step": "preview", "action": "archive", "ids": ["a"]})
+        ));
         assert!(!needs_owner_confirmation(
             &registry,
             "hq_ask",
@@ -2202,6 +2297,122 @@ mod tests {
             })
             .unwrap();
         assert_eq!(agent, "mcp-external");
+    }
+
+    /// The actor the transport proved is what the log row names, and a caller's own `_hq_actor`
+    /// is never what a tool sees.
+    #[tokio::test]
+    async fn the_transports_actor_is_logged_and_a_forged_one_is_dropped() {
+        struct Echo;
+        #[async_trait::async_trait]
+        impl HqTool for Echo {
+            fn name(&self) -> &str {
+                "vault_search"
+            }
+            fn description(&self) -> &str {
+                "echo"
+            }
+            fn parameters(&self) -> serde_json::Value {
+                serde_json::json!({})
+            }
+            async fn execute(&self, args: serde_json::Value) -> anyhow::Result<serde_json::Value> {
+                Ok(args)
+            }
+        }
+        let mut registry = ToolRegistry::new();
+        registry.register(Box::new(Echo));
+        let db = hq_db::Database::open_memory().unwrap();
+        let map = call_map(
+            "vault_search",
+            serde_json::json!({"_hq_actor": "owner@forged"}),
+        );
+        let caller = Caller {
+            actor: Some("env:full"),
+            ..Caller::default()
+        };
+        let result = handle_call_as(&registry, Some(&map), &db, None, caller)
+            .await
+            .unwrap();
+        let text = serde_json::to_string(&result).unwrap();
+        assert!(
+            text.contains("env:full") && !text.contains("forged"),
+            "{text}"
+        );
+        let agent: String = db
+            .with_conn(|conn| {
+                Ok(conn.query_row(
+                    "SELECT agent_name FROM tool_usage WHERE tool_name = 'vault_search'",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(agent, "env:full");
+    }
+
+    /// A write through the gateway lands in the ledger under the transport's actor, with the
+    /// caller's own trace id and client, the task it named, and no argument values. A forged
+    /// `_hq_actor` changes nothing in it.
+    #[tokio::test]
+    async fn a_write_is_in_the_ledger_under_the_proved_actor() {
+        struct Writer;
+        #[async_trait::async_trait]
+        impl HqTool for Writer {
+            fn name(&self) -> &str {
+                "task_update"
+            }
+            fn description(&self) -> &str {
+                "write"
+            }
+            fn parameters(&self) -> serde_json::Value {
+                serde_json::json!({})
+            }
+            async fn execute(&self, _: serde_json::Value) -> anyhow::Result<serde_json::Value> {
+                Ok(serde_json::json!({"ok": true}))
+            }
+        }
+        let mut registry = ToolRegistry::new();
+        registry.register(Box::new(Writer));
+        let db = hq_db::Database::open_memory().unwrap();
+        let map = call_map(
+            "task_update",
+            serde_json::json!({"id": "WRK-7", "title": "private words", "_hq_actor": "owner@forged"}),
+        );
+        let origin = hq_db::actors::Origin {
+            agent_session: Some("as_0123".into()),
+            client: Some("gemini-cli/0.9".into()),
+            trace_id: Some("0af7651916cd43dd8448eb211c80319c".into()),
+            parent_span_id: Some("b7ad6b7169203331".into()),
+        };
+        let caller = Caller {
+            actor: Some("pr_gemini"),
+            origin: Some(&origin),
+            ..Caller::default()
+        };
+        handle_call_as(&registry, Some(&map), &db, None, caller)
+            .await
+            .unwrap();
+        let rows = db
+            .with_conn(|c| {
+                Ok(
+                    hq_db::ledger::query(c, &hq_db::ledger::Query::default(), chrono::Utc::now())?
+                        .rows,
+                )
+            })
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        let r = &rows[0];
+        assert_eq!(r.actor, "pr_gemini");
+        assert_eq!(r.kind, "write");
+        assert_eq!(r.subject_id.as_deref(), Some("WRK-7"));
+        assert_eq!(r.trace_id, "0af7651916cd43dd8448eb211c80319c");
+        assert_eq!(r.client.as_deref(), Some("gemini-cli/0.9"));
+        assert!(
+            !serde_json::to_string(&rows)
+                .unwrap()
+                .contains("private words")
+        );
+        assert!(!serde_json::to_string(&rows).unwrap().contains("forged"));
     }
 
     fn call_map(tool: &str, args: serde_json::Value) -> serde_json::Map<String, Value> {

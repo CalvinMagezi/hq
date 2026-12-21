@@ -322,6 +322,12 @@ impl HqTool for HarnessSessionSpawnTool {
 impl HarnessSessionSpawnTool {
     /// Everything a start does once it is allowed to run.
     async fn start(&self, args: Value) -> Result<Value> {
+        // Several computers paired and none named: the placement score picks one (and a start that
+        // fits nowhere waits). Never for a delegation, which stays on its lead's computer.
+        let (args, placed) = match crate::harness_session::delegating_session(&args) {
+            Some(_) => (args, None),
+            None => crate::harness_session::placement_apply::place_start(&self.db, args).await?,
+        };
         if let Some(from) = crate::harness_session::delegating_session(&args) {
             // Only an agent inside a session delegates; a chat starting sessions keeps its own
             // checks and caps below.
@@ -467,12 +473,13 @@ impl HarnessSessionSpawnTool {
         // A start that joins no team claims a slot here, after any folder approval, and keeps
         // it only until the session row is written, so a waiting approval never blocks others.
         let slot = match &team {
-            None => Some(crate::harness_session::spawn_limits::reserve(
+            None => Some(crate::harness_session::spawn_limits::reserve_for(
                 &self.db,
                 &cfg.agent_host.spawn_limits,
                 &cfg.budgets,
                 &harness,
                 chrono::Utc::now().timestamp(),
+                Some(&args),
             )?),
             Some(_) => None,
         };
@@ -654,6 +661,9 @@ impl HarnessSessionSpawnTool {
         if let Some(warning) = plan.warning(&started_lane) {
             report["quota_warning"] = warning;
         }
+        if let Some(placed) = placed {
+            report["placed"] = placed;
+        }
         if let Some(chosen) = &chosen {
             report["chosen"] = chosen.to_json();
             if let Some(profile) = &review_profile {
@@ -774,12 +784,13 @@ impl HarnessSessionSpawnTool {
                 crate::harness_session::edge::HOST
             );
         }
-        let slot = crate::harness_session::spawn_limits::reserve(
+        let slot = crate::harness_session::spawn_limits::reserve_for(
             &self.db,
             &cfg.agent_host.spawn_limits,
             &cfg.budgets,
             crate::harness_session::edge::HARNESS,
             chrono::Utc::now().timestamp(),
+            Some(args),
         )?;
         // The native coder is a helper too: it counts toward the shared ceiling (`admit`).
         let helper_slot = crate::harness_session::admit::claim(
@@ -853,7 +864,22 @@ impl HarnessSessionSpawnTool {
         // The chat's charter paces the allowance for this start (reserve, burst windows free).
         let charter = super::super::charter_pacing::for_call(&self.db, args);
         let pacing = charter.as_ref().map(|(p, _)| *p);
-        let charter_id = charter.map(|(_, id)| id);
+        let charter_id = charter.and_then(|(_, id)| id);
+        // A charter says how many helpers run together: past it the start waits for one to finish.
+        if let Some(id) = &charter_id
+            && let Some(full) = super::super::charter_pacing::helpers_full(&self.db, id)
+        {
+            return Err(super::super::charter_pacing::queued(
+                &self.db,
+                &cfg,
+                (
+                    host.name(),
+                    purpose.unwrap_or(crate::harness_session::Purpose::Code),
+                ),
+                id,
+                full,
+            ));
+        }
         let (host_name, queue_cfg) = (host.name().to_string(), cfg.clone());
         let queue_purpose = purpose.unwrap_or(crate::harness_session::Purpose::Code);
         let args = args.clone();

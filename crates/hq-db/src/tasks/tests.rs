@@ -828,6 +828,9 @@ fn a_legacy_status_does_not_block_an_unrelated_edit() {
     let (db, initiative) = setup();
     make(&db, "tk-1", &initiative, None).unwrap();
     db.with_conn(|c| {
+        // A database from an older build can hold a status the board no longer knows; the
+        // guard only stops new writes, so stage the old row without it.
+        c.execute("DROP TRIGGER tasks_status_guard_update", [])?;
         c.execute("UPDATE tasks SET status = 'Doing' WHERE id = 'tk-1'", [])?;
         Ok(())
     })

@@ -136,6 +136,8 @@ pub struct Server {
     restart: Arc<AtomicBool>,
     /// A new build waiting to be confirmed: `serve` starts the clock on it.
     probation: bool,
+    /// The highest hub term seen on an order (see `term_fence`).
+    fence: Arc<hq_lease::TermFence>,
     /// Held for the life of the server: one host per directory.
     _lock: File,
 }
@@ -222,6 +224,9 @@ impl Server {
             awake: None,
             restart: Arc::new(AtomicBool::new(false)),
             probation: false,
+            fence: Arc::new(hq_lease::TermFence::open(
+                dir.join(crate::term_fence::TERM_FILE),
+            )?),
             _lock: lock,
         })
     }
@@ -340,6 +345,7 @@ impl Server {
             updates: self.updates.clone(),
             updates_off: self.updates_off.clone(),
             awake: self.awake.clone(),
+            fence: self.fence.clone(),
             stop_after_reply: Cell::new(false),
         };
         let slot = Slot(open.clone());
@@ -424,6 +430,7 @@ struct Conn {
     updates: Option<Arc<crate::update::State>>,
     updates_off: Option<Arc<crate::update::Off>>,
     awake: Option<Arc<crate::AwakeBook>>,
+    fence: Arc<hq_lease::TermFence>,
     stop_after_reply: Cell<bool>,
 }
 
@@ -542,6 +549,11 @@ impl Conn {
         {
             return Response::err(id, &e.code, e.message);
         }
+        if matches!(scope, Scope::Operator)
+            && let Err(e) = crate::term_fence::check(&self.fence, &req.method, &mut params)
+        {
+            return Response::err(id, &e.code, e.message);
+        }
         match self.call(&req.method, params) {
             Ok(v) => Response::ok(id, v),
             Err(e) => Response::err(id, &e.code, e.message),
@@ -598,6 +610,30 @@ impl Conn {
                     "awake": self.awake.as_ref().map(|a| a.report(unix_now())),
                 }))
             }
+            // Typed readings of this machine (disk, power, heat, memory, network, uptime), run with
+            // fixed argument lists and no caller text, so it needs no card.
+            "host.facts" => {
+                let agents = self.host.list();
+                let working = agents
+                    .iter()
+                    .filter(|a| a.state == Some(AgentState::Working))
+                    .count();
+                let hq = hq_core::machine_facts::HqHost {
+                    version: host_version().to_string(),
+                    build_sha: running_build().git_sha,
+                    agents: agents.len() as u32,
+                    agents_working: working as u32,
+                };
+                serde_json::to_value(crate::facts::read(Some(hq)))
+                    .map_err(|e| body("internal", format!("encoding facts: {e}")))
+            }
+            // Giving disk back, by id from a fixed list of places (`crate::clean`). A look measures;
+            // a clean removes what a look listed and the host still finds finished.
+            m if m.starts_with("host.clean_") => crate::clean::call(&self.host, m, &params),
+            // The way back from a command that changed files (`crate::restore`).
+            m if m.starts_with("host.restore_") => crate::restore::call(m, &params, || {
+                self.host.lockdown_status().map(|l| l.reason.to_string())
+            }),
             // HQ asks the machine to stay awake while a job it knows about is live. A lease:
             // it ends with the reason (`until`) or a few minutes after the last ask.
             "host.hold_awake" => {
@@ -819,11 +855,16 @@ impl Conn {
             "pr.merge" => {
                 let p: PrMergeParams = parse(&params)?;
                 let root = self.workspace_root()?;
+                let waive = hq_core::merge_check::parse_waivers(&p.waive)
+                    .map_err(|e| body("refused", e))?;
                 let req = crate::merge::Request {
                     repo: &p.repo,
                     number: p.number,
                     approved_sha: p.approved_sha.as_deref(),
                     credit: p.credit.as_deref(),
+                    any_branch: p.any_branch,
+                    approved_base: p.approved_base.as_deref(),
+                    waive: &waive,
                 };
                 let report =
                     crate::merge::merge(&root, &req).map_err(|e| body(e.code(), e.message()))?;

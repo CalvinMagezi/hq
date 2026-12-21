@@ -506,6 +506,7 @@ pub(crate) async fn update_task_handler(
         waiting_on: body.waiting_on,
         long_horizon: body.long_horizon,
         assignees: body.assignees,
+        ..Default::default()
     };
     let expected_status = body.expected_status;
     let (add_deps, remove_deps) = (body.add_depends_on, body.remove_depends_on);

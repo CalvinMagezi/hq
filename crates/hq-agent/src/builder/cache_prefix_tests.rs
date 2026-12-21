@@ -74,6 +74,14 @@ fn vault() -> (tempfile::TempDir, hq_db::Database) {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("_system")).unwrap();
     std::fs::create_dir_all(dir.path().join("_data")).unwrap();
+    // The daemon's cached machine profile. Without one every build probes the machine and prints
+    // the probe's minute in the system message, so two builds that straddle a minute differ and
+    // the front looks moved when nothing moved it.
+    std::fs::write(
+        dir.path().join("_system/MACHINE.md"),
+        "# Machine Profile\n_Probed 2026-01-01 00:00 UTC by hq-daemon._\n\n- **Host**: test host\n",
+    )
+    .unwrap();
     let db = hq_db::Database::open(&dir.path().join("_data/vault.db")).unwrap();
     (dir, db)
 }

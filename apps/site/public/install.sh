@@ -72,6 +72,40 @@ platform() {
     esac
 }
 
+# What this computer can be, said before anything is downloaded. Informational: it never stops the
+# install. Works with the bash 3.2 and BSD tools a Mac ships.
+preflight() {
+    local plat mem_kb free_kb mem_gb free_gb dir notes="" roles
+    plat="$(platform)"
+    case "$(uname -s)" in
+        Darwin) mem_kb=$(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1024 )) ;;
+        *) mem_kb="$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo 2>/dev/null || echo 0)" ;;
+    esac
+    dir="$PREFIX"
+    while [ ! -d "$dir" ] && [ "$dir" != "/" ]; do dir="$(dirname "$dir")"; done
+    free_kb="$(df -Pk "$dir" 2>/dev/null | awk 'NR == 2 { print $4 }')"
+    mem_gb=$(( ${mem_kb:-0} / 1024 / 1024 ))
+    free_gb=$(( ${free_kb:-0} / 1024 / 1024 ))
+    say "This computer: $plat, ${mem_gb} GB memory, ${free_gb} GB free"
+    if [ ! -w "$dir" ]; then
+        echo "    cannot write to $dir: pass --prefix DIR for a folder you own (default: \$HOME/.local/bin)"
+        notes="x"
+    fi
+    for tool in claude codex; do
+        command -v "$tool" >/dev/null 2>&1 && echo "    helper found: $tool"
+    done
+    command -v claude >/dev/null 2>&1 || command -v codex >/dev/null 2>&1 \
+        || echo "    no coding agent yet (Claude Code or Codex): install one and sign in before starting a helper"
+    command -v gh >/dev/null 2>&1 || echo "    no gh: helpers cannot open pull requests from here"
+    roles="a helper host"
+    if [ "$mem_gb" -lt 4 ] || [ "$free_gb" -lt 5 ]; then roles="a light helper host only (needs 4 GB memory and 5 GB free)"; fi
+    if [ "$mem_gb" -lt 16 ] || [ "$free_gb" -lt 40 ] || ! command -v cargo >/dev/null 2>&1; then
+        roles="$roles, not a build host (needs 16 GB memory, 40 GB free and Rust)"
+    fi
+    echo "    verdict: this computer can be $roles"
+    [ -z "$notes" ] || echo "    fix the line above first, the install cannot finish without it"
+}
+
 # Other hq binaries on PATH: an old Bun-era script fails with "env: bun: No such file", and any
 # hq earlier on PATH than the one just installed is the one that runs.
 warn_other_installs() {
@@ -235,6 +269,7 @@ main() {
         command -v "$tool" >/dev/null 2>&1 || die "$tool is required"
     done
     check_can_verify
+    preflight
 
     local plat release name version manifest_url tail want url
     [ "$WEB_ONLY" -eq 0 ] || [ "$WEB" -eq 1 ] || die "--web-only and --no-web together install nothing"

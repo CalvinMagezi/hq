@@ -3392,3 +3392,23 @@ async fn an_advisor_call_reaches_subscribers_under_the_tool_call_id() {
     );
     assert_eq!(verdict, "refused");
 }
+
+#[test]
+fn the_runaway_token_guard_stops_a_run_at_its_line_and_never_before() {
+    let mut agent = session(idle_provider(), vec![]);
+    agent.config.max_total_tokens = Some(1_000);
+    agent.total_input_tokens = 900;
+    agent.total_output_tokens = 99;
+    assert!(agent.check_limits("so far").is_none());
+    agent.total_output_tokens = 100;
+    match agent.check_limits("so far") {
+        Some(SessionResult::TimeLimitReached(text)) => {
+            assert!(text.starts_with("so far"), "{text}");
+            assert!(text.contains("runaway guard"), "{text}");
+        }
+        other => panic!("expected the guard to stop the run, got {other:?}"),
+    }
+    // Off means off, and no dollar stop is implied by the guard.
+    agent.config.max_total_tokens = None;
+    assert!(agent.check_limits("so far").is_none());
+}

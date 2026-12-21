@@ -594,7 +594,7 @@ pub fn join(name: Option<&str>, addr: Option<&str>) -> Result<()> {
     let addr = match addr {
         Some(a) => a.to_string(),
         None => hq_tools::agent_host::pairing::tailscale_ip()
-            .context("could not ask tailscale for this machine's address; is it installed and up? Pass --addr <tailnet address> otherwise")?,
+            .context("could not ask tailscale for this machine's address. You do not need a tailnet to add a computer: run `hq bridge pair` on it (or `hq bridge join` with the phone's link), which pairs it and sets it up as a helper host. Pass --addr <tailnet address> only for the older ssh route")?,
     };
     let user = std::env::var("USER")
         .or_else(|_| std::env::var("LOGNAME"))

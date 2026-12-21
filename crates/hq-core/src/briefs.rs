@@ -439,6 +439,8 @@ pub struct Signals {
     pub charters: Vec<CharterRef>,
     /// Pull requests that are green and wait for the owner's Merge tap (waiting `pr_merge` cards).
     pub merge_cards: usize,
+    /// How much HQ asked in the past day, for the morning brief's one load line.
+    pub approval_load: Option<crate::approval_load::ApprovalLoad>,
 }
 
 /// A charter in force, as a brief says it: what HQ will do inside it before the owner is asked.
@@ -723,6 +725,7 @@ fn morning(s: &Signals) -> Vec<Group> {
         add_charter_rows(&mut g, s);
         add_row(&mut g, Section::Allowance, merge_row(s));
         add_row(&mut g, Section::Allowance, room_row(s));
+        add_row(&mut g, Section::Allowance, load_row(s));
     }
     g
 }
@@ -884,6 +887,14 @@ fn add_row(groups: &mut Vec<Group>, section: Section, row: Option<Row>) {
 fn night_row(s: &Signals) -> Option<Row> {
     let n = s.night.as_ref()?;
     Some(row(n.key(), n.row_text(), None))
+}
+
+/// The morning's one line on how much HQ asked in the past day (`hq_core::approval_load`): asks per
+/// helper-hour and pings per away-hour, counts only. Like the allowance row it is never the reason
+/// a brief is made.
+fn load_row(s: &Signals) -> Option<Row> {
+    let l = s.approval_load.as_ref()?;
+    Some(row(l.key(), l.line()?, None))
 }
 
 /// The morning's one line on what the gates held overnight.
@@ -2286,5 +2297,47 @@ mod tests {
             ..Signals::default()
         };
         assert!(matches!(plan(&ctx(Slot::Morning), &only), Plan::Build(_)));
+    }
+
+    #[test]
+    fn the_morning_carries_the_load_line_but_it_is_never_the_reason_for_a_brief() {
+        use crate::approval_load::ApprovalLoad;
+        let load = ApprovalLoad {
+            window_hours: 24,
+            asks: 14,
+            helper_hours: 6.5,
+            away_hours: 9,
+            pings: 3,
+        };
+        let mut s = busy();
+        s.approval_load = Some(load);
+        let b = built(plan(&ctx(Slot::Morning), &s));
+        let allowance = b
+            .groups
+            .iter()
+            .find(|g| g.section == Section::Allowance)
+            .unwrap();
+        assert!(
+            allowance.rows.iter().any(|r| r
+                .text
+                .starts_with("Past 24 h: 14 asks over 6.5 helper-hours")),
+            "{allowance:?}"
+        );
+        // Not in the midday or evening briefs.
+        for slot in [Slot::Midday, Slot::Evening] {
+            if let Plan::Build(b) = plan(&ctx(slot), &s) {
+                assert!(!b.keys().iter().any(|k| k.starts_with("load:")));
+            }
+        }
+        // Alone it makes no brief, and a quiet day has no line.
+        let only = Signals {
+            approval_load: Some(load),
+            ..Signals::default()
+        };
+        assert!(matches!(plan(&ctx(Slot::Morning), &only), Plan::Hold(_)));
+        let mut quiet = busy();
+        quiet.approval_load = Some(ApprovalLoad::default());
+        let b = built(plan(&ctx(Slot::Morning), &quiet));
+        assert!(!b.keys().iter().any(|k| k.starts_with("load:")));
     }
 }

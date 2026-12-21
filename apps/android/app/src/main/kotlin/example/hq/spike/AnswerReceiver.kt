@@ -40,6 +40,11 @@ class AnswerReceiver : BroadcastReceiver() {
             AlertPoster.testAnswered(context, id, answer)
             return
         }
+        // "Allow low risk" on the one "N waiting" notice of a locked phone: HQ checks every card again before allowing it.
+        if (answer == BATCH) {
+            answerBatch(context, intent)
+            return
+        }
         val kind = intent.getStringExtra(KIND)
         // A question HQ asked goes straight to the ask, with the owner's pick or the words typed into the notice; it needs no details switch.
         if (kind == CardKind.Ask.name) {
@@ -52,14 +57,18 @@ class AnswerReceiver : BroadcastReceiver() {
         val reminder = kind == CardKind.Reminder.name
         // The watch's buttons were built under the owner's watch switch; a card that outlived that switch is held to the old rule.
         val wrist = intent.getBooleanExtra(WRIST, false) && AlertPoster.wristMode(context)
+        // The lock screen's buttons were built under the owner's lock-screen switch and a secure lock; a card that outlived either is held to the old rule.
+        // Only a plain tool approval is ever answered this way, so a helper's question or anything else that carries the extra is dropped.
+        val lock = intent.getBooleanExtra(LOCK, false) && AlertPoster.lockAnswers(context) && AlertPoster.deviceSecure(context) &&
+            kind == CardKind.Approval.name && !intent.getBooleanExtra(DIALOG, false)
         // A card posted before the owner turned details off, or before the phone locked, may still carry its buttons: nothing is sent for it.
         // A reminder's Done and Snooze are not held to that: they ask for nothing the owner would regret.
-        if (!reminder && !wrist && !AlertPoster.detailsNow(context)) {
+        if (!reminder && !wrist && !lock && !AlertPoster.detailsNow(context)) {
             Alerts.refresh(context)
             return
         }
-        // Allowing from a wrist only while the ask is young; an old one is decided on the phone. Declining is never held back.
-        if (wrist && answer == "approve" && !AlertPoster.wristFresh(intent.getStringExtra(ASKED), java.time.Instant.now())) {
+        // Allowing from a wrist or a locked phone only while the ask is young; an old one is decided on the phone. Declining is never held back.
+        if ((wrist || lock) && answer == "approve" && !AlertPoster.wristFresh(intent.getStringExtra(ASKED), java.time.Instant.now())) {
             context.getSystemService(NotificationManager::class.java).notify(
                 AlertPoster.notificationId(id),
                 say(context, AnswerWords.Say(context.getString(R.string.notice_wrist_old_title), context.getString(R.string.notice_wrist_old_body)), null),
@@ -128,17 +137,63 @@ class AnswerReceiver : BroadcastReceiver() {
                     // Counted as sent once the request has gone out: an answer that then timed out may still have reached the helper, and a retry would press the key again.
                     post("/api/harness-sessions/$session/send", JSONObject().put("keys", JSONArray().put(key)), target, deadline) { keySent = true }
                 }
-                post("/api/notifications/$itemId/action", JSONObject().put("action", answer), target, deadline)
+                // From the lock screen HQ checks again that this is still a small, young, plain approval (403 when not).
+                // `from` names where the answer came from so HQ checks it against what that place was offered. The shade and the watch name
+                // themselves only for an approval HQ judged (older HQs do not know the word).
+                val place = if (lock) "lock" else intent.getStringExtra(FROM)
+                post("/api/notifications/$itemId/action", JSONObject().put("action", answer).also { if (place != null) it.put("from", place) }, target, deadline)
                 val at = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))
                 val helper = kind == CardKind.HelperAsks.name && session != null
                 nm.notify(nid, say(context, AnswerWords.answered(w, helper, answer == "approve", AnswerWords.asker(title), at), null))
             } catch (e: Exception) {
                 // Once the key is in, a retry must not send it again: it would land on whatever the helper asks next.
                 if (keySent) nm.notify(nid, say(context, AnswerWords.sentNotRecorded(w), null))
+                // HQ said this one needs a look at the phone: that is not a failure to try again, it is Open.
+                else if ((lock || intent.getStringExtra(FROM) != null) && answer == "approve" && e.message == "status 403") nm.notify(nid, say(context, AnswerWords.Say(context.getString(R.string.notice_lock_look_title), context.getString(R.string.notice_lock_look_body)), null))
                 else nm.notify(nid, say(context, failure(context, e), intent))
             } finally {
                 AlertPoster.answeredNow(id)
                 inFlight.remove(id)
+                pending.finish()
+            }
+        }.start()
+    }
+
+    /**
+     * Allow low risk from the "N waiting" notice of a locked phone. The ids are this phone's HQ's own; HQ answers each by the ordinary approve after
+     * checking again that it is a small, young, plain approval, and leaves the rest waiting. The notice says how many were allowed and how many wait.
+     */
+    private fun answerBatch(context: Context, intent: Intent) {
+        if (!AlertPoster.lockAnswers(context) || !AlertPoster.deviceSecure(context)) {
+            Alerts.refresh(context)
+            return
+        }
+        val ids = intent.getStringArrayExtra(IDS)?.toList().orEmpty().filter { !ServerHq.isServer(it) }.take(example.hq.spike.ui.inbox.BatchApprove.MAX)
+        if (ids.isEmpty() || !inFlight.add(BATCH)) return
+        val pending = goAsync()
+        val w = Words.of(context)
+        val deadline = SystemClock.elapsedRealtime() + DEADLINE_MS
+        val nm = context.getSystemService(NotificationManager::class.java)
+        Thread {
+            try {
+                nm.notify(AlertPoster.LOCK_BATCH_ID, say(context, AnswerWords.sending(w), null))
+                val target = Hq.of(context, ids.first())
+                if (target == null) {
+                    nm.notify(AlertPoster.LOCK_BATCH_ID, say(context, AnswerWords.Say("Not sent", "This phone is no longer signed in to your server HQ."), null))
+                    return@Thread
+                }
+                val body = JSONObject().put("ids", JSONArray(ids.map { ServerHq.rawId(it) })).put("from", "lock")
+                val (status, reply) = postStatusBody("/api/notifications/approve-low-risk", body, target, deadline)
+                if (status !in 200..299) throw java.io.IOException("status $status")
+                val out = JSONObject(reply)
+                val allowed = out.optJSONArray("approved")?.length() ?: 0
+                val left = out.optJSONArray("skipped")?.length() ?: 0
+                val words = AnswerWords.Say(context.getString(R.string.notice_lock_batch_done_title, allowed.toString()), if (left > 0) context.getString(R.string.notice_lock_batch_done_left, left.toString()) else null)
+                nm.notify(AlertPoster.LOCK_BATCH_ID, say(context, words, null))
+            } catch (e: Exception) {
+                nm.notify(AlertPoster.LOCK_BATCH_ID, say(context, failure(context, e), null))
+            } finally {
+                inFlight.remove(BATCH)
                 pending.finish()
             }
         }.start()
@@ -334,6 +389,10 @@ class AnswerReceiver : BroadcastReceiver() {
         private const val EXCERPT = "excerpt"
         private const val DIALOG = "dialog"
         private const val WRIST = "wrist"
+        private const val LOCK = "lock"
+        private const val FROM = "from"
+        private const val BATCH = "batch"
+        private const val IDS = "ids"
         private const val ASKED = "asked_at"
         private const val ASK_ID = "ask_id"
         private const val ASK_QUESTION = "ask_question"
@@ -366,11 +425,22 @@ class AnswerReceiver : BroadcastReceiver() {
             return PendingIntent.getBroadcast(c, (card.id + "ask-other").hashCode(), askBase(c, card, questionId), mutable or PendingIntent.FLAG_UPDATE_CURRENT)
         }
 
-        fun intent(c: Context, card: InboxCard, answer: String, wrist: Boolean = false): PendingIntent {
+        /** The "Allow low risk" button of the one "N waiting" notice: the ids of the asks it stands for travel with the tap. */
+        fun batchIntent(c: Context, ids: List<String>): PendingIntent {
+            val i = Intent(c, AnswerReceiver::class.java).putExtra(ID, BATCH).putExtra(ANSWER, BATCH).putExtra(IDS, ids.toTypedArray())
+            return PendingIntent.getBroadcast(c, (BATCH + ids.joinToString(",")).hashCode(), i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        }
+
+        fun intent(c: Context, card: InboxCard, answer: String, wrist: Boolean = false, lock: Boolean = false, shade: Boolean = false): PendingIntent {
             val i = Intent(c, AnswerReceiver::class.java).putExtra(ID, card.id).putExtra(ANSWER, answer).putExtra(SESSION, card.sessionId)
                 .putExtra(KIND, card.kind.name).putExtra(TITLE, card.title).putExtra(EXCERPT, card.excerpt.joinToString("\n")).putExtra(DIALOG, card.dialog != null)
-                .putExtra(WRIST, wrist).putExtra(ASKED, card.createdAt)
-            return PendingIntent.getBroadcast(c, (card.id + answer + wrist).hashCode(), i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                .putExtra(WRIST, wrist).putExtra(LOCK, lock).putExtra(ASKED, card.createdAt)
+            // Only an approval HQ judged names its place (the lock screen always does, as before).
+            if (card.reach != null) when {
+                wrist -> i.putExtra(FROM, "wrist")
+                shade -> i.putExtra(FROM, "shade")
+            }
+            return PendingIntent.getBroadcast(c, (card.id + answer + wrist + lock + shade).hashCode(), i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         }
     }
 }

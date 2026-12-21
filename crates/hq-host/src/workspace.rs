@@ -23,7 +23,7 @@ fn invalid(message: impl Into<String>) -> Error {
     Error::new(ErrorKind::InvalidInput, message.into())
 }
 
-fn home_dir() -> Option<PathBuf> {
+pub(crate) fn home_dir() -> Option<PathBuf> {
     let from_env = std::env::var_os("HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute());

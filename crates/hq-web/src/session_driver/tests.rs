@@ -102,10 +102,13 @@ async fn a_driven_session_over_its_daily_cap_gets_updates_instead_of_turns() {
         })
         .unwrap();
     let drove = json!({"driver": {"session_id": "hs-w", "reason": "finished", "mode": "drive"}});
-    for _ in 0..MAX_DRIVE_TURNS_PER_DAY {
+    for _ in 0..pace::RUNAWAY_TURNS_PER_DAY {
         crate::ws::post_assistant_message(&state, &thread, "sent the next step", &drove);
     }
-    assert_eq!(drive_turns_today(&state, "hs-w"), MAX_DRIVE_TURNS_PER_DAY);
+    assert_eq!(
+        drive_turns_today(&state, "hs-w"),
+        pace::RUNAWAY_TURNS_PER_DAY
+    );
     assert_eq!(drive_turns_today(&state, "hs-other"), 0);
 
     drive_due(&state).await;
@@ -1821,7 +1824,7 @@ fn held_edge_session(state: &WsState, id: &str, driven: bool) -> String {
 
 #[tokio::test]
 async fn a_scope_drift_with_no_driver_turn_closes_without_telling_the_owner() {
-    for (driven, turns) in [(false, 0), (true, MAX_DRIVE_TURNS_PER_DAY)] {
+    for (driven, turns) in [(false, 0), (true, pace::RUNAWAY_TURNS_PER_DAY)] {
         let state = test_state();
         let id = format!("hs-edge-held-{}", uuid::Uuid::new_v4());
         let thread = held_edge_session(&state, &id, driven);

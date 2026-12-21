@@ -27,6 +27,7 @@ mod llm;
 mod mcp_connector;
 mod memory;
 pub mod model_switch;
+mod placement;
 mod profile;
 pub mod protected;
 mod quota;
@@ -40,6 +41,7 @@ mod skills;
 mod stack;
 mod suite;
 mod tasks;
+mod tiny_models;
 mod topics;
 mod unsandboxed;
 mod usage_ledger;
@@ -65,8 +67,8 @@ pub use backends::{
 pub use backup::BackupConfig;
 pub use bridge::{
     BridgeForward, BridgeServicesConfig, CheckedForward, CheckedService, DEFAULT_MODEL_SERVER,
-    ForwardWhen, LimitedService, MAX_SERVICE_NAME, SHARED_MODEL_SERVICE, ServiceEntry, ShareModel,
-    valid_service_name,
+    ForwardWhen, LimitedService, MAX_FOLLOWERS, MAX_SERVICE_NAME, SHARED_MODEL_SERVICE,
+    ServiceEntry, ShareModel, valid_service_name,
 };
 pub use budgets::{Budget, BudgetAction, BudgetPeriod, BudgetScope, BudgetsConfig};
 pub use charters::{AllowanceConfig, ChartersConfig, PaceTo};
@@ -97,6 +99,7 @@ pub use mcp_connector::{
     DoorListen, DoorTarget, McpConnectorConfig,
 };
 pub use memory::*;
+pub use placement::PlacementConfig;
 pub use profile::{
     EgressItem, EnvLookup, LiteConfig, MOBILE_REMOVED_TOOL_CATEGORIES, MobileConfig, Profile,
     egress_report, enforce_lite, lite_violations, process_env,
@@ -117,6 +120,7 @@ pub use tasks::{
     MAX_AUTO_ARCHIVE_DAYS, MIN_AUTO_ARCHIVE_DAYS, MIN_LEASE_TTL_SECS, ReleaseCheck, StalePassMode,
     TasksConfig, VerificationConfig, VerificationMode,
 };
+pub use tiny_models::TinyModelsConfig;
 pub use topics::{TopicRoute, TopicsConfig};
 pub use unsandboxed::UnsandboxedConfig;
 pub use usage_ledger::UsageLedgerConfig;
@@ -333,6 +337,10 @@ pub struct HqConfig {
     /// The safety reserve beside the database, freed when the disk runs low
     #[serde(default)]
     pub disk_reserve: DiskReserveConfig,
+
+    /// Tiny shadow heads that measure replacing a cloud call (`hq tiny report`).
+    #[serde(default)]
+    pub tiny_models: TinyModelsConfig,
 
     /// Charters: one yes for a piece of work, with limits that follow lane allowances
     #[serde(default)]
@@ -612,6 +620,7 @@ impl Default for HqConfig {
             self_update: SelfUpdateConfig::default(),
             disk_watchdog: DiskWatchdogConfig::default(),
             disk_reserve: DiskReserveConfig::default(),
+            tiny_models: TinyModelsConfig::default(),
             charters: ChartersConfig::default(),
             reminders: RemindersConfig::default(),
             topics: TopicsConfig::default(),

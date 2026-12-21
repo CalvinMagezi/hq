@@ -25,10 +25,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * A camera preview that reads QR codes with ZXing. [onText] is called with the text of a code, once per
- * second at most; what to do with it is the caller's business. No frame is stored or sent anywhere.
+ * second at most; what to do with it is the caller's business. [onFailed] is called on the main thread when the camera
+ * could not be started, so the screen can say so instead of showing a blank square. No frame is stored or sent anywhere.
  */
 @Composable
-fun QrScanner(modifier: Modifier = Modifier, onText: (String) -> Unit) {
+fun QrScanner(modifier: Modifier = Modifier, onFailed: () -> Unit = {}, onText: (String) -> Unit) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val main = remember { Handler(Looper.getMainLooper()) }
@@ -37,7 +38,7 @@ fun QrScanner(modifier: Modifier = Modifier, onText: (String) -> Unit) {
     val executor = remember { Executors.newSingleThreadExecutor() }
     val preview = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FILL_CENTER } }
     DisposableEffect(owner) {
-        val binding = bind(context, owner, preview, executor, analyzer)
+        val binding = bind(context, owner, preview, executor, analyzer) { main.post(onFailed) }
         onDispose {
             binding.release()
             executor.shutdown()
@@ -59,7 +60,7 @@ private class Binding {
     }
 }
 
-private fun bind(context: Context, owner: LifecycleOwner, preview: PreviewView, executor: ExecutorService, analyzer: QrAnalyzer): Binding {
+private fun bind(context: Context, owner: LifecycleOwner, preview: PreviewView, executor: ExecutorService, analyzer: QrAnalyzer, onFailed: () -> Unit): Binding {
     val binding = Binding()
     val future = ProcessCameraProvider.getInstance(context)
     future.addListener({
@@ -77,6 +78,7 @@ private fun bind(context: Context, owner: LifecycleOwner, preview: PreviewView, 
             p.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, view, analysis)
         } catch (e: Exception) {
             Log.w("HQBRIDGE", "camera not started: ${e.javaClass.simpleName}")
+            onFailed()
         }
     }, ContextCompat.getMainExecutor(context))
     return binding

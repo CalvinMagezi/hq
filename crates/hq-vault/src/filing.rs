@@ -265,6 +265,102 @@ fn folder_hint(walked: &Walked, folder: &str) -> Option<Hint> {
     None
 }
 
+/// A folder name that is two folder names with the slash dropped, and the path it was meant to be.
+///
+/// `ProjectsChamuka` under `Notebooks/` is `Projects/Chamuka`; a top-level `NotebooksProjects` is
+/// `Notebooks/Projects`. Only the two shapes this vault has actually produced are recognised, and
+/// only when the next letter runs on with no space or dash (`Projects Archive` is a folder name,
+/// `ProjectsArchive` is a lost slash).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlippedFolder {
+    /// The folder as written, from the vault root (`Notebooks/ProjectsChamuka`).
+    pub folder: String,
+    /// The vault-relative path the note was probably meant for.
+    pub belongs_in: String,
+    /// Whether `Notebooks/Projects/` itself has to exist for this to count as a slip. A top-level
+    /// `NotebooksProjects` is wrong whatever else exists.
+    needs_projects_folder: bool,
+}
+
+/// What follows `word` at the start of `name`, when it runs straight on into a letter or digit.
+fn run_on<'a>(name: &'a str, word: &str) -> Option<&'a str> {
+    let head = name.get(..word.len())?;
+    if !head.eq_ignore_ascii_case(word) {
+        return None;
+    }
+    let rest = &name[word.len()..];
+    rest.chars()
+        .next()
+        .filter(|c| c.is_alphanumeric())
+        .map(|_| rest)
+}
+
+/// The slash-dropped folder `rel` (vault-relative) sits in, if it does.
+pub fn slipped_folder(rel: &str) -> Option<SlippedFolder> {
+    let rel = crate::rel_path::RelPath::parse(rel).ok()?.normalized();
+    let mut parts: Vec<&str> = rel.split('/').collect();
+    if parts.len() < 2 {
+        return None; // a file in the vault root names no folder
+    }
+    parts.pop(); // the file name
+    let tail = |from: usize| -> String {
+        parts[from..]
+            .iter()
+            .map(|p| format!("/{p}"))
+            .collect::<String>()
+    };
+    // `NotebooksProjects/x.md`: Notebooks/ and its first folder run together at the vault root.
+    if let Some(rest) = run_on(parts[0], NOTES_DIR) {
+        return Some(SlippedFolder {
+            folder: parts[0].to_string(),
+            belongs_in: format!("{NOTES_DIR}/{rest}{}", tail(1)),
+            needs_projects_folder: false,
+        });
+    }
+    if parts[0] != NOTES_DIR || parts.len() < 2 {
+        return None;
+    }
+    // `Notebooks/NotebooksProjects/x.md`: the same slip, made inside Notebooks/.
+    if let Some(rest) = run_on(parts[1], NOTES_DIR) {
+        return Some(SlippedFolder {
+            folder: format!("{NOTES_DIR}/{}", parts[1]),
+            belongs_in: format!("{NOTES_DIR}/{rest}{}", tail(2)),
+            needs_projects_folder: false,
+        });
+    }
+    // `Notebooks/ProjectsChamuka/x.md`: Projects/ and its first folder run together.
+    run_on(parts[1], "Projects").map(|rest| SlippedFolder {
+        folder: format!("{NOTES_DIR}/{}", parts[1]),
+        belongs_in: format!("{NOTES_DIR}/Projects/{rest}{}", tail(2)),
+        needs_projects_folder: true,
+    })
+}
+
+/// Refuse a note that would be created in a folder whose slash was dropped, and say where it
+/// belongs. Editing a note that already exists there is allowed (the clean-up has to be able to
+/// rewrite what is left), as is a `ProjectsX` folder in a vault that has no `Projects/` at all.
+///
+/// Unlike [`hints_for_new_note`] this refuses: a tool that wrote `ProjectsChamuka/x.md` once did so
+/// for every later note too, and 41 notes ended up in three folders nobody meant to make.
+pub fn refuse_slipped_new_note(vault: &Path, rel: &str) -> anyhow::Result<()> {
+    let Some(slip) = slipped_folder(rel) else {
+        return Ok(());
+    };
+    if slip.needs_projects_folder && !vault.join(NOTES_DIR).join("Projects").is_dir() {
+        return Ok(());
+    }
+    if vault.join(rel).exists() {
+        return Ok(());
+    }
+    anyhow::bail!(
+        "note not written: '{}' looks like a folder with the slash left out. Did you mean '{}'? \
+         Write it there, or pick a folder name that does not start with 'Projects' or 'Notebooks' \
+         run into the next word.",
+        slip.folder,
+        slip.belongs_in
+    )
+}
+
 /// Folders that are one folder written two ways.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TwinFolders {
@@ -337,6 +433,19 @@ pub fn audit<'a>(rels: impl Iterator<Item = &'a str> + Clone) -> FilingReport {
                 folder: folder.clone(),
                 notes: *n,
                 belongs_in: belongs_in.clone(),
+            });
+        } else if let Some(slip) = slipped_folder(&format!("{NOTES_DIR}/{folder}/x.md")) {
+            // No nested twin yet (the notes were moved, or never had one): the name alone says
+            // it, so it is still reported. `slip.belongs_in` starts with `Notebooks/`, which the
+            // report leaves off like every other folder in it.
+            joined_folders.push(JoinedFolder {
+                folder: folder.clone(),
+                notes: *n,
+                belongs_in: slip
+                    .belongs_in
+                    .strip_prefix("Notebooks/")
+                    .unwrap_or(&slip.belongs_in)
+                    .to_string(),
             });
         }
     }
@@ -478,6 +587,105 @@ mod tests {
         assert_eq!(r.joined_folders[0].belongs_in, "Projects/Chamuka");
         assert_eq!(r.placeholder_names, ["Notebooks/Inbox/Untitled 2.md"]);
         assert_eq!(r.total(), 3);
+    }
+
+    #[test]
+    fn a_slash_dropped_folder_is_named_with_the_path_it_was_meant_for() {
+        let slip = |rel: &str| slipped_folder(rel).map(|s| (s.folder, s.belongs_in));
+        assert_eq!(
+            slip("Notebooks/ProjectsAI Uganda/Plan.md"),
+            Some((
+                "Notebooks/ProjectsAI Uganda".into(),
+                "Notebooks/Projects/AI Uganda".into()
+            ))
+        );
+        assert_eq!(
+            slip("Notebooks/ProjectsChamuka/Elgato/Pitch.md"),
+            Some((
+                "Notebooks/ProjectsChamuka".into(),
+                "Notebooks/Projects/Chamuka/Elgato".into()
+            ))
+        );
+        assert_eq!(
+            slip("NotebooksProjects/Plan.md"),
+            Some(("NotebooksProjects".into(), "Notebooks/Projects".into()))
+        );
+        assert_eq!(
+            slip("Notebooks/NotebooksProjects/Plan.md").map(|s| s.1),
+            Some("Notebooks/Projects".to_string())
+        );
+    }
+
+    #[test]
+    fn real_folder_names_are_not_slips() {
+        for rel in [
+            "Notebooks/Projects/Chamuka/Plan.md",
+            "Notebooks/Projects Archive/Plan.md",
+            "Notebooks/Projects-Archive/Plan.md",
+            "Notebooks/Projects/Plan.md",
+            "Notebooks/Plan.md",
+            "Notebooks/Inbox/Plan.md",
+            "Projects/Plan.md",
+            "Plan.md",
+            "Notebooks Archive/Plan.md",
+        ] {
+            assert_eq!(slipped_folder(rel), None, "{rel}");
+        }
+    }
+
+    #[test]
+    fn a_new_note_in_a_slipped_folder_is_refused_with_the_right_folder() {
+        let v = vault(&["Notebooks/Projects/Chamuka/Plan.md"]);
+        let err = refuse_slipped_new_note(v.path(), "Notebooks/ProjectsFoo/x.md")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("Notebooks/Projects/Foo"), "{err}");
+        let err = refuse_slipped_new_note(v.path(), "NotebooksProjects/x.md")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("Notebooks/Projects"), "{err}");
+    }
+
+    #[test]
+    fn a_note_already_in_a_slipped_folder_can_still_be_edited() {
+        let v = vault(&[
+            "Notebooks/Projects/Chamuka/Plan.md",
+            "Notebooks/ProjectsOld/a.md",
+        ]);
+        refuse_slipped_new_note(v.path(), "Notebooks/ProjectsOld/a.md").unwrap();
+        assert!(refuse_slipped_new_note(v.path(), "Notebooks/ProjectsOld/b.md").is_err());
+    }
+
+    #[test]
+    fn projects_folders_are_fine_in_a_vault_with_no_projects_folder() {
+        let v = vault(&["Notebooks/Inbox/a.md"]);
+        refuse_slipped_new_note(v.path(), "Notebooks/ProjectsFoo/x.md").unwrap();
+        // ...but Notebooks run into the next folder is wrong wherever it is.
+        assert!(refuse_slipped_new_note(v.path(), "NotebooksProjects/x.md").is_err());
+    }
+
+    #[test]
+    fn the_audit_reports_a_slipped_folder_that_has_no_nested_twin() {
+        let rels = [
+            "Notebooks/Projects/Chamuka/Plan.md",
+            "Notebooks/ProjectsAI Uganda/Plan.md",
+            "Notebooks/ProjectsAI Uganda/Notes.md",
+            "Notebooks/NotebooksProjects/Plan.md",
+            "Notebooks/Projects Archive/Old.md",
+        ];
+        let r = audit(rels.iter().copied());
+        let found: Vec<(&str, usize, &str)> = r
+            .joined_folders
+            .iter()
+            .map(|j| (j.folder.as_str(), j.notes, j.belongs_in.as_str()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("NotebooksProjects", 1, "Projects"),
+                ("ProjectsAI Uganda", 2, "Projects/AI Uganda")
+            ]
+        );
     }
 
     #[test]

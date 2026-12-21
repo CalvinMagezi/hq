@@ -101,6 +101,11 @@ pub struct Ticket {
     pub addrs: Vec<String>,
     /// The protocol versions the host speaks.
     pub proto: Vec<u16>,
+    /// The host will let the phone that pairs show its HQ (`bridge.followers`), and the one
+    /// scanning opens that HQ once paired. A hint for the joiner only: the host's own list is what
+    /// gives access, and a joiner that does not know this field simply pairs. Older builds skip it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub show: bool,
 }
 
 #[derive(Deserialize)]
@@ -124,6 +129,7 @@ impl Ticket {
             relays,
             addrs,
             proto: WIRE_VERSIONS.to_vec(),
+            show: false,
         }
     }
 
@@ -396,6 +402,25 @@ mod tests {
         assert!(crate::wire::is_plain_https_relay(
             "https://use1-1.relay.n0.iroh-canary.iroh.link./"
         ));
+    }
+
+    #[test]
+    fn the_show_hint_rides_in_the_link_only_when_set() {
+        let plain = sample();
+        assert!(!plain.show);
+        let body = plain
+            .link()
+            .rsplit('/')
+            .next()
+            .map(|b| BASE64URL_NOPAD.decode(b.as_bytes()).unwrap())
+            .unwrap();
+        assert!(!String::from_utf8(body).unwrap().contains("show"));
+        let shown = Ticket {
+            show: true,
+            ..sample()
+        };
+        assert!(Ticket::parse(&shown.link()).unwrap().show);
+        assert!(!Ticket::parse(&plain.link()).unwrap().show);
     }
 
     #[test]

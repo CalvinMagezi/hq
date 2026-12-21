@@ -924,6 +924,7 @@ impl ChatTurn {
             screen_taint,
             user_message,
             owner_resume,
+            resume_allowed_tools,
             internal_repo_event,
         ) = {
             let record = self.record.lock().unwrap_or_else(|e| e.into_inner());
@@ -934,6 +935,7 @@ impl ChatTurn {
                 record.screen_taint(),
                 record.user_message().map(str::to_string),
                 record.is_owner_resume_turn(),
+                record.resume_allowed_tools(),
                 record.internal_repo_event(),
             )
         };
@@ -987,10 +989,13 @@ impl ChatTurn {
                     automated
                         .then(|| {
                             // Automated turns lose every tool that changes HQ itself (one table, not a list here).
+                            // Except the tools of the calls the owner just approved: the turn their
+                            // answer started must be able to make those calls.
                             hq_core::self_management::withheld_names(
                                 hq_core::self_management::Provenance::Automated,
                             )
                             .into_iter()
+                            .filter(|n| !resume_allowed_tools.iter().any(|a| a == n))
                             .map(String::from)
                         })
                         .into_iter()
@@ -1011,6 +1016,11 @@ impl ChatTurn {
             owner_approval: (!automated || owner_resume)
                 .then(|| self.owner_approval(&config))
                 .flatten(),
+            // A turn nobody is in cannot wait for an answer, but what it needs the owner for goes
+            // on a card for their phone and their yes resumes this chat (`park_raiser`).
+            park_approval: (automated && !owner_resume)
+                .then(|| self.owner_approval(&config))
+                .flatten(),
             secret_requests: (!automated || owner_resume).then(|| self.secret_requests.clone()),
             on_secret_request: (!automated || owner_resume).then(|| {
                 let tx = self.tx.clone();
@@ -1021,6 +1031,7 @@ impl ChatTurn {
             // A turn the owner's answer started has an owner to ask (a new asking call parks).
             unattended: automated && !owner_resume,
             resumed_by_answer: owner_resume,
+            resume_allowed_tools: resume_allowed_tools.clone(),
             prompt_by_hq: automated,
             identity: Some(match self.tid.as_deref() {
                 Some(t) => hq_core::identity::RequestIdentity::from_web_thread(
@@ -1174,7 +1185,8 @@ impl ChatTurn {
         if let Some(ask) = &self.ask {
             session.is_live_user_turn = ask.is_live_user_turn();
             // An ask is not the owner typing: a tool's question or a coding job keeps a limit.
-            session.max_budget_usd = Some(config.budget.session_cap_usd);
+            session.max_budget_usd = config.budget.session_cap_usd;
+            session.max_total_tokens = config.budget.runaway_token_guard();
             // The asker is not the owner typing, so the exchange must not feed skill self-edits.
             session.background_review = false;
         }

@@ -5,7 +5,7 @@
 use crate::WsState;
 use axum::Form;
 use axum::extract::State;
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use hq_db::mcp_connector::{self as store, Refresh, TokenPair};
@@ -19,14 +19,90 @@ const MAX_VERIFIER_LEN: usize = 128;
 
 type Params = HashMap<String, String>;
 
-pub(crate) async fn token(State(state): State<Arc<WsState>>, Form(form): Form<Params>) -> Response {
+pub(crate) async fn token(
+    State(state): State<Arc<WsState>>,
+    headers: HeaderMap,
+    Form(mut form): Form<Params>,
+) -> Response {
     let now = super::now();
+    if let Err(refused) = authenticate_client(&state, &headers, &mut form) {
+        return *refused;
+    }
     match form.get("grant_type").map(String::as_str) {
         Some("authorization_code") => exchange_code(&state, &form, now),
         Some("refresh_token") => refresh(&state, &form, now),
         Some(_) => oauth_error("unsupported_grant_type"),
         None => oauth_error("invalid_request"),
     }
+}
+
+/// The credentials from an `Authorization: Basic` header (`client_secret_basic`). HQ makes
+/// every id and secret from letters, digits and `_`, which RFC 6749 section 2.3.1's form
+/// encoding leaves as they are, so there is nothing to decode.
+fn basic_credentials(headers: &HeaderMap) -> Option<(String, String)> {
+    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    let (scheme, encoded) = value.split_once(' ')?;
+    if !scheme.eq_ignore_ascii_case("basic") {
+        return None;
+    }
+    let raw = base64::engine::general_purpose::STANDARD
+        .decode(encoded.trim())
+        .ok()?;
+    let raw = String::from_utf8(raw).ok()?;
+    let (id, secret) = raw.split_once(':')?;
+    Some((id.to_string(), secret.to_string()))
+}
+
+/// Authenticates a registry client with its secret, from the form (`client_secret_post`) or the
+/// Basic header (`client_secret_basic`). A client without a secret, and Claude (a metadata
+/// document client), are public and bound by PKCE and the code alone. The secret is dropped
+/// from the form once checked. Runs before the code is touched, so a wrong secret never spends
+/// a stolen code.
+fn authenticate_client(
+    state: &WsState,
+    headers: &HeaderMap,
+    form: &mut Params,
+) -> Result<(), Box<Response>> {
+    let basic = basic_credentials(headers);
+    if let Some((id, _)) = &basic {
+        match form.get("client_id") {
+            Some(form_id) if form_id != id => return Err(Box::new(invalid_client())),
+            Some(_) => {}
+            None => {
+                form.insert("client_id".into(), id.clone());
+            }
+        }
+    }
+    let Some(client_id) = form.get("client_id").cloned() else {
+        return Ok(());
+    };
+    let presented = basic
+        .map(|(_, secret)| secret)
+        .or_else(|| form.remove("client_secret"));
+    form.remove("client_secret");
+    let checked = state
+        .db
+        .with_conn(|c| store::clients::check_secret(c, &client_id, presented.as_deref()));
+    match checked {
+        Ok(Some(store::clients::SecretCheck::Refused)) => {
+            tracing::warn!("oauth: a registry client presented a wrong or missing secret");
+            Err(Box::new(invalid_client()))
+        }
+        Ok(_) => Ok(()),
+        Err(e) => Err(Box::new(server_error(e))),
+    }
+}
+
+fn invalid_client() -> Response {
+    let mut res = no_store(
+        StatusCode::UNAUTHORIZED,
+        json!({ "error": "invalid_client" }),
+    );
+    res.headers_mut().insert(
+        header::WWW_AUTHENTICATE,
+        HeaderValue::from_static(r#"Basic realm="agent-hq""#),
+    );
+    res
 }
 
 /// The S256 challenge of a verifier, or `None` when the verifier breaks RFC 7636's rules.
@@ -116,7 +192,7 @@ fn announce_connection(state: &WsState, grant_id: &str, now: i64) {
     };
     state.notify_owner(
         super::guard::SOURCE,
-        "Claude is connected to HQ",
+        &format!("{} is connected to HQ", g.client_name),
         &format!(
             "\"{}\" ({}) can now reach HQ with {} access. Disconnect it any time in Settings or \
              with `hq connector revoke {}`.",

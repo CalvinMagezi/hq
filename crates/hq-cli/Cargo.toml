@@ -25,6 +25,7 @@ suite = ["dep:hq-suite-adapter", "dep:hq-tools-office", "hq-web/suite", "hq-mcp/
 hq-core = { workspace = true }
 hq-vault = { workspace = true }
 hq-db = { workspace = true }
+hq-lease = { workspace = true }
 hq-llm = { workspace = true }
 hq-tools = { workspace = true }
 hq-tools-web = { workspace = true }

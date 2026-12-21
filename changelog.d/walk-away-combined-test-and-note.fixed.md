@@ -1,0 +1,1 @@
+**Walk-away tests agree after two changes landed together.** A delete test written before walk-away stopped asking after outside text now checks the new behaviour, and the settled note about covered output is removed.

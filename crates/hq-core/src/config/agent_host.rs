@@ -247,6 +247,10 @@ pub struct AgentHostConfig {
     #[serde(default)]
     pub spawn_limits: SpawnLimitsConfig,
 
+    /// Which computer a start that names none goes to, when several are paired.
+    #[serde(default)]
+    pub placement: super::placement::PlacementConfig,
+
     /// Helpers running at once across every way HQ starts one (terminal sessions, delegated
     /// workers, reviews, stack jobs, the edge coder and in-process sub-agents). One shared
     /// ceiling: a start past it waits for one to finish instead of starting. Default 20,
@@ -377,13 +381,40 @@ pub struct PublishConfig {
 /// `agent_host.publish.merge`: `harness_session_request_merge`. HQ never merges on its own: it
 /// asks the owner about one pull request at one commit and merges only on a yes. Off by default,
 /// so a stranger's install never merges.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MergeConfig {
     #[serde(default)]
     pub enabled: bool,
     /// `<owner>/<repo>` names HQ may merge in. Empty means `publish.repos`.
     #[serde(default)]
     pub repos: Vec<String>,
+    /// `<owner>/<repo>` names where HQ merges a green pull request of its own pipeline with no
+    /// card: an `hq/*` branch whose latest independent review approved, every check green, no
+    /// protected path touched (`hq_core::merge_on_green`). Empty, the default, means every merge
+    /// waits for the owner's card. Never read from a model's words: only the owner's card or the
+    /// config file sets it. `never_merge` still wins.
+    #[serde(default)]
+    pub on_green: Vec<String>,
+    /// Most merges on green in any 24 hours. Clamped to 1..=[`CEILING_ON_GREEN_PER_DAY`]; 5 when unset.
+    #[serde(default = "default_on_green_per_day")]
+    pub on_green_per_day: u32,
+}
+
+pub const CEILING_ON_GREEN_PER_DAY: u32 = 20;
+
+fn default_on_green_per_day() -> u32 {
+    5
+}
+
+impl Default for MergeConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            repos: Vec::new(),
+            on_green: Vec::new(),
+            on_green_per_day: default_on_green_per_day(),
+        }
+    }
 }
 
 pub const CEILING_PUBLISH_FILES: u32 = 500;
@@ -440,6 +471,21 @@ impl PublishConfig {
             .iter()
             .any(|r| r.eq_ignore_ascii_case(repo))
     }
+    /// Whether the owner turned on merge on green for `repo`, and nothing forbids it.
+    pub fn merges_on_green(&self, repo: &str) -> bool {
+        !self.never_merges(repo)
+            && self
+                .merge
+                .on_green
+                .iter()
+                .any(|r| r.eq_ignore_ascii_case(repo))
+    }
+    /// Most merges on green in any 24 hours.
+    pub fn on_green_per_day(&self) -> u32 {
+        self.merge
+            .on_green_per_day
+            .clamp(1, CEILING_ON_GREEN_PER_DAY)
+    }
     /// Whether HQ may ask to merge in `repo`: `merge.repos`, or `repos` when that is empty.
     pub fn merge_lists(&self, repo: &str) -> bool {
         let list = if self.merge.repos.is_empty() {
@@ -470,11 +516,11 @@ pub struct TeamsConfig {
     /// leaf). Default 3, clamped to 1..=8.
     #[serde(default = "default_team_max_depth")]
     pub max_depth: u32,
-    /// Running sessions in one team, the root included. Default 8, clamped to 2..=400.
+    /// Running sessions in one team, the root included. Default 20 (the helper ceiling), clamped to 2..=400.
     #[serde(default = "default_team_max_live")]
     pub max_live_per_tree: u32,
     /// Running children of one session, so one node cannot take the whole
-    /// team. Default 5, clamped to 1..=40.
+    /// team. Default 20 (the helper ceiling), clamped to 1..=40.
     #[serde(default = "default_team_max_children")]
     pub max_live_children: u32,
     /// Sessions a team may start per hour, running or ended. Default 30,
@@ -512,10 +558,10 @@ fn default_team_max_depth() -> u32 {
     3
 }
 fn default_team_max_live() -> u32 {
-    8
+    DEFAULT_MAX_LIVE_HELPERS
 }
 fn default_team_max_children() -> u32 {
-    5
+    DEFAULT_MAX_LIVE_HELPERS
 }
 fn default_team_spawns_per_hour() -> u32 {
     30
@@ -983,18 +1029,22 @@ fn default_host_run_unasked_in_work_folders() -> bool {
 
 pub const DEFAULT_DRIVER_NUDGE_BUDGET: u32 = 8;
 pub const DEFAULT_DRIVER_NO_PROGRESS_LIMIT: u32 = 3;
-/// Eight, up from three. Each driven session is a full agent turn on the chat model per wake,
-/// at most `MAX_DRIVE_TURNS_PER_DAY` (48) a day, and the nudge budget (default 8) ends a
-/// session's Drive long before that, so eight sessions cost at most 64 instructions between
-/// owner top-ups. Three was below what one chat steering a small team of agents needs.
-pub const DEFAULT_MAX_DRIVEN_SESSIONS: u32 = 8;
+/// Twenty, the same as the helper ceiling (`DEFAULT_MAX_LIVE_HELPERS`), so every helper a team
+/// runs can be driven and the 21st queues. Each driven session is a full agent turn on the chat
+/// model per wake; the nudge budget (default 8 per Drive) and the no-progress stop end a
+/// session's Drive long before a day's runaway backstop, and a helper whose lane is out of
+/// allowance is held (`session_driver::pace`).
+pub const DEFAULT_MAX_DRIVEN_SESSIONS: u32 = 20;
 /// A driven session that sat idle or done for three hours has stopped being steered in any
 /// useful way; longer than a lunch or a review, shorter than a night.
 pub const DEFAULT_DRIVER_IDLE_RELEASE_MINUTES: u64 = 180;
 const MAX_DRIVER_IDLE_RELEASE_MINUTES: u64 = 7 * 24 * 60;
-pub const DEFAULT_MAX_ASK_SPAWNED_SESSIONS: u32 = 2;
+/// Follows the helper ceiling: an ask-started session is one the owner's own chat started.
+pub const DEFAULT_MAX_ASK_SPAWNED_SESSIONS: u32 = 20;
 pub const DEFAULT_DRIVER_KEY_ALLOWANCE: u32 = 40;
-pub const DEFAULT_MAX_MCP_STARTED_SESSIONS: u32 = 3;
+/// Half the helper ceiling, not all of it: these are the sessions an outside client (a cloud
+/// session, a routine) starts, and the ones that read hostile content.
+pub const DEFAULT_MAX_MCP_STARTED_SESSIONS: u32 = 10;
 pub const DEFAULT_MAX_FULL_ASKS: u32 = 2;
 
 fn default_driver_key_allowance() -> u32 {
@@ -1168,6 +1218,7 @@ impl Default for AgentHostConfig {
             teams: TeamsConfig::default(),
             routing: Default::default(),
             spawn_limits: SpawnLimitsConfig::default(),
+            placement: Default::default(),
             max_live_helpers: default_max_live_helpers(),
             unreachable_alert_minutes: default_unreachable_alert_minutes(),
             keep_awake: KeepAwake::Off,
@@ -1271,7 +1322,7 @@ mod tests {
                 t.live_children(),
                 t.spawns_per_hour()
             ),
-            (3, 8, 5, 30)
+            (3, 20, 20, 30)
         );
         assert!(
             t.harnesses.is_empty(),
@@ -1317,7 +1368,7 @@ mod tests {
                 cfg.driven_session_cap(),
                 cfg.ask_spawned_session_cap()
             ),
-            (8, 3, DEFAULT_MAX_DRIVEN_SESSIONS as i64, 2)
+            (8, 3, 20, 20)
         );
         let wild: AgentHostConfig = serde_yaml::from_str(
             "driver_nudge_budget: 0\ndriver_no_progress_limit: 1\nmax_driven_sessions: 0\nmax_ask_spawned_sessions: 999",
@@ -1338,7 +1389,7 @@ mod tests {
                 cfg.mcp_started_session_cap(),
                 cfg.full_ask_cap()
             ),
-            (40, 3, 2)
+            (40, 10, 2)
         );
         let wild2: AgentHostConfig = serde_yaml::from_str(
             "driver_key_allowance: 0\nmax_mcp_started_sessions: 0\nmax_full_asks: 99",

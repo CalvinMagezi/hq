@@ -12,6 +12,7 @@ on:
       - "crates/hq-bridge/**"
       - "scripts/desktop/**"
       - ".github/workflows/desktop.yml"
+      - ".github/workflows/release.yml"
   push:
     branches: [main]
     paths:
@@ -20,6 +21,7 @@ on:
       - "crates/hq-bridge/**"
       - "scripts/desktop/**"
       - ".github/workflows/desktop.yml"
+      - ".github/workflows/release.yml"
 
 permissions:
   contents: read
@@ -84,3 +86,11 @@ jobs:
         run: |
           bash ../../scripts/desktop/sign-macos.sh src-tauri/target/release/bundle/macos/AgentHQ.app "$RUNNER_TEMP/AgentHQ.dmg"
           hdiutil verify "$RUNNER_TEMP/AgentHQ.dmg"
+
+      - name: Cross-build and check the unsigned Intel bundle
+        run: |
+          rustup target add x86_64-apple-darwin --toolchain "$RUST_TOOLCHAIN"
+          bun run build --target x86_64-apple-darwin --no-sign
+          exe=src-tauri/target/x86_64-apple-darwin/release/bundle/macos/AgentHQ.app/Contents/MacOS/hq-desktop
+          test -x "$exe"
+          [ "$(lipo -archs "$exe")" = x86_64 ]

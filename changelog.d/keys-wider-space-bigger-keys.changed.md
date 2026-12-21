@@ -1,0 +1,1 @@
+**HQ Keys has a wider spacebar and slightly bigger keys.** The hide-keyboard key at the bottom right is gone, so the spacebar grows from about a third of the bottom row to about 44%, and every key is a little taller with larger letters. The back gesture, Send in chat and the Search key still put the keyboard away.

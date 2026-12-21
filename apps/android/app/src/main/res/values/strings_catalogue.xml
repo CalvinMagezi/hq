@@ -250,6 +250,13 @@
     <string name="notice_wrist_title">HQ needs your OK</string>
     <string name="notice_wrist_old_title">Too old to allow from here</string>
     <string name="notice_wrist_old_body">Open HQ to decide.</string>
+    <string name="notice_lock_waiting_title">%1$s waiting for you</string>
+    <string name="notice_lock_waiting_low_body">All low risk. You can allow them together.</string>
+    <string name="notice_action_allow_low">Allow low risk</string>
+    <string name="notice_lock_look_title">Open HQ to allow this one</string>
+    <string name="notice_lock_look_body">It needs a look at the phone first.</string>
+    <string name="notice_lock_batch_done_title">Low-risk asks allowed: %1$s</string>
+    <string name="notice_lock_batch_done_left">Still waiting for you: %1$s</string>
     <string name="notif_wrist_title">Show asks on my watch</string>
     <string name="notif_wrist_off_line">Off. A watch shows the kind of ask and its risk, nothing more.</string>
     <string name="notif_wrist_on_line">On. A watch gets one short line per ask, even when the phone is locked. Small asks can be allowed from it.</string>
@@ -258,6 +265,9 @@
     <string name="notif_wrist_dialog_allow">Low-risk asks get Allow once and Decline. Bigger ones get Decline and Open. An ask older than 10 minutes cannot be allowed from a watch.</string>
     <string name="notif_wrist_keep_off">Keep off</string>
     <string name="notif_wrist_turn_on">Turn on</string>
+    <string name="notif_lock_title">Answer from the lock screen</string>
+    <string name="notif_lock_on_line">On. A small ask can be allowed or declined from a locked phone. Bigger ones wait until you unlock.</string>
+    <string name="notif_lock_off_line">Off. A locked phone shows only the kind of ask. Answer after you unlock.</string>
     <string name="notice_voice_ok_title">HQ needs your OK to finish</string>
     <string name="notice_server_ok_title">Your server HQ needs your OK</string>
     <string name="notice_server_signed_out_title">Your server HQ signed this phone out</string>
@@ -3062,6 +3072,8 @@
     <string name="web_timeline">Timeline</string>
     <string name="web_connect">Finish connecting</string>
     <string name="web_line_connect">Approve Claude on this phone</string>
+    <string name="web_hub">Its HQ</string>
+    <string name="web_line_hub">From the paired phone</string>
     <string name="web_line_board">Web page · all tasks</string>
     <string name="web_line_timeline">Web page · all tasks by date</string>
     <string name="web_line_usage">Web page · spend and forecast</string>
@@ -6049,6 +6061,10 @@
     <string name="deskbar_placeholder">Tell HQ what you need</string>
     <string name="deskbar_send">Send</string>
     <string name="deskbar_none">Nothing is waiting for you.</string>
+    <string name="approval_banner_label">A request is waiting for you</string>
+    <string name="approval_banner_more">%1$s more waiting</string>
+    <string name="approval_banner_review">Review</string>
+    <string name="approval_banner_failed">That did not go through. Review it to answer.</string>
     <string name="deskbar_answer_failed">That answer did not go through. Try again.</string>
     <string name="deskbar_send_failed">HQ could not be reached. Your message is still here.</string>
     <string name="approval_kbd_allow_mac">⌘↵</string>
@@ -6250,4 +6266,19 @@
         <item quantity="other">%1$s files</item>
     </plurals>
     <string name="edge_diff_merge_prompt">Please run pr_merge to review and merge %1$s.</string>
+    <string name="walk_away_open">Walk away</string>
+    <string name="walk_away_on_label">Walking away, %1$s left</string>
+    <string name="walk_away_strip">HQ is carrying on without asking. Ends %1$s.</string>
+    <string name="walk_away_plus">+1 h</string>
+    <string name="walk_away_stop">Stop</string>
+    <string name="walk_away_sheet_title">Walk away for how long\?</string>
+    <string name="walk_away_sheet_body">HQ keeps going on your open tasks and asks you nothing until then.</string>
+    <string name="walk_away_1h">1 hour</string>
+    <string name="walk_away_3h">3 hours</string>
+    <string name="walk_away_until_morning">Until 7 AM</string>
+    <string name="walk_away_note_hint">What matters most\? (optional)</string>
+    <string name="walk_away_floor_title">Still asks you first</string>
+    <string name="walk_away_failed">Couldn\'t reach HQ, so nothing changed.</string>
+    <string name="walk_away_left_hm">%1$s h %2$s min</string>
+    <string name="walk_away_left_m">%1$s min</string>
 </resources>

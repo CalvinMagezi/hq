@@ -12,7 +12,8 @@
 //!
 //! Driving is bounded by limits that do not depend on the model deciding to
 //! stop (`driver_guard`): an instruction budget per session, a stop after
-//! finished turns that show no new tool activity, one driver turn per
+//! finished turns that show no new tool activity, a hold while the helper's lane is out of
+//! allowance (`pace`, which has no fixed turns-per-day count), one driver turn per
 //! instruction, and Drive going off when the task is done or the session ended.
 //! A guard that fires switches Drive off, posts one notice and records an event
 //! and a task comment; notices never wake the driver.
@@ -44,10 +45,6 @@ pub(crate) const CHECK_IN: &str = "check-in";
 
 const MODE_UPDATE: &str = "update";
 const MODE_DRIVE: &str = "drive";
-
-/// Driver turns one session may get in a rolling day. An agent that finishes
-/// every instruction at once would otherwise be driven every minute all night.
-const MAX_DRIVE_TURNS_PER_DAY: i64 = 48;
 
 pub(crate) fn spawn_session_driver(state: Arc<WsState>) {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
@@ -245,11 +242,11 @@ async fn handle_due(
             close_drift(state, &row.id, "Drive is off for this session");
             return;
         }
-        if drive_turns_today(state, &row.id) >= MAX_DRIVE_TURNS_PER_DAY {
+        if pace::held(state, &row).is_some() {
             close_drift(
                 state,
                 &row.id,
-                "HQ reached its daily driver turns on this session",
+                "HQ cannot take a driver turn on this session right now",
             );
             return;
         }
@@ -299,8 +296,12 @@ async fn handle_due(
             return;
         }
     }
-    let capped = row.drive && drive_turns_today(state, &row.id) >= MAX_DRIVE_TURNS_PER_DAY;
-    if !row.drive || capped {
+    let capped = if row.drive {
+        pace::held(state, &row)
+    } else {
+        None
+    };
+    if !row.drive || capped.is_some() {
         // A check-in has nothing to say, and a second finished turn with nothing in between
         // would only repeat the first notice.
         if reason == CHECK_IN
@@ -310,10 +311,9 @@ async fn handle_due(
             return;
         }
         let mut content = update_text(&row, task.as_ref(), &reason);
-        if capped {
-            content.push_str(&format!(
-                "\n\nNothing was sent: Drive is paused for this session because HQ already took {MAX_DRIVE_TURNS_PER_DAY} driver turns on it in the last day. It resumes by itself as the day rolls over."
-            ));
+        if let Some(hold) = &capped {
+            content.push_str("\n\n");
+            content.push_str(&hold.words());
         }
         crate::ws::post_assistant_message(
             state,
@@ -1226,6 +1226,7 @@ pub(crate) fn attach_review_verdict_event(
 mod chain;
 mod charter;
 pub(crate) use charter::section as charter_section;
+mod pace;
 mod pipeline;
 pub(crate) use pipeline::ci_fix::{
     Reaction as CiFixReaction, branch_of as ci_fix_branch, on_conflict as ci_fix_on_conflict,

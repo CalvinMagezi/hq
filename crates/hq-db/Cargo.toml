@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 hq-core = { workspace = true }
+hq-lease = { workspace = true }
 rusqlite = { workspace = true }
 tokio = { workspace = true }
 r2d2 = { workspace = true }
@@ -16,6 +17,7 @@ chrono = { workspace = true }
 chrono-tz = "0.10"
 uuid = { workspace = true }
 sha2 = { workspace = true }
+url = { workspace = true }
 blake3 = { workspace = true }
 serde_yaml = { workspace = true }
 argon2 = { version = "0.5", default-features = false, features = ["alloc"] }

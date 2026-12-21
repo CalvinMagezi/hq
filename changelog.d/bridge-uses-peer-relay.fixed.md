@@ -1,0 +1,1 @@
+**A paired computer keeps finding its hub after an update.** `hq bridge serve`, `run` and `ping` now default to `--relay auto`: the registered edge's relay, else the relay the paired devices were paired through, else none. Before, a computer started without a flag ran with no relay and lost a hub that came back on a new address. `--relay none` still means none.

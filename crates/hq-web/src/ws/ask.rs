@@ -151,7 +151,12 @@ fn with_budget(
         return config;
     };
     let mut changed = (*config).clone();
-    changed.budget.session_cap_usd = changed.budget.session_cap_usd.min(budget);
+    changed.budget.session_cap_usd = Some(
+        changed
+            .budget
+            .session_cap_usd
+            .map_or(budget, |own| own.min(budget)),
+    );
     Arc::new(changed)
 }
 

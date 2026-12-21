@@ -111,6 +111,9 @@ pub struct NativeHqHooks {
     pub unattended: bool,
     /// The owner's answer to a parked request started this turn (see `SessionBuilder::resumed_by_answer`).
     pub resumed_by_answer: bool,
+    /// Tools of the calls the owner approved, listed on that turn though they change HQ (see
+    /// `SessionBuilder::resume_allows`).
+    pub resume_allowed_tools: Vec<String>,
     /// HQ wrote this turn's prompt (a driver or follow-up turn), so hosts it names are not the
     /// owner's. Otherwise the prompt and the user messages in `history` are the owner's words.
     pub prompt_by_hq: bool,
@@ -122,6 +125,9 @@ pub struct NativeHqHooks {
     /// Where `PermissionMode::Default` asks the owner before a call that needs them. Set by a
     /// surface the owner drives (web chat, a relay chat); `None` never asks.
     pub owner_approval: Option<Arc<crate::governance::OwnerApproval>>,
+    /// For an automated turn: lets what needs the owner go on a card instead of being refused
+    /// (see `SessionBuilder::park_approval`).
+    pub park_approval: Option<Arc<crate::governance::OwnerApproval>>,
     /// Zero-knowledge pending secret request store for `secret_request`.
     pub secret_requests: Option<Arc<hq_tools::secret_intake::SecretRequestStore>>,
     /// Optional hook invoked when `secret_request` creates a pending request.
@@ -267,6 +273,7 @@ fn native_builder(
     base_builder = base_builder
         .unattended(hooks.unattended)
         .resumed_by_answer(hooks.resumed_by_answer)
+        .resume_allows(hooks.resume_allowed_tools.clone())
         .ask_turn(hooks.ask_turn);
     if let Some(event) = hooks.internal_repo_event.clone() {
         base_builder = base_builder.internal_repo_event(event);
@@ -275,6 +282,7 @@ fn native_builder(
         base_builder = base_builder.pinned_model(model.clone());
     }
     base_builder = base_builder.owner_approval(hooks.owner_approval.clone());
+    base_builder = base_builder.park_approval(hooks.park_approval.clone());
     if hooks.secret_requests.is_some() {
         base_builder = base_builder.secret_requests(
             hooks.secret_requests.clone(),

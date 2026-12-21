@@ -722,6 +722,16 @@ fn hide_work_details_from_tasks_scope(task: &mut Value) {
     }
 }
 
+/// `if_version`: a whole number, or absent.
+fn version_arg(args: &Value) -> Result<Option<i64>> {
+    match args.get("if_version") {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v.as_i64().filter(|n| *n >= 0).map(Some).ok_or_else(|| {
+            anyhow::anyhow!("if_version must be the whole number `version` from task_get")
+        }),
+    }
+}
+
 // ─── task_update ────────────────────────────────────────────────────────
 
 pub(super) struct TaskUpdateTool {
@@ -738,16 +748,15 @@ impl HqTool for TaskUpdateTool {
     }
     fn description(&self) -> &str {
         "Update a task. Only fields present in the call change (null clears priority, dates, \
-         estimate, parent). Set expected_status to make a status change claim-safe: if the task is no \
-         longer in that status (another agent claimed it) the update is rejected, not overwritten. \
-         Dependencies are soft: starting or \
-         completing a task with open ones succeeds with a warning, and a task whose last blocker completes is unblocked."
+         estimate, parent). Set expected_status to make a status change claim-safe: if another agent \
+         moved the task, the update is rejected, not overwritten. \
+         Dependencies are soft: open ones only warn, and a task whose last blocker completes is unblocked."
     }
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "id": { "type": "string", "description": "Id or display id (task_id also works)" },
+                "id": { "type": "string", "description": "Id or display id" },
                 "title": { "type": "string" },
                 "description": { "type": "string" },
                 "status": { "type": "string", "enum": ["to_do", "in_progress", "blocked", "ready_for_review", "complete"] },
@@ -755,17 +764,22 @@ impl HqTool for TaskUpdateTool {
                 "due_date": { "type": ["string", "null"], "description": "YYYY-MM-DD" },
                 "start_date": { "type": ["string", "null"], "description": "YYYY-MM-DD" },
                 "estimate_minutes": { "type": ["integer", "null"], "minimum": 1, "description": "Planned minutes" },
-                "blocked_reason": { "type": ["string", "null"], "description": "Why it is blocked. Required when moving to blocked; clears when it leaves blocked." },
-                "waiting_on": { "type": ["string", "null"], "description": "A person, task id or outside thing it waits on" },
+                "blocked_reason": { "type": ["string", "null"], "description": "Required when moving to blocked" },
+                "waiting_on": { "type": ["string", "null"], "description": "Person, task id or thing it waits on" },
                 "long_horizon": { "type": "boolean", "description": "See task_create" },
-                "parent_id": { "type": ["string", "null"], "description": "New parent, null promotes to top level" },
-                "add_depends_on": { "type": "array", "items": { "type": "string" }, "description": "Tasks to wait for" },
-                "remove_depends_on": { "type": "array", "items": { "type": "string" }, "description": "Dependencies to drop" },
-                "tags": { "type": "array", "items": { "type": "string" }, "description": "Replaces the tag set" },
-                "assignees": { "type": "array", "items": { "type": "string" }, "description": "Replaces the assignee list" },
-                "expected_status": { "type": "string", "description": "Apply only if the task is in this status now" },
-                "lease": { "type": "string", "description": "Your lease token from task_claim; required to start a task when the instance asks for leases" },
-                "actor": { "type": "string", "description": "Your name, used only when you have no lease" }
+                "parent_id": { "type": ["string", "null"], "description": "New parent; null makes it top level" },
+                "add_depends_on": { "type": "array", "items": { "type": "string" } },
+                "remove_depends_on": { "type": "array", "items": { "type": "string" } },
+                "tags": { "type": "array", "items": { "type": "string" }, "description": "Replaces all tags" },
+                "assignees": { "type": "array", "items": { "type": "string" }, "description": "Replaces all assignees" },
+                "add_tags": { "type": "array", "items": { "type": "string" } },
+                "remove_tags": { "type": "array", "items": { "type": "string" } },
+                "add_assignees": { "type": "array", "items": { "type": "string" } },
+                "remove_assignees": { "type": "array", "items": { "type": "string" } },
+                "if_version": { "type": "integer", "minimum": 0, "description": "`version` from task_get; refused if it changed since" },
+                "expected_status": { "type": "string", "description": "Apply only if still in this status" },
+                "lease": { "type": "string", "description": "Lease token from task_claim" },
+                "actor": { "type": "string", "description": "Your name when you have no lease" }
             },
             "required": ["id"]
         })
@@ -817,7 +831,38 @@ impl HqTool for TaskUpdateTool {
             blocked_reason: text_arg(&args, "blocked_reason")?,
             waiting_on: text_arg(&args, "waiting_on")?,
             long_horizon: bool_arg(&args, "long_horizon")?,
+            if_version: version_arg(&args)?,
+            add_tags: if scoped {
+                Vec::new()
+            } else {
+                tags_from_args(&args, "add_tags")
+            },
+            remove_tags: if scoped {
+                Vec::new()
+            } else {
+                tags_from_args(&args, "remove_tags")
+            },
+            add_assignees: if scoped {
+                Vec::new()
+            } else {
+                tags_from_args(&args, "add_assignees")
+            },
+            remove_assignees: if scoped {
+                Vec::new()
+            } else {
+                tags_from_args(&args, "remove_assignees")
+            },
         };
+        for (set, add, remove) in [
+            ("tags", "add_tags", "remove_tags"),
+            ("assignees", "add_assignees", "remove_assignees"),
+        ] {
+            if args.get(set).is_some() && (args.get(add).is_some() || args.get(remove).is_some()) {
+                bail!(
+                    "pass either {set} (replaces the set) or {add} and {remove} (change single entries), not both"
+                );
+            }
+        }
         let expected_status = args
             .get("expected_status")
             .and_then(|v| v.as_str())
@@ -862,7 +907,7 @@ impl HqTool for TaskUpdateTool {
         let entering_in_progress = patch.status.as_deref() == Some(t::STATUS_IN_PROGRESS);
         // One transaction: the status and the dependency change commit together
         // or not at all, and "previous" is read under the same write lock.
-        let (task, previous, lease_warning, queued) = self.db.call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
+        let (task, previous, lease_warning, queued, peer_review) = self.db.call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
             t::in_write_tx(c, |c| {
                 let previous = t::get_task(c, &id_for_update)?
                     .ok_or_else(|| anyhow::anyhow!("task {id_for_update} not found"))?;
@@ -870,7 +915,7 @@ impl HqTool for TaskUpdateTool {
                 // work is handed over and HQ completes it once it passes. An agent is never
                 // refused for using the word.
                 let mut patch = patch;
-                let queued = patch.status.as_deref() == Some(t::STATUS_COMPLETE)
+                let mut queued = patch.status.as_deref() == Some(t::STATUS_COMPLETE)
                     && previous.status != t::STATUS_COMPLETE
                     && t::completion_requires_verification(c, &previous)?;
                 if queued {
@@ -886,6 +931,21 @@ impl HqTool for TaskUpdateTool {
                     );
                 }
                 let actor = hints.resolve(c, &settings, Some(&previous.id))?;
+                super::tools_lease::check_lease_lock(c, &settings, &scope_args, &previous, &actor.name)?;
+                // With peer review on, an outside agent that worked a task does not finish it: a
+                // different principal does, with task_verify.
+                let mut peer_review = false;
+                if patch.status.as_deref() == Some(t::STATUS_COMPLETE)
+                    && previous.status != t::STATUS_COMPLETE
+                    && super::tools_lease::is_outside_agent(&scope_args)
+                    && t::verification_policy(c)?.peer_review_for_agents
+                    && t::task_workers(c, &previous.id)?
+                        .contains(&actor.name.trim().to_ascii_lowercase())
+                {
+                    patch.status = Some(t::STATUS_READY_FOR_REVIEW.to_string());
+                    queued = true;
+                    peer_review = true;
+                }
                 require_block_reason(&patch, &previous)?;
                 let started = entering_in_progress && previous.status != t::STATUS_IN_PROGRESS;
                 let lease_warning = lease_policy(
@@ -909,7 +969,7 @@ impl HqTool for TaskUpdateTool {
                     task = t::get_task(c, &task.id)?
                         .ok_or_else(|| anyhow::anyhow!("task vanished after update"))?;
                 }
-                Ok((task, previous, lease_warning, queued))
+                Ok((task, previous, lease_warning, queued, peer_review))
             })
         }).await?;
         let became_ready_for_review = task.status == t::STATUS_READY_FOR_REVIEW
@@ -925,7 +985,17 @@ impl HqTool for TaskUpdateTool {
         if let Some(warning) = handover_warning {
             add_warning(&mut out, warning);
         }
-        if queued {
+        if peer_review {
+            out["verification_queued"] = json!(true);
+            add_warning(
+                &mut out,
+                format!(
+                    "{} is now ready_for_review, not complete: you worked on it, so a different agent has to \
+                     check it and finish it with task_verify. Link the pull request or notes that show it is done.",
+                    task.display_id
+                ),
+            );
+        } else if queued {
             out["verification_queued"] = json!(true);
             add_warning(
                 &mut out,

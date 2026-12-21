@@ -93,6 +93,25 @@ lighter lanes), not a ranking of what any vendor is good at: set your own. An ag
 delegating with `harness: "auto"` chooses the same way among its own agent and the ones in
 `agent_host.teams.harnesses`; with none listed that is its own agent.
 
+### Choosing the computer (`agent_host.placement`)
+
+With more than one computer paired, a start that names no `host` is scored
+(`harness_session/placement.rs`) against what each computer last said about itself
+(`host.facts`, the machine registry; `hq machines list`). First the hard stops, each said in the
+reply's `placed.passed_over`: the machine is not set up as a helper host (when the owner gave it
+roles that leave `helper_host` out), it did not answer its last look, the agent the start needs is
+not usable on it, it may not hold the folder, its free disk is under `placement.min_free_gib`
+(default 5 GB, doubled for heavy work), its memory is under critical pressure, or its battery is
+under 20% and off a charger. Then a score over the rest: the owner's `placement.repo_hosts` pick and
+the machine's `priority` (lower first), the default computer, headroom (disk, memory, load), power,
+a metered link, heat and the helpers already running there. Facts older than 30 minutes, or never
+taken, count for nothing: unknown is not a reason. A start that fits nowhere fails with words
+`choose::is_lane_wait` recognises ("no computer can take"), so the pipeline's refill queue retries
+it. Naming a `host` is always obeyed; a delegation stays on its lead's computer; with one computer,
+or no computer with a usable agent, nothing changes. A start in a folder is moved only to the
+default computer, a computer named in `repo_hosts`, or one that can be asked and holds the folder,
+so a move never makes a new folder-approval card. Off with `agent_host.placement.enabled: false`.
+
 ### A helper that sits still, and one lost with its computer
 
 - **Sitting still.** After `agent_host.stall_minutes` of an unchanged screen: a helper at a sign-in,
@@ -937,7 +956,7 @@ ignored). What HQ keeps are its own limits, which pause Drive and bring it back 
   driven, so an outside caller cannot fill the cap and starve the owner. A hand-started agent
   attached with `harness_session_attach` is observed until it has a goal, then driven.
 - An owner turn that has read outside text still starts watches with Drive on. This is an accepted
-  prompt-injection risk, by the owner's decision: the goal gate, the 48-turns-a-day cap, the
+  prompt-injection risk, by the owner's decision: the goal gate, the
   nudge and loop limits and the driver's ask-in-chat rules do not change, and Drive never marks a
   task complete. Changing a goal or answering a dialog from such a turn stays refused.
 - Every Drive-on HQ chooses records a `drive_on` event with actor `hq` and posts one fixed-text
@@ -962,7 +981,9 @@ server's session driver (`crates/hq-web/src/session_driver.rs`) answers it in th
   marks the task complete. Its reply is one line: `Sent to <session>: ... Continuing.` or
   `Needs you: <the one specific question>.` A driven session also gets a check-in every
   `agent_host.driver_checkin_minutes` (default 30) while it runs and its host answers, to catch
-  an agent that is stuck. After 48 driver turns in a day a session drops back to updates.
+  an agent that is stuck. There is no turns-a-day count: a session drops back to updates only while its
+  lane is out of allowance (until the window resets or HQ hands the work over), or at a runaway backstop of
+  480 driver turns in a day, which means a loop and not work.
   A chat that is archived or deleted lets go of its sessions, whose events return to the
   relay. The limits in "Limits on driving" below stop a session that keeps being nudged.
   These turns are ordinary chat replies tagged with the session, so their tool calls show
@@ -1002,7 +1023,7 @@ sessions at once; use the roll-up to pick which.
 
 What wakes a driven turn: a finished turn, a block or an exit that the supervisor turns into a
 wake (`pm_wake`), and a check-in every `agent_host.driver_checkin_minutes` while the session runs.
-What used to stop it: the model deciding the goal was met, and 48 driver turns a day. A model
+What used to stop it: the model deciding the goal was met, and a fixed count of driver turns a day (48, now the lane's allowance and a 480 runaway backstop). A model
 that judges an unreachable definition of done (a physical-device test, say) as unmet kept
 sending another wrap-up instruction, each answered by a finished turn that woke it again.
 These limits do not depend on the model deciding to stop. Each one switches Drive off, posts
@@ -1018,13 +1039,13 @@ row (`drive_off_reason`, in the sessions payload and shown under the Drive switc
 | The driver's next instruction is the one it already sent this session (same words, ignoring case and punctuation) and the last finished turn showed no new tool activity. The send is refused with a message telling the driver to say `Needs you:` instead; nothing is counted. Only a fingerprint is kept, never the text | on | none |
 | The linked task is complete, or is not in progress at a check-in while the agent is not working (a working agent means someone is typing in the pane). A finished turn itself moves the task to ready for review, so that is not a stop | none | none |
 | The session exited or was stopped (Drive goes off in the registry write, and the exit is reported as an update) | none | none |
-| Running sessions HQ drives at once. A watch past it waits for a slot and says so; HQ promotes it as one frees. Eight by default: each driven session costs a full agent turn on the chat model per wake (at most 48 a day, and the instruction budget above ends a session's Drive after 8 instructions), so eight sessions cap near 64 steering turns between your top-ups | 8 (1 to 500) | `agent_host.max_driven_sessions` |
+| Running sessions HQ drives at once. A watch past it waits for a slot and says so; HQ promotes it as one frees. Twenty by default, the helper ceiling, so every helper in a team can be driven and the 21st waits: each driven session costs a full agent turn on the chat model per wake, and the instruction budget above ends a session's Drive after 8 instructions, so twenty sessions cap near 160 steering turns between your top-ups | 20 (1 to 500) | `agent_host.max_driven_sessions` |
 | Minutes a driven session may report idle or done, with no event, wake or driver turn, before it gives up its slot (the session keeps running; HQ drives it again as soon as it is working or blocked). 0 turns it off | 180 (0 to 10080) | `agent_host.driver_idle_release_minutes` |
 | Times HQ is asked to decide on a helper that is done and idle (the finished turn's own wake is the first; a helper that says `report_done` counts the same). 0 or 1 sends only that first ask | 3 (0 to 10) | `agent_host.settle_pings` |
 | Seconds between those asks | 30 (10 to 600) | `agent_host.settle_ping_secs` |
 | Minutes after the finished turn at which a helper HQ did not decide on is closed. 0 never closes one | 10 (0 to 1440) | `agent_host.settle_close_minutes` |
-| Running sessions started by an MCP client with no chat (`harness_session_spawn`, `work_intake`), recorded in `harness_sessions.origin` | 3 (1 to 500) | `agent_host.max_mcp_started_sessions` |
-| Running sessions started from a chat an `hq_ask` created, including by handoff | 2 (0 to 100) | `agent_host.max_ask_spawned_sessions` |
+| Running sessions started by an MCP client with no chat (`harness_session_spawn`, `work_intake`), recorded in `harness_sessions.origin`. Lower than the rest on purpose: these are the sessions outside text can start | 10 (1 to 500) | `agent_host.max_mcp_started_sessions` |
+| Running sessions started from a chat an `hq_ask` created, including by handoff | 20 (0 to 100) | `agent_host.max_ask_spawned_sessions` |
 | Full-mode `hq_ask` questions waiting at once | 2 (1 to 10) | `agent_host.max_full_asks` |
 
 Known harmless prompts are not left to the model. Claude Code's optional feedback survey
@@ -1834,9 +1855,9 @@ agent_host:
   command_timeout_secs: 30
   driver_nudge_budget: 8        # instructions the driver may send one session (1-100)
   driver_no_progress_limit: 3   # finished turns without new tool activity before Drive stops (2-20)
-  max_driven_sessions: 3        # running sessions HQ drives at once (1-500)
-  max_ask_spawned_sessions: 2   # running sessions hq_ask chats may start (0-20)
-  max_mcp_started_sessions: 3   # running sessions MCP clients with no chat may start (1-50)
+  max_driven_sessions: 20       # running sessions HQ drives at once (1-500)
+  max_ask_spawned_sessions: 20  # running sessions hq_ask chats may start (0-20)
+  max_mcp_started_sessions: 10  # running sessions MCP clients with no chat may start (1-500)
   driver_key_allowance: 40      # key presses the driver may send one session (1-500)
   max_full_asks: 2              # full-mode hq_ask questions waiting at once (1-10)
 ```

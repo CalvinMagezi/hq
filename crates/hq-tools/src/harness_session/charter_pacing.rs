@@ -12,6 +12,9 @@ use hq_db::charters;
 pub struct Paced {
     pub reserve_percent: u8,
     pub to_block: bool,
+    /// The charter's metered soft line has passed: lanes paid by the call take no more of its
+    /// work, which moves back to the plan lanes (or waits for one).
+    pub metered_stop: bool,
 }
 
 impl Paced {
@@ -29,18 +32,67 @@ fn scope_for(db: &Database, args: &Value) -> Option<String> {
     job_card::scope_of(args).or_else(|| job_card::current_card(db).map(|c| c.scope))
 }
 
-/// The pacing of the charter in force for this start's chat, and that charter's id.
-pub(super) fn for_call(db: &Database, args: &Value) -> Option<(Paced, String)> {
+/// The pacing of the charter in force for this start's chat, and that charter's id. A start under
+/// an active job card and no charter (a night's queue) is paced with the default owner reserve
+/// and has no charter id: weekly and monthly windows keep their share for the owner's morning
+/// (`DEFAULT_OWNER_RESERVE_PERCENT`), a pressed lane still takes work after lanes that are not,
+/// and a start that finds no lane keeps its old behaviour (an error, not a charter wait).
+pub(super) fn for_call(db: &Database, args: &Value) -> Option<(Paced, Option<String>)> {
     let scope = scope_for(db, args)?;
     let now = chrono::Utc::now().timestamp();
-    let row = charters::active_for_scope(db, &scope, now).ok().flatten()?;
+    if let Some(row) = charters::active_for_scope(db, &scope, now).ok().flatten() {
+        return Some((
+            Paced {
+                reserve_percent: row.reserve_percent.round().clamp(0.0, 50.0) as u8,
+                to_block: row.pace_to == "block",
+                metered_stop: metered_line_passed(db, &row),
+            },
+            Some(row.id),
+        ));
+    }
+    hq_db::job_cards::active_for_scope(db, &scope, now)
+        .ok()
+        .flatten()?;
     Some((
         Paced {
-            reserve_percent: row.reserve_percent.round().clamp(0.0, 50.0) as u8,
-            to_block: row.pace_to == "block",
+            reserve_percent: hq_core::charter::DEFAULT_OWNER_RESERVE_PERCENT as u8,
+            to_block: false,
+            metered_stop: false,
         },
-        row.id,
+        None,
     ))
+}
+
+/// Whether the charter's metered soft line (`metered_soft_usd`) has been passed by what the lanes
+/// paid by the call have spent since the charter began. No line set, or a ledger that cannot be
+/// read, means no stop: the line only ever moves work off a paid lane, never onto one.
+fn metered_line_passed(db: &Database, row: &charters::Row) -> bool {
+    let Some(line) = row.metered_soft_cents else {
+        return false;
+    };
+    let cfg = super::brain_guard::current_config().agent_host;
+    let metered: Vec<String> = cfg
+        .harness_profiles
+        .keys()
+        .filter(|name| super::metered::is_metered(&cfg, name))
+        .cloned()
+        .collect();
+    charters::lane_spend_cents(db, row.created_at, &metered).is_ok_and(|spent| spent >= line)
+}
+
+/// Why the charter has no room for one more helper, when it has none: the live helpers (of every
+/// kind) already number what the charter said may run at once (`helpers_at_once`). Said as a wait
+/// (`admit::WAIT_WORDS`), so a start that must wait is queued and woken, never refused outright.
+pub(super) fn helpers_full(db: &Database, charter: &str) -> Option<anyhow::Error> {
+    let row = charters::get(db, charter).ok().flatten()?;
+    let live = super::admit::running_now(db)?;
+    (live >= row.helpers_at_once).then(|| {
+        anyhow::anyhow!(
+            "{}: {live} helpers are running and the charter allows {} at once (helpers_at_once). Nothing was started; it can start as soon as one finishes.",
+            super::admit::WAIT_WORDS,
+            row.helpers_at_once
+        )
+    })
 }
 
 /// How long from now `at` is, in words the owner reads.
@@ -143,6 +195,53 @@ mod tests {
             anyhow::anyhow!("no agent can take code work right now"),
         );
         assert!(format!("{again:#}").contains("already told"));
+    }
+
+    fn args_for(scope: &str) -> Value {
+        json!({ job_card::SCOPE_ARG: scope })
+    }
+
+    #[test]
+    fn a_night_under_a_job_card_and_no_charter_keeps_the_default_reserve_and_no_charter_wait() {
+        let db = Database::open_memory().unwrap();
+        let now = chrono::Utc::now().timestamp();
+        // No card, no charter: routed as before.
+        assert!(for_call(&db, &args_for("web:t1")).is_none());
+        hq_db::job_cards::create(
+            &db,
+            "web:t1",
+            ("/work/app", "local", "acme/app", "hq/night"),
+            (8 * 3600, 3),
+            now,
+        )
+        .unwrap();
+        let (paced, charter) = for_call(&db, &args_for("web:t1")).expect("a card paces the night");
+        assert_eq!(paced.reserve_percent, 15);
+        assert!(!paced.to_block);
+        assert_eq!(
+            charter, None,
+            "no charter: a start with no lane is not queued as one"
+        );
+        // Another chat's start is untouched.
+        assert!(for_call(&db, &args_for("web:other")).is_none());
+        // A charter for the chat wins and carries its own id.
+        let id = charter_for(&db, "web:t1");
+        assert_eq!(for_call(&db, &args_for("web:t1")).unwrap().1, Some(id));
+    }
+
+    fn charter_for(db: &Database, scope: &str) -> String {
+        let c = Charter::from_fields(Fields {
+            goal: "Ship it",
+            scope: Scope {
+                folders: vec!["/work/app".into()],
+                ..Scope::default()
+            },
+            ..Fields::default()
+        })
+        .unwrap();
+        hq_db::charters::create(db, scope, &c, chrono::Utc::now().timestamp())
+            .unwrap()
+            .id
     }
 
     #[test]

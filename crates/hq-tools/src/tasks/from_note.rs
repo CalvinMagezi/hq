@@ -303,10 +303,13 @@ impl HqTool for TaskCreateFromNoteTool {
         }
         let created_by = match crate::harness_session::connector_label(&args) {
             Some(label) => crate::harness_session::connector_actor(label),
-            None => {
-                let v = arg_str(&args, "created_by");
-                if v.is_empty() { "hq".to_string() } else { v }
-            }
+            None => match super::tools_lease::proved_actor(&args) {
+                Some(actor) => actor,
+                None => {
+                    let v = arg_str(&args, "created_by");
+                    if v.is_empty() { "hq".to_string() } else { v }
+                }
+            },
         };
         // The tasks scope may rewrite the text of tasks filed under its name, and a promoted
         // note's text becomes a launched session's prompt, so no other caller files under it.
@@ -350,6 +353,13 @@ impl HqTool for TaskCreateFromNoteTool {
                         .or_else(|| {
                             heuristic_placement(&note.title, &tags, &note_path, &candidates)
                         });
+                    // Shadow only: a tiny head scores the same note beside where it was filed.
+                    hq_memory::tiny::label(
+                        &self.db,
+                        &hq_memory::tiny::site::TASK_PLACEMENT,
+                        &format!("{}\n{}", note.title, excerpt),
+                        chosen.map_or("new_list", |c| c.initiative.id.as_str()),
+                    );
                     match chosen {
                         Some(c) => (
                             c.initiative.space_id.clone(),

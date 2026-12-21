@@ -1,0 +1,1 @@
+A task one agent key holds is now locked for other agent keys: their edits and takeovers are refused, with who holds it and since when, until the holder releases it or goes silent. The owner, HQ's own chat and the holder are never held back.

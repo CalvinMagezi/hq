@@ -225,7 +225,7 @@ impl Request {
         let repo = repo(args)?;
         if !allowed.iter().any(|r| r.eq_ignore_ascii_case(&repo)) {
             bail!(
-                "github_write may push only to the repositories in github_write.repos, and {repo} is not one"
+                "github_write may push only to the repositories in github_write.repos, and {repo} is not one. Tell the owner and ask in chat: config_edit puts \"allow {repo}\" on a card (key github_write.repos, the owner approves it on their phone), then call again"
             );
         }
         let branch = resolved_branch(args)?;

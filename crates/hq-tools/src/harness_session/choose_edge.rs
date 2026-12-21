@@ -57,7 +57,7 @@ pub fn fallback(
     };
     if !t.allowed.iter().any(|r| r.eq_ignore_ascii_case(repo)) {
         bail!(
-            "no coding agent can take this right now ({why}). hq-edge cannot stand in for {repo}: HQ has no write access to it. Add it to github_write.repos or pick it for HQ's GitHub App, or bring a computer back."
+            "no coding agent can take this right now ({why}). hq-edge cannot stand in for {repo}: HQ has no write access to it. The owner can allow it from their phone (config_edit, key github_write.repos, a card) or pick it for HQ's GitHub App, or bring a computer back."
         );
     }
     let now = chrono::Utc::now().timestamp();

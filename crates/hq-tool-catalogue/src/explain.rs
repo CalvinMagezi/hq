@@ -61,6 +61,7 @@ impl ExplainTool {
             ChatTurn {
                 identity: None,
                 provenance: Provenance::OwnerTyped,
+                allowed: Vec::new(),
             },
             "explain",
             FileState {
