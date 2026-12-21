@@ -27,6 +27,8 @@ use std::sync::Arc;
 use crate::agent_host::{Host, all_hosts, blocking};
 use crate::machines as registry;
 
+pub mod access;
+
 /// An ask this soon after the machine's last look is answered with that look.
 pub const COALESCE_SECS: i64 = 30;
 /// The groups a caller may ask for, in the order they are shown.
@@ -36,7 +38,7 @@ pub const GROUPS: &[&str] = &[
 /// What a caller gets with no `groups`.
 const SUMMARY: &[&str] = &["power", "storage", "memory", "network"];
 /// Most machines one answer names.
-const MAX_MACHINES: usize = 32;
+pub(crate) const MAX_MACHINES: usize = 32;
 
 /// The machine id of the device HQ itself runs on: the built-in host on a computer, the phone's
 /// own row on a phone hub.
@@ -394,10 +396,19 @@ impl HqTool for DeviceStateTool {
         true
     }
     async fn execute(&self, args: Value) -> Result<Value> {
-        let ask = parse(&args)?;
+        let mut ask = parse(&args)?;
+        let caller = access::classify(&args);
         let db = self.db.clone();
         let phone = registry::on_phone_hub();
         blocking(move || {
+            // An outside caller reads only what the owner approved on a card.
+            if let access::Caller::Outside(actor) = &caller {
+                let all = machines::list(&db).unwrap_or_default();
+                match access::authorize(&db, actor, &ask, &all) {
+                    access::Decision::Allowed(groups) => ask.groups = groups,
+                    access::Decision::Denied(v) => return v,
+                }
+            }
             // Hosts are only built when a machine is to be asked.
             let hosts = if ask.fresh {
                 all_hosts().unwrap_or_default()

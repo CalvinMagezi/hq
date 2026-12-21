@@ -97,6 +97,7 @@ fn acts_on_stored_text(tool: &str) -> bool {
         tool,
         "work_intake"
             | crate::pr_merge::TOOL
+            | crate::tasks::bulk_plan::TOOL
             | crate::my_tool::TOOL
             | crate::desktop_mod::TOOL
             | crate::harness_session::tainted_launch::RESUME_TOOL
@@ -247,6 +248,7 @@ pub fn title_for(tool: &str, args: &Value) -> Option<String> {
         "git_pr" => "open a pull request",
         "github_write" => "push a branch to GitHub",
         "task_delete" => "delete a task",
+        crate::tasks::bulk_plan::TOOL => "delete several tasks",
         "web_fetch" => "open a web page",
         "calendar_create_event" => "add a calendar event",
         "calendar_update_event" => "change a calendar event",
@@ -301,6 +303,15 @@ pub fn stored_text(
         // The pull requests as HQ read them. An error here is a `pr_merge::Refusal`: the call
         // names something HQ has not checked, so the owner is not asked.
         crate::pr_merge::TOOL => crate::pr_merge::card_text(args),
+        // The tasks a batch archive would remove, as the stored plan lists them.
+        crate::tasks::bulk_plan::TOOL => {
+            crate::tasks::bulk_plan::card_text(db, args).map_err(|e| {
+                match e.downcast::<crate::tasks::bulk_plan::NoPlan>() {
+                    Ok(none) => crate::pr_merge::Refusal(none.0).into(),
+                    Err(other) => other,
+                }
+            })
+        }
         // The draft a `register` asks the owner to approve, whole.
         crate::my_tool::TOOL => crate::my_tool::card_text(db, args),
         // A start on a task written after outside text, and the session a resume brings back.
@@ -343,6 +354,11 @@ pub fn stored_note_for(tool: &str, stored: &str) -> String {
             "{stored}\n\nIf this changes before the helper starts, it needs a new approval."
         );
     }
+    if tool == crate::tasks::bulk_plan::TOOL {
+        return format!(
+            "The tasks, as the plan stored them:\n\n{stored}\nA task that changes before this runs is skipped. You can undo the whole batch afterwards."
+        );
+    }
     if tool == crate::my_tool::TOOL {
         return format!(
             "The tool as HQ stored it:\n\n{stored}\n\nThis is all of its code. If it changes \
@@ -357,6 +373,8 @@ pub fn stored_note_for(tool: &str, stored: &str) -> String {
 pub fn card_limit(tool: &str) -> usize {
     if crate::harness_session::tainted_launch::applies(tool) {
         crate::harness_session::tainted_launch::CARD_CHARS
+    } else if tool == crate::tasks::bulk_plan::TOOL {
+        crate::tasks::bulk_plan::CARD_CHARS
     } else if tool == crate::my_tool::TOOL {
         crate::my_tool::CARD_CHARS
     } else if tool == crate::desktop_mod::TOOL {

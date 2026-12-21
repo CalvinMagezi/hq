@@ -790,6 +790,11 @@ pub fn needs_owner_confirmation(registry: &ToolRegistry, tool: &str, args: &Valu
     if tool == hq_tools::config_edit::CONFIG_TOOL {
         return hq_tools::config_edit::changes_config(args);
     }
+    // Archiving a batch of tasks waits for the owner, with the whole list on the card; parking,
+    // unparking, restoring, previewing and undoing do not.
+    if tool == hq_tools::tasks::bulk_plan::TOOL {
+        return hq_tools::tasks::bulk_plan::asks_owner(args);
+    }
     // Moving an original to the trash waits; reading, preparing a record and undoing do not.
     if tool == hq_tool_api::office::OFFICE_TOOL {
         let action = args
@@ -1794,6 +1799,20 @@ mod tests {
             assert!(!needs_owner_confirmation(&registry, tool, &args), "{tool}");
         }
         assert!(needs_owner_confirmation(&registry, "task_delete", &none));
+        // A batch waits only when it archives; the card lists the plan's tasks.
+        for (action, asks) in [("archive", true), ("park", false), ("restore", false)] {
+            let apply = json!({"step": "apply", "action": action, "plan_id": "bulk-1"});
+            assert_eq!(
+                needs_owner_confirmation(&registry, "task_bulk", &apply),
+                asks,
+                "{action}"
+            );
+        }
+        assert!(!needs_owner_confirmation(
+            &registry,
+            "task_bulk",
+            &json!({"step": "preview", "action": "archive", "ids": ["a"]})
+        ));
         assert!(!needs_owner_confirmation(
             &registry,
             "hq_ask",
