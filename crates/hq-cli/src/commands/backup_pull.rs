@@ -15,7 +15,7 @@ use hq_core::config::{HqConfig, RemoteMcpServer};
 
 use super::backup::SecretArgs;
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long a transfer may go without a byte before it is given up and resumed next time.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 const MCP_SUFFIX: &str = "/mcp";
@@ -45,10 +45,27 @@ pub struct PullArgs {
 
 /// What the hub says about its newest backup.
 #[derive(serde::Deserialize)]
-struct Latest {
-    name: String,
-    size: u64,
-    modified: u64,
+pub(crate) struct Latest {
+    pub(crate) name: String,
+    pub(crate) size: u64,
+    pub(crate) modified: u64,
+}
+
+/// How a caller proves itself to the hub's backup routes: a paired computer's key, or the web
+/// token a follower phone was handed.
+#[derive(Clone, Copy)]
+pub(crate) enum Auth<'a> {
+    ApiKey(&'a str),
+    Bearer(&'a str),
+}
+
+impl Auth<'_> {
+    fn apply(self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        match self {
+            Auth::ApiKey(k) => req.header("x-api-key", k),
+            Auth::Bearer(t) => req.bearer_auth(t),
+        }
+    }
 }
 
 pub async fn run(config: &HqConfig, args: PullArgs) -> Result<()> {
@@ -219,7 +236,7 @@ async fn pull_with(
         .connect_timeout(CONNECT_TIMEOUT)
         .build()?;
 
-    let latest = latest(&http, &base, &key, &hub.name).await?;
+    let latest = latest(&http, &base, Auth::ApiKey(&key), &hub.name).await?;
     if !hq_backup::is_backup_name(&latest.name) {
         bail!("the hub named a file that is not a backup: {}", latest.name);
     }
@@ -244,7 +261,7 @@ async fn pull_with(
     }
 
     let partial = dir.join(format!(".{}.partial", latest.name));
-    download(&http, &base, &key, &latest, &partial).await?;
+    download(&http, &base, Auth::ApiKey(&key), &latest, &partial).await?;
 
     // A copy that does not open stays out of the folder under the name of a backup.
     let mut files = 0;
@@ -334,10 +351,14 @@ fn open_with(args: &PullArgs, config: &HqConfig) -> Result<Option<hq_backup::Sec
     super::backup::secret(s, config).map(Some)
 }
 
-async fn latest(http: &reqwest::Client, base: &str, key: &str, hub: &str) -> Result<Latest> {
-    let res = http
-        .get(format!("{base}/backup/latest"))
-        .header("x-api-key", key)
+pub(crate) async fn latest(
+    http: &reqwest::Client,
+    base: &str,
+    auth: Auth<'_>,
+    hub: &str,
+) -> Result<Latest> {
+    let res = auth
+        .apply(http.get(format!("{base}/backup/latest")))
         .timeout(IDLE_TIMEOUT)
         .send()
         .await
@@ -363,10 +384,10 @@ async fn latest(http: &reqwest::Client, base: &str, key: &str, hub: &str) -> Res
 
 /// Fetches `latest` into `partial`, continuing from what an earlier try left, and checks the
 /// size before returning.
-async fn download(
+pub(crate) async fn download(
     http: &reqwest::Client,
     base: &str,
-    key: &str,
+    auth: Auth<'_>,
     latest: &Latest,
     partial: &Path,
 ) -> Result<()> {
@@ -376,9 +397,7 @@ async fn download(
         have = 0;
     }
     if have < latest.size {
-        let mut req = http
-            .get(format!("{base}/backup/file/{}", latest.name))
-            .header("x-api-key", key);
+        let mut req = auth.apply(http.get(format!("{base}/backup/file/{}", latest.name)));
         if have > 0 {
             req = req.header("range", format!("bytes={have}-"));
         }
@@ -430,7 +449,7 @@ fn open_partial(path: &Path, append: bool) -> Result<std::fs::File> {
 }
 
 /// Gives the copy the time the hub wrote it, so "how old is my newest backup" stays true.
-fn set_written(path: &Path, seconds: u64) {
+pub(crate) fn set_written(path: &Path, seconds: u64) {
     let when = UNIX_EPOCH + Duration::from_secs(seconds);
     if when <= SystemTime::now()
         && let Ok(file) = std::fs::OpenOptions::new().write(true).open(path)
@@ -439,7 +458,7 @@ fn set_written(path: &Path, seconds: u64) {
     }
 }
 
-fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
+pub(crate) fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
