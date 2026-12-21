@@ -248,12 +248,111 @@ fn refresh_rotates_and_the_old_token_dies() {
         assert_ne!(second.refresh_token, first.refresh_token);
         assert_eq!(second.grant_id, first.grant_id);
         assert!(grant_for_access_token(c, &second.access_token, NOW + 10)?.is_some());
+        assert!(grant_for_access_token(c, &first.access_token, NOW + 10)?.is_some());
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_refresh_whose_reply_was_lost_works_once_more_and_the_connection_carries_on() {
+    let db = Database::open_memory().unwrap();
+    db.with_conn(|c| {
+        let first = connected(c);
+        let Refresh::Issued(lost) = refresh(c, &first.refresh_token, CLIENT, None, NOW)? else {
+            panic!("refresh refused");
+        };
+        // The client never saw `lost`. Five minutes later it asks again with the token it has.
+        let retry = NOW + 5 * 60;
+        let Refresh::Issued(kept) = refresh(c, &first.refresh_token, CLIENT, None, retry)? else {
+            panic!("the retry of a lost reply was refused");
+        };
+        assert_ne!(kept.refresh_token, lost.refresh_token);
+        assert!(grant_for_access_token(c, &kept.access_token, retry)?.is_some());
+        // Once only: a third ask inside the window is refused, and the grant lives on.
         assert_eq!(
-            refresh(c, &first.refresh_token, CLIENT, None, NOW + 20)?,
-            Refresh::Refused,
-            "a retry inside the grace is refused but harmless"
+            refresh(c, &first.refresh_token, CLIENT, None, retry + 1)?,
+            Refresh::Refused
         );
-        assert!(grant_for_access_token(c, &second.access_token, NOW + 20)?.is_some());
+        assert!(grant_for_access_token(c, &kept.access_token, retry + 1)?.is_some());
+        assert!(matches!(
+            refresh(c, &kept.refresh_token, CLIENT, None, retry + 2)?,
+            Refresh::Issued(_)
+        ));
+        // A retry names the same client and resource as the first ask, or it gets nothing.
+        let Refresh::Issued(next) = refresh(c, &kept.refresh_token, CLIENT, None, retry + 3)?
+        else {
+            panic!("a fresh token is refused");
+        };
+        assert_eq!(
+            refresh(
+                c,
+                &kept.refresh_token,
+                "https://evil.example/c",
+                None,
+                retry + 4
+            )?,
+            Refresh::Refused
+        );
+        assert!(grant_for_access_token(c, &next.access_token, retry + 5)?.is_some());
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_connection_lasts_past_every_old_time_limit() {
+    let db = Database::open_memory().unwrap();
+    db.with_conn(|c| {
+        let mut pair = connected(c);
+        let day = 24 * 60 * 60;
+        // 400 days with nothing happening, then it still refreshes and still works, and again.
+        let mut now = NOW;
+        for _ in 0..3 {
+            now += 400 * day;
+            purge_expired(c, now)?;
+            let Refresh::Issued(next) = refresh(c, &pair.refresh_token, CLIENT, None, now)? else {
+                panic!("the connection lapsed after {} days", (now - NOW) / day);
+            };
+            assert!(grant_for_access_token(c, &next.access_token, now)?.is_some());
+            pair = next;
+        }
+        assert_eq!(list_grants(c, false, now)?.len(), 1);
+        // Only the owner ends it, and then it ends at once.
+        assert!(revoke_grant(c, &pair.grant_id, "owner", now)?);
+        assert!(grant_for_access_token(c, &pair.access_token, now)?.is_none());
+        assert_eq!(
+            refresh(c, &pair.refresh_token, CLIENT, None, now)?,
+            Refresh::Refused
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn clearing_out_old_rows_never_drops_an_unspent_refresh_token() {
+    let db = Database::open_memory().unwrap();
+    db.with_conn(|c| {
+        let first = connected(c);
+        let Refresh::Issued(second) = refresh(c, &first.refresh_token, CLIENT, None, NOW)? else {
+            panic!("refresh refused");
+        };
+        let later = NOW + SPENT_REFRESH_KEEP_SECS + REUSE_GRACE_SECS + 1;
+        purge_expired(c, later)?;
+        let left: Vec<String> = c
+            .prepare("SELECT token_hash FROM mcp_oauth_tokens WHERE kind = 'refresh'")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        assert_eq!(
+            left,
+            [hash(&second.refresh_token)],
+            "the spent one is forgotten"
+        );
+        assert!(matches!(
+            refresh(c, &second.refresh_token, CLIENT, None, later)?,
+            Refresh::Issued(_)
+        ));
         Ok(())
     })
     .unwrap();
@@ -285,7 +384,7 @@ fn a_refresh_token_replayed_after_the_grace_revokes_the_grant() {
 }
 
 #[test]
-fn refresh_is_refused_for_the_wrong_client_resource_or_an_expired_grant() {
+fn refresh_is_refused_for_the_wrong_client_resource_or_an_unknown_token() {
     let db = Database::open_memory().unwrap();
     db.with_conn(|c| {
         let pair = connected(c);
@@ -296,10 +395,6 @@ fn refresh_is_refused_for_the_wrong_client_resource_or_an_expired_grant() {
         );
         assert_eq!(
             refresh(c, rt, CLIENT, Some("https://other.example.com/mcp"), NOW)?,
-            Refresh::Refused
-        );
-        assert_eq!(
-            refresh(c, rt, CLIENT, None, NOW + GRANT_MAX_SECS)?,
             Refresh::Refused
         );
         assert_eq!(
@@ -394,15 +489,16 @@ fn an_approval_needs_the_window_and_closes_it() {
 }
 
 #[test]
-fn an_expired_grant_is_not_listed_as_live() {
+fn a_grant_stays_listed_as_live_until_it_is_ended() {
     let db = Database::open_memory().unwrap();
     db.with_conn(|c| {
         connected(c);
-        let later = NOW + GRANT_MAX_SECS;
+        let later = NOW + 1000 * 24 * 60 * 60;
         assert_eq!(list_grants(c, false, NOW)?.len(), 1);
+        assert_eq!(list_grants(c, false, later)?.len(), 1);
+        assert_eq!(revoke_all(c, "off", later)?, 1);
         assert!(list_grants(c, false, later)?.is_empty());
         assert_eq!(list_grants(c, true, later)?.len(), 1);
-        assert_eq!(revoke_all(c, "off", later)?, 0);
         Ok(())
     })
     .unwrap();

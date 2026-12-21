@@ -12,14 +12,20 @@ pub const REFRESH_PREFIX: &str = "hqr_";
 pub const CODE_PREFIX: &str = "hqc_";
 
 pub const ACCESS_TTL_SECS: i64 = 60 * 60;
-pub const REFRESH_TTL_SECS: i64 = 30 * 24 * 60 * 60;
-/// A grant ends this long after the owner approved it, however often it is refreshed.
-pub const GRANT_MAX_SECS: i64 = 90 * 24 * 60 * 60;
+/// What `expires_at` holds for a grant, and for a refresh token not yet spent. A connection ends
+/// only when the owner disconnects it, revokes it or the client does (docs/CLAUDE_CONNECTOR.md),
+/// never because time passed, so nothing reads this column to decide whether a grant is live.
+pub const NEVER: i64 = i64::MAX;
+/// A spent refresh token is remembered this long, so one that turns up later is seen as a copy.
+pub const SPENT_REFRESH_KEEP_SECS: i64 = 30 * 24 * 60 * 60;
+/// An approved code is remembered this long, so a code presented twice revokes the grant it made.
+pub const USED_CODE_KEEP_SECS: i64 = 90 * 24 * 60 * 60;
 pub const REQUEST_TTL_SECS: i64 = 10 * 60;
 pub const CODE_TTL_SECS: i64 = 60;
-/// A refresh token presented again this soon after its use is a client retrying a refresh,
-/// not a thief: refused, but the grant survives.
-pub const REUSE_GRACE_SECS: i64 = 60;
+/// A refresh token presented again this soon after its use is a client retrying a refresh whose
+/// answer was lost on a weak link, not a thief: it is honoured once more (a fresh pair, the
+/// connection carries on). Later than this, a spent token means a copy exists and ends the grant.
+pub const REUSE_GRACE_SECS: i64 = 10 * 60;
 
 /// What a grant may reach, mapped by the web server onto the gateway's allowlists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -454,32 +460,23 @@ fn create_grant(conn: &Connection, row: &CodeRow, now: i64) -> Result<String> {
             row.scope,
             row.resource,
             now,
-            now + GRANT_MAX_SECS
+            NEVER
         ],
     )?;
     Ok(id)
 }
 
 fn issue_tokens(conn: &Connection, grant_id: &str, scope: &str, now: i64) -> Result<TokenPair> {
-    let grant_expires: i64 = conn.query_row(
-        "SELECT expires_at FROM mcp_oauth_grants WHERE id = ?1",
-        params![grant_id],
-        |r| r.get(0),
-    )?;
     let access = random_secret(ACCESS_PREFIX);
     let refresh = random_secret(REFRESH_PREFIX);
     let insert = "INSERT INTO mcp_oauth_tokens (token_hash, grant_id, kind, expires_at)
                   VALUES (?1, ?2, ?3, ?4)";
-    let access_expires = (now + ACCESS_TTL_SECS).min(grant_expires);
+    let access_expires = now + ACCESS_TTL_SECS;
     conn.execute(
         insert,
         params![hash(&access), grant_id, "access", access_expires],
     )?;
-    let refresh_expires = (now + REFRESH_TTL_SECS).min(grant_expires);
-    conn.execute(
-        insert,
-        params![hash(&refresh), grant_id, "refresh", refresh_expires],
-    )?;
+    conn.execute(insert, params![hash(&refresh), grant_id, "refresh", NEVER])?;
     Ok(TokenPair {
         access_token: access,
         refresh_token: refresh,
@@ -502,33 +499,31 @@ pub enum Refresh {
 
 struct RefreshRow {
     grant_id: String,
-    expires_at: i64,
     rotated_at: Option<i64>,
+    replayed: bool,
     client_id: String,
     resource: String,
     scope: String,
     revoked: bool,
-    grant_expires: i64,
 }
 
 fn refresh_row(conn: &Connection, token_hash: &str) -> Result<Option<RefreshRow>> {
     Ok(conn
         .query_row(
-            "SELECT t.grant_id, t.expires_at, t.rotated_at, g.client_id, g.resource, g.scope,
-                    g.revoked_at IS NOT NULL, g.expires_at
+            "SELECT t.grant_id, t.rotated_at, t.replayed_at IS NOT NULL, g.client_id, g.resource,
+                    g.scope, g.revoked_at IS NOT NULL
              FROM mcp_oauth_tokens t JOIN mcp_oauth_grants g ON g.id = t.grant_id
              WHERE t.token_hash = ?1 AND t.kind = 'refresh'",
             params![token_hash],
             |r| {
                 Ok(RefreshRow {
                     grant_id: r.get(0)?,
-                    expires_at: r.get(1)?,
-                    rotated_at: r.get(2)?,
+                    rotated_at: r.get(1)?,
+                    replayed: r.get(2)?,
                     client_id: r.get(3)?,
                     resource: r.get(4)?,
                     scope: r.get(5)?,
                     revoked: r.get(6)?,
-                    grant_expires: r.get(7)?,
                 })
             },
         )
@@ -547,28 +542,39 @@ pub fn refresh(
     let Some(row) = refresh_row(conn, &token_hash)? else {
         return Ok(Refresh::Refused);
     };
+    let usable =
+        !row.revoked && row.client_id == client_id && resource.is_none_or(|r| r == row.resource);
     if let Some(rotated) = row.rotated_at {
-        if now - rotated <= REUSE_GRACE_SECS || row.revoked {
+        if row.revoked {
             return Ok(Refresh::Refused);
         }
-        revoke_grant(conn, &row.grant_id, "refresh token used twice", now)?;
-        return Ok(Refresh::Reused {
-            grant_id: row.grant_id,
-        });
+        if now - rotated > REUSE_GRACE_SECS {
+            revoke_grant(conn, &row.grant_id, "refresh token used twice", now)?;
+            return Ok(Refresh::Reused {
+                grant_id: row.grant_id,
+            });
+        }
     }
-    let usable = !row.revoked
-        && row.expires_at > now
-        && row.grant_expires > now
-        && row.client_id == client_id
-        && resource.is_none_or(|r| r == row.resource);
-    if !usable {
+    if !usable || row.replayed {
         return Ok(Refresh::Refused);
     }
     let tx = conn.unchecked_transaction()?;
-    let claimed = tx.execute(
-        "UPDATE mcp_oauth_tokens SET rotated_at = ?2 WHERE token_hash = ?1 AND rotated_at IS NULL",
-        params![token_hash, now],
-    )?;
+    // A token spent a moment ago is a client retrying a refresh whose answer never reached it:
+    // it gets one more pair (the lost one is never used, so nothing is left open). A fresh token
+    // is spent now. Either way the mark is claimed first, so two requests cannot both win.
+    let claimed = if row.rotated_at.is_some() {
+        tx.execute(
+            "UPDATE mcp_oauth_tokens SET replayed_at = ?2
+             WHERE token_hash = ?1 AND rotated_at IS NOT NULL AND replayed_at IS NULL",
+            params![token_hash, now],
+        )?
+    } else {
+        tx.execute(
+            "UPDATE mcp_oauth_tokens SET rotated_at = ?2, expires_at = ?3
+             WHERE token_hash = ?1 AND rotated_at IS NULL",
+            params![token_hash, now, now + SPENT_REFRESH_KEEP_SECS],
+        )?
+    };
     if claimed == 0 {
         return Ok(Refresh::Refused);
     }
@@ -599,7 +605,7 @@ pub fn grant_for_access_token(
             "SELECT g.id, g.grant_scope, g.label
              FROM mcp_oauth_tokens t JOIN mcp_oauth_grants g ON g.id = t.grant_id
              WHERE t.token_hash = ?1 AND t.kind = 'access' AND t.expires_at > ?2
-               AND g.revoked_at IS NULL AND g.expires_at > ?2",
+               AND g.revoked_at IS NULL",
             params![hash(token), now],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
@@ -656,8 +662,8 @@ pub fn revoke_grant(conn: &Connection, grant_id: &str, reason: &str, now: i64) -
 pub fn revoke_all(conn: &Connection, reason: &str, now: i64) -> Result<usize> {
     let tx = immediate(conn)?;
     let ids: Vec<String> = tx
-        .prepare("SELECT id FROM mcp_oauth_grants WHERE revoked_at IS NULL AND expires_at > ?1")?
-        .query_map(params![now], |r| r.get(0))?
+        .prepare("SELECT id FROM mcp_oauth_grants WHERE revoked_at IS NULL")?
+        .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     for id in &ids {
         revoke_grant(&tx, id, reason, now)?;
@@ -678,7 +684,6 @@ pub struct Grant {
     pub label: String,
     pub grant_scope: String,
     pub created_at: i64,
-    pub expires_at: i64,
     pub last_used_at: Option<i64>,
     pub revoked_at: Option<i64>,
     pub revoked_reason: Option<String>,
@@ -687,13 +692,13 @@ pub struct Grant {
 /// Grants, newest first: the live ones, or every grant ever made when `include_ended`.
 pub fn list_grants(conn: &Connection, include_ended: bool, now: i64) -> Result<Vec<Grant>> {
     let sql = format!(
-        "SELECT id, client_id, client_name, label, grant_scope, created_at, expires_at,
+        "SELECT id, client_id, client_name, label, grant_scope, created_at,
                 last_used_at, revoked_at, revoked_reason
          FROM mcp_oauth_grants {} ORDER BY created_at DESC, rowid DESC",
         if include_ended {
             "WHERE ?1 IS NOT NULL"
         } else {
-            "WHERE revoked_at IS NULL AND expires_at > ?1"
+            "WHERE revoked_at IS NULL AND ?1 IS NOT NULL"
         }
     );
     let rows = conn
@@ -706,10 +711,9 @@ pub fn list_grants(conn: &Connection, include_ended: bool, now: i64) -> Result<V
                 label: r.get(3)?,
                 grant_scope: r.get(4)?,
                 created_at: r.get(5)?,
-                expires_at: r.get(6)?,
-                last_used_at: r.get(7)?,
-                revoked_at: r.get(8)?,
-                revoked_reason: r.get(9)?,
+                last_used_at: r.get(6)?,
+                revoked_at: r.get(7)?,
+                revoked_reason: r.get(8)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -780,7 +784,8 @@ pub fn recent_calls(
     Ok(rows)
 }
 
-/// Drops requests, codes and tokens that can no longer be used.
+/// Drops requests, codes and tokens that can no longer be used. A refresh token that has not been
+/// spent is never dropped: it is the connection.
 pub fn purge_expired(conn: &Connection, now: i64) -> Result<()> {
     conn.execute(
         "DELETE FROM mcp_oauth_requests WHERE expires_at <= ?1",
@@ -788,10 +793,11 @@ pub fn purge_expired(conn: &Connection, now: i64) -> Result<()> {
     )?;
     conn.execute(
         "DELETE FROM mcp_oauth_codes WHERE expires_at <= ?1 - ?2",
-        params![now, GRANT_MAX_SECS],
+        params![now, USED_CODE_KEEP_SECS],
     )?;
     conn.execute(
-        "DELETE FROM mcp_oauth_tokens WHERE expires_at <= ?1 - ?2",
+        "DELETE FROM mcp_oauth_tokens
+         WHERE expires_at <= ?1 - ?2 AND (kind = 'access' OR rotated_at IS NOT NULL)",
         params![now, REUSE_GRACE_SECS],
     )?;
     conn.execute(

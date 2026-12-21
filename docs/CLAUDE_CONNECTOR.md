@@ -214,9 +214,11 @@ how to move an existing connection to a narrower one are in `docs/security/CONNE
 - `off` and **Disconnect all** revoke every connection, cancel approvals in flight and close the
   window. `mcp_connector.enabled: false` removes the endpoints entirely.
 
-Tokens last an hour and refresh for up to 30 days, and a connection ends 90 days after you
-approved it. A refresh token used twice ends its connection and tells you, since that means a
-copy exists somewhere else.
+Access tokens last an hour and the client refreshes them on its own. A connection has no time
+limit: it ends only when you disconnect it, revoke it in HQ (`hq connector revoke`), or the client
+disconnects, however long it sits unused. A refresh whose answer was lost on a weak link is honoured
+once more for 10 minutes. A refresh token used again after that ends its connection and tells
+you, since that means a copy exists somewhere else.
 
 ## Troubleshooting
 
