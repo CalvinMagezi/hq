@@ -157,13 +157,19 @@ pub fn authorize(db: &Database, actor: &str, ask: &Ask, all: &[Machine]) -> Deci
         "not_covered"
     };
     audit(db, actor, &target, &ask.groups, ask.fresh, outcome);
-    let state = match value_items::latest_engagement_by_dedup(db, &key) {
+    Decision::Denied(refusal(db, &key, || {
+        file_request(db, actor, &target, tier, all)
+    }))
+}
+
+/// The answer to an ask that has no approval: what the card for `key` stands at, filing it when
+/// none is open.
+fn refusal(db: &Database, key: &str, file: impl FnOnce() -> Result<(), String>) -> Value {
+    let state = match value_items::latest_engagement_by_dedup(db, key) {
         Ok(latest) => RequestState::from_latest(latest, chrono::Utc::now()),
-        Err(_) => {
-            return Decision::Denied(denied("unavailable", "The request could not be checked."));
-        }
+        Err(_) => return denied("unavailable", "The request could not be checked."),
     };
-    Decision::Denied(match state {
+    match state {
         RequestState::Declined => denied(
             "declined",
             "The owner declined this. Do not ask again; ask the owner what they want instead.",
@@ -172,14 +178,65 @@ pub fn authorize(db: &Database, actor: &str, ask: &Ask, all: &[Machine]) -> Deci
             "waiting",
             "A request is already waiting for the owner. Ask again after they answer.",
         ),
-        RequestState::Ask => match file_request(db, actor, &target, tier, all) {
+        RequestState::Ask => match file() {
             Ok(()) => denied(
                 "filed",
-                "The owner has been asked. Ask again after they approve; a yes lasts one hour.",
+                "The owner has been asked. Ask again after they approve.",
             ),
             Err(why) => denied("not_filed", &why),
         },
-    })
+    }
+}
+
+const APPS_KEY_PREFIX: &str = "machine-apps:";
+
+/// An app list is asked about each time: a signed approval is spent on the one ask that follows
+/// and makes no grant. `Ok` means this ask may be answered.
+pub fn authorize_apps(
+    db: &Database,
+    actor: &str,
+    machine: &Machine,
+    kind: &str,
+) -> Result<(), Value> {
+    let key = format!(
+        "{APPS_KEY_PREFIX}{actor}{KEY_SEP}{}{KEY_SEP}{kind}",
+        machine.id
+    );
+    let groups = format!("apps:{kind}");
+    if spend_approval(db, &key) {
+        audit(db, actor, &machine.id, &[groups.as_str()], false, "allowed");
+        return Ok(());
+    }
+    audit(
+        db,
+        actor,
+        &machine.id,
+        &[groups.as_str()],
+        false,
+        "no_grant",
+    );
+    Err(refusal(db, &key, || {
+        let prefix = format!("{APPS_KEY_PREFIX}{actor}{KEY_SEP}");
+        let waiting = value_items::count_waiting_with_prefix(db, &prefix).unwrap_or(i64::MAX);
+        if waiting >= MAX_WAITING_PER_CALLER {
+            return Err("Requests from this caller are already waiting for the owner.".into());
+        }
+        let who = display(actor);
+        let what = display(&machine.name);
+        let mut item = ValueItem::new(
+            SOURCE,
+            ValueKind::ActionNeeded,
+            format!("Let {who} see the {kind} apps on {what}?"),
+            format!(
+                "\"{who}\" asks for the names of the {kind} apps on {what}, once. Names only: \
+                 nothing inside an app and never whether one is open now. Approving answers this \
+                 one ask. Dismiss to refuse. If you did not expect this, dismiss it."
+            ),
+        )
+        .with_dedup_key(key.clone());
+        item.expires_at = Some(chrono::Utc::now() + chrono::Duration::hours(REQUEST_TTL_HOURS));
+        value_items::insert(db, &item).map_err(|_| "The request could not be filed.".to_string())
+    }))
 }
 
 /// Whether the owner has signed an approval for `key` that no call has used yet; uses it up.
