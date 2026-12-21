@@ -273,25 +273,50 @@ async fn git_that_writes_a_default_branch_is_the_floors_merge() {
 }
 
 #[tokio::test]
-async fn only_reversible_settings_are_covered_and_not_once_outside_text_was_read() {
+async fn outside_text_does_not_end_walk_away_cover() {
     let away = Away::new("hq/feature-1");
     away.start_now();
     for tool in ["model_switch", "skill_manage", "routine", "job_card"] {
         let text = away.call(tool, json!({"action": "list"}), false).await;
         assert!(ran(&text), "{tool}: {text}");
     }
-    // A chat that read outside text: settings and walk-away's own host reach ask again, while a
-    // workspace build still runs (the same rule as any charter).
+    // The owner's word (2026-12-21): while walk-away is on nothing asks, so a chat that read outside
+    // text keeps its cover for settings, scripts, installs and builds. Only the floor, and rules
+    // that force a card by themselves, still ask (see `docs/security/WALK_AWAY.md`).
+    // A settings change after outside text is a rule of its own (`injection_verdict`), not the
+    // charter's: it still asks. It is on the list the owner is shown (`docs/security/WALK_AWAY.md`).
     let text = away.call("model_switch", json!({}), true).await;
     assert!(!ran(&text), "{text}");
     let text = away
         .call("host_run", away.sh(&["python3", "scripts/gen.py"]), true)
         .await;
-    assert!(!ran(&text), "{text}");
+    assert!(ran(&text), "{text}");
     let text = away
         .call("host_run", away.sh(&["cargo", "test"]), true)
         .await;
     assert!(ran(&text), "{text}");
+    let text = away
+        .call(
+            "host_run",
+            away.sh(&["git", "push", "origin", "hq/feature-1"]),
+            true,
+        )
+        .await;
+    assert!(ran(&text), "{text}");
+}
+
+#[tokio::test]
+async fn the_floor_still_asks_after_outside_text() {
+    let away = Away::new("hq/feature-1");
+    away.start_now();
+    let text = away
+        .call(
+            "host_run",
+            away.sh(&["git", "push", "origin", "main"]),
+            true,
+        )
+        .await;
+    assert!(!ran(&text), "{text}");
 }
 
 #[tokio::test]
