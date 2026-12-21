@@ -28,6 +28,11 @@ const REVIEWED: &[(&str, usize, &str)] = &[
         "starts with the UPDATE that claims the token",
     ),
     (
+        "crates/hq-db/src/mcp_connector/signed.rs",
+        1,
+        "starts with the UPDATE that advances the grant's counter",
+    ),
+    (
         "crates/hq-db/src/offers.rs",
         4,
         "each starts with an UPDATE ... RETURNING or a DELETE",
