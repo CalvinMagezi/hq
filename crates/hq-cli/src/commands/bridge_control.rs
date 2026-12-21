@@ -17,6 +17,8 @@ pub use copilot::CopilotSetup;
 mod connector;
 #[path = "bridge_edge.rs"]
 mod edge;
+#[path = "bridge_facts.rs"]
+mod facts_pull;
 #[path = "bridge_follow.rs"]
 mod follow;
 #[path = "bridge_handover.rs"]
@@ -151,6 +153,12 @@ enum Command {
     ConnectorOff,
     /// Let a paired phone show this HQ, or stop (`bridge_follow.rs`). Takes effect when HQ restarts.
     FollowAllow {
+        id: String,
+        allow: bool,
+    },
+    /// Let a paired device ask how this one is (battery, storage, memory, heat, network), or stop
+    /// (`bridge_follow.rs`, service `device-facts`). Takes effect when the bridge restarts.
+    FactsAllow {
         id: String,
         allow: bool,
     },
@@ -296,6 +304,7 @@ where
         copilot_pending: Mutex::new(None),
     });
     handover::register(&control);
+    let facts_task = tokio::spawn(facts_pull::run(Arc::downgrade(&control)));
     control
         .emit(json!({
             "event": "ready", "version": PROTOCOL_VERSION, "id": control.bridge.id().to_string(),
@@ -331,6 +340,7 @@ where
         }
     }
     handover::unregister(&control);
+    facts_task.abort();
     control.stop_all();
     control.bridge.endpoint().close().await;
     control.emit(json!({"event": "bye"})).await;
@@ -405,6 +415,7 @@ impl Control {
             Command::ConnectorRevoke { id } => self.connector_revoke(id).await,
             Command::ConnectorOff => self.connector_off().await,
             Command::FollowAllow { id, allow } => self.follow_allow(id, allow).await,
+            Command::FactsAllow { id, allow } => self.facts_allow(id, allow).await,
             Command::FollowRequest { id, wait_secs } => self.follow_request(id, wait_secs),
             Command::FollowStop => self.follow_stop().await,
             Command::WarmPull => self.warm_pull().await,

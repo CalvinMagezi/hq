@@ -256,3 +256,35 @@ fn the_tool_is_read_only_named_and_short_enough_for_a_description() {
     let groups = &tool.parameters()["properties"]["groups"]["items"]["enum"];
     assert_eq!(groups.as_array().unwrap().len(), GROUPS.len());
 }
+
+fn machine(id: &str, name: &str) -> Machine {
+    Machine {
+        id: id.into(),
+        name: name.into(),
+        kind: "phone".into(),
+        roles: vec![],
+        priority: 0,
+        facts: None,
+        facts_at: None,
+        breaches: "[]".into(),
+        checked_at: None,
+        last_seen: None,
+        created_at: 0,
+    }
+}
+
+#[test]
+fn a_spoken_name_finds_the_one_machine_it_means_and_two_matches_are_not_guessed() {
+    let all = vec![
+        machine("phone-note-10", "Note 10+"),
+        machine("note10-linux", "note10-linux"),
+        machine("air", "air"),
+    ];
+    assert_eq!(resolve(&all, "air").unwrap().id, "air");
+    assert_eq!(resolve(&all, "Note 10+").unwrap().id, "phone-note-10");
+    assert_eq!(resolve(&all, "note 10 linux").unwrap().id, "note10-linux");
+    // "note" and "note10" both fit two machines: the caller is told which, not given one.
+    assert_eq!(resolve(&all, "note").unwrap_err().len(), 2);
+    assert!(resolve(&all, "tablet").unwrap_err().is_empty());
+    assert!(resolve(&all, "+ ").unwrap_err().is_empty());
+}

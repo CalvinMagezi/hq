@@ -121,6 +121,46 @@ fn platform_word(p: &str) -> Option<&'static str> {
     ["macos", "linux", "android"].into_iter().find(|w| *w == p)
 }
 
+/// A name as it is compared: lowercase letters and digits only.
+fn plain(s: &str) -> String {
+    s.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+/// The machine a caller means by `want`: the exact id, else the one machine whose id or name holds
+/// the words (`note 10` finds `phone-note-10`). Two matches is no match: the caller is shown the
+/// known names and says which.
+pub fn resolve<'a>(all: &'a [Machine], want: &str) -> Result<&'a Machine, Vec<&'a Machine>> {
+    if let Some(m) = all.iter().find(|m| m.id == want) {
+        return Ok(m);
+    }
+    let w = plain(want);
+    if w.is_empty() {
+        return Err(Vec::new());
+    }
+    let exact: Vec<&Machine> = all
+        .iter()
+        .filter(|m| plain(&m.id) == w || plain(&m.name) == w)
+        .collect();
+    if let [m] = exact.as_slice() {
+        return Ok(m);
+    }
+    let holds: Vec<&Machine> = all
+        .iter()
+        .filter(|m| plain(&m.id).contains(&w) || plain(&m.name).contains(&w))
+        .collect();
+    match holds.as_slice() {
+        [m] => Ok(m),
+        _ => Err(holds),
+    }
+}
+
+fn resolves_to(all: &[Machine], want: Option<&str>, m: &Machine) -> bool {
+    want.is_some_and(|w| resolve(all, w).is_ok_and(|r| r.id == m.id))
+}
+
 /// One machine's answer: its status, then each asked group with its age and where it came from.
 pub fn machine_answer(
     m: &Machine,
@@ -148,6 +188,7 @@ pub fn machine_answer(
         return out;
     };
     out["platform"] = json!(platform_word(&f.platform));
+    out["measured_by"] = json!(f.measured_by);
     for g in groups {
         out[*g] = match group_value(&f, g) {
             Some(mut v) => {
@@ -238,7 +279,7 @@ pub fn answer(db: &Database, ask: &Ask, hosts: Vec<Host>, phone_hub: bool) -> Va
     if ask.fresh {
         let names: Vec<&str> = match ask.host.as_deref() {
             Some("all") => all.iter().map(|m| m.id.as_str()).collect(),
-            Some(n) => vec![n],
+            Some(n) => vec![resolve(&all, n).map_or(n, |m| m.id.as_str())],
             None => vec![this_device(phone_hub)],
         };
         let to_ask: Vec<Host> = hosts
@@ -266,6 +307,22 @@ pub fn answer(db: &Database, ask: &Ask, hosts: Vec<Host>, phone_hub: bool) -> Va
         } else if phone_hub && names.contains(&registry::THIS_DEVICE_ID) {
             skipped.push(registry::THIS_DEVICE_ID.to_string());
         }
+        // A paired phone is asked by the bridge process, which watches for a request file.
+        let mut pulled = false;
+        for m in &all {
+            let asked =
+                ask.host.as_deref() == Some("all") || resolves_to(&all, ask.host.as_deref(), m);
+            if asked && registry::pulled::is_pulled(m) {
+                if coalesced(m, now) {
+                    skipped.push(m.id.clone());
+                } else {
+                    pulled |= registry::pulled::ask_now(db, &m.id);
+                }
+            }
+        }
+        if pulled {
+            source = "measured_now";
+        }
         if !to_ask.is_empty() || this_asked {
             registry::refresh_on(db, to_ask, phone_hub);
             source = "measured_now";
@@ -284,9 +341,15 @@ pub fn answer(db: &Database, ask: &Ask, hosts: Vec<Host>, phone_hub: bool) -> Va
         .host
         .clone()
         .unwrap_or_else(|| this_device(phone_hub).to_string());
-    match all.iter().find(|m| m.id == id) {
-        Some(m) => machine_answer(m, &ask.groups, now, source, skipped.contains(&m.id)),
-        None => json!({
+    match resolve(&all, &id) {
+        Ok(m) => machine_answer(m, &ask.groups, now, source, skipped.contains(&m.id)),
+        Err(several) if !several.is_empty() => json!({
+            "status": "ambiguous",
+            "host": id,
+            "why": "More than one machine matches that name. Say which.",
+            "known": several.iter().take(MAX_MACHINES).map(|m| m.id.clone()).collect::<Vec<_>>(),
+        }),
+        Err(_) => json!({
             "status": "unknown_machine",
             "host": id,
             "why": "HQ has no reading for that machine. Say host: all to list the machines it knows.",

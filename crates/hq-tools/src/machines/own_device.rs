@@ -72,6 +72,7 @@ pub fn merge(own: MachineFacts, app: Option<&MachineFacts>, now: i64) -> Machine
         thermal: own.thermal,
         memory: own.memory,
         network: own.network,
+        measured_by: Some("self".into()),
         ..Default::default()
     };
     if !out.disks.is_empty() {

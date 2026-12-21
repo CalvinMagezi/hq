@@ -11,6 +11,7 @@ pub mod claude;
 pub mod code;
 pub mod dns;
 pub mod door;
+pub mod facts;
 pub mod follow;
 pub mod from_config;
 pub mod handover;
