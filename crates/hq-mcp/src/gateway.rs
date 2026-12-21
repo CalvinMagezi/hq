@@ -119,6 +119,24 @@ pub fn notes_allowlist() -> &'static [&'static str] {
     traits::names(Trait::KeyNotes)
 }
 
+/// Tool names reachable by an agent's own key at profile `agent` (an `hqp_` key made with
+/// `hq principal add --profile agent`): the notes profile without the tools that only make noise
+/// for an outside agent (session logs and events, a search of HQ's own chat history, restoring
+/// an old chat), and with the reads it needs to work among others: why a task changed
+/// (`task_history`, `task_activity`), where a note came from (`note_provenance`), linking its
+/// notes to its task (`task_link_add`) and many notes in one call (`vault_batch_read`). It is held to
+/// the notes rules everywhere ([`is_notes_like`]): no writes into HQ's own folders, task work
+/// attributed to the caller, no routing. An exact list, so a new tool is denied until its row in
+/// `hq_tool_api::traits` says so.
+pub fn agent_allowlist() -> &'static [&'static str] {
+    traits::names(Trait::KeyAgent)
+}
+
+/// Whether `allowed` is a profile held to the notes rules: the notes key or the agent profile.
+pub fn is_notes_like(allowed: Option<&[&str]>) -> bool {
+    allowed.is_some_and(|a| a == notes_allowlist() || a == agent_allowlist())
+}
+
 /// What a launched agent may call with its own session token: its team's task
 /// threads, roster and sessions, and nothing that reads the wider vault or changes
 /// settings.
@@ -667,7 +685,7 @@ async fn handle_call_as(
     // A connector grant reaches here only after the owner approved a write into a system folder.
     // A notes key has no owner to ask, so the folders HQ loads as instructions or keeps private
     // are closed to it.
-    if allowed == Some(notes_allowlist())
+    if is_notes_like(allowed)
         && caller.connector.is_none()
         && touches_system_folder(&args.tool, &call_args)
     {
@@ -1006,7 +1024,7 @@ fn mark_scope(args: &mut Value, allowed: Option<&[&str]>, connector: Option<&str
     }
     // The notes profile files tasks the way the tasks profile does: no routing tags, no agent
     // mailbox writes, attributed to the scope.
-    if allowed == Some(tasks_allowlist()) || allowed == Some(notes_allowlist()) {
+    if allowed == Some(tasks_allowlist()) || is_notes_like(allowed) {
         obj.insert(
             hq_tools::harness_session::TASKS_SCOPE_ARG.into(),
             json!(true),

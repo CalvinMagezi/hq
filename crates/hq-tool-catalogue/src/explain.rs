@@ -121,6 +121,7 @@ impl HqTool for ExplainTool {
             (Trait::KeyHandoff, "handoff"),
             (Trait::KeyTasks, "tasks"),
             (Trait::KeyNotes, "notes"),
+            (Trait::KeyAgent, "agent"),
             (Trait::KeySession, "session (a launched helper)"),
             (
                 Trait::KeyDesktopSession,
