@@ -750,13 +750,13 @@ impl HqTool for TaskUpdateTool {
         "Update a task. Only fields present in the call change (null clears priority, dates, \
          estimate, parent). Set expected_status to make a status change claim-safe: if the task is no \
          longer in that status (another agent claimed it) the update is rejected, not overwritten. \
-         Open dependencies only warn."
+         Dependencies are soft: open ones only warn, and a task whose last blocker completes is unblocked."
     }
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "id": { "type": "string", "description": "Id or display id (task_id also works)" },
+                "id": { "type": "string", "description": "Id or display id" },
                 "title": { "type": "string" },
                 "description": { "type": "string" },
                 "status": { "type": "string", "enum": ["to_do", "in_progress", "blocked", "ready_for_review", "complete"] },
@@ -770,7 +770,7 @@ impl HqTool for TaskUpdateTool {
                 "parent_id": { "type": ["string", "null"], "description": "New parent, null promotes to top level" },
                 "add_depends_on": { "type": "array", "items": { "type": "string" }, "description": "Tasks to wait for" },
                 "remove_depends_on": { "type": "array", "items": { "type": "string" }, "description": "Dependencies to drop" },
-                "tags": { "type": "array", "items": { "type": "string" }, "description": "Replaces all tags (add_/remove_ change one)" },
+                "tags": { "type": "array", "items": { "type": "string" }, "description": "Replaces all tags" },
                 "assignees": { "type": "array", "items": { "type": "string" }, "description": "Replaces all assignees" },
                 "add_tags": { "type": "array", "items": { "type": "string" } },
                 "remove_tags": { "type": "array", "items": { "type": "string" } },
