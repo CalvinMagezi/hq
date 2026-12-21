@@ -260,6 +260,8 @@ class HqServices private constructor(private val app: Context) {
 
         /** The hub service is what runs hq. Every screen that can be the first one opened starts it, or nothing answers. */
         fun ensureHubRunning(context: Context) {
+            // Already in the foreground: starting it again re-posts the running notice, which a paired watch shows as a buzz on every open.
+            if (HubService.hubUp()) return
             context.startForegroundService(Intent(context, HubService::class.java))
         }
     }
