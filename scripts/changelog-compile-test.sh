@@ -127,5 +127,16 @@ printf '# Changelog\n\n## [1.0.0]\n' > "$root/CHANGELOG.md"
 printf '**X.** Y.\n' > "$root/changelog.d/x.added.md"
 no run
 
+# 9. Sections created in one run come out in the documented order.
+new_root
+printf '# Changelog\n\n## [Unreleased]\n\n## [1.0.0] - 2026-01-01\n' > "$root/CHANGELOG.md"
+for kind in deprecated security removed fixed changed added; do
+    printf '**%s entry.** Text.\n' "$kind" > "$root/changelog.d/x.$kind.md"
+done
+ok run
+got=$(grep '^##' "$root/CHANGELOG.md" | tr '\n' '|')
+want='## [Unreleased]|### Added|### Changed|### Fixed|### Removed|### Security|### Deprecated|## [1.0.0] - 2026-01-01|'
+[ "$got" = "$want" ] || { echo "FAIL: section order: $got" >&2; fails=$((fails + 1)); }
+
 if [ "$fails" -gt 0 ]; then echo "$fails failed" >&2; exit 1; fi
 echo "all passed"
