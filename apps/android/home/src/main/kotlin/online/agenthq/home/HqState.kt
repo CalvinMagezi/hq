@@ -20,7 +20,8 @@ internal data class HqAgent(
     val quota: String? = null,
 )
 
-internal data class HqApproval(val id: String, val helper: String, val summary: String)
+/** [reach] is what HQ said this launcher card may offer: `allow`, `decline` or `open`. Null is an older HQ or a request HQ does not judge, which keeps Approve and Deny. */
+internal data class HqApproval(val id: String, val helper: String, val summary: String, val reach: String? = null)
 internal data class HqAskChoice(val id: String, val label: String)
 internal data class HqAsk(val id: String, val title: String, val questionId: String?, val options: List<HqAskChoice>)
 internal data class HqRecentNote(val path: String, val title: String, val folder: String, val modifiedAtMs: Long)
@@ -82,9 +83,11 @@ internal data class HqState(
             )
         }
 
+        private val REACH_WORDS = setOf("allow", "decline", "open")
+
         private fun parseApprovalItems(array: JSONArray?): List<HqApproval> = array.objects().mapNotNull {
             val id = it.optString("id").ifBlank { return@mapNotNull null }
-            HqApproval(id, it.optString("helper"), it.optString("summary"))
+            HqApproval(id, it.optString("helper"), it.optString("summary"), it.optionalText("reach")?.takeIf { w -> w in REACH_WORDS })
         }
 
         private fun parseAskItems(array: JSONArray?): List<HqAsk> = array.objects().mapNotNull {

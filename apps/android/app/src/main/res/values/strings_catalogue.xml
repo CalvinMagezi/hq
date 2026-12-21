@@ -6061,6 +6061,10 @@
     <string name="deskbar_placeholder">Tell HQ what you need</string>
     <string name="deskbar_send">Send</string>
     <string name="deskbar_none">Nothing is waiting for you.</string>
+    <string name="approval_banner_label">A request is waiting for you</string>
+    <string name="approval_banner_more">%1$s more waiting</string>
+    <string name="approval_banner_review">Review</string>
+    <string name="approval_banner_failed">That did not go through. Review it to answer.</string>
     <string name="deskbar_answer_failed">That answer did not go through. Try again.</string>
     <string name="deskbar_send_failed">HQ could not be reached. Your message is still here.</string>
     <string name="approval_kbd_allow_mac">⌘↵</string>

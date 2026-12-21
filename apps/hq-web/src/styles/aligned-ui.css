@@ -398,6 +398,9 @@ textarea.a-input{min-height:96px;resize:vertical}
 .a-banner{display:flex;align-items:center;gap:8px;min-height:48px;padding:4px 8px 4px 16px;background:var(--surface-100);border-bottom:1px solid var(--hairline);font:400 14px/20px var(--font-sans);color:var(--ink);flex:none}
 .a-banner>span{flex:1 1 0;min-width:0}
 .a-banner>.a-ic{color:var(--warn)}
+.hq-approval-banner{flex-wrap:wrap}
+.hq-approval-banner>span{display:flex;flex-direction:column;gap:2px}
+.hq-approval-banner-line{overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-word}
 /* a cached list says when it was last updated */
 .a-stale{display:flex;align-items:center;gap:8px;margin:8px 16px;min-height:40px;padding:8px 12px;border-radius:var(--radius-md);background:var(--surface-100);font:400 14px/20px var(--font-sans);color:var(--ink-muted)}
 .a-stale .a-ic{width:20px;height:20px;color:var(--warn)}

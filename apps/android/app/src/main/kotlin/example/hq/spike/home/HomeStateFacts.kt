@@ -5,6 +5,7 @@ import example.hq.spike.calendar.CalendarInstance
 import example.hq.spike.calendar.CalendarReader
 import example.hq.spike.calendar.CalendarStoreException
 import example.hq.spike.data.HqClient
+import example.hq.spike.data.ReachFacts
 import example.hq.spike.data.LaneReport
 import example.hq.spike.data.LaneWindow
 import example.hq.spike.data.SANDBOX_GRANTS_SOURCE
@@ -63,9 +64,11 @@ internal fun approvalItem(item: HqClient.InboxItem): HqState.ApprovalItem? {
     approvalRoute(item) ?: return null
     val card = InboxWords.card(item)
     val helper = approvalHelper(item)
-    val summary = approvalSummary(item, card, helper)
+    // A request HQ judged carries its plain line of the whole request, so the card shows what is being allowed and HQ's word for what it may offer.
+    val reach = item.reach
+    val summary = reach?.line ?: approvalSummary(item, card, helper)
     if (summary.isBlank()) return null
-    return HqState.ApprovalItem(item.id, helper, summary)
+    return HqState.ApprovalItem(item.id, helper, summary, reach?.at(ReachFacts.HOME))
 }
 
 internal fun approvalRoute(item: HqClient.InboxItem): ApprovalRoute? {
