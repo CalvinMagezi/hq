@@ -17,6 +17,7 @@ mod from_note;
 mod json;
 pub mod next_step;
 use crate::task_placement as placement;
+pub mod bulk_plan;
 mod completed;
 mod tools_bulk;
 mod tools_graph;
@@ -152,6 +153,7 @@ pub(crate) fn build_task_tools(
     vec![
         Box::new(create()),
         Box::new(TaskCreateManyTool { inner: create() }),
+        Box::new(bulk_plan::TaskBulkTool { db: db.clone() }),
         Box::new(TaskUpdateManyTool { inner: update() }),
         Box::new(TaskListTool {
             settings: settings.clone(),

@@ -67,7 +67,7 @@ fn now(conn: &Connection) -> Result<String> {
     Ok(conn.query_row("SELECT datetime('now')", [], |r| r.get(0))?)
 }
 
-fn holder_of(conn: &Connection, task_id: &str) -> Result<Option<String>> {
+pub(super) fn holder_of(conn: &Connection, task_id: &str) -> Result<Option<String>> {
     Ok(conn
         .query_row(
             "SELECT actor FROM task_work_sessions WHERE task_id = ?1 AND ended_at IS NULL \
@@ -79,7 +79,7 @@ fn holder_of(conn: &Connection, task_id: &str) -> Result<Option<String>> {
 }
 
 /// Whoever holds a lease on one of the task's sub-tasks: hiding the parent hides them too.
-fn subtask_holder_of(conn: &Connection, task_id: &str) -> Result<Option<String>> {
+pub(super) fn subtask_holder_of(conn: &Connection, task_id: &str) -> Result<Option<String>> {
     Ok(conn
         .query_row(
             "SELECT w.actor FROM task_work_sessions w JOIN tasks c ON c.id = w.task_id \
