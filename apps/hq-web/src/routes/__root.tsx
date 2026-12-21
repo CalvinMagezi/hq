@@ -66,6 +66,7 @@ import { syncPushSubscription } from '~/lib/webPush'
 import { fetchSetupStatus, isSetupExempt, shouldRedirectToSetup, showsNoSignIn } from '~/lib/setupApi'
 import { EMBED_HEAD_SCRIPT, readEmbedFlag } from '~/lib/embedHost'
 import { EARLY_HELLO_SCRIPT } from '~/lib/earlyHello'
+import { TopBarSlotContext } from '~/lib/topBarSlot'
 
 
 export function NotFoundPage() {
@@ -272,6 +273,7 @@ function VaultShell({ embedded }: { embedded: boolean }) {
     routeTrail.current = pathname
   }, [pathname])
   const [sheetOpen, setSheetOpen] = useState(false)
+  const [chatSlot, setChatSlot] = useState<HTMLDivElement | null>(null)
   const connection = useConnection()
   const chip = useChip()
   const edition = useEdition()
@@ -448,6 +450,7 @@ function VaultShell({ embedded }: { embedded: boolean }) {
                   <FindButton lite={lite} />
                   <HeaderClock />
                   {!lite && <CopilotChip state={connection.state} chip={chip} />}
+                  <div ref={setChatSlot} className="hq-top-chat-actions" />
                   <Link to="/settings" className="a-ib a-top-gear" aria-label={t('place_settings')}>
                     <Settings className="a-ic" aria-hidden="true" />
                   </Link>
@@ -463,7 +466,9 @@ function VaultShell({ embedded }: { embedded: boolean }) {
           {!embedded && !signedOut && !signInNeeded && <ApprovalBanner pathname={pathname} />}
           {!embedded && <SavedStrip state={connection.state} pathname={pathname} />}
           <div className="hq-place">
-            {signInNeeded ? <SignedOutView pathname={pathname} embedded={embedded} /> : <Outlet />}
+            <TopBarSlotContext.Provider value={embedded || signedOut ? null : chatSlot}>
+              {signInNeeded ? <SignedOutView pathname={pathname} embedded={embedded} /> : <Outlet />}
+            </TopBarSlotContext.Provider>
           </div>
         </main>
         {!embedded && !signedOut && !inNote(pathname) && <BottomNav />}

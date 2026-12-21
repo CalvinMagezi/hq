@@ -1,0 +1,1 @@
+**One header and no sideways scroll when showing another phone's HQ.** Opening another paired phone's HQ on Android no longer stacks a second "Its HQ" bar above the web view, and narrow web screens merge Chat's header controls into the top bar while keeping message actions from causing a horizontal scrollbar above the composer.
