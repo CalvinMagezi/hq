@@ -1,4 +1,4 @@
-//! Bulk park, unpark, archive and restore (sql 246): a preview names the tasks, an apply runs
+//! Bulk park, unpark, archive and restore (sql 247): a preview names the tasks, an apply runs
 //! that plan once, and an undo takes the whole batch back.
 
 use super::tests::{claim_as, make, setup};
