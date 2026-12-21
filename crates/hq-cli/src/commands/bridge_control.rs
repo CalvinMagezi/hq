@@ -21,6 +21,8 @@ mod edge;
 mod follow;
 #[path = "bridge_provision.rs"]
 mod provision;
+#[path = "bridge_warm.rs"]
+mod warm;
 pub use provision::ProvisionSetup;
 
 use anyhow::{Result, anyhow};
@@ -155,6 +157,8 @@ enum Command {
         wait_secs: Option<u64>,
     },
     FollowStop,
+    /// Fetches the shown hub's newest backup (the warm copy); the event is `warm_copy`.
+    WarmPull,
     Quit,
 }
 
@@ -182,6 +186,8 @@ struct Slots {
     follow: Option<JoinHandle<()>>,
     /// The ask for the hub's sign-in, while it is still being made.
     follow_ask: Option<JoinHandle<()>>,
+    /// The port and web sign-in of the hub being shown, in memory only, for the warm copy.
+    grant: Option<(u16, String)>,
     /// Pings run on their own until they answer or give up; shutdown ends the ones still going.
     pings: tokio::task::JoinSet<()>,
 }
@@ -380,6 +386,7 @@ impl Control {
             Command::FollowAllow { id, allow } => self.follow_allow(id, allow).await,
             Command::FollowRequest { id, wait_secs } => self.follow_request(id, wait_secs),
             Command::FollowStop => self.follow_stop().await,
+            Command::WarmPull => self.warm_pull().await,
             Command::Quit => return false,
         }
         true
@@ -399,6 +406,7 @@ impl Control {
             slots.follow.take(),
             slots.follow_ask.take(),
         ];
+        slots.grant = None;
         for task in tasks.into_iter().flatten() {
             task.abort();
         }
