@@ -81,6 +81,9 @@ pub(super) struct WorktreePublishParams {
     /// The merge base the caller reviewed against; refused if the branch forks elsewhere now.
     #[serde(default)]
     pub(super) expect_merge_base: Option<String>,
+    /// Report what a pre-PR review reads.
+    #[serde(default)]
+    pub(super) review: bool,
 }
 
 #[derive(Deserialize)]

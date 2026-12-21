@@ -4767,6 +4767,14 @@ fn copilots_denies_come_from_the_policy() {
         !r.contains(&"--deny-tool=shell(git push)".to_string()),
         "a reviewer may push: {r:?}"
     );
+    let verifier = hq_core::command_policy::resolve("verifier", &Default::default())
+        .unwrap()
+        .unwrap();
+    let v = with_policy_args(copilot.clone(), Some(&verifier));
+    assert!(
+        v.contains(&"--deny-tool=shell".to_string())
+            && v.contains(&"--deny-tool=write".to_string())
+    );
     assert_eq!(with_policy_args(copilot.clone(), None), copilot);
     let custom = vec!["--model".to_string(), "x".to_string()];
     assert_eq!(with_policy_args(custom.clone(), Some(&builder)), custom);

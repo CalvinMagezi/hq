@@ -94,9 +94,12 @@ fn endpoint_for(db: &Arc<Database>, cfg: &HqConfig, host: &str) -> Option<String
 /// The label every review session carries, which is how a stale one is told from any other.
 const LABEL: &str = "verification review";
 /// The label of a review of a branch before its pull request: a detached checkout that a publish
-/// call is waiting on. The stale sweep never matches it, since the daemon that runs the sweep is
-/// not the caller that owns this review.
+/// call is waiting on. The sweep leaves it alone while that call can still be waiting, and stops
+/// it once it is older than any review is allowed to run (a crashed caller never will).
 const PRE_PR_LABEL: &str = "pre-PR review";
+/// How long a pre-PR reviewer may live before the sweep counts it abandoned: the longest wait for
+/// a verdict plus time to stop it.
+const PRE_PR_MAX_AGE: Duration = Duration::from_secs(15 * 60);
 
 /// Stops review sessions still running from an earlier pass: the daemon restarted mid-review, so
 /// nothing waits on them and nothing would stop them. Only a session with this label, no task and
@@ -122,10 +125,28 @@ pub async fn stop_stale(db: &Arc<Database>) {
 }
 
 fn is_stale_review(row: &hq_db::harness_sessions_registry::HarnessSessionRow) -> bool {
-    row.label == LABEL
-        && row.mission_id.is_none()
+    let ours = row.mission_id.is_none()
         && row.parent_session_id.is_none()
-        && row.purpose == Purpose::Review.as_str()
+        && row.purpose == Purpose::Review.as_str();
+    match row.label.as_str() {
+        LABEL => ours,
+        PRE_PR_LABEL => ours && older_than(&row.created_at, PRE_PR_MAX_AGE),
+        _ => false,
+    }
+}
+
+/// Whether a stored timestamp (RFC 3339, or SQLite's `YYYY-MM-DD HH:MM:SS` in UTC) is older than
+/// `age`. One that cannot be read is not old, so it is never swept by mistake.
+fn older_than(stamp: &str, age: Duration) -> bool {
+    let at = chrono::DateTime::parse_from_rfc3339(stamp)
+        .map(|t| t.with_timezone(&chrono::Utc))
+        .or_else(|_| {
+            chrono::NaiveDateTime::parse_from_str(stamp, "%Y-%m-%d %H:%M:%S").map(|t| t.and_utc())
+        });
+    at.is_ok_and(|t| {
+        chrono::Utc::now().signed_duration_since(t)
+            > chrono::Duration::from_std(age).unwrap_or_default()
+    })
 }
 
 /// Stops the review session however the wait ends, a cut-off pass included.
@@ -212,7 +233,7 @@ pub async fn run_in(
                 .path
         }
     };
-    let pre_pr = checkout.is_some();
+    let pre_pr_commit = checkout.as_ref().map(|c| c.commit.to_string());
     let base = checkout.map(|c| agent_host::WorktreeBase::Detached(c.commit.to_string()));
     let report = spawn_on(db, host, review_request(lane, prompt, &dir, base)).await?;
     let id = report["session_id"]
@@ -221,15 +242,45 @@ pub async fn run_in(
         .to_string();
     let harness = report["harness"].as_str().unwrap_or(lane).to_string();
     let mut stop = StopOnDrop(db.clone(), Some(id.clone()));
-    let result = wait_for_verdict(db, &id, harness, timeout).await;
-    if pre_pr {
+    let mut result = wait_for_verdict(db, &id, harness, timeout).await;
+    if let Some(commit) = pre_pr_commit {
+        // A reviewer that changed the checkout or moved its HEAD reviewed something else than
+        // the commit that would be pushed: its verdict does not stand.
+        if result.is_ok() {
+            result = untouched_checkout(db, &id, host_name, &commit).and(result);
+        }
         let (db, id) = (db.clone(), id.clone());
         let stopped = agent_host::blocking(move || control::stop(&db, &id)).await;
-        if matches!(stopped, Ok(Ok(_))) {
+        if let Ok(Ok(report)) = stopped {
             stop.1 = None;
+            // A checkout the stop left behind is not a clean cleanup.
+            if let Some(kept) = report["worktree"]["kept"].as_str() {
+                result = Err(anyhow::anyhow!(
+                    "the review checkout was kept at {kept}, so the review is not clean"
+                ));
+            }
         }
     }
     result
+}
+
+/// Fails unless the review checkout still sits at `commit` with nothing changed in it.
+fn untouched_checkout(
+    db: &Arc<Database>,
+    id: &str,
+    host: Option<&str>,
+    commit: &str,
+) -> Result<()> {
+    let mut view = serde_json::json!({});
+    control::add_worktree_status_on(db, id, || agent_host::host(host), &mut view);
+    let status = &view["worktree_status"];
+    if status.is_null() {
+        bail!("could not confirm the review checkout was left alone");
+    }
+    if status["head"].as_str() != Some(commit) || status["changed"].as_u64() != Some(0) {
+        bail!("the reviewer changed the checkout it was given");
+    }
+    Ok(())
 }
 
 async fn wait_for_verdict(

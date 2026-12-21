@@ -192,6 +192,16 @@ pub(super) fn with_policy_args(
         return args;
     }
     args.retain(|a| !a.starts_with("--deny-tool=shell("));
+    // A policy that allows no command at all names no verbs to deny, so `--allow-all-tools` would
+    // leave the shell and file writes open: deny both outright.
+    if policy.denies_every_command() {
+        for tool in ["--deny-tool=shell", "--deny-tool=write"] {
+            if !args.iter().any(|a| a == tool) {
+                args.push(tool.to_string());
+            }
+        }
+        return args;
+    }
     let at = args
         .iter()
         .position(|a| a == "--allow-all-tools")

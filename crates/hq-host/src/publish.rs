@@ -44,9 +44,11 @@ pub struct Request<'a> {
     /// The merge base the caller reviewed against: the push is refused if the branch now forks
     /// from the base anywhere else, since the change the reviewer read would differ.
     pub expect_merge_base: Option<&'a str>,
+    /// Compute the facts a pre-PR review reads (size, paths, the patch); off, the report has none.
+    pub review: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Report {
     pub repo: String,
     pub branch: String,
@@ -143,7 +145,12 @@ pub fn publish_with(
     let changes = changes_since(&path, &merge_base, &head)?;
     let bytes = check_changes(&path, &changes, req)?;
     check_history(&path, &base_tip, &head, req)?;
-    let review = facts_of(&path, &changes, &merge_base, &head)?;
+    // Only a pre-PR review reads these facts; with the gate off the host does no more than before.
+    let review = if req.review {
+        facts_of(&path, &changes, &merge_base, &head)?
+    } else {
+        Report::default()
+    };
     let mut report = Report {
         repo: slug.clone(),
         branch: req.branch.into(),
@@ -241,6 +248,7 @@ fn facts_of(
         ],
     )?;
     let (lines, code_lines) = count_changed_lines(&diff);
+    let diff = withhold_removed_secrets(&diff);
     let all_docs = changes
         .iter()
         .all(|c| hq_core::publish_check::is_doc_path(&c.path));
@@ -274,6 +282,23 @@ fn facts_of(
         paths: Vec::new(),
         diff: small.then_some(diff),
     })
+}
+
+/// The patch with every removed line that holds a credential replaced by a marker. The push scan
+/// reads only the blobs that are being added, so a secret a change deletes would otherwise reach
+/// the advisor and the reviewers in the patch.
+fn withhold_removed_secrets(diff: &str) -> String {
+    let secrets = env_secrets();
+    let mut out = String::with_capacity(diff.len());
+    for line in diff.lines() {
+        if line.starts_with('-') && !line.starts_with("--- ") && holds_secret(line, &secrets) {
+            out.push_str("-[a removed line that looks like a credential, withheld]");
+        } else {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    out
 }
 
 const MAX_REVIEW_DIFF_BYTES: usize = 24 * 1024;
@@ -768,6 +793,7 @@ mod tests {
                 replace: None,
                 expect_head: None,
                 expect_merge_base: None,
+                review: true,
             }
         }
 
@@ -1205,6 +1231,16 @@ mod tests {
         let r = f.publish(&req).unwrap();
         assert!(r.diff.is_none(), "a binary change has no whole diff");
         assert!(!r.docs_or_comments_only);
+    }
+
+    #[test]
+    fn a_removed_credential_is_withheld_from_the_review_patch() {
+        let key = format!("sk-{}", "a1B2c3D4".repeat(5));
+        let diff =
+            format!("diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1 +0,0 @@\n-KEY={key}\n-plain\n");
+        let out = withhold_removed_secrets(&diff);
+        assert!(!out.contains(&key), "{out}");
+        assert!(out.contains("-plain") && out.contains("--- a/f"));
     }
 
     #[test]

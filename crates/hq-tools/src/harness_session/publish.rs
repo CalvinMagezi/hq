@@ -329,6 +329,7 @@ pub(super) async fn publish_reviewed(
         replace: replace.map(str::to_string),
         expect_head: None,
         expect_merge_base: None,
+        review: cfg.pre_pr_review.enabled,
     };
     let plan = call(db, &host, &ask).await?;
     // A job card the owner approved names this repository and this branch: nothing else is allowed
@@ -379,8 +380,10 @@ pub(super) async fn publish_reviewed(
             pre_pr_review::Gate::Proceed(review) => review,
         };
     ask.check_only = false;
-    ask.expect_head = Some(plan.head.clone()).filter(|h| !h.is_empty());
-    ask.expect_merge_base = Some(plan.merge_base.clone()).filter(|h| !h.is_empty());
+    if cfg.pre_pr_review.enabled {
+        ask.expect_head = Some(plan.head.clone()).filter(|h| !h.is_empty());
+        ask.expect_merge_base = Some(plan.merge_base.clone()).filter(|h| !h.is_empty());
+    }
     ask.repo_slug = Some(plan.repo.clone());
     credit_body(cfg, &plan.repo, &mut ask.body);
     let done = call(db, &host, &ask).await?;
@@ -771,6 +774,7 @@ mod tests {
             replace: None,
             expect_head: None,
             expect_merge_base: None,
+            review: false,
         })
         .unwrap();
         assert!(

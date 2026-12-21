@@ -375,6 +375,11 @@ pub struct PublishAsk {
     /// forks from the base anywhere else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expect_merge_base: Option<String>,
+    /// Report what a pre-PR review reads (head, merge base, size, paths, the patch). Off unless
+    /// the review gate is on, so a publish with the gate off asks the host for exactly what it
+    /// always did.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub review: bool,
 }
 
 /// What the host's checks found, and the pull request once it is open.
