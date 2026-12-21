@@ -690,20 +690,16 @@ pub struct Grant {
 }
 
 /// Grants, newest first: the live ones, or every grant ever made when `include_ended`.
-pub fn list_grants(conn: &Connection, include_ended: bool, now: i64) -> Result<Vec<Grant>> {
-    let sql = format!(
-        "SELECT id, client_id, client_name, label, grant_scope, created_at,
-                last_used_at, revoked_at, revoked_reason
-         FROM mcp_oauth_grants {} ORDER BY created_at DESC, rowid DESC",
-        if include_ended {
-            "WHERE ?1 IS NOT NULL"
-        } else {
-            "WHERE revoked_at IS NULL AND ?1 IS NOT NULL"
-        }
-    );
+pub fn list_grants(conn: &Connection, include_ended: bool, _now: i64) -> Result<Vec<Grant>> {
+    // `_now` stays so callers need no change: a grant is live until it is revoked, never by date.
     let rows = conn
-        .prepare(&sql)?
-        .query_map(params![now], |r| {
+        .prepare(
+            "SELECT id, client_id, client_name, label, grant_scope, created_at,
+                    last_used_at, revoked_at, revoked_reason
+             FROM mcp_oauth_grants WHERE (?1 OR revoked_at IS NULL)
+             ORDER BY created_at DESC, rowid DESC",
+        )?
+        .query_map(params![include_ended], |r| {
             Ok(Grant {
                 id: r.get(0)?,
                 client_id: r.get(1)?,
