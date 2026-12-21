@@ -31,9 +31,21 @@ Everything an ordinary charter covers, over your whole work instead of a list, a
 | HQ's own reversible settings | The model, skills, slash commands, routines and job cards |
 | Helpers | Up to 20 at once, still sandboxed. Walk-away never turns a sandbox off |
 
-Once the chat has read outside text (a web page, a mail, a file) the parts that go beyond a workspace
-build stop being covered, as a file edit does in any charter: scripts, installs, pushes and settings
-ask again.
+What the chat has read does not end walk-away's cover (the owner's word, 2026-12-21: nothing asks while
+it is on). A chat's own charter keeps the older rule, where outside text ends its cover for files, shell,
+pushes and settings. The floor below, and each rule that forces a card by itself, are unchanged.
+
+Rules that force a card by themselves do not read the charter, so a chat that read outside text still
+asks for these while walk-away is on. They are the injection defence, and listed here so none is kept
+silently (`tainted_calls.rs`, `injection_eval.rs`, `owner_attestation.rs`):
+
+- a call to a remote MCP server, typing into a running coding agent, a phone change, a calendar or
+  device change, opening an address the chat composed in your browser
+- a web fetch or search that carries text the model composed after outside text, or a read of a
+  project secret
+- a settings change (model, config, a job card, a charter, a topic move) after outside text
+- the outbound check on a push: a secret in the diff, a destination nobody expected, a diff it
+  cannot read
 
 ## The floor: what still asks
 
