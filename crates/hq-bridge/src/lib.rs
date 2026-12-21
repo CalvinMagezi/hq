@@ -13,6 +13,7 @@ pub mod dns;
 pub mod door;
 pub mod follow;
 pub mod from_config;
+pub mod handover;
 pub mod holder;
 pub mod host;
 pub mod join;

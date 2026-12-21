@@ -19,10 +19,13 @@ mod connector;
 mod edge;
 #[path = "bridge_follow.rs"]
 mod follow;
+#[path = "bridge_handover.rs"]
+mod handover;
 #[path = "bridge_provision.rs"]
 mod provision;
 #[path = "bridge_warm.rs"]
 mod warm;
+pub(crate) use handover::{Hook as HandoverHook, responder as handover_responder};
 pub use provision::ProvisionSetup;
 
 use anyhow::{Result, anyhow};
@@ -153,6 +156,16 @@ enum Command {
     FollowStop,
     /// Fetches the shown hub's newest backup (the warm copy); the event is `warm_copy`.
     WarmPull,
+    /// Ask a paired phone to let go of HQ (`bridge_handover.rs`); the event is `handover_result`.
+    HandoverRequest {
+        id: String,
+    },
+    /// The app's answer to `handover_asked`: HQ is turned down and a last backup is taken, or why not.
+    HandoverReady {
+        ok: bool,
+        #[serde(default)]
+        reason: String,
+    },
     Quit,
 }
 
@@ -178,6 +191,8 @@ struct Slots {
     follow: Option<JoinHandle<()>>,
     /// The port and web sign-in of the hub being shown, in memory only, for the warm copy.
     grant: Option<(u16, String)>,
+    /// The answer a follower's ask is waiting for (`bridge_handover.rs`).
+    handover: Option<tokio::sync::oneshot::Sender<hq_bridge::handover::Reply>>,
     /// Pings run on their own until they answer or give up; shutdown ends the ones still going.
     pings: tokio::task::JoinSet<()>,
 }
@@ -266,6 +281,7 @@ where
         pending: Mutex::new(None),
         copilot_pending: Mutex::new(None),
     });
+    handover::register(&control);
     control
         .emit(json!({
             "event": "ready", "version": PROTOCOL_VERSION, "id": control.bridge.id().to_string(),
@@ -300,6 +316,7 @@ where
             break;
         }
     }
+    handover::unregister(&control);
     control.stop_all();
     control.bridge.endpoint().close().await;
     control.emit(json!({"event": "bye"})).await;
@@ -377,6 +394,8 @@ impl Control {
             Command::FollowRequest { id } => self.follow_request(id).await,
             Command::FollowStop => self.follow_stop().await,
             Command::WarmPull => self.warm_pull().await,
+            Command::HandoverRequest { id } => self.handover_request(id).await,
+            Command::HandoverReady { ok, reason } => self.handover_ready(ok, reason).await,
             Command::Quit => return false,
         }
         true
@@ -896,6 +915,8 @@ mod tests {
         events: Lines<BufReader<DuplexStream>>,
         task: JoinHandle<Result<()>>,
         db: Database,
+        /// What the hub's listener would answer through, as `hq bridge run` makes it.
+        hook: Arc<HandoverHook>,
         _dir: tempfile::TempDir,
     }
 
@@ -929,6 +950,8 @@ mod tests {
             )
             .await
             .unwrap();
+            let hook = Arc::new(HandoverHook::default());
+            bridge.share(hook.clone());
             let (commands, command_in) = tokio::io::duplex(64 * 1024);
             let (event_out, events) = tokio::io::duplex(64 * 1024);
             // Keys are "tested" without a network: one with "refused" in it fails.
@@ -959,6 +982,7 @@ mod tests {
                 events: BufReader::new(events).lines(),
                 task,
                 db,
+                hook,
                 _dir: dir,
             };
             assert_eq!(side.next().await["event"], "ready");
@@ -1664,5 +1688,46 @@ mod tests {
         }
         phone.send(json!({"cmd": "follow_stop"})).await;
         assert_eq!(phone.until("follow_stopped").await["was_open"], false);
+    }
+
+    // ---- the planned move of HQ
+
+    #[tokio::test]
+    async fn a_move_is_asked_only_of_a_paired_phone_and_nothing_waits_without_an_ask() {
+        let mut phone = Side::new("phone").await;
+        let stranger = iroh::SecretKey::generate().public().to_string();
+        for id in ["nope".to_string(), stranger] {
+            phone
+                .send(json!({"cmd": "handover_request", "id": id}))
+                .await;
+            let event = phone.until("error").await;
+            assert_eq!(event["cmd"], "handover_request", "{event}");
+            assert!(event["message"].as_str().unwrap().contains("device"));
+        }
+        phone
+            .send(json!({"cmd": "handover_ready", "ok": true}))
+            .await;
+        let event = phone.until("error").await;
+        assert_eq!(event["cmd"], "handover_ready", "{event}");
+    }
+
+    #[tokio::test]
+    async fn an_ask_reaches_the_app_and_its_answer_goes_back() {
+        let mut phone = Side::new("phone").await;
+        let responder = handover_responder(phone.hook.clone());
+        let asked = tokio::spawn(responder());
+        phone.until("handover_asked").await;
+        phone
+            .send(json!({"cmd": "handover_ready", "ok": false, "reason": "no backup key"}))
+            .await;
+        let reply = asked.await.unwrap();
+        assert!(!reply.ok);
+        assert_eq!(reply.reason, "no backup key");
+        let again = tokio::spawn(responder());
+        phone.until("handover_asked").await;
+        phone
+            .send(json!({"cmd": "handover_ready", "ok": true}))
+            .await;
+        assert!(again.await.unwrap().ok);
     }
 }
