@@ -458,6 +458,9 @@ pub struct TaskPatch {
 mod archive;
 mod board;
 mod briefing;
+mod bulk;
+#[cfg(test)]
+mod bulk_tests;
 mod calibration;
 #[cfg(test)]
 mod calibration_tests;
@@ -510,6 +513,7 @@ mod waits;
 pub use archive::*;
 pub use board::*;
 pub use briefing::*;
+pub use bulk::*;
 pub use calibration::*;
 pub use checkpoints::*;
 pub use crud::*;

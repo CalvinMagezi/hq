@@ -17,6 +17,7 @@ mod from_note;
 mod json;
 pub mod next_step;
 use crate::task_placement as placement;
+pub mod bulk_plan;
 mod completed;
 mod tools_board;
 mod tools_bulk;
@@ -29,6 +30,7 @@ mod tools_org;
 mod tools_shelf;
 mod tools_task;
 mod tools_time;
+mod tools_verify;
 pub mod verify;
 pub use completed::{TASK_COMPLETED_SOURCE, completion_item, notify_completed};
 
@@ -57,6 +59,7 @@ use tools_shelf::*;
 pub use tools_task::TAINTED_SESSION_ARG;
 use tools_task::*;
 use tools_time::TaskTimeReportTool;
+use tools_verify::TaskVerifyTool;
 
 pub fn create_task_tools(
     vault_path: PathBuf,
@@ -154,6 +157,7 @@ pub(crate) fn build_task_tools(
     vec![
         Box::new(create()),
         Box::new(TaskCreateManyTool { inner: create() }),
+        Box::new(bulk_plan::TaskBulkTool { db: db.clone() }),
         Box::new(TaskUpdateManyTool { inner: update() }),
         Box::new(TaskListTool {
             settings: settings.clone(),
@@ -188,6 +192,7 @@ pub(crate) fn build_task_tools(
             settings: settings.clone(),
             db: db.clone(),
         }),
+        Box::new(TaskVerifyTool { db: db.clone() }),
         Box::new(TaskPickupTool {
             settings: settings.clone(),
             db: db.clone(),
@@ -249,3 +254,5 @@ mod board_tests;
 mod team_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod verify_tests;

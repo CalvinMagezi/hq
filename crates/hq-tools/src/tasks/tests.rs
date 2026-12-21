@@ -21,8 +21,8 @@ fn tools() -> Vec<Box<dyn HqTool>> {
 }
 
 #[test]
-fn factory_returns_thirty_eight_tools() {
-    assert_eq!(tools().len(), 38);
+fn factory_returns_forty_tools() {
+    assert_eq!(tools().len(), 40);
 }
 
 /// The task tools ride in every phone request, so their descriptions are short. Short must not
@@ -5396,4 +5396,168 @@ async fn a_named_key_takes_next_work_from_its_own_queue_only() {
         .unwrap();
     assert_eq!(mine["task"]["title"], "for codex", "{mine}");
     assert_eq!(mine["task"]["assignees"], json!(["codex"]), "{mine}");
+}
+
+// ─── task_bulk ───────────────────────────────────────────────────────────
+
+async fn three_tasks(fx: &ScopeFixture) -> Vec<String> {
+    let made = fx
+        .tool("task_create_many")
+        .execute(json!({"tasks": [{"title": "one"}, {"title": "two"}, {"title": "three"}]}))
+        .await
+        .unwrap();
+    (0..3)
+        .map(|n| made["results"][n]["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+fn as_agent(mut args: serde_json::Value, who: &str) -> serde_json::Value {
+    args[hq_db::actors::ACTOR_ARG] = json!(who);
+    args
+}
+
+#[tokio::test]
+async fn task_bulk_previews_applies_and_undoes_a_park_as_one_batch() {
+    let fx = ScopeFixture::new();
+    let ids = three_tasks(&fx).await;
+    let bulk = fx.tool("task_bulk");
+    let p = bulk
+        .execute(json!({"step": "preview", "action": "park", "ids": ids, "reason": "quiet"}))
+        .await
+        .unwrap();
+    assert_eq!(p["count"], 3, "{p}");
+    let held = |id: &str| {
+        fx.db
+            .with_conn(|c| Ok(t::get_task(c, id)?.unwrap().hold))
+            .unwrap()
+    };
+    assert!(held(&ids[0]).is_none(), "a preview changes nothing");
+    let done = bulk
+        .execute(json!({"step": "apply", "action": "park",
+            "plan_id": p["plan_id"], "plan_hash": p["plan_hash"]}))
+        .await
+        .unwrap();
+    assert_eq!(done["changed_count"], 3, "{done}");
+    assert_eq!(held(&ids[1]).as_deref(), Some("parked"));
+    let back = bulk
+        .execute(json!({"step": "undo", "plan_id": p["plan_id"]}))
+        .await
+        .unwrap();
+    assert_eq!(back["restored_count"], 3, "{back}");
+    assert!(held(&ids[1]).is_none());
+}
+
+#[tokio::test]
+async fn an_apply_must_repeat_the_plans_action_and_a_helper_may_not_plan() {
+    let fx = ScopeFixture::new();
+    let ids = three_tasks(&fx).await;
+    let bulk = fx.tool("task_bulk");
+    let p = bulk
+        .execute(json!({"step": "preview", "action": "archive", "ids": ids}))
+        .await
+        .unwrap();
+    for wrong in [json!("park"), json!(null)] {
+        let err = bulk
+            .execute(json!({"step": "apply", "action": wrong,
+                "plan_id": p["plan_id"], "plan_hash": p["plan_hash"]}))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("repeat the plan's action"), "{err}");
+    }
+    let helper = bulk
+        .execute(json!({"step": "preview", "action": "park", "ids": ids,
+            crate::harness_session::CALLER_SESSION_ARG: "sess-1"}))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(helper.contains("launched helper"), "{helper}");
+}
+
+#[tokio::test]
+async fn only_an_apply_that_archives_waits_for_the_owner_and_its_card_lists_every_task() {
+    let fx = ScopeFixture::new();
+    let ids = three_tasks(&fx).await;
+    let bulk = fx.tool("task_bulk");
+    use super::bulk_plan::{asks_owner, card_text};
+    for (args, asks) in [
+        (json!({"step": "preview", "action": "archive"}), false),
+        (json!({"step": "undo", "plan_id": "x"}), false),
+        (json!({"step": "apply", "action": "park"}), false),
+        (json!({"step": "apply", "action": "unpark"}), false),
+        (json!({"step": "apply", "action": "restore"}), false),
+        (json!({"step": "apply", "action": "archive"}), true),
+        (json!({"step": "apply"}), true),
+        (json!({"step": "apply", "action": "Archive "}), true),
+    ] {
+        assert_eq!(asks_owner(&args), asks, "{args}");
+    }
+    let p = bulk
+        .execute(json!({"step": "preview", "action": "archive", "ids": ids}))
+        .await
+        .unwrap();
+    let call = json!({"step": "apply", "action": "archive",
+        "plan_id": p["plan_id"], "plan_hash": p["plan_hash"]});
+    let text = card_text(&fx.db, &call).unwrap().unwrap();
+    for title in ["one", "two", "three"] {
+        assert!(text.contains(title), "{text}");
+    }
+    assert!(text.contains(p["plan_hash"].as_str().unwrap()));
+    // Nothing to ask about for a park, and a plan that is not there is refused.
+    let park = json!({"step": "apply", "action": "park", "plan_id": p["plan_id"]});
+    assert!(card_text(&fx.db, &park).unwrap().is_none());
+    let missing = json!({"step": "apply", "action": "archive", "plan_id": "bulk-nope"});
+    assert!(card_text(&fx.db, &missing).is_err());
+}
+
+#[tokio::test]
+async fn an_outside_agent_has_its_own_plans_and_cannot_lift_a_hold() {
+    let fx = ScopeFixture::new();
+    let codex = hq_db::actors::agent_key("pr_codex");
+    let gemini = hq_db::actors::grant("gr_gemini");
+    let ids = three_tasks(&fx).await;
+    let bulk = fx.tool("task_bulk");
+    let p = bulk
+        .execute(as_agent(
+            json!({"step": "preview", "action": "park", "ids": ids}),
+            &codex,
+        ))
+        .await
+        .unwrap();
+    // Someone else's key cannot run it.
+    let err = bulk
+        .execute(as_agent(
+            json!({"step": "apply", "action": "park",
+                "plan_id": p["plan_id"], "plan_hash": p["plan_hash"]}),
+            &gemini,
+        ))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("someone else"), "{err}");
+    bulk.execute(as_agent(
+        json!({"step": "apply", "action": "park",
+            "plan_id": p["plan_id"], "plan_hash": p["plan_hash"]}),
+        &codex,
+    ))
+    .await
+    .unwrap();
+    // The agent can plan an unpark but cannot apply it: only the owner lifts a hold.
+    let up = bulk
+        .execute(as_agent(
+            json!({"step": "preview", "action": "unpark", "ids": ids}),
+            &codex,
+        ))
+        .await
+        .unwrap();
+    let err = bulk
+        .execute(as_agent(
+            json!({"step": "apply", "action": "unpark",
+                "plan_id": up["plan_id"], "plan_hash": up["plan_hash"]}),
+            &codex,
+        ))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("only the owner"), "{err}");
 }
