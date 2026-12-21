@@ -750,8 +750,7 @@ impl HqTool for TaskUpdateTool {
         "Update a task. Only fields present in the call change (null clears priority, dates, \
          estimate, parent). Set expected_status to make a status change claim-safe: if the task is no \
          longer in that status (another agent claimed it) the update is rejected, not overwritten. \
-         Dependencies are soft: starting or \
-         completing a task with open ones succeeds with a warning, and a task whose last blocker completes is unblocked."
+         Open dependencies only warn."
     }
     fn parameters(&self) -> Value {
         json!({
@@ -765,21 +764,21 @@ impl HqTool for TaskUpdateTool {
                 "due_date": { "type": ["string", "null"], "description": "YYYY-MM-DD" },
                 "start_date": { "type": ["string", "null"], "description": "YYYY-MM-DD" },
                 "estimate_minutes": { "type": ["integer", "null"], "minimum": 1, "description": "Planned minutes" },
-                "blocked_reason": { "type": ["string", "null"], "description": "Why it is blocked. Required when moving to blocked; clears when it leaves blocked." },
-                "waiting_on": { "type": ["string", "null"], "description": "A person, task id or outside thing it waits on" },
+                "blocked_reason": { "type": ["string", "null"], "description": "Required when moving to blocked" },
+                "waiting_on": { "type": ["string", "null"], "description": "Person, task id or thing it waits on" },
                 "long_horizon": { "type": "boolean", "description": "See task_create" },
                 "parent_id": { "type": ["string", "null"], "description": "New parent, null promotes to top level" },
                 "add_depends_on": { "type": "array", "items": { "type": "string" }, "description": "Tasks to wait for" },
                 "remove_depends_on": { "type": "array", "items": { "type": "string" }, "description": "Dependencies to drop" },
-                "tags": { "type": "array", "items": { "type": "string" }, "description": "Replaces the tag set" },
-                "assignees": { "type": "array", "items": { "type": "string" }, "description": "Replaces the assignee list" },
-                "add_tags": { "type": "array", "items": { "type": "string" }, "description": "Tags to add, leaving the others as they are" },
-                "remove_tags": { "type": "array", "items": { "type": "string" }, "description": "Tags to drop" },
-                "add_assignees": { "type": "array", "items": { "type": "string" }, "description": "Assignees to add, leaving the others as they are" },
-                "remove_assignees": { "type": "array", "items": { "type": "string" }, "description": "Assignees to drop" },
-                "if_version": { "type": "integer", "minimum": 0, "description": "The task's `version` from when you read it. The update is refused, with the task's current values, if anyone changed it since" },
+                "tags": { "type": "array", "items": { "type": "string" }, "description": "Replaces all tags (add_/remove_ change one)" },
+                "assignees": { "type": "array", "items": { "type": "string" }, "description": "Replaces all assignees" },
+                "add_tags": { "type": "array", "items": { "type": "string" } },
+                "remove_tags": { "type": "array", "items": { "type": "string" } },
+                "add_assignees": { "type": "array", "items": { "type": "string" } },
+                "remove_assignees": { "type": "array", "items": { "type": "string" } },
+                "if_version": { "type": "integer", "minimum": 0, "description": "`version` from task_get; refused if it changed since" },
                 "expected_status": { "type": "string", "description": "Apply only if the task is in this status now" },
-                "lease": { "type": "string", "description": "Your lease token from task_claim; required to start a task when the instance asks for leases" },
+                "lease": { "type": "string", "description": "Lease token from task_claim" },
                 "actor": { "type": "string", "description": "Your name, used only when you have no lease" }
             },
             "required": ["id"]
@@ -932,6 +931,7 @@ impl HqTool for TaskUpdateTool {
                     );
                 }
                 let actor = hints.resolve(c, &settings, Some(&previous.id))?;
+                super::tools_lease::check_lease_lock(c, &settings, &scope_args, &previous, &actor.name)?;
                 require_block_reason(&patch, &previous)?;
                 let started = entering_in_progress && previous.status != t::STATUS_IN_PROGRESS;
                 let lease_warning = lease_policy(

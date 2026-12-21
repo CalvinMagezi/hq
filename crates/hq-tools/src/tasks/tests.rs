@@ -1237,6 +1237,67 @@ async fn a_connector_write_is_attributed_to_the_connection() {
     assert!(forged.is_err(), "only a connection writes under that name");
 }
 
+/// A lease is a lock for outside agents: while one key holds a task, another key cannot write
+/// to it or take it over, but the holder, HQ's own chat and the owner can.
+#[tokio::test]
+async fn a_live_lease_locks_the_task_against_another_outside_agent() {
+    let fx = ScopeFixture::new();
+    let as_actor = |who: &str, mut args: serde_json::Value| {
+        args[hq_db::actors::ACTOR_ARG] = json!(who);
+        args
+    };
+    let made = fx
+        .tool("task_create")
+        .execute(json!({"title": "contested"}))
+        .await
+        .unwrap();
+    let id = made["id"].as_str().unwrap().to_string();
+
+    let claim = fx
+        .tool("task_claim")
+        .execute(as_actor("pr_codex", json!({"task_id": id})))
+        .await
+        .unwrap();
+    let token = claim["lease"].as_str().unwrap().to_string();
+
+    let blocked = fx
+        .tool("task_update")
+        .execute(as_actor(
+            "pr_gemini",
+            json!({"id": id, "title": "mine now"}),
+        ))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(blocked.contains("is held by pr_codex"), "{blocked}");
+
+    let takeover = fx
+        .tool("task_claim")
+        .execute(as_actor(
+            "pr_gemini",
+            json!({"task_id": id, "takeover": true}),
+        ))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(takeover.contains("only the owner can take"), "{takeover}");
+
+    // The holder keeps writing, and HQ's own chat (no proved outside actor) is never held back.
+    fx.tool("task_update")
+        .execute(as_actor(
+            "pr_codex",
+            json!({"id": id, "title": "holder edit", "lease": token}),
+        ))
+        .await
+        .unwrap();
+    let owner = fx
+        .tool("task_update")
+        .execute(json!({"id": id, "title": "owner edit"}))
+        .await
+        .unwrap();
+    assert_eq!(owner["title"], "owner edit");
+}
+
 /// A key HQ can name is the author of what it writes, whatever name it types: create, claim and
 /// comment all record the proved actor. A call with no proved actor (HQ's own chat) still writes
 /// under the name it gave.

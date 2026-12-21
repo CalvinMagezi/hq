@@ -227,7 +227,6 @@ fn live_on_task(conn: &Connection, task_id: &str) -> Result<Vec<WorkSession>> {
 }
 
 /// The lease holding a task right now, after closing any that went silent.
-#[cfg(test)]
 pub fn live_lease(conn: &Connection, task_id: &str, ttl_secs: i64) -> Result<Option<WorkSession>> {
     expire_stale_leases(conn, ttl_secs)?;
     Ok(live_on_task(conn, task_id)?.into_iter().next())
