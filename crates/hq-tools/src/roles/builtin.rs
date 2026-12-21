@@ -38,7 +38,10 @@ const DEFS: &[Def] = &[
         name: "writer",
         summary: "Writes the synthesis or document from others' results.",
         purpose: Purpose::General,
-        policy: None,
+        // The builder's: a lead on the default policy may start it, and a document needs the
+        // folder edits and read commands the builder allows. With none, a session it starts
+        // would need a policy "no wider than" the lead's and the start was refused.
+        policy: Some("builder"),
         writer: true,
         aliases: &["synthesiser", "synthesizer"],
         brief: "You write one document from the notes you are given. Cite the notes you drew from by path. Do not state a finding you have not read in them; if two notes disagree, say so and name both.",

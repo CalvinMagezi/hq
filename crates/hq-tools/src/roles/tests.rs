@@ -37,10 +37,14 @@ fn every_builtin_role_is_consistent() {
         assert!(!r.brief.is_empty() && !r.summary.is_empty(), "{}", r.name);
         // A role that only reads never carries a code purpose.
         assert!(r.writer || r.purpose != Purpose::Code, "{}", r.name);
-        if let Some(p) = &r.policy {
-            hq_core::command_policy::resolve(p, &Default::default())
-                .unwrap_or_else(|e| panic!("{}: {e}", r.name));
-        }
+        // A role with no policy cannot be delegated by a lead that runs under one: the start
+        // wants "one too, no wider than that". Every built-in names one.
+        let p = r
+            .policy
+            .as_ref()
+            .unwrap_or_else(|| panic!("{} names no command policy", r.name));
+        hq_core::command_policy::resolve(p, &Default::default())
+            .unwrap_or_else(|e| panic!("{}: {e}", r.name));
     }
 }
 
