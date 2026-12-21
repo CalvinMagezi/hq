@@ -232,7 +232,8 @@ impl HqTool for VaultAppendNoteTool {
             "properties": {
                 "path": { "type": "string", "description": "Relative note path" },
                 "content": { "type": "string", "description": "Text content to append" },
-                "heading": { "type": "string", "description": "Optional section heading title under which to append" }
+                "heading": { "type": "string", "description": "Optional section heading title under which to append" },
+                "if_hash": { "type": "string", "description": "The content_hash you got when you read this note. The append is refused, and nothing changes, if the note has changed since." }
             },
             "required": ["path", "content"]
         })
@@ -289,8 +290,9 @@ impl HqTool for VaultAppendNoteTool {
         .await??;
 
         let warnings = link_warnings(self.vault.clone(), path.clone(), content).await;
+        let content_hash = crate::provenance::note_hash(self.vault.vault_path(), &path);
         Ok(with_warnings(
-            json!({ "ok": true, "path": path, "target_heading": heading }),
+            json!({ "ok": true, "path": path, "target_heading": heading, "content_hash": content_hash }),
             warnings,
         ))
     }

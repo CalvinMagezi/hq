@@ -3,7 +3,6 @@ use hq_tool_api::registry::{HqTool, ToolPolicy};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
-use tokio::io::AsyncWriteExt;
 
 pub struct VaultFindShortcut {
     db: Arc<Database>,
@@ -15,6 +14,8 @@ pub struct VaultNoteShortcut {
 }
 pub struct VaultLogShortcut {
     vault_path: PathBuf,
+    /// Records who wrote the log, when there is a database to record in.
+    recorder: Option<crate::provenance::Recorder>,
 }
 
 impl VaultFindShortcut {
@@ -38,7 +39,16 @@ impl VaultNoteShortcut {
 }
 impl VaultLogShortcut {
     pub fn new(vault_path: PathBuf) -> Self {
-        Self { vault_path }
+        Self {
+            vault_path,
+            recorder: None,
+        }
+    }
+
+    /// Record who wrote each line this shortcut logs.
+    pub fn with_recorder(mut self, recorder: crate::provenance::Recorder) -> Self {
+        self.recorder = Some(recorder);
+        self
     }
 }
 
@@ -318,40 +328,56 @@ impl HqTool for VaultLogShortcut {
         let date_str = now.format("%Y-%m-%d").to_string();
         let time_str = now.format("%H:%M").to_string();
 
-        let log_path = self
-            .vault_path
-            .join("Notebooks")
-            .join("Daily")
-            .join(format!("{}.md", date_str));
-
-        if let Some(parent) = log_path.parent() {
-            tokio::fs::create_dir_all(parent).await?;
-        }
-
+        let rel = format!("Notebooks/Daily/{date_str}.md");
         let line = format!("- {} {}\n", time_str, event);
-
-        let mut file = match tokio::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&log_path)
-            .await
-        {
-            Ok(mut f) => {
-                let header = format!("# {}\n\n", date_str);
-                f.write_all(header.as_bytes()).await?;
-                f
+        let vault_path = self.vault_path.clone();
+        let recorder = self.recorder.clone();
+        // Under the note's lock, so two writers (or two processes) cannot both see a missing file,
+        // and a line can never land above the header another writer is about to put there. The
+        // lock is held in a blocking task, never across an `.await`.
+        tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+            use std::io::Write;
+            // This tool never makes a `VaultClient`, so it names the vault itself; the lock then
+            // holds against other processes too.
+            hq_vault::note_lock::bind_vault(&vault_path);
+            let _held = hq_vault::note_lock::lock_note(&rel);
+            if let Some(ref rec) = recorder {
+                rec.before_write(&rel, &args);
             }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                tokio::fs::OpenOptions::new()
+            let log_path = vault_path.join(&rel);
+            let written = (|| -> std::io::Result<()> {
+                if let Some(parent) = log_path.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                let mut file = std::fs::OpenOptions::new()
                     .append(true)
-                    .open(&log_path)
-                    .await?
+                    .create(true)
+                    .open(&log_path)?;
+                // A new log opens with its date; the header and the first line go in one write.
+                let text = if file.metadata()?.len() == 0 {
+                    format!("# {date_str}\n\n{line}")
+                } else {
+                    line
+                };
+                file.write_all(text.as_bytes())?;
+                file.flush()
+            })();
+            match written {
+                Ok(()) => {
+                    if let Some(ref rec) = recorder {
+                        rec.after_write(&rel, &args);
+                    }
+                    Ok(())
+                }
+                Err(e) => {
+                    if let Some(ref rec) = recorder {
+                        rec.discard_kept(&rel, &args);
+                    }
+                    Err(e.into())
+                }
             }
-            Err(e) => return Err(e.into()),
-        };
-        file.write_all(line.as_bytes()).await?;
-        // tokio files write on a blocking thread; dropping without a flush can lose the line.
-        file.flush().await?;
+        })
+        .await??;
 
         Ok(json!({"logged": true}))
     }
@@ -616,5 +642,51 @@ mod tests {
         assert_eq!(body.matches(&format!("# {today}")).count(), 1);
         assert!(body.contains("first event"));
         assert!(body.contains("second event"));
+    }
+
+    #[tokio::test]
+    async fn log_lines_from_many_writers_all_land_under_one_header() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut writers = Vec::new();
+        for i in 0..40 {
+            let path = tmp.path().to_path_buf();
+            writers.push(tokio::spawn(async move {
+                VaultLogShortcut::new(path)
+                    .execute(json!({"event": format!("event {i}")}))
+                    .await
+                    .unwrap();
+            }));
+        }
+        for w in writers {
+            w.await.unwrap();
+        }
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let body = std::fs::read_to_string(
+            tmp.path()
+                .join("Notebooks/Daily")
+                .join(format!("{today}.md")),
+        )
+        .unwrap();
+        assert!(body.starts_with(&format!("# {today}\n\n- ")), "{body}");
+        assert_eq!(body.matches("# ").count(), 1, "one header: {body}");
+        for i in 0..40 {
+            assert!(body.contains(&format!("event {i}\n")), "event {i} missing");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_logged_line_is_recorded_against_who_wrote_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = std::sync::Arc::new(hq_db::Database::open_memory().unwrap());
+        let tool = VaultLogShortcut::new(tmp.path().to_path_buf()).with_recorder(
+            crate::provenance::Recorder::new(db.clone(), tmp.path().to_path_buf()),
+        );
+        tool.execute(json!({"event": "did a thing"})).await.unwrap();
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let rel = format!("Notebooks/Daily/{today}.md");
+        let history = db
+            .with_conn(|c| hq_db::provenance::history(c, &rel, 5))
+            .unwrap();
+        assert_eq!(history.len(), 1, "the log write has a provenance row");
     }
 }
