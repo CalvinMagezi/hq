@@ -220,7 +220,6 @@ impl HqTool for VaultNoteShortcut {
         // same folder is a different note, and silently replacing the first lost it.
         let (title, renamed) = free_title(&self.vault_path, &folder, title);
         let relative_path = format!("Notebooks/{}/{}.md", folder, title);
-        let note_path = self.vault_path.join(&relative_path);
         let vault_for_hints = self.vault_path.clone();
         let rel_for_hints = relative_path.clone();
         let filing = tokio::task::spawn_blocking(move || {
@@ -229,11 +228,25 @@ impl HqTool for VaultNoteShortcut {
         .await
         .unwrap_or_default();
 
-        frontmatter.insert("title".into(), serde_yaml::Value::String(title));
+        frontmatter.insert("title".into(), serde_yaml::Value::String(title.clone()));
         frontmatter
             .entry("created".into())
             .or_insert_with(|| serde_yaml::Value::String(date));
-        let body = hq_vault::frontmatter::serialize(&frontmatter, &content)?;
+        let note = hq_core::types::Note {
+            title: title.clone(),
+            content,
+            path: relative_path.clone(),
+            frontmatter,
+            note_type: None,
+            tags: Vec::new(),
+            pinned: false,
+            source: None,
+            embedding_status: None,
+            created_at: None,
+            updated_at: None,
+            modified_at: chrono::Utc::now(),
+        };
+        let vault = hq_vault::VaultClient::new(self.vault_path.clone())?;
         let recorder = self.recorder.clone();
         let rel = relative_path.clone();
         // Run keep + write + record inside spawn_blocking so the NoteGuard is never held across .await.
@@ -242,19 +255,13 @@ impl HqTool for VaultNoteShortcut {
             if let Some(ref rec) = recorder {
                 rec.before_write(&rel, &args);
             }
-            if let Some(parent) = note_path.parent()
-                && let Err(e) = std::fs::create_dir_all(parent)
-            {
+            // Through the vault client: it creates the folder, writes the file whole, and refuses
+            // a folder whose slash was dropped, as every other note writer does.
+            if let Err(e) = vault.write_note(&rel, &note) {
                 if let Some(ref rec) = recorder {
                     rec.discard_kept(&rel, &args);
                 }
-                return Err(e.into());
-            }
-            if let Err(e) = hq_core::fs_atomic::write_atomic(&note_path, body.as_bytes()) {
-                if let Some(ref rec) = recorder {
-                    rec.discard_kept(&rel, &args);
-                }
-                return Err(e.into());
+                return Err(e);
             }
             if let Some(ref rec) = recorder {
                 rec.after_write(&rel, &args);
@@ -434,6 +441,22 @@ mod tests {
         assert_eq!(result["path"], json!("Notebooks/Projects/Chamuka/t.md"));
         assert!(tmp.path().join("Notebooks/Projects/Chamuka/t.md").exists());
         assert!(!tmp.path().join("Notebooks/ProjectsChamuka").exists());
+    }
+
+    #[tokio::test]
+    async fn note_refuses_a_folder_with_the_slash_dropped_and_names_the_right_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tool = VaultNoteShortcut::new(tmp.path().to_path_buf());
+        tool.execute(json!({"content": "body", "title": "t", "folder": "Projects/Chamuka"}))
+            .await
+            .unwrap();
+        let err = tool
+            .execute(json!({"content": "body", "title": "u", "folder": "ProjectsAI Uganda"}))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("Notebooks/Projects/AI Uganda"), "{err}");
+        assert!(!tmp.path().join("Notebooks/ProjectsAI Uganda").exists());
     }
 
     #[tokio::test]
