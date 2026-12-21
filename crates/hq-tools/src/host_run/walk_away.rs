@@ -11,7 +11,10 @@
 //! - `sudo`, a shell string (`sh -c`), an interpreter given code (`python -c`), a package runner
 //!   that fetches and runs code (`npx`, `dlx`), and the system package managers;
 //! - any path that leaves the project folder (an absolute path, `~`, `..`), alone or after `=`;
-//! - a delete, a move or a copy: no restore point covers them yet, so they ask and queue;
+//! - a delete, a move or a copy, `git reset --hard` and `git clean`, unless a restore point is
+//!   taken first (`restore.rs`): they are [`Kind::Reversible`], run only with one, and otherwise
+//!   do not run at all (the host refuses a path git ignores, a nested repository, the repository's
+//!   own `.git`, or more than it keeps);
 //! - git on a default or release branch (commit, rebase, merge...), because that is the floor.
 //!
 //! Only the owner's walk-away charter reads this (`hq_tools::charter::classify_in`), and not once
@@ -28,6 +31,10 @@ pub enum Kind {
     Command,
     /// A push of a feature branch to `origin`; `force` after a rebase.
     Push { branch: String, force: bool },
+    /// A delete, move or copy of paths inside the folder, `git reset --hard` or `git clean`: runs
+    /// only when the host has taken a restore point first. `paths` are the words it touches,
+    /// which the host checks.
+    Reversible { paths: Vec<String> },
 }
 
 /// Words that publish, deploy, sign in or reach out, wherever they stand in the command.
@@ -142,6 +149,9 @@ pub fn kind(args: &Value) -> Option<Kind> {
     if *first == "git" {
         return git(rest);
     }
+    if matches!(*first, "rm" | "mv" | "cp") {
+        return files(first, rest);
+    }
     let ok = match head(first) {
         "cargo" => matches!(
             rest.first().copied(),
@@ -221,6 +231,8 @@ fn git(rest: &[&str]) -> Option<Kind> {
             ["--amend", "--no-edit"] | ["--amend", "--no-edit", "-a"] => Some(Kind::Command),
             _ => None,
         },
+        "reset" => reset(tail),
+        "clean" => clean(tail),
         "stash" | "worktree" => matches!(
             tail.first().copied(),
             None | Some("push" | "pop" | "apply" | "list" | "add")
@@ -233,6 +245,90 @@ fn git(rest: &[&str]) -> Option<Kind> {
         }),
         _ => None,
     }
+}
+
+/// The short flags and long flags each of `rm`, `mv` and `cp` may carry here: nothing that asks a
+/// question, follows a link, picks the target folder first or reaches outside the paths named.
+fn file_flags(program: &str) -> (&'static str, &'static [&'static str]) {
+    match program {
+        "rm" => ("rRfvd", &["--recursive", "--force", "--verbose", "--dir"]),
+        "mv" => ("fnv", &["--force", "--no-clobber", "--verbose"]),
+        _ => (
+            "rRpafnv",
+            &[
+                "--recursive",
+                "--force",
+                "--no-clobber",
+                "--verbose",
+                "--preserve",
+            ],
+        ),
+    }
+}
+
+/// `rm`, `mv` or `cp` with plain flags and plain relative paths, no glob characters.
+fn files(program: &str, rest: &[&str]) -> Option<Kind> {
+    let (shorts, longs) = file_flags(program);
+    let mut paths: Vec<String> = Vec::new();
+    for w in rest {
+        if w.starts_with("--") {
+            if *w == "--" || !longs.contains(w) {
+                return None;
+            }
+        } else if let Some(bundle) = w.strip_prefix('-').filter(|b| !b.is_empty()) {
+            if !bundle.chars().all(|c| shorts.contains(c)) {
+                return None;
+            }
+        } else if inside_path(w) && !w.contains(['*', '?', '[']) {
+            paths.push((*w).to_string());
+        } else {
+            return None;
+        }
+    }
+    let needed = if program == "rm" { 1 } else { 2 };
+    (paths.len() >= needed && paths.len() <= hq_core::restore_point::MAX_PATHS)
+        .then_some(Kind::Reversible { paths })
+}
+
+/// `git reset --hard [HEAD | HEAD~N | HEAD^ | ORIG_HEAD | <branch>]`.
+fn reset(tail: &[&str]) -> Option<Kind> {
+    let target_ok = |t: &str| {
+        t == "ORIG_HEAD"
+            || t == "HEAD^"
+            || t.strip_prefix("HEAD~").is_some_and(|n| {
+                !n.is_empty() && n.len() <= 3 && n.bytes().all(|b| b.is_ascii_digit())
+            })
+            || branch_word(t)
+    };
+    match tail {
+        ["--hard"] => Some(Kind::Reversible { paths: Vec::new() }),
+        ["--hard", target] if target_ok(target) => Some(Kind::Reversible { paths: Vec::new() }),
+        _ => None,
+    }
+}
+
+/// `git clean` of untracked files and folders the checkout itself holds: `-f` once, with `-d` or
+/// `-n`. Never `-x`, `-X` (ignored files), `-e`, a second `-f` (nested repositories) or a path.
+fn clean(tail: &[&str]) -> Option<Kind> {
+    let mut f = 0;
+    for w in tail {
+        match *w {
+            "--force" => f += 1,
+            "--dry-run" => {}
+            w if w.starts_with("--") => return None,
+            w if w.starts_with('-') && w.len() > 1 => {
+                for c in w[1..].chars() {
+                    match c {
+                        'f' => f += 1,
+                        'd' | 'n' | 'q' => {}
+                        _ => return None,
+                    }
+                }
+            }
+            _ => return None,
+        }
+    }
+    (f <= 1 && !tail.is_empty()).then_some(Kind::Reversible { paths: Vec::new() })
 }
 
 /// `git push [-u] [--force | --force-with-lease] origin <branch>`: a plain branch name, never a
@@ -270,7 +366,7 @@ pub fn writes_current_branch(args: &Value) -> bool {
     let Some(argv) = words(args) else {
         return false;
     };
-    matches!(argv.as_slice(), ["git", sub, ..] if matches!(*sub, "commit" | "merge" | "rebase" | "cherry-pick" | "pull" | "stash" | "add"))
+    matches!(argv.as_slice(), ["git", sub, ..] if matches!(*sub, "commit" | "merge" | "rebase" | "cherry-pick" | "pull" | "stash" | "add" | "reset"))
 }
 
 #[cfg(test)]
@@ -366,17 +462,79 @@ mod tests {
             vec!["curl", "http://example.com"],
             vec!["ssh", "host"],
             vec!["brew", "install", "jq"],
-            vec!["rm", "-rf", "build"],
-            vec!["mv", "a", "b"],
+            vec!["rm", "-rf", "/tmp/x"],
+            vec!["rm", "-rf", "../x"],
+            vec!["rm", "-rf", "~/x"],
+            vec!["rm", "-i", "a"],
+            vec!["rm", "--interactive", "a"],
+            vec!["rm", "-rf"],
+            vec!["rm", "--", "-rf"],
+            vec!["rm", "-rf", "src/*"],
+            vec!["mv", "a"],
+            vec!["mv", "-t", "dir", "a"],
+            vec!["cp", "-L", "a", "b"],
+            vec!["cp", "a", "/etc/passwd"],
+            vec!["/bin/rm", "a"],
             vec!["cargo", "build", "--manifest-path=/elsewhere/Cargo.toml"],
             vec!["make", "deploy"],
             vec!["./scripts/release.sh"],
-            vec!["git", "reset", "--hard"],
+            vec!["git", "reset", "--soft", "HEAD~1"],
+            vec!["git", "reset", "--hard", "--", "x"],
+            vec!["git", "reset", "--hard", "HEAD~x"],
+            vec!["git", "reset", "--hard", "-q"],
             vec!["git", "clean", "-fdx"],
+            vec!["git", "clean", "-fdX"],
+            vec!["git", "clean", "-ffd"],
+            vec!["git", "clean", "-f", "-f"],
+            vec!["git", "clean", "-fd", "src"],
+            vec!["git", "clean"],
+            vec!["git", "clean", "-e", "x", "-f"],
             vec!["git", "rebase", "-i", "main"],
         ] {
             assert_eq!(run(&argv), None, "{argv:?}");
         }
+    }
+
+    #[test]
+    fn a_delete_a_move_a_copy_a_reset_and_a_clean_are_reversible_and_name_their_paths() {
+        let rev = |argv: &[&str]| match run(argv) {
+            Some(Kind::Reversible { paths }) => Some(paths),
+            _ => None,
+        };
+        assert_eq!(
+            rev(&["rm", "-rf", "build", "out/x"]),
+            Some(vec!["build".into(), "out/x".into()])
+        );
+        assert_eq!(rev(&["rm", "a.txt"]), Some(vec!["a.txt".into()]));
+        assert_eq!(
+            rev(&["mv", "-f", "a", "b"]),
+            Some(vec!["a".into(), "b".into()])
+        );
+        assert_eq!(
+            rev(&["cp", "-r", "src", "backup"]),
+            Some(vec!["src".into(), "backup".into()])
+        );
+        assert_eq!(rev(&["git", "reset", "--hard"]), Some(vec![]));
+        assert_eq!(rev(&["git", "reset", "--hard", "HEAD~2"]), Some(vec![]));
+        assert_eq!(
+            rev(&["git", "reset", "--hard", "origin/feature-x"]),
+            Some(vec![])
+        );
+        assert_eq!(rev(&["git", "clean", "-fd"]), Some(vec![]));
+        assert_eq!(rev(&["git", "clean", "-n"]), Some(vec![]));
+    }
+
+    #[test]
+    fn a_reset_writes_the_current_branch_so_the_floor_has_it_on_a_default_branch() {
+        for sub in ["reset", "commit", "rebase"] {
+            assert!(
+                writes_current_branch(&json!({"argv": ["git", sub, "--hard"]})),
+                "{sub}"
+            );
+        }
+        assert!(!writes_current_branch(
+            &json!({"argv": ["git", "clean", "-fd"]})
+        ));
     }
 
     #[test]

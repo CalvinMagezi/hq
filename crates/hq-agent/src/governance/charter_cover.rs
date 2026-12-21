@@ -11,7 +11,8 @@
 //! Once the chat has read outside text, files, shell and publishing are no longer covered (the
 //! same rule a folder allow has): text from a web page can pick a file or a branch. Builds, tasks,
 //! watches and messages to the chat's own helpers stay covered, as a command allow does, because
-//! what they can do is bounded by their shapes.
+//! what they can do is bounded by their shapes. Walk-away alone ignores this rule: the owner chose
+//! that nothing ask while it is on, so a read of outside text no longer ends its cover.
 
 use std::path::PathBuf;
 
@@ -117,6 +118,10 @@ impl OwnerApproval {
         };
         // Walk-away's own reach (settings, scripts, installs, feature-branch pushes) is steered by
         // text from outside as easily as a file edit, so it stops with the chat's first read of it.
+        // Walk-away is the owner's own decision to leave HQ running and not be asked: what the
+        // chat read does not stop it (their word, 2026-12-21). A chat's own charter keeps the rule.
+        // The floor above, and every rule that forces a card by itself, still apply.
+        let tainted = tainted && !charter.is_walk_away();
         if tainted
             && (matches!(
                 class,
@@ -204,6 +209,7 @@ impl GovernedTool {
         if cover.host_run {
             Self::mark_host_run(args);
             Self::mark_pushed_scanned(tool, args);
+            hq_tools::host_run::restore::mark_cover(args);
         }
         true
     }

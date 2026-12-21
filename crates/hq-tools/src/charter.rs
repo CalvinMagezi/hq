@@ -347,6 +347,8 @@ pub fn walk_away_summary(db: &Database, row: &hq_db::charters::Row, now: i64) ->
             lines.push(format!("  - and {} more", waiting.len() - MAX_WAITING));
         }
     }
+    // What HQ did that can be put back (`host_undo`).
+    lines.extend(crate::host_undo::summary_lines(db, row.created_at, end));
     lines.join("\n")
 }
 
@@ -673,7 +675,8 @@ pub fn classify_in(
                 return None;
             }
             match crate::host_run::walk_away::kind(args)? {
-                crate::host_run::walk_away::Kind::Command => Some(Work(
+                crate::host_run::walk_away::Kind::Command
+                | crate::host_run::walk_away::Kind::Reversible { .. } => Some(Work(
                     Class::HostBuild,
                     Call {
                         host,

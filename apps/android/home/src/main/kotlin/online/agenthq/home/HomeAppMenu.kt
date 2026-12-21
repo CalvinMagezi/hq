@@ -50,11 +50,20 @@ internal fun HomeAppMenu(
                 MenuItem(label, close) { actions.launchShortcut(shortcut) }
             }
             if (shortcuts.isNotEmpty()) Box(Modifier.fillMaxWidth().height(Dp.Hairline).background(Tokens.Hairline))
-            MenuItem(stringResource(R.string.app_info), close) { actions.appInfo(press.app) }
-            MenuItem(stringResource(R.string.remove_from_home), close) { actions.remove(press) }
-            MenuItem(stringResource(R.string.edit_home), close) { arrangement.editing = true }
-            val motionLabel = if (reduceMotion) R.string.enable_motion else R.string.reduce_motion
-            MenuItem(stringResource(motionLabel), close, actions::toggleMotion)
+            if (actions.homeStyle == HomeStyle.Minimal) {
+                if (press.app.packageName != HQ_PACKAGE) {
+                    val favourite = press.app.id in actions.favourites
+                    val label = if (favourite) R.string.remove_favourite else R.string.add_favourite
+                    MenuItem(stringResource(label), close) { actions.toggleFavourite(press.app) }
+                }
+                MenuItem(stringResource(R.string.app_info), close) { actions.appInfo(press.app) }
+            } else {
+                MenuItem(stringResource(R.string.app_info), close) { actions.appInfo(press.app) }
+                MenuItem(stringResource(R.string.remove_from_home), close) { actions.remove(press) }
+                MenuItem(stringResource(R.string.edit_home), close) { arrangement.editing = true }
+                val motionLabel = if (reduceMotion) R.string.enable_motion else R.string.reduce_motion
+                MenuItem(stringResource(motionLabel), close, actions::toggleMotion)
+            }
         }
     }
 }
