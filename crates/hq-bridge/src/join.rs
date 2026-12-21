@@ -309,7 +309,7 @@ mod tests {
 
     #[test]
     fn a_timeout_names_the_relay_host_and_nothing_else() {
-        let relays = vec!["https://relay.example.com/path?token=abc".to_string()];
+        let relays = vec!["https://relay.example.com/path?q=1".to_string()];
         assert_eq!(through(&relays), " through relay.example.com");
         assert_eq!(through(&[]), "");
         assert_eq!(through(&["not a url".to_string()]), "");
