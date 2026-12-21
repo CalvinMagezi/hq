@@ -16,6 +16,8 @@ impl VaultClient {
         if !vault_path.exists() {
             std::fs::create_dir_all(&vault_path)?;
         }
+        // Every note writer in this process now locks across processes in this vault too.
+        crate::note_lock::bind_vault(&vault_path);
         Ok(Self { vault_path })
     }
 
