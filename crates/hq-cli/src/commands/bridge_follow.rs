@@ -127,15 +127,23 @@ impl Control {
             listener,
             Default::default(),
         ));
-        if let Some(old) = self.slots.lock().unwrap().follow.replace(task) {
-            old.abort();
+        {
+            let mut slots = self.slots.lock().unwrap();
+            if let Some(old) = slots.follow.replace(task) {
+                old.abort();
+            }
+            slots.grant = Some((port, grant.web_token.clone()));
         }
         Ok((port, grant.web_token))
     }
 
     /// Closes the port that reaches the hub's web app.
     pub(super) async fn follow_stop(&self) {
-        let task = self.slots.lock().unwrap().follow.take();
+        let task = {
+            let mut slots = self.slots.lock().unwrap();
+            slots.grant = None;
+            slots.follow.take()
+        };
         let was_open = task.is_some();
         if let Some(task) = task {
             task.abort();
