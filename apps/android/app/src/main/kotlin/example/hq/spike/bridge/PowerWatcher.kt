@@ -40,7 +40,9 @@ class PowerWatcher(private val context: Context) {
         val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
         val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
         val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
-        val body = report(percent(level, scale), charging(status, plugged), System.currentTimeMillis())
+        val pct = percent(level, scale)
+        val charging = charging(status, plugged)
+        val body = report(pct, charging, System.currentTimeMillis(), goodbye = flat(pct, charging))
         val file = File(File(context.filesDir, "hqhome").apply { mkdirs() }, FILE)
         // Written beside it and moved in, so the bridge never reads half a line.
         runCatching {
@@ -65,8 +67,16 @@ class PowerWatcher(private val context: Context) {
             else -> false
         }
 
-        /** The file's text; a missing reading is written as null so the other phone sees "unknown", never a guess. */
-        internal fun report(percent: Int?, charging: Boolean?, atMs: Long): String =
-            """{"battery_percent":${percent ?: "null"},"on_charger":${charging ?: "null"},"at":$atMs}"""
+        /** At or below this percent and not charging, the phone is about to go dark and says so (`LAST_WORDS_PERCENT` in `hq_lease::failover`). */
+        internal const val LAST_WORDS_PERCENT = 5
+
+        /** True only for a known low level on a phone known not to be charging; a missing reading never says goodbye. */
+        internal fun flat(percent: Int?, charging: Boolean?) = percent != null && charging == false && percent <= LAST_WORDS_PERCENT
+
+        /** The file's text; a missing reading is written as null so the other phone sees "unknown", never a guess. A goodbye is added only when true. */
+        internal fun report(percent: Int?, charging: Boolean?, atMs: Long, goodbye: Boolean = false): String {
+            val bye = if (goodbye) "\"goodbye\":true," else ""
+            return """{"battery_percent":${percent ?: "null"},"on_charger":${charging ?: "null"},$bye"at":$atMs}"""
+        }
     }
 }

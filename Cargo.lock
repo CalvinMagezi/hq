@@ -4725,6 +4725,7 @@ dependencies = [
  "hq-finance",
  "hq-gate",
  "hq-host",
+ "hq-lease",
  "hq-llm",
  "hq-mcp",
  "hq-memory",

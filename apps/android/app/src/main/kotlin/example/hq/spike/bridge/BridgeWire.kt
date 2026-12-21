@@ -90,6 +90,8 @@ sealed interface BridgeEvent {
         override fun toString() = "FollowGiven(port=$port, token=[redacted])"
     }
     data class FollowStopped(val wasOpen: Boolean) : BridgeEvent
+    /** The shown hub looks to need a move. [go] is `hand_over`, `take_over` or `none` (withdrawn); [text] is the plain words. */
+    data class HubAdvice(val go: String, val why: String, val text: String) : BridgeEvent
     /** A paired follower asks this phone to let go of HQ: turn it down, take a last backup, answer with `handover_ready`. */
     data object HandoverAsked : BridgeEvent
     /** The phone HQ was asked of answered: [ok] when it let go, otherwise [reason] in plain words. */
@@ -145,6 +147,7 @@ object BridgeWire {
             "follow_allowed" -> BridgeEvent.FollowAllowed(o.optString("id"), o.optBoolean("allow"), o.optBoolean("restart"))
             "follow_given" -> BridgeEvent.FollowGiven(o.optInt("port"), o.optString("token"))
             "follow_stopped" -> BridgeEvent.FollowStopped(o.optBoolean("was_open"))
+            "hub_advice" -> BridgeEvent.HubAdvice(o.optString("move", "none"), o.optString("why"), o.optString("text"))
             "handover_asked" -> BridgeEvent.HandoverAsked
             "handover_result" -> BridgeEvent.HandoverResult(o.optBoolean("ok"), o.optString("reason"))
             "warm_copy" -> BridgeEvent.WarmCopy(o.optString("name"), o.optLong("size"), o.optLong("modified"), o.optBoolean("new"))

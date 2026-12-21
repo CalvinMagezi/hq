@@ -154,7 +154,7 @@ and wait for the owner's card.
 Built so far (unit tested only, nothing run on the two phones except slices 3 and 4): 1 to 4;
 5 as `hub-state` (the bridge service and the app's power file, no route into `machines`);
 6 as `warm_pull` and the app's rhythm and "Make this phone the HQ"; 8 as `hub-handover` and
-"Move HQ to this phone". Slice 7 (the lease loop and the advice card) is not built.
+"Move HQ to this phone". Slice 7 is built in part: the follower asks the hub every 20 seconds and tells the owner when a move is called for (`bridge_watch.rs`, a line in Pair a device); the lease loop, the Mac or edge as tie-breaker and "take over by itself" are not.
 
 Slices 3 and 4 alone deliver goal 1. Slices 5 to 8 deliver goals 2 and 3.
 

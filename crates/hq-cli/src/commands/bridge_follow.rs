@@ -161,9 +161,10 @@ impl Control {
         }
     }
 
-    async fn ask_hub(&self, id: &str, wait: Duration) -> Result<(u16, String)> {
+    async fn ask_hub(self: &Arc<Self>, id: &str, wait: Duration) -> Result<(u16, String)> {
         let peer: EndpointId = id.parse().map_err(|_| anyhow!("that is not a device id"))?;
         let peer = peer.to_string();
+        let peer_key = peer.clone();
         if !peers::is_paired(self.bridge.db(), &peer)? {
             bail!("that device is not paired with this phone");
         }
@@ -191,6 +192,7 @@ impl Control {
             }
             slots.grant = Some((port, grant.web_token.clone()));
         }
+        self.start_hub_watch(peer_key);
         Ok((port, grant.web_token))
     }
 
@@ -199,6 +201,9 @@ impl Control {
         let (task, ask) = {
             let mut slots = self.slots.lock().unwrap();
             slots.grant = None;
+            if let Some(watch) = slots.watch.take() {
+                watch.abort();
+            }
             (slots.follow.take(), slots.follow_ask.take())
         };
         if let Some(ask) = ask {
