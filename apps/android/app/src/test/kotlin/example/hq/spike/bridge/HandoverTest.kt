@@ -3,6 +3,7 @@ package example.hq.spike.bridge
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -53,5 +54,34 @@ class HandoverTest {
         assertTrue(Handover.isActive("active\n"))
         assertFalse(Handover.isActive("standby"))
         assertFalse(Handover.isActive(null))
+    }
+}
+
+/** What the shown hub's watch tells the app (crates/hq-cli/src/commands/bridge_watch.rs). */
+class HubAdviceTest {
+    private fun fold(vararg events: BridgeEvent, from: BridgeState = BridgeState(running = true)) =
+        events.fold(from) { s, e -> BridgeReducer.reduce(s, e, 1_000_000L) }
+
+    @Test fun anAdviceIsReadShownAndWithdrawn() {
+        val e = BridgeWire.parse("""{"event":"hub_advice","move":"hand_over","why":"hub_low_battery","text":"The other phone is low."}""") as BridgeEvent.HubAdvice
+        val shown = fold(e)
+        assertEquals(HubAdviceNow("hand_over", "The other phone is low."), shown.advice)
+        val gone = BridgeWire.parse("""{"event":"hub_advice","move":"none"}""") as BridgeEvent.HubAdvice
+        assertNull(fold(gone, from = shown).advice)
+    }
+
+    @Test fun stoppingTheShownHqDropsItsAdvice() {
+        val shown = fold(BridgeEvent.HubAdvice("take_over", "hub_silent", "Not answering."))
+        assertNull(fold(BridgeEvent.FollowStopped(true), from = shown).advice)
+    }
+
+    @Test fun aPhoneSaysGoodbyeOnlyWhenKnownFlatAndUnplugged() {
+        assertTrue(PowerWatcher.flat(5, false))
+        assertFalse(PowerWatcher.flat(6, false))
+        assertFalse(PowerWatcher.flat(3, true))
+        assertFalse(PowerWatcher.flat(3, null))
+        assertFalse(PowerWatcher.flat(null, false))
+        assertEquals("""{"battery_percent":4,"on_charger":false,"goodbye":true,"at":7}""", PowerWatcher.report(4, false, 7, goodbye = true))
+        assertEquals("""{"battery_percent":15,"on_charger":false,"at":7}""", PowerWatcher.report(15, false, 7))
     }
 }

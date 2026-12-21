@@ -94,6 +94,9 @@ sealed interface FollowState {
 /** The copy of the shown HQ this phone holds: its file name, when the hub wrote it (seconds), and the last trouble getting a newer one. */
 data class WarmState(val name: String?, val modifiedSec: Long, val error: String?, val seq: Int = 0)
 
+/** A move the owner is advised to make: [go] is `hand_over` (the hub is up and low) or `take_over` (it is off or gone). */
+data class HubAdviceNow(val go: String, val text: String)
+
 /** Asking the phone that holds HQ to let go of it, for a planned move. */
 sealed interface HandoverState {
     data object Idle : HandoverState
@@ -125,6 +128,8 @@ data class BridgeState(
     val followers: Set<String> = emptySet(),
     val warm: WarmState? = null,
     val handover: HandoverState = HandoverState.Idle,
+    /** What the shown hub's state calls for, in plain words, until it is withdrawn or the hub is no longer shown. */
+    val advice: HubAdviceNow? = null,
     val line: String? = null,
     val lineIsError: Boolean = false,
 )
@@ -199,7 +204,8 @@ object BridgeReducer {
         is BridgeEvent.EdgeForgotten -> s.copy(edge = EdgeState.Idle, edgeInfo = null)
         is BridgeEvent.FollowAllowed -> s.copy(followers = if (e.allow) s.followers + e.id else s.followers - e.id)
         is BridgeEvent.FollowGiven -> s.copy(follow = FollowState.Showing((s.follow as? FollowState.Asking)?.id.orEmpty(), e.port))
-        is BridgeEvent.FollowStopped -> s.copy(follow = FollowState.Idle)
+        is BridgeEvent.FollowStopped -> s.copy(follow = FollowState.Idle, advice = null)
+        is BridgeEvent.HubAdvice -> s.copy(advice = if (e.go == "none" || e.text.isBlank()) null else HubAdviceNow(e.go, e.text))
         is BridgeEvent.WarmCopy -> s.copy(warm = WarmState(e.name, e.modified, null, (s.warm?.seq ?: 0) + 1))
         is BridgeEvent.HandoverResult -> s.copy(handover = if (e.ok) HandoverState.Granted else HandoverState.Refused(e.reason.ifBlank { "That phone would not let go of HQ." }))
         BridgeEvent.HandoverAsked -> s

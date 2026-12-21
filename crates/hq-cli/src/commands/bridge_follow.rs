@@ -16,6 +16,7 @@ use hq_db::bridge as peers;
 use hq_tools::{config_edit::commit, task_lifecycle_settings::edit_config_text};
 use serde_json::json;
 use std::path::Path;
+use std::sync::Arc;
 
 /// The service on the hub that serves its web app to paired devices.
 const WEB: &str = "web";
@@ -101,7 +102,7 @@ impl Control {
     }
 
     /// Asks the paired hub for its sign-in and opens the loopback port that reaches its web app.
-    pub(super) async fn follow_request(&self, id: String) {
+    pub(super) async fn follow_request(self: &Arc<Self>, id: String) {
         match self.open_follow(id.trim()).await {
             Ok((port, token)) => {
                 self.emit(json!({"event": "follow_given", "port": port, "token": token}))
@@ -111,9 +112,10 @@ impl Control {
         }
     }
 
-    async fn open_follow(&self, id: &str) -> Result<(u16, String)> {
+    async fn open_follow(self: &Arc<Self>, id: &str) -> Result<(u16, String)> {
         let peer: EndpointId = id.parse().map_err(|_| anyhow!("that is not a device id"))?;
         let peer = peer.to_string();
+        let peer_key = peer.clone();
         if !peers::is_paired(self.bridge.db(), &peer)? {
             bail!("that device is not paired with this phone");
         }
@@ -134,6 +136,7 @@ impl Control {
             }
             slots.grant = Some((port, grant.web_token.clone()));
         }
+        self.start_hub_watch(peer_key);
         Ok((port, grant.web_token))
     }
 
@@ -142,6 +145,9 @@ impl Control {
         let task = {
             let mut slots = self.slots.lock().unwrap();
             slots.grant = None;
+            if let Some(watch) = slots.watch.take() {
+                watch.abort();
+            }
             slots.follow.take()
         };
         let was_open = task.is_some();

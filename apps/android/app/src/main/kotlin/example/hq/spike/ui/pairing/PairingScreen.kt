@@ -388,6 +388,7 @@ private fun PeerRow(peer: BridgePeer, bridge: BridgeState, vm: PairingViewModel,
         }
         if (allowed) Body(PairingWords.FOLLOW_ALLOWED_LINE, Modifier.testTag("follow-allowed-line-$tag"))
         if (shown) {
+            bridge.advice?.let { Body(it.text, Modifier.testTag("advice-$tag")) }
             Body(PairingWords.warmLine(bridge.warm, System.currentTimeMillis()), Modifier.testTag("warm-line-$tag"))
             TextButton(onClick = { vm.askTakeOver(peer, planned = true) }, modifier = Modifier.testTag("move-$tag")) { Text(PairingWords.MOVE_BUTTON, color = Mts.Ink, style = HqType.BodySmBold) }
             TextButton(onClick = { vm.askTakeOver(peer) }, modifier = Modifier.testTag("takeover-$tag")) { Text(PairingWords.TAKEOVER_BUTTON, color = Mts.Ink, style = HqType.BodySmBold) }

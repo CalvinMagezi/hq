@@ -21,6 +21,8 @@ mod edge;
 mod follow;
 #[path = "bridge_handover.rs"]
 mod handover;
+#[path = "bridge_watch.rs"]
+mod hubwatch;
 #[path = "bridge_provision.rs"]
 mod provision;
 #[path = "bridge_warm.rs"]
@@ -191,6 +193,8 @@ struct Slots {
     follow: Option<JoinHandle<()>>,
     /// The port and web sign-in of the hub being shown, in memory only, for the warm copy.
     grant: Option<(u16, String)>,
+    /// The task that asks the shown hub how it is (`bridge_watch.rs`).
+    watch: Option<JoinHandle<()>>,
     /// The answer a follower's ask is waiting for (`bridge_handover.rs`).
     handover: Option<tokio::sync::oneshot::Sender<hq_bridge::handover::Reply>>,
     /// Pings run on their own until they answer or give up; shutdown ends the ones still going.
@@ -413,6 +417,7 @@ impl Control {
             slots.copilot.take(),
             slots.edge.take(),
             slots.follow.take(),
+            slots.watch.take(),
         ];
         slots.grant = None;
         for task in tasks.into_iter().flatten() {

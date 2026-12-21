@@ -12,3 +12,5 @@ host without term support is reported by `host.status` before the lease is turne
 Also open here: an order with no term is not fenced (a leader on an old build), the Android
 `HubService.java` and `HubConfig.java` do not read the role yet, and `instance_lock.rs` still means
 only "one daemon per vault".
+
+The follower's watch (`crates/hq-cli/src/commands/bridge_watch.rs`) uses `Tiebreak::None` and never takes over by itself: a silent hub is a question to the owner after 3 minutes. Asking the Mac or the edge as a tie-breaker, and the "take over by itself" switch, wait for this loop.

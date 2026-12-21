@@ -542,7 +542,7 @@ pub(crate) fn device_power_file() -> std::path::PathBuf {
 }
 
 /// This phone's own state from that file, read at every ask. A missing file is all unknown.
-fn own_state() -> hq_bridge::state::State {
+pub(crate) fn own_state() -> hq_bridge::state::State {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
