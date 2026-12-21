@@ -612,12 +612,16 @@ async fn handle_call_as(
     attest_caller(&mut call_args, caller.session);
     attest_actor(&mut call_args, caller.actor, caller.origin);
     // Every call has a trace id: the caller's own when it sent a `traceparent`, else a fresh one.
-    // A tool that records its own rows (field changes) and the gateway's row share it.
+    // The gateway's ledger row and the rows a tool writes itself (field changes) share it.
     let trace_id = caller
         .origin
         .and_then(|o| o.trace_id.clone())
         .unwrap_or_else(hq_db::ledger::new_trace_id);
-    if let Some(obj) = call_args.as_object_mut() {
+    // Only a transport that sends an origin (the HTTP door) hands the id on; the stdio server
+    // passes a client's arguments through exactly as sent.
+    if caller.origin.is_some()
+        && let Some(obj) = call_args.as_object_mut()
+    {
         obj.insert(hq_db::actors::TRACE_ARG.into(), json!(trace_id));
     }
     let ledger_args = ledger::digest(&call_args);
