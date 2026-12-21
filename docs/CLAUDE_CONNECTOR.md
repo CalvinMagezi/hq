@@ -220,6 +220,11 @@ disconnects, however long it sits unused. A refresh whose answer was lost on a w
 once more for 10 minutes. A refresh token used again after that ends its connection and tells
 you, since that means a copy exists somewhere else.
 
+Refresh tokens are signed with a key kept on the connection's own record, which every backup carries.
+That is what lets a phone that takes over HQ from a recent copy accept a refresh token its predecessor
+issued after the copy, so a move does not make Claude ask to connect again. A connection made, or revoked,
+in the last 15 minutes before an unplanned move is the exception.
+
 ## Troubleshooting
 
 - **Claude's redirect lands on `127.0.0.1` and shows another HQ or nothing** (phone route, Claude
