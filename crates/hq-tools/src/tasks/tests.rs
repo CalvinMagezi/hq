@@ -1237,6 +1237,70 @@ async fn a_connector_write_is_attributed_to_the_connection() {
     assert!(forged.is_err(), "only a connection writes under that name");
 }
 
+/// A key HQ can name is the author of what it writes, whatever name it types: create, claim and
+/// comment all record the proved actor. A call with no proved actor (HQ's own chat) still writes
+/// under the name it gave.
+#[tokio::test]
+async fn a_proved_actor_replaces_a_typed_name_on_task_writes() {
+    let fx = ScopeFixture::new();
+    let proved = |mut args: serde_json::Value| {
+        args[hq_db::actors::ACTOR_ARG] = json!("env:full");
+        args
+    };
+    let made = fx
+        .tool("task_create")
+        .execute(proved(json!({"title": "by a key", "created_by": "claude"})))
+        .await
+        .unwrap();
+    assert_eq!(made["created_by"], "env:full", "{made}");
+    let id = made["id"].as_str().unwrap().to_string();
+
+    let claim = fx
+        .tool("task_claim")
+        .execute(proved(json!({"task_id": id, "actor": "claude"})))
+        .await
+        .unwrap();
+    let token = claim["lease"].as_str().unwrap().to_string();
+    let held = fx
+        .db
+        .with_conn(|c| hq_db::tasks::lease_for_token(c, &token))
+        .unwrap()
+        .unwrap();
+    assert_eq!(held.actor, "env:full", "{claim}");
+
+    let comment = fx
+        .tool("task_comment_add")
+        .execute(proved(
+            json!({"task_id": id, "body": "hi", "author": "claude"}),
+        ))
+        .await
+        .unwrap();
+    assert!(comment.to_string().contains("env:full"), "{comment}");
+    assert!(!comment.to_string().contains("\"claude\""), "{comment}");
+
+    let own = fx
+        .tool("task_create")
+        .execute(json!({"title": "by hq", "created_by": "hq-chat"}))
+        .await
+        .unwrap();
+    assert_eq!(own["created_by"], "hq-chat", "{own}");
+}
+
+/// Bulk items take the proved actor from the call only.
+#[tokio::test]
+async fn bulk_items_take_the_proved_actor_from_the_call_only() {
+    let fx = ScopeFixture::new();
+    let mut args = json!({"tasks": [{"title": "a", hq_db::actors::ACTOR_ARG: "owner@forged"}]});
+    args[hq_db::actors::ACTOR_ARG] = json!("env:notes");
+    let made = fx.tool("task_create_many").execute(args).await.unwrap();
+    let task = fx
+        .tool("task_get")
+        .execute(json!({"id": made["results"][0]["id"]}))
+        .await
+        .unwrap();
+    assert_eq!(task["created_by"], "env:notes", "{task}");
+}
+
 /// A tasks-scope connector grant works its own leases like the tasks key does, under its own name.
 #[tokio::test]
 async fn a_tasks_scope_connector_can_claim_heartbeat_and_release() {
