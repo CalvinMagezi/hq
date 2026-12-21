@@ -1391,9 +1391,10 @@ mod tests {
         }
         for name in tasks_allowlist() {
             assert!(
-                ["task_", "folder_", "initiative_", "space_"]
-                    .iter()
-                    .any(|p| name.starts_with(p)),
+                *name == "work_board"
+                    || ["task_", "folder_", "initiative_", "space_"]
+                        .iter()
+                        .any(|p| name.starts_with(p)),
                 "{name} is not a task, folder, initiative or space tool"
             );
         }
