@@ -331,7 +331,7 @@ fn a_connection_lasts_past_every_old_time_limit() {
 }
 
 #[test]
-fn clearing_out_old_rows_never_drops_an_unspent_refresh_token() {
+fn clearing_out_old_rows_never_drops_a_connection() {
     let db = Database::open_memory().unwrap();
     db.with_conn(|c| {
         let first = connected(c);
@@ -340,19 +340,176 @@ fn clearing_out_old_rows_never_drops_an_unspent_refresh_token() {
         };
         let later = NOW + SPENT_REFRESH_KEEP_SECS + REUSE_GRACE_SECS + 1;
         purge_expired(c, later)?;
-        let left: Vec<String> = c
-            .prepare("SELECT token_hash FROM mcp_oauth_tokens WHERE kind = 'refresh'")?
-            .query_map([], |r| r.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
-        assert_eq!(
-            left,
-            [hash(&second.refresh_token)],
-            "the spent one is forgotten"
-        );
         assert!(matches!(
             refresh(c, &second.refresh_token, CLIENT, None, later)?,
             Refresh::Issued(_)
         ));
+        // A refresh token made before tokens were signed is a row; a spent one is forgotten and
+        // an unspent one stays however old.
+        let live = grant_row(c, "legacy-live", "hqr_old_live", NEVER, None)?;
+        let spent = grant_row(c, "legacy-spent", "hqr_old_spent", NOW, Some(NOW))?;
+        purge_expired(c, later)?;
+        let rows: Vec<String> = c
+            .prepare("SELECT token_hash FROM mcp_oauth_tokens WHERE kind = 'refresh'")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        assert_eq!(rows, [live]);
+        assert!(!rows.contains(&spent));
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A grant and one legacy (stored, random) refresh token for it; returns the token's hash.
+fn grant_row(
+    c: &Connection,
+    id: &str,
+    token: &str,
+    expires: i64,
+    rotated: Option<i64>,
+) -> Result<String> {
+    c.execute(
+        "INSERT INTO mcp_oauth_grants (id, client_id, client_name, label, grant_scope, scope,
+            resource, created_at, expires_at)
+         VALUES (?1, ?2, 'Claude', 'Claude', 'full', 'mcp', ?3, ?4, ?5)",
+        params![id, CLIENT, RESOURCE, NOW, NEVER],
+    )?;
+    c.execute(
+        "INSERT INTO mcp_oauth_tokens (token_hash, grant_id, kind, expires_at, rotated_at)
+         VALUES (?1, ?2, 'refresh', ?3, ?4)",
+        params![hash(token), id, expires, rotated],
+    )?;
+    Ok(hash(token))
+}
+
+#[test]
+fn a_hub_that_took_over_from_an_older_copy_accepts_the_newest_refresh_token() {
+    let db = Database::open_memory().unwrap();
+    db.with_conn(|c| {
+        let first = connected(c);
+        // The warm copy is taken here: the grant is at counter 1.
+        let (counter, at): (i64, i64) = c.query_row(
+            "SELECT refresh_counter, refresh_at FROM mcp_oauth_grants WHERE id = ?1",
+            params![first.grant_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        // The client carries on on the old hub: three refreshes the copy never saw.
+        let mut pair = first.clone();
+        for step in 1..=3 {
+            let Refresh::Issued(next) =
+                refresh(c, &pair.refresh_token, CLIENT, None, NOW + step * 3600)?
+            else {
+                panic!("refresh refused");
+            };
+            pair = next;
+        }
+        // The old hub is gone. The new one has the copy: counter 1, the key, nothing newer.
+        c.execute(
+            "UPDATE mcp_oauth_grants SET refresh_counter = ?2, refresh_at = ?3 WHERE id = ?1",
+            params![first.grant_id, counter, at],
+        )?;
+        c.execute("DELETE FROM mcp_oauth_tokens", [])?;
+        let now = NOW + 3 * 3600 + 60;
+        let Refresh::Issued(after) = refresh(c, &pair.refresh_token, CLIENT, None, now)? else {
+            panic!("the connection did not survive the move");
+        };
+        assert!(grant_for_access_token(c, &after.access_token, now)?.is_some());
+        // The old token of the same chain is now a copy and ends the grant, as anywhere.
+        assert!(matches!(
+            refresh(
+                c,
+                &first.refresh_token,
+                CLIENT,
+                None,
+                now + REUSE_GRACE_SECS + 1
+            )?,
+            Refresh::Reused { .. }
+        ));
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_refresh_token_nobody_signed_is_refused() {
+    let db = Database::open_memory().unwrap();
+    db.with_conn(|c| {
+        let one = connected(c);
+        let other = connected(c);
+        // The token of one grant carried over to another, a counter moved up, a tag cut short.
+        let (head, tag) = one.refresh_token.rsplit_once('.').unwrap();
+        let (id, _) = head.rsplit_once('.').unwrap();
+        for forged in [
+            one.refresh_token.replace(&one.grant_id, &other.grant_id),
+            format!("{id}.9.{tag}"),
+            format!("{head}.{}", &tag[..tag.len() - 2]),
+            format!("{head}."),
+            format!("hqr_grant-nothere.1.{tag}"),
+        ] {
+            assert_eq!(
+                refresh(c, &forged, CLIENT, None, NOW)?,
+                Refresh::Refused,
+                "{forged}"
+            );
+        }
+        // None of that hurt either connection.
+        assert!(matches!(
+            refresh(c, &one.refresh_token, CLIENT, None, NOW)?,
+            Refresh::Issued(_)
+        ));
+        assert!(matches!(
+            refresh(c, &other.refresh_token, CLIENT, None, NOW)?,
+            Refresh::Issued(_)
+        ));
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_refresh_token_made_before_signing_is_spent_once_and_answered_with_a_signed_one() {
+    let db = Database::open_memory().unwrap();
+    db.with_conn(|c| {
+        grant_row(c, "grant-legacy", "hqr_legacy_secret", NEVER, None)?;
+        let Refresh::Issued(pair) = refresh(c, "hqr_legacy_secret", CLIENT, None, NOW)? else {
+            panic!("a connection made before the change was refused");
+        };
+        assert!(pair.refresh_token.starts_with("hqr_grant-legacy."));
+        assert!(grant_for_access_token(c, &pair.access_token, NOW)?.is_some());
+        assert!(matches!(
+            refresh(c, &pair.refresh_token, CLIENT, None, NOW + 10)?,
+            Refresh::Issued(_)
+        ));
+        // The old token is spent: a copy of it a while later ends the grant.
+        assert!(matches!(
+            refresh(
+                c,
+                "hqr_legacy_secret",
+                CLIENT,
+                None,
+                NOW + REUSE_GRACE_SECS + 20
+            )?,
+            Refresh::Reused { .. }
+        ));
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_client_can_revoke_with_its_refresh_token_and_only_its_own() {
+    let db = Database::open_memory().unwrap();
+    db.with_conn(|c| {
+        let one = connected(c);
+        let two = connected(c);
+        let forged = one.refresh_token.replace(&one.grant_id, &two.grant_id);
+        assert!(!revoke_token(c, &forged, NOW)?);
+        assert!(grant_for_access_token(c, &two.access_token, NOW)?.is_some());
+        assert!(revoke_token(c, &one.refresh_token, NOW)?);
+        assert_eq!(
+            refresh(c, &one.refresh_token, CLIENT, None, NOW)?,
+            Refresh::Refused
+        );
         Ok(())
     })
     .unwrap();
@@ -513,11 +670,9 @@ fn only_hashes_are_stored() {
             .prepare("SELECT token_hash FROM mcp_oauth_tokens")?
             .query_map([], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
-        assert_eq!(stored.len(), 2);
-        for secret in [&pair.access_token, &pair.refresh_token] {
-            assert!(!stored.contains(secret));
-            assert!(stored.contains(&hash(secret)));
-        }
+        // The refresh token is signed, not stored: only the access token has a row.
+        assert_eq!(stored, [hash(&pair.access_token)]);
+        assert!(!stored.contains(&pair.access_token));
         Ok(())
     })
     .unwrap();

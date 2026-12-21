@@ -11,6 +11,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tracing::debug;
 
+use crate::ledger;
+
 /// Parameters for the `hq_discover` tool.
 #[derive(Debug, Default, Deserialize)]
 struct DiscoverArgs {
@@ -684,6 +686,7 @@ async fn handle_call_as(
     );
     attest_caller(&mut call_args, caller.session);
     attest_actor(&mut call_args, caller.actor, caller.origin);
+    let ledger_args = ledger::digest(&call_args);
     let call_result = hq_tool_api::registry::validate_and_execute(tool, call_args).await;
 
     if args.tool == PRESENCE_TOOL {
@@ -708,6 +711,24 @@ async fn handle_call_as(
             error_msg.as_deref(),
         ) {
             debug!(tool = args.tool, error = %e, "gateway: failed to record tool_usage row");
+        }
+        // The same connection and the same moment: one more row, never a second lock.
+        let who = ledger::Who {
+            actor: caller.actor.unwrap_or(UNKNOWN_ACTOR),
+            origin: caller.origin,
+        };
+        let outcome = call_result
+            .as_ref()
+            .map_err(|_| error_msg.as_deref().unwrap_or(""));
+        if let Err(e) = ledger::record(
+            conn,
+            &who,
+            &args.tool,
+            tool.is_read_only(),
+            &ledger_args,
+            outcome,
+        ) {
+            debug!(tool = args.tool, error = %e, "gateway: failed to record ledger row");
         }
         Ok(())
     });
@@ -2382,6 +2403,71 @@ mod tests {
             })
             .unwrap();
         assert_eq!(agent, "env:full");
+    }
+
+    /// A write through the gateway lands in the ledger under the transport's actor, with the
+    /// caller's own trace id and client, the task it named, and no argument values. A forged
+    /// `_hq_actor` changes nothing in it.
+    #[tokio::test]
+    async fn a_write_is_in_the_ledger_under_the_proved_actor() {
+        struct Writer;
+        #[async_trait::async_trait]
+        impl HqTool for Writer {
+            fn name(&self) -> &str {
+                "task_update"
+            }
+            fn description(&self) -> &str {
+                "write"
+            }
+            fn parameters(&self) -> serde_json::Value {
+                serde_json::json!({})
+            }
+            async fn execute(&self, _: serde_json::Value) -> anyhow::Result<serde_json::Value> {
+                Ok(serde_json::json!({"ok": true}))
+            }
+        }
+        let mut registry = ToolRegistry::new();
+        registry.register(Box::new(Writer));
+        let db = hq_db::Database::open_memory().unwrap();
+        let map = call_map(
+            "task_update",
+            serde_json::json!({"id": "WRK-7", "title": "private words", "_hq_actor": "owner@forged"}),
+        );
+        let origin = hq_db::actors::Origin {
+            agent_session: Some("as_0123".into()),
+            client: Some("gemini-cli/0.9".into()),
+            trace_id: Some("0af7651916cd43dd8448eb211c80319c".into()),
+            parent_span_id: Some("b7ad6b7169203331".into()),
+        };
+        let caller = Caller {
+            actor: Some("pr_gemini"),
+            origin: Some(&origin),
+            ..Caller::default()
+        };
+        handle_call_as(&registry, Some(&map), &db, None, caller)
+            .await
+            .unwrap();
+        let rows = db
+            .with_conn(|c| {
+                Ok(
+                    hq_db::ledger::query(c, &hq_db::ledger::Query::default(), chrono::Utc::now())?
+                        .rows,
+                )
+            })
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        let r = &rows[0];
+        assert_eq!(r.actor, "pr_gemini");
+        assert_eq!(r.kind, "write");
+        assert_eq!(r.subject_id.as_deref(), Some("WRK-7"));
+        assert_eq!(r.trace_id, "0af7651916cd43dd8448eb211c80319c");
+        assert_eq!(r.client.as_deref(), Some("gemini-cli/0.9"));
+        assert!(
+            !serde_json::to_string(&rows)
+                .unwrap()
+                .contains("private words")
+        );
+        assert!(!serde_json::to_string(&rows).unwrap().contains("forged"));
     }
 
     fn call_map(tool: &str, args: serde_json::Value) -> serde_json::Map<String, Value> {

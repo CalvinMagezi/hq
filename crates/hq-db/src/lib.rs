@@ -60,6 +60,7 @@ pub mod inbox_tidy;
 pub mod job_cards;
 pub mod lane_quota_alerts;
 pub mod lane_quota_samples;
+pub mod ledger;
 pub mod link_captures;
 pub mod mcp_connector;
 pub mod memories_owner;

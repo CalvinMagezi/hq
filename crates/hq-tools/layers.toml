@@ -127,3 +127,4 @@ vault_repair = 19
 session_search = 19
 topic_manage = 19
 topic_read = 19
+trace = 1
