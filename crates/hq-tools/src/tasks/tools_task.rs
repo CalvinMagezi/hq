@@ -907,7 +907,7 @@ impl HqTool for TaskUpdateTool {
         let entering_in_progress = patch.status.as_deref() == Some(t::STATUS_IN_PROGRESS);
         // One transaction: the status and the dependency change commit together
         // or not at all, and "previous" is read under the same write lock.
-        let (task, previous, lease_warning, queued) = self.db.call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
+        let (task, previous, lease_warning, queued, peer_review) = self.db.call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
             t::in_write_tx(c, |c| {
                 let previous = t::get_task(c, &id_for_update)?
                     .ok_or_else(|| anyhow::anyhow!("task {id_for_update} not found"))?;
@@ -915,7 +915,7 @@ impl HqTool for TaskUpdateTool {
                 // work is handed over and HQ completes it once it passes. An agent is never
                 // refused for using the word.
                 let mut patch = patch;
-                let queued = patch.status.as_deref() == Some(t::STATUS_COMPLETE)
+                let mut queued = patch.status.as_deref() == Some(t::STATUS_COMPLETE)
                     && previous.status != t::STATUS_COMPLETE
                     && t::completion_requires_verification(c, &previous)?;
                 if queued {
@@ -932,6 +932,20 @@ impl HqTool for TaskUpdateTool {
                 }
                 let actor = hints.resolve(c, &settings, Some(&previous.id))?;
                 super::tools_lease::check_lease_lock(c, &settings, &scope_args, &previous, &actor.name)?;
+                // With peer review on, an outside agent that worked a task does not finish it: a
+                // different principal does, with task_verify.
+                let mut peer_review = false;
+                if patch.status.as_deref() == Some(t::STATUS_COMPLETE)
+                    && previous.status != t::STATUS_COMPLETE
+                    && super::tools_lease::is_outside_agent(&scope_args)
+                    && t::verification_policy(c)?.peer_review_for_agents
+                    && t::task_workers(c, &previous.id)?
+                        .contains(&actor.name.trim().to_ascii_lowercase())
+                {
+                    patch.status = Some(t::STATUS_READY_FOR_REVIEW.to_string());
+                    queued = true;
+                    peer_review = true;
+                }
                 require_block_reason(&patch, &previous)?;
                 let started = entering_in_progress && previous.status != t::STATUS_IN_PROGRESS;
                 let lease_warning = lease_policy(
@@ -956,7 +970,7 @@ impl HqTool for TaskUpdateTool {
                         .ok_or_else(|| anyhow::anyhow!("task vanished after update"))?;
                 }
                 super::field_ledger::record(c, &scope_args, &actor.name, &previous, &task);
-                Ok((task, previous, lease_warning, queued))
+                Ok((task, previous, lease_warning, queued, peer_review))
             })
         }).await?;
         let became_ready_for_review = task.status == t::STATUS_READY_FOR_REVIEW
@@ -972,7 +986,17 @@ impl HqTool for TaskUpdateTool {
         if let Some(warning) = handover_warning {
             add_warning(&mut out, warning);
         }
-        if queued {
+        if peer_review {
+            out["verification_queued"] = json!(true);
+            add_warning(
+                &mut out,
+                format!(
+                    "{} is now ready_for_review, not complete: you worked on it, so a different agent has to \
+                     check it and finish it with task_verify. Link the pull request or notes that show it is done.",
+                    task.display_id
+                ),
+            );
+        } else if queued {
             out["verification_queued"] = json!(true);
             add_warning(
                 &mut out,

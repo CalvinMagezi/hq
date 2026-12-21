@@ -56,6 +56,18 @@ class FollowWireTest {
         assertTrue(fold(BridgeEvent.FollowAllowed(hub, false, true), from = allowed).followers.isEmpty())
     }
 
+    @Test fun lettingADeviceSeeHowThisPhoneIsIsItsOwnListAndCommand() {
+        val cmd = JSONObject(BridgeWire.factsAllow(hub, true))
+        assertEquals("facts_allow", cmd.getString("cmd"))
+        assertEquals(hub, cmd.getString("id"))
+        assertTrue(cmd.getBoolean("allow"))
+        val e = BridgeWire.parse("""{"event":"facts_allowed","id":"$hub","allow":true,"restart":true}""") as BridgeEvent.FactsAllowed
+        val seen = fold(e)
+        assertEquals(setOf(hub), seen.factsPeers)
+        assertTrue(seen.followers.isEmpty())
+        assertTrue(fold(BridgeEvent.FactsAllowed(hub, false, true), from = seen).factsPeers.isEmpty())
+    }
+
     @Test fun whenTheChildEndsAShownPortIsAskedForAgain() {
         val s = BridgeReducer.stopped(BridgeState(running = true, follow = FollowState.Showing(hub, 47123)))
         assertEquals(FollowState.Asking(hub), s.follow)
