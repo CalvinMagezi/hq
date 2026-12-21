@@ -151,6 +151,11 @@ and wait for the owner's card.
    and the failover rules driving it; the plain-words card after a move.
 8. **`hub_switch`**: the planned switch, end to end.
 
+Built so far (unit tested only, nothing run on the two phones except slices 3 and 4): 1 to 4;
+5 as `hub-state` (the bridge service and the app's power file, no route into `machines`);
+6 as `warm_pull` and the app's rhythm and "Make this phone the HQ"; 8 as `hub-handover` and
+"Move HQ to this phone". Slice 7 (the lease loop and the advice card) is not built.
+
 Slices 3 and 4 alone deliver goal 1. Slices 5 to 8 deliver goals 2 and 3.
 
 ## 7. Drills the owner runs on the two phones
