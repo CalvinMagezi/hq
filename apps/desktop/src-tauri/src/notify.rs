@@ -40,7 +40,7 @@ pub fn watch(app: AppHandle, terminals: Arc<Terminals>) {
             tokio::time::sleep(EVERY).await;
             tick = tick.wrapping_add(1);
             // Every other look: what waits for the person in HQ itself, from this computer's own HQ.
-            if tick % APPROVAL_EVERY == 0 {
+            if tick.is_multiple_of(APPROVAL_EVERY) {
                 look_at_approvals(&app, &terminals, &mut approvals).await;
             }
             let watching = in_front(&app);
