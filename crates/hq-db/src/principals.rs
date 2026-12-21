@@ -136,14 +136,7 @@ pub fn create(
         bail!("an agent named {id} already exists");
     }
     let key = new_key();
-    let hint: String = key
-        .chars()
-        .rev()
-        .take(4)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect();
+    let hint = key_hint(&key);
     conn.execute(
         "INSERT INTO principals (id, label, vendor, surface, profile, key_hash, key_hint)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -151,6 +144,29 @@ pub fn create(
     )?;
     let principal = get(conn, &id)?.expect("just inserted");
     Ok(Created { principal, key })
+}
+
+/// The last four characters of a key, which the owner's list shows to tell keys apart.
+fn key_hint(key: &str) -> String {
+    let tail: Vec<char> = key.chars().rev().take(4).collect();
+    tail.into_iter().rev().collect()
+}
+
+/// Give an agent a new key and end the old one at once, keeping the agent: its id, profile, state
+/// and history stay, so every record that names it still reads true. Done by hand, when a key
+/// leaks or a machine is retired; a key never ends on a timer. `None` for an agent that does not
+/// exist or is revoked (a revoked agent has nothing to rotate).
+pub fn rotate_key(conn: &Connection, id: &str) -> Result<Option<Created>> {
+    let key = new_key();
+    let changed = conn.execute(
+        "UPDATE principals SET key_hash = ?2, key_hint = ?3 WHERE id = ?1 AND state != 'revoked'",
+        params![id, hash(&key), key_hint(&key)],
+    )?;
+    if changed == 0 {
+        return Ok(None);
+    }
+    let principal = get(conn, id)?.expect("just updated");
+    Ok(Some(Created { principal, key }))
 }
 
 pub fn get(conn: &Connection, id: &str) -> Result<Option<Principal>> {
@@ -305,6 +321,35 @@ mod tests {
             assert!(!set_profile(c, "pr_a", "notes")?);
             assert!(matches!(standing(c, &a.key)?, Standing::Revoked(_)));
             assert!(!revoke(c, "pr_a")?);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn rotating_a_key_ends_the_old_one_and_keeps_the_agent() {
+        db().with_conn(|c| {
+            let a = create(c, "a", "openai", "cli-local", "agent")?;
+            let b = create(c, "b", "openai", "cli-local", "read")?;
+            pause(c, "pr_a")?;
+            let new = rotate_key(c, "pr_a")?.expect("rotated");
+            assert_ne!(new.key, a.key);
+            assert_eq!(new.principal.id, "pr_a");
+            assert_eq!(new.principal.profile, "agent");
+            assert_eq!(new.principal.state, "paused", "rotating does not resume");
+            assert!(new.key.ends_with(&new.principal.key_hint));
+            assert!(matches!(standing(c, &a.key)?, Standing::Unknown));
+            assert!(matches!(standing(c, &new.key)?, Standing::Paused(_)));
+            assert!(
+                matches!(standing(c, &b.key)?, Standing::Active(_)),
+                "another agent's key is untouched"
+            );
+            assert!(rotate_key(c, "pr_nobody")?.is_none());
+            revoke(c, "pr_a")?;
+            assert!(
+                rotate_key(c, "pr_a")?.is_none(),
+                "a revoked agent stays revoked"
+            );
             Ok(())
         })
         .unwrap();

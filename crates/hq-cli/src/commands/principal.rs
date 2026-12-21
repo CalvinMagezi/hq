@@ -32,6 +32,8 @@ pub enum PrincipalAction {
     Resume { id: String },
     /// End one agent for good: its key stops working
     Revoke { id: String },
+    /// Give one agent a new key; the old one stops working at once, the agent and its history stay
+    Rotate { id: String },
     /// Change what one agent may use: read, notes or agent
     Profile { id: String, profile: String },
 }
@@ -109,6 +111,18 @@ fn run_with_output(
         PrincipalAction::Pause { id } => change(db, &id, out, "paused", store::pause),
         PrincipalAction::Resume { id } => change(db, &id, out, "resumed", store::resume),
         PrincipalAction::Revoke { id } => change(db, &id, out, "revoked", store::revoke),
+        PrincipalAction::Rotate { id } => {
+            let id = full_id(&id);
+            let Some(made) = db.with_conn(|c| store::rotate_key(c, &id))? else {
+                bail!("no active agent {id}")
+            };
+            writeln!(
+                out,
+                "{} has a new key. The old one stopped working just now. Shown once. Put it where the agent reads it, never in a note or a chat:\n\n  {}\n",
+                made.principal.id, made.key
+            )?;
+            Ok(())
+        }
         PrincipalAction::Profile { id, profile } => {
             let id = full_id(&id);
             if db.with_conn(|c| store::set_profile(c, &id, &profile))? {
@@ -175,6 +189,39 @@ mod tests {
         let listed = run(&db, PrincipalAction::List).unwrap();
         assert!(listed.contains("pr_codex-laptop") && listed.contains("active"));
         assert!(!listed.contains(&key), "{listed}");
+    }
+
+    #[test]
+    fn rotate_prints_a_new_key_once_and_the_old_one_stops() {
+        let db = hq_db::Database::open_memory().unwrap();
+        let first = add(&db, "x").unwrap();
+        let old = first
+            .split_whitespace()
+            .find(|w| w.starts_with(store::KEY_PREFIX))
+            .unwrap()
+            .to_string();
+        let shown = run(&db, PrincipalAction::Rotate { id: "x".into() }).unwrap();
+        let new = shown
+            .split_whitespace()
+            .find(|w| w.starts_with(store::KEY_PREFIX))
+            .expect("the new key is printed")
+            .to_string();
+        assert_ne!(new, old);
+        db.with_conn(|c| {
+            assert!(matches!(
+                store::standing(c, &old)?,
+                store::Standing::Unknown
+            ));
+            assert!(matches!(
+                store::standing(c, &new)?,
+                store::Standing::Active(_)
+            ));
+            Ok(())
+        })
+        .unwrap();
+        assert!(!run(&db, PrincipalAction::List).unwrap().contains(&new));
+        run(&db, PrincipalAction::Revoke { id: "x".into() }).unwrap();
+        assert!(run(&db, PrincipalAction::Rotate { id: "x".into() }).is_err());
     }
 
     #[test]
