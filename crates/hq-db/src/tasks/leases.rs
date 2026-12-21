@@ -860,6 +860,19 @@ pub fn list_recent_work_sessions(
     Ok(rows)
 }
 
+/// The tasks `actor` holds a live (not ended) lease on, each once. Who a call is comes from the
+/// transport, so a lease held under that actor is the caller's own.
+pub fn live_task_ids_for_actor(conn: &Connection, actor: &str) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT task_id FROM task_work_sessions \
+         WHERE actor = ?1 AND ended_at IS NULL ORDER BY task_id",
+    )?;
+    let ids = stmt
+        .query_map(params![actor], |r| r.get(0))?
+        .collect::<std::result::Result<Vec<String>, _>>()?;
+    Ok(ids)
+}
+
 /// The open lease a spawned session holds, if any.
 pub fn lease_for_session(
     conn: &Connection,

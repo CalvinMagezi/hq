@@ -529,6 +529,14 @@ pub(crate) async fn call_tool(
     let Some(registry) = &state.registry else {
         return rpc_err(id, -32603, "MCP registry not initialized");
     };
+    // What the call says about itself. A client that sent no session handle is given one, and
+    // echoes it in `_meta` on its next calls so HQ can tell its sessions apart.
+    let mut origin = hq_db::actors::Origin::from_meta(params.and_then(|p| p.get("_meta")));
+    let issued = origin.agent_session.is_none().then(|| {
+        let handle = hq_db::actors::Origin::issue_handle();
+        origin.agent_session = Some(handle.clone());
+        handle
+    });
     let result = hq_mcp::gateway::dispatch_for(
         registry,
         tool_name,
@@ -540,14 +548,21 @@ pub(crate) async fn call_tool(
             connector: caller.connector,
             principal: caller.principal,
             actor: caller.actor,
+            origin: Some(&origin),
         },
     )
     .await;
     match result {
-        Ok(call_result) => rpc_ok(
-            id,
-            serde_json::to_value(&call_result).unwrap_or(json!({"content": []})),
-        ),
+        Ok(call_result) => {
+            let mut reply = serde_json::to_value(&call_result).unwrap_or(json!({"content": []}));
+            if let (Some(handle), Some(obj)) = (issued, reply.as_object_mut()) {
+                let meta = obj.entry("_meta").or_insert_with(|| json!({}));
+                if let Some(meta) = meta.as_object_mut() {
+                    meta.insert(hq_db::actors::SESSION_META_KEY.into(), json!(handle));
+                }
+            }
+            rpc_ok(id, reply)
+        }
         Err(e) => rpc_err(id, e.code.0.into(), e.message),
     }
 }
@@ -1401,7 +1416,7 @@ mod tests {
             json!({})
         }
         async fn execute(&self, args: Value) -> anyhow::Result<Value> {
-            Ok(json!({"actor": args.get(hq_db::actors::ACTOR_ARG)}))
+            Ok(json!({"actor": args.get(hq_db::actors::ACTOR_ARG), "args": args}))
         }
     }
 
@@ -1490,5 +1505,95 @@ mod tests {
             .unwrap();
         let want: Vec<&str> = cases.iter().map(|(_, _, actor)| *actor).collect();
         assert_eq!(logged, want);
+    }
+    /// With no handle a call is given one and told it in `_meta`; a client that echoes it keeps
+    /// one session, and the client name and trace id it sends reach the tool. Nothing a caller
+    /// put in the arguments for these markers survives.
+    #[tokio::test]
+    async fn a_call_gets_a_session_handle_and_its_meta_reaches_the_tool() {
+        let mut registry = ToolRegistry::new();
+        registry.register(Box::new(ActorEcho("vault_search")));
+        let vault = tempfile::TempDir::new().unwrap();
+        let state = Arc::new(
+            WsState::new(vault.path().to_path_buf(), None).with_registry(Arc::new(registry)),
+        );
+        let served = state.clone();
+        let keys = Arc::new(McpKeys::with_full(FULL));
+        let app = axum::Router::new().route(
+            "/mcp",
+            axum::routing::post(
+                move |headers: axum::http::HeaderMap, Json(body): Json<Value>| {
+                    let (state, keys) = (served.clone(), keys.clone());
+                    async move { respond(&state, &headers, body, &keys, Door::default()).await }
+                },
+            ),
+        );
+        let with_meta = |meta: Value| {
+            let mut body = call_with(
+                "vault_search",
+                json!({"_hq_agent_session": "as_forged", "_hq_client": "forged", "_hq_trace_id": "f"}),
+            );
+            body["params"]["_meta"] = meta;
+            body
+        };
+
+        // First call: no handle sent, one is issued and the tool sees it.
+        let first = rpc(&app, Some(FULL), with_meta(json!({}))).await;
+        let handle = first["result"]["_meta"]["hq/agentSession"]
+            .as_str()
+            .expect("a handle is issued")
+            .to_string();
+        assert!(
+            handle.starts_with("as_") && handle != "as_forged",
+            "{first}"
+        );
+        let seen = result_of(&first);
+        assert_eq!(
+            seen["args"]["_hq_agent_session"],
+            handle.as_str(),
+            "{first}"
+        );
+        assert_eq!(
+            seen["args"]["_hq_client"],
+            Value::Null,
+            "forged client dropped: {first}"
+        );
+        assert_eq!(seen["args"]["_hq_trace_id"], Value::Null, "{first}");
+
+        // Second call echoes it, with a client and a trace: nothing new is issued.
+        let second = rpc(
+            &app,
+            Some(FULL),
+            with_meta(json!({
+                "hq/agentSession": handle,
+                "io.modelcontextprotocol/clientInfo": {"name": "gemini-cli", "version": "0.9.1"},
+                "traceparent": "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+            })),
+        )
+        .await;
+        assert!(second["result"]["_meta"].is_null(), "{second}");
+        let seen = result_of(&second);
+        assert_eq!(
+            seen["args"]["_hq_agent_session"],
+            handle.as_str(),
+            "{second}"
+        );
+        assert_eq!(seen["args"]["_hq_client"], "gemini-cli/0.9.1", "{second}");
+        assert_eq!(
+            seen["args"]["_hq_trace_id"], "0af7651916cd43dd8448eb211c80319c",
+            "{second}"
+        );
+
+        // Both calls are one session in the log.
+        let sessions: Vec<String> = state
+            .db
+            .with_conn(|c| {
+                let mut stmt = c.prepare("SELECT session_id FROM tool_usage ORDER BY id")?;
+                Ok(stmt
+                    .query_map([], |r| r.get(0))?
+                    .collect::<Result<Vec<String>, _>>()?)
+            })
+            .unwrap();
+        assert_eq!(sessions, [handle.clone(), handle]);
     }
 }

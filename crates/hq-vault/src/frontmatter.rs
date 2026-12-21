@@ -21,7 +21,9 @@ pub(crate) fn parse(raw: &str) -> Result<(HashMap<String, serde_yaml::Value>, St
 }
 
 /// Serialize frontmatter + content back to a markdown string. YAML quoting is the serializer's, so
-/// a title with a colon in it still reads back as one value.
+/// a title with a colon in it still reads back as one value. The keys come out in one fixed order
+/// (`title`, `created`, `updated`, then the rest alphabetically) so the same note always writes the
+/// same bytes. Use [`serialize_over`] when the note already exists: it keeps what the file had.
 pub fn serialize(
     frontmatter: &HashMap<String, serde_yaml::Value>,
     content: &str,
@@ -29,9 +31,163 @@ pub fn serialize(
     if frontmatter.is_empty() {
         return Ok(content.to_string());
     }
-
-    let yaml = serde_yaml::to_string(frontmatter)?;
+    let mut yaml = String::new();
+    for key in ordered_keys(frontmatter.keys()) {
+        yaml.push_str(&entry_yaml(key, &frontmatter[key])?);
+    }
     Ok(format!("---\n{}---\n\n{}", yaml, content))
+}
+
+/// The keys of a frontmatter map in the order new keys are written: the three every note has first
+/// (`title`, `created`, `updated`), then the rest alphabetically.
+fn ordered_keys<'a>(keys: impl Iterator<Item = &'a String>) -> Vec<&'a String> {
+    const FIRST: [&str; 3] = ["title", "created", "updated"];
+    let mut keys: Vec<&String> = keys.collect();
+    keys.sort_by(|a, b| {
+        let rank = |k: &String| FIRST.iter().position(|f| f == k).unwrap_or(FIRST.len());
+        rank(a).cmp(&rank(b)).then_with(|| a.cmp(b))
+    });
+    keys
+}
+
+/// One `key: value` entry as YAML text ending in a newline (more lines for a list or a map).
+fn entry_yaml(key: &str, value: &serde_yaml::Value) -> Result<String> {
+    let mut one = serde_yaml::Mapping::new();
+    one.insert(serde_yaml::Value::String(key.to_string()), value.clone());
+    Ok(serde_yaml::to_string(&one)?)
+}
+
+/// Like [`serialize`], for a note that is being rewritten: `original` is the file as it is now.
+///
+/// What the file had stays as it was, byte for byte: the order of its keys, the comments above
+/// them, how a list was written. Only the keys whose value differs from `frontmatter` are
+/// rewritten, a key missing from `frontmatter` is removed, and a new key is added after the
+/// last one. A hand-edited note therefore keeps its shape through a tool's read, change and write.
+///
+/// When the original frontmatter is not a plain block of `key: value` entries (a flow-style map,
+/// say), or the result would not read back as `frontmatter`, this falls back to [`serialize`].
+pub fn serialize_over(
+    original: &str,
+    frontmatter: &HashMap<String, serde_yaml::Value>,
+    content: &str,
+) -> Result<String> {
+    if let Some(yaml) = patch_original(original, frontmatter) {
+        return Ok(format!("---\n{yaml}---\n\n{content}"));
+    }
+    serialize(frontmatter, content)
+}
+
+/// One top-level entry of a frontmatter block: the comment and blank lines above it, then the key
+/// line and everything indented under it. `key` is `None` for lines after the last entry.
+struct Block {
+    key: Option<String>,
+    text: String,
+    /// How many bytes of `text` are the comment and blank lines above the entry.
+    lead: usize,
+}
+
+/// The key of a top-level `key: value` line, or `None` when the line is something else.
+fn key_of(line: &str) -> Option<String> {
+    let line = line.trim_end();
+    if let Some(quote) = line.chars().next().filter(|c| matches!(c, '"' | '\'')) {
+        let rest = &line[1..];
+        let end = rest.find(quote)?;
+        let after = rest[end + 1..].trim_start();
+        return (after.starts_with(':')).then(|| rest[..end].to_string());
+    }
+    if line.starts_with(['[', '{', '?', '&', '*', '|', '>', '!', '%', '@', '`']) {
+        return None;
+    }
+    let at = if line.ends_with(':') {
+        line.len() - 1
+    } else {
+        line.find(": ")?
+    };
+    let key = line[..at].trim_end();
+    (!key.is_empty()).then(|| key.to_string())
+}
+
+fn split_blocks(yaml: &str) -> Option<Vec<Block>> {
+    let mut blocks: Vec<Block> = Vec::new();
+    let mut pending = String::new();
+    for line in yaml.split_inclusive('\n') {
+        let bare = line.trim_end_matches(['\r', '\n']);
+        if bare.trim().is_empty() || bare.starts_with('#') {
+            pending.push_str(line);
+        } else if bare.starts_with([' ', '\t']) || bare == "-" || bare.starts_with("- ") {
+            // Under the entry above: its value, or a list written without indentation.
+            let last = blocks.last_mut()?;
+            last.text.push_str(&pending);
+            pending.clear();
+            last.text.push_str(line);
+        } else {
+            let key = key_of(bare)?;
+            let lead = pending.len();
+            let mut text = std::mem::take(&mut pending);
+            text.push_str(line);
+            blocks.push(Block {
+                key: Some(key),
+                text,
+                lead,
+            });
+        }
+    }
+    if !pending.is_empty() {
+        blocks.push(Block {
+            key: None,
+            text: pending,
+            lead: 0,
+        });
+    }
+    Some(blocks)
+}
+
+/// The frontmatter text of `original` with `frontmatter` applied, or `None` when it cannot be done
+/// without risking the result.
+fn patch_original(
+    original: &str,
+    frontmatter: &HashMap<String, serde_yaml::Value>,
+) -> Option<String> {
+    let (yaml, _) = hq_core::frontmatter_utils::split_frontmatter(original.trim_start());
+    let yaml = yaml?;
+    let (old, _) = parse(original.trim_start()).ok()?;
+    let mut blocks = split_blocks(yaml)?;
+    let mut out = String::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut trailer = String::new();
+    for block in blocks.drain(..) {
+        let Some(key) = block.key.clone() else {
+            trailer = block.text;
+            continue;
+        };
+        seen.insert(key.clone());
+        match (frontmatter.get(&key), old.get(&key)) {
+            (Some(new), Some(was)) if new == was => out.push_str(&block.text),
+            (Some(new), _) => {
+                out.push_str(&block.text[..block.lead]);
+                out.push_str(&entry_yaml(&key, new).ok()?);
+            }
+            // The file has it and the new map does not: removed on purpose.
+            (None, Some(_)) => {}
+            // Something the reader did not understand as an entry: leave it alone.
+            (None, None) => out.push_str(&block.text),
+        }
+    }
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    let mut fresh: Vec<&String> = frontmatter.keys().filter(|k| !seen.contains(*k)).collect();
+    fresh = ordered_keys(fresh.into_iter());
+    for key in fresh {
+        out.push_str(&entry_yaml(key, &frontmatter[key]).ok()?);
+    }
+    out.push_str(&trailer);
+    if out.trim().is_empty() {
+        return None;
+    }
+    // Whatever was done above, the result has to read back as the map that was asked for.
+    let (back, _) = parse(&format!("---\n{out}---\n")).ok()?;
+    (back == *frontmatter).then_some(out)
 }
 
 /// A note once a frontmatter block at the start of its content is merged into its own. A block
@@ -148,6 +304,79 @@ mod tests {
         let (fm, content) = parse(raw).unwrap();
         assert!(fm.is_empty());
         assert!(content.contains("# Just markdown"));
+    }
+
+    const HAND_WRITTEN: &str = "---\n# kept by hand\nzeta: last alphabetically\ntitle: Plan\nreview_by: 2027-01-31\ntags:\n- one\n- two\naudience: private # not for drafts\n---\n\nBody.\n";
+
+    fn frontmatter_of(raw: &str) -> String {
+        hq_core::frontmatter_utils::split_frontmatter(raw)
+            .0
+            .unwrap()
+            .to_string()
+    }
+
+    #[test]
+    fn a_rewrite_with_the_same_properties_keeps_every_byte_of_them() {
+        let (fm, _) = parse(HAND_WRITTEN).unwrap();
+        let out = serialize_over(HAND_WRITTEN, &fm, "New body.\n").unwrap();
+        assert_eq!(frontmatter_of(&out), frontmatter_of(HAND_WRITTEN));
+        assert!(out.ends_with("New body.\n"));
+    }
+
+    #[test]
+    fn one_changed_property_changes_only_its_own_lines() {
+        let (mut fm, _) = parse(HAND_WRITTEN).unwrap();
+        fm.insert("title".into(), "Plan v2".into());
+        let out = serialize_over(HAND_WRITTEN, &fm, "x").unwrap();
+        let want = frontmatter_of(HAND_WRITTEN).replace("title: Plan\n", "title: Plan v2\n");
+        assert_eq!(frontmatter_of(&out), want);
+    }
+
+    #[test]
+    fn a_removed_property_goes_and_a_new_one_follows_the_last() {
+        let (mut fm, _) = parse(HAND_WRITTEN).unwrap();
+        fm.remove("review_by");
+        fm.insert("status".into(), "current".into());
+        let out = serialize_over(HAND_WRITTEN, &fm, "x").unwrap();
+        let got = frontmatter_of(&out);
+        assert!(!got.contains("review_by"), "{got}");
+        assert!(got.starts_with("# kept by hand\nzeta:"), "{got}");
+        assert!(
+            got.contains("- one\n- two\n"),
+            "list kept as written: {got}"
+        );
+        assert!(got.ends_with("status: current\n"), "{got}");
+        assert_eq!(parse(&out).unwrap().0, fm);
+    }
+
+    #[test]
+    fn a_flow_style_original_falls_back_to_a_plain_rewrite() {
+        let raw = "---\n{title: Plan, status: draft}\n---\n\nBody\n";
+        let (mut fm, _) = parse(raw).unwrap();
+        fm.insert("status".into(), "done".into());
+        let out = serialize_over(raw, &fm, "Body\n").unwrap();
+        assert_eq!(parse(&out).unwrap().0, fm);
+    }
+
+    #[test]
+    fn new_notes_write_the_same_bytes_every_time_with_title_first() {
+        let mut fm = HashMap::new();
+        for key in ["zeta", "alpha", "updated", "title", "created", "mid"] {
+            fm.insert(key.to_string(), serde_yaml::Value::String("v".into()));
+        }
+        let first = serialize(&fm, "b").unwrap();
+        for _ in 0..20 {
+            assert_eq!(serialize(&fm, "b").unwrap(), first);
+        }
+        let keys: Vec<&str> = frontmatter_of(&first)
+            .lines()
+            .map(|l| l.split(':').next().unwrap().to_string())
+            .map(|k| &*Box::leak(k.into_boxed_str()))
+            .collect();
+        assert_eq!(
+            keys,
+            ["title", "created", "updated", "alpha", "mid", "zeta"]
+        );
     }
 
     #[test]

@@ -184,7 +184,13 @@ pub fn pass_on_attestation(outer: &Value, inner: &mut Value) {
     for (key, value) in attested {
         let runtime_set = key.starts_with(NATIVE_ARG_PREFIX)
             || key == crate::harness_session::CONNECTOR_ARG
-            || key == hq_db::actors::ACTOR_ARG
+            || [
+                hq_db::actors::ACTOR_ARG,
+                hq_db::actors::SESSION_ARG,
+                hq_db::actors::CLIENT_ARG,
+                hq_db::actors::TRACE_ARG,
+            ]
+            .contains(&key.as_str())
             || key == crate::harness_session::CALLER_SESSION_ARG;
         if runtime_set {
             map.insert(key.clone(), value.clone());
@@ -222,14 +228,31 @@ pub fn leased_task(args: &Value, db: &Database) -> Option<String> {
     task_for_leases(db, &lease_ids(args))
 }
 
+/// The one task `actor` holds a live lease on, or `None` when it holds none or several. The actor
+/// is whatever the gateway proved, so the lease is the caller's own; with more than one there is
+/// no saying which a write belongs to, and nothing is guessed.
+fn leased_task_of_actor(db: &Database, actor: &str) -> Option<String> {
+    let actor = actor.to_string();
+    let tasks = db
+        .with_conn(move |conn| hq_db::tasks::live_task_ids_for_actor(conn, &actor))
+        .ok()?;
+    match tasks.as_slice() {
+        [only] => Some(only.clone()),
+        _ => None,
+    }
+}
+
 /// Work out who made the tool call whose arguments are `args`.
 pub fn resolve(args: &Value, db: &Database) -> Writer {
+    // What the client said about its own run. Recorded, not trusted for authority.
+    let agent_session = text_arg(args, hq_db::actors::SESSION_ARG).map(str::to_string);
     if let Some(label) = connector_label(args) {
+        let actor = connector_actor(label);
         return Writer {
-            actor_id: Some(connector_actor(label)),
+            task_id: leased_task_of_actor(db, &actor),
+            actor_id: Some(actor),
             source_kind: SourceKind::Agent,
-            session_id: None,
-            task_id: None,
+            session_id: agent_session,
         };
     }
     if let Some(session) = caller_session(args) {
@@ -249,6 +272,16 @@ pub fn resolve(args: &Value, db: &Database) -> Writer {
             source_kind: SourceKind::Agent,
             session_id: Some(session.to_string()),
             task_id,
+        };
+    }
+    // A key HQ can name (an environment key, a paired device) that is neither a connector nor a
+    // launched session: it used to be written as unknown.
+    if let Some(actor) = text_arg(args, hq_db::actors::ACTOR_ARG) {
+        return Writer {
+            task_id: leased_task_of_actor(db, actor),
+            actor_id: Some(actor.to_string()),
+            source_kind: SourceKind::Agent,
+            session_id: agent_session,
         };
     }
     Writer::unknown()
