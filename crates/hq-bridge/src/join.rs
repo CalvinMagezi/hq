@@ -100,6 +100,22 @@ pub(crate) fn target_from(
     Ok(target)
 }
 
+/// " through <relay host>" for the relays a ticket names, or nothing when it names none. Hosts
+/// only: no path, query or ticket text.
+fn through(relays: &[String]) -> String {
+    let mut hosts: Vec<String> = relays
+        .iter()
+        .filter_map(|r| r.parse::<iroh::RelayUrl>().ok())
+        .filter_map(|u| u.host_str().map(str::to_owned))
+        .collect();
+    hosts.dedup();
+    if hosts.is_empty() {
+        String::new()
+    } else {
+        format!(" through {}", hosts.join(", "))
+    }
+}
+
 /// The protocol names to offer, newest first: the highest version both sides speak, then the
 /// older ones they also speak, so the host's own preference decides.
 fn offered_alpns(ticket: &Ticket) -> Result<Vec<Vec<u8>>> {
@@ -156,7 +172,7 @@ pub async fn join_recording(
     };
     let conn = tokio::time::timeout(opts.connect_timeout, dial)
         .await
-        .map_err(|_| anyhow!("reaching the host timed out"))?
+        .map_err(|_| anyhow!("could not reach the host{}", through(&ticket.relays)))?
         .context("reaching the host")?;
     let alpn = conn.alpn().to_vec();
     let Some((purpose, version)) = Purpose::from_alpn(&alpn) else {
@@ -285,4 +301,17 @@ fn check_card(
         bail!("the host's identity is not the one it promised before the digits");
     }
     normalize_card(card)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::through;
+
+    #[test]
+    fn a_timeout_names_the_relay_host_and_nothing_else() {
+        let relays = vec!["https://relay.example.com/path?token=abc".to_string()];
+        assert_eq!(through(&relays), " through relay.example.com");
+        assert_eq!(through(&[]), "");
+        assert_eq!(through(&["not a url".to_string()]), "");
+    }
 }

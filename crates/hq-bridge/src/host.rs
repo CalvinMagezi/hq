@@ -655,6 +655,18 @@ impl Drop for OpenTicket {
     }
 }
 
+/// The relay mode the throwaway pairing endpoint uses for a host whose long-term endpoint runs on
+/// `configured`. A custom relay (a private one, often admitting only registered devices) would
+/// refuse the throwaway endpoint and the joining device, so the ticket would carry a relay nobody
+/// can reach. The handshake then uses the public default relays, and the long-term endpoint keeps
+/// the configured one: the host's card, sent after the digits matched, names that.
+pub fn pairing_relay_mode(configured: &RelayMode) -> RelayMode {
+    match configured {
+        RelayMode::Custom(_) => iroh::endpoint::default_relay_mode(),
+        other => other.clone(),
+    }
+}
+
 fn relay_urls(endpoint: &Endpoint) -> Vec<String> {
     endpoint
         .addr()

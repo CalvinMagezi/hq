@@ -1,0 +1,1 @@
+**Pairing works when the phone uses a private relay.** A phone set to a private relay showed a code that no other device could reach, so every join ended in "reaching the host timed out". The code now uses the public relays for the handshake only, while the phone keeps its own relay for everything after, and a join that cannot connect says which relay it tried.

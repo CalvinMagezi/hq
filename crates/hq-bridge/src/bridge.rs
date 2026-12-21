@@ -874,19 +874,24 @@ impl Bridge {
     /// Opens a pairing ticket on a throwaway endpoint made for it. The person at this machine
     /// answers the requests that arrive on `requests`. The ticket's link is `ticket.link()`.
     pub async fn open_ticket(&self, tuning: Tuning) -> Result<OpenTicket> {
-        OpenTicket::open(PairingSpec {
+        OpenTicket::open(self.pairing_spec(tuning)).await
+    }
+
+    /// The ticket's settings. Its relay is one both sides can reach, not necessarily this
+    /// machine's own (see [`host::pairing_relay_mode`]); the card still names the own one.
+    fn pairing_spec(&self, tuning: Tuning) -> PairingSpec {
+        PairingSpec {
             purpose: Purpose::Pair,
             card: self.card(),
             registrar: Arc::new(PeerRegistrar {
                 db: self.db.clone(),
             }),
             bind: any_port(&self.bind),
-            relay: self.relay.clone(),
+            relay: host::pairing_relay_mode(&self.relay),
             with_addrs: self.with_addrs,
             advertise: Vec::new(),
             tuning,
-        })
-        .await
+        }
     }
 
     /// Pairs with the machine that shows `ticket`, and on acceptance records it as a peer.
@@ -1299,6 +1304,46 @@ mod tests {
             record.lock().unwrap().push(id.to_string());
         }));
         (bridge, dir, seen)
+    }
+
+    #[test]
+    fn a_private_relay_is_not_used_for_the_pairing_handshake() {
+        let private = RelayMode::custom(["https://relay.example.com".parse().unwrap()]);
+        let pairing = host::pairing_relay_mode(&private);
+        assert_ne!(pairing, private);
+        assert!(matches!(pairing, RelayMode::Default | RelayMode::Staging));
+        assert!(!pairing.relay_map().is_empty());
+        // Everything else is left as configured.
+        assert_eq!(
+            host::pairing_relay_mode(&RelayMode::Disabled),
+            RelayMode::Disabled
+        );
+        assert_eq!(
+            host::pairing_relay_mode(&RelayMode::Default),
+            RelayMode::Default
+        );
+    }
+
+    #[tokio::test]
+    async fn a_ticket_is_opened_with_the_pairing_relay_and_the_card_keeps_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = Bridge::start(
+            BridgeConfig {
+                key: dir.path().join("bridge.key"),
+                bind: vec!["127.0.0.1:0".parse().unwrap()],
+                relay: RelayMode::Disabled,
+                name: "hub".into(),
+                with_addrs: true,
+                advertise: vec![],
+            },
+            Database::open_memory().unwrap(),
+            None,
+        )
+        .await
+        .unwrap();
+        let spec = bridge.pairing_spec(Tuning::default());
+        assert_eq!(spec.relay, host::pairing_relay_mode(&bridge.relay));
+        assert_eq!(spec.card.id, bridge.card().id);
     }
 
     /// The polls below end as soon as the answer is in; this is only for a loaded runner.

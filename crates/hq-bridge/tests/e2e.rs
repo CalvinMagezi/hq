@@ -276,6 +276,44 @@ async fn a_scanned_link_pairs_and_then_the_key_alone_reconnects_both_ways() {
     assert_eq!(open.stats.refused.load(Ordering::SeqCst), 0);
 }
 
+/// The relay the ticket carries is only for the handshake. What the phone stores for the host is the
+/// relay the host's card names, the one its long-term endpoint runs on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_paired_host_is_stored_with_its_own_relay_not_the_one_the_ticket_carried() {
+    const OWN_RELAY: &str = "https://relay.example.com/";
+    const PAIRING_RELAY: &str = "https://pairing-relay.example.net/";
+    let (host, phone) = (Machine::host().await, Machine::phone().await);
+    let mut card = host.bridge.card();
+    card.relays = vec![OWN_RELAY.to_string()];
+    let mut open = OpenTicket::open(PairingSpec {
+        purpose: Purpose::Pair,
+        card,
+        registrar: Arc::new(hq_bridge::bridge::PeerRegistrar {
+            db: host.db.clone(),
+        }),
+        bind: vec![V4.parse().unwrap()],
+        relay: RelayMode::Disabled,
+        with_addrs: true,
+        advertise: vec![],
+        tuning: tuning(),
+    })
+    .await
+    .unwrap();
+    // The ticket is dialed over loopback here; it names a different relay than the card does.
+    open.ticket.relays = vec![PAIRING_RELAY.to_string()];
+    let ticket = Ticket::parse(&open.ticket.link()).unwrap();
+    assert_eq!(ticket.relays, [PAIRING_RELAY]);
+    let answering = answer_with(open, true);
+    let result = with_timeout(phone.bridge.join(&ticket, &tuning(), |_| {}))
+        .await
+        .unwrap();
+    assert!(paired(&Ok(result)));
+    let _ = answering.await.unwrap();
+    let stored = peers::get(&phone.db, &host.id()).unwrap().unwrap();
+    assert_eq!(stored.relays, [OWN_RELAY]);
+    assert!(!stored.relays.iter().any(|r| r == PAIRING_RELAY));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_key_nobody_paired_is_closed_before_any_handler() {
     let host = Machine::host().await;
