@@ -183,6 +183,9 @@ object BridgeSupervisor {
         return true
     }
 
+    /** Forgets the answer to an earlier ask for a planned move, so the next one is waited for fresh. */
+    fun resetHandover() = flow.update { it.copy(handover = HandoverState.Asking) }
+
     /** Back to this phone's own HQ. */
     fun stopFollowing(context: Context) {
         runCatching { File(context.filesDir, FOLLOW_FILE).delete() }
@@ -331,6 +334,7 @@ object BridgeSupervisor {
             // A copy of that HQ is kept while it is shown, so this phone can take over with what it has seen.
             WarmRhythm.start(context) { send(BridgeWire.warmPull()) }
         }
+        if (event is BridgeEvent.HandoverAsked) Handover.respond(context)
         if (event is BridgeEvent.FollowStopped) {
             FollowSession.clear()
             WarmRhythm.stop()

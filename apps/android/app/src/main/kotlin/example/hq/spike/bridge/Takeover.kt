@@ -5,6 +5,7 @@ import android.net.Uri
 import example.hq.spike.HubService
 import example.hq.spike.ui.firstrun.BackupSecret
 import example.hq.spike.ui.firstrun.Restore
+import example.hq.spike.ui.firstrun.RestoreLogic
 import example.hq.spike.ui.firstrun.RestoreOutcome
 import java.io.File
 import java.io.IOException
@@ -27,6 +28,8 @@ sealed interface TakeoverOutcome {
 object Takeover {
     private const val WARM = "warm"
     private const val BACKUP_SUFFIX = ".hqbak"
+    private const val VERIFY_WAIT_MINUTES = 10L
+    private const val WRONG_SECRET_EXIT = 3
 
     /** The newest held copy, or null when none has arrived. */
     fun newestCopy(context: Context): File? =
@@ -44,6 +47,44 @@ object Takeover {
             minutes < 120 -> "$minutes minutes old"
             minutes < 48 * 60 -> "${minutes / 60} hours old"
             else -> "${minutes / (24 * 60)} days old"
+        }
+    }
+
+    /** Opens the newest held copy with [words] and checks it, without changing anything. Null when it opens, otherwise why not. */
+    fun checkWords(context: Context, words: String): String? {
+        val copy = newestCopy(context) ?: return "No copy of that HQ has arrived on this phone yet, so the words cannot be checked. Wait for one, or check that this phone is on Wi-Fi or a charger."
+        val app = context.applicationContext
+        val secret = File(app.cacheDir, "words-check")
+        return try {
+            secret.createNewFile()
+            android.system.Os.chmod(secret.path, RestoreLogic.FILE_MODE)
+            secret.writeText(RestoreLogic.wordsFileText(words))
+            val lib = File(app.applicationInfo.nativeLibraryDir, "libhq.so")
+            val home = File(app.filesDir, "hqhome")
+            val output = File(app.cacheDir, "words-check-output.txt")
+            val pb = ProcessBuilder(listOf(lib.path, "backup", "verify", copy.path, "--phrase-file", secret.path)).redirectErrorStream(true).redirectOutput(output)
+            pb.environment().apply {
+                clear()
+                putAll(RestoreLogic.env(home.path, app.cacheDir.path, File(home, "config.yaml").path, System.getenv("ANDROID_ROOT"), System.getenv("ANDROID_DATA")))
+            }
+            val child = pb.start()
+            child.outputStream.close()
+            if (!child.waitFor(VERIFY_WAIT_MINUTES, java.util.concurrent.TimeUnit.MINUTES)) {
+                child.destroyForcibly()
+                "Checking the words took too long."
+            } else if (child.exitValue() == 0) {
+                null
+            } else if (child.exitValue() == WRONG_SECRET_EXIT) {
+                app.getString(example.hq.spike.R.string.restore_wrong_words)
+            } else {
+                RestoreLogic.reason(output.readLines().takeLast(8)).ifBlank { "The words could not be checked." }
+            }
+        } catch (e: IOException) {
+            "The words could not be checked."
+        } finally {
+            runCatching { RestoreLogic.zeroInPlace(secret) }
+            secret.delete()
+            File(app.cacheDir, "words-check-output.txt").delete()
         }
     }
 

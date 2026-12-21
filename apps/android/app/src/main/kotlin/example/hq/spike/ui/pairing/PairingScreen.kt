@@ -123,7 +123,7 @@ fun PairingHost(vm: PairingViewModel, onClose: () -> Unit) {
                 PairingScreen.Follow -> Follow(vm, bridge)
             }
         }
-        if (ui.takeOverAsk != null) TakeOverDialog(ui.takingOver, onGo = vm::takeOver, onClose = { vm.askTakeOver(null) })
+        if (ui.takeOverAsk != null) TakeOverDialog(ui.takingOver, ui.planned, ui.moveStep, onGo = { words -> if (ui.planned) vm.moveHere(words) else vm.takeOver(words) }, onClose = { vm.askTakeOver(null) })
         ui.askRemove?.let { peer -> ConfirmDialog(ConfirmCopy.removeDevice(androidx.compose.ui.platform.LocalContext.current, peer.name.ifBlank { "Unnamed device" }), { vm.askRemove(null) }, vm::confirmRemove, error = ui.removeError) }
         pickPairingNotice(ui, bridge)?.let { notice ->
             Notice(notice.text, notice.isError, Modifier.align(Alignment.BottomCenter)) { vm.dismissLine(notice.source) }
@@ -389,6 +389,7 @@ private fun PeerRow(peer: BridgePeer, bridge: BridgeState, vm: PairingViewModel,
         if (allowed) Body(PairingWords.FOLLOW_ALLOWED_LINE, Modifier.testTag("follow-allowed-line-$tag"))
         if (shown) {
             Body(PairingWords.warmLine(bridge.warm, System.currentTimeMillis()), Modifier.testTag("warm-line-$tag"))
+            TextButton(onClick = { vm.askTakeOver(peer, planned = true) }, modifier = Modifier.testTag("move-$tag")) { Text(PairingWords.MOVE_BUTTON, color = Mts.Ink, style = HqType.BodySmBold) }
             TextButton(onClick = { vm.askTakeOver(peer) }, modifier = Modifier.testTag("takeover-$tag")) { Text(PairingWords.TAKEOVER_BUTTON, color = Mts.Ink, style = HqType.BodySmBold) }
         }
     }
@@ -396,14 +397,14 @@ private fun PeerRow(peer: BridgePeer, bridge: BridgeState, vm: PairingViewModel,
 
 /** Asks for the seven backup words and makes this phone the HQ from its held copy. The words stay in this dialog and the restore, nowhere else. */
 @Composable
-private fun TakeOverDialog(working: Boolean, onGo: (String) -> Unit, onClose: () -> Unit) {
+private fun TakeOverDialog(working: Boolean, planned: Boolean, step: String?, onGo: (String) -> Unit, onClose: () -> Unit) {
     var words by remember { mutableStateOf("") }
     androidx.compose.material3.AlertDialog(
         onDismissRequest = { if (!working) onClose() },
-        title = { Text(PairingWords.TAKEOVER_TITLE, style = HqType.BodyBold, color = Mts.Ink) },
+        title = { Text(if (planned) PairingWords.MOVE_TITLE else PairingWords.TAKEOVER_TITLE, style = HqType.BodyBold, color = Mts.Ink) },
         text = {
             Column {
-                Text(if (working) PairingWords.TAKEOVER_WORKING else PairingWords.TAKEOVER_WARNING, style = HqType.BodySm, color = Mts.InkMuted)
+                Text(if (working) (step ?: PairingWords.TAKEOVER_WORKING) else if (planned) PairingWords.MOVE_WARNING else PairingWords.TAKEOVER_WARNING, style = HqType.BodySm, color = Mts.InkMuted)
                 if (!working) androidx.compose.material3.OutlinedTextField(
                     value = words, onValueChange = { words = it.take(TAKEOVER_MAX_CHARS) }, minLines = 2,
                     placeholder = { Text(PairingWords.TAKEOVER_HINT) }, keyboardOptions = HqKeyboard.Secret,
@@ -411,7 +412,7 @@ private fun TakeOverDialog(working: Boolean, onGo: (String) -> Unit, onClose: ()
                 )
             }
         },
-        confirmButton = { if (!working) TextButton(onClick = { onGo(words.also { words = "" }) }, enabled = words.isNotBlank()) { Text(PairingWords.TAKEOVER_GO, style = HqType.BodyBold, color = Mts.BrandBlue) } },
+        confirmButton = { if (!working) TextButton(onClick = { onGo(words.also { words = "" }) }, enabled = words.isNotBlank()) { Text(if (planned) PairingWords.MOVE_BUTTON else PairingWords.TAKEOVER_GO, style = HqType.BodyBold, color = Mts.BrandBlue) } },
         dismissButton = { if (!working) TextButton(onClick = onClose) { Text(PairingWords.RELAY_CANCEL, style = HqType.BodyBold, color = Mts.InkMuted) } },
         containerColor = Mts.Surface100,
     )
