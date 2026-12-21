@@ -51,6 +51,18 @@ pub fn spark_readonly_allowlist() -> &'static [&'static str] {
 /// compact JSON, since a cut reply cannot be parsed.
 const PRESENCE_TOOL: &str = "hq_presence";
 
+/// The gateway tool that runs any tool the key reaches. The original name, kept working.
+pub const CALL_TOOL: &str = "hq_call";
+/// Runs a tool that changes nothing, and is listed with `readOnlyHint`.
+pub const READ_TOOL: &str = "hq_read";
+/// Runs any tool the key reaches, and is listed as a tool that may change things.
+pub const WRITE_TOOL: &str = "hq_write";
+
+/// Whether `name` is one of the three gateway tools that run a registry tool.
+pub fn runs_a_tool(name: &str) -> bool {
+    matches!(name, CALL_TOOL | READ_TOOL | WRITE_TOOL)
+}
+
 /// Everything the presence key (`AGENTHQ_PRESENCE_API_KEY`) opens.
 pub fn presence_allowlist() -> &'static [&'static str] {
     traits::names(Trait::KeyPresence)
@@ -187,18 +199,57 @@ pub fn create_gateway_tools_scoped(registry: &ToolRegistry, allowed: Option<&[&s
         "required": ["tool"]
     });
 
-    vec![
+    use rmcp::model::ToolAnnotations;
+    let mut tools = vec![
         Tool::new(
             "hq_discover",
             "Discover available Agent-HQ tools. With no arguments, returns an index of every tool by category with a one-line summary. With category and/or query, returns the best matches ranked, each with its call shape (* required, ? optional); pass detail true or a tool's exact name for the full parameter schema.",
             rmcp::model::object(discover_schema),
+        )
+        .annotate(
+            ToolAnnotations::new()
+                .read_only(true)
+                .destructive(false)
+                .idempotent(true)
+                .open_world(false),
         ),
         Tool::new(
-            "hq_call",
-            "Call any Agent-HQ tool by name with arguments. Use hq_discover first to find available tools and their parameter schemas.",
-            rmcp::model::object(call_schema),
+            READ_TOOL,
+            "Run an Agent-HQ tool that only reads (search, read, list, status). Refuses any tool that could change something: use hq_write for those. Find tools and their parameters with hq_discover.",
+            rmcp::model::object(call_schema.clone()),
+        )
+        .annotate(
+            ToolAnnotations::new()
+                .read_only(true)
+                .destructive(false)
+                .idempotent(true)
+                .open_world(false),
         ),
-    ]
+    ];
+    // A key that reaches only read tools has nothing to write with.
+    let reads_only = allowed.is_some_and(|a| a.iter().all(|t| traits::has(t, Trait::ReadOnly)));
+    if !reads_only {
+        tools.push(
+            Tool::new(
+                WRITE_TOOL,
+                "Run any Agent-HQ tool you may use, including ones that create, change or send things. Use hq_read for tools that only read. Find tools and their parameters with hq_discover.",
+                rmcp::model::object(call_schema.clone()),
+            )
+            .annotate(
+                ToolAnnotations::new()
+                    .read_only(false)
+                    .destructive(true)
+                    .idempotent(false)
+                    .open_world(true),
+            ),
+        );
+    }
+    tools.push(Tool::new(
+        CALL_TOOL,
+        "Call any Agent-HQ tool by name with arguments (the same as hq_write, for older clients). Use hq_discover first to find available tools and their parameter schemas.",
+        rmcp::model::object(call_schema),
+    ));
+    tools
 }
 
 /// Count one tool-finding event in the local routing table. Best effort, like the usage log: a
@@ -447,6 +498,7 @@ pub async fn dispatch_as(
         principal,
         actor: None,
         origin: None,
+        read_only: false,
     };
     dispatch_for(registry, name, arguments, db, allowed, caller).await
 }
@@ -476,9 +528,20 @@ pub async fn dispatch_for(
             }
             result
         }),
-        "hq_call" => handle_call_as(registry, arguments, db, allowed, caller).await,
+        // `hq_call` is the first form and stays for every client and prompt written for it. The
+        // other two are the same call with a name a client can tell apart: `hq_read` carries
+        // `readOnlyHint` (a client that honours it runs it without asking) and refuses any tool
+        // that is not read-only, so the hint is a promise the server keeps.
+        CALL_TOOL | WRITE_TOOL => handle_call_as(registry, arguments, db, allowed, caller).await,
+        READ_TOOL => {
+            let caller = Caller {
+                read_only: true,
+                ..caller
+            };
+            handle_call_as(registry, arguments, db, allowed, caller).await
+        }
         other => Err(ErrorData::invalid_params(
-            format!("unknown tool: {other}. Use hq_discover or hq_call."),
+            format!("unknown tool: {other}. Use hq_discover, hq_read or hq_write."),
             None,
         )),
     };
@@ -516,6 +579,9 @@ pub struct Caller<'a> {
     pub actor: Option<&'a str>,
     /// What the call said about itself in `_meta`: agent session, client, trace id.
     pub origin: Option<&'a hq_db::actors::Origin>,
+    /// The call came in through `hq_read`: only tools that change nothing run (see
+    /// [`Trait::ReadOnly`]). Set by [`dispatch_for`], never by a transport.
+    pub read_only: bool,
 }
 
 /// What a call with no actor is logged as: the stdio server and old callers.
@@ -569,6 +635,15 @@ async fn handle_call_as(
             );
             ErrorData::invalid_params(format!("unknown tool: {}.{suggestion}", args.tool), None)
         })?;
+    if caller.read_only && !traits::has(&args.tool, Trait::ReadOnly) {
+        return Err(ErrorData::invalid_params(
+            format!(
+                "{} can change things, so it does not run through hq_read. Call it through hq_write.",
+                args.tool
+            ),
+            None,
+        ));
+    }
 
     let mut call_args = args.args.unwrap_or(json!({}));
     if call_args.is_null() {
@@ -2539,8 +2614,69 @@ mod tests {
             })
         );
         let tools = serde_json::to_value(create_gateway_tools(&registry)).unwrap();
-        assert_eq!(tools[1]["name"], "hq_call");
-        assert_eq!(tools[1].as_object().unwrap().len(), 3);
+        // `hq_call` stays last and unannotated, as older clients know it.
+        assert_eq!(tools[3]["name"], "hq_call");
+        assert_eq!(tools[3].as_object().unwrap().len(), 3);
+        assert_eq!(tools[1]["name"], "hq_read");
+        assert_eq!(tools[1]["annotations"]["readOnlyHint"], true);
+    }
+
+    /// `hq_read` is listed with `readOnlyHint`, which a client may act on without asking. The
+    /// server keeps that promise: a tool that is not read-only does not run through it.
+    #[tokio::test]
+    async fn hq_read_runs_only_read_only_tools() {
+        let mut registry = ToolRegistry::new();
+        for name in ["vault_search", "vault_note", "task_update"] {
+            registry.register(Box::new(DummyTool { name }));
+        }
+        let db = hq_db::Database::open_memory().unwrap();
+        let ask = |tool: &str| {
+            serde_json::json!({"tool": tool})
+                .as_object()
+                .unwrap()
+                .clone()
+        };
+
+        let read = dispatch(&registry, "hq_read", Some(&ask("vault_search")), &db, None).await;
+        assert!(read.is_ok(), "{read:?}");
+        for writer in ["vault_note", "task_update"] {
+            let refused = dispatch(&registry, "hq_read", Some(&ask(writer)), &db, None)
+                .await
+                .unwrap_err();
+            assert!(refused.message.contains("hq_write"), "{}", refused.message);
+            // The same tool runs through the other two names: nothing that worked stopped working.
+            for name in ["hq_write", "hq_call"] {
+                let ran = dispatch(&registry, name, Some(&ask(writer)), &db, None).await;
+                assert!(ran.is_ok(), "{name} {writer}: {ran:?}");
+            }
+        }
+        let read_via_write =
+            dispatch(&registry, "hq_write", Some(&ask("vault_search")), &db, None).await;
+        assert!(read_via_write.is_ok(), "{read_via_write:?}");
+    }
+
+    /// A key that reaches only reading tools is not offered `hq_write`.
+    #[test]
+    fn a_read_only_key_is_not_listed_a_write_tool() {
+        let registry = ToolRegistry::new();
+        let names = |allowed: Option<&[&str]>| -> Vec<String> {
+            create_gateway_tools_scoped(&registry, allowed)
+                .iter()
+                .map(|t| t.name.to_string())
+                .collect()
+        };
+        assert_eq!(
+            names(Some(spark_readonly_allowlist())),
+            ["hq_discover", "hq_read", "hq_call"]
+        );
+        assert_eq!(
+            names(Some(notes_allowlist())),
+            ["hq_discover", "hq_read", "hq_write", "hq_call"]
+        );
+        assert_eq!(
+            names(None),
+            ["hq_discover", "hq_read", "hq_write", "hq_call"]
+        );
     }
 
     struct EchoArgs;

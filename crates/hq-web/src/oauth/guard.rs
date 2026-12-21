@@ -151,20 +151,24 @@ fn over_limit(db: &hq_db::Database, key: &str, max: i64, now: i64) -> bool {
     busy.is_err() || busy.is_ok_and(|n| n >= max)
 }
 
-/// The tool a `tools/call` runs and the arguments it runs with: for `hq_call`, the inner tool.
+/// The tool a `tools/call` runs and the arguments it runs with: for `hq_call`, `hq_read` and
+/// `hq_write`, the inner tool.
 struct Call {
     tool: String,
     args: Value,
     digest: String,
-    /// Only `hq_call` runs a registry tool; any other name is a gateway tool or refused.
+    /// Only the three gateway call tools run a registry tool; any other name is `hq_discover` or
+    /// refused. The owner's approval rules apply to a tool whichever of the three names it came by.
     via_hq_call: bool,
+    /// It came in as `hq_read`, which the gateway refuses for any tool that is not read-only.
+    through_read: bool,
 }
 
 impl Call {
     fn of(body: &Value) -> Self {
         let params = &body["params"];
         let outer = params["name"].as_str().unwrap_or_default();
-        let via_hq_call = outer == "hq_call";
+        let via_hq_call = hq_mcp::gateway::runs_a_tool(outer);
         let (tool, args) = if via_hq_call {
             let inner = &params["arguments"];
             let args = match &inner["args"] {
@@ -182,6 +186,7 @@ impl Call {
             args,
             digest,
             via_hq_call,
+            through_read: outer == hq_mcp::gateway::READ_TOOL,
         }
     }
 }
@@ -215,7 +220,12 @@ async fn confirmation(
 ) -> Option<Stop> {
     let registry = state.registry.as_ref()?;
     // A tool outside the grant's scope is refused by the gateway; the owner is never asked.
+    // `hq_read` of a tool that can change things is refused by the gateway, so the owner is not
+    // asked about a call that cannot run.
+    let refused_unread = call.through_read
+        && !hq_tool_api::traits::has(&call.tool, hq_tool_api::traits::Trait::ReadOnly);
     let gated = call.via_hq_call
+        && !refused_unread
         && allowed.is_none_or(|a| a.contains(&call.tool.as_str()))
         && hq_mcp::gateway::needs_owner_confirmation(registry, &call.tool, &call.args);
     if !gated {

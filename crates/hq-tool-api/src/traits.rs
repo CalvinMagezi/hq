@@ -105,6 +105,10 @@ pub enum Trait {
     /// Runs a change only with the owner-approval secret (`hq_tools::owner_attestation`), which the
     /// approval layer sets after the owner approves exactly that call. The tool refuses without it.
     OwnerAttested,
+    /// Changes nothing anywhere: the gateway's `hq_read` runs only these, and a client that
+    /// honours `readOnlyHint` (ChatGPT, Gemini) runs them without asking. The server enforces it,
+    /// so the hint is never taken on trust.
+    ReadOnly,
 }
 
 impl Trait {
@@ -146,6 +150,7 @@ impl Trait {
         Trait::EagerPhone,
         Trait::CapabilityFloor,
         Trait::OwnerAttested,
+        Trait::ReadOnly,
     ];
 
     /// The trait as one word in snake case (`UntrustedSource` is `untrusted_source`), for output a
@@ -243,6 +248,41 @@ mod tests {
             for t in *traits {
                 assert!(own.insert(*t), "{name} lists {t:?} twice");
             }
+        }
+    }
+
+    /// `hq_read` runs these without asking and ChatGPT or Gemini will too, so a row that also
+    /// writes, sends, starts or asks for approval is a mistake in the table.
+    #[test]
+    fn a_read_only_tool_changes_nothing() {
+        let changes = [
+            Trait::VaultWrite,
+            Trait::TaskWrite,
+            Trait::ZoneB,
+            Trait::ZoneC,
+            Trait::ConnectorConfirm,
+            Trait::Outward,
+            Trait::Export,
+            Trait::NarrowedStart,
+            Trait::WatchStarting,
+            Trait::InferredOnly,
+            Trait::DialogAnswer,
+            Trait::ReadOnlyDenied,
+            Trait::OwnerAttested,
+        ];
+        let reads = names(Trait::ReadOnly);
+        assert!(reads.len() >= 30, "the read-only list shrank: {reads:?}");
+        for name in reads {
+            for t in changes {
+                assert!(!has(name, t), "{name} is read-only but also {t:?}");
+            }
+        }
+        // Everything the read key reaches is read-only: that is what the key is for.
+        for name in names(Trait::KeyRead) {
+            assert!(
+                has(name, Trait::ReadOnly),
+                "{name} is on the read key but not ReadOnly"
+            );
         }
     }
 

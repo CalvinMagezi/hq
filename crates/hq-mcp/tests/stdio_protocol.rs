@@ -188,14 +188,14 @@ async fn newer_client_protocol_is_answered_with_the_pinned_version() {
 }
 
 #[tokio::test]
-async fn tools_list_is_exactly_the_two_gateway_tools() {
+async fn tools_list_is_exactly_the_gateway_tools() {
     let (mut client, _) = initialized_client().await;
     let reply = client.request(2, "tools/list", json!({})).await;
     let result_keys: Vec<&String> = reply["result"].as_object().unwrap().keys().collect();
     assert_eq!(result_keys, ["tools"]);
     let tools = reply["result"]["tools"].as_array().unwrap();
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["hq_discover", "hq_call"]);
+    assert_eq!(names, ["hq_discover", "hq_read", "hq_write", "hq_call"]);
     assert_eq!(tools[0]["inputSchema"]["type"], "object");
     assert!(
         tools[0]["inputSchema"]["properties"]["category"]["description"]
@@ -205,13 +205,23 @@ async fn tools_list_is_exactly_the_two_gateway_tools() {
     );
     assert_eq!(tools[1]["inputSchema"]["required"], json!(["tool"]));
     for tool in tools {
-        let keys: Vec<&String> = tool.as_object().unwrap().keys().collect();
-        assert_eq!(
-            keys,
-            ["description", "inputSchema", "name"],
-            "unexpected fields on {tool}"
-        );
+        let mut keys: Vec<&str> = tool
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        // `hq_call` is the original, unannotated tool; the rest say what they do.
+        let expected: &[&str] = if tool["name"] == "hq_call" {
+            &["description", "inputSchema", "name"]
+        } else {
+            &["annotations", "description", "inputSchema", "name"]
+        };
+        keys.sort_unstable();
+        assert_eq!(keys, expected, "unexpected fields on {tool}");
     }
+    assert_eq!(tools[1]["annotations"]["readOnlyHint"], true);
+    assert_eq!(tools[2]["annotations"]["readOnlyHint"], false);
 }
 
 #[tokio::test]
