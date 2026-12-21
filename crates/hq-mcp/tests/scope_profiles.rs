@@ -114,6 +114,36 @@ async fn the_read_profile_reads_and_nothing_else() {
     }
 }
 
+/// `docs/CLAUDE_CONNECTOR.md` promises that a read grant can read tasks. A look-only agent that
+/// cannot see who holds what would start work another agent already has.
+#[tokio::test]
+async fn the_read_profile_reads_tasks_but_cannot_change_or_take_one() {
+    let s = setup();
+    let read = Some(spark_readonly_allowlist());
+    for tool in ["task_list", "task_overview", "task_link_list"] {
+        let args = if tool == "task_link_list" {
+            json!({"kind": "vault_note", "ref": "Notebooks/a.md"})
+        } else {
+            json!({})
+        };
+        let got = call(&s, read, tool, args).await;
+        assert!(ran(&got), "read could not call {tool}: {got:?}");
+    }
+    for tool in [
+        "task_create",
+        "task_update",
+        "task_claim",
+        "task_next",
+        "task_heartbeat",
+        "task_release",
+        "task_comment_add",
+        "task_delete",
+        "task_link_add",
+    ] {
+        assert_missing(call(&s, read, tool, json!({})).await, tool, "read");
+    }
+}
+
 #[tokio::test]
 async fn the_notes_profile_writes_notes_and_files_tasks_and_nothing_more() {
     let s = setup();
