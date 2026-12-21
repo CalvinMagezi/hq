@@ -62,6 +62,7 @@ fn tool_label(tool: &str) -> &'static str {
         "github_write" => "Push to GitHub",
         "pr_merge" => "Merge pull requests",
         "task_delete" => "Delete a task",
+        "task_bulk" => "Delete several tasks",
         "vault_delete" => "Delete a note",
         "web_fetch" => "Open a web page",
         "calendar_create_event" => "Add a calendar event",
