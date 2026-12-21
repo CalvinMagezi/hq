@@ -1286,6 +1286,74 @@ async fn a_proved_actor_replaces_a_typed_name_on_task_writes() {
     assert_eq!(own["created_by"], "hq-chat", "{own}");
 }
 
+/// The rest of what an outside caller leaves on a task carries its proved actor too: a link, a
+/// checkpoint and the status move, whatever name it typed.
+#[tokio::test]
+async fn links_checkpoints_and_status_moves_carry_the_proved_actor() {
+    let fx = ScopeFixture::new();
+    let proved = |mut args: serde_json::Value| {
+        args[hq_db::actors::ACTOR_ARG] = json!("owner@aabbccddeeff");
+        args
+    };
+    let made = fx
+        .tool("task_create")
+        .execute(proved(json!({"title": "work"})))
+        .await
+        .unwrap();
+    let id = made["id"].as_str().unwrap().to_string();
+    let claim = fx
+        .tool("task_claim")
+        .execute(proved(json!({"task_id": id, "actor": "someone"})))
+        .await
+        .unwrap();
+    let lease = claim["lease"].as_str().unwrap().to_string();
+
+    fx.tool("task_link_add")
+        .execute(proved(json!({
+            "task_id": id, "kind": "vault_note", "ref": "Notebooks/a.md", "actor": "someone"
+        })))
+        .await
+        .unwrap();
+    fx.tool("task_heartbeat")
+        .execute(proved(json!({
+            "lease": lease, "checkpoint": {"summary": "halfway", "next_step": "finish"}
+        })))
+        .await
+        .unwrap();
+    fx.tool("task_update")
+        .execute(proved(json!({
+            "id": id, "status": "blocked", "lease": lease, "actor": "someone",
+            "blocked_reason": "waiting on a key"
+        })))
+        .await
+        .unwrap();
+
+    let (links, checkpoint, events) = fx
+        .db
+        .with_conn(|c| {
+            Ok((
+                hq_db::tasks::list_task_links(c, &id)?,
+                hq_db::tasks::latest_checkpoint(c, &id)?,
+                hq_db::tasks::list_task_events(c, &id)?,
+            ))
+        })
+        .unwrap();
+    assert!(
+        links.iter().all(|l| l.created_by == "owner@aabbccddeeff"),
+        "{links:?}"
+    );
+    assert_eq!(checkpoint.unwrap().actor, "owner@aabbccddeeff");
+    assert!(
+        events
+            .iter()
+            .any(|e| e.actor.as_deref() == Some("owner@aabbccddeeff"))
+    );
+    assert!(
+        events.iter().all(|e| e.actor.as_deref() != Some("someone")),
+        "no typed name reached the log: {events:?}"
+    );
+}
+
 /// Bulk items take the proved actor from the call only.
 #[tokio::test]
 async fn bulk_items_take_the_proved_actor_from_the_call_only() {
