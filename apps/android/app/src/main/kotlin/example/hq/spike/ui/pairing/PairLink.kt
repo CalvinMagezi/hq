@@ -26,16 +26,24 @@ object PairLink {
      * True when [link] (already through [accept]) is a code that gives model access rather than one that pairs. Only
      * picks the screen to open: `hq` reads the ticket again and refuses a code used for the wrong purpose.
      */
-    fun isGift(link: String): Boolean {
+    fun isGift(link: String): Boolean = ticket(link)?.optString("k") == GIFT_PURPOSE
+
+    /**
+     * True when [link] (already through [accept]) came from Add a phone: the phone that shows it will let this one show its HQ.
+     * A hint only, read to pick a screen and a sentence; the other phone's own list is what gives access.
+     */
+    fun addsPhone(link: String): Boolean = ticket(link)?.optBoolean("show", false) == true
+
+    /** The ticket's own fields, or null for a body that is not JSON. `hq` reads the ticket again and is the one that checks it. */
+    private fun ticket(link: String): org.json.JSONObject? {
         val body = link.trim().substringAfter("://$ROUTE/", "")
-        if (body.isEmpty()) return false
+        if (body.isEmpty()) return null
         return try {
-            val json = String(java.util.Base64.getUrlDecoder().decode(body.trimEnd('=')), Charsets.UTF_8)
-            org.json.JSONObject(json).optString("k") == GIFT_PURPOSE
+            org.json.JSONObject(String(java.util.Base64.getUrlDecoder().decode(body.trimEnd('=')), Charsets.UTF_8))
         } catch (_: IllegalArgumentException) {
-            false
+            null
         } catch (_: org.json.JSONException) {
-            false
+            null
         }
     }
 

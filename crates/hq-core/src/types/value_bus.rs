@@ -163,6 +163,11 @@ pub const DESK_WAIT_SOURCE: &str = "desk_agent_waiting";
 /// a call for being too old. It names the computer and the two builds, and it is shown on the
 /// owner's devices only. It counts against the nudge budget.
 pub const HOST_BEHIND_SOURCE: &str = "host_behind";
+/// Source of the item that says one of the owner's computers is under the free disk space it keeps,
+/// how much HQ could give back there and what that costs to get back. It names the computer and
+/// plain ids, never a path, and it is shown on the owner's devices only. It counts against the nudge
+/// budget. It offers `host_clean`, which asks once before anything is removed.
+pub const HOST_DISK_SOURCE: &str = "host_disk";
 /// Source of the morning, midday and evening briefs. Task titles are in the stored brief, so they
 /// are shown on the owner's devices only. They keep their own daily cap and back-off
 /// (`hq_core::briefs`), so they are not in the shared nudge budget: a quiet day's brief can never
@@ -173,6 +178,7 @@ pub const DEVICE_ONLY_SOURCES: &[&str] = &[
     crate::pulse::RETURN_SOURCE,
     crate::handoff::SOURCE,
     HOST_BEHIND_SOURCE,
+    HOST_DISK_SOURCE,
     DESK_WAIT_SOURCE,
     SUITE_REFRESH_SOURCE,
     VAULT_HEALTH_SOURCE,
@@ -346,6 +352,7 @@ mod tests {
         for urgent in [
             BACKUP_DIGEST_SOURCE,
             HOST_BEHIND_SOURCE,
+            HOST_DISK_SOURCE,
             LANE_QUOTA_SOURCE,
             DESK_WAIT_SOURCE,
             RULE_SUGGESTION_SOURCE,

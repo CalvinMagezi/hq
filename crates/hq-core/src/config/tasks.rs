@@ -144,6 +144,11 @@ pub struct VerificationConfig {
     /// Let a code task pass on an independent review alone when its pull request has no checks to
     /// read. Off by default: code needs machine evidence.
     pub peer_only_code: bool,
+    /// An outside agent (an agent key, a connector) that worked a task cannot complete it: its
+    /// request for `complete` becomes `ready_for_review`, and a different principal finishes it
+    /// with `task_verify`. Works whatever `mode` is, and never holds back the owner or HQ's own
+    /// helpers. Off by default.
+    pub peer_review_for_agents: bool,
     /// With no reviewer budget, pass a tier 1 task on machine evidence alone: its pull request is
     /// merged, the required checks passed on the head commit, and the diff scan raised nothing.
     /// No model reads the work and no task text leaves the machine, so this proves the change
@@ -194,6 +199,7 @@ impl Default for VerificationConfig {
             autonomy_max_disagreement: 0.10,
             autonomy_min_catch_rate: 0.90,
             peer_only_code: false,
+            peer_review_for_agents: false,
             local_pass: false,
         }
     }

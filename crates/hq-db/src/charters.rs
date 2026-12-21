@@ -102,6 +102,7 @@ impl Row {
             no_progress_turns: Some(self.no_progress_turns),
             time_limit_secs: Some(self.time_limit_secs),
             expected: self.expected.clone(),
+            walk_away: self.scope == hq_core::walk_away::SCOPE,
         })
     }
 
@@ -113,6 +114,31 @@ impl Row {
             ended: false,
         }
     }
+}
+
+/// What helpers on the given lanes have spent since `since`, in US cents, from the usage ledger
+/// rows the harness collector wrote under their session ids. The charter's metered soft line
+/// reads it (`hq_core::charter::Allowance::metered_soft_cents`).
+pub fn lane_spend_cents(db: &Database, since: i64, lanes: &[String]) -> Result<i64> {
+    if lanes.is_empty() {
+        return Ok(0);
+    }
+    let per_lane: Vec<(String, f64)> = db.with_conn(|c| {
+        let mut stmt = c.prepare(
+            "SELECT h.harness, COALESCE(SUM(o.cost_usd), 0) FROM task_outcomes o
+             JOIN harness_sessions h ON h.id = o.session_id
+             WHERE o.origin = 'harness' AND o.recorded_at >= ?1
+             GROUP BY h.harness",
+        )?;
+        let rows = stmt.query_map(params![since], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<(String, f64)>>>()?)
+    })?;
+    let usd: f64 = per_lane
+        .iter()
+        .filter(|(lane, _)| lanes.iter().any(|l| l == lane))
+        .map(|(_, usd)| usd)
+        .sum();
+    Ok((usd * 100.0).round() as i64)
 }
 
 /// Stores a new charter for `scope`, ending the one it had (a second charter is a second approval).
@@ -244,6 +270,40 @@ pub fn end(db: &Database, id: &str, why: EndWhy, now: i64) -> Result<bool> {
             params![id, now, why.as_str()],
         )?;
         Ok(n > 0)
+    })
+}
+
+/// The owner's walk-away charter in force at `now`, if any (`hq_core::walk_away`).
+pub fn walk_away_now(db: &Database, now: i64) -> Result<Option<Row>> {
+    active_for_scope(db, hq_core::walk_away::SCOPE, now)
+}
+
+/// Whether the owner is walking away at `now`. A store that cannot be read says no.
+pub fn walking_away(db: &Database, now: i64) -> bool {
+    walk_away_now(db, now).ok().flatten().is_some()
+}
+
+/// Moves a charter's end later by `extra` seconds, never past `latest` (unix seconds). Returns the
+/// new end, or `None` when the charter is not in force. The time limit grows with it, so the
+/// charter's own clock reads the same end.
+pub fn extend(db: &Database, id: &str, extra: i64, latest: i64, now: i64) -> Result<Option<i64>> {
+    db.with_conn(|c| {
+        let row: Option<(i64, i64)> = c
+            .query_row(
+                "SELECT ends_at, created_at FROM charters WHERE id = ?1 AND ended_at IS NULL AND ends_at > ?2",
+                params![id, now],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((ends_at, created_at)) = row else {
+            return Ok(None);
+        };
+        let new_end = (ends_at + extra).min(latest);
+        c.execute(
+            "UPDATE charters SET ends_at = ?2, time_limit_secs = ?3 WHERE id = ?1",
+            params![id, new_end, new_end - created_at],
+        )?;
+        Ok(Some(new_end))
     })
 }
 

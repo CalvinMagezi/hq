@@ -16,6 +16,8 @@ impl VaultClient {
         if !vault_path.exists() {
             std::fs::create_dir_all(&vault_path)?;
         }
+        // Every note writer in this process now locks across processes in this vault too.
+        crate::note_lock::bind_vault(&vault_path);
         Ok(Self { vault_path })
     }
 
@@ -35,7 +37,9 @@ impl VaultClient {
     }
 
     /// Write a note. The path must end in `.md`; returns an error for any
-    /// other extension to enforce the markdown-first vault invariant.
+    /// other extension to enforce the markdown-first vault invariant. A new note in a folder
+    /// whose slash was dropped (`Notebooks/ProjectsChamuka`) is refused with the folder it was
+    /// meant for; every note writer reaches the vault through here.
     pub fn write_note(&self, rel_path: &str, note: &Note) -> Result<()> {
         let path = std::path::Path::new(rel_path);
         if path.extension().map(|e| e != "md").unwrap_or(true) {
@@ -45,6 +49,7 @@ impl VaultClient {
                 rel_path
             );
         }
+        crate::filing::refuse_slipped_new_note(&self.vault_path, rel_path)?;
         notes::write_note(&self.vault_path, rel_path, note)
     }
 
@@ -186,5 +191,93 @@ impl VaultClient {
         let db_path = self.vault_path.join("_data").join("vault.db");
         let db_size = std::fs::metadata(&db_path).map(|m| m.len()).unwrap_or(0);
         Ok((all_notes.len(), db_size))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn note(path: &str) -> Note {
+        Note {
+            title: "T".into(),
+            content: "body".into(),
+            path: path.into(),
+            frontmatter: HashMap::new(),
+            note_type: None,
+            tags: vec![],
+            pinned: false,
+            source: None,
+            embedding_status: None,
+            created_at: None,
+            updated_at: None,
+            modified_at: chrono::Utc::now(),
+        }
+    }
+
+    const HAND_WRITTEN: &str = "---\n# kept by hand\nzeta: last alphabetically\ntitle: Plan\nreview_by: 2027-01-31\ntags:\n- one\n- two\naudience: private # not for drafts\n---\n\n# Plan\n\n## Notes\n\nold\n";
+
+    fn head(raw: &str) -> &str {
+        hq_core::frontmatter_utils::split_frontmatter(raw)
+            .0
+            .unwrap()
+    }
+
+    #[test]
+    fn read_change_and_write_keeps_the_frontmatter_as_it_was_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = VaultClient::new(dir.path().to_path_buf()).unwrap();
+        let rel = "Notebooks/Plan.md";
+        std::fs::create_dir_all(dir.path().join("Notebooks")).unwrap();
+        std::fs::write(dir.path().join(rel), HAND_WRITTEN).unwrap();
+
+        vault.patch_section(rel, "Notes", "patched").unwrap();
+        vault.append_to_note(rel, "added line", None).unwrap();
+        let mut note = vault.read_note(rel).unwrap();
+        note.content.push_str("\nmore\n");
+        vault.write_note(rel, &note).unwrap();
+
+        let raw = std::fs::read_to_string(dir.path().join(rel)).unwrap();
+        assert_eq!(head(&raw), head(HAND_WRITTEN));
+        assert!(raw.contains("patched") && raw.contains("added line") && raw.contains("more"));
+    }
+
+    #[test]
+    fn a_frontmatter_update_changes_only_the_named_properties() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = VaultClient::new(dir.path().to_path_buf()).unwrap();
+        let rel = "Notebooks/Plan.md";
+        std::fs::create_dir_all(dir.path().join("Notebooks")).unwrap();
+        std::fs::write(dir.path().join(rel), HAND_WRITTEN).unwrap();
+
+        let set = HashMap::from([("status".to_string(), serde_yaml::Value::from("current"))]);
+        vault
+            .update_frontmatter(rel, set, vec!["review_by".into()])
+            .unwrap();
+
+        let raw = std::fs::read_to_string(dir.path().join(rel)).unwrap();
+        let want = format!(
+            "{}status: current\n",
+            head(HAND_WRITTEN).replace("review_by: 2027-01-31\n", "")
+        );
+        assert_eq!(head(&raw), want);
+    }
+
+    #[test]
+    fn a_new_note_in_a_slash_dropped_folder_is_refused_and_nothing_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = VaultClient::new(dir.path().to_path_buf()).unwrap();
+        vault
+            .write_note("Notebooks/Projects/Chamuka/Plan.md", &note("p"))
+            .unwrap();
+
+        let rel = "Notebooks/ProjectsFoo/x.md";
+        let err = vault.write_note(rel, &note(rel)).unwrap_err().to_string();
+        assert!(err.contains("Notebooks/Projects/Foo"), "{err}");
+        assert!(!dir.path().join("Notebooks/ProjectsFoo").exists());
+
+        let rel = "NotebooksProjects/x.md";
+        assert!(vault.write_note(rel, &note(rel)).is_err());
+        assert!(!dir.path().join("NotebooksProjects").exists());
     }
 }

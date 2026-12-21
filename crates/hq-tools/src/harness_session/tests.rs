@@ -2891,6 +2891,37 @@ fn a_default_on_watch_past_the_driven_session_cap_starts_observing_and_says_why(
 }
 
 #[test]
+fn twenty_helpers_are_all_driven_at_the_default_cap_and_the_twenty_first_observes() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let cap = hq_core::config::AgentHostConfig::default().driven_session_cap();
+    assert_eq!(cap, 20);
+    for n in 1..=21 {
+        let id = format!("hs-t{n}");
+        seed_watched(&db, &id, Some(goal_text()));
+        db.with_conn(|c| registry::set_owner(c, &id, None)).unwrap();
+        let watch = NewWatch {
+            thread: "th-1",
+            drive: true,
+        };
+        db.with_conn(|c| start_watch_capped(c, &id, watch, cap))
+            .unwrap();
+    }
+    for n in 1..=20 {
+        assert!(
+            get_row(&db, &format!("hs-t{n}")).unwrap().drive,
+            "helper {n}"
+        );
+    }
+    let last = get_row(&db, "hs-t21").unwrap();
+    assert!(!last.drive, "the 21st waits for a slot");
+    assert!(
+        last.drive_off_reason
+            .unwrap()
+            .contains("agent_host.max_driven_sessions")
+    );
+}
+
+#[test]
 fn there_is_no_tool_that_changes_drive() {
     let db = Arc::new(Database::open_memory().unwrap());
     let names: Vec<String> = tools::create_harness_session_tools(db, None)

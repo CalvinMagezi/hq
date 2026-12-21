@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -62,37 +63,45 @@ internal fun HomeScreen(
         }
     }
 
-    Box(
-        Modifier.fillMaxSize().then(if (drawerOpen) Modifier.background(Tokens.Ground) else Modifier).semantics { testTagsAsResourceId = true }.homeGestures(
-            arrangement,
-            begin = { at ->
-                if (!minimal || (!drawerOpen && pager.currentPage == TODAY_PAGE)) {
-                    beginHomePress(at, arrangement, snapshot, pager.currentPage.toHomePage(), drawerOpen)
-                }
-            },
-            closeDrawer = closeDrawer,
-            drop = actions::drop,
-            dropWidget = actions::dropWidget,
-        ),
-    ) {
-        val swipeEnabled = !drawerOpen && !arrangement.holdingIcon &&
-            if (minimal) pager.currentPage == TODAY_PAGE else pager.currentPage != TODAY_PAGE
-        val swipe = if (swipeEnabled) Modifier.openOnSwipe(openDrawer) else Modifier
-        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(horizontal = Tokens.Inset).then(swipe)) {
-            if (!minimal || hq.acting) ActingChipSlot(hq.acting, hq.onStop)
-            if (drawerOpening != null) {
-                AppDrawer(
-                    snapshot?.apps.orEmpty(), arrangement, state, locked, drawerOpening, style,
-                    snapshot?.layout?.reduceMotion == true, closeDrawer, actions::launch,
-                )
-            } else {
-                HomePages(snapshot, state, locked, pager, arrangement, actions, openDrawer, openSearch, widgets, hq, wallpaper)
-            }
+    val appMenu = remember(arrangement, minimal) {
+        if (!minimal) null else AppMenuOpener { app, anchor ->
+            val frame = arrangement.root?.takeIf { it.isAttached && anchor.isAttached } ?: return@AppMenuOpener
+            arrangement.menu = HomePress(HomeTarget(), app, frame.localBoundingBoxOf(anchor).center)
         }
-        DraggedHomeIcon(arrangement)
-        DraggedHomeWidget(arrangement)
-        arrangement.menu?.let { HomeAppMenu(it, arrangement, actions, snapshot?.layout?.reduceMotion == true) }
+    }
+    CompositionLocalProvider(LocalAppMenu provides appMenu) {
+        Box(
+            Modifier.fillMaxSize().then(if (drawerOpen) Modifier.background(Tokens.Ground) else Modifier).semantics { testTagsAsResourceId = true }.homeGestures(
+                arrangement,
+                begin = { at ->
+                    if (!minimal || (!drawerOpen && pager.currentPage == TODAY_PAGE)) {
+                        beginHomePress(at, arrangement, snapshot, pager.currentPage.toHomePage(), drawerOpen)
+                    }
+                },
+                closeDrawer = closeDrawer,
+                drop = actions::drop,
+                dropWidget = actions::dropWidget,
+            ),
+        ) {
+            val swipeEnabled = !drawerOpen && !arrangement.holdingIcon &&
+                if (minimal) pager.currentPage == TODAY_PAGE else pager.currentPage != TODAY_PAGE
+            val swipe = if (swipeEnabled) Modifier.openOnSwipe(openDrawer) else Modifier
+            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(horizontal = Tokens.Inset).then(swipe)) {
+                if (!minimal || hq.acting) ActingChipSlot(hq.acting, hq.onStop)
+                if (drawerOpening != null) {
+                    AppDrawer(
+                        snapshot?.apps.orEmpty(), arrangement, state, locked, drawerOpening, style,
+                        snapshot?.layout?.reduceMotion == true, closeDrawer, actions::launch,
+                    )
+                } else {
+                    HomePages(snapshot, state, locked, pager, arrangement, actions, openDrawer, openSearch, widgets, hq, wallpaper)
+                }
+            }
+            DraggedHomeIcon(arrangement)
+            DraggedHomeWidget(arrangement)
+            arrangement.menu?.let { HomeAppMenu(it, arrangement, actions, snapshot?.layout?.reduceMotion == true) }
+        }
     }
     if (!minimal) {
         val visiblePages = visibility.visibleHomePages(layoutPages, style)

@@ -351,7 +351,7 @@ async fn spawn_inner(
         .any(|r| r.eq_ignore_ascii_case(&repo))
     {
         bail!(
-            "{repo} is not a repository HQ may publish to: add it to github_write.repos or pick it for HQ's GitHub App"
+            "{repo} is not a repository HQ may publish to. The owner can allow it from their phone: config_edit with key github_write.repos puts the change on a card, or they can pick it for HQ's GitHub App in Connect GitHub. Then call again"
         );
     }
     let goal = {

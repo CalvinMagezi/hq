@@ -311,6 +311,7 @@ where
         "mode": RESUME_MODE,
         "approved": mine.iter().filter(|(_, v)| *v == Verdict::Approved).count(),
         "declined": mine.iter().filter(|(_, v)| *v == Verdict::Declined).count(),
+        "allow_tools": approved_tools(&mine),
     });
     match start(thread.to_string(), prompt, meta, still_wanted).await {
         DriverStart::Started => {
@@ -351,6 +352,20 @@ where
             settle_all("retired");
         }
     }
+}
+
+/// The tools of the calls the owner approved, once each. The resumed turn lists these even when
+/// they change HQ itself (`config_edit`, `my_tool`, `host_update`...), because the model must make
+/// the approved call again and the approval cannot be spent without the tool. The gate still runs
+/// only the exact arguments that were approved.
+pub(crate) fn approved_tools(answered: &[(Parked, Verdict)]) -> Vec<String> {
+    let mut tools: Vec<String> = Vec::new();
+    for (row, v) in answered {
+        if *v == Verdict::Approved && row.tool != ASK_OWNER_TOOL && !tools.contains(&row.tool) {
+            tools.push(row.tool.clone());
+        }
+    }
+    tools
 }
 
 /// HQ's own words for the resumed turn. The arguments are quoted as data from the card.
@@ -464,6 +479,22 @@ mod tests {
             engagement: engagement.map(str::to_string),
             expires_at: Some(Utc::now() + D::hours(1)),
         }
+    }
+
+    #[test]
+    fn the_resumed_turn_gets_the_tool_of_each_approved_call_once() {
+        let call = |tool: &str| Parked {
+            tool: tool.into(),
+            ..row(3600)
+        };
+        let list = vec![
+            (call("config_edit"), Verdict::Approved),
+            (call("config_edit"), Verdict::Approved),
+            (call("my_tool"), Verdict::Declined),
+            (call(ASK_OWNER_TOOL), Verdict::Approved),
+            (call("host_update"), Verdict::Approved),
+        ];
+        assert_eq!(approved_tools(&list), ["config_edit", "host_update"]);
     }
 
     #[test]

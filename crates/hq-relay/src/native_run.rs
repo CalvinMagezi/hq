@@ -48,7 +48,12 @@ pub(crate) fn relay_session(
 ) -> (hq_agent::session::SessionConfig, PathBuf) {
     let session = hq_agent::session::SessionConfig {
         model: hq_core::config::resolve_session_model(config),
-        max_budget_usd: (!live_user).then_some(config.budget.session_cap_usd),
+        max_budget_usd: (!live_user)
+            .then_some(config.budget.session_cap_usd)
+            .flatten(),
+        max_total_tokens: (!live_user)
+            .then(|| config.budget.runaway_token_guard())
+            .flatten(),
         is_live_user_turn: live_user,
         context_meter: config.agent.context_meter,
         ..hq_agent::session::SessionConfig::default()
@@ -530,9 +535,19 @@ mod budget_tests {
     #[test]
     fn only_an_unattended_turn_has_a_per_turn_cap() {
         let config = HqConfig::default();
-        let cap = Some(config.budget.session_cap_usd);
-        assert_eq!(relay_session(&config, true).0.max_budget_usd, None);
-        assert_eq!(relay_session(&config, false).0.max_budget_usd, cap);
+        let guard = config.budget.runaway_token_guard();
+        assert!(guard.is_some());
+        let live = relay_session(&config, true).0;
+        assert_eq!((live.max_budget_usd, live.max_total_tokens), (None, None));
+        // No dollar stop by default, only the token guard.
+        let unattended = relay_session(&config, false).0;
+        assert_eq!(unattended.max_budget_usd, None);
+        assert_eq!(unattended.max_total_tokens, guard);
+        // An owner who sets a dollar cap still gets it.
+        let mut capped = config.clone();
+        capped.budget.session_cap_usd = Some(0.75);
+        assert_eq!(relay_session(&capped, false).0.max_budget_usd, Some(0.75));
+        assert_eq!(relay_session(&capped, true).0.max_budget_usd, None);
     }
 }
 

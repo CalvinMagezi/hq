@@ -1,6 +1,7 @@
 //! Core types and configuration for Agent-HQ.
 
 pub mod approval_key;
+pub mod approval_load;
 pub mod ask;
 pub mod brief_words;
 pub mod briefs;
@@ -27,8 +28,11 @@ pub mod identity;
 pub mod job_card;
 pub mod losing;
 pub mod machine;
+pub mod machine_clean;
+pub mod machine_facts;
 pub mod mailbox;
 pub mod merge_check;
+pub mod merge_on_green;
 pub mod microcompact;
 pub mod middleware;
 pub mod model_server;
@@ -43,6 +47,7 @@ pub mod pulse;
 pub mod quick_replies;
 pub mod quota;
 pub mod redact;
+pub mod restore_point;
 pub mod rule_words;
 pub mod self_management;
 pub mod sensitive;
@@ -56,6 +61,7 @@ pub mod text;
 pub mod tokens;
 pub mod tool_bundle;
 pub mod types;
+pub mod walk_away;
 pub mod work_folder;
 
 pub use config::HqConfig;

@@ -65,6 +65,12 @@ internal class HomeActions(
         arrangement.editing = false
     }
 
+    val favourites: HomeFavourites get() = repository.favourites
+
+    fun toggleFavourite(app: LaunchableApp) {
+        if (!repository.toggleFavourite(app)) showError(R.string.favourite_save_failed)
+    }
+
     val iconStyle: IconStyle get() = repository.iconStyle
 
     fun cycleIconStyle() {

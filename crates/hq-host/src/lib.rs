@@ -92,6 +92,16 @@ pub use host_git::{for_push as hardened_git_for_push, hardened as hardened_git};
 #[cfg(unix)]
 pub mod browser_logins;
 #[cfg(unix)]
+mod clean;
+#[cfg(unix)]
+mod facts;
+/// This machine's own facts now (cached a few seconds), with no host account attached. A phone hub
+/// reads its own disk, memory, load and uptime this way: it runs no terminal host to ask.
+#[cfg(unix)]
+pub fn own_facts() -> hq_core::machine_facts::MachineFacts {
+    facts::read(None)
+}
+#[cfg(unix)]
 mod integrate;
 pub mod isolation;
 #[cfg(unix)]
@@ -123,6 +133,8 @@ mod relay;
 #[cfg(unix)]
 mod report;
 #[cfg(unix)]
+mod restore;
+#[cfg(unix)]
 mod sandbox;
 #[cfg(unix)]
 mod sandbox_accounts;
@@ -135,6 +147,8 @@ mod server;
 mod session_mcp;
 #[cfg(unix)]
 mod state;
+#[cfg(unix)]
+mod term_fence;
 #[cfg(unix)]
 mod token;
 #[cfg(unix)]

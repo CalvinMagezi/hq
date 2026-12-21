@@ -513,7 +513,10 @@ async fn the_server_metadata_matches_what_claude_reads() {
     assert_eq!(m["token_endpoint"], "https://hq.example.com/oauth/token");
     assert_eq!(m["client_id_metadata_document_supported"], true);
     assert_eq!(m["code_challenge_methods_supported"], json!(["S256"]));
-    assert_eq!(m["token_endpoint_auth_methods_supported"], json!(["none"]));
+    assert_eq!(
+        m["token_endpoint_auth_methods_supported"],
+        json!(["none", "client_secret_post", "client_secret_basic"])
+    );
     assert!(m.get("registration_endpoint").is_none());
 }
 
@@ -877,3 +880,37 @@ async fn notes_are_free_to_write_and_trash_but_system_folders_ask_first() {
     assert!(text_of(&held).contains("Waiting for the owner"), "{held}");
     assert!(newest_request(&state.db).body.contains("_system/SOUL.md"));
 }
+
+/// A connector grant is logged and told to tools as `grant:<its id>`, never as a name a client
+/// chose, and two grants with the same label are two actors.
+#[tokio::test]
+async fn a_grant_is_its_own_actor() {
+    let (app, state, _vault) = app_and_db();
+    let token = full_access(&app).await;
+    let (_, _, reply) = send(
+        &app,
+        mcp(
+            &token,
+            call_with("task_get", json!({"_hq_actor": "owner@forged"})),
+        ),
+    )
+    .await;
+    let text = text_of(&reply);
+    let seen: Value = serde_json::from_str(&text).unwrap_or_default();
+    let actor = seen["_hq_actor"].as_str().unwrap_or_default().to_string();
+    assert!(actor.starts_with("grant:"), "{text}");
+    let logged: String = state
+        .db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT agent_name FROM tool_usage WHERE tool_name = 'task_get'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(logged, actor);
+}
+
+#[cfg(test)]
+mod registry;

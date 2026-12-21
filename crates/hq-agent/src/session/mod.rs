@@ -42,6 +42,9 @@ pub struct SessionConfig {
     pub fallback_model: Option<String>,
     pub self_healing: SelfHealingConfig,
     pub max_budget_usd: Option<f64>,
+    /// Runaway guard: stop when input plus output tokens over every model call reach this. A
+    /// loop guard for unattended runs, not a budget. `None` = no guard.
+    pub max_total_tokens: Option<u64>,
     /// Wall-clock limit in seconds. None = unlimited. Default = 5 hours.
     pub max_duration_secs: Option<u64>,
     pub agent_name: String,
@@ -90,6 +93,7 @@ impl Default for SessionConfig {
             fallback_model: None,
             self_healing: SelfHealingConfig::default(),
             max_budget_usd: None,
+            max_total_tokens: None,
             max_duration_secs: Some(18_000),
             agent_name: "hq".to_string(),
             background_review: true,

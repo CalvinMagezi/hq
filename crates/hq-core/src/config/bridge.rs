@@ -12,6 +12,9 @@ pub const HUB_WEB_SERVICE: &str = "web";
 pub const HUB_GATE_SERVICE: &str = "gate";
 /// The service a machine offers its model on, to its hubs only, when it shares the model.
 pub const SHARED_MODEL_SERVICE: &str = "llm";
+/// The most phones that may show one HQ.
+pub const MAX_FOLLOWERS: usize = 4;
+
 /// Where Ollama listens unless told otherwise.
 pub const DEFAULT_MODEL_SERVER: &str = "127.0.0.1:11434";
 
@@ -35,6 +38,20 @@ pub struct BridgeServicesConfig {
     /// Local ports that reach a paired device's service.
     #[serde(default)]
     pub forwards: Vec<BridgeForward>,
+
+    /// Paired phones the owner lets show this HQ: each is handed the web sign-in as the service
+    /// `hub-follow` (`docs/plans/hub-follow-and-failover.md`). Machine ids, as `hq bridge peers`
+    /// lists them. Empty: nobody. Removing an id stops new asks; the token a follower already holds
+    /// is ended by turning the web token over.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub followers: Vec<String>,
+
+    /// Paired devices that may ask this device how it is (battery, storage, memory, heat, network),
+    /// as the service `device-facts` (`docs/plans/host-state-tools.md`, slice S3). Numbers and fixed
+    /// words only; no app list, no network name, no place. Machine ids, as `hq bridge peers` lists
+    /// them. Empty: nobody. A device only reads a phone's facts when that phone lists it here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub facts_peers: Vec<String>,
 
     /// Lend this machine's model server to its hubs: the bridge offers it as the `llm` service,
     /// which only a peer pairing set up as this machine's hub (or the peer of a configured
@@ -242,6 +259,49 @@ impl BridgeServicesConfig {
                 ServiceEntry::Limited(limited) => Some(checked_peers(name, &limited.peers)?),
             };
             out.insert(name.clone(), CheckedService { target, peers });
+        }
+        Ok(out)
+    }
+
+    /// The followers, checked: each a machine id, lowercased, without repeats, at most
+    /// [`MAX_FOLLOWERS`].
+    pub fn followers(&self) -> Result<Vec<String>, String> {
+        if self.followers.len() > MAX_FOLLOWERS {
+            return Err(format!(
+                "bridge.followers: at most {MAX_FOLLOWERS} devices may show this HQ"
+            ));
+        }
+        let mut out: Vec<String> = Vec::new();
+        for p in &self.followers {
+            let id = machine_id(p).ok_or_else(|| {
+                format!(
+                    "bridge.followers: {p:?} is not a machine id (64 hex digits, `hq bridge peers`)"
+                )
+            })?;
+            if !out.contains(&id) {
+                out.push(id);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The devices that may ask for this device's facts, checked like [`Self::followers`].
+    pub fn facts_peers(&self) -> Result<Vec<String>, String> {
+        if self.facts_peers.len() > MAX_FOLLOWERS {
+            return Err(format!(
+                "bridge.facts_peers: at most {MAX_FOLLOWERS} devices may ask how this one is"
+            ));
+        }
+        let mut out: Vec<String> = Vec::new();
+        for p in &self.facts_peers {
+            let id = machine_id(p).ok_or_else(|| {
+                format!(
+                    "bridge.facts_peers: {p:?} is not a machine id (64 hex digits, `hq bridge peers`)"
+                )
+            })?;
+            if !out.contains(&id) {
+                out.push(id);
+            }
         }
         Ok(out)
     }
@@ -550,5 +610,30 @@ mod tests {
     #[test]
     fn unknown_keys_are_refused() {
         assert!(serde_yaml::from_str::<BridgeServicesConfig>("servics: {}\n").is_err());
+    }
+    #[test]
+    fn followers_are_checked_machine_ids_without_repeats() {
+        let id = "ab".repeat(32);
+        let c = parse(&format!(
+            "followers: [\"{id}\", \"{}\"]\n",
+            id.to_uppercase()
+        ));
+        assert_eq!(c.followers().unwrap(), vec![id.clone()]);
+        assert!(
+            BridgeServicesConfig::default()
+                .followers()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(parse("followers: [nope]\n").followers().is_err());
+        let many = (0..=MAX_FOLLOWERS)
+            .map(|n| format!("{n:064x}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        assert!(
+            parse(&format!("followers: [{many}]\n"))
+                .followers()
+                .is_err()
+        );
     }
 }

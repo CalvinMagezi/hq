@@ -784,6 +784,10 @@ pub(crate) enum Commands {
         site: Option<String>,
     },
 
+    /// How the tiny on-device shadow heads compare with the calls they watch (nothing acts on them)
+    #[command(subcommand)]
+    Tiny(commands::tiny::TinyAction),
+
     /// Questions with a recommended default and a deadline: create, list, answer
     #[command(subcommand)]
     Decide(commands::decide::DecideAction),
@@ -825,6 +829,10 @@ pub(crate) enum Commands {
     /// Inspect local owner-approval records (`hq approvals census`, `hq approvals stats`)
     #[command(subcommand)]
     Approvals(commands::approvals::ApprovalsAction),
+
+    /// The machine registry: `hq machines list`, `look`, `set <id> --roles ...`, `forget <id>`
+    #[command(subcommand)]
+    Machines(commands::machines::MachinesAction),
 
     /// The app lock PIN: `hq lock status`, or `hq lock clear` for a forgotten PIN
     #[command(subcommand)]

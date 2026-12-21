@@ -101,7 +101,7 @@ mod tests {
         let c = ChartersConfig::default();
         assert_eq!(
             (c.default_hours, c.helpers_at_once, c.no_progress_turns),
-            (8, 3, 3)
+            (8, 20, 3)
         );
         assert_eq!(c.allowance.reserve(), 15.0);
         assert_eq!(c.allowance.pace_to, PaceTo::Warn);

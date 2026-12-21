@@ -684,6 +684,14 @@ fn every_change_in_the_self_management_table_asks_the_owner() {
     // Tools whose card depends on the arguments, with a call that changes something.
     let by_arguments = [
         ("host_update", json!({"action": "apply", "host": "mac"})),
+        (
+            "host_clean",
+            json!({"action": "apply", "host": "mac", "ids": ["cache:npm"]}),
+        ),
+        (
+            "host_undo",
+            json!({"action": "undo", "host": "mac", "id": "r1abc"}),
+        ),
         ("desktop_mod", json!({"action": "put", "text": "{}"})),
         ("job_card", json!({"action": "start"})),
         ("charter", json!({"action": "start"})),
@@ -810,9 +818,12 @@ fn read_pull_request(repo: &str, title: &str) -> hq_tools::agent_host::MergeOutc
         url: format!("https://example.com/{repo}/pull/3"),
         head_sha: "0123456789abcdef0123456789abcdef01234567".into(),
         base: "main".into(),
+        default_branch: "main".into(),
         head_ref: "feat/x".into(),
         checks: vec!["ci".into(), "lint".into()],
         merged: false,
+        files: None,
+        exceptions: Vec::new(),
     }
 }
 

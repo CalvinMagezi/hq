@@ -151,8 +151,8 @@ Limits apply to the team: every session reachable through delegation from one ro
 agent_host:
   teams:
     max_depth: 3            # levels below the root; 1 makes every worker a leaf (1..=8)
-    max_live_per_tree: 8    # running sessions in the team, root included (2..=400)
-    max_live_children: 5    # running children of one session (1..=40)
+    max_live_per_tree: 20   # running sessions in the team, root included (2..=400)
+    max_live_children: 20   # running children of one session (1..=40)
     max_spawns_per_hour: 30 # sessions the team starts per hour, ended ones included (1..=2400)
     harnesses: []           # other agents a delegator may start, e.g. [pi, copilot-lean]
 ```

@@ -65,6 +65,30 @@ pub(crate) async fn set_cap_handler(
     }
 }
 
+/// A plain yes or no on a desk at its cap or a paused helper is the answer that card asks for:
+/// Raise or Resume for a yes, Stop for a no. The phone shows these two cards as ordinary approvals
+/// and sends `approve` or `reject`; on any other item the words are returned unchanged.
+pub(crate) fn plain_answer(db: &hq_db::Database, val_id: &str, action: &str) -> String {
+    if action != "approve" && action != "reject" {
+        return action.to_string();
+    }
+    let source = hq_db::value_items::source_and_key(db, val_id)
+        .ok()
+        .flatten()
+        .map(|(s, _)| s);
+    let yes = action == "approve";
+    match source.as_deref() {
+        Some(hq_tools::desk_cap::DESK_CAP_SOURCE) if yes => hq_tools::desk_cap::RAISE_ACTION,
+        Some(hq_tools::desk_cap::DESK_CAP_SOURCE) => hq_tools::desk_cap::STOP_ACTION,
+        Some(hq_tools::harness_session::envelope::SOURCE) if yes => {
+            crate::envelope_api::RESUME_ACTION
+        }
+        Some(hq_tools::harness_session::envelope::SOURCE) => crate::envelope_api::STOP_ACTION,
+        _ => return action.to_string(),
+    }
+    .to_string()
+}
+
 /// Refuses an action on a Sign-off item that is not the kind it belongs to. The desk buttons run
 /// only on a desk-cap item, and a pairing request can only be dismissed, never approved.
 pub(crate) fn guard(db: &hq_db::Database, val_id: &str, action: &str) -> Result<(), ApiError> {
@@ -162,5 +186,37 @@ mod tests {
         hq_db::value_items::insert(&db, &other).unwrap();
         assert!(guard(&db, &other.id, RAISE_ACTION).is_err());
         assert!(guard(&db, &other.id, "approve").is_ok());
+    }
+
+    /// The phone shows a desk at its cap and a paused helper as ordinary approvals and sends yes or
+    /// no; each is turned into the answer that card asks for, and nothing else is changed.
+    #[test]
+    fn a_plain_yes_or_no_answers_the_two_cards_the_phone_shows_as_approvals() {
+        let db = hq_db::Database::open_memory().unwrap();
+        let item = |source: &str| {
+            let it = hq_core::types::ValueItem::new(
+                source,
+                hq_core::types::ValueKind::ActionNeeded,
+                "t",
+                "b",
+            );
+            hq_db::value_items::insert(&db, &it).unwrap();
+            it.id
+        };
+        let desk = item(DESK_CAP_SOURCE);
+        let helper = item(hq_tools::harness_session::envelope::SOURCE);
+        let other = item("something");
+        assert_eq!(plain_answer(&db, &desk, "approve"), RAISE_ACTION);
+        assert_eq!(plain_answer(&db, &desk, "reject"), STOP_ACTION);
+        assert_eq!(
+            plain_answer(&db, &helper, "approve"),
+            crate::envelope_api::RESUME_ACTION
+        );
+        assert_eq!(
+            plain_answer(&db, &helper, "reject"),
+            crate::envelope_api::STOP_ACTION
+        );
+        assert_eq!(plain_answer(&db, &other, "approve"), "approve");
+        assert_eq!(plain_answer(&db, &desk, "dismiss"), "dismiss");
     }
 }

@@ -39,7 +39,7 @@ fn status_event(db: &Database, config: &HqConfig, at: i64) -> Result<Value> {
         .map(|g| {
             json!({
                 "id": g.id, "label": g.label, "client": g.client_name, "scope": g.grant_scope,
-                "last_used_at": g.last_used_at, "expires_at": g.expires_at,
+                "last_used_at": g.last_used_at,
             })
         })
         .collect();

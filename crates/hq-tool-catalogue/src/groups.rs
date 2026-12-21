@@ -46,6 +46,8 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     spec("harness_session", Surfaces::Both, harness_session).db(),
     spec("host", Surfaces::Both, host).db(),
     spec("night", Surfaces::Chat, night).db(),
+    spec("approvals_census", Surfaces::Mcp, approvals_census).db(),
+    spec("trace", Surfaces::Mcp, trace).db(),
     spec("browser", Surfaces::Chat, browser).db(),
     spec("background_turns", Surfaces::Both, background_turns).db(),
     spec("subagent_runs", Surfaces::Both, subagent_runs).db(),
@@ -211,6 +213,18 @@ fn host(s: &ToolServices) -> Tools {
 /// Can HQ be left running tonight: a read from stored facts, chat only.
 fn night(s: &ToolServices) -> Tools {
     vec![Box::new(hq_tools::night::NightReadyTool::new(s.db()))]
+}
+
+/// What asked the owner and how much, counts only: over MCP, so a helper or the CLI can read it.
+fn approvals_census(s: &ToolServices) -> Tools {
+    vec![Box::new(
+        hq_tools::approvals_census::ApprovalsCensusTool::new(s.db()),
+    )]
+}
+
+/// What agents did, from the append-only ledger: over MCP, on the owner's full key.
+fn trace(s: &ToolServices) -> Tools {
+    vec![Box::new(hq_tools::trace::TraceTool::new(s.db()))]
 }
 
 /// The owner's own Chrome: native chat only, never the MCP registry, where any local client

@@ -32,6 +32,8 @@ pub(super) struct GovernedTool {
     pub(super) repeat_call_tracker: RepeatCallTracker,
     pub(super) denial_notifier: Option<DenialNotifier>,
     pub(super) owner_approval: Option<Arc<super::OwnerApproval>>,
+    /// Raises a card for a call an automated turn cannot make unasked (`park_raiser.rs`).
+    pub(super) park_raiser: Option<Arc<super::park_raiser::ParkRaiser>>,
     pub(super) notified_denials: Arc<Mutex<HashSet<String>>>,
     /// Shared set of file paths read during this session. Used to warn
     /// when a write targets a file that hasn't been read first.
@@ -633,6 +635,14 @@ impl GovernedTool {
         )))
     }
 
+    /// Whether this call is of a tool that acts only on the owner's attestation and the session has
+    /// someone to ask, in any mode that does not already ask (DontAsk puts changes on a card).
+    fn attested_asks(&self) -> bool {
+        self.can_ask()
+            && !matches!(self.permission_mode, PermissionMode::DontAsk)
+            && hq_tools::owner_attestation::attested_tools().contains(&self.inner.name())
+    }
+
     fn needs_owner(&self, args: &Value) -> bool {
         !self.inner.is_read_only()
             && super::needs_owner(self.inner.name(), self.inner.category(), args)
@@ -652,6 +662,18 @@ impl GovernedTool {
             &self.taint,
             self.needs_owner(args),
         )?;
+        // Nobody is in this chat, but the owner can still be asked on their phone: the call goes on
+        // a card and the owner's yes resumes the chat, so the refusal is not the end of it.
+        if self.taint.is_unattended()
+            && let Some(raiser) = &self.park_raiser
+            && let Some(waiting) = raiser.raise(tool_name, args, self.taint.is_tainted())
+        {
+            info!(
+                tool = tool_name,
+                "unattended turn: raised a card for the owner"
+            );
+            return Some(waiting);
+        }
         self.record_denial("denial threshold exceeded under the injection policy");
         warn!(tool = tool_name, denial = %denial, "tainted session with nobody to ask");
         self.notify_denial(&denial);
@@ -722,7 +744,7 @@ impl GovernedTool {
 
     /// An unasked push that passed the outbound check carries a second marker, so the tool reads
     /// the commits again right before it pushes.
-    fn mark_pushed_scanned(tool_name: &str, args: &mut Value) {
+    pub(super) fn mark_pushed_scanned(tool_name: &str, args: &mut Value) {
         if tool_name == hq_tools::host_run::TOOL
             && hq_tools::host_run::is_hq_push(args)
             && let Some(map) = args.as_object_mut()
@@ -754,7 +776,7 @@ impl GovernedTool {
     }
 
     /// Binds `host_run`'s marker to exactly these arguments.
-    fn mark_host_run(args: &mut Value) {
+    pub(super) fn mark_host_run(args: &mut Value) {
         if let Some(map) = args.as_object_mut() {
             let digest = hq_core::approval_key::args_digest(&Value::Object(map.clone()));
             map.insert(hq_tools::host_run::MARKER_ARG.into(), Value::String(digest));
@@ -789,16 +811,32 @@ impl GovernedTool {
             }
         }
         let Some(approval) = self.owner_approval.as_ref() else {
+            // A turn HQ started itself acts under the chat's charter too (`charter_cover.rs`).
+            if self.unattended_charter_cover(args) {
+                return None;
+            }
             let denial = self.unasked_denial(args);
             if denial.is_none() {
                 self.mark_unasked_probe(args);
             }
             return denial;
         };
-        let default_ask =
-            matches!(self.permission_mode, PermissionMode::Default) && self.needs_owner(args);
-        let always_ask = always_ask_reason(tool_name, args).is_some()
+        // A tool that changes HQ itself acts only on the owner's approval (`owner_attestation`),
+        // whatever the chat's permission mode: a mode that skips the ask would leave the tool
+        // refusing "only after the owner approves it" with no card to approve.
+        let default_ask = (matches!(self.permission_mode, PermissionMode::Default)
+            || self.attested_asks())
+            && self.needs_owner(args);
+        // A command on a computer that is not a read always asks, unless the chat's charter covers
+        // it (`charter_cover.rs`): that is the one always-ask a charter may lift, so it is told
+        // apart here and the charter is asked about it below. Any other rule that forces a card
+        // still does, charter or not.
+        let host_changes_computer =
+            tool_name == hq_tools::host_run::TOOL && hq_tools::host_run::changes_computer(args);
+        let always_ask_hard = (always_ask_reason(tool_name, args).is_some()
+            && !host_changes_computer)
             || host_probe_asks(tool_name, args, &self.taint);
+        let always_ask = always_ask_hard || host_changes_computer;
         let tainted_ask = tainted_reason_for(tool_name, self.inner.category(), args, &self.taint)
             .is_some()
             && !self.sends_to_own_driven_session(approval, args);
@@ -871,7 +909,7 @@ impl GovernedTool {
         // for a call a rule of its own forces to a card, and never for the floor, which the
         // charter itself refuses to cover.
         if asks
-            && !always_ask
+            && !always_ask_hard
             && !tainted_ask
             && instead.is_none()
             && !held
@@ -888,6 +926,7 @@ impl GovernedTool {
             if cover.host_run {
                 Self::mark_host_run(args);
                 Self::mark_pushed_scanned(tool_name, args);
+                hq_tools::host_run::restore::mark_cover(args);
             }
             return None;
         }
@@ -968,6 +1007,30 @@ impl GovernedTool {
                 Value::String(digest),
             );
         }
+        // The same for a disk clean: exactly these ids on exactly this computer.
+        if denial.is_none()
+            && tool_name == hq_tools::host_clean::TOOL
+            && hq_tools::host_clean::changes_computer(args)
+            && let Some(map) = args.as_object_mut()
+        {
+            let digest = hq_core::approval_key::args_digest(&Value::Object(map.clone()));
+            map.insert(
+                hq_tools::host_clean::MARKER_ARG.into(),
+                Value::String(digest),
+            );
+        }
+        // The same for putting files back: exactly this restore point on exactly this computer.
+        if denial.is_none()
+            && tool_name == hq_tools::host_undo::TOOL
+            && hq_tools::host_undo::changes_computer(args)
+            && let Some(map) = args.as_object_mut()
+        {
+            let digest = hq_core::approval_key::args_digest(&Value::Object(map.clone()));
+            map.insert(
+                hq_tools::host_undo::MARKER_ARG.into(),
+                Value::String(digest),
+            );
+        }
         // The same for a browser grant, upload or sensitive step: the host verifies it.
         if denial.is_none()
             && tool_name == hq_tools::browser::TOOL
@@ -1029,16 +1092,21 @@ impl GovernedTool {
             map.remove(hq_tools::harness_session::unsandboxed::MARKER_ARG);
             map.remove(hq_tools::harness_session::tainted_launch::MARKER_ARG);
             map.remove(hq_tools::host_update::MARKER_ARG);
+            map.remove(hq_tools::host_clean::MARKER_ARG);
+            map.remove(hq_tools::host_undo::MARKER_ARG);
             map.remove(hq_tools::browser::MARKER_ARG);
             map.remove(hq_tools::browser::SESSION_ARG);
             map.remove(hq_tools::host_run::MARKER_ARG);
+            map.remove(hq_tools::host_run::restore::RESTORE_ARG);
             map.remove(hq_tools::owner_attestation::APPROVED_ARG);
             // The chat a job card belongs to is the runtime's word, set below and never the model's.
             map.remove(hq_tools::harness_session::job_card::SCOPE_ARG);
         }
         self.set_job_scope(&mut args);
 
-        if matches!(self.permission_mode, PermissionMode::BypassPermissions) {
+        if matches!(self.permission_mode, PermissionMode::BypassPermissions)
+            && !self.attested_asks()
+        {
             return self.execute_bypassed(id, args).await;
         }
 

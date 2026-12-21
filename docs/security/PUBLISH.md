@@ -168,3 +168,36 @@ or to flip the setting, with the exact key names, instead of a bare refusal.
 Never: force, `--admin`, auto-merge, a fork, a draft, a red or running check, a repository on
 `never_merge`. A call from a helper, a driver turn, a watch or the MCP gateway carries no owner
 secret, so `merge` refuses there. A chat that has read outside text still asks, with the same card.
+
+## Merging on green, with no card (`agent_host.publish.merge.on_green`)
+
+The one case where HQ merges without a card. Off by default (an empty list): every merge above
+waits for the owner. The owner turns it on for a repository by listing it, with one approval card
+from the chat (`config_edit`, whose card says in capitals that it allows merges with no card), or
+in the config file. Removing the repository turns it off. A job card never covers a merge
+(`docs/security/JOB_ENVELOPES.md`); this is a separate standing rule of the owner's.
+
+It applies only when every one of these is true, decided in Rust by `hq_core::merge_on_green`
+with facts from HQ's own records and the computer's read, never from a model's words or pull
+request text:
+
+- the repository is listed and not on `never_merge`;
+- the pull request is one HQ's pipeline published: the watch HQ recorded for it names an `hq/*`
+  branch and the computer reads that same branch now;
+- the newest independent review of that pull request approved it (`review_runs`);
+- CI went green on the commit the pull request is still at;
+- the computer listed the changed files (an older host does not: the card is used) and none is a
+  protected path: a CI folder (`.github`, `.circleci`, `.buildkite`, `.gitlab`) at any depth,
+  `docs/security/`, `crates/hq-db/sql/` (migrations), `apps/android/`, `apps/desktop/`, `deploy/`,
+  `scripts/ci/`, `SECURITY.md`, `deny.toml`, `rust-toolchain.toml`;
+- fewer than `merge.on_green_per_day` (5, at most 20) merges on green were made in the last 24 hours.
+
+If any of that fails, the card is raised as always, with one clause in the chat line saying why
+(no file name from the pull request is quoted). If all hold, the host re-reads the pull request
+with its own login and runs the same `gh pr merge --squash --delete-branch --match-head-commit`
+as the card path, so a commit that landed in between stops it and the card is raised instead.
+Each merge, and each refusal, is a row in the append-only `envelope_audit` under
+`standing:merge-on-green`, and the owner gets one inbox item (no push) and one chat line. The
+pipeline's merge step then completes the slice and starts the next one as it does after a tapped
+card. Never: force, `--admin`, auto-merge, a fork, a draft, a red or running check.
+

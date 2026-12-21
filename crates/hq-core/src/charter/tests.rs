@@ -37,7 +37,7 @@ fn a_charter_names_a_goal_and_what_it_reaches() {
     assert!(no_scope.is_err(), "a charter with no scope is refused");
     let c = charter();
     assert_eq!(c.time_limit_secs(), 8 * 3600);
-    assert_eq!(c.helpers_at_once(), 3);
+    assert_eq!(c.helpers_at_once(), 20);
     assert_eq!(c.no_progress_turns(), 3);
     assert_eq!(c.classes().len(), 10);
     assert_eq!(c.allowance().reserve_percent(), 15.0);
@@ -455,4 +455,146 @@ fn the_tools_that_are_the_floor_by_name_are_listed() {
     for tool in ["git_pr", "git_commit", "bash", "host_run", "write_file"] {
         assert_eq!(floor_of_tool(tool), None, "{tool}");
     }
+}
+
+fn walk_away() -> Charter {
+    Charter::from_fields(Fields {
+        goal: "Walking away",
+        scope: Scope {
+            repos: vec!["acme/app".into()],
+            ..Scope::default()
+        },
+        time_limit_secs: Some(3 * 3600),
+        walk_away: true,
+        ..Fields::default()
+    })
+    .unwrap()
+}
+
+#[test]
+fn walk_away_needs_no_list_of_folders_and_is_never_longer_than_a_day() {
+    let c = walk_away();
+    assert!(c.is_walk_away());
+    assert_eq!(c.classes().len(), 11);
+    assert_eq!(c.helpers_at_once(), 20);
+    let long = |h: i64| {
+        Charter::from_fields(Fields {
+            goal: "g",
+            time_limit_secs: Some(h * 3600),
+            walk_away: true,
+            ..Fields::default()
+        })
+    };
+    assert!(long(24).is_ok());
+    assert!(long(25).is_err(), "never open-ended");
+    // An ordinary charter keeps its own limits and never gets the eleventh class by default.
+    assert_eq!(charter().classes().len(), 10);
+    assert!(!charter().includes(Class::OwnSettings));
+}
+
+#[test]
+fn walk_away_reaches_any_task_any_work_folder_and_any_feature_branch_but_not_a_default_one() {
+    let c = walk_away();
+    let task = Target {
+        task: Some("anything-at-all"),
+        ..t()
+    };
+    assert_eq!(
+        c.covers(&Act::work(Class::NextTask, task), &live()),
+        Cover::Covered
+    );
+    let build = |folder| Target {
+        folder: Some(folder),
+        ..t()
+    };
+    assert_eq!(
+        c.covers(
+            &Act::work(Class::HostBuild, build("/Users/alice/Documents/GitHub/app")),
+            &live()
+        ),
+        Cover::Covered
+    );
+    assert!(matches!(
+        c.covers(
+            &Act::work(Class::HostBuild, build("/tmp/downloaded")),
+            &live()
+        ),
+        Cover::Outside(_)
+    ));
+    let push = |branch| Target {
+        repo: Some("acme/app"),
+        branch: Some(branch),
+        ..t()
+    };
+    assert_eq!(
+        c.covers(&Act::work(Class::Publish, push("feature/x")), &live()),
+        Cover::Covered
+    );
+    for protected in ["main", "master", "release/1.0"] {
+        assert!(
+            matches!(
+                c.covers(&Act::work(Class::Publish, push(protected)), &live()),
+                Cover::Owner(_)
+            ),
+            "{protected}"
+        );
+    }
+    // A repository it was not given asks.
+    let other = Target {
+        repo: Some("evil/app"),
+        branch: Some("feature/x"),
+        ..t()
+    };
+    assert!(matches!(
+        c.covers(&Act::work(Class::Publish, other), &live()),
+        Cover::Outside(_)
+    ));
+}
+
+#[test]
+fn only_walk_away_covers_the_owners_reversible_settings_and_the_floor_is_unmoved() {
+    assert_eq!(
+        walk_away().covers(&Act::work(Class::OwnSettings, t()), &live()),
+        Cover::Covered
+    );
+    let ordinary = Charter::from_fields(Fields {
+        goal: "g",
+        scope: scope(),
+        classes: Some(Class::ALL.to_vec()),
+        ..Fields::default()
+    })
+    .unwrap();
+    assert!(matches!(
+        ordinary.covers(&Act::work(Class::OwnSettings, t()), &live()),
+        Cover::Outside(_)
+    ));
+    for floor in Floor::ALL {
+        assert!(
+            matches!(
+                walk_away().covers(&Act::Floor(floor), &live()),
+                Cover::Owner(_)
+            ),
+            "{floor:?}"
+        );
+    }
+}
+
+#[test]
+fn walk_away_does_not_end_for_a_quiet_spell_only_at_its_time_or_on_stop() {
+    let c = walk_away();
+    let quiet = State {
+        no_progress: 50,
+        ..live()
+    };
+    assert_eq!(c.end_reason(&quiet), None);
+    let late = State {
+        age_secs: 3 * 3600,
+        ..live()
+    };
+    assert_eq!(c.end_reason(&late), Some(EndWhy::TimeUp));
+    let stopped = State {
+        ended: true,
+        ..live()
+    };
+    assert_eq!(c.end_reason(&stopped), Some(EndWhy::Stopped));
 }

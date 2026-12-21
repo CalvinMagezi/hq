@@ -258,3 +258,19 @@ fn a_config_from_before_the_rename_is_migrated_when_a_host_is_added() {
     assert_eq!(v["agent_host"]["default_host"], "laptop");
     assert!(v.get("herdr").is_none());
 }
+
+#[test]
+fn a_bridge_host_is_never_told_to_check_a_tailnet_or_sshd() {
+    let bridge = hint_for(true, true);
+    assert!(bridge.contains("hq bridge serve"), "{bridge}");
+    assert!(!bridge.contains("tailnet"), "{bridge}");
+    assert!(!bridge.contains("sshd"), "{bridge}");
+    assert!(hint_for(true, false).contains("tunnel"));
+    assert!(hint_for(false, false).contains("sshd"));
+}
+
+#[test]
+fn the_no_tailnet_error_points_at_the_bridge() {
+    assert!(NO_TAILNET.contains("hq bridge pair"));
+    assert!(NO_TAILNET.contains("do not need a tailnet"));
+}

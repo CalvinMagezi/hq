@@ -273,6 +273,37 @@ fn keys_resize_and_quiet_work_remotely() {
 }
 
 #[test]
+fn a_stale_hub_term_cannot_start_work_and_the_highest_term_is_kept_across_a_restart() {
+    let running = Running::start();
+    let mut c = running.client();
+    let mut params = spawn_params("fenced", "sleep 30");
+    params["_hq_term"] = json!(5);
+    c.call("agent.spawn", params).unwrap();
+    let mut stale = spawn_params("late", "sleep 30");
+    stale["_hq_term"] = json!(4);
+    match c.call("agent.spawn", stale) {
+        Err(ClientError::Remote { code, message }) => {
+            assert_eq!(code, "stale_term");
+            assert!(message.contains("term 5"), "{message}");
+        }
+        other => panic!("a stale order ran: {other:?}"),
+    }
+    assert!(
+        c.call("agent.get", json!({ "name": "late" })).is_err(),
+        "nothing was started"
+    );
+    // A read carrying the old term is still answered.
+    c.call(
+        "agent.read",
+        json!({ "name": "fenced", "source": "visible", "_hq_term": 4 }),
+    )
+    .unwrap();
+    c.call("agent.kill", json!({ "name": "fenced" })).unwrap();
+    let kept = std::fs::read_to_string(running.run_dir().join("hub-term")).unwrap();
+    assert_eq!(kept.trim(), "5");
+}
+
+#[test]
 fn nothing_works_before_hello_and_the_token_is_checked() {
     let host = Running::start();
     let dir = host.run_dir();

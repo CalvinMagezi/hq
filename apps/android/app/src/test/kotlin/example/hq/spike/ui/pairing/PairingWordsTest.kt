@@ -77,4 +77,10 @@ class PairingWordsTest {
 
         assertEquals(ActiveNotice("Removed", isError = false, NoticeSource.Ui), pickPairingNotice(uiSuccess, bridgeSuccess))
     }
+
+    @Test fun theFollowPageSaysWhatIsHappening() {
+        assertEquals(PairingWords.FOLLOW_ASKING, PairingWords.followLine(example.hq.spike.bridge.FollowState.Asking("a")))
+        assertEquals("no", PairingWords.followLine(example.hq.spike.bridge.FollowState.Failed("no")))
+        assertEquals(PairingWords.FOLLOW_IDLE, PairingWords.followLine(example.hq.spike.bridge.FollowState.Idle))
+    }
 }

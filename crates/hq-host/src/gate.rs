@@ -25,9 +25,19 @@ pub const GATE_DENIED_EXIT: i32 = 64;
 /// approved that exact command on a card (`host_run`), and the key is already as powerful as a
 /// shell (`agent.spawn`). The four `phone.*` methods reach the owner's phone through adb, but only
 /// as typed operations from a fixed list inside a fifteen minute session the owner approved
-/// (`phone_adb`); there is no method that takes a command.
+/// (`phone_adb`); there is no method that takes a command. The two `host.clean_*` methods give disk back
+/// from a fixed list of places by id (`crate::clean`); there is no method that takes a path. The four
+/// `host.restore_*` methods keep a picture of a git repository around a command and put back what the
+/// command changed, by point id (`crate::restore`); none takes a command or a ref name.
 const ALLOWED: &[&str] = &[
     "host.status",
+    "host.facts",
+    "host.clean_look",
+    "host.clean_apply",
+    "host.restore_begin",
+    "host.restore_seal",
+    "host.restore_undo",
+    "host.restore_list",
     "host.update_check",
     "host.update_apply",
     "host.update_confirm",
@@ -169,6 +179,28 @@ mod tests {
     }
 
     #[test]
+    fn a_remote_caller_can_keep_and_use_restore_points_by_id_and_has_no_way_to_name_a_ref() {
+        for m in ["begin", "seal", "undo", "list"] {
+            let method = format!("host.restore_{m}");
+            assert!(parse_request(&request(&method, "{}")).is_ok(), "{method}");
+        }
+        assert!(parse_request(&request("host.restore", "{}")).is_err());
+        assert!(parse_request(&request("host.restore_apply", "{}")).is_err());
+    }
+
+    #[test]
+    fn a_remote_caller_can_look_at_and_clean_a_disk_by_id_only() {
+        assert!(parse_request(&request("host.clean_look", "{}")).is_ok());
+        assert!(parse_request(&request("host.clean_apply", r#"{"ids":["cache:npm"]}"#)).is_ok());
+        assert!(parse_request(&request("host.clean", r#"{"path":"/"}"#)).is_err());
+    }
+
+    #[test]
+    fn a_remote_caller_can_read_machine_facts_which_take_no_arguments_and_no_card() {
+        assert!(parse_request(&request("host.facts", "{}")).is_ok());
+    }
+
+    #[test]
     fn a_remote_caller_can_read_lane_quota() {
         assert!(parse_request(&request("host.quota", "{}")).is_ok());
     }
@@ -179,6 +211,14 @@ mod tests {
         // sandbox_denials tool reads the egress log, both from an HQ that runs elsewhere.
         assert!(parse_request(&request("host.realpath", r#"{"paths":["/a"]}"#)).is_ok());
         assert!(parse_request(&request("agent.egress", r#"{"name":"a"}"#)).is_ok());
+    }
+
+    #[test]
+    fn the_hubs_term_rides_in_the_params_through_the_gate() {
+        let (m, p) =
+            parse_request(&request("agent.spawn", r#"{"name":"a","_hq_term":3}"#)).unwrap();
+        assert_eq!(m, "agent.spawn");
+        assert_eq!(p["_hq_term"], 3);
     }
 
     #[test]

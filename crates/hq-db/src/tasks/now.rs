@@ -48,7 +48,7 @@ pub fn owner_due(
     let sql = format!(
         "SELECT t.id, t.display_id, t.title, substr(t.due_date, 1, 10) AS due FROM tasks t
           WHERE t.due_date IS NOT NULL AND t.status <> ?1
-            AND t.archived_at IS NULL AND t.shelved_at IS NULL
+            AND t.archived_at IS NULL AND t.shelved_at IS NULL AND t.hold IS NULL
             AND substr(t.due_date, 1, 10) BETWEEN ?2 AND ?3
             AND {IS_OWNERS}
           ORDER BY due ASC, t.display_id ASC LIMIT ?6"
@@ -93,7 +93,7 @@ pub fn owner_due(
 pub fn waiting_on_owner(conn: &Connection, limit: usize) -> Result<Vec<WaitingTask>> {
     let mut stmt = conn.prepare(
         "SELECT t.id, t.display_id, t.title FROM tasks t
-          WHERE t.status IN (?1, ?2) AND t.archived_at IS NULL AND t.shelved_at IS NULL
+          WHERE t.status IN (?1, ?2) AND t.archived_at IS NULL AND t.shelved_at IS NULL AND t.hold IS NULL
             AND (lower(COALESCE(t.waiting_on, '')) = ?3
                  OR EXISTS (SELECT 1 FROM task_assignees a
                              WHERE a.task_id = t.id AND a.assignee = ?3 COLLATE NOCASE))
@@ -135,7 +135,7 @@ const LIVE_SWEEP: &str = "('planning', 'planned', 'running', 'paused', 'ready', 
 pub fn review_queue(conn: &Connection) -> Result<ReviewQueue> {
     let waiting: i64 = conn.query_row(
         "SELECT COUNT(*) FROM tasks t WHERE t.status = ?1 \
-         AND t.archived_at IS NULL AND t.shelved_at IS NULL",
+         AND t.archived_at IS NULL AND t.shelved_at IS NULL AND t.hold IS NULL",
         params![STATUS_READY_FOR_REVIEW],
         |r| r.get(0),
     )?;
@@ -154,7 +154,7 @@ pub fn review_queue(conn: &Connection) -> Result<ReviewQueue> {
         Some(id) => Some(conn.query_row(
             "SELECT COUNT(*) FROM task_sweep_items i JOIN tasks t ON t.id = i.task_id \
              WHERE i.sweep_id = ?1 AND i.bucket = 'passed' AND i.state IN ('planned', 'verdict') \
-             AND t.status = ?2 AND t.archived_at IS NULL AND t.shelved_at IS NULL",
+             AND t.status = ?2 AND t.archived_at IS NULL AND t.shelved_at IS NULL AND t.hold IS NULL",
             params![id, STATUS_READY_FOR_REVIEW],
             |r| r.get(0),
         )?),

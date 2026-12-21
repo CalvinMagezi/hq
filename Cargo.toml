@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/hq-cli",
     "crates/hq-gate",
+    "crates/hq-lease",
     "crates/hq-bridge",
     "crates/hq-net",
     "crates/hq-mods",
@@ -197,6 +198,7 @@ hq-finance = { path = "crates/hq-finance" }
 hq-books = { path = "crates/hq-books" }
 hq-host = { path = "crates/hq-host" }
 hq-gate = { path = "crates/hq-gate" }
+hq-lease = { path = "crates/hq-lease" }
 hq-bridge = { path = "crates/hq-bridge" }
 hq-net = { path = "crates/hq-net" }
 hq-mods = { path = "crates/hq-mods" }

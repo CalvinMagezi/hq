@@ -26,6 +26,10 @@ pub struct ChatTurn {
     pub identity: Option<RequestIdentity>,
     /// How the turn started: typed by the owner, automated, an ask, a sub-agent.
     pub provenance: Provenance,
+    /// Tools the turn lists although `provenance` withholds them: the tools of the calls the owner
+    /// approved, on a turn their answer started (`SessionBuilder::resume_allows`). Empty on every
+    /// other turn.
+    pub allowed: Vec<String>,
 }
 
 /// The file-state cache and history the chat's own read, write and edit tools share, so a batch

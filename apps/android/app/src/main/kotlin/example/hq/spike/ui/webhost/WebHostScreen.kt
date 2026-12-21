@@ -65,6 +65,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import example.hq.spike.HubService
 import example.hq.spike.ServerProof
+import example.hq.spike.bridge.BridgeSupervisor
+import example.hq.spike.bridge.FollowSession
+import example.hq.spike.bridge.FollowState
 import example.hq.spike.data.HqClient
 import example.hq.spike.data.HqServices
 import kotlinx.coroutines.Dispatchers
@@ -87,6 +90,8 @@ private const val POLL_MS = 500L
 /** How long HQ is waited for: when the screen opens or the token changes it may be starting or restarting; after a tap it is not. */
 private const val PATIENT_MS = 20_000L
 private const val QUICK_MS = 2_000L
+/** An origin nothing matches, for a hub page asked for while no port is open. */
+private const val NO_ORIGIN = "http://127.0.0.1:0"
 
 /** True once HQ answers; [authed] also wants it to take the current token, which a restarting hq may not yet. */
 private suspend fun waitForHq(client: HqClient, authed: Boolean, giveUpMs: Long): Boolean {
@@ -132,6 +137,9 @@ fun WebHostScreen(page: WebPage, onClose: () -> Unit, onStartHq: () -> Unit = {}
         }
     }
 
+    // The hub page shows another phone's HQ through a loopback port of the bridge; every other page is this phone's own.
+    val following = page == WebPage.Hub
+    fun originNow(): String = if (following) FollowSession.origin() ?: NO_ORIGIN else WebHost.ORIGIN
     val client = remember { HqServices.get(context.applicationContext).client }
     val scope = rememberCoroutineScope()
     val loading = remember { arrayOfNulls<Job>(1) }
@@ -152,21 +160,30 @@ fun WebHostScreen(page: WebPage, onClose: () -> Unit, onStartHq: () -> Unit = {}
         state.reset()
         web.stopLoading()
         loading[0] = scope.launch {
-            if (!waitForHq(client, authed = newToken, giveUpMs = if (patient) PATIENT_MS else QUICK_MS)) { failed = true; progress = 0; return@launch }
-            val token = try { HubService.token(context) } catch (e: IllegalStateException) { failed = true; return@launch }
-            // The page reads the token from its origin's storage, so it is written only once the server there has just proved it is this phone's hq.
-            if (!withContext(Dispatchers.IO) { ServerProof.proveNow(WebHost.ORIGIN, token) }) { failed = true; progress = 0; return@launch }
+            val origin = originNow()
+            val token: String
+            if (following) {
+                // The port is the bridge's own, opened to one paired device that proved its key, and the sign-in came from that device: there is
+                // no local hq to ask or to prove.
+                token = FollowSession.token() ?: run { failed = true; progress = 0; return@launch }
+                if (FollowSession.origin() == null) { failed = true; progress = 0; return@launch }
+            } else {
+                if (!waitForHq(client, authed = newToken, giveUpMs = if (patient) PATIENT_MS else QUICK_MS)) { failed = true; progress = 0; return@launch }
+                token = try { HubService.token(context) } catch (e: IllegalStateException) { failed = true; return@launch }
+                // The page reads the token from its origin's storage, so it is written only once the server there has just proved it is this phone's hq.
+                if (!withContext(Dispatchers.IO) { ServerProof.proveNow(origin, token) }) { failed = true; progress = 0; return@launch }
+            }
             state.script = WebHost.tokenScript(token)
             state.hopping = true
-            web.loadDataWithBaseURL(WebHost.ORIGIN + "/", "<html></html>", "text/html", "utf-8", null)
+            web.loadDataWithBaseURL(origin + "/", "<html></html>", "text/html", "utf-8", null)
         }
     }
 
     web.webViewClient = object : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val url = request.url.toString()
-            if (WebHost.opensNotes(url)) { onNotes(); return true }
-            if (WebHost.allows(url)) return false
+            if (WebHost.opensNotes(url, originNow())) { onNotes(); return true }
+            if (WebHost.allows(url, originNow())) return false
             // A screen that wants the address Claude is sent back to takes it instead of opening a browser that cannot finish the connection.
             if (onExternal != null && url.startsWith("https://")) { onExternal(url); return true }
             if (WebHost.opensInBrowser(url)) {
@@ -183,7 +200,7 @@ fun WebHostScreen(page: WebPage, onClose: () -> Unit, onStartHq: () -> Unit = {}
             if (state.hopping) {
                 state.hopping = false
                 val script = state.script.also { state.script = "" }
-                view.evaluateJavascript(script) { state.clearHistory = true; view.loadUrl(entry?.let { WebHost.ORIGIN + it } ?: WebHost.url(page)) }
+                view.evaluateJavascript(script) { state.clearHistory = true; view.loadUrl(entry?.let { originNow() + it } ?: WebHost.url(page, originNow())) }
                 return
             }
             if (state.clearHistory) { state.clearHistory = false; view.clearHistory() }
@@ -236,12 +253,15 @@ fun WebHostScreen(page: WebPage, onClose: () -> Unit, onStartHq: () -> Unit = {}
     }
 
     val hq by remember { HqServices.get(context.applicationContext).status }.collectAsState()
-    LaunchedEffect(page, entry) { start(patient = true) }
+    // The shown HQ's port changes when the bridge restarts, so the page loads again then.
+    val shownPort by remember { BridgeSupervisor.state }.collectAsState()
+    val followKey = if (following) (shownPort.follow as? FollowState.Showing)?.port else null
+    LaunchedEffect(page, entry, followKey) { start(patient = true) }
     // A page that could not load comes by itself once HQ answers.
-    LaunchedEffect(hq) { if (hq == Connection.Connected && failed && !renderGone) start(patient = true) }
+    LaunchedEffect(hq) { if (!following && hq == Connection.Connected && failed && !renderGone) start(patient = true) }
     DisposableEffect(web) {
         // A new token (after "Sign out everywhere" or a recovery) is loaded in at once, so the page is not left signed out.
-        val onNewToken = Runnable { web.post { start(patient = true, newToken = true) } }
+        val onNewToken = Runnable { if (!following) web.post { start(patient = true, newToken = true) } }
         HubService.addTokenListener(onNewToken)
         onDispose {
             HubService.removeTokenListener(onNewToken)
@@ -275,8 +295,8 @@ fun WebHostScreen(page: WebPage, onClose: () -> Unit, onStartHq: () -> Unit = {}
             val pageName = stringResource(page.title)
             when {
                 renderGone && failed -> NothingYet(stringResource(R.string.web_render_gone), "", stringResource(R.string.web_try_again)) { start() }
-                hq is Connection.Stopped -> NothingYet(stringResource(R.string.web_opens_when_up, pageName), stringResource(R.string.web_wait_stopped), stringResource(R.string.web_start_hq), onStartHq)
-                hq is Connection.Starting || hq is Connection.Restarting -> NothingYet(stringResource(R.string.web_opens_when_up, pageName), stringResource(R.string.web_wait_starting))
+                !following && hq is Connection.Stopped -> NothingYet(stringResource(R.string.web_opens_when_up, pageName), stringResource(R.string.web_wait_stopped), stringResource(R.string.web_start_hq), onStartHq)
+                !following && (hq is Connection.Starting || hq is Connection.Restarting) -> NothingYet(stringResource(R.string.web_opens_when_up, pageName), stringResource(R.string.web_wait_starting))
                 failed -> NothingYet(stringResource(R.string.web_load_no_reply, pageName), "", stringResource(R.string.web_try_again)) { start() }
             }
         }

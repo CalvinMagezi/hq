@@ -10,6 +10,10 @@ import example.hq.spike.bridge.BridgeSupervisor
 import example.hq.spike.bridge.EdgeState
 import example.hq.spike.bridge.JoinState
 import example.hq.spike.bridge.TicketEnd
+import example.hq.spike.bridge.Handover
+import example.hq.spike.bridge.MoveOutcome
+import example.hq.spike.bridge.Takeover
+import example.hq.spike.bridge.TakeoverOutcome
 import example.hq.spike.data.HqServices
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,7 +21,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-enum class PairingScreen { Home, Show, Scan, Paste, Confirm, Joining, Edge, Finish, Approve, Return }
+enum class PairingScreen { Home, Show, Scan, Paste, Confirm, Joining, Edge, Finish, Approve, Return, Follow }
 
 internal enum class NoticeSource { Ui, Bridge }
 
@@ -44,6 +48,15 @@ data class PairingUi(
     /** The pending Claude request to approve (path and query on this phone), and where Claude goes once it is approved. */
     val entry: String? = null,
     val callback: String? = null,
+    /** The link being joined is the one this screen tried last, which did not finish pairing. */
+    val repeatLink: Boolean = false,
+    /** The phone whose HQ this one is about to take over, while the owner types the backup words. */
+    val takeOverAsk: BridgePeer? = null,
+    val takingOver: Boolean = false,
+    /** The dialog is for a planned move (the other phone is asked to let go) and not a take-over of a phone that is off. */
+    val planned: Boolean = false,
+    /** Where a planned move has got to, in plain words, while it runs. */
+    val moveStep: String? = null,
 )
 
 class PairingViewModel(app: Application) : AndroidViewModel(app) {
@@ -52,9 +65,15 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     val ui: StateFlow<PairingUi> = mutableUi.asStateFlow()
 
     private var wantsTicket = false
+    /** The code on show is for adding a phone: the one that pairs on it also shows this HQ. */
+    private var wantsShow = false
     private var ticketAsked = false
     private var pendingJoin: String? = null
     private var pendingEdge: String? = null
+    /** The link of the last join, and the last one that paired, so a link that cannot work twice is said so. */
+    private var lastLink: String? = null
+    private var pairedLink: String? = null
+    private var joinWasDone = false
 
     init {
         BridgeSupervisor.start(app)
@@ -63,6 +82,10 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Things the person asked for before the bridge was up happen as soon as it is. */
     private fun drive(b: BridgeState) {
+        // Only the moment a join finishes counts: the finished state stays in view while the next join starts.
+        val joinDone = b.join is JoinState.Done
+        if (joinDone && !joinWasDone) pairedLink = lastLink
+        joinWasDone = joinDone
         if (!b.running) {
             ticketAsked = false
             return
@@ -71,7 +94,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         if (b.ticketEnd == TicketEnd.Failed) wantsTicket = false
         if (wantsTicket && !ticketAsked && b.ticket == null && b.ticketEnd == null) {
             ticketAsked = true
-            BridgeSupervisor.openTicket()
+            BridgeSupervisor.openTicket(show = wantsShow)
         }
         pendingEdge?.let {
             pendingEdge = null
@@ -106,12 +129,16 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun go(screen: PairingScreen) {
-        mutableUi.update { it.copy(screen = screen, line = null, lineIsError = false, typed = "", link = "", entry = null, callback = null) }
+        mutableUi.update { it.copy(screen = screen, line = null, lineIsError = false, typed = "", link = "", entry = null, callback = null, repeatLink = false) }
         if (BridgeSupervisor.state.value.lineIsError) BridgeSupervisor.dismissLine()
     }
 
-    fun showCode() {
+    /** Add a phone: one code, and the digits typed here also let that phone show this HQ. */
+    fun addPhone() = showCode(show = true)
+
+    fun showCode(show: Boolean = false) {
         wantsTicket = true
+        wantsShow = show
         ticketAsked = false
         runForPairing()
         BridgeSupervisor.forgetTicketEnd()
@@ -127,6 +154,9 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         if (typed.length == PairingWords.DIGITS_LENGTH) BridgeSupervisor.submitDigits(typed)
         mutableUi.update { it.copy(typed = "") }
     }
+
+    /** A plain notice from the screen itself, shown as an error line. */
+    fun say(text: String) = mutableUi.update { it.copy(line = text, lineIsError = true) }
 
     fun editLink(text: String) = mutableUi.update { it.copy(link = text.take(PairLink.MAX_CHARS), line = null, lineIsError = false) }
 
@@ -162,10 +192,17 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         // Only from where a code is taken: the scanner can read the same code twice before its screen is gone,
         // or once more after the person has left it.
         if (mutableUi.value.screen !in TAKES_A_CODE) return
+        // A code works once. Telling the person now beats a wait and a timeout.
+        if (link == pairedLink) {
+            mutableUi.update { it.copy(line = PairingWords.LINK_USED, lineIsError = true) }
+            return
+        }
+        val repeat = link == lastLink
+        lastLink = link
         runForPairing()
         BridgeSupervisor.forgetJoin()
         if (BridgeSupervisor.state.value.running) BridgeSupervisor.join(link) else pendingJoin = link
-        mutableUi.update { it.copy(screen = PairingScreen.Joining, link = "", line = null, lineIsError = false) }
+        mutableUi.update { it.copy(screen = PairingScreen.Joining, link = "", line = null, lineIsError = false, repeatLink = repeat) }
     }
 
     /** The link of `hq edge invite`, pasted. A pairing code for a person or a gift is not one, so it is refused here. */
@@ -213,6 +250,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     fun home() {
         if (wantsTicket || bridge.value.join.inFlight()) BridgeSupervisor.cancelPairing()
         wantsTicket = false
+        wantsShow = false
         ticketAsked = false
         pendingJoin = null
         pendingEdge = null
@@ -234,6 +272,65 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         pendingJoin = null
         val b = bridge.value
         if (b.ticket == null && b.request == null && !b.join.inFlight() && !b.edge.inFlight) BridgeSupervisor.stopUnlessEnabled(getApplication())
+    }
+
+    /** Show the paired phone [peer]'s HQ on this phone: ask it for its sign-in and open the page that shows it. */
+    fun showItsHq(peer: BridgePeer) {
+        if (BridgeSupervisor.startFollowing(getApplication(), peer.id)) mutableUi.update { it.copy(screen = PairingScreen.Follow, line = null, lineIsError = false) }
+    }
+
+    /** Back to this phone's own HQ. */
+    fun showOwnHq() {
+        BridgeSupervisor.stopFollowing(getApplication())
+        home()
+    }
+
+    fun askTakeOver(peer: BridgePeer?, planned: Boolean = false) = mutableUi.update { if (it.takingOver) it else it.copy(takeOverAsk = peer, planned = planned, moveStep = null) }
+
+    /** Moves HQ here from [peer] on purpose: it is asked to let go, then this phone becomes the HQ. */
+    fun moveHere(words: String) {
+        val peer = mutableUi.value.takeOverAsk ?: return
+        if (mutableUi.value.takingOver) return
+        mutableUi.update { it.copy(takingOver = true, moveStep = PairingWords.MOVE_START) }
+        viewModelScope.launch {
+            val outcome = Handover.move(getApplication(), peer.id, words) { step -> mutableUi.update { it.copy(moveStep = step) } }
+            mutableUi.update {
+                when (outcome) {
+                    MoveOutcome.Done -> it.copy(takingOver = false, takeOverAsk = null, moveStep = null, screen = PairingScreen.Home, line = PairingWords.TAKEOVER_DONE, lineIsError = false)
+                    is MoveOutcome.Failed -> it.copy(takingOver = false, takeOverAsk = null, moveStep = null, line = outcome.reason, lineIsError = true)
+                }
+            }
+        }
+    }
+
+    /** Makes this phone the one that runs HQ, from the copy it holds. The words are used once and dropped; the result is said on the screen. */
+    fun takeOver(words: String) {
+        if (mutableUi.value.takingOver) return
+        mutableUi.update { it.copy(takingOver = true) }
+        viewModelScope.launch {
+            val outcome = Takeover.run(getApplication(), words)
+            mutableUi.update {
+                when (outcome) {
+                    TakeoverOutcome.Done -> it.copy(takingOver = false, takeOverAsk = null, screen = PairingScreen.Home, line = PairingWords.TAKEOVER_DONE, lineIsError = false)
+                    is TakeoverOutcome.Failed -> it.copy(takingOver = false, takeOverAsk = null, line = outcome.reason, lineIsError = true)
+                }
+            }
+        }
+    }
+
+    /** Opens the page again for a phone already being shown. */
+    fun openItsHq() = mutableUi.update { it.copy(screen = PairingScreen.Follow, line = null, lineIsError = false) }
+
+    /** On the phone that holds HQ: let [peer] show it, or stop letting it. HQ restarts once, so the change takes hold. */
+    fun letItShow(peer: BridgePeer, allow: Boolean) {
+        val sent = BridgeSupervisor.allowFollower(peer.id, allow)
+        if (!sent) mutableUi.update { it.copy(line = PairingWords.FOLLOW_NOT_SENT, lineIsError = true) }
+    }
+
+    /** Let [peer] ask how this phone is (battery, storage, memory, heat, network), or stop letting it. */
+    fun letItSee(peer: BridgePeer, allow: Boolean) {
+        val sent = BridgeSupervisor.allowFacts(peer.id, allow)
+        if (!sent) mutableUi.update { it.copy(line = PairingWords.FOLLOW_NOT_SENT, lineIsError = true) }
     }
 
     fun askRemove(peer: BridgePeer?) = mutableUi.update { it.copy(askRemove = peer, removeError = null) }

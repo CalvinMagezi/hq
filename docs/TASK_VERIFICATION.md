@@ -192,6 +192,7 @@ tasks:
 | `reviewer_timeout_secs` | `120` | One reviewer call |
 | `shadow_e2_sample` | `50` | Reviews run in shadow mode to price the rest |
 | `peer_only_code` | `false` | Let code pass on a review alone when its pull request has no checks. Off: code needs machine evidence |
+| `peer_review_for_agents` | `false` | An outside agent that worked a task cannot complete it: its `complete` becomes `ready_for_review`, and a different agent finishes it with `task_verify` (see below). Works in any mode |
 | `audit_rate`, `audit_min_per_week` | `0.05`, `10` | The weekly audit floor pushed to you |
 | `canary_rate` | `0.1` | Share of reviewer runs followed by a canary |
 | `autonomy_gate` | `demote` | `off`, `demote` or `require`, below |

@@ -50,9 +50,10 @@ pub enum RoleArg {
 
 #[derive(Args, Clone)]
 pub struct NetArgs {
-    /// How the two machines find each other besides a direct path: none (the default), default
-    /// (n0's public relays, meant for development and testing only), auto (the relay of the edge
-    /// this device registered with, else none) or a relay URL
+    /// How the two machines find each other besides a direct path: auto (the default: the relay
+    /// of the edge this device registered with, else the relay the paired devices were paired
+    /// through, else none), none, default (n0's public relays, meant for development and testing
+    /// only) or a relay URL
     #[arg(long)]
     relay: Option<String>,
     /// Where the registered edge's streams are piped when this machine serves: a unix socket path
@@ -107,9 +108,13 @@ pub enum BridgeAction {
         ttl: u64,
         /// Set this computer up to run helpers for the phone, all in one go: turn on the host's
         /// gate on loopback, run the host and then `hq bridge serve` as login services, name this
-        /// computer after itself and use the phone app's relay unless --relay names another
+        /// computer after itself and use the phone app's relay unless --relay names another.
+        /// This is the default for a computer (not for `--as hub`); `--no-setup` turns it off
         #[arg(long)]
         setup: bool,
+        /// Only pair: leave the host, its gate and the login services as they are
+        #[arg(long, conflicts_with = "setup")]
+        no_setup: bool,
     },
     /// Pair with the machine that shows a link (from its QR code or copied text)
     Join {
@@ -118,9 +123,13 @@ pub enum BridgeAction {
         link: Option<String>,
         #[command(flatten)]
         net: NetArgs,
-        /// Set this computer up to run helpers, as `hq bridge pair --setup` does
+        /// Set this computer up to run helpers, as `hq bridge pair --setup` does. This is the
+        /// default for a computer (not for `--as hub`); `--no-setup` turns it off
         #[arg(long)]
         setup: bool,
+        /// Only pair: leave the host, its gate and the login services as they are
+        #[arg(long, conflicts_with = "setup")]
+        no_setup: bool,
     },
     /// Register this device with an `hq edge`: scan or paste the link its `hq edge invite` shows.
     /// The person at the edge types the six digits this machine shows. Afterwards the edge can
@@ -157,6 +166,10 @@ pub enum BridgeAction {
         #[command(flatten)]
         net: NetArgs,
     },
+    /// Walk the chain that makes this computer a working helper host (paired, set up, gate, host,
+    /// service, hub reachable) and stop at the first layer that fails, with the command that fixes
+    /// it. Exits 1 when a layer fails
+    Doctor,
     /// List the paired machines
     Peers {
         /// Include revoked ones
@@ -197,15 +210,44 @@ fn set_private(dir: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
-/// `auto` becomes the registered edge's relay, or `none` when there is no edge or it has none.
-/// Everything else is as given.
+/// What the relay flag means when it is not given: `auto`.
+const DEFAULT_RELAY: &str = "auto";
+
+/// `auto` becomes the registered edge's relay; else the relay the paired peers were paired
+/// through (the one most of them list, the most recently paired winning a tie); else `none`.
+/// Everything else is as given, so `--relay none` still means no relay.
+///
+/// A machine that is started with no flag used to run with no relay at all, so a hub that came
+/// back on a new port (an update, a changed network) could not be found again although the peer
+/// row already listed the relay it had been paired through.
 fn resolve_relay(text: &str, db: &Database) -> Result<String> {
     if text != "auto" {
         return Ok(text.to_string());
     }
-    Ok(peers::edge_get(db)?
-        .and_then(|edge| edge.relay)
-        .unwrap_or_else(|| "none".to_string()))
+    if let Some(relay) = peers::edge_get(db)?.and_then(|edge| edge.relay) {
+        return Ok(relay);
+    }
+    Ok(peer_relay(&peers::list(db, false)?).unwrap_or_else(|| "none".to_string()))
+}
+
+/// The relay URL the most active peers list. A peer's relay list is the home relay it was
+/// reachable through when it paired, so it is a relay that peer chose, not one picked here.
+fn peer_relay(peers: &[peers::Peer]) -> Option<String> {
+    let mut seen: Vec<(&str, usize, i64)> = Vec::new();
+    for peer in peers.iter().filter(|p| p.is_active()) {
+        for url in peer.relays.iter().filter(|u| u.starts_with("http")) {
+            match seen.iter_mut().find(|(u, ..)| u == url) {
+                Some(entry) => {
+                    entry.1 += 1;
+                    entry.2 = entry.2.max(peer.paired_at);
+                }
+                None => seen.push((url, 1, peer.paired_at)),
+            }
+        }
+    }
+    seen.into_iter()
+        .max_by_key(|(_, count, paired)| (*count, *paired))
+        .map(|(url, ..)| url.to_string())
 }
 
 pub(crate) fn relay_mode(text: &str) -> Result<RelayMode> {
@@ -405,13 +447,24 @@ async fn start(net: &NetArgs, db: Database, serve: bool, setup: Option<Role>) ->
     } else {
         net.bind.clone()
     };
-    let relay = relay_mode(&resolve_relay(net.relay_or("none"), &db)?)?;
+    let relay = relay_mode(&resolve_relay(net.relay_or(DEFAULT_RELAY), &db)?)?;
     let door = if serve { edge_door(net)? } else { None };
     let config = HqConfig::load().ok();
-    let services = if serve {
+    let mut services = if serve {
         bridge_services(config.as_ref(), setup)?
     } else {
         None
+    };
+    let hook = Arc::new(super::bridge_control::HandoverHook::default());
+    let (follow, state, handover, facts) = if serve && setup == Some(Role::Hub) {
+        (
+            offer_follow(config.as_ref(), &mut services).await?,
+            offer_state(config.as_ref(), &mut services).await?,
+            offer_handover(config.as_ref(), &mut services, hook.clone()).await?,
+            offer_facts(config.as_ref(), &mut services, db.clone()).await?,
+        )
+    } else {
+        (None, None, None, None)
     };
     let setup = setup.map(|role| setup_config(config.as_ref(), role));
     let bridge = Bridge::start_with_setup(
@@ -433,15 +486,186 @@ async fn start(net: &NetArgs, db: Database, serve: bool, setup: Option<Role>) ->
     bridge.set_on_revoked(Arc::new(move |peer: &str| {
         cleanup_learned_revoke(&db, peer)
     }));
+    if let Some(listener) = follow {
+        bridge.hold(listener);
+    }
+    if let Some(listener) = state {
+        bridge.hold(listener);
+    }
+    if let Some(listener) = handover {
+        bridge.hold(listener);
+    }
+    if let Some(listener) = facts {
+        bridge.hold(listener);
+    }
+    bridge.share(hook);
     Ok(bridge)
+}
+
+/// Offers the web sign-in to the phones in `bridge.followers`, as the service `hub-follow`. Nothing
+/// is offered while the list is empty or the hub has no web token to give. The token is read from
+/// the config at every ask, so a turned-over token reaches a follower on its next one.
+async fn offer_follow(
+    config: Option<&HqConfig>,
+    services: &mut Option<hq_bridge::Services>,
+) -> Result<Option<hq_bridge::follow::FollowListener>> {
+    let Some(config) = config else {
+        return Ok(None);
+    };
+    let ids = config.bridge.followers().map_err(|e| anyhow!(e))?;
+    if ids.is_empty() {
+        return Ok(None);
+    }
+    if config
+        .web_auth_token
+        .as_deref()
+        .is_none_or(|t| t.trim().is_empty())
+    {
+        eprintln!(
+            "note: bridge.followers is set, but this HQ has no web token to give, so nothing is offered"
+        );
+        return Ok(None);
+    }
+    let peers = ids
+        .iter()
+        .map(|id| id.parse::<EndpointId>())
+        .collect::<Result<std::collections::BTreeSet<_>, _>>()
+        .map_err(|_| anyhow!("bridge.followers: not a machine id"))?;
+    let source: hq_bridge::follow::TokenSource =
+        Arc::new(|| HqConfig::load().ok().and_then(|c| c.web_auth_token));
+    let listener = hq_bridge::follow::FollowListener::serve(source).await?;
+    let services =
+        services.get_or_insert_with(|| hq_bridge::Services::new(std::collections::BTreeMap::new()));
+    listener.offer(services, peers);
+    Ok(Some(listener))
+}
+
+/// The file the app writes this phone's battery and charger readings to, beside `config.yaml`.
+pub(crate) fn device_power_file() -> std::path::PathBuf {
+    HqConfig::config_file_path().with_file_name("device-power.json")
+}
+
+/// This phone's own state from that file, read at every ask. A missing file is all unknown.
+pub(crate) fn own_state() -> hq_bridge::state::State {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    match std::fs::read(device_power_file()) {
+        Ok(body) => hq_bridge::state::State::from_report(&body, now),
+        Err(_) => hq_bridge::state::State::unknown(),
+    }
+}
+
+/// Offers this phone's battery, charger and goodbye to the phones in `bridge.followers`, as the
+/// service `hub-state`, so the other phone can decide whether a move of HQ is safe. Nothing is
+/// offered while the list is empty.
+async fn offer_state(
+    config: Option<&HqConfig>,
+    services: &mut Option<hq_bridge::Services>,
+) -> Result<Option<hq_bridge::state::StateListener>> {
+    let Some(config) = config else {
+        return Ok(None);
+    };
+    let ids = config.bridge.followers().map_err(|e| anyhow!(e))?;
+    if ids.is_empty() {
+        return Ok(None);
+    }
+    let peers = ids
+        .iter()
+        .map(|id| id.parse::<EndpointId>())
+        .collect::<Result<std::collections::BTreeSet<_>, _>>()
+        .map_err(|_| anyhow!("bridge.followers: not a machine id"))?;
+    let listener = hq_bridge::state::StateListener::serve(Arc::new(own_state)).await?;
+    let services =
+        services.get_or_insert_with(|| hq_bridge::Services::new(std::collections::BTreeMap::new()));
+    listener.offer(services, peers);
+    Ok(Some(listener))
+}
+
+/// This device's own facts as the report another device is told: the phone's own row after a fresh
+/// join of what its app said, or the built-in host's row on a computer. Empty when nothing is known.
+pub(crate) fn own_facts_report(db: &Database) -> Vec<u8> {
+    let now = chrono::Utc::now().timestamp();
+    let phone = hq_tools::machines::on_phone_hub();
+    if phone {
+        hq_tools::machines::own_device::look(db, now);
+    }
+    hq_db::machines::get(db, hq_tools::device_state::this_device(phone))
+        .ok()
+        .flatten()
+        .and_then(|m| m.facts)
+        .map(String::into_bytes)
+        .unwrap_or_default()
+}
+
+/// Offers this device's facts (battery, storage, memory, heat, network) to the devices in
+/// `bridge.facts_peers`, as the service `device-facts`. Nothing is offered while the list is empty.
+async fn offer_facts(
+    config: Option<&HqConfig>,
+    services: &mut Option<hq_bridge::Services>,
+    db: Database,
+) -> Result<Option<hq_bridge::facts::FactsListener>> {
+    let Some(config) = config else {
+        return Ok(None);
+    };
+    let ids = config.bridge.facts_peers().map_err(|e| anyhow!(e))?;
+    if ids.is_empty() {
+        return Ok(None);
+    }
+    let peers = ids
+        .iter()
+        .map(|id| id.parse::<EndpointId>())
+        .collect::<Result<std::collections::BTreeSet<_>, _>>()
+        .map_err(|_| anyhow!("bridge.facts_peers: not a machine id"))?;
+    let listener =
+        hq_bridge::facts::FactsListener::serve(Arc::new(move || own_facts_report(&db))).await?;
+    let services =
+        services.get_or_insert_with(|| hq_bridge::Services::new(std::collections::BTreeMap::new()));
+    listener.offer(services, peers);
+    Ok(Some(listener))
+}
+
+/// Offers a planned move of HQ to the phones in `bridge.followers`, as the service `hub-handover`.
+/// Nothing is offered while the list is empty.
+async fn offer_handover(
+    config: Option<&HqConfig>,
+    services: &mut Option<hq_bridge::Services>,
+    hook: Arc<super::bridge_control::HandoverHook>,
+) -> Result<Option<hq_bridge::handover::HandoverListener>> {
+    let Some(config) = config else {
+        return Ok(None);
+    };
+    let ids = config.bridge.followers().map_err(|e| anyhow!(e))?;
+    if ids.is_empty() {
+        return Ok(None);
+    }
+    let peers = ids
+        .iter()
+        .map(|id| id.parse::<EndpointId>())
+        .collect::<Result<std::collections::BTreeSet<_>, _>>()
+        .map_err(|_| anyhow!("bridge.followers: not a machine id"))?;
+    let listener = hq_bridge::handover::HandoverListener::serve(
+        super::bridge_control::handover_responder(hook),
+    )
+    .await?;
+    let services =
+        services.get_or_insert_with(|| hq_bridge::Services::new(std::collections::BTreeMap::new()));
+    listener.offer(services, peers);
+    Ok(Some(listener))
 }
 
 pub async fn run(config: &HqConfig, action: BridgeAction) -> Result<()> {
     let db = Database::open(&config.db_path())?;
     match action {
-        BridgeAction::Pair { net, ttl, setup } => {
+        BridgeAction::Pair {
+            net,
+            ttl,
+            setup,
+            no_setup,
+        } => {
             let ttl = Duration::from_secs(ttl);
-            if !setup {
+            if !wants_setup(&net, setup, no_setup) {
                 return pair(&net, db, ttl).await.map(|_| ());
             }
             let net = setup_net(&net)?;
@@ -450,9 +674,14 @@ pub async fn run(config: &HqConfig, action: BridgeAction) -> Result<()> {
             }
             Ok(())
         }
-        BridgeAction::Join { link, net, setup } => {
+        BridgeAction::Join {
+            link,
+            net,
+            setup,
+            no_setup,
+        } => {
             let link = read_link(link)?;
-            if !setup {
+            if !wants_setup(&net, setup, no_setup) {
                 return join(&net, db, &link).await;
             }
             let net = setup_net(&net)?;
@@ -468,6 +697,12 @@ pub async fn run(config: &HqConfig, action: BridgeAction) -> Result<()> {
         BridgeAction::Serve { net } => serve(&net, db).await,
         BridgeAction::Run { net } => run_control(&net, db).await,
         BridgeAction::Ping { peer, count, net } => ping(&net, db, &peer, count).await,
+        BridgeAction::Doctor => {
+            if !super::bridge_doctor::run(&db, config).await? {
+                std::process::exit(1);
+            }
+            Ok(())
+        }
         BridgeAction::Peers { all, json } => list(&db, all, json),
         BridgeAction::Revoke { id } => revoke(&db, &id),
     }
@@ -489,6 +724,14 @@ pub(crate) async fn typed_digits_match(expected: &str) -> bool {
     })
     .await
     .unwrap_or(false)
+}
+
+/// Whether pairing also sets this computer up as a helper host. A computer that pairs without
+/// that is paired but inert (no gate, no login service, and the hub is told it offers no gate),
+/// which is never what the person meant, so setup is the default for a machine; `--as hub` and
+/// `--no-setup` pair only.
+fn wants_setup(net: &NetArgs, setup: bool, no_setup: bool) -> bool {
+    setup || (!no_setup && net.role != Some(RoleArg::Hub))
 }
 
 /// `--setup`: a machine only. Prepares this computer, and names the relay and the computer so the
@@ -898,7 +1141,7 @@ async fn share_offer(share: &hq_core::config::ShareModel) -> Result<hq_bridge::s
 }
 
 async fn run_control(net: &NetArgs, db: Database) -> Result<()> {
-    let relay = resolve_relay(net.relay_or("none"), &db)?;
+    let relay = resolve_relay(net.relay_or(DEFAULT_RELAY), &db)?;
     // The phone app's helper: a hub unless told otherwise.
     let role = net.role_or(Role::Hub);
     let bridge = start(net, db, true, Some(role)).await?;
@@ -1033,6 +1276,120 @@ mod tests {
         assert!(bridge_services(Some(&config), None).is_err());
     }
 
+    #[tokio::test]
+    async fn followers_are_offered_the_sign_in_only_with_a_list_and_a_token() {
+        let phone = iroh::SecretKey::generate().public().to_string();
+        let mut config = HqConfig::default();
+        let mut services = None;
+        // No list: nothing offered, nothing opened.
+        assert!(
+            offer_follow(Some(&config), &mut services)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(services.is_none());
+        // A list but no token to give: said, and nothing offered.
+        config.bridge.followers = vec![phone.clone()];
+        assert!(
+            offer_follow(Some(&config), &mut services)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(services.is_none());
+        // A list and a token: offered to exactly that phone.
+        config.web_auth_token = Some("a-web-token".into());
+        let listener = offer_follow(Some(&config), &mut services).await.unwrap();
+        assert!(listener.is_some());
+        let services = services.expect("services were made for the offer");
+        let named = services.peers.get(hq_bridge::follow::SERVICE).unwrap();
+        assert_eq!(named.len(), 1);
+        assert!(named.iter().any(|id| id.to_string() == phone));
+        // A bad id is an error, not a silent skip.
+        config.bridge.followers = vec!["nope".into()];
+        assert!(offer_follow(Some(&config), &mut None).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn followers_are_offered_the_phone_state_with_a_list_alone() {
+        let phone = iroh::SecretKey::generate().public().to_string();
+        let mut config = HqConfig::default();
+        let mut services = None;
+        assert!(
+            offer_state(Some(&config), &mut services)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(services.is_none());
+        // No web token is needed to say how the phone is.
+        config.bridge.followers = vec![phone.clone()];
+        let listener = offer_state(Some(&config), &mut services).await.unwrap();
+        assert!(listener.is_some());
+        let named = services
+            .expect("services were made for the offer")
+            .peers
+            .get(hq_bridge::state::SERVICE)
+            .cloned()
+            .unwrap();
+        assert!(named.iter().any(|id| id.to_string() == phone));
+    }
+
+    #[tokio::test]
+    async fn facts_are_offered_only_to_the_devices_named_for_them() {
+        let phone = iroh::SecretKey::generate().public().to_string();
+        let mut config = HqConfig::default();
+        let mut services = None;
+        let db = Database::open_memory().unwrap();
+        // A follower is not a facts peer: the two lists are separate answers.
+        config.bridge.followers = vec![phone.clone()];
+        assert!(
+            offer_facts(Some(&config), &mut services, db.clone())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(services.is_none());
+        config.bridge.facts_peers = vec![phone.clone()];
+        let listener = offer_facts(Some(&config), &mut services, db).await.unwrap();
+        assert!(listener.is_some());
+        let named = services
+            .expect("services were made for the offer")
+            .peers
+            .get(hq_bridge::facts::SERVICE)
+            .cloned()
+            .unwrap();
+        assert!(named.iter().any(|id| id.to_string() == phone));
+    }
+
+    #[tokio::test]
+    async fn followers_are_offered_a_planned_move_with_a_list_alone() {
+        let phone = iroh::SecretKey::generate().public().to_string();
+        let mut config = HqConfig::default();
+        let mut services = None;
+        let hook = Arc::new(super::super::bridge_control::HandoverHook::default());
+        assert!(
+            offer_handover(Some(&config), &mut services, hook.clone())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(services.is_none());
+        config.bridge.followers = vec![phone.clone()];
+        let listener = offer_handover(Some(&config), &mut services, hook)
+            .await
+            .unwrap();
+        assert!(listener.is_some());
+        let named = services
+            .expect("services were made for the offer")
+            .peers
+            .get(hq_bridge::handover::SERVICE)
+            .cloned()
+            .unwrap();
+        assert!(named.iter().any(|id| id.to_string() == phone));
+    }
+
     #[test]
     fn the_edge_door_is_a_socket_path_or_a_loopback_port_or_off() {
         assert!(
@@ -1105,6 +1462,49 @@ mod tests {
         for as_given in ["none", "default", "https://other.example.org"] {
             assert_eq!(resolve_relay(as_given, &db).unwrap(), as_given);
         }
+    }
+
+    #[test]
+    fn with_no_flag_a_machine_uses_the_relay_its_peers_were_paired_through() {
+        let db = Database::open_memory().unwrap();
+        let hub = "https://relay.hub.example.com/".to_string();
+        let other = "https://relay.other.example.org/".to_string();
+        assert_eq!(resolve_relay(DEFAULT_RELAY, &db).unwrap(), "none");
+        // A peer that listed no relay, or a direct address only, changes nothing.
+        peers::add_peer(&db, "aa01", "phone", &[], &["10.0.0.2:4000".into()]).unwrap();
+        assert_eq!(resolve_relay(DEFAULT_RELAY, &db).unwrap(), "none");
+        peers::add_peer(&db, "aa02", "pro", std::slice::from_ref(&other), &[]).unwrap();
+        peers::add_peer(&db, "aa03", "hub", std::slice::from_ref(&hub), &[]).unwrap();
+        peers::add_peer(&db, "aa04", "tab", std::slice::from_ref(&hub), &[]).unwrap();
+        assert_eq!(resolve_relay(DEFAULT_RELAY, &db).unwrap(), hub);
+        // A revoked peer's relay is not used.
+        peers::revoke(&db, "aa03").unwrap();
+        peers::revoke(&db, "aa04").unwrap();
+        assert_eq!(resolve_relay(DEFAULT_RELAY, &db).unwrap(), other);
+        // The registered edge wins, and an explicit choice is kept as given.
+        peers::edge_set(
+            &db,
+            "ed01",
+            "edge.example.com",
+            "aa.edge.example.com",
+            Some("https://relay.edge.example.com/"),
+        )
+        .unwrap();
+        assert_eq!(
+            resolve_relay(DEFAULT_RELAY, &db).unwrap(),
+            "https://relay.edge.example.com/"
+        );
+        assert_eq!(resolve_relay("none", &db).unwrap(), "none");
+    }
+
+    #[test]
+    fn a_computer_that_pairs_is_set_up_unless_told_not_to() {
+        let mut net = net("none", None);
+        assert!(wants_setup(&net, false, false), "a machine is the default");
+        assert!(wants_setup(&net, true, false));
+        assert!(!wants_setup(&net, false, true), "--no-setup pairs only");
+        net.role = Some(RoleArg::Hub);
+        assert!(!wants_setup(&net, false, false), "a hub is never set up");
     }
 
     fn targets(config: &HqConfig, role: Role) -> BTreeMap<String, hq_bridge::DoorTarget> {

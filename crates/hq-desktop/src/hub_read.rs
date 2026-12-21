@@ -28,6 +28,8 @@ const ASK_PATH: &str = "/api/desks/ask";
 pub enum HubRead {
     /// Everything waiting in Sign-off.
     Inbox,
+    /// What waits for the owner now (pending items only, at most fifty): what the desktop's notices look at.
+    Pending,
     /// The harness sessions (desks) HQ knows about.
     Desks,
     /// Spend so far per desk, and each desk's cap.
@@ -43,6 +45,7 @@ impl HubRead {
     pub fn path(&self) -> String {
         match self {
             HubRead::Inbox => "/api/notifications".into(),
+            HubRead::Pending => "/api/notifications?state=pending&limit=50".into(),
             HubRead::Desks => "/api/harness-sessions".into(),
             HubRead::DeskSpend => "/api/harness-sessions/spend".into(),
             HubRead::Shift { since } => {
@@ -165,6 +168,7 @@ mod tests {
     fn every_read_is_an_api_path_on_the_local_server() {
         for r in [
             HubRead::Inbox,
+            HubRead::Pending,
             HubRead::Desks,
             HubRead::DeskSpend,
             HubRead::Shift { since: 0 },

@@ -83,7 +83,9 @@ impl HqTool for VaultWriteNoteTool {
     }
 
     fn description(&self) -> &str {
-        "Write or overwrite a markdown note in the vault. Atomically updates FTS search index and token \
+        "Write or overwrite a markdown note in the vault. Replaces the text; properties already on the note \
+         that you do not pass (audience, status, review_by) are kept, so remove one with \
+         vault_frontmatter_update. Atomically updates FTS search index and token \
          cache. For knowledge/reference material, not actionable work: an item that needs a status and an \
          owner belongs in the native task system instead (task_create), or promote an existing note with \
          task_create_from_note."
@@ -97,7 +99,7 @@ impl HqTool for VaultWriteNoteTool {
                 "title": { "type": "string", "description": "Note title" },
                 "content": { "type": "string", "description": "Markdown content body" },
                 "tags": { "type": "array", "items": { "type": "string" }, "description": "Optional tags", "default": [] },
-                "if_hash": { "type": "string", "description": "The content_hash you got when you read this note (or `none` if it must not exist yet). The write is refused, and nothing changes, if the note has changed since." }
+                "if_hash": { "type": "string", "description": "content_hash from your read, or `none` to create only; refused if the note changed since" }
             },
             "required": ["path", "title", "content"]
         })
@@ -171,6 +173,16 @@ impl HqTool for VaultWriteNoteTool {
                 &path,
                 &args,
                 || {
+                    let mut note = note;
+                    // Replacing a note replaces its text, not the properties it carries that the
+                    // caller did not mention (`audience`, `review_by`, `status`): those stay unless
+                    // `vault_frontmatter_update` removes them. Read under the note lock, so a
+                    // property another writer added a moment ago is not lost either.
+                    if let Ok(existing) = vault.read_note(&path) {
+                        for (key, value) in existing.frontmatter {
+                            note.frontmatter.entry(key).or_insert(value);
+                        }
+                    }
                     vault.write_note(&path, &note)?;
                     sync_note_index_and_cache(db.as_ref(), &path, &content, &title, &tags);
                     Ok(())
@@ -220,7 +232,8 @@ impl HqTool for VaultAppendNoteTool {
             "properties": {
                 "path": { "type": "string", "description": "Relative note path" },
                 "content": { "type": "string", "description": "Text content to append" },
-                "heading": { "type": "string", "description": "Optional section heading title under which to append" }
+                "heading": { "type": "string", "description": "Optional section heading title under which to append" },
+                "if_hash": { "type": "string", "description": "content_hash from your read; refused if the note changed since" }
             },
             "required": ["path", "content"]
         })
@@ -277,8 +290,9 @@ impl HqTool for VaultAppendNoteTool {
         .await??;
 
         let warnings = link_warnings(self.vault.clone(), path.clone(), content).await;
+        let content_hash = crate::provenance::note_hash(self.vault.vault_path(), &path);
         Ok(with_warnings(
-            json!({ "ok": true, "path": path, "target_heading": heading }),
+            json!({ "ok": true, "path": path, "target_heading": heading, "content_hash": content_hash }),
             warnings,
         ))
     }
@@ -315,7 +329,7 @@ impl HqTool for VaultPatchSectionTool {
                 "path": { "type": "string", "description": "Relative note path" },
                 "heading": { "type": "string", "description": "Section heading title to patch" },
                 "content": { "type": "string", "description": "New body content for this section" },
-                "if_hash": { "type": "string", "description": "The content_hash you got when you read this note (or `none` if it must not exist yet). The write is refused, and nothing changes, if the note has changed since." }
+                "if_hash": { "type": "string", "description": "content_hash from your read, or `none` to create only; refused if the note changed since" }
             },
             "required": ["path", "heading", "content"]
         })
@@ -414,6 +428,28 @@ mod note_parts_tests {
             Some("draft")
         );
         assert!(note.content.starts_with("# Edge notes"), "{}", note.content);
+    }
+
+    #[tokio::test]
+    async fn replacing_a_note_keeps_the_properties_the_caller_did_not_mention() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Arc::new(VaultClient::new(dir.path().to_path_buf()).unwrap());
+        let rel = "Notebooks/Plan.md";
+        std::fs::create_dir_all(dir.path().join("Notebooks")).unwrap();
+        std::fs::write(
+            dir.path().join(rel),
+            "---\n# by hand\ntitle: Plan\naudience: private\nreview_by: 2027-01-31\n---\n\nold\n",
+        )
+        .unwrap();
+        VaultWriteNoteTool::new(vault.clone())
+            .execute(json!({"path": rel, "title": "Plan", "content": "new body"}))
+            .await
+            .unwrap();
+        let raw = std::fs::read_to_string(dir.path().join(rel)).unwrap();
+        assert!(raw.contains("audience: private"), "{raw}");
+        assert!(raw.contains("review_by: 2027-01-31"), "{raw}");
+        assert!(raw.contains("# by hand"), "{raw}");
+        assert!(raw.ends_with("new body"), "{raw}");
     }
 
     #[test]
@@ -569,19 +605,19 @@ mod filing_tests {
     }
 
     #[tokio::test]
-    async fn a_new_note_in_a_run_together_folder_is_told_where_it_belongs() {
-        let (_dir, vault) = vault();
-        let out = VaultWriteNoteTool::new(vault)
+    async fn a_new_note_in_a_run_together_folder_is_refused_and_told_where_it_belongs() {
+        let (dir, vault) = vault();
+        let err = VaultWriteNoteTool::new(vault)
             .execute(json!({
                 "path": "Notebooks/ProjectsChamuka/Pitch.md",
                 "title": "Pitch",
                 "content": "Body",
             }))
             .await
-            .unwrap();
-        assert_eq!(out["ok"], true);
-        assert_eq!(out["filing"][0]["kind"], "joined_folder");
-        assert_eq!(out["filing"][0]["suggestion"], "Projects/Chamuka");
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("Notebooks/Projects/Chamuka"), "{err}");
+        assert!(!dir.path().join("Notebooks/ProjectsChamuka").exists());
     }
 
     #[tokio::test]

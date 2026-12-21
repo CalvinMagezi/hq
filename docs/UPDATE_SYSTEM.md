@@ -346,6 +346,14 @@ signature and checksum checks are the same as a manual promotion. Set the reposi
 `--pin` skips the pointer and reads
 `<base_url>/<owner>/<repo>/releases/download/v<version>/manifest.json`.
 
+### macOS desktop channels
+
+The app reads a signed schema 1 description on `channel-main`. Apple Silicon uses
+`desktop-channel.json` and Intel uses `desktop-channel-x86_64.json`. An Intel build running under
+Rosetta uses the Apple Silicon channel. Each signed description pins the app tarball and the
+matching Mac CLI tarball from the signed release manifest. The Intel publisher runs independently
+of the Apple Silicon publisher. See [Desktop updates](DESKTOP.md#updates).
+
 ### What a build must embed
 
 `hq --version` prints `hq <version> (<git sha> <build time>)`. `build.rs` in
