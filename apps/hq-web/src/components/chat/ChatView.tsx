@@ -234,6 +234,9 @@ export function ChatView({ active, threadId, openTopic }: Props) {
   const narrowHeaderActions = (
     <>
       {activeThreadId && waitingRequests > 0 && <NeedsYouPill count={waitingRequests} open={paneShowsRequests(pane)} onOpen={() => panes().showTab(activeThreadId, 'needs')} />}
+      <button type="button" className="a-ib sm" aria-label={t('chat_find_title')} title={t('chat_find_title')} onClick={() => setFindOpen(true)}>
+        <Search className="a-ic sm" aria-hidden="true" />
+      </button>
       {activeThread && !activeThread.main && (
         <button
           type="button"
