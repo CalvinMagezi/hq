@@ -955,6 +955,7 @@ impl HqTool for TaskUpdateTool {
                     task = t::get_task(c, &task.id)?
                         .ok_or_else(|| anyhow::anyhow!("task vanished after update"))?;
                 }
+                super::field_ledger::record(c, &scope_args, &actor.name, &previous, &task);
                 Ok((task, previous, lease_warning, queued))
             })
         }).await?;

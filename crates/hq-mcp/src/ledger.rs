@@ -14,6 +14,8 @@ use serde_json::{Value, json};
 pub(crate) struct Who<'a> {
     pub actor: &'a str,
     pub origin: Option<&'a Origin>,
+    /// The call's trace id (the caller's, or HQ's own), also handed to the tool as `_hq_trace_id`.
+    pub trace_id: &'a str,
 }
 
 /// Task ids arrive under either key (`hq_tools::tasks::json::TASK_ID_KEYS`).
@@ -112,12 +114,9 @@ pub(crate) fn record(
     // A search is recorded as a hash, not as the subject a path argument might name.
     let subject = if kind == Kind::Search { None } else { subject };
 
-    // The caller's trace id when it sent one, else a fresh one; the span is always this call's,
-    // with the caller's own span (when it sent a `traceparent`) as its parent.
+    // The span is always this call's, with the caller's own span (when it sent a `traceparent`)
+    // as its parent.
     let origin = who.origin;
-    let trace_id = origin
-        .and_then(|o| o.trace_id.clone())
-        .unwrap_or_else(ledger::new_trace_id);
     let span_id = ledger::new_span_id();
     let batch = args
         .get("batch_id")
@@ -130,7 +129,7 @@ pub(crate) fn record(
             actor: who.actor,
             agent_session: origin.and_then(|o| o.agent_session.as_deref()),
             client: origin.and_then(|o| o.client.as_deref()),
-            trace_id: &trace_id,
+            trace_id: who.trace_id,
             span_id: &span_id,
             parent_span_id: origin.and_then(|o| o.parent_span_id.as_deref()),
             batch_id: batch,
@@ -159,6 +158,7 @@ mod tests {
             let who = Who {
                 actor: "pr_codex-laptop",
                 origin: None,
+                trace_id: "0af7651916cd43dd8448eb211c80319c",
             };
             record(
                 c,
@@ -281,6 +281,7 @@ mod tests {
             let who = Who {
                 actor: "grant:g1",
                 origin: Some(&origin),
+                trace_id: "0af7651916cd43dd8448eb211c80319c",
             };
             record(
                 c,

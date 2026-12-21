@@ -463,6 +463,7 @@ mod calibration_tests;
 mod checkpoints;
 mod crud;
 mod due;
+mod field_changes;
 mod handover;
 mod hold;
 #[cfg(test)]
@@ -511,6 +512,7 @@ pub use calibration::*;
 pub use checkpoints::*;
 pub use crud::*;
 pub use due::*;
+pub use field_changes::{FieldChange, diff as field_diff};
 pub use handover::*;
 pub use hold::*;
 pub use leases::*;
