@@ -129,7 +129,7 @@ The last facts HQ has, marked `"status": "offline"`, `"stale": true`, `"as_of"` 
 `"last_seen"`, and one plain reason in a closed list: `connection_refused`, `key_not_allowed`,
 `timed_out`, `host_off`, `no_route`. A reading from an offline machine is never presented as its
 state now. A machine silent for a week stays in the registry (existing rule) and the overview
-suggests `hq machines forget` for an entry that has never answered (the stale `calvin-s-mac`).
+suggests `hq machines forget` for an entry that has never answered (a renamed computer that still sits in the list).
 
 ### A second tool for names: `device_apps`
 
