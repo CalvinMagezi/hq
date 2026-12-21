@@ -549,6 +549,7 @@ pub(crate) async fn call_tool(
             principal: caller.principal,
             actor: caller.actor,
             origin: Some(&origin),
+            ..Default::default()
         },
     )
     .await;
@@ -959,7 +960,7 @@ mod tests {
         let res = rpc(&app, Some(FULL), list).await;
         assert_eq!(
             res["result"]["tools"].as_array().map(Vec::len),
-            Some(2),
+            Some(4),
             "{res}"
         );
 
@@ -977,7 +978,13 @@ mod tests {
             let res = rpc(&app, Some(key), list()).await;
             let tools = res["result"]["tools"].as_array().unwrap();
             let listed: Vec<_> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-            assert_eq!(listed, ["hq_discover", "hq_call"], "{key}");
+            // A key that reaches only read tools is not offered a tool to write with.
+            let expected: &[&str] = if key == SPARK {
+                &["hq_discover", "hq_read", "hq_call"]
+            } else {
+                &["hq_discover", "hq_read", "hq_write", "hq_call"]
+            };
+            assert_eq!(listed, expected, "{key}");
         }
         let full = description(&rpc(&app, Some(FULL), list()).await);
         assert!(

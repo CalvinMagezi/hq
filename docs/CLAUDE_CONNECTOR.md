@@ -8,9 +8,13 @@ updated: 2026-11-19
 # Connecting HQ to claude.ai
 
 HQ can be added to claude.ai (web, Desktop and mobile) and to Claude Code as a custom connector.
-A Claude conversation then reaches the same two gateway tools every other MCP client gets,
-`hq_discover` and `hq_call`, with an access level you choose when you approve it. It is off by
-default. Design, threat model and test notes: `docs/plans/claude-connector.md`.
+A Claude conversation then reaches the same gateway tools every other MCP client gets,
+with an access level you choose when you approve it: `hq_discover` to find a tool, `hq_read` to
+run one that only reads (listed with `readOnlyHint`, so clients that honour it do not ask), and
+`hq_write` to run any tool the access level reaches. `hq_call` still works as before and runs
+anything `hq_write` does. `hq_read` refuses a tool that could change something, so the hint is
+kept by the server and not taken on trust. A read-only access level is not offered `hq_write`. It
+is off by default. Design, threat model and test notes: `docs/plans/claude-connector.md`.
 
 ## What you need
 

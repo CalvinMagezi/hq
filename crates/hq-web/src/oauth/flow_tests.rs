@@ -580,6 +580,42 @@ async fn a_high_risk_call_runs_once_per_approval_with_exactly_its_arguments() {
     );
 }
 
+/// The three gateway names are one door: a risky call waits for the owner whichever name carried
+/// it, and `hq_read` refuses it outright, so the owner is never asked about a call that cannot run.
+#[tokio::test]
+async fn a_risky_call_waits_through_hq_write_and_is_refused_through_hq_read() {
+    let (app, state, _vault) = app_and_db();
+    let db = &state.db;
+    let token = full_access(&app).await;
+    let target = json!({"path": "skills/a/SKILL.md"});
+    let via = |name: &str| {
+        json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call",
+               "params": {"name": name, "arguments": {"tool": "vault_delete", "args": target}}})
+    };
+
+    let (_, _, read) = send(&app, mcp(&token, via("hq_read"))).await;
+    assert!(
+        read["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("hq_write"),
+        "{read}"
+    );
+    assert!(
+        hq_db::value_items::list_filtered(db, None, None, 50)
+            .unwrap()
+            .iter()
+            .all(|i| !i.title.starts_with("Claude wants to run")),
+        "hq_read asked the owner about a call that cannot run"
+    );
+
+    let (_, _, write) = send(&app, mcp(&token, via("hq_write"))).await;
+    assert!(text_of(&write).contains("Waiting for the owner"), "{write}");
+    assert!(hq_db::value_items::approve_by_id(db, &newest_request(db).id).unwrap());
+    let (_, _, ran) = send(&app, mcp(&token, via("hq_write"))).await;
+    assert!(text_of(&ran).contains("\"ran\""), "{ran}");
+}
+
 /// A settings change waits for the owner and then carries the attestation `config_edit` demands;
 /// reading the settings neither waits nor carries it, and a caller's own guess is not the secret.
 #[tokio::test]

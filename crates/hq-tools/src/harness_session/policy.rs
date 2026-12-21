@@ -270,7 +270,7 @@ pub fn act(
 }
 
 /// The gateway tools of the `hq-session` MCP server: how an agent reaches HQ's own session tools.
-const OWN_GATEWAY: [&str; 2] = ["hq_discover", "hq_call"];
+const OWN_GATEWAY: [&str; 4] = ["hq_discover", "hq_call", "hq_read", "hq_write"];
 
 /// The gateway tool `title` names when it is HQ's own session server's, or `None`. A title that
 /// names another server (`agent-hq`, a third-party one) is not.
