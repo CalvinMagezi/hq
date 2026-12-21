@@ -77,6 +77,7 @@ fun FirstRunHost(ui: FirstRunUi, actions: FirstRunActions) {
             Step.Chat, Step.Notify, Step.Start -> StartStep(ui, actions)
             Step.Restore -> RestoreStep(ui, actions)
             Step.Gift -> actions.gift?.let { GiftStep(ui.gift, it) }
+            Step.Join -> actions.join?.let { JoinStep(ui.join, it) }
             Step.Copilot -> CopilotStep(onNext = actions.onCopilotNext, onBack = actions.onBack)
         }
     }
@@ -92,6 +93,8 @@ private fun WelcomeStep(actions: FirstRunActions) {
     Column(Modifier.padding(top = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         GreenPill(FirstRunWords.SET_UP_NEW, onClick = actions.onNewHq)
         OutlinePill(stringResource(R.string.welcome_restore), onClick = actions.onRestore)
+        OutlinePill(JoinWords.ENTRY, onClick = actions.onJoin)
+        Text(JoinWords.ENTRY_NOTE, style = HqType.BodySm, color = Mts.InkMuted, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
         Text(stringResource(R.string.welcome_moving_hint), style = HqType.BodySm, color = Mts.InkMuted, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
     }
 }

@@ -73,6 +73,8 @@ object PairingWords {
     const val FOLLOW_NOT_SENT = "Could not change that. Pairing is off. Switch it on and try again."
     const val FOLLOW_ASKING = "Asking that phone for its HQ. It has to be on, paired, and have said it may show its HQ here."
     const val FOLLOW_IDLE = "This phone shows its own HQ."
+    const val FOLLOW_FRONT_TITLE = "Your HQ"
+    const val FOLLOW_FRONT_OWN = "Use this phone's own HQ for now"
 
     /** What the follow page says while the other phone's HQ is not on screen yet. */
     fun followLine(f: example.hq.spike.bridge.FollowState): String = when (f) {

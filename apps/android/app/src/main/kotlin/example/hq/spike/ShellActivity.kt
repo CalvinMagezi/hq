@@ -348,6 +348,9 @@ class ShellActivity : ComponentActivity() {
     /** The web page shown in the host screen over everything, or null. */
     private var web by mutableStateOf<WebPage?>(null)
 
+    /** True while the app opens on another phone's HQ (`FollowFront`): at launch when a follow target is set, and when first run adds this phone to one. */
+    private var followFront by mutableStateOf(false)
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -492,6 +495,7 @@ class ShellActivity : ComponentActivity() {
         outState.putBoolean(STATE_CONNECTION, connectionOpen)
         outState.putBoolean(STATE_USAGE, usageOpen)
         outState.putBoolean(STATE_UPGRADER, upgraderOpen)
+        outState.putBoolean(STATE_FOLLOW_FRONT, followFront)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -509,6 +513,9 @@ class ShellActivity : ComponentActivity() {
         connectionOpen = savedInstanceState?.getBoolean(STATE_CONNECTION) == true
         usageOpen = savedInstanceState?.getBoolean(STATE_USAGE) == true
         if (debugExtra(intent, "fixture") == null) firstRunStep = decideFirstRun()
+        // A phone that shows another phone's HQ opens on it. A turn of the phone keeps whichever the owner had chosen.
+        followFront = if (savedInstanceState != null) savedInstanceState.getBoolean(STATE_FOLLOW_FRONT)
+        else debugExtra(intent, "fixture") == null && firstRunStep == null && example.hq.spike.bridge.BridgeSupervisor.followTarget(this) != null
         HqServices.ensureHubRunning(this)
         notifFacts = NotifAccess.read(this)
         // The upgrader is asked once and marked shown when it opens, so a turn of the phone must not lose it.
@@ -669,7 +676,9 @@ class ShellActivity : ComponentActivity() {
                 }
             }
             HqTheme { CompositionLocalProvider(example.hq.spike.ui.shell.LocalWhatsNew provides whatsNew.doc, example.hq.spike.ui.usage.LocalBalance provides (if (shown !is Connection.Connected) null else balance), example.hq.spike.ui.usage.LocalModel provides (if (shown !is Connection.Connected) null else activeModel), example.hq.spike.ui.usage.LocalOnBalance provides { target -> settings.actions.onOpen(); settings.actions.onPage(if (target == ChipTarget.Spending) SettingsPage.Spending else SettingsPage.Keys) }, LocalOpenWeb provides { page -> web = page }, LocalNotif provides notifUi, example.hq.spike.ui.shell.LocalReselectAtTop provides atTop) {
+                LaunchedEffect(firstRunUi.openHub) { if (firstRunUi.openHub) { followFront = true; firstRun.hubOpened() } }
                 if (firstRunUi.step != null) FirstRunHost(firstRunUi, firstRun.actions)
+                else if (followFront || firstRunUi.openHub) example.hq.spike.ui.pairing.FollowFront(onClose = { followFront = false })
                 else if (startup == Startup.Starting) StartingScreen(((status as? Connection.Starting)?.step ?: 0) + 1, (status as? Connection.Starting)?.seconds ?: 12) { openCapture() }
                 else HqShell(
                     onStatus = { connectionOpen = true },
@@ -913,6 +922,7 @@ class ShellActivity : ComponentActivity() {
         const val STATE_CONNECTION = "connection_open"
         const val STATE_USAGE = "usage_open"
         const val STATE_UPGRADER = "upgrader_open"
+        const val STATE_FOLLOW_FRONT = "follow_front"
         const val MODE_FILE_MAX = 64L
         const val TAIL_BYTES = 16_384L
         const val UNSAVED_WORK = "Finish or discard what you are writing first"

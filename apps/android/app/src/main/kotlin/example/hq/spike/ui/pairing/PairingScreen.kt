@@ -1,6 +1,5 @@
 package example.hq.spike.ui.pairing
 
-import android.Manifest
 import android.app.Activity
 import android.content.ClipData
 import android.content.ContextWrapper
@@ -8,13 +7,10 @@ import android.content.pm.ApplicationInfo
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.PowerManager
 import android.view.WindowManager
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -71,7 +67,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.runtime.collectAsState
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import example.hq.spike.R
@@ -485,47 +480,27 @@ private fun DigitsField(value: String, onChange: (String) -> Unit) {
 @Composable
 private fun Scan(vm: PairingViewModel, ui: PairingUi) {
     val context = LocalContext.current
-    fun cameraAllowed() = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-    var granted by remember { mutableStateOf(cameraAllowed()) }
-    var asked by remember { mutableStateOf(false) }
-    var cameraFailed by remember { mutableStateOf(false) }
-    // Bumped by Try again: the scanner is built again, which binds the camera again.
-    var attempt by remember { mutableStateOf(0) }
-    var reads by remember { mutableStateOf(0) }
-    var waitedLong by remember { mutableStateOf(false) }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it; asked = true }
-    LaunchedEffect(Unit) { if (!granted) ask.launch(Manifest.permission.CAMERA) }
-    // Back from the phone's settings with the camera allowed: the scanner starts without another tap.
-    LifecycleResumeEffect(Unit) { granted = cameraAllowed(); onPauseOrDispose { } }
-    LaunchedEffect(granted, attempt, reads) {
-        waitedLong = false
-        if (granted && !cameraFailed) {
-            kotlinx.coroutines.delay(ScanCues.SLOW_AFTER_MS)
-            waitedLong = true
-        }
-    }
-    val cue = ScanCues.of(granted, asked, cameraFailed, waitedLong)
+    val scan = rememberScanState()
+    val cue = scan.cue
     Page {
         when (cue) {
             ScanCue.Asking -> Body("Asking for the camera…")
             ScanCue.Denied -> {
                 Body(PairingWords.CAMERA_NEEDED)
                 Spacer(Modifier.height(16.dp))
-                PillButton(PairingWords.OPEN_SETTINGS, tag = "open-camera-settings") {
-                    context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", context.packageName, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                }
+                PillButton(PairingWords.OPEN_SETTINGS, tag = "open-camera-settings") { openCameraSettings(context) }
             }
             ScanCue.CameraFailed -> {
                 Body(PairingWords.CAMERA_FAILED)
                 Spacer(Modifier.height(16.dp))
-                PillButton(PairingWords.TRY_AGAIN, tag = "scan-try-again") { cameraFailed = false; attempt += 1 }
+                PillButton(PairingWords.TRY_AGAIN, tag = "scan-try-again") { scan.tryAgain() }
             }
             ScanCue.Looking, ScanCue.NothingRead -> {
                 Body(if (cue == ScanCue.NothingRead) PairingWords.SCAN_SLOW else PairingWords.SCAN_HELP)
                 Spacer(Modifier.height(16.dp))
-                androidx.compose.runtime.key(attempt) {
-                    QrScanner(Modifier.fillMaxWidth().height(360.dp).clip(RoundedCornerShape(12.dp)).testTag("scanner"), onFailed = { cameraFailed = true }) {
-                        reads += 1
+                androidx.compose.runtime.key(scan.attempt) {
+                    QrScanner(Modifier.fillMaxWidth().height(360.dp).clip(RoundedCornerShape(12.dp)).testTag("scanner"), onFailed = { scan.cameraFailed = true }) {
+                        scan.reads += 1
                         vm.joinText(it)
                     }
                 }
