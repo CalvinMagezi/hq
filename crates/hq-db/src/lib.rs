@@ -1,5 +1,6 @@
 //! SQLite database layer — single consolidated database for all HQ data.
 
+pub mod actors;
 pub mod adoption;
 pub mod app_lock;
 pub mod approval_decisions;
