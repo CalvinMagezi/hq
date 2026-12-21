@@ -51,6 +51,20 @@ fn shelve(db: &Database, id: &str) -> ShelveOutcome {
     db.with_conn(|c| shelve_tasks(c, &refs(&[id]))).unwrap()
 }
 
+/// Hides a task from the lists only, the way the shelf worked before holds: no hold is set, so
+/// these tests keep covering how a view-only shelf is lifted by live work. `shelve` (the tool's
+/// path) also parks an open task, which `hold_tests` covers.
+fn hide(db: &Database, id: &str) {
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE tasks SET shelved_at = datetime('now') WHERE id = ?1",
+            params![id],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+}
+
 fn shelved_at(db: &Database, id: &str) -> Option<String> {
     db.with_conn(|c| get_task(c, id))
         .unwrap()
@@ -108,7 +122,7 @@ fn a_shelved_task_stays_valid_for_the_queue_the_dependencies_and_the_links() {
     make(&db, "waiting", &init, None).unwrap();
     db.with_conn(|c| add_dependency(c, "waiting", "blocker", "test"))
         .unwrap();
-    shelve(&db, "blocker");
+    hide(&db, "blocker");
 
     let waiting = db.with_conn(|c| get_task(c, "waiting")).unwrap().unwrap();
     assert_eq!(
@@ -121,7 +135,7 @@ fn a_shelved_task_stays_valid_for_the_queue_the_dependencies_and_the_links() {
     let waiting = db.with_conn(|c| get_task(c, "waiting")).unwrap().unwrap();
     assert!(waiting.blocked_by.is_empty());
 
-    shelve(&db, "waiting");
+    hide(&db, "waiting");
     let query = NextTaskQuery {
         assignee: "alice",
         include_unassigned: true,
@@ -140,7 +154,7 @@ fn claiming_or_reopening_a_shelved_task_brings_it_and_its_list_back() {
     make(&db, "claimed", &init, None).unwrap();
     make(&db, "reopened", &init, None).unwrap();
     complete(&db, "reopened", 40);
-    shelve(&db, "claimed");
+    hide(&db, "claimed");
     shelve(&db, "reopened");
     db.with_conn(|c| set_initiative_shelved(c, &init, true))
         .unwrap();
@@ -365,7 +379,7 @@ fn a_session_started_on_a_shelved_task_brings_it_and_its_list_back() {
     let (db, init) = setup();
     make(&db, "a", &init, None).unwrap();
     set_status(&db, "a", STATUS_IN_PROGRESS);
-    shelve(&db, "a");
+    hide(&db, "a");
     db.with_conn(|c| set_initiative_shelved(c, &init, true))
         .unwrap();
 
@@ -382,7 +396,7 @@ fn claiming_a_task_that_is_already_in_progress_still_surfaces_it() {
     let (db, init) = setup();
     make(&db, "a", &init, None).unwrap();
     set_status(&db, "a", STATUS_IN_PROGRESS);
-    shelve(&db, "a");
+    hide(&db, "a");
     assert!(shelved_at(&db, "a").is_some());
 
     db.with_conn(|c| claim(c, "a", &alice(), TTL, false))
@@ -407,7 +421,7 @@ fn filing_open_work_again_by_its_external_id_surfaces_it() {
         .with_conn(|c| create_task_dedup(c, "a", &init, &new))
         .unwrap();
     assert!(created);
-    shelve(&db, &first.id);
+    hide(&db, &first.id);
 
     let (again, created) = db
         .with_conn(|c| create_task_dedup(c, "b", &init, &new))

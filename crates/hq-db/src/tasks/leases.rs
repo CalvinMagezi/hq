@@ -170,6 +170,12 @@ fn ttl_expr(ttl_secs: i64) -> String {
 /// Closes every external lease silent for longer than `ttl_secs`, at its last
 /// heartbeat. Returns how many it closed.
 pub fn expire_stale_leases(conn: &Connection, ttl_secs: i64) -> Result<usize> {
+    // Almost every call finds nothing to close. An UPDATE that matches no row still takes
+    // SQLite's write lock, so a read such as task_get waited behind every writer. Look first
+    // and write only when a lease is really stale.
+    if !any_stale_lease(conn, ttl_secs)? {
+        return Ok(0);
+    }
     let mut closed = conn.execute(
         "UPDATE task_work_sessions SET ended_at = last_heartbeat_at, end_reason = ?1 \
          WHERE ended_at IS NULL AND harness_session_id IS NULL \
@@ -190,6 +196,23 @@ pub fn expire_stale_leases(conn: &Connection, ttl_secs: i64) -> Result<usize> {
         changed_outside_tx(conn);
     }
     Ok(closed)
+}
+
+/// True when `expire_stale_leases` would close at least one lease: a silent external lease,
+/// or a spawned session's lease whose session is gone or no longer running.
+fn any_stale_lease(conn: &Connection, ttl_secs: i64) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM task_work_sessions \
+                        WHERE ended_at IS NULL AND harness_session_id IS NULL \
+                          AND last_heartbeat_at < datetime('now', ?1)) \
+             OR EXISTS (SELECT 1 FROM task_work_sessions \
+                        WHERE ended_at IS NULL AND harness_session_id IS NOT NULL \
+                          AND NOT EXISTS (SELECT 1 FROM harness_sessions s \
+                                          WHERE s.id = task_work_sessions.harness_session_id \
+                                            AND s.status = 'running'))",
+        params![ttl_expr(ttl_secs)],
+        |r| r.get(0),
+    )?)
 }
 
 fn live_on_task(conn: &Connection, task_id: &str) -> Result<Vec<WorkSession>> {
@@ -442,6 +465,7 @@ pub fn claim(
     let out = in_write_tx(conn, |conn| {
         let task =
             get_task(conn, task_ref)?.ok_or_else(|| anyhow::anyhow!("no task '{task_ref}'"))?;
+        hold::refuse_if_held(&task)?;
         if task.archived_at.is_some() {
             anyhow::bail!(
                 "task {} is archived; restore it before claiming it",

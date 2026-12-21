@@ -272,6 +272,7 @@ Rollback of 081 (SQLite 3.35+), then delete the `081_task_work_sessions` row fro
 
 ```sql
 DROP TABLE task_work_sessions;
+DROP INDEX IF EXISTS idx_task_events_actor;
 ALTER TABLE task_events DROP COLUMN actor;
 ALTER TABLE task_events DROP COLUMN work_session_id;
 ```

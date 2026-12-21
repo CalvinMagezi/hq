@@ -176,6 +176,17 @@ pub fn newer_migrations(conn: &Connection) -> Result<Vec<String>> {
         .collect())
 }
 
+/// Applies every migration before `version`, so a test can stage rows as an older build left
+/// them and then run the rest with `run`.
+#[cfg(test)]
+pub(crate) fn apply_before(conn: &Connection, version: &str) -> Result<()> {
+    let idx = MIGRATIONS
+        .iter()
+        .position(|(v, _)| *v == version)
+        .ok_or_else(|| anyhow::anyhow!("no migration {version}"))?;
+    apply(conn, &MIGRATIONS[..idx])
+}
+
 pub fn run(conn: &Connection) -> Result<()> {
     apply(conn, MIGRATIONS)?;
 
@@ -1398,6 +1409,7 @@ mod tests {
         // The rollback documented in docs/plans/native-tasks.md.
         conn.execute_batch(
             "DROP TABLE task_work_sessions;
+             DROP INDEX IF EXISTS idx_task_events_actor;
              ALTER TABLE task_events DROP COLUMN actor;
              ALTER TABLE task_events DROP COLUMN work_session_id;",
         )
@@ -1805,5 +1817,38 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM memories_fts", [], |r| r.get(0))
             .unwrap();
         assert_eq!(indexed, 3);
+    }
+
+    #[test]
+    fn the_status_guard_migration_moves_a_stray_done_task_to_complete() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        let idx = super::MIGRATIONS
+            .iter()
+            .position(|(v, _)| *v == "243_task_status_guard_and_indexes")
+            .unwrap();
+        super::apply(&conn, &super::MIGRATIONS[..idx]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO spaces (id, name, slug) VALUES ('s', 'S', 's');
+             INSERT INTO initiatives (id, space_id, name, slug, id_prefix) VALUES ('i', 's', 'I', 'i', 'I');
+             INSERT INTO tasks (id, initiative_id, display_id, title, status, updated_at)
+                 VALUES ('t1', 'i', 'I-1', 'stray', 'done', '2026-12-01 10:00:00');
+             INSERT INTO tasks (id, initiative_id, display_id, title, status)
+                 VALUES ('t2', 'i', 'I-2', 'fine', 'blocked');",
+        )
+        .unwrap();
+        super::run(&conn).unwrap();
+        let (status, completed): (String, Option<String>) = conn
+            .query_row(
+                "SELECT status, completed_at FROM tasks WHERE id = 't1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(status, "complete");
+        assert_eq!(completed.as_deref(), Some("2026-12-01 10:00:00"));
+        let other: String = conn
+            .query_row("SELECT status FROM tasks WHERE id = 't2'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(other, "blocked");
     }
 }

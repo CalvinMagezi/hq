@@ -4849,7 +4849,7 @@ async fn every_task_tool_takes_the_task_under_either_id_spelling() {
 }
 
 #[tokio::test]
-async fn shelving_tidies_the_lists_but_agents_still_see_and_work_the_task() {
+async fn shelving_parks_an_open_task_and_only_the_owner_lifts_it() {
     let tools = tools_with(hq_core::config::LeaseMode::Off);
     let task = call_tool(&tools, "task_create", json!({ "title": "Old but live" }))
         .await
@@ -4888,25 +4888,52 @@ async fn shelving_tidies_the_lists_but_agents_still_see_and_work_the_task() {
         .await
         .unwrap();
     assert!(got["shelved_at"].is_string());
-    let picked = call_tool(
+    assert_eq!(got["hold"], "parked");
+    let next = || {
+        let tools = &tools;
+        async move {
+            call_tool(
+                tools,
+                "task_next",
+                json!({ "assignee": "builder", "include_unassigned": true }),
+            )
+            .await
+            .unwrap()
+        }
+    };
+    assert!(
+        next().await["task"].is_null(),
+        "the queue does not offer a parked task"
+    );
+
+    // A connector may not lift it; its call is reported, not failed, and the task stays parked.
+    let refused = call_tool(
         &tools,
-        "task_next",
-        json!({ "assignee": "builder", "include_unassigned": true }),
+        "task_unshelve",
+        json!({ "ids": [id], "_hq_connector": "Claude" }),
     )
     .await
     .unwrap();
-    assert_eq!(
-        picked["task"]["display_id"],
-        id.as_str(),
-        "the queue still offers it"
-    );
+    assert_eq!(refused["changed"].as_array().map(Vec::len), Some(0));
     assert!(
+        refused["skipped"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("only the owner")
+    );
+    assert_eq!(
         call_tool(&tools, "task_get", json!({ "id": id }))
             .await
-            .unwrap()["shelved_at"]
-            .is_null(),
-        "claiming brings it back"
+            .unwrap()["hold"],
+        "parked"
     );
+
+    // The owner's own call lifts it, and the queue offers it again.
+    let lifted = call_tool(&tools, "task_unshelve", json!({ "ids": [id] }))
+        .await
+        .unwrap();
+    assert_eq!(lifted["changed"].as_array().map(Vec::len), Some(1));
+    assert_eq!(next().await["task"]["display_id"], id.as_str());
 }
 
 #[tokio::test]
