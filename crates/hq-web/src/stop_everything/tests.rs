@@ -340,3 +340,42 @@ fn it_ends_every_charter_of_every_chat() {
     }
     assert_eq!(run(&db).charters, 0, "a second press finds none");
 }
+
+#[test]
+fn it_ends_an_outside_agents_leave_to_read_a_machine_and_voids_an_unused_yes() {
+    let db = db();
+    let now = chrono::Utc::now().timestamp();
+    hq_db::machine_grants::grant(
+        &db,
+        "pr_codex",
+        &["laptop".to_string()],
+        hq_db::machine_grants::Tier::Basic,
+        now,
+        3600,
+    )
+    .unwrap();
+    let id = waiting_item(
+        &db,
+        "machine-read",
+        ValueKind::ActionNeeded,
+        "machine-read:k",
+    );
+    assert!(hq_db::value_items::approve_by_id(&db, &id).unwrap());
+    let report = run(&db);
+    assert_eq!(report.machine_reads, 1);
+    assert!(
+        report.summary().contains("outside agent to read a machine"),
+        "{}",
+        report.summary()
+    );
+    assert!(
+        hq_db::machine_grants::active_for(&db, "pr_codex", now)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        !hq_db::value_items::is_signed_approval(&db, "machine-read:k").unwrap_or(false),
+        "an approval nobody used is void"
+    );
+    assert_eq!(run(&db).machine_reads, 0);
+}

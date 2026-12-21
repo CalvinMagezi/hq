@@ -541,11 +541,11 @@ mod instruction_folder_tests {
         assert_eq!(short["end_line"], 2);
     }
 
-    /// A few very long lines are held to the character cap, not only the line cap.
+    /// A few very long lines are held to the page size, not only the line cap.
     #[tokio::test]
-    async fn a_page_of_very_long_lines_stops_at_the_character_cap() {
+    async fn a_page_of_very_long_lines_stops_at_the_page_size() {
         let (dir, vault) = vault();
-        let wide = "x".repeat(10_000);
+        let wide = "x".repeat(5_000);
         let body: String = (0..20).map(|_| format!("{wide}\n")).collect();
         std::fs::create_dir_all(dir.path().join("Notebooks")).unwrap();
         std::fs::write(dir.path().join("Notebooks/wide.md"), body).unwrap();
@@ -553,7 +553,113 @@ mod instruction_folder_tests {
             .execute(json!({"path": "Notebooks/wide.md"}))
             .await
             .unwrap();
-        assert_eq!(first["end_line"], 3, "three lines of 10,000 fit in 40,000");
-        assert_eq!(first["next_start_line"], 4);
+        assert_eq!(
+            first["end_line"], 2,
+            "two lines of 5,000 fit in a 12 KB page"
+        );
+        assert_eq!(first["next_start_line"], 3);
+        let size = serde_json::to_string(&first).unwrap().len();
+        assert!(size <= hq_core::microcompact::PAGE_BUDGET_BYTES, "{size}");
+    }
+
+    /// The brief's test: a 60 KB note read through the connector comes back whole across pages,
+    /// each page small enough that the gateway never cuts its middle out.
+    #[tokio::test]
+    async fn a_60kb_note_is_read_in_full_across_pages_with_no_line_missing() {
+        let (dir, vault) = vault();
+        let rel = "Notebooks/brief.md";
+        let body: String = (1..=1500)
+            .map(|n| format!("Line {n}: the quick brown fox jumps over the \"lazy\" dog.\n"))
+            .collect();
+        assert!(body.len() > 60_000);
+        std::fs::create_dir_all(dir.path().join("Notebooks")).unwrap();
+        std::fs::write(dir.path().join(rel), &body).unwrap();
+        let read = VaultReadTool::new(vault.clone());
+
+        let mut seen = String::new();
+        let mut next = 1usize;
+        let mut pages = 0;
+        loop {
+            let page = read
+                .execute(json!({"path": rel, "start_line": next}))
+                .await
+                .unwrap();
+            let text = serde_json::to_string(&page).unwrap();
+            assert!(
+                hq_core::tokens::count_tokens_fast(&text)
+                    < hq_core::microcompact::MICROCOMPACT_THRESHOLD,
+                "page {pages} is {} bytes: the gateway would cut it",
+                text.len()
+            );
+            seen.push_str(page["content"].as_str().unwrap());
+            seen.push('\n');
+            pages += 1;
+            if page.get("more").is_none() {
+                break;
+            }
+            next = page["next_start_line"].as_u64().unwrap() as usize;
+            assert!(pages < 40, "paging did not end");
+        }
+        assert_eq!(seen, body, "every line, once, in order");
+        assert!(pages > 4, "{pages}");
+    }
+
+    /// A line longer than a page is paged by character, so none of it is dropped.
+    #[tokio::test]
+    async fn one_enormous_line_is_read_across_pages_by_column() {
+        let (dir, vault) = vault();
+        let rel = "Notebooks/blob.md";
+        let blob: String = (0..40_000u32)
+            .map(|n| char::from(b'a' + (n % 26) as u8))
+            .collect();
+        std::fs::create_dir_all(dir.path().join("Notebooks")).unwrap();
+        std::fs::write(dir.path().join(rel), format!("{blob}\nlast\n")).unwrap();
+        let read = VaultReadTool::new(vault.clone());
+
+        let mut got = String::new();
+        let mut args = json!({"path": rel});
+        for _ in 0..20 {
+            let page = read.execute(args.clone()).await.unwrap();
+            got.push_str(page["content"].as_str().unwrap());
+            if page.get("more").is_none() {
+                break;
+            }
+            args = json!({"path": rel, "start_line": page["next_start_line"]});
+            if let Some(col) = page.get("next_start_col") {
+                args["start_col"] = col.clone();
+            } else {
+                got.push('\n');
+            }
+        }
+        assert_eq!(got, format!("{blob}\nlast"));
+    }
+
+    /// The properties come back with the first page only, so a read, change and write sees them.
+    #[tokio::test]
+    async fn the_first_page_carries_the_notes_properties_and_later_pages_do_not() {
+        let (dir, vault) = vault();
+        let rel = "Notebooks/props.md";
+        let body: String = (1..=600)
+            .map(|n| format!("line {n} with some words in it\n"))
+            .collect();
+        std::fs::create_dir_all(dir.path().join("Notebooks")).unwrap();
+        std::fs::write(
+            dir.path().join(rel),
+            format!("---\ntitle: Props\naudience: private\n---\n\n{body}"),
+        )
+        .unwrap();
+        let read = VaultReadTool::new(vault.clone());
+        let first = read.execute(json!({"path": rel})).await.unwrap();
+        assert_eq!(first["frontmatter"]["audience"], "private");
+        let later = read
+            .execute(json!({"path": rel, "start_line": 300}))
+            .await
+            .unwrap();
+        assert!(later.get("frontmatter").is_none());
+        let off = read
+            .execute(json!({"path": rel, "include_frontmatter": false}))
+            .await
+            .unwrap();
+        assert!(off.get("frontmatter").is_none());
     }
 }

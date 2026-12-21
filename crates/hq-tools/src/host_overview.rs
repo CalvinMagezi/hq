@@ -575,6 +575,12 @@ pub fn create_host_tools_in_chat(
 ) -> Vec<Box<dyn HqTool>> {
     let mut tools = crate::agent_host::tools::create_host_tools(db.clone());
     tools.push(Box::new(HostOverviewTool::new(db.clone())));
+    tools.push(Box::new(crate::device_state::DeviceStateTool::new(
+        db.clone(),
+    )));
+    tools.push(Box::new(crate::device_apps::DeviceAppsTool::new(
+        db.clone(),
+    )));
     tools.push(Box::new(crate::allowance::AllowanceTool::new(db.clone())));
     tools.push(Box::new(crate::helper_setup::HelperSetupTool::new(
         db.clone(),

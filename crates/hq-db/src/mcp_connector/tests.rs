@@ -706,3 +706,77 @@ fn the_call_log_counts_per_grant_and_lists_newest_first() {
     })
     .unwrap();
 }
+
+#[test]
+fn the_registry_keeps_a_secret_only_as_a_hash_and_removal_revokes_its_grants() {
+    use super::clients::*;
+    let db = Database::open_memory().unwrap();
+    db.with_conn(|c| {
+        let uris = vec!["https://app.example.com/cb".to_string()];
+        let added = add_client(c, "  Example  ", &uris, true, NOW)?;
+        let secret = added.client_secret.clone().unwrap();
+        assert!(added.client_id.starts_with(CLIENT_ID_PREFIX));
+        assert_eq!(added.name, "Example");
+        let listed = list_clients(c)?;
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].has_secret);
+        let stored: String = c.query_row("SELECT secret_hash FROM mcp_oauth_clients", [], |r| {
+            r.get(0)
+        })?;
+        assert_ne!(stored, secret);
+        assert_eq!(
+            check_secret(c, &added.client_id, Some(&secret))?,
+            Some(SecretCheck::Accepted)
+        );
+        assert_eq!(
+            check_secret(c, &added.client_id, Some("hqs_other"))?,
+            Some(SecretCheck::Refused)
+        );
+        assert_eq!(
+            check_secret(c, &added.client_id, None)?,
+            Some(SecretCheck::Refused)
+        );
+        assert_eq!(check_secret(c, "hqclient_none", None)?, None);
+        let open = add_client(c, "Open", &uris, false, NOW)?;
+        assert_eq!(
+            check_secret(c, &open.client_id, None)?,
+            Some(SecretCheck::NotRequired)
+        );
+
+        // A grant held by the first client ends with it; the other client's does not.
+        for (id, client) in [("g1", &added.client_id), ("g2", &open.client_id)] {
+            c.execute(
+                "INSERT INTO mcp_oauth_grants (id, client_id, client_name, label, grant_scope,
+                    scope, resource, created_at, expires_at)
+                 VALUES (?1, ?2, 'n', 'l', 'read_only', 'hq', ?3, ?4, ?5)",
+                params![id, client, RESOURCE, NOW, NOW + 1000],
+            )?;
+        }
+        assert!(remove_client(c, &added.client_id, NOW + 1)?);
+        assert!(!remove_client(c, &added.client_id, NOW + 1)?);
+        let live: Vec<String> = list_grants(c, false, NOW + 2)?
+            .into_iter()
+            .map(|g| g.id)
+            .collect();
+        assert_eq!(live, vec!["g2".to_string()]);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn redirect_uris_must_be_exact_and_safe() {
+    use super::clients::valid_redirect_uri as ok;
+    assert!(ok("https://app.example.com/cb"));
+    assert!(ok("http://localhost:3000/cb"));
+    for bad in [
+        "http://app.example.com/cb",
+        "https://*.example.com/cb",
+        "https://app.example.com/cb#x",
+        "https://u:p@app.example.com/cb",
+        "app.example.com/cb",
+        "javascript:alert(1)",
+    ] {
+        assert!(!ok(bad), "{bad}");
+    }
+}

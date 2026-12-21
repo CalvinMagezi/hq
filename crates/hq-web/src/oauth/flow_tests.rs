@@ -513,7 +513,10 @@ async fn the_server_metadata_matches_what_claude_reads() {
     assert_eq!(m["token_endpoint"], "https://hq.example.com/oauth/token");
     assert_eq!(m["client_id_metadata_document_supported"], true);
     assert_eq!(m["code_challenge_methods_supported"], json!(["S256"]));
-    assert_eq!(m["token_endpoint_auth_methods_supported"], json!(["none"]));
+    assert_eq!(
+        m["token_endpoint_auth_methods_supported"],
+        json!(["none", "client_secret_post", "client_secret_basic"])
+    );
     assert!(m.get("registration_endpoint").is_none());
 }
 
@@ -944,3 +947,6 @@ async fn a_grant_is_its_own_actor() {
         .unwrap();
     assert_eq!(logged, actor);
 }
+
+#[cfg(test)]
+mod registry;

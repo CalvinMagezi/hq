@@ -108,6 +108,8 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("helper_scorecard", &[]),
     ("helper_setup", &[NoticeR3]),
     ("host_add", &[ConnectorConfirm, ZoneC, NoticeR3]),
+    ("device_apps", &[UntrustedSource]),
+    ("device_state", &[]),
     ("host_agents", &[]),
     ("host_clean", &[]),
     ("host_check", &[]),
@@ -192,6 +194,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("space_list", &[KeyTasks, KeyNotes]),
     ("space_update", &[]),
     ("task_activity", &[ReadOnly]),
+    ("task_bulk", &[KeyTasks, KeyNotes, TaskWrite]),
     ("task_claim", &[KeyTasks, KeyNotes]),
     ("task_comment_add", &[KeyHandoff, KeyTasks, KeyNotes, KeySession, OwnToolNoAsk, EagerPhone]),
     ("task_comment_list", &[KeyRead, KeyHandoff, KeyTasks, KeyNotes, KeySession, OwnToolNoAsk, ReadOnly]),
@@ -208,6 +211,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("task_list", &[KeyRead, KeyHandoff, KeyTasks, KeyNotes, KeySession, OwnToolNoAsk, EagerPhone, ReadOnly]),
     ("task_next", &[KeyTasks, KeyNotes, EagerPhone]),
     ("task_overview", &[KeyRead, KeyHandoff, KeyTasks, KeyNotes, ReadOnly]),
+    ("task_pickup", &[KeyTasks, KeyNotes]),
     ("task_related", &[KeyRead, KeyHandoff, KeyTasks, KeyNotes, ReadOnly]),
     ("task_release", &[KeyTasks, KeyNotes, KeySession, OwnToolNoAsk]),
     ("task_restore", &[]),
@@ -218,6 +222,8 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("task_unshelve", &[]),
     ("task_update", &[KeyHandoff, KeyTasks, KeyNotes, TaskWrite, EagerPhone]),
     ("task_update_many", &[KeyTasks, KeyNotes, TaskWrite]),
+    ("task_verify", &[KeyTasks, KeyNotes, TaskWrite]),
+    ("work_board", &[KeyTasks, KeyNotes]),
     // terminal
     ("slash_command_manage", &[ConnectorConfirm, ZoneC, NoticeR3]),
     // vault

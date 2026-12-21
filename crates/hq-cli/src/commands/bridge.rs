@@ -456,14 +456,15 @@ async fn start(net: &NetArgs, db: Database, serve: bool, setup: Option<Role>) ->
         None
     };
     let hook = Arc::new(super::bridge_control::HandoverHook::default());
-    let (follow, state, handover) = if serve && setup == Some(Role::Hub) {
+    let (follow, state, handover, facts) = if serve && setup == Some(Role::Hub) {
         (
             offer_follow(config.as_ref(), &mut services).await?,
             offer_state(config.as_ref(), &mut services).await?,
             offer_handover(config.as_ref(), &mut services, hook.clone()).await?,
+            offer_facts(config.as_ref(), &mut services, db.clone()).await?,
         )
     } else {
-        (None, None, None)
+        (None, None, None, None)
     };
     let setup = setup.map(|role| setup_config(config.as_ref(), role));
     let bridge = Bridge::start_with_setup(
@@ -492,6 +493,9 @@ async fn start(net: &NetArgs, db: Database, serve: bool, setup: Option<Role>) ->
         bridge.hold(listener);
     }
     if let Some(listener) = handover {
+        bridge.hold(listener);
+    }
+    if let Some(listener) = facts {
         bridge.hold(listener);
     }
     bridge.share(hook);
@@ -573,6 +577,49 @@ async fn offer_state(
         .collect::<Result<std::collections::BTreeSet<_>, _>>()
         .map_err(|_| anyhow!("bridge.followers: not a machine id"))?;
     let listener = hq_bridge::state::StateListener::serve(Arc::new(own_state)).await?;
+    let services =
+        services.get_or_insert_with(|| hq_bridge::Services::new(std::collections::BTreeMap::new()));
+    listener.offer(services, peers);
+    Ok(Some(listener))
+}
+
+/// This device's own facts as the report another device is told: the phone's own row after a fresh
+/// join of what its app said, or the built-in host's row on a computer. Empty when nothing is known.
+pub(crate) fn own_facts_report(db: &Database) -> Vec<u8> {
+    let now = chrono::Utc::now().timestamp();
+    let phone = hq_tools::machines::on_phone_hub();
+    if phone {
+        hq_tools::machines::own_device::look(db, now);
+    }
+    hq_db::machines::get(db, hq_tools::device_state::this_device(phone))
+        .ok()
+        .flatten()
+        .and_then(|m| m.facts)
+        .map(String::into_bytes)
+        .unwrap_or_default()
+}
+
+/// Offers this device's facts (battery, storage, memory, heat, network) to the devices in
+/// `bridge.facts_peers`, as the service `device-facts`. Nothing is offered while the list is empty.
+async fn offer_facts(
+    config: Option<&HqConfig>,
+    services: &mut Option<hq_bridge::Services>,
+    db: Database,
+) -> Result<Option<hq_bridge::facts::FactsListener>> {
+    let Some(config) = config else {
+        return Ok(None);
+    };
+    let ids = config.bridge.facts_peers().map_err(|e| anyhow!(e))?;
+    if ids.is_empty() {
+        return Ok(None);
+    }
+    let peers = ids
+        .iter()
+        .map(|id| id.parse::<EndpointId>())
+        .collect::<Result<std::collections::BTreeSet<_>, _>>()
+        .map_err(|_| anyhow!("bridge.facts_peers: not a machine id"))?;
+    let listener =
+        hq_bridge::facts::FactsListener::serve(Arc::new(move || own_facts_report(&db))).await?;
     let services =
         services.get_or_insert_with(|| hq_bridge::Services::new(std::collections::BTreeMap::new()));
     listener.offer(services, peers);
@@ -1284,6 +1331,33 @@ mod tests {
             .expect("services were made for the offer")
             .peers
             .get(hq_bridge::state::SERVICE)
+            .cloned()
+            .unwrap();
+        assert!(named.iter().any(|id| id.to_string() == phone));
+    }
+
+    #[tokio::test]
+    async fn facts_are_offered_only_to_the_devices_named_for_them() {
+        let phone = iroh::SecretKey::generate().public().to_string();
+        let mut config = HqConfig::default();
+        let mut services = None;
+        let db = Database::open_memory().unwrap();
+        // A follower is not a facts peer: the two lists are separate answers.
+        config.bridge.followers = vec![phone.clone()];
+        assert!(
+            offer_facts(Some(&config), &mut services, db.clone())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(services.is_none());
+        config.bridge.facts_peers = vec![phone.clone()];
+        let listener = offer_facts(Some(&config), &mut services, db).await.unwrap();
+        assert!(listener.is_some());
+        let named = services
+            .expect("services were made for the offer")
+            .peers
+            .get(hq_bridge::facts::SERVICE)
             .cloned()
             .unwrap();
         assert!(named.iter().any(|id| id.to_string() == phone));

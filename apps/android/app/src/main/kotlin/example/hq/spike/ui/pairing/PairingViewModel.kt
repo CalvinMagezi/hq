@@ -327,6 +327,12 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         if (!sent) mutableUi.update { it.copy(line = PairingWords.FOLLOW_NOT_SENT, lineIsError = true) }
     }
 
+    /** Let [peer] ask how this phone is (battery, storage, memory, heat, network), or stop letting it. */
+    fun letItSee(peer: BridgePeer, allow: Boolean) {
+        val sent = BridgeSupervisor.allowFacts(peer.id, allow)
+        if (!sent) mutableUi.update { it.copy(line = PairingWords.FOLLOW_NOT_SENT, lineIsError = true) }
+    }
+
     fun askRemove(peer: BridgePeer?) = mutableUi.update { it.copy(askRemove = peer, removeError = null) }
 
     fun confirmRemove() {

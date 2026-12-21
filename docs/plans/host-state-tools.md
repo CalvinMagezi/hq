@@ -337,6 +337,46 @@ techdebt file for anything left unseen on a device. Android parts are compiled i
 | S6 | `device_apps`: `recent` and `installed` on Android, `running` on computers, the deny list, `UntrustedSource`, a card every time for an outside agent, app side (`UsageStats` read, `QUERY_ALL_PACKAGES`), pulled over the bridge for another phone. | Name cleaning, deny list, taint set, `running` refused on Android with its reason, no app list lands in the store. Kotlin: aggregation and deny list. | A32 and Note 10+: lists match Settings, a denied app never appears. |
 | S4 | Richer computer facts: battery health and cycles, time to empty, swap. Version bump to schema 2 with older readers ignoring new fields. | Parsers over sample `ioreg` and `pmset` text; a schema 2 report read by a schema 1 reader keeps its fields. | A real Mac run (unit tested only until then). |
 
+**S3 as built (2026-12-21).** There is no new daemon task: the existing host-builds tick already
+polls every computer (10 minutes, 2 while a target is missed) and, on a phone hub, joins the phone's
+own report (`machines::own_device`). The new half is in the bridge process (`bridge_facts.rs`): every
+10 minutes, and at once when a chat asks (a request file beside the config, like the app's), it asks
+every paired device for its `device-facts` report and records it in the same machine list as
+`phone-<name>` with `measured_by: bridge`. A device offers the service only to the devices in
+`bridge.facts_peers`, which the owner sets with `facts_allow` ("Let it see how this phone is" on the
+paired-device row). A silent device keeps its last facts, read as old. `device_state` finds a machine
+by a spoken name ("note 10") when exactly one fits, and says which when two do. Every record says who
+measured it: `self`, `host` or `bridge`.
+
+**S5 as built (2026-12-21).** The owner's own chat, a paired device and the full key read with no
+card. Every other caller (an agent's own key, a claude.ai connection, a scoped key, a helper) is
+refused until the owner approves a card. The first ask files one card ("Let pr_codex see how Laptop
+is?") and answers `denied` with `request: filed`; later asks answer `waiting`; a dismissed card
+answers `declined` and is not filed again. The card tool only knows approve and dismiss, so the plan's
+choice of "1 hour, until tonight, or not now" became one fixed length: an approval is spent into a
+grant that lasts one hour (`hq_db::machine_grants`, cap 24 h in the table). A card names one machine
+(or every machine) and one tier: `basic` is power, storage, memory and network; asking for load,
+heat, uptime or tools needs its own `detail` card. Three cards per caller may wait at once. The card
+text is built from the cleaned actor id and the registry's own machine names, never from text the
+caller sent, and an unknown machine answers with no list of the known ones. Every ask, allowed or
+not, writes an audit row with the actor id (`hq machines audit`). Stop everything ends every grant
+and voids an approval nobody has used. A tool that raises a card is not `ReadOnly`; the row that
+puts `device_state` on the read profile waits for the agent-profile change in the gateway thread.
+
+**S6 first half as built (2026-12-21).** `device_apps { host?, kind? }`. A computer answers
+`running`: the busiest programs by name from its last facts. This phone answers `recent` (apps used
+in the last day, most time first, with minutes) and `installed` (apps with a launcher icon). A phone
+refuses `running` with `not_possible_on_android`. Two changes from the plan: `installed` does **not**
+need `QUERY_ALL_PACKAGES`, because the manifest already lets the app see launcher apps (the Screen
+time list uses the same), so no new permission is added; and `recent` needs the same two switches as
+Screen time (the owner's small switches and Usage access), and says which one is missing. The hub
+asks over a request file and the app answers in a reply file, which the hub reads once and deletes:
+an app list is in no table and no cache. The app drops banks, wallets, money apps, password
+managers and HQ itself (`ScreenContextRules.denied`) before it writes, and the hub cleans every name
+again. The owner's own chat reads it with no card; any other caller needs a card for each ask, and
+a grant for `device_state` does not stand in for it (`access::authorize_apps`). Another phone's apps
+(over the bridge) are the second half and not built: the answer says `not_built_yet`.
+
 Order (changed 2026-12-21 after the owner's answers): S0, S1, S2 deliver "what is the A32's
 battery?". S3 follows at once because the owner wants to ask about the Note 10+ and wants one
 always-current store. S5 and S6 are now in scope (outside agents by card, app lists) and come before

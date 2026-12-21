@@ -69,6 +69,8 @@ pub struct Report {
     /// Rules learned from the owner's approvals (push this branch of this repository), now removed.
     /// They are made again by approving the same thing three times.
     pub approval_rules: usize,
+    /// Reads of a machine's state that an outside agent had been allowed, now ended.
+    pub machine_reads: usize,
     /// Requests that were waiting for a yes or no, now declined.
     pub declined: usize,
     /// Approvals the owner had given that no call had used yet, now void.
@@ -92,6 +94,7 @@ impl Report {
             && self.job_cards == 0
             && self.charters == 0
             && self.approval_rules == 0
+            && self.machine_reads == 0
             && self.declined == 0
             && self.approvals_voided == 0
             && self.agent_keys_paused == 0
@@ -143,6 +146,15 @@ impl Report {
                 count(
                     self.approval_rules,
                     "rule HQ had learned from your approvals"
+                )
+            ));
+        }
+        if self.machine_reads > 0 {
+            done.push(format!(
+                "ended {}",
+                count(
+                    self.machine_reads,
+                    "permission for an outside agent to read a machine's state"
                 )
             ));
         }
@@ -234,6 +246,12 @@ pub fn run(db: &Database) -> Report {
     // A rule is a standing permission to push without a card: it goes with the rest.
     step(&mut report, "the rules learned from approvals", |r| {
         r.approval_rules = hq_db::approval_rules::revoke_every(db, now)?;
+        Ok(())
+    });
+    // An outside agent's leave to read how a machine is (battery, storage) ends with the rest.
+    step(&mut report, "the machine read permissions", |r| {
+        r.machine_reads = hq_db::machine_grants::revoke_all(db, now)?;
+        hq_db::value_items::revoke_unspent_approvals(db, "machine-read")?;
         Ok(())
     });
     step(&mut report, "the job cards", |r| {

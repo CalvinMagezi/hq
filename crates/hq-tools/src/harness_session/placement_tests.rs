@@ -26,6 +26,7 @@ fn facts(free_gib: u64) -> MachineFacts {
         hq: None,
         installed: vec![],
         top_processes: vec![],
+        ..Default::default()
     }
 }
 
@@ -103,6 +104,7 @@ fn critical_memory_and_a_low_battery_off_a_charger_are_hard_stops() {
     b.power = Some(Power {
         battery_percent: Some(12),
         on_charger: Some(false),
+        ..Default::default()
     });
     let c = machine("ok", Some(facts(100)));
     let v = place(
@@ -120,6 +122,7 @@ fn a_low_battery_on_a_charger_is_fine() {
     b.power = Some(Power {
         battery_percent: Some(12),
         on_charger: Some(true),
+        ..Default::default()
     });
     let v = place(&[machine("bat", Some(b))], &need());
     assert_eq!(host_of(&v), "bat");
@@ -241,11 +244,13 @@ fn power_network_and_heat_move_the_score() {
     plugged.power = Some(Power {
         battery_percent: Some(90),
         on_charger: Some(true),
+        ..Default::default()
     });
     let mut battery = facts(60);
     battery.power = Some(Power {
         battery_percent: Some(90),
         on_charger: Some(false),
+        ..Default::default()
     });
     let v = place(
         &[

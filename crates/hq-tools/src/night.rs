@@ -30,6 +30,9 @@ const FORGET_OFFLINE_SECS: i64 = 7 * 24 * 60 * 60;
 /// The hub's own power, read from the kernel's battery files. Only a phone is asked: a computer or
 /// a server has no battery that matters to the night. Unreadable (Android may refuse) is unknown.
 fn read_power() -> Power {
+    if let Some(p) = app_power(chrono::Utc::now().timestamp()) {
+        return p;
+    }
     let Ok(dir) = std::fs::read_dir("/sys/class/power_supply") else {
         return Power::Unknown;
     };
@@ -43,6 +46,26 @@ fn read_power() -> Power {
         return power_of(status.trim());
     }
     Power::Unknown
+}
+
+/// What the app reported about the charger (`device-facts.json`), when it is recent. Android often
+/// refuses the kernel's battery files to an app's own process, and the app can always read its own
+/// battery.
+fn app_power(now: i64) -> Option<Power> {
+    use crate::machines::own_device;
+    let report = own_device::parse(&std::fs::read(own_device::report_path()).ok()?)?;
+    let at = report
+        .parts_at
+        .get("power")
+        .copied()
+        .unwrap_or(report.taken_at);
+    if !(0..=own_device::FRESH_SECS).contains(&(now - at)) {
+        return None;
+    }
+    match report.power?.on_charger? {
+        true => Some(Power::Charging),
+        false => Some(Power::OnBattery),
+    }
 }
 
 /// `Charging`, `Full` and `Not charging` all mean mains power is connected.

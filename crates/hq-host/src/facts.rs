@@ -20,24 +20,6 @@ const CACHE_TTL: Duration = Duration::from_secs(20);
 const CMD_TIMEOUT: Duration = Duration::from_secs(4);
 const OUTPUT_CAP: usize = 256 * 1024;
 
-/// Programs worth knowing about on a machine HQ may start helpers on. Looked up on the host's own
-/// search path (`programs::installed`), so this says what a pane could really run.
-const PROGRAMS: &[&str] = &[
-    "claude",
-    "codex",
-    "copilot",
-    "gemini",
-    "cursor-agent",
-    "agy",
-    "pi",
-    "gh",
-    "git",
-    "cargo",
-    "node",
-    "bun",
-    "docker",
-];
-
 fn run(argv: &[&str]) -> Option<String> {
     let argv: Vec<String> = argv.iter().map(|s| s.to_string()).collect();
     crate::quota::run_capture(&argv, None, CMD_TIMEOUT, OUTPUT_CAP)
@@ -107,6 +89,7 @@ pub(crate) fn parse_pmset_batt(text: &str) -> Option<Power> {
     (on_charger.is_some() || battery_percent.is_some()).then_some(Power {
         battery_percent,
         on_charger,
+        ..Default::default()
     })
 }
 
@@ -148,6 +131,7 @@ pub(crate) fn power_from_sysfs(root: &Path) -> Option<Power> {
     (battery.is_some() || on_charger.is_some()).then_some(Power {
         battery_percent: battery,
         on_charger,
+        ..Default::default()
     })
 }
 
@@ -332,9 +316,13 @@ fn measure(hq: Option<HqHost>) -> MachineFacts {
                 .as_deref()
                 .and_then(parse_route_get)
         });
-    let installed =
-        crate::programs::installed(&PROGRAMS.iter().map(|s| s.to_string()).collect::<Vec<_>>())
-            .unwrap_or_default();
+    let installed = crate::programs::installed(
+        &hq_core::machine_facts::KNOWN_PROGRAMS
+            .iter()
+            .map(|s| s.to_string())
+            .collect::<Vec<_>>(),
+    )
+    .unwrap_or_default();
     MachineFacts {
         schema: SCHEMA,
         platform: platform().into(),
@@ -368,6 +356,7 @@ fn measure(hq: Option<HqHost>) -> MachineFacts {
             .as_deref()
             .map(|t| parse_ps(t, MAX_PROCESSES))
             .unwrap_or_default(),
+        ..Default::default()
     }
 }
 
@@ -433,7 +422,8 @@ mod tests {
             parse_pmset_batt(on),
             Some(Power {
                 battery_percent: Some(87),
-                on_charger: Some(true)
+                on_charger: Some(true),
+                ..Default::default()
             })
         );
         let off = "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=4)\t14%; discharging; 0:40 remaining present: true\n";
