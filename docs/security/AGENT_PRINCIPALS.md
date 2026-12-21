@@ -61,6 +61,12 @@ Every note and task write an agent makes is attributed to `mcp:connector/pr_<nam
 `note_provenance` and task history name the agent, not just "an MCP client". The gateway sets that
 name from the key. An agent cannot send its own: `_hq_*` arguments from a caller are dropped.
 
+Every call, on any key, also carries one actor id (`hq_db::actors`): `env:<scope>` for a key in HQ's
+environment, `owner@<device>` for a paired device, `pr_<name>` for an agent's own key,
+`grant:<id>` for a claude.ai connection and `helper:<session>` for a launched helper. The gateway
+sets it from what the request proved, logs it as `agent_name` in `tool_usage` (it used to be
+`mcp-external` for all of them) and passes it to tools as `_hq_actor`.
+
 ## Two agents, one note
 
 `vault_read` returns `content_hash` for the whole note. `vault_write_note` and `vault_patch_section`

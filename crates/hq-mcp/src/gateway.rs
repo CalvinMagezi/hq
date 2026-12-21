@@ -439,6 +439,25 @@ pub async fn dispatch_as(
     connector: Option<&str>,
     principal: Option<&str>,
 ) -> Result<CallToolResult, ErrorData> {
+    let caller = Caller {
+        session: caller_session,
+        connector,
+        principal,
+        actor: None,
+    };
+    dispatch_for(registry, name, arguments, db, allowed, caller).await
+}
+
+/// [`dispatch_as`] with everything the transport proved about the caller in one value, the actor
+/// id included (`hq_db::actors`).
+pub async fn dispatch_for(
+    registry: &ToolRegistry,
+    name: &str,
+    arguments: Option<&serde_json::Map<String, Value>>,
+    db: &hq_db::Database,
+    allowed: Option<&[&str]>,
+    caller: Caller<'_>,
+) -> Result<CallToolResult, ErrorData> {
     let result = match name {
         "hq_discover" => run_discover(registry, arguments, allowed).map(|(result, matched)| {
             if let Some(n) = matched {
@@ -454,14 +473,7 @@ pub async fn dispatch_as(
             }
             result
         }),
-        "hq_call" => {
-            let caller = Caller {
-                session: caller_session,
-                connector,
-                principal,
-            };
-            handle_call_as(registry, arguments, db, allowed, caller).await
-        }
+        "hq_call" => handle_call_as(registry, arguments, db, allowed, caller).await,
         other => Err(ErrorData::invalid_params(
             format!("unknown tool: {other}. Use hq_discover or hq_call."),
             None,
@@ -489,14 +501,20 @@ pub(crate) async fn handle_call(
 
 /// Who the transport proved is calling, beyond the key's allowlist.
 #[derive(Default, Clone, Copy)]
-struct Caller<'a> {
-    session: Option<&'a str>,
-    connector: Option<&'a str>,
+pub struct Caller<'a> {
+    pub session: Option<&'a str>,
+    pub connector: Option<&'a str>,
     /// An agent with a key of its own. Its calls are marked like a connector's, so the tools name
     /// it as the author, but it has no owner approval behind it, so it is held to the notes-key
     /// rules (no writes into HQ's own folders).
-    principal: Option<&'a str>,
+    pub principal: Option<&'a str>,
+    /// The caller as one `hq_db::actors` id, whichever way it came in. Logged on every call and
+    /// passed to tools as `_hq_actor`. `None` for a transport that does not say (stdio).
+    pub actor: Option<&'a str>,
 }
+
+/// What a call with no actor is logged as: the stdio server and old callers.
+const UNKNOWN_ACTOR: &str = "mcp-external";
 
 async fn handle_call_as(
     registry: &ToolRegistry,
@@ -587,6 +605,7 @@ async fn handle_call_as(
         caller.connector.or(caller.principal),
     );
     attest_caller(&mut call_args, caller.session);
+    attest_actor(&mut call_args, caller.actor);
     let call_result = hq_tool_api::registry::validate_and_execute(tool, call_args).await;
 
     if args.tool == PRESENCE_TOOL {
@@ -596,14 +615,13 @@ async fn handle_call_as(
         });
     }
 
-    // Telemetry is best-effort and must not fail the call. This layer never sees
-    // the caller identity the HTTP transport resolves, hence "mcp-external".
+    // Telemetry is best-effort and must not fail the call.
     let error_msg = call_result.as_ref().err().map(|e| e.to_string());
     let _ = db.with_conn(|conn| {
         if let Err(e) = hq_db::tool_usage::record_tool_call(
             conn,
             &args.tool,
-            "mcp-external",
+            caller.actor.unwrap_or(UNKNOWN_ACTOR),
             &session_id,
             error_msg.is_none(),
             error_msg.as_deref(),
@@ -825,6 +843,18 @@ fn attest_caller(args: &mut Value, caller_session: Option<&str>) {
     }
 }
 
+/// The caller's actor id is whatever the transport proved: a value in the call arguments is
+/// dropped, and the id is set only when the transport named one.
+fn attest_actor(args: &mut Value, actor: Option<&str>) {
+    let Some(obj) = args.as_object_mut() else {
+        return;
+    };
+    obj.remove(hq_db::actors::ACTOR_ARG);
+    if let Some(id) = actor {
+        obj.insert(hq_db::actors::ACTOR_ARG.into(), json!(id));
+    }
+}
+
 /// Tools learn which key a call came in on only from these arguments: any value
 /// the caller sent is dropped, and they are set here for the handoff and tasks scopes and for
 /// a connector grant.
@@ -835,6 +865,7 @@ fn mark_scope(args: &mut Value, allowed: Option<&[&str]>, connector: Option<&str
     obj.remove(hq_tools::harness_session::HANDOFF_SCOPE_ARG);
     obj.remove(hq_tools::harness_session::TASKS_SCOPE_ARG);
     obj.remove(hq_tools::harness_session::CONNECTOR_ARG);
+    obj.remove(hq_db::actors::ACTOR_ARG);
     // Native agent sessions set these themselves; a caller here never may.
     obj.retain(|key, _| !key.starts_with(hq_tools::provenance::NATIVE_ARG_PREFIX));
     if let Some(label) = connector {
@@ -2202,6 +2233,57 @@ mod tests {
             })
             .unwrap();
         assert_eq!(agent, "mcp-external");
+    }
+
+    /// The actor the transport proved is what the log row names, and a caller's own `_hq_actor`
+    /// is never what a tool sees.
+    #[tokio::test]
+    async fn the_transports_actor_is_logged_and_a_forged_one_is_dropped() {
+        struct Echo;
+        #[async_trait::async_trait]
+        impl HqTool for Echo {
+            fn name(&self) -> &str {
+                "vault_search"
+            }
+            fn description(&self) -> &str {
+                "echo"
+            }
+            fn parameters(&self) -> serde_json::Value {
+                serde_json::json!({})
+            }
+            async fn execute(&self, args: serde_json::Value) -> anyhow::Result<serde_json::Value> {
+                Ok(args)
+            }
+        }
+        let mut registry = ToolRegistry::new();
+        registry.register(Box::new(Echo));
+        let db = hq_db::Database::open_memory().unwrap();
+        let map = call_map(
+            "vault_search",
+            serde_json::json!({"_hq_actor": "owner@forged"}),
+        );
+        let caller = Caller {
+            actor: Some("env:full"),
+            ..Caller::default()
+        };
+        let result = handle_call_as(&registry, Some(&map), &db, None, caller)
+            .await
+            .unwrap();
+        let text = serde_json::to_string(&result).unwrap();
+        assert!(
+            text.contains("env:full") && !text.contains("forged"),
+            "{text}"
+        );
+        let agent: String = db
+            .with_conn(|conn| {
+                Ok(conn.query_row(
+                    "SELECT agent_name FROM tool_usage WHERE tool_name = 'vault_search'",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(agent, "env:full");
     }
 
     fn call_map(tool: &str, args: serde_json::Value) -> serde_json::Map<String, Value> {

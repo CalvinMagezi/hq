@@ -196,6 +196,7 @@ async fn handle_mcp(
     // any key is configured in the environment, but only through the paired-devices door: on the
     // main listener (`tailscale serve`, Caddy, the public connector) it is nothing.
     let presence = keys.is_presence(secret);
+    let mut device_peer: Option<String> = None;
     let identity = if presence {
         Some(crate::auth::ApiIdentity::Presence)
     } else {
@@ -209,7 +210,12 @@ async fn handle_mcp(
             door.dev_open && keys.presence.is_none(),
         )
         .or_else(|| {
-            (door.paired_devices && device_key_for_secret(state, secret))
+            device_peer = door
+                .paired_devices
+                .then(|| device_peer_for_secret(state, secret))
+                .flatten();
+            device_peer
+                .is_some()
                 .then_some(crate::auth::ApiIdentity::Full)
         })
     };
@@ -264,6 +270,15 @@ async fn handle_mcp(
         }
         return Err(rpc_err(id, -32001, "Unauthorized"));
     }
+    // Without a key in the request, the only way in is the loopback development switch.
+    let actor = actor_for(
+        identity,
+        identity.is_some() && secret.is_empty(),
+        device_peer.as_deref(),
+        session.as_deref(),
+        grant.as_ref(),
+        principal.as_ref(),
+    );
     let allowed: Option<&[&str]> = match (identity, &grant) {
         (Some(crate::auth::ApiIdentity::Full), _) => None,
         (Some(crate::auth::ApiIdentity::Spark), _) => {
@@ -309,7 +324,9 @@ async fn handle_mcp(
             rpc_ok(id, json!({"tools": tools}))
         }
         "tools/call" => match &grant {
-            Some(g) => crate::oauth::guard::connector_call(state, id, &body, allowed, g).await,
+            Some(g) => {
+                crate::oauth::guard::connector_call(state, id, &body, allowed, g, &actor).await
+            }
             None => {
                 // A proven session is also marked as spawned, so it can never start more.
                 let spawned = session.as_deref().or_else(|| spawned_by(headers));
@@ -324,6 +341,7 @@ async fn handle_mcp(
                     session: session.as_deref(),
                     connector: None,
                     principal: principal.as_ref().map(|p| p.id.as_str()),
+                    actor: Some(&actor),
                 };
                 match session.as_deref() {
                     Some(sid) => {
@@ -343,7 +361,52 @@ async fn handle_mcp(
 /// Whether a presented secret is a live per-device key a paired machine got at setup
 /// (`hq/setup/1`). Revoking the device revokes it. Any failure is "no".
 pub(crate) fn device_key_for_secret(state: &WsState, secret: &str) -> bool {
-    !secret.is_empty() && hq_db::bridge_setup::device_key_live(&state.db, secret).unwrap_or(false)
+    device_peer_for_secret(state, secret).is_some()
+}
+
+/// The paired peer a presented device key belongs to.
+fn device_peer_for_secret(state: &WsState, secret: &str) -> Option<String> {
+    if secret.is_empty() {
+        return None;
+    }
+    hq_db::bridge_setup::device_key_peer(&state.db, secret)
+        .ok()
+        .flatten()
+}
+
+/// The caller as one actor id (`hq_db::actors`), from what this request proved. Every branch of
+/// `handle_mcp` that lets a call in names exactly one.
+fn actor_for(
+    identity: Option<crate::auth::ApiIdentity>,
+    unkeyed: bool,
+    device_peer: Option<&str>,
+    session: Option<&str>,
+    grant: Option<&hq_db::mcp_connector::GrantAccess>,
+    principal: Option<&hq_db::principals::Principal>,
+) -> String {
+    use crate::auth::ApiIdentity as I;
+    if let Some(g) = grant {
+        return hq_db::actors::grant(&g.grant_id);
+    }
+    if let Some(p) = principal {
+        return hq_db::actors::agent_key(&p.id);
+    }
+    if let Some(s) = session {
+        return hq_db::actors::helper(s);
+    }
+    if let Some(peer) = device_peer {
+        return hq_db::actors::owner_device(peer);
+    }
+    hq_db::actors::env(match identity {
+        _ if unkeyed => "dev-open",
+        Some(I::Full) => "full",
+        Some(I::Spark) => "spark",
+        Some(I::Tasks) => "tasks",
+        Some(I::Notes) => "notes",
+        Some(I::Handoff) => "handoff",
+        Some(I::Presence) => "presence",
+        None => "unknown",
+    })
 }
 
 /// The running session a presented secret belongs to, if it is a session token.
@@ -439,6 +502,8 @@ pub(crate) struct CallCaller<'a> {
     pub connector: Option<&'a str>,
     /// The id of an agent that proved itself with its own key.
     pub principal: Option<&'a str>,
+    /// The caller as one `hq_db::actors` id.
+    pub actor: Option<&'a str>,
 }
 
 pub(crate) async fn call_tool(
@@ -464,15 +529,18 @@ pub(crate) async fn call_tool(
     let Some(registry) = &state.registry else {
         return rpc_err(id, -32603, "MCP registry not initialized");
     };
-    let result = hq_mcp::gateway::dispatch_as(
+    let result = hq_mcp::gateway::dispatch_for(
         registry,
         tool_name,
         arguments.as_ref(),
         &state.db,
         allowed,
-        caller.session,
-        caller.connector,
-        caller.principal,
+        hq_mcp::gateway::Caller {
+            session: caller.session,
+            connector: caller.connector,
+            principal: caller.principal,
+            actor: caller.actor,
+        },
     )
     .await;
     match result {
@@ -1317,5 +1385,110 @@ mod tests {
         let forged = rpc(&app, Some("hqp_0000"), call("vault_search")).await;
         assert_eq!(forged["error"]["code"], -32001, "{forged}");
         assert!(!forged.to_string().contains("paused"), "{forged}");
+    }
+    /// Hands back the actor the gateway set, so a test sees what a tool would.
+    struct ActorEcho(&'static str);
+
+    #[async_trait::async_trait]
+    impl HqTool for ActorEcho {
+        fn name(&self) -> &str {
+            self.0
+        }
+        fn description(&self) -> &str {
+            "reports the actor"
+        }
+        fn parameters(&self) -> Value {
+            json!({})
+        }
+        async fn execute(&self, args: Value) -> anyhow::Result<Value> {
+            Ok(json!({"actor": args.get(hq_db::actors::ACTOR_ARG)}))
+        }
+    }
+
+    /// Every way in is logged under its own actor id, a tool is told the same id, and a caller's
+    /// own `_hq_actor` never reaches a tool. Before, every outside call was `mcp-external`.
+    #[tokio::test]
+    async fn every_way_in_is_logged_and_passed_on_as_its_own_actor() {
+        let mut registry = ToolRegistry::new();
+        registry.register(Box::new(ActorEcho("vault_search")));
+        registry.register(Box::new(ActorEcho("task_get")));
+        let vault = tempfile::TempDir::new().unwrap();
+        let state = Arc::new(
+            WsState::new(vault.path().to_path_buf(), None).with_registry(Arc::new(registry)),
+        );
+        let agent = state
+            .db
+            .with_conn(|c| {
+                hq_db::principals::create(c, "codex-laptop", "openai", "cli-local", "read")
+            })
+            .unwrap();
+        let device = paired_device_key(&state.db, "aabbccddeeff00112233");
+        let session = state
+            .db
+            .with_conn(|c| {
+                hq_db::harness_sessions_registry::insert(
+                    c,
+                    &hq_db::harness_sessions_registry::NewSession {
+                        id: "hs-agent",
+                        harness: "claude-code",
+                        label: "t",
+                        cwd: "/t",
+                        mission_id: None,
+                        placement: hq_db::harness_sessions_registry::Placement {
+                            host: "native",
+                            agent_name: "hs-agent",
+                            workspace_id: "hs-agent",
+                            pane_id: "hs-agent",
+                        },
+                        purpose: None,
+                    },
+                )?;
+                hq_db::session_tokens::mint(c, "hs-agent")
+            })
+            .unwrap();
+        let keys = Arc::new(McpKeys {
+            full: Some(FULL.into()),
+            notes: Some(NOTES.into()),
+            ..McpKeys::default()
+        });
+        let served = state.clone();
+        let app = axum::Router::new().route(
+            "/mcp",
+            axum::routing::post(
+                move |headers: axum::http::HeaderMap, Json(body): Json<Value>| {
+                    let (state, keys) = (served.clone(), keys.clone());
+                    let door = Door {
+                        dev_open: false,
+                        paired_devices: true,
+                    };
+                    async move { respond(&state, &headers, body, &keys, door).await }
+                },
+            ),
+        );
+        // A launched helper's list holds `task_get`, not `vault_search`.
+        let cases = [
+            (FULL, "vault_search", "env:full"),
+            (NOTES, "vault_search", "env:notes"),
+            (agent.key.as_str(), "vault_search", "pr_codex-laptop"),
+            (device.as_str(), "vault_search", "owner@aabbccddeeff"),
+            (session.as_str(), "task_get", "helper:hs-agent"),
+        ];
+        for (key, tool, actor) in cases {
+            // A caller that writes its own `_hq_actor` still gets the one the gateway proved.
+            let forged = call_with(tool, json!({"_hq_actor": "owner@someone-else"}));
+            let res = rpc(&app, Some(key), forged).await;
+            assert_eq!(result_of(&res)["actor"], actor, "{res}");
+        }
+        let logged: Vec<String> = state
+            .db
+            .with_conn(|c| {
+                let mut stmt = c.prepare("SELECT agent_name FROM tool_usage ORDER BY id")?;
+                Ok(stmt
+                    .query_map([], |r| r.get(0))?
+                    .collect::<Result<Vec<String>, _>>()?)
+            })
+            .unwrap();
+        let want: Vec<&str> = cases.iter().map(|(_, _, actor)| *actor).collect();
+        assert_eq!(logged, want);
     }
 }
