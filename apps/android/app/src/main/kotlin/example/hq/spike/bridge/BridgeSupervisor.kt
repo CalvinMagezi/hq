@@ -112,6 +112,7 @@ object BridgeSupervisor {
             generation.incrementAndGet()
             child = process
         }
+        WarmRhythm.stop()
         flow.update(BridgeReducer::stopped)
         send(BridgeWire.quit())
         child?.let { Thread({ if (!it.waitFor(QUIT_WAIT_MS, TimeUnit.MILLISECONDS)) it.destroyForcibly() }, "bridge-watchdog").apply { isDaemon = true }.start() }
@@ -186,6 +187,7 @@ object BridgeSupervisor {
     fun stopFollowing(context: Context) {
         runCatching { File(context.filesDir, FOLLOW_FILE).delete() }
         FollowSession.clear()
+        WarmRhythm.stop()
         flow.update { it.copy(follow = FollowState.Idle) }
         send(BridgeWire.followStop())
     }
@@ -324,8 +326,15 @@ object BridgeSupervisor {
         if (event is BridgeEvent.EdgeForgotten && event.changed) setRelay(context, null)
         // HQ reads the connector settings when it starts.
         if (event is BridgeEvent.ConnectorEnabled || event is BridgeEvent.ConnectorDisabled) HubService.restartHq()
-        if (event is BridgeEvent.FollowGiven) FollowSession.set(event.port, event.token)
-        if (event is BridgeEvent.FollowStopped) FollowSession.clear()
+        if (event is BridgeEvent.FollowGiven) {
+            FollowSession.set(event.port, event.token)
+            // A copy of that HQ is kept while it is shown, so this phone can take over with what it has seen.
+            WarmRhythm.start(context) { send(BridgeWire.warmPull()) }
+        }
+        if (event is BridgeEvent.FollowStopped) {
+            FollowSession.clear()
+            WarmRhythm.stop()
+        }
         // HQ reads the list of phones that may show it, and the bridge offers it, only when they start.
         if (event is BridgeEvent.FollowAllowed && event.restart) {
             HubService.restartHq()

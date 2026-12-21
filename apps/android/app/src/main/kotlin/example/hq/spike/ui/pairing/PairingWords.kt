@@ -66,6 +66,21 @@ object PairingWords {
     const val FOLLOW_NOT_SENT = "Could not change that. Pairing is off. Switch it on and try again."
     const val FOLLOW_ASKING = "Asking that phone for its HQ. It has to be on, paired, and have said it may show its HQ here."
     const val FOLLOW_IDLE = "This phone shows its own HQ."
+    const val TAKEOVER_BUTTON = "Make this phone the HQ"
+    const val TAKEOVER_TITLE = "Make this phone the HQ?"
+    const val TAKEOVER_WARNING = "This replaces what is on this phone with the last copy it holds of that HQ, and then runs HQ here. Do it only if the other phone is off or has its HQ turned down: two phones running HQ at once both send reminders. Type the seven backup words to open the copy. They are used once and not kept."
+    const val TAKEOVER_HINT = "Seven backup words"
+    const val TAKEOVER_GO = "Make it the HQ"
+    const val TAKEOVER_WORKING = "Opening the copy. This can take a minute."
+    const val TAKEOVER_DONE = "This phone is the HQ now."
+    const val WARM_NONE = "No copy of that HQ is held here yet. One is fetched when this phone is on Wi-Fi or a charger."
+
+    /** How old the held copy is, or what is wrong with getting one, in plain words. */
+    fun warmLine(warm: example.hq.spike.bridge.WarmState?, nowMs: Long): String {
+        if (warm == null || warm.name == null) return warm?.error?.let { "$WARM_NONE ($it)" } ?: WARM_NONE
+        val age = example.hq.spike.bridge.Takeover.ageWordsFor(warm.modifiedSec, nowMs)
+        return "Copy of that HQ held here: $age." + (warm.error?.let { " The last try to get a newer one failed: $it" } ?: "")
+    }
 
     /** What the follow page says while the other phone's HQ is not on screen yet. */
     fun followLine(f: example.hq.spike.bridge.FollowState): String = when (f) {
