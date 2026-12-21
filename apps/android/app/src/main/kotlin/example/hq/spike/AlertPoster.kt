@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import example.hq.spike.data.HqClient.InboxItem
+import example.hq.spike.data.ReachFacts
 import example.hq.spike.measure.Counter
 import example.hq.spike.measure.Counters
 import example.hq.spike.ui.inbox.CardKind
@@ -198,7 +199,9 @@ object AlertPoster {
      */
     internal fun lockAllowed(c: Context, card: InboxCard, now: java.time.Instant = java.time.Instant.now()): Boolean =
         lockAnswers(c) && deviceSecure(c) && card.kind == CardKind.Approval && card.dialog == null && card.canAllow &&
-            card.notice?.lockAllow == true && !card.loses && !card.tainted && card.readFirst == null && wristFresh(card.createdAt, now)
+            // HQ's word for the lock screen decides when it sent one; an older HQ keeps the rule the phone had.
+            (card.reach?.let { it.at(ReachFacts.LOCK) == ReachFacts.ALLOW }
+                ?: (card.notice?.lockAllow == true && !card.loses && !card.tainted && card.readFirst == null)) && wristFresh(card.createdAt, now)
 
     /** True while the phone is unlocked, whatever the details switch says. */
     @JvmStatic
@@ -309,6 +312,7 @@ object AlertPoster {
             notice = example.hq.spike.data.NoticeFacts.parse(o.optJSONObject("notice_words")),
             silenced = o.optBoolean("silenced", false),
             ask = example.hq.spike.data.AskFacts.parse(meta),
+            reach = example.hq.spike.data.ReachFacts.parse(o.optJSONObject("reach")),
         )
     }
 
@@ -627,12 +631,17 @@ object AlertPoster {
         }
         // Sandbox-grants notifications do not carry an R0/R1 vs R2 risk class, so conservatively open the app.
         // A security change (R3) is decided in the app, never from the shade.
-        val buttons = details && Build.VERSION.SDK_INT >= SDK_AUTH_ACTION && !NoticeWords.losing(card) && card.kind != CardKind.SandboxGrant && card.notice?.tier != "R3"
+        // When HQ judged this approval, its word for the shade decides the buttons (it names the whole request in the notice, so a delete may be allowed here);
+        // an older HQ keeps the phone's own rule.
+        val reach = card.reach
+        val buttons = details && Build.VERSION.SDK_INT >= SDK_AUTH_ACTION && card.kind != CardKind.SandboxGrant &&
+            (if (reach != null) reach.at(ReachFacts.SHADE) != ReachFacts.OPEN else !NoticeWords.losing(card) && card.notice?.tier != "R3")
         if (buttons) {
-            val answerable = card.dialog != null || card.canAllow
+            val answerable = reach != null || card.dialog != null || card.canAllow
+            val allowHere = if (reach != null) reach.at(ReachFacts.SHADE) == ReachFacts.ALLOW else card.canAllow
             // The server answers the dialog it read: Allow once only when it named a yes-once answer, Decline always.
-            if (answerable) out += Notification.Action.Builder(icon, c.getString(R.string.notice_action_decline), AnswerReceiver.intent(c, card, "reject")).build()
-            if (card.canAllow) out += Notification.Action.Builder(icon, c.getString(R.string.notice_action_allow_once), AnswerReceiver.intent(c, card, "approve")).setAuthenticationRequired(true).build()
+            if (answerable) out += Notification.Action.Builder(icon, c.getString(R.string.notice_action_decline), AnswerReceiver.intent(c, card, "reject", shade = reach != null)).build()
+            if (allowHere) out += Notification.Action.Builder(icon, c.getString(R.string.notice_action_allow_once), AnswerReceiver.intent(c, card, "approve", shade = reach != null)).setAuthenticationRequired(true).build()
         }
         out += Notification.Action.Builder(icon, c.getString(R.string.notice_action_open), tapFor(c, card)).build()
         return out
@@ -662,7 +671,8 @@ object AlertPoster {
         val out = mutableListOf<Notification.Action>()
         val askable = card.dialog != null || card.kind == CardKind.Approval
         if (askable) out += Notification.Action.Builder(icon, c.getString(R.string.notice_action_decline), AnswerReceiver.intent(c, card, "reject", wrist = true)).build()
-        val allowed = card.notice?.wristApprove == true && (card.dialog != null || card.canAllow) && !NoticeWords.losing(card) &&
+        val allowed = (card.reach?.let { it.at(ReachFacts.WRIST) == ReachFacts.ALLOW }
+            ?: (card.notice?.wristApprove == true && (card.dialog != null || card.canAllow) && !NoticeWords.losing(card))) &&
             wristFresh(card.createdAt, java.time.Instant.now())
         if (allowed) out += Notification.Action.Builder(icon, c.getString(R.string.notice_action_allow_once), AnswerReceiver.intent(c, card, "approve", wrist = true)).build()
         out += Notification.Action.Builder(icon, c.getString(R.string.notice_action_open), tapFor(c, card)).build()

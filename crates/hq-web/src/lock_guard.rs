@@ -1,4 +1,4 @@
-//! Answers that come from a locked phone (`"from": "lock"` on an answer).
+//! Answers that come from a locked phone (`"from": "lock"` on an answer); any other named place goes to `approval_reach`.
 //!
 //! A notice on a locked screen may carry Decline and Allow once for one narrow kind of ask: a tool
 //! approval of the owner's that HQ itself called R0 or R1, with nothing to read first and no outside
@@ -44,8 +44,12 @@ pub(crate) fn guard(
     from: Option<&str>,
 ) -> Result<(), ApiError> {
     let Some(from) = from else { return Ok(()) };
-    if from != FROM_LOCK {
+    let Some(surface) = crate::approval_reach::Surface::from_wire(from) else {
         return Err(ApiError::bad_request(format!("unknown source '{from}'")));
+    };
+    // Every other place is held to what `approval_reach` offers it; only the lock screen is limited to two answers.
+    if from != FROM_LOCK {
+        return crate::approval_reach::guard(db, val_id, action, surface);
     }
     match action {
         "reject" => Ok(()),
