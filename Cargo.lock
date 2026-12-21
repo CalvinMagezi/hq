@@ -5046,6 +5046,7 @@ version = "0.9.1"
 dependencies = [
  "anyhow",
  "async-trait",
+ "chrono",
  "hq-core",
  "hq-db",
  "hq-tool-api",

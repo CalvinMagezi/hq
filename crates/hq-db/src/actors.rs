@@ -123,6 +123,9 @@ pub struct Origin {
     pub client: Option<String>,
     /// The 32 hex characters of a valid `traceparent`.
     pub trace_id: Option<String>,
+    /// The 16 hex characters of the caller's own span in that `traceparent`, which a call's
+    /// ledger row names as its parent.
+    pub parent_span_id: Option<String>,
 }
 
 impl Origin {
@@ -148,11 +151,12 @@ impl Origin {
                 (false, false) => Some(format!("{name}/{version}")),
             }
         });
-        let trace_id = text(TRACEPARENT_META_KEY).and_then(trace_id_of);
+        let traceparent = text(TRACEPARENT_META_KEY).and_then(trace_ids_of);
         Self {
             agent_session,
             client,
-            trace_id,
+            trace_id: traceparent.as_ref().map(|(t, _)| t.clone()),
+            parent_span_id: traceparent.map(|(_, s)| s),
         }
     }
 
@@ -172,9 +176,9 @@ fn client_text(text: &str) -> String {
         .to_string()
 }
 
-/// The trace id of a W3C `traceparent` (`00-<32 hex>-<16 hex>-<2 hex>`), or `None` when the text
-/// is not one or the id is all zeros.
-fn trace_id_of(traceparent: &str) -> Option<String> {
+/// The trace id and span id of a W3C `traceparent` (`00-<32 hex>-<16 hex>-<2 hex>`), lower-cased,
+/// or `None` when the text is not one or the trace id is all zeros.
+fn trace_ids_of(traceparent: &str) -> Option<(String, String)> {
     let mut fields = traceparent.trim().split('-');
     let (version, trace, span, flags) = (
         fields.next()?,
@@ -189,7 +193,7 @@ fn trace_id_of(traceparent: &str) -> Option<String> {
         && hex(flags, 2)
         && fields.next().is_none()
         && trace.bytes().any(|b| b != b'0');
-    valid.then(|| trace.to_ascii_lowercase())
+    valid.then(|| (trace.to_ascii_lowercase(), span.to_ascii_lowercase()))
 }
 
 #[cfg(test)]
@@ -262,7 +266,7 @@ mod tests {
             "00-abc",
             "zz-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
         ] {
-            assert_eq!(trace_id_of(bad), None, "{bad}");
+            assert_eq!(trace_ids_of(bad), None, "{bad}");
         }
         assert!(Origin::issue_handle().starts_with("as_"));
         assert_ne!(Origin::issue_handle(), Origin::issue_handle());

@@ -73,6 +73,26 @@ stay one session, since the 2026-07-28 spec has no protocol sessions), `io.model
 (name and version) and a W3C `traceparent`. They reach tools as `_hq_agent_session`, `_hq_client` and
 `_hq_trace_id`, and `tool_usage.session_id` holds the handle.
 
+## What each agent did: the ledger
+
+Every call that changes something, every task or note an agent opens, and every search it runs
+(as a hash of the query and a count, never the words) adds one row to `hq_ledger`. A row names the
+actor id above, the agent session and client when the call said them, a trace id and span id (the
+caller's own from `traceparent`, else HQ's), the tool, the task or note, whether it worked, and the
+argument names (never their values). The table refuses UPDATE and DELETE, so what an agent did stays
+as it was recorded. Read it with the `trace` tool on the full key:
+
+```
+trace(client="gemini", since="1d")      what did Gemini touch yesterday
+trace(task="WRK-12")                    who changed this task
+trace(trace_id="0af7...")               everything one run did
+trace(actor="pr_codex-laptop", kind="write", since="2h")
+```
+
+Not in it yet: field-by-field task changes, note versions, approvals, pruning by age and the export
+(the rest of workstream LG1). A call the gateway never sees (a native chat turn) is not in it.
+A tool that does not declare itself read-only is recorded as a write.
+
 ## Two agents, one note
 
 `vault_read` returns `content_hash` for the whole note. `vault_write_note` and `vault_patch_section`
