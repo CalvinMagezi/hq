@@ -491,11 +491,18 @@ once more.
 
 ## Updates
 
-Every release on main carries the Mac app as well as `hq`. The Release workflow builds `AgentHQ.app`
-on a macOS runner (no secrets), signs it ad hoc and packs it as
-`hq-desktop-<version>-darwin-aarch64.tar.gz`. A job that runs no build code then writes
-`desktop-channel.json` (`scripts/release/desktop-channel.sh`), signs it with the release's minisign
-key and attaches it to the release and to `channel-main`:
+The Release workflow builds separate Apple Silicon and Intel bundles on macOS runners, signs
+them ad hoc and packs them as `hq-desktop-<version>-darwin-<arch>.tar.gz`. Each build has its own
+publish job, which runs with the release signing key. The jobs attach the app tarballs to the
+versioned release and publish their signed descriptions on both the versioned release and
+`channel-main`.
+
+| Mac | Architecture | Description |
+| --- | --- | --- |
+| Apple Silicon, including apps running under Rosetta | `aarch64` | `desktop-channel.json` |
+| Intel | `x86_64` | `desktop-channel-x86_64.json` |
+
+Both descriptions use schema 1 and have a matching `.minisig`. Here is the Apple Silicon format.
 
 ```json
 {
@@ -509,17 +516,19 @@ key and attaches it to the release and to `channel-main`:
 The `hq` entry is copied from the release's signed `manifest.json`, so one signature pins both
 downloads. `seq` is the signing time and only rises, so the app refuses a replayed older description.
 This is the same trust as the phone's `android-channel.json`; there is no second key and no Tauri
-updater. A release whose macOS runner never started carries no app and leaves the channel where it
-was.
+updater. Each architecture publishes independently. A build failure leaves that architecture's
+channel where it was.
 
 ### In the app
 
 `crates/hq-desktop/src/update/` reads that description 10 seconds after the app opens and then every
 hour (30 minutes after a failure; Check for Updates in the app menu looks at once). When it names a
 newer build, both tarballs are downloaded, checked against the signed hashes and unpacked in the
-background: `hq` into `~/.hq/desktop/update/` (run once with `--version` to make sure it is that
-release), the app beside the live one as `AgentHQ.app.new.noindex` with a receipt
-`AgentHQ.app.new.json`. Only then does the sidebar show **Update to main.N**.
+background. The updater checks that the names and the extracted Mach-O executables match the Mac's
+native architecture. The CLI goes under `~/.hq/desktop/update/` and runs once with `--version` to
+confirm the release. The app goes beside the live one as `AgentHQ.app.new.noindex` with a receipt
+`AgentHQ.app.new.json`. Only then does the sidebar show **Update to main.N**. The updater checks
+both staged executables again before replacing any live file or restarting any launchd job.
 
 The tap:
 
@@ -605,7 +614,5 @@ this path. Nothing leaves the Mac but the GETs to the release host.
 4. Where the DMG is published. The workflow keeps it as a run artifact for now.
 5. A stable signature for the app itself: it is signed ad hoc, so macOS may ask again for anything it
    was allowed before after an update. The `hq` copies are signed with the HQ identity.
-6. Universal binary (`--target universal-apple-darwin`) if Intel Macs matter. The workflow builds
-   for Apple silicon only.
-7. The relay decision from the sprint plan: n0's public relays are for development and testing,
+6. The relay decision from the sprint plan: n0's public relays are for development and testing,
    so the default relay must be replaced before anyone outside the household installs it.

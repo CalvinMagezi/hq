@@ -865,6 +865,21 @@ impl HarnessSessionSpawnTool {
         let charter = super::super::charter_pacing::for_call(&self.db, args);
         let pacing = charter.as_ref().map(|(p, _)| *p);
         let charter_id = charter.and_then(|(_, id)| id);
+        // A charter says how many helpers run together: past it the start waits for one to finish.
+        if let Some(id) = &charter_id
+            && let Some(full) = super::super::charter_pacing::helpers_full(&self.db, id)
+        {
+            return Err(super::super::charter_pacing::queued(
+                &self.db,
+                &cfg,
+                (
+                    host.name(),
+                    purpose.unwrap_or(crate::harness_session::Purpose::Code),
+                ),
+                id,
+                full,
+            ));
+        }
         let (host_name, queue_cfg) = (host.name().to_string(), cfg.clone());
         let queue_purpose = purpose.unwrap_or(crate::harness_session::Purpose::Code);
         let args = args.clone();

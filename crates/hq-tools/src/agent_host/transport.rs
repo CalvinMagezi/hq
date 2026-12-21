@@ -262,6 +262,7 @@ fn is_read_only(args: &[String]) -> bool {
                 Some(
                     "host.status"
                         | "host.workspace"
+                        | "host.clean_look"
                         | "host.dirs"
                         | "events.poll"
                         | "agent.get"

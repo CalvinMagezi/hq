@@ -27,6 +27,10 @@ const SUBMIT_ECHO_WITHIN: Duration = Duration::from_secs(2);
 const STABLE_MS: u64 = 700;
 /// The host's own deadline for `host.quota` is 15 s; this leaves room for a remote hop.
 const QUOTA_CALL_TIMEOUT: Duration = Duration::from_secs(25);
+/// A look measures for up to twelve seconds on the host before it answers.
+const CLEAN_LOOK_TIMEOUT: Duration = Duration::from_secs(40);
+/// Removing a large build folder can take minutes.
+const CLEAN_APPLY_TIMEOUT: Duration = Duration::from_secs(900);
 /// Looking for a release is the host's own network round trips (pointer, then manifest).
 const UPDATE_CHECK_TIMEOUT: Duration = Duration::from_secs(40);
 /// How long `host.exec` lets a command run when the call does not say (the host's own default).
@@ -832,6 +836,18 @@ impl HostBackend for NativeBackend {
 
     fn facts(&self) -> Result<Value, AgentHostError> {
         self.call("host.facts", json!({}))
+    }
+
+    fn clean_look(&self) -> Result<Value, AgentHostError> {
+        self.call_within("host.clean_look", json!({}), CLEAN_LOOK_TIMEOUT)
+    }
+
+    fn clean_apply(&self, ids: &[String]) -> Result<Value, AgentHostError> {
+        self.call_within(
+            "host.clean_apply",
+            json!({ "ids": ids }),
+            CLEAN_APPLY_TIMEOUT,
+        )
     }
 
     fn desk_mod(&self, method: &str, params: &Value) -> Result<Value, AgentHostError> {

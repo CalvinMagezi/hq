@@ -1,8 +1,9 @@
-//! The signed description of the newest Mac app (`desktop-channel.json`), and which build this app
+//! The signed description of the newest Mac app, and which build this app
 //! is. The Release workflow writes the description, signs it with the release key and attaches it
 //! to `channel-main` (docs/DESKTOP.md, "Updates"); nothing here trusts a byte of it before the
 //! signature checks out.
 
+pub use super::arch::Arch;
 use serde::{Deserialize, Serialize};
 
 /// The release key every HQ download is signed with. A test key never reaches a build.
@@ -30,7 +31,7 @@ pub struct Artifact {
     pub size: u64,
 }
 
-/// `desktop-channel.json`, schema 1.
+/// The desktop channel description, schema 1.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Description {
     pub schema: u32,
@@ -51,20 +52,38 @@ impl Description {
 }
 
 /// Checks `signature` (a `.minisig`) over `body` with `key`, then reads and checks the fields.
-/// `seen` is the highest `seq` this app has accepted before; a lower one is a replay.
+/// The trusted comment must name the channel for `arch`.
+/// `seen` is the highest `seq` this app has accepted for that channel.
 pub fn verify(
     key: &str,
     body: &[u8],
     signature: &[u8],
     seen: u64,
+    arch: Arch,
 ) -> Result<Description, ChannelError> {
     if body.len() > MAX_DESCRIPTION_BYTES {
         return Err(ChannelError::Malformed("it is too large".into()));
     }
     let key = hq_update::verify::parse_public_key(key)
         .map_err(|e| ChannelError::Signature(e.to_string()))?;
-    hq_update::verify::verify(&key, "desktop-channel.json", body, signature)
+    let name = arch.channel();
+    hq_update::verify::verify(&key, name, body, signature)
         .map_err(|e| ChannelError::Signature(e.to_string()))?;
+    let expected = format!("trusted comment: hq release {name}");
+    // Minisign authenticates its third line, and the shared verifier does not check its content.
+    if std::str::from_utf8(signature)
+        .ok()
+        .and_then(|text| text.lines().nth(2))
+        != Some(&expected)
+    {
+        return Err(ChannelError::Signature(format!(
+            "expected a signature for {name}"
+        )));
+    }
+    read_description(body, seen, arch)
+}
+
+fn read_description(body: &[u8], seen: u64, arch: Arch) -> Result<Description, ChannelError> {
     let d: Description =
         serde_json::from_slice(body).map_err(|e| ChannelError::Malformed(e.to_string()))?;
     if d.schema != 1 {
@@ -79,9 +98,17 @@ pub fn verify(
             d.version
         )));
     }
+    let suffix = format!("-darwin-{}.tar.gz", arch.name());
     for a in [&d.app, &d.hq] {
         if !plain_name(&a.name) {
             return Err(ChannelError::Malformed(format!("bad file name {}", a.name)));
+        }
+        if !a.name.ends_with(&suffix) {
+            return Err(ChannelError::Malformed(format!(
+                "{} is not a darwin-{} artifact",
+                a.name,
+                arch.name()
+            )));
         }
         if a.sha256.len() != 64
             || !a
@@ -162,6 +189,7 @@ pub fn is_newer(d: &Description, build: &Build) -> bool {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::update::arch::TEST_ARCH;
     use base64::Engine;
     use blake2::{Blake2b512, Digest};
     use ed25519_dalek::{Signer as _, SigningKey};
@@ -187,13 +215,13 @@ pub(crate) mod tests {
             format!("untrusted comment: test key\n{b64}\n")
         }
 
-        pub fn sign(&self, data: &[u8]) -> Vec<u8> {
+        pub fn sign(&self, data: &[u8], name: &str) -> Vec<u8> {
             let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
             let sig = self.sk.sign(&Blake2b512::digest(data)).to_bytes();
             let mut bin = b"ED".to_vec();
             bin.extend_from_slice(&self.id);
             bin.extend_from_slice(&sig);
-            let comment = "t=1";
+            let comment = format!("hq release {name}");
             let mut global = sig.to_vec();
             global.extend_from_slice(comment.as_bytes());
             let global = self.sk.sign(&global).to_bytes();
@@ -206,11 +234,11 @@ pub(crate) mod tests {
         }
     }
 
-    pub fn description(n: u64, seq: u64) -> Description {
+    pub fn description(n: u64, seq: u64, arch: Arch) -> Description {
         let v = format!("0.9.1-main.{n}");
         let dl = format!("https://example.com/acme/hq/releases/download/v{v}");
-        let app = format!("hq-desktop-{v}-darwin-aarch64.tar.gz");
-        let hq = format!("hq-{v}-darwin-aarch64.tar.gz");
+        let app = format!("hq-desktop-{v}-darwin-{}.tar.gz", arch.name());
+        let hq = format!("hq-{v}-darwin-{}.tar.gz", arch.name());
         Description {
             schema: 1,
             tag: format!("v{v}"),
@@ -241,41 +269,63 @@ pub(crate) mod tests {
     #[test]
     fn a_signed_description_is_read() {
         let s = Signer::new(7);
-        let body = serde_json::to_vec(&description(1003, 50)).unwrap();
-        let d = verify(&s.public(), &body, &s.sign(&body), 10).unwrap();
+        let body = serde_json::to_vec(&description(1003, 50, TEST_ARCH)).unwrap();
+        let d = verify(
+            &s.public(),
+            &body,
+            &s.sign(&body, TEST_ARCH.channel()),
+            10,
+            TEST_ARCH,
+        )
+        .unwrap();
         assert_eq!(d.number(), Some(1003));
     }
 
     #[test]
     fn another_key_or_a_changed_byte_is_refused() {
         let s = Signer::new(7);
-        let body = serde_json::to_vec(&description(1003, 50)).unwrap();
-        let sig = s.sign(&body);
+        let body = serde_json::to_vec(&description(1003, 50, TEST_ARCH)).unwrap();
+        let sig = s.sign(&body, TEST_ARCH.channel());
         let other = Signer::new(8);
         assert!(matches!(
-            verify(&other.public(), &body, &sig, 0),
+            verify(&other.public(), &body, &sig, 0, TEST_ARCH),
             Err(ChannelError::Signature(_))
         ));
         let mut changed = body.clone();
         let at = changed.iter().position(|b| *b == b'3').unwrap();
         changed[at] = b'4';
         assert!(matches!(
-            verify(&s.public(), &changed, &sig, 0),
+            verify(&s.public(), &changed, &sig, 0, TEST_ARCH),
             Err(ChannelError::Signature(_))
         ));
         // The real key never accepts a test signature.
-        assert!(verify(RELEASE_KEY, &body, &sig, 0).is_err());
+        assert!(verify(RELEASE_KEY, &body, &sig, 0, TEST_ARCH).is_err());
     }
 
     #[test]
     fn an_older_seq_is_a_replay() {
         let s = Signer::new(7);
-        let body = serde_json::to_vec(&description(1003, 50)).unwrap();
+        let body = serde_json::to_vec(&description(1003, 50, TEST_ARCH)).unwrap();
         assert_eq!(
-            verify(&s.public(), &body, &s.sign(&body), 51),
+            verify(
+                &s.public(),
+                &body,
+                &s.sign(&body, TEST_ARCH.channel()),
+                51,
+                TEST_ARCH
+            ),
             Err(ChannelError::Replayed { got: 50, seen: 51 })
         );
-        assert!(verify(&s.public(), &body, &s.sign(&body), 50).is_ok());
+        assert!(
+            verify(
+                &s.public(),
+                &body,
+                &s.sign(&body, TEST_ARCH.channel()),
+                50,
+                TEST_ARCH
+            )
+            .is_ok()
+        );
     }
 
     #[test]
@@ -283,28 +333,71 @@ pub(crate) mod tests {
         let s = Signer::new(7);
         let check = |d: Description| {
             let body = serde_json::to_vec(&d).unwrap();
-            verify(&s.public(), &body, &s.sign(&body), 0)
+            verify(
+                &s.public(),
+                &body,
+                &s.sign(&body, TEST_ARCH.channel()),
+                0,
+                TEST_ARCH,
+            )
         };
-        let mut d = description(1, 1);
+        let mut d = description(1, 1, TEST_ARCH);
         d.app.name = "../AgentHQ.tar.gz".into();
         assert!(check(d).is_err());
-        let mut d = description(1, 1);
-        d.hq.url = "http://example.com/x/hq-0.9.1-main.1-darwin-aarch64.tar.gz".into();
+        let mut d = description(1, 1, TEST_ARCH);
+        d.hq.url = d.hq.url.replace("https://", "http://");
         assert!(check(d).is_err());
-        let mut d = description(1, 1);
+        let mut d = description(1, 1, TEST_ARCH);
         d.hq.sha256 = "B".repeat(64);
         assert!(check(d).is_err());
-        let mut d = description(1, 1);
+        let mut d = description(1, 1, TEST_ARCH);
         d.version = "0.9.1".into();
         assert!(check(d).is_err());
-        let mut d = description(1, 1);
+        let mut d = description(1, 1, TEST_ARCH);
         d.schema = 2;
         assert!(check(d).is_err());
     }
 
     #[test]
+    fn a_valid_signature_and_matching_artifacts_are_required_for_each_channel() {
+        let signer = Signer::new(7);
+        for (arch, other) in [(Arch::Aarch64, Arch::X86_64), (Arch::X86_64, Arch::Aarch64)] {
+            let body = serde_json::to_vec(&description(1, 1, arch)).unwrap();
+            assert!(
+                verify(
+                    &signer.public(),
+                    &body,
+                    &signer.sign(&body, arch.channel()),
+                    0,
+                    arch
+                )
+                .is_ok()
+            );
+            let swapped = signer.sign(&body, other.channel());
+            assert!(matches!(
+                verify(&signer.public(), &body, &swapped, 0, arch),
+                Err(ChannelError::Signature(_))
+            ));
+            for field in ["app", "hq"] {
+                let mut wrong = description(1, 1, arch);
+                let other_description = description(1, 1, other);
+                if field == "app" {
+                    wrong.app = other_description.app;
+                } else {
+                    wrong.hq = other_description.hq;
+                }
+                let body = serde_json::to_vec(&wrong).unwrap();
+                assert!(matches!(
+                    verify(&signer.public(), &body, &signer.sign(&body, arch.channel()), 0, arch),
+                    Err(ChannelError::Malformed(message)) if message.contains("artifact")
+                ));
+            }
+        }
+    }
+
+    #[test]
     fn which_builds_are_offered_the_release() {
-        let d = description(1003, 1);
+        let d = description(1003, 1, TEST_ARCH);
         assert!(is_newer(
             &d,
             &Build::new(Some("0.9.1-main.1000"), Some("abc"))

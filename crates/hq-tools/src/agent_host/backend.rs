@@ -604,6 +604,29 @@ pub trait HostBackend: Send + Sync + std::fmt::Debug {
         })
     }
 
+    /// What this machine could give back and what getting it back costs (`host.clean_look`). It
+    /// measures and deletes nothing, runs no command line and needs no approval. Only the built-in
+    /// host can, and only a build that knows the method.
+    fn clean_look(&self) -> Result<serde_json::Value, AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!(
+                "host '{}' cannot say what disk it could give back",
+                self.name()
+            ),
+        })
+    }
+
+    /// Removes the listed ids from the list a look gave, those still finished (`host.clean_apply`).
+    /// The owner approves exactly these ids on a card first; the host works the list out again and
+    /// leaves anything that changed. Only the built-in host can.
+    fn clean_apply(&self, _ids: &[String]) -> Result<serde_json::Value, AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!("host '{}' cannot clean its disk", self.name()),
+        })
+    }
+
     /// Each lane's remaining allowance as this host reads it from the logins on its own machine.
     /// Only the built-in host can.
     fn quota(&self, _ask: &QuotaAsk) -> Result<Vec<LaneQuota>, AgentHostError> {
@@ -855,6 +878,12 @@ impl<T: HostBackend + ?Sized> HostBackend for Arc<T> {
     }
     fn facts(&self) -> Result<serde_json::Value, AgentHostError> {
         (**self).facts()
+    }
+    fn clean_look(&self) -> Result<serde_json::Value, AgentHostError> {
+        (**self).clean_look()
+    }
+    fn clean_apply(&self, ids: &[String]) -> Result<serde_json::Value, AgentHostError> {
+        (**self).clean_apply(ids)
     }
     fn quota(&self, ask: &QuotaAsk) -> Result<Vec<LaneQuota>, AgentHostError> {
         (**self).quota(ask)

@@ -446,6 +446,12 @@ mod approval_rules_tests;
 mod charter_gate_tests;
 
 #[cfg(test)]
+mod charter_host_run_tests;
+
+#[cfg(test)]
+mod walk_away_gate_tests;
+
+#[cfg(test)]
 mod tests;
 
 #[cfg(test)]

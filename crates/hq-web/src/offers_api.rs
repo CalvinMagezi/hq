@@ -411,6 +411,7 @@ mod tests {
             starter: None,
             minutes: None,
             until: None,
+            from: None,
         };
         crate::notifications_api::notification_action_handler(
             State(state.clone()),

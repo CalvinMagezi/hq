@@ -21,10 +21,15 @@ import example.hq.spike.ui.inbox.InboxWords
 import org.json.JSONObject
 
 /**
- * Turns the owner's pending items into Android notifications. By default a notice says who and what kind
+ * Turns the owner's pending items into Android notifications. While the phone is locked a notice says who and what kind
  * ([NoticeWords.general]) with Open as its only button. The details, and Decline and Allow once, are posted only while the
- * owner has switched details on, the phone has a secure lock and it is unlocked ([detailsNow]); the hub posts the general
+ * owner has details on (the default), the phone has a secure lock and it is unlocked ([detailsNow]); the hub posts the general
  * words again when the phone locks. Every notice also carries a public version for owners who hide sensitive content.
+ *
+ * One exception puts buttons on a locked phone ([lockAllowed]): a plain tool approval that HQ itself calls R0 or R1, with
+ * nothing to read first, young enough, while "Answer from the lock screen" is on and the phone has a secure lock. It says only
+ * its kind and risk, and HQ checks the answer again. R2 and R3 asks get no button until the phone is unlocked (R3 never).
+ * Three or more asks that arrive while the phone is locked make one "N waiting" notice ([postLockSummary]).
  */
 object AlertPoster {
     const val NEEDS = "needs"
@@ -45,6 +50,7 @@ object AlertPoster {
     private const val ASK_MAX_BUTTONS = 3
     private const val PREFS = "alerts"
     private const val SHOW_DETAILS = "show_details"
+    private const val LOCK_ANSWERS = "lock_answers"
     private const val SHOW_REMINDER_TEXT = "show_reminder_text"
     private const val SHOW_REPLY_TEXT = "show_reply_text"
     private const val WRIST_MODE = "wrist_mode"
@@ -67,6 +73,11 @@ object AlertPoster {
     private const val WRIST_COUNT = "wrist_window_count"
     private const val REPOSTED = "reposted_ids"
     private const val REPOSTED_CAP = 50
+    /** This many asks arriving together while the phone is locked make one notice instead of one each. */
+    internal const val LOCK_BATCH_AT = 3
+    /** The one "N waiting" notice's number: next to the folded-line numbers below [ID_BASE], clear of every hashed id. */
+    internal const val LOCK_BATCH_ID = ID_BASE - 3
+    private const val LOCK_BATCH_TIMEOUT_MS = 30 * 60_000L
     private val answeredAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     /** Asks whose first notice said only the general words; the first one that can say more is posted again under a new id. */
@@ -159,9 +170,39 @@ object AlertPoster {
         repostedLoaded = true
     }
 
-    /** The owner's choice to see details in notifications. Off unless they turned it on: the old "answers" switch is not carried over. */
+    /**
+     * The owner's choice to see details in notifications. On unless they turned it off: details are posted only while the phone is
+     * unlocked and has a secure lock ([detailsNow]), so a locked phone, a stranger and a lock-screen glance never see them. The old
+     * "answers" switch is not carried over.
+     */
     @JvmStatic
-    fun showDetails(c: Context): Boolean = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(SHOW_DETAILS, false)
+    fun showDetails(c: Context): Boolean = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(SHOW_DETAILS, true)
+
+    /**
+     * The owner's choice to answer small asks from a locked phone ([lockAllowed]) and to see a burst of asks as one notice. On unless they
+     * turned it off. It does nothing on a phone with no secure lock.
+     */
+    @JvmStatic
+    fun lockAnswers(c: Context): Boolean = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(LOCK_ANSWERS, true)
+
+    /** Stores the choice and re-posts the shown notices at once. */
+    @JvmStatic
+    fun setLockAnswers(c: Context, on: Boolean) {
+        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(LOCK_ANSWERS, on).apply()
+        Alerts.refresh(c)
+    }
+
+    /**
+     * Whether [card] may carry Decline and Allow once on a locked phone. Only a plain tool approval: HQ says R0 or R1 ([NoticeFacts.lockAllow]),
+     * it loses nothing, came after no outside text, has nothing to read first, and is young. A helper's question never qualifies.
+     */
+    internal fun lockAllowed(c: Context, card: InboxCard, now: java.time.Instant = java.time.Instant.now()): Boolean =
+        lockAnswers(c) && deviceSecure(c) && card.kind == CardKind.Approval && card.dialog == null && card.canAllow &&
+            card.notice?.lockAllow == true && !card.loses && !card.tainted && card.readFirst == null && wristFresh(card.createdAt, now)
+
+    /** True while the phone is unlocked, whatever the details switch says. */
+    @JvmStatic
+    fun unlockedNow(c: Context): Boolean = c.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == false
 
     /** Whether a reminder's own words show on the lock screen. On unless the owner turned it off: they wrote it, and a reminder that says only "a reminder is due" is hard to act on. */
     @JvmStatic
@@ -233,7 +274,9 @@ object AlertPoster {
     fun migrate(c: Context) {
         val p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (p.getBoolean(UPGRADE_CHECKED, false)) return
-        p.edit().putBoolean(UPGRADE_CHECKED, true).remove(OLD_ALLOW_ANSWERS).putBoolean(UPGRADER_NOTE, p.contains(SEEN)).apply()
+        // Details are on unless the owner turned them off, so the "now hidden" note is only for one who did.
+        val hidden = p.contains(SHOW_DETAILS) && !p.getBoolean(SHOW_DETAILS, true)
+        p.edit().putBoolean(UPGRADE_CHECKED, true).remove(OLD_ALLOW_ANSWERS).putBoolean(UPGRADER_NOTE, p.contains(SEEN) && hidden).apply()
     }
 
     /** True once for an upgrader: read by the Notifications page, which shows its card and then lets the note go. */
@@ -286,7 +329,11 @@ object AlertPoster {
         var wristPosted = 0
         var wristFolded = 0
         appContext = c.applicationContext
+        // A burst of plain asks while the phone is locked is one notice with a count, not one buzz each.
+        val lockedBatch = if (details) emptyList<String>() else lockBatch(c, items, shown)
+        if (lockedBatch.isNotEmpty()) postLockSummary(c, nm, lockedBatch.map { InboxWords.card(itemOf(items.getValue(it))) })
         for (id in shown.reversed()) {
+            if (id in lockedBatch) continue
             val card = InboxWords.card(itemOf(items.getValue(id)))
             if (card.kind == CardKind.Update) {
                 if (updatesLeft == 0) { folded++; continue }
@@ -315,6 +362,38 @@ object AlertPoster {
             nm.notify(ID_BASE - 1, simple(c, NEEDS, c.getString(R.string.needs_folded, more.toString()), c.getString(R.string.needs_folded_body), open(c)))
         }
         return own
+    }
+
+    /**
+     * The ids among [shown] that make one "N waiting" notice: the asks that need the owner (an approval or a helper's question, not an update, a
+     * reminder or a question HQ asked, which have their own wording), when there are [LOCK_BATCH_AT] or more, the switch is on and the watch switch is off. Otherwise none.
+     */
+    internal fun lockBatch(c: Context, items: Map<String, JSONObject>, shown: List<String>): List<String> {
+        // The watch switch has its own fold (three own notices, then one line), so a burst for a watch is left to it.
+        if (!lockAnswers(c) || unlockedNow(c) || wristMode(c)) return emptyList()
+        val waiting = shown.filter {
+            val kind = InboxWords.card(itemOf(items.getValue(it))).kind
+            kind == CardKind.Approval || kind == CardKind.HelperAsks || kind == CardKind.SandboxGrant
+        }
+        return if (waiting.size >= LOCK_BATCH_AT) waiting else emptyList()
+    }
+
+    /**
+     * One notice for [cards]: how many wait, in fixed words, public on the lock screen because it holds a count and nothing else. When every
+     * one may be allowed from a locked phone ([lockAllowed]) and all are on this phone's HQ, it carries Allow low risk, which HQ checks again
+     * for each one. It goes by itself after half an hour, and when the phone is unlocked ([repost]).
+     */
+    internal fun postLockSummary(c: Context, nm: NotificationManager, cards: List<InboxCard>) {
+        val allLow = cards.all { lockAllowed(c, it) && !ServerHq.isServer(it.id) }
+        val b = Notification.Builder(c, NEEDS).setSmallIcon(HubService.statIcon(c))
+            .setContentTitle(c.getString(R.string.notice_lock_waiting_title, cards.size.toString()))
+            .setContentText(c.getString(if (allLow) R.string.notice_lock_waiting_low_body else R.string.needs_folded_body))
+            .setContentIntent(open(c)).setAutoCancel(true).setTimeoutAfter(LOCK_BATCH_TIMEOUT_MS)
+            .setCategory(Notification.CATEGORY_REMINDER).setVisibility(Notification.VISIBILITY_PUBLIC)
+        val icon = Icon.createWithResource(c, HubService.statIcon(c))
+        if (allLow) b.addAction(Notification.Action.Builder(icon, c.getString(R.string.notice_action_allow_low), AnswerReceiver.batchIntent(c, cards.map { it.id })).build())
+        b.addAction(Notification.Action.Builder(icon, c.getString(R.string.notice_action_open), open(c)).build())
+        nm.notify(LOCK_BATCH_ID, b.build())
     }
 
     /** Updates still allowed to have their own notice in this hour; past that they fold into one line. */
@@ -357,6 +436,8 @@ object AlertPoster {
         val now = SystemClock.elapsedRealtime()
         val details = !forceGeneral && detailsNow(c)
         appContext = c.applicationContext
+        // The "N waiting" notice is for a locked phone: once the owner is in, the asks are in Needs you.
+        if (!forceGeneral && unlockedNow(c)) nm.cancel(LOCK_BATCH_ID)
         for ((id, item) in items) {
             val nid = notificationId(id)
             if (nid !in active || now - (answeredAt[id] ?: Long.MIN_VALUE / 2) <= RESULT_KEEP_MS) continue
@@ -464,6 +545,8 @@ object AlertPoster {
         val needs = card.kind != CardKind.Update
         // Details when the owner allowed them and the phone is open; else the watch's line when they turned that on; else the general words.
         val wristWords = if (!details && needs && wristMode(c)) NoticeWords.wrist(c, card) else null
+        // A plain low-risk approval keeps its kind and risk on a locked phone, with Decline and Allow once: nothing but HQ's fixed words.
+        val lockable = needs && !details && wristWords == null && lockAllowed(c, card)
         val words = when {
             details -> NoticeWords.detail(c, card)
             wristWords != null -> wristWords
@@ -474,13 +557,13 @@ object AlertPoster {
             .setStyle(Notification.BigTextStyle().bigText(words.body)).setContentIntent(tapFor(c, card)).setAutoCancel(true).setOnlyAlertOnce(quiet)
             .setCategory(if (needs) Notification.CATEGORY_REMINDER else Notification.CATEGORY_STATUS)
             // A reminder's words reach the lock screen when the owner allows it; the public version stays the general one.
-            .setVisibility(if (card.kind == CardKind.Reminder && showReminderText(c)) Notification.VISIBILITY_PUBLIC else Notification.VISIBILITY_PRIVATE)
+            .setVisibility(if ((card.kind == CardKind.Reminder && showReminderText(c)) || lockable) Notification.VISIBILITY_PUBLIC else Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(publicVersion(c, channel))
         // A notice in general words says why, so the owner need not guess; a reminder and a sign-in are worded by their own rules.
-        if (needs && !details && wristWords == null && card.kind != CardKind.Reminder && card.kind != CardKind.SignIn) {
+        if (needs && !details && wristWords == null && !lockable && card.kind != CardKind.Reminder && card.kind != CardKind.SignIn) {
             b.setSubText(NoticeWords.whyWords(c, NoticeWords.why(showDetails(c), deviceSecure(c))))
         }
-        if (needs) (if (wristWords != null) wristActions(c, card) else actions(c, card, details)).forEach { b.addAction(it) }
+        if (needs) (if (wristWords != null) wristActions(c, card) else if (lockable) lockActions(c, card) else actions(c, card, details)).forEach { b.addAction(it) }
         return b.build()
     }
 
@@ -543,7 +626,8 @@ object AlertPoster {
             return out
         }
         // Sandbox-grants notifications do not carry an R0/R1 vs R2 risk class, so conservatively open the app.
-        val buttons = details && Build.VERSION.SDK_INT >= SDK_AUTH_ACTION && !NoticeWords.losing(card) && card.kind != CardKind.SandboxGrant
+        // A security change (R3) is decided in the app, never from the shade.
+        val buttons = details && Build.VERSION.SDK_INT >= SDK_AUTH_ACTION && !NoticeWords.losing(card) && card.kind != CardKind.SandboxGrant && card.notice?.tier != "R3"
         if (buttons) {
             val answerable = card.dialog != null || card.canAllow
             // The server answers the dialog it read: Allow once only when it named a yes-once answer, Decline always.
@@ -552,6 +636,19 @@ object AlertPoster {
         }
         out += Notification.Action.Builder(icon, c.getString(R.string.notice_action_open), tapFor(c, card)).build()
         return out
+    }
+
+    /**
+     * The buttons of a notice on a locked phone, only for a card that passed [lockAllowed]: Decline, Allow once, Open. They need no unlock, because
+     * the owner's switch says this phone may answer small asks from the lock screen; HQ refuses the answer unless it is still R0 or R1 and young.
+     */
+    private fun lockActions(c: Context, card: InboxCard): List<Notification.Action> {
+        val icon = Icon.createWithResource(c, HubService.statIcon(c))
+        return listOf(
+            Notification.Action.Builder(icon, c.getString(R.string.notice_action_decline), AnswerReceiver.intent(c, card, "reject", lock = true)).build(),
+            Notification.Action.Builder(icon, c.getString(R.string.notice_action_allow_once), AnswerReceiver.intent(c, card, "approve", lock = true)).build(),
+            openAction(c, card),
+        )
     }
 
     /**

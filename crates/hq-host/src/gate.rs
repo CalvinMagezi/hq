@@ -25,10 +25,13 @@ pub const GATE_DENIED_EXIT: i32 = 64;
 /// approved that exact command on a card (`host_run`), and the key is already as powerful as a
 /// shell (`agent.spawn`). The four `phone.*` methods reach the owner's phone through adb, but only
 /// as typed operations from a fixed list inside a fifteen minute session the owner approved
-/// (`phone_adb`); there is no method that takes a command.
+/// (`phone_adb`); there is no method that takes a command. The two `host.clean_*` methods give disk back
+/// from a fixed list of places by id (`crate::clean`); there is no method that takes a path.
 const ALLOWED: &[&str] = &[
     "host.status",
     "host.facts",
+    "host.clean_look",
+    "host.clean_apply",
     "host.update_check",
     "host.update_apply",
     "host.update_confirm",
@@ -167,6 +170,13 @@ mod tests {
     fn a_remote_caller_can_lock_a_host_but_never_unlock_it() {
         assert!(parse_request(&request("host.lockdown", r#"{"reason":"r"}"#)).is_ok());
         assert!(parse_request(&request("host.unlock", "{}")).is_err());
+    }
+
+    #[test]
+    fn a_remote_caller_can_look_at_and_clean_a_disk_by_id_only() {
+        assert!(parse_request(&request("host.clean_look", "{}")).is_ok());
+        assert!(parse_request(&request("host.clean_apply", r#"{"ids":["cache:npm"]}"#)).is_ok());
+        assert!(parse_request(&request("host.clean", r#"{"path":"/"}"#)).is_err());
     }
 
     #[test]

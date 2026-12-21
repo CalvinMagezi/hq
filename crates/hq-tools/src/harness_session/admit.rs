@@ -95,6 +95,16 @@ pub fn claim(db: &Database, ceiling: i64, except: Option<&str>) -> Result<Slot> 
     Ok(Slot(k))
 }
 
+/// Helpers of every kind running now, plus starts already claimed, for a cap that is not the
+/// ceiling (a charter's `helpers_at_once`). `None` when the count cannot be read.
+pub(super) fn running_now(db: &Database) -> Option<i64> {
+    let live = db
+        .with_conn(|c| hq_db::teams::live_helpers(c, None))
+        .ok()?
+        .total();
+    Some(live + pending_for(db))
+}
+
 /// A check with no claim, for a start that would otherwise spend a worktree before `launch_session`
 /// can refuse it.
 pub fn check(db: &Database, except: Option<&str>) -> Result<()> {

@@ -78,6 +78,16 @@ sealed interface BridgeEvent {
     data object ConnectorDisarmed : BridgeEvent
     data class ConnectorRevoked(val id: String, val changed: Boolean) : BridgeEvent
     data class ConnectorOff(val revoked: Int) : BridgeEvent
+    /** A paired phone was added to or removed from the phones that may show this HQ. HQ reads the list when it starts, so [restart] asks the app to start it again. */
+    data class FollowAllowed(val id: String, val allow: Boolean, val restart: Boolean) : BridgeEvent
+    /**
+     * The hub gave its sign-in and a loopback [port] now reaches its web app. The only follow event that holds a secret: [BridgeSupervisor]
+     * keeps [token] in memory in [FollowSession] and it is never kept in screen state or logged.
+     */
+    class FollowGiven(val port: Int, val token: String) : BridgeEvent {
+        override fun toString() = "FollowGiven(port=$port, token=[redacted])"
+    }
+    data class FollowStopped(val wasOpen: Boolean) : BridgeEvent
     data object Bye : BridgeEvent
 }
 
@@ -124,6 +134,9 @@ object BridgeWire {
             "connector_revoked" -> BridgeEvent.ConnectorRevoked(o.optString("id"), o.optBoolean("changed"))
             "connector_off" -> BridgeEvent.ConnectorOff(o.optInt("revoked"))
             "edge_forgotten" -> BridgeEvent.EdgeForgotten(o.optBoolean("changed"))
+            "follow_allowed" -> BridgeEvent.FollowAllowed(o.optString("id"), o.optBoolean("allow"), o.optBoolean("restart"))
+            "follow_given" -> BridgeEvent.FollowGiven(o.optInt("port"), o.optString("token"))
+            "follow_stopped" -> BridgeEvent.FollowStopped(o.optBoolean("was_open"))
             "bye" -> BridgeEvent.Bye
             else -> null
         }
@@ -169,6 +182,11 @@ object BridgeWire {
     fun connectorDisarm() = line("connector_disarm")
     fun connectorRevoke(id: String) = line("connector_revoke") { put("id", id) }
     fun connectorOff() = line("connector_off")
+    /** On the phone that holds HQ: let the paired phone [id] show it, or stop letting it. */
+    fun followAllow(id: String, allow: Boolean) = line("follow_allow") { put("id", id); put("allow", allow) }
+    /** On the phone that shows another's HQ: ask the paired hub [id] for its sign-in and a port to its web app. */
+    fun followRequest(id: String) = line("follow_request") { put("id", id) }
+    fun followStop() = line("follow_stop")
     fun quit() = line("quit")
 
     private fun line(cmd: String, extra: JSONObject.() -> Unit = {}): String = JSONObject().put("cmd", cmd).apply(extra).toString()

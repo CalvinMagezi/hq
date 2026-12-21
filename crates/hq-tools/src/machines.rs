@@ -222,6 +222,13 @@ pub fn refresh(db: &Database, hosts: Vec<Host>) -> bool {
             std::thread::spawn(move || {
                 let bounded = host.with_command_timeout_dyn(ASK_BOUND);
                 record(&db, host.name(), host.name(), &read(&bounded), now);
+                // A machine under its disk target gets one line in Needs you (never a removal).
+                if let Ok(Some(m)) = machines::get(&db, host.name())
+                    && let Err(e) =
+                        disk::pass_one(&db, || host.clean_look().ok(), &m, now)
+                {
+                    tracing::warn!(machine = %m.id, error = %e, "could not raise the low-disk item");
+                }
             })
         })
         .collect();
@@ -294,5 +301,6 @@ pub fn views(db: &Database, now: i64) -> Vec<Value> {
         .collect()
 }
 
+pub mod disk;
 #[cfg(test)]
 mod tests;

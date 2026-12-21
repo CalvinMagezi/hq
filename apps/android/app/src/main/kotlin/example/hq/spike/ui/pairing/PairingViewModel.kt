@@ -17,7 +17,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-enum class PairingScreen { Home, Show, Scan, Paste, Confirm, Joining, Edge, Finish, Approve, Return }
+enum class PairingScreen { Home, Show, Scan, Paste, Confirm, Joining, Edge, Finish, Approve, Return, Follow }
 
 internal enum class NoticeSource { Ui, Bridge }
 
@@ -234,6 +234,26 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         pendingJoin = null
         val b = bridge.value
         if (b.ticket == null && b.request == null && !b.join.inFlight() && !b.edge.inFlight) BridgeSupervisor.stopUnlessEnabled(getApplication())
+    }
+
+    /** Show the paired phone [peer]'s HQ on this phone: ask it for its sign-in and open the page that shows it. */
+    fun showItsHq(peer: BridgePeer) {
+        if (BridgeSupervisor.startFollowing(getApplication(), peer.id)) mutableUi.update { it.copy(screen = PairingScreen.Follow, line = null, lineIsError = false) }
+    }
+
+    /** Back to this phone's own HQ. */
+    fun showOwnHq() {
+        BridgeSupervisor.stopFollowing(getApplication())
+        home()
+    }
+
+    /** Opens the page again for a phone already being shown. */
+    fun openItsHq() = mutableUi.update { it.copy(screen = PairingScreen.Follow, line = null, lineIsError = false) }
+
+    /** On the phone that holds HQ: let [peer] show it, or stop letting it. HQ restarts once, so the change takes hold. */
+    fun letItShow(peer: BridgePeer, allow: Boolean) {
+        val sent = BridgeSupervisor.allowFollower(peer.id, allow)
+        if (!sent) mutableUi.update { it.copy(line = PairingWords.FOLLOW_NOT_SENT, lineIsError = true) }
     }
 
     fun askRemove(peer: BridgePeer?) = mutableUi.update { it.copy(askRemove = peer, removeError = null) }

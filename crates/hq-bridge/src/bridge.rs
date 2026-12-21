@@ -660,6 +660,9 @@ pub struct Bridge {
     setup: Option<Arc<SetupState>>,
     /// The tasks that lend or receive a shared model (`share.rs`), stopped with the bridge.
     share_tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+    /// Things that must live as long as this bridge, such as the loopback listener behind an
+    /// offered service. Dropped with the bridge.
+    held: Mutex<Vec<Box<dyn std::any::Any + Send + Sync>>>,
     _router: Option<Router>,
     revoker: Revoker,
 }
@@ -830,6 +833,7 @@ impl Bridge {
             service_over_cap,
             setup,
             share_tasks: Mutex::default(),
+            held: Mutex::default(),
             _router: router,
             revoker,
         })
@@ -988,6 +992,11 @@ impl Bridge {
 
     /// Sets the callback run when a peer tells us it revoked us, before this side's revoke. A
     /// revoke made here through [`Bridge::revoke`] does not run it: that caller cleans up itself.
+    /// Keeps `thing` alive until this bridge is dropped.
+    pub fn hold<T: Send + Sync + 'static>(&self, thing: T) {
+        self.held.lock().unwrap().push(Box::new(thing));
+    }
+
     pub fn set_on_revoked(&self, callback: RevokeCallback) {
         *self.revoker.on_revoked.lock().unwrap() = Some(callback);
     }

@@ -92,6 +92,8 @@ pub use host_git::{for_push as hardened_git_for_push, hardened as hardened_git};
 #[cfg(unix)]
 pub mod browser_logins;
 #[cfg(unix)]
+mod clean;
+#[cfg(unix)]
 mod facts;
 #[cfg(unix)]
 mod integrate;

@@ -81,6 +81,16 @@ data class ConnectorInfo(val publicUrl: String?, val armedUntilMs: Long?, val gr
     fun armed(now: Long): Boolean = armedUntilMs != null && armedUntilMs > now
 }
 
+/** Showing another paired phone's HQ on this phone. Never holds the sign-in: that is in [FollowSession], in memory only. */
+sealed interface FollowState {
+    data object Idle : FollowState
+    /** Asked the hub [id] for its sign-in; waiting for the bridge to start or the hub to answer. */
+    data class Asking(val id: String) : FollowState
+    /** A loopback [port] on this phone reaches the hub [id]'s web app. */
+    data class Showing(val id: String, val port: Int) : FollowState
+    data class Failed(val why: String) : FollowState
+}
+
 /** Everything the pairing screens show about the bridge process. */
 data class BridgeState(
     val enabled: Boolean = false,
@@ -99,6 +109,9 @@ data class BridgeState(
     /** Null until the bridge has said, or when no edge is recorded. */
     val edgeInfo: EdgeInfo? = null,
     val connector: ConnectorInfo? = null,
+    val follow: FollowState = FollowState.Idle,
+    /** The paired phones the owner let show this HQ, as this phone last asked for. */
+    val followers: Set<String> = emptySet(),
     val line: String? = null,
     val lineIsError: Boolean = false,
 )
@@ -140,6 +153,7 @@ object BridgeReducer {
             "copilot_signin" -> s.copy(copilot = CopilotState.Failed("other", e.message, COPILOT_TRY_AGAIN))
             // The token is sealed; only the model could not be written, so HQ keeps the one it had.
             "copilot_saved" -> s.copy(copilot = CopilotState.Done((s.copilot as? CopilotState.Saving)?.line.orEmpty(), ""))
+            "follow_request" -> s.copy(follow = FollowState.Failed(e.message))
             else -> s.copy(line = e.message, lineIsError = true)
         }
         is BridgeEvent.ProvisionDigits -> s.copy(gift = GiftState.ShowDigits(e.value))
@@ -168,6 +182,9 @@ object BridgeReducer {
         is BridgeEvent.ConnectorRevoked -> s.copy(connector = s.connector?.let { c -> c.copy(grants = c.grants.filterNot { it.id == e.id }) })
         is BridgeEvent.ConnectorOff -> s.copy(connector = s.connector?.copy(armedUntilMs = null, grants = emptyList()))
         is BridgeEvent.EdgeForgotten -> s.copy(edge = EdgeState.Idle, edgeInfo = null)
+        is BridgeEvent.FollowAllowed -> s.copy(followers = if (e.allow) s.followers + e.id else s.followers - e.id)
+        is BridgeEvent.FollowGiven -> s.copy(follow = FollowState.Showing((s.follow as? FollowState.Asking)?.id.orEmpty(), e.port))
+        is BridgeEvent.FollowStopped -> s.copy(follow = FollowState.Idle)
         is BridgeEvent.Ping, is BridgeEvent.Keep -> s
         BridgeEvent.Bye -> s.copy(running = false, ticket = null, request = null)
     }
@@ -181,6 +198,8 @@ object BridgeReducer {
         gift = if (s.gift.inFlight) GiftState.Failed(GiftFailure.Stopped, BRIDGE_STOPPED) else s.gift,
         edge = if (s.edge.inFlight) EdgeState.Failed(BRIDGE_STOPPED) else s.edge,
         copilot = if (s.copilot.inFlight) CopilotState.Failed("other", COPILOT_STOPPED, COPILOT_TRY_AGAIN) else s.copilot,
+        // The port went with the child; the supervisor asks again when the bridge is back.
+        follow = (s.follow as? FollowState.Showing)?.let { FollowState.Asking(it.id) } ?: s.follow,
     )
 
     /** A registration left on screen when its screen closed is no longer something to show. */

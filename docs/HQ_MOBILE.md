@@ -249,7 +249,10 @@ ticket on show and a join in progress. Events, from `hq`:
 `ready`, `ticket`, `request` (a device waits for digits: its name and id, never the digits),
 `decision` (paired once the device is on the list, declined, or too late), `ticket_closed`, `digits` (what the phone shows while it
 joins), `joined`, `join_failed`, `peers`, `revoked`, `ping`, `keep`, `error`, `bye`.
-Receiving model access from someone the person trusts (`docs/FIRST_RUN.md`, "Set up by someone you trust") adds the
+Showing another phone's HQ (`docs/plans/hub-follow-and-failover.md`) adds the commands `follow_allow` (a paired device's `id` and `allow`, on the phone that
+holds HQ: adds or removes it in `bridge.followers`, answers `follow_allowed` with `restart: true`, and the offer starts when HQ restarts, which the app does), `follow_request` (an `id`, on the phone that
+shows it: asks the hub for its sign-in and opens a loopback port to the hub's web app, answers `follow_given` with the `port` and the web `token`, which is the one event that carries it, so the app
+keeps it in its key store and never logs it) and `follow_stop` (closes the port, answers `follow_stopped`). The code is `crates/hq-cli/src/commands/bridge_follow.rs`. Receiving model access from someone the person trusts (`docs/FIRST_RUN.md`, "Set up by someone you trust") adds the
 command `provision_receive` (a link) and the events `provision_digits` (read them out to the giver), `provision_checking`,
 `provision_given` and `provision_failed` (a `reason`: `keyed`, `bad_link`, `unreachable`, `refused`, `declined`,
 `bad_key`). `provision_given` is the one event that carries a key: `hq` has tested it, the app seals it in its key store

@@ -289,6 +289,7 @@ public class HubService extends Service {
             new Thread(() -> Updater.INSTANCE.watch(getApplicationContext(), () -> gen == generation.get()), "update-check").start();
             new Thread(() -> example.hq.spike.measure.TrafficWatch.watch(getApplicationContext(), () -> gen == generation.get()), "data-count").start();
             new Thread(() -> example.hq.spike.ui.settings.BackupMirror.INSTANCE.watch(getApplicationContext(), () -> gen == generation.get()), "backup-copy").start();
+            new Thread(() -> example.hq.spike.WorkWake.watch(getApplicationContext(), () -> gen == generation.get()), "work-wake").start();
         }
         registerLockReceiver();
         // Does nothing until the owner has turned paired devices on (the pairing screen).
@@ -567,6 +568,8 @@ public class HubService extends Service {
             if (caddyProc != null) caddyProc.destroy();
         }
         BridgeSupervisor.INSTANCE.stop();
+        example.hq.spike.WorkWake.release();
+        example.hq.spike.WorkWake.poke();
         if (lockReceiver != null) {
             unregisterReceiver(lockReceiver);
             lockReceiver = null;

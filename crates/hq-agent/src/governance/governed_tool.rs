@@ -744,7 +744,7 @@ impl GovernedTool {
 
     /// An unasked push that passed the outbound check carries a second marker, so the tool reads
     /// the commits again right before it pushes.
-    fn mark_pushed_scanned(tool_name: &str, args: &mut Value) {
+    pub(super) fn mark_pushed_scanned(tool_name: &str, args: &mut Value) {
         if tool_name == hq_tools::host_run::TOOL
             && hq_tools::host_run::is_hq_push(args)
             && let Some(map) = args.as_object_mut()
@@ -776,7 +776,7 @@ impl GovernedTool {
     }
 
     /// Binds `host_run`'s marker to exactly these arguments.
-    fn mark_host_run(args: &mut Value) {
+    pub(super) fn mark_host_run(args: &mut Value) {
         if let Some(map) = args.as_object_mut() {
             let digest = hq_core::approval_key::args_digest(&Value::Object(map.clone()));
             map.insert(hq_tools::host_run::MARKER_ARG.into(), Value::String(digest));
@@ -811,6 +811,10 @@ impl GovernedTool {
             }
         }
         let Some(approval) = self.owner_approval.as_ref() else {
+            // A turn HQ started itself acts under the chat's charter too (`charter_cover.rs`).
+            if self.unattended_charter_cover(args) {
+                return None;
+            }
             let denial = self.unasked_denial(args);
             if denial.is_none() {
                 self.mark_unasked_probe(args);
@@ -823,8 +827,16 @@ impl GovernedTool {
         let default_ask = (matches!(self.permission_mode, PermissionMode::Default)
             || self.attested_asks())
             && self.needs_owner(args);
-        let always_ask = always_ask_reason(tool_name, args).is_some()
+        // A command on a computer that is not a read always asks, unless the chat's charter covers
+        // it (`charter_cover.rs`): that is the one always-ask a charter may lift, so it is told
+        // apart here and the charter is asked about it below. Any other rule that forces a card
+        // still does, charter or not.
+        let host_changes_computer =
+            tool_name == hq_tools::host_run::TOOL && hq_tools::host_run::changes_computer(args);
+        let always_ask_hard = (always_ask_reason(tool_name, args).is_some()
+            && !host_changes_computer)
             || host_probe_asks(tool_name, args, &self.taint);
+        let always_ask = always_ask_hard || host_changes_computer;
         let tainted_ask = tainted_reason_for(tool_name, self.inner.category(), args, &self.taint)
             .is_some()
             && !self.sends_to_own_driven_session(approval, args);
@@ -897,7 +909,7 @@ impl GovernedTool {
         // for a call a rule of its own forces to a card, and never for the floor, which the
         // charter itself refuses to cover.
         if asks
-            && !always_ask
+            && !always_ask_hard
             && !tainted_ask
             && instead.is_none()
             && !held
@@ -994,6 +1006,18 @@ impl GovernedTool {
                 Value::String(digest),
             );
         }
+        // The same for a disk clean: exactly these ids on exactly this computer.
+        if denial.is_none()
+            && tool_name == hq_tools::host_clean::TOOL
+            && hq_tools::host_clean::changes_computer(args)
+            && let Some(map) = args.as_object_mut()
+        {
+            let digest = hq_core::approval_key::args_digest(&Value::Object(map.clone()));
+            map.insert(
+                hq_tools::host_clean::MARKER_ARG.into(),
+                Value::String(digest),
+            );
+        }
         // The same for a browser grant, upload or sensitive step: the host verifies it.
         if denial.is_none()
             && tool_name == hq_tools::browser::TOOL
@@ -1055,6 +1079,7 @@ impl GovernedTool {
             map.remove(hq_tools::harness_session::unsandboxed::MARKER_ARG);
             map.remove(hq_tools::harness_session::tainted_launch::MARKER_ARG);
             map.remove(hq_tools::host_update::MARKER_ARG);
+            map.remove(hq_tools::host_clean::MARKER_ARG);
             map.remove(hq_tools::browser::MARKER_ARG);
             map.remove(hq_tools::browser::SESSION_ARG);
             map.remove(hq_tools::host_run::MARKER_ARG);
