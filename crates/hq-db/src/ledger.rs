@@ -4,7 +4,7 @@
 //! query as a hash, never its words). Every row names the caller as one `actors` id, the agent
 //! session and client when the call said them, and a trace id, so "what did this agent touch
 //! yesterday" is a query, not a search through twelve tables. The table refuses UPDATE and DELETE
-//! (`sql/245_agent_ledger.sql`). Reading the ledger is `query`; the `trace` tool is the way in for
+//! (`sql/246_agent_ledger.sql`). Reading the ledger is `query`; the `trace` tool is the way in for
 //! an MCP client.
 //!
 //! The rows hold names and ids, not content: argument names without their values, the id of the
