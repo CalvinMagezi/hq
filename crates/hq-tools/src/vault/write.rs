@@ -569,19 +569,19 @@ mod filing_tests {
     }
 
     #[tokio::test]
-    async fn a_new_note_in_a_run_together_folder_is_told_where_it_belongs() {
-        let (_dir, vault) = vault();
-        let out = VaultWriteNoteTool::new(vault)
+    async fn a_new_note_in_a_run_together_folder_is_refused_and_told_where_it_belongs() {
+        let (dir, vault) = vault();
+        let err = VaultWriteNoteTool::new(vault)
             .execute(json!({
                 "path": "Notebooks/ProjectsChamuka/Pitch.md",
                 "title": "Pitch",
                 "content": "Body",
             }))
             .await
-            .unwrap();
-        assert_eq!(out["ok"], true);
-        assert_eq!(out["filing"][0]["kind"], "joined_folder");
-        assert_eq!(out["filing"][0]["suggestion"], "Projects/Chamuka");
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("Notebooks/Projects/Chamuka"), "{err}");
+        assert!(!dir.path().join("Notebooks/ProjectsChamuka").exists());
     }
 
     #[tokio::test]
