@@ -34,6 +34,7 @@ import { useConnection, type ConnectionState } from '~/lib/connection'
 import { ToastHost } from '~/components/ui/Toast'
 import { listenForDesktopDownloads } from '~/lib/desktopDownload'
 import { AppRail } from '~/components/AppRail'
+import { ApprovalBanner } from '~/components/notifications/ApprovalBanner'
 import { BottomNav } from '~/components/BottomNav'
 import { useNeedsYouCount } from '~/components/sessions/useNeedsYouCount'
 import alignedCss from '~/styles/aligned-ui.css?url'
@@ -459,6 +460,7 @@ function VaultShell({ embedded }: { embedded: boolean }) {
         {/* The Android app locks its own screen; the pages it shows inside it are never locked twice. */}
         {!embedded && !signedOut && !signInNeeded && <AppLockGate />}
         <main className="a-main" id="hq-main">
+          {!embedded && !signedOut && !signInNeeded && <ApprovalBanner pathname={pathname} />}
           {!embedded && <SavedStrip state={connection.state} pathname={pathname} />}
           <div className="hq-place">
             {signInNeeded ? <SignedOutView pathname={pathname} embedded={embedded} /> : <Outlet />}

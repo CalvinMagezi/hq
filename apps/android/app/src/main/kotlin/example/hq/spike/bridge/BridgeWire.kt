@@ -90,6 +90,12 @@ sealed interface BridgeEvent {
         override fun toString() = "FollowGiven(port=$port, token=[redacted])"
     }
     data class FollowStopped(val wasOpen: Boolean) : BridgeEvent
+    /** A paired follower asks this phone to let go of HQ: turn it down, take a last backup, answer with `handover_ready`. */
+    data object HandoverAsked : BridgeEvent
+    /** The phone HQ was asked of answered: [ok] when it let go, otherwise [reason] in plain words. */
+    data class HandoverResult(val ok: Boolean, val reason: String) : BridgeEvent
+    /** The newest backup of the shown HQ is held on this phone. [modified] is when the hub wrote it, in seconds; [new] is false when it was already held. */
+    data class WarmCopy(val name: String, val size: Long, val modified: Long, val new: Boolean) : BridgeEvent
     data object Bye : BridgeEvent
 }
 
@@ -139,6 +145,9 @@ object BridgeWire {
             "follow_allowed" -> BridgeEvent.FollowAllowed(o.optString("id"), o.optBoolean("allow"), o.optBoolean("restart"))
             "follow_given" -> BridgeEvent.FollowGiven(o.optInt("port"), o.optString("token"))
             "follow_stopped" -> BridgeEvent.FollowStopped(o.optBoolean("was_open"))
+            "handover_asked" -> BridgeEvent.HandoverAsked
+            "handover_result" -> BridgeEvent.HandoverResult(o.optBoolean("ok"), o.optString("reason"))
+            "warm_copy" -> BridgeEvent.WarmCopy(o.optString("name"), o.optLong("size"), o.optLong("modified"), o.optBoolean("new"))
             "bye" -> BridgeEvent.Bye
             else -> null
         }
@@ -190,6 +199,9 @@ object BridgeWire {
     /** On the phone that shows another's HQ: ask the paired hub [id] for its sign-in and a port to its web app. */
     fun followRequest(id: String, waitSecs: Int = 0) = line("follow_request") { put("id", id); if (waitSecs > 0) put("wait_secs", waitSecs) }
     fun followStop() = line("follow_stop")
+    fun warmPull() = line("warm_pull")
+    fun handoverRequest(id: String) = line("handover_request") { put("id", id) }
+    fun handoverReady(ok: Boolean, reason: String = "") = line("handover_ready") { put("ok", ok); put("reason", reason) }
     fun quit() = line("quit")
 
     private fun line(cmd: String, extra: JSONObject.() -> Unit = {}): String = JSONObject().put("cmd", cmd).apply(extra).toString()

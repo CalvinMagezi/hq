@@ -663,6 +663,7 @@ pub struct Bridge {
     /// Things that must live as long as this bridge, such as the loopback listener behind an
     /// offered service. Dropped with the bridge.
     held: Mutex<Vec<Box<dyn std::any::Any + Send + Sync>>>,
+    shared: Mutex<Vec<Arc<dyn std::any::Any + Send + Sync>>>,
     _router: Option<Router>,
     revoker: Revoker,
 }
@@ -834,6 +835,7 @@ impl Bridge {
             setup,
             share_tasks: Mutex::default(),
             held: Mutex::default(),
+            shared: Mutex::default(),
             _router: router,
             revoker,
         })
@@ -995,6 +997,22 @@ impl Bridge {
     /// Keeps `thing` alive until this bridge is dropped.
     pub fn hold<T: Send + Sync + 'static>(&self, thing: T) {
         self.held.lock().unwrap().push(Box::new(thing));
+    }
+
+    /// Keeps `value` for the life of this bridge and lets [`Bridge::shared`] hand it to whoever asks
+    /// for that type, so the code that starts a bridge and the code that runs it can share a cell
+    /// without a process-wide static.
+    pub fn share<T: Send + Sync + 'static>(&self, value: Arc<T>) {
+        self.shared.lock().unwrap().push(value);
+    }
+
+    /// The value of type `T` given to [`Bridge::share`], if any.
+    pub fn shared<T: Send + Sync + 'static>(&self) -> Option<Arc<T>> {
+        self.shared
+            .lock()
+            .unwrap()
+            .iter()
+            .find_map(|v| v.clone().downcast::<T>().ok())
     }
 
     pub fn set_on_revoked(&self, callback: RevokeCallback) {

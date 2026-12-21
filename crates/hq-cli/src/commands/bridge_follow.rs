@@ -184,8 +184,12 @@ impl Control {
             listener,
             Default::default(),
         ));
-        if let Some(old) = self.slots.lock().unwrap().follow.replace(task) {
-            old.abort();
+        {
+            let mut slots = self.slots.lock().unwrap();
+            if let Some(old) = slots.follow.replace(task) {
+                old.abort();
+            }
+            slots.grant = Some((port, grant.web_token.clone()));
         }
         Ok((port, grant.web_token))
     }
@@ -194,6 +198,7 @@ impl Control {
     pub(super) async fn follow_stop(&self) {
         let (task, ask) = {
             let mut slots = self.slots.lock().unwrap();
+            slots.grant = None;
             (slots.follow.take(), slots.follow_ask.take())
         };
         if let Some(ask) = ask {

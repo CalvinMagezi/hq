@@ -455,13 +455,15 @@ async fn start(net: &NetArgs, db: Database, serve: bool, setup: Option<Role>) ->
     } else {
         None
     };
-    let (follow, state) = if serve && setup == Some(Role::Hub) {
+    let hook = Arc::new(super::bridge_control::HandoverHook::default());
+    let (follow, state, handover) = if serve && setup == Some(Role::Hub) {
         (
             offer_follow(config.as_ref(), &mut services).await?,
             offer_state(config.as_ref(), &mut services).await?,
+            offer_handover(config.as_ref(), &mut services, hook.clone()).await?,
         )
     } else {
-        (None, None)
+        (None, None, None)
     };
     let setup = setup.map(|role| setup_config(config.as_ref(), role));
     let bridge = Bridge::start_with_setup(
@@ -489,6 +491,10 @@ async fn start(net: &NetArgs, db: Database, serve: bool, setup: Option<Role>) ->
     if let Some(listener) = state {
         bridge.hold(listener);
     }
+    if let Some(listener) = handover {
+        bridge.hold(listener);
+    }
+    bridge.share(hook);
     Ok(bridge)
 }
 
@@ -567,6 +573,35 @@ async fn offer_state(
         .collect::<Result<std::collections::BTreeSet<_>, _>>()
         .map_err(|_| anyhow!("bridge.followers: not a machine id"))?;
     let listener = hq_bridge::state::StateListener::serve(Arc::new(own_state)).await?;
+    let services =
+        services.get_or_insert_with(|| hq_bridge::Services::new(std::collections::BTreeMap::new()));
+    listener.offer(services, peers);
+    Ok(Some(listener))
+}
+
+/// Offers a planned move of HQ to the phones in `bridge.followers`, as the service `hub-handover`.
+/// Nothing is offered while the list is empty.
+async fn offer_handover(
+    config: Option<&HqConfig>,
+    services: &mut Option<hq_bridge::Services>,
+    hook: Arc<super::bridge_control::HandoverHook>,
+) -> Result<Option<hq_bridge::handover::HandoverListener>> {
+    let Some(config) = config else {
+        return Ok(None);
+    };
+    let ids = config.bridge.followers().map_err(|e| anyhow!(e))?;
+    if ids.is_empty() {
+        return Ok(None);
+    }
+    let peers = ids
+        .iter()
+        .map(|id| id.parse::<EndpointId>())
+        .collect::<Result<std::collections::BTreeSet<_>, _>>()
+        .map_err(|_| anyhow!("bridge.followers: not a machine id"))?;
+    let listener = hq_bridge::handover::HandoverListener::serve(
+        super::bridge_control::handover_responder(hook),
+    )
+    .await?;
     let services =
         services.get_or_insert_with(|| hq_bridge::Services::new(std::collections::BTreeMap::new()));
     listener.offer(services, peers);
@@ -1249,6 +1284,33 @@ mod tests {
             .expect("services were made for the offer")
             .peers
             .get(hq_bridge::state::SERVICE)
+            .cloned()
+            .unwrap();
+        assert!(named.iter().any(|id| id.to_string() == phone));
+    }
+
+    #[tokio::test]
+    async fn followers_are_offered_a_planned_move_with_a_list_alone() {
+        let phone = iroh::SecretKey::generate().public().to_string();
+        let mut config = HqConfig::default();
+        let mut services = None;
+        let hook = Arc::new(super::super::bridge_control::HandoverHook::default());
+        assert!(
+            offer_handover(Some(&config), &mut services, hook.clone())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(services.is_none());
+        config.bridge.followers = vec![phone.clone()];
+        let listener = offer_handover(Some(&config), &mut services, hook)
+            .await
+            .unwrap();
+        assert!(listener.is_some());
+        let named = services
+            .expect("services were made for the offer")
+            .peers
+            .get(hq_bridge::handover::SERVICE)
             .cloned()
             .unwrap();
         assert!(named.iter().any(|id| id.to_string() == phone));

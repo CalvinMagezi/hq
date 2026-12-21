@@ -1,0 +1,1 @@
+**A phone that shows another phone's HQ can keep a recent copy of it.** The bridge's new `warm_pull` command fetches the other HQ's newest encrypted backup into a `warm/` folder beside `config.yaml` and keeps the newest two, so this phone can take HQ over with the notes it has seen. The app asks for it on a rhythm in a later change; nothing runs by itself yet.

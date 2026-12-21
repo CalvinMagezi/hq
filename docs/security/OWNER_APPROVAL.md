@@ -518,6 +518,37 @@ all obey it, so they cannot disagree.
 pages. Each item carries its `audience`. Push never sends an `agent` item, even with
 `web_push.push_all`.
 
+## Where an approval can be answered (`reach`)
+
+A plain approval (a tool call HQ asked about, or a request from a claude.ai connection) is answerable from
+several places: HQ's own card and banner, the phone's notification shade, the lock screen, a watch, the
+launcher's Approvals card, the desktop's bar and the desktop's own notice. Each place used to apply its own
+rule, and they disagreed. HQ now decides once, in `crates/hq-web/src/approval_reach.rs`, and sends the answer
+on the item as `reach`: `places` (one of `allow`, `decline`, `open` for each of `app`, `home`, `shade`, `bar`,
+`desktop`, `lock`, `wrist`) and `line`, one plain line that says the whole request. A place draws its buttons
+from `reach` and nothing else: `allow` is Decline and Allow once, `decline` is Decline and Open, `open` is Open.
+
+The rule, from facts HQ read itself (tier, what the call loses, outside text behind it, whether its plain rows
+say everything, how old it is), never from words a model wrote:
+
+- A place that shows the whole request (the shade, the launcher card and the desk bar, 400, 300 and 300
+  characters of the plain line) may allow it, a delete included, unless HQ says it must be read first
+  (`read_first`: a request its rows cannot say whole, or a delete after outside text). Then it may only be
+  declined there.
+- A security change (R3) is decided in HQ's own app, never from the shade, the card or the bar.
+- A place that shows only general words (the lock screen, the watch, the desktop's own notice) may allow only
+  what HQ calls low risk (R0 or R1) with nothing to read first and no outside text. The lock screen and the
+  watch also stop after ten minutes.
+- A request from a connection has no tool row, so it is R2: it is allowed only where its whole text fits.
+- Declining is never held back, and Open is always there.
+
+An answer that names its place (`from`: `shade`, `home`, `bar`, `desktop`, `lock`, `wrist`) is checked again on
+the server against the item as it stands now, so a stale notice or an edited app cannot allow what HQ would not
+have offered (403, "open HQ to allow it"). An answer from HQ's own card names no place and keeps the card's
+rules. A request that is not a plain approval (a helper's question, a sandbox grant, a sign-in, a pairing) has
+no `reach` and keeps the rules of the screen that shows it. An older HQ sends no `reach`, and each screen then
+keeps the rule it had. Tests: `crates/hq-web/src/approval_reach/tests.rs`.
+
 ## Stop everything
 
 The owner's one control that takes everything back (`crates/hq-web/src/stop_everything.rs`,

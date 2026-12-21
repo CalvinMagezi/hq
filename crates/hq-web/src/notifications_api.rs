@@ -245,6 +245,11 @@ pub(crate) struct NotificationItem {
     /// other item and from an older HQ, which the phone then words itself.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) notice_words: Option<serde_json::Value>,
+    /// For a waiting plain approval: what each place may offer (`places`: app, home, shade, bar, desktop,
+    /// lock, wrist, each `allow`, `decline` or `open`) and the one plain `line` of the whole request, decided
+    /// once by `approval_reach`. Absent for anything else and from an older HQ, which each screen then judges itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) reach: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -497,7 +502,7 @@ fn notification_from_row(
                 .or_else(|| crate::notice_words::notice_for(approval.as_ref(), dialog.as_ref()))
         })
         .flatten();
-    Ok(NotificationItem {
+    let mut item = NotificationItem {
         id: format!("val_{id}"),
         kind,
         category: category.to_string(),
@@ -541,7 +546,10 @@ fn notification_from_row(
         chat,
         expired_reason: row.get(23)?,
         notice_words,
-    })
+        reach: None,
+    };
+    item.reach = crate::approval_reach::reach_json(&item, Utc::now());
+    Ok(item)
 }
 
 /// Collect value-bus items from the SQLite database, each with the extra facts its card shows.

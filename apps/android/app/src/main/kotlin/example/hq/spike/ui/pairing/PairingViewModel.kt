@@ -10,6 +10,10 @@ import example.hq.spike.bridge.BridgeSupervisor
 import example.hq.spike.bridge.EdgeState
 import example.hq.spike.bridge.JoinState
 import example.hq.spike.bridge.TicketEnd
+import example.hq.spike.bridge.Handover
+import example.hq.spike.bridge.MoveOutcome
+import example.hq.spike.bridge.Takeover
+import example.hq.spike.bridge.TakeoverOutcome
 import example.hq.spike.data.HqServices
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -46,6 +50,13 @@ data class PairingUi(
     val callback: String? = null,
     /** The link being joined is the one this screen tried last, which did not finish pairing. */
     val repeatLink: Boolean = false,
+    /** The phone whose HQ this one is about to take over, while the owner types the backup words. */
+    val takeOverAsk: BridgePeer? = null,
+    val takingOver: Boolean = false,
+    /** The dialog is for a planned move (the other phone is asked to let go) and not a take-over of a phone that is off. */
+    val planned: Boolean = false,
+    /** Where a planned move has got to, in plain words, while it runs. */
+    val moveStep: String? = null,
 )
 
 class PairingViewModel(app: Application) : AndroidViewModel(app) {
@@ -272,6 +283,39 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     fun showOwnHq() {
         BridgeSupervisor.stopFollowing(getApplication())
         home()
+    }
+
+    fun askTakeOver(peer: BridgePeer?, planned: Boolean = false) = mutableUi.update { if (it.takingOver) it else it.copy(takeOverAsk = peer, planned = planned, moveStep = null) }
+
+    /** Moves HQ here from [peer] on purpose: it is asked to let go, then this phone becomes the HQ. */
+    fun moveHere(words: String) {
+        val peer = mutableUi.value.takeOverAsk ?: return
+        if (mutableUi.value.takingOver) return
+        mutableUi.update { it.copy(takingOver = true, moveStep = PairingWords.MOVE_START) }
+        viewModelScope.launch {
+            val outcome = Handover.move(getApplication(), peer.id, words) { step -> mutableUi.update { it.copy(moveStep = step) } }
+            mutableUi.update {
+                when (outcome) {
+                    MoveOutcome.Done -> it.copy(takingOver = false, takeOverAsk = null, moveStep = null, screen = PairingScreen.Home, line = PairingWords.TAKEOVER_DONE, lineIsError = false)
+                    is MoveOutcome.Failed -> it.copy(takingOver = false, takeOverAsk = null, moveStep = null, line = outcome.reason, lineIsError = true)
+                }
+            }
+        }
+    }
+
+    /** Makes this phone the one that runs HQ, from the copy it holds. The words are used once and dropped; the result is said on the screen. */
+    fun takeOver(words: String) {
+        if (mutableUi.value.takingOver) return
+        mutableUi.update { it.copy(takingOver = true) }
+        viewModelScope.launch {
+            val outcome = Takeover.run(getApplication(), words)
+            mutableUi.update {
+                when (outcome) {
+                    TakeoverOutcome.Done -> it.copy(takingOver = false, takeOverAsk = null, screen = PairingScreen.Home, line = PairingWords.TAKEOVER_DONE, lineIsError = false)
+                    is TakeoverOutcome.Failed -> it.copy(takingOver = false, takeOverAsk = null, line = outcome.reason, lineIsError = true)
+                }
+            }
+        }
     }
 
     /** Opens the page again for a phone already being shown. */

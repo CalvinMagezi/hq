@@ -6068,6 +6068,11 @@ deskbar_hint: "Enter answers the highlighted request. Tab moves to the message b
 deskbar_placeholder: "Tell HQ what you need"
 deskbar_send: "Send"
 deskbar_none: "Nothing is waiting for you."
+# The approval banner on pages that do not show approvals themselves
+approval_banner_label: "A request is waiting for you"
+approval_banner_more: "{n} more waiting"
+approval_banner_review: "Review"
+approval_banner_failed: "That did not go through. Review it to answer."
 deskbar_answer_failed: "That answer did not go through. Try again."
 deskbar_send_failed: "HQ could not be reached. Your message is still here."
 approval_kbd_allow_mac: "⌘↵"
