@@ -29,6 +29,7 @@ mod tools_org;
 mod tools_shelf;
 mod tools_task;
 mod tools_time;
+mod tools_verify;
 pub mod verify;
 pub use completed::{TASK_COMPLETED_SOURCE, completion_item, notify_completed};
 
@@ -57,6 +58,7 @@ use tools_shelf::*;
 pub use tools_task::TAINTED_SESSION_ARG;
 use tools_task::*;
 use tools_time::TaskTimeReportTool;
+use tools_verify::TaskVerifyTool;
 
 pub fn create_task_tools(
     vault_path: PathBuf,
@@ -188,6 +190,7 @@ pub(crate) fn build_task_tools(
             settings: settings.clone(),
             db: db.clone(),
         }),
+        Box::new(TaskVerifyTool { db: db.clone() }),
         Box::new(TaskPickupTool {
             settings: settings.clone(),
             db: db.clone(),
@@ -249,3 +252,5 @@ mod board_tests;
 mod team_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod verify_tests;

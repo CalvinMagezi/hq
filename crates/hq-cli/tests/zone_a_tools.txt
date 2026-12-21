@@ -98,6 +98,7 @@ task_shelve_completed
 task_unshelve
 task_update
 task_update_many
+task_verify
 todo_write
 vault_append_note
 vault_delete
