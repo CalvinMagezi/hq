@@ -4,7 +4,9 @@
 use std::sync::Arc;
 
 use hq_tool_api::registry::HqTool;
-use hq_tools::vault::{VaultPatchSectionTool, VaultReadTool, VaultWriteNoteTool};
+use hq_tools::vault::{
+    VaultAppendNoteTool, VaultPatchSectionTool, VaultReadTool, VaultWriteNoteTool,
+};
 use hq_vault::VaultClient;
 use serde_json::{Value, json};
 
@@ -102,4 +104,40 @@ async fn a_patched_section_is_checked_the_same_way() {
     assert_ne!(patched["content_hash"], json!(h1));
     let stale = patch(h1).await.unwrap_err().to_string();
     assert!(stale.contains("changed since you read it"), "{stale}");
+}
+
+#[tokio::test]
+async fn an_append_names_the_version_it_read_and_hands_back_the_new_one() {
+    let fx = fx();
+    let made = write(&fx, "line one\n", Some("none")).await.unwrap();
+    let h1 = made["content_hash"].as_str().unwrap().to_string();
+    let tool = VaultAppendNoteTool::new(fx.vault.clone(), None);
+    let append = |text: &str, hash: &str| {
+        tool.execute(json!({"path": "Notebooks/spec.md", "content": text, "if_hash": hash}))
+    };
+    let first = append("from claude", &h1).await.unwrap();
+    assert_ne!(
+        first["content_hash"],
+        json!(h1),
+        "the result carries the new hash"
+    );
+    // Codex read the same h1: its append is refused and nothing of it is written.
+    let stale = append("from codex", &h1).await.unwrap_err().to_string();
+    assert!(stale.contains("changed since you read it"), "{stale}");
+    let read = VaultReadTool::new(fx.vault.clone())
+        .execute(json!({"path": "Notebooks/spec.md"}))
+        .await
+        .unwrap();
+    let body = read["content"].as_str().unwrap();
+    assert!(
+        body.contains("from claude") && !body.contains("from codex"),
+        "{body}"
+    );
+    // Chaining the hash it was given, the next append lands.
+    append(
+        "from codex, after reading",
+        first["content_hash"].as_str().unwrap(),
+    )
+    .await
+    .unwrap();
 }
