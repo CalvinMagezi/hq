@@ -183,3 +183,70 @@ fn out_of_range_readings_are_dropped_not_clamped_into_a_plausible_one() {
     let m = f.memory.unwrap();
     assert_eq!((m.free_percent, m.pressure), (None, None));
 }
+
+#[test]
+fn a_machines_status_is_one_word_with_a_plain_sentence() {
+    let db = Database::open_memory().unwrap();
+    // Never answered.
+    record(&db, "ghost", "ghost", &Reading::Silent, 1000);
+    let m = machines::get(&db, "ghost").unwrap().unwrap();
+    let (s, why, next) = status(&m, 1000, None);
+    assert_eq!(s, Status::NotReported);
+    assert!(why.contains("never answered"));
+    assert!(next.unwrap().contains("hq machines forget ghost"));
+    // Answered without facts: an old host.
+    record(&db, "old", "old", &Reading::SeenOnly, 1000);
+    let (s, _, next) = status(&machines::get(&db, "old").unwrap().unwrap(), 1000, None);
+    assert_eq!(s, Status::Unsupported);
+    assert!(next.unwrap().contains("host_update"));
+    // Fresh facts, then stale, then offline with the reason in words and the age of the last facts.
+    record(
+        &db,
+        "mac",
+        "mac",
+        &Reading::Facts(Box::new(facts(60, Some(50), true))),
+        1000,
+    );
+    let m = machines::get(&db, "mac").unwrap().unwrap();
+    assert_eq!(status(&m, 1100, None).0, Status::Ok);
+    assert_eq!(status(&m, 1000 + STALE_SECS + 5, None).0, Status::Stale);
+    record(&db, "mac", "mac", &Reading::Silent, 5000);
+    let m = machines::get(&db, "mac").unwrap().unwrap();
+    let (s, why, _) = status(&m, 5000, Some("connection_refused"));
+    assert_eq!(s, Status::Offline);
+    assert!(
+        why.contains("refused") && why.contains("last it gave"),
+        "{why}"
+    );
+    assert_eq!(view(&m, 5000)["status"], "offline");
+}
+
+#[test]
+fn a_transport_error_becomes_one_reason_from_a_closed_list() {
+    for (text, want) in [
+        (
+            "ssh: connect to host x port 22: Connection refused",
+            "connection_refused",
+        ),
+        (
+            "connection closed: key or address not allowed",
+            "key_not_allowed",
+        ),
+        ("no answer from the host within the time limit", "timed_out"),
+        ("No route to host", "no_route"),
+        (
+            "operator token: No such file or directory (os error 2)",
+            "host_not_running",
+        ),
+        ("something we never saw", "unknown"),
+    ] {
+        assert_eq!(offline_reason(text), want, "{text}");
+    }
+}
+
+#[test]
+fn only_a_phone_hubs_native_host_is_skipped() {
+    assert!(is_phone_hub_native("native", true));
+    assert!(!is_phone_hub_native("native", false));
+    assert!(!is_phone_hub_native("laptop", true));
+}

@@ -211,12 +211,30 @@ pub fn read(host: &Host) -> Reading {
     outcome(host.facts())
 }
 
+/// Whether `name` is the built-in host on a phone hub. A phone runs HQ but no terminal host, so
+/// asking `native` through the gate can only fail ("operator token: No such file"); the phone's own
+/// state is reported by the app (`record_device_facts`), not asked of a host.
+pub fn is_phone_hub_native(name: &str, phone: bool) -> bool {
+    phone && name == hq_core::config::NATIVE_HOST
+}
+
+/// Whether this build is a phone hub.
+pub const fn on_phone_hub() -> bool {
+    cfg!(target_os = "android")
+}
+
 /// Looks at every host side by side (each bounded) and records what each said. Blocks. Returns
 /// whether any machine is outside its targets afterwards, so the caller can look again sooner.
 pub fn refresh(db: &Database, hosts: Vec<Host>) -> bool {
+    refresh_on(db, hosts, on_phone_hub())
+}
+
+/// [`refresh`] with the answer to "is this a phone hub" given, so a test can say yes on a computer.
+pub fn refresh_on(db: &Database, hosts: Vec<Host>, phone_hub: bool) -> bool {
     let now = chrono::Utc::now().timestamp();
     let workers: Vec<_> = hosts
         .into_iter()
+        .filter(|h| !is_phone_hub_native(h.name(), phone_hub))
         .map(|host| {
             let db = db.clone();
             std::thread::spawn(move || {
@@ -249,6 +267,120 @@ fn gib(bytes: u64) -> f64 {
     ((bytes as f64 / (1024.0 * 1024.0 * 1024.0)) * 10.0).round() / 10.0
 }
 
+/// Where a machine stands, in a closed list of words, with one plain sentence. `next_step` says
+/// what the owner can do, only where there is something to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    /// Answered its last look and the facts are recent.
+    Ok,
+    /// Answered, but the facts are older than [`STALE_SECS`].
+    Stale,
+    /// Did not answer its last look. The last facts, if any, are kept and labelled.
+    Offline,
+    /// Answers, but its host is too old to report facts.
+    Unsupported,
+    /// Never reported anything.
+    NotReported,
+}
+
+impl Status {
+    pub fn word(self) -> &'static str {
+        match self {
+            Status::Ok => "ok",
+            Status::Stale => "stale",
+            Status::Offline => "offline",
+            Status::Unsupported => "unsupported",
+            Status::NotReported => "not_reported",
+        }
+    }
+}
+
+/// The closed list of reasons a machine did not answer, from the error its last look gave. The
+/// raw transport text is for the log, not for an owner or a model.
+pub fn offline_reason(error: &str) -> &'static str {
+    let e = error.to_ascii_lowercase();
+    if e.contains("refused") {
+        "connection_refused"
+    } else if e.contains("not allowed") || e.contains("key") || e.contains("permission denied") {
+        "key_not_allowed"
+    } else if e.contains("timed out") || e.contains("time limit") || e.contains("no answer") {
+        "timed_out"
+    } else if e.contains("no route")
+        || e.contains("network is unreachable")
+        || e.contains("resolve")
+    {
+        "no_route"
+    } else if e.contains("operator token") || e.contains("no such file") {
+        "host_not_running"
+    } else {
+        "unknown"
+    }
+}
+
+fn offline_words(reason: &str) -> &'static str {
+    match reason {
+        "connection_refused" => {
+            "its host refused the connection (the computer may be off, or HQ's host is not running on it)"
+        }
+        "key_not_allowed" => "its host did not accept this hub's key",
+        "timed_out" => "it did not answer in time",
+        "no_route" => "there is no network route to it",
+        "host_not_running" => "HQ's host is not running on it",
+        _ => "it did not answer",
+    }
+}
+
+/// The status of one machine at `now`, and what to tell the owner. `reason` is a value of
+/// [`offline_reason`] when the caller knows why the last look failed.
+pub fn status(m: &Machine, now: i64, reason: Option<&str>) -> (Status, String, Option<String>) {
+    let age = m.facts_at.map(|t| (now - t).max(0));
+    match (m.facts.is_some(), m.reachable()) {
+        (false, true) => (
+            Status::Unsupported,
+            "It answers, but its host is older than the build that reports machine facts.".into(),
+            Some("Update its host with host_update.".into()),
+        ),
+        (false, false) if m.last_seen.is_none() => (
+            Status::NotReported,
+            "It has never answered a look, so nothing is known about it.".into(),
+            Some(format!(
+                "If it is gone for good, remove it with `hq machines forget {}`.",
+                m.id
+            )),
+        ),
+        (_, false) => {
+            let why = offline_words(reason.unwrap_or("unknown"));
+            let kept = match age {
+                Some(a) => format!(" The facts shown are the last it gave, {} old.", ago(a)),
+                None => String::new(),
+            };
+            (
+                Status::Offline,
+                format!("Did not answer its last look: {why}.{kept}"),
+                None,
+            )
+        }
+        (true, true) if age.is_none_or(|a| a > STALE_SECS) => (
+            Status::Stale,
+            format!("Its facts are {} old.", ago(age.unwrap_or(0))),
+            None,
+        ),
+        (true, true) => (Status::Ok, "Answered its last look.".into(), None),
+    }
+}
+
+fn ago(secs: i64) -> String {
+    if secs < 90 {
+        format!("{secs} seconds")
+    } else if secs < 90 * 60 {
+        format!("{} minutes", (secs + 30) / 60)
+    } else if secs < 48 * 3600 {
+        format!("{} hours", (secs + 1800) / 3600)
+    } else {
+        format!("{} days", secs / 86400)
+    }
+}
+
 /// One machine, as the overview and the CLI show it. Facts older than [`STALE_SECS`] say how old,
 /// and a machine that did not answer its last look says so: an old reading is never the state now.
 pub fn view(m: &Machine, now: i64) -> Value {
@@ -257,7 +389,11 @@ pub fn view(m: &Machine, now: i64) -> Value {
         .as_deref()
         .and_then(|j| serde_json::from_str(j).ok());
     let age = m.facts_at.map(|t| (now - t).max(0));
+    let (state, why, next_step) = status(m, now, None);
     let mut out = json!({
+        "status": state.word(),
+        "why": why,
+        "next_step": next_step,
         "id": m.id,
         "name": m.name,
         "kind": m.kind,
