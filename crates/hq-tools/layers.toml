@@ -88,6 +88,7 @@ host_builds = 15
 awake_hold = 15
 allowance = 13
 host_overview = 15
+device_apps = 15
 device_state = 15
 host_run = 15
 my_tool = 15

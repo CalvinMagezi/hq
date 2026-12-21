@@ -363,6 +363,20 @@ not, writes an audit row with the actor id (`hq machines audit`). Stop everythin
 and voids an approval nobody has used. A tool that raises a card is not `ReadOnly`; the row that
 puts `device_state` on the read profile waits for the agent-profile change in the gateway thread.
 
+**S6 first half as built (2026-12-21).** `device_apps { host?, kind? }`. A computer answers
+`running`: the busiest programs by name from its last facts. This phone answers `recent` (apps used
+in the last day, most time first, with minutes) and `installed` (apps with a launcher icon). A phone
+refuses `running` with `not_possible_on_android`. Two changes from the plan: `installed` does **not**
+need `QUERY_ALL_PACKAGES`, because the manifest already lets the app see launcher apps (the Screen
+time list uses the same), so no new permission is added; and `recent` needs the same two switches as
+Screen time (the owner's small switches and Usage access), and says which one is missing. The hub
+asks over a request file and the app answers in a reply file, which the hub reads once and deletes:
+an app list is in no table and no cache. The app drops banks, wallets, money apps, password
+managers and HQ itself (`ScreenContextRules.denied`) before it writes, and the hub cleans every name
+again. The owner's own chat reads it with no card; any other caller needs a card for each ask, and
+a grant for `device_state` does not stand in for it (`access::authorize_apps`). Another phone's apps
+(over the bridge) are the second half and not built: the answer says `not_built_yet`.
+
 Order (changed 2026-12-21 after the owner's answers): S0, S1, S2 deliver "what is the A32's
 battery?". S3 follows at once because the owner wants to ask about the Note 10+ and wants one
 always-current store. S5 and S6 are now in scope (outside agents by card, app lists) and come before

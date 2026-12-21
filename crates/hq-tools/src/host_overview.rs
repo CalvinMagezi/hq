@@ -578,6 +578,9 @@ pub fn create_host_tools_in_chat(
     tools.push(Box::new(crate::device_state::DeviceStateTool::new(
         db.clone(),
     )));
+    tools.push(Box::new(crate::device_apps::DeviceAppsTool::new(
+        db.clone(),
+    )));
     tools.push(Box::new(crate::allowance::AllowanceTool::new(db.clone())));
     tools.push(Box::new(crate::helper_setup::HelperSetupTool::new(
         db.clone(),

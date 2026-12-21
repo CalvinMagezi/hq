@@ -1,5 +1,5 @@
 //! What an outside agent may read about the owner's machines, and the record of every read it made
-//! (`sql/247_machine_read_grants.sql`, `docs/plans/host-state-tools.md`, slice S5).
+//! (`sql/248_machine_read_grants.sql`, `docs/plans/host-state-tools.md`, slice S5).
 //!
 //! A grant is made only from the owner's approval of a request card (`hq_tools::device_state`
 //! checks the signed approval and calls [`grant`]); nothing an outside caller can reach writes one.
