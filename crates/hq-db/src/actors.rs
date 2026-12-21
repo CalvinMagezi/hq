@@ -98,6 +98,100 @@ fn part(text: &str) -> String {
         .collect()
 }
 
+/// Set by the gateway on every call: the agent session handle, the client's name and version, and
+/// the trace id. Recorded for the ledger, never trusted for authority; a caller's own copies of
+/// these are dropped like every `_hq_*` marker.
+pub const SESSION_ARG: &str = "_hq_agent_session";
+pub const CLIENT_ARG: &str = "_hq_client";
+pub const TRACE_ARG: &str = "_hq_trace_id";
+
+/// Where a client puts the handle HQ issued it, in a call's `_meta`, and where HQ hands one back.
+pub const SESSION_META_KEY: &str = "hq/agentSession";
+const CLIENT_INFO_META_KEY: &str = "io.modelcontextprotocol/clientInfo";
+const TRACEPARENT_META_KEY: &str = "traceparent";
+const SESSION_HANDLE_PREFIX: &str = "as_";
+const MAX_CLIENT_CHARS: usize = 64;
+
+/// What a call says about itself in `_meta`. The 2026-07-28 MCP spec has no protocol sessions, so
+/// the agent session is a handle HQ issues and the client echoes; the client's name comes from
+/// its `clientInfo`; a W3C `traceparent` supplies the trace id.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Origin {
+    /// One agent's run, as a handle it echoes. Two sessions on one key are told apart by it.
+    pub agent_session: Option<String>,
+    /// `name/version` as the client wrote it, so self-reported.
+    pub client: Option<String>,
+    /// The 32 hex characters of a valid `traceparent`.
+    pub trace_id: Option<String>,
+}
+
+impl Origin {
+    /// Read a call's `params._meta`. Anything malformed is left out, not an error.
+    pub fn from_meta(meta: Option<&serde_json::Value>) -> Self {
+        let Some(meta) = meta else {
+            return Self::default();
+        };
+        let text = |key: &str| meta.get(key).and_then(serde_json::Value::as_str);
+        let agent_session = text(SESSION_META_KEY).map(part).filter(|h| {
+            h.starts_with(SESSION_HANDLE_PREFIX) && h.len() > SESSION_HANDLE_PREFIX.len()
+        });
+        let client = meta.get(CLIENT_INFO_META_KEY).and_then(|info| {
+            let name: String = client_text(info.get("name")?.as_str()?);
+            let version = info
+                .get("version")
+                .and_then(serde_json::Value::as_str)
+                .map(client_text)
+                .unwrap_or_default();
+            match (name.is_empty(), version.is_empty()) {
+                (true, _) => None,
+                (false, true) => Some(name),
+                (false, false) => Some(format!("{name}/{version}")),
+            }
+        });
+        let trace_id = text(TRACEPARENT_META_KEY).and_then(trace_id_of);
+        Self {
+            agent_session,
+            client,
+            trace_id,
+        }
+    }
+
+    /// A fresh handle for a client that sent none.
+    pub fn issue_handle() -> String {
+        format!("{SESSION_HANDLE_PREFIX}{}", uuid::Uuid::new_v4().simple())
+    }
+}
+
+/// A client's name or version: plain printable characters, cut short.
+fn client_text(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ' ' | '+'))
+        .take(MAX_CLIENT_CHARS)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+/// The trace id of a W3C `traceparent` (`00-<32 hex>-<16 hex>-<2 hex>`), or `None` when the text
+/// is not one or the id is all zeros.
+fn trace_id_of(traceparent: &str) -> Option<String> {
+    let mut fields = traceparent.trim().split('-');
+    let (version, trace, span, flags) = (
+        fields.next()?,
+        fields.next()?,
+        fields.next()?,
+        fields.next()?,
+    );
+    let hex = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_hexdigit());
+    let valid = hex(version, 2)
+        && hex(trace, 32)
+        && hex(span, 16)
+        && hex(flags, 2)
+        && fields.next().is_none()
+        && trace.bytes().any(|b| b != b'0');
+    valid.then(|| trace.to_ascii_lowercase())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -130,6 +224,48 @@ mod tests {
         assert_eq!(kind_of(&helper("grant:x")), Some(Kind::Helper));
         // An agent key is always `pr_` plus a clean name.
         assert_eq!(agent_key("codex laptop!"), "pr_codexlaptop");
+    }
+
+    #[test]
+    fn a_calls_meta_gives_its_session_client_and_trace() {
+        use serde_json::json;
+        let meta = json!({
+            "hq/agentSession": "as_0123abcd",
+            "io.modelcontextprotocol/clientInfo": {"name": "gemini-cli", "version": "0.9.1"},
+            "traceparent": "00-0AF7651916CD43DD8448EB211C80319C-b7ad6b7169203331-01"
+        });
+        let o = Origin::from_meta(Some(&meta));
+        assert_eq!(o.agent_session.as_deref(), Some("as_0123abcd"));
+        assert_eq!(o.client.as_deref(), Some("gemini-cli/0.9.1"));
+        assert_eq!(
+            o.trace_id.as_deref(),
+            Some("0af7651916cd43dd8448eb211c80319c")
+        );
+        assert_eq!(Origin::from_meta(None), Origin::default());
+    }
+
+    /// Whatever a client puts in `_meta` is cleaned or dropped, never trusted.
+    #[test]
+    fn a_bad_meta_is_cleaned_or_dropped() {
+        use serde_json::json;
+        let meta = json!({
+            "hq/agentSession": "owner@forged",
+            "io.modelcontextprotocol/clientInfo": {"name": "x\n<script>", "version": 7},
+            "traceparent": "00-00000000000000000000000000000000-b7ad6b7169203331-01"
+        });
+        let o = Origin::from_meta(Some(&meta));
+        assert_eq!(o.agent_session, None, "a handle always starts as_");
+        assert_eq!(o.client.as_deref(), Some("xscript"));
+        assert_eq!(o.trace_id, None, "an all-zero trace id is not one");
+        for bad in [
+            "",
+            "00-abc",
+            "zz-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
+        ] {
+            assert_eq!(trace_id_of(bad), None, "{bad}");
+        }
+        assert!(Origin::issue_handle().starts_with("as_"));
+        assert_ne!(Origin::issue_handle(), Origin::issue_handle());
     }
 
     #[test]
