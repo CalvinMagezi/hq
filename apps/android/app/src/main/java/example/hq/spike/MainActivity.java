@@ -30,7 +30,8 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         WebAssets.sync(this);
-        startForegroundService(new Intent(this, HubService.class));
+        // Not again while it runs: that re-posts the running notice, and a paired watch buzzes for it.
+        if (!HubService.hubUp()) startForegroundService(new Intent(this, HubService.class));
         path = HubConfig.safePath(getIntent().getStringExtra(EXTRA_PATH));
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[] {POST_NOTIFICATIONS}, REQUEST_NOTIFICATIONS);

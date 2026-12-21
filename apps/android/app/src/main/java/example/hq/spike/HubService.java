@@ -346,7 +346,7 @@ public class HubService extends Service {
         if (t.getOpensSheet()) open.putExtra(example.hq.spike.ShellActivity.EXTRA_SHEET, "connection");
         android.app.PendingIntent tap = android.app.PendingIntent.getActivity(this, 0, open, android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_UPDATE_CURRENT);
         return new Notification.Builder(this, CHANNEL).setContentTitle(t.getTitle())
-                .setContentText(t.getBody()).setContentIntent(tap).setOnlyAlertOnce(true).setSmallIcon(statIcon(this)).build();
+                .setContentText(t.getBody()).setContentIntent(tap).setOnlyAlertOnce(true).setLocalOnly(true).setSmallIcon(statIcon(this)).build();
     }
 
     private static final Object NOTICE_WAKE = new Object();
