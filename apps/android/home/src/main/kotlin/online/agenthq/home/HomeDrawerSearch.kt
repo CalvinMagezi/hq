@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -46,11 +47,17 @@ private val SearchDetailSize = 12.sp
 
 @Composable
 internal fun HomeSearchPill(openSearch: () -> Unit) {
-    HomeButton(
-        stringResource(R.string.home_search),
-        openSearch,
-        Modifier.padding(top = Tokens.Gap).clip(CircleShape).background(Tokens.Panel),
-    )
+    Box(
+        Modifier.fillMaxWidth().padding(top = Tokens.Gap, bottom = Tokens.Inset).heightIn(min = Tokens.TouchTarget)
+            .clip(CircleShape).background(Tokens.Panel).clickable(role = Role.Button, onClick = openSearch)
+            .padding(horizontal = Tokens.Inset),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        BasicText(
+            stringResource(R.string.home_search),
+            style = TextStyle(fontFamily = Tokens.Font, color = Tokens.Ink, fontSize = SearchTextSize),
+        )
+    }
 }
 
 @Composable
@@ -149,7 +156,7 @@ private fun DrawerSearchResults(
 }
 
 private fun LazyListScope.appRows(apps: List<LaunchableApp>, launch: (LaunchableApp) -> Unit) {
-    items(apps, key = LaunchableApp::id) { app -> SearchRow(app.label) { launch(app) } }
+    items(apps, key = LaunchableApp::id) { app -> SearchRow(app.label, app = app) { launch(app) } }
 }
 
 @Composable
@@ -162,10 +169,17 @@ private fun SearchHeading(label: String) {
 }
 
 @Composable
-private fun SearchRow(title: String, detail: String? = null, status: String? = null, open: () -> Unit) {
+private fun SearchRow(
+    title: String,
+    detail: String? = null,
+    status: String? = null,
+    app: LaunchableApp? = null,
+    open: () -> Unit,
+) {
     val secondary = TextStyle(fontFamily = Tokens.Font, color = Tokens.Muted, fontSize = SearchDetailSize)
     Column(
-        Modifier.fillMaxWidth().heightIn(min = Tokens.TouchTarget).clickable(role = Role.Button, onClick = open)
+        Modifier.fillMaxWidth().heightIn(min = Tokens.TouchTarget)
+            .then(if (app != null) Modifier.appActions(app, open) else Modifier.clickable(role = Role.Button, onClick = open))
             .padding(horizontal = Tokens.Gap, vertical = Tokens.Gap),
         verticalArrangement = Arrangement.Center,
     ) {
