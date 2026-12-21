@@ -769,6 +769,13 @@ fn session_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
         )
         // The owner's one control that takes everything back. Owner-only; Lite does not serve it.
         .route("/api/stop-everything", post(stop_everything::stop_handler))
+        // Walk-away mode: HQ carries on without asking for a stretch the owner chose. Owner-only.
+        .route(
+            "/api/walk-away",
+            get(walk_away_api::status_handler).post(walk_away_api::start_handler),
+        )
+        .route("/api/walk-away/extend", post(walk_away_api::extend_handler))
+        .route("/api/walk-away/stop", post(walk_away_api::stop_handler))
         // HQ beside a desk: one read-only turn, never typed into the desk. Owner-only; Lite does not serve it.
         .route("/api/desks/ask", post(desks_ask::ask_handler))
         .route(

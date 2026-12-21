@@ -37,7 +37,7 @@ Inside the scope, with no card:
 |-------|--------------|
 | Work in a worktree | A file edit, a commit or a shell command inside a charter folder. A shell command runs with its sandbox confined to the charter folders (as a folder allow does); a host with no sandbox is not covered. |
 | Publish | A push or pull request of an `hq/` branch of a charter repository, from the chat or from a helper the chat drives (`harness_session/charter_publish.rs`). Never a default or release branch. |
-| Builds | Written as "a `host_run` of a workspace build or test kind, on a charter computer, in a charter folder", **but the gate never reaches this row for `host_run`**: it asks the charter only for a call no rule of its own forces to a card (`governed_tool.rs`, `!always_ask`), and every `host_run` that is not a plain look has such a rule. A build in a work folder runs with no card for the folder rule's own reason (`agent_host.host_run_unasked_in_work_folders`), not because of the charter; `cargo run`, installs and scripts ask even inside a charter. Fix planned: `docs/WALK_AWAY.md`. |
+| Builds | A `host_run` of a workspace build or test kind, on a charter computer, in a charter folder. The `changes the computer` ask is lifted for these kinds only (`governed_tool.rs`, `host_changes_computer` against `always_ask_hard`); the hard asks (a tainted host, a command that reads a secret, a command outside its folder) stay, and any other command still asks. A build inside a work folder also runs with no card for the folder rule's own reason (`agent_host.host_run_unasked_in_work_folders`). Walk-away adds scripts, installs and feature-branch git (`WALK_AWAY.md`). |
 | Grants | A helper's sandbox request to read or write a path inside a charter folder, from a helper the chat drives (`harness_session/charter_grants.rs`). A login, a refusal, a port or a host name is decided as before; a folder request from a connector or the handoff key is not a charter's. The grant says it came from the charter. |
 | Driver limits | The chain's five-turn cap is lifted (`session_driver/chain.rs`), and a driven helper that reported done with nothing unsure and a task at review is closed by the driver itself, with no settle pings (`session_driver/charter.rs`). Turns in a row that change nothing end the charter. |
 | Next freed task | The chain wake's prompt says the charter covers starting it (`session_driver/charter.rs`). |
@@ -124,3 +124,7 @@ expired, outside text, every floor tool with a charter and a grant). Model: `hq-
 classify: `hq-tools/src/charter/tests.rs`. Publish: `harness_session/publish.rs` tests. Pacing:
 `lane_gate` and `choose` tests. Wake: `session_driver/pipeline/tests.rs`. Stop everything:
 `stop_everything/tests.rs`. All unit tests: nothing has run against a real Mac, phone or vendor.
+
+## Walk-away
+
+Walk-away is one owner-wide charter with a synthetic scope, started from the app header and capped at 24 hours. It reaches every task and every project folder, may push non-protected branches, and also covers reversible self-settings. The floor is the same. See `WALK_AWAY.md`.

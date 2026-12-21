@@ -23,7 +23,7 @@ pub(super) const SHOWN_CHARS: usize = 70;
 const INITIATIVES_LISTED: usize = 8;
 
 /// Tasks that count: not archived, and not tidied away from the owner's lists.
-const LIVE: &str = "t.archived_at IS NULL AND t.shelved_at IS NULL";
+const LIVE: &str = "t.archived_at IS NULL AND t.shelved_at IS NULL AND t.hold IS NULL";
 
 fn cut(text: &str) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");

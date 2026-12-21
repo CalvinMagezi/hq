@@ -62,6 +62,7 @@ def fold(text, items):
     except StopIteration:
         raise SystemExit("CHANGELOG.md has no '## [Unreleased]' heading")
     end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## [")), len(lines))
+    created = []  # sections the file lacks, collected in KINDS order
     for kind in KINDS:
         mine = [b for _, k, b in items if k == kind]
         if not mine:
@@ -79,12 +80,13 @@ def fold(text, items):
             lines[ins:ins] = block
             end += len(block)
         else:
-            ins = start + 1
-            if ins < len(lines) and not lines[ins].strip():
-                ins += 1
-            new = [heading, ""] + block + [""]
-            lines[ins:ins] = new
-            end += len(new)
+            created += [heading, ""] + block + [""]
+    if created:
+        # inserted in one go: adding them one at a time at the top would reverse their order
+        ins = start + 1
+        if ins < len(lines) and not lines[ins].strip():
+            ins += 1
+        lines[ins:ins] = created
     return "\n".join(lines)
 
 

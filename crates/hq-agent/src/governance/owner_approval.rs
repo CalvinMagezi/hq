@@ -86,6 +86,9 @@ pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
     if tool == hq_tools::pr_merge::TOOL {
         return hq_tools::pr_merge::changes_repository(args);
     }
+    if tool == hq_tools::tasks::bulk_plan::TOOL {
+        return hq_tools::tasks::bulk_plan::asks_owner(args);
+    }
     if tool == "model_switch" {
         return hq_tools::model_control::background_arg(args).is_some()
             || args
@@ -118,6 +121,12 @@ pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
     }
     if tool == hq_tools::host_update::TOOL {
         return hq_tools::host_update::changes_computer(args);
+    }
+    if tool == hq_tools::host_clean::TOOL {
+        return hq_tools::host_clean::changes_computer(args);
+    }
+    if tool == hq_tools::host_undo::TOOL {
+        return hq_tools::host_undo::changes_computer(args);
     }
     if tool == hq_tools::desktop_mod::TOOL {
         return hq_tools::desktop_mod::changes_desktop(args);

@@ -26,6 +26,10 @@ const ATTESTED: &[&str] = &[
     crate::harness_session::TASKS_SCOPE_ARG,
     crate::harness_session::HANDOFF_SCOPE_ARG,
     crate::harness_session::CONNECTOR_ARG,
+    hq_db::actors::ACTOR_ARG,
+    hq_db::actors::SESSION_ARG,
+    hq_db::actors::CLIENT_ARG,
+    hq_db::actors::TRACE_ARG,
 ];
 
 fn items_of(args: &Value, field: &str) -> Result<Vec<Value>> {

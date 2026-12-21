@@ -277,17 +277,23 @@ pub fn keys_minted(db: &Database, peer: &str) -> Result<usize> {
 /// Whether `secret` is a live device key of a paired peer. Anything else, an error included, is
 /// "no" to the caller that treats it so.
 pub fn device_key_live(db: &Database, secret: &str) -> Result<bool> {
+    Ok(device_key_peer(db, secret)?.is_some())
+}
+
+/// The paired peer a live device key belongs to, so a call can be told apart by device.
+pub fn device_key_peer(db: &Database, secret: &str) -> Result<Option<String>> {
     if !is_device_key(secret) {
-        return Ok(false);
+        return Ok(None);
     }
     db.with_conn(|c| {
         Ok(c.query_row(
-            "SELECT EXISTS(SELECT 1 FROM bridge_device_keys k JOIN bridge_peers p \
+            "SELECT k.peer_id FROM bridge_device_keys k JOIN bridge_peers p \
              ON p.id = k.peer_id WHERE k.key_hash = ?1 AND k.revoked_at IS NULL \
-             AND p.revoked_at IS NULL)",
+             AND p.revoked_at IS NULL",
             params![key_hash(secret)],
             |r| r.get(0),
-        )?)
+        )
+        .optional()?)
     })
 }
 

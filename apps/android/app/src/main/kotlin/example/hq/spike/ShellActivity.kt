@@ -136,6 +136,7 @@ class ShellActivity : ComponentActivity() {
     private val settings: SettingsViewModel by viewModels()
     private val usage: UsageViewModel by viewModels()
     private val search: SearchViewModel by viewModels()
+    private val walkAway: example.hq.spike.ui.walkaway.WalkAwayViewModel by viewModels()
 
     /** The lists a search matches, read when it opens; set from the composition that owns the states. */
     private var searchSources: () -> example.hq.spike.ui.search.SearchSources = { example.hq.spike.ui.search.SearchSources() }
@@ -347,6 +348,9 @@ class ShellActivity : ComponentActivity() {
     /** The web page shown in the host screen over everything, or null. */
     private var web by mutableStateOf<WebPage?>(null)
 
+    /** True while the app opens on another phone's HQ (`FollowFront`): at launch when a follow target is set, and when first run adds this phone to one. */
+    private var followFront by mutableStateOf(false)
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -491,6 +495,7 @@ class ShellActivity : ComponentActivity() {
         outState.putBoolean(STATE_CONNECTION, connectionOpen)
         outState.putBoolean(STATE_USAGE, usageOpen)
         outState.putBoolean(STATE_UPGRADER, upgraderOpen)
+        outState.putBoolean(STATE_FOLLOW_FRONT, followFront)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -508,6 +513,9 @@ class ShellActivity : ComponentActivity() {
         connectionOpen = savedInstanceState?.getBoolean(STATE_CONNECTION) == true
         usageOpen = savedInstanceState?.getBoolean(STATE_USAGE) == true
         if (debugExtra(intent, "fixture") == null) firstRunStep = decideFirstRun()
+        // A phone that shows another phone's HQ opens on it. A turn of the phone keeps whichever the owner had chosen.
+        followFront = if (savedInstanceState != null) savedInstanceState.getBoolean(STATE_FOLLOW_FRONT)
+        else debugExtra(intent, "fixture") == null && firstRunStep == null && example.hq.spike.bridge.BridgeSupervisor.followTarget(this) != null
         HqServices.ensureHubRunning(this)
         notifFacts = NotifAccess.read(this)
         // The upgrader is asked once and marked shown when it opens, so a turn of the phone must not lose it.
@@ -561,6 +569,7 @@ class ShellActivity : ComponentActivity() {
             val helpersState by helpers.state.collectAsStateWithLifecycle()
             val settingsState by settings.state.collectAsStateWithLifecycle()
             val searchState by search.state.collectAsStateWithLifecycle()
+            val walkAwayUi by walkAway.ui.collectAsStateWithLifecycle()
             val balance by usage.chip.collectAsStateWithLifecycle()
             val activeModel by usage.model.collectAsStateWithLifecycle()
             val usageLine by usage.line.collectAsStateWithLifecycle()
@@ -667,13 +676,17 @@ class ShellActivity : ComponentActivity() {
                 }
             }
             HqTheme { CompositionLocalProvider(example.hq.spike.ui.shell.LocalWhatsNew provides whatsNew.doc, example.hq.spike.ui.usage.LocalBalance provides (if (shown !is Connection.Connected) null else balance), example.hq.spike.ui.usage.LocalModel provides (if (shown !is Connection.Connected) null else activeModel), example.hq.spike.ui.usage.LocalOnBalance provides { target -> settings.actions.onOpen(); settings.actions.onPage(if (target == ChipTarget.Spending) SettingsPage.Spending else SettingsPage.Keys) }, LocalOpenWeb provides { page -> web = page }, LocalNotif provides notifUi, example.hq.spike.ui.shell.LocalReselectAtTop provides atTop) {
+                LaunchedEffect(firstRunUi.openHub) { if (firstRunUi.openHub) { followFront = true; firstRun.hubOpened() } }
                 if (firstRunUi.step != null) FirstRunHost(firstRunUi, firstRun.actions)
+                else if (followFront || firstRunUi.openHub) example.hq.spike.ui.pairing.FollowFront(onClose = { followFront = false })
                 else if (startup == Startup.Starting) StartingScreen(((status as? Connection.Starting)?.step ?: 0) + 1, (status as? Connection.Starting)?.seconds ?: 12) { openCapture() }
                 else HqShell(
                     onStatus = { connectionOpen = true },
                     strip = { place ->
                         val server = shown is Connection.ServerUnreachable || shown is Connection.ServerSignedOut
                         if (place != Place.Chat && (!server || place == Place.Inbox)) example.hq.spike.ui.connection.OfflineStrip(shown, savedAt, { connectionOpen = true }, ::tryStartAgain)
+                        // Walk-away mode is said on every place while it is on: when it ends, +1 h and Stop.
+                        example.hq.spike.ui.walkaway.WalkAwayStrip(walkAwayUi, onPlus = walkAway::extend, onStop = walkAway::stop)
                         // A new version is said on every place, not only inside Settings.
                         example.hq.spike.ui.settings.UpdateLine(
                             settingsState,
@@ -698,11 +711,12 @@ class ShellActivity : ComponentActivity() {
                         }
                     },
                     topActions = { place ->
+                        if (place == Place.Chat && shown is Connection.Connected) example.hq.spike.ui.walkaway.WalkAwayButton(walkAwayUi, walkAway::open)
                         if (place == Place.Tasks && tasksState.tab == TaskTab.All) IconButton({ tasks.actions.onFilter(true) }, Modifier.size(48.dp)) { Icon(HqIcons.Filter, "Filter", Modifier.size(24.dp), tint = if (tasksState.scope == TaskScope.Everything) Mts.Ink else Mts.BrandGreen) }
                     },
                     request = requested, onRequestHandled = { requested = null },
                     aboveBar = { place -> if (place != Place.Tasks) tasksState.line?.let { Snack(it, tasks.actions, Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp)) } },
-                    overlay = { ShellOverlays(chatState, notesState, inboxState, tasksState, helpersState); if (!locked) example.hq.spike.ui.shell.WhatsNewPopupHost(whatsNew); if (connectionOpen) ConnectionHost(shown, freeBytes); if (usageOpen && usageDetail != null) UsageSheet(usageDetail, onSpending = { openSpending() }, onService = { openAiService() }, onClose = { usageOpen = false }); if (upgraderOpen || postReplyNotifOpen) NotifUpgraderSheet(onAllow = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this); turnOnNotifications(NotifOrigin.Later) }, onClose = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this) }); CompositionLocalProvider(example.hq.spike.ui.shell.LocalCoversBar provides true) { SettingsHost(settingsState, settings.actions, onTopicsChanged = chat::reloadOpen); SearchHost(searchState, shown); if (tasksState.away.open) AwayHost(tasksState); web?.let { page -> WebHostScreen(page, onClose = { web = null }, onStartHq = ::tryStartAgain, onNotes = { web = null; requested = Place.Notes }) } } },
+                    overlay = { ShellOverlays(chatState, notesState, inboxState, tasksState, helpersState); if (walkAwayUi.sheetOpen) example.hq.spike.ui.walkaway.WalkAwaySheet(walkAwayUi, onChoose = walkAway::start, onNote = walkAway::note, onClose = walkAway::close); if (!locked) example.hq.spike.ui.shell.WhatsNewPopupHost(whatsNew); if (connectionOpen) ConnectionHost(shown, freeBytes); if (usageOpen && usageDetail != null) UsageSheet(usageDetail, onSpending = { openSpending() }, onService = { openAiService() }, onClose = { usageOpen = false }); if (upgraderOpen || postReplyNotifOpen) NotifUpgraderSheet(onAllow = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this); turnOnNotifications(NotifOrigin.Later) }, onClose = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this) }); CompositionLocalProvider(example.hq.spike.ui.shell.LocalCoversBar provides true) { SettingsHost(settingsState, settings.actions, onTopicsChanged = chat::reloadOpen); SearchHost(searchState, shown); if (tasksState.away.open) AwayHost(tasksState); web?.let { page -> WebHostScreen(page, onClose = { web = null }, onStartHq = ::tryStartAgain, onNotes = { web = null; requested = Place.Notes }) } } },
                 ) { place ->
                     // The Needs-you layer is drawn over the Chat, so it neither changes the place the shell is in nor whether the thread is on screen.
                     if (place != Place.Inbox) currentPlace = place
@@ -908,6 +922,7 @@ class ShellActivity : ComponentActivity() {
         const val STATE_CONNECTION = "connection_open"
         const val STATE_USAGE = "usage_open"
         const val STATE_UPGRADER = "upgrader_open"
+        const val STATE_FOLLOW_FRONT = "follow_front"
         const val MODE_FILE_MAX = 64L
         const val TAIL_BYTES = 16_384L
         const val UNSAVED_WORK = "Finish or discard what you are writing first"

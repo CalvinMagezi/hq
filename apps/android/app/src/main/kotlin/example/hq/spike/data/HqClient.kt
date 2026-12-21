@@ -216,6 +216,8 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
         val notice: NoticeFacts? = null,
         /** For a structured question HQ asked (`ask_owner`): the questions and options. Null on every other item and from an older HQ. */
         val ask: AskFacts? = null,
+        /** What each place may offer for a waiting approval, and HQ's plain line of the whole request. Null from an older HQ and on every other item. */
+        val reach: ReachFacts? = null,
     )
 
     /** What HQ says an approval is about: [tool] and [args] verbatim, [loses] and [verb] (one of [LOSING_VERBS]) decided by HQ, never by the card's words. */

@@ -42,8 +42,26 @@ pub enum MachinesAction {
         #[arg(long)]
         kind: Option<String>,
     },
+    /// Show what could be given back on a computer's disk and what getting it back costs. It
+    /// removes nothing: ask HQ in chat to clean it, which asks you once
+    Clean {
+        /// The computer, as `hq machines list` names it (default: the only one that answers)
+        host: Option<String>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Remove a machine you no longer have
     Forget { id: String },
+    /// Who asked how a machine is: every read an outside agent tried, newest first, allowed or not
+    Audit {
+        /// How many reads to show
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 pub fn run(config: &HqConfig, action: MachinesAction) -> Result<()> {
@@ -84,6 +102,37 @@ pub fn run(config: &HqConfig, action: MachinesAction) -> Result<()> {
             }
             show(&db, false, &mut out)
         }
+        MachinesAction::Clean { host, json } => {
+            let host = match host {
+                Some(name) => hq_tools::agent_host::host(Some(&name))?,
+                None => hq_tools::helper_setup::only_reachable_host()?,
+            };
+            let reply = hq_tools::host_clean::look(&host)?;
+            if json {
+                writeln!(out, "{}", serde_json::to_string_pretty(&reply)?)?;
+            } else {
+                render_clean(&reply, &mut out)?;
+            }
+            Ok(())
+        }
+        MachinesAction::Audit { limit, json } => {
+            let rows = hq_db::machine_grants::audit_list(&db, limit.clamp(1, 500))?;
+            if json {
+                let rows: Vec<Value> = rows
+                    .iter()
+                    .map(|a| {
+                        serde_json::json!({
+                            "at": a.at, "actor": a.actor, "machine": a.machine,
+                            "groups": a.groups, "fresh": a.fresh, "outcome": a.outcome,
+                        })
+                    })
+                    .collect();
+                writeln!(out, "{}", serde_json::to_string_pretty(&rows)?)?;
+            } else {
+                render_audit(&rows, &mut out)?;
+            }
+            Ok(())
+        }
         MachinesAction::Forget { id } => {
             if registry::forget(&db, &id)? {
                 writeln!(out, "Forgot {id}.")?;
@@ -93,6 +142,73 @@ pub fn run(config: &HqConfig, action: MachinesAction) -> Result<()> {
             Ok(())
         }
     }
+}
+
+fn render_audit(rows: &[hq_db::machine_grants::Audit], out: &mut impl Write) -> Result<()> {
+    if rows.is_empty() {
+        writeln!(out, "No outside agent has asked how a machine is.")?;
+        return Ok(());
+    }
+    for a in rows {
+        let when = chrono::DateTime::from_timestamp(a.at, 0)
+            .map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string())
+            .unwrap_or_default();
+        let how = match a.outcome.as_str() {
+            "allowed" => "was shown",
+            "no_grant" | "not_covered" => "was refused",
+            "unknown_machine" => "asked for a machine HQ does not know",
+            other => other,
+        };
+        writeln!(
+            out,
+            "{when}  {} {how}: {} ({}){}",
+            a.actor,
+            a.machine,
+            a.groups,
+            if a.fresh { ", asked it now" } else { "" }
+        )?;
+    }
+    Ok(())
+}
+
+fn render_clean(reply: &Value, out: &mut impl Write) -> Result<()> {
+    let host = reply["host"].as_str().unwrap_or("?");
+    match reply["free_gb"].as_f64() {
+        Some(free) => writeln!(
+            out,
+            "{host}: {free:.1} GB free (it keeps {:.0} GB). Could give back {}.",
+            reply["target_free_gb"].as_f64().unwrap_or(0.0),
+            reply["can_give_back"].as_str().unwrap_or("nothing")
+        )?,
+        None => writeln!(out, "{host}: free space unknown.")?,
+    }
+    for item in reply["items"].as_array().into_iter().flatten() {
+        writeln!(
+            out,
+            "  {:>12}  {}  [{}] ({})",
+            item["size"].as_str().unwrap_or("?"),
+            item["what"].as_str().unwrap_or("?"),
+            item["id"].as_str().unwrap_or("?"),
+            match item["getting_it_back_costs"].as_str() {
+                Some("download") => "downloaded again, uses data",
+                _ => "made again by compiling",
+            }
+        )?;
+    }
+    for kept in reply["kept"].as_array().into_iter().flatten() {
+        writeln!(
+            out,
+            "  kept: {} ({})",
+            kept["id"].as_str().unwrap_or("?"),
+            kept["why"].as_str().unwrap_or("?")
+        )?;
+    }
+    writeln!(out, "{}", reply["next"].as_str().unwrap_or(""))?;
+    writeln!(
+        out,
+        "This removed nothing. To clean, ask HQ in chat: it lists what goes and asks once."
+    )?;
+    Ok(())
 }
 
 fn show(db: &Database, json: bool, out: &mut impl Write) -> Result<()> {
@@ -174,6 +290,33 @@ fn render(views: &[Value], out: &mut impl Write) -> Result<()> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_audit_names_who_asked_what_and_whether_it_was_shown() {
+        let row = |outcome: &str| hq_db::machine_grants::Audit {
+            at: 1_766_000_000,
+            actor: "pr_codex".into(),
+            machine: "laptop".into(),
+            groups: "power,storage".into(),
+            fresh: true,
+            outcome: outcome.into(),
+        };
+        let mut out = Vec::new();
+        render_audit(&[row("allowed"), row("no_grant")], &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(
+            text.contains("pr_codex was shown: laptop (power,storage), asked it now"),
+            "{text}"
+        );
+        assert!(text.contains("pr_codex was refused"), "{text}");
+        let mut none = Vec::new();
+        render_audit(&[], &mut none).unwrap();
+        assert!(
+            String::from_utf8(none)
+                .unwrap()
+                .contains("No outside agent")
+        );
+    }
 
     #[test]
     fn a_machine_prints_its_state_roles_facts_and_breaches_in_plain_words() {

@@ -303,10 +303,13 @@ impl HqTool for TaskCreateFromNoteTool {
         }
         let created_by = match crate::harness_session::connector_label(&args) {
             Some(label) => crate::harness_session::connector_actor(label),
-            None => {
-                let v = arg_str(&args, "created_by");
-                if v.is_empty() { "hq".to_string() } else { v }
-            }
+            None => match super::tools_lease::proved_actor(&args) {
+                Some(actor) => actor,
+                None => {
+                    let v = arg_str(&args, "created_by");
+                    if v.is_empty() { "hq".to_string() } else { v }
+                }
+            },
         };
         // The tasks scope may rewrite the text of tasks filed under its name, and a promoted
         // note's text becomes a launched session's prompt, so no other caller files under it.

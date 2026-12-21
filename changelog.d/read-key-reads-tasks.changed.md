@@ -1,0 +1,1 @@
+A read-only key or read connector grant can now read tasks (`task_list`, `task_get`, `task_overview`, `task_comment_list`, `task_link_list`, `task_related`, `task_time_report`), as `docs/CLAUDE_CONNECTOR.md` already said. It still cannot claim, change or file one.

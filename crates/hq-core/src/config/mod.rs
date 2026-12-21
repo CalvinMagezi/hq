@@ -27,6 +27,7 @@ mod llm;
 mod mcp_connector;
 mod memory;
 pub mod model_switch;
+mod placement;
 mod profile;
 pub mod protected;
 mod quota;
@@ -66,8 +67,8 @@ pub use backends::{
 pub use backup::BackupConfig;
 pub use bridge::{
     BridgeForward, BridgeServicesConfig, CheckedForward, CheckedService, DEFAULT_MODEL_SERVER,
-    ForwardWhen, LimitedService, MAX_SERVICE_NAME, SHARED_MODEL_SERVICE, ServiceEntry, ShareModel,
-    valid_service_name,
+    ForwardWhen, LimitedService, MAX_FOLLOWERS, MAX_SERVICE_NAME, SHARED_MODEL_SERVICE,
+    ServiceEntry, ShareModel, valid_service_name,
 };
 pub use budgets::{Budget, BudgetAction, BudgetPeriod, BudgetScope, BudgetsConfig};
 pub use charters::{AllowanceConfig, ChartersConfig, PaceTo};
@@ -98,6 +99,7 @@ pub use mcp_connector::{
     DoorListen, DoorTarget, McpConnectorConfig,
 };
 pub use memory::*;
+pub use placement::PlacementConfig;
 pub use profile::{
     EgressItem, EnvLookup, LiteConfig, MOBILE_REMOVED_TOOL_CATEGORIES, MobileConfig, Profile,
     egress_report, enforce_lite, lite_violations, process_env,

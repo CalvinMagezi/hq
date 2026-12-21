@@ -7,6 +7,7 @@
 //! `docs/security/DESKTOP.md`.
 
 pub mod agents;
+pub mod approval_notices;
 pub mod awareness;
 pub mod bridge_holder;
 pub mod chooser;

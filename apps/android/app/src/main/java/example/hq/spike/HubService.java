@@ -289,6 +289,9 @@ public class HubService extends Service {
             new Thread(() -> Updater.INSTANCE.watch(getApplicationContext(), () -> gen == generation.get()), "update-check").start();
             new Thread(() -> example.hq.spike.measure.TrafficWatch.watch(getApplicationContext(), () -> gen == generation.get()), "data-count").start();
             new Thread(() -> example.hq.spike.ui.settings.BackupMirror.INSTANCE.watch(getApplicationContext(), () -> gen == generation.get()), "backup-copy").start();
+            new Thread(() -> example.hq.spike.WorkWake.watch(getApplicationContext(), () -> gen == generation.get()), "work-wake").start();
+            new Thread(() -> example.hq.spike.bridge.DeviceFactsWatch.watch(getApplicationContext(), () -> gen == generation.get()), "device-facts").start();
+            new Thread(() -> example.hq.spike.bridge.DeviceAppsWatch.watch(getApplicationContext(), () -> gen == generation.get()), "device-apps").start();
         }
         registerLockReceiver();
         // Does nothing until the owner has turned paired devices on (the pairing screen).
@@ -345,7 +348,7 @@ public class HubService extends Service {
         if (t.getOpensSheet()) open.putExtra(example.hq.spike.ShellActivity.EXTRA_SHEET, "connection");
         android.app.PendingIntent tap = android.app.PendingIntent.getActivity(this, 0, open, android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_UPDATE_CURRENT);
         return new Notification.Builder(this, CHANNEL).setContentTitle(t.getTitle())
-                .setContentText(t.getBody()).setContentIntent(tap).setOnlyAlertOnce(true).setSmallIcon(statIcon(this)).build();
+                .setContentText(t.getBody()).setContentIntent(tap).setOnlyAlertOnce(true).setLocalOnly(true).setSmallIcon(statIcon(this)).build();
     }
 
     private static final Object NOTICE_WAKE = new Object();
@@ -567,6 +570,8 @@ public class HubService extends Service {
             if (caddyProc != null) caddyProc.destroy();
         }
         BridgeSupervisor.INSTANCE.stop();
+        example.hq.spike.WorkWake.release();
+        example.hq.spike.WorkWake.poke();
         if (lockReceiver != null) {
             unregisterReceiver(lockReceiver);
             lockReceiver = null;

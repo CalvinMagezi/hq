@@ -54,6 +54,7 @@ pub(crate) async fn connector_call(
     body: &Value,
     allowed: Option<&[&str]>,
     grant: &GrantAccess,
+    actor: &str,
 ) -> Json<Value> {
     let call = Call::of(body);
     let now = super::now();
@@ -71,6 +72,7 @@ pub(crate) async fn connector_call(
     }
     let caller = CallCaller {
         connector: Some(&grant.label),
+        actor: Some(actor),
         ..CallCaller::default()
     };
     let attested = attested_body(state, &call, body);

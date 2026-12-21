@@ -247,6 +247,10 @@ pub struct AgentHostConfig {
     #[serde(default)]
     pub spawn_limits: SpawnLimitsConfig,
 
+    /// Which computer a start that names none goes to, when several are paired.
+    #[serde(default)]
+    pub placement: super::placement::PlacementConfig,
+
     /// Helpers running at once across every way HQ starts one (terminal sessions, delegated
     /// workers, reviews, stack jobs, the edge coder and in-process sub-agents). One shared
     /// ceiling: a start past it waits for one to finish instead of starting. Default 20,
@@ -1214,6 +1218,7 @@ impl Default for AgentHostConfig {
             teams: TeamsConfig::default(),
             routing: Default::default(),
             spawn_limits: SpawnLimitsConfig::default(),
+            placement: Default::default(),
             max_live_helpers: default_max_live_helpers(),
             unreachable_alert_minutes: default_unreachable_alert_minutes(),
             keep_awake: KeepAwake::Off,

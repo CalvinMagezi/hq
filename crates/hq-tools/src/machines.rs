@@ -25,6 +25,8 @@ const ASK_BOUND: Duration = Duration::from_secs(8);
 pub const MAX_REPORT_BYTES: usize = 32 * 1024;
 const MAX_INSTALLED: usize = 32;
 const MAX_TEXT: usize = 64;
+/// The groups a report may time separately (`MachineFacts::parts_at`).
+pub const PART_KEYS: &[&str] = &["power", "thermal", "memory", "network", "disks"];
 /// Facts older than this are shown as old, not as the machine's state now.
 pub const STALE_SECS: i64 = 30 * 60;
 
@@ -77,11 +79,25 @@ pub fn sanitize(mut f: MachineFacts) -> MachineFacts {
     }
     f.installed.truncate(MAX_INSTALLED);
     f.installed = f.installed.iter().map(|s| text(s)).collect();
-    if let Some(p) = &mut f.power
-        && p.battery_percent.is_some_and(|b| b > 100)
-    {
-        p.battery_percent = None;
+    if let Some(p) = &mut f.power {
+        if p.battery_percent.is_some_and(|b| b > 100) {
+            p.battery_percent = None;
+        }
+        // Words, from a closed list: a device cannot put text of its own choosing in a reading.
+        p.health = p
+            .health
+            .take()
+            .filter(|w| machine_facts::BATTERY_HEALTH_WORDS.contains(&w.as_str()));
+        p.charge_type = p
+            .charge_type
+            .take()
+            .filter(|w| machine_facts::CHARGE_TYPE_WORDS.contains(&w.as_str()));
     }
+    f.parts_at.retain(|k, _| PART_KEYS.contains(&k.as_str()));
+    f.measured_by = f
+        .measured_by
+        .take()
+        .filter(|w| machine_facts::MEASURED_BY_WORDS.contains(&w.as_str()));
     if let Some(t) = &mut f.thermal
         && t.celsius.is_some_and(|c| !(-50.0..=250.0).contains(&c))
     {
@@ -208,20 +224,59 @@ pub fn record_device_facts(
 
 /// Asks one host for its facts.
 pub fn read(host: &Host) -> Reading {
-    outcome(host.facts())
+    match outcome(host.facts()) {
+        Reading::Facts(mut f) => {
+            f.measured_by = Some("host".into());
+            Reading::Facts(f)
+        }
+        other => other,
+    }
+}
+
+/// The machine id of the phone HQ itself runs on, when this hub is a phone. A computer hub's own
+/// machine is `native`.
+pub const THIS_DEVICE_ID: &str = "this-device";
+
+/// Whether `name` is the built-in host on a phone hub. A phone runs HQ but no terminal host, so
+/// asking `native` through the gate can only fail ("operator token: No such file"); the phone's own
+/// state is reported by the app (`record_device_facts`), not asked of a host.
+pub fn is_phone_hub_native(name: &str, phone: bool) -> bool {
+    phone && name == hq_core::config::NATIVE_HOST
+}
+
+/// Whether this build is a phone hub.
+pub const fn on_phone_hub() -> bool {
+    cfg!(target_os = "android")
 }
 
 /// Looks at every host side by side (each bounded) and records what each said. Blocks. Returns
 /// whether any machine is outside its targets afterwards, so the caller can look again sooner.
 pub fn refresh(db: &Database, hosts: Vec<Host>) -> bool {
+    refresh_on(db, hosts, on_phone_hub())
+}
+
+/// [`refresh`] with the answer to "is this a phone hub" given, so a test can say yes on a computer.
+pub fn refresh_on(db: &Database, hosts: Vec<Host>, phone_hub: bool) -> bool {
     let now = chrono::Utc::now().timestamp();
+    if phone_hub {
+        // The phone's own state: what its app reported, joined to what the hub reads itself.
+        own_device::look(db, now);
+    }
     let workers: Vec<_> = hosts
         .into_iter()
+        .filter(|h| !is_phone_hub_native(h.name(), phone_hub))
         .map(|host| {
             let db = db.clone();
             std::thread::spawn(move || {
                 let bounded = host.with_command_timeout_dyn(ASK_BOUND);
                 record(&db, host.name(), host.name(), &read(&bounded), now);
+                // A machine under its disk target gets one line in Needs you (never a removal).
+                if let Ok(Some(m)) = machines::get(&db, host.name())
+                    && let Err(e) =
+                        disk::pass_one(&db, || host.clean_look().ok(), &m, now)
+                {
+                    tracing::warn!(machine = %m.id, error = %e, "could not raise the low-disk item");
+                }
             })
         })
         .collect();
@@ -242,6 +297,120 @@ fn gib(bytes: u64) -> f64 {
     ((bytes as f64 / (1024.0 * 1024.0 * 1024.0)) * 10.0).round() / 10.0
 }
 
+/// Where a machine stands, in a closed list of words, with one plain sentence. `next_step` says
+/// what the owner can do, only where there is something to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    /// Answered its last look and the facts are recent.
+    Ok,
+    /// Answered, but the facts are older than [`STALE_SECS`].
+    Stale,
+    /// Did not answer its last look. The last facts, if any, are kept and labelled.
+    Offline,
+    /// Answers, but its host is too old to report facts.
+    Unsupported,
+    /// Never reported anything.
+    NotReported,
+}
+
+impl Status {
+    pub fn word(self) -> &'static str {
+        match self {
+            Status::Ok => "ok",
+            Status::Stale => "stale",
+            Status::Offline => "offline",
+            Status::Unsupported => "unsupported",
+            Status::NotReported => "not_reported",
+        }
+    }
+}
+
+/// The closed list of reasons a machine did not answer, from the error its last look gave. The
+/// raw transport text is for the log, not for an owner or a model.
+pub fn offline_reason(error: &str) -> &'static str {
+    let e = error.to_ascii_lowercase();
+    if e.contains("refused") {
+        "connection_refused"
+    } else if e.contains("not allowed") || e.contains("key") || e.contains("permission denied") {
+        "key_not_allowed"
+    } else if e.contains("timed out") || e.contains("time limit") || e.contains("no answer") {
+        "timed_out"
+    } else if e.contains("no route")
+        || e.contains("network is unreachable")
+        || e.contains("resolve")
+    {
+        "no_route"
+    } else if e.contains("operator token") || e.contains("no such file") {
+        "host_not_running"
+    } else {
+        "unknown"
+    }
+}
+
+fn offline_words(reason: &str) -> &'static str {
+    match reason {
+        "connection_refused" => {
+            "its host refused the connection (the computer may be off, or HQ's host is not running on it)"
+        }
+        "key_not_allowed" => "its host did not accept this hub's key",
+        "timed_out" => "it did not answer in time",
+        "no_route" => "there is no network route to it",
+        "host_not_running" => "HQ's host is not running on it",
+        _ => "it did not answer",
+    }
+}
+
+/// The status of one machine at `now`, and what to tell the owner. `reason` is a value of
+/// [`offline_reason`] when the caller knows why the last look failed.
+pub fn status(m: &Machine, now: i64, reason: Option<&str>) -> (Status, String, Option<String>) {
+    let age = m.facts_at.map(|t| (now - t).max(0));
+    match (m.facts.is_some(), m.reachable()) {
+        (false, true) => (
+            Status::Unsupported,
+            "It answers, but its host is older than the build that reports machine facts.".into(),
+            Some("Update its host with host_update.".into()),
+        ),
+        (false, false) if m.last_seen.is_none() => (
+            Status::NotReported,
+            "It has never answered a look, so nothing is known about it.".into(),
+            Some(format!(
+                "If it is gone for good, remove it with `hq machines forget {}`.",
+                m.id
+            )),
+        ),
+        (_, false) => {
+            let why = offline_words(reason.unwrap_or("unknown"));
+            let kept = match age {
+                Some(a) => format!(" The facts shown are the last it gave, {} old.", ago(a)),
+                None => String::new(),
+            };
+            (
+                Status::Offline,
+                format!("Did not answer its last look: {why}.{kept}"),
+                None,
+            )
+        }
+        (true, true) if age.is_none_or(|a| a > STALE_SECS) => (
+            Status::Stale,
+            format!("Its facts are {} old.", ago(age.unwrap_or(0))),
+            None,
+        ),
+        (true, true) => (Status::Ok, "Answered its last look.".into(), None),
+    }
+}
+
+fn ago(secs: i64) -> String {
+    if secs < 90 {
+        format!("{secs} seconds")
+    } else if secs < 90 * 60 {
+        format!("{} minutes", (secs + 30) / 60)
+    } else if secs < 48 * 3600 {
+        format!("{} hours", (secs + 1800) / 3600)
+    } else {
+        format!("{} days", secs / 86400)
+    }
+}
+
 /// One machine, as the overview and the CLI show it. Facts older than [`STALE_SECS`] say how old,
 /// and a machine that did not answer its last look says so: an old reading is never the state now.
 pub fn view(m: &Machine, now: i64) -> Value {
@@ -250,7 +419,11 @@ pub fn view(m: &Machine, now: i64) -> Value {
         .as_deref()
         .and_then(|j| serde_json::from_str(j).ok());
     let age = m.facts_at.map(|t| (now - t).max(0));
+    let (state, why, next_step) = status(m, now, None);
     let mut out = json!({
+        "status": state.word(),
+        "why": why,
+        "next_step": next_step,
         "id": m.id,
         "name": m.name,
         "kind": m.kind,
@@ -294,5 +467,8 @@ pub fn views(db: &Database, now: i64) -> Vec<Value> {
         .collect()
 }
 
+pub mod disk;
+pub mod own_device;
+pub mod pulled;
 #[cfg(test)]
 mod tests;

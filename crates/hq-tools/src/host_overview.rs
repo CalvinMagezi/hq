@@ -63,6 +63,8 @@ pub enum Reachability {
     Reachable,
     Unreachable,
     Unknown,
+    /// The phone HQ runs on: it has no terminal host to reach.
+    ThisDevice,
 }
 
 /// Why a reading is, or is not, a balance.
@@ -104,17 +106,26 @@ pub struct Inputs {
 /// Checks every host in parallel and returns one row each, in host order. Blocks up to the
 /// overall bound: call it from a blocking thread.
 pub fn overview(hosts: Vec<Host>, inputs: &Inputs) -> Value {
+    overview_on(hosts, inputs, crate::machines::on_phone_hub())
+}
+
+/// [`overview`] with the answer to "is this a phone hub" given, so a test can say yes on a computer.
+pub(crate) fn overview_on(hosts: Vec<Host>, inputs: &Inputs, phone_hub: bool) -> Value {
     let started = Instant::now();
     if inputs.refresh {
         // Asking now also asks each machine for its typed facts (disk, power, heat), side by side.
-        crate::machines::refresh(&inputs.db, hosts.clone());
+        crate::machines::refresh_on(&inputs.db, hosts.clone(), phone_hub);
     }
     let managed = managed_names(&inputs.db).unwrap_or_default();
     let pending: Vec<_> = hosts
         .into_iter()
         .map(|h| {
-            let (tx, rx) = mpsc::channel();
             let name = h.name().to_string();
+            if crate::machines::is_phone_hub_native(&name, phone_hub) {
+                // No terminal host runs on a phone, so there is nothing to ask.
+                return (name, None);
+            }
+            let (tx, rx) = mpsc::channel();
             let worker = Worker {
                 host: h,
                 tx,
@@ -126,23 +137,75 @@ pub fn overview(hosts: Vec<Host>, inputs: &Inputs) -> Value {
             // Detached on purpose: a thread stuck on a dead ssh must not hold the reply, and it
             // ends by itself when the transport's own deadline fires.
             std::thread::spawn(move || worker.run());
-            (name, rx)
+            (name, Some(rx))
         })
         .collect();
     let deadline = started + inputs.bounds.effective();
     let max_age = chrono::Duration::minutes(inputs.cfg.quota.interval_minutes.max(1) as i64);
     let rows: Vec<Value> = pending
         .into_iter()
-        .map(|(name, rx)| collect(&name, rx, deadline, max_age))
+        .map(|(name, rx)| match rx {
+            Some(rx) => collect(&name, rx, deadline, max_age),
+            None => this_device_row(&name),
+        })
         .collect();
+    let now = Utc::now().timestamp();
     json!({
         "generated_at": Utc::now(),
         "mode": if inputs.refresh { "refresh" } else { "cached" },
-        "hosts": rows,
         // The registry: what each machine is for and what it last said about itself, with how old
-        // that is. A machine that did not answer its last look is marked unreachable and stale.
-        "machines": crate::machines::views(&inputs.db, Utc::now().timestamp()),
+        // that is. A machine that did not answer its last look is marked offline and stale, with
+        // one reason from a closed list and, where a host is too old, how to update it.
+        "machines": machine_views(&inputs.db, &rows, now),
+        "hosts": rows,
     })
+}
+
+/// The host row for the phone HQ itself runs on: it has no terminal host, which is a fact about
+/// the phone and not a failure.
+fn this_device_row(name: &str) -> Value {
+    json!({
+        "host": name,
+        "reachability": Reachability::ThisDevice,
+        "checked_at": Utc::now(),
+        "version": Value::Null,
+        "reason": "This is the phone HQ runs on. It has no built-in terminal host, so there are no agents or desk here. Its own state is under machines.",
+        "reason_kind": Value::Null,
+        "agents": Value::Null,
+        "agents_error": Value::Null,
+        "harnesses": Value::Null,
+        "desk": Value::Null,
+        "quota": { "enabled": false, "rows": [] },
+    })
+}
+
+/// The registry's machines, each told why its last look failed (from the host row of the same
+/// name) and, for a host too old to report facts, which build it runs.
+fn machine_views(db: &Database, rows: &[Value], now: i64) -> Vec<Value> {
+    let machines = hq_db::machines::list(db).unwrap_or_default();
+    machines
+        .iter()
+        .map(|m| {
+            let row = rows
+                .iter()
+                .find(|r| r["host"].as_str() == Some(m.id.as_str()));
+            let reason = row.and_then(|r| r["reason_kind"].as_str());
+            let mut v = crate::machines::view(m, now);
+            let (state, why, next_step) = crate::machines::status(m, now, reason);
+            if let Some(r) = reason {
+                v["offline_reason"] = json!(r);
+            }
+            if state == crate::machines::Status::Unsupported
+                && let Some(version) = row.and_then(|r| r["version"].as_str())
+            {
+                v["why"] = json!(format!("{why} It runs {version}."));
+            } else {
+                v["why"] = json!(why);
+            }
+            v["next_step"] = json!(next_step);
+            v
+        })
+        .collect()
 }
 
 struct Worker {
@@ -297,6 +360,7 @@ fn host_row(name: &str, got: Gathered, max_age: chrono::Duration) -> Value {
         "checked_at": checked_at,
         "version": version,
         "reason": reason,
+        "reason_kind": reason.as_deref().filter(|_| !up).map(crate::machines::offline_reason),
         "agents": agents,
         "agents_error": agents_error,
         "harnesses": if up { json!(got.harnesses) } else { Value::Null },
@@ -511,6 +575,12 @@ pub fn create_host_tools_in_chat(
 ) -> Vec<Box<dyn HqTool>> {
     let mut tools = crate::agent_host::tools::create_host_tools(db.clone());
     tools.push(Box::new(HostOverviewTool::new(db.clone())));
+    tools.push(Box::new(crate::device_state::DeviceStateTool::new(
+        db.clone(),
+    )));
+    tools.push(Box::new(crate::device_apps::DeviceAppsTool::new(
+        db.clone(),
+    )));
     tools.push(Box::new(crate::allowance::AllowanceTool::new(db.clone())));
     tools.push(Box::new(crate::helper_setup::HelperSetupTool::new(
         db.clone(),
@@ -518,6 +588,8 @@ pub fn create_host_tools_in_chat(
     tools.push(Box::new(crate::host_update::HostUpdateTool::new(
         db.clone(),
     )));
+    tools.push(Box::new(crate::host_clean::HostCleanTool::new(db.clone())));
+    tools.push(Box::new(crate::host_undo::HostUndoTool::new(db.clone())));
     tools.push(Box::new(crate::desktop_mod::DesktopModTool::new()));
     tools.push(Box::new(crate::e2e::E2eTool::new()));
     tools.push(Box::new(crate::phone_adb::PhoneAdbTool::new()));

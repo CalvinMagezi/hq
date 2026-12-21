@@ -99,8 +99,10 @@ internal fun HomePages(
             if (!minimal) {
                 PageDots(pager.currentPage, pager.pageCount)
                 HomeRow(snapshot, List(DOCK_SLOTS) { HomeCell.Dock(it) }, arrangement, tilt, actions::launch)
-            } else if (dockFits && hqApp != null && !arrangement.editing) {
-                MinimalHqDock(hqApp) { actions.launch(hqApp) }
+            } else if (dockFits && !arrangement.editing) {
+                val favourites = actions.favourites.resolve(snapshot?.byId.orEmpty())
+                    .filter { it.packageName != HQ_PACKAGE }
+                if (hqApp != null || favourites.isNotEmpty()) MinimalDock(hqApp, favourites, actions::launch)
             }
         }
     }

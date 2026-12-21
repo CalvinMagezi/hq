@@ -373,6 +373,51 @@ pub fn update_task_as(
     })
 }
 
+/// The set after `add` and `remove`, in the order it was in, with additions at the end.
+/// `norm` brings an entry to the form the set stores (assignees are cleaned labels).
+fn merged(
+    current: &[String],
+    add: &[String],
+    remove: &[String],
+    norm: impl Fn(&str) -> String,
+) -> Vec<String> {
+    let remove: Vec<String> = remove.iter().map(|r| norm(r)).collect();
+    let mut out: Vec<String> = current
+        .iter()
+        .filter(|c| !remove.contains(c))
+        .cloned()
+        .collect();
+    for a in add {
+        let a = norm(a);
+        if !a.is_empty() && !out.contains(&a) && !remove.contains(&a) {
+            out.push(a);
+        }
+    }
+    out
+}
+
+/// Refuses an update whose `if_version` is not the task's current version, and says what the
+/// task looks like now so the caller can merge instead of guessing.
+fn check_version(current: &Task, patch: &TaskPatch) -> Result<()> {
+    let Some(sent) = patch.if_version else {
+        return Ok(());
+    };
+    if sent == current.version {
+        return Ok(());
+    }
+    anyhow::bail!(
+        "{} changed since you read it (you sent version {sent}, it is now {}): status {}, priority {}, \
+         assignees [{}], tags [{}], updated {}. Read it again and apply your change to that",
+        current.display_id,
+        current.version,
+        current.status,
+        current.priority.as_deref().unwrap_or("none"),
+        current.assignees.join(", "),
+        current.tags.join(", "),
+        current.updated_at
+    )
+}
+
 fn apply_update(
     conn: &Connection,
     id: &str,
@@ -387,7 +432,12 @@ fn apply_update(
             current.display_id
         );
     }
+    check_version(&current, patch)?;
     validate_patch(conn, &current, patch)?;
+    // Work cannot start on a task the owner or a rule set aside; lift the hold first.
+    if current.hold.is_some() && patch.status.as_deref() == Some(STATUS_IN_PROGRESS) {
+        hold::refuse_if_held(&current)?;
+    }
     // The one edge into complete is guarded: when verification is enforced for the task's tier,
     // only a passing verdict or the owner may take it there.
     let completion =
@@ -484,6 +534,22 @@ fn apply_update(
     }
     if let Some(assignees) = &patch.assignees {
         set_assignees(conn, &current.id, assignees)?;
+    }
+    if !patch.add_tags.is_empty() || !patch.remove_tags.is_empty() {
+        let tags = merged(&current.tags, &patch.add_tags, &patch.remove_tags, |t| {
+            t.to_string()
+        });
+        set_tags(conn, &current.id, &tags)?;
+    }
+    if !patch.add_assignees.is_empty() || !patch.remove_assignees.is_empty() {
+        let clean = |a: &str| super::leases::clean_label(a);
+        let assignees = merged(
+            &current.assignees,
+            &patch.add_assignees,
+            &patch.remove_assignees,
+            clean,
+        );
+        set_assignees(conn, &current.id, &assignees)?;
     }
     if let Some(status) = patch.status.as_deref().filter(|s| *s != current.status) {
         record_transition(conn, &current.id, &current.status, status, ctx)?;

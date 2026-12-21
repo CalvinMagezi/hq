@@ -35,12 +35,26 @@ pub(crate) fn mark(
     now: DateTime<Utc>,
     list: &mut [NotificationItem],
 ) {
-    if !crate::web_push::in_quiet_hours(db, configured, now) {
+    let quiet = crate::web_push::in_quiet_hours(db, configured, now);
+    let walking = hq_db::charters::walking_away(db, now.timestamp());
+    if !quiet && !walking {
         return;
     }
     for item in list.iter_mut().filter(|n| n.alert) {
-        item.held = !gets_through(item);
+        // Walking away holds what HQ asks of the owner until the end summary, as quiet hours hold
+        // everything; a message HQ chose to send (`notify_owner`) and a reminder still ring.
+        let walk_holds = walking && !walk_away_rings(item);
+        item.held = (quiet && !gets_through(item)) || walk_holds;
     }
+}
+
+fn walk_away_rings(item: &NotificationItem) -> bool {
+    let source = item
+        .metadata
+        .extra
+        .get("source_task")
+        .map_or("", String::as_str);
+    crate::web_push::walk_away_rings(source)
 }
 
 /// What may buzz inside quiet hours.

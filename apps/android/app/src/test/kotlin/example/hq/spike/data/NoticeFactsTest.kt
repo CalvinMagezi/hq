@@ -25,6 +25,14 @@ class NoticeFactsTest {
         assertTrue(facts.wristApprove)
     }
 
+    @Test fun theLockScreenMayAllowOnlyWhenHqSaysSo() {
+        val yes = NoticeFacts.parse(JSONObject("""{"label":"Save a commit","tier":"R1","lock":{"allow":true}}"""))!!
+        assertTrue(yes.lockAllow)
+        assertFalse(NoticeFacts.parse(JSONObject("""{"label":"Save a commit","tier":"R1","lock":{"allow":false}}"""))!!.lockAllow)
+        // An older HQ sends no `lock`: no button on a locked phone.
+        assertFalse(NoticeFacts.parse(JSONObject("""{"label":"Save a commit","tier":"R1","wrist":{"line":"x","approve":true}}"""))!!.lockAllow)
+    }
+
     @Test fun nothingOrNoLabelMeansNoFacts() {
         assertNull(NoticeFacts.parse(null))
         assertNull(NoticeFacts.parse(JSONObject("""{"tier":"R1"}""")))

@@ -23,7 +23,8 @@ internal data class ApprovalBroadcast(val targetPackage: String, val action: Str
 internal fun approvalBroadcast(id: String, verdict: ApprovalVerdict): ApprovalBroadcast =
     ApprovalBroadcast(HQ_PACKAGE, APPROVAL_VERDICT_ACTION, mapOf(APPROVAL_ID_EXTRA to id, APPROVAL_VERDICT_EXTRA to verdict.wire))
 
-internal data class ApprovalWidgetRow(val id: String, val helper: String, val summary: String)
+/** [reach] is HQ's word for this card: `allow` draws Approve and Deny, `decline` Deny and Open HQ, `open` Open HQ only; null keeps Approve and Deny. */
+internal data class ApprovalWidgetRow(val id: String, val helper: String, val summary: String, val reach: String? = null)
 /** [choices] is empty unless the server allowed a one-tap answer; then the row says "Open HQ" instead. */
 internal data class AskWidgetRow(val id: String, val title: String, val questionId: String?, val choices: List<HqAskChoice>)
 internal data class VaultWidgetRow(val path: String, val title: String, val folder: String, val ageMinutes: Long?)
@@ -54,6 +55,7 @@ internal data class TodayWidgetRows(
 }
 
 internal const val APPROVAL_SUMMARY_MAX = 80
+internal const val APPROVAL_WHOLE_MAX = 300
 internal const val ASK_ROWS_CAP = 3
 internal const val ASK_CHOICES_CAP = 2
 internal const val VAULT_ROWS_CAP = 4
@@ -74,7 +76,9 @@ internal fun todayWidgetRows(
     val approvalShown = visibility.shows(TodayWidget.Approvals) && state.approvals > 0
     val approvals = if (approvalShown && !locked) {
         state.approvalItems.take(3).map {
-            ApprovalWidgetRow(it.id, it.helper, truncateWidgetText(it.summary.ifBlank { it.helper }, APPROVAL_SUMMARY_MAX))
+            // A card HQ judged shows its whole plain line: allowing what is cut short would be allowing what was not read.
+            val max = if (it.reach != null) APPROVAL_WHOLE_MAX else APPROVAL_SUMMARY_MAX
+            ApprovalWidgetRow(it.id, it.helper, truncateWidgetText(it.summary.ifBlank { it.helper }, max), it.reach)
         }
     } else emptyList()
     val approvalFailed = approvalShown && !locked && state.approvalErrorAt != 0L

@@ -176,6 +176,17 @@ pub fn newer_migrations(conn: &Connection) -> Result<Vec<String>> {
         .collect())
 }
 
+/// Applies every migration before `version`, so a test can stage rows as an older build left
+/// them and then run the rest with `run`.
+#[cfg(test)]
+pub(crate) fn apply_before(conn: &Connection, version: &str) -> Result<()> {
+    let idx = MIGRATIONS
+        .iter()
+        .position(|(v, _)| *v == version)
+        .ok_or_else(|| anyhow::anyhow!("no migration {version}"))?;
+    apply(conn, &MIGRATIONS[..idx])
+}
+
 pub fn run(conn: &Connection) -> Result<()> {
     apply(conn, MIGRATIONS)?;
 
@@ -762,6 +773,62 @@ mod tests {
         super::run(&existing).unwrap();
     }
 
+    /// A connection made before connections stopped expiring keeps working: its grant and its
+    /// unspent refresh token lose their deadline. A grant the old limits had already ended, with
+    /// no refresh token left, is closed with a reason instead of showing as live.
+    #[test]
+    fn connections_made_under_the_old_time_limits_stop_expiring() {
+        let existing = rusqlite::Connection::open_in_memory().unwrap();
+        let idx = super::MIGRATIONS
+            .iter()
+            .position(|(v, _)| *v == "241_connections_never_lapse")
+            .unwrap();
+        super::apply(&existing, &super::MIGRATIONS[..idx]).unwrap();
+        for (id, expires) in [("g-live", 2_000_000_000_i64), ("g-lapsed", 1)] {
+            existing
+                .execute(
+                    "INSERT INTO mcp_oauth_grants (id, client_id, client_name, label, grant_scope, scope, resource, created_at, expires_at)
+                     VALUES (?1, 'c', 'Claude', 'Claude', 'full', 'hq', 'r', 1, ?2)",
+                    rusqlite::params![id, expires],
+                )
+                .unwrap();
+        }
+        existing
+            .execute(
+                "INSERT INTO mcp_oauth_tokens (token_hash, grant_id, kind, expires_at)
+                 VALUES ('t-live', 'g-live', 'refresh', 2000000000)",
+                [],
+            )
+            .unwrap();
+
+        super::run(&existing).unwrap();
+
+        let never = i64::MAX;
+        let grant = |id: &str| -> (i64, Option<String>) {
+            existing
+                .query_row(
+                    "SELECT expires_at, revoked_reason FROM mcp_oauth_grants WHERE id = ?1",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap()
+        };
+        assert_eq!(grant("g-live"), (never, None));
+        assert_eq!(
+            grant("g-lapsed").1.as_deref(),
+            Some("ended by the old time limit")
+        );
+        let token: i64 = existing
+            .query_row(
+                "SELECT expires_at FROM mcp_oauth_tokens WHERE token_hash = 't-live'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(token, never);
+        super::run(&existing).unwrap();
+    }
+
     #[test]
     fn edge_checkpoints_reach_a_fresh_and_an_existing_database() {
         let objects = |c: &rusqlite::Connection| -> i64 {
@@ -1342,6 +1409,7 @@ mod tests {
         // The rollback documented in docs/plans/native-tasks.md.
         conn.execute_batch(
             "DROP TABLE task_work_sessions;
+             DROP INDEX IF EXISTS idx_task_events_actor;
              ALTER TABLE task_events DROP COLUMN actor;
              ALTER TABLE task_events DROP COLUMN work_session_id;",
         )
@@ -1749,5 +1817,38 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM memories_fts", [], |r| r.get(0))
             .unwrap();
         assert_eq!(indexed, 3);
+    }
+
+    #[test]
+    fn the_status_guard_migration_moves_a_stray_done_task_to_complete() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        let idx = super::MIGRATIONS
+            .iter()
+            .position(|(v, _)| *v == "243_task_status_guard_and_indexes")
+            .unwrap();
+        super::apply(&conn, &super::MIGRATIONS[..idx]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO spaces (id, name, slug) VALUES ('s', 'S', 's');
+             INSERT INTO initiatives (id, space_id, name, slug, id_prefix) VALUES ('i', 's', 'I', 'i', 'I');
+             INSERT INTO tasks (id, initiative_id, display_id, title, status, updated_at)
+                 VALUES ('t1', 'i', 'I-1', 'stray', 'done', '2026-12-01 10:00:00');
+             INSERT INTO tasks (id, initiative_id, display_id, title, status)
+                 VALUES ('t2', 'i', 'I-2', 'fine', 'blocked');",
+        )
+        .unwrap();
+        super::run(&conn).unwrap();
+        let (status, completed): (String, Option<String>) = conn
+            .query_row(
+                "SELECT status, completed_at FROM tasks WHERE id = 't1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(status, "complete");
+        assert_eq!(completed.as_deref(), Some("2026-12-01 10:00:00"));
+        let other: String = conn
+            .query_row("SELECT status FROM tasks WHERE id = 't2'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(other, "blocked");
     }
 }

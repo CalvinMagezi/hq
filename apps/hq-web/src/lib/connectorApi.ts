@@ -9,7 +9,6 @@ export interface ConnectorGrant {
   label: string
   grant_scope: GrantScope
   created_at: number
-  expires_at: number
   last_used_at: number | null
 }
 

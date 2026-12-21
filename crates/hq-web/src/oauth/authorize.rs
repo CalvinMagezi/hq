@@ -59,7 +59,9 @@ fn check<'a>(q: &'a HashMap<String, String>, resource: &str) -> Result<Checked<'
     }
     let client_id = get("client_id").ok_or("the request names no client")?;
     let redirect_uri = get("redirect_uri").ok_or("the request has no redirect URI")?;
-    if !redirect_allowed(redirect_uri) {
+    // Claude's identity is a metadata document and its callbacks are fixed here. Any other
+    // client id is looked up in the owner's registry, which matches the redirect exactly.
+    if cimd::checked_client_url(client_id).is_ok() && !redirect_allowed(redirect_uri) {
         return Err("the redirect URI is not Claude's");
     }
     if get("code_challenge_method") != Some("S256") {
@@ -114,15 +116,11 @@ pub(crate) async fn authorize(
         Ok(c) => c,
         Err(why) => return page(StatusCode::BAD_REQUEST, INVALID, why),
     };
-    let meta = match cimd::client_metadata(checked.client_id).await {
+    let meta = match resolve_client(&state, checked.client_id).await {
         Ok(m) => m,
         Err(why) => return page(StatusCode::BAD_REQUEST, "This client cannot connect", why),
     };
-    if !meta
-        .redirect_uris
-        .iter()
-        .any(|listed| redirect_matches(listed, checked.redirect_uri))
-    {
+    if !meta.listed(checked.redirect_uri) {
         return page(
             StatusCode::BAD_REQUEST,
             INVALID,
@@ -131,7 +129,7 @@ pub(crate) async fn authorize(
     }
     let new = store::NewRequest {
         client_id: checked.client_id,
-        client_name: &meta.client_name,
+        client_name: &meta.name,
         redirect_uri: checked.redirect_uri,
         state: checked.state,
         code_challenge: checked.challenge,
@@ -139,6 +137,52 @@ pub(crate) async fn authorize(
         scope: checked.scope,
     };
     store_request(&state, &new, now, settings.consent.starts_with("https://"))
+}
+
+/// Who is asking: a metadata-document client (Claude) or one the owner registered.
+struct Resolved {
+    name: String,
+    redirect_uris: Vec<String>,
+    /// Registry clients match their redirect URIs exactly; Claude Code's loopback ones by port.
+    exact: bool,
+}
+
+impl Resolved {
+    fn listed(&self, requested: &str) -> bool {
+        self.redirect_uris.iter().any(|l| {
+            if self.exact {
+                l == requested
+            } else {
+                redirect_matches(l, requested)
+            }
+        })
+    }
+}
+
+async fn resolve_client(state: &WsState, client_id: &str) -> Result<Resolved, &'static str> {
+    if cimd::checked_client_url(client_id).is_ok() {
+        let m = cimd::client_metadata(client_id).await?;
+        return Ok(Resolved {
+            name: m.client_name,
+            redirect_uris: m.redirect_uris,
+            exact: false,
+        });
+    }
+    match state
+        .db
+        .with_conn(|c| store::clients::get_client(c, client_id))
+    {
+        Ok(Some(c)) => Ok(Resolved {
+            name: c.name,
+            redirect_uris: c.redirect_uris,
+            exact: true,
+        }),
+        Ok(None) => Err("this client is not registered with HQ"),
+        Err(e) => {
+            tracing::error!("oauth: client registry lookup failed: {e}");
+            Err("client lookup failed")
+        }
+    }
 }
 
 const INVALID: &str = "This connection request is not valid";

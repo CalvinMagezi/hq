@@ -32,6 +32,16 @@ impl ParkRaiser {
         })
     }
 
+    /// What the chat's charter covers of this call, for a turn nobody is in (`charter_cover.rs`).
+    pub(super) fn charter_cover(
+        &self,
+        tool: &str,
+        args: &Value,
+        tainted: bool,
+    ) -> Option<super::charter_cover::CharterCover> {
+        self.approval.charter_cover(tool, args, tainted)
+    }
+
     /// Puts `tool` with `args` on a card for the owner and says what the model is told instead of
     /// running it. `None` when no card could be raised (the chat cannot be resumed, the turn's cards
     /// are used up, the request is too large to review): the caller then gives its old refusal.

@@ -52,6 +52,11 @@ pub(crate) fn routes(
         .route("/api/oauth/connector/arm", post(consent::arm))
         .route("/api/oauth/connector/disarm", post(consent::disarm))
         .route("/api/oauth/connector/off", post(consent::off))
+        .route("/api/oauth/clients", post(consent::add_client))
+        .route(
+            "/api/oauth/clients/{id}/remove",
+            post(consent::remove_client),
+        )
         .route("/api/oauth/grants/{id}/revoke", post(consent::revoke_grant))
         .route("/api/oauth/requests/{id}", get(consent::request))
         .route("/api/oauth/requests/{id}/approve", post(consent::approve))
@@ -76,7 +81,9 @@ async fn authorization_server(State(state): State<Arc<WsState>>) -> Json<Value> 
     Json(server_metadata(settings))
 }
 
-/// No registration endpoint: clients identify themselves with a metadata document (CIMD).
+/// No registration endpoint: Claude identifies itself with a metadata document (CIMD) and any
+/// other client is one the owner added by hand. A registry client with a secret authenticates
+/// with it in the form or the Basic header; one without, and Claude, send none.
 fn server_metadata(s: &ConnectorSettings) -> Value {
     json!({
         "issuer": s.public,
@@ -86,7 +93,7 @@ fn server_metadata(s: &ConnectorSettings) -> Value {
         "response_types_supported": ["code"],
         "grant_types_supported": ["authorization_code", "refresh_token"],
         "code_challenge_methods_supported": ["S256"],
-        "token_endpoint_auth_methods_supported": ["none"],
+        "token_endpoint_auth_methods_supported": ["none", "client_secret_post", "client_secret_basic"],
         "revocation_endpoint_auth_methods_supported": ["none"],
         "client_id_metadata_document_supported": true,
         "scopes_supported": [SCOPE, "offline_access"],

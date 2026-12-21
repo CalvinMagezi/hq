@@ -548,7 +548,7 @@ pub(crate) fn prepend_to_note(
     let (mut fm, body) = crate::frontmatter::parse(raw)?;
     fm.extend(set);
     add_tag(&mut fm, tag);
-    let out = crate::frontmatter::serialize(&fm, &format!("{prefix}{body}"))?;
+    let out = crate::frontmatter::serialize_over(raw, &fm, &format!("{prefix}{body}"))?;
     crate::notes::write_atomic(&vault_path.join(rel), out.as_bytes())
 }
 
@@ -573,7 +573,7 @@ pub(crate) fn update_frontmatter(
     for (key, value) in set {
         fm.insert(key, value);
     }
-    let out = crate::frontmatter::serialize(&fm, &body)?;
+    let out = crate::frontmatter::serialize_over(&raw, &fm, &body)?;
     hq_core::fs_atomic::write_atomic(&path, out.as_bytes())?;
     // Verify the write actually landed — `std::fs::write` returning `Ok`
     // is not proof the bytes on disk match what was requested (see

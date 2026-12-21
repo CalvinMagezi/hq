@@ -20,13 +20,25 @@ pub fn key(host: &str) -> String {
 /// behind). A host that did not answer says nothing, so its item stays. Returns how many.
 /// The reason reads `host_updated`; the row stays and shows in Activity as no longer waiting.
 pub fn settle(db: &Database, settled: &HashSet<String>, now: DateTime<Utc>) -> Result<usize> {
+    settle_source(db, HOST_BEHIND_SOURCE, key, "host_updated", settled, now)
+}
+
+/// The same for any source whose items are one per computer, keyed by `key(host)`.
+pub(crate) fn settle_source(
+    db: &Database,
+    source: &str,
+    key: fn(&str) -> String,
+    reason: &str,
+    settled: &HashSet<String>,
+    now: DateTime<Utc>,
+) -> Result<usize> {
     db.with_conn(|c| {
         let mut stmt = c.prepare(
             "SELECT id, dedup_key FROM value_items WHERE source_task = ?1 \
              AND state IN ('pending','routed','delivered','dismissed') AND dedup_key IS NOT NULL",
         )?;
         let open: Vec<(String, String)> = stmt
-            .query_map(params![HOST_BEHIND_SOURCE], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .query_map(params![source], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?;
         let mut n = 0;
         for (id, dedup) in open {
@@ -34,10 +46,10 @@ pub fn settle(db: &Database, settled: &HashSet<String>, now: DateTime<Utc>) -> R
                 continue;
             }
             n += c.execute(
-                "UPDATE value_items SET state = 'expired', expired_reason = 'host_updated', \
+                "UPDATE value_items SET state = 'expired', expired_reason = ?3, \
                  expired_at = ?2 WHERE id = ?1 \
                  AND state IN ('pending','routed','delivered','dismissed')",
-                params![id, now.to_rfc3339()],
+                params![id, now.to_rfc3339(), reason],
             )?;
         }
         Ok(n)

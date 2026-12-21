@@ -288,6 +288,7 @@ hand, for other pairs or other services. Configure them in `~/.hq/config.yaml`; 
 # On the phone: offer the web app to paired devices, and reach the laptop's host gate.
 bridge:
   web_listen: 127.0.0.1:5690        # the paired-devices door of the web server (below)
+  followers: [<machine id>]           # phones that may show this HQ: each is handed the web sign-in (service `hub-follow`)
   services:
     web: 127.0.0.1:5690
   forwards:

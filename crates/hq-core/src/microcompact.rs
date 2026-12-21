@@ -13,6 +13,12 @@ use crate::tokens::{TruncationStrategy, count_tokens_fast, truncate_with_strateg
 /// Threshold above which microcompact activates (in tokens).
 pub const MICROCOMPACT_THRESHOLD: usize = 4000;
 
+/// The most bytes of serialized result a tool should return in one piece. The gateway cuts the
+/// middle out of anything over [`MICROCOMPACT_THRESHOLD`] tokens (14,000 bytes by the fast count),
+/// so a tool that can page (a note read, a long listing) stays under this, which leaves room for the
+/// result's own fields, and says where to go on instead of letting the middle disappear.
+pub const PAGE_BUDGET_BYTES: usize = 12_000;
+
 /// Maximum tokens to send to the model after compaction.
 pub const MICROCOMPACT_TARGET: usize = 2000;
 

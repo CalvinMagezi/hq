@@ -1,5 +1,6 @@
 //! SQLite database layer — single consolidated database for all HQ data.
 
+pub mod actors;
 pub mod adoption;
 pub mod app_lock;
 pub mod approval_decisions;
@@ -40,9 +41,12 @@ pub mod helper_scorecard;
 pub mod helper_status;
 pub mod host_behind;
 pub mod host_builds;
+pub mod host_disk;
 pub mod host_jobs;
 pub mod lane_health;
+pub mod machine_grants;
 pub mod machines;
+pub mod restore_points;
 pub mod secret_scrub;
 
 pub mod envelope_audit;
@@ -57,6 +61,7 @@ pub mod inbox_tidy;
 pub mod job_cards;
 pub mod lane_quota_alerts;
 pub mod lane_quota_samples;
+pub mod ledger;
 pub mod link_captures;
 pub mod mcp_connector;
 pub mod memories_owner;

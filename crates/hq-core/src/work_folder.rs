@@ -50,6 +50,22 @@ fn inside_root(cwd: &[&str], root: &str) -> bool {
     root.starts_with('/') && abs.len() >= 2 && cwd.len() > abs.len() && cwd[..abs.len()] == abs[..]
 }
 
+/// The usual project roots that exist under `home`, and the absolute roots of `extra` that exist.
+/// Walk-away mode confines a shell command to these (`hq_agent::governance::charter_cover`).
+pub fn usual_roots(home: &std::path::Path, extra: &[String]) -> Vec<std::path::PathBuf> {
+    USUAL_ROOTS
+        .iter()
+        .map(|r| home.join(r))
+        .chain(
+            extra
+                .iter()
+                .filter(|r| r.starts_with('/'))
+                .map(std::path::PathBuf::from),
+        )
+        .filter(|p| p.is_dir())
+        .collect()
+}
+
 /// Whether `cwd` is inside a work folder: one of the usual places, or one of `extra`.
 pub fn is_work_folder(cwd: &str, extra: &[String]) -> bool {
     let c = parts(cwd);

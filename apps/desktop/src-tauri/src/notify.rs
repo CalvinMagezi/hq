@@ -9,6 +9,10 @@
 mod mac;
 
 use hq_desktop::Desktop;
+use hq_desktop::approval_notices::ApprovalNotices;
+#[cfg(target_os = "macos")]
+use hq_desktop::approval_notices::{INBOX_PANE, ONE_PREFIX};
+use hq_desktop::hub_read::HubRead;
 use hq_desktop::terminals::app::App as Terminals;
 use hq_desktop::terminals::notice_prefs::Permission;
 use hq_desktop::terminals::notices::Notice;
@@ -19,6 +23,8 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
 const EVERY: Duration = Duration::from_secs(3);
+/// Approvals are looked at on every second look, so about every six seconds.
+const APPROVAL_EVERY: u32 = 2;
 
 /// Looks at the agents now and then for as long as the app runs.
 pub fn watch(app: AppHandle, terminals: Arc<Terminals>) {
@@ -28,8 +34,15 @@ pub fn watch(app: AppHandle, terminals: Arc<Terminals>) {
         mac::install(move |pane| clicked(&handle, pane));
     }
     tauri::async_runtime::spawn(async move {
+        let mut approvals = ApprovalNotices::default();
+        let mut tick: u32 = 0;
         loop {
             tokio::time::sleep(EVERY).await;
+            tick = tick.wrapping_add(1);
+            // Every other look: what waits for the person in HQ itself, from this computer's own HQ.
+            if tick.is_multiple_of(APPROVAL_EVERY) {
+                look_at_approvals(&app, &terminals, &mut approvals).await;
+            }
             let watching = in_front(&app);
             let looking = terminals.clone();
             let found = tauri::async_runtime::spawn_blocking(move || looking.notices(watching))
@@ -46,6 +59,29 @@ pub fn watch(app: AppHandle, terminals: Arc<Terminals>) {
     });
 }
 
+/// Says that an approval waits for the person, as a macOS notice, when HQ's own window is not in front. The words are HQ's
+/// general ones (`hq_desktop::approval_notices`); a click opens that approval in HQ. A look that fails (no local HQ, a
+/// paired hub, a server that did not prove it is HQ) says nothing.
+async fn look_at_approvals(
+    app: &AppHandle,
+    terminals: &Arc<Terminals>,
+    approvals: &mut ApprovalNotices,
+) {
+    let desktop = app.state::<Arc<Desktop>>().inner().clone();
+    let Ok(inbox) = desktop.hub_read(&HubRead::Pending).await else {
+        return;
+    };
+    let prefs = terminals.notice_prefs();
+    let focused = app
+        .get_window(crate::workspace::WINDOW)
+        .is_some_and(|w| w.is_focused().unwrap_or(false));
+    let round = approvals.look_now(&inbox, prefs.level, focused);
+    withdraw(&round.settled);
+    for notice in &round.notices {
+        show(notice, prefs.sound);
+    }
+}
+
 /// A click on a notice shows the pane it was about, or the terminals when it was from before.
 #[cfg(target_os = "macos")]
 fn clicked(app: &AppHandle, pane: Option<String>) {
@@ -53,6 +89,16 @@ fn clicked(app: &AppHandle, pane: Option<String>) {
     tauri::async_runtime::spawn(async move {
         let desktop = app.state::<Arc<Desktop>>().inner().clone();
         match pane {
+            // An approval waiting in HQ: its page, or the Inbox for a group.
+            Some(pane) if pane == INBOX_PANE || pane.starts_with(ONE_PREFIX) => {
+                let path = match pane.strip_prefix(ONE_PREFIX) {
+                    Some(id) => format!("/inbox/{id}"),
+                    None => "/inbox".to_string(),
+                };
+                if let Err(e) = crate::workspace::show_main(&app, &desktop, &path).await {
+                    eprintln!("notice: could not show the approval: {e}");
+                }
+            }
             Some(pane) => crate::show_pane(&app, &desktop, &pane).await,
             None => {
                 if let Err(e) = crate::workspace::show_view(&app, &desktop, View::Terminals).await {
