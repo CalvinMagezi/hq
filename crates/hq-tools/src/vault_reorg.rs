@@ -227,7 +227,7 @@ impl HqTool for VaultFrontmatterUpdateTool {
                 "path": { "type": "string", "description": "Relative note path" },
                 "set": { "type": "object", "description": "Keys to set (string, number, bool, or list values)", "default": {} },
                 "remove": { "type": "array", "items": { "type": "string" }, "description": "Keys to remove", "default": [] },
-                "if_hash": { "type": "string", "description": "The content_hash you got when you read this note. The change is refused, and nothing changes, if the note has changed since." }
+                "if_hash": { "type": "string", "description": "content_hash from your read; refused if the note changed since" }
             },
             "required": ["path"]
         })
