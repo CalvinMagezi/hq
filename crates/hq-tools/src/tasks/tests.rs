@@ -5362,3 +5362,38 @@ async fn task_get_points_at_a_possible_duplicate_and_says_nothing_otherwise() {
     // Reading it changed nothing.
     assert_eq!(got["status"], second["status"]);
 }
+
+/// A key HQ can name picks work from its own queue only, under its proved name; asking for
+/// another agent's queue is refused (reading it is `task_list`).
+#[tokio::test]
+async fn a_named_key_takes_next_work_from_its_own_queue_only() {
+    let fx = ScopeFixture::new();
+    let as_actor = |who: &str, mut args: serde_json::Value| {
+        args[hq_db::actors::ACTOR_ARG] = json!(who);
+        args
+    };
+    for (title, who) in [("for codex", "codex"), ("for gemini", "gemini")] {
+        fx.tool("task_create")
+            .execute(json!({"title": title, "assignees": [who]}))
+            .await
+            .unwrap();
+    }
+    let refused = fx
+        .tool("task_next")
+        .execute(as_actor(
+            "pr_codex",
+            json!({"actor": "x", "assignee": "gemini"}),
+        ))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("your own queue (codex)"), "{refused}");
+
+    let mine = fx
+        .tool("task_next")
+        .execute(as_actor("pr_codex", json!({"actor": "whoever"})))
+        .await
+        .unwrap();
+    assert_eq!(mine["task"]["title"], "for codex", "{mine}");
+    assert_eq!(mine["task"]["assignees"], json!(["codex"]), "{mine}");
+}
