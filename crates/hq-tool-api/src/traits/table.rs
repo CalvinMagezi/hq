@@ -139,6 +139,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("tool_output_read", &[UntrustedSource]),
     ("topic_manage", &[]),
     ("topic_read", &[UntrustedSource]),
+    ("trace", &[UntrustedSource]),
     // notifications
     ("inbox_clear", &[]),
     ("notify_owner", &[EagerPhone]),
