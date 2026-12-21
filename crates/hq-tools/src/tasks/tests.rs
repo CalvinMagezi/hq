@@ -1237,6 +1237,67 @@ async fn a_connector_write_is_attributed_to_the_connection() {
     assert!(forged.is_err(), "only a connection writes under that name");
 }
 
+/// A lease is a lock for outside agents: while one key holds a task, another key cannot write
+/// to it or take it over, but the holder, HQ's own chat and the owner can.
+#[tokio::test]
+async fn a_live_lease_locks_the_task_against_another_outside_agent() {
+    let fx = ScopeFixture::new();
+    let as_actor = |who: &str, mut args: serde_json::Value| {
+        args[hq_db::actors::ACTOR_ARG] = json!(who);
+        args
+    };
+    let made = fx
+        .tool("task_create")
+        .execute(json!({"title": "contested"}))
+        .await
+        .unwrap();
+    let id = made["id"].as_str().unwrap().to_string();
+
+    let claim = fx
+        .tool("task_claim")
+        .execute(as_actor("pr_codex", json!({"task_id": id})))
+        .await
+        .unwrap();
+    let token = claim["lease"].as_str().unwrap().to_string();
+
+    let blocked = fx
+        .tool("task_update")
+        .execute(as_actor(
+            "pr_gemini",
+            json!({"id": id, "title": "mine now"}),
+        ))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(blocked.contains("is held by pr_codex"), "{blocked}");
+
+    let takeover = fx
+        .tool("task_claim")
+        .execute(as_actor(
+            "pr_gemini",
+            json!({"task_id": id, "takeover": true}),
+        ))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(takeover.contains("only the owner can take"), "{takeover}");
+
+    // The holder keeps writing, and HQ's own chat (no proved outside actor) is never held back.
+    fx.tool("task_update")
+        .execute(as_actor(
+            "pr_codex",
+            json!({"id": id, "title": "holder edit", "lease": token}),
+        ))
+        .await
+        .unwrap();
+    let owner = fx
+        .tool("task_update")
+        .execute(json!({"id": id, "title": "owner edit"}))
+        .await
+        .unwrap();
+    assert_eq!(owner["title"], "owner edit");
+}
+
 /// A key HQ can name is the author of what it writes, whatever name it types: create, claim and
 /// comment all record the proved actor. A call with no proved actor (HQ's own chat) still writes
 /// under the name it gave.
@@ -1284,6 +1345,74 @@ async fn a_proved_actor_replaces_a_typed_name_on_task_writes() {
         .await
         .unwrap();
     assert_eq!(own["created_by"], "hq-chat", "{own}");
+}
+
+/// The rest of what an outside caller leaves on a task carries its proved actor too: a link, a
+/// checkpoint and the status move, whatever name it typed.
+#[tokio::test]
+async fn links_checkpoints_and_status_moves_carry_the_proved_actor() {
+    let fx = ScopeFixture::new();
+    let proved = |mut args: serde_json::Value| {
+        args[hq_db::actors::ACTOR_ARG] = json!("owner@aabbccddeeff");
+        args
+    };
+    let made = fx
+        .tool("task_create")
+        .execute(proved(json!({"title": "work"})))
+        .await
+        .unwrap();
+    let id = made["id"].as_str().unwrap().to_string();
+    let claim = fx
+        .tool("task_claim")
+        .execute(proved(json!({"task_id": id, "actor": "someone"})))
+        .await
+        .unwrap();
+    let lease = claim["lease"].as_str().unwrap().to_string();
+
+    fx.tool("task_link_add")
+        .execute(proved(json!({
+            "task_id": id, "kind": "vault_note", "ref": "Notebooks/a.md", "actor": "someone"
+        })))
+        .await
+        .unwrap();
+    fx.tool("task_heartbeat")
+        .execute(proved(json!({
+            "lease": lease, "checkpoint": {"summary": "halfway", "next_step": "finish"}
+        })))
+        .await
+        .unwrap();
+    fx.tool("task_update")
+        .execute(proved(json!({
+            "id": id, "status": "blocked", "lease": lease, "actor": "someone",
+            "blocked_reason": "waiting on a key"
+        })))
+        .await
+        .unwrap();
+
+    let (links, checkpoint, events) = fx
+        .db
+        .with_conn(|c| {
+            Ok((
+                hq_db::tasks::list_task_links(c, &id)?,
+                hq_db::tasks::latest_checkpoint(c, &id)?,
+                hq_db::tasks::list_task_events(c, &id)?,
+            ))
+        })
+        .unwrap();
+    assert!(
+        links.iter().all(|l| l.created_by == "owner@aabbccddeeff"),
+        "{links:?}"
+    );
+    assert_eq!(checkpoint.unwrap().actor, "owner@aabbccddeeff");
+    assert!(
+        events
+            .iter()
+            .any(|e| e.actor.as_deref() == Some("owner@aabbccddeeff"))
+    );
+    assert!(
+        events.iter().all(|e| e.actor.as_deref() != Some("someone")),
+        "no typed name reached the log: {events:?}"
+    );
 }
 
 /// Bulk items take the proved actor from the call only.
@@ -5001,6 +5130,64 @@ async fn shelving_parks_an_open_task_and_only_the_owner_lifts_it() {
 }
 
 #[tokio::test]
+async fn task_update_refuses_a_stale_version_and_changes_single_tags() {
+    let tools = tools_with(hq_core::config::LeaseMode::Off);
+    let task = call_tool(
+        &tools,
+        "task_create",
+        json!({ "title": "Shared", "tags": ["a"] }),
+    )
+    .await
+    .unwrap();
+    let id = task["display_id"].as_str().unwrap().to_string();
+    let v0 = task["version"].as_i64().expect("a task shows its version");
+
+    let first = call_tool(
+        &tools,
+        "task_update",
+        json!({ "id": id, "title": "First", "add_tags": ["b"], "if_version": v0 }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(first["tags"], json!(["a", "b"]));
+    assert!(first["version"].as_i64().unwrap() > v0);
+
+    // Another agent still holding the old version is refused and told what changed.
+    let err = call_tool(
+        &tools,
+        "task_update",
+        json!({ "id": id, "title": "Second", "if_version": v0 }),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("changed since you read it"), "{err}");
+    let kept = call_tool(&tools, "task_get", json!({ "id": id }))
+        .await
+        .unwrap();
+    assert_eq!(kept["title"], "First");
+
+    let both = call_tool(
+        &tools,
+        "task_update",
+        json!({ "id": id, "tags": ["x"], "add_tags": ["y"] }),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(both.contains("either tags"), "{both}");
+    let bad = call_tool(
+        &tools,
+        "task_update",
+        json!({ "id": id, "if_version": "old" }),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(bad.contains("if_version"), "{bad}");
+}
+
+#[tokio::test]
 async fn the_sweep_defaults_to_a_dry_run_and_a_launched_agent_cannot_use_it() {
     let tools = tools_with(hq_core::config::LeaseMode::Off);
     let sweep = |extra: serde_json::Value| {
@@ -5174,4 +5361,39 @@ async fn task_get_points_at_a_possible_duplicate_and_says_nothing_otherwise() {
     assert_eq!(related[0]["task"], first["display_id"]);
     // Reading it changed nothing.
     assert_eq!(got["status"], second["status"]);
+}
+
+/// A key HQ can name picks work from its own queue only, under its proved name; asking for
+/// another agent's queue is refused (reading it is `task_list`).
+#[tokio::test]
+async fn a_named_key_takes_next_work_from_its_own_queue_only() {
+    let fx = ScopeFixture::new();
+    let as_actor = |who: &str, mut args: serde_json::Value| {
+        args[hq_db::actors::ACTOR_ARG] = json!(who);
+        args
+    };
+    for (title, who) in [("for codex", "codex"), ("for gemini", "gemini")] {
+        fx.tool("task_create")
+            .execute(json!({"title": title, "assignees": [who]}))
+            .await
+            .unwrap();
+    }
+    let refused = fx
+        .tool("task_next")
+        .execute(as_actor(
+            "pr_codex",
+            json!({"actor": "x", "assignee": "gemini"}),
+        ))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("your own queue (codex)"), "{refused}");
+
+    let mine = fx
+        .tool("task_next")
+        .execute(as_actor("pr_codex", json!({"actor": "whoever"})))
+        .await
+        .unwrap();
+    assert_eq!(mine["task"]["title"], "for codex", "{mine}");
+    assert_eq!(mine["task"]["assignees"], json!(["codex"]), "{mine}");
 }

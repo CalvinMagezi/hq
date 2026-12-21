@@ -40,7 +40,7 @@ pub(super) const TASK_COLS: &str = "t.id, t.initiative_id, t.display_id, t.title
      t.priority, t.due_date, t.clickup_task_id, t.created_by, t.created_at, t.updated_at, \
      t.parent_task_id, t.start_date, t.work_started_at, t.first_ready_for_review_at, t.external_id, \
      t.completed_at, t.estimate_minutes, t.blocked_reason, t.waiting_on, t.blocked_since, \
-     t.long_horizon, t.archived_at, t.shelved_at, t.hold";
+     t.long_horizon, t.archived_at, t.shelved_at, t.hold, t.row_version";
 
 pub(super) fn row_to_task(row: &rusqlite::Row) -> rusqlite::Result<Task> {
     Ok(Task {
@@ -70,6 +70,7 @@ pub(super) fn row_to_task(row: &rusqlite::Row) -> rusqlite::Result<Task> {
         archived_at: row.get(23)?,
         shelved_at: row.get(24)?,
         hold: row.get(25)?,
+        version: row.get(26)?,
         tags: Vec::new(),
         assignees: Vec::new(),
         depends_on: Vec::new(),
