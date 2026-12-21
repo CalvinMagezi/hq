@@ -75,6 +75,11 @@ fn immediate(conn: &Connection) -> Result<Transaction<'_>> {
     )?)
 }
 
+/// 32 bytes nobody can guess, for a key.
+fn hash_key_material() -> blake3::Hash {
+    blake3::hash(random_secret("key_").as_bytes())
+}
+
 fn random_secret(prefix: &str) -> String {
     format!(
         "{prefix}{}{}",
@@ -437,7 +442,8 @@ pub fn redeem_code(conn: &Connection, ex: &CodeExchange, now: i64) -> Result<Opt
         "UPDATE mcp_oauth_codes SET grant_id = ?2 WHERE code_hash = ?1",
         params![code_hash, grant_id],
     )?;
-    let pair = issue_tokens(&tx, &grant_id, &row.scope, now)?;
+    signed::advance(&tx, &grant_id, 0, 1, now, None)?;
+    let pair = issue_tokens(&tx, &grant_id, &row.scope, now, 1)?;
     tx.commit()?;
     Ok(Some(pair))
 }
@@ -449,8 +455,8 @@ fn create_grant(conn: &Connection, row: &CodeRow, now: i64) -> Result<String> {
     let id = format!("grant-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
     conn.execute(
         "INSERT INTO mcp_oauth_grants (id, client_id, client_name, label, grant_scope, scope,
-            resource, created_at, expires_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            resource, created_at, expires_at, refresh_key)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
             id,
             row.client_id,
@@ -460,15 +466,24 @@ fn create_grant(conn: &Connection, row: &CodeRow, now: i64) -> Result<String> {
             row.scope,
             row.resource,
             now,
-            NEVER
+            NEVER,
+            signed::new_key()
         ],
     )?;
     Ok(id)
 }
 
-fn issue_tokens(conn: &Connection, grant_id: &str, scope: &str, now: i64) -> Result<TokenPair> {
+/// A new pair: an access token the hub stores, and the refresh token for `counter`, which it
+/// signs and stores nothing for (see `signed`). The caller has already moved the grant's counter.
+fn issue_tokens(
+    conn: &Connection,
+    grant_id: &str,
+    scope: &str,
+    now: i64,
+    counter: i64,
+) -> Result<TokenPair> {
     let access = random_secret(ACCESS_PREFIX);
-    let refresh = random_secret(REFRESH_PREFIX);
+    let refresh = signed::token(&signed::grant_key(conn, grant_id)?, grant_id, counter);
     let insert = "INSERT INTO mcp_oauth_tokens (token_hash, grant_id, kind, expires_at)
                   VALUES (?1, ?2, ?3, ?4)";
     let access_expires = now + ACCESS_TTL_SECS;
@@ -476,7 +491,6 @@ fn issue_tokens(conn: &Connection, grant_id: &str, scope: &str, now: i64) -> Res
         insert,
         params![hash(&access), grant_id, "access", access_expires],
     )?;
-    conn.execute(insert, params![hash(&refresh), grant_id, "refresh", NEVER])?;
     Ok(TokenPair {
         access_token: access,
         refresh_token: refresh,
@@ -538,6 +552,10 @@ pub fn refresh(
     resource: Option<&str>,
     now: i64,
 ) -> Result<Refresh> {
+    if let Some(parsed) = signed::parse(token) {
+        return signed::refresh(conn, &parsed, client_id, resource, now);
+    }
+    // A refresh token made before tokens were signed: spent once, and answered with a signed one.
     let token_hash = hash(token);
     let Some(row) = refresh_row(conn, &token_hash)? else {
         return Ok(Refresh::Refused);
@@ -578,7 +596,11 @@ pub fn refresh(
     if claimed == 0 {
         return Ok(Refresh::Refused);
     }
-    let pair = issue_tokens(&tx, &row.grant_id, &row.scope, now)?;
+    let seen = signed::current(&tx, &row.grant_id)?;
+    if !signed::advance(&tx, &row.grant_id, seen, seen + 1, now, None)? {
+        return Ok(Refresh::Refused);
+    }
+    let pair = issue_tokens(&tx, &row.grant_id, &row.scope, now, seen + 1)?;
     tx.commit()?;
     Ok(Refresh::Issued(pair))
 }
@@ -629,6 +651,12 @@ pub fn grant_for_access_token(
 
 /// Revokes the grant a token belongs to (RFC 7009). False when the token is unknown.
 pub fn revoke_token(conn: &Connection, token: &str, now: i64) -> Result<bool> {
+    if let Some(parsed) = signed::parse(token) {
+        return match signed::grant_of(conn, &parsed)? {
+            Some(id) => revoke_grant(conn, &id, "revoked by the client", now),
+            None => Ok(false),
+        };
+    }
     let grant_id: Option<String> = conn
         .query_row(
             "SELECT grant_id FROM mcp_oauth_tokens WHERE token_hash = ?1",
@@ -802,6 +830,8 @@ pub fn purge_expired(conn: &Connection, now: i64) -> Result<()> {
     )?;
     Ok(())
 }
+
+mod signed;
 
 #[cfg(test)]
 mod tests;
