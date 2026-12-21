@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Link } from '@tanstack/react-router'
 import { ArrowLeft, Lock, PanelRight, Paperclip, PencilLine, Search, X } from 'lucide-react'
 import { useHQStore } from '~/store/hqStore'
@@ -57,6 +58,7 @@ import { useChatPicks } from './useChatPicks'
 import { useChatActions } from './useChatActions'
 import { usePolled } from '~/components/sessions/usePolled'
 import { globalSessionsApi } from '~/lib/sessionsApi'
+import { useTopBarSlot } from '~/lib/topBarSlot'
 
 const DESK_POLL_MS = 10_000
 const DESK_EVENTS = ['helpers:change', 'sessions:sync'] as const
@@ -96,6 +98,7 @@ export function ChatView({ active, threadId, openTopic }: Props) {
   // The search sheet: the only way back to anything said before.
   const [findOpen, setFindOpen] = useState(false)
   const { pane, panes, waitingRequests } = useChatPane(active, activeThreadId)
+  const topBarSlot = useTopBarSlot()
   // Which AI answers, read from the same settings the Settings page and its picker show, so the three never disagree.
   const modelName = useQuery({ queryKey: ['settings'], queryFn: fetchSettings, staleTime: 60_000, retry: false, select: (s) => s.model.active }).data
   // The reply whose "What HQ used" sheet is open.
@@ -228,6 +231,34 @@ export function ChatView({ active, threadId, openTopic }: Props) {
   const slotBrief = (
     <BriefStrip idle={!liveTurn && connected && input.trim().length === 0 && !stepsOn} onSend={pickNextStep} fallback={slotNow} />
   )
+  const narrowHeaderActions = (
+    <>
+      {activeThreadId && waitingRequests > 0 && <NeedsYouPill count={waitingRequests} open={paneShowsRequests(pane)} onOpen={() => panes().showTab(activeThreadId, 'needs')} />}
+      {activeThread && !activeThread.main && (
+        <button
+          type="button"
+          className="a-ib sm"
+          aria-label={t('chat_private_label')}
+          aria-pressed={isPrivate}
+          title={t('chat_private_label')}
+          onClick={togglePrivate}
+        >
+          <Lock className="a-ic sm" aria-hidden="true" />
+        </button>
+      )}
+      <button
+        type="button"
+        className="a-ib sm"
+        aria-label={t('chat_pane_toggle')}
+        aria-pressed={pane.open || !!topics.opened}
+        aria-controls={pane.open ? 'hq-pane-panel' : undefined}
+        disabled={!activeThreadId}
+        onClick={() => (topics.opened ? topics.close() : activeThreadId && panes().toggle(activeThreadId))}
+      >
+        <PanelRight className="a-ic sm" aria-hidden="true" />
+      </button>
+    </>
+  )
   const detail = (
     <div className="hq-chat-detail" {...drop.handlers}>
       {drop.dragging && (
@@ -237,7 +268,7 @@ export function ChatView({ active, threadId, openTopic }: Props) {
           <span className="a-body-sm a-muted">{t('chat_drop_line')}</span>
         </div>
       )}
-      <div className="a-pane-head">
+      <div className="a-pane-head hq-chat-head">
         <ChatTitle title={title} />
         {modelName && (
           <Link to="/settings" className="hq-chat-model a-muted a-body-sm" title={t('settings_which_ai')}>
@@ -454,6 +485,7 @@ export function ChatView({ active, threadId, openTopic }: Props) {
 
   return (
     <TopicsUiContext.Provider value={topics.ui}>
+      {active && topBarSlot && createPortal(narrowHeaderActions, topBarSlot)}
       <Panes
         detail={detail}
         detailLabel={title}

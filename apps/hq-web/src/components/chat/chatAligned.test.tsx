@@ -213,4 +213,21 @@ describe('WorkPane tabs', () => {
     expect(html).toContain('<button')
     expect(html).toContain('Open')
   })
+
+  test('narrow chat collapses into one top bar without horizontal overflow on message metadata', () => {
+    const css = read('chat.css')
+    const aligned = read('../../styles/aligned-ui.css')
+    const view = read('ChatView.tsx')
+    const root = read('../../routes/__root.tsx')
+    // Message metadata and hover actions wrap inside bubbles so narrow viewports never get a horizontal scrollbar.
+    expect(aligned).toMatch(/\.a-meta\{[^}]*flex-wrap:wrap/)
+    expect(css).toMatch(/\.hq-msg-actions\{[^}]*flex-wrap:wrap/)
+    expect(css).toContain('@media (hover:none),(pointer:coarse){.hq-msg-actions{display:none}}')
+    // Narrow non-embedded screens hide the duplicate chat pane head and portal panel/needs/lock into .a-top.
+    expect(css).toContain('html:not([data-embed="1"]) .hq-chat-head{display:none}')
+    expect(css).toContain('.hq-top-chat-actions:not(:empty){display:inline-flex}')
+    expect(view).toContain('hq-chat-head')
+    expect(view).toContain('useTopBarSlot')
+    expect(root).toContain('hq-top-chat-actions')
+  })
 })

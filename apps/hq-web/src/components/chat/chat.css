@@ -42,10 +42,10 @@ dialog.hq-sheet.hq-chats-sheet{top:120px;max-height:none}
 .hq-msg-label{display:flex;align-items:center;gap:6px;margin:0 0 6px}
 .hq-meta-gap{margin-left:8px}
 /* Hover shows a message's actions on a desktop; a touch screen has no hover, so they stay. */
-.hq-msg-actions{display:flex;gap:2px;opacity:0}
+.hq-msg-actions{display:flex;flex-wrap:wrap;gap:2px;min-width:0;max-width:100%;opacity:0}
 .hq-msg:hover .hq-msg-actions,.hq-msg:focus-within .hq-msg-actions{opacity:1}
 /* A touch screen has no hover: a held message opens its sheet, which holds the same actions. */
-@media (hover:none){.hq-msg-actions{display:none}}
+@media (hover:none),(pointer:coarse){.hq-msg-actions{display:none}}
 .hq-offer{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px;padding-top:8px;border-top:1px solid var(--hairline)}
 .hq-now{display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:760px;margin:0 auto}
 .hq-now-item{display:inline-flex;align-items:center;gap:2px}
@@ -169,6 +169,18 @@ dialog.hq-sheet.hq-html-fullscreen .a-sheet-body{display:flex;flex-direction:col
 .hq-shelf-from{align-self:flex-start;margin-left:36px;font-size:12px}
 
 .hq-chat-model{flex:none;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-decoration:none}
+/* On narrow non-embedded viewports, Chat merges its pane header into the shell's top bar so only one header is shown. */
+.hq-top-chat-actions{display:none;align-items:center;flex:none}
+@container app (max-width:767px){
+  html:not([data-embed="1"]) .hq-chat-head{display:none}
+  .hq-top-chat-actions:not(:empty){display:inline-flex}
+  .a-top:has(.hq-top-chat-actions:not(:empty)){border-bottom:1px solid var(--hairline)}
+}
+@container app (max-width:479px){
+  .a-top:has(.hq-top-chat-actions:not(:empty)) .a-bal{max-width:108px}
+  .a-top:has(.hq-top-chat-actions:not(:empty)) .a-find,
+  .a-top:has(.hq-top-chat-actions:not(:empty)) .a-top-gear{width:44px;min-width:44px;height:44px}
+}
 
 /* Reply-to: the quoted line above a reply and above the composer. */
 .hq-quote {

@@ -106,7 +106,9 @@ fun PairingHost(vm: PairingViewModel, onClose: () -> Unit) {
     ProtectScreen(secret = ui.screen == PairingScreen.Show || ui.screen == PairingScreen.Joining || ui.screen == PairingScreen.Edge)
     Box(Modifier.fillMaxSize().background(Mts.Surface000).statusBarsPadding().navigationBarsPadding().sideSafe()) {
         Column(Modifier.fillMaxSize()) {
-            TopBar(title(ui.screen)) { if (ui.screen == PairingScreen.Home) onClose() else vm.home() }
+            if (showsOuterTopBar(ui.screen, bridge.follow)) {
+                TopBar(title(ui.screen)) { if (ui.screen == PairingScreen.Home) onClose() else vm.home() }
+            }
             when (ui.screen) {
                 PairingScreen.Home -> Home(vm, ui, bridge)
                 PairingScreen.Show -> Show(vm, ui, bridge)
@@ -149,6 +151,10 @@ internal fun ProtectScreen(secret: Boolean) {
         onDispose { if (protect) window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
     }
 }
+
+/** WebHostScreen draws its own back/title/reload bar, so PairingHost omits the outer TopBar for those screens. */
+internal fun showsOuterTopBar(screen: PairingScreen, follow: FollowState): Boolean =
+    screen != PairingScreen.Approve && !(screen == PairingScreen.Follow && follow is FollowState.Showing)
 
 private fun title(s: PairingScreen) = when (s) {
     PairingScreen.Home -> PairingWords.TITLE
