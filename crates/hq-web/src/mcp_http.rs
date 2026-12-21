@@ -1565,7 +1565,13 @@ mod tests {
             Value::Null,
             "forged client dropped: {first}"
         );
-        assert_eq!(seen["args"]["_hq_trace_id"], Value::Null, "{first}");
+        // A caller's own trace id is dropped; with none sent, HQ gives the call a fresh one so the
+        // ledger rows of one call share it.
+        let fresh = seen["args"]["_hq_trace_id"].as_str().unwrap_or_default();
+        assert!(
+            fresh.len() == 32 && fresh.bytes().all(|b| b.is_ascii_hexdigit()) && fresh != "f",
+            "{first}"
+        );
 
         // Second call echoes it, with a client and a trace: nothing new is issued.
         let second = rpc(
