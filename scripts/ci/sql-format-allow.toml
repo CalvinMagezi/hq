@@ -209,9 +209,9 @@ reason = "`startable` is a literal FROM/WHERE shared by the count and the page."
 
 [[allow]]
 file = "crates/hq-db/src/tasks/queue.rs"
-id = "a3b41e1d9333"
+id = "b6cd92fc8199"
 kind = "fragment"
-reason = "`status` is a literal; `quiet` is empty or a literal with the orphan age in seconds, an integer, so it is a number the code made. `code_work_sql(\"t\")` is a fixed fragment."
+reason = "`status` is a literal; `quiet` is empty or a literal with the orphan age in seconds, an integer, so it is a number the code made. `NOT_HELD` is a constant and `code_work_sql(\"t\")` is a fixed fragment."
 
 [[allow]]
 file = "crates/hq-db/src/tasks/queue.rs"
@@ -269,7 +269,7 @@ reason = "The alias is a literal written at each call (`\"t\"`)."
 
 [[allow]]
 file = "crates/hq-db/src/tasks/stale.rs"
-id = "97b6430c61ed"
+id = "14e2747ea4d0"
 kind = "fragment"
 reason = "`activity` is `last_activity_sql(\"t\")`; the limit is an integer."
 
