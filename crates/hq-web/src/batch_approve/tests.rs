@@ -35,6 +35,7 @@ fn ask(state: &WsState, tool: &str, args: Value, tainted: bool) -> String {
 async fn batch(state: &Arc<WsState>, ids: &[&str]) -> (u16, Value) {
     let body = BatchRequest {
         ids: ids.iter().map(|s| s.to_string()).collect(),
+        from: None,
     };
     let res = approve_low_risk_handler(State(state.clone()), Json(body)).await;
     let status = res.status().as_u16();
@@ -131,4 +132,31 @@ async fn a_repeated_id_is_approved_once() {
     );
     let (_, out) = batch(&state, &[&list, &list]).await;
     assert_eq!(out["approved"], json!([list]));
+}
+
+#[tokio::test]
+async fn the_lock_screens_allow_low_risk_still_skips_what_a_locked_phone_may_not_allow() {
+    let (_dir, state) = state();
+    let plain = ask(&state, "git_commit", json!({"message": "x"}), false);
+    let no_rows = ask(&state, "calendar_list_events", json!({}), false);
+    let merge = ask(&state, "pr_merge", json!({"pr": 1}), false);
+    let body = BatchRequest {
+        ids: vec![plain.clone(), no_rows.clone(), merge.clone()],
+        from: Some("lock".into()),
+    };
+    let res = approve_low_risk_handler(State(state.clone()), Json(body)).await;
+    assert_eq!(res.status().as_u16(), 200);
+    let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    let out: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(out["approved"], json!([plain]));
+    assert_eq!(state_of(&state, &no_rows), NotificationState::Pending);
+    assert_eq!(state_of(&state, &merge), NotificationState::Pending);
+    let bad = BatchRequest {
+        ids: vec![merge],
+        from: Some("elsewhere".into()),
+    };
+    let res = approve_low_risk_handler(State(state.clone()), Json(bad)).await;
+    assert_eq!(res.status().as_u16(), 400);
 }

@@ -1,6 +1,5 @@
 package example.hq.spike.ui.pairing
 
-import android.Manifest
 import android.app.Activity
 import android.content.ClipData
 import android.content.ContextWrapper
@@ -8,13 +7,10 @@ import android.content.pm.ApplicationInfo
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.PowerManager
 import android.view.WindowManager
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -71,7 +67,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.runtime.collectAsState
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import example.hq.spike.R
@@ -81,6 +76,7 @@ import example.hq.spike.bridge.BridgePeer
 import example.hq.spike.bridge.BridgeSupervisor
 import example.hq.spike.bridge.BridgeState
 import example.hq.spike.bridge.EdgeState
+import example.hq.spike.bridge.FollowState
 import example.hq.spike.bridge.JoinState
 import example.hq.spike.ui.chat.blocks.IconAction
 import example.hq.spike.ui.shell.HqIcons
@@ -105,22 +101,26 @@ fun PairingHost(vm: PairingViewModel, onClose: () -> Unit) {
     ProtectScreen(secret = ui.screen == PairingScreen.Show || ui.screen == PairingScreen.Joining || ui.screen == PairingScreen.Edge)
     Box(Modifier.fillMaxSize().background(Mts.Surface000).statusBarsPadding().navigationBarsPadding().sideSafe()) {
         Column(Modifier.fillMaxSize()) {
-            TopBar(title(ui.screen)) { if (ui.screen == PairingScreen.Home) onClose() else vm.home() }
+            if (showsOuterTopBar(ui.screen, bridge.follow)) {
+                TopBar(title(ui.screen)) { if (ui.screen == PairingScreen.Home) onClose() else vm.home() }
+            }
             when (ui.screen) {
                 PairingScreen.Home -> Home(vm, ui, bridge)
                 PairingScreen.Show -> Show(vm, ui, bridge)
                 PairingScreen.Scan -> Scan(vm, ui)
                 PairingScreen.Paste -> Paste(vm, ui)
                 PairingScreen.Confirm -> Confirm(vm, ui)
-                PairingScreen.Joining -> Joining(vm, bridge)
+                PairingScreen.Joining -> Joining(vm, bridge, ui.repeatLink)
                 PairingScreen.Edge -> Edge(vm, ui, bridge)
                 PairingScreen.Finish -> Finish(vm, ui)
                 PairingScreen.Approve -> example.hq.spike.ui.webhost.WebHostScreen(
                     page = example.hq.spike.ui.webhost.WebPage.Connect, onClose = vm::home, entry = ui.entry, onExternal = vm::connectionApproved,
                 )
                 PairingScreen.Return -> Return(ui)
+                PairingScreen.Follow -> Follow(vm, bridge)
             }
         }
+        if (ui.takeOverAsk != null) TakeOverDialog(ui.takingOver, ui.planned, ui.moveStep, onGo = { words -> if (ui.planned) vm.moveHere(words) else vm.takeOver(words) }, onClose = { vm.askTakeOver(null) })
         ui.askRemove?.let { peer -> ConfirmDialog(ConfirmCopy.removeDevice(androidx.compose.ui.platform.LocalContext.current, peer.name.ifBlank { "Unnamed device" }), { vm.askRemove(null) }, vm::confirmRemove, error = ui.removeError) }
         pickPairingNotice(ui, bridge)?.let { notice ->
             Notice(notice.text, notice.isError, Modifier.align(Alignment.BottomCenter)) { vm.dismissLine(notice.source) }
@@ -147,6 +147,10 @@ internal fun ProtectScreen(secret: Boolean) {
     }
 }
 
+/** WebHostScreen draws its own back/title/reload bar, so PairingHost omits the outer TopBar for those screens. */
+internal fun showsOuterTopBar(screen: PairingScreen, follow: FollowState): Boolean =
+    screen != PairingScreen.Approve && !(screen == PairingScreen.Follow && follow is FollowState.Showing)
+
 private fun title(s: PairingScreen) = when (s) {
     PairingScreen.Home -> PairingWords.TITLE
     PairingScreen.Show -> PairingWords.SHOW_TITLE
@@ -158,6 +162,7 @@ private fun title(s: PairingScreen) = when (s) {
     PairingScreen.Finish -> PairingWords.FINISH_TITLE
     PairingScreen.Approve -> PairingWords.FINISH_TITLE
     PairingScreen.Return -> PairingWords.RETURN_TITLE
+    PairingScreen.Follow -> PairingWords.FOLLOW_TITLE
 }
 
 @Composable
@@ -222,7 +227,9 @@ private fun Home(vm: PairingViewModel, ui: PairingUi, bridge: BridgeState) {
         RelayRow()
         BatteryNotice(bridge)
         Spacer(Modifier.height(20.dp))
-        PillButton("Show a code", tag = "show-code") { vm.showCode() }
+        PillButton(PairingWords.ADD_PHONE, tag = "add-phone") { vm.addPhone() }
+        Spacer(Modifier.height(12.dp))
+        PillButton("Show a code", primary = false, tag = "show-code") { vm.showCode() }
         Spacer(Modifier.height(12.dp))
         PillButton("Scan a code", primary = false, tag = "scan-code") { vm.go(PairingScreen.Scan) }
         Spacer(Modifier.height(12.dp))
@@ -245,7 +252,7 @@ private fun Home(vm: PairingViewModel, ui: PairingUi, bridge: BridgeState) {
                 Body(stringResource(R.string.moved_none_paired_body))
             }
             peers.isEmpty() -> Body("No device is paired.")
-            else -> peers.forEach { PeerRow(it) { vm.askRemove(it) } }
+            else -> peers.forEach { PeerRow(it, bridge, vm) { vm.askRemove(it) } }
         }
     }
 }
@@ -358,14 +365,75 @@ private fun BatteryNotice(bridge: BridgeState) {
 }
 
 @Composable
-private fun PeerRow(peer: BridgePeer, onRemove: () -> Unit) {
+private fun PeerRow(peer: BridgePeer, bridge: BridgeState, vm: PairingViewModel, onRemove: () -> Unit) {
     val now = System.currentTimeMillis() / MS_PER_SEC
-    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).testTag("peer-${peer.id.take(8)}"), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-            Text(peer.name.ifBlank { "Unnamed device" }, style = HqType.BodyBold, color = Mts.Ink)
-            Text(PairingWords.peerLine(peer, now), style = HqType.BodySm, color = Mts.InkMuted)
+    val tag = peer.id.take(8)
+    val shown = (bridge.follow as? FollowState.Showing)?.id == peer.id || (bridge.follow as? FollowState.Asking)?.id == peer.id
+    val allowed = peer.id.lowercase() in bridge.followers
+    Column(Modifier.fillMaxWidth().testTag("peer-$tag")) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                Text(peer.name.ifBlank { "Unnamed device" }, style = HqType.BodyBold, color = Mts.Ink)
+                Text(PairingWords.peerLine(peer, now), style = HqType.BodySm, color = Mts.InkMuted)
+            }
+            TextButton(onClick = onRemove) { Text(stringResource(R.string.outbox_remove), color = Mts.Ink, style = HqType.BodySmBold) }
         }
-        TextButton(onClick = onRemove) { Text(stringResource(R.string.outbox_remove), color = Mts.Ink, style = HqType.BodySmBold) }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (shown) {
+                TextButton(onClick = vm::openItsHq, modifier = Modifier.testTag("follow-open-$tag")) { Text(PairingWords.FOLLOW_OPEN, color = Mts.Ink, style = HqType.BodySmBold) }
+                TextButton(onClick = vm::showOwnHq, modifier = Modifier.testTag("follow-stop-$tag")) { Text(PairingWords.FOLLOW_STOP, color = Mts.Ink, style = HqType.BodySmBold) }
+            } else {
+                TextButton(onClick = { vm.showItsHq(peer) }, modifier = Modifier.testTag("follow-start-$tag")) { Text(PairingWords.FOLLOW_START, color = Mts.Ink, style = HqType.BodySmBold) }
+            }
+            TextButton(onClick = { vm.letItShow(peer, !allowed) }, modifier = Modifier.testTag("follow-allow-$tag")) {
+                Text(if (allowed) PairingWords.FOLLOW_ALLOWED_STOP else PairingWords.FOLLOW_ALLOW, color = Mts.Ink, style = HqType.BodySmBold)
+            }
+        }
+        if (allowed) Body(PairingWords.FOLLOW_ALLOWED_LINE, Modifier.testTag("follow-allowed-line-$tag"))
+        if (shown) {
+            bridge.advice?.let { Body(it.text, Modifier.testTag("advice-$tag")) }
+            Body(PairingWords.warmLine(bridge.warm, System.currentTimeMillis()), Modifier.testTag("warm-line-$tag"))
+            TextButton(onClick = { vm.askTakeOver(peer, planned = true) }, modifier = Modifier.testTag("move-$tag")) { Text(PairingWords.MOVE_BUTTON, color = Mts.Ink, style = HqType.BodySmBold) }
+            TextButton(onClick = { vm.askTakeOver(peer) }, modifier = Modifier.testTag("takeover-$tag")) { Text(PairingWords.TAKEOVER_BUTTON, color = Mts.Ink, style = HqType.BodySmBold) }
+        }
+    }
+}
+
+/** Asks for the seven backup words and makes this phone the HQ from its held copy. The words stay in this dialog and the restore, nowhere else. */
+@Composable
+private fun TakeOverDialog(working: Boolean, planned: Boolean, step: String?, onGo: (String) -> Unit, onClose: () -> Unit) {
+    var words by remember { mutableStateOf("") }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { if (!working) onClose() },
+        title = { Text(if (planned) PairingWords.MOVE_TITLE else PairingWords.TAKEOVER_TITLE, style = HqType.BodyBold, color = Mts.Ink) },
+        text = {
+            Column {
+                Text(if (working) (step ?: PairingWords.TAKEOVER_WORKING) else if (planned) PairingWords.MOVE_WARNING else PairingWords.TAKEOVER_WARNING, style = HqType.BodySm, color = Mts.InkMuted)
+                if (!working) androidx.compose.material3.OutlinedTextField(
+                    value = words, onValueChange = { words = it.take(TAKEOVER_MAX_CHARS) }, minLines = 2,
+                    placeholder = { Text(PairingWords.TAKEOVER_HINT) }, keyboardOptions = HqKeyboard.Secret,
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp).testTag("takeover-words"),
+                )
+            }
+        },
+        confirmButton = { if (!working) TextButton(onClick = { onGo(words.also { words = "" }) }, enabled = words.isNotBlank()) { Text(if (planned) PairingWords.MOVE_BUTTON else PairingWords.TAKEOVER_GO, style = HqType.BodyBold, color = Mts.BrandBlue) } },
+        dismissButton = { if (!working) TextButton(onClick = onClose) { Text(PairingWords.RELAY_CANCEL, style = HqType.BodyBold, color = Mts.InkMuted) } },
+        containerColor = Mts.Surface100,
+    )
+}
+
+private const val TAKEOVER_MAX_CHARS = 300
+
+/** Another paired phone's HQ shown on this phone: the page once it has answered, the reason and a way out until then. */
+@Composable
+private fun Follow(vm: PairingViewModel, bridge: BridgeState) {
+    when (val f = bridge.follow) {
+        is FollowState.Showing -> example.hq.spike.ui.webhost.WebHostScreen(page = example.hq.spike.ui.webhost.WebPage.Hub, onClose = vm::home)
+        else -> Page {
+            Body(PairingWords.followLine(f), Modifier.testTag("follow-line"))
+            Spacer(Modifier.height(20.dp))
+            PillButton(PairingWords.FOLLOW_STOP, primary = false, tag = "follow-stop") { vm.showOwnHq() }
+        }
     }
 }
 
@@ -384,13 +452,13 @@ private fun Show(vm: PairingViewModel, ui: PairingUi, bridge: BridgeState) {
         val end = bridge.ticketEnd
         when {
             request != null -> {
-                Body(PairingWords.wants(request.name, request.joiner), Modifier.testTag("wants"))
+                Body(PairingWords.wants(request.name, request.joiner, ticket?.show == true), Modifier.testTag("wants"))
                 DigitsField(ui.typed, vm::typeDigits)
                 Spacer(Modifier.height(16.dp))
                 PillButton("Pair", enabled = ui.typed.length == PairingWords.DIGITS_LENGTH, tag = "pair-digits") { vm.submitDigits() }
             }
             ticket != null -> {
-                Body(PairingWords.SHOW_HELP)
+                Body(if (ticket.show) PairingWords.SHOW_HELP_PHONE else PairingWords.SHOW_HELP)
                 Spacer(Modifier.height(16.dp))
                 QrImage(ticket.link)
                 Text(PairingWords.countdown(ticket.endsAt - now), style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.fillMaxWidth().padding(top = 12.dp).testTag("countdown"), textAlign = TextAlign.Center)
@@ -400,7 +468,7 @@ private fun Show(vm: PairingViewModel, ui: PairingUi, bridge: BridgeState) {
                 PillButton("Stop pairing", primary = false, tag = "cancel-code") { vm.home() }
             }
             end != null -> {
-                Body(PairingWords.ended(end), Modifier.testTag("ended"))
+                Body(PairingWords.ended(end, bridge.ticketShow), Modifier.testTag("ended"))
                 Spacer(Modifier.height(16.dp))
                 PillButton("Show a new code", tag = "show-new") { vm.showCode() }
                 Spacer(Modifier.height(12.dp))
@@ -450,20 +518,35 @@ private fun DigitsField(value: String, onChange: (String) -> Unit) {
 @Composable
 private fun Scan(vm: PairingViewModel, ui: PairingUi) {
     val context = LocalContext.current
-    var granted by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
-    var asked by remember { mutableStateOf(false) }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it; asked = true }
-    LaunchedEffect(Unit) { if (!granted) ask.launch(Manifest.permission.CAMERA) }
+    val scan = rememberScanState()
+    val cue = scan.cue
     Page {
-        if (granted) {
-            Body(PairingWords.SCAN_HELP)
-            Spacer(Modifier.height(16.dp))
-            QrScanner(Modifier.fillMaxWidth().height(360.dp).clip(RoundedCornerShape(12.dp)).testTag("scanner")) { vm.joinText(it) }
-        } else {
-            Body(if (asked) PairingWords.CAMERA_NEEDED else "Asking for the camera…")
-            Spacer(Modifier.height(16.dp))
-            PillButton("Paste a link instead", tag = "paste-instead") { vm.go(PairingScreen.Paste) }
+        when (cue) {
+            ScanCue.Asking -> Body("Asking for the camera…")
+            ScanCue.Denied -> {
+                Body(PairingWords.CAMERA_NEEDED)
+                Spacer(Modifier.height(16.dp))
+                PillButton(PairingWords.OPEN_SETTINGS, tag = "open-camera-settings") { openCameraSettings(context) }
+            }
+            ScanCue.CameraFailed -> {
+                Body(PairingWords.CAMERA_FAILED)
+                Spacer(Modifier.height(16.dp))
+                PillButton(PairingWords.TRY_AGAIN, tag = "scan-try-again") { scan.tryAgain() }
+            }
+            ScanCue.Looking, ScanCue.NothingRead -> {
+                Body(if (cue == ScanCue.NothingRead) PairingWords.SCAN_SLOW else PairingWords.SCAN_HELP)
+                Spacer(Modifier.height(16.dp))
+                androidx.compose.runtime.key(scan.attempt) {
+                    QrScanner(Modifier.fillMaxWidth().height(360.dp).clip(RoundedCornerShape(12.dp)).testTag("scanner"), onFailed = { scan.cameraFailed = true }) {
+                        scan.reads += 1
+                        vm.joinText(it)
+                    }
+                }
+            }
         }
+        // A code on a screen the camera cannot read (glare, a cracked lens, a link sent in a message) still pairs.
+        Spacer(Modifier.height(16.dp))
+        PillButton("Paste a link instead", primary = cue != ScanCue.Looking && cue != ScanCue.Asking, tag = "paste-instead") { vm.go(PairingScreen.Paste) }
     }
 }
 
@@ -486,6 +569,12 @@ private fun Paste(vm: PairingViewModel, ui: PairingUi) {
             keyboardOptions = HqKeyboard.Address,
         )
         Spacer(Modifier.height(16.dp))
+        val context = LocalContext.current
+        PillButton(PairingWords.PASTE_FROM_CLIPBOARD, primary = false, tag = "paste-clipboard") {
+            val text = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
+            if (text.isNullOrEmpty()) vm.say(PairingWords.CLIPBOARD_EMPTY) else vm.editLink(text)
+        }
+        Spacer(Modifier.height(12.dp))
         PillButton("Pair", enabled = ui.link.isNotBlank(), tag = "pair-link") { vm.joinText(ui.link) }
     }
 }
@@ -542,21 +631,28 @@ private fun Confirm(vm: PairingViewModel, ui: PairingUi) {
 }
 
 @Composable
-private fun Joining(vm: PairingViewModel, bridge: BridgeState) {
+private fun Joining(vm: PairingViewModel, bridge: BridgeState, repeatLink: Boolean) {
     Page {
         when (val join = bridge.join) {
             JoinState.Idle, JoinState.Connecting -> Body(if (bridge.running) "Connecting to the other device…" else "Starting…")
             is JoinState.ShowDigits -> {
-                Body(PairingWords.DIGITS_HELP)
+                Body(if (join.show) PairingWords.DIGITS_HELP_SHOW else PairingWords.DIGITS_HELP)
                 Text(join.value, style = HqType.H2.copy(fontSize = codeSize(44), letterSpacing = 0.3.em, fontFamily = FontFamily.Monospace), color = Mts.Ink, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp).testTag("shown-digits"))
             }
             is JoinState.Done -> {
-                Body(PairingWords.joined(join.name, join.id), Modifier.testTag("joined"))
+                // Added as a phone for the other one's HQ: the page opens as soon as that phone has let this one in.
+                if (join.show) LaunchedEffect(bridge.follow) { if (bridge.follow is FollowState.Showing) vm.openItsHq() }
+                Body(PairingWords.joined(join.name, join.id, join.show, bridge.follow), Modifier.testTag("joined"))
                 Spacer(Modifier.height(16.dp))
-                PillButton("Done", tag = "joined-done") { vm.home() }
+                if (join.show && bridge.follow !is FollowState.Failed) PillButton(PairingWords.FOLLOW_STOP, primary = false, tag = "joined-own") { vm.showOwnHq() }
+                else PillButton("Done", tag = "joined-done") { vm.home() }
             }
             is JoinState.Failed -> {
                 Body(PairingWords.joinFailed(join.why, bridge.relay), Modifier.testTag("join-failed"))
+                if (repeatLink) {
+                    Spacer(Modifier.height(12.dp))
+                    Body(PairingWords.LINK_REPEATED, Modifier.testTag("join-repeated"))
+                }
                 Spacer(Modifier.height(16.dp))
                 PillButton("Back", tag = "join-back") { vm.home() }
             }

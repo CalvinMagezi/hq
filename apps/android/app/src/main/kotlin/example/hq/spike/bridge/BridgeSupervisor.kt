@@ -5,9 +5,9 @@ import android.os.Build
 import android.util.Log
 import example.hq.spike.HubService
 import example.hq.spike.KeyVault
-import java.io.BufferedReader
 import java.io.File
-import java.io.InputStreamReader
+import java.io.IOException
+import java.io.InputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -37,6 +37,11 @@ object BridgeSupervisor {
     private const val QUIT_WAIT_MS = 3_000L
     private const val MAX_LOG_BYTES = 1L shl 20
     private const val NAME_MAX_CHARS = 40
+    /** The paired phone whose HQ this phone shows: one device id on one line, absent while it shows its own. */
+    private const val FOLLOW_FILE = "follow"
+    /** How long a phone that was just added keeps asking: the hub lists it only when its HQ has started again. */
+    const val FOLLOW_WAIT_SECS = 90
+    private const val FOLLOW_ID_CHARS = 64
 
     private val flow = MutableStateFlow(BridgeState())
     val state: StateFlow<BridgeState> = flow.asStateFlow()
@@ -109,6 +114,7 @@ object BridgeSupervisor {
             generation.incrementAndGet()
             child = process
         }
+        WarmRhythm.stop()
         flow.update(BridgeReducer::stopped)
         send(BridgeWire.quit())
         child?.let { Thread({ if (!it.waitFor(QUIT_WAIT_MS, TimeUnit.MILLISECONDS)) it.destroyForcibly() }, "bridge-watchdog").apply { isDaemon = true }.start() }
@@ -126,7 +132,8 @@ object BridgeSupervisor {
         return true
     }
 
-    fun openTicket(): Boolean = send(BridgeWire.open())
+    /** [show]: a code for adding a phone. The one that pairs on it is let show this HQ, on the same confirm. */
+    fun openTicket(show: Boolean = false): Boolean = send(BridgeWire.open(show = show))
     /** Ends the ticket on show and a join in progress. */
     fun cancelPairing(): Boolean = send(BridgeWire.cancel())
     fun submitDigits(typed: String): Boolean = send(BridgeWire.digits(typed))
@@ -161,6 +168,43 @@ object BridgeSupervisor {
     fun ping(id: String): Boolean = send(BridgeWire.ping(id))
     fun networkChanged(): Boolean = send(BridgeWire.networkChange())
     fun forgetJoin() = flow.update(BridgeReducer::resetJoin)
+
+    /** On the phone that holds HQ: let the paired phone [id] show it, or stop letting it. The bridge and HQ start again when it is done. */
+    fun allowFollower(id: String, allow: Boolean): Boolean = isDeviceId(id) && send(BridgeWire.followAllow(id, allow))
+
+    /**
+     * On the phone that shows another's HQ: remember [id] as the phone to show and ask it for its sign-in. The bridge is turned on
+     * if it is off (the owner asked for this), and the ask is sent the moment it is ready. Returns false for something that is not a device id.
+     */
+    fun startFollowing(context: Context, id: String, waitSecs: Int = 0): Boolean {
+        val device = id.trim().lowercase()
+        if (!isDeviceId(device)) return false
+        if (runCatching { File(context.filesDir, FOLLOW_FILE).writeText(device) }.isFailure) return false
+        flow.update { it.copy(follow = FollowState.Asking(device)) }
+        setEnabled(context, true)
+        if (state.value.running) send(BridgeWire.followRequest(device, waitSecs))
+        return true
+    }
+
+    /** Forgets the answer to an earlier ask for a planned move, so the next one is waited for fresh. */
+    fun resetHandover() = flow.update { it.copy(handover = HandoverState.Asking) }
+
+    /** Back to this phone's own HQ. */
+    fun stopFollowing(context: Context) {
+        runCatching { File(context.filesDir, FOLLOW_FILE).delete() }
+        FollowSession.clear()
+        WarmRhythm.stop()
+        flow.update { it.copy(follow = FollowState.Idle) }
+        send(BridgeWire.followStop())
+    }
+
+    /** The phone this phone shows, or null while it shows its own HQ. A damaged file counts as none. */
+    fun followTarget(context: Context): String? = runCatching {
+        File(context.filesDir, FOLLOW_FILE).takeIf { it.isFile && it.length() <= FOLLOW_ID_CHARS + 2 }?.readText()?.trim()?.lowercase()
+    }.getOrNull()?.takeIf(::isDeviceId)
+
+    /** A device id as `hq bridge peers` lists it: 64 hex digits, so it can never become anything else on a command line. */
+    internal fun isDeviceId(text: String): Boolean = text.length == FOLLOW_ID_CHARS && text.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
 
     /** Receives model access from someone the person trusts. The key that comes back is sealed in [handle]. */
     fun receiveGift(link: String): Boolean {
@@ -200,7 +244,7 @@ object BridgeSupervisor {
     fun copilotFailed(message: String, next: String) = flow.update { it.copy(copilot = CopilotState.Failed("other", message, next)) }
     /** A gift that ended on this side, before or without the bridge: the screen shows it like one the bridge reported. */
     fun giftFailed(reason: GiftFailure) = flow.update { it.copy(gift = GiftState.Failed(reason, "")) }
-    fun forgetTicketEnd() = flow.update { it.copy(ticketEnd = null) }
+    fun forgetTicketEnd() = flow.update { it.copy(ticketEnd = null, ticketShow = null) }
     fun dismissLine() = flow.update { it.copy(line = null, lineIsError = false) }
 
     private fun supervise(context: Context, gen: Int) {
@@ -233,21 +277,35 @@ object BridgeSupervisor {
             Log.i(TAG, if (watchNetwork) "network changed, telling the bridge" else "network changed, not telling the bridge (measurement)")
             if (watchNetwork) networkChanged()
         }
+        val power = PowerWatcher(context)
         try {
             net.start()
-            BufferedReader(InputStreamReader(child.inputStream, Charsets.UTF_8)).use { reader ->
-                while (gen == generation.get()) {
-                    val line = reader.readLine() ?: break
-                    // A line read just as the run was stopped belongs to a run nobody is looking at.
-                    if (gen != generation.get() || handle(context, line)) break
-                }
+            power.start()
+            readBridgeLines(child.inputStream, { gen == generation.get() }) { line ->
+                handle(context, line)
             }
         } finally {
             net.stop()
+            power.stop()
             if (process === child) process = null
             // A run that was stopped on purpose must not mark a newer run as stopped.
             if (gen == generation.get()) flow.update(BridgeReducer::stopped)
             endChild(child)
+        }
+    }
+
+    internal fun readBridgeLines(input: InputStream, isCurrent: () -> Boolean, handleLine: (String) -> Boolean) {
+        try {
+            input.bufferedReader(Charsets.UTF_8).use { reader ->
+                while (isCurrent()) {
+                    val line = reader.readLine() ?: break
+                    // A line read just as the run was stopped belongs to a run nobody is looking at.
+                    if (!isCurrent() || handleLine(line)) break
+                }
+            }
+        } catch (e: IOException) {
+            // A restart can close the pipe mid-read, so let the supervisor clean up and retry.
+            Log.w(TAG, e.javaClass.simpleName)
         }
     }
 
@@ -274,7 +332,26 @@ object BridgeSupervisor {
         if (event is BridgeEvent.EdgeForgotten && event.changed) setRelay(context, null)
         // HQ reads the connector settings when it starts.
         if (event is BridgeEvent.ConnectorEnabled || event is BridgeEvent.ConnectorDisabled) HubService.restartHq()
+        if (event is BridgeEvent.FollowGiven) {
+            FollowSession.set(event.port, event.token)
+            // A copy of that HQ is kept while it is shown, so this phone can take over with what it has seen.
+            WarmRhythm.start(context) { send(BridgeWire.warmPull()) }
+        }
+        if (event is BridgeEvent.HandoverAsked) Handover.respond(context)
+        if (event is BridgeEvent.FollowStopped) {
+            FollowSession.clear()
+            WarmRhythm.stop()
+        }
+        // HQ reads the list of phones that may show it, and the bridge offers it, only when they start.
+        if (event is BridgeEvent.FollowAllowed && event.restart) {
+            HubService.restartHq()
+            process?.destroy()
+        }
         if (event is BridgeEvent.Ready) {
+            followTarget(context)?.let { id ->
+                flow.update { it.copy(follow = FollowState.Asking(id)) }
+                send(BridgeWire.followRequest(id))
+            }
             refreshPeers()
             refreshEdge()
             refreshConnector()
@@ -284,6 +361,8 @@ object BridgeSupervisor {
             rememberPairing(context)
             refreshPeers()
         }
+        // The other phone is adding this one: it lists this phone when its HQ starts again, so ask for a while.
+        if (event is BridgeEvent.Joined && event.show) startFollowing(context, event.id, FOLLOW_WAIT_SECS)
         // The host can see the device on its list a moment after it answered "too late"; the end of the ticket knows.
         if (event is BridgeEvent.TicketClosed && event.paired) rememberPairing(context)
         return event is BridgeEvent.Bye
@@ -329,6 +408,8 @@ object BridgeSupervisor {
             put("HQ_PROFILE", "mobile")
             put("HQ_VAULT_PATH", File(home, ".vault").path)
             put("HQ_CONFIG_PATH", File(home, "config.yaml").path)
+            // The sign-in this phone gives a phone the owner let show its HQ (`bridge.followers`); nothing is offered without it.
+            runCatching { HubService.token(context) }.getOrNull()?.takeIf { it.isNotBlank() }?.let { put("HQ_WEB_AUTH_TOKEN", it) }
             // What a bionic executable looks for at start.
             System.getenv("ANDROID_ROOT")?.let { put("ANDROID_ROOT", it) }
             System.getenv("ANDROID_DATA")?.let { put("ANDROID_DATA", it) }

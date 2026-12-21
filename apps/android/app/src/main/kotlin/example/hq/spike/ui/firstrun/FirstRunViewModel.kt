@@ -10,6 +10,7 @@ import example.hq.spike.R
 import example.hq.spike.bridge.BridgeSupervisor
 import example.hq.spike.bridge.GiftFailure
 import example.hq.spike.bridge.GiftState
+import example.hq.spike.bridge.JoinState
 import example.hq.spike.data.HqServices
 import example.hq.spike.ui.pairing.PairLink
 import java.io.File
@@ -51,6 +52,9 @@ data class FirstRunUi(
     val movedForgot: Boolean = false,
     val confirmFresh: Boolean = false,
     val gift: GiftUi = GiftUi(),
+    val join: JoinUi = JoinUi(),
+    /** This phone was added to another phone's HQ and the person opened it: the shell goes there, then clears this. */
+    val openHub: Boolean = false,
     /** A line at the top of the model step, such as why a restored phone still needs an AI sign-in. */
     val notice: String? = null,
 )
@@ -63,6 +67,9 @@ class FirstRunViewModel(app: Application, initial: Step?) : AndroidViewModel(app
     /** A gift code taken while the bridge was still starting; sent as soon as it is up. */
     private var pendingGift: String? = null
     private var waitingJob: Job? = null
+    /** A join code taken while the bridge was still starting; sent as soon as it is up. */
+    private var pendingJoin: String? = null
+    private var joinWaitJob: Job? = null
 
     init {
         Restore.clearStale(app)
@@ -76,8 +83,17 @@ class FirstRunViewModel(app: Application, initial: Step?) : AndroidViewModel(app
                     waitingJob?.cancel()
                     BridgeSupervisor.receiveGift(link)
                 }
+                mutableUi.update { it.copy(join = it.join.copy(join = b.join, follow = b.follow, relay = b.relay, waiting = it.join.waiting && b.join == JoinState.Idle)) }
+                val joinLink = pendingJoin
+                if (b.running && joinLink != null) {
+                    pendingJoin = null
+                    joinWaitJob?.cancel()
+                    BridgeSupervisor.join(joinLink)
+                }
             }
         }
+        // Closed after this phone paired and before its HQ opened: the follow target is set, so the screen picks up where it was.
+        if (initial == Step.Join && BridgeSupervisor.followTarget(app) != null) mutableUi.update { it.copy(join = it.join.copy(resumed = true)) }
         if (store.moved()) {
             mutableUi.update { it.copy(moved = true) }
             if (initial != null && initial != Step.Welcome && initial != Step.Restore) prepareMoved(notesOnly = false)
@@ -110,6 +126,7 @@ class FirstRunViewModel(app: Application, initial: Step?) : AndroidViewModel(app
         onMovedRestore = { go(Step.Restore) },
         onNotesOnly = { prepareMoved(notesOnly = true) },
         onGift = { go(Step.Gift) },
+        onJoin = { go(Step.Join) },
         onCopilot = { go(Step.Copilot) },
         onCopilotNext = { go(Step.Start) },
         gift = GiftActions(
@@ -118,6 +135,15 @@ class FirstRunViewModel(app: Application, initial: Step?) : AndroidViewModel(app
             onCode = ::takeGift,
             onAgain = ::giftAgain,
             onNext = { leaveGift(); go(Step.Start) },
+            onBack = ::back,
+        ),
+        join = JoinActions(
+            onMode = { m -> mutableUi.update { it.copy(join = it.join.copy(mode = m, line = null, link = "")) } },
+            onLink = { v -> mutableUi.update { it.copy(join = it.join.copy(link = v.take(PairLink.MAX_CHARS), line = null)) } },
+            onCode = ::takeJoin,
+            onAgain = ::joinAgain,
+            onRetryOpen = ::retryOpen,
+            onOpen = ::openHub,
             onBack = ::back,
         ),
     )
@@ -171,6 +197,67 @@ class FirstRunViewModel(app: Application, initial: Step?) : AndroidViewModel(app
         }
     }
 
+    private fun takeJoin(text: String) {
+        val s = mutableUi.value
+        // The scanner reads the same code many times a second: only the first one counts.
+        if (s.step != Step.Join || JoinLogic.phase(s.join) != JoinPhase.Taking) return
+        val (code, link) = JoinLogic.code(text)
+        if (link == null) {
+            mutableUi.update { it.copy(join = it.join.copy(line = JoinWords.refusal(code))) }
+            return
+        }
+        val app = getApplication<Application>()
+        mutableUi.update { it.copy(join = it.join.copy(waiting = true, line = null, link = "")) }
+        HqServices.ensureHubRunning(app)
+        BridgeSupervisor.forgetJoin()
+        BridgeSupervisor.startForPairing(app)
+        if (BridgeSupervisor.state.value.running) {
+            BridgeSupervisor.join(link)
+        } else {
+            pendingJoin = link
+            joinWaitJob = viewModelScope.launch {
+                delay(BRIDGE_START_WAIT_MS)
+                val late = pendingJoin ?: return@launch
+                pendingJoin = null
+                // Sending to a bridge that is not running says so on the screen, in the join's own failure.
+                BridgeSupervisor.join(late)
+            }
+        }
+    }
+
+    private fun joinAgain() {
+        BridgeSupervisor.forgetJoin()
+        mutableUi.update { it.copy(join = JoinUi()) }
+    }
+
+    /** Asks the other phone for its HQ again, for a phone that is paired but was not let in or not answered. */
+    private fun retryOpen() {
+        val app = getApplication<Application>()
+        BridgeSupervisor.followTarget(app)?.let { BridgeSupervisor.startFollowing(app, it, BridgeSupervisor.FOLLOW_WAIT_SECS) }
+    }
+
+    /** The other phone's HQ answers: first run is over for this phone, and the shell opens on that HQ. No model key was asked for. */
+    private fun openHub() {
+        BridgeSupervisor.forgetJoin()
+        store.finish()
+        mutableUi.update { it.copy(step = null, openHub = true, join = JoinUi()) }
+    }
+
+    /** The shell has gone to the other phone's HQ. */
+    fun hubOpened() = mutableUi.update { it.copy(openHub = false) }
+
+    /** Off the join screen: a join in progress is dropped, and a pairing that never finished does not leave a follow target behind. */
+    private fun leaveJoin() {
+        pendingJoin = null
+        joinWaitJob?.cancel()
+        val app = getApplication<Application>()
+        if (mutableUi.value.join.join.let { it is JoinState.Connecting || it is JoinState.ShowDigits }) BridgeSupervisor.cancelPairing()
+        BridgeSupervisor.forgetJoin()
+        if (BridgeSupervisor.followTarget(app) != null) BridgeSupervisor.stopFollowing(app)
+        BridgeSupervisor.stopUnlessEnabled(app)
+        mutableUi.update { it.copy(join = JoinUi()) }
+    }
+
     private fun giftAgain() {
         BridgeSupervisor.forgetGift()
         mutableUi.update { it.copy(gift = GiftUi()) }
@@ -197,6 +284,8 @@ class FirstRunViewModel(app: Application, initial: Step?) : AndroidViewModel(app
         // Leaving first run mid-check never keeps HQ stopped for good.
         if (movedHold) HubService.releaseHq()
         if (mutableUi.value.step == Step.Gift) leaveGift()
+        // Only what waits for the bridge: a phone that has paired keeps its follow target, so the next start can finish.
+        pendingJoin = null
         super.onCleared()
     }
 
@@ -263,6 +352,7 @@ class FirstRunViewModel(app: Application, initial: Step?) : AndroidViewModel(app
     private fun back() {
         val from = mutableUi.value.step ?: Step.Welcome
         if (from == Step.Gift) leaveGift()
+        if (from == Step.Join) leaveJoin()
         go(FirstRunLogic.back(from, mutableUi.value.moved))
     }
 
@@ -418,9 +508,11 @@ class FirstRunActions(
     val onMovedRestore: () -> Unit = {},
     val onNotesOnly: () -> Unit = {},
     val onGift: () -> Unit = {},
+    val onJoin: () -> Unit = {},
     val onCopilot: () -> Unit = {},
     val onCopilotNext: () -> Unit = {},
     val gift: GiftActions? = null,
+    val join: JoinActions? = null,
 )
 
 private const val BRIDGE_START_WAIT_MS = 30_000L

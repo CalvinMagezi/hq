@@ -11,12 +11,14 @@
 //! - [`Proposer`]: when to ask, how to count, when to step down. No clock, no network.
 //! - [`driver`]: the loop that runs a proposer against its voters over any transport.
 //! - [`wire`]: one JSON line each way on any async stream, the protocol `hq/hub-lease/1`.
+//! - [`failover`]: when a standby phone takes HQ, or the hub hands it over first.
 //! - [`TermFence`]: what a host does with the term an order carries.
 //! - [`Stance`]: what this process is, for the code that sends orders.
 //!
 //! Design and the cases it was drawn for: the walk-away brief, section 9.2.
 
 pub mod driver;
+pub mod failover;
 mod fence;
 mod proposer;
 mod proto;

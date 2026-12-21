@@ -1,6 +1,7 @@
 //! Picking the next thing to do. An agent asks for its next task and gets one it can start
 //! now, claimed in the same step, so two agents asking at once never take the same one.
 
+use super::hold::NOT_HELD;
 use super::*;
 
 /// Who is asking, and what they will accept.
@@ -77,7 +78,7 @@ fn select_next(
     };
     let sql = format!(
         "SELECT {TASK_COLS} FROM tasks t \
-         WHERE {status} AND t.archived_at IS NULL {quiet} \
+         WHERE {status} AND t.archived_at IS NULL AND {NOT_HELD} {quiet} \
            AND NOT EXISTS (SELECT 1 FROM task_dependencies d JOIN tasks b ON b.id = d.depends_on_task_id \
                            WHERE d.task_id = t.id AND b.status <> 'complete' AND b.archived_at IS NULL) \
            AND NOT EXISTS (SELECT 1 FROM task_work_sessions s WHERE s.task_id = t.id AND s.ended_at IS NULL) \

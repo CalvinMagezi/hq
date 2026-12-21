@@ -159,6 +159,18 @@ pub fn count_active(conn: &Connection, except: Option<&str>) -> Result<i64> {
     )?)
 }
 
+/// `count_active` grouped by the computer the session runs on: how busy each machine is with
+/// helpers HQ started, the number the placement score spreads on.
+pub fn count_active_by_host(conn: &Connection) -> Result<std::collections::BTreeMap<String, i64>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT host, COUNT(*) FROM harness_sessions WHERE {ACTIVE_WHERE} GROUP BY host"
+    ))?;
+    let counts = stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(counts)
+}
+
 /// `count_active` grouped by harness name: how full each lane is, team members included.
 pub fn count_active_by_harness(
     conn: &Connection,

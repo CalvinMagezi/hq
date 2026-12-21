@@ -1,7 +1,7 @@
 package example.hq.spike.bridge
 
 /** A ticket this phone shows. [endsAt] is a wall-clock time in milliseconds, so the screen can count down. */
-data class OpenTicket(val link: String, val endsAt: Long)
+data class OpenTicket(val link: String, val endsAt: Long, val show: Boolean = false)
 
 data class WaitingRequest(val joiner: String, val name: String, val endsAt: Long)
 
@@ -9,8 +9,9 @@ sealed interface JoinState {
     data object Idle : JoinState
     data object Connecting : JoinState
     /** Connected: the person types these on the other device. */
-    data class ShowDigits(val value: String) : JoinState
-    data class Done(val id: String, val name: String) : JoinState
+    data class ShowDigits(val value: String, val show: Boolean = false) : JoinState
+    /** [show]: this phone is opening the other phone's HQ now. */
+    data class Done(val id: String, val name: String, val show: Boolean = false) : JoinState
     data class Failed(val why: String) : JoinState
 }
 
@@ -81,6 +82,30 @@ data class ConnectorInfo(val publicUrl: String?, val armedUntilMs: Long?, val gr
     fun armed(now: Long): Boolean = armedUntilMs != null && armedUntilMs > now
 }
 
+/** Showing another paired phone's HQ on this phone. Never holds the sign-in: that is in [FollowSession], in memory only. */
+sealed interface FollowState {
+    data object Idle : FollowState
+    /** Asked the hub [id] for its sign-in; waiting for the bridge to start or the hub to answer. */
+    data class Asking(val id: String) : FollowState
+    /** A loopback [port] on this phone reaches the hub [id]'s web app. */
+    data class Showing(val id: String, val port: Int) : FollowState
+    data class Failed(val why: String) : FollowState
+}
+
+/** The copy of the shown HQ this phone holds: its file name, when the hub wrote it (seconds), and the last trouble getting a newer one. */
+data class WarmState(val name: String?, val modifiedSec: Long, val error: String?, val seq: Int = 0)
+
+/** A move the owner is advised to make: [go] is `hand_over` (the hub is up and low) or `take_over` (it is off or gone). */
+data class HubAdviceNow(val go: String, val text: String)
+
+/** Asking the phone that holds HQ to let go of it, for a planned move. */
+sealed interface HandoverState {
+    data object Idle : HandoverState
+    data object Asking : HandoverState
+    data object Granted : HandoverState
+    data class Refused(val why: String) : HandoverState
+}
+
 /** Everything the pairing screens show about the bridge process. */
 data class BridgeState(
     val enabled: Boolean = false,
@@ -91,6 +116,8 @@ data class BridgeState(
     val request: WaitingRequest? = null,
     /** How the last ticket ended, until a new one opens. */
     val ticketEnd: TicketEnd? = null,
+    /** For a ticket made for adding a phone that paired: whether the phone may show this HQ, and why not. Null for any other ticket. */
+    val ticketShow: TicketShow? = null,
     val join: JoinState = JoinState.Idle,
     val peers: List<BridgePeer>? = null,
     val gift: GiftState = GiftState.Idle,
@@ -99,17 +126,30 @@ data class BridgeState(
     /** Null until the bridge has said, or when no edge is recorded. */
     val edgeInfo: EdgeInfo? = null,
     val connector: ConnectorInfo? = null,
+    val follow: FollowState = FollowState.Idle,
+    /** The paired phones the owner let show this HQ, as this phone last asked for. */
+    val followers: Set<String> = emptySet(),
+    val warm: WarmState? = null,
+    val handover: HandoverState = HandoverState.Idle,
+    /** What the shown hub's state calls for, in plain words, until it is withdrawn or the hub is no longer shown. */
+    val advice: HubAdviceNow? = null,
     val line: String? = null,
     val lineIsError: Boolean = false,
 )
 
 enum class TicketEnd { Paired, Declined, TooLate, Expired, Failed }
 
+/** Whether the phone that paired on an add-a-phone code may show this HQ. */
+sealed interface TicketShow {
+    data object Allowed : TicketShow
+    data class Refused(val why: String) : TicketShow
+}
+
 /** Folds what `hq bridge run` says into what the screens show. Pure, so each step is tested. */
 object BridgeReducer {
     fun reduce(s: BridgeState, e: BridgeEvent, now: Long): BridgeState = when (e) {
         is BridgeEvent.Ready -> s.copy(running = true, deviceId = e.id, relay = e.relay, line = null, lineIsError = false)
-        is BridgeEvent.Ticket -> s.copy(ticket = OpenTicket(e.link, now + e.expiresInSecs * MS_PER_SEC), request = null, ticketEnd = null, line = null, lineIsError = false)
+        is BridgeEvent.Ticket -> s.copy(ticket = OpenTicket(e.link, now + e.expiresInSecs * MS_PER_SEC, e.show), request = null, ticketEnd = null, ticketShow = null, line = null, lineIsError = false)
         is BridgeEvent.Request -> s.copy(request = WaitingRequest(e.joiner, e.name, now + e.windowSecs * MS_PER_SEC))
         is BridgeEvent.Decision -> s.copy(
             request = null,
@@ -123,9 +163,14 @@ object BridgeReducer {
             ticket = null, request = null,
             // The device can be on the list after "too late" was said; the end of the ticket has the last word.
             ticketEnd = if (e.paired) TicketEnd.Paired else s.ticketEnd ?: TicketEnd.Expired,
+            ticketShow = when {
+                !e.paired || e.show == null -> s.ticketShow
+                e.show -> TicketShow.Allowed
+                else -> TicketShow.Refused(e.showWhy ?: SHOW_REFUSED)
+            },
         )
-        is BridgeEvent.Digits -> s.copy(join = JoinState.ShowDigits(e.value))
-        is BridgeEvent.Joined -> s.copy(join = JoinState.Done(e.id, e.name), line = null, lineIsError = false)
+        is BridgeEvent.Digits -> s.copy(join = JoinState.ShowDigits(e.value, e.show))
+        is BridgeEvent.Joined -> s.copy(join = JoinState.Done(e.id, e.name, e.show), line = null, lineIsError = false)
         is BridgeEvent.JoinFailed -> s.copy(join = JoinState.Failed(e.why))
         is BridgeEvent.Peers -> s.copy(peers = e.peers)
         is BridgeEvent.Revoked -> s.copy(peers = s.peers?.filterNot { it.id == e.id }, line = if (e.changed) "${s.peers?.firstOrNull { it.id == e.id }?.name?.ifBlank { null } ?: "Device"} removed." else "That device was already removed.", lineIsError = false)
@@ -140,6 +185,9 @@ object BridgeReducer {
             "copilot_signin" -> s.copy(copilot = CopilotState.Failed("other", e.message, COPILOT_TRY_AGAIN))
             // The token is sealed; only the model could not be written, so HQ keeps the one it had.
             "copilot_saved" -> s.copy(copilot = CopilotState.Done((s.copilot as? CopilotState.Saving)?.line.orEmpty(), ""))
+            "follow_request" -> s.copy(follow = FollowState.Failed(e.message))
+            "warm_pull" -> s.copy(warm = (s.warm ?: WarmState(null, 0, null)).let { it.copy(error = e.message, seq = it.seq + 1) })
+            "handover_request" -> s.copy(handover = HandoverState.Refused(e.message))
             else -> s.copy(line = e.message, lineIsError = true)
         }
         is BridgeEvent.ProvisionDigits -> s.copy(gift = GiftState.ShowDigits(e.value))
@@ -168,6 +216,13 @@ object BridgeReducer {
         is BridgeEvent.ConnectorRevoked -> s.copy(connector = s.connector?.let { c -> c.copy(grants = c.grants.filterNot { it.id == e.id }) })
         is BridgeEvent.ConnectorOff -> s.copy(connector = s.connector?.copy(armedUntilMs = null, grants = emptyList()))
         is BridgeEvent.EdgeForgotten -> s.copy(edge = EdgeState.Idle, edgeInfo = null)
+        is BridgeEvent.FollowAllowed -> s.copy(followers = if (e.allow) s.followers + e.id else s.followers - e.id)
+        is BridgeEvent.FollowGiven -> s.copy(follow = FollowState.Showing((s.follow as? FollowState.Asking)?.id.orEmpty(), e.port))
+        is BridgeEvent.FollowStopped -> s.copy(follow = FollowState.Idle, advice = null)
+        is BridgeEvent.HubAdvice -> s.copy(advice = if (e.go == "none" || e.text.isBlank()) null else HubAdviceNow(e.go, e.text))
+        is BridgeEvent.WarmCopy -> s.copy(warm = WarmState(e.name, e.modified, null, (s.warm?.seq ?: 0) + 1))
+        is BridgeEvent.HandoverResult -> s.copy(handover = if (e.ok) HandoverState.Granted else HandoverState.Refused(e.reason.ifBlank { "That phone would not let go of HQ." }))
+        BridgeEvent.HandoverAsked -> s
         is BridgeEvent.Ping, is BridgeEvent.Keep -> s
         BridgeEvent.Bye -> s.copy(running = false, ticket = null, request = null)
     }
@@ -181,6 +236,8 @@ object BridgeReducer {
         gift = if (s.gift.inFlight) GiftState.Failed(GiftFailure.Stopped, BRIDGE_STOPPED) else s.gift,
         edge = if (s.edge.inFlight) EdgeState.Failed(BRIDGE_STOPPED) else s.edge,
         copilot = if (s.copilot.inFlight) CopilotState.Failed("other", COPILOT_STOPPED, COPILOT_TRY_AGAIN) else s.copilot,
+        // The port went with the child; the supervisor asks again when the bridge is back.
+        follow = (s.follow as? FollowState.Showing)?.let { FollowState.Asking(it.id) } ?: s.follow,
     )
 
     /** A registration left on screen when its screen closed is no longer something to show. */
@@ -196,6 +253,7 @@ object BridgeReducer {
     fun resetGift(s: BridgeState): BridgeState = s.copy(gift = GiftState.Idle)
 
     const val BRIDGE_STOPPED = "Pairing stopped. Try again."
+    const val SHOW_REFUSED = "It could not be let show this HQ."
 
     /** A join left running when its screen closed is no longer something to show. */
     fun resetJoin(s: BridgeState): BridgeState = s.copy(join = JoinState.Idle)

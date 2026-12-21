@@ -116,6 +116,8 @@ object NoticeWords {
     fun detail(c: Context, card: InboxCard): Words {
         if (card.kind == CardKind.Reminder) return general(c, card)
         val title = general(c, card).title
+        // HQ's one plain line of the whole request, when it sent one: the same words the home card and the desktop show, and the whole of what Allow would do.
+        card.reach?.line?.takeIf { card.kind == CardKind.Approval }?.let { return Words(title, it) }
         val own = if (card.kind == CardKind.Update) listOf(card.title, card.body) else listOf(card.body)
         val body = own.filter { it.isNotBlank() }.joinToString("\n").let { if (it.length > MAX_BODY) it.take(MAX_BODY) + "…" else it }
         return Words(title, body.ifBlank { general(c, card).body })

@@ -114,6 +114,8 @@ below. On This computer, Notices chooses how much to hear (needs me or finished,
 me, or none) and whether it makes a sound; the choice is `~/.hq/desktop/notices.json`. When macOS has not
 been answered or says no, the same place says so and, for a refusal, opens System Settings.
 
+**Approvals that wait in HQ.** When HQ's window is not the one in front and a request is waiting for your OK (a tool call HQ asked about, or a request from a connection), the same kind of notice says so: the kind of ask and its risk ("Delete a task", "Needs your OK, High risk"), never the request itself, a path or any words from a model. It is said once, three or more at once are one line with a count, and it goes away when you answer anywhere. A click opens that approval. It follows the same Notices choice (a "none" turns it off too). There is no Allow button on the notice yet: you answer in HQ, where a waiting approval also shows as a banner on every page and in the desk bar (Option Space).
+
 **HQ can check in and drive.** Ask HQ "what are my terminals doing" or "tell the one in hq to run the tests": HQ sees every pane's state and the end of its screen and, after the usual card, types into it (`docs/AGENT_HOST.md`, "The desktop app's terminals as a host"). It cannot start, stop or remove a terminal, and a lockdown stops its typing.
 
 **Allowance in the signal bar.** When the focused terminal runs Claude Code, Codex, Copilot, Antigravity or Cursor, the signal bar shows what that agent's plan has used: the five-hour and weekly windows for Claude Code and Codex, the month for Copilot, whatever the plan exposes. Green is under 80 percent, amber from 80, red from 95; hover for the plan, each window and when it resets. An agent with no reader (OpenCode, Gemini CLI, a plain shell) shows nothing, and an allowance that cannot be read says so instead of showing zero. The terminal host on this computer reads the agent's own login (the same readers as `hq quota`, `docs/LANE_QUOTAS.md`) and asks only that agent's own provider; the window asks at most every two minutes for the focused agent, and HQ is not involved. A Claude Code started with its own `CLAUDE_CONFIG_DIR` shows the default login's numbers.
@@ -491,11 +493,18 @@ once more.
 
 ## Updates
 
-Every release on main carries the Mac app as well as `hq`. The Release workflow builds `AgentHQ.app`
-on a macOS runner (no secrets), signs it ad hoc and packs it as
-`hq-desktop-<version>-darwin-aarch64.tar.gz`. A job that runs no build code then writes
-`desktop-channel.json` (`scripts/release/desktop-channel.sh`), signs it with the release's minisign
-key and attaches it to the release and to `channel-main`:
+The Release workflow builds separate Apple Silicon and Intel bundles on macOS runners, signs
+them ad hoc and packs them as `hq-desktop-<version>-darwin-<arch>.tar.gz`. Each build has its own
+publish job, which runs with the release signing key. The jobs attach the app tarballs to the
+versioned release and publish their signed descriptions on both the versioned release and
+`channel-main`.
+
+| Mac | Architecture | Description |
+| --- | --- | --- |
+| Apple Silicon, including apps running under Rosetta | `aarch64` | `desktop-channel.json` |
+| Intel | `x86_64` | `desktop-channel-x86_64.json` |
+
+Both descriptions use schema 1 and have a matching `.minisig`. Here is the Apple Silicon format.
 
 ```json
 {
@@ -509,17 +518,19 @@ key and attaches it to the release and to `channel-main`:
 The `hq` entry is copied from the release's signed `manifest.json`, so one signature pins both
 downloads. `seq` is the signing time and only rises, so the app refuses a replayed older description.
 This is the same trust as the phone's `android-channel.json`; there is no second key and no Tauri
-updater. A release whose macOS runner never started carries no app and leaves the channel where it
-was.
+updater. Each architecture publishes independently. A build failure leaves that architecture's
+channel where it was.
 
 ### In the app
 
 `crates/hq-desktop/src/update/` reads that description 10 seconds after the app opens and then every
 hour (30 minutes after a failure; Check for Updates in the app menu looks at once). When it names a
 newer build, both tarballs are downloaded, checked against the signed hashes and unpacked in the
-background: `hq` into `~/.hq/desktop/update/` (run once with `--version` to make sure it is that
-release), the app beside the live one as `AgentHQ.app.new.noindex` with a receipt
-`AgentHQ.app.new.json`. Only then does the sidebar show **Update to main.N**.
+background. The updater checks that the names and the extracted Mach-O executables match the Mac's
+native architecture. The CLI goes under `~/.hq/desktop/update/` and runs once with `--version` to
+confirm the release. The app goes beside the live one as `AgentHQ.app.new.noindex` with a receipt
+`AgentHQ.app.new.json`. Only then does the sidebar show **Update to main.N**. The updater checks
+both staged executables again before replacing any live file or restarting any launchd job.
 
 The tap:
 
@@ -605,7 +616,5 @@ this path. Nothing leaves the Mac but the GETs to the release host.
 4. Where the DMG is published. The workflow keeps it as a run artifact for now.
 5. A stable signature for the app itself: it is signed ad hoc, so macOS may ask again for anything it
    was allowed before after an update. The `hq` copies are signed with the HQ identity.
-6. Universal binary (`--target universal-apple-darwin`) if Intel Macs matter. The workflow builds
-   for Apple silicon only.
-7. The relay decision from the sprint plan: n0's public relays are for development and testing,
+6. The relay decision from the sprint plan: n0's public relays are for development and testing,
    so the default relay must be replaced before anyone outside the household installs it.

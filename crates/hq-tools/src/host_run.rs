@@ -48,7 +48,9 @@ mod cloud;
 pub mod jobs;
 pub mod outbound;
 mod probe;
+pub mod restore;
 pub mod rule;
+pub mod walk_away;
 mod work_folder;
 pub use class::Kind as WorkspaceKind;
 pub use class::Setting as RunSetting;
@@ -661,8 +663,13 @@ impl HqTool for HostRunTool {
         }
         let args_for_run = args.clone();
         let cwd = arg_str(&args, "cwd");
+        let db = self.db.clone();
         let outcome = blocking(move || {
-            let mut outcome = run(&host, &args_for_run)?;
+            // A way back around a delete, move, copy or reset, and any command a walk-away covered.
+            let argv = words(&args_for_run).unwrap_or_default();
+            let mut outcome = restore::around(&host, db.as_deref(), &args_for_run, &argv, || {
+                run(&host, &args_for_run)
+            })?;
             // The push went to the address, not the remote name: record it where git and `gh` look.
             if let (Some(checked), Some(true)) = (&checked_push, outcome["ok"].as_bool())
                 && let Err(why) = outbound::record_push(&host, &cwd, checked)

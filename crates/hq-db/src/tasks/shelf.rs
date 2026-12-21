@@ -7,6 +7,7 @@
 //! writes no lifecycle event and frees no key, so polling agents and sort order are
 //! untouched, and `unshelve_tasks` restores the earlier view exactly.
 
+use super::hold::{clear_task_hold, set_task_hold};
 use super::*;
 
 /// Join that lets a list see whether a sub-task's parent is shelved.
@@ -145,12 +146,29 @@ fn skip(task: &str, reason: impl Into<String>) -> Skipped {
     }
 }
 
+/// An already shelved task is still parked when the caller is parking and it holds nothing yet.
+fn adds_hold(conn: &Connection, task: &Task, parking: bool) -> Result<bool> {
+    Ok(parking && task.status != STATUS_COMPLETE && hold_of(conn, &task.id)?.is_none())
+}
+
 /// Hides tasks from the everyday lists. A removed task, an already shelved one and one an
-/// agent holds a lease on are left as they are and reported in `skipped`.
+/// agent holds a lease on are left as they are and reported in `skipped`. An open task is also
+/// parked, so the queue stops offering it and a later claim on a neighbour cannot bring it back.
 pub fn shelve_tasks(conn: &Connection, refs: &[String]) -> Result<ShelveOutcome> {
+    shelve_tasks_as(conn, refs, None)
+}
+
+/// `shelve_tasks` for a caller that knows who is parking and why (`park_tasks`). With `None`
+/// the hold is recorded as set by `shelve`.
+pub(super) fn shelve_tasks_as(
+    conn: &Connection,
+    refs: &[String],
+    parker: Option<(&str, Option<&str>)>,
+) -> Result<ShelveOutcome> {
     check_batch(refs)?;
     in_write_tx(conn, |conn| {
         let stamp = now(conn)?;
+        let (by, reason) = parker.unwrap_or(("shelve", None));
         let mut out = ShelveOutcome::default();
         for task_ref in refs {
             let Some(task) = get_task(conn, task_ref)? else {
@@ -160,7 +178,7 @@ pub fn shelve_tasks(conn: &Connection, refs: &[String]) -> Result<ShelveOutcome>
             if task.archived_at.is_some() {
                 out.skipped
                     .push(skip(task_ref, "deleted; restore it first"));
-            } else if task.shelved_at.is_some() {
+            } else if task.shelved_at.is_some() && !adds_hold(conn, &task, parker.is_some())? {
                 out.skipped.push(skip(task_ref, "already archived"));
             } else if let Some(holder) = holder_of(conn, &task.id)? {
                 out.skipped
@@ -172,9 +190,12 @@ pub fn shelve_tasks(conn: &Connection, refs: &[String]) -> Result<ShelveOutcome>
                 ));
             } else {
                 conn.execute(
-                    "UPDATE tasks SET shelved_at = ?1 WHERE id = ?2",
+                    "UPDATE tasks SET shelved_at = COALESCE(shelved_at, ?1) WHERE id = ?2",
                     params![stamp, task.id],
                 )?;
+                if task.status != STATUS_COMPLETE && hold_of(conn, &task.id)?.is_none() {
+                    set_task_hold(conn, &task.id, HOLD_PARKED, by, reason)?;
+                }
                 out.changed.push(task.id);
             }
         }
@@ -183,8 +204,20 @@ pub fn shelve_tasks(conn: &Connection, refs: &[String]) -> Result<ShelveOutcome>
     })
 }
 
-/// Puts shelved tasks back in the everyday lists.
+/// Puts shelved tasks back in the everyday lists, and lifts the hold that parking set. This is
+/// the owner's door (the web, the owner's chat); an agent goes through `unshelve_tasks_as` with
+/// no lift right and cannot release a held task.
 pub fn unshelve_tasks(conn: &Connection, refs: &[String]) -> Result<ShelveOutcome> {
+    unshelve_tasks_as(conn, refs, Some("owner"))
+}
+
+/// `unshelve_tasks` for a named lifter. With `None` a held task is skipped and left held, so an
+/// agent can tidy its own view but never release work the owner set aside.
+pub fn unshelve_tasks_as(
+    conn: &Connection,
+    refs: &[String],
+    lifter: Option<&str>,
+) -> Result<ShelveOutcome> {
     check_batch(refs)?;
     in_write_tx(conn, |conn| {
         let mut out = ShelveOutcome::default();
@@ -193,7 +226,15 @@ pub fn unshelve_tasks(conn: &Connection, refs: &[String]) -> Result<ShelveOutcom
                 out.skipped.push(skip(task_ref, "not found"));
                 continue;
             };
-            if task.shelved_at.is_none() {
+            let held = hold_of(conn, &task.id)?;
+            if held.is_some() && lifter.is_none() {
+                out.skipped.push(skip(
+                    task_ref,
+                    "held out of the queue by the owner or a rule; only the owner lifts it",
+                ));
+                continue;
+            }
+            if task.shelved_at.is_none() && held.is_none() {
                 let reason = hidden_by(conn, &task)?.unwrap_or_else(|| "not archived".to_string());
                 out.skipped.push(skip(task_ref, reason));
                 continue;
@@ -202,6 +243,9 @@ pub fn unshelve_tasks(conn: &Connection, refs: &[String]) -> Result<ShelveOutcom
                 "UPDATE tasks SET shelved_at = NULL WHERE id = ?1",
                 params![task.id],
             )?;
+            if let Some(by) = lifter {
+                clear_task_hold(conn, &task.id, by)?;
+            }
             out.changed.push(task.id);
         }
         changed_outside_tx(conn);
@@ -302,7 +346,7 @@ pub fn shelve_completed(
 /// hidden from the owner.
 pub(super) fn surface(conn: &Connection, task_id: &str) -> Result<()> {
     conn.execute(
-        "UPDATE tasks SET shelved_at = NULL WHERE shelved_at IS NOT NULL \
+        "UPDATE tasks SET shelved_at = NULL WHERE shelved_at IS NOT NULL AND hold IS NULL \
          AND (id = ?1 OR id = (SELECT parent_task_id FROM tasks WHERE id = ?1))",
         params![task_id],
     )?;

@@ -629,6 +629,26 @@ fn why_not(
     cooling_down(db, host.name(), &harness.name)
 }
 
+/// Why the agent `name` cannot start on `host` for `purpose` now, or `None` when it can: the same
+/// check the routing list is walked with, for a start that names its agent.
+pub fn lane_gap(
+    db: &Arc<Database>,
+    cfg: &HqConfig,
+    host: &dyn HostBackend,
+    name: &str,
+    purpose: Purpose,
+) -> Option<String> {
+    let harness = match super::spec::resolve_in(&cfg.agent_host, name) {
+        Ok(h) => h,
+        Err(_) => return Some("not a known agent".to_string()),
+    };
+    let running = running_by_agent(db)
+        .get(super::spec::canonical_name(name))
+        .copied()
+        .unwrap_or(0);
+    why_not(db, cfg, host, &harness, purpose, running)
+}
+
 /// What the last helper check says is wrong with `harness` on another computer, whose binaries HQ
 /// cannot look at itself. A computer never checked, or a check that could not tell, says nothing:
 /// the lane stays usable.
@@ -765,6 +785,13 @@ pub fn lanes_for_with(
                 Some(why) if hard_cap && unusable.is_none() => Some(format!("{why} (hard cap)")),
                 _ => unusable,
             };
+            // The charter's paid-by-the-call line has passed: this lane takes no more of its work.
+            let unusable = match unusable {
+                None if metered && ctx.work.pacing.is_some_and(|p| p.metered_stop) => Some(
+                    "the charter's paid-by-the-call line (metered_soft_usd) has passed".to_string(),
+                ),
+                other => other,
+            };
             let pacing = ctx.work.pacing.map(|p| p.pacing());
             let pressure = quota_lane
                 .and_then(|lane| {
@@ -805,7 +832,9 @@ const NO_LANE_NOW: &str = "no agent can take";
 /// Whether a failed start only says that no lane can take the work right now, so trying again
 /// later is worth it. A misconfiguration ("no agent is allowed") or any other error is not.
 pub fn is_lane_wait(message: &str) -> bool {
-    message.contains(NO_LANE_NOW) || message.contains(super::admit::WAIT_WORDS)
+    message.contains(NO_LANE_NOW)
+        || message.contains(super::admit::WAIT_WORDS)
+        || message.contains(super::placement::WAIT_WORDS)
 }
 
 /// When the first agent of `purpose`'s routing order is known to be usable again on `host`, and
@@ -1955,6 +1984,7 @@ mod db_tests {
         paced.work.pacing = Some(Paced {
             reserve_percent: 15,
             to_block: false,
+            metered_stop: false,
         });
         assert_eq!(
             pressed(&paced),
@@ -1970,6 +2000,53 @@ mod db_tests {
             &paced,
         );
         assert!(pick_with(&only, 0, &[], &paced).is_some());
+    }
+
+    /// The charter's paid-by-the-call line: once passed, a metered lane takes none of its work, and
+    /// the plan lanes take it all. Before that, or under no charter, it is only ever behind them.
+    #[test]
+    fn a_charter_past_its_paid_line_takes_no_more_work_on_a_metered_lane() {
+        use crate::harness_session::charter_pacing::Paced;
+        let db = Arc::new(Database::open_memory().unwrap());
+        let mut cfg = HqConfig::default();
+        cfg.agent_host.routing.code = vec!["gateway".into(), "codex".into()];
+        cfg.agent_host.harness_profiles.insert(
+            "gateway".into(),
+            hq_core::config::HarnessProfileConfig {
+                base: "claude-code".into(),
+                metered: Some(true),
+                ..Default::default()
+            },
+        );
+        let h = host();
+        let usable = |ctx: &Context| {
+            lanes_for_with(&db, &cfg, &h, Purpose::Code, None, ctx)
+                .into_iter()
+                .map(|l| (l.name, l.unusable.is_none()))
+                .collect::<Vec<_>>()
+        };
+        let paced = |metered_stop| {
+            let mut ctx = Context::default();
+            ctx.work.pacing = Some(Paced {
+                reserve_percent: 15,
+                to_block: false,
+                metered_stop,
+            });
+            ctx
+        };
+        assert_eq!(
+            usable(&paced(false)),
+            vec![("gateway".into(), true), ("codex".into(), true)]
+        );
+        assert_eq!(
+            usable(&paced(true)),
+            vec![("gateway".into(), false), ("codex".into(), true)]
+        );
+        assert_eq!(
+            usable(&Context::default()),
+            vec![("gateway".into(), true), ("codex".into(), true)],
+            "no charter, no line"
+        );
     }
 
     #[test]

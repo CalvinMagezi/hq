@@ -178,7 +178,7 @@ Nothing registers itself: there is no `registration_endpoint`, and Dynamic Clien
 client record on the owner's phone. A fixed list the owner approved needs no such door.
 
 - **Entry.** `{client_id, name, secret_hash?, redirect_uris, created_at}` in `mcp_oauth_clients`
-  (`vault.db`, beside grants; migration 238). HQ generates the id (`hqclient_...`, never a URL, so
+  (`vault.db`, beside grants; migration 247). HQ generates the id (`hqclient_...`, never a URL, so
   it cannot be mistaken for a CIMD client) and, when asked, a secret (`hqs_...`). The secret is
   returned once by the add call, kept only as a SHA-256, compared in constant time, and never
   logged or listed (the list says `has_secret`).

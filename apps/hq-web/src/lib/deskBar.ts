@@ -21,6 +21,8 @@ export { BAR_LIST_LIMIT }
  */
 export function barCanAnswer(item: NotificationItem): boolean {
   if (item.state !== 'pending' || item.kind !== 'action_needed') return false
+  // HQ decided once what the bar may offer for this one; an older HQ sends nothing, and the rule below stands.
+  if (item.reach) return item.reach.places.bar === 'allow' && item.actions.includes(SAFE_ACTION) && item.actions.includes(OTHER_ACTION)
   if (item.owner_only || isSandboxGrantNotification(item) || item.metadata.dialog) return false
   if (!item.metadata.approval?.tool) return false
   return item.actions.includes(SAFE_ACTION) && item.actions.includes(OTHER_ACTION)

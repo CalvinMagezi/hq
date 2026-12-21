@@ -42,6 +42,15 @@ pub enum MachinesAction {
         #[arg(long)]
         kind: Option<String>,
     },
+    /// Show what could be given back on a computer's disk and what getting it back costs. It
+    /// removes nothing: ask HQ in chat to clean it, which asks you once
+    Clean {
+        /// The computer, as `hq machines list` names it (default: the only one that answers)
+        host: Option<String>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Remove a machine you no longer have
     Forget { id: String },
 }
@@ -84,6 +93,19 @@ pub fn run(config: &HqConfig, action: MachinesAction) -> Result<()> {
             }
             show(&db, false, &mut out)
         }
+        MachinesAction::Clean { host, json } => {
+            let host = match host {
+                Some(name) => hq_tools::agent_host::host(Some(&name))?,
+                None => hq_tools::helper_setup::only_reachable_host()?,
+            };
+            let reply = hq_tools::host_clean::look(&host)?;
+            if json {
+                writeln!(out, "{}", serde_json::to_string_pretty(&reply)?)?;
+            } else {
+                render_clean(&reply, &mut out)?;
+            }
+            Ok(())
+        }
         MachinesAction::Forget { id } => {
             if registry::forget(&db, &id)? {
                 writeln!(out, "Forgot {id}.")?;
@@ -93,6 +115,46 @@ pub fn run(config: &HqConfig, action: MachinesAction) -> Result<()> {
             Ok(())
         }
     }
+}
+
+fn render_clean(reply: &Value, out: &mut impl Write) -> Result<()> {
+    let host = reply["host"].as_str().unwrap_or("?");
+    match reply["free_gb"].as_f64() {
+        Some(free) => writeln!(
+            out,
+            "{host}: {free:.1} GB free (it keeps {:.0} GB). Could give back {}.",
+            reply["target_free_gb"].as_f64().unwrap_or(0.0),
+            reply["can_give_back"].as_str().unwrap_or("nothing")
+        )?,
+        None => writeln!(out, "{host}: free space unknown.")?,
+    }
+    for item in reply["items"].as_array().into_iter().flatten() {
+        writeln!(
+            out,
+            "  {:>12}  {}  [{}] ({})",
+            item["size"].as_str().unwrap_or("?"),
+            item["what"].as_str().unwrap_or("?"),
+            item["id"].as_str().unwrap_or("?"),
+            match item["getting_it_back_costs"].as_str() {
+                Some("download") => "downloaded again, uses data",
+                _ => "made again by compiling",
+            }
+        )?;
+    }
+    for kept in reply["kept"].as_array().into_iter().flatten() {
+        writeln!(
+            out,
+            "  kept: {} ({})",
+            kept["id"].as_str().unwrap_or("?"),
+            kept["why"].as_str().unwrap_or("?")
+        )?;
+    }
+    writeln!(out, "{}", reply["next"].as_str().unwrap_or(""))?;
+    writeln!(
+        out,
+        "This removed nothing. To clean, ask HQ in chat: it lists what goes and asks once."
+    )?;
+    Ok(())
 }
 
 fn show(db: &Database, json: bool, out: &mut impl Write) -> Result<()> {

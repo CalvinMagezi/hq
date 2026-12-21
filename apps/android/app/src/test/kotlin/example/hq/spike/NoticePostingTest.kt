@@ -29,7 +29,8 @@ class NoticePostingTest {
     private val nm get() = c.getSystemService(NotificationManager::class.java)
 
     @Before fun fresh() {
-        c.getSharedPreferences("alerts", Context.MODE_PRIVATE).edit().clear().commit()
+        // Details start on now; the cases below were written for the old start, so they say it out loud.
+        c.getSharedPreferences("alerts", Context.MODE_PRIVATE).edit().clear().putBoolean("show_details", false).commit()
         AlertPoster.forgetPostingState()
         keyguard(secure = true, locked = false)
     }
@@ -99,7 +100,20 @@ class NoticePostingTest {
         return s.windowed(n).any { hay.contains(it.joinToString(" ")) }
     }
 
-    @Test fun detailsAreOffUnlessTheOwnerTurnedThemOn() {
+    @Test fun detailsAreOnUnlessTheOwnerTurnedThemOff() {
+        c.getSharedPreferences("alerts", Context.MODE_PRIVATE).edit().clear().commit()
+        assertTrue(AlertPoster.showDetails(c))
+        // Still only while the phone is unlocked and has a secure lock.
+        assertTrue(AlertPoster.detailsNow(c))
+        keyguard(secure = true, locked = true)
+        assertFalse(AlertPoster.detailsNow(c))
+        keyguard(secure = false, locked = false)
+        assertFalse(AlertPoster.detailsNow(c))
+        AlertPoster.setShowDetails(c, false)
+        assertFalse(AlertPoster.showDetails(c))
+    }
+
+    @Test fun detailsAreOffWhenTheOwnerStoredThat() {
         assertFalse(AlertPoster.showDetails(c))
         c.getSharedPreferences("alerts", Context.MODE_PRIVATE).edit().putBoolean("allow_answers", true).commit()
         assertFalse(AlertPoster.showDetails(c))
@@ -440,6 +454,8 @@ class NoticePostingTest {
     }
 
     @Test fun withTheWatchOffNothingCountsAgainstTheWristHour() {
+        // A locked burst is one "N waiting" notice by default; this case is about each ask having its own notice.
+        AlertPoster.setLockAnswers(c, false)
         keyguard(secure = true, locked = true)
         val ids = (1..5).map { "g$it" }
         AlertPoster.post(c, ids.associateWith { askItem(it) }, ids, 5)

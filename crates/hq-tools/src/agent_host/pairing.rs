@@ -276,8 +276,7 @@ pub fn add_host_at(
 pub fn add_host(join_code: &str, gateway_addr: Option<&str>, replace: bool) -> Result<Added> {
     let gateway = match gateway_addr {
         Some(addr) => addr.to_string(),
-        None => tailscale_ip()
-            .context("could not find this machine's tailnet address; pass it explicitly")?,
+        None => tailscale_ip().context(NO_TAILNET)?,
     };
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -316,13 +315,34 @@ pub fn check_host(name: &str) -> serde_json::Value {
     }
 }
 
+/// Said when the older ssh route cannot find a tailnet. A computer no longer needs one: the
+/// bridge pairs by key and sets the computer up as a host in one command.
+pub const NO_TAILNET: &str = "could not find this machine's tailnet address. You do not need a tailnet to add a computer: run `hq bridge pair` on it (or `hq bridge join` with the phone's link), which pairs it and sets it up as a helper host, see docs/JOIN_A_MACHINE.md. Pass the address explicitly only for the older ssh route";
+
 /// What to check when a host does not answer, for the transport the host is configured with.
 fn unreachable_hint(name: &str) -> &'static str {
-    let tcp = hq_core::config::HqConfig::load_cached()
+    let (tcp, bridge) = hq_core::config::HqConfig::load_cached()
         .ok()
-        .and_then(|c| c.agent_host.hosts.get(name).map(|h| h.transport))
-        == Some(hq_core::config::HostTransport::Tcp);
-    if tcp {
+        .and_then(|c| {
+            c.agent_host.hosts.get(name).map(|h| {
+                let loopback = h
+                    .addr
+                    .as_deref()
+                    .and_then(|a| a.parse::<std::net::SocketAddr>().ok())
+                    .is_some_and(|a| a.ip().is_loopback());
+                (h.transport == hq_core::config::HostTransport::Tcp, loopback)
+            })
+        })
+        .unwrap_or((false, false));
+    hint_for(tcp, bridge)
+}
+
+/// The hint for a host reached over `tcp`, where `bridge` says its address is a loopback forward.
+fn hint_for(tcp: bool, bridge: bool) -> &'static str {
+    if tcp && bridge {
+        // A bridge host: the address is a loopback forward that `hq bridge serve` keeps open.
+        "check that `hq bridge serve` runs on both this server and the machine (`hq bridge ping <peer id>` tests the path), that the machine offers its gate (`agent_host.gate_listen`; restart `hq bridge serve` there after turning it on), and that `hq host serve` runs on the machine. The bridge needs neither Tailscale nor ssh"
+    } else if tcp {
         "check that the tunnel is up, that `hq host serve` runs there with agent_host.gate_listen set, that this server's key was added there with `hq host authorize --gate-key`, and that this server's tunnel address is in gate_allowed_sources"
     } else {
         "check that `hq host install` ran on the machine, that its `hq host authorize` command was run, that the machine is on the same tailnet, and that its sshd is running"

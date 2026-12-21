@@ -20,6 +20,24 @@ pub const DEFAULT_MIN_FREE_GIB: f64 = 15.0;
 pub const LOW_BATTERY_PERCENT: u8 = 20;
 /// A temperature at or above this many degrees Celsius is a breach.
 pub const HOT_CELSIUS: f32 = 90.0;
+/// Programs worth knowing about on a machine HQ may start helpers on. A host looks for these on
+/// its own search path, and a reader that shows tool names shows only these, so a machine cannot
+/// put a word of its own choosing in front of a model.
+pub const KNOWN_PROGRAMS: &[&str] = &[
+    "claude",
+    "codex",
+    "copilot",
+    "gemini",
+    "cursor-agent",
+    "agy",
+    "pi",
+    "gh",
+    "git",
+    "cargo",
+    "node",
+    "bun",
+    "docker",
+];
 /// Most volumes and processes one report carries.
 pub const MAX_DISKS: usize = 8;
 pub const MAX_PROCESSES: usize = 5;
@@ -39,7 +57,7 @@ impl Disk {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Power {
     /// Battery charge, when the machine has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -47,7 +65,29 @@ pub struct Power {
     /// Whether the machine is drawing from a charger or the mains. A desktop is always `true`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_charger: Option<bool>,
+    /// How the battery is doing, one word: `good`, `overheat`, `dead`, `over_voltage`, `failure`
+    /// or `cold`. A phone says it (Android reports it); a computer does not yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub health: Option<String>,
+    /// What is charging it, one word: `ac`, `usb`, `wireless` or `none`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub charge_type: Option<String>,
+    /// The machine's own battery saver is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saver: Option<bool>,
 }
+
+/// The words a battery's health may be told in. Anything else is dropped.
+pub const BATTERY_HEALTH_WORDS: &[&str] = &[
+    "good",
+    "overheat",
+    "dead",
+    "over_voltage",
+    "failure",
+    "cold",
+];
+/// The words a charge source may be told in.
+pub const CHARGE_TYPE_WORDS: &[&str] = &["ac", "usb", "wireless", "none"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -104,7 +144,7 @@ pub struct HqHost {
     pub agents_working: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct MachineFacts {
     pub schema: u32,
     /// `macos`, `linux` or `android`.
@@ -134,6 +174,11 @@ pub struct MachineFacts {
     pub installed: Vec<String>,
     #[serde(default)]
     pub top_processes: Vec<Process>,
+    /// When each group (`power`, `thermal`, `memory`, `network`, `disks`) was measured, unix
+    /// seconds, where that differs from `taken_at`. A phone's app and its hub measure on different
+    /// clocks, so one report can mix readings of different ages. Empty means all at `taken_at`.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub parts_at: std::collections::BTreeMap<String, i64>,
 }
 
 /// What the machine is held to. One list for every machine today; a per-machine spec is later work.
@@ -254,6 +299,7 @@ mod tests {
             power: Some(Power {
                 battery_percent: Some(80),
                 on_charger: Some(true),
+                ..Default::default()
             }),
             thermal: None,
             memory: Some(Memory {
@@ -266,6 +312,7 @@ mod tests {
             hq: None,
             installed: vec![],
             top_processes: vec![],
+            ..Default::default()
         }
     }
 
@@ -309,11 +356,13 @@ mod tests {
         f.power = Some(Power {
             battery_percent: Some(12),
             on_charger: Some(true),
+            ..Default::default()
         });
         assert!(f.breaches(&Targets::default()).is_empty());
         f.power = Some(Power {
             battery_percent: Some(12),
             on_charger: Some(false),
+            ..Default::default()
         });
         assert_eq!(
             f.breaches(&Targets::default())[0].kind,
@@ -323,6 +372,7 @@ mod tests {
         f.power = Some(Power {
             battery_percent: Some(12),
             on_charger: None,
+            ..Default::default()
         });
         assert!(f.breaches(&Targets::default()).is_empty());
     }

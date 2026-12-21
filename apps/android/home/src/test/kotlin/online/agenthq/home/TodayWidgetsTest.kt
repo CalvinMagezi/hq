@@ -156,4 +156,23 @@ class TodayWidgetsTest {
         val parsed = HqState.parse(json, now)!!
         assertEquals(listOf(HqAsk("n1", "Pick", "next", listOf(HqAskChoice("a", "Go")))), parsed.askItems)
     }
+
+    @Test fun aCardHqJudgedKeepsItsWholeLineAndItsWord() {
+        val whole = "Claude wants to run task_delete " + "x".repeat(200)
+        val judged = state.copy(approvalItems = listOf(HqApproval("val_9", "HQ", whole, "decline"), HqApproval("val_8", "HQ", longText)))
+        val rows = todayWidgetRows(judged, locked = false, now, TodayWidgetVisibility())!!.approvals
+        // What HQ judged is shown whole (within the line it sent), so allowing it is allowing what was read.
+        assertEquals(whole, rows[0].summary)
+        assertEquals("decline", rows[0].reach)
+        // A card it did not judge keeps the short summary and both buttons.
+        assertTrue(rows[1].summary.length <= APPROVAL_SUMMARY_MAX)
+        assertNull(rows[1].reach)
+    }
+
+    @Test fun theLaunchersWordIsReadFromTheStateAndAnUnknownWordIsDropped() {
+        val json = """{"v":1,"bridge":"linked","agents":[],"approvals":2,"updatedAt":$now,
+            "approvalItems":[{"id":"a","helper":"HQ","summary":"s","reach":"open"},{"id":"b","helper":"HQ","summary":"s","reach":"sure"},{"id":"c","helper":"HQ","summary":"s"}]}"""
+        val parsed = HqState.parse(json, now)!!
+        assertEquals(listOf("open", null, null), parsed.approvalItems.map { it.reach })
+    }
 }

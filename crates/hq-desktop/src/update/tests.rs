@@ -1,3 +1,4 @@
+use super::arch::{TEST_ARCH, thin_header};
 use super::channel::tests::{Signer, description};
 use super::fetch::Fut;
 use super::files::{APP_EXE, PACKED_APP, System, beside};
@@ -60,18 +61,16 @@ impl Runner for FakeRun {
 
 fn tgz(dir: &Path, name: &str, src: &Path, item: &str) -> Vec<u8> {
     let out = dir.join(name);
-    System
-        .run(
-            Path::new("tar"),
-            &[
-                "-czf".into(),
-                out.clone().into(),
-                "-C".into(),
-                src.into(),
-                item.into(),
-            ],
-        )
+    let status = std::process::Command::new("tar")
+        .env("COPYFILE_DISABLE", "1")
+        .arg("-czf")
+        .arg(&out)
+        .arg("-C")
+        .arg(src)
+        .arg(item)
+        .status()
         .unwrap();
+    assert!(status.success());
     std::fs::read(out).unwrap()
 }
 
@@ -105,21 +104,33 @@ fn world() -> World {
 
 /// A fake release N signed by `signer`, with a real app tarball and hq tarball.
 fn release(w: &World, signer: &Signer, n: u64, seq: u64) -> (HashMap<String, Vec<u8>>, String) {
+    release_with_binaries(w, signer, n, seq, TEST_ARCH, TEST_ARCH)
+}
+
+fn release_with_binaries(
+    w: &World,
+    signer: &Signer,
+    n: u64,
+    seq: u64,
+    app_arch: Arch,
+    hq_arch: Arch,
+) -> (HashMap<String, Vec<u8>>, String) {
     let src = w.root.join(format!("src{n}"));
     std::fs::create_dir_all(src.join(PACKED_APP).join("Contents/MacOS")).unwrap();
-    std::fs::write(src.join(PACKED_APP).join(APP_EXE), format!("app {n}")).unwrap();
-    std::fs::write(src.join("hq"), format!("hq {n}")).unwrap();
+    std::fs::write(src.join(PACKED_APP).join(APP_EXE), thin_header(app_arch)).unwrap();
+    std::fs::write(src.join("hq"), thin_header(hq_arch)).unwrap();
     let app = tgz(&w.root, &format!("app{n}.tgz"), &src, PACKED_APP);
     let hq = tgz(&w.root, &format!("hq{n}.tgz"), &src, "hq");
-    let mut d = description(n, seq);
+    let mut d = description(n, seq, TEST_ARCH);
     d.app.sha256 = files_sha(&app);
     d.app.size = app.len() as u64;
     d.hq.sha256 = files_sha(&hq);
     d.hq.size = hq.len() as u64;
     let body = serde_json::to_vec(&d).unwrap();
-    let chan = format!("{BASE}/acme/hq/releases/download/channel-main/desktop-channel.json");
+    let name = TEST_ARCH.channel();
+    let chan = format!("{BASE}/acme/hq/releases/download/channel-main/{name}");
     let mut m = HashMap::new();
-    m.insert(format!("{chan}.minisig"), signer.sign(&body));
+    m.insert(format!("{chan}.minisig"), signer.sign(&body, name));
     m.insert(chan, body);
     m.insert(d.app.url.clone(), app);
     m.insert(d.hq.url.clone(), hq);
@@ -133,7 +144,7 @@ fn files_sha(b: &[u8]) -> String {
 }
 
 fn updater(w: &World, signer: &Signer, build: Build, net: FakeNet, version: String) -> Updater {
-    Updater::new(
+    Updater::with_arch(
         Options {
             base_url: BASE.into(),
             repo: "acme/hq".into(),
@@ -151,6 +162,7 @@ fn updater(w: &World, signer: &Signer, build: Build, net: FakeNet, version: Stri
             version,
             calls: Mutex::new(Vec::new()),
         }),
+        TEST_ARCH,
     )
 }
 
@@ -195,12 +207,12 @@ async fn a_newer_release_is_staged_then_one_tap_installs_it() {
     assert_eq!(applied.version, "0.9.1-main.1003");
     assert!(applied.failed.is_empty(), "{:?}", applied.failed);
     assert_eq!(
-        std::fs::read_to_string(w.bundle.join(APP_EXE)).unwrap(),
-        "app 1003"
+        std::fs::read(w.bundle.join(APP_EXE)).unwrap(),
+        thin_header(TEST_ARCH)
     );
     assert_eq!(
-        std::fs::read_to_string(w.home.join("bin/hq")).unwrap(),
-        "hq 1003"
+        std::fs::read(w.home.join("bin/hq")).unwrap(),
+        thin_header(TEST_ARCH)
     );
     assert_eq!(
         std::fs::read_to_string(w.home.join("bin/hq.previous")).unwrap(),
@@ -291,7 +303,7 @@ async fn a_damaged_download_or_a_wrong_hq_stages_nothing() {
     let w = world();
     let s = Signer::new(3);
     let (mut files, version) = release(&w, &s, 1003, 77);
-    let d = description(1003, 77);
+    let d = description(1003, 77, TEST_ARCH);
     files.insert(d.app.url.clone(), b"not the app".to_vec());
     let u = updater(
         &w,
@@ -320,10 +332,102 @@ async fn a_damaged_download_or_a_wrong_hq_stages_nothing() {
 }
 
 #[tokio::test]
+async fn signed_tarballs_with_the_wrong_cpu_cannot_stage() {
+    let w = world();
+    let s = Signer::new(3);
+    for (app, hq) in [(Arch::Aarch64, TEST_ARCH), (TEST_ARCH, Arch::Aarch64)] {
+        let (files, version) = release_with_binaries(&w, &s, 1003, 77, app, hq);
+        let u = updater(&w, &s, Build::new(None, None), net(files), version);
+        assert!(u.check().await.unwrap_err().contains("x86_64 Mach-O"));
+        assert!(files::staged(&w.bundle).is_none());
+        assert!(u.apply(None, 501).is_err());
+    }
+}
+
+#[tokio::test]
+async fn a_rejected_app_does_not_change_the_hq_for_an_older_stage() {
+    let w = world();
+    let s = Signer::new(3);
+    let (files, version) = release(&w, &s, 1003, 77);
+    let u = updater(&w, &s, Build::new(None, None), net(files), version);
+    assert!(u.check().await.unwrap());
+    let old = files::staged(&w.bundle).unwrap();
+    let (files, version) = release_with_binaries(&w, &s, 1004, 78, Arch::Aarch64, TEST_ARCH);
+    let u = updater(&w, &s, Build::new(None, None), net(files), version);
+    assert!(u.check().await.unwrap_err().contains("x86_64 Mach-O"));
+    assert_eq!(files::staged(&w.bundle), Some(old));
+    assert_eq!(u.apply(None, 501).unwrap().version, "0.9.1-main.1003");
+}
+
+#[tokio::test]
+async fn a_check_prunes_interrupted_downloads_but_keeps_the_current_stage() {
+    let w = world();
+    let s = Signer::new(3);
+    let (files, version) = release(&w, &s, 1003, 77);
+    let u = updater(&w, &s, Build::new(None, None), net(files), version);
+    assert!(u.check().await.unwrap());
+
+    let root = w.desktop.join("update");
+    let stale = root.join("1004-78");
+    let unrelated = w.desktop.join("unrelated");
+    std::fs::create_dir(&stale).unwrap();
+    std::fs::write(stale.join("partial"), b"download").unwrap();
+    std::fs::create_dir(&unrelated).unwrap();
+    let note = root.join("note");
+    std::fs::write(&note, b"keep").unwrap();
+    let receipt = files::staged(&w.bundle).unwrap();
+    let kept = [
+        beside(&w.bundle, ".new.json"),
+        beside(&w.bundle, ".new").join(APP_EXE),
+        receipt.hq,
+        note,
+        w.home.join("bin/hq"),
+        w.bundle.join(APP_EXE),
+    ]
+    .map(|path| {
+        let bytes = std::fs::read(&path).unwrap();
+        (path, bytes)
+    });
+
+    let offline = updater(
+        &w,
+        &s,
+        Build::new(None, None),
+        net(HashMap::new()),
+        String::new(),
+    );
+    assert!(offline.check().await.unwrap_err().contains("HTTP 404"));
+    assert!(!stale.exists());
+    assert!(unrelated.is_dir());
+    for (path, bytes) in kept {
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+    }
+}
+
+#[tokio::test]
+async fn a_wrong_cpu_in_a_preexisting_stage_cannot_replace_either_binary() {
+    let w = world();
+    let s = Signer::new(3);
+    let (files, version) = release(&w, &s, 1003, 77);
+    let u = updater(&w, &s, Build::new(None, None), net(files), version);
+    assert!(u.check().await.unwrap());
+    let hq = files::staged(&w.bundle).unwrap().hq;
+    let app = beside(&w.bundle, ".new").join(APP_EXE);
+    for path in [hq, app] {
+        std::fs::write(&path, thin_header(Arch::Aarch64)).unwrap();
+        assert!(u.apply(None, 501).unwrap_err().contains("x86_64 Mach-O"));
+        assert_eq!(std::fs::read(w.home.join("bin/hq")).unwrap(), b"old hq");
+        assert_eq!(std::fs::read(w.bundle.join(APP_EXE)).unwrap(), b"old app");
+        assert!(!w.home.join("bin/hq.previous").exists());
+        std::fs::write(path, thin_header(TEST_ARCH)).unwrap();
+    }
+}
+
+#[tokio::test]
 async fn a_replayed_older_description_is_refused() {
     let w = world();
     let s = Signer::new(3);
-    std::fs::write(w.desktop.join("update-seen.json"), r#"{"seq":100}"#).unwrap();
+    std::fs::write(w.desktop.join("update-seen-x86_64.json"), r#"{"seq":100}"#).unwrap();
     let (files, version) = release(&w, &s, 1003, 77);
     let u = updater(
         &w,

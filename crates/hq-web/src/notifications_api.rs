@@ -245,6 +245,11 @@ pub(crate) struct NotificationItem {
     /// other item and from an older HQ, which the phone then words itself.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) notice_words: Option<serde_json::Value>,
+    /// For a waiting plain approval: what each place may offer (`places`: app, home, shade, bar, desktop,
+    /// lock, wrist, each `allow`, `decline` or `open`) and the one plain `line` of the whole request, decided
+    /// once by `approval_reach`. Absent for anything else and from an older HQ, which each screen then judges itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) reach: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -286,6 +291,10 @@ pub(crate) struct NotificationActionRequest {
     /// For `snooze` on a reminder: the time to ring again, in epoch seconds. Wins over `minutes`.
     #[serde(default)]
     pub(crate) until: Option<i64>,
+    /// `lock` when the owner answered from a locked phone's notice: the server then allows only what
+    /// `lock_guard` lets a locked phone allow. Absent for every other answer.
+    #[serde(default)]
+    pub(crate) from: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -493,7 +502,7 @@ fn notification_from_row(
                 .or_else(|| crate::notice_words::notice_for(approval.as_ref(), dialog.as_ref()))
         })
         .flatten();
-    Ok(NotificationItem {
+    let mut item = NotificationItem {
         id: format!("val_{id}"),
         kind,
         category: category.to_string(),
@@ -537,7 +546,10 @@ fn notification_from_row(
         chat,
         expired_reason: row.get(23)?,
         notice_words,
-    })
+        reach: None,
+    };
+    item.reach = crate::approval_reach::reach_json(&item, Utc::now());
+    Ok(item)
 }
 
 /// Collect value-bus items from the SQLite database, each with the extra facts its card shows.
@@ -1026,6 +1038,10 @@ pub(crate) async fn notification_action_handler(
     // An answer from a phone or browser is the owner being here, whatever card it was for.
     crate::owner_seen::note(&state, "answer", hq_db::owner_presence::KIND_ANSWER);
     if let Err(e) = refuse_unanswered_dialog(&state.db, val_id, &body.action) {
+        return e.into_response();
+    }
+    if let Err(e) = crate::lock_guard::guard(&state.db, val_id, &body.action, body.from.as_deref())
+    {
         return e.into_response();
     }
     if let Err(e) = crate::desk_cap_api::guard(&state.db, val_id, &body.action) {
