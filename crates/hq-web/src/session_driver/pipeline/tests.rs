@@ -812,6 +812,38 @@ async fn a_start_that_fails_is_named_and_skipped() {
     assert!(lines[0].contains("Could not start"));
 }
 
+#[tokio::test]
+async fn queued_work_waits_for_power_and_starts_when_the_charger_is_back() {
+    let (db, card) = world();
+    grant_repo(&db);
+    new_task(&db, "tk-0", "task 0");
+    let ops = FakeOps {
+        db: Some(db.clone()),
+        ..FakeOps::default()
+    };
+    let report = |on_charger: bool, at: i64| {
+        let facts = json!({
+            "schema": 1, "platform": "macos", "taken_at": at,
+            "power": { "battery_percent": 12, "on_charger": on_charger }
+        });
+        hq_tools::machines::record_device_facts(&db, "laptop", "laptop", &facts, at).unwrap();
+    };
+    report(false, NOW);
+    let lines = slots::refill_from_queue(&ctx(&db, &ops, 3), &card, "in-1").await;
+    assert!(ops.calls_to(SPAWN_TOOL).is_empty());
+    assert!(
+        lines.len() == 1 && lines[0].contains("laptop: battery at 12%"),
+        "{lines:?}"
+    );
+    let wait = hq_db::refill_waits::due(&db, i64::MAX).unwrap().remove(0);
+    report(true, wait.next_at);
+    let started = slots::retry_one(&ctx_at(&db, &ops, wait.next_at), &wait).await;
+    assert!(
+        started.iter().any(|l| l.starts_with("Started")),
+        "{started:?}"
+    );
+}
+
 const NO_LANE: &str = "no agent can take code work right now: codex (at its quota block line), claude-code (resting for about 40 more minutes: login). Name one with harness, or fix the first";
 
 #[tokio::test]

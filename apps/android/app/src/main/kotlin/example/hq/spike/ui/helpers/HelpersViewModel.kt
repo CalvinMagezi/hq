@@ -429,11 +429,6 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = fixed
     }
 
-    /** Opens a helper that is waiting for the owner on its question; used when an alert or a card points here. */
-    fun openAsking() {
-        _state.value.cards.firstOrNull { it.state == HelperState.NeedsOk }?.let { open(it.id) }
-    }
-
     suspend fun refresh() = refreshLock.withLock {
         val started = generation
         val rows = try { client.helpers() } catch (e: HqUnavailable) { null }

@@ -14,6 +14,30 @@ const DEFAULT_PAGE_LINES: usize = 400;
 /// The fewest bytes of note text a page may hold, however many fields the result carries.
 const MIN_PAGE_BYTES: usize = 1_500;
 
+/// Other notes with the file name `path` asks for, when nothing is at `path` itself.
+fn same_name_elsewhere(vault: &std::path::Path, path: &str) -> Vec<String> {
+    if vault.join(path).exists() {
+        return Vec::new();
+    }
+    let name = |p: &str| p.rsplit('/').next().unwrap_or(p).to_lowercase();
+    let mut wanted = name(path);
+    if !wanted.ends_with(".md") {
+        wanted.push_str(".md");
+    }
+    let walked = hq_vault::walk::walk(vault, false);
+    walked
+        .notes
+        .into_iter()
+        .map(|n| n.rel)
+        .chain(walked.attachments)
+        .filter(|rel| name(rel) == wanted)
+        .take(MAX_SAME_NAME)
+        .collect()
+}
+
+/// Most places named when a missing note's name is found elsewhere.
+const MAX_SAME_NAME: usize = 3;
+
 /// Read a single note by relative path with line slicing options.
 pub struct VaultReadTool {
     vault: Arc<VaultClient>,
@@ -76,8 +100,19 @@ impl HqTool for VaultReadTool {
         let vault = self.vault.clone();
         let path_owned = path.to_string();
         // One read of the file gives the note and the text the hash is taken from.
-        let (note, raw) =
-            tokio::task::spawn_blocking(move || vault.read_note_with_raw(&path_owned)).await??;
+        let (note, raw) = tokio::task::spawn_blocking(move || {
+            vault.read_note_with_raw(&path_owned).map_err(|e| {
+                match same_name_elsewhere(vault.vault_path(), &path_owned) {
+                    found if found.is_empty() => e,
+                    found => anyhow::anyhow!(
+                        "no note at '{path_owned}'. It may have moved: a note with that name is \
+                         at '{}'.",
+                        found.join("', '")
+                    ),
+                }
+            })
+        })
+        .await??;
 
         let lines: Vec<&str> = note.content.lines().collect();
         let total_lines = lines.len();

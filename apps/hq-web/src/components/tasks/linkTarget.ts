@@ -52,6 +52,11 @@ export function linkTarget(link: Pick<TaskLinkItem, 'kind' | 'ref' | 'linked_tas
         ? { kind: 'web', href: `https://github.com/${repo}/commit/${sha}` }
         : { kind: 'none' }
     }
+    // Ids of a message, a calendar event or a document say nothing HQ can open.
+    case 'email':
+    case 'event':
+    case 'doc':
+      return { kind: 'none' }
   }
 }
 

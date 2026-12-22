@@ -214,7 +214,8 @@ how to move an existing connection to a narrower one are in `docs/security/CONNE
 
 - Settings, Claude connector: the connector URL, the window, connected clients (disconnect one),
   **Disconnect all**, and recent calls.
-- `hq connector status | arm [--minutes N] | disarm | grants [--all] | revoke <id> | off | log`.
+- `hq connector status | arm [--minutes N] | disarm | grants [--all] | revoke <id> | off | log`,
+  and `hq connector client add | list | remove` for apps other than Claude (next section).
 - `off` and **Disconnect all** revoke every connection, cancel approvals in flight and close the
   window. `mcp_connector.enabled: false` removes the endpoints entirely.
 
@@ -228,6 +229,30 @@ Refresh tokens are signed with a key kept on the connection's own record, which 
 That is what lets a phone that takes over HQ from a recent copy accept a refresh token its predecessor
 issued after the copy, so a move does not make Claude ask to connect again. A connection made, or revoked,
 in the last 15 minutes before an unplanned move is the exception.
+
+## Gemini, ChatGPT and other apps
+
+Claude names itself with a published metadata document. Other apps do not, so you make each one a
+client by hand and paste its details into the app. Nothing registers itself, and nothing here is
+turned on until you run these steps.
+
+1. In the app, open its custom connector or MCP server settings and read the callback address it
+   shows for you. Copy it exactly.
+2. `hq connector client add Gemini --redirect-uri <that address>`. HQ prints a client id
+   (`hqclient_...`) and a secret (`hqs_...`) once, and the server URL. HQ keeps only a hash of the
+   secret, so a lost secret means removing the client and adding a new one. Add `--no-secret` only
+   for an app that cannot send one.
+3. In the app, paste the server URL, then the client id and secret under its advanced or additional
+   settings. HQ takes the secret in the form or in a Basic header, whichever the app sends.
+4. `hq connector arm`, press Connect in the app, and approve it on HQ's consent page, where you
+   choose what it may do. Pick Notes and tasks, or Read only, until you have watched it work.
+5. `hq connector client list` shows what you added. `hq connector client remove <id>` removes it
+   and disconnects everything it was granted. `hq connector revoke <grant id>` ends one connection.
+
+The public edge is a second gate. `deploy/Caddyfile.connector` admits only Anthropic's address
+range, so a Gemini or ChatGPT call is turned away there before HQ sees it. You decide whether to
+add that app's addresses or drop the two `@outside` lines (the OAuth checks are what protect HQ);
+this is a change to your own server and HQ does not make it for you.
 
 ## Troubleshooting
 
