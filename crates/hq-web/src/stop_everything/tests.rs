@@ -56,6 +56,8 @@ fn it_takes_back_every_permission_of_every_chat_and_declines_what_waits() {
     hq_db::owner_command_grants::grant(&db, "web:b", "mac", "/w", "cargo test", 3600).unwrap();
     hq_db::owner_folder_grants::grant(&db, "web:a", "/w", 3600).unwrap();
     hq_db::folder_grants::grant(&db, "mac", "/work", "connector").unwrap();
+    db.with_conn(|c| hq_db::helper_waits::note(c, "web:a", Some("{}"), false, false, now))
+        .unwrap();
     let live = sandbox_row(&db, "s1", sandbox::ACTIVE, now);
     let asked = sandbox_row(&db, "s2", sandbox::PENDING, now);
     let rule = sandbox_row(&db, "task:T-1", sandbox::ACTIVE, now);
@@ -79,6 +81,7 @@ fn it_takes_back_every_permission_of_every_chat_and_declines_what_waits() {
     let question = waiting_item(&db, "notify_owner", ValueKind::ActionNeeded, "q-1");
 
     let report = run(&db);
+    assert_eq!(report.waiting_starts, 1);
 
     assert_eq!(report.commands, 2);
     assert_eq!(report.folders, 2);

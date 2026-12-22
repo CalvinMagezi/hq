@@ -72,8 +72,19 @@ async fn a_prompt_is_posted_in_the_topic_chat_and_a_stop_is_reported_once() {
     assert_eq!(asked[0].message.content, "fix the contact form");
     assert_eq!(asked[0].meta.as_ref().unwrap()["source"]["kind"], "hq");
 
+    let waiting = |state: &WsState| {
+        state
+            .db
+            .with_conn(|c| hq_db::helper_waits::waiting(c, &topic_chat))
+            .unwrap()
+    };
+    state
+        .db
+        .with_conn(|c| hq_db::helper_waits::note(c, &topic_chat, Some("{}"), false, false, 1))
+        .unwrap();
     stop_chat_turn(&state, &topic_chat).await;
     stop_chat_turn(&state, &topic_chat).await;
+    assert!(!waiting(&state), "a stopped chat starts nothing later");
 
     let said: Vec<String> = lines_in(&state, &main)
         .into_iter()
@@ -215,6 +226,14 @@ async fn the_line_waits_for_the_helpers_the_reply_started() {
         })
         .unwrap();
     let done = reply(&state, &topic_chat, "The form sends now.", Value::Null);
+    state
+        .db
+        .with_conn(|c| hq_db::helper_waits::note(c, &topic_chat, Some("{}"), false, false, 1))
+        .unwrap();
+    // A helper still waiting for a slot is work not done.
+    report(&state.db, &state.tx, &topic_chat, Some(&done), finished);
+    assert!(lines_in(&state, &main).is_empty());
+    state.db.with_conn(hq_db::helper_waits::clear_all).unwrap();
     report(&state.db, &state.tx, &topic_chat, Some(&done), finished);
     let said = lines_in(&state, &main);
     assert_eq!(said.len(), 1);

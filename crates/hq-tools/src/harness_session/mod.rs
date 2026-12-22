@@ -28,6 +28,7 @@ pub mod desktop_adopt;
 pub mod envelope;
 mod helper_wait;
 pub use delegator::{Delegator, install_delegator};
+pub use helper_wait::{Waited, start_waiting};
 mod parent_reporter;
 pub use helper_guide::HELPER_GUIDE;
 pub use parent_reporter::{ParentReporter, install_parent_reporter};

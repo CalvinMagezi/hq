@@ -189,6 +189,11 @@ pub(super) enum End {
     Stopped,
 }
 
+/// Whether a helper of this chat is at work or still waiting for a slot.
+fn helpers_pending(c: &rusqlite::Connection, thread_id: &str) -> anyhow::Result<bool> {
+    Ok(dispatch::helpers_working(c, thread_id)? > 0 || hq_db::helper_waits::waiting(c, thread_id)?)
+}
+
 /// Posts the line in the main chat if the chat that just ended a reply had a prompt open.
 pub(super) fn report(
     db: &hq_db::Database,
@@ -203,9 +208,7 @@ pub(super) fn report(
         }
         // A reply that only started helpers is not the answer: the line waits for the reply that
         // comes after them.
-        if matches!(end, End::Finished { waiting: false })
-            && dispatch::helpers_working(c, thread_id)? > 0
-        {
+        if matches!(end, End::Finished { waiting: false }) && helpers_pending(c, thread_id)? {
             return Ok(None);
         }
         let Some(topic) = topic_chats::topic_of(c, thread_id)? else {
@@ -282,7 +285,7 @@ pub(crate) async fn sweep(state: &WsState) {
         .with_conn(|c| {
             let mut due = Vec::new();
             for thread_id in dispatch::open_threads(c)? {
-                if dispatch::helpers_working(c, &thread_id)? == 0
+                if !helpers_pending(c, &thread_id)?
                     && dispatch::quiet_since(c, &thread_id, &before)?
                 {
                     let last = hq_db::chat::get_messages(c, &thread_id, 1)?.pop();

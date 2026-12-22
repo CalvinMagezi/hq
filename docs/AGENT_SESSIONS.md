@@ -816,7 +816,9 @@ starts still in flight. The check lives in `harness_session/admit.rs` and is mad
 (`tests/spawn_choke_point.rs`). A start past it fails with "no helper slot is free" and nothing is
 started; the pipeline's refill queue retries such a start, and an in-process sub-agent waits in line
 (up to 15 minutes, then it reports itself blocked). The `spawn_limits` and `teams` caps still apply
-below it.
+below it. A start from the main chat or a topic chat that meets the ceiling waits in line, and HQ
+runs it by itself when a slot frees (`harness_session/helper_wait.rs`, section 11 of
+`docs/TOPICS_CONTRACT.md`).
 
 A delegation (`agent_delegate`, or a spawn made from inside a session) now goes through the same
 quota plan and per-lane caps as a plain start: a lane at its block line, or full, is passed over for

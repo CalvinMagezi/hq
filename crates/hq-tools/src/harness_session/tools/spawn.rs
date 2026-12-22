@@ -273,7 +273,31 @@ impl HqTool for HarnessSessionSpawnTool {
             None => hq_core::types::ValidationResult::ok(),
         }
     }
-    async fn execute(&self, mut args: Value) -> Result<Value> {
+    async fn execute(&self, args: Value) -> Result<Value> {
+        // Kept as asked: a start that finds every slot taken is run again from these words.
+        let asked = args.clone();
+        let thread = self.chat.as_ref().map(|c| c.thread.as_str());
+        self.run(args)
+            .await
+            .map_err(|e| crate::harness_session::helper_wait::queue(&self.db, thread, &asked, e))
+    }
+}
+
+/// Runs a start that waited in line for a slot, as `chat`. It passes every check a start passes.
+pub(in crate::harness_session) async fn run_waiting_start(
+    db: Arc<Database>,
+    chat: crate::harness_session::WatchingChat,
+    args: Value,
+) -> Result<Value> {
+    let tool = HarnessSessionSpawnTool {
+        db,
+        chat: Some(chat),
+    };
+    tool.run(args).await
+}
+
+impl HarnessSessionSpawnTool {
+    async fn run(&self, mut args: Value) -> Result<Value> {
         if crate::harness_session::job_card::requested(&args) {
             let (card, branch) = crate::harness_session::job_card::admit(
                 &self.db,
@@ -648,9 +672,7 @@ impl HarnessSessionSpawnTool {
         };
         let note = folder.into_inner().unwrap_or_else(|e| e.into_inner()).1;
         drop(slot);
-        let thread = self.chat.as_ref().map(|c| c.thread.as_str());
-        let mut report =
-            report.map_err(|e| crate::harness_session::helper_wait::queue(&self.db, thread, e))?;
+        let mut report = report?;
         // A session added to a team (`team: <root>`) carries the team's id.
         if let (Some((root, _)), Some(id)) = (&team, report["session_id"].as_str())
             && let Some(team_id) = crate::harness_session::admit::join_team(&self.db, root, id)
@@ -799,11 +821,7 @@ impl HarnessSessionSpawnTool {
             &self.db,
             cfg.agent_host.live_helper_ceiling(),
             None,
-        )
-        .map_err(|e| {
-            let thread = self.chat.as_ref().map(|c| c.thread.as_str());
-            crate::harness_session::helper_wait::queue(&self.db, thread, e)
-        })?;
+        )?;
         let watch = self.chat.as_ref().map(|c| c.new_watch());
         let report = match env_override {
             Some(env) => {
