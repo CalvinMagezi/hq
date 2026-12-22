@@ -272,18 +272,20 @@ the guard test bans `innerHTML`, `eval`, `fetch` and sockets in its sources.
 
 What is new here is that the window can run commands as you, which is what a terminal is.
 
-- **Notices for approvals that wait in HQ.** Every six seconds, from this computer's own HQ only (`HubRead::Pending`,
-  a GET of the pending list, under the same token and proof as every other read; nothing for a paired hub), the app
-  looks for a plain approval that is waiting and under fifteen minutes old (an item with a `reach`, see
-  `docs/security/OWNER_APPROVAL.md`, "Where an approval can be answered"). If HQ's window is not the one with the
-  keyboard and the owner has not turned notices off, it shows a macOS notice once per approval: HQ's fixed label for the
-  kind of ask and its risk ("Delete a task", "Needs your OK, High risk"), never the request's arguments, a path or any
-  word a model wrote (`hq_desktop::approval_notices`, tested for that). Three or more at once are one line with a
-  count. A click opens that approval's page (`/inbox/<id>`, one of the paths `open_main_window` already allows) or the
-  Inbox for a group, where the banner, the card and the desk bar answer it. The notice has **no Allow or Decline
-  button**: this computer's notice is a place of general words, and a button on a notification needs a real Mac to
-  test; until then every answer is given in HQ. When the approval is answered anywhere, the notice is taken away.
-  Nothing goes to HQ, a phone or the network. Not tried on a Mac yet.
+- **Notices for what waits in HQ.** From this computer's own HQ every six seconds, or from a paired hub when it
+  says something changed and otherwise every thirty (section 12, "What waits"). A pending item that holds work up
+  and is under fifteen minutes old gets a macOS notice, once, if HQ's window does not have the keyboard and the
+  owner has not turned notices off. The words are HQ's fixed label for the kind of ask and its risk ("Delete a
+  task", "Needs your OK, High risk") or words for its kind ("A helper is paused"), never the request's
+  arguments, a path or any word a model wrote (`hq_desktop::approval_notices`, tested for that). Three or more at
+  once are one line with a count and no button.
+  The buttons are HQ's decision for this computer (`reach.places.desktop`, see `docs/security/OWNER_APPROVAL.md`,
+  "Where an approval can be answered"): Allow and Decline, Decline alone, or none. Allow needs the Mac
+  unlocked. A press answers only the item that notice named, and only for a notice posted since the app
+  started; an older one just opens what waits. When the item is answered anywhere, the notice is taken away.
+  The menu bar item lists the same items in the same words; it opens them and answers nothing. The desk
+  bar can be set to show itself for something new (off unless turned on there), without taking the
+  keyboard. Not tried on a Mac yet.
 - **Notices for agents in the terminals.** When an agent in one of the owner's own terminals is
   blocked on a question, or ends a stretch of work of at least fifteen seconds, and the owner is not
   looking at that pane, the app runs `osascript` to show a macOS notice. The words are the agent's kind
@@ -326,7 +328,7 @@ the shift report, which machines are awake). It reads them through one command, 
   HQ's own web pages, behind HQ's own checks.
 - The request goes to HQ's port on this machine with this machine's web token, and only after the server
   there has proved it holds that token (`host::proves_hq`), so another program on the port learns nothing.
-  A paired hub is never read this way: its token is not on this machine.
+  The page's commands never read a paired hub: its token is not on this machine's disk.
 - Redirects are not followed, proxies are not used, a read times out after 5 seconds, and an answer over
   2 MB is refused.
 - The token never reaches the page. The page gets HQ's JSON for that one read.
@@ -346,6 +348,29 @@ capped at 64 KB for the whole request) to `POST /api/desks/ask` and shows the te
   mode. The answer is shown as plain text.
 - It never reaches a desk: the route does not use the harness session tools, so nothing is typed into the
   terminal, and the page has no command that does so from this path.
+
+### What waits, for notices and the menu bar
+
+The app itself (no page, no command) reads the pending list for its notices and menu bar item
+(`crates/hq-desktop/src/waiting.rs`). From this computer's own HQ it is the same read as above. With a
+paired hub (HQ on the phone) there is no token on disk, so the app uses the one the window signs in with:
+
+- The loopback proxy notes the `Authorization: Bearer` token of a request the hub accepted on a route it
+  never answers without one (`/api/notifications`, `/api/ws-ticket`), in memory only
+  (`hub_session.rs`). It is never written to disk or logged, its `Debug` output hides it, and a refusal
+  by the hub (401) or a sign-out in the window forgets it.
+- It is sent only to the hub's forward, and only while this app, or the bridge this machine trusts,
+  holds that port: the same rule under which the proxy passes the window's own requests.
+- With it the app does three things: reads the pending list, keeps one live socket (a single-use ticket
+  from `POST /api/ws-ticket`) to hear that the list changed, and sends the owner's Allow or Decline from
+  a notice (`POST /api/notifications/<id>/action`, `from: "desktop"`). HQ checks `from: "desktop"` against
+  the same rule that decided the buttons.
+- A program on this computer that can reach the proxy and already holds a valid token gains nothing by
+  this. One without a token cannot set it.
+- To have a sign-in to use, the app loads HQ's web page out of sight after a launch, when the window is
+  open and the page was not the one in front.
+
+This widens what the desktop app holds: before, a paired hub's token lived only in the web view.
 
 ## 13. Pairing requests in the Sign-off list
 

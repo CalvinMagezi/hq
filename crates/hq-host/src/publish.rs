@@ -39,9 +39,16 @@ pub struct Request<'a> {
     /// Replace a branch HQ pushed before with its rebased self: the commit the remote branch must
     /// still be at. Only an `hq/*` branch, only after a rebase onto the current base.
     pub replace: Option<&'a str>,
+    /// The commit the caller reviewed and approved: the push is refused if the branch is anywhere else.
+    pub expect_head: Option<&'a str>,
+    /// The merge base the caller reviewed against: the push is refused if the branch now forks
+    /// from the base anywhere else, since the change the reviewer read would differ.
+    pub expect_merge_base: Option<&'a str>,
+    /// Compute the facts a pre-PR review reads (size, paths, the patch); off, the report has none.
+    pub review: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Report {
     pub repo: String,
     pub branch: String,
@@ -54,6 +61,19 @@ pub struct Report {
     pub url: Option<String>,
     /// The pull request already existed for this branch.
     pub existing: bool,
+    /// The commit the checks ran on, which a review of this branch is keyed by.
+    pub head: String,
+    /// The commit the branch forks from the base at, so a review names the exact change it read.
+    pub merge_base: String,
+    /// Lines added and removed across the whole change.
+    pub lines: u32,
+    /// Every changed line is a comment or blank, or every changed file is documentation.
+    pub docs_or_comments_only: bool,
+    /// The changed paths, as git lists them.
+    pub paths: Vec<String>,
+    /// The unified diff, only when it is small enough to read in one message.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diff: Option<String>,
 }
 
 struct Change {
@@ -100,14 +120,37 @@ pub fn publish_with(
         return refuse("there are uncommitted changes; commit them first");
     }
     let base = format!("{REMOTE}/{default}");
-    if let Some(old) = req.replace {
-        check_replace(&path, req.branch, old, &base)?;
-    }
-    let commits = commits_ahead(&path, &base)?;
-    let changes = changes_since(&path, &base)?;
-    let bytes = check_changes(&path, &changes, req)?;
-    check_history(&path, &base, req)?;
     let head = git(&path, &["rev-parse", "HEAD"])?;
+    let base_tip = git(&path, &["rev-parse", "--verify", &base])?;
+    if let Some(old) = req.replace {
+        check_replace(&path, req.branch, old, &base_tip, &head)?;
+    }
+    if let Some(want) = req.expect_head
+        && !head.eq_ignore_ascii_case(want)
+    {
+        return refuse(format!(
+            "the branch is at {head}, not the reviewed commit {want}; publish again so the new commit is reviewed"
+        ));
+    }
+    let merge_base = git(&path, &["merge-base", &base_tip, &head])
+        .map_err(|_| WorktreeError::Refused(format!("{base} and this branch share no history")))?;
+    if let Some(want) = req.expect_merge_base
+        && !merge_base.eq_ignore_ascii_case(want)
+    {
+        return refuse(format!(
+            "the branch now forks from {base} at {merge_base}, not the reviewed {want}; publish again so the change is reviewed again"
+        ));
+    }
+    let commits = commits_ahead(&path, &base_tip, &head, &base)?;
+    let changes = changes_since(&path, &merge_base, &head)?;
+    let bytes = check_changes(&path, &changes, req)?;
+    check_history(&path, &base_tip, &head, req)?;
+    // Only a pre-PR review reads these facts; with the gate off the host does no more than before.
+    let review = if req.review {
+        facts_of(&path, &changes, &merge_base, &head)?
+    } else {
+        Report::default()
+    };
     let mut report = Report {
         repo: slug.clone(),
         branch: req.branch.into(),
@@ -117,6 +160,10 @@ pub fn publish_with(
         commits,
         url: None,
         existing: false,
+        head: head.clone(),
+        merge_base,
+        paths: changes.iter().map(|c| c.path.clone()).collect(),
+        ..review
     };
     if req.check_only {
         return Ok(report);
@@ -131,23 +178,140 @@ pub fn publish_with(
 /// What must hold before a branch may replace the one HQ pushed: the owner's one allowed force.
 /// The name is an `hq/*` one, the commit it replaces is a full commit id, the branch really moved,
 /// and it was rebased: the base's tip is part of its history.
-fn check_replace(path: &Path, branch: &str, old: &str, base: &str) -> Result<(), WorktreeError> {
+fn check_replace(
+    path: &Path,
+    branch: &str,
+    old: &str,
+    base: &str,
+    head: &str,
+) -> Result<(), WorktreeError> {
     if !branch.starts_with("hq/") {
         return refuse("only an hq/* branch can replace the one HQ pushed");
     }
     if !matches!(old.len(), 40 | 64) || !old.chars().all(|c| c.is_ascii_hexdigit()) {
         return refuse("the commit to replace must be a full commit id");
     }
-    let head = git(path, &["rev-parse", "HEAD"])?;
     if head.eq_ignore_ascii_case(old) {
         return refuse("the branch is where HQ pushed it; there is nothing to replace");
     }
-    if git(path, &["merge-base", "--is-ancestor", base, "HEAD"]).is_err() {
+    if git(path, &["merge-base", "--is-ancestor", base, head]).is_err() {
         return refuse(format!(
             "the branch is not rebased onto {base}; fetch it and rebase first"
         ));
     }
     Ok(())
+}
+
+/// Added and removed lines, and those that are more than comment or blank. Only lines inside a
+/// hunk count, so a `--- a/f` header is skipped but a removed line that reads `-- note` is not.
+fn count_changed_lines(diff: &str) -> (u32, u32) {
+    let (mut lines, mut code_lines) = (0u32, 0u32);
+    let mut in_hunk = false;
+    for l in diff.lines() {
+        if l.starts_with("diff --git ") {
+            in_hunk = false;
+        } else if l.starts_with("@@") {
+            in_hunk = true;
+        }
+        if !in_hunk {
+            continue;
+        }
+        let body = match (l.strip_prefix('+'), l.strip_prefix('-')) {
+            (Some(b), _) | (_, Some(b)) => b,
+            _ => continue,
+        };
+        lines += 1;
+        if !is_comment_or_blank(body) {
+            code_lines += 1;
+        }
+    }
+    (lines, code_lines)
+}
+
+/// What a reviewer's risk sort needs: size, whether the change is only prose, and a small diff.
+fn facts_of(
+    path: &Path,
+    changes: &[Change],
+    fork: &str,
+    head: &str,
+) -> Result<Report, WorktreeError> {
+    let diff = git(
+        path,
+        &[
+            "diff",
+            "-U0",
+            "--no-renames",
+            "--no-textconv",
+            "--no-ext-diff",
+            fork,
+            head,
+        ],
+    )?;
+    let (lines, code_lines) = count_changed_lines(&diff);
+    let diff = withhold_removed_secrets(&diff);
+    let all_docs = changes
+        .iter()
+        .all(|c| hq_core::publish_check::is_doc_path(&c.path));
+    // `-U0` shows nothing for a binary file or a bare mode change, so a diff that names fewer
+    // files than changed, or says a file is binary, is not the whole change.
+    let named = diff
+        .lines()
+        .filter(|l| l.starts_with("diff --git "))
+        .count();
+    let whole = named == changes.len()
+        && !diff
+            .lines()
+            .any(|l| l.starts_with("Binary files ") || l.starts_with("GIT binary patch"))
+        && !diff
+            .lines()
+            .any(|l| l.starts_with("old mode ") || l.starts_with("new mode "));
+    let small = whole && diff.len() <= MAX_REVIEW_DIFF_BYTES;
+    Ok(Report {
+        repo: String::new(),
+        branch: String::new(),
+        base: String::new(),
+        files: 0,
+        bytes: 0,
+        commits: 0,
+        url: None,
+        existing: false,
+        head: String::new(),
+        merge_base: String::new(),
+        lines,
+        docs_or_comments_only: all_docs || (whole && code_lines == 0),
+        paths: Vec::new(),
+        diff: small.then_some(diff),
+    })
+}
+
+/// The patch with every removed line that holds a credential replaced by a marker. The push scan
+/// reads only the blobs that are being added, so a secret a change deletes would otherwise reach
+/// the advisor and the reviewers in the patch.
+fn withhold_removed_secrets(diff: &str) -> String {
+    let secrets = env_secrets();
+    let mut out = String::with_capacity(diff.len());
+    for line in diff.lines() {
+        if line.starts_with('-') && !line.starts_with("--- ") && holds_secret(line, &secrets) {
+            out.push_str("-[a removed line that looks like a credential, withheld]");
+        } else {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    out
+}
+
+const MAX_REVIEW_DIFF_BYTES: usize = 24 * 1024;
+/// Only openers that cannot start code: `#[derive]`, `*ptr` and `--x` are not here.
+const COMMENT_PREFIXES: [&str; 7] = ["//", "# ", "/*", "* ", "*/", "-- ", "<!--"];
+
+fn is_comment_or_blank(line: &str) -> bool {
+    let t = line.trim();
+    // Code after a closing `*/` makes the line code, not a comment.
+    if t.rfind("*/").is_some_and(|i| !t[i + 2..].trim().is_empty()) {
+        return false;
+    }
+    t.is_empty() || t == "#" || COMMENT_PREFIXES.iter().any(|p| t.starts_with(p))
 }
 
 fn check_text(req: &Request) -> Result<(), WorktreeError> {
@@ -234,19 +398,24 @@ fn default_branch(path: &Path) -> Result<String, WorktreeError> {
     )
 }
 
-fn commits_ahead(path: &Path, base: &str) -> Result<u32, WorktreeError> {
-    let n = git(path, &["rev-list", "--count", &format!("{base}..HEAD")])?;
+fn commits_ahead(
+    path: &Path,
+    base: &str,
+    head: &str,
+    base_name: &str,
+) -> Result<u32, WorktreeError> {
+    let n = git(path, &["rev-list", "--count", &format!("{base}..{head}")])?;
     match n.parse::<u32>() {
-        Ok(0) => refuse(format!("no commits ahead of {base}; nothing to publish")),
+        Ok(0) => refuse(format!(
+            "no commits ahead of {base_name}; nothing to publish"
+        )),
         Ok(n) => Ok(n),
         Err(_) => refuse("could not count the commits ahead of the base"),
     }
 }
 
 /// The files changed from where this branch left the base, as git's raw diff lists them.
-fn changes_since(path: &Path, base: &str) -> Result<Vec<Change>, WorktreeError> {
-    let fork = git(path, &["merge-base", base, "HEAD"])
-        .map_err(|_| WorktreeError::Refused(format!("{base} and this branch share no history")))?;
+fn changes_since(path: &Path, fork: &str, head: &str) -> Result<Vec<Change>, WorktreeError> {
     let raw = git(
         path,
         &[
@@ -256,8 +425,8 @@ fn changes_since(path: &Path, base: &str) -> Result<Vec<Change>, WorktreeError> 
             "--no-renames",
             "--no-textconv",
             "--no-ext-diff",
-            &fork,
-            "HEAD",
+            fork,
+            head,
         ],
     )?;
     parse_raw(&raw)
@@ -330,8 +499,8 @@ fn check_changes(path: &Path, changes: &[Change], req: &Request) -> Result<u64, 
 
 /// Every file version in every commit a push would carry, whatever the final diff shows: a
 /// credential added in one commit and removed in the next is still in the history that goes up.
-fn check_history(path: &Path, base: &str, req: &Request) -> Result<(), WorktreeError> {
-    let range = format!("{base}..HEAD");
+fn check_history(path: &Path, base: &str, head: &str, req: &Request) -> Result<(), WorktreeError> {
+    let range = format!("{base}..{head}");
     if git(path, &["rev-list", "--merges", "--count", &range])? != "0" {
         return refuse("the branch holds a merge commit; rebase it onto the base first");
     }
@@ -506,6 +675,15 @@ fn last_line(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn counts_lines_that_look_like_file_headers() {
+        let diff =
+            "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n--- old\n+++ new\n-- sql\n+x\n";
+        assert_eq!(super::count_changed_lines(diff), (4, 3));
+        let two = "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-a\n+b\ndiff --git a/c b/c\n--- a/c\n+++ b/c\n@@ -1 +1 @@\n-c\n+d\n";
+        assert_eq!(super::count_changed_lines(two), (4, 4));
+    }
+
     use super::*;
     use crate::worktree::{Base, add};
     use std::fs;
@@ -613,6 +791,9 @@ mod tests {
                 max_files: MAX_FILES,
                 max_bytes: MAX_BYTES,
                 replace: None,
+                expect_head: None,
+                expect_merge_base: None,
+                review: true,
             }
         }
 
@@ -958,5 +1139,114 @@ mod tests {
         let mut req = f.req("feat/x");
         req.path = &f.origin;
         assert!(matches!(f.publish(&req), Err(WorktreeError::Invalid(_))));
+    }
+
+    #[test]
+    fn a_check_only_report_carries_what_a_reviewer_sorts_by() {
+        let f = fixture();
+        f.commit("src/a.rs", "// only a note\n\n");
+        let mut req = f.req("feat/x");
+        req.check_only = true;
+        req.repo_slug = None;
+        let r = f.publish(&req).unwrap();
+        assert_eq!(r.head.len(), 40);
+        assert_eq!(r.paths, ["src/a.rs"]);
+        assert!(r.docs_or_comments_only && r.lines >= 1);
+        assert!(r.diff.as_deref().is_some_and(|d| d.contains("only a note")));
+        f.commit("src/b.rs", "#[derive(Debug)]\nstruct S;\n");
+        let r = f.publish(&req).unwrap();
+        assert!(!r.docs_or_comments_only, "an attribute is code");
+    }
+
+    #[test]
+    fn a_push_refuses_a_branch_that_moved_off_the_reviewed_commit() {
+        let f = fixture();
+        f.commit("a.txt", "one\n");
+        let mut req = f.req("feat/x");
+        req.check_only = true;
+        req.repo_slug = None;
+        let reviewed = f.publish(&req).unwrap().head;
+        f.commit("b.txt", "two\n");
+        let mut push = f.req("feat/x");
+        push.expect_head = Some(&reviewed);
+        let err = f.publish(&push).unwrap_err();
+        assert!(err.message().contains("not the reviewed commit"), "{err:?}");
+        assert!(!f.remote_has("feat/x"));
+        let now = f.publish(&req).unwrap().head;
+        push.expect_head = Some(&now);
+        f.publish(&push).unwrap();
+        assert!(f.remote_has("feat/x"));
+    }
+
+    #[test]
+    fn a_push_refuses_a_branch_whose_merge_base_moved_off_the_reviewed_one() {
+        let f = fixture();
+        f.commit("a.txt", "one\n");
+        let mut req = f.req("feat/x");
+        req.check_only = true;
+        req.repo_slug = None;
+        let reviewed = f.publish(&req).unwrap().merge_base;
+        assert_eq!(reviewed.len(), 40);
+        // The base moves on and the branch is rebased onto it: the diff a reviewer read is gone.
+        let tip = run(&f.worktree, &["rev-parse", "origin/main"]);
+        let tree = run(&f.worktree, &["rev-parse", "origin/main^{tree}"]);
+        let next = run(
+            &f.worktree,
+            &[
+                "commit-tree",
+                tree.trim(),
+                "-p",
+                tip.trim(),
+                "-m",
+                "base moved",
+            ],
+        );
+        run(
+            &f.worktree,
+            &["update-ref", "refs/remotes/origin/main", next.trim()],
+        );
+        run(&f.worktree, &["rebase", "-q", "origin/main"]);
+        let mut push = f.req("feat/x");
+        push.expect_merge_base = Some(&reviewed);
+        let err = f.publish(&push).unwrap_err();
+        assert!(err.message().contains("forks from"), "{err:?}");
+        assert!(!f.remote_has("feat/x"));
+        let now = f.publish(&req).unwrap().merge_base;
+        assert_ne!(now, reviewed);
+        push.expect_merge_base = Some(&now);
+        f.publish(&push).unwrap();
+        assert!(f.remote_has("feat/x"));
+    }
+
+    #[test]
+    fn a_binary_or_mode_change_is_not_reported_as_a_small_or_prose_diff() {
+        let f = fixture();
+        f.commit("a.txt", "one\n");
+        fs::write(f.worktree.join("blob.bin"), [0u8, 159, 146, 150]).unwrap();
+        run(&f.worktree, &["add", "-A"]);
+        run(&f.worktree, &["commit", "-q", "-m", "bin"]);
+        let mut req = f.req("feat/x");
+        req.check_only = true;
+        req.repo_slug = None;
+        let r = f.publish(&req).unwrap();
+        assert!(r.diff.is_none(), "a binary change has no whole diff");
+        assert!(!r.docs_or_comments_only);
+    }
+
+    #[test]
+    fn a_removed_credential_is_withheld_from_the_review_patch() {
+        let key = format!("sk-{}", "a1B2c3D4".repeat(5));
+        let diff =
+            format!("diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1 +0,0 @@\n-KEY={key}\n-plain\n");
+        let out = withhold_removed_secrets(&diff);
+        assert!(!out.contains(&key), "{out}");
+        assert!(out.contains("-plain") && out.contains("--- a/f"));
+    }
+
+    #[test]
+    fn markdown_only_changes_count_as_docs() {
+        assert!(!is_comment_or_blank("*/ evil();"));
+        assert!(is_comment_or_blank("/* note */"));
+        assert!(is_comment_or_blank("   ") && !is_comment_or_blank("*p = 1;"));
     }
 }
