@@ -525,3 +525,37 @@ test("an HQ page is refused by the worker before any step, scrolling aside", asy
   const scrolled = await ext.run({ op: "act", step: { kind: "scroll" } });
   assert.equal(scrolled.result.ok, true);
 });
+
+test("a helper's command is held to the lent sites at the moment it runs", async () => {
+  const lent = ["https://example.com"];
+  const off = boot({ onFrame: frames() });
+  off.state.tab.url = "https://elsewhere.test/";
+  for (const msg of [{ op: "look" }, { op: "act", step: click, expect_origin: "https://elsewhere.test" }]) {
+    const res = await off.run({ ...msg, tab_id: 7, allowed_origins: lent });
+    assert.equal(res.error?.code ?? res.result?.error?.code, "not_lent", msg.op);
+  }
+  const hq = boot({ onFrame: frames() });
+  hq.state.hqApp = true;
+  const read = await hq.run({ op: "look", tab_id: 7, allowed_origins: lent });
+  assert.equal(read.error?.code, "not_lent");
+
+  const on = boot({ onFrame: frames() });
+  const res = await on.run({ op: "act", step: click, tab_id: 7, allowed_origins: lent });
+  assert.equal(res.result.ok, true);
+});
+
+test("a step that leads a helper off its sites hands back nothing from the new page", async () => {
+  let ext;
+  ext = boot({
+    onFrame: frames({
+      act: () => {
+        ext.state.tab.url = "https://elsewhere.test/secret?x=1";
+        return { ok: true };
+      },
+    }),
+  });
+  const res = await ext.run({ op: "act", step: click, tab_id: 7, allowed_origins: ["https://example.com"] });
+  assert.equal(res.result.diff.url, null);
+  assert.deepEqual(res.result.diff.added, []);
+  assert.deepEqual(res.result.diff.dialogs, []);
+});

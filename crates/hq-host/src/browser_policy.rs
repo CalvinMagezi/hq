@@ -167,7 +167,7 @@ pub fn classify(action: &str, args: &Value) -> Tier {
         return Tier::Blocked;
     }
     match action {
-        "grant" => Tier::OwnerAsk,
+        "grant" | "lend" => Tier::OwnerAsk,
         "act" | "act_batch" if steps_of(args).iter().any(|s| asks_owner(s)) => Tier::OwnerAsk,
         "act" | "act_batch" if only_scrolls(args) => Tier::Free,
         "act" | "act_batch" => Tier::Granted,

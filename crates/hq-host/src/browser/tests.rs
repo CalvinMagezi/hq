@@ -717,3 +717,5 @@ fn a_pause_is_told_apart_from_a_chrome_that_is_closed() {
     assert_eq!(code, "chrome_not_running");
     assert!(msg.contains("paused"), "{msg}");
 }
+
+mod lending;

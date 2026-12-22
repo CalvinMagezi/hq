@@ -2948,6 +2948,8 @@ mod tests {
             "harness_session_subscribe",
             "harness_session_unsubscribe",
             "harness_session_wait",
+            // Reviewed: only the sites the owner lent this helper on a card, in tabs it opened.
+            "helper_browser",
             // Reviewed: reaches only the part a helper holds a lease on, in a note HQ opened.
             "office_part",
             "report_blocked",

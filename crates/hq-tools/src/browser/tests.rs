@@ -432,3 +432,32 @@ fn the_grant_card_says_how_long_one_yes_lasts() {
     );
     assert!(grant_title(&json!({"action": "look"})).is_none());
 }
+
+#[test]
+fn a_lend_names_a_helper_and_whole_sites_and_its_card_says_them() {
+    let good = json!({"action": "lend", "helper": "hs-1", "origins": ["https://example.com/app"], "minutes": 120});
+    assert!(refusal(&good).is_none(), "{:?}", refusal(&good));
+    assert!(needs_owner_card(&good));
+    assert_eq!(
+        grant_title(&good).unwrap(),
+        "HQ wants to lend your Chrome to a helper for 2 hours"
+    );
+    let note = grant_note(&good).unwrap();
+    assert!(
+        note.contains("hs-1") && note.contains("https://example.com for 2 hours"),
+        "{note}"
+    );
+    assert_eq!(
+        params_for("lend", &good)["origins"],
+        json!(["https://example.com"])
+    );
+    for bad in [
+        json!({"action": "lend", "origins": ["https://example.com"]}),
+        json!({"action": "lend", "helper": "hs-1"}),
+        json!({"action": "lend", "helper": "hs-1", "origins": []}),
+        json!({"action": "lend", "helper": "hs-1", "origins": ["file:///etc/passwd"]}),
+        json!({"action": "lend", "helper": "hs-1", "origins": ["https://example.com", "nonsense"]}),
+    ] {
+        assert!(refusal(&bad).is_some(), "{bad}");
+    }
+}

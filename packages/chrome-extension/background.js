@@ -430,6 +430,42 @@ async function ensureReader(tabId) {
   });
 }
 
+// A helper's command carries the sites the owner lent it (`allowed_origins`). The host checks the
+// tab before it sends; this checks the page again at the moment it is read or pressed.
+const lentSites = (msg) => (Array.isArray(msg.allowed_origins) ? new Set(msg.allowed_origins) : null);
+
+async function frameIsLent(tabId, frameId, sites) {
+  const doc = await frameCall(tabId, frameId, { hq: "origin" });
+  return doc?.ok === true && !doc.hq_app && sites.has(doc.origin);
+}
+
+async function assertLent(msg) {
+  const sites = lentSites(msg);
+  if (!sites) return;
+  const tab = await targetTab(msg.tab_id);
+  if (pageUrlOk(tab.url) && sites.has(originOf(tab.url))) {
+    await ensureReader(tab.id);
+    if (await frameIsLent(tab.id, FRAME_ID_TOP, sites)) return;
+  }
+  throw new CmdError("not_lent", "That tab is not on a site you were lent.");
+}
+
+// The tabs a helper opens sit in a group named for it, so the owner sees whose they are.
+const helperGroups = new Map();
+
+async function groupTab(tabId, title) {
+  if (!title || !chrome.tabs.group) return;
+  try {
+    const groupId = helperGroups.get(title);
+    const fresh = () => chrome.tabs.group({ tabIds: [tabId] });
+    const id = groupId === undefined ? await fresh() : await chrome.tabs.group({ tabIds: [tabId], groupId }).catch(fresh);
+    helperGroups.set(title, id);
+    await chrome.tabGroups?.update(id, { title });
+  } catch (_) {
+    // The group is only a label.
+  }
+}
+
 async function readFrame(tabId, frameId, kind, msg, budget) {
   const request = {
     hq: kind,
@@ -467,7 +503,11 @@ async function readPage(kind, msg) {
   let used = 0;
   let found = false;
   let truncated = false;
+  const sites = lentSites(msg);
   for (const frameId of ids) {
+    if (sites && !(await frameIsLent(tab.id, frameId, sites))) {
+      continue;
+    }
     const snap = await readFrame(tab.id, frameId, kind, msg, Math.max(budget - used, 0));
     if (!snap?.found) {
       continue;
@@ -804,11 +844,14 @@ async function assertApprovedOrigin(tabId, expected) {
   return doc;
 }
 
-async function actStep(tab, step, expectOrigin) {
+async function actStep(tab, step, expectOrigin, sites) {
   const { frameId, ref } = step.ref ? parseRef(step.ref) : { frameId: FRAME_ID_TOP, ref: undefined };
   const local = { ...step, ref };
   await ensureReader(tab.id);
   const doc = await assertApprovedOrigin(tab.id, expectOrigin);
+  if (sites && !(await frameIsLent(tab.id, frameId, sites))) {
+    throw new CmdError("not_lent", "That part of the page is from a site you were not lent.");
+  }
   if (doc.hq_app && step.kind !== "scroll") {
     throw new CmdError("hq_own_page", "This is HQ's own app. HQ reads it but never presses or types in it.");
   }
@@ -876,6 +919,7 @@ async function runSteps(msg, steps) {
   if (!pageUrlOk(tab.url)) {
     throw new CmdError("restricted_tab", `Cannot act on this kind of page: ${tab.url}`);
   }
+  const sites = lentSites(msg);
   const mark = createdSeq;
   const diff = { added: [], removed: [], dialogs: [], more: 0 };
   const report = [];
@@ -884,7 +928,7 @@ async function runSteps(msg, steps) {
     if (await isPaused()) {
       throw new CmdError("paused", "The owner paused the Agent HQ extension.");
     }
-    const { tier, res, diff: piece } = await actStep(tab, step, expectOrigin);
+    const { tier, res, diff: piece } = await actStep(tab, step, expectOrigin, sites);
     mergeDiff(diff, piece);
     const entry = { kind: step.kind, ref: step.ref ?? null, tier, ok: res.ok === true };
     if (res.note) entry.note = res.note;
@@ -900,7 +944,15 @@ async function runSteps(msg, steps) {
   const popups = createdTabs
     .filter((c) => c.seq > mark && c.tab.openerTabId === tab.id)
     .map((c) => c.tab)
-    .map((t) => ({ tab_id: t.id, url: String(t.pendingUrl || t.url || "").slice(0, MAX_TAB_FIELD_CHARS) }));
+    .map((t) => ({ tab_id: t.id, url: String(t.pendingUrl || t.url || "").slice(0, MAX_TAB_FIELD_CHARS) }))
+    .map((p) => (sites && !sites.has(originOf(p.url)) ? { ...p, url: "" } : p));
+  // A step that led a helper's tab off the lent sites hands back nothing the new page said.
+  const strayed = Boolean(sites && after && !sites.has(originOf(after.url)));
+  if (strayed) {
+    diff.added = [];
+    diff.removed = [];
+    diff.dialogs = [];
+  }
   return {
     tab_id: tab.id,
     ok: failure === null,
@@ -908,7 +960,7 @@ async function runSteps(msg, steps) {
     steps: report,
     skipped: steps.length - report.length,
     diff: {
-      url: after && after.url !== tab.url ? { from: tab.url, to: after.url } : null,
+      url: after && !strayed && after.url !== tab.url ? { from: tab.url, to: after.url } : null,
       added: diff.added.slice(0, MAX_EVENTS),
       removed: diff.removed.slice(0, MAX_EVENTS),
       dialogs: diff.dialogs.slice(0, MAX_EVENTS),
@@ -1069,13 +1121,21 @@ async function waitFor(msg) {
     if (await isPaused()) throw new CmdError("paused", "The owner paused the Agent HQ extension.");
     const now = await targetTab(tab.id);
     const popup = createdTabs.find((c) => c.at >= since && c.tab.openerTabId === tab.id);
+    const sites = lentSites(msg);
+    // A helper is told nothing about an address off its lent sites.
+    const url = !sites || sites.has(originOf(now.url)) ? String(now.url ?? "") : "";
     let met = true;
-    if (msg.url_contains) met = String(now.url ?? "").includes(msg.url_contains);
+    if (msg.url_contains) met = url.includes(msg.url_contains);
     if (met && msg.new_tab) met = Boolean(popup);
     if (met && (msg.text || msg.gone_text)) {
       met = false;
-      if (pageUrlOk(now.url)) {
+      if (pageUrlOk(url)) {
         await ensureReader(tab.id).catch(() => {});
+        if (sites && !(await frameIsLent(tab.id, FRAME_ID_TOP, sites))) {
+          await sleep(WAIT_POLL_MS);
+          if (Date.now() - started < limit) continue;
+          return { tab_id: tab.id, met: false, waited_ms: Date.now() - started, url: "" };
+        }
         const has = async (text) => (await frameCall(tab.id, FRAME_ID_TOP, { hq: "has_text", text }));
         const want = msg.text ? await has(msg.text) : { ok: true, found: true };
         const gone = msg.gone_text ? await has(msg.gone_text) : { ok: true, found: false };
@@ -1091,12 +1151,20 @@ async function waitFor(msg) {
         tab_id: tab.id,
         met,
         waited_ms: waited,
-        url: String(now.url ?? "").slice(0, MAX_TAB_FIELD_CHARS),
+        url: url.slice(0, MAX_TAB_FIELD_CHARS),
         new_tab_id: popup?.tab.id,
       };
     }
     await sleep(WAIT_POLL_MS);
   }
+}
+
+// For a helper, a read is checked before it starts and again before its result leaves.
+async function whileLent(msg, read) {
+  await assertLent(msg);
+  const out = await read();
+  await assertLent(msg);
+  return out;
 }
 
 async function runCommand(msg) {
@@ -1115,6 +1183,7 @@ async function runCommand(msg) {
         throw new CmdError("invalid_url", "only http(s) addresses can be opened");
       }
       const tab = await chrome.tabs.create({ url: msg.url, active: false });
+      await groupTab(tab.id, msg.group);
       return { tab_id: tab.id, url: msg.url };
     }
     case "close": {
@@ -1124,7 +1193,7 @@ async function runCommand(msg) {
     }
     case "look":
     case "changes":
-      return await readPage(msg.op, msg);
+      return await whileLent(msg, () => readPage(msg.op, msg));
     case "act":
     case "act_batch":
       return await actCommand(msg);
@@ -1135,11 +1204,11 @@ async function runCommand(msg) {
     case "clear_filled":
       return await clearFilled(msg);
     case "screenshot":
-      return await screenshot(msg);
+      return await whileLent(msg, () => screenshot(msg));
     case "console_errors":
-      return await consoleErrors(msg);
+      return await whileLent(msg, () => consoleErrors(msg));
     case "network_errors":
-      return await networkErrors(msg);
+      return await whileLent(msg, () => networkErrors(msg));
     default:
       throw new CmdError("unknown_op", `unknown op: ${msg.op}`);
   }

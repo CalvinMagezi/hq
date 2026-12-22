@@ -34,6 +34,10 @@ What the host and the tool enforce around those tiers (`browser_approval.rs`, `b
 - A trusted (debugger) click is refused when something covers the control at the point it would land, and a click inside an iframe is refused when two frames share that address or the page covers the frame there. The control is looked at again after the pointer arrives. An upload goes to the input element itself, which the debugger takes from the page reader's own world.
 - From another computer (a phone as the hub, Chrome on a Mac) the hub signs approvals and session proofs with the gate key it calls that host with, and the host checks them against `gate_authorized_keys`, so a key the owner takes off that list stops working at once. A host with no such key (ssh, or not set up) is refused before the owner is asked (`docs/techdebt/browser-acting-open-items.md`).
 
+## Lending to a helper
+
+The `browser` action `lend` (a card: `helper`, `origins`, `minutes` up to 480) lets one helper HQ started use those sites through its own tool, `helper_browser`. The host holds the lend (`crates/hq-host/src/browser/lend.rs`): the helper reaches only tabs it opened (and popups from them), only on the lent sites, and cannot upload, type a saved login or take a step marked sensitive. Every command to the extension carries `allowed_origins`, and the extension checks the page and each frame against it when it runs. The helper's tabs sit in a tab group named `HQ <helper>`. `revoke` from the chat that lent, and Stop everything, end it.
+
 ## Slice 0 notes
 
 Minimal prototype notes below.

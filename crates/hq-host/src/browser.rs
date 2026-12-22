@@ -12,6 +12,7 @@
 //! except into the page.
 
 mod fill;
+mod lend;
 mod scrub;
 
 use crate::browser_approval::{self, Refusal};
@@ -534,6 +535,8 @@ struct Under {
     ticket: Option<Ticket>,
     since: Option<(String, Seen)>,
     store: Option<fill::Store>,
+    /// A helper's lend: its session, the lend's number and the sites it may act on.
+    lent: Option<(String, u64, Vec<String>)>,
 }
 
 /// Runs the steps one command at a time. The extension runs a batch as one command the host
@@ -568,7 +571,14 @@ fn send_steps(
 ) -> Result<Value, Fail> {
     let deadline = Instant::now() + ACT_TIMEOUT;
     let mut progress = Progress::new();
-    let stopped = || stop_before_step(under.ticket.as_ref(), under.since.as_ref(), deadline);
+    let lent = under.lent.as_ref().map(|(h, id, _)| (h.clone(), *id));
+    let stopped = || {
+        stop_before_step(under.ticket.as_ref(), under.since.as_ref(), deadline).or_else(|| {
+            lent.as_ref()
+                .filter(|l| !lend::still(l))
+                .map(|_| fail("lend_ended", "The browser lend ended before this step ran."))
+        })
+    };
     for step in steps {
         let stop = stopped()
             .or_else(|| {
@@ -611,6 +621,9 @@ fn send_steps(
         *typed |= fill::is_secret(step);
         let left = deadline.saturating_duration_since(Instant::now());
         let mut sent = json!({ "step": command, "tab_id": tab, "expect_origin": expect });
+        if let Some((_, _, origins)) = &under.lent {
+            sent["allowed_origins"] = json!(origins);
+        }
         let reply = server
             .send_command(Some(profile), "act", &sent, left)
             .map_err(|e| bridge_fail(&e))
@@ -660,6 +673,7 @@ fn act(
                 ticket: Some(ticket),
                 since: None,
                 store: None,
+                lent: None,
             }
         }
         // Scrolling changes nothing on a page: no grant and no card, but the call still proves
@@ -670,6 +684,7 @@ fn act(
                 ticket: None,
                 since: None,
                 store: None,
+                lent: None,
             }
         }
         _ => {
@@ -687,6 +702,7 @@ fn act(
                 ticket: None,
                 since: Some(since),
                 store,
+                lent: None,
             }
         }
     };
@@ -722,6 +738,7 @@ fn run(
 fn revoke(params: &Value) -> Result<Value, Fail> {
     let session = browser_approval::spend_call("browser.revoke", params).map_err(session_fail)?;
     GRANT.end_session(&session);
+    lend::end_by(&session);
     Ok(json!({ "granted": false }))
 }
 
@@ -730,6 +747,7 @@ fn revoke(params: &Value) -> Result<Value, Fail> {
 /// Nothing signed before it can be used after it.
 fn revoke_all() -> Value {
     GRANT.end_all();
+    lend::end_all();
     browser_approval::forget_challenges();
     json!({ "granted": false })
 }
@@ -846,6 +864,8 @@ fn dispatch(
             Ok(json!({ "profiles": profiles }))
         }
         "browser.grant" => grant(server, params),
+        "browser.lend" => lend::lend(server, params),
+        "browser.helper" => lend::call(server, params),
         "browser.revoke" => revoke(params),
         "browser.revoke_all" => Ok(revoke_all()),
         "browser.tabs"
