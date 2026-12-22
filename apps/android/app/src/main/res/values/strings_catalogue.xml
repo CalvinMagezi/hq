@@ -729,6 +729,7 @@
     <string name="peek_steps">Steps: %1$s of %2$s done</string>
     <string name="peek_open_tasks">Open in Tasks</string>
     <string name="peek_open_helpers">Open in Helpers</string>
+    <string name="peek_answer_or_stop">Answer, steer or stop</string>
     <string name="tasks_your_answer_goes_on">Your answer goes on the task as a comment, and it moves back to In progress.</string>
     <string name="tasks_what_should_change">What should change\?</string>
     <string name="tasks_add_a_sub_task">Add a sub-task</string>

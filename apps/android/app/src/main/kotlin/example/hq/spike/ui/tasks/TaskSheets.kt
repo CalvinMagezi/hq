@@ -202,6 +202,7 @@ fun TaskPage(d: TaskDetail, today: LocalDate, actions: TasksActions) {
                 if (ready) Label(w.s(R.string.tasks_what_was_done))
                 Text(remember(t.description) { TaskLinks.annotated(t.description) }, style = HqType.Body, color = Mts.Ink)
             }
+            d.checkpoint?.let { Checkpoint(it) }
             d.error?.let { Text(it, style = HqType.BodySm, color = Mts.Amber) }
             if (ready) MoreAbout(open = more.value, onToggle = { more.value = !more.value }) { Details(d, today, actions) } else Details(d, today, actions)
         }
@@ -216,6 +217,21 @@ fun TaskPage(d: TaskDetail, today: LocalDate, actions: TasksActions) {
         }
     }
     if (d.prompt == "sendback") SendBackDialog(d, actions)
+}
+
+/** Where the last helper on this task left off, so a review starts from what it said it did. */
+@Composable
+private fun Checkpoint(c: HqClient.TaskCheckpoint) {
+    val w = rememberWords()
+    val parts = listOf(R.string.task_cp_so_far to c.summary, R.string.task_cp_next to c.nextStep, R.string.task_cp_questions to c.openQuestions).filter { it.second.isNotBlank() }
+    if (parts.isEmpty()) return
+    Label(w.s(R.string.task_cp_title))
+    parts.forEach { (label, text) ->
+        Column {
+            Text(w.s(label), style = HqType.BodySmBold, color = Mts.Ink)
+            Text(text, style = HqType.BodySm, color = Mts.InkMuted)
+        }
+    }
 }
 
 /** An archived task is read only: it says so, keeps its comments and links, and offers to bring it back. */

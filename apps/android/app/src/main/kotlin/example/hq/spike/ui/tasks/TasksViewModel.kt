@@ -31,6 +31,7 @@ import example.hq.spike.data.liveWorkSessions
 import example.hq.spike.data.tasks
 import example.hq.spike.data.patchTask
 import example.hq.spike.data.createTask
+import example.hq.spike.data.taskCheckpoint
 import example.hq.spike.data.taskComments
 import example.hq.spike.data.addTaskComment
 import example.hq.spike.data.archiveTask
@@ -43,6 +44,7 @@ data class TaskDetail(
     val task: TaskItem,
     val subtasks: List<TaskItem> = emptyList(),
     val comments: List<TaskComment> = emptyList(),
+    val checkpoint: HqClient.TaskCheckpoint? = null,
     val prompt: String? = null,
     /** What was typed, per place it was typed in (the comment box, send back, a new sub-task), so opening one does not erase another. */
     val drafts: Map<String, String> = emptyMap(),
@@ -620,7 +622,8 @@ class TasksViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val subs = try { client.tasks(parentId = t.id) } catch (e: HqUnavailable) { emptyList() }
             val comments = try { client.taskComments(t.id) } catch (e: HqUnavailable) { emptyList() }
-            detailOf(t.id) { it.copy(subtasks = subs, comments = comments, loading = false) }
+            val checkpoint = try { client.taskCheckpoint(t.id) } catch (e: HqUnavailable) { null }
+            detailOf(t.id) { it.copy(subtasks = subs, comments = comments, checkpoint = checkpoint, loading = false) }
         }
     }
 

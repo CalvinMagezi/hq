@@ -534,11 +534,11 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Opens a helper from outside the list (an Inbox card): its own page, loading the list first when it does not have it yet. */
-    fun openSession(id: String, diffFirst: Boolean = false) {
+    fun openSession(id: String, diffFirst: Boolean = false, onMissing: () -> Unit = {}) {
         if (_state.value.cards.any { it.id == id }) { open(id, diffFirst); return }
         viewModelScope.launch {
             refresh()
-            if (_state.value.cards.any { it.id == id }) open(id, diffFirst) else say(w().s(R.string.helpers_not_in_list))
+            if (_state.value.cards.any { it.id == id }) open(id, diffFirst) else { say(w().s(R.string.helpers_not_in_list)); onMissing() }
         }
     }
 

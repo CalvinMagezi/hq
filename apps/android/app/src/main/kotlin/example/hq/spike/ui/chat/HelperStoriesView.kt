@@ -120,7 +120,7 @@ private fun ringColor(tone: LaneTone): Color = when (tone) {
 
 /** What a tapped circle opens: what the helper works on, where, on which computer, and what is left of its allowance. Back or the dim closes it. */
 @Composable
-fun HelperDetailSheet(sessions: SessionsUi, actions: ChatActions) {
+fun HelperDetailSheet(sessions: SessionsUi, actions: ChatActions, onOpenHelper: (String) -> Unit = {}) {
     val s = sessions.opened ?: return
     val w = rememberWords()
     val drag = rememberSheetDrag(actions.onCloseSessions)
@@ -142,7 +142,9 @@ fun HelperDetailSheet(sessions: SessionsUi, actions: ChatActions) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 for ((label, value) in detailFacts(w, s, sessions)) DetailFact(label, value)
             }
-            Box(Modifier.padding(16.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                // Its screen, answers, steering and Stop, over the chat.
+                OutlineButton(stringResource(R.string.peek_answer_or_stop)) { onOpenHelper(s.id) }
                 val stopLabel = stringResource(R.string.sessions_stop_watching_named, name)
                 OutlineButton(stringResource(R.string.sessions_stop_watching), enabled = s.id !in sessions.busy, modifier = Modifier.semantics { contentDescription = stopLabel }) { actions.onStopWatching(s.id) }
             }
