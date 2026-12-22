@@ -25,6 +25,7 @@ pub mod hardware;
 pub mod harness_alias;
 pub mod heartbeat;
 pub mod identity;
+pub mod intake;
 pub mod job_card;
 pub mod losing;
 pub mod machine;

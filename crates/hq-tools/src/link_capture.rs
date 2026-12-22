@@ -296,7 +296,7 @@ fn after_write(db: &Arc<Database>, vault: &VaultClient, path: &str) {
         tracing::warn!(error = %e, "link capture: could not refresh the search index");
     }
     crate::provenance::Recorder::new(db.clone(), vault.vault_path().to_path_buf())
-        .record(path, &crate::provenance::Writer::system(WRITER));
+        .record(path, &crate::provenance::Writer::imported(WRITER));
 }
 
 /// Whether any capture is ready, so a run with nothing to do never builds a model client.
