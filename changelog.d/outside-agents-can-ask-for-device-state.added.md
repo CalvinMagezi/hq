@@ -1,0 +1,1 @@
+**An outside agent can now ask HQ about a machine or a phone.** An agent with its own key (Codex, Gemini and the like) can call `device_state` and `device_apps`. Nothing is answered until you tap a card for that machine, and the apps list asks every time. A read-only key still reaches neither.
