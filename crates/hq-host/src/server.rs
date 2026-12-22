@@ -782,6 +782,9 @@ impl Conn {
                     max_files: p.max_files,
                     max_bytes: p.max_bytes,
                     replace: p.replace.as_deref(),
+                    expect_head: p.expect_head.as_deref(),
+                    expect_merge_base: p.expect_merge_base.as_deref(),
+                    review: p.review,
                 };
                 let report = crate::publish::publish(&root, &req)
                     .map_err(|e| body(e.code(), e.message()))?;

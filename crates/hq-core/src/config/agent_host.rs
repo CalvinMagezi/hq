@@ -372,10 +372,62 @@ pub struct PublishConfig {
     /// repository whose rule is to open pull requests and never merge belongs here.
     #[serde(default)]
     pub never_merge: Vec<String>,
+    /// The risk-tiered review a helper's branch gets before HQ pushes it.
+    #[serde(default)]
+    pub pre_pr_review: PrePrReviewConfig,
     /// Credit HQ as a GitHub contributor on the repositories listed here. Off until set; see
     /// `docs/CONTRIBUTOR_CREDIT.md`.
     #[serde(default)]
     pub contributor: crate::contributor::ContributorConfig,
+}
+
+/// `agent_host.publish.pre_pr_review`: a second model reads the branch before the pull request
+/// opens, in proportion to its risk. Off by default: it sends the diff to another model or lane.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PrePrReviewConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    /// A change of at most this many lines (or one that only touches docs or comments) is read
+    /// once by `hq_advise` and starts no helper.
+    #[serde(default = "default_tier0_max_lines")]
+    pub tier0_max_lines: u32,
+    /// Times a helper may be sent back with findings before the owner is asked instead.
+    #[serde(default = "default_max_fix_rounds")]
+    pub max_fix_rounds: u32,
+    /// Refuse the publish when the reviewer says changes are needed. Off records the verdict and
+    /// publishes anyway.
+    #[serde(default = "default_block_on_changes_needed")]
+    pub block_on_changes_needed: bool,
+    /// Folders (whole path segments, like `deploy/`) whose changes always count as sensitive.
+    /// HQ adds `tasks.verification.tier2_paths` to these when it reads the configuration.
+    #[serde(default)]
+    pub tier2_paths: Vec<String>,
+    /// Require two independent model families on sensitive changes even when claude-total is available.
+    #[serde(default)]
+    pub tier2_require_two_families: bool,
+}
+
+fn default_tier0_max_lines() -> u32 {
+    25
+}
+fn default_max_fix_rounds() -> u32 {
+    2
+}
+fn default_block_on_changes_needed() -> bool {
+    true
+}
+
+impl Default for PrePrReviewConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            tier0_max_lines: default_tier0_max_lines(),
+            max_fix_rounds: default_max_fix_rounds(),
+            block_on_changes_needed: default_block_on_changes_needed(),
+            tier2_paths: Vec::new(),
+            tier2_require_two_families: false,
+        }
+    }
 }
 
 /// `agent_host.publish.merge`: `harness_session_request_merge`. HQ never merges on its own: it
@@ -446,6 +498,7 @@ impl Default for PublishConfig {
             merge: MergeConfig::default(),
             never_merge: Vec::new(),
             contributor: Default::default(),
+            pre_pr_review: PrePrReviewConfig::default(),
         }
     }
 }
@@ -1233,6 +1286,20 @@ impl Default for AgentHostConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pre_pr_review_is_off_with_the_documented_limits() {
+        let cfg: PublishConfig = serde_yaml::from_str("{}").unwrap();
+        let r = &cfg.pre_pr_review;
+        assert!(!r.enabled);
+        assert_eq!((r.tier0_max_lines, r.max_fix_rounds), (25, 2));
+        assert!(r.block_on_changes_needed);
+        let set: PublishConfig =
+            serde_yaml::from_str("pre_pr_review:\n  enabled: true\n  tier0_max_lines: 5\n  max_fix_rounds: 1\n  block_on_changes_needed: false\n")
+                .unwrap();
+        assert!(set.pre_pr_review.enabled && !set.pre_pr_review.block_on_changes_needed);
+        assert_eq!(set.pre_pr_review.tier0_max_lines, 5);
+    }
 
     #[test]
     fn an_allow_domain_is_a_host_with_an_optional_wildcard_and_port() {
