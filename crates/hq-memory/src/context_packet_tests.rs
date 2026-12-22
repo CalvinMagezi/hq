@@ -1190,3 +1190,28 @@ fn private_notes_stay_out_of_writing_for_an_outsider_unless_named() {
         ["Notebooks/farm.md", "Notebooks/health.md"]
     );
 }
+
+#[test]
+fn claims_marked_unverified_are_listed_as_a_gap() {
+    let f = fixture();
+    put(
+        &f,
+        "Notebooks/farm.md",
+        "",
+        "[?] the herd is large\n[C] the farm exists\nacreage [?]",
+    );
+    let p = build_packet(
+        &f.vault,
+        None,
+        "herd",
+        &refs(&["Notebooks/farm.md"]),
+        Utc::now(),
+    );
+    assert!(
+        p.gaps
+            .iter()
+            .any(|g| g.kind == GapKind::Unverified { count: 2 } && g.detail.contains("S1")),
+        "{:?}",
+        p.gaps
+    );
+}

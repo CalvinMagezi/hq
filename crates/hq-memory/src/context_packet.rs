@@ -126,6 +126,10 @@ pub enum GapKind {
     Private {
         count: usize,
     },
+    /// Lines in the quoted notes marked `[?]`: claims nobody has verified.
+    Unverified {
+        count: usize,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -133,6 +137,9 @@ pub struct PacketGap {
     pub kind: GapKind,
     pub detail: String,
 }
+
+/// How vault notes mark a claim nobody has checked.
+const UNVERIFIED_MARK: &str = "[?]";
 
 /// How well the author of the version an entry quotes is known.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -760,6 +767,7 @@ pub fn build_packet(
     let outward = effective.outward || reads_outward(&wording);
     let asked_for: HashSet<String> = need.refs.iter().cloned().chain(linked).collect();
     let mut private = 0usize;
+    let mut unverified: Vec<(String, usize)> = Vec::new();
 
     let mut seen = HashSet::new();
     let mut entries: Vec<PacketEntry> = Vec::new();
@@ -797,6 +805,14 @@ pub fn build_packet(
         let excerpt = select_excerpt(&note.content, &terms, remaining.min(EXCERPT_CHARS_CAP));
         used += excerpt.chars().count();
         let id = format!("S{}", entries.len() + 1);
+        let marked = note
+            .content
+            .lines()
+            .filter(|l| l.contains(UNVERIFIED_MARK))
+            .count();
+        if marked > 0 {
+            unverified.push((id.clone(), marked));
+        }
         let provenance = lookup_provenance(vault, db, &cand.path);
         entries.push(build_entry(
             &note, &cand, id, excerpt, need, now, provenance,
@@ -823,6 +839,17 @@ pub fn build_packet(
             kind: GapKind::OverBudget,
             detail: format!(
                 "{dropped} candidate source(s) omitted: packet budget or source limit reached"
+            ),
+        });
+    }
+    if !unverified.is_empty() {
+        let count = unverified.iter().map(|(_, n)| n).sum();
+        let ids: Vec<&str> = unverified.iter().map(|(id, _)| id.as_str()).collect();
+        gaps.push(PacketGap {
+            kind: GapKind::Unverified { count },
+            detail: format!(
+                "{count} line(s) marked {UNVERIFIED_MARK} in {} are not verified: do not state them as fact",
+                ids.join(", ")
             ),
         });
     }

@@ -162,7 +162,39 @@ impl HqTool for VaultMoveTool {
                 .await;
             }
         }
-        Ok(serde_json::to_value(&report)?)
+        let mut out = serde_json::to_value(&report)?;
+        if !dry_run {
+            // Only links are rewritten. A path written as plain text still says the old place.
+            let old = report.from.trim_end_matches(".md").to_string();
+            add_mentions(&mut out, self.vault.vault_path(), old).await;
+        }
+        Ok(out)
+    }
+}
+
+/// Most notes named as still spelling out a moved path.
+const MAX_MENTIONS: usize = 20;
+
+/// Lists in `out`, as `still_named_in_text`, the notes that still spell out `old`.
+async fn add_mentions(out: &mut Value, vault: &std::path::Path, old: String) {
+    // A name with no folder is an ordinary word far too often to report.
+    if !old.contains('/') {
+        return;
+    }
+    let vault = vault.to_path_buf();
+    let found = tokio::task::spawn_blocking(move || {
+        hq_vault::relink::snapshot(&vault)
+            .notes
+            .into_iter()
+            .filter(|n| n.text.contains(&old))
+            .map(|n| n.path)
+            .take(MAX_MENTIONS)
+            .collect::<Vec<_>>()
+    })
+    .await
+    .unwrap_or_default();
+    if !found.is_empty() {
+        out["still_named_in_text"] = json!(found);
     }
 }
 
@@ -473,7 +505,12 @@ pub async fn move_folder_value(
             .await;
         }
     }
-    Ok(serde_json::to_value(&report)?)
+    let mut out = serde_json::to_value(&report)?;
+    if !dry_run {
+        let old = format!("{}/", report.from.trim_end_matches('/'));
+        add_mentions(&mut out, vault.vault_path(), old).await;
+    }
+    Ok(out)
 }
 
 /// The vault tools together with the move, delete and frontmatter tools of this module. Callers use
@@ -552,6 +589,36 @@ mod tests {
                 .unwrap()
                 .contains("review_by")
         );
+    }
+
+    #[tokio::test]
+    async fn a_move_names_the_notes_that_still_spell_out_the_old_path() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("Notebooks/Old")).unwrap();
+        std::fs::write(dir.path().join("Notebooks/Old/plan.md"), "the plan").unwrap();
+        std::fs::write(
+            dir.path().join("Notebooks/guide.md"),
+            "[[Notebooks/Old/plan]] and `Notebooks/Old/plan.md`",
+        )
+        .unwrap();
+        let vault = Arc::new(VaultClient::new(dir.path().to_path_buf()).unwrap());
+        let tool = VaultMoveTool {
+            vault: vault.clone(),
+            db: None,
+        };
+
+        let done = tool
+            .execute(json!({"from": "Notebooks/Old/plan.md", "to": "Notebooks/New/plan.md"}))
+            .await
+            .unwrap();
+        assert_eq!(done["still_named_in_text"], json!(["Notebooks/guide.md"]));
+
+        let gone = crate::vault::VaultReadTool::new(vault)
+            .execute(json!({"path": "Notebooks/Old/plan.md"}))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(gone.contains("'Notebooks/New/plan.md'"), "{gone}");
     }
 
     #[tokio::test]

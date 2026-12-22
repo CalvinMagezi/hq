@@ -12,8 +12,9 @@ use std::time::SystemTime;
 /// The folder the index covers and the one links resolve into.
 pub const NOTES_DIR: &str = "Notebooks";
 
-/// Folders that hold files a note embeds or links to, besides `Notebooks/` itself.
-pub const ATTACHMENT_DIRS: &[&str] = &["_attachments", "_media", "Exports"];
+/// Folders that hold files a note embeds or links to, besides `Notebooks/` itself. Markdown in
+/// them is listed with the attachments: a link can reach it, and it is not checked as a note.
+pub const ATTACHMENT_DIRS: &[&str] = &["_attachments", "_media", "Archive", "Exports", "Models"];
 
 /// One file found by [`walk`].
 #[derive(Debug, Clone)]
@@ -30,7 +31,8 @@ pub struct VaultFile {
 pub struct Walked {
     /// Notes, sorted by `rel`.
     pub notes: Vec<VaultFile>,
-    /// Non-note files under `Notebooks/` and [`ATTACHMENT_DIRS`], sorted by `rel`.
+    /// Files under `Notebooks/` that are not notes, and every file under [`ATTACHMENT_DIRS`],
+    /// sorted by `rel`.
     pub attachments: Vec<String>,
     /// Folders that could not be listed. A note in one is unknown, not absent.
     pub unlisted: Vec<String>,
@@ -103,7 +105,7 @@ fn walk_dir(vault: &Path, root: &Path, collect_notes: bool, out: &mut Walked) {
                         size: meta.as_ref().map_or(0, |m| m.len()),
                         modified: meta.and_then(|m| m.modified().ok()),
                     });
-                } else if !is_note_file(name) {
+                } else if !collect_notes || !is_note_file(name) {
                     out.attachments.push(rel);
                 }
             }

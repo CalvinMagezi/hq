@@ -604,7 +604,12 @@ impl NoteSet {
             hits = self.by_alias.get(&key).cloned().unwrap_or_default();
         }
         match hits.as_slice() {
-            [] => self.resolve_attachment(&fold(target)),
+            [] => match self.resolve_attachment(&fold(target)) {
+                // A note kept outside `Notebooks/` is listed with the files, under its
+                // full name.
+                Resolution::Dangling => self.resolve_attachment(&format!("{}.md", fold(target))),
+                found => found,
+            },
             [only] => Resolution::Unique(self.notes[*only].path.clone()),
             many => {
                 Resolution::Ambiguous(many.iter().map(|&i| self.notes[i].path.clone()).collect())

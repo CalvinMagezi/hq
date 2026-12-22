@@ -24,6 +24,10 @@ const IDENTITY_DAYS: i64 = 180;
 
 /// The review policy a note's kind sets, if it sets one.
 pub(crate) fn kind_policy_days(note: &Note) -> Option<i64> {
+    // Notes HQ made from its memories describe whatever was true that week.
+    if note.path.starts_with("Notebooks/Memories/") {
+        return Some(FACT_DAYS);
+    }
     match note_kind(note).as_str() {
         "fact-sheet" | "facts" => Some(FACT_DAYS),
         "brief" | "handover" | "plan" => Some(PLAN_DAYS),
