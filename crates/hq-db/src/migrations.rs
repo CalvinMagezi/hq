@@ -95,6 +95,7 @@ const RENAMED: &[(&str, &str)] = &[
     ("158_vault_repairs", "157_vault_repairs"),
     ("159_session_strict", "157_session_strict"),
     ("211_helper_pauses", "210_helper_pauses"),
+    ("252_connector_agent_scope", "251_connector_agent_scope"),
 ];
 
 /// One migration and its `schema_version` row commit together, under the write
@@ -781,7 +782,7 @@ mod tests {
         existing.pragma_update(None, "foreign_keys", "ON").unwrap();
         let idx = super::MIGRATIONS
             .iter()
-            .position(|(v, _)| *v == "251_connector_agent_scope")
+            .position(|(v, _)| *v == "252_connector_agent_scope")
             .unwrap();
         super::apply(&existing, &super::MIGRATIONS[..idx]).unwrap();
         let grant = |id: &str, scope: &str| {
