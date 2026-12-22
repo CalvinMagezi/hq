@@ -280,6 +280,8 @@ mod tests {
             // and neither is on the read key.
             "device_state",
             "device_apps",
+            // The summary of one topic of the chat; the tool refuses outside agents its messages.
+            "topic_read",
         ];
         for name in names(Trait::KeyNotes) {
             assert_eq!(

@@ -360,6 +360,13 @@ fn reconcile_file(
         tracing::debug!(path = %rel, error = %e, "vault_cache write failed during sync");
     }
     index_listing(conn, rel, &raw, mtime.unwrap_or(now), &hash);
+    // A path never seen before may be a note that moved outside HQ.
+    if known.is_none()
+        && let Some(vault) = abs.ancestors().nth(rel.split('/').count())
+        && let Err(e) = crate::note_index::moves::follow(conn, vault, rel, &raw, &hash)
+    {
+        tracing::warn!(path = %rel, error = %e, "vault sync: could not follow a moved note");
+    }
     Ok(PathOutcome::Indexed)
 }
 
