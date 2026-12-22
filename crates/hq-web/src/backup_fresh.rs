@@ -230,9 +230,7 @@ mod tests {
         Power {
             battery_percent: Some(percent),
             on_charger: Some(charging),
-            charge_type: None,
-            health: None,
-            saver: None,
+            ..Power::default()
         }
     }
 
