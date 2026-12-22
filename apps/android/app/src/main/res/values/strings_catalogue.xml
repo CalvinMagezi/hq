@@ -620,6 +620,7 @@
     <string name="noticed_group_undo">Undo · taps of actions</string>
     <string name="noticed_group_starting">Starting</string>
     <string name="noticed_group_saved_copy">Saved copy, age when shown · Under 1 hour · up to 1 day · older</string>
+    <string name="noticed_group_mic">Message mic, wait after the tap · Under 0.3 s · under 1 s · under 3 s · longer</string>
     <string name="noticed_label_allowed_first_run">Allowed at first run</string>
     <string name="noticed_label_allowed_later">Allowed later</string>
     <string name="noticed_label_not_allowed">Not allowed</string>
@@ -640,6 +641,8 @@
     <string name="noticed_label_closed_opening">HQ closed while opening</string>
     <string name="noticed_label_safe_copy">Copies of the Vault saved</string>
     <string name="noticed_label_saved_age">Saved copy, age when shown</string>
+    <string name="noticed_label_mic_open">Until the microphone records</string>
+    <string name="noticed_label_mic_ready">Until words can show</string>
     <string name="noticed_what_allowed_first_run">Times you tapped Allow on Android\'s notification question during first run.</string>
     <string name="noticed_what_allowed_later">Times you allowed notifications after first run, from a Turn on button.</string>
     <string name="noticed_what_not_allowed">Times you tapped Don\'t allow. Closing the question without an answer is not counted.</string>
@@ -658,6 +661,8 @@
     <string name="noticed_what_closed_opening">Times the app closed during its start.</string>
     <string name="noticed_what_safe_copy">Copies saved from safe mode.</string>
     <string name="noticed_what_saved_age">How old the copy saved on this phone was each time it was shown.</string>
+    <string name="noticed_what_mic_open">How long after tapping the message box\'s mic the phone began to record.</string>
+    <string name="noticed_what_mic_ready">How long after that tap the speech model was ready to write what you say.</string>
     <string name="noticed_only_two">Only the two numbers are kept. Not which task, not when.</string>
     <string name="noticed_only_number">Only the number is kept. Nothing about what it was for.</string>
     <string name="settings_follow_every_build_of">Get test versions</string>
@@ -1862,9 +1867,6 @@
     </plurals>
     <string name="hub_title">HQ Hub</string>
     <string name="hub_window_phone">HQ · HQ on your phone</string>
-    <string name="hub_tab_computer">This computer</string>
-    <string name="hub_tab_devices">Devices</string>
-    <string name="hub_tab_helpers">Helpers</string>
     <string name="hub_off_title">HQ is off</string>
     <string name="hub_off_sub">HQ on this computer</string>
     <string name="hub_off_state">Off</string>
@@ -2753,6 +2755,8 @@
     <string name="connect_scope_tasks_line">Read and change tasks, and nothing else. No notes, no helpers.</string>
     <string name="connect_scope_notes_title">Notes and tasks</string>
     <string name="connect_scope_notes_line">Read everything Read only can, add and edit notes, and change tasks. It cannot delete or move notes, change settings, run commands or start helpers.</string>
+    <string name="connect_scope_agent_title">Working helper</string>
+    <string name="connect_scope_agent_line">Like Notes and tasks, plus a task\'s history and where a note came from. It cannot change your People, Finances or Family folders, and has no chat history.</string>
     <string name="connect_scope_full_title">Everything</string>
     <string name="connect_scope_full_line">Every HQ tool: change notes and tasks, and start helpers on your computers. Text it reads on a web page or in an email could steer these.</string>
     <string name="connect_name">Name for this connection</string>
@@ -4285,8 +4289,6 @@
     </plurals>
     <string name="settings_computers_none">No computer paired</string>
     <string name="trail_github_default">HQ changes your code for you</string>
-    <string name="settings_hq_version">HQ %1$s</string>
-    <string name="settings_hq_running">HQ is running</string>
     <string name="settings_tab_safety">Safety</string>
     <string name="settings_tab_time">Time limits</string>
     <string name="settings_tab_tools">Tools</string>
@@ -4927,6 +4929,8 @@
     <string name="chat_voice_busy">Another app is using the microphone.</string>
     <string name="chat_voice_failed">Voice could not start on this phone.</string>
     <string name="chat_voice_on_call">You are on a call, so the microphone is busy.</string>
+    <string name="chat_voice_wait">Wait</string>
+    <string name="chat_voice_finishing">Getting your words.</string>
     <string name="inbox_bring_back_named">%1$s: %2$s</string>
     <string name="inbox_bring_back_failed">Couldn\'t bring that back, try again.</string>
     <string name="row_suggests">What HQ suggests</string>

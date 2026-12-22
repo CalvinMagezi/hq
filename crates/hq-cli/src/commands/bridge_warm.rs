@@ -2,8 +2,9 @@
 //! of that HQ, so it can become the hub with the notes it has seen (`docs/plans/hub-follow-and-failover.md`,
 //! slice 6). One command, `warm_pull`: fetch the hub's newest backup through the port that
 //! `follow_request` opened, using the sign-in the hub handed over, keep the newest two, and say
-//! what is held. The app asks on its own rhythm (every 15 minutes on Wi-Fi or a charger, and once
-//! at a switch); nothing here runs by itself.
+//! what is held. With `fresh`, the hub is first asked to make a newer copy (`POST /backup/fresh`;
+//! it decides whether it can spare one). The app asks on its own rhythm (every 15 minutes on Wi-Fi
+//! or a charger, `fresh` only on Wi-Fi, and once at a switch); nothing here runs by itself.
 //!
 //! The file stays sealed. It is not opened here, because the backup words live in the app's
 //! Keystore, not in this process; a copy that fails to open is found when it is restored, and the
@@ -15,11 +16,17 @@ use crate::commands::backup_pull::{
 };
 use anyhow::{Context, Result, bail};
 use hq_core::config::HqConfig;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
 
 /// How many copies are kept: the newest and the one before it.
 pub(super) const KEEP: usize = 2;
+/// Between two asks while the hub is making a copy, and how many are made before the newest
+/// copy already there is taken instead. A big vault takes a phone a minute or two.
+const MAKING_PAUSE: Duration = Duration::from_secs(15);
+const MAKING_ASKS: usize = 16;
 
 /// What a pull found.
 #[derive(Debug, PartialEq, Eq)]
@@ -35,6 +42,35 @@ pub(super) struct Fetched {
 /// copy cannot erase the others.
 pub(super) fn warm_dir() -> PathBuf {
     HqConfig::config_file_path().with_file_name("warm")
+}
+
+/// Asks the hub to make a newer copy and waits while it does. Returns the hub's reason when it
+/// makes none. A hub without this route, or an ask that fails, is no reason: the pull that follows
+/// takes whatever the hub has and reports its own trouble.
+pub(super) async fn ask_fresh(base: &str, token: &str, pause: Duration) -> Option<String> {
+    let http = reqwest::Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(Duration::from_secs(30))
+        .build()
+        .ok()?;
+    for _ in 0..MAKING_ASKS {
+        let res = http
+            .post(format!("{base}/backup/fresh"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .ok()?;
+        if !res.status().is_success() {
+            return None;
+        }
+        let body: Value = res.json().await.ok()?;
+        match body["state"].as_str() {
+            Some("making") => tokio::time::sleep(pause).await,
+            Some("held") => return body["why"].as_str().map(str::to_string),
+            _ => return None,
+        }
+    }
+    None
 }
 
 /// Pulls the hub's newest backup from `base` (`http://127.0.0.1:<port>`) into `dir`.
@@ -81,25 +117,47 @@ pub(super) async fn fetch_newest(
 
 impl Control {
     /// Fetches the hub's newest backup while this phone shows its HQ. Says plainly when there is
-    /// nothing to fetch from yet.
-    pub(super) async fn warm_pull(&self) {
+    /// nothing to fetch from yet. It runs beside the command loop, which a copy being made would
+    /// otherwise hold for minutes. A plain pull (the one a move of HQ waits for) replaces a pull
+    /// already running; a `fresh` one gives way to it.
+    pub(super) async fn warm_pull(self: &Arc<Self>, fresh: bool) {
         let grant = self.slots.lock().unwrap().grant.clone();
         let Some((port, token)) = grant else {
             return self
                 .fail("warm_pull", "this phone is not showing another HQ")
                 .await;
         };
-        let base = format!("http://127.0.0.1:{port}");
-        match fetch_newest(&base, &token, &warm_dir(), KEEP).await {
-            Ok(f) => {
-                self.emit(json!({
-                    "event": "warm_copy", "name": f.name, "size": f.size,
-                    "modified": f.modified, "new": f.new,
-                }))
-                .await
+        let mut slots = self.slots.lock().unwrap();
+        if let Some(running) = &slots.warm {
+            if fresh && !running.is_finished() {
+                return;
             }
-            Err(e) => self.fail("warm_pull", format!("{e:#}")).await,
+            running.abort();
         }
+        let control = Arc::downgrade(self);
+        slots.warm = Some(tokio::spawn(async move {
+            let base = format!("http://127.0.0.1:{port}");
+            let held = if fresh {
+                ask_fresh(&base, &token, MAKING_PAUSE).await
+            } else {
+                None
+            };
+            let pulled = fetch_newest(&base, &token, &warm_dir(), KEEP).await;
+            let Some(c) = control.upgrade() else { return };
+            match pulled {
+                Ok(f) => {
+                    let mut event = json!({
+                        "event": "warm_copy", "name": f.name, "size": f.size,
+                        "modified": f.modified, "new": f.new,
+                    });
+                    if let Some(why) = held {
+                        event["held"] = why.into();
+                    }
+                    c.emit(event).await
+                }
+                Err(e) => c.fail("warm_pull", format!("{e:#}")).await,
+            }
+        }));
     }
 }
 
@@ -147,6 +205,39 @@ mod tests {
             .unwrap();
         assert!(!again.new);
         assert_eq!(again.name, NAME);
+    }
+
+    #[tokio::test]
+    async fn a_fresh_copy_is_waited_for_and_a_refusal_says_why() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/backup/fresh"))
+            .and(header("authorization", "Bearer tok"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"state": "making"})))
+            .up_to_n_times(2)
+            .expect(2)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/backup/fresh"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"state": "held", "why": "mobile_data"})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let why = ask_fresh(&server.uri(), "tok", Duration::from_millis(1)).await;
+        assert_eq!(why.as_deref(), Some("mobile_data"));
+    }
+
+    #[tokio::test]
+    async fn a_hub_without_the_route_is_no_reason_to_stop() {
+        let server = MockServer::start().await;
+        assert_eq!(
+            ask_fresh(&server.uri(), "tok", Duration::from_millis(1)).await,
+            None
+        );
     }
 
     #[tokio::test]

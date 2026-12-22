@@ -1,0 +1,1 @@
+**Taking over HQ no longer unpairs your phones.** After "Make this phone the HQ" the old phone can show the new HQ. When it comes back it turns its own HQ down, keeps a last backup and shows the new one, so two HQs no longer run side by side.

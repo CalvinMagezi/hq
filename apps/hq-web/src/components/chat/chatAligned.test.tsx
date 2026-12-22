@@ -130,6 +130,13 @@ describe('A reply reads result first', () => {
     expect(approvals).toContain('resolved.length > 0')
     expect(approvals).toContain('clearTimers')
   })
+  test('chat approvals refresh on socket events, with slow timers only as a fallback', () => {
+    const approvals = read('ChatApprovals.tsx')
+    expect(approvals).toContain('useRefreshOn(APPROVAL_EVENTS, refreshList)')
+    expect(approvals).toContain('useRefreshOn(SECRET_EVENTS, refreshSecrets)')
+    expect(approvals).toContain('APPROVALS_FALLBACK_MS = 30_000')
+    expect(approvals).not.toContain('4000')
+  })
 })
 
 describe('the composer', () => {
