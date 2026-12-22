@@ -597,23 +597,9 @@ class ShellActivity : ComponentActivity() {
                 if (stopped != null && StartRules.autoOpenOk(StartRules.lastAutoOpen(this@ShellActivity), now)) { StartRules.markAutoOpen(this@ShellActivity, now); connectionOpen = true }
             }
             LaunchedEffect(chatState.failed, connectionOpen) { if (chatState.failed || connectionOpen) services.refreshAi() }
-            // A reply in progress may stop to ask for the owner's OK: the inbox is read every few seconds while one runs,
-            // and once more when it ends, so the request shows in the chat and in the Inbox without waiting for the poll.
+            // A request a reply stops for reaches the chat through the socket (InboxViewModel); one more read when the reply ends.
             val replying = chatState.live != null
-            LaunchedEffect(replying) {
-                if (fixture != null) return@LaunchedEffect
-                if (!replying) {
-                    inbox.refreshNow()
-                    return@LaunchedEffect
-                }
-                // Only while the app is in front: a long reply run with the screen off is asked about when the owner looks, and by the alert watch.
-                lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
-                    while (true) {
-                        delay(CHAT_NEEDS_POLL_MS)
-                        inbox.refreshNow()
-                    }
-                }
-            }
+            LaunchedEffect(replying) { if (fixture == null && !replying) inbox.refreshNow() }
             // The quiet dot on Vault: HQ is asked now and then whether it filed something while the owner was elsewhere.
             LaunchedEffect(shown is Connection.Connected) {
                 if (fixture != null || shown !is Connection.Connected) return@LaunchedEffect
@@ -914,8 +900,6 @@ class ShellActivity : ComponentActivity() {
         const val EXTRA_SHEET = "sheet"
         /** A model access code from [example.hq.spike.ui.pairing.PairLinkActivity]. Only ever shown for confirmation. */
         const val EXTRA_GIFT = "gift"
-        /** How often the inbox is read while a reply runs, so a request it stops for shows in the chat. */
-        const val CHAT_NEEDS_POLL_MS = 4_000L
         const val VAULT_DOT_POLL_MS = 120_000L
         const val STATE_WEB = "web"
         const val STATE_RESUME_SEARCH = "resume_search"

@@ -198,4 +198,8 @@ object ChangeFrames {
 
     fun wakesAlerts(frame: String): Boolean =
         frame.length < SHORT_FRAME && (frame.contains(":change\"") || frame.contains("\"notification:badge_count\"") || frame.contains("\"turn_end\""))
+
+    /** The frames that mean something waiting on the owner arrived, changed or was answered, so the inbox is read again. */
+    fun movesInbox(frame: String): Boolean = frame.length < SHORT_FRAME &&
+        (frame.contains("\"inbox:change\"") || frame.contains("\"notification:badge_count\"") || frame.contains("\"notification:resolved\""))
 }

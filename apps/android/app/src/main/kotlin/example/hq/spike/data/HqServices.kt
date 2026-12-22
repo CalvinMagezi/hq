@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -77,6 +78,11 @@ class HqServices private constructor(private val app: Context) {
     @Volatile private var aiFailure: AiStatus? = null
     @Volatile private var lastProbe: ProbeFacts? = null
 
+    private val _inboxMoved = MutableStateFlow(0)
+
+    /** Counts the times something waiting on the owner moved: the socket said so, or it came back after missing what was said. */
+    val inboxMoved: StateFlow<Int> = _inboxMoved
+
     /** What the last look at a down HQ found, kept so the state can be decided again each second without another probe. */
     private data class ProbeFacts(val alive: Boolean, val step: Int, val usualMs: Long?)
 
@@ -104,12 +110,18 @@ class HqServices private constructor(private val app: Context) {
         // The chat socket is the one event line: a frame that says hq's state moved wakes the alert loop at once, so it can wait long between looks.
         connection.onFrame = { frame ->
             if (ChangeFrames.wakesAlerts(frame)) HubService.wakeAlerts()
+            if (ChangeFrames.movesInbox(frame)) _inboxMoved.update { it + 1 }
             if (example.hq.spike.WorkWakeRules.helpersMoved(frame)) example.hq.spike.WorkWake.poke()
         }
         // Edge sessions arrive as frames the coordinator already reads; a change in its map is the work-wake loop's cue.
         scope.launch { edgeProgress.sessions.collect { example.hq.spike.WorkWake.poke() } }
         scope.launch {
-            connection.connected.collect { up -> if (up) HubService.wakeAlerts() }
+            connection.connected.collect { up ->
+                if (up) {
+                    HubService.wakeAlerts()
+                    _inboxMoved.update { it + 1 }
+                }
+            }
         }
         scope.launch(Dispatchers.IO) { client.warmUp() }
         scope.launch {
