@@ -48,7 +48,10 @@ const BROWSER_CALL_TIMEOUT: Duration = Duration::from_secs(40);
 /// the phone, the file check, the install itself), and it answers when it is done or has failed.
 const PHONE_CALL_TIMEOUT: Duration = Duration::from_secs(300);
 const PHONE_LOOK_TIMEOUT: Duration = Duration::from_secs(60);
-const BROWSER_METHODS: [&str; 15] = [
+const BROWSER_METHODS: [&str; 18] = [
+    "browser.challenge",
+    "browser.logins",
+    "browser.describe",
     "browser.profiles",
     "browser.tabs",
     "browser.focus",

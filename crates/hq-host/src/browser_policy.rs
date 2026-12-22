@@ -3,7 +3,7 @@
 //! - Tier 0, free: reading and tab management (`tabs`, `look`, `screenshot`, `console_errors`).
 //! - Tier 1, session grant: `act` and `act_batch` with ordinary steps. They run only while the
 //!   owner's grant is live (`Grant`), which only a Tier 2 `grant` call can start.
-//! - Tier 2, owner card: `grant`, a file `upload`, and any step the caller marks `sensitive`
+//! - Tier 2, owner card: `grant`, a file `upload`, typing a saved login (`fill_secret`), and any step the caller marks `sensitive`
 //!   (a payment, a deletion, a password field). Each asks again; a no refuses the whole call.
 //! - Tier 3, hard block: reading a password's value or the browser's cookies. No card can lift
 //!   it, and the extension checks the same rule on its own.
@@ -19,8 +19,18 @@ pub const GRANT_TTL: Duration = Duration::from_secs(30 * 60);
 /// Steps one `act_batch` may carry.
 pub const MAX_STEPS: usize = 8;
 
-pub const STEP_KINDS: [&str; 10] = [
-    "click", "hover", "focus", "fill", "select", "check", "uncheck", "press", "scroll", "upload",
+pub const STEP_KINDS: [&str; 11] = [
+    "click",
+    "hover",
+    "focus",
+    "fill",
+    "select",
+    "check",
+    "uncheck",
+    "press",
+    "scroll",
+    "upload",
+    "fill_secret",
 ];
 /// Step kinds and action names that would read a password's value or the cookies. None of them
 /// exists; naming one is refused outright instead of reported as an unknown step.
@@ -89,8 +99,48 @@ pub fn hard_block(args: &Value) -> Option<&'static str> {
     (reads || leaf_is_blocked(args)).then_some(HARD_BLOCK_MESSAGE)
 }
 
+/// The keys a `fill_secret` step may have. `sensitive` and `trusted` mean nothing on it: it
+/// always asks and is always typed through the debugger.
+const SECRET_STEP_KEYS: [&str; 5] = ["kind", "ref", "secret", "sensitive", "trusted"];
+
+/// The login name and field of a `fill_secret` step, or why it is not one. It has no key that
+/// could carry a value: a `text`, a `value` or anything else unknown refuses the call, so a
+/// password typed by the model never reaches a card.
+pub fn secret_step(step: &Value) -> Result<(&str, &str), String> {
+    let bad = |why: &str| Err(format!("fill_secret: {why}"));
+    let Some(map) = step.as_object() else {
+        return bad("a step is an object");
+    };
+    if let Some(extra) = map.keys().find(|k| !SECRET_STEP_KEYS.contains(&k.as_str())) {
+        return Err(format!(
+            "fill_secret: `{}` is not allowed. A step is {{kind, ref, secret: {{name, field}}}}; it never carries text",
+            extra.chars().take(32).collect::<String>()
+        ));
+    }
+    if !map.get("ref").is_some_and(Value::is_string) {
+        return bad("needs `ref`");
+    }
+    let Some(secret) = map
+        .get("secret")
+        .and_then(Value::as_object)
+        .filter(|s| s.len() == 2)
+    else {
+        return bad("needs `secret`: {name, field}");
+    };
+    let name = secret.get("name").and_then(Value::as_str).unwrap_or("");
+    // Saved logins live on unix hosts only, so only there is a name checked this early.
+    #[cfg(unix)]
+    if let Err(why) = crate::browser_logins::check_name(name) {
+        return Err(format!("fill_secret: {}", why.message));
+    }
+    match secret.get("field").and_then(Value::as_str) {
+        Some(field @ ("username" | "password")) => Ok((name, field)),
+        _ => bad("`field` is username or password"),
+    }
+}
+
 fn asks_owner(step: &Value) -> bool {
-    step["kind"] == "upload" || step["sensitive"] == true
+    matches!(step["kind"].as_str(), Some("upload" | "fill_secret")) || step["sensitive"] == true
 }
 
 /// The tier of one call. `action` is the name without the `browser.` prefix.

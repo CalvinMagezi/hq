@@ -111,22 +111,108 @@ test("a cross-origin iframe target is aimed at the frame's place in the page", a
   assert.equal(ext.frameCalls.find((c) => c.hq === "locate").frameId, 2);
 });
 
-test("upload sets the files through the debugger and removes its marker", async () => {
+// The debugger lists each frame's worlds; only this extension's isolated one holding the token
+// answers with the input.
+const worlds = (answer) => (method, params, { emit }) => {
+  if (method === "Runtime.enable") {
+    emit("Runtime.executionContextCreated", { context: { id: 1, origin: "https://example.com", auxData: { type: "default" } } });
+    emit("Runtime.executionContextCreated", { context: { id: 2, origin: "chrome-extension://other", auxData: { type: "isolated" } } });
+    emit("Runtime.executionContextCreated", { context: { id: 3, origin: "chrome-extension://ext", auxData: { type: "isolated" } } });
+  }
+  if (method === "Runtime.evaluate") return { result: answer(params) };
+  return {};
+};
+const setFiles = (ext) => ext.cdpCalls.filter((c) => c.method === "DOM.setFileInputFiles");
+
+test("upload hands the debugger the held input itself, from this extension's own world", async () => {
   const ext = boot({
-    onFrame: frames({ mark_upload: () => ({ ok: true }) }),
-    onCdp: (method) =>
-      method === "DOM.performSearch"
-        ? { searchId: "s", resultCount: 1 }
-        : method === "DOM.getSearchResults"
-          ? { nodeIds: [42] }
-          : {},
+    onFrame: frames({ hold_upload: () => ({ ok: true }) }),
+    onCdp: worlds(() => ({ type: "object", subtype: "node", objectId: "obj-1" })),
   });
   const res = await ext.run({ op: "act", step: { kind: "upload", ref: "e2", files: ["/tmp/a.txt"] } });
-  assert.equal(res.result.ok, true);
-  const set = ext.cdpCalls.find((c) => c.method === "DOM.setFileInputFiles");
-  assert.deepEqual(set.params, { files: ["/tmp/a.txt"], nodeId: 42 });
-  assert.ok(ext.frameCalls.some((c) => c.hq === "unmark_upload"));
+  assert.equal(res.result.ok, true, JSON.stringify(res));
+  assert.deepEqual(setFiles(ext)[0].params, { files: ["/tmp/a.txt"], objectId: "obj-1" });
+  const asked = ext.cdpCalls.filter((c) => c.method === "Runtime.evaluate").map((c) => c.params.contextId);
+  assert.deepEqual(asked, [3], "never the page's world or another extension's");
+  assert.ok(ext.frameCalls.some((c) => c.hq === "drop_upload"));
+  assert.equal(ext.cdpCalls.at(-1).method, "Runtime.disable");
   assert.equal(ext.log.detach, 1);
+});
+
+test("an upload whose input is gone sends no files and still cleans up", async () => {
+  const gone = boot({
+    onFrame: frames({ hold_upload: () => ({ ok: true }) }),
+    onCdp: worlds(() => ({ type: "object", subtype: "null" })),
+  });
+  const res = await gone.run({ op: "act", step: { kind: "upload", ref: "e2", files: ["/tmp/a.txt"] } });
+  assert.equal(res.result.error.code, "not_found");
+  assert.equal(setFiles(gone).length, 0);
+  assert.ok(gone.frameCalls.some((c) => c.hq === "drop_upload"));
+});
+
+const signIn = { kind: "fill_secret", ref: "f2:e1", field: "password", value: "canary-9f2Kd", allow_origins: ["https://example.com"] };
+const twoFrames = [
+  { frameId: 0, parentFrameId: -1, url: "https://example.com/a" },
+  { frameId: 2, parentFrameId: 0, url: "https://example.com/login" },
+];
+
+test("a saved login goes to the frame's reader alone: no debugger, no page read, no echo", async () => {
+  const ext = boot({ frames: twoFrames, onFrame: frames({ secret_fill: () => ({ ok: true }) }) });
+  const res = await ext.run({ op: "act", step: signIn });
+  assert.equal(res.result.ok, true, JSON.stringify(res));
+  const sent = ext.frameCalls.find((c) => c.hq === "secret_fill");
+  assert.deepEqual(sent, {
+    frameId: 2, hq: "secret_fill", ref: "e1", field: "password", value: "canary-9f2Kd", allow: ["https://example.com"],
+  });
+  assert.equal(ext.frameCalls.filter((c) => c.value !== undefined).length, 1);
+  assert.equal(ext.frameCalls.some((c) => c.hq === "act_begin" || c.hq === "act_end" || c.hq === "act"), false);
+  assert.equal(ext.log.attach, 0);
+  assert.ok(!JSON.stringify(ext.sent).includes("canary"));
+});
+
+test("a refused or unanswered sign-in step says why without the value", async () => {
+  for (const [answer, code] of [
+    [() => ({ ok: false, code: "form_leaves_site", message: "the form sends elsewhere" }), "form_leaves_site"],
+    [() => null, "step_failed"],
+  ]) {
+    const ext = boot({ frames: twoFrames, onFrame: frames({ secret_fill: answer }) });
+    const res = await ext.run({ op: "act", step: signIn });
+    assert.equal(res.result.error.code, code);
+    assert.ok(!JSON.stringify(ext.sent).includes("canary"));
+  }
+});
+
+test("a sign-in on a tab that left the approved site never reaches the reader", async () => {
+  const ext = boot({ frames: twoFrames, onFrame: frames() });
+  const res = await ext.run({ op: "act", step: signIn, expect_origin: "https://other.test" });
+  assert.equal(res.error.code, "origin_mismatch");
+  assert.equal(ext.frameCalls.some((c) => c.hq === "secret_fill"), false);
+});
+
+test("clear_filled reaches every frame, and describe names controls frame by frame", async () => {
+  const ext = boot({
+    frames: twoFrames,
+    onFrame: frames({
+      describe: (req) => (req.ref === "e9" ? { ok: false } : { ok: true, role: "textbox", name: "Email" }),
+    }),
+  });
+  const cleared = await ext.run({ op: "clear_filled", tab_id: 7 });
+  assert.deepEqual(cleared.result, { tab_id: 7 });
+  assert.deepEqual(ext.frameCalls.filter((c) => c.hq === "secret_clear").map((c) => c.frameId).sort(), [0, 2]);
+  const described = await ext.run({ op: "describe", tab_id: 7, refs: ["f2:e1", "e9"] });
+  assert.deepEqual(described.result.controls, [{ ref: "f2:e1", role: "textbox", name: "Email" }]);
+});
+
+test("a control the pointer's hover moves or covers is not pressed", async () => {
+  for (const later of [{ x: 10, y: 90 }, { x: 10, y: 20, covered: true }]) {
+    let looks = 0;
+    const ext = boot({
+      onFrame: frames({ locate: () => (++looks === 1 ? { ok: true, x: 10, y: 20 } : { ok: true, ...later }) }),
+    });
+    const res = await ext.run({ op: "act", step: { ...click, trusted: true } });
+    assert.equal(res.result.error.code, "target_covered", JSON.stringify(res));
+    assert.deepEqual(mouseTypes(ext.cdpCalls), ["mouseMoved"]);
+  }
 });
 
 test("act_batch stops at the first failure and says what it skipped", async () => {
@@ -385,47 +471,6 @@ test("two frames with one address, or a page element over the frame, stop a trus
   // The frame is asked about the point the click would land on, in the page's own coordinates.
   const asked = covered.frameCalls.find((f) => f.hq === "iframe_rect");
   assert.deepEqual([asked.px, asked.py], [10, 20]);
-});
-
-const searchWith = (resultCount) => (method) =>
-  method === "DOM.performSearch"
-    ? { searchId: "s", resultCount }
-    : method === "DOM.getSearchResults"
-      ? { nodeIds: Array.from({ length: resultCount }, (_, i) => 40 + i) }
-      : {};
-const setFiles = (ext) => ext.cdpCalls.filter((c) => c.method === "DOM.setFileInputFiles");
-
-test("an upload whose marker the page copied, or moved before or after, sends nothing it cannot vouch for", async () => {
-  const step = { kind: "upload", ref: "e2", files: ["/tmp/a.txt"] };
-  // The page copied the marker onto a second input of its own.
-  const copied = boot({ onFrame: frames({ mark_upload: () => ({ ok: true }) }), onCdp: searchWith(2) });
-  const c = await copied.run({ op: "act", step });
-  assert.equal(c.result.error.code, "marker_moved");
-  assert.equal(setFiles(copied).length, 0);
-  assert.ok(copied.frameCalls.some((f) => f.hq === "unmark_upload"), "cleanup still ran");
-
-  // The page moved it between the search and the send.
-  const movedBefore = boot({
-    onFrame: frames({ mark_upload: () => ({ ok: true }), verify_upload: () => ({ ok: false, code: "marker_moved" }) }),
-    onCdp: searchWith(1),
-  });
-  const b = await movedBefore.run({ op: "act", step });
-  assert.equal(b.result.error.code, "marker_moved");
-  assert.equal(setFiles(movedBefore).length, 0);
-
-  // The page moved it while the files were chosen: the step fails and says so.
-  let checks = 0;
-  const movedAfter = boot({
-    onFrame: frames({
-      mark_upload: () => ({ ok: true }),
-      verify_upload: () => (++checks === 1 ? { ok: true } : { ok: false, code: "marker_moved" }),
-    }),
-    onCdp: searchWith(1),
-  });
-  const a = await movedAfter.run({ op: "act", step });
-  assert.equal(a.result.error.code, "marker_moved");
-  assert.match(a.result.error.message, /check where they went/);
-  assert.ok(movedAfter.frameCalls.some((f) => f.hq === "unmark_upload"));
 });
 
 test("focus and fill never need the point checks: a covered or look-alike frame does not stop them", async () => {

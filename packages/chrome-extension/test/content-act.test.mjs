@@ -56,7 +56,7 @@ class FakeInput {
   }
 }
 
-function page(children) {
+function page(children, at = {}) {
   const body = { nodeType: 1, tagName: "BODY", childNodes: children, getAttribute: () => null, hasAttribute: () => false, shadowRoot: null };
   children.forEach((c) => (c.parentElement = body));
   let handler;
@@ -83,7 +83,8 @@ function page(children) {
     HTMLInputElement: FakeInput,
     HTMLTextAreaElement: FakeInput,
     WeakRef,
-    location: { href: "https://example.com/", origin: "https://example.com" },
+    location: { href: "https://example.com/login", origin: "https://example.com", ...at },
+    URL,
     globalThis: {},
   };
   vm.runInNewContext(source, context);
@@ -92,18 +93,22 @@ function page(children) {
     handler({ hq, ...msg }, null, (r) => (out = JSON.parse(JSON.stringify(r))));
     return out;
   };
-  return { ask, document };
+  return { ask, document, context };
 }
 
-test("a password field is never driven without the owner's approval, and its value is never read", () => {
+test("a password is never typed as text, approved or not, and its value is never read", () => {
   const pw = el("input", { type: "password" });
   const { ask } = page([pw]);
   assert.match(ask("look").lines.join("\n"), /password, value withheld/);
-  const refused = ask("act", { step: { kind: "fill", ref: "e1", text: "hunter2" } });
-  assert.equal(refused.code, "approval_required");
+  for (const sensitive of [false, true]) {
+    for (const step of [{ kind: "fill", text: "hunter2" }, { kind: "press", key: "h" }]) {
+      const refused = ask("act", { step: { ...step, ref: "e1", sensitive } });
+      assert.equal(refused.code, "literal_refused");
+      assert.match(refused.message, /fill_secret/);
+    }
+  }
+  assert.equal(ask("confirm_focus", { ref: "e1", sensitive: true, typing: true }).code, "focus_mismatch");
   assert.equal(pw._v, undefined);
-  assert.equal(ask("act", { step: { kind: "fill", ref: "e1", text: "hunter2", sensitive: true } }).ok, true);
-  assert.equal(pw._v, "hunter2");
   assert.ok(!JSON.stringify(ask("look")).includes("hunter2"));
 });
 
@@ -171,7 +176,16 @@ test("act_begin and act_end report what appeared and went", () => {
   assert.equal(ask("act_end").code, "no_baseline");
 });
 
-test("a card or credential field typed as plain text needs approval, even without type=password", () => {
+test("a field that holds some other secret still only needs the owner's card", () => {
+  const token = el("input", { type: "text" });
+  token.name = "api_key";
+  const { ask } = page([token]);
+  ask("look");
+  assert.equal(ask("act", { step: { kind: "fill", ref: "e1", text: "k" } }).code, "approval_required");
+  assert.equal(ask("act", { step: { kind: "fill", ref: "e1", text: "k", sensitive: true } }).ok, true);
+});
+
+test("card and code fields are typed by the owner, whatever type the page gives them", () => {
   const card = el("input", { type: "text", autocomplete: "cc-number" });
   const named = el("input", { type: "text" });
   named.name = "cvv";
@@ -179,8 +193,11 @@ test("a card or credential field typed as plain text needs approval, even withou
   plain.name = "nickname";
   const { ask } = page([card, named, plain]);
   ask("look");
-  assert.equal(ask("act", { step: { kind: "fill", ref: "e1", text: "4111" } }).code, "approval_required");
-  assert.equal(ask("act", { step: { kind: "fill", ref: "e2", text: "123" } }).code, "approval_required");
+  for (const ref of ["e1", "e2"]) {
+    const out = ask("act", { step: { kind: "fill", ref, text: "4111", sensitive: true } });
+    assert.equal(out.code, "literal_refused");
+    assert.match(out.message, /owner types it/);
+  }
   assert.equal(card._v, undefined);
   assert.equal(named._v, undefined);
   assert.equal(ask("act", { step: { kind: "fill", ref: "e3", text: "me" } }).ok, true);
@@ -194,11 +211,11 @@ test("a field that becomes a password when focused is refused before anything is
   const { ask } = page([sly]);
   ask("look");
   const out = ask("act", { step: { kind: "fill", ref: "e1", text: "hunter2" } });
-  assert.equal(out.code, "approval_required");
+  assert.equal(out.code, "literal_refused");
   assert.equal(sly._v, undefined);
 });
 
-test("a card field named only by its label needs approval, however the label is attached", () => {
+test("a card field named only by its label is the owner's to type, however the label is attached", () => {
   const byFor = el("input", { type: "text" });
   byFor.labels = [{ textContent: "Card number" }];
   const wrapped = el("input", { type: "text" });
@@ -210,7 +227,7 @@ test("a card field named only by its label needs approval, however the label is 
   document.getElementById = (id) => (id === "lbl" ? { textContent: "Expiry and card number" } : null);
   ask("look");
   for (const ref of ["e1", "e2", "e3"]) {
-    assert.equal(ask("act", { step: { kind: "fill", ref, text: "4111" } }).code, "approval_required", ref);
+    assert.equal(ask("act", { step: { kind: "fill", ref, text: "4111" } }).code, "literal_refused", ref);
   }
   assert.equal(ask("act", { step: { kind: "fill", ref: "e4", text: "me" } }).ok, true);
   assert.equal(ask("locate", { ref: "e1" }).sensitive, "card or credential field");
@@ -271,27 +288,114 @@ test("a frame is found by its address only when exactly one has it, and says if 
   assert.equal(ask("iframe_rect", { url: "https://pay.example.net/f", px: 5, py: 6 }).covered, true);
 });
 
-test("the upload marker is checked for who holds it and removed from every holder", () => {
+test("an upload input is held in the reader's own world, never marked on the page", () => {
   const input = el("input", { type: "file" });
   input.type = "file";
-  const attrs = new Map();
-  input.setAttribute = (k, v) => attrs.set(k, v);
-  input.getAttribute = (k) => attrs.get(k) ?? null;
-  input.removeAttribute = (k) => attrs.delete(k);
-  const copy = { removeAttribute: () => copy.cleared++, cleared: 0 };
-  const { ask, document } = page([input]);
+  input.setAttribute = () => assert.fail("nothing is written on the page");
+  const { ask, context } = page([input, el("input", { type: "text" })]);
   ask("look");
-  assert.equal(ask("mark_upload", { ref: "e1", token: "t1" }).ok, true);
-  document.querySelectorAll = () => [input];
-  assert.equal(ask("verify_upload", { ref: "e1", token: "t1" }).ok, true);
-  document.querySelectorAll = () => [input, copy];
-  assert.equal(ask("verify_upload", { ref: "e1", token: "t1" }).code, "marker_moved", "copied");
-  attrs.delete("data-hq-upload");
-  document.querySelectorAll = () => [];
-  assert.equal(ask("verify_upload", { ref: "e1", token: "t1" }).code, "marker_moved", "taken off");
-  attrs.set("data-hq-upload", "t1");
-  document.querySelectorAll = () => [input, copy];
-  ask("unmark_upload", { token: "t1" });
-  assert.equal(copy.cleared, 1, "the copy is cleaned up too");
-  assert.equal(attrs.has("data-hq-upload"), false);
+  assert.equal(ask("hold_upload", { ref: "e2", token: "t0" }).code, "not_file_input");
+  assert.equal(ask("hold_upload", { ref: "e1", token: "t1" }).ok, true);
+  assert.equal(context.globalThis.__hqUpload("t1"), input);
+  assert.equal(context.globalThis.__hqUpload("t2"), null);
+  input.isConnected = false;
+  assert.equal(context.globalThis.__hqUpload("t1"), null);
+  input.isConnected = true;
+  ask("drop_upload", { token: "t1" });
+  assert.equal(context.globalThis.__hqUpload("t1"), null);
+});
+
+// ---- Saved logins ------------------------------------------------------------------------------
+
+const SITE = ["https://example.com"];
+const CANARY = "canary-9f2Kd";
+
+function loginPage({ action = null, formaction = null, at } = {}) {
+  const form = el("form", action === null ? {} : { action });
+  const user = el("input", { type: "email", "aria-label": "Email" });
+  const pass = el("input", { type: "password", "aria-label": "Password" });
+  const go = el("button", formaction === null ? {} : { formaction }, "Sign in");
+  go.type = "submit";
+  for (const c of [user, pass, go]) c.form = form;
+  const built = page([user, pass, go], at);
+  built.document.querySelectorAll = (sel) =>
+    sel === "button, input" ? [user, pass, go] : sel === "input, textarea" ? [user, pass] : [];
+  built.ask("look");
+  const fill = (ref, field, more = {}) => built.ask("secret_fill", { ref, field, value: CANARY, allow: SITE, ...more });
+  return { ...built, form, user, pass, fill };
+}
+
+test("a saved login is typed into the matching fields and never read back", () => {
+  const { ask, user, pass, fill } = loginPage({ action: "/session" });
+  assert.equal(fill("e1", "username").ok, true);
+  assert.equal(fill("e2", "password").ok, true);
+  assert.equal(user._v, CANARY);
+  assert.equal(pass._v, CANARY);
+  assert.deepEqual(pass.events, ["input", "change"]);
+  // The page reveals both as plain text: still withheld, still masked.
+  user.value = CANARY;
+  pass.value = CANARY;
+  pass.type = "text";
+  const read = ask("look").lines.join("\n");
+  assert.ok(!read.includes(CANARY), read);
+  assert.equal(read.match(/filled from a saved login/g).length, 2);
+  const masked = [];
+  for (const c of [user, pass]) {
+    c.setAttribute = () => masked.push(c);
+    c.style = { setProperty() {} };
+  }
+  ask("shot_mask");
+  assert.equal(masked.length, 2);
+  ask("secret_clear");
+  assert.equal(user._v, "");
+  assert.equal(pass._v, "");
+});
+
+test("a saved login is not typed on another site, into another kind of field, or a form that posts away", () => {
+  const cases = [
+    [{ at: { origin: "https://evil.test", href: "https://evil.test/" } }, "e2", "password", "origin_mismatch"],
+    [{}, "e1", "password", "wrong_field"],
+    [{}, "e2", "username", "wrong_field"],
+    [{}, "e3", "password", "wrong_field"],
+    [{ action: "https://collect.evil.test/x" }, "e2", "password", "form_leaves_site"],
+    [{ formaction: "//collect.evil.test/x" }, "e1", "username", "form_leaves_site"],
+    [{ action: "http://example.com/x" }, "e2", "password", "form_leaves_site"],
+  ];
+  for (const [setup, ref, field, code] of cases) {
+    const { user, pass, fill } = loginPage(setup);
+    const out = fill(ref, field);
+    assert.equal(out.code, code, JSON.stringify([setup, ref, field, out]));
+    assert.ok(!JSON.stringify(out).includes(CANARY));
+    assert.equal(user._v, undefined);
+    assert.equal(pass._v, undefined);
+  }
+  // Nowhere to send, and the page's own address, are both fine.
+  for (const action of [null, "", "javascript:void(0)"]) {
+    assert.equal(loginPage({ action }).fill("e2", "password").ok, true, String(action));
+  }
+});
+
+test("a field the page changes on focus, locks or hides takes nothing", () => {
+  for (const [change, code] of [
+    [(pass) => (pass.type = "text"), "wrong_field"],
+    [(pass, form) => (form.getAttribute = () => "https://evil.test/"), "form_leaves_site"],
+  ]) {
+    const { pass, form, fill } = loginPage({ action: "/session" });
+    pass.focus = () => change(pass, form);
+    assert.equal(fill("e2", "password").code, code);
+    assert.equal(pass._v, undefined);
+  }
+  for (const flag of ["disabled", "readOnly", "hidden"]) {
+    const { pass, fill } = loginPage();
+    pass[flag] = true;
+    assert.notEqual(fill("e2", "password").ok, true, flag);
+    assert.equal(pass._v, undefined);
+  }
+});
+
+test("describe gives the page's role and name for a control, never its value", () => {
+  const { ask, fill } = loginPage();
+  fill("e1", "username");
+  assert.deepEqual(ask("describe", { ref: "e1" }), { ok: true, role: "textbox", name: "Email" });
+  assert.equal(ask("describe", { ref: "e99" }).code, "not_found");
 });
