@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 use super::json::*;
-use super::tools_lease::{claim_response, hide_machine_paths, is_outside_agent, lease_actor};
-use super::tools_lease::{proved_actor, resume_json, ttl_secs};
+use super::tools_lease::{claim_identity, claim_response, hide_machine_paths, is_outside_agent};
+use super::tools_lease::{lease_actor, proved_actor, resume_json, ttl_secs};
 use hq_tool_api::registry::HqTool;
 use hq_tool_api::util::arg_str;
 
@@ -249,7 +249,7 @@ impl HqTool for TaskPickupTool {
             "type": "object",
             "properties": {
                 "task_id": { "type": "string", "description": "Internal id or display id (id and task_id both work)" },
-                "actor": { "type": "string", "description": "Your name. Optional for a key HQ can name." },
+                "actor": { "type": "string", "description": "Your name. Optional when HQ identifies your session; otherwise required." },
                 "claim": { "type": "boolean", "description": "false only reads the packet", "default": true },
                 "harness": { "type": "string" },
                 "session_ref": { "type": "string" },
@@ -276,19 +276,12 @@ impl HqTool for TaskPickupTool {
         let settings = self.settings.clone();
         let ttl = ttl_secs(&settings);
 
-        let mut named = arg_str(&args, "actor");
-        if named.trim().is_empty() {
-            named = proved_actor(&args).unwrap_or_default();
-        }
-        if claim && named.trim().is_empty() {
-            bail!("actor is required: name yourself, for example your agent name");
-        }
-        let actor = if claim {
-            lease_actor(&args, &named)?
+        let (actor, session_ref) = if claim {
+            claim_identity(&args)?
         } else {
-            String::new()
+            Default::default()
         };
-        let (harness, session_ref) = (arg_str(&args, "harness"), arg_str(&args, "session_ref"));
+        let (harness, session_ref) = (arg_str(&args, "harness"), session_ref);
         let (host, cwd, branch) = (
             arg_str(&args, "host"),
             arg_str(&args, "cwd"),
