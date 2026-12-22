@@ -3,9 +3,9 @@
 
 use super::cimd;
 use crate::WsState;
-use axum::extract::{Query, State};
+use axum::extract::{Query, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode, header};
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use hq_db::mcp_connector as store;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -62,7 +62,7 @@ fn check<'a>(q: &'a HashMap<String, String>, resource: &str) -> Result<Checked<'
     // Claude's identity is a metadata document and its callbacks are fixed here. Any other
     // client id is looked up in the owner's registry, which matches the redirect exactly.
     if cimd::checked_client_url(client_id).is_ok() && !redirect_allowed(redirect_uri) {
-        return Err("the redirect URI is not Claude's");
+        return Err("the redirect URI is not one this client may use");
     }
     if get("code_challenge_method") != Some("S256") {
         return Err("PKCE with S256 is required");
@@ -86,6 +86,28 @@ fn check<'a>(q: &'a HashMap<String, String>, resource: &str) -> Result<Checked<'
         state,
         scope,
     })
+}
+
+/// Sends the browser on to the loopback consent page with its query unchanged. The target is the
+/// configured origin only and nothing is read or stored, so the public name learns nothing and
+/// cannot be used to fill the waiting list.
+pub(crate) async fn start(
+    State(state): State<Arc<WsState>>,
+    RawQuery(query): RawQuery,
+) -> Response {
+    let loopback = state
+        .connector
+        .as_ref()
+        .filter(|s| s.consent.starts_with("http://"));
+    let Some(settings) = loopback else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let target = format!(
+        "{}/oauth/authorize?{}",
+        settings.consent,
+        query.unwrap_or_default()
+    );
+    Redirect::temporary(&target).into_response()
 }
 
 pub(crate) async fn authorize(
@@ -220,7 +242,7 @@ fn not_armed() -> Response {
         StatusCode::FORBIDDEN,
         "HQ is not accepting new connections right now",
         "In HQ, open Settings, then Claude connector, and choose Allow a new connection. \
-         Then press Connect in Claude again within ten minutes.",
+         Then press Connect in the app again within ten minutes.",
     )
 }
 
@@ -255,7 +277,7 @@ fn store_request(
         Ok(store::Pending::Full) => page(
             StatusCode::TOO_MANY_REQUESTS,
             "Too many connection requests are waiting",
-            "Close the window in HQ's Settings, allow a new connection again, then press Connect in Claude.",
+            "Close the window in HQ's Settings, allow a new connection again, then press Connect in the app again.",
         ),
         Err(e) => {
             tracing::error!("oauth: storing an authorization request failed: {e}");

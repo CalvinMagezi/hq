@@ -26,6 +26,8 @@ pub(crate) const PROTECTED_RESOURCE_MCP_PATH: &str = "/.well-known/oauth-protect
 pub(crate) const SCOPE: &str = "hq";
 /// Where Claude reads the authorization server metadata (RFC 8414).
 pub(crate) const AUTHORIZATION_SERVER_PATH: &str = "/.well-known/oauth-authorization-server";
+/// The public https way in to a consent page that lives on the device's own loopback address.
+pub(crate) const AUTHORIZE_START_PATH: &str = "/oauth/start";
 
 /// Unix seconds, the clock every OAuth record is kept in.
 pub(crate) fn now() -> i64 {
@@ -47,6 +49,7 @@ pub(crate) fn routes(
         .route(PROTECTED_RESOURCE_MCP_PATH, get(protected_resource))
         .route(AUTHORIZATION_SERVER_PATH, get(authorization_server))
         .route("/oauth/authorize", get(authorize::authorize))
+        .route(AUTHORIZE_START_PATH, get(authorize::start))
         .route("/oauth/token", post(token::token))
         .route("/oauth/revoke", post(token::revoke))
         .route("/api/oauth/connector/arm", post(consent::arm))
@@ -85,9 +88,16 @@ async fn authorization_server(State(state): State<Arc<WsState>>) -> Json<Value> 
 /// other client is one the owner added by hand. A registry client with a secret authenticates
 /// with it in the form or the Basic header; one without, and Claude, send none.
 fn server_metadata(s: &ConnectorSettings) -> Value {
+    // Some clients refuse a plain-http authorization endpoint, so a loopback one is advertised
+    // through the public name, which only forwards the browser.
+    let authorize = if s.consent.starts_with("http://") {
+        format!("{}{AUTHORIZE_START_PATH}", s.public)
+    } else {
+        format!("{}/oauth/authorize", s.consent)
+    };
     json!({
         "issuer": s.public,
-        "authorization_endpoint": format!("{}/oauth/authorize", s.consent),
+        "authorization_endpoint": authorize,
         "token_endpoint": format!("{}/oauth/token", s.public),
         "revocation_endpoint": format!("{}/oauth/revoke", s.public),
         "response_types_supported": ["code"],

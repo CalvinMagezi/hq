@@ -167,11 +167,11 @@ fn refresh(state: &WsState, form: &Params, now: i64) -> Response {
             tracing::warn!(grant = %grant_id, "oauth: a spent refresh token came back; grant revoked");
             state.notify_owner(
                 super::guard::SOURCE,
-                "A Claude connection was disconnected",
+                "A connection was disconnected",
                 &format!(
                     "Grant {grant_id} presented a refresh token that had already been used, which \
                      means a copy of it exists somewhere else. HQ revoked the grant. Reconnect \
-                     from Claude if it was yours."
+                     from the app if it was yours."
                 ),
             );
             oauth_error("invalid_grant")

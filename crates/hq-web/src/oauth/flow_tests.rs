@@ -324,7 +324,20 @@ async fn a_loopback_consent_origin_runs_the_flow_with_a_cookie_that_needs_no_htt
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         meta["authorization_endpoint"],
-        format!("{LOOPBACK}/oauth/authorize")
+        "https://hq.example.com/oauth/start"
+    );
+    let (status, location, _) = send(
+        &app,
+        Request::get("/oauth/start?client_id=a&state=b%26c")
+            .header("host", "hq.example.com")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(
+        location.as_deref().unwrap(),
+        format!("{LOOPBACK}/oauth/authorize?client_id=a&state=b%26c")
     );
     assert_eq!(meta["issuer"], "https://hq.example.com");
 
@@ -511,6 +524,12 @@ async fn the_server_metadata_matches_what_claude_reads() {
         "https://hq.example.ts.net/oauth/authorize"
     );
     assert_eq!(m["token_endpoint"], "https://hq.example.com/oauth/token");
+    let (status, _, _) = send(
+        &app,
+        Request::get("/oauth/start").body(Body::empty()).unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(m["client_id_metadata_document_supported"], true);
     assert_eq!(m["code_challenge_methods_supported"], json!(["S256"]));
     assert_eq!(
@@ -543,8 +562,7 @@ fn text_of(reply: &Value) -> String {
 /// The newest approval request for a call, as the owner's inbox holds it.
 fn newest_request(state_db: &hq_db::Database) -> hq_core::types::ValueItem {
     let mut items = hq_db::value_items::list_filtered(state_db, None, None, 50).unwrap();
-    items
-        .retain(|i| i.source_task == "mcp-connector" && i.title.starts_with("Claude wants to run"));
+    items.retain(|i| i.source_task == "mcp-connector" && i.title.contains(" wants to run "));
     items.into_iter().next().expect("an approval request")
 }
 
@@ -608,7 +626,7 @@ async fn a_risky_call_waits_through_hq_write_and_is_refused_through_hq_read() {
         hq_db::value_items::list_filtered(db, None, None, 50)
             .unwrap()
             .iter()
-            .all(|i| !i.title.starts_with("Claude wants to run")),
+            .all(|i| !i.title.contains(" wants to run ")),
         "hq_read asked the owner about a call that cannot run"
     );
 
@@ -731,7 +749,7 @@ async fn approving_while_the_call_waits_lets_it_run() {
             let found = hq_db::value_items::list_filtered(&state.db, None, None, 50)
                 .unwrap()
                 .into_iter()
-                .find(|i| i.title == "Claude wants to run vault_delete");
+                .find(|i| i.title.ends_with(" wants to run vault_delete"));
             if let Some(item) = found {
                 assert!(hq_db::value_items::approve_by_id(&state.db, &item.id).unwrap());
                 return;
@@ -843,7 +861,7 @@ async fn task_writes_never_wait_for_approval_on_any_grant() {
     let asked = hq_db::value_items::list_filtered(&state.db, None, None, 50)
         .unwrap()
         .into_iter()
-        .any(|i| i.title.starts_with("Claude wants to run"));
+        .any(|i| i.title.contains(" wants to run "));
     assert!(!asked, "the owner was never asked");
 }
 

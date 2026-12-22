@@ -56,7 +56,7 @@ is off by default. Design, threat model and test notes: `docs/plans/claude-conne
 
    If the connector cannot start (no web token, a URL that is not a bare origin, or
    `profile: lite`), HQ logs why and leaves it off. `hq connector status` shows the reason.
-3. **Publish only the machine endpoints**: `/mcp`, `/oauth/token`, `/oauth/revoke` and the three
+3. **Publish only the machine endpoints**: `/mcp`, `/oauth/start` (forwards the browser to a loopback consent page), `/oauth/token`, `/oauth/revoke` and the three
    `/.well-known/oauth-*` documents. `deploy/Caddyfile.connector` does this with Caddy and also
    limits those paths to Anthropic's address range (defence in depth; the range can change). The
    web app, `/api` and `/ws` stay private. A Cloudflare Tunnel with the same path rules works on

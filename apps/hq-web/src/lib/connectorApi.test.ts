@@ -24,3 +24,10 @@ test('only Claude callbacks and loopback callbacks are followed', () => {
 test('scopes are offered narrowest first', () => {
   expect(SCOPE_CHOICES.map((s) => s.id)).toEqual(['read_only', 'tasks', 'notes', 'full'])
 })
+
+test('a registered client goes back only to the host its request names', () => {
+  const callback = 'https://chatgpt.com/connector/oauth/abc?code=c'
+  expect(safeRedirect(callback, 'chatgpt.com')).toBe(callback)
+  expect(safeRedirect(callback, 'app.example.com')).toBeNull()
+  expect(safeRedirect('http://chatgpt.com/connector/oauth/abc', 'chatgpt.com')).toBeNull()
+})

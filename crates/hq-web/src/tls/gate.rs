@@ -20,8 +20,9 @@ use std::sync::Arc;
 /// never served on this door: it belongs to the owner's browser on a private origin, and the
 /// handler that starts it trusts `Host`, which a public name must not be asked to protect.
 /// Whether a public name serves consent at all is decided with the connector-on-the-bridge work.
-pub const CONNECTOR_PATHS: [&str; 6] = [
+pub const CONNECTOR_PATHS: [&str; 7] = [
     "/mcp",
+    "/oauth/start",
     "/oauth/token",
     "/oauth/revoke",
     "/.well-known/oauth-protected-resource",
