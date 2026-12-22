@@ -5781,20 +5781,33 @@ async fn an_outside_agent_has_its_own_plans_and_cannot_lift_a_hold() {
 }
 
 #[tokio::test]
-async fn a_native_session_that_claimed_unnamed_cannot_verify_under_a_name() {
+async fn a_native_session_cannot_verify_its_own_claim_under_another_name() {
+    for claim_args in [
+        json!({}),
+        json!({ "actor": "builder" }),
+        json!({ "session_ref": "made-up" }),
+    ] {
+        check_self_verify_refused("task_claim", claim_args).await;
+    }
+    check_self_verify_refused(
+        "task_next",
+        json!({ "actor": "builder", "include_unassigned": true }),
+    )
+    .await;
+}
+
+async fn check_self_verify_refused(claim_tool: &str, mut claim_args: serde_json::Value) {
     let tools = tools_with(hq_core::config::LeaseMode::Off);
     let task = call_tool(&tools, "task_create", json!({ "title": "self check" }))
         .await
         .unwrap();
     let id = task["id"].as_str().unwrap().to_string();
     let session = json!("chat-1");
-    let claim = call_tool(
-        &tools,
-        "task_claim",
-        json!({ "task_id": id, "_hq_native_session": session }),
-    )
-    .await
-    .unwrap();
+    claim_args["_hq_native_session"] = session.clone();
+    if claim_tool == "task_claim" {
+        claim_args["task_id"] = json!(id);
+    }
+    let claim = call_tool(&tools, claim_tool, claim_args).await.unwrap();
     call_tool(
         &tools,
         "task_release",

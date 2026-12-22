@@ -147,18 +147,18 @@ fn default_claim_actor(args: &Value) -> Option<String> {
     native_session(args).map(|session| format!("session:{session}"))
 }
 
-/// The actor and session ref for a claim. An unnamed native session also records its id as the
-/// session ref, so `task_verify` sees the same worker whatever name it gives there.
+/// The session ref a claim records. The runtime's session id wins over the caller's, so
+/// `task_verify` sees the same worker whatever name or ref it gives there.
+pub(super) fn claim_session_ref(args: &Value) -> String {
+    native_session(args).unwrap_or_else(|| arg_str(args, "session_ref"))
+}
+
+/// The actor and session ref for a claim.
 pub(super) fn claim_identity(args: &Value) -> Result<(String, String)> {
     let explicit = arg_str(args, "actor");
-    let mut session_ref = arg_str(args, "session_ref");
+    let session_ref = claim_session_ref(args);
     if !explicit.trim().is_empty() {
         return Ok((lease_actor(args, &explicit)?, session_ref));
-    }
-    if session_ref.trim().is_empty()
-        && let Some(session) = native_session(args)
-    {
-        session_ref = session;
     }
     let actor = match default_claim_actor(args) {
         Some(default) => attested_lease_actor(args, &default)?,
@@ -744,7 +744,7 @@ impl HqTool for TaskNextTool {
             .and_then(Value::as_bool)
             .unwrap_or(false);
         let (initiative_id, tag) = (opt_str(&args, "initiative_id"), opt_str(&args, "tag"));
-        let (harness, session_ref) = (arg_str(&args, "harness"), arg_str(&args, "session_ref"));
+        let (harness, session_ref) = (arg_str(&args, "harness"), claim_session_ref(&args));
         let (host, cwd, branch) = (
             arg_str(&args, "host"),
             arg_str(&args, "cwd"),
