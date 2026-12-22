@@ -16,7 +16,8 @@ Notes for working under `crates/hq-web/`, moved out of the root `CLAUDE.md` so a
 
 ## Rules
 
-- **Three places.** The web app, the desktop window and the phone show Notes, Chat and Inbox.
+- **Three places.** A person has Notes, Chat and Inbox. Where Chat exists the bar shows Notes and
+  Chat, and Inbox opens from the chat (`placesFor`, `Place.bar`); Lite's bar is Notes and Inbox.
   Tasks and Helpers are where HQ and its agents work: they keep their pages and addresses and
   open from an Inbox item, a chat card, search or Settings, never from the bar
   (`BAR_PLACES` in `apps/hq-web/src/lib/routes.ts`, `Place.bar` in the Android shell). Do not

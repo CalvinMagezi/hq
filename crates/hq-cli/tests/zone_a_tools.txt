@@ -107,6 +107,7 @@ task_update_many
 task_verify
 todo_write
 vault_append_note
+vault_bulk
 vault_delete
 vault_export
 vault_export_pdf

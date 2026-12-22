@@ -112,7 +112,6 @@ import example.hq.spike.ui.usage.UsageViewModel
 import example.hq.spike.ui.usage.balanceFixture
 import example.hq.spike.ui.usage.rememberUsageDetail
 import example.hq.spike.ui.usage.snapshotFixture
-import example.hq.spike.ui.shell.NotBuilt
 import example.hq.spike.ui.shell.Place
 import example.hq.spike.ui.theme.HqTheme
 import example.hq.spike.ui.lock.LockScreen
@@ -731,7 +730,6 @@ class ShellActivity : ComponentActivity() {
                         Place.Inbox -> InboxPlace(inboxState, chatState, tasksState)
                         Place.Tasks -> TasksPlace(tasksState)
                         Place.Helpers -> HelpersScreen(helpersState, helpers.actions)
-                        else -> NotBuilt(place)
                     }
                 }
                 if (locked) LockScreen(onUnlocked = { locked = false })

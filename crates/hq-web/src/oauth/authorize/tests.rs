@@ -68,6 +68,13 @@ fn a_well_formed_request_passes() {
 }
 
 #[test]
+fn a_long_state_from_another_client_is_accepted() {
+    let state = "s".repeat(4096);
+    let q = query(&[("state", Some(state.as_str()))]);
+    assert_eq!(check(&q, RESOURCE).unwrap().state, Some(state.as_str()));
+}
+
+#[test]
 fn each_broken_field_is_refused() {
     let long_state = "s".repeat(MAX_STATE_LEN + 1);
     let cases: Vec<Vec<(&str, Option<&str>)>> = vec![
