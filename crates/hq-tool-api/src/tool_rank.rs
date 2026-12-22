@@ -152,18 +152,26 @@ fn index(doc: &RankDoc<'_>) -> Indexed {
 /// Exact names (ignoring case and surrounding whitespace) come first. Other documents that match
 /// no word are left out. Ties keep the order of `docs`.
 pub fn rank(docs: &[RankDoc<'_>], query: &str, max_results: usize) -> Vec<usize> {
-    rank_scored(docs, query, max_results)
+    // The exact name goes first here and not in the scores, so score thresholds are unaffected.
+    let query = query.trim();
+    let exact = docs.iter().position(|d| d.name.eq_ignore_ascii_case(query));
+    let ranked = rank_scored(docs, query, max_results);
+    exact
         .into_iter()
-        .map(|(i, _)| i)
+        .chain(
+            ranked
+                .into_iter()
+                .map(|(i, _)| i)
+                .filter(|i| Some(*i) != exact),
+        )
+        .take(max_results)
         .collect()
 }
 
 /// Like [`rank`], with each document's score, so a caller can apply a threshold.
-/// An exact name has an infinite score so it clears any finite threshold.
 pub fn rank_scored(docs: &[RankDoc<'_>], query: &str, max_results: usize) -> Vec<(usize, f32)> {
-    let query = query.trim();
     let q = weighted_query(query);
-    if query.is_empty() || docs.is_empty() || max_results == 0 {
+    if q.is_empty() || docs.is_empty() || max_results == 0 {
         return Vec::new();
     }
     let query_words = terms(query);
@@ -190,9 +198,6 @@ pub fn rank_scored(docs: &[RankDoc<'_>], query: &str, max_results: usize) -> Vec
         .iter()
         .enumerate()
         .filter_map(|(i, d)| {
-            if docs[i].name.eq_ignore_ascii_case(query) {
-                return Some((i, f32::INFINITY));
-            }
             let mut score = 0.0_f32;
             for (term, weight) in &q {
                 let place = if d.name.contains(term) {

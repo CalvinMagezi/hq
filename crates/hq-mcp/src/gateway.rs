@@ -469,12 +469,18 @@ pub fn server_instructions(registry: &ToolRegistry) -> String {
          - `hq_discover(category?, query?)` lists categories; a category or query lists tools; a tool's exact name gives its schema and usage notes.\n\n",
         registry.len(),
     ));
-    if registry.get("vault_search").is_some()
-        && registry.get("web_search").is_some()
-        && registry.get("harness_session_spawn").is_some()
-    {
+    let core = [
+        "vault_search",
+        "vault_read",
+        "vault_note",
+        "web_search",
+        "web_fetch",
+        "harness_session_status",
+        "harness_session_spawn",
+    ];
+    if core.iter().all(|name| registry.get(name).is_some()) {
         instructions.push_str(
-            "Use `hq_read` for read-only tools such as `vault_search`, `vault_read`, `web_search`, `web_fetch` and `harness_session_status`. Use `hq_write` for actions such as `vault_note` and `harness_session_spawn`.\n\n",
+            "Use `hq_read` for read-only tools such as `vault_search`, `vault_read` and `harness_session_status`. Use `hq_write` for the rest, such as `vault_note`, `web_search`, `web_fetch` and `harness_session_spawn`.\n\n",
         );
     }
     if registry.get("task_claim").is_some() {
