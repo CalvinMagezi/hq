@@ -150,13 +150,13 @@ mod tests {
         let out = std::process::Command::new(&argv[0])
             .args(&argv[1..])
             .env_clear()
-            .env("HOME", "/home/someone")
+            .env("HOME", "/home/user")
             .env("PATH", dir.path())
             .current_dir(dir.path())
             .output()
             .unwrap();
         let said = String::from_utf8(out.stdout).unwrap();
-        assert_eq!(said, format!("/home/someone/.config/gws-work\n{hostile}\n"));
+        assert_eq!(said, format!("/home/user/.config/gws-work\n{hostile}\n"));
         assert!(!dir.path().join("pwned").exists());
     }
 
