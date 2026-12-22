@@ -1,6 +1,6 @@
 import { TriangleAlert, Hourglass, Repeat } from 'lucide-react'
 import './tasks.css'
-import type { TaskItem, TaskStatus } from '~/lib/tasksApi'
+import type { TaskItem } from '~/lib/tasksApi'
 import { STATUS_LABELS, parseSqliteUtc } from '~/lib/tasksApi'
 import { relTime } from '~/lib/time'
 import { parseDay, todayDay } from './dates'
@@ -25,16 +25,6 @@ interface Props {
   onCheck?: (task: TaskItem) => void
   isSelected?: boolean
 }
-
-export const STATUS_BADGE_CLASS: Record<TaskStatus, string> = {
-  to_do: 'hq-tone-grey',
-  in_progress: 'bg-transparent hq-tone-work',
-  blocked: 'bg-transparent hq-tone-warn',
-  ready_for_review: 'bg-transparent hq-tone-ink',
-  complete: 'hq-tone-grey',
-}
-
-export const BLOCKED_CHIP_CLASS = 'bg-transparent hq-tone-warn'
 
 /** "2 days late" for an open task past its due day, "due today" on the day, otherwise nothing. */
 export function lateLabel(task: Pick<TaskItem, 'due_date' | 'status'>, today: number = todayDay()): { text: string; late: boolean } | null {

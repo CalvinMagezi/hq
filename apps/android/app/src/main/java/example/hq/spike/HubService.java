@@ -453,7 +453,8 @@ public class HubService extends Service {
             boolean asked = isHq && restartAsked;
             if (asked) restartAsked = false;
             backoff = HubConfig.nextBackoff(backoff, ranMs, asked, BACKOFF_MIN_MS, BACKOFF_MAX_MS, STABLE_RUN_MS);
-            if (!pause(gen, backoff)) return;
+            // A restart that was asked for starts again at once; only a child that stopped by itself waits.
+            if (!pause(gen, asked ? 0 : backoff)) return;
         }
     }
 

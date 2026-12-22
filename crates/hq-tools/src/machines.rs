@@ -26,7 +26,7 @@ pub const MAX_REPORT_BYTES: usize = 32 * 1024;
 const MAX_INSTALLED: usize = 32;
 const MAX_TEXT: usize = 64;
 /// The groups a report may time separately (`MachineFacts::parts_at`).
-pub const PART_KEYS: &[&str] = &["power", "thermal", "memory", "network", "disks"];
+pub const PART_KEYS: &[&str] = &["power", "thermal", "memory", "network", "data_use", "disks"];
 /// Facts older than this are shown as old, not as the machine's state now.
 pub const STALE_SECS: i64 = 30 * 60;
 
@@ -295,6 +295,29 @@ pub fn any_breach(db: &Database) -> bool {
     machines::list(db)
         .map(|rows| rows.iter().any(|m| !stored_breaches(m).is_empty()))
         .unwrap_or(false)
+}
+
+/// Why queued work should wait for power: the computer it would run on, or the phone HQ runs on,
+/// is low and off its charger (or its battery is overheating). `None` when both are fine or
+/// neither said lately: an old or missing reading never stalls the queue.
+pub fn power_hold(db: &Database, host: &str, now: i64) -> Option<String> {
+    computer_hold(db, host, now).or_else(|| {
+        on_phone_hub()
+            .then(|| own_device::hold_reason(now))
+            .flatten()
+            .map(|why| format!("the phone HQ runs on: {why}"))
+    })
+}
+
+/// [`power_hold`] for the computer alone, from its last facts.
+fn computer_hold(db: &Database, host: &str, now: i64) -> Option<String> {
+    let m = machines::get(db, host).ok().flatten()?;
+    if now - m.facts_at? > STALE_SECS {
+        return None;
+    }
+    let facts: MachineFacts = serde_json::from_str(m.facts.as_deref()?).ok()?;
+    let why = facts.power?.hold_reason()?;
+    Some(format!("{host}: {why}"))
 }
 
 fn gib(bytes: u64) -> f64 {
