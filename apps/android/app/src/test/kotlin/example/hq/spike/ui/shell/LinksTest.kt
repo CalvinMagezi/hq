@@ -120,6 +120,7 @@ class LinksTest {
 
     @Test fun aWebLinkNamesOnlyOneOfTheThreePagesTheHostShows() {
         assertEquals("usage", Links.parse("hq://web/usage")?.web)
+        assertEquals("activity", Links.parse("hq://web/activity")?.web)
         assertEquals("board", Links.parse("hq://web/tasks?view=board")?.web)
         assertEquals("timeline", Links.parse("hq://web/timeline")?.web)
         assertEquals("timeline", Links.parse("hq://web/tasks?view=timeline")?.web)
