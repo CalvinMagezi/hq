@@ -1255,7 +1255,10 @@ async fn a_live_lease_locks_the_task_against_another_outside_agent() {
 
     let claim = fx
         .tool("task_claim")
-        .execute(as_actor("pr_codex", json!({"task_id": id})))
+        .execute(as_actor(
+            "pr_codex",
+            json!({"task_id": id, "actor": "codex"}),
+        ))
         .await
         .unwrap();
     let token = claim["lease"].as_str().unwrap().to_string();
@@ -1275,7 +1278,7 @@ async fn a_live_lease_locks_the_task_against_another_outside_agent() {
         .tool("task_claim")
         .execute(as_actor(
             "pr_gemini",
-            json!({"task_id": id, "takeover": true}),
+            json!({"task_id": id, "takeover": true, "actor": "gemini"}),
         ))
         .await
         .unwrap_err()
@@ -1345,6 +1348,253 @@ async fn a_proved_actor_replaces_a_typed_name_on_task_writes() {
         .await
         .unwrap();
     assert_eq!(own["created_by"], "hq-chat", "{own}");
+}
+
+#[tokio::test]
+async fn task_claim_defaults_the_actor_from_the_identified_session() {
+    let fx = ScopeFixture::new();
+    let made = fx
+        .tool("task_create")
+        .execute(json!({"title": "from a helper"}))
+        .await
+        .unwrap();
+    let id = made["id"].as_str().unwrap().to_string();
+    let claim = fx
+        .tool("task_claim")
+        .execute(json!({
+            "task_id": id,
+            crate::harness_session::CALLER_SESSION_ARG: "hs-run-1",
+        }))
+        .await
+        .unwrap();
+    let token = claim["lease"].as_str().unwrap();
+    let held = fx
+        .db
+        .with_conn(|c| hq_db::tasks::lease_for_token(c, token))
+        .unwrap()
+        .unwrap();
+    assert_eq!(held.actor, "helper:hs-run-1");
+
+    let made = fx
+        .tool("task_create")
+        .execute(json!({"title": "from a native session"}))
+        .await
+        .unwrap();
+    let id = made["id"].as_str().unwrap().to_string();
+    let claim = fx
+        .tool("task_claim")
+        .execute(json!({
+            "task_id": id,
+            crate::provenance::NATIVE_SESSION_ARG: "native-session-1",
+            crate::provenance::NATIVE_AGENT_ARG: "helper",
+        }))
+        .await
+        .unwrap();
+    let token = claim["lease"].as_str().unwrap();
+    let held = fx
+        .db
+        .with_conn(|c| hq_db::tasks::lease_for_token(c, token))
+        .unwrap()
+        .unwrap();
+    assert_eq!(held.actor, "session:native-session-1");
+
+    let made = fx
+        .tool("task_create")
+        .execute(json!({"title": "by a proved helper"}))
+        .await
+        .unwrap();
+    let id = made["id"].as_str().unwrap().to_string();
+    let claim = fx
+        .tool("task_claim")
+        .execute(json!({
+            "task_id": id,
+            hq_db::actors::ACTOR_ARG: "helper:hs-run-2",
+        }))
+        .await
+        .unwrap();
+    let token = claim["lease"].as_str().unwrap();
+    let held = fx
+        .db
+        .with_conn(|c| hq_db::tasks::lease_for_token(c, token))
+        .unwrap()
+        .unwrap();
+    assert_eq!(held.actor, "helper:hs-run-2");
+}
+
+#[tokio::test]
+async fn two_sessions_without_an_actor_get_their_own_leases() {
+    let fx = ScopeFixture::new();
+    let first_task = fx
+        .tool("task_create")
+        .execute(json!({"title": "first"}))
+        .await
+        .unwrap();
+    let first_id = first_task["id"].as_str().unwrap().to_string();
+    let second_task = fx
+        .tool("task_create")
+        .execute(json!({"title": "second"}))
+        .await
+        .unwrap();
+    let second_id = second_task["id"].as_str().unwrap().to_string();
+
+    let first = fx
+        .tool("task_claim")
+        .execute(json!({
+            "task_id": first_id,
+            crate::provenance::NATIVE_SESSION_ARG: "session-one",
+        }))
+        .await
+        .unwrap();
+    let second = fx
+        .tool("task_claim")
+        .execute(json!({
+            "task_id": second_id,
+            crate::provenance::NATIVE_SESSION_ARG: "session-two",
+        }))
+        .await
+        .unwrap();
+    let first_lease = first["lease_id"].as_str().unwrap().to_string();
+    let second_lease = second["lease_id"].as_str().unwrap().to_string();
+    assert_ne!(first_lease, second_lease);
+
+    let read_actor = |token: &str| {
+        fx.db
+            .with_conn(|c| hq_db::tasks::lease_for_token(c, token))
+            .unwrap()
+            .unwrap()
+            .actor
+    };
+    let first_actor = read_actor(first["lease"].as_str().unwrap());
+    let second_actor = read_actor(second["lease"].as_str().unwrap());
+    assert_eq!(first_actor, "session:session-one");
+    assert_eq!(second_actor, "session:session-two");
+
+    // The second session cannot take the first session's lease either.
+    let refused = fx
+        .tool("task_claim")
+        .execute(json!({
+            "task_id": first_id,
+            crate::provenance::NATIVE_SESSION_ARG: "session-two",
+        }))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("held by session:session-one"), "{refused}");
+}
+
+#[tokio::test]
+async fn an_unidentified_claim_still_needs_an_actor() {
+    let fx = ScopeFixture::new();
+    let made = fx
+        .tool("task_create")
+        .execute(json!({"title": "needs a name"}))
+        .await
+        .unwrap();
+    let id = made["id"].as_str().unwrap().to_string();
+    for args in [
+        json!({"task_id": id}),
+        json!({"task_id": id, hq_db::actors::ACTOR_ARG: "env:full"}),
+    ] {
+        let err = fx
+            .tool("task_claim")
+            .execute(args)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("actor is required"), "{err}");
+    }
+
+    // An explicit actor still works as before, including under a proved key.
+    let claim = fx
+        .tool("task_claim")
+        .execute(json!({
+            "task_id": id,
+            "actor": "claude",
+            hq_db::actors::ACTOR_ARG: "env:full",
+        }))
+        .await
+        .unwrap();
+    let token = claim["lease"].as_str().unwrap();
+    let held = fx
+        .db
+        .with_conn(|c| hq_db::tasks::lease_for_token(c, token))
+        .unwrap()
+        .unwrap();
+    assert_eq!(held.actor, "env:full");
+}
+
+#[tokio::test]
+async fn a_forged_runtime_marker_from_the_model_is_ignored() {
+    let fx = ScopeFixture::new();
+    let made = fx
+        .tool("task_create")
+        .execute(json!({"title": "forged markers"}))
+        .await
+        .unwrap();
+    let id = made["id"].as_str().unwrap().to_string();
+
+    // The runtime drops every `_hq_*` the model wrote and copies only its own markers down.
+    let mut args = json!({
+        "task_id": id,
+        crate::harness_session::CALLER_SESSION_ARG: "hs-forged",
+        crate::provenance::NATIVE_SESSION_ARG: "forged",
+    });
+    crate::provenance::pass_on_attestation(&json!({"tool": "task_claim"}), &mut args);
+    let err = fx
+        .tool("task_claim")
+        .execute(args)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("actor is required"), "{err}");
+
+    let mut args = json!({
+        "task_id": id,
+        crate::harness_session::CALLER_SESSION_ARG: "hs-forged",
+    });
+    crate::provenance::pass_on_attestation(
+        &json!({
+            "tool": "task_claim",
+            crate::harness_session::CALLER_SESSION_ARG: "hs-real",
+        }),
+        &mut args,
+    );
+    let claim = fx.tool("task_claim").execute(args).await.unwrap();
+    let token = claim["lease"].as_str().unwrap();
+    let held = fx
+        .db
+        .with_conn(|c| hq_db::tasks::lease_for_token(c, token))
+        .unwrap()
+        .unwrap();
+    assert_eq!(held.actor, "helper:hs-real");
+    assert!(!claim.to_string().contains("hs-forged"), "{claim}");
+}
+
+#[tokio::test]
+async fn task_next_defaults_the_actor_from_the_identified_session() {
+    let fx = ScopeFixture::new();
+    let made = fx
+        .tool("task_create")
+        .execute(json!({"title": "Queued for builder", "assignees": ["builder"]}))
+        .await
+        .unwrap();
+    let id = made["id"].as_str().unwrap().to_string();
+    let next = fx
+        .tool("task_next")
+        .execute(json!({
+            "assignee": "builder",
+            crate::provenance::NATIVE_SESSION_ARG: "native-turn-1",
+        }))
+        .await
+        .unwrap();
+    assert_eq!(next["task"]["id"], id, "{next}");
+    let token = next["lease"].as_str().unwrap();
+    let held = fx
+        .db
+        .with_conn(|c| hq_db::tasks::lease_for_token(c, token))
+        .unwrap()
+        .unwrap();
+    assert_eq!(held.actor, "session:native-turn-1");
 }
 
 /// The rest of what an outside caller leaves on a task carries its proved actor too: a link, a
