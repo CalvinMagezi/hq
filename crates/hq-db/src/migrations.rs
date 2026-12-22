@@ -781,7 +781,7 @@ mod tests {
         existing.pragma_update(None, "foreign_keys", "ON").unwrap();
         let idx = super::MIGRATIONS
             .iter()
-            .position(|(v, _)| *v == "251_connector_agent_scope")
+            .position(|(v, _)| *v == "252_connector_agent_scope")
             .unwrap();
         super::apply(&existing, &super::MIGRATIONS[..idx]).unwrap();
         let grant = |id: &str, scope: &str| {
