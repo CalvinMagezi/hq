@@ -1,22 +1,22 @@
 import { describe, expect, test } from 'bun:test'
-import { idleLine, liveSentence, liveText, secondsRunning, stopOffered, STOP_AFTER_MS } from './liveLine'
+import { idleLine, liveSentence, secondsRunning, stopOffered, STOP_AFTER_MS } from './liveLine'
+import { liveText, type StepWords } from './stepText'
 
-const step = (toolName: string, status: 'running' | 'done', inputArgs?: Record<string, unknown>) => ({ toolName, status, inputArgs })
+const step = (toolName: string, status: 'running' | 'done', words?: StepWords) => ({ toolName, status, words })
+const read: StepWords = { key: 'note_read_named', params: { note: 'Stock rules' } }
+const fetched: StepWords = { key: 'web_fetch_site', params: { site: 'example.com' } }
 
 describe('the live line', () => {
   test('says the step running now, and only that one', () => {
-    const line = liveSentence([step('vault_read', 'done', { path: 'Notebooks/A.md' }), step('web_fetch', 'running', { url: 'https://www.example.com/x' })])
-    expect(line?.key).toBe('step_web_fetch_site')
-    expect(line?.params).toEqual({ site: 'example.com' })
+    expect(liveSentence([step('vault_read', 'done', read), step('web_fetch', 'running', fetched)])).toEqual(fetched)
   })
   test('has no sentence between steps or before the first', () => {
     expect(liveSentence([])).toBeNull()
     expect(liveSentence([step('vault_read', 'done')])).toBeNull()
   })
   test('says it in the present tense, naming what it touches', () => {
-    expect(liveText(liveSentence([step('vault_read', 'running', { path: 'Notebooks/Shop/Stock rules.md' })]))).toBe('Reading “Stock rules”…')
-    expect(liveText(liveSentence([step('web_fetch', 'running', { url: 'https://www.example.com/x' })]))).toBe('Reading a page on example.com…')
-    expect(liveText(null)).toBeNull()
+    expect(liveText(liveSentence([step('vault_read', 'running', read)])!)).toBe('Reading “Stock rules”…')
+    expect(liveText(liveSentence([step('web_fetch', 'running', fetched)])!)).toBe('Reading a page on example.com…')
   })
   test('counts whole seconds and never goes negative', () => {
     expect(secondsRunning(1_000, 4_900)).toBe(3)

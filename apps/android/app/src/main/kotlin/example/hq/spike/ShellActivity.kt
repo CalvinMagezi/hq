@@ -90,6 +90,7 @@ import example.hq.spike.ui.shell.HqShell
 import example.hq.spike.ui.shell.LinkTarget
 import example.hq.spike.ui.shell.Links
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import example.hq.spike.ui.settings.PhoneFix
 import example.hq.spike.ui.settings.PhoneIntents
 import example.hq.spike.ui.startup.StartingScreen
@@ -372,7 +373,9 @@ class ShellActivity : ComponentActivity() {
         }
         closePages()
         // Coming back from GitHub opens its sheet over the place the owner left, since Helpers is no longer where it lives.
-        if (!link.github) requested = link.place
+        // A notice about one waiting item opens it over the screen the owner is on, not by leaving it.
+        val overHere = link.place == Place.Inbox && link.id != null
+        if (!link.github && !overHere) requested = link.place
         applyLink(link)
     }
 
@@ -386,7 +389,7 @@ class ShellActivity : ComponentActivity() {
     private fun applyLink(t: LinkTarget) {
         when (t.place) {
             Place.Chat -> { t.id?.let(chat::openLinked); if (t.compose) chat.focusComposer() }
-            Place.Inbox -> t.id?.let(inbox::openItem)
+            Place.Inbox -> t.id?.let { id -> inbox.openItem(id) { requested = Place.Inbox } }
             Place.Tasks -> if (t.away) tasks.actions.onAway(true) else t.id?.let { tasks.openById(it) { } }
             Place.Notes -> { t.path?.let(notes::openNote); t.folder?.let(notes::openFolder); t.noteId?.let(notes::openNoteById); t.search?.let { openSearch(example.hq.spike.ui.search.SearchStart(it)) } }
             Place.Helpers -> if (t.github) helpers.openGithubAfterConnect() else t.id?.let { helpers.openSession(it, t.reviewDiff) }
@@ -604,6 +607,12 @@ class ShellActivity : ComponentActivity() {
             LaunchedEffect(chatState.failed, connectionOpen) { if (chatState.failed || connectionOpen) services.refreshAi() }
             // A request a reply stops for reaches the chat through the socket (InboxViewModel); one more read when the reply ends.
             val replying = chatState.live != null
+            // The tray: put away until something new waits, or open at one card over whatever is on screen.
+            var trayHidden by remember { mutableStateOf(emptySet<String>()) }
+            var trayAt by rememberSaveable { mutableStateOf<String?>(null) }
+            val trayIds = example.hq.spike.ui.inbox.NeedsTray.ids(inboxState)
+            val trayCovered = settingsState.open || searchState.open || web != null || notesState.top != null ||
+                tasksState.detail != null || tasksState.away.open || helpersState.open != null
             LaunchedEffect(replying) { if (fixture == null && !replying) inbox.refreshNow() }
             // The quiet dot on Vault: HQ is asked now and then whether it filed something while the owner was elsewhere.
             LaunchedEffect(shown is Connection.Connected) {
@@ -707,7 +716,16 @@ class ShellActivity : ComponentActivity() {
                     },
                     request = requested, onRequestHandled = { requested = null },
                     aboveBar = { place -> if (place != Place.Tasks) tasksState.line?.let { Snack(it, tasks.actions, Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp)) } },
-                    overlay = { ShellOverlays(chatState, notesState, inboxState, tasksState, helpersState); if (walkAwayUi.sheetOpen) example.hq.spike.ui.walkaway.WalkAwaySheet(walkAwayUi, onChoose = walkAway::start, onNote = walkAway::note, onClose = walkAway::close); if (!locked) example.hq.spike.ui.shell.WhatsNewPopupHost(whatsNew); if (connectionOpen) ConnectionHost(shown, freeBytes); if (usageOpen && usageDetail != null) UsageSheet(usageDetail, onSpending = { openSpending() }, onService = { openAiService() }, onClose = { usageOpen = false }); if (upgraderOpen || postReplyNotifOpen) NotifUpgraderSheet(onAllow = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this); turnOnNotifications(NotifOrigin.Later) }, onClose = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this) }); CompositionLocalProvider(example.hq.spike.ui.shell.LocalCoversBar provides true) { SettingsHost(settingsState, settings.actions, onTopicsChanged = chat::reloadOpen); SearchHost(searchState, shown); if (tasksState.away.open) AwayHost(tasksState); web?.let { page -> WebHostScreen(page, onClose = { web = null }, onStartHq = ::tryStartAgain, onNotes = { web = null; requested = Place.Notes }) } } },
+                    tray = if (trayAt != null || inboxState.details != null || locked || (trayIds - trayHidden).isEmpty()) null else ({
+                        example.hq.spike.ui.inbox.NeedsTrayStrip(
+                            inboxState, inbox.actions,
+                            onReview = { card -> if (card != null) inbox.actions.onDetails(card) else requested = Place.Inbox },
+                            onMore = { trayAt = trayIds.firstOrNull() },
+                            onHide = { trayHidden = trayIds },
+                        )
+                    }),
+                    trayCovered = trayCovered,
+                    overlay = { trayAt?.let { at -> example.hq.spike.ui.inbox.NeedsTrayPage(inboxState, inbox.actions, at, onAt = { trayAt = it }, onClose = { trayAt = null }) }; ShellOverlays(chatState, notesState, inboxState, tasksState, helpersState); if (walkAwayUi.sheetOpen) example.hq.spike.ui.walkaway.WalkAwaySheet(walkAwayUi, onChoose = walkAway::start, onNote = walkAway::note, onClose = walkAway::close); if (!locked) example.hq.spike.ui.shell.WhatsNewPopupHost(whatsNew); if (connectionOpen) ConnectionHost(shown, freeBytes); if (usageOpen && usageDetail != null) UsageSheet(usageDetail, onSpending = { openSpending() }, onService = { openAiService() }, onClose = { usageOpen = false }); if (upgraderOpen || postReplyNotifOpen) NotifUpgraderSheet(onAllow = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this); turnOnNotifications(NotifOrigin.Later) }, onClose = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this) }); CompositionLocalProvider(example.hq.spike.ui.shell.LocalCoversBar provides true) { SettingsHost(settingsState, settings.actions, onTopicsChanged = chat::reloadOpen); SearchHost(searchState, shown); if (tasksState.away.open) AwayHost(tasksState); web?.let { page -> WebHostScreen(page, onClose = { web = null }, onStartHq = ::tryStartAgain, onNotes = { web = null; requested = Place.Notes }) } } },
                 ) { place ->
                     // The Needs-you layer is drawn over the Chat, so it neither changes the place the shell is in nor whether the thread is on screen.
                     if (place != Place.Inbox) currentPlace = place

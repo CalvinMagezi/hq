@@ -6,6 +6,7 @@
 //! acts as a forward proxy, keeps the machine endpoints (`/mcp`, the OAuth token routes) off this
 //! door, and never adds a credential: whatever authenticates a request is what the client sent.
 
+use crate::hub_session::HubSession;
 use anyhow::{Context, Result, bail};
 use axum::{
     Router,
@@ -196,6 +197,7 @@ struct ProxyState {
     gate: Option<UpstreamGate>,
     you_stopped: Option<Arc<AtomicBool>>,
     phone_hub: bool,
+    session: Option<HubSession>,
 }
 
 impl ProxyState {
@@ -277,6 +279,27 @@ pub async fn start_marked(
     you_stopped: Option<Arc<AtomicBool>>,
     phone_hub: bool,
 ) -> Result<ProxyHandle> {
+    serve(config, gate, you_stopped, phone_hub, None).await
+}
+
+/// [`start_marked`] for a paired hub: `session` also learns the sign-in the hub accepts from the
+/// window, so this computer can say what waits there while the window is closed.
+pub async fn start_for_hub(
+    config: ProxyConfig,
+    gate: Option<UpstreamGate>,
+    you_stopped: Option<Arc<AtomicBool>>,
+    session: HubSession,
+) -> Result<ProxyHandle> {
+    serve(config, gate, you_stopped, true, Some(session)).await
+}
+
+async fn serve(
+    config: ProxyConfig,
+    gate: Option<UpstreamGate>,
+    you_stopped: Option<Arc<AtomicBool>>,
+    phone_hub: bool,
+    session: Option<HubSession>,
+) -> Result<ProxyHandle> {
     config.validate()?;
     let listener = tokio::net::TcpListener::bind(config.listen)
         .await
@@ -303,6 +326,7 @@ pub async fn start_marked(
         gate,
         you_stopped,
         phone_hub,
+        session,
     });
     let app = Router::new().fallback(handle).with_state(state);
     let (stop, stopped) = oneshot::channel::<()>();
@@ -359,6 +383,7 @@ fn is_hop_by_hop(name: &HeaderName) -> bool {
 
 async fn forward(state: &ProxyState, req: Request) -> Response {
     let (parts, body) = req.into_parts();
+    let page_path = parts.uri.path().to_owned();
     let page_headers = parts.headers.clone();
     let path = parts
         .uri
@@ -387,6 +412,9 @@ async fn forward(state: &ProxyState, req: Request) -> Response {
             return state.gone(&page_headers);
         }
     };
+    if let Some(session) = &state.session {
+        session.saw(&page_path, &page_headers, upstream.status());
+    }
     let mut response = Response::builder().status(upstream.status());
     {
         let out = response.headers_mut().expect("builder is fresh");

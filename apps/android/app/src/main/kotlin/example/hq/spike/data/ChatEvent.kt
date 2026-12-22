@@ -132,7 +132,7 @@ sealed interface ChatEvent {
                 "turn_start" -> TurnStart(thread, o.optStringOrNull("client_id"), o.optJSONObject("user_message")?.let(StoredMessage::from), o.optStringOrNull("replace_from"))
                 "text_delta" -> if (o.optBoolean("thinking", false)) null else Text(thread, o.optString("content"))
                 "reasoning_delta" -> Reasoning(thread, o.optString("content"))
-                "tool_start" -> ToolStarted(thread, ToolStep(o.optString("tool_call_id"), o.optString("tool_name"), o.optStringOrNull("args"), null, null))
+                "tool_start" -> ToolStarted(thread, ToolStep(o.optString("tool_call_id"), o.optString("tool_name"), o.optStringOrNull("args"), null, null, o.optJSONObject("step").toStepWords()))
                 "tool_progress" -> ToolProgress(thread, o.optString("tool_call_id"), o.optString("message"))
                 "tool_end" -> ToolFinished(thread, o.optString("tool_call_id"), o.optStringOrNull("result"))
                 "advisor_start" -> o.optStringOrNull("call_id")?.takeIf { it.isNotEmpty() }?.let { AdvisorStarted(thread, AdviceRunning(it, o.optStringOrNull("advisor") ?: "", o.optStringOrNull("family") ?: "", o.optStringOrNull("lens") ?: "")) }

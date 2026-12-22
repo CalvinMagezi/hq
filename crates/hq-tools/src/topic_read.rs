@@ -158,6 +158,12 @@ impl HqTool for TopicReadTool {
             return Ok(json!({ "error": "topics are off, so there is nothing to open" }));
         }
         let messages = output_taints(&args);
+        // An outside agent gets the summary only, as it gets no chat history anywhere else.
+        if messages && crate::tasks::is_outside_agent(&args) {
+            return Ok(json!({
+                "error": "only the owner's own HQ reads a topic's messages: ask for the summary, or vault_backlinks with the #tag for its notes and tasks"
+            }));
+        }
         let limit = args
             .get("limit")
             .and_then(Value::as_i64)
@@ -330,5 +336,18 @@ mod tests {
         assert_eq!(topic_ids_in_result("history_restore", &r), ["t1"]);
         assert!(topic_ids_in_result("web_fetch", &r).is_empty());
         assert!(topic_ids_in_result(TOOL, "not json").is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_outside_agent_reads_the_summary_but_not_the_messages() {
+        let (db, _, _) = setup("Fees", NameSource::Owner);
+        owner_prefs::set(&db, owner_prefs::TOPICS_ENABLED, "true").unwrap();
+        let tool = TopicReadTool::new(db);
+        let outside =
+            |part: &str| json!({ "topic": "fees", "part": part, "_hq_connector": "gemini" });
+        let messages = tool.execute(outside("messages")).await.unwrap();
+        assert!(messages["error"].as_str().unwrap().contains("summary"));
+        let summary = tool.execute(outside("summary")).await.unwrap();
+        assert!(summary.get("error").is_none(), "{summary}");
     }
 }

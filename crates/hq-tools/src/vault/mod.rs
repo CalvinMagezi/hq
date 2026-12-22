@@ -9,16 +9,19 @@ pub(crate) use crate::write_policy::{
     names_private_folder, validate_path, validate_path_in_vault, validate_write_path,
 };
 
+mod connected;
 mod context;
 mod graph;
 mod health;
 mod history;
 mod import;
+mod linked;
 mod person;
 mod read;
 mod review;
 mod write;
 
+pub use connected::VaultBacklinksTool;
 pub use context::*;
 pub use graph::*;
 pub use health::VaultHealthTool;
@@ -128,7 +131,7 @@ pub fn create_vault_tools(
         Box::new(VaultAppendNoteTool::new(vault.clone(), db.clone())),
         Box::new(VaultPatchSectionTool::new(vault.clone(), db.clone())),
         Box::new(VaultLinksTool::new(vault.clone())),
-        Box::new(VaultBacklinksTool::new(vault.clone())),
+        Box::new(VaultBacklinksTool::new(vault.clone(), db.clone())),
         Box::new(VaultHealthTool::new(vault.clone(), db.clone())),
         Box::new(PersonRecordFactTool::new(vault.clone(), db.clone())),
         write_tool,

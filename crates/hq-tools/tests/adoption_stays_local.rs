@@ -110,6 +110,18 @@ const FILES: &[(&str, &str)] = &[
         "hq-web/src/capabilities_api.rs",
         include_str!("../../hq-web/src/capabilities_api.rs"),
     ),
+    (
+        "hq-db/src/tool_usage.rs",
+        include_str!("../../hq-db/src/tool_usage.rs"),
+    ),
+    (
+        "hq-db/src/tool_usage_audit.rs",
+        include_str!("../../hq-db/src/tool_usage_audit.rs"),
+    ),
+    (
+        "hq-cli/src/commands/audit.rs",
+        include_str!("../../hq-cli/src/commands/audit.rs"),
+    ),
 ];
 
 /// Ways out of the device, as they would appear in Rust source.
