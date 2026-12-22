@@ -314,7 +314,9 @@ impl HqTool for SessionSearchTool {
     }
 
     fn search_hint(&self) -> Option<&str> {
-        Some("search past conversation messages and folded chat summaries")
+        Some(
+            "Search past conversations and chat summaries for topics we talked about last week or earlier",
+        )
     }
 
     fn is_read_only(&self) -> bool {
