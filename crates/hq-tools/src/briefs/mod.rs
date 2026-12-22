@@ -359,6 +359,14 @@ pub fn gather(db: &Database, config: &HqConfig, now: DateTime<Utc>, today: Naive
         )?);
         Ok(())
     });
+    ok_or_log("parallel", || {
+        let load = db.with_conn(|c| {
+            hq_db::turn_load::between(c, (now - Duration::hours(24)).timestamp(), now.timestamp())
+        })?;
+        s.replies_at_once = load.at_once;
+        s.busiest_hour_calls = load.busiest_hour_calls;
+        Ok(())
+    });
     ok_or_log("overnight", || {
         let today_s = today.format("%Y-%m-%d").to_string();
         let skip = hq_db::briefs::dismissed(db, now.timestamp())?;
