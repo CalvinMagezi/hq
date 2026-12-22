@@ -535,7 +535,7 @@ mod tests {
     #[test]
     fn an_odd_but_valid_table_gains_the_column_in_the_right_sheet() {
         let old = "```sheet name=Notes id=notes\n| a |\n|---|\n| 1 |\n```\n\n```sheet name=Ledger id=ledger types=\"date,text,text,text,text,text,text,text,ugx,ugx,ugx,text\"\n| date | time | provider | kind | txn_id | category | status | flow | amount | fee | balance | note\n|:--|:--|:--|:--|:--|:--|:--|:--|--:|--:|--:|:--|\n| 2026-03-04 | 09:00 | MTN | sent | 1000000001 | rent | confirmed | outflow | 1000\n| | | | | | | | | | | |\n```\n";
-        let (new, _) = import(Some(&old), &sent(1000000001, "2026-03-04"));
+        let (new, _) = import(Some(old), &sent(1000000001, "2026-03-04"));
         assert!(new.contains("| note | payee |"), "{new}");
         assert!(new.contains("|:--| --- |"), "{new}");
         assert!(new.contains("ugx,ugx,ugx,text,text\""), "{new}");
