@@ -1019,6 +1019,15 @@ impl GovernedTool {
                 Value::String(digest),
             );
         }
+        // The same for a fix on a computer: exactly this change on exactly this computer.
+        if denial.is_none()
+            && tool_name == hq_tools::host_fix::TOOL
+            && hq_tools::host_fix::changes_computer(args)
+            && let Some(map) = args.as_object_mut()
+        {
+            let digest = hq_core::approval_key::args_digest(&Value::Object(map.clone()));
+            map.insert(hq_tools::host_fix::MARKER_ARG.into(), Value::String(digest));
+        }
         // The same for putting files back: exactly this restore point on exactly this computer.
         if denial.is_none()
             && tool_name == hq_tools::host_undo::TOOL
@@ -1093,6 +1102,7 @@ impl GovernedTool {
             map.remove(hq_tools::harness_session::tainted_launch::MARKER_ARG);
             map.remove(hq_tools::host_update::MARKER_ARG);
             map.remove(hq_tools::host_clean::MARKER_ARG);
+            map.remove(hq_tools::host_fix::MARKER_ARG);
             map.remove(hq_tools::host_undo::MARKER_ARG);
             map.remove(hq_tools::browser::MARKER_ARG);
             map.remove(hq_tools::browser::SESSION_ARG);

@@ -27,6 +27,8 @@ const SUBMIT_ECHO_WITHIN: Duration = Duration::from_secs(2);
 const STABLE_MS: u64 = 700;
 /// The host's own deadline for `host.quota` is 15 s; this leaves room for a remote hop.
 const QUOTA_CALL_TIMEOUT: Duration = Duration::from_secs(25);
+/// A look asks the service manager and lists processes; stopping several waits on each in turn.
+const OPS_TIMEOUT: Duration = Duration::from_secs(60);
 /// A look measures for up to twelve seconds on the host before it answers.
 const CLEAN_LOOK_TIMEOUT: Duration = Duration::from_secs(40);
 /// Removing a large build folder can take minutes.
@@ -850,6 +852,14 @@ impl HostBackend for NativeBackend {
             json!({ "ids": ids }),
             CLEAN_APPLY_TIMEOUT,
         )
+    }
+
+    fn ops_look(&self) -> Result<Value, AgentHostError> {
+        self.call_within("host.ops_look", json!({}), OPS_TIMEOUT)
+    }
+
+    fn ops_apply(&self, op: &Value) -> Result<Value, AgentHostError> {
+        self.call_within("host.ops_apply", op.clone(), OPS_TIMEOUT)
     }
 
     fn restore(&self, method: &str, params: &Value) -> Result<Value, AgentHostError> {

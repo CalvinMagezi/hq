@@ -94,6 +94,7 @@ host_run = 15
 my_tool = 15
 host_update = 15
 host_clean = 15
+host_fix = 15
 host_undo = 15
 phone_adb = 15
 desktop_mod = 15

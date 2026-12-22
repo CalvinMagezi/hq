@@ -125,6 +125,9 @@ pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
     if tool == hq_tools::host_clean::TOOL {
         return hq_tools::host_clean::changes_computer(args);
     }
+    if tool == hq_tools::host_fix::TOOL {
+        return hq_tools::host_fix::changes_computer(args);
+    }
     if tool == hq_tools::host_undo::TOOL {
         return hq_tools::host_undo::changes_computer(args);
     }

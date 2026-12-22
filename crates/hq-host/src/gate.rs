@@ -26,7 +26,10 @@ pub const GATE_DENIED_EXIT: i32 = 64;
 /// shell (`agent.spawn`). The four `phone.*` methods reach the owner's phone through adb, but only
 /// as typed operations from a fixed list inside a fifteen minute session the owner approved
 /// (`phone_adb`); there is no method that takes a command. The two `host.clean_*` methods give disk back
-/// from a fixed list of places by id (`crate::clean`); there is no method that takes a path. The four
+/// from a fixed list of places by id (`crate::clean`); there is no method that takes a path. The two
+/// `host.ops_*` methods restart one of HQ's own services, stop a process HQ started, sleep or
+/// restart the machine (`crate::ops`); none takes a command, a service name or a bare process
+/// number. The four
 /// `host.restore_*` methods keep a picture of a git repository around a command and put back what the
 /// command changed, by point id (`crate::restore`); none takes a command or a ref name.
 const ALLOWED: &[&str] = &[
@@ -34,6 +37,8 @@ const ALLOWED: &[&str] = &[
     "host.facts",
     "host.clean_look",
     "host.clean_apply",
+    "host.ops_look",
+    "host.ops_apply",
     "host.restore_begin",
     "host.restore_seal",
     "host.restore_undo",
