@@ -3845,7 +3845,7 @@ async fn a_connection_reads_the_state_of_only_the_sessions_it_may_drive() {
             .as_array()
             .unwrap()
             .iter()
-            .map(|s| s["session"]["id"].as_str().unwrap().to_string())
+            .map(|s| s["id"].as_str().unwrap().to_string())
             .collect();
         ids.sort();
         ids
@@ -3871,6 +3871,111 @@ async fn a_connection_reads_the_state_of_only_the_sessions_it_may_drive() {
             "{name}: {err}"
         );
     }
+}
+
+#[tokio::test]
+async fn list_is_compact_by_default_and_verbose_returns_the_full_row() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let long_goal = format!("{}words", "word ".repeat(999));
+    assert_eq!(long_goal.len(), 5000);
+    let long_done = "The change is merged and the repository checks pass";
+    let task_display_id = db
+        .with_conn(|c| {
+            c.execute(
+                "INSERT INTO initiatives (id, space_id, name, slug, id_prefix) VALUES ('in-1', 'personal', 'Work', 'work', 'FR')",
+                [],
+            )?;
+            let new = hq_db::tasks::NewTask {
+                title: "compact list",
+                created_by: "test",
+                ..Default::default()
+            };
+            hq_db::tasks::create_task(c, "tk-compact", "in-1", &new)?;
+            registry::insert(
+                c,
+                &registry::NewSession {
+                    id: "hs-compact",
+                    harness: "claude-code",
+                    label: "compact row",
+                    cwd: "/srv/work",
+                    mission_id: Some("tk-compact"),
+                    placement: Placement {
+                        host: "native",
+                        agent_name: "hs-compact",
+                        workspace_id: "w1",
+                        pane_id: "w1:p1",
+                    },
+                    purpose: None,
+                },
+            )?;
+            registry::set_goal(c, "hs-compact", Some(&long_goal), Some(long_done), registry::ACTOR_USER)?;
+            registry::set_status(c, "hs-compact", registry::STATUS_STOPPED)?;
+            Ok(hq_db::tasks::get_task(c, "tk-compact")?.unwrap().display_id)
+        })
+        .unwrap();
+    let tool = tool(&db, None, "harness_session_list");
+
+    let compact = tool.execute(json!({})).await.unwrap();
+    let row = &compact["sessions"][0];
+    let row_bytes = serde_json::to_vec(row).unwrap().len();
+    assert!(row_bytes < 1000, "compact row is {row_bytes} bytes: {row}");
+    assert_eq!(row["id"], "hs-compact");
+    assert_eq!(row["label"], "compact row");
+    assert_eq!(row["harness"], "claude-code");
+    assert_eq!(row["host"], "native");
+    assert_eq!(row["status"], "stopped");
+    assert_eq!(row["task_display_id"], task_display_id);
+    assert_eq!(row["pending"], false);
+    assert!(row["updated_at"].as_str().is_some());
+    assert!(row.get("goal").is_none());
+    assert!(row.get("done_criteria").is_none());
+    assert!(row.get("session").is_none());
+
+    let full = tool.execute(json!({ "verbose": true })).await.unwrap();
+    let full_row = &full["sessions"][0];
+    assert_eq!(full_row["session"]["goal"].as_str().unwrap(), long_goal);
+    let full_bytes = serde_json::to_vec(full_row).unwrap().len();
+    assert!(full_bytes > 5000, "full row is {full_bytes} bytes");
+    eprintln!("compact session list row: {row_bytes} bytes; full row: {full_bytes} bytes");
+}
+
+#[test]
+fn a_compact_row_reports_gone_for_an_exited_agent() {
+    let list = r#"{"id":"x","result":{"agents":[{"agent":"pi","agent_status":"working","cwd":"/t","name":"hs-dead","pane_id":"w1:p1","workspace_id":"w1","status":"exited"}]}}"#;
+    let (dir, host) = fake_host(&[("agent list", list.into(), None)]);
+    let db = Arc::new(Database::open_memory().unwrap());
+    let mut dead = row("local", "hs-dead");
+    dead.last_agent_status = Some("working".into());
+
+    let views = control::compact_session_views_with(&db, &[dead], |rows| {
+        poll_hosts_with(rows, |_| Ok(Arc::new(host.clone()) as Host))
+    });
+
+    assert!(calls(&dir).contains("agent list"), "{}", calls(&dir));
+    assert_eq!(views[0]["agent_status"], "gone");
+    assert_eq!(views[0]["pending"], false);
+    assert_eq!(views[0]["reachable"], true);
+}
+
+#[test]
+fn a_compact_row_leaves_pending_unknown_on_an_unreachable_host() {
+    let (dir, host) = fake_host(&[(
+        "agent list",
+        String::new(),
+        Some("ssh: connect to host laptop: connection refused"),
+    )]);
+    let db = Arc::new(Database::open_memory().unwrap());
+    let mut away = row("laptop", "hs-away");
+    away.last_agent_status = Some("working".into());
+
+    let views = control::compact_session_views_with(&db, &[away], |rows| {
+        poll_hosts_with(rows, |_| Ok(Arc::new(host.clone()) as Host))
+    });
+
+    assert!(calls(&dir).contains("agent list"), "{}", calls(&dir));
+    assert_eq!(views[0]["agent_status"], "working");
+    assert!(views[0]["pending"].is_null(), "{}", views[0]);
+    assert_eq!(views[0]["reachable"], false);
 }
 
 /// The host's `agent.pending` reply for a Copilot path dialog numbered `seq`.

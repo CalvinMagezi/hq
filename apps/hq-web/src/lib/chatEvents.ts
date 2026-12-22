@@ -1,3 +1,4 @@
+import { toStepWords } from '~/lib/stepText'
 import { rejectionWords } from './topicEdit'
 import { useHQStore } from '~/store/hqStore'
 import { useHelperRunsStore } from '~/store/helperRunsStore'
@@ -154,7 +155,7 @@ function applyEvent(type: string, msg: ChatEvent, tid: string) {
     case 'tool_preparing': {
       // The model is still writing this call's arguments, which can take minutes for a long document.
       const callId = str(msg.tool_call_id)
-      if (callId) store.startToolStep(tid, callId, str(msg.tool_name) ?? 'tool')
+      if (callId) store.startToolStep(tid, callId, str(msg.tool_name) ?? 'tool', undefined, toStepWords(msg.step))
       break
     }
     case 'tool_start':
@@ -163,6 +164,7 @@ function applyEvent(type: string, msg: ChatEvent, tid: string) {
         str(msg.tool_call_id) ?? `call-${Date.now()}-${fallbackIds++}`,
         str(msg.tool_name) ?? 'tool',
         parseToolArgs(str(msg.args)),
+        toStepWords(msg.step),
       )
       break
     case 'tool_progress': {
