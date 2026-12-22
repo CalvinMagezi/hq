@@ -25,7 +25,6 @@ export interface HelperStepLike {
 }
 
 const GOAL_MAX = 80
-const SUMMARY_GOAL_MAX = 32
 
 function cleanText(v: unknown): string | null {
   if (typeof v !== 'string') return null
@@ -37,7 +36,8 @@ function clip(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text
 }
 
-function unwrapArgs(toolName: string, inputArgs?: Record<string, unknown>): [string, Record<string, unknown> | undefined] {
+/** The gateway's `hq_call` carries the real tool in its arguments. */
+export function unwrapArgs(toolName: string, inputArgs?: Record<string, unknown>): [string, Record<string, unknown> | undefined] {
   if (toolName !== 'hq_call') return [toolName, inputArgs]
   const inner = typeof inputArgs?.tool === 'string' ? inputArgs.tool : typeof inputArgs?.name === 'string' ? inputArgs.name : ''
   if (!inner) return [toolName, inputArgs]
@@ -56,7 +56,7 @@ function parseTaskItem(item: unknown, stepId: string, index: number, status: 'ru
 }
 
 /** Extracts sub-agent helper entries from a single `spawn_subagents` or `agent_delegate` tool call. */
-export function helpersFromCall(
+function helpersFromCall(
   toolName: string,
   inputArgs: Record<string, unknown> | undefined,
   status: 'running' | 'done',
@@ -156,11 +156,4 @@ export function resolveChatHelpers(realRuns: HelperRun[], steps: HelperStepLike[
 /** How many helpers are currently working (queued or running). */
 export function countRunningHelpers(helpers: ChatHelperRun[]): number {
   return helpers.filter((h) => h.status === 'working').length
-}
-
-/** Formats a summary string for 2+ helpers in a single `spawn_subagents` call. */
-export function formatHelpersSummary(helpers: ChatHelperRun[]): string {
-  const parts = helpers.slice(0, 3).map((h) => (h.goal ? `${h.name} (${clip(h.goal, SUMMARY_GOAL_MAX)})` : h.name))
-  if (helpers.length > 3) parts.push(`+${helpers.length - 3}`)
-  return parts.join(', ')
 }

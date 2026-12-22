@@ -1,5 +1,6 @@
 package example.hq.spike.ui.chat
 
+import example.hq.spike.data.StepWords
 import example.hq.spike.data.ToolStep
 import example.hq.spike.ui.chat.blocks.Block
 import example.hq.spike.ui.chat.blocks.ChartParse
@@ -11,8 +12,8 @@ import java.time.LocalDate
  * `adb shell am start -n example.hq.spike/.ShellActivity --es fixture streaming`.
  */
 fun chatFixture(name: String?): ChatUiState? {
-    val checked = ToolStep("c1", "task_list", null, null, null)
-    val read = ToolStep("c2", "vault_read", "{\"path\":\"Notebooks/Projects/Android-On-Device-Assessment.md\"}", null, null)
+    val checked = ToolStep("c1", "task_list", null, null, null, StepWords("tasks_checked"))
+    val read = ToolStep("c2", "vault_read", "{\"path\":\"Notebooks/Projects/Android-On-Device-Assessment.md\"}", null, null, StepWords("note_read_named", mapOf("note" to "Android-On-Device-Assessment")))
     val settled = listOf(
         UiMessage("u1", Speaker.User, "How do I stop Samsung putting the app to sleep?"),
         UiMessage("r1", Speaker.Reply, "Open Settings, then Battery, find AgentHQ and choose Unrestricted. Also turn off \"Remove permissions if app is unused\".", listOf(checked, read)),
@@ -22,7 +23,7 @@ fun chatFixture(name: String?): ChatUiState? {
     return when (name) {
         "empty" -> ChatUiState()
         "streaming" -> open.copy(
-            live = LiveReply(steps = listOf(LiveStep(checked, true), LiveStep(read, true), LiveStep(ToolStep("c3", "vault_write_note", null, null, null), false))),
+            live = LiveReply(steps = listOf(LiveStep(checked, true), LiveStep(read, true), LiveStep(ToolStep("c3", "vault_write_note", null, null, null, StepWords("note_saved")), false))),
         )
         "earlier" -> open.copy(earlier = true, messages = settled.take(2))
         "offline" -> open.copy(messages = settled.take(2), connected = false, offlineSince = System.currentTimeMillis() - 60_000, draft = "Check the backup status")
@@ -101,10 +102,10 @@ private fun richFixture(name: String?): ChatUiState? {
             reply(
                 "r", "I saved the steps as a new note. The [[Mobile-First-Roadmap]] says to test on the A32 first.",
                 listOf(
-                    ToolStep("s1", "vault_read", "{\"path\":\"$LONG_RUN/Mobile-First-Roadmap.md\"}", null, null),
-                    ToolStep("s2", "vault_read", "{\"path\":\"$LONG_RUN/Android-On-Device-Assessment.md\"}", null, null),
-                    ToolStep("s3", "vault_write_note", "{\"path\":\"$LONG_RUN/Samsung battery steps.md\"}", null, null),
-                    ToolStep("s4", "task_create", "{\"title\":\"Check Samsung battery whitelist\",\"due_date\":\"$tomorrow\",\"priority\":\"high\"}", null, null),
+                    ToolStep("s1", "vault_read", "{\"path\":\"$LONG_RUN/Mobile-First-Roadmap.md\"}", null, null, StepWords("note_read_named", mapOf("note" to "Mobile-First-Roadmap"))),
+                    ToolStep("s2", "vault_read", "{\"path\":\"$LONG_RUN/Android-On-Device-Assessment.md\"}", null, null, StepWords("note_read_named", mapOf("note" to "Android-On-Device-Assessment"))),
+                    ToolStep("s3", "vault_write_note", "{\"path\":\"$LONG_RUN/Samsung battery steps.md\"}", null, null, StepWords("note_saved_named", mapOf("note" to "Samsung battery steps"))),
+                    ToolStep("s4", "task_create", "{\"title\":\"Check Samsung battery whitelist\",\"due_date\":\"$tomorrow\",\"priority\":\"high\"}", null, null, StepWords("task_added_named", mapOf("title" to "Check Samsung battery whitelist"))),
                 ),
             ),
         )
@@ -115,9 +116,9 @@ private fun richFixture(name: String?): ChatUiState? {
         "chips" -> chat(
             "Samsung battery steps", "Which notes did you use?",
             reply("r", "I read these.", listOf(
-                ToolStep("s1", "vault_read", "{\"path\":\"$LONG_RUN/Roadmap.md\"}", null, null),
-                ToolStep("s2", "vault_read", "{\"path\":\"$LONG_RUN/Opening-One.md\"}", null, null),
-                ToolStep("s3", "vault_read", "{\"path\":\"$LONG_RUN/Old-plan.md\"}", null, null),
+                ToolStep("s1", "vault_read", "{\"path\":\"$LONG_RUN/Roadmap.md\"}", null, null, StepWords("note_read_named", mapOf("note" to "Roadmap"))),
+                ToolStep("s2", "vault_read", "{\"path\":\"$LONG_RUN/Opening-One.md\"}", null, null, StepWords("note_read_named", mapOf("note" to "Opening-One"))),
+                ToolStep("s3", "vault_read", "{\"path\":\"$LONG_RUN/Old-plan.md\"}", null, null, StepWords("note_read_named", mapOf("note" to "Old-plan"))),
             )),
         ).let { it.copy(openingNote = "$LONG_RUN/Opening-One.md", missingNotes = setOf("$LONG_RUN/Old-plan.md")) }
         "note" -> chat("Samsung battery steps", "Write up the Samsung battery steps and say what the roadmap wants").copy(

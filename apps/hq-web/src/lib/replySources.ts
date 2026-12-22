@@ -1,6 +1,6 @@
 // What a reply read and what it made, taken from the tool calls the chat socket already sends.
 // Nothing here asks the server for more: a tool whose arguments name no path or address adds nothing.
-import { unwrap } from './stepWords'
+import { unwrapArgs } from './subagentHelpers'
 
 export type SourceKind = 'note' | 'file' | 'web'
 
@@ -90,7 +90,7 @@ export function sourcesOf(steps: StepLike[]): ReplySource[] {
   const out: ReplySource[] = []
   const seen = new Map<string, number>()
   for (const step of steps) {
-    const [name, args] = unwrap(step.toolName, step.inputArgs)
+    const [name, args] = unwrapArgs(step.toolName, step.inputArgs)
     let kind: SourceKind | null = null
     let ref: string | null = null
     let title: string | null = null
@@ -139,7 +139,7 @@ function escapeRegExp(s: string): string {
 function writtenPathsOf(steps: StepLike[]): Set<string> {
   const written = new Set<string>()
   for (const step of steps) {
-    const [name, args] = unwrap(step.toolName, step.inputArgs)
+    const [name, args] = unwrapArgs(step.toolName, step.inputArgs)
     if (!TURN_WRITES.has(name)) continue
     const path = text(args, 'path')
     if (path) written.add(path)
@@ -215,7 +215,7 @@ export function relevantSources(steps: StepLike[], content: string): ReplySource
 export function madeNotes(steps: StepLike[]): MadeNote[] {
   const out: MadeNote[] = []
   for (const step of steps) {
-    const [name, args] = unwrap(step.toolName, step.inputArgs)
+    const [name, args] = unwrapArgs(step.toolName, step.inputArgs)
     if (!NOTE_WRITES.has(name)) continue
     const path = text(args, 'path')
     if (!path || !path.startsWith('Notebooks/')) continue
