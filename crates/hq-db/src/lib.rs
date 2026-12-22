@@ -62,6 +62,7 @@ pub mod job_cards;
 pub mod lane_quota_alerts;
 pub mod lane_quota_samples;
 pub mod ledger;
+pub mod ledger_keep;
 pub mod link_captures;
 pub mod mcp_connector;
 pub mod memories_owner;
