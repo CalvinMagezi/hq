@@ -1,0 +1,1 @@
+**Make a Gemini or ChatGPT connector from the command line.** `hq connector client add | list | remove` makes a client for an app other than Claude and shows its id and secret once, ready to paste into the app. Nothing connects until you approve it on the consent page.

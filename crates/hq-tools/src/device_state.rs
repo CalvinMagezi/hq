@@ -16,7 +16,7 @@
 use anyhow::{Result, bail};
 use async_trait::async_trait;
 use chrono::Utc;
-use hq_core::machine_facts::{KNOWN_PROGRAMS, MachineFacts, NetworkKind};
+use hq_core::machine_facts::{KNOWN_PROGRAMS, MachineFacts, NetworkKind, Traffic};
 use hq_db::Database;
 use hq_db::machines::{self, Machine};
 use hq_tool_api::registry::HqTool;
@@ -33,7 +33,7 @@ pub mod access;
 pub const COALESCE_SECS: i64 = 30;
 /// The groups a caller may ask for, in the order they are shown.
 pub const GROUPS: &[&str] = &[
-    "power", "storage", "memory", "load", "thermal", "network", "uptime", "tools",
+    "power", "storage", "memory", "load", "thermal", "network", "data", "uptime", "tools",
 ];
 /// What a caller gets with no `groups`.
 const SUMMARY: &[&str] = &["power", "storage", "memory", "network"];
@@ -66,6 +66,11 @@ fn group_value(f: &MachineFacts, group: &str) -> Option<Value> {
                 "health": p.health,
                 "charge_type": p.charge_type,
                 "battery_saver": p.saver,
+                // How much the battery still holds against new, its cycles, and the time it has
+                // left on the battery. A machine that cannot say leaves them out (null).
+                "capacity_percent": p.capacity_percent,
+                "cycles": p.cycles,
+                "minutes_to_empty": p.minutes_to_empty,
             })
         }),
         "storage" => (!f.disks.is_empty()).then(|| {
@@ -82,7 +87,8 @@ fn group_value(f: &MachineFacts, group: &str) -> Option<Value> {
         }),
         "memory" => f.memory.as_ref().map(|m| {
             json!({ "free_percent": m.free_percent.map(|p| (p * 10.0).round() / 10.0),
-                    "pressure": m.pressure })
+                    "pressure": m.pressure,
+                    "swap_used_percent": f.swap_used_percent })
         }),
         "load" => f
             .load_1m
@@ -100,6 +106,18 @@ fn group_value(f: &MachineFacts, group: &str) -> Option<Value> {
             };
             json!({ "kind": kind, "metered": n.metered })
         }),
+        "data" => f.data_use.map(|d| {
+            let mb = |b: u64| (b as f64 / (1024.0 * 1024.0) * 10.0).round() / 10.0;
+            let used = |t: Traffic| {
+                json!({ "mobile_mb": mb(t.mobile_bytes), "wifi_mb": mb(t.wifi_bytes) })
+            };
+            json!({
+                "today": used(d.today),
+                "last_7_days": used(d.last_7_days),
+                "this_month": used(d.this_month),
+                "counts": "hq_only",
+            })
+        }),
         "uptime" => f.uptime_secs.map(|s| json!({ "uptime_secs": s })),
         "tools" => (!f.installed.is_empty()).then(|| {
             let found: Vec<&str> = KNOWN_PROGRAMS
@@ -115,7 +133,11 @@ fn group_value(f: &MachineFacts, group: &str) -> Option<Value> {
 
 /// The key a group has in `MachineFacts::parts_at`.
 fn part_key(group: &str) -> &str {
-    if group == "storage" { "disks" } else { group }
+    match group {
+        "storage" => "disks",
+        "data" => "data_use",
+        _ => group,
+    }
 }
 
 /// The three platform words a reader may show.
@@ -377,7 +399,7 @@ impl HqTool for DeviceStateTool {
         "device_state"
     }
     fn description(&self) -> &str {
-        "How a machine is doing: battery and charger, disk, memory, load, heat, network, uptime and agent programs. host is a machine as host_overview names it (omit for this device; \"all\" for one line each). groups picks any of power, storage, memory, load, thermal, network, uptime, tools (default: power, storage, memory, network). Each group says how old it is; one a machine cannot give says why; an offline machine shows its last facts labelled offline. fresh asks the machine now and updates what everyone sees. Numbers and fixed words only."
+        "How a machine is doing: battery and charger, disk, memory, load, heat, network, data used, uptime and agent programs. host is a machine as host_overview names it (omit for this device; \"all\" for one line each). groups picks any of power, storage, memory, load, thermal, network, data (HQ's own mobile and Wi-Fi use on a phone), uptime, tools (default: power, storage, memory, network). Each group says how old it is; one a machine cannot give says why; an offline machine shows its last facts labelled offline. fresh asks the machine now and updates what everyone sees. Numbers and fixed words only."
     }
     fn parameters(&self) -> Value {
         json!({

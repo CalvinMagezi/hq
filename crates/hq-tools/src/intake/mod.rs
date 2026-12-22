@@ -1,0 +1,13 @@
+//! Work intake: landing what a source hands over. An [`Adapter`] reads one source and turns each
+//! thing into an item with a plan made by rules (`hq_core::intake`); the [`Router`] lands it once:
+//! a note, tasks the owner has not yet accepted, or a counted skip. No model is called here.
+//!
+//! Nothing lands twice, in three ways: the source's own id (`intake_items`), the same title and
+//! date from another source (fingerprint), and a note or task that already exists (a note naming
+//! the document or carrying the same date and title; a task with the same `external_id`).
+
+mod router;
+#[cfg(test)]
+mod tests;
+
+pub use router::{Adapter, Changes, Landed, PROPOSED_BY, Report, Router, run};

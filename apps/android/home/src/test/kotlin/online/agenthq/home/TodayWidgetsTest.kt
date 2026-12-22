@@ -153,7 +153,7 @@ class TodayWidgetsTest {
     @Test fun askItemsSurviveTheStateJson() {
         val json = """{"v":1,"approvals":1,"updatedAt":$now,"agents":[],
             "askItems":[{"id":"n1","title":"Pick","questionId":"next","options":[{"id":"a","label":"Go"}]},{"id":"","title":"drop"}]}"""
-        val parsed = HqState.parse(json, now)!!
+        val parsed = HqState.parse(json)!!
         assertEquals(listOf(HqAsk("n1", "Pick", "next", listOf(HqAskChoice("a", "Go")))), parsed.askItems)
     }
 
@@ -172,7 +172,7 @@ class TodayWidgetsTest {
     @Test fun theLaunchersWordIsReadFromTheStateAndAnUnknownWordIsDropped() {
         val json = """{"v":1,"bridge":"linked","agents":[],"approvals":2,"updatedAt":$now,
             "approvalItems":[{"id":"a","helper":"HQ","summary":"s","reach":"open"},{"id":"b","helper":"HQ","summary":"s","reach":"sure"},{"id":"c","helper":"HQ","summary":"s"}]}"""
-        val parsed = HqState.parse(json, now)!!
+        val parsed = HqState.parse(json)!!
         assertEquals(listOf("open", null, null), parsed.approvalItems.map { it.reach })
     }
 }

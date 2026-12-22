@@ -32,7 +32,7 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 internal fun HomeScreen(
     repository: LauncherRepository,
     widgets: HomeWidgetHost,
-    state: HqState?,
+    feed: HqFeed,
     locked: Boolean,
     drawerOpening: DrawerOpening?,
     setDrawerOpening: (DrawerOpening?) -> Unit,
@@ -91,11 +91,11 @@ internal fun HomeScreen(
                 if (!minimal || hq.acting) ActingChipSlot(hq.acting, hq.onStop)
                 if (drawerOpening != null) {
                     AppDrawer(
-                        snapshot?.apps.orEmpty(), arrangement, state, locked, drawerOpening, style,
+                        snapshot?.apps.orEmpty(), arrangement, feed.state, locked, drawerOpening, style,
                         snapshot?.layout?.reduceMotion == true, closeDrawer, actions::launch,
                     )
                 } else {
-                    HomePages(snapshot, state, locked, pager, arrangement, actions, openDrawer, openSearch, widgets, hq, wallpaper)
+                    HomePages(snapshot, feed, locked, pager, arrangement, actions, openDrawer, openSearch, widgets, hq, wallpaper)
                 }
             }
             DraggedHomeIcon(arrangement)

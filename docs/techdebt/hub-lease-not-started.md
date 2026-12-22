@@ -13,4 +13,8 @@ Also open here: an order with no term is not fenced (a leader on an old build), 
 `HubService.java` and `HubConfig.java` do not read the role yet, and `instance_lock.rs` still means
 only "one daemon per vault".
 
+Two phones do not wait for the loop to stop running two HQs: a take-over claims the next term and
+the old hub steps aside when it hears it (`crates/hq-cli/src/commands/bridge_moved.rs`). Starting the
+loop on phones needs a third voter first, since a leader steps down after 60 seconds without two.
+
 The follower's watch (`crates/hq-cli/src/commands/bridge_watch.rs`) uses `Tiebreak::None` and never takes over by itself: a silent hub is a question to the owner after 3 minutes. Asking the Mac or the edge as a tie-breaker, and the "take over by itself" switch, wait for this loop.

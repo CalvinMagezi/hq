@@ -46,6 +46,7 @@ internal fun TodayPage(
     status: (@Composable () -> Unit)? = null,
     replacePanels: Boolean = false,
     widgets: (@Composable () -> Unit)? = null,
+    connecting: Boolean = false,
     open: (HqDestination) -> Unit,
 ) {
     val title = stringResource(R.string.today)
@@ -61,7 +62,8 @@ internal fun TodayPage(
             if (widgets != null) item { widgets() }
         } else {
             when (rows) {
-                TodayRows.Unreachable -> item { PanelDetail(stringResource(R.string.hq_unreachable)) }
+                // While connecting, the status card above already says so.
+                TodayRows.Unreachable -> if (!connecting) item { PanelDetail(stringResource(R.string.hq_unreachable)) }
                 is TodayRows.Panels -> {
                     if (mode.visibility().needsYouFirst) item { ApprovalPanel(rows, open) }
                     item { AgentsPanel(rows, open) }

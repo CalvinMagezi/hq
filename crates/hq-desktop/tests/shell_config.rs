@@ -411,6 +411,18 @@ fn the_app_asks_macos_for_the_local_network_with_a_reason() {
 }
 
 #[test]
+fn programs_in_the_terminals_can_be_given_the_microphone() {
+    // macOS charges the request to the app, so the app has to declare it for them.
+    let plist = read(&shell().join("src-tauri/Info.plist"));
+    assert!(plist.contains("NSMicrophoneUsageDescription"));
+    let scripts = shell().join("../../scripts/desktop");
+    let entitlements = read(&scripts.join("entitlements.plist"));
+    assert!(entitlements.contains("com.apple.security.device.audio-input"));
+    let sign = read(&scripts.join("sign-macos.sh"));
+    assert!(sign.contains(r#"sign --entitlements "$entitlements" "$app""#));
+}
+
+#[test]
 fn the_app_is_named_agenthq_and_the_window_and_pages_carry_their_titles() {
     assert_eq!(conf()["productName"], "AgentHQ");
     let workspace = read(&shell().join("src-tauri/src/workspace.rs"));

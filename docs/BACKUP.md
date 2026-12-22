@@ -118,6 +118,7 @@ backup:
   every_hours: 24
   keep: 7                      # the newest 7 are kept, older ones are deleted
   include_config: false
+  warm_mobile_hours: 0         # copies for a standby phone on mobile data, see below
 ```
 
 A scheduled backup uses the key file only, so no secret sits in the config. The daemon checks
@@ -133,6 +134,27 @@ incomplete one, so they do not pile up. After each new backup it deletes all but
 files named exactly like backups, never the one it just wrote, and never lists a name dated more
 than a day ahead (a clock that was wrong, or a file put there by someone else). An unfinished
 `.partial` file left by a run that died is removed after a day.
+
+### Copies for a standby phone
+
+A phone that stands by to take over HQ (`docs/plans/hub-follow-and-failover.md`) does not wait for
+the daily backup: before it pulls, it asks HQ for a newer copy (`POST /backup/fresh`, owner sign-in
+only). HQ makes one only when the newest is old enough:
+
+| This phone | A new copy at most every |
+|---|---|
+| on a charger, or at 20% or less | 30 minutes |
+| on battery | 2 hours |
+| on mobile data, or cannot tell its network | never, unless `warm_mobile_hours` is set |
+
+The copy is written to `dir/fresh/`, where only one is kept, so it never pushes a scheduled backup
+out of `keep`. It uses the same key. Each copy is a whole backup, so on mobile data it costs what a
+backup weighs; `hq backup status` and the folder show the size. To allow one there every six hours:
+
+```yaml
+backup:
+  warm_mobile_hours: 6
+```
 
 ### Being told when there is no backup
 

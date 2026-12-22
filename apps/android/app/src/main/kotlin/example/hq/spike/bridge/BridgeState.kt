@@ -93,7 +93,8 @@ sealed interface FollowState {
 }
 
 /** The copy of the shown HQ this phone holds: its file name, when the hub wrote it (seconds), and the last trouble getting a newer one. */
-data class WarmState(val name: String?, val modifiedSec: Long, val error: String?, val seq: Int = 0)
+/** [held] is why the other phone made no newer copy (`mobile_data`, `backups_off`, `disk_full`), when it said. */
+data class WarmState(val name: String?, val modifiedSec: Long, val error: String?, val seq: Int = 0, val held: String? = null)
 
 /** A move the owner is advised to make: [go] is `hand_over` (the hub is up and low) or `take_over` (it is off or gone). */
 data class HubAdviceNow(val go: String, val text: String)
@@ -226,9 +227,10 @@ object BridgeReducer {
         is BridgeEvent.FollowGiven -> s.copy(follow = FollowState.Showing((s.follow as? FollowState.Asking)?.id.orEmpty(), e.port))
         is BridgeEvent.FollowStopped -> s.copy(follow = FollowState.Idle, advice = null)
         is BridgeEvent.HubAdvice -> s.copy(advice = if (e.go == "none" || e.text.isBlank()) null else HubAdviceNow(e.go, e.text))
-        is BridgeEvent.WarmCopy -> s.copy(warm = WarmState(e.name, e.modified, null, (s.warm?.seq ?: 0) + 1))
+        is BridgeEvent.WarmCopy -> s.copy(warm = WarmState(e.name, e.modified, null, (s.warm?.seq ?: 0) + 1, e.held))
         is BridgeEvent.HandoverResult -> s.copy(handover = if (e.ok) HandoverState.Granted else HandoverState.Refused(e.reason.ifBlank { "That phone would not let go of HQ." }))
         BridgeEvent.HandoverAsked -> s
+        is BridgeEvent.HubMoved -> s
         is BridgeEvent.Ping, is BridgeEvent.Keep -> s
         BridgeEvent.Bye -> s.copy(running = false, ticket = null, request = null)
     }
