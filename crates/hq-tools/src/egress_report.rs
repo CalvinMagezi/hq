@@ -151,7 +151,7 @@ impl HqTool for EgressReportTool {
 
     fn search_hint(&self) -> Option<&str> {
         // Rides every phone turn as the tool's line in the deferred list: keep it short.
-        Some("privacy: notes sent")
+        Some("privacy")
     }
 
     fn is_read_only(&self) -> bool {
