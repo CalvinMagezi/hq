@@ -154,6 +154,38 @@ pub struct HqHost {
     pub agents_working: u32,
 }
 
+/// Bytes one app moved, by the kind of link they took.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Traffic {
+    pub mobile_bytes: u64,
+    pub wifi_bytes: u64,
+}
+
+/// HQ's own traffic on a phone, as Android counts it for the app (the hub included), so it is
+/// what HQ cost and not what the whole phone used. A week is today and the six days before.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DataUse {
+    pub today: Traffic,
+    pub last_7_days: Traffic,
+    pub this_month: Traffic,
+}
+
+impl Power {
+    /// Why queued work should wait for this battery: low and not on a charger, or overheating.
+    /// `None` when it is fine or the device did not say.
+    pub fn hold_reason(&self) -> Option<String> {
+        if self.health.as_deref() == Some("overheat") {
+            return Some("battery overheating".into());
+        }
+        match (self.battery_percent, self.on_charger) {
+            (Some(pct), Some(false)) if pct < LOW_BATTERY_PERCENT => {
+                Some(format!("battery at {pct}% and not on a charger"))
+            }
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct MachineFacts {
     pub schema: u32,
@@ -180,6 +212,9 @@ pub struct MachineFacts {
     pub cpus: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network: Option<Network>,
+    /// HQ's own data use, from a phone's app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_use: Option<DataUse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hq: Option<HqHost>,
     /// Agent programs and tools found on the machine's search path.
@@ -187,7 +222,7 @@ pub struct MachineFacts {
     pub installed: Vec<String>,
     #[serde(default)]
     pub top_processes: Vec<Process>,
-    /// When each group (`power`, `thermal`, `memory`, `network`, `disks`) was measured, unix
+    /// When each group (`power`, `thermal`, `memory`, `network`, `data_use`, `disks`) was measured, unix
     /// seconds, where that differs from `taken_at`. A phone's app and its hub measure on different
     /// clocks, so one report can mix readings of different ages. Empty means all at `taken_at`.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]

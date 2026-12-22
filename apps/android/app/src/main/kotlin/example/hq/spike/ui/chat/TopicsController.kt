@@ -54,10 +54,10 @@ class TopicsController(
      * The newest items of the main chat. A reader who has scrolled back keeps what they have loaded: the list is asked for as many items as are held,
      * so a refetch never shortens it. [fresh] asks for one page only (back to the latest). Null when HQ did not answer and nothing changed, else the messages now shown.
      */
-    suspend fun loadLatest(threadId: String, fresh: Boolean = false): List<UiMessage>? {
+    suspend fun loadLatest(threadId: String, fresh: Boolean = false, raw: ((String) -> Unit)? = null): List<UiMessage>? {
         val held = state.value.topics.items.size
         val limit = if (fresh) TOPICS_PAGE else held.coerceIn(TOPICS_PAGE, MAX_ITEMS)
-        val view = try { client.topicsView(threadId, limit) } catch (e: HqUnavailable) { return null }
+        val view = try { client.topicsView(threadId, limit, raw = raw) } catch (e: HqUnavailable) { return null }
         val shown = strip(view.messages.map(toUi))
         state.update {
             // An old place opened from a search result stays until the way back to the latest is taken.
