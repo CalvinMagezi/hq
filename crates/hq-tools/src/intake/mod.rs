@@ -13,6 +13,9 @@ pub mod gws;
 pub mod meetings;
 #[cfg(test)]
 mod meetings_tests;
+pub mod new_meeting;
+#[cfg(test)]
+mod new_meeting_tests;
 mod router;
 #[cfg(test)]
 mod tests;

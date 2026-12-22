@@ -52,6 +52,7 @@ mod lane_quotas_api;
 mod list_etag;
 mod lock_guard;
 mod mcp_http;
+mod meeting_new;
 mod memory_api;
 mod model_api;
 mod note_ids;
