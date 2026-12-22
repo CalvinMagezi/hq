@@ -47,6 +47,9 @@ const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 /// the network again; searches fall back to keywords meanwhile.
 const RETRY_AFTER: Duration = Duration::from_secs(600);
 
+mod cached;
+pub use cached::embed_cached_only;
+
 static MODEL: OnceCell<Arc<StaticModel>> = OnceCell::const_new();
 static LAST_FAILURE: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
 

@@ -71,6 +71,22 @@ const FILES: &[(&str, &str)] = &[
         include_str!("../../hq-web/src/adoption_api.rs"),
     ),
     (
+        "hq-web/src/tool_predictor/mod.rs",
+        include_str!("../../hq-web/src/tool_predictor/mod.rs"),
+    ),
+    (
+        "hq-web/src/tool_predictor/score.rs",
+        include_str!("../../hq-web/src/tool_predictor/score.rs"),
+    ),
+    (
+        "hq-web/src/tool_predictor/turns.rs",
+        include_str!("../../hq-web/src/tool_predictor/turns.rs"),
+    ),
+    (
+        "hq-memory/src/local_embed/cached.rs",
+        include_str!("../../hq-memory/src/local_embed/cached.rs"),
+    ),
+    (
         "hq-db/src/offers.rs",
         include_str!("../../hq-db/src/offers.rs"),
     ),
@@ -143,6 +159,12 @@ const WAYS_OUT: &[&str] = &[
 fn adoption_code_has_no_way_off_the_device() {
     let mut found = Vec::new();
     for (name, src) in FILES {
+        // The report may import only this cached, non-recording embedding entry point.
+        let src = if *name == "hq-web/src/tool_predictor/mod.rs" {
+            src.replace("use hq_memory::local_embed::embed_cached_only;", "")
+        } else {
+            (*src).to_owned()
+        };
         for way in WAYS_OUT {
             if src.contains(way) {
                 found.push(format!("{name}: {way}"));

@@ -202,6 +202,12 @@ fn prompt_has_code_signal(prompt: &str) -> bool {
         || words.contains("exception")
 }
 
+/// Whether the native chat defers extra tools for a vault-shaped message on a full profile.
+pub fn uses_vault_tool_tiering(prompt: &str) -> bool {
+    hq_tools::task_classifier::classify_task(prompt) == hq_tools::task_classifier::TaskType::Vault
+        && !prompt_has_code_signal(prompt)
+}
+
 /// Apply the standard hq harness configuration to a builder: vault-scoped tool
 /// tiering plus the base instructions. Exposed so callers that must build the
 /// session themselves still share the gating.
@@ -222,10 +228,7 @@ pub fn configure_native_hq_builder(
     //
     // `prompt_has_code_signal` keeps a real coding prompt that happens to say "note" (for
     // instance "Add a note explaining the recursion in fibonacci.rs") on the full schemas.
-    if hq_tools::task_classifier::classify_task(prompt)
-        == hq_tools::task_classifier::TaskType::Vault
-        && !prompt_has_code_signal(prompt)
-    {
+    if uses_vault_tool_tiering(prompt) {
         builder = builder.slim_tools(true);
     }
     builder.harness_instructions(base_instructions)

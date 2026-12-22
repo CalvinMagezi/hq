@@ -13,7 +13,7 @@
 use hq_tool_api::tool_rank::{RankDoc, rank_scored};
 
 /// Most tools named in one line.
-pub(crate) const MAX_HINTED: usize = 3;
+pub const MAX_HINTED: usize = 3;
 
 /// Weakest top score that earns a line at all. A word found in the name or hint of a tool few
 /// others mention clears it; a common word that only some hint happens to contain does not.
@@ -47,7 +47,7 @@ fn meaningful_words(message: &str) -> String {
 
 /// The deferred tools worth naming for `message`, best first, at most [`MAX_HINTED`]. Empty when
 /// nothing clearly fits, which is most turns.
-pub(crate) fn likely_tools(message: &str, deferred: &[(String, String)]) -> Vec<String> {
+pub fn likely_tools(message: &str, deferred: &[(String, String)]) -> Vec<String> {
     if deferred.is_empty() {
         return Vec::new();
     }
