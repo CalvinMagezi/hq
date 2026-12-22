@@ -775,12 +775,20 @@ const COMPACT_LABEL_CHARS: usize = 40;
 
 /// One small row per session for `harness_session_list`: no goal, criteria, prompts or tails.
 fn compact_session_views(db: &Arc<Database>, rows: &[HarnessSessionRow]) -> Vec<Value> {
+    compact_session_views_with(db, rows, poll_hosts)
+}
+
+pub(super) fn compact_session_views_with(
+    db: &Arc<Database>,
+    rows: &[HarnessSessionRow],
+    poll: impl FnOnce(&[HarnessSessionRow]) -> HostPoll,
+) -> Vec<Value> {
     let running: Vec<HarnessSessionRow> = rows
         .iter()
         .filter(|r| r.status == registry::STATUS_RUNNING)
         .cloned()
         .collect();
-    let polled = poll_hosts(&running);
+    let polled = poll(&running);
     let mission_ids: Vec<String> = rows.iter().filter_map(|r| r.mission_id.clone()).collect();
     let tasks: HashMap<String, String> = db
         .with_conn(move |c| {

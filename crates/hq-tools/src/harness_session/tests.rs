@@ -3939,6 +3939,45 @@ async fn list_is_compact_by_default_and_verbose_returns_the_full_row() {
     eprintln!("compact session list row: {row_bytes} bytes; full row: {full_bytes} bytes");
 }
 
+#[test]
+fn a_compact_row_reports_gone_for_an_exited_agent() {
+    let list = r#"{"id":"x","result":{"agents":[{"agent":"pi","agent_status":"working","cwd":"/t","name":"hs-dead","pane_id":"w1:p1","workspace_id":"w1","status":"exited"}]}}"#;
+    let (dir, host) = fake_host(&[("agent list", list.into(), None)]);
+    let db = Arc::new(Database::open_memory().unwrap());
+    let mut dead = row("local", "hs-dead");
+    dead.last_agent_status = Some("working".into());
+
+    let views = control::compact_session_views_with(&db, &[dead], |rows| {
+        poll_hosts_with(rows, |_| Ok(Arc::new(host.clone()) as Host))
+    });
+
+    assert!(calls(&dir).contains("agent list"), "{}", calls(&dir));
+    assert_eq!(views[0]["agent_status"], "gone");
+    assert_eq!(views[0]["pending"], false);
+    assert_eq!(views[0]["reachable"], true);
+}
+
+#[test]
+fn a_compact_row_leaves_pending_unknown_on_an_unreachable_host() {
+    let (dir, host) = fake_host(&[(
+        "agent list",
+        String::new(),
+        Some("ssh: connect to host laptop: connection refused"),
+    )]);
+    let db = Arc::new(Database::open_memory().unwrap());
+    let mut away = row("laptop", "hs-away");
+    away.last_agent_status = Some("working".into());
+
+    let views = control::compact_session_views_with(&db, &[away], |rows| {
+        poll_hosts_with(rows, |_| Ok(Arc::new(host.clone()) as Host))
+    });
+
+    assert!(calls(&dir).contains("agent list"), "{}", calls(&dir));
+    assert_eq!(views[0]["agent_status"], "working");
+    assert!(views[0]["pending"].is_null(), "{}", views[0]);
+    assert_eq!(views[0]["reachable"], false);
+}
+
 /// The host's `agent.pending` reply for a Copilot path dialog numbered `seq`.
 fn pending_json(seq: u64) -> String {
     format!(
