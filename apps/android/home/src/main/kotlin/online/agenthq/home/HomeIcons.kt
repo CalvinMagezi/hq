@@ -3,10 +3,14 @@ package online.agenthq.home
 import android.util.DisplayMetrics
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 internal val LocalHomeIcons = compositionLocalOf<IconRenderer> { error("Home icons require a renderer") }
 
@@ -20,6 +24,15 @@ internal fun HomeIcons(style: IconStyle, apps: List<LaunchableApp>?, content: @C
     val renderer = remember(style, apps, pixels, dpi, manager) {
         val glyphs = if (style == IconStyle.Hq && apps != null) resolveHqGlyphs(manager) else emptyMap()
         IconRenderer(style, pixels, dpi, glyphs)
+    }
+    // Draw the rest ahead of time, away from the main thread, so scrolling the app list stays smooth.
+    LaunchedEffect(renderer) {
+        withContext(Dispatchers.Default) {
+            apps?.forEach {
+                ensureActive()
+                renderer.bitmapFor(it)
+            }
+        }
     }
     CompositionLocalProvider(LocalHomeIcons provides renderer, content = content)
 }
