@@ -501,6 +501,8 @@ mod stale;
 mod stale_pass;
 mod sweeps;
 #[cfg(test)]
+mod takeover_tests;
+#[cfg(test)]
 mod tests;
 mod time;
 mod verification;

@@ -27,6 +27,50 @@ const MAX_SUMMARY_CHARS: usize = 2000;
 pub const CLAIMS_PER_WINDOW: i64 = 30;
 const CLAIM_WINDOW_MINUTES: i64 = 10;
 
+/// An outside agent's lease (an agent key, a claude.ai grant or connector, the tasks-scoped key)
+/// stays alive through at least this much silence before another agent may take the task. They
+/// run on other people's clocks, so they get longer than the owner's own agents do.
+pub const OUTSIDE_LEASE_TTL_SECS: i64 = 30 * 60;
+
+/// The SQL test for a lease held by an outside agent; [`is_outside_lease_actor`] is the same test.
+macro_rules! outside_actor_sql {
+    () => {
+        "(actor LIKE 'pr\\_%' ESCAPE '\\' OR actor LIKE 'grant:%' OR actor LIKE 'mcp:connector/%' \
+          OR actor = 'mcp:tasks' OR actor LIKE 'mcp:tasks/%')"
+    };
+}
+
+/// The cut-off a lease's last heartbeat is compared with: `?1` for an outside agent, `?2` for
+/// everyone else.
+macro_rules! silent_since_sql {
+    () => {
+        concat!(
+            "datetime('now', CASE WHEN ",
+            outside_actor_sql!(),
+            " THEN ?1 ELSE ?2 END)"
+        )
+    };
+}
+
+/// Whether a lease actor name is an outside agent's.
+pub fn is_outside_lease_actor(actor: &str) -> bool {
+    let lower = actor.to_ascii_lowercase();
+    lower.starts_with("pr_")
+        || lower.starts_with("grant:")
+        || lower.starts_with("mcp:connector/")
+        || lower == "mcp:tasks"
+        || lower.starts_with("mcp:tasks/")
+}
+
+/// How long `actor`'s lease lives without a heartbeat, given the configured lease time.
+pub fn lease_ttl_for(actor: &str, ttl_secs: i64) -> i64 {
+    if is_outside_lease_actor(actor) {
+        ttl_secs.max(OUTSIDE_LEASE_TTL_SECS)
+    } else {
+        ttl_secs
+    }
+}
+
 /// Statuses a claim may start work from. `complete` is never reopened by a claim.
 const CLAIMABLE: &[&str] = &[STATUS_TO_DO, STATUS_BLOCKED, STATUS_READY_FOR_REVIEW];
 
@@ -177,10 +221,16 @@ pub fn expire_stale_leases(conn: &Connection, ttl_secs: i64) -> Result<usize> {
         return Ok(0);
     }
     let mut closed = conn.execute(
-        "UPDATE task_work_sessions SET ended_at = last_heartbeat_at, end_reason = ?1 \
-         WHERE ended_at IS NULL AND harness_session_id IS NULL \
-           AND last_heartbeat_at < datetime('now', ?2)",
-        params![END_EXPIRED, ttl_expr(ttl_secs)],
+        concat!(
+            "UPDATE task_work_sessions SET ended_at = last_heartbeat_at, end_reason = ?3 \
+             WHERE ended_at IS NULL AND harness_session_id IS NULL AND last_heartbeat_at < ",
+            silent_since_sql!()
+        ),
+        params![
+            ttl_expr(ttl_secs.max(OUTSIDE_LEASE_TTL_SECS)),
+            ttl_expr(ttl_secs),
+            END_EXPIRED
+        ],
     )?;
     // A spawned session's lease has no ttl, but a session that is gone from the
     // registry or no longer running cannot still hold a task, whatever event was
@@ -202,15 +252,22 @@ pub fn expire_stale_leases(conn: &Connection, ttl_secs: i64) -> Result<usize> {
 /// or a spawned session's lease whose session is gone or no longer running.
 fn any_stale_lease(conn: &Connection, ttl_secs: i64) -> Result<bool> {
     Ok(conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM task_work_sessions \
-                        WHERE ended_at IS NULL AND harness_session_id IS NULL \
-                          AND last_heartbeat_at < datetime('now', ?1)) \
+        concat!(
+            "SELECT EXISTS (SELECT 1 FROM task_work_sessions \
+                            WHERE ended_at IS NULL AND harness_session_id IS NULL \
+                              AND last_heartbeat_at < ",
+            silent_since_sql!(),
+            ") \
              OR EXISTS (SELECT 1 FROM task_work_sessions \
                         WHERE ended_at IS NULL AND harness_session_id IS NOT NULL \
                           AND NOT EXISTS (SELECT 1 FROM harness_sessions s \
                                           WHERE s.id = task_work_sessions.harness_session_id \
-                                            AND s.status = 'running'))",
-        params![ttl_expr(ttl_secs)],
+                                            AND s.status = 'running'))"
+        ),
+        params![
+            ttl_expr(ttl_secs.max(OUTSIDE_LEASE_TTL_SECS)),
+            ttl_expr(ttl_secs)
+        ],
         |r| r.get(0),
     )?)
 }
@@ -415,6 +472,33 @@ fn held_message(task: &Task, lease: &WorkSession) -> String {
     )
 }
 
+/// The agent whose silent or displaced lease this claim follows, and when it was last seen:
+/// what a take-over line on the task thread names.
+fn taken_over_from(
+    conn: &Connection,
+    task_id: &str,
+    actor: &str,
+) -> Result<Option<(String, String)>> {
+    let last = conn
+        .query_row(
+            "SELECT actor, last_heartbeat_at, end_reason FROM task_work_sessions \
+             WHERE task_id = ?1 ORDER BY started_at DESC, rowid DESC LIMIT 1",
+            params![task_id],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                ))
+            },
+        )
+        .optional()?;
+    Ok(last.and_then(|(holder, seen, reason)| {
+        let dropped = matches!(reason.as_deref(), Some(END_EXPIRED | END_SUPERSEDED));
+        (dropped && holder != actor).then_some((holder, seen))
+    }))
+}
+
 /// The thread says who started work and with which harness, never where: every reader of
 /// the thread, the tasks-scoped key included, sees it, while the host, folder and branch stay
 /// on the lease for the owner.
@@ -495,6 +579,7 @@ pub fn claim(
             }
             end_lease(conn, &held.id, "datetime('now')", END_SUPERSEDED)?;
         }
+        let taken_from = taken_over_from(conn, &task.id, &actor)?;
 
         let id = format!("ws-{}", uuid::Uuid::new_v4().simple());
         let token = new_token();
@@ -529,7 +614,11 @@ pub fn claim(
         }
         stamp_start_date(conn, &task)?;
         surface(conn, &task.id)?;
-        add_comment(conn, &task.id, &actor, &claimed_comment(who, &actor), None)?;
+        let mut started = claimed_comment(who, &actor);
+        if let Some((holder, seen)) = taken_from {
+            started.push_str(&format!(" Takes over from {holder}, last seen {seen} UTC."));
+        }
+        add_comment(conn, &task.id, &actor, &started, None)?;
         let session = conn.query_row(
             &format!("SELECT {LEASE_COLS} FROM task_work_sessions WHERE id = ?1"),
             params![id],
@@ -659,7 +748,7 @@ fn release_lease(
                 let silent: bool = conn.query_row(
                     "SELECT harness_session_id IS NULL AND last_heartbeat_at < datetime('now', ?2) \
                      FROM task_work_sessions WHERE id = ?1",
-                    params![lease.id, ttl_expr(ttl_secs)],
+                    params![lease.id, ttl_expr(lease_ttl_for(&lease.actor, ttl_secs))],
                     |r| r.get(0),
                 )?;
                 let ended_at = if silent {
