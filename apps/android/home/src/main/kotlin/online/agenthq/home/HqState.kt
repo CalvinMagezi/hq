@@ -39,11 +39,17 @@ internal data class HqState(
     val recentNotes: List<HqRecentNote> = emptyList(),
     val calendarEvents: List<HqCalendarEvent> = emptyList(),
     val askItems: List<HqAsk> = emptyList(),
+    /** HQ's own app said it could not reach HQ when it wrote this. */
+    val offline: Boolean = false,
 ) {
     fun isStale(now: Long): Boolean = updatedAt < now - TEN_MINUTES_MS
 
+    fun isLive(now: Long): Boolean = !offline && !isStale(now)
+
+    val hasFacts: Boolean get() = approvals > 0 || agents.isNotEmpty() || recentNotes.isNotEmpty() || calendarEvents.isNotEmpty()
+
     companion object {
-        fun parse(json: String?, now: Long): HqState? {
+        fun parse(json: String?): HqState? {
             if (json == null) return null
             return runCatching {
                 val encoded = JSONObject(json)
@@ -66,7 +72,8 @@ internal data class HqState(
                     recentNotes = parseRecentNotes(encoded.optJSONArray("recentNotes")),
                     calendarEvents = parseCalendarEvents(encoded.optJSONArray("calendarEvents")),
                     askItems = parseAskItems(encoded.optJSONArray("askItems")),
-                ).takeUnless { it.isStale(now) }
+                    offline = encoded.optString("bridge") == "offline",
+                )
             }.getOrNull()
         }
 

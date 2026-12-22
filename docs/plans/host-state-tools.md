@@ -360,8 +360,11 @@ heat, uptime or tools needs its own `detail` card. Three cards per caller may wa
 text is built from the cleaned actor id and the registry's own machine names, never from text the
 caller sent, and an unknown machine answers with no list of the known ones. Every ask, allowed or
 not, writes an audit row with the actor id (`hq machines audit`). Stop everything ends every grant
-and voids an approval nobody has used. A tool that raises a card is not `ReadOnly`; the row that
-puts `device_state` on the read profile waits for the agent-profile change in the gateway thread.
+and voids an approval nobody has used. A tool that raises a card is not `ReadOnly`, so it is not on
+the read key. **Reach as built (2026-12-22):** `device_state` and `device_apps` carry `KeyAgent` in the
+traits table, so an outside agent with its own `hqp_` key can call them and gets a card for each
+machine (`device_apps`: a card each ask). They are not on `KeyRead`, so a read-only key or a
+connector's read grant never reaches them. A test holds both facts.
 
 **S6 first half as built (2026-12-21).** `device_apps { host?, kind? }`. A computer answers
 `running`: the busiest programs by name from its last facts. This phone answers `recent` (apps used
@@ -384,6 +387,16 @@ from `facts_peers`: seeing how a phone is does not let a device see its apps ("L
 are on this phone" on the paired-device row). That phone's own app answers, after its deny list, and
 the asker cleans every name again. Nothing is stored on either side. An unlisted asker is told the
 phone has not agreed, with where to switch it on.
+
+**S4 as built (2026-12-22).** A Mac or Linux machine tells more of its battery and memory:
+`power.capacity_percent` (what the battery still holds against new), `power.cycles`,
+`power.minutes_to_empty` (only while on the battery) and `memory.swap_used_percent`. A Mac reads them
+from `ioreg -rn AppleSmartBattery`, `pmset -g batt` and `sysctl vm.swapusage`; Linux from the battery
+folder under `/sys/class/power_supply` and `/proc/meminfo`. Each is left out when the machine does
+not give it. `SCHEMA` stays 1 on purpose: the fields are optional, so an older reader keeps what it
+knows, and a bump would make an older hub refuse a newer host's whole report (the `schema <= SCHEMA`
+check). The hub bounds them on the way in and `device_state` shows them in the `power` and `memory`
+groups. A target (battery under 20%, heat) is judged on the same fields as before.
 
 Order (changed 2026-12-21 after the owner's answers): S0, S1, S2 deliver "what is the A32's
 battery?". S3 follows at once because the owner wants to ask about the Note 10+ and wants one
