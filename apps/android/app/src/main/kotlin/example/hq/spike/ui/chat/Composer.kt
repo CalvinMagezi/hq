@@ -181,7 +181,7 @@ private fun MessageRow(state: ChatUiState, actions: ChatActions, onVoice: (Int, 
                 .border(1.dp, Mts.Line, FieldShape).padding(horizontal = 16.dp, vertical = 11.dp),
             decorationBox = { inner ->
                 Box {
-                    if (state.draft.isEmpty()) Text(if (listening) stringResource(R.string.chat_voice_listening_hint) else state.topics.page?.let { stringResource(R.string.topic_composer_label, it.topic.name) } ?: stringResource(R.string.chat_message_hq), style = HqType.Body, color = Mts.InkMuted, maxLines = 1)
+                    if (state.draft.isEmpty()) Text(if (listening) stringResource(R.string.chat_voice_listening_hint) else composerHint(state), style = HqType.Body, color = Mts.InkMuted, maxLines = 1)
                     inner()
                     // While the words are being written a tap on the box ends listening; the next tap puts the cursor where it is wanted.
                     if (listening) Box(Modifier.matchParentSize().clickable(role = Role.Button, onClickLabel = stringResource(R.string.chat_voice_stop), indication = null, interactionSource = remember { MutableInteractionSource() }, onClick = actions.onStopDictating))
@@ -267,3 +267,15 @@ private fun StopButton(onStop: () -> Unit) {
 }
 
 private const val MAX_LINES = 6
+
+/** What the empty box says: the topic it writes to, when a topic's page or chat is open, else HQ. */
+@Composable
+private fun composerHint(state: ChatUiState): String {
+    val page = state.topics.page?.topic
+    val chat = page?.takeIf { state.topics.hasChats } ?: state.topics.chat.takeIf { page == null }
+    return when {
+        chat != null -> stringResource(R.string.topic_chat_composer, chat.tag)
+        page != null -> stringResource(R.string.topic_composer_label, page.name)
+        else -> stringResource(R.string.chat_message_hq)
+    }
+}

@@ -42,6 +42,8 @@ data class Topic(
     val needsOwner: Boolean,
     /** A helper or task of this topic is running. */
     val running: Boolean,
+    /** The topic's own chat (contract section 11); null until its first message there, and from an HQ without topic chats. */
+    val chat: TopicChat? = null,
 ) {
     val id: String get() = ref.id
     val name: String get() = ref.name
@@ -63,10 +65,21 @@ data class Topic(
                 folded = o.optBoolean("folded", false),
                 needsOwner = o.optBoolean("needs_owner", false),
                 running = o.optBoolean("running", false),
+                chat = TopicChat.from(o.optJSONObject("chat")),
             )
         }
 
         fun listFrom(a: JSONArray?): List<Topic> = a.objectsLenient().mapNotNull(::from)
+    }
+}
+
+/** A topic's own chat: an ordinary thread whose replies run beside the main chat's. */
+data class TopicChat(val threadId: String, val running: Boolean, val needsOwner: Boolean, val lastReplyAt: String?) {
+    companion object {
+        fun from(o: JSONObject?): TopicChat? {
+            val id = o?.optString("thread_id", "")?.ifBlank { null } ?: return null
+            return TopicChat(id, o.optBoolean("running", false), o.optBoolean("needs_owner", false), o.optStringOrNull("last_reply_at"))
+        }
     }
 }
 
@@ -226,7 +239,8 @@ object TopicsWire {
 
     fun detail(body: String): TopicDetail? {
         val o = JSONObject(body)
-        val topic = Topic.from(o.optJSONObject("topic")) ?: return null
+        // A topic's page carries its chat beside the topic, a list carries it inside each row.
+        val topic = Topic.from(o.optJSONObject("topic"))?.let { it.copy(chat = TopicChat.from(o.optJSONObject("chat"))) } ?: return null
         return TopicDetail(
             topic, o.optInt("stretches", 0),
             o.optJSONArray("tasks").objectsLenient().map { LinkedTask(it.optString("id"), it.optString("display_id"), it.optString("title"), it.optString("status")) },

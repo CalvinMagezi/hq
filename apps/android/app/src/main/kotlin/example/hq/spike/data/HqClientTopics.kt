@@ -46,6 +46,14 @@ suspend fun HqClient.topicDetail(id: String): TopicDetail? =
 suspend fun HqClient.listTopics(state: String = "all", query: String? = null, limit: Int = 50): List<Topic> =
     send(authed("/api/topics?state=${enc(state)}&limit=$limit" + (query?.takeIf { it.isNotBlank() }?.let { "&q=${enc(it)}" } ?: "")).build(), parse = TopicsWire::topics)
 
+/** The open topics that have a chat of their own, for the strip over the chat. */
+suspend fun HqClient.topicChats(limit: Int = 30): List<Topic> =
+    send(authed("/api/topics?state=open&has_chat=1&limit=$limit").build(), parse = TopicsWire::topics)
+
+/** The thread of a topic's chat, made on first use. */
+suspend fun HqClient.openTopicChat(id: String): String =
+    postJson("/api/topics/${enc(id)}/chat", JSONObject()).getString("thread_id")
+
 /** What an edit from [fromMessageId] would delete that belongs to topics, so the app can warn before the owner sends. */
 suspend fun HqClient.editImpact(threadId: String, fromMessageId: String): EditImpact =
     send(authed("/api/threads/${enc(threadId)}/edit-impact?from=${enc(fromMessageId)}").build(), parse = TopicsWire::editImpact)

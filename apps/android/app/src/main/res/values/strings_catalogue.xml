@@ -5789,6 +5789,7 @@
     <string name="topic_strip_needs">%1$s, needs you</string>
     <string name="topic_strip_running">%1$s, working</string>
     <string name="topic_strip_all">All topics</string>
+    <string name="topic_chat_history">History</string>
     <string name="topic_list_title">Topics</string>
     <string name="topic_list_search">Search topics</string>
     <string name="topic_list_recent">Recent</string>
