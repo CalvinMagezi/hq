@@ -169,12 +169,16 @@ class OnDeviceRecognitionService : RecognitionService() {
         if (!VoiceModels(this).ready()) return tell(caller) { it.error(NO_MODELS) }
         val ears = VoiceEngines.ears(applicationContext)
         val stop = AtomicBoolean(false).also { hearing = it }
+        // HQ Keys asks for dictation: wait through pauses and end on stop, as the message box does.
+        val dictating = recognizerIntent?.getBooleanExtra(EXTRA_DICTATE, false) == true
         job = scope.launch {
             try {
                 ears.prepare()
                 val text = ears.hear(
                     stop,
                     wait = false,
+                    patient = dictating,
+                    patience = if (dictating) Patience.Typing else Patience.Default,
                     onRecording = { tell(caller) { it.readyForSpeech(Bundle()) } },
                     onPartial = { partial -> tell(caller) { it.partialResults(results(partial)) } },
                 )
@@ -215,6 +219,7 @@ class OnDeviceRecognitionService : RecognitionService() {
     }
 
     private companion object {
+        const val EXTRA_DICTATE = "online.agenthq.extra.DICTATE"
         /** Before the owner has downloaded the models there is nothing to recognise with. */
         val NO_MODELS = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE else SpeechRecognizer.ERROR_CLIENT
     }
