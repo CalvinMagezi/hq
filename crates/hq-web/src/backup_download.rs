@@ -24,7 +24,7 @@ pub(crate) const LATEST_PATH: &str = "/backup/latest";
 pub(crate) const FILE_PATH: &str = "/backup/file/{name}";
 
 /// Whether the caller may take a backup: the web token, or a paired device through the door.
-async fn allowed(state: &Arc<WsState>, headers: &HeaderMap, through_door: bool) -> bool {
+pub(crate) async fn allowed(state: &Arc<WsState>, headers: &HeaderMap, through_door: bool) -> bool {
     let bearer = headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -44,9 +44,10 @@ fn backup_dir(state: &WsState) -> Option<PathBuf> {
     state.hq_config.as_deref()?.backup.dir.clone()
 }
 
-/// The newest backup file, its size and when it was written (seconds since 1970), if there is one.
+/// The newest backup file (scheduled, or made for a standby), its size and when it was written
+/// (seconds since 1970), if there is one.
 fn newest(dir: &std::path::Path) -> Option<(PathBuf, u64, u64)> {
-    let (path, written) = hq_backup::newest(dir).ok().flatten()?;
+    let (path, written) = crate::backup_fresh::newest_in(dir)?;
     let size = std::fs::metadata(&path).ok()?.len();
     let modified = written
         .duration_since(std::time::UNIX_EPOCH)
@@ -101,11 +102,11 @@ pub(crate) async fn file_handler(
         return (StatusCode::NOT_FOUND, "no backup folder is set").into_response();
     };
     // Only a name `list` itself found: nothing the client typed becomes a path.
-    let found = hq_backup::list(&dir).ok().and_then(|files| {
-        files
-            .into_iter()
-            .find(|p| p.file_name().is_some_and(|n| n.to_string_lossy() == name))
-    });
+    let found = [dir.clone(), dir.join(crate::backup_fresh::FRESH_DIR)]
+        .iter()
+        .filter_map(|d| hq_backup::list(d).ok())
+        .flatten()
+        .find(|p| p.file_name().is_some_and(|n| n.to_string_lossy() == name));
     let Some(path) = found else {
         return (StatusCode::NOT_FOUND, "no such backup").into_response();
     };

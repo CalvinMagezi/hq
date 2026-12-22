@@ -22,13 +22,15 @@ sealed interface TakeoverOutcome {
  * The words are used once and not kept (`docs/plans/hub-follow-and-failover.md`: keeping them in the Keystore needs a way to read a sealed
  * value back, which the key vault deliberately has not got). A failed restore leaves this phone's vault and the follow as they were.
  *
- * Nothing here stops the other phone. Two phones running HQ at once both send reminders, so the screen says to use this only when the
- * other one is off, or after turning its HQ down.
+ * The restored copy is the other phone's, so `hq bridge take-over` first puts this phone's own pairings back into it, claims the next
+ * term, and lets that phone show this HQ. When that phone is heard from again it sees the newer term and turns its own HQ down
+ * ([Handover.stepAside]). Until then it may still be running, so the screen says to use this only when it is off.
  */
 object Takeover {
     private const val WARM = "warm"
     private const val BACKUP_SUFFIX = ".hqbak"
     private const val VERIFY_WAIT_MINUTES = 10L
+    private const val CLAIM_WAIT_MINUTES = 2L
     private const val WRONG_SECRET_EXIT = 3
 
     /** The newest held copy, or null when none has arrived. */
@@ -88,12 +90,50 @@ object Takeover {
         }
     }
 
+    /** The command that makes the restored folder this phone's own, run before it replaces the vault. It names folders and ids only. */
+    internal fun claimArgs(lib: String, vault: String, hub: String?): List<String> =
+        listOf(lib, "bridge", "take-over", "--from", vault) + if (hub != null) listOf("--hub", hub) else emptyList()
+
+    /** Keeps this phone's pairings in [restored] and claims the next term. Null when it worked, otherwise why not. */
+    private fun claim(app: Context, restored: File, hub: String?): String? {
+        val home = File(app.filesDir, "hqhome")
+        val lib = File(app.applicationInfo.nativeLibraryDir, "libhq.so")
+        val output = File(app.cacheDir, "takeover-output.txt")
+        val pb = ProcessBuilder(claimArgs(lib.path, File(home, ".vault").path, hub)).redirectErrorStream(true).redirectOutput(output)
+        pb.environment().apply {
+            clear()
+            putAll(RestoreLogic.env(home.path, app.cacheDir.path, File(home, "config.yaml").path, System.getenv("ANDROID_ROOT"), System.getenv("ANDROID_DATA")))
+            put("HQ_PROFILE", "mobile")
+            put("HQ_VAULT_PATH", restored.path)
+        }
+        return try {
+            val child = pb.start()
+            child.outputStream.close()
+            if (!child.waitFor(CLAIM_WAIT_MINUTES, java.util.concurrent.TimeUnit.MINUTES)) {
+                child.destroyForcibly()
+                "Keeping this phone's pairings took too long."
+            } else if (child.exitValue() != 0) {
+                RestoreLogic.reason(output.readLines().takeLast(8)).ifBlank { "This phone's pairings could not be kept." }
+            } else {
+                null
+            }
+        } catch (e: IOException) {
+            "This phone's pairings could not be kept."
+        } finally {
+            output.delete()
+        }
+    }
+
     suspend fun run(context: Context, words: String): TakeoverOutcome {
         val copy = newestCopy(context) ?: return TakeoverOutcome.Failed("No copy of that HQ has arrived on this phone yet.")
-        return when (val r = Restore.run(context, Uri.fromFile(copy), BackupSecret.Words(words))) {
+        val app = context.applicationContext
+        val hub = BridgeSupervisor.followTarget(app)
+        return when (val r = Restore.run(context, Uri.fromFile(copy), BackupSecret.Words(words)) { restored -> claim(app, restored, hub) }) {
             is RestoreOutcome.Failed -> TakeoverOutcome.Failed(r.reason)
             RestoreOutcome.Done -> {
                 BridgeSupervisor.stopFollowing(context)
+                // The bridge still has the replaced database open.
+                BridgeSupervisor.restartBridge()
                 try {
                     HubService.switchMode(context, true)
                     TakeoverOutcome.Done

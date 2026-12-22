@@ -152,7 +152,6 @@ export type IgnoreKind = 'dead_link' | 'ambiguous_link' | 'broken_anchor' | 'loo
 export const getVaultHealth = () => hqJson<VaultHealth>('/api/vault/health')
 export const scanVaultHealth = () => hqJson<VaultHealth>('/api/vault/health/scan', 'POST')
 export const ignoreHealthItem = (kind: IgnoreKind, key: string) => hqJson<VaultHealth>('/api/vault/health/ignore', 'POST', { kind, key })
-export const unignoreHealthItem = (kind: IgnoreKind, key: string) => hqJson<VaultHealth>('/api/vault/health/unignore', 'POST', { kind, key })
 
 /** Leave everything here now alone, except what HQ can fix: only what is new counts from now on. */
 export const setAsideHealth = () => hqJson<VaultHealth>('/api/vault/health/set-aside', 'POST')

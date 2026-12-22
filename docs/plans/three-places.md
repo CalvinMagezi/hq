@@ -31,10 +31,12 @@ interrupted only when a decision is theirs.
 
 ### The bar
 
-- Web and desktop: `BAR_PLACES` in `apps/hq-web/src/lib/routes.ts` is Notes, Chat, Inbox. Lite
-  has no Chat, so its bar is Notes and Inbox. The desktop window shows the web app, so it
-  follows.
-- Phone: `Place.bar` in `ui/shell/HqShell.kt`.
+- Web and desktop: `BAR_PLACES` in `apps/hq-web/src/lib/routes.ts` is Notes, Chat, Inbox, and
+  `placesFor` leaves Inbox off where there is a Chat, so the bar shows Notes and Chat. Inbox is
+  still a place with its own address; where Chat exists it opens from the chat's "Needs you"
+  pill. Lite has no Chat, so its bar is Notes and Inbox. The desktop window shows the web app, so
+  it follows.
+- Phone: `Place.bar` in `ui/shell/HqShell.kt` is Notes and Chat. Inbox is a layer over Chat.
 - Tasks and Helpers keep every address and link (`/tasks/...`, `/helpers/...`,
   `hq://tasks`, `hq://helpers`). They open from an Inbox item, a chat card, search, a
   notification, and from Settings, "What HQ is working on".
@@ -103,7 +105,6 @@ a new sign-in, an update, a connector request) has no topic and always gets thro
 
 ### What phase 1 did not do
 
-- The phone's Inbox has no read state, Mark all as read or Clear this list yet.
 - A question from a server HQ still opens that HQ's own web app from the phone's notice. The
   phone's Inbox lists only the HQ it runs.
 - "Start a helper" is on the Helpers page only (phase 3 moves it into Chat).

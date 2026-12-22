@@ -8,13 +8,14 @@ import { socketUrl } from '../lib/hqAuth'
 import { onUnlockChange, unlockFrame } from '~/lib/unlockToken'
 import { alertReplyNotice, chatOnScreen } from '~/lib/replyAlerts'
 import { startPresence } from '~/lib/presence'
+import { clearRestarting, noteRestarting, onSocketKick, returningSoon, socketDelayMs } from '~/lib/reconnect'
 
 type MessageHandler = (msg: Record<string, unknown>) => void
 
 /** Chat events subscribers also hear: a reply ending, and HQ's answer about a sent message (the outbox waits on these). */
 export const SHARED_CHAT_EVENTS = new Set(['turn_end', 'turn_start', 'chat_duplicate', 'chat_rejected', 'steer_accepted', 'steer_applied'])
 /** What changed on HQ: a page that shows it refetches instead of polling (data budget, rule 5). */
-export const CHANGE_EVENTS = new Set(['inbox:change', 'notes:change', 'helpers:change', 'budget:change', 'settings:change', 'task:sync', 'sessions:sync', 'note_changed'])
+export const CHANGE_EVENTS = new Set(['inbox:change', 'walk_away:change', 'notes:change', 'helpers:change', 'budget:change', 'settings:change', 'task:sync', 'sessions:sync', 'note_changed'])
 
 /** Whether a frame that chat handling consumed is still one subscribers must hear. */
 export function sharedWithSubscribers(type: unknown): boolean {
@@ -51,7 +52,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
     let fetchingTicket = false
 
     const scheduleRetry = () => {
-      const delay = Math.min(1000 * Math.pow(2, retryCount), 30_000)
+      const delay = socketDelayMs(retryCount, returningSoon())
       retryCount++
       retryTimer = setTimeout(() => void connect(), delay)
     }
@@ -80,6 +81,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
       ws.onopen = () => {
         clearTimeout(connectTimeout)
         retryCount = 0
+        clearRestarting()
         setWsConnected(true)
         setConnected(true)
         // A Private chat's frames reach this socket only once it carries the app's unlock.
@@ -141,6 +143,8 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
             void alertReplyNotice(Number(msg.count) || 1, msg.needs === true)
           }
 
+          if (msg.type === 'system:restarting') noteRestarting(msg.expected_secs)
+
           if (msg.type === 'system:notice') {
             const message = msg.message as string | undefined
             if (message) useHQStore.getState().setSystemNotice(message)
@@ -164,11 +168,17 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
         void refreshThreads().catch(() => {})
         return
       }
-      if (fetchingTicket || (ws && ws.readyState === WebSocket.CONNECTING)) return
+      connectNow()
+    }
+    // Skips whatever is left of the backoff, unless a socket is open or on its way.
+    const connectNow = () => {
+      if (disposed || fetchingTicket || (ws && (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN))) return
       if (retryTimer) clearTimeout(retryTimer)
       retryCount = 0
       void connect()
     }
+    // `/api/hello` answered again after not answering: HQ is back.
+    const offKick = onSocketKick(connectNow)
     window.addEventListener('online', reconnectNow)
     document.addEventListener('visibilitychange', reconnectNow)
     // Unlocking or locking the app tells the open socket at once.
@@ -191,6 +201,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
       disposed = true
       stopPresence()
       offUnlock()
+      offKick()
       window.removeEventListener('online', reconnectNow)
       document.removeEventListener('visibilitychange', reconnectNow)
       if (retryTimer) clearTimeout(retryTimer)
