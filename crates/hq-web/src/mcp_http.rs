@@ -488,6 +488,7 @@ fn grant_allowlist(scope: hq_db::mcp_connector::GrantScope) -> Option<&'static [
         GrantScope::ReadOnly => Some(hq_mcp::gateway::spark_readonly_allowlist()),
         GrantScope::Tasks => Some(hq_mcp::gateway::tasks_allowlist()),
         GrantScope::Notes => Some(hq_mcp::gateway::notes_allowlist()),
+        GrantScope::Agent => Some(hq_mcp::gateway::agent_allowlist()),
     }
 }
 
@@ -1103,6 +1104,17 @@ mod tests {
             text.contains("vault_note") && text.contains("cannot delete"),
             "the notes key is told what it may do: {init}"
         );
+    }
+
+    #[test]
+    fn an_agent_grant_maps_to_the_agent_allowlist() {
+        use hq_db::mcp_connector::GrantScope;
+        assert_eq!(
+            grant_allowlist(GrantScope::Agent),
+            Some(hq_mcp::gateway::agent_allowlist())
+        );
+        assert_eq!(GrantScope::parse("agent"), Some(GrantScope::Agent));
+        assert_eq!(GrantScope::Agent.as_str(), "agent");
     }
 
     #[test]

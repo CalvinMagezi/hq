@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { Link } from '@tanstack/react-router'
-import { CheckSquare, ExternalLink, FileText, GitCommit, GitPullRequest, Loader2, MessageSquare, Terminal } from 'lucide-react'
+import { Calendar, CheckSquare, ExternalLink, File, FileText, GitCommit, GitPullRequest, Loader2, Mail, MessageSquare, Terminal } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { fetchTaskLinksClient, type LinkKind, type TaskItem, type TaskLinkItem } from '~/lib/tasksApi'
 import { usePolled } from '../sessions/usePolled'
@@ -22,6 +22,9 @@ const ICONS: Record<LinkKind, ReactNode> = {
   pr: <GitPullRequest className={ICON_CLASS} aria-hidden="true" />,
   url: <ExternalLink className={ICON_CLASS} aria-hidden="true" />,
   task: <CheckSquare className={ICON_CLASS} aria-hidden="true" />,
+  email: <Mail className={ICON_CLASS} aria-hidden="true" />,
+  event: <Calendar className={ICON_CLASS} aria-hidden="true" />,
+  doc: <File className={ICON_CLASS} aria-hidden="true" />,
 }
 
 const DIRECTION_NOTE: Record<TaskLinkItem['direction'], string> = {
